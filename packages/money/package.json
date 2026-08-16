@@ -18,6 +18,9 @@
     "test": "vitest run",
     "clean": "rm -rf dist node_modules"
   },
+  "dependencies": {
+    "@pos/contracts": "workspace:*"
+  },
   "devDependencies": {
     "@types/node": "^20.14.10",
     "typescript": "^5.5.3",
