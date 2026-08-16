@@ -1,0 +1,27 @@
+# Terraform state
+*.tfstate
+*.tfstate.*
+.terraform/
+
+# Providers / modules
+.terraform.lock.hcl
+
+# Overrides (dev-only)
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+
+# Local env / secrets
+*.tfvars.local
+.env
+.env.*
+
+# Crash / logs
+crash.log
+terraform.tfplan
+terraform.tfplan.json
+
+# CLI
+.terraform.rc
+terraform.rc

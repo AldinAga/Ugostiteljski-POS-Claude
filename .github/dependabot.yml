@@ -1,0 +1,140 @@
+# Dependabot configuration for the Ugostiteljski POS monorepo.
+#
+# - Weekly npm dependency updates + pnpm-lock.yaml support
+# - GitHub Actions version updates
+# - Automatic security advisory PRs (enabled by default by GitHub)
+#
+# See: https://docs.github.com/en/code-security/dependabot/dependabot-version-updates/configuration-options-for-the-dependabot.yml-file
+version: 2
+
+# Auto-merge is controlled by branch protection + repository settings:
+# we keep Dependabot PRs manual so CODEOWNERS can review changes to
+# payments / fiscalization / subscription dependencies before merge.
+updates:
+  ###########################################################################
+  # npm dependencies (pnpm)
+  ###########################################################################
+  - package-ecosystem: npm
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: monday
+      time: "09:00"
+      timezone: Europe/Belgrade
+    open-pull-requests-limit: 10
+    # Group dev dependencies together to reduce PR noise.
+    groups:
+      typescript:
+        patterns:
+          - "typescript"
+          - "@types/*"
+      eslint:
+        patterns:
+          - "eslint"
+          - "eslint-*"
+          - "@typescript-eslint/*"
+      vitest:
+        patterns:
+          - "vitest"
+          - "@vitest/*"
+          - "*vitest*"
+      react-and-next:
+        patterns:
+          - "react"
+          - "react-dom"
+          - "next"
+          - "eslint-config-next"
+      nest:
+        patterns:
+          - "@nestjs/*"
+      drizzle:
+        patterns:
+          - "drizzle-orm"
+          - "drizzle-kit"
+    # Critical packages must be reviewed by CODEOWNERS before merge.
+    # Dependabot will respect .github/CODEOWNERS for these paths.
+    assignees:
+      - "ugostiteljski-pos/backend"
+    commit-message:
+      prefix: "deps"
+      include: scope
+    labels:
+      - "dependencies"
+      - "automated"
+
+  ###########################################################################
+  # Per-workspace-package updates - catch deps declared in app sub-packages.
+  ###########################################################################
+  - package-ecosystem: npm
+    directory: "/apps/cloud-api"
+    schedule:
+      interval: weekly
+      day: monday
+      time: "09:00"
+      timezone: Europe/Belgrade
+    open-pull-requests-limit: 5
+    groups:
+      nest:
+        patterns:
+          - "@nestjs/*"
+    commit-message:
+      prefix: "deps"
+      include: scope
+    labels:
+      - "dependencies"
+      - "cloud-api"
+
+  - package-ecosystem: npm
+    directory: "/apps/pos-web"
+    schedule:
+      interval: weekly
+      day: monday
+      time: "09:00"
+      timezone: Europe/Belgrade
+    open-pull-requests-limit: 5
+    groups:
+      react-and-next:
+        patterns:
+          - "react"
+          - "react-dom"
+          - "next"
+          - "eslint-config-next"
+    commit-message:
+      prefix: "deps"
+      include: scope
+    labels:
+      - "dependencies"
+      - "pos-web"
+
+  - package-ecosystem: npm
+    directory: "/apps/site-gateway"
+    schedule:
+      interval: weekly
+      day: monday
+      time: "09:00"
+      timezone: Europe/Belgrade
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "deps"
+      include: scope
+    labels:
+      - "dependencies"
+      - "site-gateway"
+
+  ###########################################################################
+  # GitHub Actions versions - keep workflow actions current for security.
+  ###########################################################################
+  - package-ecosystem: github-actions
+    directory: "/.github/workflows"
+    schedule:
+      interval: weekly
+      day: monday
+      time: "09:00"
+      timezone: Europe/Belgrade
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "ci"
+      include: scope
+    labels:
+      - "dependencies"
+      - "github-actions"

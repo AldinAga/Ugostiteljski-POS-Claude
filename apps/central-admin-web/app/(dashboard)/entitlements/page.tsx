@@ -1,0 +1,89 @@
+'use client';
+
+import { useEntitlements, useTenants } from '@/hooks/useApi';
+import { formatDateTime } from '@/lib/format';
+import { subscriptionStatusClass } from '@/lib/status-styles';
+import { cn } from '@/lib/utils';
+
+function StatusBadge({ status, classes }: { status: string; classes?: string }) {
+  return <span className={cn('inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium', classes)}>{status}</span>;
+}
+
+const ACK_CLASSES: Record<string, string> = {
+  ACKED: 'bg-green-100 text-green-800 dark:bg-green-900/40 dark:text-green-300',
+  PENDING: 'bg-blue-100 text-blue-800 dark:bg-blue-900/40 dark:text-blue-300',
+  STALE: 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300',
+  FAILED: 'bg-red-100 text-red-800 dark:bg-red-900/40 dark:text-red-300',
+};
+
+export default function EntitlementsPage() {
+  const { data: entitlements, isLoading: entLoading } = useEntitlements();
+  const { data: tenantsData } = useTenants();
+
+  const tenantMap = new Map(tenantsData?.data?.map((t) => [t.id, t.displayName]) ?? []);
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <h1 className="text-2xl font-bold text-gray-900 dark:text-white">Entitlement Revizije</h1>
+        <p className="text-gray-500 dark:text-gray-400">Pregled potpisanih entitlement snapshot-a i ACK statusa</p>
+      </div>
+
+      {entLoading ? (
+        <div className="flex items-center justify-center py-12">
+          <div className="w-8 h-8 border-4 border-primary-200 border-t-primary-600 rounded-full animate-spin" />
+        </div>
+      ) : (
+        <div className="bg-white dark:bg-gray-800 rounded-lg shadow overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full">
+              <thead>
+                <tr className="bg-gray-50 dark:bg-gray-700/50 text-left text-sm text-gray-500 dark:text-gray-400">
+                  <th className="p-4 font-medium">Tenant</th>
+                  <th className="p-4 font-medium">Revizija</th>
+                  <th className="p-4 font-medium">Status</th>
+                  <th className="p-4 font-medium">Valid from</th>
+                  <th className="p-4 font-medium">Valid until</th>
+                  <th className="p-4 font-medium">Issued</th>
+                  <th className="p-4 font-medium">Key ID</th>
+                  <th className="p-4 font-medium">Modula</th>
+                  <th className="p-4 font-medium">ACK</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-gray-200 dark:divide-gray-700">
+                {entitlements?.data?.map((e) => (
+                  <tr key={e.id} className="hover:bg-gray-50 dark:hover:bg-gray-700/50">
+                    <td className="p-4 font-medium text-gray-900 dark:text-white">
+                      {tenantMap.get(e.tenantId) ?? e.tenantName ?? e.tenantId}
+                    </td>
+                    <td className="p-4 font-mono text-sm text-gray-600 dark:text-gray-300">#{e.revision}</td>
+                    <td className="p-4">
+                      <StatusBadge status={e.status} classes={subscriptionStatusClass(e.status as any)} />
+                    </td>
+                    <td className="p-4 text-sm text-gray-600 dark:text-gray-300">{formatDateTime(e.validFrom)}</td>
+                    <td className="p-4 text-sm text-gray-600 dark:text-gray-300">{formatDateTime(e.validUntil)}</td>
+                    <td className="p-4 text-sm text-gray-600 dark:text-gray-300">{formatDateTime(e.issuedAt)}</td>
+                    <td className="p-4 text-sm font-mono text-gray-500 dark:text-gray-400">{e.keyId}</td>
+                    <td className="p-4 text-sm text-gray-600 dark:text-gray-300">{e.moduleCount}</td>
+                    <td className="p-4">
+                      <span className={cn('inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium', ACK_CLASSES[e.ackStatus])}>
+                        {e.ackStatus}
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+                {(!entitlements?.data || entitlements.data.length === 0) && (
+                  <tr>
+                    <td colSpan={9} className="px-4 py-12 text-center text-gray-500 dark:text-gray-400">
+                      Nema entitlement revizija
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

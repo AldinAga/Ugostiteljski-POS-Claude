@@ -1,0 +1,17 @@
+##############################################################################
+# Grafana - Dashboard provisioning provider
+##############################################################################
+
+apiVersion: 1
+
+providers:
+  - name: "Ugostiteljski POS"
+    orgId: 1
+    folder: "POS"
+    type: file
+    disableDeletion: false
+    updateIntervalSeconds: 30
+    allowUiUpdates: true
+    options:
+      path: /var/lib/grafana/dashboards
+      foldersFromFilesStructure: false

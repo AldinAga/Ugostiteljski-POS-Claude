@@ -1,0 +1,42 @@
+import { Routes, Route, Navigate } from "react-router-dom";
+import { AuthProvider } from "./components/AuthProvider";
+import { Layout } from "./components/Layout";
+import { Dashboard } from "./routes/Dashboard";
+import { Station } from "./routes/Station";
+import { Settings } from "./routes/Settings";
+import { Login } from "./routes/Login";
+import { NotFound } from "./routes/NotFound";
+import { useSettingsStore } from "./stores/settingsStore";
+import { useEffect } from "react";
+
+export function App() {
+  const largeFonts = useSettingsStore((s) => s.largeFonts);
+  const highContrast = useSettingsStore((s) => s.highContrast);
+
+  // Primijeni izgled (fontovi/kontrast) na cijeli dokument.
+  useEffect(() => {
+    const root = document.documentElement;
+    root.classList.toggle("kds-large-fonts", largeFonts);
+    root.classList.toggle("kds-high-contrast", highContrast);
+  }, [largeFonts, highContrast]);
+
+  return (
+    <AuthProvider>
+      <Routes>
+        {/* Public routes */}
+        <Route path="/login" element={<Login />} />
+
+        {/* Protected routes */}
+        <Route path="/" element={<Layout />}>
+          <Route index element={<Navigate to="/dashboard" replace />} />
+          <Route path="dashboard" element={<Dashboard />} />
+          <Route path="station/:stationId" element={<Station />} />
+          <Route path="settings" element={<Settings />} />
+        </Route>
+
+        {/* Fallback */}
+        <Route path="*" element={<NotFound />} />
+      </Routes>
+    </AuthProvider>
+  );
+}

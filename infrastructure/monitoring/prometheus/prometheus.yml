@@ -1,0 +1,67 @@
+##############################################################################
+# Ugostiteljski POS - Prometheus Configuration
+##############################################################################
+
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+  scrape_timeout: 10s
+
+  external_labels:
+    system: ugpos
+
+# Rule files (alerts + recording rules)
+rule_files:
+  - "alerts.yml"
+
+# Alerting targets (Alertmanager; uncomment when deployed)
+# alerting:
+#   alertmanagers:
+#     - static_configs:
+#         - targets: ["alertmanager:9093"]
+
+scrape_configs:
+  # Prometheus self-monitoring
+  - job_name: "prometheus"
+    static_configs:
+      - targets: ["localhost:9090"]
+
+  # cloud-api application metrics
+  - job_name: "cloud-api"
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["cloud-api:3000"]
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: service
+        replacement: cloud-api
+
+  # site-gateway application metrics
+  - job_name: "site-gateway"
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["site-gateway:3000"]
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: service
+        replacement: site-gateway
+
+  # PostgreSQL exporter (if enabled)
+  - job_name: "postgres"
+    static_configs:
+      - targets: ["postgres-exporter:9187"]
+
+  # Redis exporter (if enabled)
+  - job_name: "redis"
+    static_configs:
+      - targets: ["redis-exporter:9121"]
+
+  # Container/cadvisor metrics
+  - job_name: "cadvisor"
+    static_configs:
+      - targets: ["cadvisor:8080"]
+
+  # Node exporter (host metrics)
+  - job_name: "node"
+    static_configs:
+      - targets: ["node-exporter:9100"]

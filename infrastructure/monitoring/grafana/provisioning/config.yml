@@ -1,0 +1,17 @@
+##############################################################################
+# Grafana - Main provisioning config (auth + datasources + dashboards)
+##############################################################################
+
+apiVersion: 1
+
+datasources:
+  - path: /etc/grafana/provisioning/datasources/datasource.yml
+    # If using a single datasource provider above, leave this empty:
+    # datasources:
+    #   - ...
+
+dashboards:
+  - provider: file
+    name: "Ugostiteljski POS"
+    options:
+      path: /etc/grafana/provisioning/dashboards

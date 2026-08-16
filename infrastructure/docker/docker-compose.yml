@@ -1,0 +1,95 @@
+##############################################################################
+# Ugostiteljski POS - Local Development Stack
+# Services: PostgreSQL 16, Redis 7, Adminer, Redis Insight
+##############################################################################
+
+services:
+  # ─── PostgreSQL 16 ──────────────────────────────────────────────────────
+  postgres:
+    image: postgres:16-alpine
+    container_name: ugpos-postgres
+    restart: unless-stopped
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-ugpos}
+      POSTGRES_USER: ${POSTGRES_USER:-ugpos}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-ugpos_dev_secret}
+      PGDATA: /var/lib/postgresql/data/pgdata
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./initdb:/docker-entrypoint-initdb.d
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-ugpos} -d ${POSTGRES_DB:-ugpos}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - ugpos-net
+
+  # ─── Redis 7 ───────────────────────────────────────────────────────────
+  redis:
+    image: redis:7-alpine
+    container_name: ugpos-redis
+    restart: unless-stopped
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    command: >
+      redis-server
+      --appendonly yes
+      --maxmemory 256mb
+      --maxmemory-policy allkeys-lru
+      --requirepass ${REDIS_PASSWORD:-ugpos_redis_secret}
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD:-ugpos_redis_secret}", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - ugpos-net
+
+  # ─── Adminer (DB management UI) ────────────────────────────────────────
+  adminer:
+    image: adminer:latest
+    container_name: ugpos-adminer
+    restart: unless-stopped
+    ports:
+      - "${ADMINER_PORT:-8080}:8080"
+    environment:
+      ADMINER_DEFAULT_SERVER: postgres
+      ADMINER_DESIGN: dracula
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - ugpos-net
+
+  # ─── Redis Insight (optional - Redis UI) ───────────────────────────────
+  redis-insight:
+    image: redis/redisinsight:latest
+    container_name: ugpos-redis-insight
+    restart: unless-stopped
+    ports:
+      - "${REDIS_INSIGHT_PORT:-5540}:5540"
+    profiles:
+      - tools  # only starts with: docker compose --profile tools up
+    volumes:
+      - redis_insight_data:/data
+    networks:
+      - ugpos-net
+
+volumes:
+  postgres_data:
+    driver: local
+  redis_data:
+    driver: local
+  redis_insight_data:
+    driver: local
+
+networks:
+  ugpos-net:
+    driver: bridge
+    name: ugpos-network

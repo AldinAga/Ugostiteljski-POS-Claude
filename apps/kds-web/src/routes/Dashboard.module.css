@@ -1,0 +1,87 @@
+.dashboard {
+  padding: var(--spacing-lg);
+}
+
+.title {
+  font-size: var(--font-size-3xl);
+  margin-bottom: var(--spacing-xl);
+  color: var(--color-text-primary);
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: var(--spacing-lg);
+}
+
+.stationCard {
+  display: flex;
+  flex-direction: column;
+  padding: var(--spacing-xl);
+  background: var(--color-bg-card);
+  border-radius: 1rem;
+  border: 2px solid transparent;
+  text-decoration: none;
+  color: var(--color-text-primary);
+  transition: all var(--transition-fast);
+  min-height: 180px;
+}
+
+.stationCard:hover,
+.stationCard:focus {
+  border-color: var(--color-in-progress);
+  background: var(--color-bg-highlight);
+  transform: scale(1.02);
+}
+
+.stationCard:active {
+  transform: scale(0.98);
+}
+
+.stationName {
+  font-size: var(--font-size-xl);
+  margin: 0 0 var(--spacing-md) 0;
+}
+
+.stationStatus {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  font-size: var(--font-size-md);
+  color: var(--color-text-secondary);
+  margin-bottom: var(--spacing-md);
+}
+
+.statusDot {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+}
+
+.active {
+  background: var(--color-ready);
+  box-shadow: 0 0 8px var(--color-ready);
+}
+
+.idle {
+  background: var(--color-text-muted);
+}
+
+.pendingCount {
+  font-size: var(--font-size-lg);
+  font-weight: 600;
+  color: var(--color-pending);
+}
+
+.empty {
+  padding: var(--spacing-2xl);
+  text-align: center;
+  font-size: var(--font-size-lg);
+  color: var(--color-text-secondary);
+  background: var(--color-bg-card);
+  border-radius: 1rem;
+}
+
+.empty a {
+  color: var(--color-in-progress);
+}

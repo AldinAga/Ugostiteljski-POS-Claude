@@ -1,0 +1,34 @@
+{
+  "version": "7",
+  "dialect": "postgresql",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "7",
+      "when": 1786455152372,
+      "tag": "0000_phase2_pos_core",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1786456000000,
+      "tag": "0001_phase3_kds",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1786467148601,
+      "tag": "0002_quiet_betty_brant",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1786516084519,
+      "tag": "0003_phase4_inventory",
+      "breakpoints": true
+    }
+  ]
+}

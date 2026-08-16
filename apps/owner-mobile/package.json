@@ -1,0 +1,45 @@
+{
+  "name": "@pos/owner-mobile",
+  "version": "0.0.1",
+  "private": true,
+  "description": "Mobile application for restaurant owners",
+  "scripts": {
+    "start": "expo start",
+    "android": "expo start --android",
+    "ios": "expo start --ios",
+    "web": "expo start --web",
+    "build": "expo export",
+    "lint": "eslint src/",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "clean": "rm -rf dist node_modules"
+  },
+  "dependencies": {
+    "@expo/vector-icons": "^15.1.1",
+    "@pos/api-client": "workspace:*",
+    "@pos/contracts": "workspace:*",
+    "@pos/logging": "workspace:*",
+    "@react-navigation/bottom-tabs": "^7.18.16",
+    "@react-navigation/native": "^7.3.16",
+    "@react-navigation/native-stack": "^7.18.8",
+    "@types/axios": "^0.14.4",
+    "@ugostiteljski/ui-mobile": "workspace:*",
+    "axios": "^1.19.0",
+    "expo": "~51.0.0",
+    "expo-constants": "^57.0.10",
+    "expo-linking": "^57.0.5",
+    "expo-notifications": "^57.0.10",
+    "expo-secure-store": "^57.0.1",
+    "expo-splash-screen": "^57.0.6",
+    "react": "^18.3.1",
+    "react-native": "^0.74.5",
+    "react-native-gesture-handler": "^3.1.0",
+    "react-native-safe-area-context": "^4.9.0"
+  },
+  "devDependencies": {
+    "@types/react": "^18.3.3",
+    "eslint": "^8.57.0",
+    "typescript": "^5.5.3",
+    "vitest": "^1.6.0"
+  }
+}

@@ -1,0 +1,98 @@
+# CODEOWNERS for the Ugostiteljski POS monorepo.
+#
+# Lines use the same relative-path matching rules as .gitignore.
+# GitHub uses the LAST matching rule, so specific rules are placed
+# AFTER (and override) the default rule at the top.
+#
+# Replace the placeholder GitHub team handles below with the real team
+# slugs in your organization (e.g. @yourorg/payments-team).
+
+#####################################################
+# Default owner - everything not explicitly listed.
+#
+# Notifications only (review not strictly required) so
+# PRs to docs don't get blocked waiting on a review.
+#####################################################
+*                           @ugostiteljski-pos/maintainers
+
+#####################################################
+# Backend services
+#####################################################
+/apps/cloud-api/            @ugostiteljski-pos/backend
+/apps/cloud-worker/          @ugostiteljski-pos/backend
+/apps/site-gateway/          @ugostiteljski-pos/backend
+
+#####################################################
+# Frontend apps
+#####################################################
+/apps/admin-web/            @ugostiteljski-pos/frontend
+/apps/central-admin-web/   @ugostiteljski-pos/frontend
+/apps/pos-web/              @ugostiteljski-pos/frontend
+/apps/kds-web/              @ugostiteljski-pos/frontend
+/apps/owner-mobile/         @ugostiteljski-pos/mobile
+
+#####################################################
+# Shared packages
+#####################################################
+/packages/contracts/        @ugostiteljski-pos/backend
+/packages/event-contracts/   @ugostiteljski-pos/backend
+/packages/money/            @ugostiteljski-pos/backend
+/packages/time/             @ugostiteljski-pos/backend
+/packages/logging/          @ugostiteljski-pos/backend
+
+#####################################################
+# Critical systems - require explicit owner review.
+# These touch money, legal compliance, customer
+# billing, or can break deployed sites, so they get
+# a dedicated owner in addition to (or instead of)
+# the backend team.
+#####################################################
+
+# Payments - card / cash handling, payment providers.
+/apps/cloud-api/src/**/payments/        @ugostiteljski-pos/payments    @ugostiteljski-pos/backend
+/apps/cloud-api/src/**/payment*/       @ugostiteljski-pos/payments    @ugostiteljski-pos/backend
+/packages/contracts/src/**/payment*/   @ugostiteljski-pos/payments    @ugostiteljski-pos/backend
+
+# Fiscalization - Serbian fiscal cash register law (Zakon o fiskalizaciji).
+/apps/cloud-api/src/**/fiscal*/        @ugostiteljski-pos/fiscalization @ugostiteljski-pos/backend
+/apps/cloud-api/src/**/invoice*/        @ugostiteljski-pos/fiscalization @ugostiteljski-pos/backend
+/apps/site-gateway/src/**/fiscal*/      @ugostiteljski-pos/fiscalization @ugostiteljski-pos/backend
+/packages/contracts/src/**/fiscal*/     @ugostiteljski-pos/fiscalization @ugostiteljski-pos/backend
+
+# Subscription - plan / entitlement / license enforcement.
+/apps/cloud-api/src/**/subscription*/   @ugostiteljski-pos/subscriptions @ugostiteljski-pos/backend
+/apps/cloud-api/src/**/entitlement*/    @ugostiteljski-pos/subscriptions @ugostiteljski-pos/backend
+/apps/cloud-api/src/**/license*/        @ugostiteljski-pos/subscriptions @ugostiteljski-pos/backend
+/packages/contracts/src/**/subscription* @ugostiteljski-pos/subscriptions @ugostiteljski-pos/backend
+
+# Security - auth, secrets, crypto, PII handling, headers.
+/apps/cloud-api/src/**/auth*/           @ugostiteljski-pos/security @ugostiteljski-pos/backend
+/apps/cloud-api/src/**/guard*/           @ugostiteljski-pos/security @ugostiteljski-pos/backend
+/apps/cloud-api/src/**/session*/        @ugostiteljski-pos/security @ugostiteljski-pos/backend
+/apps/site-gateway/src/**/auth*/        @ugostiteljski-pos/security @ugostiteljski-pos/backend
+**/.env.example                          @ugostiteljski-pos/security
+infrastructure/iac/**/secrets*          @ugostiteljski-pos/security @ugostiteljski-pos/devops
+
+# Database migrations - can break deployed sites; owner required.
+/apps/cloud-api/**/migrations/          @ugostiteljski-pos/database @ugostiteljski-pos/backend
+/apps/cloud-api/**/drizzle*/            @ugostiteljski-pos/database @ugostiteljski-pos/backend
+/apps/site-gateway/**/migrations/       @ugostiteljski-pos/database @ugostiteljski-pos/backend
+/apps/site-gateway/**/drizzle*/         @ugostiteljski-pos/database @ugostiteljski-pos/backend
+**/drizzle.config.*                     @ugostiteljski-pos/database @ugostiteljski-pos/backend
+
+# Update system - OTA / update rollout for deployed site gateways.
+/apps/site-gateway/src/**/update*/      @ugostiteljski-pos/update-system @ugostiteljski-pos/backend
+/apps/cloud-api/src/**/update*/        @ugostiteljski-pos/update-system @ugostiteljski-pos/backend
+/apps/cloud-worker/src/**/update*/     @ugostiteljski-pos/update-system @ugostiteljski-pos/backend
+/infrastructure/scripts/**/update*      @ugostiteljski-pos/update-system @ugostiteljski-pos/backend
+
+#####################################################
+# CI / infra / release - changed infrequently,
+# but when they change the devops team must review.
+#####################################################
+/.github/                   @ugostiteljski-pos/devops @ugostiteljski-pos/maintainers
+/turbo.json                 @ugostiteljski-pos/devops
+/pnpm-workspace.yaml        @ugostiteljski-pos/devops
+/tsconfig.json              @ugostiteljski-pos/devops
+/package.json               @ugostiteljski-pos/devops
+/infrastructure/            @ugostiteljski-pos/devops

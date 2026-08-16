@@ -1,0 +1,161 @@
+import { Body, Controller, Get, Post, Put, Param, Query } from '@nestjs/common';
+import { ApiOperation, ApiParam, ApiQuery, ApiResponse, ApiTags } from '@nestjs/swagger';
+
+import { CatalogService } from './catalog.service';
+import {
+  AddVariantDto,
+  CreateCategoryDto,
+  CreateModifierGroupDto,
+  CreateProductDto,
+  CreateTaxProfileDto,
+  UpdateProductDto,
+  UpsertPriceListDto,
+} from './catalog.dto';
+
+@ApiTags('catalog')
+@Controller('catalog')
+export class CatalogController {
+  constructor(private readonly catalogService: CatalogService) {}
+
+  @Post('tax-profiles')
+  @ApiOperation({ summary: 'Create a tax profile' })
+  @ApiResponse({ status: 201, description: 'Tax profile created successfully' })
+  async createTaxProfile(@Body() data: CreateTaxProfileDto) {
+    return this.catalogService.createTaxProfile(data);
+  }
+
+  @Get('tax-profiles')
+  @ApiOperation({ summary: 'List tax profiles' })
+  @ApiQuery({ name: 'tenantId', required: true })
+  @ApiQuery({ name: 'activeOnly', required: false, enum: ['true', 'false'], example: 'true' })
+  @ApiResponse({ status: 200, description: 'List of tax profiles' })
+  async listTaxProfiles(
+    @Query('tenantId') tenantId: string,
+    @Query('activeOnly') activeOnly?: string,
+  ) {
+    return this.catalogService.listTaxProfiles(tenantId, activeOnly !== 'false');
+  }
+
+  @Post('categories')
+  @ApiOperation({ summary: 'Create a category' })
+  @ApiResponse({ status: 201, description: 'Category created successfully' })
+  async createCategory(@Body() data: CreateCategoryDto) {
+    return this.catalogService.createCategory(data);
+  }
+
+  @Get('categories')
+  @ApiOperation({ summary: 'List categories' })
+  @ApiQuery({ name: 'tenantId', required: true })
+  @ApiQuery({ name: 'activeOnly', required: false, enum: ['true', 'false'], example: 'true' })
+  @ApiResponse({ status: 200, description: 'List of categories' })
+  async listCategories(
+    @Query('tenantId') tenantId: string,
+    @Query('activeOnly') activeOnly?: string,
+  ) {
+    return this.catalogService.listCategories(tenantId, activeOnly !== 'false');
+  }
+
+  @Post('products')
+  @ApiOperation({ summary: 'Create a product' })
+  @ApiResponse({ status: 201, description: 'Product created successfully' })
+  async createProduct(@Body() data: CreateProductDto) {
+    return this.catalogService.createProduct(data);
+  }
+
+  @Get('products')
+  @ApiOperation({ summary: 'List products (paginated)' })
+  @ApiQuery({ name: 'tenantId', required: true })
+  @ApiQuery({ name: 'categoryId', required: false })
+  @ApiQuery({ name: 'activeOnly', required: false, enum: ['true', 'false'], example: 'true' })
+  @ApiQuery({ name: 'page', required: false, example: '1' })
+  @ApiQuery({ name: 'limit', required: false, example: '20' })
+  @ApiResponse({ status: 200, description: 'Paginated list of products' })
+  async listProducts(
+    @Query('tenantId') tenantId: string,
+    @Query('categoryId') categoryId?: string,
+    @Query('activeOnly') activeOnly?: string,
+    @Query('page') page?: string,
+    @Query('limit') limit?: string,
+  ) {
+    const currentPage = Math.max(Number(page ?? '1'), 1);
+    const perPage = Math.min(Math.max(Number(limit ?? '20'), 1), 500);
+    const offset = (currentPage - 1) * perPage;
+
+    const [data, total] = await Promise.all([
+      this.catalogService.listProducts({
+        tenantId,
+        categoryId,
+        activeOnly: activeOnly !== 'false',
+        limit: perPage,
+        offset,
+      }),
+      this.catalogService.countProducts({
+        tenantId,
+        categoryId,
+        activeOnly: activeOnly !== 'false',
+      }),
+    ]);
+
+    return { data, meta: { page: currentPage, limit: perPage, total } };
+  }
+
+  @Get('products/:id')
+  @ApiOperation({ summary: 'Get product with variants and modifier groups' })
+  @ApiParam({ name: 'id' })
+  @ApiResponse({ status: 200, description: 'Product details' })
+  @ApiResponse({ status: 404, description: 'Product not found' })
+  async getProduct(@Param('id') id: string) {
+    return this.catalogService.getProduct(id);
+  }
+
+  @Put('products/:id')
+  @ApiOperation({ summary: 'Update product' })
+  @ApiParam({ name: 'id' })
+  @ApiResponse({ status: 200, description: 'Product updated successfully' })
+  async updateProduct(
+    @Param('id') id: string,
+    @Body() data: UpdateProductDto,
+  ) {
+    return this.catalogService.updateProduct(id, data);
+  }
+
+  @Post('products/:id/variants')
+  @ApiOperation({ summary: 'Add a product variant' })
+  @ApiParam({ name: 'id' })
+  @ApiResponse({ status: 201, description: 'Variant created successfully' })
+  async addVariant(
+    @Param('id') id: string,
+    @Body() data: AddVariantDto,
+  ) {
+    return this.catalogService.addVariant(id, data);
+  }
+
+  @Post('modifier-groups')
+  @ApiOperation({ summary: 'Create a modifier group with optional modifiers' })
+  @ApiResponse({ status: 201, description: 'Modifier group created successfully' })
+  async createModifierGroup(@Body() data: CreateModifierGroupDto) {
+    return this.catalogService.createModifierGroup(data);
+  }
+
+  @Post('products/:id/modifier-groups/:groupId')
+  @ApiOperation({ summary: 'Assign a modifier group to a product' })
+  @ApiParam({ name: 'id' })
+  @ApiParam({ name: 'groupId' })
+  @ApiQuery({ name: 'displayOrder', required: false, example: '0' })
+  @ApiResponse({ status: 200, description: 'Modifier group assigned' })
+  async assignModifierGroup(
+    @Param('id') productId: string,
+    @Param('groupId') groupId: string,
+    @Query('displayOrder') displayOrder?: string,
+  ) {
+    const parsed = Number(displayOrder ?? '0');
+    return this.catalogService.assignModifierGroup(productId, groupId, Number.isFinite(parsed) ? parsed : 0);
+  }
+
+  @Post('price-lists')
+  @ApiOperation({ summary: 'Create or update a price list with items' })
+  @ApiResponse({ status: 201, description: 'Price list created/updated successfully' })
+  async upsertPriceList(@Body() data: UpsertPriceListDto) {
+    return this.catalogService.upsertPriceList(data);
+  }
+}

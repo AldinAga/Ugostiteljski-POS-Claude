@@ -1,0 +1,540 @@
+/**
+ * Orders — e2e (integration) spec.
+ *
+ * Exercita PRAVI NestJS app (AppModule) — DI, ValidationPipe, globalni
+ * ErrorFilter i OrderController — ali sa in-memory bazom koja zamenjuje
+ * Drizzle (DRIZZLE_DB / DATABASE_CONNECTION), tako da ne postoji zavisnost
+ * od stvarnog PostgreSQL servera.
+ *
+ * In-memory store implementira Drizzle query-builder interfejs dovoljno da
+ * pokrije sve oblike upita koje OrderService koristi:
+ *   - insert(table).values(x)[.returning()]
+ *   - update(table).set(x).where(cond)[.returning()]
+ *   - select([proj]).from(table).where(cond)[.orderBy().limit().offset()]
+ *   - db.query.<table>.findFirst({ where, with })
+ *   - db.transaction(cb)
+ *
+ * Predikati (eq/and/isNull/inArray) se tumače čitanjem `queryChunks` drizzle
+ * SQL objekta — svaki list ćvor sadrži jednu kolonu i vrednost(e).
+ */
+import { INestApplication, ValidationPipe } from '@nestjs/common';
+import { APP_FILTER } from '@nestjs/core';
+import { Test } from '@nestjs/testing';
+import * as http from 'http';
+import { and, eq } from 'drizzle-orm';
+import * as schema from '../../database/schema';
+import { OrdersModule } from './orders.module';
+import { DatabaseModule, DRIZZLE_DB, DATABASE_CONNECTION } from '../../database/database.module';
+import { ErrorFilter } from '../../common/filters/error.filter';
+
+type Row = Record<string, any>;
+type HTTPRes = { status: number; body: any };
+
+// ---------------------------------------------------------------------------
+// Identifikatori seed-a (stabilni VALIDNI v4 UUID — DTO koristi @IsUUID() čiji
+// je podrazumevani "version" upravo '4', pa ne-v4 vrednosti padaju na validaciji)
+// ---------------------------------------------------------------------------
+const TENANT = '11111111-1111-4111-8111-111111111111';
+const LOCATION = '22222222-2222-4222-8222-222222222222';
+const AREA = '33333333-3333-4333-8333-333333333333';
+const TABLE = '44444444-4444-4444-8444-444444444444';
+const PRODUCT = '55555555-5555-4555-8555-555555555555';
+const VARIANT = '66666666-6666-4666-8666-666666666666';
+const EMPLOYEE = '77777777-7777-4777-8777-777777777777';
+/** Validan v4 UUID koji NIJE u in-memory bazi (za negativne slučajeve). */
+const UNKNOWN = '88888888-8888-4888-8888-888888888888';
+
+// ---------------------------------------------------------------------------
+// Drizzle SQL predikat parser (eq / and / isNull / inArray)
+// ---------------------------------------------------------------------------
+function isStringChunk(c: any): boolean {
+  return !!c && typeof c === 'object' && Array.isArray(c.value);
+}
+function isColumnChunk(c: any): boolean {
+  // Drizzle Column ima getSQL na prototipu, zato se oslanjamo na: name + table,
+  // nema sopstveno `value` (za razliku od Param/StringChunk) i nije SQL (nema queryChunks).
+  return (
+    !!c &&
+    typeof c === 'object' &&
+    typeof c.name === 'string' &&
+    !!c.table &&
+    !('value' in c) &&
+    !Array.isArray(c.queryChunks)
+  );
+}
+function isParamChunk(c: any): boolean {
+  return !!c && typeof c === 'object' && c.constructor?.name === 'Param';
+}
+
+/**
+ * JS ime svojstva za drizzle Column. `col.name` je IME KOLONE u bazi
+ * (npr. `tenant_id`), dok redovi (i rezultat query-ja) koriste camelCase
+ * JS ključ (npr. `tenantId`). Pronalazimo ga kroz tablicu čiji je column član.
+ */
+function jsColumnName(col: any): string {
+  const table = col?.table;
+  if (table && typeof table === 'object') {
+    for (const key of Object.keys(table)) {
+      if (table[key] === col) return key;
+    }
+  }
+  return col?.name;
+}
+
+interface Constraint {
+  col: string;
+  op: 'eq' | 'isNull' | 'in';
+  values: any[];
+}
+
+function collectConstraints(cond: any): Constraint[] {
+  const out: Constraint[] = [];
+  walk(cond);
+  return out;
+
+  function walk(node: any): void {
+    if (!node || !Array.isArray(node.queryChunks)) return;
+    let col: string | null = null;
+    let op: Constraint['op'] = 'eq';
+    const values: any[] = [];
+    for (const chunk of node.queryChunks) {
+      if (Array.isArray(chunk)) {
+        op = 'in';
+        for (const v of chunk) values.push(isParamChunk(v) ? v.value : v);
+      } else if (isColumnChunk(chunk)) {
+        col = jsColumnName(chunk);
+      } else if (isParamChunk(chunk)) {
+        values.push(chunk.value);
+      } else if (chunk && typeof chunk.getSQL === 'function' && chunk.constructor?.name === 'SQL') {
+        walk(chunk);
+      } else if (isStringChunk(chunk)) {
+        const text = chunk.value.join('');
+        if (/is null/i.test(text)) op = 'isNull';
+        else if (/\bin\b/i.test(text)) op = 'in';
+      }
+    }
+    if (col !== null) out.push({ col, op, values });
+  }
+}
+
+function matchRow(row: Row, c: Constraint): boolean {
+  const actual = row[c.col];
+  if (c.op === 'isNull') return actual == null;
+  if (c.op === 'in') return c.values.some((v) => v === actual);
+  return c.values.length > 0 && c.values[0] === actual;
+}
+
+function sqlText(s: any): string {
+  return (s?.queryChunks ?? [])
+    .map((c: any) => (isStringChunk(c) ? c.value.join('') : ''))
+    .join(' ');
+}
+function colOf(s: any): string | null {
+  for (const c of s?.queryChunks ?? []) {
+    if (isColumnChunk(c)) return jsColumnName(c);
+  }
+  return null;
+}
+
+// ---------------------------------------------------------------------------
+// In-memory Drizzle-like store
+// ---------------------------------------------------------------------------
+function createStore() {
+  const data = new Map<any, Row[]>();
+
+  const matching = (table: any, cond: any): Row[] => {
+    const rows = data.get(table) ?? [];
+    if (cond === undefined) return rows.slice();
+    const cs = collectConstraints(cond);
+    return rows.filter((r) => cs.every((c) => matchRow(r, c)));
+  };
+
+  const thenable = (rows: Row[]): any => {
+    const p = Promise.resolve(rows);
+    return {
+      then: p.then.bind(p),
+      catch: p.catch.bind(p),
+      finally: p.finally.bind(p),
+      returning: () => Promise.resolve(rows),
+    };
+  };
+
+  const applySet = (row: Row, fields: Record<string, any>): void => {
+    for (const [k, v] of Object.entries(fields)) {
+      if (v && typeof v === 'object' && typeof (v as any).getSQL === 'function') {
+        // sql`<col> + 1` (bumpRevision) — povećaj trenutnu brojčanu vrednost.
+        row[k] = (Number(row[k]) || 0) + 1;
+      } else {
+        row[k] = v;
+      }
+    }
+  };
+
+  const projectRows = (rows: Row[], projection?: any): Row[] => {
+    if (!projection) return rows;
+    return rows.map(() => {
+      const out: Row = {};
+      for (const [k, v] of Object.entries(projection)) {
+        if (v && typeof v === 'object' && typeof (v as any).getSQL === 'function') {
+          const text = sqlText(v);
+          if (/\bcount\s*\(/i.test(text)) out[k] = rows.length;
+          else if (/MAX\s*\(/i.test(text)) {
+            const col = colOf(v);
+            out[k] = rows.length ? Math.max(...rows.map((x) => Number(x[col ?? ''] ?? 0))) : 0;
+          } else out[k] = 0;
+        } else out[k] = v;
+      }
+      return out;
+    });
+  };
+
+  const selectResult = (table: any, cond: any, projection?: any): any => {
+    const rows = matching(table, cond);
+    const opts: { limit?: number; offset?: number } = {};
+    const resolve = () => {
+      let res = projectRows(rows, projection);
+      const off = opts.offset ?? 0;
+      if (off) res = res.slice(off);
+      if (opts.limit !== undefined) res = res.slice(0, opts.limit);
+      return res;
+    };
+    // `q` je istovremeno thenable i podržava lančanje .orderBy().limit().offset()
+    // (svaki poziv vraća isti `q`, a await koristi konačne opts).
+    const p = Promise.resolve().then(resolve);
+    const q: any = { then: p.then.bind(p), catch: p.catch.bind(p), finally: p.finally.bind(p) };
+    q.limit = (n: number) => {
+      opts.limit = n;
+      return q;
+    };
+    q.offset = (n: number) => {
+      opts.offset = n;
+      return q;
+    };
+    q.orderBy = () => q;
+    return q;
+  };
+
+  const store: any = {
+    // Testni pristup bazama.
+    _seed: (table: any, rows: Row[]) => data.set(table, rows.slice()),
+    _table: (table: any) => data.get(table) ?? [],
+
+    transaction: async (cb: (tx: any) => any) => cb(store),
+
+    insert: (table: any) => ({
+      values: (payload: any) => {
+        const rows = Array.isArray(payload) ? payload : [payload];
+        const list = data.get(table) ?? [];
+        for (const r of rows) list.push({ ...r });
+        data.set(table, list);
+        return thenable(rows);
+      },
+    }),
+
+    update: (table: any) => ({
+      set: (fields: Record<string, any>) => ({
+        where: (cond: any) => {
+          const list = data.get(table) ?? [];
+          const matched = list.filter((r) => collectConstraints(cond).every((c) => matchRow(r, c)));
+          for (const r of matched) applySet(r, fields);
+          return thenable(matched);
+        },
+      }),
+    }),
+
+    select: (projection?: any) => ({
+      from: (table: any) => ({
+        where: (cond: any) => selectResult(table, cond, projection),
+      }),
+    }),
+
+    query: {
+      locations: {
+        findFirst: ({ where }: any) => {
+          const cond = where(schema.locations, { and, eq });
+          return matching(schema.locations, cond)[0];
+        },
+      },
+      products: {
+        findFirst: ({ where }: any) => {
+          const cond = where(schema.products, { and, eq });
+          return matching(schema.products, cond)[0];
+        },
+      },
+      productVariants: {
+        findFirst: ({ where }: any) => {
+          const cond = where(schema.productVariants, { and, eq });
+          return matching(schema.productVariants, cond)[0];
+        },
+      },
+      tables: {
+        findFirst: ({ where, with: withRel }: any) => {
+          const cond = where(schema.tables, { and, eq });
+          const row = matching(schema.tables, cond)[0];
+          if (row && withRel?.area) {
+            const area = (data.get(schema.areas) ?? []).find((a) => a.id === row.areaId);
+            row.area = area ? { ...area } : undefined;
+          }
+          return row;
+        },
+      },
+    },
+  };
+
+  return store;
+}
+
+function seedStore(store: any): void {
+  store._seed(schema.locations, [{ id: LOCATION, tenantId: TENANT, code: 'LOC1' }]);
+  store._seed(schema.areas, [{ id: AREA, locationId: LOCATION, name: 'Sala' }]);
+  store._seed(schema.tables, [{ id: TABLE, areaId: AREA, number: 1, status: 'available' }]);
+  store._seed(schema.products, [{ id: PRODUCT, tenantId: TENANT, name: 'Pica', basePriceMinor: 850 }]);
+  store._seed(schema.productVariants, [{ id: VARIANT, productId: PRODUCT, name: 'Mala', priceDeltaMinor: 0 }]);
+  store._seed(schema.orders, []);
+  store._seed(schema.orderItems, []);
+  store._seed(schema.orderItemModifiers, []);
+  store._seed(schema.orderStatusHistory, []);
+}
+
+// ---------------------------------------------------------------------------
+// HTTP helper (bez supertest zavisnosti)
+// ---------------------------------------------------------------------------
+function httpCall(app: INestApplication, method: string, path: string, body?: unknown): Promise<HTTPRes> {
+  const server = app.getHttpServer();
+  const addr = server.address();
+  const port = typeof addr === 'object' && addr ? addr.port : 3000;
+  return new Promise((resolve, reject) => {
+    const payload = body === undefined ? undefined : JSON.stringify(body);
+    const req = http.request(
+      {
+        host: '127.0.0.1',
+        port,
+        method,
+        path,
+        headers: {
+          'content-type': 'application/json',
+          ...(payload !== undefined ? { 'content-length': Buffer.byteLength(payload) } : {}),
+        },
+      },
+      (res) => {
+        let data = '';
+        res.on('data', (chunk) => (data += chunk));
+        res.on('end', () => {
+          let parsed: any = data;
+          try {
+            parsed = data ? JSON.parse(data) : undefined;
+          } catch {
+            /* ostavi raw tekst */
+          }
+          resolve({ status: res.statusCode ?? 0, body: parsed });
+        });
+      },
+    );
+    req.on('error', reject);
+    if (payload !== undefined) req.write(payload);
+    req.end();
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Spec
+// ---------------------------------------------------------------------------
+describe('Orders — e2e (pravi app + in-memory baza)', () => {
+  let app: INestApplication;
+  let store: any;
+  let orderId: string;
+
+  const BASE = '/api/v1/orders';
+
+  beforeAll(async () => {
+    // Obavezne env vrednosti se postavljaju u test/setup-e2e.ts (pre uvoza AppModule).
+    store = createStore();
+    seedStore(store);
+
+    const moduleRef = await Test.createTestingModule({
+      imports: [DatabaseModule, OrdersModule],
+      providers: [{ provide: APP_FILTER, useClass: ErrorFilter }],
+    })
+      .overrideProvider(DRIZZLE_DB)
+      .useValue(store)
+      .overrideProvider(DATABASE_CONNECTION)
+      .useValue(store)
+      .compile();
+
+    app = moduleRef.createNestApplication();
+    // Identična konfiguracija kao u main.ts (osim CORS/swagger koji nisu od značaja).
+    app.setGlobalPrefix('api/v1');
+    app.useGlobalPipes(
+      new ValidationPipe({
+        whitelist: true,
+        forbidNonWhitelisted: true,
+        transform: true,
+        transformOptions: { enableImplicitConversion: true },
+      }),
+    );
+    await app.init();
+    await app.listen(0);
+  });
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  it('POST /orders — kreira narudžbu sa default vrednostima i beleži istoriju', async () => {
+    const res = await httpCall(app, 'POST', BASE, {
+      tenantId: TENANT,
+      locationId: LOCATION,
+      tableId: TABLE,
+      employeeId: EMPLOYEE,
+      guestCount: 2,
+    });
+
+    expect(res.status).toBe(201);
+    expect(res.body).toMatchObject({
+      tenantId: TENANT,
+      locationId: LOCATION,
+      tableId: TABLE,
+      status: 'open',
+      type: 'dine_in',
+      guestCount: 2,
+      currency: 'RSD',
+      orderNumber: 1,
+      totalMinor: 0,
+      paidMinor: 0,
+      revision: 1,
+    });
+
+    orderId = res.body.id;
+
+    // Istorija statusa sadrži (null → open).
+    const history = store._table(schema.orderStatusHistory);
+    expect(history).toHaveLength(1);
+    expect(history[0]).toMatchObject({ orderId, fromStatus: null, toStatus: 'open' });
+
+    // Sto označen zauzetim.
+    const table = store._table(schema.tables).find((t: Row) => t.id === TABLE);
+    expect(table.status).toBe('occupied');
+  });
+
+  it('POST /orders — sekvencijalno dodeljuje orderNumber (2. narudžba → 2)', async () => {
+    const res = await httpCall(app, 'POST', BASE, {
+      tenantId: TENANT,
+      locationId: LOCATION,
+    });
+    expect(res.status).toBe(201);
+    expect(res.body.orderNumber).toBe(2);
+  });
+
+  it('POST /orders — odbija lokaciju koja ne pripada tenantu (400)', async () => {
+    const res = await httpCall(app, 'POST', BASE, {
+      tenantId: TENANT,
+      locationId: UNKNOWN,
+    });
+    expect(res.status).toBe(400);
+    expect(res.body.statusCode).toBe(400);
+  });
+
+  it('POST /orders — validacija tela: nedostaje locationId → 400', async () => {
+    const res = await httpCall(app, 'POST', BASE, { tenantId: TENANT });
+    expect(res.status).toBe(400);
+  });
+
+  it('POST /orders — validacija tela: nevalidan UUID tenantId → 400', async () => {
+    const res = await httpCall(app, 'POST', BASE, { tenantId: 'nije-uuid', locationId: LOCATION });
+    expect(res.status).toBe(400);
+  });
+
+  it('GET /orders/:id — vraća detalj narudžbe sa stavkama', async () => {
+    const res = await httpCall(app, 'GET', `${BASE}/${orderId}`);
+    expect(res.status).toBe(200);
+    expect(res.body.id).toBe(orderId);
+    expect(res.body.items).toEqual([]);
+  });
+
+  it('GET /orders/:id — nepostojeća narudžba → 404 (ErrorFilter envelope)', async () => {
+    const res = await httpCall(app, 'GET', `${BASE}/${UNKNOWN}`);
+    expect(res.status).toBe(404);
+    expect(res.body).toMatchObject({ statusCode: 404 });
+    expect(res.body.path).toContain('/orders/');
+  });
+
+  it('GET /orders?locationId= — lista narudžbi za lokaciju', async () => {
+    const res = await httpCall(app, 'GET', `${BASE}?locationId=${LOCATION}`);
+    expect(res.status).toBe(200);
+    expect(Array.isArray(res.body)).toBe(true);
+    expect(res.body.length).toBe(2);
+    expect(res.body.map((o: Row) => o.orderNumber)).toEqual([1, 2]);
+  });
+
+  it('POST /orders/:id/items — dodaje stavku i prebrojava total (sa porezom)', async () => {
+    const res = await httpCall(app, 'POST', `${BASE}/${orderId}/items`, {
+      productId: PRODUCT,
+      productName: 'Pica Margarita',
+      quantity: 2,
+      unitPriceMinor: 850,
+      taxRateBps: 1000, // 10%
+      employeeId: EMPLOYEE,
+    });
+
+    expect(res.status).toBe(201);
+    expect(res.body.items).toHaveLength(1);
+    const item = res.body.items[0];
+    expect(item).toMatchObject({ productName: 'Pica Margarita', quantity: 2, status: 'pending', course: 1 });
+    // subtotal = 1700, tax = 170, total = 1870
+    expect(res.body.subtotalMinor).toBe(1700);
+    expect(res.body.taxMinor).toBe(170);
+    expect(res.body.totalMinor).toBe(1870);
+    expect(res.body.revision).toBe(2);
+  });
+
+  it('POST /orders/:id/send-to-kitchen — otvorenu narudžbu prebacuje u sent i stavke u sent', async () => {
+    const res = await httpCall(app, 'POST', `${BASE}/${orderId}/send-to-kitchen`, {
+      employeeId: EMPLOYEE,
+    });
+
+    // POST ruta → NestJS podrazumevano vraća 201 (kontroler nema @HttpCode(200)).
+    expect(res.status).toBe(201);
+    expect(res.body.status).toBe('sent');
+    expect(res.body.items.every((i: Row) => i.status === 'sent')).toBe(true);
+  });
+
+  it('PATCH /orders/:id/tip — ažurira napojnicu i uračunava je u total', async () => {
+    const res = await httpCall(app, 'PATCH', `${BASE}/${orderId}/tip`, { tipMinor: 500 });
+    expect(res.status).toBe(200);
+    expect(res.body.tipMinor).toBe(500);
+    expect(res.body.totalMinor).toBe(1870 + 500); // total + napojnica
+  });
+
+  it('PATCH /orders/:id/tip — negativna napojnica → 400 (validation)', async () => {
+    const res = await httpCall(app, 'PATCH', `${BASE}/${orderId}/tip`, { tipMinor: -1 });
+    expect(res.status).toBe(400);
+  });
+
+  it('PATCH /orders/:id/status — zatvara narudžbu i oslobađa sto', async () => {
+    const res = await httpCall(app, 'PATCH', `${BASE}/${orderId}/status`, {
+      status: 'closed',
+      employeeId: EMPLOYEE,
+      note: 'Račun plaćen',
+    });
+    expect(res.status).toBe(200);
+    expect(res.body.status).toBe('closed');
+    expect(res.body.closedAt).toBeDefined();
+
+    const table = store._table(schema.tables).find((t: Row) => t.id === TABLE);
+    expect(table.status).toBe('available');
+  });
+
+  it('PATCH /orders/:id/status — nedozvoljen prelaz (closed → cancelled) → 400', async () => {
+    const res = await httpCall(app, 'PATCH', `${BASE}/${orderId}/status`, { status: 'cancelled' });
+    expect(res.status).toBe(400);
+  });
+
+  it('POST /orders/:id/items — zatvorena narudžba ne prihvata nove stavke → 400', async () => {
+    const res = await httpCall(app, 'POST', `${BASE}/${orderId}/items`, {
+      productName: 'Kafa',
+      quantity: 1,
+      unitPriceMinor: 100,
+    });
+    expect(res.status).toBe(400);
+  });
+});

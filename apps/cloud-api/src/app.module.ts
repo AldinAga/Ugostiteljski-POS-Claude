@@ -1,0 +1,64 @@
+import { Module } from '@nestjs/common';
+import { ConfigModule } from '@nestjs/config';
+import { APP_FILTER, APP_GUARD } from '@nestjs/core';
+import { parseConfig, AppConfig } from './config';
+import { DatabaseModule } from './database/database.module';
+import { HealthModule } from './modules/health/health.module';
+import { AuthModule } from './modules/auth/auth.module';
+import { TenantModule } from './modules/tenant/tenant.module';
+import { AuditModule } from './modules/audit/audit.module';
+import { SubscriptionModule } from './modules/subscription/subscription.module';
+import { CatalogModule } from './modules/catalog/catalog.module';
+import { OrdersModule } from './modules/orders/orders.module';
+import { PaymentsModule } from './modules/payments/payments.module';
+import { KdsModule } from './modules/kds/kds.module';
+import { InventoryModule } from './modules/inventory/inventory.module';
+import { CorrelationIdMiddleware } from './common/middleware/correlation-id.middleware';
+import { RequestLoggingMiddleware } from './common/middleware/request-logging.middleware';
+import { ErrorFilter } from './common/filters/error.filter';
+import { TenancyGuard } from './common/guards/tenancy.guard';
+
+@Module({
+  imports: [
+    // Configuration
+    ConfigModule.forRoot({
+      isGlobal: true,
+      validate: (env): AppConfig => parseConfig(env as any),
+      envFilePath: ['.env.local', '.env'],
+    }),
+
+    // Database
+    DatabaseModule,
+
+    // Feature modules
+    HealthModule,
+    AuthModule,
+    TenantModule,
+    AuditModule,
+    SubscriptionModule,
+    CatalogModule,
+    OrdersModule,
+    PaymentsModule,
+    KdsModule,
+    InventoryModule,
+  ],
+  providers: [
+    // Global error filter
+    {
+      provide: APP_FILTER,
+      useClass: ErrorFilter,
+    },
+    // Global tenancy guard
+    {
+      provide: APP_GUARD,
+      useClass: TenancyGuard,
+    },
+  ],
+})
+export class AppModule {
+  configure(consumer: any) {
+    consumer
+      .apply(CorrelationIdMiddleware, RequestLoggingMiddleware)
+      .forRoutes('*');
+  }
+}

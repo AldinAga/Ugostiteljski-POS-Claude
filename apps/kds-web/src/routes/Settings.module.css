@@ -1,0 +1,129 @@
+.settings {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-lg);
+  max-width: 720px;
+  padding: var(--spacing-lg);
+}
+
+.title {
+  font-size: var(--font-size-3xl);
+  margin: 0 0 var(--spacing-sm);
+  color: var(--color-text-primary);
+}
+
+.card {
+  background: var(--color-bg-card);
+  border-radius: 1rem;
+  border: 2px solid var(--color-bg-highlight);
+  padding: var(--spacing-lg);
+}
+
+.cardTitle {
+  font-size: var(--font-size-lg);
+  margin: 0 0 var(--spacing-md);
+  color: var(--color-text-secondary);
+}
+
+.cardBody {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-md);
+}
+
+.toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-md);
+  width: 100%;
+  padding: var(--spacing-md);
+  background: var(--color-bg-secondary);
+  border: 2px solid var(--color-bg-highlight);
+  border-radius: 0.75rem;
+  color: var(--color-text-primary);
+}
+
+.toggleLabel {
+  font-size: var(--font-size-md);
+  text-align: left;
+}
+
+.toggleTrack {
+  position: relative;
+  width: 72px;
+  height: 40px;
+  background: var(--color-text-muted);
+  border-radius: 20px;
+  transition: background-color var(--transition-normal);
+  flex-shrink: 0;
+}
+
+.toggleThumb {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  width: 32px;
+  height: 32px;
+  background: #fff;
+  border-radius: 50%;
+  transition: transform var(--transition-normal);
+}
+
+.toggleOn .toggleTrack {
+  background: var(--color-ready);
+}
+
+.toggleOn .toggleThumb {
+  transform: translateX(32px);
+}
+
+.fullscreenBtn,
+.resetBtn {
+  padding: var(--spacing-md) var(--spacing-xl);
+  font-size: var(--font-size-md);
+  font-weight: 600;
+  border-radius: 0.75rem;
+}
+
+.fullscreenBtn {
+  background: var(--color-in-progress);
+  color: #fff;
+  border: none;
+}
+
+.resetBtn {
+  background: var(--color-bg-secondary);
+  color: var(--color-urgent);
+  border: 2px solid var(--color-urgent);
+  align-self: flex-start;
+}
+
+.fieldLabel {
+  font-size: var(--font-size-sm);
+  color: var(--color-text-secondary);
+}
+
+.numberInput,
+.textInput {
+  width: 100%;
+  padding: var(--spacing-md);
+  font-size: var(--font-size-md);
+  background: var(--color-bg-secondary);
+  border: 2px solid var(--color-bg-highlight);
+  border-radius: 0.75rem;
+  color: var(--color-text-primary);
+  outline: none;
+}
+
+.hint {
+  font-size: var(--font-size-sm);
+  color: var(--color-text-muted);
+  margin: 0;
+}
+
+.hint code {
+  background: var(--color-bg-highlight);
+  padding: 2px 6px;
+  border-radius: 0.4rem;
+}

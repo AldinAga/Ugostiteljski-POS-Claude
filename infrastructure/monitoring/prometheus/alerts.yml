@@ -1,0 +1,107 @@
+##############################################################################
+# Ugostiteljski POS - Alerting Rules (basics)
+##############################################################################
+
+groups:
+  # ── Service availability ────────────────────────────────────────────────
+  - name: availability
+    rules:
+      - alert: ServiceDown
+        expr: up{system="ugpos"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Service {{ $labels.job }} is down"
+          description: "{{ $labels.job }} has not reported metrics for 1 minute."
+
+  # ── Latency ─────────────────────────────────────────────────────────────
+  - name: latency
+    rules:
+      - alert: HighRequestLatency
+        expr: |
+          histogram_quantile(
+            0.95,
+            sum(rate(http_request_duration_seconds_bucket[5m])) by (le, service)
+          ) > 1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High p95 latency on {{ $labels.service }}"
+          description: "p95 latency is {{ $value }}s, above 1s for 5m."
+
+  # ── Errors ──────────────────────────────────────────────────────────────
+  - name: errors
+    rules:
+      - alert: HighErrorRate
+        expr: |
+          (
+            sum(rate(http_requests_total{status=~"5.."}[5m])) by (service)
+            /
+            clamp_min(sum(rate(http_requests_total[5m])) by (service), 1)
+          ) * 100 > 5
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High error rate on {{ $labels.service }}"
+          description: "Error rate is {{ $value }}%, above 5% for 5m."
+
+  # ── Capacity / saturation ───────────────────────────────────────────────
+  - name: saturation
+    rules:
+      - alert: HighCPUUsage
+        expr: |
+          avg(rate(container_cpu_usage_seconds_total{name!=""}[5m]))
+          * 100 > 85
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High CPU on {{ $labels.name }}"
+          description: "CPU above 85% for 10 minutes."
+
+      - alert: DiskSpaceLow
+        expr: |
+          (1 - (node_filesystem_avail_bytes / node_filesystem_size_bytes))
+          * 100 > 85
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Disk space low on {{ $labels.instance }}"
+          description: "Filesystem {{ $labels.mountpoint }} above 85%."
+
+  # ── Database ────────────────────────────────────────────────────────────
+  - name: database
+    rules:
+      - alert: PostgresConnectionsExhausted
+        expr: pg_stat_database_numbackends > 90
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High Postgres connections"
+          description: "{{ $value }} connections on {{ $labels.datname }}."
+
+      - alert: RedisMemoryHigh
+        expr: redis_memory_used_bytes / redis_memory_max_bytes > 0.9
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Redis memory high"
+          description: "Redis using {{ $value | humanizePercentage }} of max memory."
+
+  # ── Health checks ───────────────────────────────────────────────────────
+  - name: health
+    rules:
+      - alert: HealthCheckFailing
+        expr: ugpos_health_status == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Health check failing on {{ $labels.service }}"
+          description: "{{ $labels.service }} health check failing for 2m."

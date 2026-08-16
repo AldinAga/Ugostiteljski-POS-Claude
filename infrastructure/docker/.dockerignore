@@ -1,0 +1,42 @@
+# Dependencies
+node_modules
+.pnp
+.pnp.js
+
+# Build output
+dist
+.next
+out
+
+# Environment and secrets
+.env
+.env.*
+!.env.example
+
+# IDE
+.vscode
+.idea
+*.swp
+*.swo
+
+# Git
+.git
+.gitignore
+
+# Testing
+coverage
+.nyc_output
+*.test.*
+*.spec.*
+__tests__
+
+# Documentation
+*.md
+LICENSE
+
+# Infrastructure (prevent recursive copying)
+infrastructure
+
+# OS files
+.DS_Store
+Thumbs.db

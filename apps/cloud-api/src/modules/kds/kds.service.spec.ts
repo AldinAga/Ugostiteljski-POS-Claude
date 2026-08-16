@@ -1,0 +1,408 @@
+import { KdsService } from './kds.service';
+import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
+import * as schema from '../../database/schema';
+
+type Row = Record<string, any>;
+
+function q(rows: Row[]) {
+  const promise = Promise.resolve(rows);
+  const result: any = {
+    limit: jest.fn(() => q(rows)),
+    offset: jest.fn(() => q(rows)),
+    orderBy: jest.fn(() => q(rows)),
+    then: promise.then.bind(promise),
+    catch: promise.catch.bind(promise),
+  };
+  return result;
+}
+
+function makeStationRow(overrides: Partial<any> = {}) {
+  return {
+    id: 'station-1',
+    tenantId: 't1',
+    locationId: 'loc-1',
+    code: 'Kitchen',
+    name: 'Kuhinja',
+    displayOrder: 1,
+    settings: {},
+    isActive: true,
+    ...overrides,
+  };
+}
+
+function makeOrderRow(overrides: Partial<any> = {}) {
+  return {
+    id: 'order-1',
+    tenantId: 't1',
+    locationId: 'loc-1',
+    tableId: 'table-1',
+    orderNumber: 3,
+    status: 'sent',
+    type: 'dine_in',
+    guestCount: 4,
+    revision: 1,
+    openedAt: new Date(),
+    ...overrides,
+  };
+}
+
+function makeItemRow(overrides: Partial<any> = {}) {
+  return {
+    id: 'item-1',
+    orderId: 'order-1',
+    productName: 'Pica Margarita',
+    variantName: null,
+    quantity: 1,
+    status: 'sent',
+    kitchenStation: 'Kitchen',
+    note: null,
+    course: 1,
+    displayOrder: 1,
+    sentAt: new Date(),
+    createdAt: new Date(),
+    ...overrides,
+  };
+}
+
+/** Board mock: db.query.orders.findMany vraća narudžbe sa nested items/table/area. */
+function makeBoardOrders(rows: any[]) {
+  return jest.fn().mockResolvedValue(rows);
+}
+
+function makeDb(overrides: Partial<any> = {}) {
+  const db: any = {
+    select: jest.fn(() => ({
+      from: jest.fn((table: any) => {
+        const rows = overrides.selectRows?.(table) ?? [];
+        const p = Promise.resolve(rows);
+        const chain: any = {
+          then: p.then.bind(p),
+          catch: p.catch.bind(p),
+          finally: p.finally.bind(p),
+          innerJoin: jest.fn(() => chain),
+          where: jest.fn(() => chain),
+          orderBy: jest.fn(() => chain),
+          limit: jest.fn(() => chain),
+          offset: jest.fn(() => chain),
+        };
+        return chain;
+      }),
+    })),
+    insert: jest.fn(() => ({ values: jest.fn(() => ({ returning: jest.fn().mockResolvedValue([]) })) })),
+    update: jest.fn(() => ({
+      set: jest.fn(() => ({ where: jest.fn(() => ({ returning: jest.fn().mockResolvedValue([]) })) })),
+    })),
+    transaction: jest.fn(),
+    query: {
+      locations: { findFirst: jest.fn().mockResolvedValue({ id: 'loc-1', tenantId: 't1' }) },
+      orders: { findMany: jest.fn().mockResolvedValue([]) },
+    },
+    ...overrides,
+  };
+  return db;
+}
+
+describe('KdsService', () => {
+  let db: any;
+  let service: KdsService;
+
+  describe('listStations', () => {
+    it('primenjuje filter lokacije i aktivnosti', async () => {
+      const rows = [makeStationRow()];
+      db = makeDb({ selectRows: (table: any) => (table === schema.kitchenStations ? rows : []) });
+      service = new KdsService(db);
+
+      const result = await service.listStations('loc-1', 't1');
+      expect(result).toEqual(rows);
+    });
+  });
+
+  describe('createStation', () => {
+    it('kreira stanicu uz validaciju lokacije', async () => {
+      const row = makeStationRow();
+      db = makeDb();
+      db.insert.mockReturnValue({ values: jest.fn(() => ({ returning: jest.fn().mockResolvedValue([row]) })) });
+      service = new KdsService(db);
+
+      const created = await service.createStation({ tenantId: 't1', locationId: 'loc-1', code: 'Kitchen', name: 'Kuhinja' });
+      expect(created).toEqual(row);
+      expect(db.query.locations.findFirst).toHaveBeenCalled();
+    });
+
+    it('odbija lokaciju koja ne pripada tenantu', async () => {
+      db = makeDb();
+      db.query.locations.findFirst.mockResolvedValue(undefined);
+      service = new KdsService(db);
+      await expect(
+        service.createStation({ tenantId: 't1', locationId: 'loc-outside', code: 'X', name: 'X' }),
+      ).rejects.toBeInstanceOf(BadRequestException);
+    });
+
+    it('mapira dupli kod na ConflictException (unique violation)', async () => {
+      db = makeDb();
+      db.insert.mockReturnValue({
+        values: jest.fn(() => ({ returning: jest.fn().mockRejectedValue({ code: '23505' }) })),
+      });
+      service = new KdsService(db);
+      await expect(
+        service.createStation({ tenantId: 't1', locationId: 'loc-1', code: 'Kitchen', name: 'Kuhinja' }),
+      ).rejects.toBeInstanceOf(ConflictException);
+    });
+  });
+
+  describe('findStation', () => {
+    it('baca NotFoundException kada stanica ne postoji', async () => {
+      db = makeDb({ selectRows: () => [] });
+      service = new KdsService(db);
+      await expect(service.findStation('nema')).rejects.toBeInstanceOf(NotFoundException);
+    });
+
+    it('vraca stanicu kada postoji', async () => {
+      const row = makeStationRow();
+      db = makeDb({ selectRows: (table: any) => (table === schema.kitchenStations ? [row] : []) });
+      service = new KdsService(db);
+      await expect(service.findStation('station-1')).resolves.toEqual(row);
+    });
+  });
+
+  describe('updateStation', () => {
+    it('azurira samo prosleđena polja', async () => {
+      const row = makeStationRow({ name: 'Nova kuhinja' });
+      db = makeDb({ selectRows: (table: any) => (table === schema.kitchenStations ? [row] : []) });
+      db.update.mockReturnValue({
+        set: jest.fn(() => ({ where: jest.fn(() => ({ returning: jest.fn().mockResolvedValue([row]) })) })),
+      });
+      service = new KdsService(db);
+
+      const result = await service.updateStation('station-1', { name: 'Nova kuhinja' });
+      expect(result.name).toBe('Nova kuhinja');
+    });
+
+    it('baca NotFoundException za nepoznatu stanicu', async () => {
+      db = makeDb({ selectRows: () => [] });
+      service = new KdsService(db);
+      await expect(service.updateStation('nema', { name: 'X' })).rejects.toBeInstanceOf(NotFoundException);
+    });
+  });
+
+  describe('getBoard', () => {
+    it('odbija stanicu koja ne pripada lokaciji', async () => {
+      const row = makeStationRow({ locationId: 'other-loc' });
+      db = makeDb({ selectRows: (table: any) => (table === schema.kitchenStations ? [row] : []) });
+      service = new KdsService(db);
+      await expect(service.getBoard({ locationId: 'loc-1', stationId: 'station-1' })).rejects.toBeInstanceOf(
+        BadRequestException,
+      );
+    });
+
+    it('vraca samo narudžbe sa aktivnim stavkama na stanici', async () => {
+      const row = makeStationRow();
+      const boardOrders = [
+        {
+          ...makeOrderRow(),
+          table: { name: 'Sto 3', number: 3 },
+          area: { name: 'Sala' },
+          items: [
+            {
+              id: 'item-1',
+              productName: 'Pica Margarita',
+              quantity: 1,
+              status: 'sent',
+              kitchenStation: 'Kitchen',
+              course: 1,
+              displayOrder: 1,
+              sentAt: new Date(),
+              createdAt: new Date(),
+              modifiers: [{ id: 'm1', name: 'Extra kačkavalj', quantity: 1, priceDeltaMinor: 15000 }],
+            },
+          ],
+        },
+        { ...makeOrderRow({ id: 'order-2', items: [] }) }, // nema stavki na stanici → isključi
+      ];
+      db = makeDb({ selectRows: (table: any) => (table === schema.kitchenStations ? [row] : []) });
+      db.query.orders.findMany = makeBoardOrders(boardOrders);
+      service = new KdsService(db);
+
+      const board = await service.getBoard({ locationId: 'loc-1', stationId: 'station-1', tenantId: 't1' });
+      expect(board.station.code).toBe('Kitchen');
+      expect(board.orders).toHaveLength(1);
+      expect(board.orders[0].orderId).toBe('order-1');
+      expect(board.orders[0].tableName).toBe('Sto 3');
+      expect(board.orders[0].areaName).toBe('Sala');
+      expect(board.orders[0].items[0].modifiers[0].name).toBe('Extra kačkavalj');
+      expect(typeof board.orders[0].elapsedSeconds).toBe('number');
+    });
+  });
+
+  describe('bumpItem', () => {
+    function makeTx(itemStatus = 'sent', order: Row = makeOrderRow()) {
+      const tx: any = {
+        orderRow: order,
+        select: jest.fn(() => ({
+          from: jest.fn((table: any) => {
+            const rows =
+              table === schema.orders ? [order] : table === schema.orderItems ? [{ id: 'item-1', status: itemStatus }] : [];
+            return { where: jest.fn(() => q(rows)), limit: jest.fn(() => q(rows)) };
+          }),
+        })),
+        update: jest.fn(() => ({
+          set: jest.fn(() => ({ where: jest.fn(() => ({ returning: jest.fn().mockResolvedValue([{ id: 'order-1' }]) })) })),
+        })),
+        insert: jest.fn(() => ({ values: jest.fn().mockResolvedValue(undefined) })),
+      };
+      return tx;
+    }
+
+    it('bump sent → ready unutar transakcije i beleži istoriju', async () => {
+      const tx = makeTx('sent');
+      db = makeDb();
+      db.transaction.mockImplementation(async (cb: any) => cb(tx));
+      service = new KdsService(db);
+
+      const result = await service.bumpItem('item-1', { orderId: 'order-1', toStatus: 'ready' });
+      expect(db.transaction).toHaveBeenCalledTimes(1);
+      expect(tx.update).toHaveBeenCalledWith(schema.orderItems);
+      expect(tx.insert).toHaveBeenCalledWith(schema.orderStatusHistory);
+      expect(result).toMatchObject({ id: 'order-1' });
+    });
+
+    it('odbija nedozvoljen prelazak (ready → preparing)', async () => {
+      const tx = makeTx('ready');
+      db = makeDb();
+      db.transaction.mockImplementation(async (cb: any) => cb(tx));
+      service = new KdsService(db);
+      await expect(service.bumpItem('item-1', { orderId: 'order-1', toStatus: 'preparing' })).rejects.toBeInstanceOf(
+        BadRequestException,
+      );
+    });
+
+    it('odbija bump na zatvorenoj narudžbi', async () => {
+      const tx = makeTx('sent', makeOrderRow({ status: 'closed' }));
+      db = makeDb();
+      db.transaction.mockImplementation(async (cb: any) => cb(tx));
+      service = new KdsService(db);
+      await expect(service.bumpItem('item-1', { orderId: 'order-1', toStatus: 'ready' })).rejects.toBeInstanceOf(
+        BadRequestException,
+      );
+    });
+
+    it('baca ConflictException kada je narudžba zastarela (expectedRevision)', async () => {
+      const tx = makeTx('sent', makeOrderRow({ revision: 5 }));
+      db = makeDb();
+      db.transaction.mockImplementation(async (cb: any) => cb(tx));
+      service = new KdsService(db);
+      await expect(
+        service.bumpItem('item-1', { orderId: 'order-1', toStatus: 'ready', expectedRevision: 4 }),
+      ).rejects.toBeInstanceOf(ConflictException);
+    });
+
+    it('ne vraća narudžbu drugog tenanta (tenant scoping)', async () => {
+      const tx = makeTx('sent', makeOrderRow({ tenantId: 't2' }));
+      db = makeDb();
+      db.transaction.mockImplementation(async (cb: any) => cb(tx));
+      service = new KdsService(db);
+      await expect(service.bumpItem('item-1', { orderId: 'order-1', toStatus: 'ready' }, 't1')).rejects.toBeInstanceOf(
+        NotFoundException,
+      );
+    });
+
+    it('baca NotFoundException kada stavka ne postoji', async () => {
+      const tx = makeTx('sent');
+      tx.select = jest.fn(() => ({
+        from: jest.fn((table: any) => {
+          const rows = table === schema.orders ? [tx.orderRow] : [];
+          return { where: jest.fn(() => q(rows)), limit: jest.fn(() => q(rows)) };
+        }),
+      }));
+      db = makeDb();
+      db.transaction.mockImplementation(async (cb: any) => cb(tx));
+      service = new KdsService(db);
+      await expect(service.bumpItem('item-missing', { orderId: 'order-1', toStatus: 'ready' })).rejects.toBeInstanceOf(
+        NotFoundException,
+      );
+    });
+
+    it('idempotentno: stavka već u ciljnom statusu → ništa se ne menja', async () => {
+      const tx = makeTx('ready');
+      db = makeDb();
+      db.transaction.mockImplementation(async (cb: any) => cb(tx));
+      service = new KdsService(db);
+
+      const result = await service.bumpItem('item-1', { orderId: 'order-1', toStatus: 'ready' });
+      expect(result).toMatchObject({ id: 'order-1' });
+      expect(tx.update).not.toHaveBeenCalled();
+      expect(tx.insert).not.toHaveBeenCalled();
+    });
+
+    it('baca ConflictException kada optimistička revizija ne matira u bumpRevision', async () => {
+      const tx = makeTx('sent');
+      // bumpRevision: update(...).set(...).where(...).returning() → prazno
+      tx.update = jest.fn(() => ({
+        set: jest.fn(() => ({ where: jest.fn(() => ({ returning: jest.fn().mockResolvedValue([]) })) })),
+      }));
+      db = makeDb();
+      db.transaction.mockImplementation(async (cb: any) => cb(tx));
+      service = new KdsService(db);
+
+      await expect(
+        service.bumpItem('item-1', { orderId: 'order-1', toStatus: 'ready', expectedRevision: 1 }),
+      ).rejects.toBeInstanceOf(ConflictException);
+    });
+  });
+
+  describe('listItems', () => {
+    function makeListDb(rows: Row[], overrides: Partial<any> = {}) {
+      db = makeDb({ selectRows: (table: any) => (table === schema.orderItems ? rows : []), ...overrides });
+      service = new KdsService(db);
+      return db;
+    }
+
+    /** Lanci dobijeni iz POSLEDNJEG service poziva (preko select().from()). */
+    function lastChain() {
+      const from = db.select.mock.results.at(-1).value.from;
+      return from.mock.results.at(-1).value;
+    }
+
+    it('filtrira po lokaciji i stanici, povezuje sa narudžbom (innerJoin)', async () => {
+      const rows = [makeItemRow()];
+      makeListDb(rows);
+
+      const result = await service.listItems({ locationId: 'loc-1', kitchenStation: 'Kitchen' });
+      expect(result).toEqual(rows);
+
+      const from = db.select.mock.results[0].value.from;
+      expect(from).toHaveBeenCalledWith(schema.orderItems);
+      const chain = from.mock.results[0].value;
+      expect(chain.innerJoin).toHaveBeenCalledWith(schema.orders, expect.anything());
+    });
+
+    it('poziva select sa innerJoin i filtrom lokacije', async () => {
+      makeListDb([makeItemRow({ status: 'preparing' })]);
+
+      await service.listItems({ locationId: 'loc-1', status: 'preparing', orderId: 'order-1', tenantId: 't1' });
+      expect(db.select).toHaveBeenCalledTimes(1);
+      const chain = lastChain();
+      expect(chain.where).toHaveBeenCalled();
+      expect(chain.innerJoin).toHaveBeenCalled();
+    });
+
+    it('klemuje limit na [1, 1000] i offset na >= 0', async () => {
+      makeListDb([makeItemRow()]);
+
+      await service.listItems({ locationId: 'loc-1', limit: 9999, offset: -5 });
+      let chain = lastChain();
+      expect(chain.limit).toHaveBeenLastCalledWith(1000);
+      expect(chain.offset).toHaveBeenLastCalledWith(0);
+
+      await service.listItems({ locationId: 'loc-1', limit: 0 });
+      chain = lastChain();
+      expect(chain.limit).toHaveBeenLastCalledWith(1);
+    });
+
+    it('koristi podrazumevani limit 200 kada limit nije prosleđen', async () => {
+      makeListDb([makeItemRow()]);
+      await service.listItems({ locationId: 'loc-1' });
+      expect(lastChain().limit).toHaveBeenCalledWith(200);
+    });
+  });
+});

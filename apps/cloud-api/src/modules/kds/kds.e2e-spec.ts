@@ -1,0 +1,622 @@
+/**
+ * KDS — e2e (integration) spec.
+ *
+ * Exercita PRAVI NestJS app (KdsModule) — DI, ValidationPipe, globalni
+ * ErrorFilter i KdsController — ali sa in-memory bazom koja zamenjuje Drizzle
+ * (DRIZZLE_DB / DATABASE_CONNECTION), tako da ne postoji zavisnost od stvarnog
+ * PostgreSQL servera.
+ *
+ * In-memory store implementira Drizzle query-builder interfejs dovoljno da
+ * pokrije sve oblike upita koje KdsService koristi:
+ *   - insert(table).values(x)[.returning()]
+ *   - update(table).set(x).where(cond)[.returning()]
+ *   - select().from(table).where(cond)[.orderBy().limit().offset()]
+ *   - db.transaction(cb)
+ *   - db.query.locations.findFirst(...)  (assertLocationBelongsToTenant)
+ *   - db.query.orders.findMany(...)      (getBoard — mockovan po testu)
+ *
+ * Predikati (eq/and) se tumače čitanjem `queryChunks` drizzle SQL objekta.
+ */
+import { INestApplication, ValidationPipe } from '@nestjs/common';
+import { APP_FILTER } from '@nestjs/core';
+import { Test } from '@nestjs/testing';
+import * as http from 'http';
+import * as schema from '../../database/schema';
+import { KdsModule } from './kds.module';
+import { DatabaseModule, DRIZZLE_DB, DATABASE_CONNECTION } from '../../database/database.module';
+import { ErrorFilter } from '../../common/filters/error.filter';
+
+type Row = Record<string, any>;
+type HTTPRes = { status: number; body: any };
+
+// ---------------------------------------------------------------------------
+// Identifikatori seed-a (validni v4 UUID — DTO koristi @IsUUID())
+// ---------------------------------------------------------------------------
+const TENANT = '11111111-1111-4111-8111-111111111111';
+const OTHER_TENANT = '22222222-2222-4222-8222-222222222222';
+const LOCATION = '33333333-3333-4333-8333-333333333333';
+const OTHER_LOCATION = '44444444-4444-4444-8444-444444444444';
+const AREA = '55555555-5555-4555-8555-555555555555';
+const TABLE = '66666666-6666-4666-8666-666666666666';
+const EMPLOYEE = '77777777-7777-4777-8777-777777777777';
+const STATION = '88888888-8888-4888-8888-888888888888';
+const STATION_OTHER_LOC = '99999999-9999-4999-8999-999999999999';
+const ORDER_SENT = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+const ORDER_IN_PROGRESS = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+const ORDER_CLOSED = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+const ORDER_OTHER_TENANT = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+const ITEM_SENT = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
+const ITEM_PREPARING = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
+const ITEM_READY = '10101010-1010-4010-8010-101010101010';
+const MODIFIER = '12121212-1212-4122-8212-121212121212';
+const UNKNOWN = '13131313-1313-4133-8313-131313131313';
+
+// ---------------------------------------------------------------------------
+// Drizzle SQL predikat parser (eq / and / in)
+// ---------------------------------------------------------------------------
+function isStringChunk(c: any): boolean {
+  return !!c && typeof c === 'object' && Array.isArray(c.value);
+}
+function isColumnChunk(c: any): boolean {
+  return (
+    !!c && typeof c === 'object' && typeof c.name === 'string' && !!c.table && !('value' in c) && !Array.isArray(c.queryChunks)
+  );
+}
+function isParamChunk(c: any): boolean {
+  return !!c && typeof c === 'object' && c.constructor?.name === 'Param';
+}
+
+function jsColumnName(col: any): string {
+  const table = col?.table;
+  if (table && typeof table === 'object') {
+    for (const key of Object.keys(table)) {
+      if (table[key] === col) return key;
+    }
+  }
+  return col?.name;
+}
+
+interface Constraint {
+  col: string;
+  op: 'eq' | 'isNull' | 'in';
+  values: any[];
+}
+
+function collectConstraints(cond: any): Constraint[] {
+  const out: Constraint[] = [];
+  walk(cond);
+  return out;
+
+  function walk(node: any): void {
+    if (!node || !Array.isArray(node.queryChunks)) return;
+    let col: string | null = null;
+    let op: Constraint['op'] = 'eq';
+    const values: any[] = [];
+    for (const chunk of node.queryChunks) {
+      if (Array.isArray(chunk)) {
+        op = 'in';
+        for (const v of chunk) values.push(isParamChunk(v) ? v.value : v);
+      } else if (isColumnChunk(chunk)) {
+        col = jsColumnName(chunk);
+      } else if (isParamChunk(chunk)) {
+        values.push(chunk.value);
+      } else if (chunk && typeof chunk.getSQL === 'function' && chunk.constructor?.name === 'SQL') {
+        walk(chunk);
+      } else if (isStringChunk(chunk)) {
+        const text = chunk.value.join('');
+        if (/is null/i.test(text)) op = 'isNull';
+        else if (/\bin\b/i.test(text)) op = 'in';
+      }
+    }
+    if (col !== null) out.push({ col, op, values });
+  }
+}
+
+function matchRow(row: Row, c: Constraint): boolean {
+  const actual = row[c.col];
+  if (c.op === 'isNull') return actual == null;
+  if (c.op === 'in') return c.values.some((v) => v === actual);
+  return c.values.length > 0 && c.values[0] === actual;
+}
+
+// ---------------------------------------------------------------------------
+// In-memory Drizzle-like store
+// ---------------------------------------------------------------------------
+function createStore() {
+  const data = new Map<any, Row[]>();
+
+  const matching = (table: any, cond: any): Row[] => {
+    const rows = data.get(table) ?? [];
+    if (cond === undefined) return rows.slice();
+    const cs = collectConstraints(cond);
+    return rows.filter((r) => cs.every((c) => matchRow(r, c)));
+  };
+
+  const thenable = (rows: Row[]): any => {
+    const p = Promise.resolve(rows);
+    return {
+      then: p.then.bind(p),
+      catch: p.catch.bind(p),
+      finally: p.finally.bind(p),
+      returning: () => Promise.resolve(rows),
+    };
+  };
+
+  const applySet = (row: Row, fields: Record<string, any>): void => {
+    for (const [k, v] of Object.entries(fields)) {
+      if (v && typeof v === 'object' && typeof (v as any).getSQL === 'function') {
+        // sql`<col> + 1` (npr. bumpRevision) — povećaj trenutnu brojčanu vrednost.
+        row[k] = (Number(row[k]) || 0) + 1;
+      } else {
+        row[k] = v;
+      }
+    }
+  };
+
+  const selectResult = (rows: Row[]): any => {
+    const opts: { limit?: number; offset?: number } = {};
+    const resolve = () => {
+      let res = rows.slice();
+      const off = opts.offset ?? 0;
+      if (off) res = res.slice(off);
+      if (opts.limit !== undefined) res = res.slice(0, opts.limit);
+      return res;
+    };
+    const p = Promise.resolve().then(resolve);
+    const q: any = { then: p.then.bind(p), catch: p.catch.bind(p), finally: p.finally.bind(p) };
+    q.limit = (n: number) => {
+      opts.limit = n;
+      return q;
+    };
+    q.offset = (n: number) => {
+      opts.offset = n;
+      return q;
+    };
+    q.orderBy = () => q;
+    return q;
+  };
+
+  const store: any = {
+    _seed: (table: any, rows: Row[]) => data.set(table, rows.slice()),
+    _table: (table: any) => data.get(table) ?? [],
+
+    transaction: async (cb: (tx: any) => any) => cb(store),
+
+    insert: (table: any) => ({
+      values: (payload: any) => {
+        const rows = Array.isArray(payload) ? payload : [payload];
+        const list = data.get(table) ?? [];
+        for (const r of rows) list.push({ ...r });
+        data.set(table, list);
+        return thenable(rows);
+      },
+    }),
+
+    update: (table: any) => ({
+      set: (fields: Record<string, any>) => ({
+        where: (cond: any) => {
+          const list = data.get(table) ?? [];
+          const matched = list.filter((r) => collectConstraints(cond).every((c) => matchRow(r, c)));
+          for (const r of matched) applySet(r, fields);
+          return thenable(matched);
+        },
+      }),
+    }),
+
+    select: () => ({
+      from: (table: any) => {
+        let joined: any = null;
+        const chain: any = {
+          innerJoin: (joinTable: any) => {
+            joined = joinTable;
+            return chain;
+          },
+          where: (cond: any) => {
+            if (!joined) return selectResult(matching(table, cond));
+            // Join: filtriraj redove osnovne tabele tako što se svaki proveri
+            // protiv pridružene tabele (orderItems.orderId → orders.id) na
+            // spojenom (merged) redu.
+            const cs = collectConstraints(cond);
+            const base = data.get(table) ?? [];
+            const jrows = data.get(joined) ?? [];
+            const filtered = base.filter((r) => {
+              const jr = jrows.find((x) => x.id === r.orderId);
+              if (!jr) return false;
+              // Osnovna tabela (stavka) ima prednost nad pridruženom (narudžbom)
+              // u slučaju zajedničkih kolona (npr. `status`, `id`).
+              const merged = { ...jr, ...r };
+              return cs.every((c) => matchRow(merged, c));
+            });
+            return selectResult(filtered);
+          },
+        };
+        return chain;
+      },
+    }),
+
+    query: {
+      locations: { findFirst: jest.fn() },
+      orders: { findMany: jest.fn().mockResolvedValue([]) },
+    },
+  };
+
+  return store;
+}
+
+function seedStore(store: any): void {
+  const past = new Date(Date.now() - 5 * 60 * 1000); // 5 min unazad
+  store._seed(schema.locations, [
+    { id: LOCATION, tenantId: TENANT, code: 'LOC1' },
+    { id: OTHER_LOCATION, tenantId: TENANT, code: 'LOC2' },
+  ]);
+  store._seed(schema.areas, [{ id: AREA, locationId: LOCATION, name: 'Sala' }]);
+  store._seed(schema.tables, [{ id: TABLE, areaId: AREA, number: 1, name: 'Sto 3', status: 'occupied' }]);
+  store._seed(schema.kitchenStations, [
+    { id: STATION, tenantId: TENANT, locationId: LOCATION, code: 'Kitchen', name: 'Kuhinja', displayOrder: 1, settings: {}, isActive: true },
+    { id: STATION_OTHER_LOC, tenantId: TENANT, locationId: OTHER_LOCATION, code: 'Grill', name: 'Roštilj', displayOrder: 2, settings: {}, isActive: true },
+  ]);
+  store._seed(schema.orders, [
+    {
+      id: ORDER_SENT, tenantId: TENANT, locationId: LOCATION, tableId: TABLE, areaId: AREA,
+      status: 'sent', type: 'dine_in', orderNumber: 1, guestCount: 4, revision: 3, openedAt: past,
+    },
+    {
+      id: ORDER_IN_PROGRESS, tenantId: TENANT, locationId: LOCATION,
+      status: 'in_progress', type: 'dine_in', orderNumber: 2, guestCount: 2, revision: 1, openedAt: past,
+    },
+    {
+      id: ORDER_CLOSED, tenantId: TENANT, locationId: LOCATION,
+      status: 'closed', type: 'dine_in', orderNumber: 3, guestCount: 1, revision: 1, openedAt: past,
+    },
+    {
+      id: ORDER_OTHER_TENANT, tenantId: OTHER_TENANT, locationId: LOCATION,
+      status: 'sent', type: 'dine_in', orderNumber: 4, guestCount: 1, revision: 1, openedAt: past,
+    },
+  ]);
+  store._seed(schema.orderItems, [
+    { id: ITEM_SENT, orderId: ORDER_SENT, productName: 'Pica Margarita', quantity: 1, status: 'sent', kitchenStation: 'Kitchen', course: 1, displayOrder: 1, sentAt: past, createdAt: past },
+    { id: ITEM_PREPARING, orderId: ORDER_SENT, productName: 'Pica Kaprićoza', quantity: 1, status: 'preparing', kitchenStation: 'Kitchen', course: 2, displayOrder: 2, sentAt: past, createdAt: past },
+    { id: ITEM_READY, orderId: ORDER_SENT, productName: 'Pasta', quantity: 1, status: 'ready', kitchenStation: 'Kitchen', course: 1, displayOrder: 3, sentAt: past, createdAt: past },
+  ]);
+  store._seed(schema.orderItemModifiers, [
+    { id: MODIFIER, orderItemId: ITEM_SENT, name: 'Extra kačkavalj', priceDeltaMinor: 15000, quantity: 1 },
+  ]);
+  store._seed(schema.orderStatusHistory, []);
+}
+
+// ---------------------------------------------------------------------------
+// HTTP helper (bez supertest zavisnosti)
+// ---------------------------------------------------------------------------
+function httpCall(app: INestApplication, method: string, path: string, body?: unknown, headers: Record<string, string> = {}): Promise<HTTPRes> {
+  const server = app.getHttpServer();
+  const addr = server.address();
+  const port = typeof addr === 'object' && addr ? addr.port : 3000;
+  return new Promise((resolve, reject) => {
+    const payload = body === undefined ? undefined : JSON.stringify(body);
+    const req = http.request(
+      {
+        host: '127.0.0.1',
+        port,
+        method,
+        path,
+        headers: {
+          'content-type': 'application/json',
+          ...(payload !== undefined ? { 'content-length': Buffer.byteLength(payload) } : {}),
+          ...headers,
+        },
+      },
+      (res) => {
+        let data = '';
+        res.on('data', (chunk) => (data += chunk));
+        res.on('end', () => {
+          let parsed: any = data;
+          try {
+            parsed = data ? JSON.parse(data) : undefined;
+          } catch {
+            /* ostavi raw tekst */
+          }
+          resolve({ status: res.statusCode ?? 0, body: parsed });
+        });
+      },
+    );
+    req.on('error', reject);
+    if (payload !== undefined) req.write(payload);
+    req.end();
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Spec
+// ---------------------------------------------------------------------------
+describe('KDS — e2e (pravi app + in-memory baza)', () => {
+  let app: INestApplication;
+  let store: any;
+
+  const BASE = '/api/v1/kds';
+
+  beforeAll(async () => {
+    store = createStore();
+    seedStore(store);
+    store.query.locations.findFirst.mockResolvedValue({ id: LOCATION, tenantId: TENANT });
+
+    const moduleRef = await Test.createTestingModule({
+      imports: [DatabaseModule, KdsModule],
+      providers: [{ provide: APP_FILTER, useClass: ErrorFilter }],
+    })
+      .overrideProvider(DRIZZLE_DB)
+      .useValue(store)
+      .overrideProvider(DATABASE_CONNECTION)
+      .useValue(store)
+      .compile();
+
+    app = moduleRef.createNestApplication();
+    app.setGlobalPrefix('api/v1');
+    app.useGlobalPipes(
+      new ValidationPipe({
+        whitelist: true,
+        forbidNonWhitelisted: true,
+        transform: true,
+        transformOptions: { enableImplicitConversion: true },
+      }),
+    );
+    await app.init();
+    await app.listen(0);
+  });
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  // -------------------------------------------------------------------------
+  // Stanice
+  // -------------------------------------------------------------------------
+  it('GET /kds/stations — lista aktivnih stanica za lokaciju', async () => {
+    const res = await httpCall(app, 'GET', `${BASE}/stations?locationId=${LOCATION}`);
+    expect(res.status).toBe(200);
+    expect(Array.isArray(res.body)).toBe(true);
+    expect(res.body).toHaveLength(1);
+    expect(res.body[0]).toMatchObject({ id: STATION, code: 'Kitchen', name: 'Kuhinja', isActive: true });
+  });
+
+  it('GET /kds/stations — validacija: nedostaje locationId → 400', async () => {
+    const res = await httpCall(app, 'GET', `${BASE}/stations`);
+    expect(res.status).toBe(400);
+    expect(res.body.statusCode).toBe(400);
+  });
+
+  it('POST /kds/stations — kreira stanicu sa podrazumevanim vrednostima', async () => {
+    const res = await httpCall(app, 'POST', `${BASE}/stations`, {
+      locationId: LOCATION,
+      code: 'Sushi',
+      name: 'Sushi bar',
+    }, { 'x-tenant-id': TENANT });
+    expect(res.status).toBe(201);
+    expect(res.body).toMatchObject({
+      locationId: LOCATION,
+      tenantId: TENANT,
+      code: 'Sushi',
+      name: 'Sushi bar',
+      isActive: true,
+      displayOrder: 0,
+      settings: {},
+    });
+    expect(res.body.id).toBeDefined();
+  });
+
+  it('POST /kds/stations — lokacija koja ne pripada tenantu → 400', async () => {
+    store.query.locations.findFirst.mockResolvedValueOnce(undefined);
+    const res = await httpCall(app, 'POST', `${BASE}/stations`, {
+      locationId: OTHER_LOCATION,
+      code: 'Bad',
+      name: 'Bad',
+    });
+    expect(res.status).toBe(400);
+    expect(res.body.statusCode).toBe(400);
+  });
+
+  it('POST /kds/stations — validacija tela: nedostaje code → 400', async () => {
+    const res = await httpCall(app, 'POST', `${BASE}/stations`, { locationId: LOCATION, name: 'X' });
+    expect(res.status).toBe(400);
+  });
+
+  it('PATCH /kds/stations/:id — ažurira stanicu', async () => {
+    // Targetujemo STATION_OTHER_LOC kako STATION (koji koristi board test) ostane netaknut.
+    const res = await httpCall(app, 'PATCH', `${BASE}/stations/${STATION_OTHER_LOC}`, {
+      name: 'Glavni roštilj',
+      isActive: false,
+    });
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ id: STATION_OTHER_LOC, name: 'Glavni roštilj', isActive: false });
+  });
+
+  it('PATCH /kds/stations/:id — nepoznata stanica → 404', async () => {
+    const res = await httpCall(app, 'PATCH', `${BASE}/stations/${UNKNOWN}`, { name: 'X' });
+    expect(res.status).toBe(404);
+    expect(res.body.statusCode).toBe(404);
+  });
+
+  // -------------------------------------------------------------------------
+  // Board
+  // -------------------------------------------------------------------------
+  it('GET /kds/board — vraća aktivne narudžbe sa stavkama na stanici', async () => {
+    store.query.orders.findMany.mockResolvedValueOnce([
+      {
+        id: ORDER_SENT,
+        orderNumber: 1,
+        status: 'sent',
+        type: 'dine_in',
+        guestCount: 4,
+        tableId: TABLE,
+        note: null,
+        openedAt: new Date(Date.now() - 60_000),
+        table: { name: 'Sto 3', number: 1 },
+        area: { name: 'Sala' },
+        items: [
+          {
+            id: ITEM_SENT,
+            productName: 'Pica Margarita',
+            variantName: null,
+            quantity: 1,
+            status: 'sent',
+            kitchenStation: 'Kitchen',
+            note: null,
+            seatNumber: null,
+            course: 1,
+            displayOrder: 1,
+            sentAt: new Date(Date.now() - 60_000),
+            createdAt: new Date(Date.now() - 60_000),
+            modifiers: [{ id: MODIFIER, name: 'Extra kačkavalj', quantity: 1, priceDeltaMinor: 15000 }],
+          },
+        ],
+      },
+      { id: ORDER_CLOSED, orderNumber: 3, items: [] }, // nema stavki na stanici → isključi
+    ]);
+
+    const res = await httpCall(app, 'GET', `${BASE}/board?locationId=${LOCATION}&stationId=${STATION}`);
+    expect(res.status).toBe(200);
+    expect(res.body.station).toMatchObject({ id: STATION, code: 'Kitchen', name: 'Kuhinja' });
+    expect(res.body.orders).toHaveLength(1);
+    const o = res.body.orders[0];
+    expect(o).toMatchObject({ orderId: ORDER_SENT, tableName: 'Sto 3', areaName: 'Sala', status: 'sent' });
+    expect(typeof o.elapsedSeconds).toBe('number');
+    expect(o.elapsedSeconds).toBeGreaterThanOrEqual(0);
+    expect(o.items).toHaveLength(1);
+    expect(o.items[0]).toMatchObject({ productName: 'Pica Margarita', status: 'sent', kitchenStation: 'Kitchen' });
+    expect(o.items[0].modifiers[0]).toMatchObject({ name: 'Extra kačkavalj', priceDeltaMinor: 15000 });
+    expect(typeof o.items[0].elapsedSeconds).toBe('number');
+
+    // findMany mora biti pozvan sa filterom stanice (code) i aktivnih statusa.
+    const arg = store.query.orders.findMany.mock.calls[0][0];
+    expect(arg.with.items).toBeDefined();
+  });
+
+  it('GET /kds/board — stanica koja ne pripada lokaciji → 400', async () => {
+    const res = await httpCall(app, 'GET', `${BASE}/board?locationId=${LOCATION}&stationId=${STATION_OTHER_LOC}`);
+    expect(res.status).toBe(400);
+    expect(res.body.statusCode).toBe(400);
+  });
+
+  it('GET /kds/board — validacija: nedostaje stationId → 400', async () => {
+    const res = await httpCall(app, 'GET', `${BASE}/board?locationId=${LOCATION}`);
+    expect(res.status).toBe(400);
+  });
+
+  // -------------------------------------------------------------------------
+  // Stavke (list + bump)
+  // -------------------------------------------------------------------------
+  it('GET /kds/items — listira stavke za lokaciju', async () => {
+    const res = await httpCall(app, 'GET', `${BASE}/items?locationId=${LOCATION}`);
+    expect(res.status).toBe(200);
+    expect(Array.isArray(res.body)).toBe(true);
+    expect(res.body.length).toBeGreaterThanOrEqual(3);
+    expect(res.body.map((i: Row) => i.id).sort()).toEqual([ITEM_READY, ITEM_SENT, ITEM_PREPARING].sort());
+  });
+
+  it('GET /kds/items — filtrira po statusu', async () => {
+    const res = await httpCall(app, 'GET', `${BASE}/items?locationId=${LOCATION}&status=ready`);
+    expect(res.status).toBe(200);
+    expect(res.body).toHaveLength(1);
+    expect(res.body[0].id).toBe(ITEM_READY);
+  });
+
+  it('GET /kds/items — validacija: nedostaje locationId → 400', async () => {
+    const res = await httpCall(app, 'GET', `${BASE}/items`);
+    expect(res.status).toBe(400);
+  });
+
+  it('PATCH /kds/items/:id/bump — sent → ready, beleži istoriju i povećava reviziju', async () => {
+    // Kloniramo `before` jer store vraća referencu na živi red (mutira se nakon bump-a).
+    const before = { ...store._table(schema.orders).find((o: Row) => o.id === ORDER_SENT)! };
+    const res = await httpCall(app, 'PATCH', `${BASE}/items/${ITEM_SENT}/bump`, {
+      orderId: ORDER_SENT,
+      toStatus: 'ready',
+      employeeId: EMPLOYEE,
+    }, { 'x-tenant-id': TENANT });
+    expect(res.status).toBe(200);
+    expect(res.body.id).toBe(ORDER_SENT);
+
+    const item = store._table(schema.orderItems).find((i: Row) => i.id === ITEM_SENT);
+    expect(item.status).toBe('ready');
+    expect(item.readyAt).toBeInstanceOf(Date);
+
+    const after = store._table(schema.orders).find((o: Row) => o.id === ORDER_SENT);
+    expect(after.revision).toBe(before.revision + 1);
+
+    const history = store._table(schema.orderStatusHistory);
+    const bump = history.find((h: Row) => h.orderId === ORDER_SENT && h.note?.includes('KDS bump'));
+    expect(bump).toMatchObject({ fromStatus: 'sent', toStatus: 'ready', employeeId: EMPLOYEE });
+  });
+
+  it('PATCH /kds/items/:id/bump — idempotentno: već ready → 200 bez izmene revizije', async () => {
+    const before = store._table(schema.orders).find((o: Row) => o.id === ORDER_SENT);
+    const res = await httpCall(app, 'PATCH', `${BASE}/items/${ITEM_READY}/bump`, {
+      orderId: ORDER_SENT,
+      toStatus: 'ready',
+    }, { 'x-tenant-id': TENANT });
+    expect(res.status).toBe(200);
+    const after = store._table(schema.orders).find((o: Row) => o.id === ORDER_SENT);
+    expect(after.revision).toBe(before.revision);
+  });
+
+  it('PATCH /kds/items/:id/bump — nedozvoljen prelazak (ready → preparing) → 400', async () => {
+    const res = await httpCall(app, 'PATCH', `${BASE}/items/${ITEM_READY}/bump`, {
+      orderId: ORDER_SENT,
+      toStatus: 'preparing',
+    }, { 'x-tenant-id': TENANT });
+    expect(res.status).toBe(400);
+    expect(res.body.statusCode).toBe(400);
+  });
+
+  it('PATCH /kds/items/:id/bump — zatvorena narudžba → 400', async () => {
+    const res = await httpCall(app, 'PATCH', `${BASE}/items/${ITEM_SENT}/bump`, {
+      orderId: ORDER_CLOSED,
+      toStatus: 'ready',
+    }, { 'x-tenant-id': TENANT });
+    expect(res.status).toBe(400);
+    expect(res.body.statusCode).toBe(400);
+  });
+
+  it('PATCH /kds/items/:id/bump — zastarela revizija (expectedRevision) → 409', async () => {
+    const res = await httpCall(app, 'PATCH', `${BASE}/items/${ITEM_SENT}/bump`, {
+      orderId: ORDER_SENT,
+      toStatus: 'preparing',
+      expectedRevision: 1, // stvarna revizija je već veća
+    }, { 'x-tenant-id': TENANT });
+    expect(res.status).toBe(409);
+    expect(res.body.statusCode).toBe(409);
+  });
+
+  it('PATCH /kds/items/:id/bump — narudžba drugog tenanta → 404 (tenant scoping)', async () => {
+    const res = await httpCall(app, 'PATCH', `${BASE}/items/${ITEM_SENT}/bump`, {
+      orderId: ORDER_OTHER_TENANT,
+      toStatus: 'ready',
+    }, { 'x-tenant-id': TENANT });
+    expect(res.status).toBe(404);
+    expect(res.body.statusCode).toBe(404);
+  });
+
+  it('PATCH /kds/items/:id/bump — nepoznata stavka → 404', async () => {
+    const res = await httpCall(app, 'PATCH', `${BASE}/items/${UNKNOWN}/bump`, {
+      orderId: ORDER_SENT,
+      toStatus: 'ready',
+    }, { 'x-tenant-id': TENANT });
+    expect(res.status).toBe(404);
+    expect(res.body.statusCode).toBe(404);
+  });
+
+  it('PATCH /kds/items/:id/bump — validacija tela: nevalidan toStatus → 400', async () => {
+    const res = await httpCall(app, 'PATCH', `${BASE}/items/${ITEM_SENT}/bump`, {
+      orderId: ORDER_SENT,
+      toStatus: 'done',
+    }, { 'x-tenant-id': TENANT });
+    expect(res.status).toBe(400);
+  });
+
+  it('PATCH /kds/items/:id/bump — validacija tela: nevalidan UUID orderId → 400', async () => {
+    const res = await httpCall(app, 'PATCH', `${BASE}/items/${ITEM_SENT}/bump`, {
+      orderId: 'nije-uuid',
+      toStatus: 'ready',
+    }, { 'x-tenant-id': TENANT });
+    expect(res.status).toBe(400);
+  });
+});

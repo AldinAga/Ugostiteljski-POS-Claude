@@ -1,0 +1,1449 @@
+import { pgTable, uuid, varchar, text, jsonb, timestamp, boolean, integer, numeric, index, uniqueIndex, pgEnum } from 'drizzle-orm/pg-core';
+import { relations } from 'drizzle-orm';
+
+export const tenantStatusEnum = pgEnum('tenant_status', ['active', 'suspended', 'deleted']);
+export const legalEntityTypeEnum = pgEnum('legal_entity_type', ['llc', 'corporation', 'sole_proprietorship', 'partnership', 'other']);
+export const locationTypeEnum = pgEnum('location_type', ['restaurant', 'cafe', 'bar', 'bakery', 'food_truck', 'catering', 'other']);
+export const areaTypeEnum = pgEnum('area_type', ['dining_room', 'terrace', 'bar', 'private_room', 'kitchen', 'storage', 'other']);
+export const tableStatusEnum = pgEnum('table_status', ['available', 'occupied', 'reserved', 'cleaning', 'maintenance', 'closed']);
+
+export const tenants = pgTable('tenants', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  name: varchar('name', { length: 255 }).notNull(),
+  slug: varchar('slug', { length: 100 }).notNull().unique(),
+  branding: jsonb('branding').notNull().default({}),
+  status: tenantStatusEnum('status').notNull().default('active'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => ({
+  slugIdx: uniqueIndex('tenants_slug_idx').on(table.slug),
+  statusIdx: index('tenants_status_idx').on(table.status),
+}));
+
+export const legalEntities = pgTable('legal_entities', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id').notNull().references(() => tenants.id, { onDelete: 'cascade' }),
+  name: varchar('name', { length: 255 }).notNull(),
+  type: legalEntityTypeEnum('type').notNull().default('llc'),
+  taxId: varchar('tax_id', { length: 50 }),
+  registrationNumber: varchar('registration_number', { length: 100 }),
+  address: jsonb('address').notNull().default({}),
+  contactEmail: varchar('contact_email', { length: 255 }),
+  contactPhone: varchar('contact_phone', { length: 50 }),
+  isDefault: boolean('is_default').notNull().default(false),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => ({
+  tenantIdx: index('legal_entities_tenant_idx').on(table.tenantId),
+  defaultIdx: index('legal_entities_default_idx').on(table.tenantId, table.isDefault),
+}));
+
+export const locations = pgTable('locations', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id').notNull().references(() => tenants.id, { onDelete: 'cascade' }),
+  legalEntityId: uuid('legal_entity_id').notNull().references(() => legalEntities.id, { onDelete: 'restrict' }),
+  name: varchar('name', { length: 255 }).notNull(),
+  code: varchar('code', { length: 50 }).notNull(),
+  type: locationTypeEnum('type').notNull().default('restaurant'),
+  address: jsonb('address').notNull().default({}),
+  timezone: varchar('timezone', { length: 50 }).notNull().default('Europe/Belgrade'),
+  currency: varchar('currency', { length: 3 }).notNull().default('RSD'),
+  language: varchar('language', { length: 5 }).notNull().default('sr-Latn'),
+  settings: jsonb('settings').notNull().default({}),
+  isActive: boolean('is_active').notNull().default(true),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => ({
+  tenantIdx: index('locations_tenant_idx').on(table.tenantId),
+  legalEntityIdx: index('locations_legal_entity_idx').on(table.legalEntityId),
+  codeIdx: uniqueIndex('locations_code_tenant_idx').on(table.tenantId, table.code),
+  activeIdx: index('locations_active_idx').on(table.tenantId, table.isActive),
+}));
+
+export const areas = pgTable('areas', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  locationId: uuid('location_id').notNull().references(() => locations.id, { onDelete: 'cascade' }),
+  name: varchar('name', { length: 255 }).notNull(),
+  code: varchar('code', { length: 50 }).notNull(),
+  type: areaTypeEnum('type').notNull().default('dining_room'),
+  displayOrder: integer('display_order').notNull().default(0),
+  settings: jsonb('settings').notNull().default({}),
+  isActive: boolean('is_active').notNull().default(true),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => ({
+  locationIdx: index('areas_location_idx').on(table.locationId),
+  codeIdx: uniqueIndex('areas_code_location_idx').on(table.locationId, table.code),
+  activeIdx: index('areas_active_idx').on(table.locationId, table.isActive),
+}));
+
+export const tables = pgTable('tables', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  areaId: uuid('area_id').notNull().references(() => areas.id, { onDelete: 'cascade' }),
+  number: integer('number').notNull(),
+  name: varchar('name', { length: 100 }),
+  capacity: integer('capacity').notNull().default(4),
+  status: tableStatusEnum('status').notNull().default('available'),
+  position: jsonb('position').notNull().default({}),
+  settings: jsonb('settings').notNull().default({}),
+  isActive: boolean('is_active').notNull().default(true),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => ({
+  areaIdx: index('tables_area_idx').on(table.areaId),
+  numberIdx: uniqueIndex('tables_number_area_idx').on(table.areaId, table.number),
+  statusIdx: index('tables_status_idx').on(table.areaId, table.status),
+  activeIdx: index('tables_active_idx').on(table.areaId, table.isActive),
+}));
+
+export const tenantRelations = relations(tenants, ({ many }) => ({
+  legalEntities: many(legalEntities),
+  locations: many(locations),
+}));
+
+export const legalEntityRelations = relations(legalEntities, ({ one, many }) => ({
+  tenant: one(tenants, { fields: [legalEntities.tenantId], references: [tenants.id] }),
+  locations: many(locations),
+}));
+
+export const locationRelations = relations(locations, ({ one, many }) => ({
+  tenant: one(tenants, { fields: [locations.tenantId], references: [tenants.id] }),
+  legalEntity: one(legalEntities, { fields: [locations.legalEntityId], references: [legalEntities.id] }),
+  areas: many(areas),
+}));
+
+export const areaRelations = relations(areas, ({ one, many }) => ({
+  location: one(locations, { fields: [areas.locationId], references: [locations.id] }),
+  tables: many(tables),
+}));
+
+export const tableRelations = relations(tables, ({ one }) => ({
+  area: one(areas, { fields: [tables.areaId], references: [areas.id] }),
+}));
+
+export const actorTypeEnum = pgEnum('actor_type', ['user', 'employee', 'system', 'device', 'integration']);
+
+export const auditLogs = pgTable('audit_logs', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id').references(() => tenants.id, { onDelete: 'set null' }),
+  actorType: actorTypeEnum('actor_type').notNull(),
+  actorId: varchar('actor_id', { length: 100 }),
+  action: varchar('action', { length: 150 }).notNull(),
+  resourceType: varchar('resource_type', { length: 100 }),
+  resourceId: varchar('resource_id', { length: 100 }),
+  locationId: uuid('location_id').references(() => locations.id, { onDelete: 'set null' }),
+  correlationId: varchar('correlation_id', { length: 100 }),
+  requestId: varchar('request_id', { length: 100 }),
+  before: jsonb('before'),
+  after: jsonb('after'),
+  metadata: jsonb('metadata'),
+  ipAddress: varchar('ip_address', { length: 64 }),
+  userAgent: varchar('user_agent', { length: 512 }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => ({
+  tenantTimeIdx: index('audit_tenant_time_idx').on(table.tenantId, table.createdAt),
+  actorIdx: index('audit_actor_idx').on(table.actorType, table.actorId, table.createdAt),
+  correlationIdx: index('audit_correlation_idx').on(table.correlationId),
+  resourceIdx: index('audit_resource_idx').on(table.resourceType, table.resourceId),
+}));
+
+export const auditLogRelations = relations(auditLogs, ({ one }) => ({
+  tenant: one(tenants, { fields: [auditLogs.tenantId], references: [tenants.id] }),
+  location: one(locations, { fields: [auditLogs.locationId], references: [locations.id] }),
+}));
+
+// ----------------------------------------------------------------------------
+// Subscription & Entitlement tables
+// ----------------------------------------------------------------------------
+
+export const planCodeEnum = pgEnum('plan_code', ['free', 'starter', 'pro', 'enterprise']);
+export const subscriptionStatusEnum = pgEnum('subscription_status', ['active', 'past_due', 'canceled', 'suspended', 'trialing']);
+
+export const plans = pgTable('plans', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  code: varchar('code', { length: 50 }).notNull().unique(),
+  name: varchar('name', { length: 100 }).notNull(),
+  priceMonthlyCents: integer('price_monthly_cents').notNull().default(0),
+  features: jsonb('features').notNull().default({}),
+  isActive: boolean('is_active').notNull().default(true),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => ({
+  activeIdx: index('plans_active_idx').on(table.isActive),
+}));
+
+export const subscriptions = pgTable('subscriptions', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id').notNull().references(() => tenants.id, { onDelete: 'cascade' }),
+  planId: uuid('plan_id').notNull().references(() => plans.id, { onDelete: 'restrict' }),
+  status: subscriptionStatusEnum('status').notNull().default('active'),
+  currentPeriodStart: timestamp('current_period_start', { withTimezone: true }),
+  currentPeriodEnd: timestamp('current_period_end', { withTimezone: true }),
+  cancelAtPeriodEnd: boolean('cancel_at_period_end').notNull().default(false),
+  trialEnd: timestamp('trial_end', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => ({
+  tenantIdx: index('subscriptions_tenant_idx').on(table.tenantId),
+  statusIdx: index('subscriptions_status_idx').on(table.status),
+}));
+
+export const entitlementSnapshots = pgTable('entitlement_snapshots', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id').notNull().references(() => tenants.id, { onDelete: 'cascade' }),
+  subscriptionId: uuid('subscription_id').references(() => subscriptions.id, { onDelete: 'cascade' }),
+  snapshotHash: varchar('snapshot_hash', { length: 64 }).notNull().unique(),
+  payload: jsonb('payload').notNull(),
+  signature: text('signature').notNull(),
+  issuerKeyId: varchar('issuer_key_id', { length: 100 }).notNull(),
+  issuedAt: timestamp('issued_at', { withTimezone: true }).notNull(),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+  revokedAt: timestamp('revoked_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => ({
+  tenantIdx: index('entitlement_snapshots_tenant_idx').on(table.tenantId),
+  issuedIdx: index('entitlement_snapshots_issued_idx').on(table.issuedAt),
+}));
+
+export const entitlementPublicKeys = pgTable('entitlement_public_keys', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  keyId: varchar('key_id', { length: 100 }).notNull().unique(),
+  publicKey: text('public_key').notNull(),
+  algorithm: varchar('algorithm', { length: 30 }).notNull().default('Ed25519'),
+  isActive: boolean('is_active').notNull().default(true),
+  rotatedAt: timestamp('rotated_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => ({
+  activeIdx: index('entitlement_public_keys_active_idx').on(table.isActive),
+}));
+
+export const planRelations = relations(plans, ({ many }) => ({
+  subscriptions: many(subscriptions),
+}));
+
+export const subscriptionRelations = relations(subscriptions, ({ one, many }) => ({
+  tenant: one(tenants, { fields: [subscriptions.tenantId], references: [tenants.id] }),
+  plan: one(plans, { fields: [subscriptions.planId], references: [plans.id] }),
+  snapshots: many(entitlementSnapshots),
+}));
+
+export const entitlementSnapshotRelations = relations(entitlementSnapshots, ({ one }) => ({
+  tenant: one(tenants, { fields: [entitlementSnapshots.tenantId], references: [tenants.id] }),
+  subscription: one(subscriptions, { fields: [entitlementSnapshots.subscriptionId], references: [subscriptions.id] }),
+}));
+
+// ----------------------------------------------------------------------------
+// RBAC tables (roles, permissions, employees)
+// ----------------------------------------------------------------------------
+
+export const roles = pgTable('roles', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id').notNull().references(() => tenants.id, { onDelete: 'cascade' }),
+  name: varchar('name', { length: 100 }).notNull(),
+  description: text('description'),
+  isSystem: boolean('is_system').notNull().default(false),
+  permissions: jsonb('permissions').notNull().default({}),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => ({
+  tenantIdx: index('roles_tenant_idx').on(table.tenantId),
+  nameIdx: index('roles_name_tenant_idx').on(table.tenantId, table.name),
+}));
+
+export const permissions = pgTable('permissions', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  key: varchar('key', { length: 150 }).notNull().unique(),
+  module: varchar('module', { length: 100 }).notNull(),
+  description: text('description'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => ({
+  moduleIdx: index('permissions_module_idx').on(table.module),
+}));
+
+export const employees = pgTable('employees', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id').notNull().references(() => tenants.id, { onDelete: 'cascade' }),
+  locationId: uuid('location_id').references(() => locations.id, { onDelete: 'set null' }),
+  userId: uuid('user_id'),
+  email: varchar('email', { length: 255 }),
+  firstName: varchar('first_name', { length: 100 }),
+  lastName: varchar('last_name', { length: 100 }),
+  phone: varchar('phone', { length: 50 }),
+  employeeCode: varchar('employee_code', { length: 50 }),
+  pinHash: varchar('pin_hash', { length: 255 }),
+  isActive: boolean('is_active').notNull().default(true),
+  hiredAt: timestamp('hired_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => ({
+  tenantIdx: index('employees_tenant_idx').on(table.tenantId),
+  codeIdx: uniqueIndex('employees_code_tenant_idx').on(table.tenantId, table.employeeCode),
+  activeIdx: index('employees_active_idx').on(table.tenantId, table.isActive),
+}));
+
+export const employeeRoles = pgTable('employee_roles', {
+  employeeId: uuid('employee_id').notNull().references(() => employees.id, { onDelete: 'cascade' }),
+  roleId: uuid('role_id').notNull().references(() => roles.id, { onDelete: 'cascade' }),
+  assignedAt: timestamp('assigned_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => ({
+  pk: uniqueIndex('employee_roles_pk').on(table.employeeId, table.roleId),
+  roleIdx: index('employee_roles_role_idx').on(table.roleId),
+}));
+
+export const rolePermissions = pgTable('role_permissions', {
+  roleId: uuid('role_id').notNull().references(() => roles.id, { onDelete: 'cascade' }),
+  permissionKey: varchar('permission_key', { length: 150 }).notNull(),
+  grantedAt: timestamp('granted_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => ({
+  pk: uniqueIndex('role_permissions_pk').on(table.roleId, table.permissionKey),
+  permIdx: index('role_permissions_key_idx').on(table.permissionKey),
+}));
+
+export const roleRelations = relations(roles, ({ one, many }) => ({
+  tenant: one(tenants, { fields: [roles.tenantId], references: [tenants.id] }),
+  employeeRoles: many(employeeRoles),
+  rolePermissions: many(rolePermissions),
+}));
+
+export const permissionRelations = relations(permissions, () => ({}));
+
+export const employeeRelations = relations(employees, ({ one, many }) => ({
+  tenant: one(tenants, { fields: [employees.tenantId], references: [tenants.id] }),
+  location: one(locations, { fields: [employees.locationId], references: [locations.id] }),
+  employeeRoles: many(employeeRoles),
+}));
+
+export const employeeRoleRelations = relations(employeeRoles, ({ one }) => ({
+  employee: one(employees, { fields: [employeeRoles.employeeId], references: [employees.id] }),
+  role: one(roles, { fields: [employeeRoles.roleId], references: [roles.id] }),
+}));
+
+export const rolePermissionRelations = relations(rolePermissions, ({ one }) => ({
+  role: one(roles, { fields: [rolePermissions.roleId], references: [roles.id] }),
+}));
+
+export type Tenant = typeof tenants.$inferSelect;
+export type NewTenant = typeof tenants.$inferInsert;
+export type LegalEntity = typeof legalEntities.$inferSelect;
+export type NewLegalEntity = typeof legalEntities.$inferInsert;
+export type Location = typeof locations.$inferSelect;
+export type NewLocation = typeof locations.$inferInsert;
+export type Area = typeof areas.$inferSelect;
+export type NewArea = typeof areas.$inferInsert;
+export type Table = typeof tables.$inferSelect;
+export type NewTable = typeof tables.$inferInsert;
+export type AuditLog = typeof auditLogs.$inferSelect;
+export type NewAuditLog = typeof auditLogs.$inferInsert;
+export type Plan = typeof plans.$inferSelect;
+export type NewPlan = typeof plans.$inferInsert;
+export type Subscription = typeof subscriptions.$inferSelect;
+export type NewSubscription = typeof subscriptions.$inferInsert;
+export type EntitlementSnapshotRecord = typeof entitlementSnapshots.$inferSelect;
+export type NewEntitlementSnapshotRecord = typeof entitlementSnapshots.$inferInsert;
+export type EntitlementPublicKey = typeof entitlementPublicKeys.$inferSelect;
+export type NewEntitlementPublicKey = typeof entitlementPublicKeys.$inferInsert;
+export type Role = typeof roles.$inferSelect;
+export type NewRole = typeof roles.$inferInsert;
+export type Permission = typeof permissions.$inferSelect;
+export type NewPermission = typeof permissions.$inferInsert;
+export type Employee = typeof employees.$inferSelect;
+export type NewEmployee = typeof employees.$inferInsert;
+export type EmployeeRole = typeof employeeRoles.$inferSelect;
+export type NewEmployeeRole = typeof employeeRoles.$inferInsert;
+export type RolePermission = typeof rolePermissions.$inferSelect;
+export type NewRolePermission = typeof rolePermissions.$inferInsert;
+
+// ----------------------------------------------------------------------------
+// Phase 2 — Catalog
+// ----------------------------------------------------------------------------
+
+export const taxRateTypeEnum = pgEnum('tax_rate_type', ['standard', 'reduced', 'zero', 'exempt']);
+export const productStatusEnum = pgEnum('product_status', ['active', 'inactive', 'archived']);
+export const priceListScopeEnum = pgEnum('price_list_scope', ['location', 'channel', 'global']);
+
+export const taxProfiles = pgTable('tax_profiles', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id').notNull().references(() => tenants.id, { onDelete: 'cascade' }),
+  code: varchar('code', { length: 50 }).notNull(),
+  name: varchar('name', { length: 150 }).notNull(),
+  rateBps: integer('rate_bps').notNull().default(0), // basis points: 2000 = 20%
+  rateType: taxRateTypeEnum('rate_type').notNull().default('standard'),
+  isDefault: boolean('is_default').notNull().default(false),
+  isActive: boolean('is_active').notNull().default(true),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => ({
+  tenantCodeIdx: uniqueIndex('tax_profiles_tenant_code_idx').on(table.tenantId, table.code),
+  tenantIdx: index('tax_profiles_tenant_idx').on(table.tenantId),
+}));
+
+export const categories = pgTable('categories', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id').notNull().references(() => tenants.id, { onDelete: 'cascade' }),
+  parentId: uuid('parent_id'),
+  name: varchar('name', { length: 255 }).notNull(),
+  code: varchar('code', { length: 50 }).notNull(),
+  description: text('description'),
+  displayOrder: integer('display_order').notNull().default(0),
+  color: varchar('color', { length: 20 }),
+  icon: varchar('icon', { length: 50 }),
+  isActive: boolean('is_active').notNull().default(true),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => ({
+  tenantCodeIdx: uniqueIndex('categories_tenant_code_idx').on(table.tenantId, table.code),
+  tenantIdx: index('categories_tenant_idx').on(table.tenantId),
+  parentIdx: index('categories_parent_idx').on(table.parentId),
+}));
+
+export const products = pgTable('products', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id').notNull().references(() => tenants.id, { onDelete: 'cascade' }),
+  categoryId: uuid('category_id').references(() => categories.id, { onDelete: 'set null' }),
+  taxProfileId: uuid('tax_profile_id').references(() => taxProfiles.id, { onDelete: 'set null' }),
+  sku: varchar('sku', { length: 100 }),
+  barcode: varchar('barcode', { length: 64 }),
+  name: varchar('name', { length: 255 }).notNull(),
+  description: text('description'),
+  status: productStatusEnum('status').notNull().default('active'),
+  // Price in minor units (RSD para = 1/100 dinar)
+  basePriceMinor: integer('base_price_minor').notNull().default(0),
+  currency: varchar('currency', { length: 3 }).notNull().default('RSD'),
+  isSoldByWeight: boolean('is_sold_by_weight').notNull().default(false),
+  kitchenStation: varchar('kitchen_station', { length: 50 }),
+  preparationMinutes: integer('preparation_minutes'),
+  allergens: jsonb('allergens').notNull().default([]),
+  tags: jsonb('tags').notNull().default([]),
+  imageUrl: text('image_url'),
+  displayOrder: integer('display_order').notNull().default(0),
+  metadata: jsonb('metadata').notNull().default({}),
+  isActive: boolean('is_active').notNull().default(true),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => ({
+  tenantIdx: index('products_tenant_idx').on(table.tenantId),
+  categoryIdx: index('products_category_idx').on(table.categoryId),
+  skuIdx: uniqueIndex('products_tenant_sku_idx').on(table.tenantId, table.sku),
+  barcodeIdx: index('products_barcode_idx').on(table.barcode),
+  statusIdx: index('products_status_idx').on(table.tenantId, table.status),
+}));
+
+export const productVariants = pgTable('product_variants', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  productId: uuid('product_id').notNull().references(() => products.id, { onDelete: 'cascade' }),
+  name: varchar('name', { length: 150 }).notNull(),
+  sku: varchar('sku', { length: 100 }),
+  priceDeltaMinor: integer('price_delta_minor').notNull().default(0),
+  isDefault: boolean('is_default').notNull().default(false),
+  displayOrder: integer('display_order').notNull().default(0),
+  isActive: boolean('is_active').notNull().default(true),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => ({
+  productIdx: index('product_variants_product_idx').on(table.productId),
+}));
+
+export const modifierGroups = pgTable('modifier_groups', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id').notNull().references(() => tenants.id, { onDelete: 'cascade' }),
+  name: varchar('name', { length: 150 }).notNull(),
+  code: varchar('code', { length: 50 }).notNull(),
+  minSelect: integer('min_select').notNull().default(0),
+  maxSelect: integer('max_select').notNull().default(1),
+  isRequired: boolean('is_required').notNull().default(false),
+  displayOrder: integer('display_order').notNull().default(0),
+  isActive: boolean('is_active').notNull().default(true),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => ({
+  tenantCodeIdx: uniqueIndex('modifier_groups_tenant_code_idx').on(table.tenantId, table.code),
+  tenantIdx: index('modifier_groups_tenant_idx').on(table.tenantId),
+}));
+
+export const modifiers = pgTable('modifiers', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  groupId: uuid('group_id').notNull().references(() => modifierGroups.id, { onDelete: 'cascade' }),
+  name: varchar('name', { length: 150 }).notNull(),
+  priceDeltaMinor: integer('price_delta_minor').notNull().default(0),
+  isDefault: boolean('is_default').notNull().default(false),
+  displayOrder: integer('display_order').notNull().default(0),
+  isActive: boolean('is_active').notNull().default(true),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => ({
+  groupIdx: index('modifiers_group_idx').on(table.groupId),
+}));
+
+export const productModifierGroups = pgTable('product_modifier_groups', {
+  productId: uuid('product_id').notNull().references(() => products.id, { onDelete: 'cascade' }),
+  groupId: uuid('group_id').notNull().references(() => modifierGroups.id, { onDelete: 'cascade' }),
+  displayOrder: integer('display_order').notNull().default(0),
+}, (table) => ({
+  pk: uniqueIndex('product_modifier_groups_pk').on(table.productId, table.groupId),
+}));
+
+export const priceLists = pgTable('price_lists', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id').notNull().references(() => tenants.id, { onDelete: 'cascade' }),
+  locationId: uuid('location_id').references(() => locations.id, { onDelete: 'cascade' }),
+  name: varchar('name', { length: 150 }).notNull(),
+  code: varchar('code', { length: 50 }).notNull(),
+  scope: priceListScopeEnum('scope').notNull().default('location'),
+  currency: varchar('currency', { length: 3 }).notNull().default('RSD'),
+  validFrom: timestamp('valid_from', { withTimezone: true }),
+  validTo: timestamp('valid_to', { withTimezone: true }),
+  isActive: boolean('is_active').notNull().default(true),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => ({
+  tenantCodeIdx: uniqueIndex('price_lists_tenant_code_idx').on(table.tenantId, table.code),
+  locationIdx: index('price_lists_location_idx').on(table.locationId),
+}));
+
+export const priceListItems = pgTable('price_list_items', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  priceListId: uuid('price_list_id').notNull().references(() => priceLists.id, { onDelete: 'cascade' }),
+  productId: uuid('product_id').notNull().references(() => products.id, { onDelete: 'cascade' }),
+  variantId: uuid('variant_id').references(() => productVariants.id, { onDelete: 'cascade' }),
+  priceMinor: integer('price_minor').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => ({
+  listProductIdx: uniqueIndex('price_list_items_list_product_variant_idx').on(table.priceListId, table.productId, table.variantId),
+  productIdx: index('price_list_items_product_idx').on(table.productId),
+}));
+
+// ----------------------------------------------------------------------------
+// Phase 2 — Orders
+// ----------------------------------------------------------------------------
+
+export const orderStatusEnum = pgEnum('order_status', [
+  'draft', 'open', 'sent', 'in_progress', 'ready', 'served', 'closed', 'voided', 'cancelled',
+]);
+export const orderTypeEnum = pgEnum('order_type', ['dine_in', 'takeaway', 'delivery', 'counter']);
+export const orderItemStatusEnum = pgEnum('order_item_status', [
+  'pending', 'sent', 'preparing', 'ready', 'served', 'voided', 'cancelled',
+]);
+
+export const orders = pgTable('orders', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id').notNull().references(() => tenants.id, { onDelete: 'cascade' }),
+  locationId: uuid('location_id').notNull().references(() => locations.id, { onDelete: 'restrict' }),
+  tableId: uuid('table_id').references(() => tables.id, { onDelete: 'set null' }),
+  areaId: uuid('area_id').references(() => areas.id, { onDelete: 'set null' }),
+  employeeId: uuid('employee_id').references(() => employees.id, { onDelete: 'set null' }),
+  orderNumber: integer('order_number').notNull(),
+  externalRef: varchar('external_ref', { length: 100 }),
+  type: orderTypeEnum('type').notNull().default('dine_in'),
+  status: orderStatusEnum('status').notNull().default('draft'),
+  guestCount: integer('guest_count').notNull().default(1),
+  currency: varchar('currency', { length: 3 }).notNull().default('RSD'),
+  // Money in minor units
+  subtotalMinor: integer('subtotal_minor').notNull().default(0),
+  taxMinor: integer('tax_minor').notNull().default(0),
+  discountMinor: integer('discount_minor').notNull().default(0),
+  tipMinor: integer('tip_minor').notNull().default(0),
+  totalMinor: integer('total_minor').notNull().default(0),
+  paidMinor: integer('paid_minor').notNull().default(0),
+  note: text('note'),
+  openedAt: timestamp('opened_at', { withTimezone: true }).notNull().defaultNow(),
+  closedAt: timestamp('closed_at', { withTimezone: true }),
+  businessDate: varchar('business_date', { length: 10 }), // YYYY-MM-DD in location TZ
+  revision: integer('revision').notNull().default(1),
+  metadata: jsonb('metadata').notNull().default({}),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => ({
+  tenantLocationIdx: index('orders_tenant_location_idx').on(table.tenantId, table.locationId),
+  statusIdx: index('orders_status_idx').on(table.locationId, table.status),
+  tableIdx: index('orders_table_idx').on(table.tableId),
+  numberIdx: uniqueIndex('orders_location_number_idx').on(table.locationId, table.orderNumber, table.businessDate),
+  businessDateIdx: index('orders_business_date_idx').on(table.locationId, table.businessDate),
+  openIdx: index('orders_open_idx').on(table.locationId, table.status, table.openedAt),
+}));
+
+export const orderItems = pgTable('order_items', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  orderId: uuid('order_id').notNull().references(() => orders.id, { onDelete: 'cascade' }),
+  productId: uuid('product_id').references(() => products.id, { onDelete: 'set null' }),
+  variantId: uuid('variant_id').references(() => productVariants.id, { onDelete: 'set null' }),
+  productName: varchar('product_name', { length: 255 }).notNull(),
+  variantName: varchar('variant_name', { length: 150 }),
+  quantity: integer('quantity').notNull().default(1), // for weight: quantity * 1000 grams etc stored as integer
+  unitPriceMinor: integer('unit_price_minor').notNull().default(0),
+  taxRateBps: integer('tax_rate_bps').notNull().default(0),
+  taxMinor: integer('tax_minor').notNull().default(0),
+  discountMinor: integer('discount_minor').notNull().default(0),
+  lineTotalMinor: integer('line_total_minor').notNull().default(0),
+  status: orderItemStatusEnum('status').notNull().default('pending'),
+  kitchenStation: varchar('kitchen_station', { length: 50 }),
+  note: text('note'),
+  sentAt: timestamp('sent_at', { withTimezone: true }),
+  readyAt: timestamp('ready_at', { withTimezone: true }),
+  servedAt: timestamp('served_at', { withTimezone: true }),
+  voidedAt: timestamp('voided_at', { withTimezone: true }),
+  voidReason: text('void_reason'),
+  seatNumber: integer('seat_number'),
+  course: integer('course').notNull().default(1),
+  displayOrder: integer('display_order').notNull().default(0),
+  metadata: jsonb('metadata').notNull().default({}),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => ({
+  orderIdx: index('order_items_order_idx').on(table.orderId),
+  statusIdx: index('order_items_status_idx').on(table.orderId, table.status),
+  productIdx: index('order_items_product_idx').on(table.productId),
+}));
+
+export const orderItemModifiers = pgTable('order_item_modifiers', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  orderItemId: uuid('order_item_id').notNull().references(() => orderItems.id, { onDelete: 'cascade' }),
+  modifierId: uuid('modifier_id').references(() => modifiers.id, { onDelete: 'set null' }),
+  groupId: uuid('group_id').references(() => modifierGroups.id, { onDelete: 'set null' }),
+  name: varchar('name', { length: 150 }).notNull(),
+  priceDeltaMinor: integer('price_delta_minor').notNull().default(0),
+  quantity: integer('quantity').notNull().default(1),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => ({
+  itemIdx: index('order_item_modifiers_item_idx').on(table.orderItemId),
+}));
+
+export const orderStatusHistory = pgTable('order_status_history', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  orderId: uuid('order_id').notNull().references(() => orders.id, { onDelete: 'cascade' }),
+  fromStatus: orderStatusEnum('from_status'),
+  toStatus: orderStatusEnum('to_status').notNull(),
+  employeeId: uuid('employee_id').references(() => employees.id, { onDelete: 'set null' }),
+  note: text('note'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => ({
+  orderIdx: index('order_status_history_order_idx').on(table.orderId, table.createdAt),
+}));
+
+// ----------------------------------------------------------------------------
+// Phase 2 — Payments / Cash
+// ----------------------------------------------------------------------------
+
+export const paymentMethodTypeEnum = pgEnum('payment_method_type', [
+  'cash', 'card', 'voucher', 'bank_transfer', 'online', 'other',
+]);
+export const paymentStatusEnum = pgEnum('payment_status', [
+  'pending', 'authorized', 'captured', 'failed', 'refunded', 'partially_refunded', 'voided',
+]);
+export const cashSessionStatusEnum = pgEnum('cash_session_status', ['open', 'closed', 'reconciled']);
+export const cashMovementTypeEnum = pgEnum('cash_movement_type', [
+  'open_float', 'sale', 'refund', 'pay_in', 'pay_out', 'tip', 'close_count', 'adjustment',
+]);
+
+export const paymentMethods = pgTable('payment_methods', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id').notNull().references(() => tenants.id, { onDelete: 'cascade' }),
+  code: varchar('code', { length: 50 }).notNull(),
+  name: varchar('name', { length: 100 }).notNull(),
+  type: paymentMethodTypeEnum('type').notNull().default('cash'),
+  isActive: boolean('is_active').notNull().default(true),
+  requiresReference: boolean('requires_reference').notNull().default(false),
+  displayOrder: integer('display_order').notNull().default(0),
+  settings: jsonb('settings').notNull().default({}),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => ({
+  tenantCodeIdx: uniqueIndex('payment_methods_tenant_code_idx').on(table.tenantId, table.code),
+}));
+
+export const payments = pgTable('payments', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id').notNull().references(() => tenants.id, { onDelete: 'cascade' }),
+  locationId: uuid('location_id').notNull().references(() => locations.id, { onDelete: 'restrict' }),
+  orderId: uuid('order_id').notNull().references(() => orders.id, { onDelete: 'restrict' }),
+  paymentMethodId: uuid('payment_method_id').references(() => paymentMethods.id, { onDelete: 'set null' }),
+  methodType: paymentMethodTypeEnum('method_type').notNull().default('cash'),
+  status: paymentStatusEnum('status').notNull().default('pending'),
+  amountMinor: integer('amount_minor').notNull(),
+  tipMinor: integer('tip_minor').notNull().default(0),
+  currency: varchar('currency', { length: 3 }).notNull().default('RSD'),
+  reference: varchar('reference', { length: 150 }),
+  employeeId: uuid('employee_id').references(() => employees.id, { onDelete: 'set null' }),
+  cashSessionId: uuid('cash_session_id'),
+  capturedAt: timestamp('captured_at', { withTimezone: true }),
+  voidedAt: timestamp('voided_at', { withTimezone: true }),
+  metadata: jsonb('metadata').notNull().default({}),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => ({
+  orderIdx: index('payments_order_idx').on(table.orderId),
+  locationIdx: index('payments_location_idx').on(table.locationId, table.createdAt),
+  statusIdx: index('payments_status_idx').on(table.status),
+  sessionIdx: index('payments_cash_session_idx').on(table.cashSessionId),
+}));
+
+export const paymentAllocations = pgTable('payment_allocations', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  paymentId: uuid('payment_id').notNull().references(() => payments.id, { onDelete: 'cascade' }),
+  orderId: uuid('order_id').notNull().references(() => orders.id, { onDelete: 'cascade' }),
+  orderItemId: uuid('order_item_id').references(() => orderItems.id, { onDelete: 'set null' }),
+  amountMinor: integer('amount_minor').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => ({
+  paymentIdx: index('payment_allocations_payment_idx').on(table.paymentId),
+  orderIdx: index('payment_allocations_order_idx').on(table.orderId),
+}));
+
+export const cashSessions = pgTable('cash_sessions', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id').notNull().references(() => tenants.id, { onDelete: 'cascade' }),
+  locationId: uuid('location_id').notNull().references(() => locations.id, { onDelete: 'restrict' }),
+  employeeId: uuid('employee_id').references(() => employees.id, { onDelete: 'set null' }),
+  status: cashSessionStatusEnum('status').notNull().default('open'),
+  openingFloatMinor: integer('opening_float_minor').notNull().default(0),
+  closingCountMinor: integer('closing_count_minor'),
+  expectedCashMinor: integer('expected_cash_minor'),
+  varianceMinor: integer('variance_minor'),
+  currency: varchar('currency', { length: 3 }).notNull().default('RSD'),
+  openedAt: timestamp('opened_at', { withTimezone: true }).notNull().defaultNow(),
+  closedAt: timestamp('closed_at', { withTimezone: true }),
+  note: text('note'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => ({
+  locationStatusIdx: index('cash_sessions_location_status_idx').on(table.locationId, table.status),
+  tenantIdx: index('cash_sessions_tenant_idx').on(table.tenantId),
+}));
+
+export const cashMovements = pgTable('cash_movements', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  cashSessionId: uuid('cash_session_id').notNull().references(() => cashSessions.id, { onDelete: 'cascade' }),
+  type: cashMovementTypeEnum('type').notNull(),
+  amountMinor: integer('amount_minor').notNull(),
+  paymentId: uuid('payment_id').references(() => payments.id, { onDelete: 'set null' }),
+  employeeId: uuid('employee_id').references(() => employees.id, { onDelete: 'set null' }),
+  note: text('note'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => ({
+  sessionIdx: index('cash_movements_session_idx').on(table.cashSessionId, table.createdAt),
+}));
+
+export const discounts = pgTable('discounts', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id').notNull().references(() => tenants.id, { onDelete: 'cascade' }),
+  orderId: uuid('order_id').references(() => orders.id, { onDelete: 'cascade' }),
+  orderItemId: uuid('order_item_id').references(() => orderItems.id, { onDelete: 'cascade' }),
+  code: varchar('code', { length: 50 }),
+  name: varchar('name', { length: 150 }).notNull(),
+  // Either percent (bps) or fixed minor
+  percentBps: integer('percent_bps'),
+  amountMinor: integer('amount_minor'),
+  appliedMinor: integer('applied_minor').notNull().default(0),
+  employeeId: uuid('employee_id').references(() => employees.id, { onDelete: 'set null' }),
+  reason: text('reason'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => ({
+  orderIdx: index('discounts_order_idx').on(table.orderId),
+  tenantIdx: index('discounts_tenant_idx').on(table.tenantId),
+}));
+
+// Relations — Catalog
+export const taxProfileRelations = relations(taxProfiles, ({ one, many }) => ({
+  tenant: one(tenants, { fields: [taxProfiles.tenantId], references: [tenants.id] }),
+  products: many(products),
+}));
+
+export const categoryRelations = relations(categories, ({ one, many }) => ({
+  tenant: one(tenants, { fields: [categories.tenantId], references: [tenants.id] }),
+  products: many(products),
+}));
+
+export const productRelations = relations(products, ({ one, many }) => ({
+  tenant: one(tenants, { fields: [products.tenantId], references: [tenants.id] }),
+  category: one(categories, { fields: [products.categoryId], references: [categories.id] }),
+  taxProfile: one(taxProfiles, { fields: [products.taxProfileId], references: [taxProfiles.id] }),
+  variants: many(productVariants),
+  productModifierGroups: many(productModifierGroups),
+  inventoryProducts: many(inventoryProducts),
+  productIngredients: many(productIngredients),
+}));
+
+export const productVariantRelations = relations(productVariants, ({ one }) => ({
+  product: one(products, { fields: [productVariants.productId], references: [products.id] }),
+}));
+
+export const modifierGroupRelations = relations(modifierGroups, ({ one, many }) => ({
+  tenant: one(tenants, { fields: [modifierGroups.tenantId], references: [tenants.id] }),
+  modifiers: many(modifiers),
+}));
+
+export const modifierRelations = relations(modifiers, ({ one }) => ({
+  group: one(modifierGroups, { fields: [modifiers.groupId], references: [modifierGroups.id] }),
+}));
+
+export const productModifierGroupRelations = relations(productModifierGroups, ({ one }) => ({
+  product: one(products, { fields: [productModifierGroups.productId], references: [products.id] }),
+  group: one(modifierGroups, { fields: [productModifierGroups.groupId], references: [modifierGroups.id] }),
+}));
+
+export const priceListRelations = relations(priceLists, ({ one, many }) => ({
+  tenant: one(tenants, { fields: [priceLists.tenantId], references: [tenants.id] }),
+  location: one(locations, { fields: [priceLists.locationId], references: [locations.id] }),
+  items: many(priceListItems),
+}));
+
+export const priceListItemRelations = relations(priceListItems, ({ one }) => ({
+  priceList: one(priceLists, { fields: [priceListItems.priceListId], references: [priceLists.id] }),
+  product: one(products, { fields: [priceListItems.productId], references: [products.id] }),
+  variant: one(productVariants, { fields: [priceListItems.variantId], references: [productVariants.id] }),
+}));
+
+// Relations — Orders
+export const orderRelations = relations(orders, ({ one, many }) => ({
+  tenant: one(tenants, { fields: [orders.tenantId], references: [tenants.id] }),
+  location: one(locations, { fields: [orders.locationId], references: [locations.id] }),
+  table: one(tables, { fields: [orders.tableId], references: [tables.id] }),
+  employee: one(employees, { fields: [orders.employeeId], references: [employees.id] }),
+  items: many(orderItems),
+  payments: many(payments),
+  statusHistory: many(orderStatusHistory),
+}));
+
+export const orderItemRelations = relations(orderItems, ({ one, many }) => ({
+  order: one(orders, { fields: [orderItems.orderId], references: [orders.id] }),
+  product: one(products, { fields: [orderItems.productId], references: [products.id] }),
+  modifiers: many(orderItemModifiers),
+}));
+
+export const orderItemModifierRelations = relations(orderItemModifiers, ({ one }) => ({
+  orderItem: one(orderItems, { fields: [orderItemModifiers.orderItemId], references: [orderItems.id] }),
+}));
+
+export const orderStatusHistoryRelations = relations(orderStatusHistory, ({ one }) => ({
+  order: one(orders, { fields: [orderStatusHistory.orderId], references: [orders.id] }),
+}));
+
+// Relations — Payments
+export const paymentMethodRelations = relations(paymentMethods, ({ one }) => ({
+  tenant: one(tenants, { fields: [paymentMethods.tenantId], references: [tenants.id] }),
+}));
+
+export const paymentRelations = relations(payments, ({ one, many }) => ({
+  order: one(orders, { fields: [payments.orderId], references: [orders.id] }),
+  method: one(paymentMethods, { fields: [payments.paymentMethodId], references: [paymentMethods.id] }),
+  allocations: many(paymentAllocations),
+}));
+
+export const paymentAllocationRelations = relations(paymentAllocations, ({ one }) => ({
+  payment: one(payments, { fields: [paymentAllocations.paymentId], references: [payments.id] }),
+  order: one(orders, { fields: [paymentAllocations.orderId], references: [orders.id] }),
+}));
+
+export const cashSessionRelations = relations(cashSessions, ({ one, many }) => ({
+  tenant: one(tenants, { fields: [cashSessions.tenantId], references: [tenants.id] }),
+  location: one(locations, { fields: [cashSessions.locationId], references: [locations.id] }),
+  movements: many(cashMovements),
+}));
+
+export const cashMovementRelations = relations(cashMovements, ({ one }) => ({
+  session: one(cashSessions, { fields: [cashMovements.cashSessionId], references: [cashSessions.id] }),
+}));
+
+export const discountRelations = relations(discounts, ({ one }) => ({
+  order: one(orders, { fields: [discounts.orderId], references: [orders.id] }),
+}));
+
+// ----------------------------------------------------------------------------
+// Phase 3 — KDS (Kitchen Display System)
+// ----------------------------------------------------------------------------
+
+/**
+ * KDS prikazna stanica. Grupiše stavke (po `order_items.kitchen_station`) na
+ * ekran kuhinje. Kod je jedinstven po lokaciji (koristi se i kao vrednost
+ * `order_items.kitchen_station` pri rutiranju). `settings` omogućava
+ * per-stanica podešavanja (npr. prikaz modifikatora, vreme alarma).
+ */
+export const kitchenStations = pgTable('kitchen_stations', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id').notNull().references(() => tenants.id, { onDelete: 'cascade' }),
+  locationId: uuid('location_id').notNull().references(() => locations.id, { onDelete: 'cascade' }),
+  code: varchar('code', { length: 50 }).notNull(),
+  name: varchar('name', { length: 100 }).notNull(),
+  displayOrder: integer('display_order').notNull().default(0),
+  settings: jsonb('settings').notNull().default({}),
+  isActive: boolean('is_active').notNull().default(true),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => ({
+  tenantIdx: index('kitchen_stations_tenant_idx').on(table.tenantId),
+  locationIdx: index('kitchen_stations_location_idx').on(table.locationId),
+  codeIdx: uniqueIndex('kitchen_stations_code_location_idx').on(table.locationId, table.code),
+  activeIdx: index('kitchen_stations_active_idx').on(table.locationId, table.isActive),
+}));
+
+export const kitchenStationRelations = relations(kitchenStations, ({ one }) => ({
+  tenant: one(tenants, { fields: [kitchenStations.tenantId], references: [tenants.id] }),
+  location: one(locations, { fields: [kitchenStations.locationId], references: [locations.id] }),
+}));
+
+// ----------------------------------------------------------------------------
+// Phase 4 — Inventory & Procurement
+// ----------------------------------------------------------------------------
+
+export const unitTypeEnum = pgEnum('unit_type', ['weight', 'volume', 'count', 'length', 'other']);
+export const warehouseTypeEnum = pgEnum('warehouse_type', ['storage', 'kitchen', 'bar', 'kiosk', 'transfer', 'other']);
+export const inventoryMovementTypeEnum = pgEnum('inventory_movement_type', [
+  'opening_balance', 'purchase_in', 'return_in', 'production_in', 'sale_out',
+  'transfer_in', 'transfer_out', 'adjustment_in', 'adjustment_out', 'wastage',
+  'recipe_use', 'count_correction',
+]);
+export const purchaseOrderStatusEnum = pgEnum('purchase_order_status', [
+  'draft', 'submitted', 'confirmed', 'partially_received', 'received', 'cancelled',
+]);
+export const stockReceiptStatusEnum = pgEnum('stock_receipt_status', ['draft', 'received', 'posted', 'cancelled']);
+export const stockCountStatusEnum = pgEnum('stock_count_status', ['draft', 'in_progress', 'completed', 'posted', 'cancelled']);
+
+export const unitsOfMeasure = pgTable('units_of_measure', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id').notNull().references(() => tenants.id, { onDelete: 'cascade' }),
+  code: varchar('code', { length: 50 }).notNull(),
+  name: varchar('name', { length: 150 }).notNull(),
+  abbreviation: varchar('abbreviation', { length: 20 }).notNull(),
+  type: unitTypeEnum('type').notNull().default('count'),
+  // Self-reference for unit conversion: 1 base unit == conversionFactorToBase of this unit.
+  // Plain uuid (no inline FK) to avoid a TypeScript circular-inference cycle; linked via relations.
+  baseUnitId: uuid('base_unit_id'),
+  conversionFactorToBase: numeric('conversion_factor_to_base', { precision: 20, scale: 6 }),
+  isBaseUnit: boolean('is_base_unit').notNull().default(false),
+  isActive: boolean('is_active').notNull().default(true),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => ({
+  tenantCodeIdx: uniqueIndex('units_of_measure_tenant_code_idx').on(table.tenantId, table.code),
+  tenantIdx: index('units_of_measure_tenant_idx').on(table.tenantId),
+}));
+
+export const warehouses = pgTable('warehouses', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id').notNull().references(() => tenants.id, { onDelete: 'cascade' }),
+  locationId: uuid('location_id').references(() => locations.id, { onDelete: 'cascade' }),
+  name: varchar('name', { length: 150 }).notNull(),
+  code: varchar('code', { length: 50 }).notNull(),
+  type: warehouseTypeEnum('type').notNull().default('storage'),
+  address: jsonb('address').notNull().default({}),
+  isActive: boolean('is_active').notNull().default(true),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => ({
+  tenantCodeIdx: uniqueIndex('warehouses_tenant_code_idx').on(table.tenantId, table.code),
+  tenantIdx: index('warehouses_tenant_idx').on(table.tenantId),
+  locationIdx: index('warehouses_location_idx').on(table.locationId),
+  activeIdx: index('warehouses_active_idx').on(table.tenantId, table.isActive),
+}));
+
+export const suppliers = pgTable('suppliers', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id').notNull().references(() => tenants.id, { onDelete: 'cascade' }),
+  name: varchar('name', { length: 255 }).notNull(),
+  code: varchar('code', { length: 50 }).notNull(),
+  contactName: varchar('contact_name', { length: 150 }),
+  contactEmail: varchar('contact_email', { length: 255 }),
+  contactPhone: varchar('contact_phone', { length: 50 }),
+  address: jsonb('address').notNull().default({}),
+  taxId: varchar('tax_id', { length: 50 }),
+  paymentTerms: varchar('payment_terms', { length: 100 }),
+  leadTimeDays: integer('lead_time_days'),
+  isPreferred: boolean('is_preferred').notNull().default(false),
+  isActive: boolean('is_active').notNull().default(true),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => ({
+  tenantCodeIdx: uniqueIndex('suppliers_tenant_code_idx').on(table.tenantId, table.code),
+  tenantIdx: index('suppliers_tenant_idx').on(table.tenantId),
+  activeIdx: index('suppliers_active_idx').on(table.tenantId, table.isActive),
+}));
+
+export const inventoryProducts = pgTable('inventory_products', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id').notNull().references(() => tenants.id, { onDelete: 'cascade' }),
+  // Optional link to a catalog product when the stocked item is also sold
+  productId: uuid('product_id').references(() => products.id, { onDelete: 'set null' }),
+  unitOfMeasureId: uuid('unit_of_measure_id').references(() => unitsOfMeasure.id, { onDelete: 'restrict' }),
+  name: varchar('name', { length: 255 }).notNull(),
+  sku: varchar('sku', { length: 100 }),
+  barcode: varchar('barcode', { length: 64 }),
+  category: varchar('category', { length: 100 }),
+  description: text('description'),
+  purchasePriceMinor: integer('purchase_price_minor').notNull().default(0),
+  defaultCostMinor: integer('default_cost_minor').notNull().default(0),
+  // Minimum quantity before reorder is triggered (in base unit)
+  reorderLevel: numeric('reorder_level', { precision: 20, scale: 6 }),
+  reorderQuantity: numeric('reorder_quantity', { precision: 20, scale: 6 }),
+  isPerishable: boolean('is_perishable').notNull().default(false),
+  isTracked: boolean('is_tracked').notNull().default(true),
+  isActive: boolean('is_active').notNull().default(true),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => ({
+  tenantIdx: index('inventory_products_tenant_idx').on(table.tenantId),
+  tenantSkuIdx: uniqueIndex('inventory_products_tenant_sku_idx').on(table.tenantId, table.sku),
+  productIdx: index('inventory_products_product_idx').on(table.productId),
+  barcodeIdx: index('inventory_products_barcode_idx').on(table.barcode),
+  activeIdx: index('inventory_products_active_idx').on(table.tenantId, table.isActive),
+}));
+
+export const inventoryLevels = pgTable('inventory_levels', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id').notNull().references(() => tenants.id, { onDelete: 'cascade' }),
+  warehouseId: uuid('warehouse_id').notNull().references(() => warehouses.id, { onDelete: 'cascade' }),
+  inventoryProductId: uuid('inventory_product_id').notNull().references(() => inventoryProducts.id, { onDelete: 'cascade' }),
+  quantityOnHand: numeric('quantity_on_hand', { precision: 20, scale: 6 }).notNull().default('0'),
+  quantityReserved: numeric('quantity_reserved', { precision: 20, scale: 6 }).notNull().default('0'),
+  quantityIncoming: numeric('quantity_incoming', { precision: 20, scale: 6 }).notNull().default('0'),
+  averageCostMinor: integer('average_cost_minor').notNull().default(0),
+  lastCountedAt: timestamp('last_counted_at', { withTimezone: true }),
+  lastMovementAt: timestamp('last_movement_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => ({
+  warehouseProductIdx: uniqueIndex('inventory_levels_warehouse_product_idx').on(table.warehouseId, table.inventoryProductId),
+  tenantIdx: index('inventory_levels_tenant_idx').on(table.tenantId),
+  productIdx: index('inventory_levels_product_idx').on(table.inventoryProductId),
+}));
+
+export const inventoryMovements = pgTable('inventory_movements', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id').notNull().references(() => tenants.id, { onDelete: 'cascade' }),
+  inventoryProductId: uuid('inventory_product_id').notNull().references(() => inventoryProducts.id, { onDelete: 'restrict' }),
+  warehouseId: uuid('warehouse_id').notNull().references(() => warehouses.id, { onDelete: 'restrict' }),
+  type: inventoryMovementTypeEnum('type').notNull(),
+  // Signed quantity in base unit: positive = inbound, negative = outbound
+  quantity: numeric('quantity', { precision: 20, scale: 6 }).notNull(),
+  unitCostMinor: integer('unit_cost_minor').notNull().default(0),
+  batchRef: varchar('batch_ref', { length: 100 }),
+  // Polymorphic source reference (purchase order, receipt, count, transfer, order, etc.)
+  referenceType: varchar('reference_type', { length: 50 }),
+  referenceId: uuid('reference_id'),
+  fromWarehouseId: uuid('from_warehouse_id'),
+  toWarehouseId: uuid('to_warehouse_id'),
+  employeeId: uuid('employee_id').references(() => employees.id, { onDelete: 'set null' }),
+  note: text('note'),
+  occurredAt: timestamp('occurred_at', { withTimezone: true }).notNull().defaultNow(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => ({
+  tenantIdx: index('inventory_movements_tenant_idx').on(table.tenantId),
+  productIdx: index('inventory_movements_product_idx').on(table.inventoryProductId, table.occurredAt),
+  warehouseIdx: index('inventory_movements_warehouse_idx').on(table.warehouseId, table.occurredAt),
+  typeIdx: index('inventory_movements_type_idx').on(table.type),
+  referenceIdx: index('inventory_movements_reference_idx').on(table.referenceType, table.referenceId),
+}));
+
+export const purchaseOrders = pgTable('purchase_orders', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id').notNull().references(() => tenants.id, { onDelete: 'cascade' }),
+  locationId: uuid('location_id').references(() => locations.id, { onDelete: 'set null' }),
+  supplierId: uuid('supplier_id').references(() => suppliers.id, { onDelete: 'set null' }),
+  warehouseId: uuid('warehouse_id').references(() => warehouses.id, { onDelete: 'set null' }),
+  orderNumber: integer('order_number').notNull(),
+  externalRef: varchar('external_ref', { length: 100 }),
+  status: purchaseOrderStatusEnum('status').notNull().default('draft'),
+  currency: varchar('currency', { length: 3 }).notNull().default('RSD'),
+  subtotalMinor: integer('subtotal_minor').notNull().default(0),
+  taxMinor: integer('tax_minor').notNull().default(0),
+  shippingMinor: integer('shipping_minor').notNull().default(0),
+  totalMinor: integer('total_minor').notNull().default(0),
+  expectedDeliveryDate: timestamp('expected_delivery_date', { withTimezone: true }),
+  orderedByEmployeeId: uuid('ordered_by_employee_id').references(() => employees.id, { onDelete: 'set null' }),
+  receivedByEmployeeId: uuid('received_by_employee_id').references(() => employees.id, { onDelete: 'set null' }),
+  note: text('note'),
+  metadata: jsonb('metadata').notNull().default({}),
+  orderedAt: timestamp('ordered_at', { withTimezone: true }),
+  receivedAt: timestamp('received_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => ({
+  tenantNumberIdx: uniqueIndex('purchase_orders_tenant_number_idx').on(table.tenantId, table.orderNumber),
+  tenantIdx: index('purchase_orders_tenant_idx').on(table.tenantId),
+  supplierIdx: index('purchase_orders_supplier_idx').on(table.supplierId),
+  warehouseIdx: index('purchase_orders_warehouse_idx').on(table.warehouseId),
+  statusIdx: index('purchase_orders_status_idx').on(table.tenantId, table.status),
+}));
+
+export const purchaseOrderLines = pgTable('purchase_order_lines', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  purchaseOrderId: uuid('purchase_order_id').notNull().references(() => purchaseOrders.id, { onDelete: 'cascade' }),
+  inventoryProductId: uuid('inventory_product_id').references(() => inventoryProducts.id, { onDelete: 'set null' }),
+  lineNumber: integer('line_number').notNull().default(1),
+  description: varchar('description', { length: 255 }),
+  quantity: numeric('quantity', { precision: 20, scale: 6 }).notNull(),
+  receivedQuantity: numeric('received_quantity', { precision: 20, scale: 6 }).notNull().default('0'),
+  unitCostMinor: integer('unit_cost_minor').notNull().default(0),
+  taxRateBps: integer('tax_rate_bps').notNull().default(0),
+  taxMinor: integer('tax_minor').notNull().default(0),
+  lineTotalMinor: integer('line_total_minor').notNull().default(0),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => ({
+  orderIdx: index('purchase_order_lines_order_idx').on(table.purchaseOrderId),
+  productIdx: index('purchase_order_lines_product_idx').on(table.inventoryProductId),
+}));
+
+export const stockReceipts = pgTable('stock_receipts', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id').notNull().references(() => tenants.id, { onDelete: 'cascade' }),
+  purchaseOrderId: uuid('purchase_order_id').references(() => purchaseOrders.id, { onDelete: 'set null' }),
+  supplierId: uuid('supplier_id').references(() => suppliers.id, { onDelete: 'set null' }),
+  warehouseId: uuid('warehouse_id').notNull().references(() => warehouses.id, { onDelete: 'restrict' }),
+  receiptNumber: integer('receipt_number').notNull(),
+  status: stockReceiptStatusEnum('status').notNull().default('draft'),
+  currency: varchar('currency', { length: 3 }).notNull().default('RSD'),
+  totalMinor: integer('total_minor').notNull().default(0),
+  receivedByEmployeeId: uuid('received_by_employee_id').references(() => employees.id, { onDelete: 'set null' }),
+  note: text('note'),
+  receivedAt: timestamp('received_at', { withTimezone: true }),
+  postedAt: timestamp('posted_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => ({
+  tenantNumberIdx: uniqueIndex('stock_receipts_tenant_number_idx').on(table.tenantId, table.receiptNumber),
+  tenantIdx: index('stock_receipts_tenant_idx').on(table.tenantId),
+  poIdx: index('stock_receipts_po_idx').on(table.purchaseOrderId),
+  warehouseIdx: index('stock_receipts_warehouse_idx').on(table.warehouseId),
+  statusIdx: index('stock_receipts_status_idx').on(table.tenantId, table.status),
+}));
+
+export const stockReceiptLines = pgTable('stock_receipt_lines', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  stockReceiptId: uuid('stock_receipt_id').notNull().references(() => stockReceipts.id, { onDelete: 'cascade' }),
+  inventoryProductId: uuid('inventory_product_id').references(() => inventoryProducts.id, { onDelete: 'set null' }),
+  purchaseOrderLineId: uuid('purchase_order_line_id').references(() => purchaseOrderLines.id, { onDelete: 'set null' }),
+  quantity: numeric('quantity', { precision: 20, scale: 6 }).notNull(),
+  unitCostMinor: integer('unit_cost_minor').notNull().default(0),
+  lineTotalMinor: integer('line_total_minor').notNull().default(0),
+  batchRef: varchar('batch_ref', { length: 100 }),
+  expiryDate: timestamp('expiry_date', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => ({
+  receiptIdx: index('stock_receipt_lines_receipt_idx').on(table.stockReceiptId),
+  productIdx: index('stock_receipt_lines_product_idx').on(table.inventoryProductId),
+}));
+
+export const stockCounts = pgTable('stock_counts', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id').notNull().references(() => tenants.id, { onDelete: 'cascade' }),
+  warehouseId: uuid('warehouse_id').notNull().references(() => warehouses.id, { onDelete: 'restrict' }),
+  status: stockCountStatusEnum('status').notNull().default('draft'),
+  countedByEmployeeId: uuid('counted_by_employee_id').references(() => employees.id, { onDelete: 'set null' }),
+  note: text('note'),
+  countedAt: timestamp('counted_at', { withTimezone: true }),
+  completedAt: timestamp('completed_at', { withTimezone: true }),
+  postedAt: timestamp('posted_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => ({
+  tenantIdx: index('stock_counts_tenant_idx').on(table.tenantId),
+  warehouseIdx: index('stock_counts_warehouse_idx').on(table.warehouseId, table.createdAt),
+  statusIdx: index('stock_counts_status_idx').on(table.warehouseId, table.status),
+}));
+
+export const stockCountLines = pgTable('stock_count_lines', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  stockCountId: uuid('stock_count_id').notNull().references(() => stockCounts.id, { onDelete: 'cascade' }),
+  inventoryProductId: uuid('inventory_product_id').notNull().references(() => inventoryProducts.id, { onDelete: 'cascade' }),
+  systemQuantity: numeric('system_quantity', { precision: 20, scale: 6 }).notNull().default('0'),
+  countedQuantity: numeric('counted_quantity', { precision: 20, scale: 6 }),
+  variance: numeric('variance', { precision: 20, scale: 6 }),
+  note: text('note'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => ({
+  countIdx: index('stock_count_lines_count_idx').on(table.stockCountId),
+  countProductIdx: uniqueIndex('stock_count_lines_count_product_idx').on(table.stockCountId, table.inventoryProductId),
+  productIdx: index('stock_count_lines_product_idx').on(table.inventoryProductId),
+}));
+
+// Recipe / bill-of-materials: how a sold catalog product consumes inventory items
+export const productIngredients = pgTable('product_ingredients', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id').notNull().references(() => tenants.id, { onDelete: 'cascade' }),
+  productId: uuid('product_id').notNull().references(() => products.id, { onDelete: 'cascade' }),
+  inventoryProductId: uuid('inventory_product_id').notNull().references(() => inventoryProducts.id, { onDelete: 'cascade' }),
+  quantityPerUnit: numeric('quantity_per_unit', { precision: 20, scale: 6 }).notNull(),
+  unitOfMeasureId: uuid('unit_of_measure_id').references(() => unitsOfMeasure.id, { onDelete: 'set null' }),
+  isWasteable: boolean('is_wasteable').notNull().default(false),
+  displayOrder: integer('display_order').notNull().default(0),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => ({
+  tenantIdx: index('product_ingredients_tenant_idx').on(table.tenantId),
+  productIdx: index('product_ingredients_product_idx').on(table.productId),
+  productIngredientIdx: uniqueIndex('product_ingredients_product_inventory_idx').on(table.productId, table.inventoryProductId),
+}));
+
+// Relations — Inventory & Procurement
+export const unitOfMeasureRelations = relations(unitsOfMeasure, ({ one, many }) => ({
+  tenant: one(tenants, { fields: [unitsOfMeasure.tenantId], references: [tenants.id] }),
+  baseUnit: one(unitsOfMeasure, { fields: [unitsOfMeasure.baseUnitId], references: [unitsOfMeasure.id] }),
+}));
+
+export const warehouseRelations = relations(warehouses, ({ one, many }) => ({
+  tenant: one(tenants, { fields: [warehouses.tenantId], references: [tenants.id] }),
+  location: one(locations, { fields: [warehouses.locationId], references: [locations.id] }),
+  levels: many(inventoryLevels),
+}));
+
+export const supplierRelations = relations(suppliers, ({ one, many }) => ({
+  tenant: one(tenants, { fields: [suppliers.tenantId], references: [tenants.id] }),
+  purchaseOrders: many(purchaseOrders),
+  receipts: many(stockReceipts),
+}));
+
+export const inventoryProductRelations = relations(inventoryProducts, ({ one, many }) => ({
+  tenant: one(tenants, { fields: [inventoryProducts.tenantId], references: [tenants.id] }),
+  product: one(products, { fields: [inventoryProducts.productId], references: [products.id] }),
+  unitOfMeasure: one(unitsOfMeasure, { fields: [inventoryProducts.unitOfMeasureId], references: [unitsOfMeasure.id] }),
+  levels: many(inventoryLevels),
+  movements: many(inventoryMovements),
+}));
+
+export const inventoryLevelRelations = relations(inventoryLevels, ({ one }) => ({
+  tenant: one(tenants, { fields: [inventoryLevels.tenantId], references: [tenants.id] }),
+  warehouse: one(warehouses, { fields: [inventoryLevels.warehouseId], references: [warehouses.id] }),
+  inventoryProduct: one(inventoryProducts, { fields: [inventoryLevels.inventoryProductId], references: [inventoryProducts.id] }),
+}));
+
+export const inventoryMovementRelations = relations(inventoryMovements, ({ one }) => ({
+  tenant: one(tenants, { fields: [inventoryMovements.tenantId], references: [tenants.id] }),
+  inventoryProduct: one(inventoryProducts, { fields: [inventoryMovements.inventoryProductId], references: [inventoryProducts.id] }),
+  warehouse: one(warehouses, { fields: [inventoryMovements.warehouseId], references: [warehouses.id] }),
+  fromWarehouse: one(warehouses, { fields: [inventoryMovements.fromWarehouseId], references: [warehouses.id] }),
+  toWarehouse: one(warehouses, { fields: [inventoryMovements.toWarehouseId], references: [warehouses.id] }),
+  employee: one(employees, { fields: [inventoryMovements.employeeId], references: [employees.id] }),
+}));
+
+export const purchaseOrderRelations = relations(purchaseOrders, ({ one, many }) => ({
+  tenant: one(tenants, { fields: [purchaseOrders.tenantId], references: [tenants.id] }),
+  location: one(locations, { fields: [purchaseOrders.locationId], references: [locations.id] }),
+  supplier: one(suppliers, { fields: [purchaseOrders.supplierId], references: [suppliers.id] }),
+  warehouse: one(warehouses, { fields: [purchaseOrders.warehouseId], references: [warehouses.id] }),
+  lines: many(purchaseOrderLines),
+  receipts: many(stockReceipts),
+}));
+
+export const purchaseOrderLineRelations = relations(purchaseOrderLines, ({ one, many }) => ({
+  purchaseOrder: one(purchaseOrders, { fields: [purchaseOrderLines.purchaseOrderId], references: [purchaseOrders.id] }),
+  inventoryProduct: one(inventoryProducts, { fields: [purchaseOrderLines.inventoryProductId], references: [inventoryProducts.id] }),
+  receiptLines: many(stockReceiptLines),
+}));
+
+export const stockReceiptRelations = relations(stockReceipts, ({ one, many }) => ({
+  tenant: one(tenants, { fields: [stockReceipts.tenantId], references: [tenants.id] }),
+  purchaseOrder: one(purchaseOrders, { fields: [stockReceipts.purchaseOrderId], references: [purchaseOrders.id] }),
+  supplier: one(suppliers, { fields: [stockReceipts.supplierId], references: [suppliers.id] }),
+  warehouse: one(warehouses, { fields: [stockReceipts.warehouseId], references: [warehouses.id] }),
+  lines: many(stockReceiptLines),
+}));
+
+export const stockReceiptLineRelations = relations(stockReceiptLines, ({ one }) => ({
+  stockReceipt: one(stockReceipts, { fields: [stockReceiptLines.stockReceiptId], references: [stockReceipts.id] }),
+  inventoryProduct: one(inventoryProducts, { fields: [stockReceiptLines.inventoryProductId], references: [inventoryProducts.id] }),
+  purchaseOrderLine: one(purchaseOrderLines, { fields: [stockReceiptLines.purchaseOrderLineId], references: [purchaseOrderLines.id] }),
+}));
+
+export const stockCountRelations = relations(stockCounts, ({ one, many }) => ({
+  tenant: one(tenants, { fields: [stockCounts.tenantId], references: [tenants.id] }),
+  warehouse: one(warehouses, { fields: [stockCounts.warehouseId], references: [warehouses.id] }),
+  lines: many(stockCountLines),
+}));
+
+export const stockCountLineRelations = relations(stockCountLines, ({ one }) => ({
+  stockCount: one(stockCounts, { fields: [stockCountLines.stockCountId], references: [stockCounts.id] }),
+  inventoryProduct: one(inventoryProducts, { fields: [stockCountLines.inventoryProductId], references: [inventoryProducts.id] }),
+}));
+
+export const productIngredientRelations = relations(productIngredients, ({ one }) => ({
+  tenant: one(tenants, { fields: [productIngredients.tenantId], references: [tenants.id] }),
+  product: one(products, { fields: [productIngredients.productId], references: [products.id] }),
+  inventoryProduct: one(inventoryProducts, { fields: [productIngredients.inventoryProductId], references: [inventoryProducts.id] }),
+  unitOfMeasure: one(unitsOfMeasure, { fields: [productIngredients.unitOfMeasureId], references: [unitsOfMeasure.id] }),
+}));
+
+export type TaxProfile = typeof taxProfiles.$inferSelect;
+export type NewTaxProfile = typeof taxProfiles.$inferInsert;
+export type Category = typeof categories.$inferSelect;
+export type NewCategory = typeof categories.$inferInsert;
+export type Product = typeof products.$inferSelect;
+export type NewProduct = typeof products.$inferInsert;
+export type ProductVariant = typeof productVariants.$inferSelect;
+export type NewProductVariant = typeof productVariants.$inferInsert;
+export type ModifierGroup = typeof modifierGroups.$inferSelect;
+export type NewModifierGroup = typeof modifierGroups.$inferInsert;
+export type Modifier = typeof modifiers.$inferSelect;
+export type NewModifier = typeof modifiers.$inferInsert;
+export type PriceList = typeof priceLists.$inferSelect;
+export type NewPriceList = typeof priceLists.$inferInsert;
+export type PriceListItem = typeof priceListItems.$inferSelect;
+export type NewPriceListItem = typeof priceListItems.$inferInsert;
+export type Order = typeof orders.$inferSelect;
+export type NewOrder = typeof orders.$inferInsert;
+export type OrderItem = typeof orderItems.$inferSelect;
+export type NewOrderItem = typeof orderItems.$inferInsert;
+export type OrderItemModifier = typeof orderItemModifiers.$inferSelect;
+export type NewOrderItemModifier = typeof orderItemModifiers.$inferInsert;
+export type Payment = typeof payments.$inferSelect;
+export type NewPayment = typeof payments.$inferInsert;
+export type PaymentMethod = typeof paymentMethods.$inferSelect;
+export type NewPaymentMethod = typeof paymentMethods.$inferInsert;
+export type CashSession = typeof cashSessions.$inferSelect;
+export type NewCashSession = typeof cashSessions.$inferInsert;
+export type CashMovement = typeof cashMovements.$inferSelect;
+export type NewCashMovement = typeof cashMovements.$inferInsert;
+export type Discount = typeof discounts.$inferSelect;
+export type NewDiscount = typeof discounts.$inferInsert;
+export type KitchenStation = typeof kitchenStations.$inferSelect;
+export type NewKitchenStation = typeof kitchenStations.$inferInsert;
+export type UnitOfMeasure = typeof unitsOfMeasure.$inferSelect;
+export type NewUnitOfMeasure = typeof unitsOfMeasure.$inferInsert;
+export type Warehouse = typeof warehouses.$inferSelect;
+export type NewWarehouse = typeof warehouses.$inferInsert;
+export type Supplier = typeof suppliers.$inferSelect;
+export type NewSupplier = typeof suppliers.$inferInsert;
+export type InventoryProduct = typeof inventoryProducts.$inferSelect;
+export type NewInventoryProduct = typeof inventoryProducts.$inferInsert;
+export type InventoryLevel = typeof inventoryLevels.$inferSelect;
+export type NewInventoryLevel = typeof inventoryLevels.$inferInsert;
+export type InventoryMovement = typeof inventoryMovements.$inferSelect;
+export type NewInventoryMovement = typeof inventoryMovements.$inferInsert;
+export type PurchaseOrder = typeof purchaseOrders.$inferSelect;
+export type NewPurchaseOrder = typeof purchaseOrders.$inferInsert;
+export type PurchaseOrderLine = typeof purchaseOrderLines.$inferSelect;
+export type NewPurchaseOrderLine = typeof purchaseOrderLines.$inferInsert;
+export type StockReceipt = typeof stockReceipts.$inferSelect;
+export type NewStockReceipt = typeof stockReceipts.$inferInsert;
+export type StockReceiptLine = typeof stockReceiptLines.$inferSelect;
+export type NewStockReceiptLine = typeof stockReceiptLines.$inferInsert;
+export type StockCount = typeof stockCounts.$inferSelect;
+export type NewStockCount = typeof stockCounts.$inferInsert;
+export type StockCountLine = typeof stockCountLines.$inferSelect;
+export type NewStockCountLine = typeof stockCountLines.$inferInsert;
+export type ProductIngredient = typeof productIngredients.$inferSelect;
+export type NewProductIngredient = typeof productIngredients.$inferInsert;
+
+export const schema = {
+  tenants,
+  legalEntities,
+  locations,
+  areas,
+  tables,
+  auditLogs,
+  plans,
+  subscriptions,
+  entitlementSnapshots,
+  entitlementPublicKeys,
+  roles,
+  permissions,
+  employees,
+  employeeRoles,
+  rolePermissions,
+  taxProfiles,
+  categories,
+  products,
+  productVariants,
+  modifierGroups,
+  modifiers,
+  productModifierGroups,
+  priceLists,
+  priceListItems,
+  orders,
+  orderItems,
+  orderItemModifiers,
+  orderStatusHistory,
+  paymentMethods,
+  payments,
+  paymentAllocations,
+  cashSessions,
+  cashMovements,
+  discounts,
+  tenantStatusEnum,
+  legalEntityTypeEnum,
+  locationTypeEnum,
+  areaTypeEnum,
+  tableStatusEnum,
+  actorTypeEnum,
+  planCodeEnum,
+  subscriptionStatusEnum,
+  taxRateTypeEnum,
+  productStatusEnum,
+  priceListScopeEnum,
+  orderStatusEnum,
+  orderTypeEnum,
+  orderItemStatusEnum,
+  paymentMethodTypeEnum,
+  paymentStatusEnum,
+  cashSessionStatusEnum,
+  cashMovementTypeEnum,
+  auditLogRelations,
+  planRelations,
+  subscriptionRelations,
+  entitlementSnapshotRelations,
+  roleRelations,
+  permissionRelations,
+  employeeRelations,
+  employeeRoleRelations,
+  rolePermissionRelations,
+  tenantRelations,
+  legalEntityRelations,
+  locationRelations,
+  areaRelations,
+  tableRelations,
+  taxProfileRelations,
+  categoryRelations,
+  productRelations,
+  productVariantRelations,
+  modifierGroupRelations,
+  modifierRelations,
+  productModifierGroupRelations,
+  priceListRelations,
+  priceListItemRelations,
+  orderRelations,
+  orderItemRelations,
+  orderItemModifierRelations,
+  orderStatusHistoryRelations,
+  paymentMethodRelations,
+  paymentRelations,
+  paymentAllocationRelations,
+  cashSessionRelations,
+  cashMovementRelations,
+  discountRelations,
+  kitchenStations,
+  kitchenStationRelations,
+  unitsOfMeasure,
+  warehouses,
+  suppliers,
+  inventoryProducts,
+  inventoryLevels,
+  inventoryMovements,
+  purchaseOrders,
+  purchaseOrderLines,
+  stockReceipts,
+  stockReceiptLines,
+  stockCounts,
+  stockCountLines,
+  productIngredients,
+  unitTypeEnum,
+  warehouseTypeEnum,
+  inventoryMovementTypeEnum,
+  purchaseOrderStatusEnum,
+  stockReceiptStatusEnum,
+  stockCountStatusEnum,
+  unitOfMeasureRelations,
+  warehouseRelations,
+  supplierRelations,
+  inventoryProductRelations,
+  inventoryLevelRelations,
+  inventoryMovementRelations,
+  purchaseOrderRelations,
+  purchaseOrderLineRelations,
+  stockReceiptRelations,
+  stockReceiptLineRelations,
+  stockCountRelations,
+  stockCountLineRelations,
+  productIngredientRelations,
+};
+
+export type Schema = typeof schema;

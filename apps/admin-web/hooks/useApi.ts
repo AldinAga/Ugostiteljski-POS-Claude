@@ -1,0 +1,447 @@
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { apiClient } from '@/api/client';
+import type {
+  UnitOfMeasure,
+  CreateUnitOfMeasureDto,
+  UpdateUnitOfMeasureDto,
+  Warehouse,
+  CreateWarehouseDto,
+  UpdateWarehouseDto,
+  Supplier,
+  CreateSupplierDto,
+  UpdateSupplierDto,
+  InventoryProduct,
+  CreateInventoryProductDto,
+  UpdateInventoryProductDto,
+  InventoryLevel,
+  InventoryMovement,
+  PurchaseOrder,
+  CreatePurchaseOrderDto,
+  SubmitPurchaseOrderDto,
+  ReceivePurchaseOrderDto,
+  StockReceipt,
+  CreateStockReceiptDto,
+  StockCount,
+  StockCountLine,
+  CreateStockCountDto,
+  SetStockCountLineDto,
+  ReorderReportItem,
+  SetOpeningBalanceDto,
+  RecordAdjustmentDto,
+  RecordWastageDto,
+  RecordTransferDto,
+  UpsertProductIngredientsDto,
+} from '@/types';
+
+// Base generic hooks
+export function useApiQuery<T>(
+  key: string[],
+  endpoint: string,
+  options?: { enabled?: boolean }
+) {
+  return useQuery({
+    queryKey: key,
+    queryFn: () => apiClient.get<T>(endpoint),
+    enabled: options?.enabled ?? true,
+  });
+}
+
+export function useApiMutation<TData, TVariables>(
+  endpoint: string,
+  method: 'POST' | 'PUT' | 'PATCH' | 'DELETE'
+) {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (variables: TVariables) => {
+      switch (method) {
+        case 'POST':
+          return apiClient.post<TData>(endpoint, variables);
+        case 'PUT':
+          return apiClient.put<TData>(endpoint, variables);
+        case 'PATCH':
+          return apiClient.patch<TData>(endpoint, variables);
+        case 'DELETE':
+          return apiClient.delete<TData>(endpoint);
+      }
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: [endpoint.split('/')[1]] });
+    },
+  });
+}
+
+// ============================================
+// Inventory & Procurement Hooks
+// ============================================
+
+function invalidateInventory(queryClient: ReturnType<typeof useQueryClient>) {
+  queryClient.invalidateQueries({ queryKey: ['inventory'] });
+}
+
+// Units of Measure
+export function useUnitsOfMeasure(tenantId: string, options?: { enabled?: boolean }) {
+  return useApiQuery<UnitOfMeasure[]>(
+    ['inventory', 'units-of-measure', tenantId],
+    `/inventory/units-of-measure?tenantId=${encodeURIComponent(tenantId)}`,
+    options,
+  );
+}
+
+export function useCreateUnitOfMeasure() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (data: CreateUnitOfMeasureDto) =>
+      apiClient.post<UnitOfMeasure>('/inventory/units-of-measure', data),
+    onSuccess: () => invalidateInventory(queryClient),
+  });
+}
+
+export function useUpdateUnitOfMeasure() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, tenantId, data }: { id: string; tenantId?: string; data: UpdateUnitOfMeasureDto }) => {
+      const qs = tenantId ? `?tenantId=${encodeURIComponent(tenantId)}` : '';
+      return apiClient.put<UnitOfMeasure>(`/inventory/units-of-measure/${id}${qs}`, data);
+    },
+    onSuccess: () => invalidateInventory(queryClient),
+  });
+}
+
+// Warehouses
+export function useWarehouses(tenantId: string, options?: { enabled?: boolean }) {
+  return useApiQuery<Warehouse[]>(
+    ['inventory', 'warehouses', tenantId],
+    `/inventory/warehouses?tenantId=${encodeURIComponent(tenantId)}`,
+    options,
+  );
+}
+
+export function useCreateWarehouse() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (data: CreateWarehouseDto) => apiClient.post<Warehouse>('/inventory/warehouses', data),
+    onSuccess: () => invalidateInventory(queryClient),
+  });
+}
+
+export function useUpdateWarehouse() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, tenantId, data }: { id: string; tenantId?: string; data: UpdateWarehouseDto }) => {
+      const qs = tenantId ? `?tenantId=${encodeURIComponent(tenantId)}` : '';
+      return apiClient.put<Warehouse>(`/inventory/warehouses/${id}${qs}`, data);
+    },
+    onSuccess: () => invalidateInventory(queryClient),
+  });
+}
+
+// Suppliers
+export function useSuppliers(tenantId: string, options?: { enabled?: boolean }) {
+  return useApiQuery<Supplier[]>(
+    ['inventory', 'suppliers', tenantId],
+    `/inventory/suppliers?tenantId=${encodeURIComponent(tenantId)}`,
+    options,
+  );
+}
+
+export function useCreateSupplier() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (data: CreateSupplierDto) => apiClient.post<Supplier>('/inventory/suppliers', data),
+    onSuccess: () => invalidateInventory(queryClient),
+  });
+}
+
+export function useUpdateSupplier() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, tenantId, data }: { id: string; tenantId?: string; data: UpdateSupplierDto }) => {
+      const qs = tenantId ? `?tenantId=${encodeURIComponent(tenantId)}` : '';
+      return apiClient.put<Supplier>(`/inventory/suppliers/${id}${qs}`, data);
+    },
+    onSuccess: () => invalidateInventory(queryClient),
+  });
+}
+
+export interface InventoryProductListResponse {
+  data: InventoryProduct[];
+  meta: { page: number; limit: number; total: number };
+}
+
+// Inventory Products
+export function useInventoryProducts(
+  tenantId: string,
+  params?: { category?: string; activeOnly?: boolean; page?: number; limit?: number },
+  options?: { enabled?: boolean },
+) {
+  const searchParams = new URLSearchParams({ tenantId });
+  if (params?.category) searchParams.append('category', params.category);
+  if (params?.activeOnly !== undefined) searchParams.append('activeOnly', String(params.activeOnly));
+  if (params?.page) searchParams.append('page', String(params.page));
+  if (params?.limit) searchParams.append('limit', String(params.limit));
+
+  return useApiQuery<InventoryProductListResponse>(
+    ['inventory', 'products', tenantId, JSON.stringify(params ?? {})],
+    `/inventory/products?${searchParams.toString()}`,
+    options,
+  );
+}
+
+export function useInventoryProduct(id: string, options?: { enabled?: boolean }) {
+  return useApiQuery<InventoryProduct>(
+    ['inventory', 'product', id],
+    `/inventory/products/${id}`,
+    { enabled: (options?.enabled ?? true) && Boolean(id) },
+  );
+}
+
+export function useCreateInventoryProduct() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (data: CreateInventoryProductDto) =>
+      apiClient.post<InventoryProduct>('/inventory/products', data),
+    onSuccess: () => invalidateInventory(queryClient),
+  });
+}
+
+export function useUpdateInventoryProduct() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, tenantId, data }: { id: string; tenantId?: string; data: UpdateInventoryProductDto }) => {
+      const qs = tenantId ? `?tenantId=${encodeURIComponent(tenantId)}` : '';
+      return apiClient.put<InventoryProduct>(`/inventory/products/${id}${qs}`, data);
+    },
+    onSuccess: () => invalidateInventory(queryClient),
+  });
+}
+
+export function useInventoryLevels(tenantId: string, warehouseId: string, options?: { enabled?: boolean }) {
+  return useApiQuery<InventoryLevel[]>(
+    ['inventory', 'levels', tenantId, warehouseId],
+    `/inventory/levels?tenantId=${encodeURIComponent(tenantId)}&warehouseId=${encodeURIComponent(warehouseId)}`,
+    { enabled: (options?.enabled ?? true) && Boolean(tenantId) && Boolean(warehouseId) },
+  );
+}
+
+export function useSetOpeningBalance() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ inventoryProductId, data }: { inventoryProductId: string; data: SetOpeningBalanceDto }) =>
+      apiClient.post<InventoryLevel>(`/inventory/products/${inventoryProductId}/opening-balance`, data),
+    onSuccess: () => invalidateInventory(queryClient),
+  });
+}
+
+export function useRecordAdjustment() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (data: RecordAdjustmentDto) =>
+      apiClient.post<InventoryMovement>('/inventory/movements/adjustment', data),
+    onSuccess: () => invalidateInventory(queryClient),
+  });
+}
+
+export function useRecordWastage() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (data: RecordWastageDto) =>
+      apiClient.post<InventoryMovement>('/inventory/movements/wastage', data),
+    onSuccess: () => invalidateInventory(queryClient),
+  });
+}
+
+export function useRecordTransfer() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (data: RecordTransferDto) =>
+      apiClient.post<InventoryMovement>('/inventory/movements/transfer', data),
+    onSuccess: () => invalidateInventory(queryClient),
+  });
+}
+
+export function useUpsertProductIngredients() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ productId, data }: { productId: string; data: UpsertProductIngredientsDto }) =>
+      apiClient.put(`/inventory/products/${productId}/ingredients`, data),
+    onSuccess: () => invalidateInventory(queryClient),
+  });
+}
+
+export function useInventoryMovements(
+  tenantId: string,
+  params?: { inventoryProductId?: string; warehouseId?: string; type?: string },
+  options?: { enabled?: boolean },
+) {
+  const searchParams = new URLSearchParams({ tenantId });
+  if (params?.inventoryProductId) searchParams.append('inventoryProductId', params.inventoryProductId);
+  if (params?.warehouseId) searchParams.append('warehouseId', params.warehouseId);
+  if (params?.type) searchParams.append('type', params.type);
+
+  return useApiQuery<InventoryMovement[]>(
+    ['inventory', 'movements', tenantId, JSON.stringify(params ?? {})],
+    `/inventory/movements?${searchParams.toString()}`,
+    options,
+  );
+}
+
+export function usePurchaseOrders(
+  tenantId: string,
+  params?: { status?: string; supplierId?: string },
+  options?: { enabled?: boolean },
+) {
+  const searchParams = new URLSearchParams({ tenantId });
+  if (params?.status) searchParams.append('status', params.status);
+  if (params?.supplierId) searchParams.append('supplierId', params.supplierId);
+
+  return useApiQuery<PurchaseOrder[]>(
+    ['inventory', 'purchase-orders', tenantId, JSON.stringify(params ?? {})],
+    `/inventory/purchase-orders?${searchParams.toString()}`,
+    options,
+  );
+}
+
+export function usePurchaseOrder(id: string, options?: { enabled?: boolean }) {
+  return useApiQuery<PurchaseOrder>(
+    ['inventory', 'purchase-order', id],
+    `/inventory/purchase-orders/${id}`,
+    { enabled: (options?.enabled ?? true) && Boolean(id) },
+  );
+}
+
+export function useCreatePurchaseOrder() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (data: CreatePurchaseOrderDto) =>
+      apiClient.post<PurchaseOrder>('/inventory/purchase-orders', data),
+    onSuccess: () => invalidateInventory(queryClient),
+  });
+}
+
+export function useSubmitPurchaseOrder() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, data }: { id: string; data?: SubmitPurchaseOrderDto }) =>
+      apiClient.post<PurchaseOrder>(`/inventory/purchase-orders/${id}/submit`, data ?? {}),
+    onSuccess: () => invalidateInventory(queryClient),
+  });
+}
+
+export function useConfirmPurchaseOrder() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => apiClient.post<PurchaseOrder>(`/inventory/purchase-orders/${id}/confirm`, {}),
+    onSuccess: () => invalidateInventory(queryClient),
+  });
+}
+
+export function useReceivePurchaseOrder() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, data }: { id: string; data: ReceivePurchaseOrderDto }) =>
+      apiClient.post<PurchaseOrder>(`/inventory/purchase-orders/${id}/receive`, data),
+    onSuccess: () => invalidateInventory(queryClient),
+  });
+}
+
+export function useCancelPurchaseOrder() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => apiClient.post<PurchaseOrder>(`/inventory/purchase-orders/${id}/cancel`, {}),
+    onSuccess: () => invalidateInventory(queryClient),
+  });
+}
+
+export function useStockReceipts(
+  tenantId: string,
+  params?: { status?: string },
+  options?: { enabled?: boolean },
+) {
+  const searchParams = new URLSearchParams({ tenantId });
+  if (params?.status) searchParams.append('status', params.status);
+
+  return useApiQuery<StockReceipt[]>(
+    ['inventory', 'stock-receipts', tenantId, JSON.stringify(params ?? {})],
+    `/inventory/stock-receipts?${searchParams.toString()}`,
+    options,
+  );
+}
+
+export function useCreateStockReceipt() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (data: CreateStockReceiptDto) =>
+      apiClient.post<StockReceipt>('/inventory/stock-receipts', data),
+    onSuccess: () => invalidateInventory(queryClient),
+  });
+}
+
+export function usePostStockReceipt() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => apiClient.post<StockReceipt>(`/inventory/stock-receipts/${id}/post`, {}),
+    onSuccess: () => invalidateInventory(queryClient),
+  });
+}
+
+export function useStockCounts(
+  tenantId: string,
+  params?: { warehouseId?: string; status?: string },
+  options?: { enabled?: boolean },
+) {
+  const searchParams = new URLSearchParams({ tenantId });
+  if (params?.warehouseId) searchParams.append('warehouseId', params.warehouseId);
+  if (params?.status) searchParams.append('status', params.status);
+
+  return useApiQuery<StockCount[]>(
+    ['inventory', 'stock-counts', tenantId, JSON.stringify(params ?? {})],
+    `/inventory/stock-counts?${searchParams.toString()}`,
+    options,
+  );
+}
+
+export function useCreateStockCount() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (data: CreateStockCountDto) =>
+      apiClient.post<StockCount>('/inventory/stock-counts', data),
+    onSuccess: () => invalidateInventory(queryClient),
+  });
+}
+
+export function useSetStockCountLine() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, data }: { id: string; data: SetStockCountLineDto }) =>
+      apiClient.post<StockCountLine>(`/inventory/stock-counts/${id}/lines`, data),
+    onSuccess: () => invalidateInventory(queryClient),
+  });
+}
+
+export function useCompleteStockCount() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => apiClient.post<StockCount>(`/inventory/stock-counts/${id}/complete`, {}),
+    onSuccess: () => invalidateInventory(queryClient),
+  });
+}
+
+export function usePostStockCount() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => apiClient.post<StockCount>(`/inventory/stock-counts/${id}/post`, {}),
+    onSuccess: () => invalidateInventory(queryClient),
+  });
+}
+
+export function useReorderReport(tenantId: string, warehouseId?: string, options?: { enabled?: boolean }) {
+  const searchParams = new URLSearchParams({ tenantId });
+  if (warehouseId) searchParams.append('warehouseId', warehouseId);
+
+  return useApiQuery<ReorderReportItem[]>(
+    ['inventory', 'reorder-report', tenantId, warehouseId ?? ''],
+    `/inventory/reorder-report?${searchParams.toString()}`,
+    options,
+  );
+}

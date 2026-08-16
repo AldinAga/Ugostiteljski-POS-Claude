@@ -1,0 +1,114 @@
+import { BoardItem, BoardOrder, BumpTarget } from "@/types/kds";
+import { useKDSStore } from "@/stores/kdsStore";
+import { formatElapsedClock } from "@/utils/format";
+import styles from "./OrderCard.module.css";
+
+interface OrderCardProps {
+  order: BoardOrder;
+}
+
+function nextBump(status: BoardItem["status"]): BumpTarget | null {
+  if (status === "sent") return "preparing";
+  if (status === "preparing") return "ready";
+  return null;
+}
+
+function bumpLabel(status: BoardItem["status"]): string {
+  if (status === "sent") return "Start";
+  if (status === "preparing") return "Gotovo";
+  return "Done";
+}
+
+function ItemRow({ item, orderId }: { item: BoardItem; orderId: string }) {
+  const bumpItem = useKDSStore((s) => s.bumpItem);
+  const bumpingIds = useKDSStore((s) => s.bumpingIds);
+  const isBumping = bumpingIds.includes(item.id);
+  const target = nextBump(item.status);
+  const ready = item.status === "ready";
+
+  const onBump = () => {
+    if (!target || isBumping) return;
+    void bumpItem(orderId, item.id, target);
+  };
+
+  return (
+    <div
+      className={`${styles.item} ${styles[`item_${item.status}`]}`}
+      data-status={item.status}
+    >
+      <div className={styles.itemMain}>
+        <div className={styles.itemTitle}>
+          <span className={styles.qty}>{item.quantity}×</span>
+          <span className={styles.name}>{item.productName}</span>
+          {item.variantName && (
+            <span className={styles.variant}>{item.variantName}</span>
+          )}
+        </div>
+
+        {(item.modifiers.length > 0 || item.note || item.seatNumber != null) && (
+          <div className={styles.itemMeta}>
+            {item.seatNumber != null && (
+              <span className={styles.seat}>Stol {item.seatNumber}</span>
+            )}
+            {item.modifiers.map((m) => (
+              <span key={m.id} className={styles.modifier}>
+                {m.quantity > 1 ? `${m.quantity}× ` : ""}
+                {m.name}
+              </span>
+            ))}
+            {item.note && <span className={styles.note}>„{item.note}”</span>}
+          </div>
+        )}
+      </div>
+
+      <div className={styles.itemActions}>
+        <span className={styles.itemElapsed}>{formatElapsedClock(item.elapsedSeconds)}</span>
+        <button
+          className={`${styles.bumpButton} ${ready ? styles.done : ""}`}
+          onClick={onBump}
+          disabled={!target || isBumping}
+          aria-label={ready ? "Stavka gotova" : `${bumpLabel(item.status)} stavku`}
+        >
+          {isBumping ? "…" : ready ? "✓" : bumpLabel(item.status)}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+export function OrderCard({ order }: OrderCardProps) {
+  const urgent = order.type === "urgent";
+  const elapsedMin = Math.floor(order.elapsedSeconds / 60);
+
+  return (
+    <article
+      className={`${styles.card} ${urgent ? styles.urgent : ""}`}
+      data-urgent={urgent || undefined}
+    >
+      <header className={styles.header}>
+        <div className={styles.headerLeft}>
+          <span className={styles.orderNumber}>#{order.orderNumber}</span>
+          <span className={styles.table}>
+            {order.tableName ?? `Sto ${order.guestCount ?? "?"}`}
+          </span>
+        </div>
+        <div className={styles.headerRight}>
+          {urgent && <span className={styles.urgentBadge}>URGENTNO</span>}
+          <span className={styles.elapsed}>
+            {formatElapsedClock(order.elapsedSeconds)}
+          </span>
+          {elapsedMin >= 10 && <span className={styles.lateBadge}>Dugo čeka</span>}
+        </div>
+      </header>
+
+      {order.areaName && <div className={styles.area}>{order.areaName}</div>}
+      {order.note && <div className={styles.orderNote}>Napomena: {order.note}</div>}
+
+      <div className={styles.items}>
+        {order.items.map((item) => (
+          <ItemRow key={item.id} item={item} orderId={order.orderId} />
+        ))}
+      </div>
+    </article>
+  );
+}

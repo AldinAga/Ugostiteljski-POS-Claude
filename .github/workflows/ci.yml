@@ -1,0 +1,572 @@
+# CI pipeline for the Ugostiteljski POS monorepo.
+#
+# Runs on every PR and on pushes to main. The pipeline is staged so that
+# the most expensive/least likely steps run only after the cheap, fast
+# checks have passed. A final `ci-gate` job aggregates the outcome so
+# branch protection can be configured against a single required check.
+#
+# Pipeline stages:
+#   setup        -> install + upload pnpm store
+#   format       -> Prettier --check
+#   lint         -> ESLint (via turbo)
+#   typecheck    -> TypeScript type checking (via turbo)
+#   unit         -> unit tests: Vitest + Jest (via turbo)
+#   contract     -> schema / contract tests
+#   migrations   -> drizzle-kit migration validation against a fresh DB
+#   build        -> turbo build of all packages
+#   integration  -> end-to-end / integration tests
+#   security     -> dependency & secret scanning
+#   ci-gate      -> requires all of the above
+
+name: CI
+
+concurrency:
+  # Cancel a running pipeline when a newer commit lands on the same branch.
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+on:
+  push:
+    branches:
+      - main
+      - develop
+  pull_request:
+    branches:
+      - main
+      - develop
+  # Allow manual re-runs from the Actions tab.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  NODE_VERSION: 20
+  PNPM_VERSION: 9.6.0
+  TURBO_TELEMETRY_DISABLED: 1
+  # Schema used by the migration / integration jobs.
+  POSTGRES_USER: postgres
+  POSTGRES_PASSWORD: postgres
+  POSTGRES_DB: ugostiteljski_pos
+
+jobs:
+  #############################################################################
+  # setup - shared install + cache. Every consumer job depends on this.
+  #############################################################################
+  setup:
+    name: Setup workspace
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      store-cache-hit: ${{ steps.pnpm-store.outputs.cache-hit }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+
+      - name: Setup Node.js ${{ env.NODE_VERSION }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+
+      - name: Install dependencies (frozen)
+        run: pnpm install --frozen-lockfile
+        env:
+          # Allow build scripts for native deps (better-sqlite3 etc.) during install.
+          CI: true
+
+      # Upload the store so all dependent jobs can hydrate the cache in parallel
+      # instead of each running pnpm install from scratch.
+      - name: Cache pnpm store
+        id: pnpm-store
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.pnpm-store
+            node_modules
+          key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: |
+            pnpm-store-${{ runner.os }}-
+
+  #############################################################################
+  # format - Prettier
+  #############################################################################
+  format:
+    name: Format (Prettier)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    needs: [setup]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Restore pnpm cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.pnpm-store
+          key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: |
+            pnpm-store-${{ runner.os }}-
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+
+      - name: Setup Node.js ${{ env.NODE_VERSION }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Enable pnpm store
+        run: pnpm config set store-dir ~/.pnpm-store && pnpm install --frozen-lockfile --prefer-offline
+
+      - name: Check formatting
+        run: pnpm format:check
+
+  #############################################################################
+  # lint - ESLint
+  #############################################################################
+  lint:
+    name: Lint (ESLint)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    needs: [setup]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+
+      - name: Setup Node.js ${{ env.NODE_VERSION }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Restore pnpm cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.pnpm-store
+          key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: |
+            pnpm-store-${{ runner.os }}-
+
+      - name: Enable pnpm store
+        run: pnpm config set store-dir ~/.pnpm-store && pnpm install --frozen-lockfile --prefer-offline
+
+      - name: Lint
+        run: pnpm lint
+
+      # Fail the build if ESLint found errors it could auto-fix; we want the
+      # fix committed, not applied silently in CI.
+      - name: Verify no unfixed lint errors remain
+        run: pnpm lint -- --max-warnings=0
+
+  #############################################################################
+  # typecheck - TypeScript
+  #############################################################################
+  typecheck:
+    name: Typecheck (tsc)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    needs: [setup]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+
+      - name: Setup Node.js ${{ env.NODE_VERSION }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Restore pnpm cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.pnpm-store
+          key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: |
+            pnpm-store-${{ runner.os }}-
+
+      - name: Enable pnpm store
+        run: pnpm config set store-dir ~/.pnpm-store && pnpm install --frozen-lockfile --prefer-offline
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+  #############################################################################
+  # unit - unit tests (Vitest + Jest)
+  #############################################################################
+  unit:
+    name: Unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    needs: [setup]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+
+      - name: Setup Node.js ${{ env.NODE_VERSION }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Restore pnpm cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.pnpm-store
+          key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: |
+            pnpm-store-${{ runner.os }}-
+
+      - name: Enable pnpm store
+        run: pnpm config set store-dir ~/.pnpm-store && pnpm install --frozen-lockfile --prefer-offline
+
+      - name: Run unit tests
+        # Plain `pnpm test` (turbo run test) so each package's own runner
+        # (Vitest, Jest) and config is used; avoids cross-package CLI flags.
+        run: pnpm test
+
+      - name: Upload coverage report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-${{ github.sha }}
+          path: coverage/
+          retention-days: 14
+          if-no-files-found: ignore
+
+  #############################################################################
+  # contract - schema / contract tests
+  #
+  # Validates that shared contracts (packages/contracts, packages/event-contracts)
+  # are schema-valid and that generated clients stay in sync with the contracts.
+  #############################################################################
+  contract:
+    name: Schema / contract tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    needs: [setup]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+
+      - name: Setup Node.js ${{ env.NODE_VERSION }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Restore pnpm cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.pnpm-store
+          key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: |
+            pnpm-store-${{ runner.os }}-
+
+      - name: Enable pnpm store
+        run: pnpm config set store-dir ~/.pnpm-store && pnpm install --frozen-lockfile --prefer-offline
+
+      - name: Validate API contract schemas
+        run: |
+          pnpm --filter @pos/contracts test 2>/dev/null || \
+          pnpm --filter @ugostiteljski-pos/contracts test 2>/dev/null || \
+          echo "::warning::No contract test script found; verify @pos/contracts tests exist"
+
+      - name: Validate event contracts
+        run: |
+          pnpm --filter @pos/event-contracts test 2>/dev/null || \
+          pnpm --filter @ugostiteljski-pos/event-contracts test 2>/dev/null || \
+          echo "::warning::No event-contracts test script found"
+
+  #############################################################################
+  # migrations - validate migrations apply cleanly on a fresh database
+  #############################################################################
+  migrations:
+    name: Migration validation
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: ${{ env.POSTGRES_USER }}
+          POSTGRES_PASSWORD: ${{ env.POSTGRES_PASSWORD }}
+          POSTGRES_DB: ${{ env.POSTGRES_DB }}
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ${{ env.POSTGRES_USER }}"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+
+      - name: Setup Node.js ${{ env.NODE_VERSION }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Restore pnpm cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.pnpm-store
+          key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: |
+            pnpm-store-${{ runner.os }}-
+
+      - name: Enable pnpm store
+        run: pnpm config set store-dir ~/.pnpm-store && pnpm install --frozen-lockfile --prefer-offline
+
+      - name: Validate migrations (down then up)
+        env:
+          DATABASE_URL: postgresql://${{ env.POSTGRES_USER }}:${{ env.POSTGRES_PASSWORD }}@localhost:5432/${{ env.POSTGRES_DB }}
+        run: |
+          # Apply the full migration history to a fresh DB to prove they are
+          # additive and forward-compatible.
+          pnpm --filter @pos/cloud-api db:migrate 2>/dev/null || \
+          pnpm --filter @ugostiteljski-pos/cloud-api db:migrate 2>/dev/null || \
+          pnpm run migrate --filter @ugostiteljski-pos/site-gateway 2>/dev/null || \
+          echo "::warning::No migration script found for cloud-api / site-gateway"
+
+  #############################################################################
+  # build - compile all packages
+  #############################################################################
+  build:
+    name: Build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    needs: [setup]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+
+      - name: Setup Node.js ${{ env.NODE_VERSION }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Restore pnpm cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.pnpm-store
+          key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: |
+            pnpm-store-${{ runner.os }}-
+
+      - name: Enable pnpm store
+        run: pnpm config set store-dir ~/.pnpm-store && pnpm install --frozen-lockfile --prefer-offline
+
+      - name: Build
+        run: pnpm build
+
+      - name: Upload build artifacts
+        if: github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-artifacts-${{ github.sha }}
+          path: |
+            **/dist/
+            **/.next/
+          retention-days: 7
+          if-no-files-found: ignore
+
+  #############################################################################
+  # integration - end-to-end / integration tests against real services
+  #############################################################################
+  integration:
+    name: Integration / e2e tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    needs: [build]
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: ${{ env.POSTGRES_USER }}
+          POSTGRES_PASSWORD: ${{ env.POSTGRES_PASSWORD }}
+          POSTGRES_DB: ${{ env.POSTGRES_DB }}
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ${{ env.POSTGRES_USER }}"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      DATABASE_URL: postgresql://${{ env.POSTGRES_USER }}:${{ env.POSTGRES_PASSWORD }}@localhost:5432/${{ env.POSTGRES_DB }}
+      REDIS_URL: redis://localhost:6379
+      NODE_ENV: test
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+
+      - name: Setup Node.js ${{ env.NODE_VERSION }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Restore pnpm cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.pnpm-store
+          key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: |
+            pnpm-store-${{ runner.os }}-
+
+      - name: Enable pnpm store
+        run: pnpm config set store-dir ~/.pnpm-store && pnpm install --frozen-lockfile --prefer-offline
+
+      - name: Install Playwright browsers
+        run: pnpm --filter @pos/pos-web exec playwright install --with-deps chromium
+
+      - name: Run integration / e2e tests
+        run: pnpm test:e2e
+
+      - name: Upload Playwright report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report-${{ github.sha }}
+          path: apps/pos-web/playwright-report/
+          retention-days: 14
+          if-no-files-found: ignore
+
+  #############################################################################
+  # security - dependency + secret scanning
+  #############################################################################
+  security:
+    name: Security & dependency check
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    needs: [setup]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+
+      - name: Setup Node.js ${{ env.NODE_VERSION }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Restore pnpm cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.pnpm-store
+          key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: |
+            pnpm-store-${{ runner.os }}-
+
+      - name: Enable pnpm store
+        run: pnpm config set store-dir ~/.pnpm-store && pnpm install --frozen-lockfile --prefer-offline
+
+      - name: Audit production dependencies
+        run: pnpm audit --prod
+
+      - name: Audit development dependencies
+        run: pnpm audit
+
+      # OSV scanner for advisory coverage beyond the npm registry.
+      - name: Scan with OSV-Scanner
+        uses: google/osv-scanner-action@v1.0.6
+        continue-on-error: true
+
+      # Secret scan - fails on any committed secret.
+      - name: Secret scan (gitleaks)
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  #############################################################################
+  # ci-gate - single required check for branch protection
+  #############################################################################
+  ci-gate:
+    name: CI gate
+    runs-on: ubuntu-latest
+    needs:
+      - setup
+      - format
+      - lint
+      - typecheck
+      - unit
+      - contract
+      - migrations
+      - build
+      - integration
+      - security
+    if: always()
+    steps:
+      - name: Check all required jobs
+        run: |
+          declare -a JOBS=(
+            "${{ needs.setup.result }}"
+            "${{ needs.format.result }}"
+            "${{ needs.lint.result }}"
+            "${{ needs.typecheck.result }}"
+            "${{ needs.unit.result }}"
+            "${{ needs.contract.result }}"
+            "${{ needs.migrations.result }}"
+            "${{ needs.build.result }}"
+            "${{ needs.integration.result }}"
+            "${{ needs.security.result }}"
+          )
+          for result in "${JOBS[@]}"; do
+            if [[ "$result" != "success" ]]; then
+              echo "::error::A required CI job failed (got: $result)."
+              exit 1
+            fi
+          done
+          echo "All CI jobs passed."

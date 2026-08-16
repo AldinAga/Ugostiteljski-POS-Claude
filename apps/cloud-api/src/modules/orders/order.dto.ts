@@ -1,0 +1,291 @@
+import {
+  IsArray,
+  IsIn,
+  IsInt,
+  IsNotEmpty,
+  IsOptional,
+  IsString,
+  IsUUID,
+  Max,
+  Min,
+  ValidateNested,
+} from 'class-validator';
+import { Type } from 'class-transformer';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+
+export const ORDER_STATUSES = [
+  'draft',
+  'open',
+  'sent',
+  'in_progress',
+  'ready',
+  'served',
+  'closed',
+  'voided',
+  'cancelled',
+] as const;
+
+export class CreateOrderDto {
+  @ApiProperty({ description: 'ID tenanta' })
+  @IsUUID()
+  tenantId!: string;
+
+  @ApiProperty({ description: 'ID lokacije' })
+  @IsUUID()
+  locationId!: string;
+
+  @ApiPropertyOptional({ description: 'ID stola' })
+  @IsOptional()
+  @IsUUID()
+  tableId?: string;
+
+  @ApiPropertyOptional({ description: 'ID zone/prostorije' })
+  @IsOptional()
+  @IsUUID()
+  areaId?: string;
+
+  @ApiPropertyOptional({ description: 'ID zaposlenog (kasir)' })
+  @IsOptional()
+  @IsUUID()
+  employeeId?: string;
+
+  @ApiPropertyOptional({ description: 'Tip narudžbe', default: 'dine_in' })
+  @IsOptional()
+  @IsString()
+  type?: string;
+
+  @ApiPropertyOptional({ description: 'Broj gostiju', default: 1 })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  guestCount?: number;
+
+  @ApiPropertyOptional({ description: 'Valuta (ISO 4217)', default: 'RSD' })
+  @IsOptional()
+  @IsString()
+  currency?: string;
+
+  @ApiPropertyOptional({ description: 'Napomena' })
+  @IsOptional()
+  @IsString()
+  note?: string;
+
+  @ApiPropertyOptional({ description: 'Poslovni datum (YYYY-MM-DD)' })
+  @IsOptional()
+  @IsString()
+  businessDate?: string;
+}
+
+export class ListOrdersDto {
+  @ApiProperty({ description: 'ID lokacije' })
+  @IsUUID()
+  locationId!: string;
+
+  @ApiPropertyOptional({ enum: ORDER_STATUSES })
+  @IsOptional()
+  @IsIn(ORDER_STATUSES)
+  status?: string;
+
+  @ApiPropertyOptional({ description: 'ID stola' })
+  @IsOptional()
+  @IsUUID()
+  tableId?: string;
+
+  @ApiPropertyOptional({ description: 'Poslovni datum (YYYY-MM-DD)' })
+  @IsOptional()
+  @IsString()
+  businessDate?: string;
+
+  @ApiPropertyOptional({ description: 'Broj redova po strani', default: 100, maximum: 500 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(500)
+  limit?: number;
+
+  @ApiPropertyOptional({ description: 'Pomeraj za paginaciju', default: 0 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  offset?: number;
+}
+
+export class OrderModifierDto {
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsUUID()
+  modifierId?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsUUID()
+  groupId?: string;
+
+  @ApiProperty({ description: 'Naziv modifikatora' })
+  @IsString()
+  @IsNotEmpty()
+  name!: string;
+
+  @ApiPropertyOptional({ description: 'Promena cene u minor jedinicama', default: 0 })
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  priceDeltaMinor?: number;
+
+  @ApiPropertyOptional({ default: 1 })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  quantity?: number;
+}
+
+export class AddOrderItemDto {
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsUUID()
+  productId?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsUUID()
+  variantId?: string;
+
+  @ApiProperty({ description: 'Naziv stavke' })
+  @IsString()
+  @IsNotEmpty()
+  productName!: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  variantName?: string;
+
+  @ApiProperty({ description: 'Količina (ceo broj > 0)' })
+  @IsInt()
+  @Min(1)
+  quantity!: number;
+
+  @ApiProperty({ description: 'Jedinična cena u minor jedinicama' })
+  @IsInt()
+  @Min(0)
+  unitPriceMinor!: number;
+
+  @ApiPropertyOptional({ description: 'Poreska stopa u baznim poenima (bps)' })
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  taxRateBps?: number;
+
+  @ApiPropertyOptional({ description: 'Popust u minor jedinicama' })
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  discountMinor?: number;
+
+  @ApiPropertyOptional({ description: 'Kuhinjska stanica' })
+  @IsOptional()
+  @IsString()
+  kitchenStation?: string;
+
+  @ApiPropertyOptional({ description: 'Napomena za kuhinju' })
+  @IsOptional()
+  @IsString()
+  note?: string;
+
+  @ApiPropertyOptional({ description: 'Broj sedišta (za sala podeljena mesta)' })
+  @IsOptional()
+  @IsInt()
+  seatNumber?: number;
+
+  @ApiPropertyOptional({ default: 1 })
+  @IsOptional()
+  @IsInt()
+  course?: number;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsInt()
+  displayOrder?: number;
+
+  @ApiPropertyOptional({ type: [OrderModifierDto] })
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => OrderModifierDto)
+  modifiers?: OrderModifierDto[];
+
+  @ApiPropertyOptional({ description: 'ID zaposlenog koji dodaje stavku' })
+  @IsOptional()
+  @IsUUID()
+  employeeId?: string;
+}
+
+export class SendToKitchenDto {
+  @ApiPropertyOptional({ type: [String] })
+  @IsOptional()
+  @IsArray()
+  @IsUUID('4', { each: true })
+  itemIds?: string[];
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsUUID()
+  employeeId?: string;
+}
+
+export class ChangeOrderStatusDto {
+  @ApiProperty({ enum: ORDER_STATUSES })
+  @IsString()
+  @IsNotEmpty()
+  status!: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsUUID()
+  employeeId?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  note?: string;
+}
+
+export class VoidOrderItemDto {
+  @ApiPropertyOptional({ description: 'Razlog poništavanja' })
+  @IsOptional()
+  @IsString()
+  reason?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsUUID()
+  employeeId?: string;
+}
+
+export class CancelOrderDto {
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsUUID()
+  employeeId?: string;
+
+  @ApiPropertyOptional({ description: 'Razlog otkazivanja' })
+  @IsOptional()
+  @IsString()
+  reason?: string;
+}
+
+export class CloseOrderDto {
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsUUID()
+  employeeId?: string;
+}
+
+export class SetTipDto {
+  @ApiProperty({ description: 'Napojnica u minor jedinicama' })
+  @IsInt()
+  @Min(0)
+  tipMinor!: number;
+}

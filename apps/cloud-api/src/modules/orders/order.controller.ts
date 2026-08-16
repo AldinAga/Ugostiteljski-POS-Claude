@@ -1,0 +1,104 @@
+import { Body, Controller, Get, Param, Patch, Post, Query } from '@nestjs/common';
+import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { OrderService } from './order.service';
+import {
+  AddOrderItemDto,
+  CancelOrderDto,
+  ChangeOrderStatusDto,
+  CloseOrderDto,
+  CreateOrderDto,
+  ListOrdersDto,
+  SendToKitchenDto,
+  SetTipDto,
+  VoidOrderItemDto,
+} from './order.dto';
+
+@ApiTags('narudžbe')
+@Controller('orders')
+export class OrderController {
+  constructor(private readonly orderService: OrderService) {}
+
+  @Post()
+  @ApiOperation({ summary: 'Kreiraj novu narudžbu' })
+  @ApiResponse({ status: 201, description: 'Narudžba je uspešno kreirana' })
+  async create(@Body() data: CreateOrderDto) {
+    return this.orderService.create(data);
+  }
+
+  @Get()
+  @ApiOperation({ summary: 'Listaj narudžbe za lokaciju' })
+  @ApiResponse({ status: 200, description: 'Lista narudžbi' })
+  async list(@Query() query: ListOrdersDto) {
+    return this.orderService.list(query);
+  }
+
+  @Get(':id')
+  @ApiOperation({ summary: 'Detalj narudžbe sa stavkama' })
+  @ApiResponse({ status: 200, description: 'Detalj narudžbe' })
+  async findById(@Param('id') id: string) {
+    return this.orderService.findById(id);
+  }
+
+  @Post(':id/items')
+  @ApiOperation({ summary: 'Dodaj stavku u narudžbu' })
+  @ApiResponse({ status: 201, description: 'Stavka je dodata' })
+  async addItem(
+    @Param('id') id: string,
+    @Body() body: AddOrderItemDto,
+  ) {
+    const { employeeId, ...item } = body;
+    return this.orderService.addItem(id, item, employeeId);
+  }
+
+  @Post(':id/send-to-kitchen')
+  @ApiOperation({ summary: 'Pošalji stavke u kuhinju' })
+  @ApiResponse({ status: 200, description: 'Stavke su poslate u kuhinju' })
+  async sendToKitchen(
+    @Param('id') id: string,
+    @Body() body: SendToKitchenDto,
+  ) {
+    return this.orderService.sendItemsToKitchen(id, body.itemIds, body.employeeId);
+  }
+
+  @Patch(':id/status')
+  @ApiOperation({ summary: 'Promeni status narudžbe' })
+  @ApiResponse({ status: 200, description: 'Status narudžbe je promenjen' })
+  async changeStatus(
+    @Param('id') id: string,
+    @Body() body: ChangeOrderStatusDto,
+  ) {
+    return this.orderService.changeStatus(id, body.status, body.employeeId, body.note);
+  }
+
+  @Patch(':id/items/:itemId/void')
+  @ApiOperation({ summary: 'Poništi stavku narudžbe' })
+  @ApiResponse({ status: 200, description: 'Stavka je poništena' })
+  async voidItem(
+    @Param('id') id: string,
+    @Param('itemId') itemId: string,
+    @Body() body: VoidOrderItemDto,
+  ) {
+    return this.orderService.voidItem(id, itemId, body.reason, body.employeeId);
+  }
+
+  @Post(':id/cancel')
+  @ApiOperation({ summary: 'Otkaži narudžbu' })
+  @ApiResponse({ status: 200, description: 'Narudžba je otkazana' })
+  async cancel(@Param('id') id: string, @Body() body: CancelOrderDto) {
+    return this.orderService.cancelOrder(id, body.employeeId, body.reason);
+  }
+
+  @Post(':id/close')
+  @ApiOperation({ summary: 'Zatvori narudžbu' })
+  @ApiResponse({ status: 200, description: 'Narudžba je zatvorena' })
+  async close(@Param('id') id: string, @Body() body: CloseOrderDto) {
+    return this.orderService.closeOrder(id, body.employeeId);
+  }
+
+  @Patch(':id/tip')
+  @ApiOperation({ summary: 'Ažuriraj napojnicu' })
+  @ApiResponse({ status: 200, description: 'Napojnica je ažurirana' })
+  async setTip(@Param('id') id: string, @Body() body: SetTipDto) {
+    return this.orderService.setTip(id, body.tipMinor);
+  }
+}

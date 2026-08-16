@@ -1,0 +1,74 @@
+import { Controller, Get, Post, Put, Delete, Param, Body, Query, HttpCode, HttpStatus } from '@nestjs/common';
+import { EmployeeService } from './employee.service';
+import { ApiTags, ApiOperation, ApiResponse } from '@nestjs/swagger';
+import { AssignRoleDto, CreateEmployeeDto, UpdateEmployeeDto, VerifyPinDto } from './auth.dto';
+
+@ApiTags('employees')
+@Controller('employees')
+export class EmployeeController {
+  constructor(private readonly employeeService: EmployeeService) {}
+
+  @Post()
+  @ApiOperation({ summary: 'Create an employee' })
+  @ApiResponse({ status: 201, description: 'Employee created' })
+  async create(@Body() data: CreateEmployeeDto) {
+    return this.employeeService.create(data);
+  }
+
+  @Get()
+  @ApiOperation({ summary: 'List employees for a tenant' })
+  async findAll(@Query('tenantId') tenantId?: string, @Query('activeOnly') activeOnly?: string) {
+    if (!tenantId) throw new Error('tenantId query parameter is required');
+    return this.employeeService.findByTenant(tenantId, activeOnly === 'true');
+  }
+
+  @Get(':id')
+  @ApiOperation({ summary: 'Get employee by ID' })
+  async findById(@Param('id') id: string) {
+    return this.employeeService.findById(id);
+  }
+
+  @Put(':id')
+  @ApiOperation({ summary: 'Update employee' })
+  async update(@Param('id') id: string, @Body() data: UpdateEmployeeDto) {
+    return this.employeeService.update(id, data);
+  }
+
+  @Delete(':id')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({ summary: 'Deactivate employee' })
+  async delete(@Param('id') id: string) {
+    await this.employeeService.delete(id);
+  }
+
+  @Post(':id/roles')
+  @ApiOperation({ summary: 'Assign a role to an employee' })
+  async assignRole(@Param('id') id: string, @Body() body: AssignRoleDto) {
+    await this.employeeService.assignRole(id, body.roleId);
+    return { assigned: true };
+  }
+
+  @Delete(':id/roles/:roleId')
+  @ApiOperation({ summary: 'Revoke a role from an employee' })
+  async revokeRole(@Param('id') id: string, @Param('roleId') roleId: string) {
+    await this.employeeService.revokeRole(id, roleId);
+    return { revoked: true };
+  }
+
+  @Get(':id/roles')
+  @ApiOperation({ summary: 'List roles for an employee' })
+  async getRoles(@Param('id') id: string) {
+    return this.employeeService.getRoles(id);
+  }
+
+  @Post('verify-pin')
+  @ApiOperation({ summary: 'Verify employee PIN (login)' })
+  @ApiResponse({ status: 200, description: 'PIN verification result' })
+  async verifyPin(@Body() body: VerifyPinDto) {
+    const employee = await this.employeeService.verifyPin(body.tenantId, body.employeeCode, body.pin);
+    if (!employee) {
+      return { verified: false };
+    }
+    return { verified: true, employeeId: employee.id };
+  }
+}

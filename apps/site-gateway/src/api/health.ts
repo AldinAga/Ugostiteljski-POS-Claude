@@ -1,0 +1,100 @@
+import type { FastifyInstance } from 'fastify';
+import type { Config } from '../config/index.js';
+import type { HardLockManager } from '../components/hard-lock.js';
+import type { DevicePairingService } from '../components/device-pairing.js';
+import { readFileSync } from 'fs';
+import { join, dirname } from 'path';
+import { fileURLToPath } from 'url';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = dirname(__filename);
+
+interface BuildInfo {
+  name: string;
+  version: string;
+  node: string;
+  platform: string;
+  arch: string;
+  buildTime: string;
+}
+
+let buildInfo: BuildInfo | null = null;
+
+function getBuildInfo(): BuildInfo {
+  if (!buildInfo) {
+    const packageJson = JSON.parse(
+      readFileSync(join(__dirname, '..', '..', 'package.json'), 'utf-8'),
+    );
+
+    buildInfo = {
+      name: packageJson.name,
+      version: packageJson.version,
+      node: process.version,
+      platform: process.platform,
+      arch: process.arch,
+      buildTime: new Date().toISOString(),
+    };
+  }
+  return buildInfo;
+}
+
+export function registerHealthRoutes(
+  gateway: FastifyInstance,
+  config: Config,
+  hardLockManager: HardLockManager,
+  devicePairing: DevicePairingService,
+): void {
+  gateway.get('/live', async (_request, reply) => {
+    reply.send({ status: 'alive', timestamp: new Date().toISOString() });
+  });
+
+  gateway.get('/ready', async (_request, reply) => {
+    try {
+      const hardLock = await hardLockManager.getStatus();
+      const checks = {
+        database: 'healthy',
+        hardLock: hardLock.isLocked ? 'locked' : 'unlocked',
+        cloudReachable: hardLock.cloudReachable,
+        siteId: devicePairing.getSiteId(),
+        tenantId: config.TENANT_ID ?? null,
+        timestamp: new Date().toISOString(),
+      };
+
+      reply.send({ status: 'ready', checks });
+    } catch (error) {
+      reply.status(503).send({
+        status: 'not_ready',
+        error: error instanceof Error ? error.message : 'Unknown error',
+      });
+    }
+  });
+
+  gateway.get('/health', async (_request, reply) => {
+    const hardLock = await hardLockManager.getStatus();
+    reply.send({
+      status: hardLock.isLocked ? 'degraded' : 'ok',
+      hardLock: {
+        isLocked: hardLock.isLocked,
+        reason: hardLock.reason,
+        reasonCode: hardLock.reasonCode,
+      },
+      cloudReachable: hardLock.cloudReachable,
+      timestamp: new Date().toISOString(),
+    });
+  });
+
+  gateway.get('/build-info', async (_request, reply) => {
+    reply.send(getBuildInfo());
+  });
+
+  // Convenience aliases (also available under /api)
+  gateway.get('/hard-lock/status', async (_request, reply) => {
+    const status = await hardLockManager.getStatus();
+    reply.send(status);
+  });
+
+  gateway.post('/hard-lock/refresh', async (_request, reply) => {
+    const state = await hardLockManager.forceRefresh();
+    reply.send(state);
+  });
+}

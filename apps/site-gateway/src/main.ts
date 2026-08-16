@@ -1,0 +1,133 @@
+import { createGateway } from './core/gateway.js';
+import { loadConfig } from './config/index.js';
+import { createLogger } from './core/logger.js';
+import { createDatabase } from './database/connection.js';
+import { registerHealthRoutes } from './api/health.js';
+import { registerApiRoutes } from './api/routes.js';
+import { setupWebSocket } from './api/websocket.js';
+import { OutboxWorker } from './components/outbox-worker.js';
+import { InboxProcessor } from './components/inbox-processor.js';
+import { EntitlementCacheService } from './components/entitlement-cache.js';
+import { HardLockManager } from './components/hard-lock.js';
+import { DevicePairingService } from './components/device-pairing.js';
+import { ModuleAccessResolver } from './components/module-access-resolver.js';
+import helmet from '@fastify/helmet';
+import cors from '@fastify/cors';
+import websocket from '@fastify/websocket';
+
+async function bootstrap() {
+  const config = loadConfig();
+  const logger = createLogger(config);
+
+  logger.info({ config: { port: config.PORT, host: config.HOST } }, 'Starting site gateway');
+
+  const db = createDatabase(config.database);
+  logger.info('Database connected');
+
+  // Initialize entitlement / pairing components (shared SQLite connection)
+  const entitlementCache = new EntitlementCacheService(config, db, logger);
+  const hardLockManager = new HardLockManager(config, entitlementCache, logger);
+  const devicePairing = new DevicePairingService(config, db, logger);
+  const moduleAccess = new ModuleAccessResolver(config, entitlementCache);
+
+  // Initial entitlement fetch (non-fatal)
+  logger.info('Fetching initial entitlement snapshot...');
+  const initialResult = await entitlementCache.refresh();
+  if (initialResult.error && !initialResult.snapshot) {
+    logger.warn({ error: initialResult.error }, 'Initial entitlement fetch failed (will retry)');
+  } else if (initialResult.snapshot) {
+    logger.info(
+      {
+        status: initialResult.snapshot.status,
+        revision: initialResult.snapshot.revision,
+        modules: initialResult.snapshot.features,
+      },
+      'Entitlement snapshot loaded',
+    );
+  }
+
+  const gateway = createGateway(config, logger);
+
+  // Hard-lock middleware (before business routes; health/pairing exempt inside)
+  gateway.addHook('onRequest', async (request, reply) => {
+    await hardLockManager.hardLockMiddleware(request as any, reply as any);
+    if (reply.sent) return;
+  });
+
+  await gateway.register(helmet, { global: true });
+  await gateway.register(cors, {
+    origin: config.corsOrigins,
+    credentials: true,
+  });
+  await gateway.register(websocket, {
+    options: { maxPayload: 1048576 },
+  });
+
+  registerHealthRoutes(gateway, config, hardLockManager, devicePairing);
+  registerApiRoutes(
+    gateway,
+    db,
+    logger,
+    entitlementCache,
+    hardLockManager,
+    devicePairing,
+    moduleAccess,
+  );
+
+  setupWebSocket(gateway, logger, devicePairing);
+
+  const outboxWorker = new OutboxWorker(db, logger);
+  const inboxProcessor = new InboxProcessor(db, logger);
+
+  outboxWorker.start();
+  inboxProcessor.start();
+
+  // Periodic entitlement refresh
+  const refreshIntervalMs = config.ENTITLEMENT_REFRESH_INTERVAL_MS ?? 300000;
+  const entitlementRefreshTimer = setInterval(async () => {
+    try {
+      const result = await entitlementCache.refresh();
+      if (result.error && !result.snapshot) {
+        logger.warn({ error: result.error }, 'Entitlement refresh failed');
+      } else if (result.snapshot) {
+        logger.info(
+          {
+            status: result.snapshot.status,
+            revision: result.snapshot.revision,
+            isFresh: result.isFresh,
+          },
+          'Entitlement refreshed',
+        );
+        await hardLockManager.forceRefresh();
+      }
+    } catch (error) {
+      logger.error({ err: error }, 'Entitlement refresh error');
+    }
+  }, refreshIntervalMs);
+  if (typeof entitlementRefreshTimer.unref === 'function') {
+    entitlementRefreshTimer.unref();
+  }
+
+  const shutdown = async (signal: string) => {
+    logger.info({ signal }, 'Shutting down');
+    clearInterval(entitlementRefreshTimer);
+    outboxWorker.stop();
+    inboxProcessor.stop();
+    devicePairing.stop();
+    await gateway.close();
+    db.close();
+    logger.info('Shutdown complete');
+    process.exit(0);
+  };
+
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
+  process.on('SIGINT', () => shutdown('SIGINT'));
+
+  await gateway.listen({ port: config.PORT, host: config.HOST });
+  logger.info(`Site gateway running on http://${config.HOST}:${config.PORT}`);
+}
+
+bootstrap().catch((err) => {
+  console.error('Failed to start gateway:', err);
+  process.exit(1);
+});

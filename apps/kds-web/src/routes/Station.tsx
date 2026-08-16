@@ -1,0 +1,137 @@
+import { useEffect, useState } from "react";
+import { Link, useParams } from "react-router-dom";
+import { useKDSStore } from "@/stores/kdsStore";
+import { useSettingsStore } from "@/stores/settingsStore";
+import { useBoardSync } from "@/hooks/useBoardSync";
+import { useFullscreen } from "@/hooks/useFullscreen";
+import { useInterval } from "@/hooks/useInterval";
+import { OrderCard } from "@/components/OrderCard";
+import styles from "./Station.module.css";
+
+export function Station() {
+  const { stationId } = useParams<{ stationId: string }>();
+  const locationId = useSettingsStore((s) => s.locationId);
+
+  const setStation = useKDSStore((s) => s.setStation);
+  const stationName = useKDSStore((s) => s.stationName);
+  const orders = useKDSStore((s) => s.orders);
+  const isConnected = useKDSStore((s) => s.isConnected);
+  const error = useKDSStore((s) => s.error);
+  const lastUpdatedAt = useKDSStore((s) => s.lastUpdatedAt);
+
+  const { isFullscreen, toggleFullscreen } = useFullscreen();
+  const fullscreenOnStart = useSettingsStore((s) => s.fullscreen);
+
+  // Live sat za header + tekuće elapsed vrijeme.
+  const [now, setNow] = useState(() => Date.now());
+  useInterval(() => setNow(Date.now()), 1000);
+
+  // Podesi stanicu u store-u (potrebno za board sync i bump).
+  useEffect(() => {
+    if (stationId && locationId) {
+      setStation({ id: stationId, locationId });
+    }
+  }, [stationId, locationId, setStation]);
+
+  // Automatski fullscreen.
+  useEffect(() => {
+    if (fullscreenOnStart && !document.fullscreenElement) {
+      void toggleFullscreen();
+    }
+  }, [fullscreenOnStart, toggleFullscreen]);
+
+  // Sinkronizuj board (WS + polling).
+  useBoardSync();
+
+  const effectiveStationId = stationId;
+  const ready = !!effectiveStationId && !!locationId;
+
+  const liveOrders = ready
+    ? orders.map((o) => {
+        const offset = lastUpdatedAt ? (now - lastUpdatedAt) / 1000 : 0;
+        return {
+          ...o,
+          elapsedSeconds: Math.max(0, o.elapsedSeconds + Math.floor(offset)),
+          items: o.items.map((it) => ({
+            ...it,
+            elapsedSeconds: Math.max(0, it.elapsedSeconds + Math.floor(offset)),
+          })),
+        };
+      })
+    : [];
+
+  const totalItems = liveOrders.reduce((acc, o) => acc + o.items.length, 0);
+
+  return (
+    <div className={styles.page}>
+      <header className={styles.topBar}>
+        <div className={styles.topLeft}>
+          <Link to="/dashboard" className={styles.backLink} aria-label="Nazad na stanice">
+            ←
+          </Link>
+          <h1 className={styles.stationTitle}>
+            {stationName ?? "Kuhinjska stanica"}
+          </h1>
+          <span
+            className={`${styles.status} ${
+              isConnected ? styles.statusOnline : styles.statusOffline
+            }`}
+          >
+            {isConnected ? "Povezano" : "Bez veze"}
+          </span>
+        </div>
+
+        <div className={styles.topRight}>
+          <span className={styles.clock}>
+            {new Date(now).toLocaleTimeString("hr-HR", {
+              hour: "2-digit",
+              minute: "2-digit",
+              second: "2-digit",
+            })}
+          </span>
+          <button
+            className={styles.fullscreenButton}
+            onClick={() => void toggleFullscreen()}
+            aria-label={isFullscreen ? "Izađi iz fullscreen-a" : "Uključi fullscreen"}
+          >
+            {isFullscreen ? "⊖" : "⛶"}
+          </button>
+        </div>
+      </header>
+
+      <div className={styles.summaryBar}>
+        <span className={styles.summaryItem}>
+          Narudžbe: <strong>{liveOrders.length}</strong>
+        </span>
+        <span className={styles.summaryItem}>
+          Stavke: <strong>{totalItems}</strong>
+        </span>
+        {error && <span className={styles.errorText}>{error}</span>}
+      </div>
+
+      {!ready ? (
+        <div className={styles.empty}>
+          <h2>Nije podešena lokacija</h2>
+          <p>
+            Postavite <strong>VITE_KDS_LOCATION_ID</strong> (ili u Postavkama) da
+            biste prikazali board.
+          </p>
+          <Link to="/settings" className={styles.settingsLink}>
+            Otvori postavke
+          </Link>
+        </div>
+      ) : liveOrders.length === 0 ? (
+        <div className={styles.empty}>
+          <h2>Nema aktivnih narudžbi</h2>
+          <p>Nove narudžbe za ovu stanicu će se pojaviti ovdje.</p>
+        </div>
+      ) : (
+        <main className={styles.board} data-no-select="true">
+          {liveOrders.map((order) => (
+            <OrderCard key={order.orderId} order={order} />
+          ))}
+        </main>
+      )}
+    </div>
+  );
+}
