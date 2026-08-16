@@ -1,4 +1,4 @@
-import React, { useRef, useState, useEffect } from 'react';
+import { useRef, useState, useEffect } from 'react';
 import { classNames } from '../../utils/classNames';
 
 export interface SelectOption {

@@ -123,7 +123,6 @@ export function Numpad({
       )}
     >
       {rows.flat().map((key, idx) => {
-        const isLast = idx === rows.flat().length - 1;
         return (
           <React.Fragment key={idx}>
             {key === '' ? (

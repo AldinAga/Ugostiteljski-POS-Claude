@@ -1,4 +1,3 @@
-import React from 'react';
 import { classNames } from '../../utils/classNames';
 import type { Size } from '../../types';
 

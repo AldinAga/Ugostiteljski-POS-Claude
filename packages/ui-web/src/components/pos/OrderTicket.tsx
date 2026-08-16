@@ -1,4 +1,3 @@
-import React from 'react';
 import { classNames } from '../../utils/classNames';
 import { formatCurrency } from '../../utils/formatters';
 import type { Order, OrderItem } from '../../types';

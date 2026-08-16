@@ -1,8 +1,6 @@
-import React from 'react';
 import { classNames } from '../../utils/classNames';
 import { formatCurrency } from '../../utils/formatters';
-import type { OrderItem, Product } from '../../types';
-import { Badge } from '../base/Badge';
+import type { OrderItem } from '../../types';
 
 export interface CartItemProps {
   item: OrderItem;
@@ -129,7 +127,7 @@ export function CartItem({
             {formatCurrency(item.unitPrice * item.quantity)}
           </p>
           <p className="text-xs text-[var(--color-text-secondary)]">
-            {item.unit !== undefined ? `/${item.unit}` : ''}
+            {item.product.unit !== undefined ? `/${item.product.unit}` : ''}
           </p>
         </div>
       </div>

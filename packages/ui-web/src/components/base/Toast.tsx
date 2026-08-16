@@ -30,7 +30,7 @@ const ToastContext = createContext<ToastContextValue | undefined>(undefined);
 
 const variantStyles: Record<ToastVariant, string> = {
   success: 'border-l-[var(--color-success)]',
-  error: 'border-l-[var(--color-danger)]',
+  danger: 'border-l-[var(--color-danger)]',
   warning: 'border-l-[var(--color-warning)]',
   info: 'border-l-[var(--color-info)]',
   primary: 'border-l-[var(--color-primary)]',
@@ -44,7 +44,7 @@ const variantIcon: Record<ToastVariant, React.ReactNode> = {
       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
     </svg>
   ),
-  error: (
+  danger: (
     <svg className="h-5 w-5 text-[var(--color-danger)]" fill="none" viewBox="0 0 24 24" stroke="currentColor">
       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
     </svg>
@@ -116,7 +116,7 @@ export function ToastProvider({
   const value: ToastContextValue = {
     toast: (message, options) => pushToast(message, { ...options, variant: options?.variant || 'info' }),
     success: (message, options) => pushToast(message, { ...options, variant: 'success' }),
-    error: (message, options) => pushToast(message, { ...options, variant: 'error' }),
+    error: (message, options) => pushToast(message, { ...options, variant: 'danger' }),
     warning: (message, options) => pushToast(message, { ...options, variant: 'warning' }),
     info: (message, options) => pushToast(message, { ...options, variant: 'info' }),
   };

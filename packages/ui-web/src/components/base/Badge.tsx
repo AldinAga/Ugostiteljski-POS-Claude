@@ -1,6 +1,6 @@
 import React from 'react';
 import { classNames } from '../../utils/classNames';
-import type { ColorVariant, Size } from '../../types';
+import type { ColorVariant } from '../../types';
 
 export interface BadgeProps {
   children: React.ReactNode;

@@ -116,7 +116,7 @@ export function Pagination({
           currentPage === 1
         )}
 
-        {pages.map((page, index) => {
+        {pages.map((page) => {
           if (page === 'ellipsis-left' || page === 'ellipsis-right') {
             return (
               <span
