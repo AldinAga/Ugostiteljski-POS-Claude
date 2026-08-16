@@ -14,7 +14,7 @@ export function getWorkerHealth(worker: Worker): WorkerHealthStatus {
     worker_id: worker.id,
     status: worker.isRunning() ? 'running' : 'paused',
     is_running: worker.isRunning(),
-    queue_name: worker.queueName,
+    queue_name: worker.name,
     jobs_completed: 0,
     jobs_failed: 0,
     jobs_processed: 0,
