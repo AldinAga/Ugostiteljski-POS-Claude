@@ -2,7 +2,6 @@ import { expect } from 'vitest';
 import { moneyMatchers } from './money';
 import { dateMatchers } from './dates';
 import { uuidMatchers } from './uuid';
-import { apiMatchers } from '../api/matchers';
 
 /**
  * All custom matchers aggregated for registration.
@@ -11,7 +10,6 @@ export const allMatchers = {
   ...moneyMatchers,
   ...dateMatchers,
   ...uuidMatchers,
-  ...apiMatchers,
 };
 
 /**

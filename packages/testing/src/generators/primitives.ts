@@ -111,7 +111,7 @@ export function pickMany<T>(arr: readonly T[], count: number): T[] {
  * Generates a random alphanumeric string of length `len`.
  */
 export function genString(len = 10): string {
-  const chars = 'abcdefghijklmnopqrstuvwxyz0123456789';
+  const chars = 'abcdefghijklmnopqrstuvwxyz0123456789'.split('');
   return Array.from({ length: len }, () => pickOne(chars)).join('');
 }
 

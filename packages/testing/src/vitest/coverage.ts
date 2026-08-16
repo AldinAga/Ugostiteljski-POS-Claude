@@ -1,4 +1,4 @@
-import type { Config } from 'vitest';
+import type { CoverageOptions } from 'vitest';
 
 /**
  * Default coverage configuration applied to every test run via the base config.
@@ -8,7 +8,7 @@ import type { Config } from 'vitest';
  * - Failing the run when coverage falls below the threshold keeps quality gates
  *   enforceable from CI (the repo's `test` turbo task runs this).
  */
-export const coverageConfig: Config['coverage'] = {
+export const coverageConfig: CoverageOptions = {
   provider: 'v8',
   reporter: ['text', 'json', 'html', 'lcov'],
   reportsDirectory: './coverage',

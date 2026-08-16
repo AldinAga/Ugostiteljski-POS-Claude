@@ -1,5 +1,5 @@
 import { afterEach } from 'vitest';
-import { registerMatchers } from '../matchers';
+import { registerMatchers } from '../matchers/index';
 import { resetTestEnv } from '../env';
 
 /**
