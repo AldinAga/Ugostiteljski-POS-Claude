@@ -1,7 +1,7 @@
 # Phase 0 Remediation — Design
 
 **Date:** 2026-08-16
-**Status:** Approved for planning
+**Status:** Remediation complete (2026-08-17) — see §7 Remediation Result
 **Relates to:** `UGOSTITELJSKI_POS_PHASE_0_TECHNICAL_BOOTSTRAP_ARCHITECTURE.md` (source of truth for target architecture)
 
 ## 1. Context
@@ -122,3 +122,48 @@ remediation lands and the workspace is provably buildable.
 - 20 ADR files exist in `docs/adr/`, matching the list in Phase 0 §83.
 - Git history shows incremental, reviewable commits (already-committed
   baseline + this session's fixes are the first two).
+
+## 7. Remediation Result (2026-08-17)
+
+All 9 plan tasks (`docs/superpowers/plans/2026-08-17-phase-0-remediation.md`)
+completed and committed as individual, scoped commits.
+
+**`pnpm -w typecheck`:** clean across all 20 workspace members, `FULL TURBO`
+cache hit on rerun. Zero errors.
+
+**`pnpm -w build`:** 17 of 20 packages build clean. `apps/owner-mobile`
+fails — not a new issue, it's the same root cause already flagged in Task 5:
+`expo: ~51.0.0` is pinned alongside `expo-constants`/`expo-linking`/
+`expo-notifications`/`expo-secure-store` at `^57.x`, an incompatible SDK
+generation. Metro can't resolve `expo/AppEntry.js` under this mismatched
+pairing. Fixing this requires aligning the Expo SDK version matrix and a
+real Expo build/device test — out of scope for a typecheck remediation,
+tracked as a follow-up item.
+
+**`pnpm -w lint`:** broken across most of the workspace — pre-existing,
+unrelated to any code this remediation touched. Two distinct problems:
+ESLint v8 config in most packages reports "No files matching the pattern
+src/ were found" (a glob/config authoring issue), and `site-gateway` runs
+ESLint v9 without a migrated `eslint.config.js` (only a legacy `.eslintrc`
+exists). Both need a dedicated lint-tooling pass, not attempted here.
+
+**Cross-app boundary violation:** fixed — `apps/admin-web/src/` (the entire
+directory reaching into `apps/cloud-api/src/...`) was confirmed fully dead
+code and deleted.
+
+**Scope additions beyond the original written plan** (both mechanical,
+both verified against real errors before being applied, both explicitly
+authorized mid-execution):
+- `packages/testing/src/vitest/setup.ts` had an unrelated module resolution
+  collision (`matchers.d.ts` ambient file vs `matchers/` directory sharing
+  one specifier) hiding `registerMatchers` — fixed by making the import
+  path explicit.
+- `apps/cloud-api/src/modules/inventory/inventory.service.spec.ts` had 7
+  pre-existing errors from calling real service methods with stale
+  argument shapes — fixed by aligning the spec's call sites to the actual
+  method signatures (no service code changed).
+
+**Explicitly deferred (per original plan scope, unchanged):** the Phase 0
+§85/§86 sync and entitlement-signing proof-of-concept slices were not
+attempted — recommend a separate brainstorming session for that, as noted
+in §5 above.
