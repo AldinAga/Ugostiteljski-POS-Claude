@@ -345,4 +345,4 @@ export function createApiClient(input: ApiClientConfig): ApiClient {
 }
 
 // Re-export interceptor types and helper errors used by downstream layers.
-export type { RequestInterceptor, ResponseInterceptor, ApiClientConfig };
+export type { ApiClientConfig };

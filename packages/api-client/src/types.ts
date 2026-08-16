@@ -5,12 +5,6 @@
  * contracts are populated, the types below should be re-exported / replaced with
  * imports from `@pos/contracts` so a single source of truth is maintained.
  */
-import type {
-  AuthTokens as ContractsAuthTokens,
-} from '@pos/contracts';
-
-export type { ContractsAuthTokens };
-
 /* -------------------------------------------------------------------------- */
 /*  Generic envelope / list helpers                                           */
 /* -------------------------------------------------------------------------- */

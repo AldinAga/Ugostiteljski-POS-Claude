@@ -1,7 +1,7 @@
 /**
  * API client configuration.
  */
-import type { AuthTokensNullable } from './types';
+import type { AuthTokens, AuthTokensNullable } from './types';
 
 export interface ApiClientConfig {
   /**

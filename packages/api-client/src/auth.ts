@@ -7,9 +7,9 @@
 import type { AuthTokens, AuthTokensNullable, CurrentUser } from './types';
 
 export interface TokenStorage {
-  get(): AuthTokensNullable | Promise<AuthTokensNullable>;
-  set(tokens: AuthTokensNullable): void | Promise<void>;
-  clear(): void | Promise<void>;
+  get(): AuthTokensNullable;
+  set(tokens: AuthTokensNullable): void;
+  clear(): void;
 }
 
 /** In-memory token storage (default when no other storage is provided). */
