@@ -8,7 +8,7 @@ import {
   useUpdateUnitOfMeasure,
   useDeleteUnitOfMeasure,
 } from '@/hooks';
-import type { UnitOfMeasure } from '@/types';
+import type { CreateUnitOfMeasureDto, UnitOfMeasure } from '@/types';
 
 export default function UnitsOfMeasurePage() {
   const tenantId = useAuthStore((s) => s.user?.tenantId ?? '');
@@ -46,7 +46,7 @@ export default function UnitsOfMeasurePage() {
         await updateUnit.mutateAsync({
           id: editing.id,
           tenantId,
-          data: { code, name, abbreviation, type, baseUnitId, conversionFactorToBase: conversionFactor },
+          data: { name, abbreviation, conversionFactorToBase: conversionFactor },
         });
       } else {
         await createUnit.mutateAsync({
@@ -54,7 +54,7 @@ export default function UnitsOfMeasurePage() {
           code,
           name,
           abbreviation,
-          type,
+          type: (type || undefined) as CreateUnitOfMeasureDto['type'],
           baseUnitId,
           conversionFactorToBase: conversionFactor,
         });

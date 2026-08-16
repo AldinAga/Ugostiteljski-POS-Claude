@@ -4,6 +4,7 @@ export {
   useUnitsOfMeasure,
   useCreateUnitOfMeasure,
   useUpdateUnitOfMeasure,
+  useDeleteUnitOfMeasure,
   useWarehouses,
   useCreateWarehouse,
   useUpdateWarehouse,

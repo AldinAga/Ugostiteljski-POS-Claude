@@ -108,6 +108,17 @@ export function useUpdateUnitOfMeasure() {
   });
 }
 
+export function useDeleteUnitOfMeasure() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, tenantId }: { id: string; tenantId?: string }) => {
+      const qs = tenantId ? `?tenantId=${encodeURIComponent(tenantId)}` : '';
+      return apiClient.delete<void>(`/inventory/units-of-measure/${id}${qs}`);
+    },
+    onSuccess: () => invalidateInventory(queryClient),
+  });
+}
+
 // Warehouses
 export function useWarehouses(tenantId: string, options?: { enabled?: boolean }) {
   return useApiQuery<Warehouse[]>(
