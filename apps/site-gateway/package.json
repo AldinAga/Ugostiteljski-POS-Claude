@@ -6,6 +6,7 @@
   "types": "dist/main.d.ts",
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
     "start": "node dist/main.js",
     "dev": "tsx watch src/main.ts",
     "dev:inspect": "tsx watch --inspect src/main.ts",
