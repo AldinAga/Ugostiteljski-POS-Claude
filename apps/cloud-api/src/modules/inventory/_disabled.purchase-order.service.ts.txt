@@ -1,3 +1,9 @@
+// DISABLED: not wired into any NestJS module, and written against an earlier
+// version of the schema (uses purchaseOrderItems/inventoryStockLevels/
+// stockReceiptItems instead of the real purchaseOrderLines/inventoryLevels/
+// stockReceiptLines tables, plus several other column-name mismatches).
+// Rename back to .ts and reconcile against database/schema/index.ts when
+// Purchase Order functionality is implemented (Phase 4).
 import {
   BadRequestException,
   ConflictException,

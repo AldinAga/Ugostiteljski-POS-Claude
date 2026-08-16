@@ -11,7 +11,7 @@ export class StockCountService {
   // CRUD Operations
   // -------------------------------------------------------------------------
 
-  async createStockCount(data: { tenantId: string; ... }) {
+  async createStockCount(data: { tenantId: string; warehouseId?: string; locationId?: string; note?: string }) {
     // Implementation for creating stock counts
   }
 
@@ -23,7 +23,7 @@ export class StockCountService {
     // Implementation for finding stock counts with filters
   }
 
-  async setStockCountLine(id: string, lineId: string, lineData: { ... }) {
+  async setStockCountLine(id: string, lineId: string, lineData: { inventoryProductId?: string; countedQuantity?: number; unitCostMinor?: number }) {
     // Implementation for setting stock count line values
   }
 

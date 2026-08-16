@@ -643,14 +643,14 @@ export class InventoryService {
       params?.warehouseId
         ? eq(schema.inventoryMovements.warehouseId, params.warehouseId)
         : undefined,
-      params?.type ? eq(schema.inventoryMovements.type, params.type) : undefined
+      params?.type ? eq(schema.inventoryMovements.type, params.type as any) : undefined
     );
 
     return this.db
       .select()
       .from(schema.inventoryMovements)
       .where(where)
-      .orderBy(desc(schema.inventoryMovements.movementDate));
+      .orderBy(desc(schema.inventoryMovements.occurredAt));
   }
 
   async upsertProductIngredients(data: {
@@ -665,11 +665,11 @@ export class InventoryService {
           id: crypto.randomUUID(),
           tenantId: data.tenantId,
           productId: data.productId,
-          ingredientId: ingredient.ingredientId,
+          inventoryProductId: ingredient.ingredientId,
           quantity: ingredient.quantity,
         })
         .onConflictUpdate()
-        .onConflictTarget([schema.productIngredients.productId, schema.productIngredients.ingredientId]);
+        .onConflictTarget([schema.productIngredients.productId, schema.productIngredients.inventoryProductId]);
     }
 
     return { success: true, updated: data.ingredients.length };
@@ -746,7 +746,7 @@ export class InventoryService {
   ) {
     const where = and(
       eq(schema.purchaseOrders.tenantId, tenantId),
-      params?.status ? eq(schema.purchaseOrders.status, params.status) : undefined,
+      params?.status ? eq(schema.purchaseOrders.status, params.status as any) : undefined,
       params?.supplierId
         ? eq(schema.purchaseOrders.supplierId, params.supplierId)
         : undefined
@@ -839,7 +839,7 @@ export class InventoryService {
 
     await this.db
       .update(schema.purchaseOrderLines)
-      .set((line) => ({
+      .set((line: any) => ({
         receivedQuantity: sql`LEAST(${line.receivedQuantity} + ${sql.raw(String(data.receivedByLine[line.id] || 0))}, ${line.quantity})`,
       }))
       .where(eq(schema.purchaseOrderLines.purchaseOrderId, id));
@@ -961,13 +961,13 @@ export class InventoryService {
   ) {
     const where = and(
       eq(schema.stockReceipts.tenantId, tenantId),
-      params?.status ? eq(schema.stockReceipts.status, params.status) : undefined
+      params?.status ? eq(schema.stockReceipts.status, params.status as any) : undefined
     );
     return this.db
       .select()
       .from(schema.stockReceipts)
       .where(where)
-      .orderBy(desc(schema.stockReceipts.receiptDate));
+      .orderBy(desc(schema.stockReceipts.receivedAt));
   }
 
   // -------------------------------------------------------------------------
@@ -1019,13 +1019,13 @@ export class InventoryService {
       params?.warehouseId
         ? eq(schema.stockCounts.warehouseId, params.warehouseId)
         : undefined,
-      params?.status ? eq(schema.stockCounts.status, params.status) : undefined
+      params?.status ? eq(schema.stockCounts.status, params.status as any) : undefined
     );
     return this.db
       .select()
       .from(schema.stockCounts)
       .where(where)
-      .orderBy(desc(schema.stockCounts.countDate));
+      .orderBy(desc(schema.stockCounts.countedAt));
   }
 
   async setStockCountLine(
@@ -1057,7 +1057,7 @@ export class InventoryService {
     const where = and(
       eq(schema.stockCounts.id, id),
       eq(schema.stockCounts.tenantId, tenantId),
-      eq(schema.stockCounts.status, 'open')
+      eq(schema.stockCounts.status, 'in_progress')
     );
     const [row] = await this.db
       .update(schema.stockCounts)
@@ -1120,6 +1120,6 @@ export class InventoryService {
         schema.inventoryProducts.reorderLevel
       );
 
-    return results.filter((item) => item.needsReorder);
+    return results.filter((item: any) => item.needsReorder);
   }
 }

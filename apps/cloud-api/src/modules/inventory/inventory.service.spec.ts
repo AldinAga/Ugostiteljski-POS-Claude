@@ -4,7 +4,7 @@ import * as schema from '../../database/schema';
 
 // Mock database implementation
 const mockDatabase = () => {
-  const mock = {
+  const mock: any = {
     insert: jest.fn(),
     update: jest.fn(),
     select: jest.fn(),
@@ -193,6 +193,7 @@ describe('InventoryService', () => {
     it('should set opening balance', async () => {
       const setBalanceData = {
         inventoryProductId: 'product-123',
+        tenantId: 'tenant-123',
         data: {
           quantityOnHand: 100,
           costMinor: 49900,
@@ -200,7 +201,7 @@ describe('InventoryService', () => {
       };
 
       mockDb.returning.mockResolvedValueOnce([{ id: setBalanceData.inventoryProductId, ...setBalanceData.data }]);
-      await service['setOpeningBalance'](setBalanceData);
+      await service['setOpeningBalance'](setBalanceData.inventoryProductId, setBalanceData.tenantId, setBalanceData.data);
 
       expect(mockDb.update).toHaveBeenCalledWith(
         expect.any(Object),
@@ -212,37 +213,35 @@ describe('InventoryService', () => {
   describe('Inventory Movements', () => {
     it('should record an adjustment', async () => {
       const adjustmentData = {
-        data: {
-          inventoryProductId: 'product-123',
-          quantityDelta: 10,
-          reason: 'Adjustment reason',
-        },
+        tenantId: 'tenant-123',
+        inventoryProductId: 'product-123',
+        quantityDelta: 10,
+        reason: 'Adjustment reason',
       };
 
-      mockDb.returning.mockResolvedValueOnce([{ id: 'mov-123', ...adjustmentData.data }]);
+      mockDb.returning.mockResolvedValueOnce([{ id: 'mov-123', ...adjustmentData }]);
       await service['recordAdjustment'](adjustmentData);
 
       expect(mockDb.insert).toHaveBeenCalledWith(
         expect.any(Object),
-        adjustmentData.data,
+        adjustmentData,
       );
     });
 
     it('should record a wastage event', async () => {
       const wastageData = {
-        data: {
-          inventoryProductId: 'product-123',
-          quantityWasted: 5,
-          reason: 'Spoilage',
-        },
+        tenantId: 'tenant-123',
+        inventoryProductId: 'product-123',
+        quantityWasted: 5,
+        reason: 'Spoilage',
       };
 
-      mockDb.returning.mockResolvedValueOnce([{ id: 'mov-124', ...wastageData.data }]);
+      mockDb.returning.mockResolvedValueOnce([{ id: 'mov-124', ...wastageData }]);
       await service['recordWastage'](wastageData);
 
       expect(mockDb.insert).toHaveBeenCalledWith(
         expect.any(Object),
-        wastageData.data,
+        wastageData,
       );
     });
   });
@@ -250,19 +249,19 @@ describe('InventoryService', () => {
   describe('Upsert Product Ingredients', () => {
     it('should upsert product ingredients', async () => {
       const upsertData = {
+        tenantId: 'tenant-123',
         productId: 'product-123',
-        data: {
-          ingredientId: 'ingredient-456',
-          quantity: 250,
-        },
+        ingredients: [
+          { ingredientId: 'ingredient-456', quantity: 250 },
+        ],
       };
 
-      mockDb.returning.mockResolvedValueOnce([{ productId: upsertData.productId, ...upsertData.data }]);
+      mockDb.returning.mockResolvedValueOnce([{ productId: upsertData.productId, ...upsertData.ingredients[0] }]);
       await service['upsertProductIngredients'](upsertData);
 
       expect(mockDb.insert).toHaveBeenCalledWith(
         expect.any(Object),
-        upsertData.data,
+        upsertData.ingredients[0],
       );
     });
   });
@@ -275,7 +274,7 @@ describe('InventoryService', () => {
       };
 
       mockDb.returning.mockResolvedValueOnce([{ id: 'mov-123', ...params }]);
-      const result = await service['inventoryMovements'](params);
+      const result = await service['inventoryMovements'](params.tenantId, { inventoryProductId: params.inventoryProductId });
 
       expect(mockDb.select).toHaveBeenCalled();
       expect(mockDb.from).toHaveBeenCalledWith(expect.any(Object));

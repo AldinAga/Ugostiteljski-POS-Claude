@@ -2,24 +2,19 @@ import {
   Controller,
   Get,
   Post,
+  Put,
   Patch,
   Delete,
   Param,
   Body,
   Query,
-  UseGuards,
   BadRequestException,
 } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse, ApiQuery } from '@nestjs/swagger';
 import { InventoryService } from './inventory.service';
-import { JwtAuthGuard } from '../auth/jwt-auth.guard';
-import { TenantGuard } from '../auth/tenant.guard';
-import { RolesGuard } from '../auth/roles.guard';
-import { Roles } from '../auth/roles.decorator';
 
 @ApiTags('inventory')
 @Controller('inventory')
-@UseGuards(JwtAuthGuard, RolesGuard, TenantGuard)
 export class InventoryController {
   constructor(private readonly inventoryService: InventoryService) {}
 
@@ -28,8 +23,6 @@ export class InventoryController {
   // ============================================
 
   @Post('units-of-measure')
-  @UseGuards(JwtAuthGuard, RolesGuard, TenantGuard)
-  @Roles('admin')
   @ApiOperation({ summary: 'Create a unit of measure' })
   @ApiResponse({ status: 201, description: 'Unit of measure created successfully' })
   createUnitOfMeasure(@Body() data: {
@@ -46,22 +39,22 @@ export class InventoryController {
   }
 
   @Get('units-of-measure')
-  @UseGuards(JwtAuthGuard, RolesGuard, TenantGuard)
+  @ApiQuery({ name: 'tenantId', required: true })
   @ApiQuery({ name: 'activeOnly', required: false, type: Boolean })
   @ApiQuery({ name: 'page', required: false, type: Number })
   @ApiQuery({ name: 'limit', required: false, type: Number })
   @ApiOperation({ summary: 'List units of measure' })
   @ApiResponse({ status: 200, description: 'List of units of measure' })
   listUnitsOfMeasure(
+    @Query('tenantId') tenantId: string,
     @Query('activeOnly') activeOnly?: boolean,
     @Query('page') page?: number,
     @Query('limit') limit?: number,
   ) {
-    return this.inventoryService.listUnitsOfMeasure(activeOnly ? activeOnly : undefined);
+    return this.inventoryService.listUnitsOfMeasure(tenantId, activeOnly ? activeOnly : undefined);
   }
 
   @Get('units-of-measure/:id')
-  @UseGuards(JwtAuthGuard, RolesGuard, TenantGuard)
   @ApiOperation({ summary: 'Get a unit of measure by ID' })
   @ApiResponse({ status: 200, description: 'Unit of measure found' })
   getUnitOfMeasure(@Param('id') id: string, @Query('tenantId') tenantId?: string) {
@@ -69,8 +62,6 @@ export class InventoryController {
   }
 
   @Patch('units-of-measure/:id')
-  @UseGuards(JwtAuthGuard, RolesGuard, TenantGuard)
-  @Roles('admin')
   @ApiOperation({ summary: 'Update a unit of measure' })
   @ApiResponse({ status: 200, description: 'Unit of measure updated successfully' })
   updateUnitOfMeasure(
@@ -88,8 +79,6 @@ export class InventoryController {
   }
 
   @Delete('units-of-measure/:id')
-  @UseGuards(JwtAuthGuard, RolesGuard, TenantGuard)
-  @Roles('admin')
   @ApiOperation({ summary: 'Delete a unit of measure' })
   @ApiResponse({ status: 200, description: 'Unit of measure deleted successfully' })
   deleteUnitOfMeasure(@Param('id') id: string, @Query('tenantId') tenantId: string) {
@@ -101,8 +90,6 @@ export class InventoryController {
   // ============================================
 
   @Post('warehouses')
-  @UseGuards(JwtAuthGuard, RolesGuard, TenantGuard)
-  @Roles('admin')
   @ApiOperation({ summary: 'Create a warehouse' })
   @ApiResponse({ status: 201, description: 'Warehouse created successfully' })
   createWarehouse(@Body() data: {
@@ -116,7 +103,6 @@ export class InventoryController {
   }
 
   @Get('warehouses')
-  @UseGuards(JwtAuthGuard, RolesGuard, TenantGuard)
   @ApiOperation({ summary: 'List warehouses' })
   @ApiResponse({ status: 200, description: 'List of warehouses' })
   listWarehouses(@Query('tenantId') tenantId: string) {
@@ -124,7 +110,6 @@ export class InventoryController {
   }
 
   @Get('warehouses/:id')
-  @UseGuards(JwtAuthGuard, RolesGuard, TenantGuard)
   @ApiOperation({ summary: 'Get a warehouse by ID' })
   @ApiResponse({ status: 200, description: 'Warehouse found' })
   getWarehouse(@Param('id') id: string, @Query('tenantId') tenantId?: string) {
@@ -132,8 +117,6 @@ export class InventoryController {
   }
 
   @Patch('warehouses/:id')
-  @UseGuards(JwtAuthGuard, RolesGuard, TenantGuard)
-  @Roles('admin')
   @ApiOperation({ summary: 'Update a warehouse' })
   @ApiResponse({ status: 200, description: 'Warehouse updated successfully' })
   updateWarehouse(
@@ -150,8 +133,6 @@ export class InventoryController {
   }
 
   @Delete('warehouses/:id')
-  @UseGuards(JwtAuthGuard, RolesGuard, TenantGuard)
-  @Roles('admin')
   @ApiOperation({ summary: 'Delete a warehouse' })
   @ApiResponse({ status: 200, description: 'Warehouse deleted successfully' })
   deleteWarehouse(@Param('id') id: string, @Query('tenantId') tenantId: string) {
@@ -163,8 +144,6 @@ export class InventoryController {
   // ============================================
 
   @Post('suppliers')
-  @UseGuards(JwtAuthGuard, RolesGuard, TenantGuard)
-  @Roles('admin')
   @ApiOperation({ summary: 'Create a supplier' })
   @ApiResponse({ status: 201, description: 'Supplier created successfully' })
   createSupplier(@Body() data: {
@@ -179,7 +158,6 @@ export class InventoryController {
   }
 
   @Get('suppliers')
-  @UseGuards(JwtAuthGuard, RolesGuard, TenantGuard)
   @ApiOperation({ summary: 'List suppliers' })
   @ApiResponse({ status: 200, description: 'List of suppliers' })
   listSuppliers(@Query('tenantId') tenantId: string) {
@@ -187,7 +165,6 @@ export class InventoryController {
   }
 
   @Get('suppliers/:id')
-  @UseGuards(JwtAuthGuard, RolesGuard, TenantGuard)
   @ApiOperation({ summary: 'Get a supplier by ID' })
   @ApiResponse({ status: 200, description: 'Supplier found' })
   getSupplier(@Param('id') id: string, @Query('tenantId') tenantId?: string) {
@@ -195,8 +172,6 @@ export class InventoryController {
   }
 
   @Patch('suppliers/:id')
-  @UseGuards(JwtAuthGuard, RolesGuard, TenantGuard)
-  @Roles('admin')
   @ApiOperation({ summary: 'Update a supplier' })
   @ApiResponse({ status: 200, description: 'Supplier updated successfully' })
   updateSupplier(
@@ -214,8 +189,6 @@ export class InventoryController {
   }
 
   @Delete('suppliers/:id')
-  @UseGuards(JwtAuthGuard, RolesGuard, TenantGuard)
-  @Roles('admin')
   @ApiOperation({ summary: 'Delete a supplier' })
   @ApiResponse({ status: 200, description: 'Supplier deleted successfully' })
   deleteSupplier(@Param('id') id: string, @Query('tenantId') tenantId: string) {
@@ -227,8 +200,6 @@ export class InventoryController {
   // ============================================
 
   @Post('products')
-  @UseGuards(JwtAuthGuard, RolesGuard, TenantGuard)
-  @Roles('admin', 'manager')
   @ApiOperation({ summary: 'Create an inventory product' })
   @ApiResponse({ status: 201, description: 'Inventory product created successfully' })
   createInventoryProduct(@Body() data: {
@@ -250,7 +221,7 @@ export class InventoryController {
   }
 
   @Get('products')
-  @UseGuards(JwtAuthGuard, RolesGuard, TenantGuard)
+  @ApiQuery({ name: 'tenantId', required: true })
   @ApiQuery({ name: 'category', required: false, type: String })
   @ApiQuery({ name: 'activeOnly', required: false, type: Boolean })
   @ApiQuery({ name: 'page', required: false, type: Number })
@@ -258,16 +229,16 @@ export class InventoryController {
   @ApiOperation({ summary: 'List inventory products' })
   @ApiResponse({ status: 200, description: 'List of inventory products' })
   listInventoryProducts(
+    @Query('tenantId') tenantId: string,
     @Query('category') category?: string,
     @Query('activeOnly') activeOnly?: boolean,
     @Query('page') page?: number,
     @Query('limit') limit?: number,
   ) {
-    return this.inventoryService.listInventoryProducts(activeOnly ? activeOnly : undefined);
+    return this.inventoryService.listInventoryProducts(tenantId, { category, activeOnly, page, limit });
   }
 
   @Get('products/:id')
-  @UseGuards(JwtAuthGuard, RolesGuard, TenantGuard)
   @ApiOperation({ summary: 'Get an inventory product by ID' })
   @ApiResponse({ status: 200, description: 'Inventory product found' })
   getInventoryProduct(@Param('id') id: string, @Query('tenantId') tenantId?: string) {
@@ -275,8 +246,6 @@ export class InventoryController {
   }
 
   @Patch('products/:id')
-  @UseGuards(JwtAuthGuard, RolesGuard, TenantGuard)
-  @Roles('admin', 'manager')
   @ApiOperation({ summary: 'Update an inventory product' })
   @ApiResponse({ status: 200, description: 'Inventory product updated successfully' })
   updateInventoryProduct(
@@ -301,8 +270,6 @@ export class InventoryController {
   }
 
   @Delete('products/:id')
-  @UseGuards(JwtAuthGuard, RolesGuard, TenantGuard)
-  @Roles('admin')
   @ApiOperation({ summary: 'Delete an inventory product' })
   @ApiResponse({ status: 200, description: 'Inventory product deleted successfully' })
   deleteInventoryProduct(@Param('id') id: string, @Query('tenantId') tenantId: string) {
@@ -314,8 +281,6 @@ export class InventoryController {
   // ============================================
 
   @Post('products/:id/opening-balance')
-  @UseGuards(JwtAuthGuard, RolesGuard, TenantGuard)
-  @Roles('admin')
   @ApiOperation({ summary: 'Set opening balance for a product' })
   @ApiResponse({ status: 200, description: 'Opening balance set successfully' })
   setOpeningBalance(
@@ -334,8 +299,6 @@ export class InventoryController {
   // ============================================
 
   @Post('movements/adjustment')
-  @UseGuards(JwtAuthGuard, RolesGuard, TenantGuard)
-  @Roles('admin', 'manager')
   @ApiOperation({ summary: 'Record an inventory adjustment' })
   @ApiResponse({ status: 201, description: 'Inventory adjustment recorded successfully' })
   recordAdjustment(@Body() data: {
@@ -348,8 +311,6 @@ export class InventoryController {
   }
 
   @Post('movements/wastage')
-  @UseGuards(JwtAuthGuard, RolesGuard, TenantGuard)
-  @Roles('admin', 'manager')
   @ApiOperation({ summary: 'Record inventory wastage' })
   @ApiResponse({ status: 201, description: 'Inventory wastage recorded successfully' })
   recordWastage(@Body() data: {
@@ -362,8 +323,6 @@ export class InventoryController {
   }
 
   @Post('movements/transfer')
-  @UseGuards(JwtAuthGuard, RolesGuard, TenantGuard)
-  @Roles('admin', 'manager')
   @ApiOperation({ summary: 'Record inventory transfer' })
   @ApiResponse({ status: 201, description: 'Inventory transfer recorded successfully' })
   recordTransfer(@Body() data: {
@@ -377,7 +336,6 @@ export class InventoryController {
   }
 
   @Post('movements')
-  @UseGuards(JwtAuthGuard, RolesGuard, TenantGuard)
   @ApiQuery({ name: 'inventoryProductId', required: false, type: String })
   @ApiQuery({ name: 'warehouseId', required: false, type: String })
   @ApiQuery({ name: 'type', required: false, type: String })
@@ -401,8 +359,6 @@ export class InventoryController {
   // ============================================
 
   @Put('products/:id/ingredients')
-  @UseGuards(JwtAuthGuard, RolesGuard, TenantGuard)
-  @Roles('admin', 'manager')
   @ApiOperation({ summary: 'Upsert product ingredients' })
   @ApiResponse({ status: 200, description: 'Product ingredients updated successfully' })
   upsertProductIngredients(
@@ -424,8 +380,6 @@ export class InventoryController {
   // ============================================
 
   @Post('purchase-orders')
-  @UseGuards(JwtAuthGuard, RolesGuard, TenantGuard)
-  @Roles('admin', 'purchasing')
   @ApiOperation({ summary: 'Create a purchase order' })
   @ApiResponse({ status: 201, description: 'Purchase order created successfully' })
   createPurchaseOrder(@Body() data: {
@@ -444,7 +398,6 @@ export class InventoryController {
   }
 
   @Get('purchase-orders')
-  @UseGuards(JwtAuthGuard, RolesGuard, TenantGuard)
   @ApiQuery({ name: 'status', required: false, type: String })
   @ApiQuery({ name: 'supplierId', required: false, type: String })
   @ApiOperation({ summary: 'List purchase orders' })
@@ -458,7 +411,6 @@ export class InventoryController {
   }
 
   @Get('purchase-orders/:id')
-  @UseGuards(JwtAuthGuard, RolesGuard, TenantGuard)
   @ApiOperation({ summary: 'Get a purchase order by ID' })
   @ApiResponse({ status: 200, description: 'Purchase order found' })
   getPurchaseOrder(@Param('id') id: string, @Query('tenantId') tenantId?: string) {
@@ -466,8 +418,6 @@ export class InventoryController {
   }
 
   @Patch('purchase-orders/:id')
-  @UseGuards(JwtAuthGuard, RolesGuard, TenantGuard)
-  @Roles('admin', 'purchasing')
   @ApiOperation({ summary: 'Update a purchase order' })
   @ApiResponse({ status: 200, description: 'Purchase order updated successfully' })
   updatePurchaseOrder(
@@ -485,8 +435,6 @@ export class InventoryController {
   }
 
   @Delete('purchase-orders/:id')
-  @UseGuards(JwtAuthGuard, RolesGuard, TenantGuard)
-  @Roles('admin')
   @ApiOperation({ summary: 'Delete a purchase order' })
   @ApiResponse({ status: 200, description: 'Purchase order deleted successfully' })
   deletePurchaseOrder(@Param('id') id: string, @Query('tenantId') tenantId: string) {
@@ -494,8 +442,6 @@ export class InventoryController {
   }
 
   @Patch('purchase-orders/:id/submit')
-  @UseGuards(JwtAuthGuard, RolesGuard, TenantGuard)
-  @Roles('admin', 'purchasing')
   @ApiOperation({ summary: 'Submit a purchase order' })
   @ApiResponse({ status: 200, description: 'Purchase order submitted successfully' })
   submitPurchaseOrder(@Param('id') id: string, @Query('tenantId') tenantId: string) {
@@ -503,8 +449,6 @@ export class InventoryController {
   }
 
   @Patch('purchase-orders/:id/receive')
-  @UseGuards(JwtAuthGuard, RolesGuard, TenantGuard)
-  @Roles('admin', 'warehouse')
   @ApiOperation({ summary: 'Receive goods from a purchase order' })
   @ApiResponse({ status: 200, description: 'Goods received successfully' })
   receivePurchaseOrder(
@@ -519,8 +463,6 @@ export class InventoryController {
   }
 
   @Patch('purchase-orders/:id/cancel')
-  @UseGuards(JwtAuthGuard, RolesGuard, TenantGuard)
-  @Roles('admin')
   @ApiOperation({ summary: 'Cancel a purchase order' })
   @ApiResponse({ status: 200, description: 'Purchase order cancelled successfully' })
   cancelPurchaseOrder(@Param('id') id: string, @Query('tenantId') tenantId: string) {
@@ -532,8 +474,6 @@ export class InventoryController {
   // ============================================
 
   @Post('stock-receipts')
-  @UseGuards(JwtAuthGuard, RolesGuard, TenantGuard)
-  @Roles('admin', 'warehouse')
   @ApiOperation({ summary: 'Create a stock receipt' })
   @ApiResponse({ status: 201, description: 'Stock receipt created successfully' })
   createStockReceipt(@Body() data: {
@@ -546,8 +486,6 @@ export class InventoryController {
   }
 
   @Patch('stock-receipts/:id/post')
-  @UseGuards(JwtAuthGuard, RolesGuard, TenantGuard)
-  @Roles('admin')
   @ApiOperation({ summary: 'Post a stock receipt' })
   @ApiResponse({ status: 200, description: 'Stock receipt posted successfully' })
   postStockReceipt(@Param('id') id: string, @Query('tenantId') tenantId: string) {
@@ -555,7 +493,6 @@ export class InventoryController {
   }
 
   @Get('stock-receipts')
-  @UseGuards(JwtAuthGuard, RolesGuard, TenantGuard)
   @ApiQuery({ name: 'status', required: false, type: String })
   @ApiQuery({ name: 'tenantId', required: false, type: String })
   @ApiOperation({ summary: 'List stock receipts' })
@@ -572,8 +509,6 @@ export class InventoryController {
   // ============================================
 
   @Post('stock-counts')
-  @UseGuards(JwtAuthGuard, RolesGuard, TenantGuard)
-  @Roles('admin', 'warehouse')
   @ApiOperation({ summary: 'Create a stock count' })
   @ApiResponse({ status: 201, description: 'Stock count created successfully' })
   createStockCount(@Body() data: {
@@ -586,7 +521,6 @@ export class InventoryController {
   }
 
   @Get('stock-counts/:id')
-  @UseGuards(JwtAuthGuard, RolesGuard, TenantGuard)
   @ApiOperation({ summary: 'Get a stock count by ID' })
   @ApiResponse({ status: 200, description: 'Stock count found' })
   getStockCount(@Param('id') id: string, @Query('tenantId') tenantId?: string) {
@@ -594,7 +528,6 @@ export class InventoryController {
   }
 
   @Get('stock-counts')
-  @UseGuards(JwtAuthGuard, RolesGuard, TenantGuard)
   @ApiQuery({ name: 'warehouseId', required: false, type: String })
   @ApiQuery({ name: 'status', required: false, type: String })
   @ApiOperation({ summary: 'List stock counts' })
@@ -608,24 +541,22 @@ export class InventoryController {
   }
 
   @Patch('stock-counts/:id/set-line')
-  @UseGuards(JwtAuthGuard, RolesGuard, TenantGuard)
-  @Roles('admin', 'warehouse')
+  @ApiQuery({ name: 'tenantId', required: true })
   @ApiOperation({ summary: 'Set a stock count line' })
   @ApiResponse({ status: 200, description: 'Stock count line set successfully' })
   setStockCountLine(
     @Param('id') stockCountId: string,
+    @Query('tenantId') tenantId: string,
     @Body() data: {
       inventoryProductId: string;
       countedQuantity: number;
       unitCostMinor?: number;
     },
   ) {
-    return this.inventoryService.setStockCountLine(stockCountId, data);
+    return this.inventoryService.setStockCountLine(stockCountId, crypto.randomUUID(), tenantId, data);
   }
 
   @Patch('stock-counts/:id/complete')
-  @UseGuards(JwtAuthGuard, RolesGuard, TenantGuard)
-  @Roles('admin', 'warehouse')
   @ApiOperation({ summary: 'Complete a stock count' })
   @ApiResponse({ status: 200, description: 'Stock count completed successfully' })
   completeStockCount(@Param('id') id: string, @Query('tenantId') tenantId: string) {
@@ -633,8 +564,6 @@ export class InventoryController {
   }
 
   @Patch('stock-counts/:id/post')
-  @UseGuards(JwtAuthGuard, RolesGuard, TenantGuard)
-  @Roles('admin')
   @ApiOperation({ summary: 'Post a stock count' })
   @ApiResponse({ status: 200, description: 'Stock count posted successfully' })
   postStockCount(@Param('id') id: string, @Query('tenantId') tenantId: string) {
@@ -646,11 +575,11 @@ export class InventoryController {
   // ============================================
 
   @Get('reorder-report')
-  @UseGuards(JwtAuthGuard, RolesGuard, TenantGuard)
+  @ApiQuery({ name: 'tenantId', required: true })
   @ApiQuery({ name: 'warehouseId', required: false, type: String })
   @ApiOperation({ summary: 'Get reorder report' })
   @ApiResponse({ status: 200, description: 'Reorder report retrieved successfully' })
-  getReorderReport(@Query('warehouseId') warehouseId?: string) {
-    return this.inventoryService.getReorderReport(warehouseId);
+  getReorderReport(@Query('tenantId') tenantId: string, @Query('warehouseId') warehouseId?: string) {
+    return this.inventoryService.getReorderReport(tenantId, warehouseId);
   }
 }
