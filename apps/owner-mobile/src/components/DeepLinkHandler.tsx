@@ -2,7 +2,7 @@ import React, { useEffect, ReactNode, useCallback } from 'react';
 import * as Linking from 'expo-linking';
 import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
-import { useNavigationContainerRef, NavigationProp } from '@react-navigation/native';
+import { useNavigationContainerRef } from '@react-navigation/native';
 import { DEEP_LINK_ROUTES } from '../constants';
 
 interface DeepLinkHandlerProps {
@@ -19,7 +19,7 @@ const DEEP_LINK_PREFIXES = {
  * Navigation is best-effort: if the container is not ready, we log and skip.
  */
 export function DeepLinkHandler({ children }: DeepLinkHandlerProps) {
-  const navigationRef = useNavigationContainerRef<NavigationProp<any>>();
+  const navigationRef = useNavigationContainerRef<any>();
 
   const navigateFromPath = useCallback(
     (path: string | null, queryParams: Record<string, string | undefined> | null) => {

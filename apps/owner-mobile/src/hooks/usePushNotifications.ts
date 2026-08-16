@@ -55,7 +55,8 @@ export function usePushNotifications(): UsePushNotificationsResult {
       const finalStatus = getPermissionStatus(existingStatus);
 
       if (!((existingStatus as any).granted)) {
-        const { granted } = await Notifications.requestPermissionsAsync();
+        const requested = await Notifications.requestPermissionsAsync();
+        const granted = (requested as any).granted;
         setPermissionStatus(granted ? 'granted' : 'denied');
       } else {
         setPermissionStatus(finalStatus);
@@ -88,7 +89,8 @@ export function usePushNotifications(): UsePushNotificationsResult {
 
   const requestPermission = useCallback(async (): Promise<boolean> => {
     try {
-      const { granted } = await Notifications.requestPermissionsAsync();
+      const requested = await Notifications.requestPermissionsAsync();
+      const granted = (requested as any).granted;
       const status = granted ? 'granted' : 'denied';
       setPermissionStatus(status);
       return granted;
