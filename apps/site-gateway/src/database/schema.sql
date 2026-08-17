@@ -126,8 +126,11 @@ CREATE TABLE IF NOT EXISTS print_jobs (
   next_attempt_at TEXT,
   last_error TEXT,
   is_reprint INTEGER NOT NULL DEFAULT 0,
-  requested_by TEXT,
-  FOREIGN KEY (printer_id) REFERENCES printers(id)
+  requested_by TEXT
+  -- printer_id intentionally has no FK constraint: a print job must remain
+  -- a valid historical record even after its printer is deregistered, and
+  -- PrintQueueService.tick() reconciles a missing printer at delivery time
+  -- (status -> failed_retryable, last_error = 'PRINTER_NOT_FOUND').
 );
 
 CREATE INDEX IF NOT EXISTS idx_print_jobs_status ON print_jobs(status);

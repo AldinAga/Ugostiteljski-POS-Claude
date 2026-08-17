@@ -52,11 +52,21 @@ export function runMigrations(db: Database.Database): void {
     const schemaPath = path.join(__dirname, 'schema.sql');
     const schema = fs.readFileSync(schemaPath, 'utf-8');
 
-    // Split by semicolon and execute each statement
-    const statements = schema
+    // Strip SQL line comments first — a `--` comment can contain a literal
+    // semicolon (e.g. prose referencing "tables; CREATE TABLE..."), which
+    // would otherwise fracture a naive split(';') into invalid fragments.
+    const schemaWithoutComments = schema
+      .split('\n')
+      .map(line => {
+        const idx = line.indexOf('--');
+        return idx === -1 ? line : line.slice(0, idx);
+      })
+      .join('\n');
+
+    const statements = schemaWithoutComments
       .split(';')
       .map(s => s.trim())
-      .filter(s => s.length > 0 && !s.startsWith('--'));
+      .filter(s => s.length > 0);
 
     db.transaction(() => {
       applyAlterSteps(db, currentVersion);
