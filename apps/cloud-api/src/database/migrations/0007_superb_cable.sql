@@ -1,0 +1,1 @@
+ALTER TABLE "locations" ALTER COLUMN "language" SET DATA TYPE varchar(10);

@@ -48,7 +48,7 @@ export const locations = pgTable('locations', {
   address: jsonb('address').notNull().default({}),
   timezone: varchar('timezone', { length: 50 }).notNull().default('Europe/Belgrade'),
   currency: varchar('currency', { length: 3 }).notNull().default('RSD'),
-  language: varchar('language', { length: 5 }).notNull().default('sr-Latn'),
+  language: varchar('language', { length: 10 }).notNull().default('sr-Latn'),
   settings: jsonb('settings').notNull().default({}),
   isActive: boolean('is_active').notNull().default(true),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),

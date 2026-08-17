@@ -50,6 +50,13 @@
       "when": 1786948831812,
       "tag": "0006_unusual_miracleman",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1786951115776,
+      "tag": "0007_superb_cable",
+      "breakpoints": true
     }
   ]
 }

@@ -849,7 +849,7 @@ async function seedInventory(tx: Tx, ctx: { tenantId: string; locationId: string
   }
 
   // --- Warehouse -----------------------------------------------------------
-  const [warehouse] = await getOrCreate(
+  const warehouse = await getOrCreate(
     () => tx.select().from(schema.warehouses)
       .where(and(eq(schema.warehouses.tenantId, tenantId), eq(schema.warehouses.code, 'SKL')))
       .limit(1),
@@ -860,7 +860,7 @@ async function seedInventory(tx: Tx, ctx: { tenantId: string; locationId: string
   );
 
   // --- Supplier ------------------------------------------------------------
-  const [supplier] = await getOrCreate(
+  const supplier = await getOrCreate(
     () => tx.select().from(schema.suppliers)
       .where(and(eq(schema.suppliers.tenantId, tenantId), eq(schema.suppliers.code, 'DOB1')))
       .limit(1),
@@ -883,7 +883,7 @@ async function seedInventory(tx: Tx, ctx: { tenantId: string; locationId: string
   ];
   const invProducts: Record<string, any> = {};
   for (const s of invSpecs) {
-    const [product] = await getOrCreate(
+    const product = await getOrCreate(
       () => tx.select().from(schema.inventoryProducts)
         .where(and(eq(schema.inventoryProducts.tenantId, tenantId), eq(schema.inventoryProducts.sku, s.sku)))
         .limit(1),
