@@ -6,7 +6,7 @@
  */
 
 import { CurrencyCode, Money } from '@pos/contracts';
-import { getMinorUnitMultiplier } from './currency';
+import { getMinorUnitMultiplier } from './currency.js';
 
 // Re-export Money type from contracts
 export type { Money } from '@pos/contracts';

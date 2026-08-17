@@ -40,7 +40,7 @@ export {
   MoneyError,
   type RoundingMode,
   type MoneyErrorCode,
-} from './money';
+} from './money.js';
 
 // Currency
 export {
@@ -50,7 +50,7 @@ export {
   isSupportedCurrency,
   getSupportedCurrencies,
   type Currency,
-} from './currency';
+} from './currency.js';
 
 // Formatting
 export {
@@ -59,4 +59,4 @@ export {
   formatAccounting,
   formatNumberPlain,
   type FormatOptions,
-} from './formatter';
+} from './formatter.js';

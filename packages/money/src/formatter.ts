@@ -5,8 +5,8 @@
  */
 
 import { Money, CurrencyCode } from '@pos/contracts';
-import { CURRENCY_REGISTRY } from './currency';
-import { toMajor } from './money';
+import { CURRENCY_REGISTRY } from './currency.js';
+import { toMajor } from './money.js';
 
 /**
  * Formatting options
