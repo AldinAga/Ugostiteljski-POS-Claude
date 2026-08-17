@@ -1,6 +1,7 @@
 import { Body, Controller, Get, Param, Post, Query } from '@nestjs/common';
 import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { RequirePermission } from '../../common/guards/permissions.decorator';
+import { RequireModule } from '../../common/guards/module.decorator';
 import { Idempotent } from '../../common/idempotency/idempotency.decorator';
 import { PaymentService } from './payment.service';
 import {
@@ -18,6 +19,7 @@ import {
 
 @ApiTags('plaćanja')
 @Controller('payments')
+@RequireModule('payments')
 export class PaymentController {
   constructor(private readonly paymentService: PaymentService) {}
 

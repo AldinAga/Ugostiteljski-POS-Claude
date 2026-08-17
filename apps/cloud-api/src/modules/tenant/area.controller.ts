@@ -3,9 +3,11 @@ import { AreaService } from './area.service';
 import { ApiTags, ApiOperation, ApiResponse } from '@nestjs/swagger';
 import { CreateAreaDto, UpdateAreaDto } from './tenant.dto';
 import { RequirePermission } from '../../common/guards/permissions.decorator';
+import { RequireModule } from '../../common/guards/module.decorator';
 
 @ApiTags('areas')
 @Controller('areas')
+@RequireModule('tenancy')
 export class AreaController {
   constructor(private readonly areaService: AreaService) {}
 

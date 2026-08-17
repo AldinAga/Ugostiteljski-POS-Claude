@@ -3,10 +3,12 @@ import { SubscriptionService } from './subscription.service';
 import { ApiTags, ApiOperation, ApiResponse } from '@nestjs/swagger';
 import { CreateSubscriptionDto, UpdateSubscriptionPlanDto } from './subscription.dto';
 import { SkipTenancy } from '../../common/guards';
+import { RequireModule } from '../../common/guards/module.decorator';
 
 @ApiTags('subscriptions')
 @Controller('subscriptions')
 @SkipTenancy()
+@RequireModule('subscription')
 export class SubscriptionController {
   constructor(private readonly subscriptionService: SubscriptionService) {}
 

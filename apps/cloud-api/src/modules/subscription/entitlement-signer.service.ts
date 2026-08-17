@@ -1,32 +1,24 @@
 import { Injectable } from '@nestjs/common';
 import * as crypto from 'node:crypto';
 import { Ed25519Service } from './crypto/ed25519.service';
+import type { EntitlementSnapshot } from '@pos/entitlement-contracts';
 
 /**
  * Builds the canonical entitlement payload, computes its hash, and signs it.
  * Key ordering is made deterministic so verification is reproducible.
  */
 
-export interface EntitlementPayload {
-  tenant_id: string;
-  subscription_id: string;
-  status: 'active' | 'suspended' | 'expired';
-  revision: number;
-  valid_from: string;
-  valid_until: string;
-  issued_at: string;
-  features: string[];
-  locations_limit: number | null;
-  users_limit: number | null;
-  module_entitlements: Array<{
-    moduleId: string;
-    entitled: boolean;
-    features?: Record<string, boolean>;
-    limits?: Record<string, number>;
-  }>;
-  nonce: string;
-  key_id: string;
-}
+/**
+ * cloud-api's entitlement payload shape. Previously this was a locally
+ * defined interface duplicating `@pos/entitlement-contracts`'s
+ * `EntitlementSnapshot` field-for-field; now it's a direct alias of the
+ * canonical shared type so both stay in sync. Signing/verification here
+ * still uses `Ed25519Service` (raw Ed25519), not
+ * `@pos/entitlement-contracts`'s WebCrypto-based `verifyEntitlementSignature`
+ * (which only supports RS/ES algorithms, not EdDSA) — see
+ * docs/superpowers/specs/2026-08-17-module-registry-wiring-investigation.md.
+ */
+export type EntitlementPayload = EntitlementSnapshot;
 
 export interface SignedEntitlementResult {
   payload: EntitlementPayload;

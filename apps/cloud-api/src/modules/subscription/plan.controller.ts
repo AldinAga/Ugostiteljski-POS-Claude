@@ -2,9 +2,11 @@ import { Controller, Get, Post, Param, Body, Query } from '@nestjs/common';
 import { PlanService } from './plan.service';
 import { ApiTags, ApiOperation, ApiResponse } from '@nestjs/swagger';
 import { CreatePlanDto } from './subscription.dto';
+import { RequireModule } from '../../common/guards/module.decorator';
 
 @ApiTags('plans')
 @Controller('plans')
+@RequireModule('subscription')
 export class PlanController {
   constructor(private readonly planService: PlanService) {}
 

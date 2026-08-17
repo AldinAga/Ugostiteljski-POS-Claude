@@ -2,9 +2,11 @@ import { Controller, Get, Post, Put, Delete, Param, Body, Query, HttpCode, HttpS
 import { LegalEntityService } from './legal-entity.service';
 import { ApiTags, ApiOperation, ApiResponse } from '@nestjs/swagger';
 import { CreateLegalEntityDto, UpdateLegalEntityDto } from './tenant.dto';
+import { RequireModule } from '../../common/guards/module.decorator';
 
 @ApiTags('legal-entities')
 @Controller('legal-entities')
+@RequireModule('tenancy')
 export class LegalEntityController {
   constructor(private readonly legalEntityService: LegalEntityService) {}
 

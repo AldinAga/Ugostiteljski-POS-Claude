@@ -3,9 +3,11 @@ import { LocationService } from './location.service';
 import { ApiTags, ApiOperation, ApiResponse } from '@nestjs/swagger';
 import { CreateLocationDto, UpdateLocationDto } from './tenant.dto';
 import { RequirePermission } from '../../common/guards/permissions.decorator';
+import { RequireModule } from '../../common/guards/module.decorator';
 
 @ApiTags('locations')
 @Controller('locations')
+@RequireModule('tenancy')
 export class LocationController {
   constructor(private readonly locationService: LocationService) {}
 

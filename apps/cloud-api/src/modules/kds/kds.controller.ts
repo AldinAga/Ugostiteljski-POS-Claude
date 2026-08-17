@@ -10,6 +10,7 @@ import {
 } from '@nestjs/common';
 import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { RequirePermission } from '../../common/guards/permissions.decorator';
+import { RequireModule } from '../../common/guards/module.decorator';
 import { KdsService } from './kds.service';
 import {
   BoardQueryDto,
@@ -22,6 +23,7 @@ import {
 
 @ApiTags('kds')
 @Controller('kds')
+@RequireModule('production')
 export class KdsController {
   constructor(private readonly kdsService: KdsService) {}
 

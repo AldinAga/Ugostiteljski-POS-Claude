@@ -1,6 +1,7 @@
 import { Body, Controller, Get, Param, Patch, Post, Query } from '@nestjs/common';
 import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { RequirePermission } from '../../common/guards/permissions.decorator';
+import { RequireModule } from '../../common/guards/module.decorator';
 import { Idempotent } from '../../common/idempotency/idempotency.decorator';
 import { OrderService } from './order.service';
 import {
@@ -17,6 +18,7 @@ import {
 
 @ApiTags('narudžbe')
 @Controller('orders')
+@RequireModule('orders')
 export class OrderController {
   constructor(private readonly orderService: OrderService) {}
 

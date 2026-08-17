@@ -3,9 +3,11 @@ import { TableService } from './table.service';
 import { ApiTags, ApiOperation, ApiResponse } from '@nestjs/swagger';
 import { CreateTableDto, UpdateTableDto, UpdateTableStatusDto } from './tenant.dto';
 import { RequirePermission } from '../../common/guards/permissions.decorator';
+import { RequireModule } from '../../common/guards/module.decorator';
 
 @ApiTags('tables')
 @Controller('tables')
+@RequireModule('tenancy')
 export class TableController {
   constructor(private readonly tableService: TableService) {}
 

@@ -2,9 +2,11 @@ import { Controller, Get, Post, Put, Delete, Param, Body, HttpCode, HttpStatus }
 import { RoleService } from './role.service';
 import { ApiTags, ApiOperation, ApiResponse } from '@nestjs/swagger';
 import { AssignPermissionDto, CreateRoleDto, UpdateRoleDto } from './auth.dto';
+import { RequireModule } from '../../common/guards/module.decorator';
 
 @ApiTags('roles')
 @Controller('roles')
+@RequireModule('identity')
 export class RoleController {
   constructor(private readonly roleService: RoleService) {}
 

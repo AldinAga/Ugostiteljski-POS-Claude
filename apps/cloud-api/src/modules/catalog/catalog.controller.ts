@@ -2,6 +2,7 @@ import { Body, Controller, Get, Post, Put, Param, Query } from '@nestjs/common';
 import { ApiOperation, ApiParam, ApiQuery, ApiResponse, ApiTags } from '@nestjs/swagger';
 
 import { RequirePermission } from '../../common/guards/permissions.decorator';
+import { RequireModule } from '../../common/guards/module.decorator';
 import { CatalogService } from './catalog.service';
 import {
   AddVariantDto,
@@ -15,6 +16,7 @@ import {
 
 @ApiTags('catalog')
 @Controller('catalog')
+@RequireModule('catalog')
 export class CatalogController {
   constructor(private readonly catalogService: CatalogService) {}
 

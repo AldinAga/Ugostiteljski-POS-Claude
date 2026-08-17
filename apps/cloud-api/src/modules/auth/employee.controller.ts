@@ -4,9 +4,11 @@ import { AuthTokenService } from './auth-token.service';
 import { ApiTags, ApiOperation, ApiResponse } from '@nestjs/swagger';
 import { AssignRoleDto, CreateEmployeeDto, UpdateEmployeeDto, VerifyPinDto } from './auth.dto';
 import { SkipAuth } from '../../common/guards/jwt-auth.decorator';
+import { RequireModule } from '../../common/guards/module.decorator';
 
 @ApiTags('employees')
 @Controller('employees')
+@RequireModule('identity')
 export class EmployeeController {
   constructor(
     private readonly employeeService: EmployeeService,

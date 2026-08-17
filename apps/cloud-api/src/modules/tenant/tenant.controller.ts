@@ -4,10 +4,12 @@ import { ApiTags, ApiOperation, ApiResponse } from '@nestjs/swagger';
 import { CreateTenantDto, UpdateTenantDto } from './tenant.dto';
 import { SkipTenancy } from '../../common/guards';
 import { RequirePermission } from '../../common/guards/permissions.decorator';
+import { RequireModule } from '../../common/guards/module.decorator';
 
 @ApiTags('tenants')
 @Controller('tenants')
 @SkipTenancy()
+@RequireModule('tenancy')
 export class TenantController {
   constructor(private readonly tenantService: TenantService) {}
 
