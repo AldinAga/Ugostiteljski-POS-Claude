@@ -500,11 +500,11 @@ async function seedRbacAndSubscription(tx: Tx, tenantId: string, locationId: str
     { key: 'owner', name: 'Owner', isSystem: true, perms: [], desc: 'Vlasnik — pun pristup' },
     { key: 'admin', name: 'Admin', isSystem: true, perms: [], desc: 'Administrator — pun pristup' },
     { key: 'cashier', name: 'Kasir', isSystem: false, perms: [
-      'pos.orders.create', 'pos.orders.read', 'pos.orders.update', 'pos.orders.void',
-      'pos.payments.create', 'pos.payments.refund', 'pos.cash.drawer', 'pos.tables.manage',
+      'orders.create', 'orders.add_item', 'orders.send', 'orders.cancel_sent_item', 'orders.cancel_order',
+      'payments.create', 'cash_shifts.open', 'cash_shifts.close', 'cash_shifts.cash_in',
     ], desc: 'Kasir — prodaja i plaćanja' },
     { key: 'waiter', name: 'Konobar', isSystem: false, perms: [
-      'pos.orders.create', 'pos.orders.read', 'pos.tables.manage', 'kds.orders.view',
+      'orders.create', 'orders.add_item', 'orders.send',
     ], desc: 'Konobar — prijem narudžbina' },
   ];
   for (const r of roleSpecs) {
