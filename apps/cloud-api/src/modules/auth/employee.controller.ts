@@ -1,4 +1,5 @@
 import { Controller, Get, Post, Put, Delete, Param, Body, Query, HttpCode, HttpStatus } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 import { EmployeeService } from './employee.service';
 import { AuthTokenService } from './auth-token.service';
 import { ApiTags, ApiOperation, ApiResponse } from '@nestjs/swagger';
@@ -72,6 +73,10 @@ export class EmployeeController {
   @ApiOperation({ summary: 'Verify employee PIN (POS login)' })
   @ApiResponse({ status: 200, description: 'PIN verification result' })
   @SkipAuth()
+  // PIN brute-force target, reachable with no prior auth (@SkipAuth) — a
+  // 4-6 digit PIN is far weaker than a password, so this needs the same
+  // strict limit as the password login endpoints: 5 attempts / 60s.
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
   async verifyPin(@Body() body: VerifyPinDto) {
     const employee = await this.employeeService.verifyPin(body.tenantId, body.employeeCode, body.pin);
     if (!employee) {

@@ -6,6 +6,20 @@ export const configSchema = z.object({
   publicBaseUrl: z.string().url().default('http://localhost:3000'),
   port: z.number().int().min(1).max(65535).default(3000),
 
+  // Explicit CORS allowlist. Reflecting `origin: true` (any origin) together
+  // with `credentials: true` is a CORS misconfiguration — this must be a
+  // concrete list of trusted frontend origins. The dev default covers the
+  // local dev ports of admin-web (3001), central-admin-web (3002), pos-web
+  // (3000) and kds-web (3003). PRODUCTION MUST SET CORS_ORIGINS EXPLICITLY
+  // to the real deployed frontend origin(s) — the dev default is not safe
+  // for production use.
+  corsOrigins: z.array(z.string()).default([
+    'http://localhost:3000',
+    'http://localhost:3001',
+    'http://localhost:3002',
+    'http://localhost:3003',
+  ]),
+
   database: z.object({
     url: z.string().min(1),
     poolSize: z.number().int().min(1).default(10),
@@ -28,6 +42,27 @@ export const configSchema = z.object({
     publicKey: z.string().min(1),
     algorithm: z.enum(['Ed25519']).default('Ed25519'),
   }),
+
+  // S3-compatible object storage (AWS S3, MinIO, Backblaze B2, DigitalOcean
+  // Spaces, Cloudflare R2, etc. — see docs/architecture/deployment-topology.md
+  // §2.1, which is explicitly provider-neutral). The whole section is
+  // optional at the top level (mirrors the `redis.enabled` pattern above) so
+  // cloud-api can still boot in dev/test without object storage configured;
+  // when present, every field inside is required. Consumers
+  // (ObjectStorageService) must check availability at call time and fail
+  // clearly rather than assume it's configured.
+  objectStorage: z
+    .object({
+      endpoint: z.string().min(1),
+      region: z.string().min(1),
+      bucket: z.string().min(1),
+      accessKeyId: z.string().min(1),
+      secretAccessKey: z.string().min(1),
+      // Required by MinIO/most non-AWS S3-compatible providers; AWS itself
+      // works fine with this left false/omitted.
+      forcePathStyle: z.boolean().default(false),
+    })
+    .optional(),
 });
 
 export type AppConfig = z.infer<typeof configSchema>;
@@ -39,12 +74,19 @@ export interface EnvConfig {
   LOG_LEVEL: string;
   PUBLIC_BASE_URL: string;
   PORT?: string;
+  CORS_ORIGINS?: string;
   BUILD_VERSION?: string;
   BUILD_COMMIT?: string;
   BUILD_TIMESTAMP?: string;
   ENTITLEMENT_PRIVATE_KEY?: string;
   ENTITLEMENT_KEY_ID?: string;
   ENTITLEMENT_KEY_PUBLIC?: string;
+  OBJECT_STORAGE_ENDPOINT?: string;
+  OBJECT_STORAGE_REGION?: string;
+  OBJECT_STORAGE_BUCKET?: string;
+  OBJECT_STORAGE_ACCESS_KEY_ID?: string;
+  OBJECT_STORAGE_SECRET_ACCESS_KEY?: string;
+  OBJECT_STORAGE_FORCE_PATH_STYLE?: string;
 }
 
 export function parseConfig(env: EnvConfig): AppConfig {
@@ -53,6 +95,10 @@ export function parseConfig(env: EnvConfig): AppConfig {
     logLevel: env.LOG_LEVEL,
     publicBaseUrl: env.PUBLIC_BASE_URL,
     port: env.PORT ? parseInt(env.PORT, 10) : 3000,
+
+    corsOrigins: env.CORS_ORIGINS
+      ? env.CORS_ORIGINS.split(',').map((s) => s.trim()).filter(Boolean)
+      : undefined,
 
     database: {
       url: env.DATABASE_URL,
@@ -74,5 +120,25 @@ export function parseConfig(env: EnvConfig): AppConfig {
       keyId: env.ENTITLEMENT_KEY_ID || 'default',
       publicKey: env.ENTITLEMENT_KEY_PUBLIC || '',
     },
+
+    // Only build the objectStorage config object when at least one
+    // OBJECT_STORAGE_* var is set. Leaving it `undefined` here (rather than
+    // an object with empty-string fields) is what lets the top-level
+    // `.optional()` in the schema actually skip validation of the required
+    // sub-fields when object storage isn't configured — e.g. local dev/test.
+    objectStorage:
+      env.OBJECT_STORAGE_ENDPOINT ||
+      env.OBJECT_STORAGE_BUCKET ||
+      env.OBJECT_STORAGE_ACCESS_KEY_ID ||
+      env.OBJECT_STORAGE_SECRET_ACCESS_KEY
+        ? {
+            endpoint: env.OBJECT_STORAGE_ENDPOINT || '',
+            region: env.OBJECT_STORAGE_REGION || 'us-east-1',
+            bucket: env.OBJECT_STORAGE_BUCKET || '',
+            accessKeyId: env.OBJECT_STORAGE_ACCESS_KEY_ID || '',
+            secretAccessKey: env.OBJECT_STORAGE_SECRET_ACCESS_KEY || '',
+            forcePathStyle: env.OBJECT_STORAGE_FORCE_PATH_STYLE === 'true',
+          }
+        : undefined,
   });
 }

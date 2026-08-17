@@ -1,4 +1,5 @@
 import { Body, Controller, Get, HttpCode, HttpStatus, Post, Req, UnauthorizedException } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 import { ApiTags, ApiOperation } from '@nestjs/swagger';
 import { SkipTenancy } from '../../common/guards';
 import { SkipAuth } from '../../common/guards/jwt-auth.decorator';
@@ -34,6 +35,9 @@ export class AuthController {
   @ApiOperation({ summary: 'Email + password login for web/admin users' })
   @HttpCode(HttpStatus.OK)
   @SkipAuth()
+  // Brute-force target, reachable with no prior auth (@SkipAuth) — stricter
+  // than the global default: 5 attempts / 60s per tracker.
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
   async login(@Body() body: LoginDto) {
     const employee = await this.employeeService.verifyPassword(body.tenantId, body.email, body.password);
     if (!employee) {

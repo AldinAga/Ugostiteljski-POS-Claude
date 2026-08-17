@@ -1,3 +1,8 @@
+// MUST be the first import — see src/tracing.ts for why (OTel auto-
+// instrumentation has to patch http/express/pg before those modules are
+// first required by anything else, including AppModule below).
+import './tracing';
+
 import { NestFactory } from '@nestjs/core';
 import { ValidationPipe, Logger } from '@nestjs/common';
 import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
@@ -15,6 +20,7 @@ async function bootstrap() {
   const configService = app.get(ConfigService);
   const appEnv = configService.get('appEnv');
   const publicBaseUrl = configService.get('publicBaseUrl');
+  const corsOrigins = configService.get<string[]>('corsOrigins') || [];
 
   // WebSocket gateways (e.g. KdsGateway, path /ws/kds) share this same HTTP
   // server/port rather than opening a separate port.
@@ -23,11 +29,19 @@ async function bootstrap() {
   // Global prefix
   app.setGlobalPrefix('api/v1');
 
-  // Enable CORS
+  // Enable CORS — explicit allowlist only. `origin: true` reflects any
+  // request origin back as allowed, which combined with `credentials: true`
+  // lets any website make credentialed cross-origin requests on behalf of a
+  // logged-in user. The allowlist comes from CORS_ORIGINS (see
+  // config.schema.ts); it defaults to local dev ports but MUST be set
+  // explicitly in production to the real frontend origin(s).
   app.enableCors({
-    origin: true,
+    origin: corsOrigins,
     credentials: true,
   });
+  if (appEnv === 'production' && corsOrigins.length === 0) {
+    logger.warn('CORS_ORIGINS is not set in production — no origins are allowed. Set CORS_ORIGINS explicitly.');
+  }
 
   // Global validation pipe
   app.useGlobalPipes(

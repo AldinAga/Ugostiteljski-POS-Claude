@@ -34,9 +34,10 @@ minimum alert on it.
 | `DATABASE_URL` | Postgres connection string (`postgresql://user:pass@host:5432/db`) | Point at the managed Postgres instance. `apps/cloud-api/drizzle.config.ts` and CI both use `ugostiteljski_pos` as the DB name convention — keep that consistent unless there's a reason not to. |
 | `REDIS_URL` | Redis connection string for BullMQ queues / cache | Managed Redis. Not source-of-truth — safe to lose and rebuild queue state, per `deployment-topology.md` §2.3. |
 | `PUBLIC_BASE_URL` | Public HTTPS origin cloud-api reports about itself | Used in generated links; should match the TLS-terminated public hostname (§2). |
-| S3-compatible object storage credentials (endpoint, bucket, access/secret key) | Referenced in `docs/architecture/deployment-topology.md` §2.1 as a required cloud dependency | **Gap:** no `S3_*` env vars are currently consumed by `apps/cloud-api/src/config/` — object storage integration is not yet wired into cloud-api's config loader. Confirm this before assuming file/image upload works in production. |
+| `OBJECT_STORAGE_ENDPOINT` / `OBJECT_STORAGE_REGION` / `OBJECT_STORAGE_BUCKET` / `OBJECT_STORAGE_ACCESS_KEY_ID` / `OBJECT_STORAGE_SECRET_ACCESS_KEY` / `OBJECT_STORAGE_FORCE_PATH_STYLE` | S3-compatible object storage credentials, referenced in `docs/architecture/deployment-topology.md` §2.1 as a required cloud dependency (tenant branding/logo assets today; receipt/document exports later) | **Resolved this session** — wired into `apps/cloud-api/src/config/config.schema.ts` (`objectStorage` section) and consumed by `apps/cloud-api/src/modules/storage/object-storage.service.ts` via `@aws-sdk/client-s3`. The section is optional as a whole (cloud-api still boots without it, matching the `redis.enabled` pattern), but **all six vars are required together** the moment any one of them is set — leaving one out fails config validation at boot rather than silently half-working. Works against any S3-compatible endpoint (AWS S3, MinIO, Backblaze B2, DigitalOcean Spaces, Cloudflare R2); set `OBJECT_STORAGE_FORCE_PATH_STYLE=true` for MinIO and most non-AWS providers. Production must set real values before `POST /tenants/:id/branding/logo` (the first real consumer) will work — without them that endpoint returns `503 Service Unavailable` instead of crashing at startup. |
 | `NEXT_PUBLIC_API_URL` (admin-web, central-admin-web) | Browser-facing cloud API base URL, baked in at **build time** | Must be the public HTTPS origin (e.g. `https://api.yourdomain.tld/api/v1`), never a Docker-internal hostname — see §2 and §3. |
 | `VITE_API_BASE_URL` (pos-web, kds-web) | Same as above, Vite's build-time equivalent | pos-web additionally needs `VITE_GATEWAY_BASE_URL`, which points at the **local** Site Gateway on the restaurant LAN, not the cloud — do not confuse the two. |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | OTLP/HTTP collector origin (e.g. `https://otel-collector.internal:4318`) for OpenTelemetry trace export | **Optional.** Unset in dev/CI is a deliberate, clean no-op — see §1.2 below. Not a secret by itself, but the collector endpoint is usually internal-network-only. |
 
 ### 1.1 Entitlement signing key — dev vs. production
 
@@ -78,6 +79,76 @@ For production:
    design requirement, not a shipped feature. Track it before relying on
    entitlement enforcement in a real multi-tenant production environment.
 
+### 1.2 Observability — Prometheus metrics + OpenTelemetry tracing
+
+Closes the gap previously flagged against `deployment-topology.md` §2.1
+("monitoring (OpenTelemetry, Prometheus, Grafana)"), which listed
+observability as a required cloud dependency while zero instrumentation
+existed in `apps/cloud-api`.
+
+**Prometheus (`prom-client`):**
+
+- `GET /api/v1/metrics` — Prometheus text-exposition format, always on, no
+  env var needed. Implemented in `apps/cloud-api/src/modules/metrics/`.
+- Includes: an `http_request_duration_seconds` histogram (labeled
+  `method`/`route`/`status_code`, recorded for every request via
+  `MetricsMiddleware`, including auth rejections and 404s — see the
+  comment in `metrics.middleware.ts` for why that's a middleware and not an
+  interceptor); an `idempotency_key_replay_total` counter (incremented in
+  `IdempotencyInterceptor` whenever a cached response is served — retry/
+  double-click rate); an `auth_failures_total` counter labeled `guard`/
+  `reason` (incremented in `JwtAuthGuard` and `CentralAuthGuard`, useful
+  operationally and as an early brute-force signal); and Node.js default
+  process metrics (`collectDefaultMetrics()` — event loop lag, heap/RSS,
+  GC pause duration).
+- **Port/path decision:** `/api/v1/metrics` shares cloud-api's normal port
+  and `/api/v1` prefix and uses the same `@SkipAuth()`/`@SkipTenancy()`
+  pattern as the health endpoints — it does **not** get a dedicated port
+  the way `apps/cloud-worker`'s `HEALTH_PORT` does. cloud-worker needs its
+  own listener because it has no other HTTP surface at all; cloud-api
+  already runs one NestJS server and already documents not opening a
+  second port for a secondary concern (the KDS WebSocket gateway shares
+  the same port for the same reason — see `main.ts`). Standing up a truly
+  separate listener would mean a second `http.Server` outside Nest's
+  pipeline plus new published ports across `docker-compose.yml` and
+  `Dockerfile.cloud-api`, for one extra route. Defense-in-depth is instead
+  achieved at the reverse-proxy layer: keep `/api/v1/metrics`, like
+  `/api/v1/health/*`, reachable only from the internal network/scraper —
+  see the Caddy/nginx examples in §2 below, which now exclude it from the
+  public `reverse_proxy` block.
+
+**OpenTelemetry tracing (`@opentelemetry/sdk-node` +
+`@opentelemetry/auto-instrumentations-node`, OTLP/HTTP export):**
+
+- Controlled entirely by `OTEL_EXPORTER_OTLP_ENDPOINT` (see §1 table). When
+  unset, `apps/cloud-api/src/tracing.ts` never constructs or starts the SDK
+  — a clean no-op verified by `apps/cloud-api/src/tracing.spec.ts`, so this
+  does not affect local dev, CI, or an environment with no collector
+  reachable.
+- When set, exports to `${OTEL_EXPORTER_OTLP_ENDPOINT}/v1/traces` and
+  auto-instruments `http`/`express`/`pg` (via
+  `getNodeAutoInstrumentations()`, with the noisy `fs` instrumentation
+  disabled).
+- **Bootstrap gotcha:** OTel's auto-instrumentation patches modules via
+  require-in-the-middle hooks installed when the SDK starts — those hooks
+  only catch modules `require()`d *after* the hook is installed. `src/
+  tracing.ts` is therefore imported as the literal first line of
+  `main.ts`, before `AppModule` (and everything it transitively pulls in,
+  including `pg`/`express`), so the SDK starts before those modules are
+  first loaded. This is the standard documented Node/Nest OTel bootstrap
+  pattern, not a project-specific workaround.
+- **Correlation ID ↔ trace correlation:** `CorrelationIdMiddleware`
+  attaches the per-request correlation ID (already generated for request
+  logging) as a `correlation.id` span attribute via
+  `trace.getActiveSpan()?.setAttribute(...)`, so a trace and its
+  corresponding log lines can be cross-referenced by that ID. This is a
+  best-effort, low-surgery addition (a couple of lines in the existing
+  middleware) — it does not implement a full log-exporter/trace-context
+  propagation pipeline, which would be a larger undertaking.
+- No live OTLP collector exists in this environment, so real end-to-end
+  export has not been verified here — only the no-op-when-unconfigured
+  behavior and SDK construction were tested.
+
 ---
 
 ## 2. TLS termination
@@ -109,6 +180,16 @@ api.yourdomain.tld {
         handle /api/v1/health/* {
                 reverse_proxy cloud-api:3000
         }
+
+        # /api/v1/metrics (Prometheus scrape target, see §1.2) is
+        # @SkipAuth()/@SkipTenancy() the same way health is, on the same
+        # port/prefix by design — it must NOT be reachable from the public
+        # internet. Block it here and scrape from inside the private
+        # network (e.g. Prometheus reaching cloud-api:3000 directly,
+        # bypassing this public vhost entirely) instead.
+        handle /api/v1/metrics {
+                respond 404
+        }
 }
 ```
 
@@ -124,6 +205,12 @@ server {
 
     ssl_certificate     /etc/letsencrypt/live/api.yourdomain.tld/fullchain.pem;
     ssl_certificate_key /etc/letsencrypt/live/api.yourdomain.tld/privkey.pem;
+
+    # Same reasoning as the Caddy example above: /metrics is not for the
+    # public internet, scrape it from inside the private network instead.
+    location = /api/v1/metrics {
+        return 404;
+    }
 
     location / {
         proxy_pass http://cloud-api:3000;
@@ -198,6 +285,15 @@ step needs the target environment's public API origin available before
   `.github/workflows/ci.yml` runs `pnpm --filter @pos/cloud-api db:migrate`
   against a fresh `postgres:16-alpine` service container on every PR, so
   migration history is proven forward-compatible before merge (see §5).
+- **Observability — Prometheus metrics, real (not a stub)** —
+  `GET /api/v1/health/live` sibling `GET /api/v1/metrics`
+  (`apps/cloud-api/src/modules/metrics/`) returns real `prom-client`
+  text-exposition output, tested in `metrics.service.spec.ts`/
+  `metrics.controller.spec.ts`/`metrics.middleware.spec.ts`. See §1.2.
+- **Observability — OpenTelemetry tracing, opt-in via env var** —
+  `apps/cloud-api/src/tracing.ts`, no-op-when-unconfigured behavior tested
+  in `tracing.spec.ts`. Real OTLP export to a live collector has **not**
+  been verified in this environment (none available) — see §1.2.
 
 ### Explicit, documented gaps — do not overclaim these
 
@@ -228,12 +324,21 @@ step needs the target environment's public API origin available before
   now imports it directly instead of a local workaround. Verified with
   a real `pnpm --filter @pos/pos-web build` (production `vite build`,
   not just typecheck) — succeeds cleanly.
-- **S3 / object storage is architecturally required but not yet wired
-  into cloud-api's config.** `apps/cloud-api/src/config/config.schema.ts`
-  has no `S3_*`/object-storage section as of this session. If any feature
-  depends on file/image upload to S3-compatible storage, that integration
-  needs to be located (or built) and its env vars added to
-  `infrastructure/docker/.env.example` and this runbook before go-live.
+- **S3 / object storage — resolved this session, no longer a gap.**
+  `apps/cloud-api/src/config/config.schema.ts` now has an optional
+  `objectStorage` section (`OBJECT_STORAGE_*` env vars, see §1 above), and
+  `apps/cloud-api/src/modules/storage/object-storage.service.ts` provides
+  real `uploadObject`/`getSignedDownloadUrl`/`deleteObject` methods against
+  it via `@aws-sdk/client-s3` + `@aws-sdk/s3-request-presigner` (works
+  against any S3-compatible endpoint, not just AWS). First real consumer:
+  `POST /tenants/:id/branding/logo`
+  (`apps/cloud-api/src/modules/tenant/tenant.controller.ts`) uploads a
+  multipart logo file and stores the resulting object key/URL on the
+  tenant's `branding` jsonb column. Not yet wired to anything beyond tenant
+  branding — receipt/document exports mentioned in
+  `docs/architecture/system-context.md` still need their own consumer code
+  when that feature is built, but the storage layer itself is real and
+  unit-tested (`object-storage.service.spec.ts`).
 - **No load/security-hardening review performed here.** Rate limiting,
   brute-force protection, and the LAN-isolation requirements in
   `deployment-topology.md` §5 are architectural requirements, not things
