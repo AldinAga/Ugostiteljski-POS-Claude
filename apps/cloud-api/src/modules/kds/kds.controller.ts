@@ -9,6 +9,7 @@ import {
   Query,
 } from '@nestjs/common';
 import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { RequirePermission } from '../../common/guards/permissions.decorator';
 import { KdsService } from './kds.service';
 import {
   BoardQueryDto,
@@ -41,6 +42,7 @@ export class KdsController {
   }
 
   @Post('stations')
+  @RequirePermission('kds.manage_station')
   @ApiOperation({ summary: 'Kreiraj kuhinjsku stanicu' })
   @ApiResponse({ status: 201, description: 'Stanica je kreirana' })
   createStation(@Body() body: CreateKitchenStationDto, @Headers('x-tenant-id') tenantId: string) {
@@ -48,6 +50,7 @@ export class KdsController {
   }
 
   @Patch('stations/:id')
+  @RequirePermission('kds.manage_station')
   @ApiOperation({ summary: 'Ažuriraj kuhinjsku stanicu' })
   @ApiResponse({ status: 200, description: 'Stanica je ažurirana' })
   updateStation(@Param('id') id: string, @Body() body: UpdateKitchenStationDto, @Headers('x-tenant-id') tenantId?: string) {
@@ -78,6 +81,7 @@ export class KdsController {
   }
 
   @Patch('items/:itemId/bump')
+  @RequirePermission('kds.bump_ticket')
   @ApiOperation({ summary: 'Bump stavke (sent → preparing → ready)' })
   @ApiResponse({ status: 200, description: 'Stavka je bump-ovana' })
   bumpItem(@Param('itemId') itemId: string, @Body() body: BumpItemDto, @Headers('x-tenant-id') tenantId?: string) {

@@ -3,6 +3,7 @@ import { TenantService } from './tenant.service';
 import { ApiTags, ApiOperation, ApiResponse } from '@nestjs/swagger';
 import { CreateTenantDto, UpdateTenantDto } from './tenant.dto';
 import { SkipTenancy } from '../../common/guards';
+import { RequirePermission } from '../../common/guards/permissions.decorator';
 
 @ApiTags('tenants')
 @Controller('tenants')
@@ -11,6 +12,7 @@ export class TenantController {
   constructor(private readonly tenantService: TenantService) {}
 
   @Post()
+  @RequirePermission('settings.manage')
   @ApiOperation({ summary: 'Create a new tenant' })
   @ApiResponse({ status: 201, description: 'Tenant created successfully' })
   async create(@Body() data: CreateTenantDto) {
@@ -41,6 +43,7 @@ export class TenantController {
   }
 
   @Put(':id')
+  @RequirePermission('settings.manage')
   @ApiOperation({ summary: 'Update tenant' })
   @ApiResponse({ status: 200, description: 'Tenant updated successfully' })
   async update(
@@ -52,6 +55,7 @@ export class TenantController {
 
   @Delete(':id')
   @HttpCode(HttpStatus.NO_CONTENT)
+  @RequirePermission('settings.manage')
   @ApiOperation({ summary: 'Delete (suspend) tenant' })
   @ApiResponse({ status: 204, description: 'Tenant suspended' })
   async delete(@Param('id') id: string) {

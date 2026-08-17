@@ -1,5 +1,6 @@
 import { Body, Controller, Get, Param, Patch, Post, Query } from '@nestjs/common';
 import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { RequirePermission } from '../../common/guards/permissions.decorator';
 import { OrderService } from './order.service';
 import {
   AddOrderItemDto,
@@ -19,6 +20,7 @@ export class OrderController {
   constructor(private readonly orderService: OrderService) {}
 
   @Post()
+  @RequirePermission('orders.create')
   @ApiOperation({ summary: 'Kreiraj novu narudžbu' })
   @ApiResponse({ status: 201, description: 'Narudžba je uspešno kreirana' })
   async create(@Body() data: CreateOrderDto) {
@@ -40,6 +42,7 @@ export class OrderController {
   }
 
   @Post(':id/items')
+  @RequirePermission('orders.add_item')
   @ApiOperation({ summary: 'Dodaj stavku u narudžbu' })
   @ApiResponse({ status: 201, description: 'Stavka je dodata' })
   async addItem(
@@ -51,6 +54,7 @@ export class OrderController {
   }
 
   @Post(':id/send-to-kitchen')
+  @RequirePermission('orders.send')
   @ApiOperation({ summary: 'Pošalji stavke u kuhinju' })
   @ApiResponse({ status: 200, description: 'Stavke su poslate u kuhinju' })
   async sendToKitchen(
@@ -61,6 +65,7 @@ export class OrderController {
   }
 
   @Patch(':id/status')
+  @RequirePermission('orders.send')
   @ApiOperation({ summary: 'Promeni status narudžbe' })
   @ApiResponse({ status: 200, description: 'Status narudžbe je promenjen' })
   async changeStatus(
@@ -71,6 +76,7 @@ export class OrderController {
   }
 
   @Patch(':id/items/:itemId/void')
+  @RequirePermission('orders.cancel_sent_item')
   @ApiOperation({ summary: 'Poništi stavku narudžbe' })
   @ApiResponse({ status: 200, description: 'Stavka je poništena' })
   async voidItem(
@@ -82,6 +88,7 @@ export class OrderController {
   }
 
   @Post(':id/cancel')
+  @RequirePermission('orders.cancel_order')
   @ApiOperation({ summary: 'Otkaži narudžbu' })
   @ApiResponse({ status: 200, description: 'Narudžba je otkazana' })
   async cancel(@Param('id') id: string, @Body() body: CancelOrderDto) {
@@ -89,6 +96,7 @@ export class OrderController {
   }
 
   @Post(':id/close')
+  @RequirePermission('orders.send')
   @ApiOperation({ summary: 'Zatvori narudžbu' })
   @ApiResponse({ status: 200, description: 'Narudžba je zatvorena' })
   async close(@Param('id') id: string, @Body() body: CloseOrderDto) {
@@ -96,6 +104,7 @@ export class OrderController {
   }
 
   @Patch(':id/tip')
+  @RequirePermission('orders.add_item')
   @ApiOperation({ summary: 'Ažuriraj napojnicu' })
   @ApiResponse({ status: 200, description: 'Napojnica je ažurirana' })
   async setTip(@Param('id') id: string, @Body() body: SetTipDto) {

@@ -1,6 +1,7 @@
 import { Body, Controller, Get, Post, Put, Param, Query } from '@nestjs/common';
 import { ApiOperation, ApiParam, ApiQuery, ApiResponse, ApiTags } from '@nestjs/swagger';
 
+import { RequirePermission } from '../../common/guards/permissions.decorator';
 import { CatalogService } from './catalog.service';
 import {
   AddVariantDto,
@@ -18,6 +19,7 @@ export class CatalogController {
   constructor(private readonly catalogService: CatalogService) {}
 
   @Post('tax-profiles')
+  @RequirePermission('catalog.manage')
   @ApiOperation({ summary: 'Create a tax profile' })
   @ApiResponse({ status: 201, description: 'Tax profile created successfully' })
   async createTaxProfile(@Body() data: CreateTaxProfileDto) {
@@ -37,6 +39,7 @@ export class CatalogController {
   }
 
   @Post('categories')
+  @RequirePermission('catalog.manage')
   @ApiOperation({ summary: 'Create a category' })
   @ApiResponse({ status: 201, description: 'Category created successfully' })
   async createCategory(@Body() data: CreateCategoryDto) {
@@ -56,6 +59,7 @@ export class CatalogController {
   }
 
   @Post('products')
+  @RequirePermission('catalog.manage')
   @ApiOperation({ summary: 'Create a product' })
   @ApiResponse({ status: 201, description: 'Product created successfully' })
   async createProduct(@Body() data: CreateProductDto) {
@@ -109,6 +113,7 @@ export class CatalogController {
   }
 
   @Put('products/:id')
+  @RequirePermission('catalog.manage')
   @ApiOperation({ summary: 'Update product' })
   @ApiParam({ name: 'id' })
   @ApiResponse({ status: 200, description: 'Product updated successfully' })
@@ -120,6 +125,7 @@ export class CatalogController {
   }
 
   @Post('products/:id/variants')
+  @RequirePermission('catalog.manage')
   @ApiOperation({ summary: 'Add a product variant' })
   @ApiParam({ name: 'id' })
   @ApiResponse({ status: 201, description: 'Variant created successfully' })
@@ -131,6 +137,7 @@ export class CatalogController {
   }
 
   @Post('modifier-groups')
+  @RequirePermission('catalog.manage')
   @ApiOperation({ summary: 'Create a modifier group with optional modifiers' })
   @ApiResponse({ status: 201, description: 'Modifier group created successfully' })
   async createModifierGroup(@Body() data: CreateModifierGroupDto) {
@@ -138,6 +145,7 @@ export class CatalogController {
   }
 
   @Post('products/:id/modifier-groups/:groupId')
+  @RequirePermission('catalog.manage')
   @ApiOperation({ summary: 'Assign a modifier group to a product' })
   @ApiParam({ name: 'id' })
   @ApiParam({ name: 'groupId' })
@@ -153,6 +161,7 @@ export class CatalogController {
   }
 
   @Post('price-lists')
+  @RequirePermission('catalog.manage')
   @ApiOperation({ summary: 'Create or update a price list with items' })
   @ApiResponse({ status: 201, description: 'Price list created/updated successfully' })
   async upsertPriceList(@Body() data: UpsertPriceListDto) {

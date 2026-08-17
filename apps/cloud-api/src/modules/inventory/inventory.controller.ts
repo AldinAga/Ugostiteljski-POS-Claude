@@ -11,6 +11,7 @@ import {
   BadRequestException,
 } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse, ApiQuery } from '@nestjs/swagger';
+import { RequirePermission } from '../../common/guards/permissions.decorator';
 import { InventoryService } from './inventory.service';
 
 @ApiTags('inventory')
@@ -23,6 +24,7 @@ export class InventoryController {
   // ============================================
 
   @Post('units-of-measure')
+  @RequirePermission('inventory.settings.manage')
   @ApiOperation({ summary: 'Create a unit of measure' })
   @ApiResponse({ status: 201, description: 'Unit of measure created successfully' })
   createUnitOfMeasure(@Body() data: {
@@ -62,6 +64,7 @@ export class InventoryController {
   }
 
   @Patch('units-of-measure/:id')
+  @RequirePermission('inventory.settings.manage')
   @ApiOperation({ summary: 'Update a unit of measure' })
   @ApiResponse({ status: 200, description: 'Unit of measure updated successfully' })
   updateUnitOfMeasure(
@@ -79,6 +82,7 @@ export class InventoryController {
   }
 
   @Delete('units-of-measure/:id')
+  @RequirePermission('inventory.settings.manage')
   @ApiOperation({ summary: 'Delete a unit of measure' })
   @ApiResponse({ status: 200, description: 'Unit of measure deleted successfully' })
   deleteUnitOfMeasure(@Param('id') id: string, @Query('tenantId') tenantId: string) {
@@ -90,6 +94,7 @@ export class InventoryController {
   // ============================================
 
   @Post('warehouses')
+  @RequirePermission('inventory.settings.manage')
   @ApiOperation({ summary: 'Create a warehouse' })
   @ApiResponse({ status: 201, description: 'Warehouse created successfully' })
   createWarehouse(@Body() data: {
@@ -117,6 +122,7 @@ export class InventoryController {
   }
 
   @Patch('warehouses/:id')
+  @RequirePermission('inventory.settings.manage')
   @ApiOperation({ summary: 'Update a warehouse' })
   @ApiResponse({ status: 200, description: 'Warehouse updated successfully' })
   updateWarehouse(
@@ -133,6 +139,7 @@ export class InventoryController {
   }
 
   @Delete('warehouses/:id')
+  @RequirePermission('inventory.settings.manage')
   @ApiOperation({ summary: 'Delete a warehouse' })
   @ApiResponse({ status: 200, description: 'Warehouse deleted successfully' })
   deleteWarehouse(@Param('id') id: string, @Query('tenantId') tenantId: string) {
@@ -144,6 +151,7 @@ export class InventoryController {
   // ============================================
 
   @Post('suppliers')
+  @RequirePermission('procurement.supplier.create')
   @ApiOperation({ summary: 'Create a supplier' })
   @ApiResponse({ status: 201, description: 'Supplier created successfully' })
   createSupplier(@Body() data: {
@@ -172,6 +180,7 @@ export class InventoryController {
   }
 
   @Patch('suppliers/:id')
+  @RequirePermission('procurement.supplier.update')
   @ApiOperation({ summary: 'Update a supplier' })
   @ApiResponse({ status: 200, description: 'Supplier updated successfully' })
   updateSupplier(
@@ -189,6 +198,7 @@ export class InventoryController {
   }
 
   @Delete('suppliers/:id')
+  @RequirePermission('procurement.supplier.update')
   @ApiOperation({ summary: 'Delete a supplier' })
   @ApiResponse({ status: 200, description: 'Supplier deleted successfully' })
   deleteSupplier(@Param('id') id: string, @Query('tenantId') tenantId: string) {
@@ -200,6 +210,7 @@ export class InventoryController {
   // ============================================
 
   @Post('products')
+  @RequirePermission('inventory.item.create')
   @ApiOperation({ summary: 'Create an inventory product' })
   @ApiResponse({ status: 201, description: 'Inventory product created successfully' })
   createInventoryProduct(@Body() data: {
@@ -246,6 +257,7 @@ export class InventoryController {
   }
 
   @Patch('products/:id')
+  @RequirePermission('inventory.item.update')
   @ApiOperation({ summary: 'Update an inventory product' })
   @ApiResponse({ status: 200, description: 'Inventory product updated successfully' })
   updateInventoryProduct(
@@ -270,6 +282,7 @@ export class InventoryController {
   }
 
   @Delete('products/:id')
+  @RequirePermission('inventory.item.deactivate')
   @ApiOperation({ summary: 'Delete an inventory product' })
   @ApiResponse({ status: 200, description: 'Inventory product deleted successfully' })
   deleteInventoryProduct(@Param('id') id: string, @Query('tenantId') tenantId: string) {
@@ -281,6 +294,7 @@ export class InventoryController {
   // ============================================
 
   @Post('products/:id/opening-balance')
+  @RequirePermission('inventory.opening_balance.create')
   @ApiOperation({ summary: 'Set opening balance for a product' })
   @ApiResponse({ status: 200, description: 'Opening balance set successfully' })
   setOpeningBalance(
@@ -299,6 +313,7 @@ export class InventoryController {
   // ============================================
 
   @Post('movements/adjustment')
+  @RequirePermission('inventory.adjustment.create')
   @ApiOperation({ summary: 'Record an inventory adjustment' })
   @ApiResponse({ status: 201, description: 'Inventory adjustment recorded successfully' })
   recordAdjustment(@Body() data: {
@@ -311,6 +326,7 @@ export class InventoryController {
   }
 
   @Post('movements/wastage')
+  @RequirePermission('inventory.adjustment.create')
   @ApiOperation({ summary: 'Record inventory wastage' })
   @ApiResponse({ status: 201, description: 'Inventory wastage recorded successfully' })
   recordWastage(@Body() data: {
@@ -323,6 +339,7 @@ export class InventoryController {
   }
 
   @Post('movements/transfer')
+  @RequirePermission('inventory.adjustment.create')
   @ApiOperation({ summary: 'Record inventory transfer' })
   @ApiResponse({ status: 201, description: 'Inventory transfer recorded successfully' })
   recordTransfer(@Body() data: {
@@ -359,6 +376,7 @@ export class InventoryController {
   // ============================================
 
   @Put('products/:id/ingredients')
+  @RequirePermission('inventory.item.update')
   @ApiOperation({ summary: 'Upsert product ingredients' })
   @ApiResponse({ status: 200, description: 'Product ingredients updated successfully' })
   upsertProductIngredients(
@@ -380,6 +398,7 @@ export class InventoryController {
   // ============================================
 
   @Post('purchase-orders')
+  @RequirePermission('procurement.po.create')
   @ApiOperation({ summary: 'Create a purchase order' })
   @ApiResponse({ status: 201, description: 'Purchase order created successfully' })
   createPurchaseOrder(@Body() data: {
@@ -418,6 +437,7 @@ export class InventoryController {
   }
 
   @Patch('purchase-orders/:id')
+  @RequirePermission('procurement.po.update_draft')
   @ApiOperation({ summary: 'Update a purchase order' })
   @ApiResponse({ status: 200, description: 'Purchase order updated successfully' })
   updatePurchaseOrder(
@@ -435,6 +455,7 @@ export class InventoryController {
   }
 
   @Delete('purchase-orders/:id')
+  @RequirePermission('procurement.po.cancel')
   @ApiOperation({ summary: 'Delete a purchase order' })
   @ApiResponse({ status: 200, description: 'Purchase order deleted successfully' })
   deletePurchaseOrder(@Param('id') id: string, @Query('tenantId') tenantId: string) {
@@ -442,6 +463,7 @@ export class InventoryController {
   }
 
   @Patch('purchase-orders/:id/submit')
+  @RequirePermission('procurement.po.submit')
   @ApiOperation({ summary: 'Submit a purchase order' })
   @ApiResponse({ status: 200, description: 'Purchase order submitted successfully' })
   submitPurchaseOrder(@Param('id') id: string, @Query('tenantId') tenantId: string) {
@@ -449,6 +471,7 @@ export class InventoryController {
   }
 
   @Patch('purchase-orders/:id/receive')
+  @RequirePermission('procurement.goods_receipt.post')
   @ApiOperation({ summary: 'Receive goods from a purchase order' })
   @ApiResponse({ status: 200, description: 'Goods received successfully' })
   receivePurchaseOrder(
@@ -463,6 +486,7 @@ export class InventoryController {
   }
 
   @Patch('purchase-orders/:id/cancel')
+  @RequirePermission('procurement.po.cancel')
   @ApiOperation({ summary: 'Cancel a purchase order' })
   @ApiResponse({ status: 200, description: 'Purchase order cancelled successfully' })
   cancelPurchaseOrder(@Param('id') id: string, @Query('tenantId') tenantId: string) {
@@ -474,6 +498,7 @@ export class InventoryController {
   // ============================================
 
   @Post('stock-receipts')
+  @RequirePermission('procurement.goods_receipt.create')
   @ApiOperation({ summary: 'Create a stock receipt' })
   @ApiResponse({ status: 201, description: 'Stock receipt created successfully' })
   createStockReceipt(@Body() data: {
@@ -486,6 +511,7 @@ export class InventoryController {
   }
 
   @Patch('stock-receipts/:id/post')
+  @RequirePermission('procurement.goods_receipt.post')
   @ApiOperation({ summary: 'Post a stock receipt' })
   @ApiResponse({ status: 200, description: 'Stock receipt posted successfully' })
   postStockReceipt(@Param('id') id: string, @Query('tenantId') tenantId: string) {
@@ -509,6 +535,7 @@ export class InventoryController {
   // ============================================
 
   @Post('stock-counts')
+  @RequirePermission('inventory.adjustment.create')
   @ApiOperation({ summary: 'Create a stock count' })
   @ApiResponse({ status: 201, description: 'Stock count created successfully' })
   createStockCount(@Body() data: {
@@ -541,6 +568,7 @@ export class InventoryController {
   }
 
   @Patch('stock-counts/:id/set-line')
+  @RequirePermission('inventory.adjustment.create')
   @ApiQuery({ name: 'tenantId', required: true })
   @ApiOperation({ summary: 'Set a stock count line' })
   @ApiResponse({ status: 200, description: 'Stock count line set successfully' })
@@ -557,6 +585,7 @@ export class InventoryController {
   }
 
   @Patch('stock-counts/:id/complete')
+  @RequirePermission('inventory.adjustment.create')
   @ApiOperation({ summary: 'Complete a stock count' })
   @ApiResponse({ status: 200, description: 'Stock count completed successfully' })
   completeStockCount(@Param('id') id: string, @Query('tenantId') tenantId: string) {
@@ -564,6 +593,7 @@ export class InventoryController {
   }
 
   @Patch('stock-counts/:id/post')
+  @RequirePermission('inventory.adjustment.create')
   @ApiOperation({ summary: 'Post a stock count' })
   @ApiResponse({ status: 200, description: 'Stock count posted successfully' })
   postStockCount(@Param('id') id: string, @Query('tenantId') tenantId: string) {

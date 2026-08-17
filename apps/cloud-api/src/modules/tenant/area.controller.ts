@@ -2,6 +2,7 @@ import { Controller, Get, Post, Put, Delete, Param, Body, Query, HttpCode, HttpS
 import { AreaService } from './area.service';
 import { ApiTags, ApiOperation, ApiResponse } from '@nestjs/swagger';
 import { CreateAreaDto, UpdateAreaDto } from './tenant.dto';
+import { RequirePermission } from '../../common/guards/permissions.decorator';
 
 @ApiTags('areas')
 @Controller('areas')
@@ -9,6 +10,7 @@ export class AreaController {
   constructor(private readonly areaService: AreaService) {}
 
   @Post()
+  @RequirePermission('settings.manage')
   @ApiOperation({ summary: 'Create a new area (room/zone) in a location' })
   @ApiResponse({ status: 201, description: 'Area created successfully' })
   async create(@Body() data: CreateAreaDto) {
@@ -34,6 +36,7 @@ export class AreaController {
   }
 
   @Put(':id')
+  @RequirePermission('settings.manage')
   @ApiOperation({ summary: 'Update area' })
   @ApiResponse({ status: 200, description: 'Area updated successfully' })
   async update(
@@ -45,6 +48,7 @@ export class AreaController {
 
   @Delete(':id')
   @HttpCode(HttpStatus.NO_CONTENT)
+  @RequirePermission('settings.manage')
   @ApiOperation({ summary: 'Delete (deactivate) area' })
   @ApiResponse({ status: 204, description: 'Area deactivated' })
   async delete(@Param('id') id: string) {

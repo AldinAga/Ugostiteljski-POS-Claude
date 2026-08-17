@@ -2,6 +2,7 @@ import { Controller, Get, Post, Put, Delete, Param, Body, Query, HttpCode, HttpS
 import { LocationService } from './location.service';
 import { ApiTags, ApiOperation, ApiResponse } from '@nestjs/swagger';
 import { CreateLocationDto, UpdateLocationDto } from './tenant.dto';
+import { RequirePermission } from '../../common/guards/permissions.decorator';
 
 @ApiTags('locations')
 @Controller('locations')
@@ -9,6 +10,7 @@ export class LocationController {
   constructor(private readonly locationService: LocationService) {}
 
   @Post()
+  @RequirePermission('settings.manage')
   @ApiOperation({ summary: 'Create a new location for a tenant' })
   @ApiResponse({ status: 201, description: 'Location created successfully' })
   async create(@Body() data: CreateLocationDto) {
@@ -33,6 +35,7 @@ export class LocationController {
   }
 
   @Put(':id')
+  @RequirePermission('settings.manage')
   @ApiOperation({ summary: 'Update location' })
   @ApiResponse({ status: 200, description: 'Location updated successfully' })
   async update(
@@ -44,6 +47,7 @@ export class LocationController {
 
   @Delete(':id')
   @HttpCode(HttpStatus.NO_CONTENT)
+  @RequirePermission('settings.manage')
   @ApiOperation({ summary: 'Delete (deactivate) location' })
   @ApiResponse({ status: 204, description: 'Location deactivated' })
   async delete(@Param('id') id: string) {

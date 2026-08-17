@@ -18,6 +18,7 @@ import { RequestLoggingMiddleware } from './common/middleware/request-logging.mi
 import { ErrorFilter } from './common/filters/error.filter';
 import { TenancyGuard } from './common/guards/tenancy.guard';
 import { JwtAuthGuard } from './common/guards/jwt-auth.guard';
+import { PermissionGuard } from './common/guards/permission.guard';
 
 @Module({
   imports: [
@@ -58,6 +59,12 @@ import { JwtAuthGuard } from './common/guards/jwt-auth.guard';
     {
       provide: APP_GUARD,
       useClass: JwtAuthGuard,
+    },
+    // Global RBAC permission guard (SubscriptionSnapshotGuard is inserted between
+    // JwtAuthGuard and PermissionGuard in a later task, per the design's guard order)
+    {
+      provide: APP_GUARD,
+      useClass: PermissionGuard,
     },
   ],
 })

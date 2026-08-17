@@ -2,6 +2,7 @@ import { Controller, Get, Post, Put, Delete, Param, Body, Query, HttpCode, HttpS
 import { TableService } from './table.service';
 import { ApiTags, ApiOperation, ApiResponse } from '@nestjs/swagger';
 import { CreateTableDto, UpdateTableDto, UpdateTableStatusDto } from './tenant.dto';
+import { RequirePermission } from '../../common/guards/permissions.decorator';
 
 @ApiTags('tables')
 @Controller('tables')
@@ -9,6 +10,7 @@ export class TableController {
   constructor(private readonly tableService: TableService) {}
 
   @Post()
+  @RequirePermission('settings.manage')
   @ApiOperation({ summary: 'Create a new table in an area' })
   @ApiResponse({ status: 201, description: 'Table created successfully' })
   async create(@Body() data: CreateTableDto) {
@@ -40,6 +42,7 @@ export class TableController {
   }
 
   @Put(':id')
+  @RequirePermission('settings.manage')
   @ApiOperation({ summary: 'Update table' })
   @ApiResponse({ status: 200, description: 'Table updated successfully' })
   async update(
@@ -51,6 +54,7 @@ export class TableController {
 
   @Delete(':id')
   @HttpCode(HttpStatus.NO_CONTENT)
+  @RequirePermission('settings.manage')
   @ApiOperation({ summary: 'Delete (deactivate) table' })
   @ApiResponse({ status: 204, description: 'Table deactivated' })
   async delete(@Param('id') id: string) {

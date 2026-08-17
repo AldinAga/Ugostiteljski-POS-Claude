@@ -1,5 +1,6 @@
 import { Body, Controller, Get, Param, Post, Query } from '@nestjs/common';
 import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { RequirePermission } from '../../common/guards/permissions.decorator';
 import { PaymentService } from './payment.service';
 import {
   ApplyDiscountDto,
@@ -21,6 +22,7 @@ export class PaymentController {
 
   // Payment methods
   @Post('methods')
+  @RequirePermission('settings.manage')
   @ApiOperation({ summary: 'Kreiraj način plaćanja' })
   @ApiResponse({ status: 201, description: 'Način plaćanja je kreiran' })
   async createMethod(@Body() data: CreatePaymentMethodDto) {
@@ -36,6 +38,7 @@ export class PaymentController {
 
   // Payments
   @Post()
+  @RequirePermission('payments.create')
   @ApiOperation({ summary: 'Evidentiraj plaćanje (capture)' })
   @ApiResponse({ status: 201, description: 'Plaćanje je evidentirano' })
   async capturePayment(@Body() data: CapturePaymentDto) {
@@ -66,6 +69,7 @@ export class PaymentController {
 
   // Cash sessions
   @Post('cash-sessions')
+  @RequirePermission('cash_shifts.open')
   @ApiOperation({ summary: 'Otvori kasu (cash session)' })
   @ApiResponse({ status: 201, description: 'Kasa je otvorena' })
   async openCashSession(@Body() data: OpenCashSessionDto) {
@@ -85,6 +89,7 @@ export class PaymentController {
   }
 
   @Post('cash-sessions/:id/close')
+  @RequirePermission('cash_shifts.close')
   @ApiOperation({ summary: 'Zatvori kasu' })
   @ApiResponse({ status: 200, description: 'Kasa je zatvorena' })
   async closeCashSession(
@@ -95,6 +100,7 @@ export class PaymentController {
   }
 
   @Post('cash-sessions/:id/reconcile')
+  @RequirePermission('cash_shifts.approve_difference')
   @ApiOperation({ summary: 'Usagladi kasu' })
   @ApiResponse({ status: 200, description: 'Kasa je usaglašena' })
   async reconcileCashSession(@Param('id') id: string) {
@@ -103,6 +109,7 @@ export class PaymentController {
 
   // Cash movements
   @Post('cash-sessions/:id/movements')
+  @RequirePermission('cash_shifts.cash_in')
   @ApiOperation({ summary: 'Evidentiraj kretanje kase (pay_in/pay_out/refund/tip)' })
   @ApiResponse({ status: 201, description: 'Kretanje je evidentirano' })
   async createCashMovement(
@@ -129,6 +136,7 @@ export class PaymentController {
 
   // Discounts
   @Post('discounts')
+  @RequirePermission('orders.discount')
   @ApiOperation({ summary: 'Aplikuj popust' })
   @ApiResponse({ status: 201, description: 'Popust je aplikovan' })
   async applyDiscount(@Body() data: ApplyDiscountDto) {
