@@ -1,10 +1,43 @@
 ##############################################################################
-# Ugostiteljski POS - Local Development Stack
-# Services: PostgreSQL 16, Redis 7, Adminer, Redis Insight
+# Ugostiteljski POS - Full Local Development Stack
+#
+# Cloud-side services only, by default: postgres, redis, cloud-api,
+# cloud-worker, and the four frontend apps (admin-web, central-admin-web,
+# pos-web, kds-web). This mirrors the cloud topology in
+# docs/architecture/deployment-topology.md (Load Balancer -> Cloud API /
+# Cloud Worker -> managed Postgres / Redis / S3).
+#
+# Site Gateway is intentionally NOT part of the default "cloud" stack — per
+# docs/architecture/deployment-topology.md section 3, Site Gateway is an OS
+# service that runs AT EACH RESTAURANT LOCATION, not in the cloud. It is
+# included below behind the `full-stack-dev` Compose profile purely so a
+# developer can spin up an entire local chain (cloud + one simulated
+# location) for manual/integration testing. That profile is NEVER how this
+# runs in production.
+#
+# Usage:
+#   Cloud-only stack (mirrors production topology):
+#     docker compose --env-file .env up -d
+#
+#   Full local chain including a simulated Site Gateway (dev/test only):
+#     docker compose --env-file .env --profile full-stack-dev up -d
+#
+#   Optional DB/Redis admin UIs:
+#     docker compose --env-file .env --profile tools up -d
+#
+# Copy .env.example to .env in this directory and fill in real values before
+# starting. See .env.example for the authoritative list of variables and
+# where each one is consumed (apps/cloud-api/src/config/, packages/config).
 ##############################################################################
 
 services:
   # ─── PostgreSQL 16 ──────────────────────────────────────────────────────
+  # DB name/user/password default to the exact convention already
+  # established by apps/cloud-api/drizzle.config.ts, apps/cloud-api/.env.example
+  # and .github/workflows/ci.yml (POSTGRES_USER=postgres,
+  # POSTGRES_PASSWORD=postgres, POSTGRES_DB=ugostiteljski_pos) so that a
+  # DATABASE_URL copy-pasted between CI, local `pnpm --filter @pos/cloud-api
+  # db:migrate` runs, and this compose stack all work unmodified.
   postgres:
     image: postgres:16-alpine
     container_name: ugpos-postgres
@@ -12,15 +45,15 @@ services:
     ports:
       - "${POSTGRES_PORT:-5432}:5432"
     environment:
-      POSTGRES_DB: ${POSTGRES_DB:-ugpos}
-      POSTGRES_USER: ${POSTGRES_USER:-ugpos}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-ugpos_dev_secret}
+      POSTGRES_DB: ${POSTGRES_DB:-ugostiteljski_pos}
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
       PGDATA: /var/lib/postgresql/data/pgdata
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - ./initdb:/docker-entrypoint-initdb.d
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-ugpos} -d ${POSTGRES_DB:-ugpos}"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-ugostiteljski_pos}"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -51,6 +84,224 @@ services:
     networks:
       - ugpos-net
 
+  # ─── Cloud API (NestJS) ─────────────────────────────────────────────────
+  cloud-api:
+    build:
+      context: ../..
+      dockerfile: infrastructure/docker/Dockerfile.cloud-api
+    container_name: ugpos-cloud-api
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    ports:
+      - "${CLOUD_API_PORT:-3000}:3000"
+    environment:
+      NODE_ENV: ${NODE_ENV:-development}
+      APP_ENV: ${APP_ENV:-development}
+      LOG_LEVEL: ${LOG_LEVEL:-debug}
+      PORT: "3000"
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:3000}
+      # Internal-network DSNs: cloud-api talks to postgres/redis by their
+      # Compose service name, not localhost — this is server-to-server
+      # traffic inside the docker network, unlike the browser-facing
+      # NEXT_PUBLIC_*/VITE_* vars below.
+      DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-ugostiteljski_pos}
+      REDIS_URL: redis://:${REDIS_PASSWORD:-ugpos_redis_secret}@redis:6379/0
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be set in .env}
+      JWT_ACCESS_TTL_SECONDS: ${JWT_ACCESS_TTL_SECONDS:-900}
+      CENTRAL_JWT_SECRET: ${CENTRAL_JWT_SECRET:?CENTRAL_JWT_SECRET must be set in .env}
+      CENTRAL_JWT_TTL_SECONDS: ${CENTRAL_JWT_TTL_SECONDS:-3600}
+      ENTITLEMENT_PRIVATE_KEY: ${ENTITLEMENT_PRIVATE_KEY:?ENTITLEMENT_PRIVATE_KEY must be set in .env - see .env.example for how to generate a dev keypair}
+      ENTITLEMENT_KEY_ID: ${ENTITLEMENT_KEY_ID:-dev-key-1}
+      ENTITLEMENT_KEY_PUBLIC: ${ENTITLEMENT_KEY_PUBLIC:-}
+      BUILD_VERSION: ${BUILD_VERSION:-0.0.1}
+      BUILD_COMMIT: ${BUILD_COMMIT:-local}
+      BUILD_TIMESTAMP: ${BUILD_TIMESTAMP:-}
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:3000/api/v1/health/live"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    networks:
+      - ugpos-net
+
+  # ─── Cloud Worker (background jobs / sync) ─────────────────────────────
+  cloud-worker:
+    build:
+      context: ../..
+      dockerfile: infrastructure/docker/Dockerfile.cloud-worker
+    container_name: ugpos-cloud-worker
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      cloud-api:
+        condition: service_healthy
+    environment:
+      NODE_ENV: ${NODE_ENV:-development}
+      APP_ENV: ${APP_ENV:-development}
+      LOG_LEVEL: ${LOG_LEVEL:-debug}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-ugostiteljski_pos}
+      REDIS_URL: redis://:${REDIS_PASSWORD:-ugpos_redis_secret}@redis:6379/0
+      # cloud-worker shares the same entitlement signing key as cloud-api so
+      # any subscription/entitlement recomputation jobs it runs produce
+      # tokens the API can verify.
+      ENTITLEMENT_PRIVATE_KEY: ${ENTITLEMENT_PRIVATE_KEY:?ENTITLEMENT_PRIVATE_KEY must be set in .env}
+      ENTITLEMENT_KEY_ID: ${ENTITLEMENT_KEY_ID:-dev-key-1}
+    networks:
+      - ugpos-net
+
+  # ─── admin-web (Next.js, per-tenant admin) ──────────────────────────────
+  admin-web:
+    build:
+      context: ../..
+      dockerfile: infrastructure/docker/Dockerfile.admin-web
+      args:
+        # NEXT_PUBLIC_* vars are inlined into the JS bundle at BUILD time
+        # and that bundle runs in the END USER'S BROWSER, not inside the
+        # docker network. The browser cannot resolve the Compose DNS name
+        # "cloud-api" — only the host machine's published ports are
+        # reachable to it. So this must point at the host-published
+        # cloud-api port (localhost:${CLOUD_API_PORT}), the same address a
+        # developer's browser uses, NOT http://cloud-api:3000. (Any
+        # server-side code in admin-web, e.g. Next.js Route Handlers/RSC
+        # data fetching that runs only on the container, could instead use
+        # an internal INTERNAL_API_URL=http://cloud-api:3000/api/v1 var —
+        # but that is a separate, non-NEXT_PUBLIC_ var and out of scope
+        # here since no such server-side fetch exists yet.)
+        NEXT_PUBLIC_API_URL: ${ADMIN_WEB_PUBLIC_API_URL:-http://localhost:3000/api/v1}
+    container_name: ugpos-admin-web
+    restart: unless-stopped
+    depends_on:
+      cloud-api:
+        condition: service_healthy
+    ports:
+      - "${ADMIN_WEB_PORT:-3001}:3000"
+    environment:
+      NODE_ENV: ${NODE_ENV:-development}
+    networks:
+      - ugpos-net
+
+  # ─── central-admin-web (Next.js, central/operator console) ─────────────
+  central-admin-web:
+    build:
+      context: ../..
+      dockerfile: infrastructure/docker/Dockerfile.central-admin-web
+      args:
+        # Same browser-vs-docker-network reasoning as admin-web above.
+        NEXT_PUBLIC_API_URL: ${CENTRAL_ADMIN_WEB_PUBLIC_API_URL:-http://localhost:3000/api/v1/central}
+    container_name: ugpos-central-admin-web
+    restart: unless-stopped
+    depends_on:
+      cloud-api:
+        condition: service_healthy
+    ports:
+      - "${CENTRAL_ADMIN_WEB_PORT:-3002}:3000"
+    environment:
+      NODE_ENV: ${NODE_ENV:-development}
+    networks:
+      - ugpos-net
+
+  # ─── pos-web (Vite SPA, kiosk) ───────────────────────────────────────────
+  pos-web:
+    build:
+      context: ../..
+      dockerfile: infrastructure/docker/Dockerfile.pos-web
+      args:
+        # VITE_* vars are also inlined at build time and shipped to the
+        # browser (Vite's `import.meta.env`) — same reasoning as
+        # NEXT_PUBLIC_* above. In real deployments pos-web actually talks
+        # to the local Site Gateway (VITE_GATEWAY_BASE_URL), not cloud-api
+        # directly; VITE_API_BASE_URL exists for any direct cloud calls
+        # (e.g. central catalog sync) pos-web makes itself.
+        VITE_API_BASE_URL: ${POS_WEB_PUBLIC_API_URL:-http://localhost:3000/api/v1}
+        VITE_GATEWAY_BASE_URL: ${POS_WEB_GATEWAY_URL:-http://localhost:3100}
+    container_name: ugpos-pos-web
+    restart: unless-stopped
+    depends_on:
+      cloud-api:
+        condition: service_healthy
+    ports:
+      - "${POS_WEB_PORT:-8081}:80"
+    networks:
+      - ugpos-net
+
+  # ─── kds-web (Vite SPA, kitchen display) ─────────────────────────────────
+  kds-web:
+    build:
+      context: ../..
+      dockerfile: infrastructure/docker/Dockerfile.kds-web
+      args:
+        # Same browser-vs-docker-network reasoning. KDS talks to cloud-api's
+        # WebSocket gateway at /ws/kds (see apps/kds-web/.env.example) which
+        # shares cloud-api's HTTP port — also a browser-origin URL, so it
+        # must be host-published, not the internal service name.
+        VITE_API_BASE_URL: ${KDS_WEB_PUBLIC_API_URL:-http://localhost:3000/api/v1}
+        VITE_WS_URL: ${KDS_WEB_PUBLIC_WS_URL:-ws://localhost:3000/ws/kds}
+    container_name: ugpos-kds-web
+    restart: unless-stopped
+    depends_on:
+      cloud-api:
+        condition: service_healthy
+    ports:
+      - "${KDS_WEB_PORT:-8082}:80"
+    networks:
+      - ugpos-net
+
+  # ─── Site Gateway (dev/test only — NOT how production runs) ────────────
+  # Site Gateway is a per-restaurant OS service (docs/architecture/
+  # deployment-topology.md section 3): Windows/Linux service, local SQLite
+  # WAL database, WebSocket + REST for POS/KDS, print queue, optional local
+  # fiscal (L-PFR) adapter. It does NOT live in the cloud and is not part
+  # of the cloud deployment topology (section 2). It is included here,
+  # behind an opt-in profile, ONLY so a developer can run a full local
+  # chain (cloud-api <-> simulated Site Gateway <-> pos-web/kds-web) for
+  # integration testing without provisioning real restaurant hardware.
+  # Enable with: docker compose --profile full-stack-dev up -d
+  site-gateway:
+    build:
+      context: ../..
+      dockerfile: infrastructure/docker/Dockerfile.site-gateway
+    container_name: ugpos-site-gateway
+    restart: unless-stopped
+    profiles:
+      - full-stack-dev
+    depends_on:
+      cloud-api:
+        condition: service_healthy
+    ports:
+      - "${SITE_GATEWAY_PORT:-3100}:3100"
+    environment:
+      NODE_ENV: ${NODE_ENV:-development}
+      PORT: "3100"
+      HOST: "0.0.0.0"
+      LOG_LEVEL: ${LOG_LEVEL:-debug}
+      # Without this, apps/site-gateway/src/config/index.ts falls back to an
+      # XDG/home-dir default INSIDE the container, and the site_gateway_data
+      # volume below would never actually be used — the SQLite DB would be
+      # lost on every container recreate.
+      DATA_DIR: /data
+      CORS_ORIGINS: ${SITE_GATEWAY_CORS_ORIGINS:-http://localhost:8081,http://localhost:8082}
+      # Inside the docker network the gateway reaches cloud-api by service
+      # name; a real restaurant gateway would use the internet-facing
+      # cloud API URL over TLS instead.
+      CLOUD_API_URL: http://cloud-api:3000
+      DEVICE_ID: ${SITE_GATEWAY_DEVICE_ID:-}
+      SITE_ID: ${SITE_GATEWAY_SITE_ID:-}
+      TENANT_ID: ${SITE_GATEWAY_TENANT_ID:-}
+      LOCATION_ID: ${SITE_GATEWAY_LOCATION_ID:-}
+      ENTITLEMENT_PUBLIC_KEY: ${ENTITLEMENT_KEY_PUBLIC:-}
+    volumes:
+      - site_gateway_data:/data
+    networks:
+      - ugpos-net
+
   # ─── Adminer (DB management UI) ────────────────────────────────────────
   adminer:
     image: adminer:latest
@@ -61,6 +312,8 @@ services:
     environment:
       ADMINER_DEFAULT_SERVER: postgres
       ADMINER_DESIGN: dracula
+    profiles:
+      - tools
     depends_on:
       postgres:
         condition: service_healthy
@@ -75,7 +328,7 @@ services:
     ports:
       - "${REDIS_INSIGHT_PORT:-5540}:5540"
     profiles:
-      - tools  # only starts with: docker compose --profile tools up
+      - tools
     volumes:
       - redis_insight_data:/data
     networks:
@@ -87,6 +340,8 @@ volumes:
   redis_data:
     driver: local
   redis_insight_data:
+    driver: local
+  site_gateway_data:
     driver: local
 
 networks:
