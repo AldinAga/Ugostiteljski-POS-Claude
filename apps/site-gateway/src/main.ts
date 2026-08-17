@@ -13,6 +13,8 @@ import { DevicePairingService } from './components/device-pairing.js';
 import { ModuleAccessResolver } from './components/module-access-resolver.js';
 import { PrintQueueService } from './components/print/print-queue.service.js';
 import { registerPrintRoutes } from './components/print/print-routes.js';
+import { FiscalizationService } from './components/fiscal/fiscalization.service.js';
+import { registerFiscalRoutes } from './components/fiscal/fiscal-routes.js';
 import helmet from '@fastify/helmet';
 import cors from '@fastify/cors';
 import websocket from '@fastify/websocket';
@@ -32,6 +34,7 @@ async function bootstrap() {
   const devicePairing = new DevicePairingService(config, db, logger);
   const moduleAccess = new ModuleAccessResolver(config, entitlementCache);
   const printQueue = new PrintQueueService(db, logger);
+  const fiscalService = new FiscalizationService(db, logger);
 
   // Initial entitlement fetch (non-fatal)
   logger.info('Fetching initial entitlement snapshot...');
@@ -78,6 +81,7 @@ async function bootstrap() {
   );
 
   registerPrintRoutes(gateway, printQueue, logger);
+  registerFiscalRoutes(gateway, fiscalService, logger);
 
   setupWebSocket(gateway, logger, devicePairing);
 
@@ -97,6 +101,7 @@ async function bootstrap() {
   outboxWorker.start();
   inboxProcessor.start();
   printQueue.start();
+  fiscalService.start();
 
   // Periodic entitlement refresh
   const refreshIntervalMs = config.ENTITLEMENT_REFRESH_INTERVAL_MS ?? 300000;
@@ -130,6 +135,7 @@ async function bootstrap() {
     outboxWorker.stop();
     inboxProcessor.stop();
     printQueue.stop();
+    fiscalService.stop();
     devicePairing.stop();
     await gateway.close();
     db.close();

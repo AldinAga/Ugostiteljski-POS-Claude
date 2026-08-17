@@ -1,8 +1,8 @@
 -- Site Gateway Database Schema
--- Version: 4 (adds outbox delivery backoff/attempt tracking, inbox revision + retry tracking
--- for real transactional-outbox / inbox sync — see migrate.ts for the v3->v4 ALTER TABLE steps
--- that add columns to the pre-existing outbox/inbox tables; CREATE TABLE IF NOT EXISTS below
--- only benefits fresh databases.)
+-- Version: 5 (adds fiscal_profiles / fiscal_documents / fiscal_attempts for local-first
+-- fiscalization — see migrate.ts for the v3->v4 ALTER TABLE steps that add columns to the
+-- pre-existing outbox/inbox tables; CREATE TABLE IF NOT EXISTS below only benefits fresh
+-- databases.)
 
 -- Outbox table for reliable message delivery
 CREATE TABLE IF NOT EXISTS outbox (
@@ -145,3 +145,86 @@ CREATE INDEX IF NOT EXISTS idx_print_jobs_next_attempt ON print_jobs(next_attemp
 CREATE UNIQUE INDEX IF NOT EXISTS idx_print_jobs_original_unique
   ON print_jobs(tenant_id, location_id, document_type, document_id)
   WHERE is_reprint = 0;
+
+-- Fiscalization (Phase 5). Local-first: the PFR/ESIR security element lives at the
+-- restaurant's location, so fiscal issuance happens here in the Gateway, not in cloud-api
+-- (see docs/architecture/local-cloud-ownership.md). Results are reported to cloud-api via
+-- the existing outbox sync mechanism as `fiscal.document.created` events.
+
+-- One row per configured fiscal provider/device at this location. `provider` selects the
+-- FiscalizationProvider implementation ('mock' for dev/test, 'http' for a real PFR/ESIR
+-- agent). api_key is stored as given by the provider/tax admin for that device.
+CREATE TABLE IF NOT EXISTS fiscal_profiles (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL DEFAULT '',
+  location_id TEXT NOT NULL DEFAULT '',
+  provider TEXT NOT NULL DEFAULT 'mock', -- 'mock' | 'http'
+  base_url TEXT,
+  api_key TEXT,
+  pfr_type TEXT NOT NULL DEFAULT 'LPFR', -- 'LPFR' | 'VPFR'
+  business_name TEXT,
+  tin TEXT,
+  active INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_fiscal_profiles_location ON fiscal_profiles(location_id);
+
+-- One fiscal invoice per (order, transaction_type). `id` doubles as the 32-hex-char PFR
+-- RequestId (see FiscalizationService) so a retry after a timeout always reuses the same
+-- RequestId instead of ever risking a second real fiscal invoice for the same sale.
+CREATE TABLE IF NOT EXISTS fiscal_documents (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL DEFAULT '',
+  location_id TEXT NOT NULL DEFAULT '',
+  order_id TEXT NOT NULL,
+  invoice_type TEXT NOT NULL, -- Normal | Copy | Advance | Training | Proforma
+  transaction_type TEXT NOT NULL, -- Sale | Refund
+  total_amount_minor INTEGER NOT NULL,
+  invoice_number TEXT, -- canonical PFR invoice number once issued
+  verification_url TEXT,
+  qr_code_base64 TEXT,
+  signature TEXT,
+  tax_items TEXT, -- JSON: [{label, categoryName, rate, amount}]
+  invoice_image_base64 TEXT, -- the only content legally printable as the receipt
+  sdc_date_time TEXT,
+  referent_document_number TEXT, -- set for Copy/Refund, points at the original invoice_number
+  status TEXT NOT NULL DEFAULT 'pending', -- pending | succeeded | failed_retryable | failed_terminal
+  attempt_count INTEGER NOT NULL DEFAULT 0,
+  last_error TEXT,
+  next_attempt_at TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  completed_at TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_fiscal_documents_status ON fiscal_documents(status);
+CREATE INDEX IF NOT EXISTS idx_fiscal_documents_order ON fiscal_documents(order_id);
+CREATE INDEX IF NOT EXISTS idx_fiscal_documents_next_attempt ON fiscal_documents(next_attempt_at);
+
+-- Idempotent original issuance per (order, transaction_type): a retried request for the
+-- same sale must reuse the existing document instead of issuing a second fiscal invoice.
+-- Copy is an explicit, separately-audited re-issue (mirrors print_jobs.is_reprint) and is
+-- exempt from this constraint.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_fiscal_documents_original_unique
+  ON fiscal_documents(tenant_id, location_id, order_id, transaction_type)
+  WHERE invoice_type != 'Copy';
+
+-- Full audit trail of every attempt made against the PFR API for a fiscal document,
+-- including failed ones -- required because fiscal issuance is a legal act and every
+-- attempt (not just the winning one) must remain inspectable.
+CREATE TABLE IF NOT EXISTS fiscal_attempts (
+  id TEXT PRIMARY KEY,
+  fiscal_document_id TEXT NOT NULL,
+  attempt_count INTEGER NOT NULL,
+  request_payload TEXT NOT NULL, -- JSON sent to the provider (the invoiceRequest body)
+  http_status INTEGER,
+  error_code TEXT,
+  error_message TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  completed_at TEXT
+  -- fiscal_document_id intentionally has no FK: an attempt row must remain a valid audit
+  -- record even if its parent document is later purged by a data-retention job.
+);
+
+CREATE INDEX IF NOT EXISTS idx_fiscal_attempts_document ON fiscal_attempts(fiscal_document_id);
