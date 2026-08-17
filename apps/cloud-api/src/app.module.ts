@@ -14,6 +14,7 @@ import { PaymentsModule } from './modules/payments/payments.module';
 import { KdsModule } from './modules/kds/kds.module';
 import { InventoryModule } from './modules/inventory/inventory.module';
 import { DevicesModule } from './modules/devices/devices.module';
+import { SyncModule } from './modules/sync/sync.module';
 import { CorrelationIdMiddleware } from './common/middleware/correlation-id.middleware';
 import { RequestLoggingMiddleware } from './common/middleware/request-logging.middleware';
 import { ErrorFilter } from './common/filters/error.filter';
@@ -49,6 +50,7 @@ import { IdempotencyInterceptor } from './common/idempotency/idempotency.interce
     KdsModule,
     InventoryModule,
     DevicesModule,
+    SyncModule,
     IdempotencyModule,
   ],
   providers: [

@@ -1,10 +1,15 @@
+import { useEffect } from 'react'
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
 import { ErrorBoundary } from '@/components'
 import { useAuthStore } from '@/stores'
-import { LoginPage, DashboardPage, OrdersPage } from '@/routes'
+import { LoginPage, OrdersPage, PaymentPage } from '@/routes'
 
 function AuthGuard({ children }: { children: React.ReactNode }) {
-  const { isAuthenticated } = useAuthStore()
+  const { isAuthenticated, isLoading } = useAuthStore()
+
+  if (isLoading) {
+    return <div className="app-loading">Učitavanje…</div>
+  }
 
   if (!isAuthenticated) {
     return <Navigate to="/login" replace />
@@ -14,6 +19,12 @@ function AuthGuard({ children }: { children: React.ReactNode }) {
 }
 
 export function App() {
+  const checkAuth = useAuthStore((state) => state.checkAuth)
+
+  useEffect(() => {
+    void checkAuth()
+  }, [checkAuth])
+
   return (
     <ErrorBoundary>
       <BrowserRouter>
@@ -23,7 +34,7 @@ export function App() {
             path="/"
             element={
               <AuthGuard>
-                <DashboardPage />
+                <Navigate to="/orders" replace />
               </AuthGuard>
             }
           />
@@ -32,6 +43,14 @@ export function App() {
             element={
               <AuthGuard>
                 <OrdersPage />
+              </AuthGuard>
+            }
+          />
+          <Route
+            path="/payment"
+            element={
+              <AuthGuard>
+                <PaymentPage />
               </AuthGuard>
             }
           />
