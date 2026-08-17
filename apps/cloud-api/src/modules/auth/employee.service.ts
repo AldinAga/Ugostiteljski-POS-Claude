@@ -93,6 +93,21 @@ export class EmployeeService {
     return rows;
   }
 
+  async findByEmail(tenantId: string, email: string) {
+    const [employee] = await this.db
+      .select()
+      .from(schema.employees)
+      .where(and(eq(schema.employees.tenantId, tenantId), eq(schema.employees.email, email)))
+      .limit(1);
+    return employee;
+  }
+
+  async verifyPassword(tenantId: string, email: string, password: string): Promise<schema.Employee | null> {
+    const employee = await this.findByEmail(tenantId, email);
+    if (!employee || !employee.isActive || !employee.passwordHash) return null;
+    return this.passwordHasher.verify(password, employee.passwordHash) ? employee : null;
+  }
+
   async verifyPin(tenantId: string, employeeCode: string, pin: string): Promise<schema.Employee | null> {
     const employee = await this.findByCode(tenantId, employeeCode);
     if (!employee || !employee.isActive) return null;

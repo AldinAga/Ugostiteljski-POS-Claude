@@ -1,16 +1,27 @@
-import { Controller, Post, Get, HttpCode, HttpStatus } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, HttpStatus, Post, Req, UnauthorizedException } from '@nestjs/common';
 import { ApiTags, ApiOperation } from '@nestjs/swagger';
 import { SkipTenancy } from '../../common/guards';
+import { SkipAuth } from '../../common/guards/jwt-auth.decorator';
+import { EmployeeService } from './employee.service';
+import { AuthTokenService } from './auth-token.service';
+import { RbacService } from './rbac.service';
+import { LoginDto, RegisterDto } from './auth.dto';
 
 @ApiTags('auth')
 @Controller('auth')
 @SkipTenancy()
 export class AuthController {
+  constructor(
+    private readonly employeeService: EmployeeService,
+    private readonly authTokenService: AuthTokenService,
+    private readonly rbacService: RbacService,
+  ) {}
+
   @Post('register')
-  @ApiOperation({ summary: 'Placeholder - register a new user' })
+  @ApiOperation({ summary: 'Placeholder - tenant/employee onboarding not yet implemented' })
   @HttpCode(HttpStatus.CREATED)
-  register() {
-    // Skeleton: user registration not implemented yet
+  @SkipAuth()
+  register(@Body() _data: RegisterDto) {
     return {
       message: 'Registration endpoint placeholder',
       implemented: false,
@@ -18,23 +29,39 @@ export class AuthController {
   }
 
   @Post('login')
-  @ApiOperation({ summary: 'Placeholder - user login' })
+  @ApiOperation({ summary: 'Email + password login for web/admin users' })
   @HttpCode(HttpStatus.OK)
-  login() {
-    // Skeleton: authentication not implemented yet
+  @SkipAuth()
+  async login(@Body() body: LoginDto) {
+    const employee = await this.employeeService.verifyPassword(body.tenantId, body.email, body.password);
+    if (!employee) {
+      throw new UnauthorizedException('Invalid email or password');
+    }
+    const { token, expiresIn } = this.authTokenService.issueAccessToken(employee.id, employee.tenantId);
     return {
-      message: 'Login endpoint placeholder',
-      implemented: false,
+      accessToken: token,
+      expiresIn,
+      employee: {
+        id: employee.id,
+        firstName: employee.firstName,
+        lastName: employee.lastName,
+        email: employee.email,
+      },
     };
   }
 
   @Get('me')
-  @ApiOperation({ summary: 'Placeholder - current user' })
-  me() {
-    // Skeleton: auth not implemented yet
+  @ApiOperation({ summary: 'Current authenticated employee + effective permissions' })
+  async me(@Req() request: any) {
+    const employee = await this.employeeService.findById(request.employeeId);
+    const permissions = await this.rbacService.getEffectivePermissions(request.tenantId, request.employeeId);
     return {
-      message: 'Current user endpoint placeholder',
-      implemented: false,
+      id: employee.id,
+      firstName: employee.firstName,
+      lastName: employee.lastName,
+      email: employee.email,
+      tenantId: employee.tenantId,
+      permissions,
     };
   }
 }

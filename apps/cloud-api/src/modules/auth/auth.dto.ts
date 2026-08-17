@@ -31,6 +31,10 @@ export class RegisterDto {
 
 export class LoginDto {
   @ApiProperty()
+  @IsUUID()
+  tenantId!: string;
+
+  @ApiProperty()
   @IsString()
   @IsNotEmpty()
   email!: string;

@@ -1,12 +1,16 @@
 import { Controller, Get, Post, Put, Delete, Param, Body, Query, HttpCode, HttpStatus } from '@nestjs/common';
 import { EmployeeService } from './employee.service';
+import { AuthTokenService } from './auth-token.service';
 import { ApiTags, ApiOperation, ApiResponse } from '@nestjs/swagger';
 import { AssignRoleDto, CreateEmployeeDto, UpdateEmployeeDto, VerifyPinDto } from './auth.dto';
 
 @ApiTags('employees')
 @Controller('employees')
 export class EmployeeController {
-  constructor(private readonly employeeService: EmployeeService) {}
+  constructor(
+    private readonly employeeService: EmployeeService,
+    private readonly authTokenService: AuthTokenService,
+  ) {}
 
   @Post()
   @ApiOperation({ summary: 'Create an employee' })
@@ -62,13 +66,14 @@ export class EmployeeController {
   }
 
   @Post('verify-pin')
-  @ApiOperation({ summary: 'Verify employee PIN (login)' })
+  @ApiOperation({ summary: 'Verify employee PIN (POS login)' })
   @ApiResponse({ status: 200, description: 'PIN verification result' })
   async verifyPin(@Body() body: VerifyPinDto) {
     const employee = await this.employeeService.verifyPin(body.tenantId, body.employeeCode, body.pin);
     if (!employee) {
       return { verified: false };
     }
-    return { verified: true, employeeId: employee.id };
+    const { token, expiresIn } = this.authTokenService.issueAccessToken(employee.id, employee.tenantId);
+    return { verified: true, employeeId: employee.id, accessToken: token, expiresIn };
   }
 }
