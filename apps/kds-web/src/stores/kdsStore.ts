@@ -12,8 +12,15 @@ interface KDSState {
   locationId: string | null;
   /** Aktivne narudžbe na board-u. */
   orders: BoardOrder[];
-  /** WebSocket / polling veza aktivna. */
+  /** Board je "uživo" (poslednji sync uspio, WS ili polling — za UI indikator). */
   isConnected: boolean;
+  /**
+   * Stvarni WebSocket transport status (odvojeno od `isConnected`, koji
+   * pokriva i poll-fallback uspeh). Koristi ga useBoardSync da odluči
+   * kad ubrzati polling (WS pao) i kad ponovo poslati board:subscribe
+   * (WS se upravo (re)povezao).
+   */
+  wsConnected: boolean;
   /** Kada je board posljednji put sinkroniziran. */
   lastUpdatedAt: number | null;
   /** ID-jevi stavki koje su trenutno u bump-u (onemogući dvostruki tap). */
@@ -29,6 +36,7 @@ interface KDSState {
   }) => void;
   clearStation: () => void;
   setConnected: (connected: boolean) => void;
+  setWsConnected: (connected: boolean) => void;
   setError: (error: string | null) => void;
   /** Zamijeni cijeli board (poll / ws board:sync). */
   setBoard: (board: BoardResponse) => void;
@@ -43,6 +51,7 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
   locationId: null,
   orders: [],
   isConnected: false,
+  wsConnected: false,
   lastUpdatedAt: null,
   bumpingIds: [],
   error: null,
@@ -64,11 +73,14 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
       locationId: null,
       orders: [],
       isConnected: false,
+      wsConnected: false,
       lastUpdatedAt: null,
       bumpingIds: [],
     }),
 
   setConnected: (connected) => set({ isConnected: connected }),
+
+  setWsConnected: (connected) => set({ wsConnected: connected }),
 
   setError: (error) => set({ error }),
 

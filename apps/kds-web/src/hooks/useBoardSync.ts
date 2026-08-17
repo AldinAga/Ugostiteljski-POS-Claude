@@ -9,23 +9,33 @@ import { logger } from "@/utils/logger";
 import { playNewOrderSound, playAlertSound } from "@/utils/sound";
 import { BoardResponse } from "@/types/kds";
 
-const WS_URL = import.meta.env.VITE_WS_URL || "ws://localhost:3001/ws";
+// Real KdsGateway endpoint — shares cloud-api's HTTP port (see
+// apps/cloud-api/src/main.ts: app.useWebSocketAdapter(new WsAdapter(app)))
+// at path /ws/kds, instead of the old nonexistent standalone :3001/ws.
+const WS_URL = import.meta.env.VITE_WS_URL || "ws://localhost:3000/ws/kds";
+
+/** Polling cadence used while the WebSocket is down (fallback safety net kicks in fast). */
+const FALLBACK_POLL_INTERVAL_MS = 3000;
 
 /**
  * Sinkronizuje KDS board za trenutnu stanicu.
- * - WebSocket za live update (board:sync), kad je dostupan.
- * - Polling kao sigurnosna mreža i fallback kad WS nije spojen.
+ * - WebSocket (KdsGateway) je primarni kanal: šalje board:subscribe na
+ *   svaki connect/reconnect i dobija pun board:sync snapshot nazad (FAZA 3
+ *   §68-69 — reconnect nije samo ponovno otvaranje socket-a, klijent mora
+ *   dobiti autoritativan snapshot, ne osloniti se samo na propuštene delte).
+ * - REST polling je uvijek-prisutna sigurnosna mreža: dok je WS spojen radi
+ *   sporo (autoRefreshInterval) samo kao safety net; čim WS padne, ubrza se
+ *   na FALLBACK_POLL_INTERVAL_MS dok se veza ne vrati.
  * - Zvučni signal za pridošle narudžbe (ako je uključen u postavkama).
  */
 export function useBoardSync(): void {
   const stationId = useKDSStore((s) => s.stationId);
   const locationId = useKDSStore((s) => s.locationId);
+  const wsConnected = useKDSStore((s) => s.wsConnected);
   const setBoard = useKDSStore((s) => s.setBoard);
   const setError = useKDSStore((s) => s.setError);
   const autoRefreshInterval = useSettingsStore((s) => s.autoRefreshInterval);
   const soundEnabled = useSettingsStore((s) => s.soundEnabled);
-
-  useWebSocket({ url: WS_URL });
 
   const active = !!stationId && !!locationId;
   const stationIdRef = useRef(stationId);
@@ -52,10 +62,32 @@ export function useBoardSync(): void {
     }
   }, []);
 
-  // Polling fallback + sigurnosna mreža.
+  const subscribeToStation = useCallback((send: (type: string, payload?: unknown) => boolean) => {
+    const sid = stationIdRef.current;
+    const lid = locationIdRef.current;
+    if (!sid || !lid) return;
+    send(WS_MESSAGE_TYPES.BOARD_SUBSCRIBE, { locationId: lid, stationId: sid });
+  }, []);
+
+  const { send } = useWebSocket({
+    url: WS_URL,
+    // Fires on every open, including reconnects, so a client that missed
+    // events while disconnected always recovers via a fresh full snapshot
+    // rather than trusting stale local state.
+    onOpen: () => subscribeToStation(send),
+  });
+
+  // Station/location changed while already connected → (re)subscribe to
+  // the new station instead of waiting for the next reconnect.
+  useEffect(() => {
+    if (active && wsConnected) subscribeToStation(send);
+  }, [active, wsConnected, stationId, locationId, subscribeToStation, send]);
+
+  // Polling: slow safety net while WS is up, fast fallback while it's down.
+  const pollInterval = !active ? null : wsConnected ? autoRefreshInterval : FALLBACK_POLL_INTERVAL_MS;
   useInterval(() => {
     if (active) void fetchBoard();
-  }, active ? autoRefreshInterval : null);
+  }, pollInterval);
 
   // Inicijalno učitavanje pri promjeni stanice.
   useEffect(() => {
