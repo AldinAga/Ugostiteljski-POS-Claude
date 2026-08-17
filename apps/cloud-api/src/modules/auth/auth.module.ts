@@ -8,6 +8,7 @@ import { RbacService } from './rbac.service';
 import { RoleController } from './role.controller';
 import { EmployeeController } from './employee.controller';
 import { PermissionGuard } from '../../common/guards/permission.guard';
+import { PasswordHasherService } from '../../common/security/password-hasher.service';
 
 @Module({
   imports: [ConfigModule],
@@ -18,6 +19,7 @@ import { PermissionGuard } from '../../common/guards/permission.guard';
     EmployeeService,
     RbacService,
     PermissionGuard,
+    PasswordHasherService,
   ],
   controllers: [AuthController, RoleController, EmployeeController],
   exports: [
@@ -26,6 +28,7 @@ import { PermissionGuard } from '../../common/guards/permission.guard';
     EmployeeService,
     RbacService,
     PermissionGuard,
+    PasswordHasherService,
   ],
 })
 export class AuthModule {}

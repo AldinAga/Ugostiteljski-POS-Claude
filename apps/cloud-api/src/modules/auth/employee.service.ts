@@ -2,13 +2,17 @@ import { Injectable, Inject } from '@nestjs/common';
 import * as schema from '../../database/schema';
 import { eq, and, desc } from 'drizzle-orm';
 import * as crypto from 'node:crypto';
+import { PasswordHasherService } from '../../common/security/password-hasher.service';
 
 @Injectable()
 export class EmployeeService {
-  constructor(@Inject('DRIZZLE_DB') private db: any) {}
+  constructor(
+    @Inject('DRIZZLE_DB') private db: any,
+    private readonly passwordHasher: PasswordHasherService,
+  ) {}
 
   async create(data: { tenantId: string; locationId?: string; email?: string; firstName: string; lastName: string; phone?: string; employeeCode: string; pin: string; userId?: string }) {
-    const pinHash = this.hashPin(data.pin);
+    const pinHash = this.passwordHasher.hash(data.pin);
 
     const [employee] = await this.db
       .insert(schema.employees)
@@ -92,20 +96,7 @@ export class EmployeeService {
   async verifyPin(tenantId: string, employeeCode: string, pin: string): Promise<schema.Employee | null> {
     const employee = await this.findByCode(tenantId, employeeCode);
     if (!employee || !employee.isActive) return null;
-    const providedHash = this.hashPin(pin);
-    return providedHash === employee.pinHash ? employee : null;
-  }
-
-  private hashPin(pin: string): string {
-    // Simple PBKDF2 - in production use bcrypt/argon2 via a dedicated service
-    const salt = crypto.randomBytes(16).toString('hex');
-    const hash = crypto.pbkdf2Sync(pin, salt, 100000, 64, 'sha512').toString('hex');
-    return `${salt}:${hash}`;
-  }
-
-  private verifyPinHash(pin: string, storedHash: string): boolean {
-    const [salt, hash] = storedHash.split(':');
-    const testHash = crypto.pbkdf2Sync(pin, salt, 100000, 64, 'sha512').toString('hex');
-    return testHash === hash;
+    if (!employee.pinHash) return null;
+    return this.passwordHasher.verify(pin, employee.pinHash) ? employee : null;
   }
 }
