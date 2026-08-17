@@ -1342,6 +1342,75 @@ export type NewStockCountLine = typeof stockCountLines.$inferInsert;
 export type ProductIngredient = typeof productIngredients.$inferSelect;
 export type NewProductIngredient = typeof productIngredients.$inferInsert;
 
+// ----------------------------------------------------------------------------
+// Phase 1 — Device Registry (pairing / registration / revoke)
+// ----------------------------------------------------------------------------
+
+export const deviceTypeEnum = pgEnum('device_type', [
+  'pos', 'kds', 'site_gateway', 'backoffice_terminal', 'print_agent', 'owner_mobile',
+]);
+export const deviceStatusEnum = pgEnum('device_status', ['active', 'revoked']);
+
+export const devices = pgTable('devices', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id').notNull().references(() => tenants.id, { onDelete: 'cascade' }),
+  locationId: uuid('location_id').references(() => locations.id, { onDelete: 'set null' }),
+  deviceType: deviceTypeEnum('device_type').notNull(),
+  name: varchar('name', { length: 150 }).notNull(),
+  platform: varchar('platform', { length: 100 }),
+  appVersion: varchar('app_version', { length: 50 }),
+  stationId: varchar('station_id', { length: 100 }),
+  // SHA-256 hex digest of the device credential issued at pairing time (lookup hash,
+  // not a password hash — see docs/superpowers/specs/2026-08-17-device-registry-design.md §3).
+  credentialHash: varchar('credential_hash', { length: 128 }).notNull(),
+  status: deviceStatusEnum('status').notNull().default('active'),
+  lastSeenAt: timestamp('last_seen_at', { withTimezone: true }),
+  registeredAt: timestamp('registered_at', { withTimezone: true }).notNull().defaultNow(),
+  revokedAt: timestamp('revoked_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => ({
+  tenantIdx: index('devices_tenant_idx').on(table.tenantId),
+  locationIdx: index('devices_location_idx').on(table.locationId),
+  statusIdx: index('devices_status_idx').on(table.tenantId, table.status),
+}));
+
+export const devicePairingCodes = pgTable('device_pairing_codes', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id').notNull().references(() => tenants.id, { onDelete: 'cascade' }),
+  locationId: uuid('location_id').references(() => locations.id, { onDelete: 'set null' }),
+  deviceType: deviceTypeEnum('device_type').notNull(),
+  // SHA-256 hex digest of the plaintext one-time pairing code.
+  codeHash: varchar('code_hash', { length: 64 }).notNull(),
+  createdByEmployeeId: uuid('created_by_employee_id').references(() => employees.id, { onDelete: 'set null' }),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+  redeemedAt: timestamp('redeemed_at', { withTimezone: true }),
+  redeemedDeviceId: uuid('redeemed_device_id').references(() => devices.id, { onDelete: 'set null' }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => ({
+  tenantIdx: index('device_pairing_codes_tenant_idx').on(table.tenantId),
+  codeHashIdx: uniqueIndex('device_pairing_codes_code_hash_idx').on(table.codeHash),
+  expiresIdx: index('device_pairing_codes_expires_idx').on(table.expiresAt),
+}));
+
+export const deviceRelations = relations(devices, ({ one, many }) => ({
+  tenant: one(tenants, { fields: [devices.tenantId], references: [tenants.id] }),
+  location: one(locations, { fields: [devices.locationId], references: [locations.id] }),
+  pairingCodes: many(devicePairingCodes),
+}));
+
+export const devicePairingCodeRelations = relations(devicePairingCodes, ({ one }) => ({
+  tenant: one(tenants, { fields: [devicePairingCodes.tenantId], references: [tenants.id] }),
+  location: one(locations, { fields: [devicePairingCodes.locationId], references: [locations.id] }),
+  createdByEmployee: one(employees, { fields: [devicePairingCodes.createdByEmployeeId], references: [employees.id] }),
+  redeemedDevice: one(devices, { fields: [devicePairingCodes.redeemedDeviceId], references: [devices.id] }),
+}));
+
+export type Device = typeof devices.$inferSelect;
+export type NewDevice = typeof devices.$inferInsert;
+export type DevicePairingCode = typeof devicePairingCodes.$inferSelect;
+export type NewDevicePairingCode = typeof devicePairingCodes.$inferInsert;
+
 export const schema = {
   tenants,
   legalEntities,
@@ -1463,6 +1532,12 @@ export const schema = {
   stockCountLineRelations,
   productIngredientRelations,
   idempotencyKeys,
+  devices,
+  devicePairingCodes,
+  deviceTypeEnum,
+  deviceStatusEnum,
+  deviceRelations,
+  devicePairingCodeRelations,
 };
 
 export type Schema = typeof schema;

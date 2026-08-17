@@ -43,6 +43,13 @@
       "when": 1786934666632,
       "tag": "0005_condemned_the_watchers",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1786948831812,
+      "tag": "0006_unusual_miracleman",
+      "breakpoints": true
     }
   ]
 }

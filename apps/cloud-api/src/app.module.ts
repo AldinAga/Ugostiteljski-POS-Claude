@@ -13,12 +13,14 @@ import { OrdersModule } from './modules/orders/orders.module';
 import { PaymentsModule } from './modules/payments/payments.module';
 import { KdsModule } from './modules/kds/kds.module';
 import { InventoryModule } from './modules/inventory/inventory.module';
+import { DevicesModule } from './modules/devices/devices.module';
 import { CorrelationIdMiddleware } from './common/middleware/correlation-id.middleware';
 import { RequestLoggingMiddleware } from './common/middleware/request-logging.middleware';
 import { ErrorFilter } from './common/filters/error.filter';
 import { TenancyGuard } from './common/guards/tenancy.guard';
 import { JwtAuthGuard } from './common/guards/jwt-auth.guard';
 import { PermissionGuard } from './common/guards/permission.guard';
+import { ModuleGuard } from './common/guards/module.guard';
 import { SubscriptionSnapshotGuard } from './modules/subscription/subscription.guard';
 import { IdempotencyModule } from './common/idempotency/idempotency.module';
 import { IdempotencyInterceptor } from './common/idempotency/idempotency.interceptor';
@@ -46,6 +48,7 @@ import { IdempotencyInterceptor } from './common/idempotency/idempotency.interce
     PaymentsModule,
     KdsModule,
     InventoryModule,
+    DevicesModule,
     IdempotencyModule,
   ],
   providers: [
@@ -68,6 +71,12 @@ import { IdempotencyInterceptor } from './common/idempotency/idempotency.interce
     {
       provide: APP_GUARD,
       useClass: SubscriptionSnapshotGuard,
+    },
+    // Global module-entitlement guard, between SubscriptionSnapshotGuard and
+    // PermissionGuard. No-op unless a route/controller has @RequireModule().
+    {
+      provide: APP_GUARD,
+      useClass: ModuleGuard,
     },
     // Global RBAC permission guard
     {
