@@ -1,8 +1,10 @@
 import axios, { AxiosInstance, AxiosError, InternalAxiosRequestConfig } from "axios";
 import { useAuthStore } from "@/stores/authStore";
 
+// cloud-api runs on port 3000 with a global "/api/v1" prefix (see
+// apps/cloud-api/src/main.ts) — not a separate service on 3001.
 const baseURL =
-  import.meta.env.VITE_API_BASE_URL || "http://localhost:3001";
+  import.meta.env.VITE_API_BASE_URL || "http://localhost:3000/api/v1";
 const timeout = Number(import.meta.env.VITE_API_TIMEOUT) || 10000;
 
 const client: AxiosInstance = axios.create({
