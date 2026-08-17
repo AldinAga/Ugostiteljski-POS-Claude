@@ -32,6 +32,7 @@ import { IdempotencyInterceptor } from './idempotency.interceptor';
 import { IdempotencyService } from './idempotency.service';
 import { Idempotent } from './idempotency.decorator';
 import * as schema from '../../database/schema';
+import { MetricsService } from '../../modules/metrics/metrics.service';
 
 type Row = Record<string, any>;
 
@@ -180,6 +181,7 @@ describe('Idempotency — IdempotencyInterceptor (e2e proof)', () => {
         Reflector,
         { provide: 'DRIZZLE_DB', useValue: store },
         IdempotencyService,
+        MetricsService,
         { provide: APP_GUARD, useClass: TenancyGuard },
         { provide: APP_INTERCEPTOR, useClass: IdempotencyInterceptor },
       ],

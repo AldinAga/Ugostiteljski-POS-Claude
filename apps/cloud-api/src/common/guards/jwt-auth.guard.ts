@@ -2,6 +2,7 @@ import { Injectable, CanActivate, ExecutionContext, UnauthorizedException } from
 import { Reflector } from '@nestjs/core';
 import { SKIP_AUTH_KEY } from './jwt-auth.decorator';
 import { AuthTokenService } from '../../modules/auth/auth-token.service';
+import { MetricsService } from '../../modules/metrics/metrics.service';
 
 /**
  * Global JWT auth guard.
@@ -18,6 +19,7 @@ export class JwtAuthGuard implements CanActivate {
   constructor(
     private readonly reflector: Reflector,
     private readonly authTokenService: AuthTokenService,
+    private readonly metricsService: MetricsService,
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
@@ -30,16 +32,19 @@ export class JwtAuthGuard implements CanActivate {
     const request = context.switchToHttp().getRequest();
     const authHeader: string | undefined = request.headers?.authorization;
     if (!authHeader?.startsWith('Bearer ')) {
+      this.metricsService.recordAuthFailure('jwt', 'missing_header');
       throw new UnauthorizedException('Missing Authorization header');
     }
 
     const token = authHeader.slice('Bearer '.length);
     const decoded = this.authTokenService.verifyAccessToken(token);
     if (!decoded) {
+      this.metricsService.recordAuthFailure('jwt', 'invalid_token');
       throw new UnauthorizedException('Invalid or expired token');
     }
 
     if (request.tenantId && decoded.tenantId !== request.tenantId) {
+      this.metricsService.recordAuthFailure('jwt', 'tenant_mismatch');
       throw new UnauthorizedException('Token tenant does not match request tenant context');
     }
 

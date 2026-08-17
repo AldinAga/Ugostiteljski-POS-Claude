@@ -4,12 +4,14 @@ import { Observable, from, of } from 'rxjs';
 import { switchMap } from 'rxjs/operators';
 import { IdempotencyService } from './idempotency.service';
 import { IDEMPOTENT_KEY, IDEMPOTENT_COMMAND_TYPE_KEY } from './idempotency.decorator';
+import { MetricsService } from '../../modules/metrics/metrics.service';
 
 @Injectable()
 export class IdempotencyInterceptor implements NestInterceptor {
   constructor(
     private readonly reflector: Reflector,
     private readonly idempotencyService: IdempotencyService,
+    private readonly metricsService: MetricsService,
   ) {}
 
   intercept(context: ExecutionContext, next: CallHandler): Observable<any> {
@@ -29,6 +31,10 @@ export class IdempotencyInterceptor implements NestInterceptor {
     return from(this.idempotencyService.checkAndReserve(tenantId, idempotencyKey, commandType, requestHash)).pipe(
       switchMap((result) => {
         if (result.cached) {
+          // Client retried a request with the same Idempotency-Key —
+          // operationally useful signal (retry storms, flaky clients,
+          // double-click UI bugs).
+          this.metricsService.recordIdempotencyReplay(commandType);
           return of(result.cached.body);
         }
         return next.handle().pipe(

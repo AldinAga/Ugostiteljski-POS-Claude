@@ -25,6 +25,7 @@ import * as http from 'http';
 import { JwtAuthGuard } from './jwt-auth.guard';
 import { RequirePermission } from './permissions.decorator';
 import { AuthTokenService } from '../../modules/auth/auth-token.service';
+import { MetricsService } from '../../modules/metrics/metrics.service';
 import { PermissionGuard } from './permission.guard';
 import { RbacService } from '../../modules/auth/rbac.service';
 
@@ -82,6 +83,7 @@ describe('RBAC enforcement — JwtAuthGuard + PermissionGuard (e2e proof)', () =
         Reflector,
         { provide: JwtService, useValue: new JwtService({ secret: 'test-secret-do-not-use-in-prod' }) },
         AuthTokenService,
+        MetricsService,
         { provide: RbacService, useValue: { canAccess: canAccessMock } },
         { provide: APP_GUARD, useClass: JwtAuthGuard },
         { provide: APP_GUARD, useClass: PermissionGuard },

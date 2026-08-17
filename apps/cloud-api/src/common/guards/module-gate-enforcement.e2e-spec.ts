@@ -31,6 +31,7 @@ import { SkipAuth } from './jwt-auth.decorator';
 import { RequireModule } from './module.decorator';
 import { ModuleGuard } from './module.guard';
 import { AuthTokenService } from '../../modules/auth/auth-token.service';
+import { MetricsService } from '../../modules/metrics/metrics.service';
 
 /**
  * Stand-in for SubscriptionSnapshotGuard: attaches a fixed
@@ -143,6 +144,7 @@ describe('Module-entitlement enforcement — ModuleGuard (e2e proof)', () => {
         Reflector,
         { provide: JwtService, useValue: new JwtService({ secret: 'test-secret-do-not-use-in-prod' }) },
         AuthTokenService,
+        MetricsService,
         { provide: APP_GUARD, useClass: JwtAuthGuard },
         { provide: APP_GUARD, useClass: FakeSnapshotAttachGuard },
         { provide: APP_GUARD, useClass: ModuleGuard },

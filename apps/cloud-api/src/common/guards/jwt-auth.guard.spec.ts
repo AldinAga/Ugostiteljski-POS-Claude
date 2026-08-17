@@ -2,6 +2,7 @@ import { ExecutionContext, UnauthorizedException } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { JwtAuthGuard } from './jwt-auth.guard';
 import { AuthTokenService } from '../../modules/auth/auth-token.service';
+import { MetricsService } from '../../modules/metrics/metrics.service';
 
 function mockContext(request: any, skipAuth = false): ExecutionContext {
   return {
@@ -14,12 +15,14 @@ function mockContext(request: any, skipAuth = false): ExecutionContext {
 describe('JwtAuthGuard', () => {
   let tokenService: jest.Mocked<AuthTokenService>;
   let reflector: Reflector;
+  let metricsService: jest.Mocked<MetricsService>;
   let guard: JwtAuthGuard;
 
   beforeEach(() => {
     tokenService = { verifyAccessToken: jest.fn() } as any;
     reflector = new Reflector();
-    guard = new JwtAuthGuard(reflector, tokenService);
+    metricsService = { recordAuthFailure: jest.fn() } as any;
+    guard = new JwtAuthGuard(reflector, tokenService, metricsService);
   });
 
   it('allows a request with a valid token and matching tenantId', async () => {

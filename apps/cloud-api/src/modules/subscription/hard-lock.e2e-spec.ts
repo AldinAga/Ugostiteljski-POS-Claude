@@ -23,6 +23,7 @@ import { SkipAuth } from '../../common/guards/jwt-auth.decorator';
 import { AuthTokenService } from '../auth/auth-token.service';
 import { SubscriptionSnapshotGuard } from './subscription.guard';
 import { EntitlementService } from './entitlement.service';
+import { MetricsService } from '../metrics/metrics.service';
 
 @Controller()
 class HardLockTestController {
@@ -86,6 +87,7 @@ describe('SubscriptionSnapshotGuard — hard-lock (e2e proof)', () => {
         Reflector,
         { provide: JwtService, useValue: new JwtService({ secret: 'test-secret-do-not-use-in-prod' }) },
         AuthTokenService,
+        MetricsService,
         {
           provide: EntitlementService,
           useValue: { getActiveSnapshotForTenant: getActiveSnapshotMock, verifySnapshot: verifySnapshotMock },
