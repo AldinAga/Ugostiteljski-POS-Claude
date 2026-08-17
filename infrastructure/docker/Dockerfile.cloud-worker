@@ -1,0 +1,97 @@
+# ═══════════════════════════════════════════════════════════════════════════
+# cloud-worker — pnpm workspace aware multi-stage build
+#
+# IMPORTANT: This is a pnpm-workspace monorepo. apps/cloud-worker depends on
+# workspace packages (@pos/contracts, @pos/event-contracts, @pos/logging,
+# @pos/config) that only resolve via pnpm's workspace linking — they do not
+# exist on any registry. The build context therefore MUST be the REPO ROOT,
+# not apps/cloud-worker. Build it like this from the repo root:
+#
+#   docker build -f infrastructure/docker/Dockerfile.cloud-worker -t pos-cloud-worker .
+#
+# Building with apps/cloud-worker as the context (e.g. `docker build .` from
+# inside that directory) will fail because packages/* would not be visible.
+#
+# cloud-worker is a BullMQ background job processor with no primary HTTP
+# API, but it does start a small health/readiness HTTP server (see
+# apps/cloud-worker/src/health/index.ts, exposing GET /healthz and
+# GET /readyz on HEALTH_PORT, default 8081) — so a HEALTHCHECK below is
+# meaningful, unlike a truly HTTP-less worker.
+# ═══════════════════════════════════════════════════════════════════════════
+
+# ─── Base Stage: pnpm toolchain, pinned to the version in package.json ─────
+FROM node:20-alpine AS base
+RUN corepack enable && corepack prepare pnpm@9.6.0 --activate
+ENV PNPM_HOME="/pnpm"
+ENV PATH="$PNPM_HOME:$PATH"
+RUN pnpm config set store-dir /pnpm/store
+
+# ─── Fetch Stage ────────────────────────────────────────────────────────────
+# `pnpm fetch` only needs the lockfile to populate the content-addressable
+# store. Doing this in its own layer, keyed only on pnpm-lock.yaml, means
+# dependency downloads are cached across builds even when application source
+# changes (the recommended pnpm Docker pattern).
+FROM base AS fetch
+WORKDIR /app
+COPY pnpm-lock.yaml ./
+RUN pnpm fetch
+
+# ─── Build Stage ────────────────────────────────────────────────────────────
+FROM base AS build
+WORKDIR /app
+
+# Reuse the pnpm store populated by the fetch stage.
+COPY --from=fetch /pnpm/store /pnpm/store
+
+# Copy the whole monorepo (workspace packages live outside apps/cloud-worker).
+COPY . .
+
+# The build context may contain host-side node_modules/dist/coverage output
+# (this repo's own .dockerignore lives at infrastructure/docker/.dockerignore,
+# which only applies when the build context is that directory — it has no
+# effect now that the context is the repo root). Strip any such stale,
+# host-platform artifacts before installing so pnpm starts from a clean slate.
+RUN rm -rf node_modules .git \
+    apps/*/node_modules apps/*/dist apps/*/coverage \
+    packages/*/node_modules packages/*/dist \
+    infrastructure/*/node_modules
+
+RUN pnpm install --offline --frozen-lockfile
+
+# Build @pos/contracts, @pos/event-contracts, @pos/logging, @pos/config
+# first, then cloud-worker itself — pnpm's "<pkg>..." filter selects the
+# package plus every workspace package it depends on, in topological order.
+RUN pnpm --filter "@pos/cloud-worker..." run build
+
+# Produce a pruned, standalone production bundle. `pnpm deploy` resolves
+# workspace:* dependencies into real files (no symlinks), so the result can
+# be copied into a clean image without needing pnpm or the workspace at all.
+RUN pnpm --filter @pos/cloud-worker --prod deploy /out
+
+# ─── Production Stage ────────────────────────────────────────────────────
+FROM node:20-alpine AS production
+
+# Security: non-root user
+RUN addgroup -g 1001 -S ugpos && \
+    adduser -S ugpos -u 1001 -G ugpos
+
+WORKDIR /app
+
+# Copy the deployed, pruned bundle (dist + prod node_modules + package.json).
+COPY --from=build /out/dist ./dist
+COPY --from=build /out/node_modules ./node_modules
+COPY --from=build /out/package.json ./
+
+# Health check — see apps/cloud-worker/src/health/index.ts (GET /healthz).
+# HEALTH_PORT must match EXPOSE/ENV below if overridden at runtime.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+  CMD wget -qO- http://localhost:8081/healthz || exit 1
+
+USER ugpos
+
+EXPOSE 8081
+
+ENV NODE_ENV=production
+ENV HEALTH_PORT=8081
+
+CMD ["node", "dist/index.js"]

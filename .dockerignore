@@ -1,0 +1,60 @@
+# ─── Root .dockerignore ────────────────────────────────────────────────────
+# Applies to every `docker build -f infrastructure/docker/Dockerfile.X .`
+# invocation run from the REPO ROOT (all Dockerfiles under
+# infrastructure/docker/ require repo-root build context because of pnpm
+# workspace dependencies). Without this file, the build context sent to the
+# Docker daemon would include every app's committed node_modules/dist/.next/
+# .turbo output, which is huge and platform-specific (Windows dev machine).
+#
+# Note: the Dockerfiles ALSO run an explicit `rm -rf node_modules apps/*/
+# node_modules apps/*/dist ...` after `COPY . .`, as defensive belt-and-
+# braces cleanup in case this file is ever missing/misconfigured or a build
+# tool is invoked with a different/overridden dockerignore path. With this
+# file present, that rm -rf is effectively a no-op (nothing to remove) but
+# still cheap insurance.
+
+# Dependencies (reinstalled inside the image via pnpm)
+**/node_modules
+
+# Build output (regenerated inside the image)
+**/dist
+**/.next
+**/out
+**/build
+**/.turbo
+**/*.tsbuildinfo
+
+# Local dev databases / tooling
+apps/cloud-api/.pgportable
+
+# Environment and secrets
+.env
+.env.*
+!.env.example
+!**/.env.example
+
+# IDE
+.vscode
+.idea
+*.swp
+*.swo
+
+# Git
+.git
+.gitignore
+
+# Testing
+coverage
+.nyc_output
+**/*.test.*
+**/*.spec.*
+**/__tests__
+
+# Documentation
+*.md
+**/*.md
+LICENSE
+
+# OS files
+.DS_Store
+Thumbs.db

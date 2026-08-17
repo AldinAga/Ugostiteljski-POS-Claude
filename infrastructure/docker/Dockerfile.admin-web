@@ -1,0 +1,116 @@
+# ═══════════════════════════════════════════════════════════════════════════
+# admin-web — pnpm workspace aware multi-stage build (Next.js 14, standalone)
+#
+# IMPORTANT: This is a pnpm-workspace monorepo. apps/admin-web depends on
+# workspace packages (@pos/api-client, @pos/contracts, @pos/logging,
+# @pos/ui-web, and transitively @pos/money via @pos/ui-web) that only
+# resolve via pnpm's workspace linking. The build context therefore MUST be
+# the REPO ROOT, not apps/admin-web. Build it like this from the repo root:
+#
+#   docker build -f infrastructure/docker/Dockerfile.admin-web \
+#     --build-arg NEXT_PUBLIC_API_URL=https://api.example.com/api/v1 \
+#     -t pos-admin-web .
+#
+# Building with apps/admin-web as the context will fail because packages/*
+# would not be visible.
+#
+# IMPORTANT — Next.js inlines every NEXT_PUBLIC_* variable into the client
+# bundle at BUILD time, not at container runtime (see
+# infrastructure/docker/docker-compose.yml's admin-web service, which passes
+# NEXT_PUBLIC_API_URL as a build `arg`, not a runtime `environment` var). A
+# single image therefore cannot serve two environments with different API
+# URLs — build a separate image per environment. Runtime-only secrets
+# (AUTH_SECRET) are read from process.env at container start and can be
+# passed normally with `docker run -e`.
+#
+# apps/admin-web/next.config.js was updated to set `output: 'standalone'`
+# (required for this Dockerfile pattern; wasn't previously configured).
+# ═══════════════════════════════════════════════════════════════════════════
+
+# ─── Base Stage: pnpm toolchain, pinned to the version in package.json ─────
+FROM node:20-alpine AS base
+RUN corepack enable && corepack prepare pnpm@9.6.0 --activate
+ENV PNPM_HOME="/pnpm"
+ENV PATH="$PNPM_HOME:$PATH"
+RUN pnpm config set store-dir /pnpm/store
+
+# ─── Fetch Stage ────────────────────────────────────────────────────────────
+FROM base AS fetch
+WORKDIR /app
+COPY pnpm-lock.yaml ./
+RUN pnpm fetch
+
+# ─── Build Stage ────────────────────────────────────────────────────────────
+FROM base AS build
+WORKDIR /app
+
+COPY --from=fetch /pnpm/store /pnpm/store
+COPY . .
+
+# Strip host-side stale artifacts — see Dockerfile.cloud-api for why this is
+# necessary (infrastructure/docker/.dockerignore doesn't apply from a
+# repo-root build context).
+RUN rm -rf node_modules .git \
+    apps/*/node_modules apps/*/dist apps/*/coverage \
+    packages/*/node_modules packages/*/dist \
+    infrastructure/*/node_modules
+
+RUN pnpm install --offline --frozen-lockfile
+
+# NEXT_PUBLIC_* are inlined into the client bundle at build time.
+ARG NEXT_PUBLIC_API_URL
+ARG NEXT_PUBLIC_APP_NAME="Ugostiteljski POS - Admin"
+ARG NEXT_PUBLIC_AUTH_PROVIDER=local
+ARG NEXT_PUBLIC_ENABLE_ANALYTICS=false
+ARG NEXT_PUBLIC_ENABLE_MULTI_TENANT=true
+ENV NEXT_PUBLIC_API_URL=${NEXT_PUBLIC_API_URL} \
+    NEXT_PUBLIC_APP_NAME=${NEXT_PUBLIC_APP_NAME} \
+    NEXT_PUBLIC_AUTH_PROVIDER=${NEXT_PUBLIC_AUTH_PROVIDER} \
+    NEXT_PUBLIC_ENABLE_ANALYTICS=${NEXT_PUBLIC_ENABLE_ANALYTICS} \
+    NEXT_PUBLIC_ENABLE_MULTI_TENANT=${NEXT_PUBLIC_ENABLE_MULTI_TENANT} \
+    NEXT_TELEMETRY_DISABLED=1
+
+# Build @pos/api-client, @pos/contracts, @pos/logging, @pos/money,
+# @pos/ui-web first, then admin-web itself (topological "<pkg>..." filter),
+# producing apps/admin-web/.next/standalone + .next/static.
+RUN pnpm --filter "@pos/admin-web..." run build
+
+# apps/admin-web has no public/ directory today; ensure one exists so the
+# COPY in the production stage below never fails (Docker COPY errors on a
+# missing source path).
+RUN mkdir -p apps/admin-web/public
+
+# ─── Production Stage ───────────────────────────────────────────────────────
+FROM node:20-alpine AS production
+
+RUN addgroup -g 1001 -S ugpos && \
+    adduser -S ugpos -u 1001 -G ugpos
+
+WORKDIR /app
+
+# Next's standalone output mirrors the monorepo's relative path structure
+# (it traces from the workspace root because that's where pnpm-lock.yaml
+# lives), so server.js ends up at ./apps/admin-web/server.js rather than
+# ./server.js. .next/static and public/ are NOT included in the standalone
+# trace and must be copied in separately. This is the documented pattern
+# for Next.js standalone output in a monorepo:
+# https://nextjs.org/docs/app/api-reference/config/next-config-js/output
+COPY --from=build --chown=ugpos:ugpos /app/apps/admin-web/.next/standalone ./
+COPY --from=build --chown=ugpos:ugpos /app/apps/admin-web/.next/static ./apps/admin-web/.next/static
+COPY --from=build --chown=ugpos:ugpos /app/apps/admin-web/public ./apps/admin-web/public
+
+USER ugpos
+
+ENV NODE_ENV=production
+ENV NEXT_TELEMETRY_DISABLED=1
+ENV PORT=3000
+ENV HOSTNAME=0.0.0.0
+
+EXPOSE 3000
+
+# No dedicated /api/health route exists yet; "/" redirects to /dashboard
+# (see apps/admin-web/app/page.tsx) and returns 200/30x either way.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
+  CMD wget -qO- http://localhost:3000/ || exit 1
+
+CMD ["node", "apps/admin-web/server.js"]
