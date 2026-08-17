@@ -62,3 +62,8 @@ secrets/
 
 # Generated files
 **/generated/
+
+# Local portable Postgres used for manual smoke testing
+apps/cloud-api/.pgportable/
+apps/cloud-api/pg-portable.zip
+apps/cloud-api/.env.local
