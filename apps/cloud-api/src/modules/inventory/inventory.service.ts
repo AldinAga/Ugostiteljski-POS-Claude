@@ -75,8 +75,12 @@ export class InventoryService {
     const [row] = await this.db
       .select()
       .from(schema.unitsOfMeasure)
-      .where(eq(schema.unitsOfMeasure.id, id))
-      .where(eq(schema.unitsOfMeasure.tenantId, tenantId));
+      .where(
+        and(
+          eq(schema.unitsOfMeasure.id, id),
+          eq(schema.unitsOfMeasure.tenantId, tenantId)
+        )
+      );
     if (!row) {
       throw new NotFoundException('Unit of measure not found');
     }
@@ -254,7 +258,7 @@ export class InventoryService {
           name: data.name,
           code: data.code,
           contactEmail: data.contactEmail,
-          phone: data.phone,
+          contactPhone: data.phone,
           address: data.address,
         })
         .returning();
@@ -490,8 +494,12 @@ export class InventoryService {
     const [product] = await this.db
       .select()
       .from(schema.inventoryProducts)
-      .where(eq(schema.inventoryProducts.id, inventoryProductId))
-      .where(eq(schema.inventoryProducts.tenantId, tenantId));
+      .where(
+        and(
+          eq(schema.inventoryProducts.id, inventoryProductId),
+          eq(schema.inventoryProducts.tenantId, tenantId)
+        )
+      );
     if (!product) {
       throw new NotFoundException('Inventory product not found');
     }
@@ -536,8 +544,12 @@ export class InventoryService {
     const [product] = await this.db
       .select()
       .from(schema.inventoryProducts)
-      .where(eq(schema.inventoryProducts.id, data.inventoryProductId))
-      .where(eq(schema.inventoryProducts.tenantId, data.tenantId));
+      .where(
+        and(
+          eq(schema.inventoryProducts.id, data.inventoryProductId),
+          eq(schema.inventoryProducts.tenantId, data.tenantId)
+        )
+      );
     if (!product) {
       throw new NotFoundException('Inventory product not found');
     }
@@ -569,8 +581,12 @@ export class InventoryService {
     const [product] = await this.db
       .select()
       .from(schema.inventoryProducts)
-      .where(eq(schema.inventoryProducts.id, data.inventoryProductId))
-      .where(eq(schema.inventoryProducts.tenantId, data.tenantId));
+      .where(
+        and(
+          eq(schema.inventoryProducts.id, data.inventoryProductId),
+          eq(schema.inventoryProducts.tenantId, data.tenantId)
+        )
+      );
     if (!product) {
       throw new NotFoundException('Inventory product not found');
     }
@@ -666,10 +682,12 @@ export class InventoryService {
           tenantId: data.tenantId,
           productId: data.productId,
           inventoryProductId: ingredient.ingredientId,
-          quantity: ingredient.quantity,
+          quantityPerUnit: ingredient.quantity,
         })
-        .onConflictUpdate()
-        .onConflictTarget([schema.productIngredients.productId, schema.productIngredients.inventoryProductId]);
+        .onConflictDoUpdate({
+          target: [schema.productIngredients.productId, schema.productIngredients.inventoryProductId],
+          set: { quantityPerUnit: ingredient.quantity },
+        });
     }
 
     return { success: true, updated: data.ingredients.length };

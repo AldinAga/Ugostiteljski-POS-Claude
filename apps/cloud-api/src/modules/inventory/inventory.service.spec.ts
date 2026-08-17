@@ -2,11 +2,28 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { InventoryService } from './inventory.service';
 import * as schema from '../../database/schema';
 
-// Mock database implementation
+// Mock database implementation.
+//
+// Drizzle's query builder is a chainable, thenable object: calls like
+// `.select().from(x).where(y)` or `.insert(x).values(y)` resolve directly
+// (without an explicit terminal call) to an array of rows, while
+// `.returning()` is an explicit terminal that resolves separately. The mock
+// below mirrors both behaviors: the shared chain object is itself thenable
+// (resolving to `mock.__queryResult`, configurable per test) for chains that
+// are awaited directly, while `.returning()` remains a separate jest mock so
+// tests can configure insert/update results independently.
+//
+// NOTE: `.then` is deliberately NOT attached inside this factory. NestJS's
+// DI container detects any factory return value with a `.then` method and
+// awaits it as a promise before injecting it — which would immediately
+// unwrap this mock into `mock.__queryResult` (an empty array) at module
+// compile time. Instead, `.then` is attached in `beforeEach` after DI
+// resolution has completed (see below).
 const mockDatabase = () => {
   const mock: any = {
     insert: jest.fn(),
     update: jest.fn(),
+    delete: jest.fn(),
     select: jest.fn(),
     from: jest.fn(() => mock),
     where: jest.fn(() => mock),
@@ -17,23 +34,21 @@ const mockDatabase = () => {
     offset: jest.fn(() => mock),
     values: jest.fn(() => mock),
     set: jest.fn(() => mock),
+    onConflictDoUpdate: jest.fn(() => mock),
+    onConflictDoNothing: jest.fn(() => mock),
     returning: jest.fn(),
   };
 
   // Mock return values for common operations
   mock.insert.mockReturnValue(mock);
   mock.update.mockReturnValue(mock);
+  mock.delete.mockReturnValue(mock);
   mock.select.mockReturnValue(mock);
-  mock.from.mockReturnValue(mock);
-  mock.where.mockReturnValue(mock);
-  mock.and.mockReturnValue(mock);
-  mock.or.mockReturnValue(mock);
-  mock.orderBy.mockReturnValue(mock);
-  mock.limit.mockReturnValue(mock);
-  mock.offset.mockReturnValue(mock);
-  mock.values.mockReturnValue(mock);
-  mock.set.mockReturnValue(mock);
   mock.returning.mockResolvedValue([]);
+
+  // Chains awaited without `.returning()` (e.g. `select().from().where()`)
+  // resolve to this array. Tests may set it before invoking the service.
+  mock.__queryResult = [];
 
   return mock;
 };
@@ -52,6 +67,12 @@ describe('InventoryService', () => {
 
     service = module.get<InventoryService>(InventoryService);
     mockDb = module.get('DRIZZLE_DB');
+
+    // Attach thenable behavior now that DI resolution is complete (see the
+    // note on `mockDatabase` above for why this can't happen inside the
+    // factory itself).
+    mockDb.then = (onFulfilled: any, onRejected: any) =>
+      Promise.resolve(mockDb.__queryResult).then(onFulfilled, onRejected);
   });
 
   afterEach(() => {
@@ -72,10 +93,8 @@ describe('InventoryService', () => {
       mockDb.returning.mockResolvedValueOnce([{ id: 'test-uom-1', ...createData }]);
       const result = await service['createUnitOfMeasure'](createData);
 
-      expect(mockDb.insert).toHaveBeenCalledWith(
-        expect.any(Object),
-        createData,
-      );
+      expect(mockDb.insert).toHaveBeenCalledWith(schema.unitsOfMeasure);
+      expect(mockDb.values).toHaveBeenCalledWith(expect.objectContaining(createData));
       expect(result).toBeDefined();
     });
 
@@ -90,13 +109,16 @@ describe('InventoryService', () => {
         isBaseUnit: false,
       };
 
+      // The base unit lookup (`ensureUom`) is a plain select that resolves
+      // via the shared query-chain result rather than `.returning()`.
+      mockDb.__queryResult = [
+        { id: 'base-uom-1', tenantId: 'tenant-123', isBaseUnit: true },
+      ];
       mockDb.returning.mockResolvedValueOnce([{ id: 'test-uom-2', ...createData }]);
       await service['createUnitOfMeasure'](createData);
 
-      expect(mockDb.insert).toHaveBeenCalledWith(
-        expect.any(Object),
-        createData,
-      );
+      expect(mockDb.insert).toHaveBeenCalledWith(schema.unitsOfMeasure);
+      expect(mockDb.values).toHaveBeenCalledWith(expect.objectContaining(createData));
     });
   });
 
@@ -111,10 +133,8 @@ describe('InventoryService', () => {
       mockDb.returning.mockResolvedValueOnce([{ id: 'test-wh-1', ...createData }]);
       await service['createWarehouse'](createData);
 
-      expect(mockDb.insert).toHaveBeenCalledWith(
-        expect.any(Object),
-        createData,
-      );
+      expect(mockDb.insert).toHaveBeenCalledWith(schema.warehouses);
+      expect(mockDb.values).toHaveBeenCalledWith(expect.objectContaining(createData));
     });
   });
 
@@ -131,9 +151,17 @@ describe('InventoryService', () => {
       mockDb.returning.mockResolvedValueOnce([{ id: 'test-sup-1', ...createData }]);
       await service['createSupplier'](createData);
 
-      expect(mockDb.insert).toHaveBeenCalledWith(
-        expect.any(Object),
-        createData,
+      expect(mockDb.insert).toHaveBeenCalledWith(schema.suppliers);
+      // The service's public `phone` field maps to the `contactPhone` column
+      // on the `suppliers` table (there is no `phone` column in the schema).
+      expect(mockDb.values).toHaveBeenCalledWith(
+        expect.objectContaining({
+          tenantId: createData.tenantId,
+          name: createData.name,
+          code: createData.code,
+          contactEmail: createData.contactEmail,
+          contactPhone: createData.phone,
+        })
       );
     });
   });
@@ -159,10 +187,8 @@ describe('InventoryService', () => {
       mockDb.returning.mockResolvedValueOnce([{ id: 'test-prod-1', ...createData }]);
       await service['createInventoryProduct'](createData);
 
-      expect(mockDb.insert).toHaveBeenCalledWith(
-        expect.any(Object),
-        createData,
-      );
+      expect(mockDb.insert).toHaveBeenCalledWith(schema.inventoryProducts);
+      expect(mockDb.values).toHaveBeenCalledWith(expect.objectContaining(createData));
     });
 
     it('should update an inventory product', async () => {
@@ -182,10 +208,8 @@ describe('InventoryService', () => {
         updateData.data
       );
 
-      expect(mockDb.update).toHaveBeenCalledWith(
-        expect.any(Object),
-        updateData.data,
-      );
+      expect(mockDb.update).toHaveBeenCalledWith(schema.inventoryProducts);
+      expect(mockDb.set).toHaveBeenCalledWith(updateData.data);
     });
   });
 
@@ -200,12 +224,28 @@ describe('InventoryService', () => {
         },
       };
 
-      mockDb.returning.mockResolvedValueOnce([{ id: setBalanceData.inventoryProductId, ...setBalanceData.data }]);
-      await service['setOpeningBalance'](setBalanceData.inventoryProductId, setBalanceData.tenantId, setBalanceData.data);
+      // setOpeningBalance first looks up the inventory product via a plain
+      // select (resolved through the shared query-chain result), then
+      // inserts the opening balance row.
+      mockDb.__queryResult = [
+        { id: 'product-123', tenantId: 'tenant-123', defaultCostMinor: 39900 },
+      ];
+      mockDb.returning.mockResolvedValueOnce([
+        { id: setBalanceData.inventoryProductId, ...setBalanceData.data },
+      ]);
+      await service['setOpeningBalance'](
+        setBalanceData.inventoryProductId,
+        setBalanceData.tenantId,
+        setBalanceData.data
+      );
 
-      expect(mockDb.update).toHaveBeenCalledWith(
-        expect.any(Object),
-        setBalanceData.data,
+      expect(mockDb.insert).toHaveBeenCalledWith(schema.inventoryLevels);
+      expect(mockDb.values).toHaveBeenCalledWith(
+        expect.objectContaining({
+          inventoryProductId: setBalanceData.inventoryProductId,
+          quantityOnHand: setBalanceData.data.quantityOnHand,
+          unitCostMinor: setBalanceData.data.costMinor,
+        })
       );
     });
   });
@@ -219,12 +259,21 @@ describe('InventoryService', () => {
         reason: 'Adjustment reason',
       };
 
+      mockDb.__queryResult = [
+        { id: 'product-123', tenantId: 'tenant-123', defaultCostMinor: 4990 },
+      ];
       mockDb.returning.mockResolvedValueOnce([{ id: 'mov-123', ...adjustmentData }]);
       await service['recordAdjustment'](adjustmentData);
 
-      expect(mockDb.insert).toHaveBeenCalledWith(
-        expect.any(Object),
-        adjustmentData,
+      expect(mockDb.insert).toHaveBeenCalledWith(schema.inventoryMovements);
+      expect(mockDb.values).toHaveBeenCalledWith(
+        expect.objectContaining({
+          tenantId: adjustmentData.tenantId,
+          inventoryProductId: adjustmentData.inventoryProductId,
+          type: 'adjustment',
+          quantityDelta: adjustmentData.quantityDelta,
+          reason: adjustmentData.reason,
+        })
       );
     });
 
@@ -236,12 +285,23 @@ describe('InventoryService', () => {
         reason: 'Spoilage',
       };
 
+      mockDb.__queryResult = [
+        { id: 'product-123', tenantId: 'tenant-123', defaultCostMinor: 4990 },
+      ];
       mockDb.returning.mockResolvedValueOnce([{ id: 'mov-124', ...wastageData }]);
       await service['recordWastage'](wastageData);
 
-      expect(mockDb.insert).toHaveBeenCalledWith(
-        expect.any(Object),
-        wastageData,
+      expect(mockDb.insert).toHaveBeenCalledWith(schema.inventoryMovements);
+      // The service records wastage as a negative `quantityDelta`, not the
+      // raw `quantityWasted` field the caller supplies.
+      expect(mockDb.values).toHaveBeenCalledWith(
+        expect.objectContaining({
+          tenantId: wastageData.tenantId,
+          inventoryProductId: wastageData.inventoryProductId,
+          type: 'wastage',
+          quantityDelta: -wastageData.quantityWasted,
+          reason: wastageData.reason,
+        })
       );
     });
   });
@@ -251,18 +311,24 @@ describe('InventoryService', () => {
       const upsertData = {
         tenantId: 'tenant-123',
         productId: 'product-123',
-        ingredients: [
-          { ingredientId: 'ingredient-456', quantity: 250 },
-        ],
+        ingredients: [{ ingredientId: 'ingredient-456', quantity: 250 }],
       };
 
-      mockDb.returning.mockResolvedValueOnce([{ productId: upsertData.productId, ...upsertData.ingredients[0] }]);
-      await service['upsertProductIngredients'](upsertData);
+      const result = await service['upsertProductIngredients'](upsertData);
 
-      expect(mockDb.insert).toHaveBeenCalledWith(
-        expect.any(Object),
-        upsertData.ingredients[0],
+      expect(mockDb.insert).toHaveBeenCalledWith(schema.productIngredients);
+      // The `quantity` field maps to the schema's `quantityPerUnit` column,
+      // and `ingredientId` maps to `inventoryProductId`.
+      expect(mockDb.values).toHaveBeenCalledWith(
+        expect.objectContaining({
+          tenantId: upsertData.tenantId,
+          productId: upsertData.productId,
+          inventoryProductId: upsertData.ingredients[0].ingredientId,
+          quantityPerUnit: upsertData.ingredients[0].quantity,
+        })
       );
+      expect(mockDb.onConflictDoUpdate).toHaveBeenCalled();
+      expect(result).toEqual({ success: true, updated: 1 });
     });
   });
 
@@ -274,7 +340,9 @@ describe('InventoryService', () => {
       };
 
       mockDb.returning.mockResolvedValueOnce([{ id: 'mov-123', ...params }]);
-      const result = await service['inventoryMovements'](params.tenantId, { inventoryProductId: params.inventoryProductId });
+      const result = await service['inventoryMovements'](params.tenantId, {
+        inventoryProductId: params.inventoryProductId,
+      });
 
       expect(mockDb.select).toHaveBeenCalled();
       expect(mockDb.from).toHaveBeenCalledWith(expect.any(Object));
