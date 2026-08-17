@@ -1,20 +1,71 @@
-# ─── Build Stage ──────────────────────────────────────────────────────────
-FROM node:20-alpine AS builder
+# ═══════════════════════════════════════════════════════════════════════════
+# cloud-api — pnpm workspace aware multi-stage build
+#
+# IMPORTANT: This is a pnpm-workspace monorepo. apps/cloud-api depends on
+# workspace packages (@pos/entitlement-contracts, @pos/module-registry) that
+# only resolve via pnpm's workspace linking — they do not exist on any
+# registry. The build context therefore MUST be the REPO ROOT, not
+# apps/cloud-api. Build it like this from the repo root:
+#
+#   docker build -f infrastructure/docker/Dockerfile.cloud-api -t pos-cloud-api .
+#
+# Building with apps/cloud-api as the context (e.g. `docker build .` from
+# inside that directory) will fail because packages/* would not be visible.
+# ═══════════════════════════════════════════════════════════════════════════
 
+# ─── Base Stage: pnpm toolchain, pinned to the version in package.json ─────
+FROM node:20-alpine AS base
+RUN corepack enable && corepack prepare pnpm@9.6.0 --activate
+ENV PNPM_HOME="/pnpm"
+ENV PATH="$PNPM_HOME:$PATH"
+RUN pnpm config set store-dir /pnpm/store
+
+# ─── Fetch Stage ────────────────────────────────────────────────────────────
+# `pnpm fetch` only needs the lockfile to populate the content-addressable
+# store. Doing this in its own layer, keyed only on pnpm-lock.yaml, means
+# dependency downloads are cached across builds even when application source
+# changes (the recommended pnpm Docker pattern).
+FROM base AS fetch
+WORKDIR /app
+COPY pnpm-lock.yaml ./
+RUN pnpm fetch
+
+# ─── Build Stage ────────────────────────────────────────────────────────────
+FROM base AS build
 WORKDIR /app
 
-# Install dependencies first (cache layer)
-COPY package.json package-lock.json* ./
-RUN npm ci --ignore-scripts
+# argon2 (a cloud-api dependency) ships native bindings; if no prebuilt
+# musl/alpine binary matches this Node/arch combo it falls back to compiling
+# from source, which needs a toolchain.
+RUN apk add --no-cache python3 make g++
 
-# Copy source and build
-COPY tsconfig.json ./
-COPY src/ ./src/
+# Reuse the pnpm store populated by the fetch stage.
+COPY --from=fetch /pnpm/store /pnpm/store
 
-RUN npm run build
+# Copy the whole monorepo (workspace packages live outside apps/cloud-api).
+COPY . .
 
-# Prune dev dependencies
-RUN npm prune --production
+# The build context may contain host-side node_modules/dist/coverage output
+# (this repo's own .dockerignore lives at infrastructure/docker/.dockerignore,
+# which only applies when the build context is that directory — it has no
+# effect now that the context is the repo root). Strip any such stale,
+# host-platform artifacts before installing so pnpm starts from a clean slate.
+RUN rm -rf node_modules .git \
+    apps/*/node_modules apps/*/dist apps/*/coverage \
+    packages/*/node_modules packages/*/dist \
+    infrastructure/*/node_modules
+
+RUN pnpm install --offline --frozen-lockfile
+
+# Build @pos/entitlement-contracts and @pos/module-registry first, then
+# cloud-api itself — pnpm's "<pkg>..." filter selects the package plus every
+# workspace package it depends on, in topological order.
+RUN pnpm --filter "@ugostiteljski-pos/cloud-api..." run build
+
+# Produce a pruned, standalone production bundle. `pnpm deploy` resolves
+# workspace:* dependencies into real files (no symlinks), so the result can
+# be copied into a clean image without needing pnpm or the workspace at all.
+RUN pnpm --filter @ugostiteljski-pos/cloud-api --prod deploy /out
 
 # ─── Production Stage ────────────────────────────────────────────────────
 FROM node:20-alpine AS production
@@ -25,14 +76,18 @@ RUN addgroup -g 1001 -S ugpos && \
 
 WORKDIR /app
 
-# Copy built artifacts
-COPY --from=builder /app/dist ./dist
-COPY --from=builder /app/node_modules ./node_modules
-COPY --from=builder /app/package.json ./
+# Copy the deployed, pruned bundle (dist + prod node_modules + package.json).
+COPY --from=build /out/dist ./dist
+COPY --from=build /out/node_modules ./node_modules
+COPY --from=build /out/package.json ./
 
-# Health check
+# Health check (cloud-api sets a global 'api/v1' prefix in src/main.ts, and
+# the health controller exposes GET health/live — see
+# apps/cloud-api/src/modules/health/health.controller.ts and the working
+# healthcheck already used for this service in
+# infrastructure/docker/docker-compose.yml).
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-  CMD wget -qO- http://localhost:3000/health || exit 1
+  CMD wget -qO- http://localhost:3000/api/v1/health/live || exit 1
 
 USER ugpos
 
@@ -40,4 +95,4 @@ EXPOSE 3000
 
 ENV NODE_ENV=production
 
-CMD ["node", "dist/server.js"]
+CMD ["node", "dist/main.js"]

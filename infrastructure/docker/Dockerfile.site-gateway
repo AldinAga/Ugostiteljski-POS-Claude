@@ -1,22 +1,76 @@
-# ─── Build Stage ──────────────────────────────────────────────────────────
-FROM node:20-alpine AS builder
+# ═══════════════════════════════════════════════════════════════════════════
+# site-gateway — pnpm workspace aware multi-stage build
+#
+# site-gateway is a plain Node/Fastify ESM service (NOT Next.js — the
+# previous version of this Dockerfile was copy-pasted from a Next.js
+# template and copied .next/, next.config.*, and ran `next start`, none of
+# which apply here). It has no @pos/* workspace dependencies of its own, but
+# it still lives inside the pnpm workspace and must be installed/built from
+# the repo root so the workspace lockfile resolves correctly.
+#
+# The build context MUST be the REPO ROOT. Build it like this from the repo
+# root:
+#
+#   docker build -f infrastructure/docker/Dockerfile.site-gateway -t pos-site-gateway .
+#
+# Building with apps/site-gateway as the context will fail.
+# ═══════════════════════════════════════════════════════════════════════════
 
+# ─── Base Stage: pnpm toolchain, pinned to the version in package.json ─────
+FROM node:20-alpine AS base
+RUN corepack enable && corepack prepare pnpm@9.6.0 --activate
+ENV PNPM_HOME="/pnpm"
+ENV PATH="$PNPM_HOME:$PATH"
+RUN pnpm config set store-dir /pnpm/store
+
+# ─── Fetch Stage ────────────────────────────────────────────────────────────
+# `pnpm fetch` only needs the lockfile to populate the content-addressable
+# store, so this layer stays cached across builds even when app source
+# changes.
+FROM base AS fetch
+WORKDIR /app
+COPY pnpm-lock.yaml ./
+RUN pnpm fetch
+
+# ─── Build Stage ────────────────────────────────────────────────────────────
+FROM base AS build
 WORKDIR /app
 
-# Install dependencies first (cache layer)
-COPY package.json package-lock.json* ./
-RUN npm ci --ignore-scripts
+# site-gateway depends on better-sqlite3, a native addon. It must be
+# compiled *inside* this container (against this exact Node/musl/arch
+# target) rather than copied from the host — a binary built on the host
+# (e.g. Windows or glibc Linux) will not load under Alpine's musl libc.
+# python3/make/g++ are node-gyp's minimum toolchain requirements.
+RUN apk add --no-cache python3 make g++
 
-# Copy source and build
-COPY tsconfig.json ./
-COPY src/ ./src/
-COPY public/ ./public/
-COPY next.config.* ./
+# Reuse the pnpm store populated by the fetch stage.
+COPY --from=fetch /pnpm/store /pnpm/store
 
-RUN npm run build
+# Copy the whole monorepo (pnpm needs the full workspace graph to install).
+COPY . .
 
-# Prune dev dependencies
-RUN npm prune --production
+# Strip any host-platform build artifacts that may be sitting in the working
+# tree (this repo's .dockerignore lives at infrastructure/docker/.dockerignore,
+# which only applies when the build context is that directory — it has no
+# effect now that the context is the repo root).
+RUN rm -rf node_modules .git \
+    apps/*/node_modules apps/*/dist apps/*/coverage \
+    packages/*/node_modules packages/*/dist \
+    infrastructure/*/node_modules
+
+# Only install what site-gateway needs (it has no @pos/* workspace deps, so
+# this is effectively just its own dependency tree).
+RUN pnpm install --offline --frozen-lockfile --filter "@ugostiteljski-pos/site-gateway..."
+
+RUN pnpm --filter @ugostiteljski-pos/site-gateway run build
+
+# Produce a pruned, standalone production bundle. `pnpm deploy` performs its
+# own isolated install for the target package (including re-running
+# better-sqlite3's install script), so the compiled native addon ends up in
+# /out/node_modules built against this container's toolchain/libc. Because
+# that install happens here — in the stage that still has python3/make/g++
+# — the production stage below never needs the compiler toolchain at all.
+RUN pnpm --filter @ugostiteljski-pos/site-gateway --prod deploy /out
 
 # ─── Production Stage ────────────────────────────────────────────────────
 FROM node:20-alpine AS production
@@ -27,22 +81,26 @@ RUN addgroup -g 1001 -S ugpos && \
 
 WORKDIR /app
 
-# Copy built artifacts
-COPY --from=builder /app/.next ./.next
-COPY --from=builder /app/node_modules ./node_modules
-COPY --from=builder /app/package.json ./
-COPY --from=builder /app/public ./public
-COPY --from=builder /app/next.config.* ./
+# Copy the deployed, pruned bundle (dist + prod node_modules, including the
+# already-compiled better-sqlite3 native addon + package.json).
+COPY --from=build /out/dist ./dist
+COPY --from=build /out/node_modules ./node_modules
+COPY --from=build /out/package.json ./
 
-# Health check
+# Health check (site-gateway registers its health route at GET /health, see
+# apps/site-gateway/src/api/health.ts — the previous Dockerfile incorrectly
+# probed /api/health, a Next.js-ism that doesn't exist in this app). The
+# service's default port is 3100 (apps/site-gateway/src/config/index.ts,
+# also what infrastructure/docker/docker-compose.yml sets via PORT=3100) —
+# the previous Dockerfile incorrectly assumed 3000, cloud-api's port.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
-  CMD wget -qO- http://localhost:3000/api/health || exit 1
+  CMD wget -qO- http://localhost:3100/health || exit 1
 
 USER ugpos
 
-EXPOSE 3000
+EXPOSE 3100
 
 ENV NODE_ENV=production
-ENV NEXT_TELEMETRY_DISABLED=1
+ENV PORT=3100
 
-CMD ["node", "node_modules/.bin/next", "start", "-p", "3000"]
+CMD ["node", "dist/main.js"]
