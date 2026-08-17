@@ -38,4 +38,10 @@ export {
   useCompleteStockCount,
   usePostStockCount,
   useReorderReport,
+  useLocations,
+  useDailySalesReport,
+  useItemSalesReport,
+  useEmployeeSalesReport,
+  buildAnalyticsQuery,
+  buildAnalyticsExportUrl,
 } from './useApi';

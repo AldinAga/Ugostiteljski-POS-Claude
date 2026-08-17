@@ -554,3 +554,47 @@ export interface ProductIngredientDto {
   isWasteable?: boolean;
   displayOrder?: number;
 }
+
+// ---------------------------------------------------------------------------
+// Analytics / Reports
+// ---------------------------------------------------------------------------
+
+export interface AnalyticsReportParams {
+  // locationId is required by the cloud-api contract (@IsUUID(), not optional).
+  locationId: string;
+  from?: string;
+  to?: string;
+}
+
+export interface DailySalesReportRow {
+  businessDate: string;
+  orderCount: number;
+  grossRevenueMinor: number;
+  taxMinor: number;
+  discountMinor: number;
+  tipMinor: number;
+}
+
+export interface ItemSalesReportRow {
+  productId: string | null;
+  productName: string;
+  quantitySold: number;
+  revenueMinor: number;
+}
+
+export interface EmployeeSalesReportRow {
+  employeeId: string | null;
+  employeeName: string | null;
+  transactionCount: number;
+  totalCapturedMinor: number;
+}
+
+export interface AnalyticsReportEnvelope<T> {
+  locationId: string;
+  from: string | null;
+  to: string | null;
+  rows: T[];
+  marginNote?: string;
+}
+
+export type AnalyticsReportType = 'daily' | 'by-item' | 'by-employee';

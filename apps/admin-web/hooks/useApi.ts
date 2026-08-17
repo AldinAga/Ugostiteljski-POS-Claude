@@ -31,6 +31,13 @@ import type {
   RecordWastageDto,
   RecordTransferDto,
   UpsertProductIngredientsDto,
+  AnalyticsReportParams,
+  AnalyticsReportType,
+  AnalyticsReportEnvelope,
+  DailySalesReportRow,
+  ItemSalesReportRow,
+  EmployeeSalesReportRow,
+  Location,
 } from '@/types';
 
 // Base generic hooks
@@ -455,4 +462,81 @@ export function useReorderReport(tenantId: string, warehouseId?: string, options
     `/inventory/reorder-report?${searchParams.toString()}`,
     options,
   );
+}
+
+// ============================================
+// Locations
+// ============================================
+
+export function useLocations(tenantId: string, options?: { enabled?: boolean }) {
+  return useApiQuery<Location[]>(
+    ['locations', tenantId],
+    `/locations?${new URLSearchParams({ tenantId }).toString()}`,
+    { enabled: (options?.enabled ?? true) && Boolean(tenantId) },
+  );
+}
+
+// ============================================
+// Analytics / Reports
+// ============================================
+
+// locationId is required by cloud-api's AnalyticsRangeDto (@IsUUID()).
+export function buildAnalyticsQuery(params: Partial<AnalyticsReportParams>): string {
+  const searchParams = new URLSearchParams();
+  if (params.locationId) searchParams.append('locationId', params.locationId);
+  if (params.from) searchParams.append('from', params.from);
+  if (params.to) searchParams.append('to', params.to);
+  return searchParams.toString();
+}
+
+export function useDailySalesReport(
+  tenantId: string,
+  params: AnalyticsReportParams,
+  options?: { enabled?: boolean },
+) {
+  const qs = buildAnalyticsQuery(params);
+  return useApiQuery<AnalyticsReportEnvelope<DailySalesReportRow>>(
+    ['analytics', 'sales-daily', tenantId, JSON.stringify(params)],
+    `/analytics/sales/daily?${qs}`,
+    { enabled: (options?.enabled ?? true) && Boolean(tenantId) && Boolean(params.locationId) },
+  );
+}
+
+export function useItemSalesReport(
+  tenantId: string,
+  params: AnalyticsReportParams,
+  options?: { enabled?: boolean },
+) {
+  const qs = buildAnalyticsQuery(params);
+  return useApiQuery<AnalyticsReportEnvelope<ItemSalesReportRow>>(
+    ['analytics', 'sales-by-item', tenantId, JSON.stringify(params)],
+    `/analytics/sales/by-item?${qs}`,
+    { enabled: (options?.enabled ?? true) && Boolean(tenantId) && Boolean(params.locationId) },
+  );
+}
+
+export function useEmployeeSalesReport(
+  tenantId: string,
+  params: AnalyticsReportParams,
+  options?: { enabled?: boolean },
+) {
+  const qs = buildAnalyticsQuery(params);
+  return useApiQuery<AnalyticsReportEnvelope<EmployeeSalesReportRow>>(
+    ['analytics', 'sales-by-employee', tenantId, JSON.stringify(params)],
+    `/analytics/sales/by-employee?${qs}`,
+    { enabled: (options?.enabled ?? true) && Boolean(tenantId) && Boolean(params.locationId) },
+  );
+}
+
+export function buildAnalyticsExportUrl(
+  baseUrl: string,
+  report: AnalyticsReportType,
+  params?: AnalyticsReportParams,
+): string {
+  const searchParams = new URLSearchParams();
+  searchParams.append('report', report);
+  if (params?.locationId) searchParams.append('locationId', params.locationId);
+  if (params?.from) searchParams.append('from', params.from);
+  if (params?.to) searchParams.append('to', params.to);
+  return `${baseUrl}/analytics/export/csv?${searchParams.toString()}`;
 }
