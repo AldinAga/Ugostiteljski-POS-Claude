@@ -11,6 +11,8 @@ import { EntitlementCacheService } from './components/entitlement-cache.js';
 import { HardLockManager } from './components/hard-lock.js';
 import { DevicePairingService } from './components/device-pairing.js';
 import { ModuleAccessResolver } from './components/module-access-resolver.js';
+import { PrintQueueService } from './components/print/print-queue.service.js';
+import { registerPrintRoutes } from './components/print/print-routes.js';
 import helmet from '@fastify/helmet';
 import cors from '@fastify/cors';
 import websocket from '@fastify/websocket';
@@ -29,6 +31,7 @@ async function bootstrap() {
   const hardLockManager = new HardLockManager(config, entitlementCache, logger);
   const devicePairing = new DevicePairingService(config, db, logger);
   const moduleAccess = new ModuleAccessResolver(config, entitlementCache);
+  const printQueue = new PrintQueueService(db, logger);
 
   // Initial entitlement fetch (non-fatal)
   logger.info('Fetching initial entitlement snapshot...');
@@ -74,13 +77,26 @@ async function bootstrap() {
     moduleAccess,
   );
 
+  registerPrintRoutes(gateway, printQueue, logger);
+
   setupWebSocket(gateway, logger, devicePairing);
 
-  const outboxWorker = new OutboxWorker(db, logger);
-  const inboxProcessor = new InboxProcessor(db, logger);
+  const outboxWorker = new OutboxWorker(db, logger, {
+    syncEndpointUrl: config.syncEndpointUrl,
+    gatewayId: config.SITE_ID ?? config.DEVICE_ID ?? 'unknown',
+    tenantId: config.TENANT_ID,
+    pollIntervalMs: config.SYNC_POLL_INTERVAL_MS,
+    batchSize: config.SYNC_BATCH_SIZE,
+    maxRetryCount: config.SYNC_MAX_RETRY_COUNT,
+    retryBaseMs: config.SYNC_RETRY_BASE_MS,
+    retryMaxMs: config.SYNC_RETRY_MAX_MS,
+    requestTimeoutMs: config.SYNC_REQUEST_TIMEOUT_MS,
+  });
+  const inboxProcessor = new InboxProcessor(db, logger, { entitlementCache });
 
   outboxWorker.start();
   inboxProcessor.start();
+  printQueue.start();
 
   // Periodic entitlement refresh
   const refreshIntervalMs = config.ENTITLEMENT_REFRESH_INTERVAL_MS ?? 300000;
@@ -113,6 +129,7 @@ async function bootstrap() {
     clearInterval(entitlementRefreshTimer);
     outboxWorker.stop();
     inboxProcessor.stop();
+    printQueue.stop();
     devicePairing.stop();
     await gateway.close();
     db.close();
