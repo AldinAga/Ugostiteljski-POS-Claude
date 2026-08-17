@@ -1,0 +1,74 @@
+import { Controller, Get, Query, Req, Res } from '@nestjs/common';
+import type { Response } from 'express';
+import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { RequirePermission } from '../../common/guards/permissions.decorator';
+import { RequireModule } from '../../common/guards/module.decorator';
+import { AnalyticsService } from './analytics.service';
+import { AnalyticsExportDto, AnalyticsRangeDto } from './analytics.dto';
+
+@ApiTags('analitika')
+@Controller('analytics')
+@RequireModule('analytics')
+export class AnalyticsController {
+  constructor(private readonly analyticsService: AnalyticsService) {}
+
+  @Get('sales/daily')
+  @RequirePermission('analytics.reports.view')
+  @ApiOperation({ summary: 'Prodaja po poslovnom danu (order count, promet, porez, popust, napojnica)' })
+  @ApiResponse({ status: 200, description: 'Dnevni izveštaj prodaje' })
+  async salesDaily(@Query() query: AnalyticsRangeDto, @Req() request: any) {
+    const filters = this.buildFilters(query, request);
+    const rows = await this.analyticsService.dailySales(filters);
+    return { locationId: filters.locationId, from: filters.from ?? null, to: filters.to ?? null, rows };
+  }
+
+  @Get('sales/by-item')
+  @RequirePermission('analytics.reports.view')
+  @ApiOperation({ summary: 'Prodaja po proizvodu (količina, promet)' })
+  @ApiResponse({ status: 200, description: 'Izveštaj prodaje po proizvodu' })
+  async salesByItem(@Query() query: AnalyticsRangeDto, @Req() request: any) {
+    const filters = this.buildFilters(query, request);
+    const rows = await this.analyticsService.salesByItem(filters);
+    return {
+      locationId: filters.locationId,
+      from: filters.from ?? null,
+      to: filters.to ?? null,
+      rows,
+      // Nema pouzdanog 1:1 mapiranja prodati-proizvod -> trošak po lokaciji
+      // (recept je opcion, trošak je vezan za magacin), pa margina nije
+      // uključena da se ne bi prikazivali izmišljeni brojevi.
+      marginNote: 'Gross margin nije uključena: cena koštanja (inventory_levels.averageCostMinor) nije pouzdano i jednoznačno povezana sa prodatim katalog proizvodom po lokaciji.',
+    };
+  }
+
+  @Get('sales/by-employee')
+  @RequirePermission('analytics.reports.view')
+  @ApiOperation({ summary: 'Prodaja po zaposlenom (broj transakcija, naplaćen iznos)' })
+  @ApiResponse({ status: 200, description: 'Izveštaj prodaje po zaposlenom' })
+  async salesByEmployee(@Query() query: AnalyticsRangeDto, @Req() request: any) {
+    const filters = this.buildFilters(query, request);
+    const rows = await this.analyticsService.salesByEmployee(filters);
+    return { locationId: filters.locationId, from: filters.from ?? null, to: filters.to ?? null, rows };
+  }
+
+  @Get('export/csv')
+  @RequirePermission('analytics.reports.export')
+  @ApiOperation({ summary: 'Izvezi izveštaj (daily | by-item | by-employee) kao CSV' })
+  @ApiResponse({ status: 200, description: 'CSV fajl' })
+  async exportCsv(@Query() query: AnalyticsExportDto, @Req() request: any, @Res() res: Response) {
+    const filters = this.buildFilters(query, request);
+    const { filename, csv } = await this.analyticsService.toCsv(query.report, filters);
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.send(csv);
+  }
+
+  private buildFilters(query: AnalyticsRangeDto, request: any) {
+    return {
+      locationId: query.locationId,
+      tenantId: request?.tenantId,
+      from: query.from,
+      to: query.to,
+    };
+  }
+}
