@@ -271,6 +271,7 @@ export const employees = pgTable('employees', {
   phone: varchar('phone', { length: 50 }),
   employeeCode: varchar('employee_code', { length: 50 }),
   pinHash: varchar('pin_hash', { length: 255 }),
+  passwordHash: varchar('password_hash', { length: 255 }),
   isActive: boolean('is_active').notNull().default(true),
   hiredAt: timestamp('hired_at', { withTimezone: true }),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),

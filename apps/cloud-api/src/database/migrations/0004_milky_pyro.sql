@@ -1,0 +1,1 @@
+ALTER TABLE "employees" ADD COLUMN "password_hash" varchar(255);
