@@ -12,7 +12,7 @@ export class EmployeeService {
   ) {}
 
   async create(data: { tenantId: string; locationId?: string; email?: string; firstName: string; lastName: string; phone?: string; employeeCode: string; pin: string; userId?: string }) {
-    const pinHash = this.passwordHasher.hash(data.pin);
+    const pinHash = await this.passwordHasher.hash(data.pin);
 
     const [employee] = await this.db
       .insert(schema.employees)
@@ -105,13 +105,13 @@ export class EmployeeService {
   async verifyPassword(tenantId: string, email: string, password: string): Promise<schema.Employee | null> {
     const employee = await this.findByEmail(tenantId, email);
     if (!employee || !employee.isActive || !employee.passwordHash) return null;
-    return this.passwordHasher.verify(password, employee.passwordHash) ? employee : null;
+    return (await this.passwordHasher.verify(password, employee.passwordHash)) ? employee : null;
   }
 
   async verifyPin(tenantId: string, employeeCode: string, pin: string): Promise<schema.Employee | null> {
     const employee = await this.findByCode(tenantId, employeeCode);
     if (!employee || !employee.isActive) return null;
     if (!employee.pinHash) return null;
-    return this.passwordHasher.verify(pin, employee.pinHash) ? employee : null;
+    return (await this.passwordHasher.verify(pin, employee.pinHash)) ? employee : null;
   }
 }
