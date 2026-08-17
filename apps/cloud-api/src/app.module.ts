@@ -13,9 +13,11 @@ import { OrdersModule } from './modules/orders/orders.module';
 import { PaymentsModule } from './modules/payments/payments.module';
 import { KdsModule } from './modules/kds/kds.module';
 import { InventoryModule } from './modules/inventory/inventory.module';
+import { AnalyticsModule } from './modules/analytics/analytics.module';
 import { DevicesModule } from './modules/devices/devices.module';
 import { SyncModule } from './modules/sync/sync.module';
 import { CentralAuthModule } from './modules/central-auth/central-auth.module';
+import { CentralAdminModule } from './modules/central-admin/central-admin.module';
 import { CorrelationIdMiddleware } from './common/middleware/correlation-id.middleware';
 import { RequestLoggingMiddleware } from './common/middleware/request-logging.middleware';
 import { ErrorFilter } from './common/filters/error.filter';
@@ -50,10 +52,12 @@ import { IdempotencyInterceptor } from './common/idempotency/idempotency.interce
     PaymentsModule,
     KdsModule,
     InventoryModule,
+    AnalyticsModule,
     DevicesModule,
     SyncModule,
     IdempotencyModule,
     CentralAuthModule,
+    CentralAdminModule,
   ],
   providers: [
     // Global error filter

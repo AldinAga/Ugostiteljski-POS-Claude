@@ -1,0 +1,66 @@
+import { Body, Controller, Get, Param, Patch, Query, UseGuards } from '@nestjs/common';
+import { ApiTags } from '@nestjs/swagger';
+import { SkipAuth } from '../../common/guards/jwt-auth.decorator';
+import { SkipTenancy } from '../../common/guards/tenancy.decorator';
+import { CentralAuthGuard } from '../central-auth/central-auth.guard';
+import { CentralTenantService } from './central-tenant.service';
+import { CentralSubscriptionService } from './central-subscription.service';
+import { UpdateTenantStatusDto } from './central-admin.dto';
+import { FRONTEND_SUBSCRIPTION_STATUS_TO_DB } from './central-admin.mappers';
+
+/**
+ * `/central/tenants` — central-admin only. Bypasses the whole tenant-scoped guard
+ * chain (TenancyGuard/JwtAuthGuard/SubscriptionSnapshotGuard/ModuleGuard all assume
+ * a tenant employee) via @SkipTenancy()+@SkipAuth(), then re-authenticates with
+ * @UseGuards(CentralAuthGuard) — same pattern as CentralAuthController.
+ */
+@ApiTags('central-tenants')
+@Controller('central/tenants')
+@SkipTenancy()
+@SkipAuth()
+@UseGuards(CentralAuthGuard)
+export class CentralTenantController {
+  constructor(
+    private readonly tenantService: CentralTenantService,
+    private readonly subscriptionService: CentralSubscriptionService,
+  ) {}
+
+  @Get()
+  async list(@Query('q') q?: string, @Query('page') page?: string, @Query('pageSize') pageSize?: string) {
+    return this.tenantService.list({
+      q,
+      page: page ? Number(page) : undefined,
+      pageSize: pageSize ? Number(pageSize) : undefined,
+    });
+  }
+
+  @Get(':id')
+  async getById(@Param('id') id: string) {
+    return this.tenantService.getById(id);
+  }
+
+  /**
+   * `technicalStatus` writes directly to `tenants.status`. `subscriptionStatus` has
+   * no column of its own — it's derived from the tenant's current subscription — so
+   * it's applied by changing that subscription's status via CentralSubscriptionService
+   * (which also re-issues a signed entitlement snapshot as a side effect). A tenant
+   * with no subscription yet silently ignores a `subscriptionStatus` patch since
+   * there is nothing to change it on.
+   */
+  @Patch(':id/status')
+  async updateStatus(@Param('id') id: string, @Body() patch: UpdateTenantStatusDto) {
+    if (patch.technicalStatus) {
+      await this.tenantService.updateTechnicalStatus(id, patch.technicalStatus);
+    }
+
+    if (patch.subscriptionStatus) {
+      const dbStatus = FRONTEND_SUBSCRIPTION_STATUS_TO_DB[patch.subscriptionStatus];
+      const subscription = await this.subscriptionService.findCurrentForTenant(id);
+      if (subscription) {
+        await this.subscriptionService.setStatus(subscription.id, dbStatus);
+      }
+    }
+
+    return this.tenantService.getById(id);
+  }
+}
