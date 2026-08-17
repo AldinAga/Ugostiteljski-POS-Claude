@@ -1,8 +1,10 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
+import { ThrottlerModule, ThrottlerGuard } from '@nestjs/throttler';
 import { parseConfig, AppConfig } from './config';
 import { DatabaseModule } from './database/database.module';
+import { StorageModule } from './modules/storage/storage.module';
 import { HealthModule } from './modules/health/health.module';
 import { AuthModule } from './modules/auth/auth.module';
 import { TenantModule } from './modules/tenant/tenant.module';
@@ -14,6 +16,7 @@ import { PaymentsModule } from './modules/payments/payments.module';
 import { KdsModule } from './modules/kds/kds.module';
 import { InventoryModule } from './modules/inventory/inventory.module';
 import { AnalyticsModule } from './modules/analytics/analytics.module';
+import { OwnerModule } from './modules/owner/owner.module';
 import { DevicesModule } from './modules/devices/devices.module';
 import { SyncModule } from './modules/sync/sync.module';
 import { CentralAuthModule } from './modules/central-auth/central-auth.module';
@@ -28,6 +31,8 @@ import { ModuleGuard } from './common/guards/module.guard';
 import { SubscriptionSnapshotGuard } from './modules/subscription/subscription.guard';
 import { IdempotencyModule } from './common/idempotency/idempotency.module';
 import { IdempotencyInterceptor } from './common/idempotency/idempotency.interceptor';
+import { MetricsModule } from './modules/metrics/metrics.module';
+import { MetricsMiddleware } from './modules/metrics/metrics.middleware';
 
 @Module({
   imports: [
@@ -38,8 +43,26 @@ import { IdempotencyInterceptor } from './common/idempotency/idempotency.interce
       envFilePath: ['.env.local', '.env'],
     }),
 
+    // Global rate limiting. Default: 100 requests / 60s per IP+route-set.
+    // Brute-force-sensitive endpoints (login/PIN endpoints) override this
+    // with a stricter @Throttle() on the route itself — see auth.controller.ts,
+    // employee.controller.ts (verify-pin) and central-auth.controller.ts.
+    ThrottlerModule.forRoot([
+      {
+        name: 'default',
+        ttl: 60_000,
+        limit: 100,
+      },
+    ]),
+
     // Database
     DatabaseModule,
+
+    // Object storage (S3-compatible) — global, optional (see config.schema.ts
+    // `objectStorage`). ObjectStorageService itself checks configuration at
+    // call time and throws a clear 503 if unset, so importing this module
+    // unconditionally is safe even when object storage isn't configured.
+    StorageModule,
 
     // Feature modules
     HealthModule,
@@ -53,17 +76,30 @@ import { IdempotencyInterceptor } from './common/idempotency/idempotency.interce
     KdsModule,
     InventoryModule,
     AnalyticsModule,
+    OwnerModule,
     DevicesModule,
     SyncModule,
     IdempotencyModule,
     CentralAuthModule,
     CentralAdminModule,
+    MetricsModule,
   ],
   providers: [
     // Global error filter
     {
       provide: APP_FILTER,
       useClass: ErrorFilter,
+    },
+    // Global rate-limit guard — runs FIRST in the guard chain, before
+    // TenancyGuard/JwtAuthGuard/etc. A flood of requests (or a brute-force
+    // login attempt) gets rejected with 429 before any tenancy resolution,
+    // auth verification, or DB work happens. Per-route limits are set via
+    // @Throttle() (see auth.controller.ts, employee.controller.ts,
+    // central-auth.controller.ts) which override the ThrottlerModule.forRoot
+    // default declared above.
+    {
+      provide: APP_GUARD,
+      useClass: ThrottlerGuard,
     },
     // Global tenancy guard
     {
@@ -101,7 +137,7 @@ import { IdempotencyInterceptor } from './common/idempotency/idempotency.interce
 export class AppModule {
   configure(consumer: any) {
     consumer
-      .apply(CorrelationIdMiddleware, RequestLoggingMiddleware)
+      .apply(CorrelationIdMiddleware, RequestLoggingMiddleware, MetricsMiddleware)
       .forRoutes('*');
   }
 }

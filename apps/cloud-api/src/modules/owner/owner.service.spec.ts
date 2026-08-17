@@ -1,0 +1,296 @@
+jest.mock('drizzle-orm', () => {
+  const actual = jest.requireActual('drizzle-orm');
+  return {
+    ...actual,
+    eq: jest.fn(actual.eq),
+    and: jest.fn(actual.and),
+    inArray: jest.fn(actual.inArray),
+    desc: jest.fn(actual.desc),
+    sql: jest.fn(actual.sql) as any,
+  };
+});
+
+import { NotFoundException } from '@nestjs/common';
+import { OwnerService } from './owner.service';
+import * as schema from '../../database/schema';
+
+type Row = Record<string, any>;
+
+/**
+ * Generički mock za `db.select({...}).from(table)[.innerJoin()].where()
+ * [.groupBy()][.orderBy()][.limit()]` lanac — isti obrazac kao
+ * analytics.service.spec.ts. Koji redovi se vraćaju zavisi isključivo od
+ * tabele prosleđene u `.from()`.
+ */
+function makeDb(fixtures: (table: any) => Row[]) {
+  const db: any = {
+    select: jest.fn(() => ({
+      from: jest.fn((table: any) => {
+        const rows = fixtures(table);
+        const p = Promise.resolve(rows);
+        const chain: any = {
+          then: p.then.bind(p),
+          catch: p.catch.bind(p),
+          finally: p.finally.bind(p),
+          innerJoin: jest.fn(() => chain),
+          leftJoin: jest.fn(() => chain),
+          where: jest.fn(() => chain),
+          groupBy: jest.fn(() => chain),
+          orderBy: jest.fn(() => chain),
+          limit: jest.fn(() => chain),
+        };
+        return chain;
+      }),
+    })),
+  };
+  return db;
+}
+
+function makeLocation(overrides: Partial<Row> = {}): Row {
+  return {
+    id: 'loc-1',
+    tenantId: 'tenant-1',
+    legalEntityId: 'le-1',
+    name: 'Restoran "Kod Milana"',
+    code: 'LOC1',
+    address: { street: 'Knez Mihailova 15', city: 'Beograd' },
+    isActive: true,
+    createdAt: new Date('2025-01-01T00:00:00.000Z'),
+    ...overrides,
+  };
+}
+
+describe('OwnerService', () => {
+  let locationService: any;
+  let analyticsService: any;
+
+  beforeEach(() => {
+    locationService = {
+      findByTenant: jest.fn(),
+      findById: jest.fn(),
+    };
+    analyticsService = {
+      dailySales: jest.fn().mockResolvedValue([]),
+    };
+  });
+
+  describe('listRestaurants', () => {
+    it('mapira lokacije tenant-a u RestaurantListItem oblik, sa realnim tablesCount/todayRevenue', async () => {
+      locationService.findByTenant.mockResolvedValue([makeLocation()]);
+      analyticsService.dailySales.mockResolvedValue([
+        { businessDate: '2026-08-17', orderCount: 3, grossRevenueMinor: 450000, taxMinor: 0, discountMinor: 0, tipMinor: 0 },
+      ]);
+      const db = makeDb((table: any) =>
+        table === schema.tables
+          ? [
+              { locationId: 'loc-1', status: 'occupied', cnt: 2 },
+              { locationId: 'loc-1', status: 'available', cnt: 10 },
+            ]
+          : [],
+      );
+      const service = new OwnerService(db, locationService, analyticsService);
+
+      const result = await service.listRestaurants('tenant-1', {});
+
+      expect(result.items).toEqual([
+        {
+          id: 'loc-1',
+          name: 'Restoran "Kod Milana"',
+          address: 'Knez Mihailova 15, Beograd',
+          status: 'active',
+          tablesCount: 12,
+          todayRevenue: 4500,
+        },
+      ]);
+      expect(result.total).toBe(1);
+      expect(result.page).toBe(1);
+      expect(result.pageSize).toBe(20);
+      expect(result.totalPages).toBe(1);
+    });
+
+    it('filtrira po statusu (mapiranom iz isActive) i pretrazi po nazivu/adresi', async () => {
+      locationService.findByTenant.mockResolvedValue([
+        makeLocation({ id: 'loc-1', name: 'Pizzeria Bella', isActive: true }),
+        makeLocation({ id: 'loc-2', name: 'Kafana Stara', isActive: false }),
+      ]);
+      const db = makeDb(() => []);
+      const service = new OwnerService(db, locationService, analyticsService);
+
+      const inactiveOnly = await service.listRestaurants('tenant-1', { status: 'inactive' });
+      expect(inactiveOnly.items.map((i) => i.id)).toEqual(['loc-2']);
+
+      const bySearch = await service.listRestaurants('tenant-1', { search: 'pizzeria' });
+      expect(bySearch.items.map((i) => i.id)).toEqual(['loc-1']);
+    });
+
+    it('paginira rezultate', async () => {
+      locationService.findByTenant.mockResolvedValue([
+        makeLocation({ id: 'loc-1' }),
+        makeLocation({ id: 'loc-2' }),
+        makeLocation({ id: 'loc-3' }),
+      ]);
+      const db = makeDb(() => []);
+      const service = new OwnerService(db, locationService, analyticsService);
+
+      const page1 = await service.listRestaurants('tenant-1', { page: 1, pageSize: 2 });
+      expect(page1.items.map((i) => i.id)).toEqual(['loc-1', 'loc-2']);
+      expect(page1.total).toBe(3);
+      expect(page1.totalPages).toBe(2);
+
+      const page2 = await service.listRestaurants('tenant-1', { page: 2, pageSize: 2 });
+      expect(page2.items.map((i) => i.id)).toEqual(['loc-3']);
+    });
+  });
+
+  describe('getRestaurant', () => {
+    it('vraća detalje lokacije uz telefon iz legal entity-ja, kad pripada pozivaocevom tenant-u', async () => {
+      locationService.findById.mockResolvedValue(makeLocation());
+      const db = makeDb((table: any) =>
+        table === schema.legalEntities ? [{ contactPhone: '+381 11 234 5678' }] : [],
+      );
+      const service = new OwnerService(db, locationService, analyticsService);
+
+      const result = await service.getRestaurant('tenant-1', 'loc-1');
+
+      expect(result.phone).toBe('+381 11 234 5678');
+      expect(result.createdAt).toBe('2025-01-01T00:00:00.000Z');
+      expect(result.id).toBe('loc-1');
+    });
+
+    it('baca 404 kada lokacija ne postoji', async () => {
+      locationService.findById.mockResolvedValue(undefined);
+      const service = new OwnerService(makeDb(() => []), locationService, analyticsService);
+
+      await expect(service.getRestaurant('tenant-1', 'missing')).rejects.toThrow(NotFoundException);
+    });
+
+    it('baca 404 (ne otkriva postojanje) kada lokacija pripada DRUGOM tenant-u', async () => {
+      locationService.findById.mockResolvedValue(makeLocation({ tenantId: 'other-tenant' }));
+      const service = new OwnerService(makeDb(() => []), locationService, analyticsService);
+
+      await expect(service.getRestaurant('tenant-1', 'loc-1')).rejects.toThrow(NotFoundException);
+    });
+  });
+
+  describe('getTodayRevenue', () => {
+    it('sumira grossRevenueMinor/orderCount za današnji poslovni dan i konvertuje u RSD', async () => {
+      locationService.findById.mockResolvedValue(makeLocation());
+      analyticsService.dailySales.mockResolvedValue([
+        { businessDate: '2026-08-17', orderCount: 5, grossRevenueMinor: 1234500, taxMinor: 0, discountMinor: 0, tipMinor: 0 },
+      ]);
+      const service = new OwnerService(makeDb(() => []), locationService, analyticsService);
+
+      const result = await service.getTodayRevenue('tenant-1', 'loc-1');
+
+      expect(result).toEqual({ revenue: 12345, ordersCount: 5 });
+    });
+
+    it('tenant-izolacija: 404 kad lokacija ne pripada pozivaocu', async () => {
+      locationService.findById.mockResolvedValue(makeLocation({ tenantId: 'other-tenant' }));
+      const service = new OwnerService(makeDb(() => []), locationService, analyticsService);
+
+      await expect(service.getTodayRevenue('tenant-1', 'loc-1')).rejects.toThrow(NotFoundException);
+    });
+  });
+
+  describe('getDashboardStatsForRestaurant / getOwnerDashboard', () => {
+    it('averageRating i ratingChange su uvek 0 / "0%" (nema reviews feature-a)', async () => {
+      locationService.findById.mockResolvedValue(makeLocation());
+      analyticsService.dailySales.mockResolvedValue([]);
+      const service = new OwnerService(makeDb(() => []), locationService, analyticsService);
+
+      const stats = await service.getDashboardStatsForRestaurant('tenant-1', 'loc-1');
+
+      expect(stats.averageRating).toBe(0);
+      expect(stats.ratingChange).toBe('0%');
+    });
+
+    it('računa revenueChange/ordersChange poredeći danas naspram juče', async () => {
+      locationService.findById.mockResolvedValue(makeLocation());
+      analyticsService.dailySales.mockImplementation(({ from, to }: any) => {
+        if (from === to && from) {
+          // today call happens first in Promise.all ordering (computeDashboardStats
+          // calls revenueByLocationForDate(today) pre yesterday) — determine by value.
+        }
+        return Promise.resolve([]);
+      });
+      // Direktnije: mock po redosledu poziva (today pa yesterday), determinisano
+      // pomoću implementacije koja prati broj poziva.
+      let call = 0;
+      analyticsService.dailySales.mockImplementation(() => {
+        call += 1;
+        if (call === 1) {
+          return Promise.resolve([{ businessDate: 'today', orderCount: 10, grossRevenueMinor: 20000, taxMinor: 0, discountMinor: 0, tipMinor: 0 }]);
+        }
+        return Promise.resolve([{ businessDate: 'yesterday', orderCount: 5, grossRevenueMinor: 10000, taxMinor: 0, discountMinor: 0, tipMinor: 0 }]);
+      });
+      const service = new OwnerService(makeDb(() => []), locationService, analyticsService);
+
+      const stats = await service.getDashboardStatsForRestaurant('tenant-1', 'loc-1');
+
+      expect(stats.revenueChange).toBe('+100%');
+      expect(stats.ordersChange).toBe('+100%');
+      expect(stats.totalRevenue).toBe(200);
+      expect(stats.ordersToday).toBe(10);
+    });
+
+    it('getOwnerDashboard agregira restorane, statistike i skorašnju aktivnost (payment + order, bez review/alert)', async () => {
+      locationService.findByTenant.mockResolvedValue([makeLocation()]);
+      analyticsService.dailySales.mockResolvedValue([]);
+      const db = makeDb((table: any) => {
+        if (table === schema.payments) {
+          return [
+            { id: 'p1', amountMinor: 500000, capturedAt: new Date('2026-08-17T10:00:00.000Z'), locationId: 'loc-1' },
+          ];
+        }
+        if (table === schema.orders) {
+          return [
+            { id: 'o1', orderNumber: 42, totalMinor: 600000, openedAt: new Date('2026-08-17T09:00:00.000Z'), locationId: 'loc-1' },
+          ];
+        }
+        return [];
+      });
+      const service = new OwnerService(db, locationService, analyticsService);
+
+      const dashboard = await service.getOwnerDashboard('tenant-1');
+
+      expect(dashboard.restaurants).toHaveLength(1);
+      expect(dashboard.stats.averageRating).toBe(0);
+      const types = dashboard.recentActivity.map((a) => a.type);
+      expect(types).toEqual(expect.arrayContaining(['payment', 'order']));
+      expect(types).not.toContain('review');
+      expect(types).not.toContain('alert');
+      // Sortirano opadajuće po timestamp-u: payment (10:00) pre order (09:00).
+      expect(dashboard.recentActivity[0].type).toBe('payment');
+    });
+  });
+
+  describe('getRevenueSeries', () => {
+    it('agregira po businessDate preko svih lokacija tenant-a kad restaurantId nije prosleđen', async () => {
+      locationService.findByTenant.mockResolvedValue([
+        makeLocation({ id: 'loc-1' }),
+        makeLocation({ id: 'loc-2' }),
+      ]);
+      analyticsService.dailySales.mockImplementation(({ locationId }: any) => {
+        if (locationId === 'loc-1') {
+          return Promise.resolve([{ businessDate: '2026-08-17', orderCount: 2, grossRevenueMinor: 10000, taxMinor: 0, discountMinor: 0, tipMinor: 0 }]);
+        }
+        return Promise.resolve([{ businessDate: '2026-08-17', orderCount: 3, grossRevenueMinor: 5000, taxMinor: 0, discountMinor: 0, tipMinor: 0 }]);
+      });
+      const service = new OwnerService(makeDb(() => []), locationService, analyticsService);
+
+      const series = await service.getRevenueSeries('tenant-1', {});
+
+      expect(series).toEqual([{ date: '2026-08-17', revenue: 150, orders: 5 }]);
+    });
+
+    it('koristi samo tu lokaciju kad je restaurantId prosleđen, i tenant-izoluje', async () => {
+      locationService.findById.mockResolvedValue(makeLocation({ tenantId: 'other-tenant' }));
+      const service = new OwnerService(makeDb(() => []), locationService, analyticsService);
+
+      await expect(service.getRevenueSeries('tenant-1', { restaurantId: 'loc-1' })).rejects.toThrow(
+        NotFoundException,
+      );
+    });
+  });
+});

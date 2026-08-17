@@ -104,6 +104,8 @@ const PERMISSION_DEFAULTS: Array<{ key: string; module: string; description: str
   { key: 'kds.stations.manage', module: 'kds', description: 'Manage kitchen stations' },
   { key: 'analytics.reports.view', module: 'analytics', description: 'View reports' },
   { key: 'analytics.reports.export', module: 'analytics', description: 'Export reports' },
+  { key: 'owner.dashboard.view', module: 'analytics', description: 'View owner cross-location dashboard/analytics' },
+  { key: 'owner.restaurants.view', module: 'analytics', description: 'View owner restaurants (locations) list/detail' },
   { key: 'fiscalization.invoices.create', module: 'fiscalization', description: 'Create fiscal invoices' },
   { key: 'fiscalization.zreports', module: 'fiscalization', description: 'Z-reports' },
   { key: 'tenancy.users.manage', module: 'tenancy', description: 'Manage employees' },
