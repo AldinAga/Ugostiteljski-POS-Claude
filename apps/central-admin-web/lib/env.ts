@@ -1,5 +1,5 @@
 export function getApiUrl(): string {
-  return process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3000/api/central';
+  return process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3000/api/v1/central';
 }
 
 export function getAppName(): string {

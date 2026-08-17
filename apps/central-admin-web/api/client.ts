@@ -65,7 +65,9 @@ class CentralApiClient {
       ...options.headers,
     };
 
-    if (this.token) {
+    // Only attach the JWT for real API calls — mock mode never hits the network,
+    // and we don't want a stale token leaking into unrelated code paths.
+    if (this.token && !useMockApi()) {
       (headers as Record<string, string>)['Authorization'] = `Bearer ${this.token}`;
     }
 
@@ -103,14 +105,31 @@ class CentralApiClient {
     return this.request<T>(endpoint, { method: 'DELETE' });
   }
 
+  // ── Auth (real API only — mock login is handled by the auth store) ──────
+
+  /**
+   * POST /central/auth/login (via baseUrl `${API_URL}/central`).
+   * Real response shape per apps/cloud-api CentralAuthController: { token, expiresIn }.
+   * No user profile (name/role/permissions) is returned by the API yet — callers must
+   * synthesize a display user client-side until that lands.
+   */
+  async login(email: string, password: string): Promise<{ token: string; expiresIn: number }> {
+    return this.post<{ token: string; expiresIn: number }>('/auth/login', { email, password });
+  }
+
   // ── Domain helpers (mock-aware) ──────────────────────────────────────────
+  // NOTE: the real endpoints below assume the not-yet-landed central-admin module
+  // exposes REST routes under `central/*` mirroring apps/cloud-api's central-auth
+  // convention (@Controller('central/tenants') etc). If the other agent's routes
+  // differ once merged, only the path strings here need to change — shapes are
+  // mapped to the PaginatedResponse<T>/domain types in types/index.ts regardless.
 
   async getHealthSummary(): Promise<HealthSummary> {
     if (useMockApi()) {
       await delay();
       return MOCK_HEALTH;
     }
-    return this.get<HealthSummary>('/v1/health/summary');
+    return this.get<HealthSummary>('/health/summary');
   }
 
   async listTenants(q?: string): Promise<PaginatedResponse<Tenant>> {
@@ -129,7 +148,7 @@ class CentralApiClient {
       return paginate(items);
     }
     const qs = q ? `?q=${encodeURIComponent(q)}` : '';
-    return this.get<PaginatedResponse<Tenant>>(`/v1/tenants${qs}`);
+    return this.get<PaginatedResponse<Tenant>>(`/tenants${qs}`);
   }
 
   async getTenant(id: string): Promise<Tenant | undefined> {
@@ -137,7 +156,22 @@ class CentralApiClient {
       await delay();
       return MOCK_TENANTS.find((t) => t.id === id);
     }
-    return this.get<Tenant>(`/v1/tenants/${id}`);
+    return this.get<Tenant>(`/tenants/${id}`);
+  }
+
+  /** Updates a tenant's subscriptionStatus/technicalStatus. Real route + payload shape unconfirmed. */
+  async updateTenantStatus(
+    id: string,
+    patch: Partial<Pick<Tenant, 'subscriptionStatus' | 'technicalStatus'>>
+  ): Promise<Tenant> {
+    if (useMockApi()) {
+      await delay();
+      const tenant = MOCK_TENANTS.find((t) => t.id === id);
+      if (!tenant) throw new Error(`Tenant ${id} not found`);
+      Object.assign(tenant, patch, { updatedAt: new Date().toISOString() });
+      return tenant;
+    }
+    return this.patch<Tenant>(`/tenants/${id}/status`, patch);
   }
 
   async listLocations(tenantId?: string): Promise<PaginatedResponse<Location>> {
@@ -149,7 +183,7 @@ class CentralApiClient {
       return paginate(items);
     }
     const qs = tenantId ? `?tenantId=${encodeURIComponent(tenantId)}` : '';
-    return this.get<PaginatedResponse<Location>>(`/v1/locations${qs}`);
+    return this.get<PaginatedResponse<Location>>(`/locations${qs}`);
   }
 
   async listPlans(): Promise<PaginatedResponse<Plan>> {
@@ -157,7 +191,40 @@ class CentralApiClient {
       await delay();
       return paginate(MOCK_PLANS);
     }
-    return this.get<PaginatedResponse<Plan>>('/v1/plans');
+    return this.get<PaginatedResponse<Plan>>('/plans');
+  }
+
+  /** Real route + payload shape unconfirmed (other agent's plans CRUD not landed yet). */
+  async createPlan(plan: Omit<Plan, 'id' | 'version' | 'createdAt' | 'updatedAt'>): Promise<Plan> {
+    if (useMockApi()) {
+      await delay();
+      const now = new Date().toISOString();
+      const created: Plan = { ...plan, id: `plan_${Date.now()}`, version: 1, createdAt: now, updatedAt: now };
+      MOCK_PLANS.push(created);
+      return created;
+    }
+    return this.post<Plan>('/plans', plan);
+  }
+
+  async updatePlan(id: string, patch: Partial<Plan>): Promise<Plan> {
+    if (useMockApi()) {
+      await delay();
+      const plan = MOCK_PLANS.find((p) => p.id === id);
+      if (!plan) throw new Error(`Plan ${id} not found`);
+      Object.assign(plan, patch, { updatedAt: new Date().toISOString() });
+      return plan;
+    }
+    return this.patch<Plan>(`/plans/${id}`, patch);
+  }
+
+  async deletePlan(id: string): Promise<void> {
+    if (useMockApi()) {
+      await delay();
+      const idx = MOCK_PLANS.findIndex((p) => p.id === id);
+      if (idx >= 0) MOCK_PLANS.splice(idx, 1);
+      return;
+    }
+    return this.delete<void>(`/plans/${id}`);
   }
 
   async listSubscriptions(): Promise<PaginatedResponse<Subscription>> {
@@ -165,7 +232,58 @@ class CentralApiClient {
       await delay();
       return paginate(MOCK_SUBSCRIPTIONS);
     }
-    return this.get<PaginatedResponse<Subscription>>('/v1/subscriptions');
+    return this.get<PaginatedResponse<Subscription>>('/subscriptions');
+  }
+
+  /** Real route + payload shape unconfirmed. */
+  async createSubscription(
+    input: Pick<Subscription, 'tenantId' | 'planId' | 'billingMode'>
+  ): Promise<Subscription> {
+    if (useMockApi()) {
+      await delay();
+      const now = new Date().toISOString();
+      const created: Subscription = {
+        id: `sub_${Date.now()}`,
+        tenantId: input.tenantId,
+        planId: input.planId,
+        status: 'TRIAL',
+        currentPeriodStart: now,
+        currentPeriodEnd: now,
+        validUntil: now,
+        cancelAtPeriodEnd: false,
+        billingMode: input.billingMode,
+        createdAt: now,
+        updatedAt: now,
+      };
+      MOCK_SUBSCRIPTIONS.push(created);
+      return created;
+    }
+    return this.post<Subscription>('/subscriptions', input);
+  }
+
+  async updateSubscriptionPlan(id: string, planId: string): Promise<Subscription> {
+    if (useMockApi()) {
+      await delay();
+      const sub = MOCK_SUBSCRIPTIONS.find((s) => s.id === id);
+      if (!sub) throw new Error(`Subscription ${id} not found`);
+      sub.planId = planId;
+      sub.updatedAt = new Date().toISOString();
+      return sub;
+    }
+    return this.patch<Subscription>(`/subscriptions/${id}/plan`, { planId });
+  }
+
+  async cancelSubscription(id: string): Promise<Subscription> {
+    if (useMockApi()) {
+      await delay();
+      const sub = MOCK_SUBSCRIPTIONS.find((s) => s.id === id);
+      if (!sub) throw new Error(`Subscription ${id} not found`);
+      sub.status = 'CANCELLED';
+      sub.cancelAtPeriodEnd = true;
+      sub.updatedAt = new Date().toISOString();
+      return sub;
+    }
+    return this.post<Subscription>(`/subscriptions/${id}/cancel`, {});
   }
 
   async listModules(): Promise<PaginatedResponse<ModuleCatalogItem>> {
@@ -173,7 +291,7 @@ class CentralApiClient {
       await delay();
       return paginate(MOCK_MODULES);
     }
-    return this.get<PaginatedResponse<ModuleCatalogItem>>('/v1/modules');
+    return this.get<PaginatedResponse<ModuleCatalogItem>>('/modules');
   }
 
   async getTenantModules(tenantId: string): Promise<ModuleOverrideView[]> {
@@ -181,7 +299,7 @@ class CentralApiClient {
       await delay();
       return getModuleOverridesForTenant(tenantId);
     }
-    return this.get<ModuleOverrideView[]>(`/v1/tenants/${tenantId}/modules`);
+    return this.get<ModuleOverrideView[]>(`/tenants/${tenantId}/modules`);
   }
 
   async listEntitlements(): Promise<PaginatedResponse<EntitlementRevisionSummary>> {
@@ -189,7 +307,7 @@ class CentralApiClient {
       await delay();
       return paginate(MOCK_ENTITLEMENTS);
     }
-    return this.get<PaginatedResponse<EntitlementRevisionSummary>>('/v1/entitlements');
+    return this.get<PaginatedResponse<EntitlementRevisionSummary>>('/entitlements');
   }
 
   async listDevices(tenantId?: string): Promise<PaginatedResponse<Device>> {
@@ -201,7 +319,7 @@ class CentralApiClient {
       return paginate(items);
     }
     const qs = tenantId ? `?tenantId=${encodeURIComponent(tenantId)}` : '';
-    return this.get<PaginatedResponse<Device>>(`/v1/devices${qs}`);
+    return this.get<PaginatedResponse<Device>>(`/devices${qs}`);
   }
 
   async listNotifications(): Promise<PaginatedResponse<NotificationItem>> {
@@ -209,7 +327,7 @@ class CentralApiClient {
       await delay();
       return paginate(MOCK_NOTIFICATIONS);
     }
-    return this.get<PaginatedResponse<NotificationItem>>('/v1/notifications');
+    return this.get<PaginatedResponse<NotificationItem>>('/notifications');
   }
 
   async listSupportTickets(): Promise<PaginatedResponse<SupportTicket>> {
@@ -217,7 +335,7 @@ class CentralApiClient {
       await delay();
       return paginate(MOCK_SUPPORT_TICKETS);
     }
-    return this.get<PaginatedResponse<SupportTicket>>('/v1/support/tickets');
+    return this.get<PaginatedResponse<SupportTicket>>('/support/tickets');
   }
 
   async listSupportNotes(tenantId?: string): Promise<SupportNote[]> {
@@ -228,7 +346,7 @@ class CentralApiClient {
         : MOCK_SUPPORT_NOTES;
     }
     const qs = tenantId ? `?tenantId=${encodeURIComponent(tenantId)}` : '';
-    return this.get<SupportNote[]>(`/v1/support/notes${qs}`);
+    return this.get<SupportNote[]>(`/support/notes${qs}`);
   }
 
   async listAudit(tenantId?: string): Promise<PaginatedResponse<AuditEvent>> {
@@ -240,7 +358,7 @@ class CentralApiClient {
       return paginate(items);
     }
     const qs = tenantId ? `?tenantId=${encodeURIComponent(tenantId)}` : '';
-    return this.get<PaginatedResponse<AuditEvent>>(`/v1/audit${qs}`);
+    return this.get<PaginatedResponse<AuditEvent>>(`/audit${qs}`);
   }
 }
 
