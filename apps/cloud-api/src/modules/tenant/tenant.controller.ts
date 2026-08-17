@@ -1,10 +1,29 @@
-import { Controller, Get, Post, Put, Delete, Param, Body, HttpCode, HttpStatus } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  Post,
+  Put,
+  Delete,
+  Param,
+  Body,
+  HttpCode,
+  HttpStatus,
+  UseInterceptors,
+  UploadedFile,
+  BadRequestException,
+} from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
 import { TenantService } from './tenant.service';
-import { ApiTags, ApiOperation, ApiResponse } from '@nestjs/swagger';
+import { ApiTags, ApiOperation, ApiResponse, ApiConsumes, ApiBody } from '@nestjs/swagger';
 import { CreateTenantDto, UpdateTenantDto } from './tenant.dto';
 import { SkipTenancy } from '../../common/guards';
 import { RequirePermission } from '../../common/guards/permissions.decorator';
 import { RequireModule } from '../../common/guards/module.decorator';
+
+// Logos only — keep this generous but bounded (5 MB) and image-only. Not a
+// generic file-upload endpoint.
+const MAX_LOGO_SIZE_BYTES = 5 * 1024 * 1024;
+const ALLOWED_LOGO_MIME_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/svg+xml']);
 
 @ApiTags('tenants')
 @Controller('tenants')
@@ -62,5 +81,35 @@ export class TenantController {
   @ApiResponse({ status: 204, description: 'Tenant suspended' })
   async delete(@Param('id') id: string) {
     await this.tenantService.delete(id);
+  }
+
+  @Post(':id/branding/logo')
+  @RequirePermission('settings.manage')
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: MAX_LOGO_SIZE_BYTES } }))
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({
+    schema: {
+      type: 'object',
+      properties: { file: { type: 'string', format: 'binary' } },
+    },
+  })
+  @ApiOperation({ summary: "Upload a tenant's branding logo to object storage" })
+  @ApiResponse({ status: 200, description: 'Logo uploaded; tenant.branding updated with the new key/URL' })
+  @ApiResponse({ status: 400, description: 'Missing file, wrong content type, or file too large' })
+  @ApiResponse({ status: 503, description: 'Object storage is not configured' })
+  async uploadLogo(
+    @Param('id') id: string,
+    @UploadedFile() file?: { buffer: Buffer; mimetype: string; originalname: string; size: number },
+  ) {
+    if (!file) {
+      throw new BadRequestException('No file uploaded (expected multipart field "file")');
+    }
+    if (!ALLOWED_LOGO_MIME_TYPES.has(file.mimetype)) {
+      throw new BadRequestException(
+        `Unsupported content type "${file.mimetype}". Allowed: ${[...ALLOWED_LOGO_MIME_TYPES].join(', ')}`,
+      );
+    }
+
+    return this.tenantService.uploadBrandingLogo(id, file);
   }
 }
