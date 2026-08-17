@@ -1,0 +1,78 @@
+import { create } from 'zustand'
+import { apiClient } from '@/api/client'
+import { config } from '@/utils/config'
+import { extractErrorMessage } from '@/utils/errors'
+
+export interface Category {
+  id: string
+  name: string
+  displayOrder: number
+  color?: string | null
+  icon?: string | null
+  isActive: boolean
+}
+
+export interface Product {
+  id: string
+  categoryId: string | null
+  name: string
+  basePriceMinor: number
+  currency: string
+  isActive: boolean
+  displayOrder: number
+}
+
+interface ProductsPage {
+  data: Product[]
+  meta: { page: number; limit: number; total: number }
+}
+
+interface CatalogState {
+  categories: Category[]
+  products: Product[]
+  isLoading: boolean
+  error: string | null
+  loaded: boolean
+  fetchCatalog: () => Promise<void>
+}
+
+export const useCatalogStore = create<CatalogState>((set, get) => ({
+  categories: [],
+  products: [],
+  isLoading: false,
+  error: null,
+  loaded: false,
+
+  fetchCatalog: async () => {
+    if (get().isLoading) return
+    const tenantId = config.tenant.defaultTenantId
+    if (!tenantId) {
+      set({ error: 'Terminal nije podešen: nedostaje VITE_DEFAULT_TENANT_ID.', isLoading: false })
+      return
+    }
+
+    set({ isLoading: true, error: null })
+    try {
+      const [categories, productsPage] = await Promise.all([
+        apiClient.get<Category[]>('/catalog/categories', {
+          params: { tenantId, activeOnly: 'true' },
+        }),
+        apiClient.get<ProductsPage>('/catalog/products', {
+          params: { tenantId, activeOnly: 'true', limit: 500 },
+        }),
+      ])
+      set({
+        categories,
+        products: productsPage.data,
+        isLoading: false,
+        loaded: true,
+        error: null,
+      })
+    } catch (err) {
+      set({
+        isLoading: false,
+        error: extractErrorMessage(err, 'Neuspešno učitavanje kataloga.'),
+      })
+    }
+  },
+}))

@@ -1,0 +1,268 @@
+import { create } from 'zustand'
+import { apiClient } from '@/api/client'
+import { config } from '@/utils/config'
+import { extractErrorMessage } from '@/utils/errors'
+import { newIdempotencyKey } from '@/utils/idempotency'
+import type { Product } from './catalog'
+
+export interface CartItem {
+  id: string
+  productId: string | null
+  productName: string
+  quantity: number
+  unitPriceMinor: number
+  lineTotalMinor: number
+  status: string
+}
+
+interface Location {
+  id: string
+}
+
+interface OrderResponse {
+  id: string
+  revision: number
+  status: string
+  currency: string
+  totalMinor: number
+  items?: Array<{
+    id: string
+    productId: string | null
+    productName: string
+    quantity: number
+    unitPriceMinor: number
+    lineTotalMinor: number
+    status: string
+  }>
+}
+
+type OrderStatus = 'idle' | 'open' | 'sent'
+
+interface CartState {
+  locationId: string | null
+  orderId: string | null
+  revision: number | null
+  status: OrderStatus
+  items: CartItem[]
+  totalMinor: number
+  currency: string
+
+  isResolvingLocation: boolean
+  isCreatingOrder: boolean
+  isAddingItem: boolean
+  isSending: boolean
+  error: string | null
+
+  resolveLocationId: () => Promise<string>
+  ensureOrder: (employeeId: string) => Promise<{ orderId: string; revision: number }>
+  addProduct: (product: Product, quantity: number, employeeId: string) => Promise<void>
+  removeItem: (itemId: string, employeeId: string) => Promise<void>
+  sendToKitchen: (employeeId: string) => Promise<void>
+  reset: () => void
+  clearError: () => void
+}
+
+function mapOrder(order: OrderResponse) {
+  return {
+    orderId: order.id,
+    revision: order.revision,
+    status: (order.status === 'sent' ? 'sent' : 'open') as OrderStatus,
+    currency: order.currency,
+    totalMinor: order.totalMinor,
+    items: (order.items ?? [])
+      .filter((item) => item.status !== 'voided')
+      .map((item) => ({
+        id: item.id,
+        productId: item.productId,
+        productName: item.productName,
+        quantity: item.quantity,
+        unitPriceMinor: item.unitPriceMinor,
+        lineTotalMinor: item.lineTotalMinor,
+        status: item.status,
+      })),
+  }
+}
+
+export const useCartStore = create<CartState>((set, get) => ({
+  locationId: null,
+  orderId: null,
+  revision: null,
+  status: 'idle',
+  items: [],
+  totalMinor: 0,
+  currency: 'RSD',
+
+  isResolvingLocation: false,
+  isCreatingOrder: false,
+  isAddingItem: false,
+  isSending: false,
+  error: null,
+
+  resolveLocationId: async () => {
+    const cached = get().locationId
+    if (cached) return cached
+
+    const tenantId = config.tenant.defaultTenantId
+    set({ isResolvingLocation: true, error: null })
+    try {
+      const locations = await apiClient.get<Location[]>('/locations', {
+        params: { tenantId, activeOnly: 'true' },
+      })
+      const first = locations[0]
+      if (!first) {
+        throw new Error('Nema aktivne lokacije za ovaj tenant. Obratite se administratoru.')
+      }
+      set({ locationId: first.id, isResolvingLocation: false })
+      return first.id
+    } catch (err) {
+      const message = extractErrorMessage(err, 'Neuspešno učitavanje lokacije.')
+      set({ isResolvingLocation: false, error: message })
+      throw err instanceof Error ? err : new Error(message)
+    }
+  },
+
+  ensureOrder: async (employeeId: string) => {
+    const existing = get().orderId
+    const existingRevision = get().revision
+    if (existing && existingRevision !== null) {
+      return { orderId: existing, revision: existingRevision }
+    }
+
+    set({ isCreatingOrder: true, error: null })
+    try {
+      const locationId = await get().resolveLocationId()
+      const tenantId = config.tenant.defaultTenantId
+      const order = await apiClient.post<OrderResponse>(
+        '/orders',
+        {
+          tenantId,
+          locationId,
+          employeeId,
+          type: 'dine_in',
+          currency: 'RSD',
+        },
+        { headers: { 'Idempotency-Key': newIdempotencyKey() } },
+      )
+      const mapped = mapOrder(order)
+      set({
+        orderId: mapped.orderId,
+        revision: mapped.revision,
+        status: mapped.status,
+        items: mapped.items,
+        totalMinor: mapped.totalMinor,
+        currency: mapped.currency,
+        isCreatingOrder: false,
+      })
+      return { orderId: mapped.orderId, revision: mapped.revision }
+    } catch (err) {
+      const message = extractErrorMessage(err, 'Neuspešno kreiranje narudžbe.')
+      set({ isCreatingOrder: false, error: message })
+      throw err instanceof Error ? err : new Error(message)
+    }
+  },
+
+  addProduct: async (product: Product, quantity: number, employeeId: string) => {
+    set({ isAddingItem: true, error: null })
+    try {
+      const { orderId, revision } = await get().ensureOrder(employeeId)
+      const order = await apiClient.post<OrderResponse>(`/orders/${orderId}/items`, {
+        productId: product.id,
+        productName: product.name,
+        quantity,
+        unitPriceMinor: product.basePriceMinor,
+        employeeId,
+        expectedRevision: revision,
+      })
+      const mapped = mapOrder(order)
+      set({
+        revision: mapped.revision,
+        status: mapped.status,
+        items: mapped.items,
+        totalMinor: mapped.totalMinor,
+        currency: mapped.currency,
+        isAddingItem: false,
+      })
+    } catch (err) {
+      set({
+        isAddingItem: false,
+        error: extractErrorMessage(err, 'Neuspešno dodavanje artikla u narudžbu.'),
+      })
+    }
+  },
+
+  removeItem: async (itemId: string, employeeId: string) => {
+    const { orderId, revision } = get()
+    if (!orderId || revision === null) return
+    set({ isAddingItem: true, error: null })
+    try {
+      const order = await apiClient.patch<OrderResponse>(`/orders/${orderId}/items/${itemId}/void`, {
+        reason: 'Uklonjeno pre slanja u kuhinju',
+        employeeId,
+        expectedRevision: revision,
+      })
+      const mapped = mapOrder(order)
+      set({
+        revision: mapped.revision,
+        status: mapped.status,
+        items: mapped.items,
+        totalMinor: mapped.totalMinor,
+        currency: mapped.currency,
+        isAddingItem: false,
+      })
+    } catch (err) {
+      set({
+        isAddingItem: false,
+        error: extractErrorMessage(err, 'Neuspešno uklanjanje artikla.'),
+      })
+    }
+  },
+
+  sendToKitchen: async (employeeId: string) => {
+    const { orderId, revision, items } = get()
+    if (!orderId || revision === null) {
+      set({ error: 'Narudžba nema stavki za slanje.' })
+      return
+    }
+    const pending = items.filter((item) => item.status === 'pending')
+    if (pending.length === 0) {
+      set({ error: 'Nema novih stavki za slanje u kuhinju.' })
+      return
+    }
+
+    set({ isSending: true, error: null })
+    try {
+      const order = await apiClient.post<OrderResponse>(
+        `/orders/${orderId}/send-to-kitchen`,
+        { employeeId, expectedRevision: revision },
+        { headers: { 'Idempotency-Key': newIdempotencyKey() } },
+      )
+      const mapped = mapOrder(order)
+      set({
+        revision: mapped.revision,
+        status: mapped.status,
+        items: mapped.items,
+        totalMinor: mapped.totalMinor,
+        currency: mapped.currency,
+        isSending: false,
+      })
+    } catch (err) {
+      set({
+        isSending: false,
+        error: extractErrorMessage(err, 'Neuspešno slanje narudžbe u kuhinju.'),
+      })
+    }
+  },
+
+  reset: () => {
+    set({
+      orderId: null,
+      revision: null,
+      status: 'idle',
+      items: [],
+      totalMinor: 0,
+      error: null,
+    })
+  },
+
+  clearError: () => set({ error: null }),
+}))
