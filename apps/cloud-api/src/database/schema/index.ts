@@ -170,28 +170,6 @@ export const idempotencyKeys = pgTable('idempotency_keys', {
 }));
 
 // ----------------------------------------------------------------------------
-// Gateway -> Cloud sync inbox (Phase 0 §22/§24: cloud-side inbox/dedup for the
-// Site Gateway transactional-outbox worker). `event_id` is the Gateway-issued
-// outbox row id; the unique (tenant_id, event_id) constraint is the real dedup
-// boundary — a redelivered event resolves as an idempotent "duplicate" ack here.
-// ----------------------------------------------------------------------------
-
-export const syncInboxEvents = pgTable('sync_inbox_events', {
-  id: uuid('id').primaryKey().defaultRandom(),
-  tenantId: uuid('tenant_id').notNull().references(() => tenants.id, { onDelete: 'cascade' }),
-  eventId: varchar('event_id', { length: 255 }).notNull(),
-  gatewayId: varchar('gateway_id', { length: 255 }),
-  aggregateType: varchar('aggregate_type', { length: 100 }).notNull(),
-  aggregateId: varchar('aggregate_id', { length: 255 }).notNull(),
-  eventType: varchar('event_type', { length: 100 }).notNull(),
-  payload: jsonb('payload').notNull(),
-  occurredAt: timestamp('occurred_at', { withTimezone: true }),
-  receivedAt: timestamp('received_at', { withTimezone: true }).notNull().defaultNow(),
-}, (table) => ({
-  tenantEventIdx: uniqueIndex('sync_inbox_events_tenant_event_idx').on(table.tenantId, table.eventId),
-}));
-
-// ----------------------------------------------------------------------------
 // Subscription & Entitlement tables
 // ----------------------------------------------------------------------------
 
@@ -1554,7 +1532,6 @@ export const schema = {
   stockCountLineRelations,
   productIngredientRelations,
   idempotencyKeys,
-  syncInboxEvents,
   devices,
   devicePairingCodes,
   deviceTypeEnum,

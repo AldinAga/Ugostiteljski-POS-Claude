@@ -28,6 +28,14 @@ const ConfigSchema = Type.Object({
       default: 'close_order,print_receipt,login,logout,refresh_entitlement,subscription_status,health',
     }),
   ),
+  // Outbox -> Cloud sync delivery
+  SYNC_ENDPOINT_URL: Type.Optional(Type.String()),
+  SYNC_POLL_INTERVAL_MS: Type.Optional(Type.Number({ default: 1000 })),
+  SYNC_BATCH_SIZE: Type.Optional(Type.Number({ default: 20 })),
+  SYNC_MAX_RETRY_COUNT: Type.Optional(Type.Number({ default: 8 })),
+  SYNC_RETRY_BASE_MS: Type.Optional(Type.Number({ default: 2000 })),
+  SYNC_RETRY_MAX_MS: Type.Optional(Type.Number({ default: 300000 })),
+  SYNC_REQUEST_TIMEOUT_MS: Type.Optional(Type.Number({ default: 10000 })),
 });
 
 type EnvConfig = Static<typeof ConfigSchema>;
@@ -41,6 +49,8 @@ export type Config = EnvConfig & {
   database: DatabaseConfig;
   corsOrigins: string[];
   dataDir: string;
+  /** Fully-resolved sync endpoint (SYNC_ENDPOINT_URL, or `${CLOUD_API_URL}/sync/events`). */
+  syncEndpointUrl: string;
 };
 
 function getDefaultDataDir(): string {
@@ -80,6 +90,9 @@ export function loadConfig(): Config {
       wal: true
     },
     corsOrigins: (env.CORS_ORIGINS ?? 'http://localhost:3000').split(',').map(s => s.trim()),
-    LOG_LEVEL: env.LOG_LEVEL ?? (env.NODE_ENV === 'production' ? 'info' : 'debug')
+    LOG_LEVEL: env.LOG_LEVEL ?? (env.NODE_ENV === 'production' ? 'info' : 'debug'),
+    syncEndpointUrl:
+      env.SYNC_ENDPOINT_URL ??
+      `${(env.CLOUD_API_URL ?? 'http://localhost:3000').replace(/\/$/, '')}/sync/events`
   };
 }
