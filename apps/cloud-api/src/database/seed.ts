@@ -17,6 +17,7 @@ import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { eq, and } from 'drizzle-orm';
 import { randomBytes, pbkdf2Sync } from 'node:crypto';
+import * as argon2 from 'argon2';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as schema from './schema';
@@ -994,6 +995,24 @@ async function main() {
         }).onConflictDoNothing();
       }
 
+      // 2b. Central admin user (Phase 7) — dev-only default credentials, its own
+      // identity space (central_admin_users), separate from tenant employees.
+      const centralAdminPasswordHash = await argon2.hash('CentralAdmin!1234', {
+        type: argon2.argon2id,
+        memoryCost: 19456,
+        timeCost: 2,
+        parallelism: 1,
+      });
+      await tx.insert(schema.centralAdminUsers).values({
+        id: uuid(),
+        email: 'central-admin@ugostiteljski-pos.local',
+        passwordHash: centralAdminPasswordHash,
+        displayName: 'Central Admin (dev)',
+        role: 'super_admin',
+        isActive: true,
+        createdAt: now(), updatedAt: now(),
+      }).onConflictDoNothing();
+
       // 3. Tenant graph
       const graph = await seedTenantGraph(tx);
       const { tenant, location } = graph;
@@ -1036,6 +1055,7 @@ async function main() {
     console.log(`Inventory: ${Object.keys(inventory.invProducts).length} proizvoda, magacin '${inventory.warehouse.code}', dobavljač '${inventory.supplier.code}'`);
     console.log('Draft narudžbenica #1 (SEED-0001) za brašno + kačkavalj');
     console.log('Demo PIN za sve zaposlene: 1234');
+    console.log('Central admin login: central-admin@ugostiteljski-pos.local / CentralAdmin!1234');
   } finally {
     await pool.end();
   }

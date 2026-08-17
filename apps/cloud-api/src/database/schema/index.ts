@@ -272,6 +272,29 @@ export const entitlementSnapshotRelations = relations(entitlementSnapshots, ({ o
 }));
 
 // ----------------------------------------------------------------------------
+// Central Admin identity (Phase 7). Deliberately its own identity space, not a
+// row in `employees` — central admins operate across ALL tenants and are
+// authenticated by a completely separate JWT secret/scope
+// (see modules/central-auth), so a tenant employee's token can never be
+// replayed here and vice versa.
+// ----------------------------------------------------------------------------
+
+export const centralAdminRoleEnum = pgEnum('central_admin_role', ['super_admin', 'support']);
+
+export const centralAdminUsers = pgTable('central_admin_users', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  email: varchar('email', { length: 255 }).notNull().unique(),
+  passwordHash: varchar('password_hash', { length: 255 }).notNull(),
+  displayName: varchar('display_name', { length: 200 }),
+  role: centralAdminRoleEnum('role').notNull().default('support'),
+  isActive: boolean('is_active').notNull().default(true),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => ({
+  emailIdx: uniqueIndex('central_admin_users_email_idx').on(table.email),
+}));
+
+// ----------------------------------------------------------------------------
 // RBAC tables (roles, permissions, employees)
 // ----------------------------------------------------------------------------
 
