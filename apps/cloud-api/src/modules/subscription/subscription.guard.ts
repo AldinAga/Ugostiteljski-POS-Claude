@@ -1,4 +1,6 @@
 import { Injectable, CanActivate, ExecutionContext, HttpException, HttpStatus } from '@nestjs/common';
+import { Reflector } from '@nestjs/core';
+import { SKIP_AUTH_KEY } from '../../common/guards/jwt-auth.decorator';
 import { EntitlementService } from './entitlement.service';
 
 /**
@@ -9,12 +11,25 @@ import { EntitlementService } from './entitlement.service';
  * or 403 Forbidden when there is no entitlement at all.
  *
  * Expects req.tenantId to be set by the tenant middleware.
+ *
+ * Reuses @SkipAuth()'s metadata key as its own allowlist, since both guards
+ * share the same "routes that must work while locked out" list (login,
+ * PIN-verify, health, entitlement status/webhook).
  */
 @Injectable()
 export class SubscriptionSnapshotGuard implements CanActivate {
-  constructor(private readonly entitlementService: EntitlementService) {}
+  constructor(
+    private readonly reflector: Reflector,
+    private readonly entitlementService: EntitlementService,
+  ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
+    const skip = this.reflector.getAllAndOverride<boolean>(SKIP_AUTH_KEY, [
+      context.getHandler(),
+      context.getClass(),
+    ]);
+    if (skip) return true;
+
     const request = context.switchToHttp().getRequest();
     const tenantId = request.tenantId ?? request.headers['x-tenant-id'];
 

@@ -19,6 +19,7 @@ import { ErrorFilter } from './common/filters/error.filter';
 import { TenancyGuard } from './common/guards/tenancy.guard';
 import { JwtAuthGuard } from './common/guards/jwt-auth.guard';
 import { PermissionGuard } from './common/guards/permission.guard';
+import { SubscriptionSnapshotGuard } from './modules/subscription/subscription.guard';
 
 @Module({
   imports: [
@@ -60,8 +61,12 @@ import { PermissionGuard } from './common/guards/permission.guard';
       provide: APP_GUARD,
       useClass: JwtAuthGuard,
     },
-    // Global RBAC permission guard (SubscriptionSnapshotGuard is inserted between
-    // JwtAuthGuard and PermissionGuard in a later task, per the design's guard order)
+    // Global subscription hard-lock guard, between JwtAuthGuard and PermissionGuard
+    {
+      provide: APP_GUARD,
+      useClass: SubscriptionSnapshotGuard,
+    },
+    // Global RBAC permission guard
     {
       provide: APP_GUARD,
       useClass: PermissionGuard,
