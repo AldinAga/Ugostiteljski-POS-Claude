@@ -1,6 +1,7 @@
 import { NestFactory } from '@nestjs/core';
 import { ValidationPipe, Logger } from '@nestjs/common';
 import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
+import { WsAdapter } from '@nestjs/platform-ws';
 import { AppModule } from './app.module';
 import { ConfigService } from '@nestjs/config';
 
@@ -14,6 +15,10 @@ async function bootstrap() {
   const configService = app.get(ConfigService);
   const appEnv = configService.get('appEnv');
   const publicBaseUrl = configService.get('publicBaseUrl');
+
+  // WebSocket gateways (e.g. KdsGateway, path /ws/kds) share this same HTTP
+  // server/port rather than opening a separate port.
+  app.useWebSocketAdapter(new WsAdapter(app));
 
   // Global prefix
   app.setGlobalPrefix('api/v1');

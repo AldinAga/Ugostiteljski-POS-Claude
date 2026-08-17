@@ -1,0 +1,383 @@
+/**
+ * KDS WebSocket gateway — e2e (integration) spec.
+ *
+ * Boots a real Nest app (KdsModule, which now also pulls in AuthModule for
+ * JWT verification) with the `ws`-based WsAdapter wired exactly like
+ * main.ts, sharing the HTTP server on an ephemeral port. Uses an in-memory
+ * Drizzle-like store instead of real PostgreSQL (same technique as
+ * kds.e2e-spec.ts).
+ *
+ * Covers:
+ *  - handshake auth: no/invalid token -> connection is closed (1008);
+ *  - board:subscribe -> immediate board:sync snapshot (reuses
+ *    KdsService.getBoard, the same method GET /kds/board uses);
+ *  - a REST bump broadcasts a fresh board:sync to the subscribed client;
+ *  - tenant isolation: a tenant-B client subscribed to a tenant-B station
+ *    never receives tenant-A's bump broadcast.
+ */
+import { INestApplication, ValidationPipe } from '@nestjs/common';
+import { APP_FILTER } from '@nestjs/core';
+import { Test } from '@nestjs/testing';
+import { WsAdapter } from '@nestjs/platform-ws';
+import * as http from 'http';
+import { WebSocket } from 'ws';
+import * as schema from '../../database/schema';
+import { KdsModule } from './kds.module';
+import { DatabaseModule, DRIZZLE_DB, DATABASE_CONNECTION } from '../../database/database.module';
+import { ErrorFilter } from '../../common/filters/error.filter';
+import { AuthTokenService } from '../auth/auth-token.service';
+
+type Row = Record<string, any>;
+
+// ---------------------------------------------------------------------------
+// Seed identifiers — two isolated tenants, each with their own location,
+// kitchen station, order and item.
+// ---------------------------------------------------------------------------
+const TENANT_A = '11111111-1111-4111-8111-111111111111';
+const TENANT_B = '22222222-2222-4222-8222-222222222222';
+const LOCATION_A = '33333333-3333-4333-8333-333333333333';
+const LOCATION_B = '44444444-4444-4444-8444-444444444444';
+const STATION_A = '55555555-5555-4555-8555-555555555555';
+const STATION_B = '66666666-6666-4666-8666-666666666666';
+const ORDER_A = '77777777-7777-4777-8777-777777777777';
+const ORDER_B = '88888888-8888-4888-8888-888888888888';
+const ITEM_A = '99999999-9999-4999-8999-999999999999';
+const ITEM_B = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+const EMPLOYEE_A = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+const EMPLOYEE_B = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+
+// ---------------------------------------------------------------------------
+// Minimal in-memory Drizzle-like store (trimmed copy of the pattern used in
+// kds.e2e-spec.ts — only the operations KdsService.getBoard/bumpItem need).
+// ---------------------------------------------------------------------------
+function isColumnChunk(c: any): boolean {
+  return !!c && typeof c === 'object' && typeof c.name === 'string' && !!c.table && !('value' in c) && !Array.isArray(c.queryChunks);
+}
+function isParamChunk(c: any): boolean {
+  return !!c && typeof c === 'object' && c.constructor?.name === 'Param';
+}
+function jsColumnName(col: any): string {
+  const table = col?.table;
+  if (table && typeof table === 'object') {
+    for (const key of Object.keys(table)) if (table[key] === col) return key;
+  }
+  return col?.name;
+}
+interface Constraint {
+  col: string;
+  values: any[];
+}
+function collectConstraints(cond: any): Constraint[] {
+  const out: Constraint[] = [];
+  walk(cond);
+  return out;
+  function walk(node: any): void {
+    if (!node || !Array.isArray(node.queryChunks)) return;
+    let col: string | null = null;
+    const values: any[] = [];
+    for (const chunk of node.queryChunks) {
+      if (isColumnChunk(chunk)) col = jsColumnName(chunk);
+      else if (isParamChunk(chunk)) values.push(chunk.value);
+      else if (chunk && typeof chunk.getSQL === 'function' && chunk.constructor?.name === 'SQL') walk(chunk);
+    }
+    if (col !== null) out.push({ col, values });
+  }
+}
+function matchRow(row: Row, c: Constraint): boolean {
+  return c.values.length > 0 && c.values[0] === row[c.col];
+}
+function createStore() {
+  const data = new Map<any, Row[]>();
+  const matching = (table: any, cond: any): Row[] => {
+    const rows = data.get(table) ?? [];
+    if (cond === undefined) return rows.slice();
+    const cs = collectConstraints(cond);
+    return rows.filter((r) => cs.every((c) => matchRow(r, c)));
+  };
+  const thenable = (rows: Row[]): any => {
+    const p = Promise.resolve(rows);
+    return { then: p.then.bind(p), catch: p.catch.bind(p), finally: p.finally.bind(p), returning: () => Promise.resolve(rows) };
+  };
+  const applySet = (row: Row, fields: Record<string, any>): void => {
+    for (const [k, v] of Object.entries(fields)) {
+      if (v && typeof v === 'object' && typeof (v as any).getSQL === 'function') row[k] = (Number(row[k]) || 0) + 1;
+      else row[k] = v;
+    }
+  };
+  const selectResult = (rows: Row[]): any => {
+    const opts: { limit?: number } = {};
+    const resolve = () => (opts.limit !== undefined ? rows.slice(0, opts.limit) : rows.slice());
+    const p = Promise.resolve().then(resolve);
+    const q: any = { then: p.then.bind(p), catch: p.catch.bind(p), finally: p.finally.bind(p) };
+    q.limit = (n: number) => {
+      opts.limit = n;
+      return q;
+    };
+    q.offset = () => q;
+    q.orderBy = () => q;
+    return q;
+  };
+  const store: any = {
+    _seed: (table: any, rows: Row[]) => data.set(table, rows.slice()),
+    _table: (table: any) => data.get(table) ?? [],
+    transaction: async (cb: (tx: any) => any) => cb(store),
+    insert: (table: any) => ({
+      values: (payload: any) => {
+        const rows = Array.isArray(payload) ? payload : [payload];
+        const list = data.get(table) ?? [];
+        for (const r of rows) list.push({ ...r });
+        data.set(table, list);
+        return thenable(rows);
+      },
+    }),
+    update: (table: any) => ({
+      set: (fields: Record<string, any>) => ({
+        where: (cond: any) => {
+          const list = data.get(table) ?? [];
+          const matched = list.filter((r) => collectConstraints(cond).every((c) => matchRow(r, c)));
+          for (const r of matched) applySet(r, fields);
+          return thenable(matched);
+        },
+      }),
+    }),
+    select: () => ({
+      from: (table: any) => ({
+        where: (cond: any) => selectResult(matching(table, cond)),
+      }),
+    }),
+    query: {
+      locations: { findFirst: jest.fn() },
+      orders: { findMany: jest.fn().mockResolvedValue([]) },
+    },
+  };
+  return store;
+}
+
+function seedStore(store: any): void {
+  const past = new Date(Date.now() - 60_000);
+  store._seed(schema.kitchenStations, [
+    { id: STATION_A, tenantId: TENANT_A, locationId: LOCATION_A, code: 'Kitchen', name: 'Kuhinja A', displayOrder: 1, settings: {}, isActive: true },
+    { id: STATION_B, tenantId: TENANT_B, locationId: LOCATION_B, code: 'Kitchen', name: 'Kuhinja B', displayOrder: 1, settings: {}, isActive: true },
+  ]);
+  store._seed(schema.orders, [
+    { id: ORDER_A, tenantId: TENANT_A, locationId: LOCATION_A, status: 'sent', type: 'dine_in', orderNumber: 1, guestCount: 2, revision: 1, openedAt: past },
+    { id: ORDER_B, tenantId: TENANT_B, locationId: LOCATION_B, status: 'sent', type: 'dine_in', orderNumber: 1, guestCount: 2, revision: 1, openedAt: past },
+  ]);
+  store._seed(schema.orderItems, [
+    { id: ITEM_A, orderId: ORDER_A, productName: 'Pica', quantity: 1, status: 'sent', kitchenStation: 'Kitchen', course: 1, displayOrder: 1, sentAt: past, createdAt: past },
+    { id: ITEM_B, orderId: ORDER_B, productName: 'Pica', quantity: 1, status: 'sent', kitchenStation: 'Kitchen', course: 1, displayOrder: 1, sentAt: past, createdAt: past },
+  ]);
+  store._seed(schema.orderStatusHistory, []);
+}
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+function httpCall(app: INestApplication, method: string, path: string, body?: unknown): Promise<{ status: number; body: any }> {
+  const server = app.getHttpServer();
+  const addr = server.address();
+  const port = typeof addr === 'object' && addr ? addr.port : 3000;
+  return new Promise((resolve, reject) => {
+    const payload = body === undefined ? undefined : JSON.stringify(body);
+    const req = http.request(
+      {
+        host: '127.0.0.1',
+        port,
+        method,
+        path,
+        headers: {
+          'content-type': 'application/json',
+          ...(payload !== undefined ? { 'content-length': Buffer.byteLength(payload) } : {}),
+        },
+      },
+      (res) => {
+        let data = '';
+        res.on('data', (c) => (data += c));
+        res.on('end', () => {
+          let parsed: any = data;
+          try {
+            parsed = data ? JSON.parse(data) : undefined;
+          } catch {
+            /* raw text */
+          }
+          resolve({ status: res.statusCode ?? 0, body: parsed });
+        });
+      },
+    );
+    req.on('error', reject);
+    if (payload !== undefined) req.write(payload);
+    req.end();
+  });
+}
+
+function waitForOpen(ws: WebSocket): Promise<void> {
+  return new Promise((resolve, reject) => {
+    ws.once('open', () => resolve());
+    ws.once('error', reject);
+  });
+}
+
+function waitForClose(ws: WebSocket): Promise<number> {
+  return new Promise((resolve) => {
+    ws.once('close', (code: number) => resolve(code));
+  });
+}
+
+function collectMessages(ws: WebSocket): { type: string; payload: unknown }[] {
+  const messages: { type: string; payload: unknown }[] = [];
+  ws.on('message', (raw) => {
+    try {
+      messages.push(JSON.parse(raw.toString()));
+    } catch {
+      /* ignore */
+    }
+  });
+  return messages;
+}
+
+async function waitUntil(predicate: () => boolean, timeoutMs = 2000, stepMs = 25): Promise<void> {
+  const start = Date.now();
+  while (!predicate()) {
+    if (Date.now() - start > timeoutMs) throw new Error('waitUntil timed out');
+    await new Promise((r) => setTimeout(r, stepMs));
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Spec
+// ---------------------------------------------------------------------------
+describe('KDS Gateway — WebSocket e2e (pravi app + in-memory baza)', () => {
+  let app: INestApplication;
+  let store: any;
+  let tokenService: AuthTokenService;
+  let port: number;
+  let wsBase: string;
+
+  beforeAll(async () => {
+    store = createStore();
+    seedStore(store);
+
+    const moduleRef = await Test.createTestingModule({
+      imports: [DatabaseModule, KdsModule],
+      providers: [{ provide: APP_FILTER, useClass: ErrorFilter }],
+    })
+      .overrideProvider(DRIZZLE_DB)
+      .useValue(store)
+      .overrideProvider(DATABASE_CONNECTION)
+      .useValue(store)
+      .compile();
+
+    app = moduleRef.createNestApplication();
+    app.useWebSocketAdapter(new WsAdapter(app));
+    app.setGlobalPrefix('api/v1');
+    app.useGlobalPipes(
+      new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true, transformOptions: { enableImplicitConversion: true } }),
+    );
+    await app.init();
+    await app.listen(0);
+
+    const addr = app.getHttpServer().address();
+    port = typeof addr === 'object' && addr ? addr.port : 3000;
+    wsBase = `ws://127.0.0.1:${port}/ws/kds`;
+
+    tokenService = app.get(AuthTokenService);
+  });
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  it('rejeituje handshake bez tokena (1008) — nema anonimnog pristupa KDS board-u', async () => {
+    const ws = new WebSocket(wsBase);
+    const closeCode = await waitForClose(ws);
+    expect(closeCode).toBe(1008);
+  });
+
+  it('rejeituje handshake sa nevalidnim tokenom (1008)', async () => {
+    const ws = new WebSocket(`${wsBase}?token=not-a-real-jwt`);
+    const closeCode = await waitForClose(ws);
+    expect(closeCode).toBe(1008);
+  });
+
+  it('board:subscribe → odmah šalje board:sync snapshot (isti kod kao GET /kds/board)', async () => {
+    const { token } = tokenService.issueAccessToken(EMPLOYEE_A, TENANT_A);
+    const ws = new WebSocket(`${wsBase}?token=${token}`);
+    await waitForOpen(ws);
+    const messages = collectMessages(ws);
+
+    store.query.orders.findMany.mockResolvedValueOnce([
+      {
+        id: ORDER_A,
+        orderNumber: 1,
+        status: 'sent',
+        type: 'dine_in',
+        guestCount: 2,
+        openedAt: new Date(),
+        items: [{ id: ITEM_A, productName: 'Pica', quantity: 1, status: 'sent', kitchenStation: 'Kitchen', course: 1, displayOrder: 1, sentAt: new Date(), createdAt: new Date(), modifiers: [] }],
+      },
+    ]);
+
+    ws.send(JSON.stringify({ type: 'board:subscribe', payload: { locationId: LOCATION_A, stationId: STATION_A } }));
+    await waitUntil(() => messages.length >= 1);
+
+    expect(messages[0].type).toBe('board:sync');
+    const payload = messages[0].payload as any;
+    expect(payload.station).toMatchObject({ id: STATION_A, code: 'Kitchen' });
+    expect(payload.orders).toHaveLength(1);
+    expect(payload.orders[0].orderId).toBe(ORDER_A);
+
+    ws.close();
+  });
+
+  it('bump na tenantu A šalje board:sync tenant-A klijentu, a NIKAD tenant-B klijentu (tenant isolation)', async () => {
+    const { token: tokenA } = tokenService.issueAccessToken(EMPLOYEE_A, TENANT_A);
+    const { token: tokenB } = tokenService.issueAccessToken(EMPLOYEE_B, TENANT_B);
+
+    const wsA = new WebSocket(`${wsBase}?token=${tokenA}`);
+    const wsB = new WebSocket(`${wsBase}?token=${tokenB}`);
+    await Promise.all([waitForOpen(wsA), waitForOpen(wsB)]);
+    const messagesA = collectMessages(wsA);
+    const messagesB = collectMessages(wsB);
+
+    // Initial snapshots on subscribe for both.
+    store.query.orders.findMany.mockResolvedValueOnce([
+      { id: ORDER_A, orderNumber: 1, status: 'sent', type: 'dine_in', guestCount: 2, openedAt: new Date(), items: [{ id: ITEM_A, productName: 'Pica', quantity: 1, status: 'sent', kitchenStation: 'Kitchen', course: 1, displayOrder: 1, sentAt: new Date(), createdAt: new Date(), modifiers: [] }] },
+    ]);
+    wsA.send(JSON.stringify({ type: 'board:subscribe', payload: { locationId: LOCATION_A, stationId: STATION_A } }));
+    await waitUntil(() => messagesA.length >= 1);
+
+    store.query.orders.findMany.mockResolvedValueOnce([
+      { id: ORDER_B, orderNumber: 1, status: 'sent', type: 'dine_in', guestCount: 2, openedAt: new Date(), items: [{ id: ITEM_B, productName: 'Pica', quantity: 1, status: 'sent', kitchenStation: 'Kitchen', course: 1, displayOrder: 1, sentAt: new Date(), createdAt: new Date(), modifiers: [] }] },
+    ]);
+    wsB.send(JSON.stringify({ type: 'board:subscribe', payload: { locationId: LOCATION_B, stationId: STATION_B } }));
+    await waitUntil(() => messagesB.length >= 1);
+
+    messagesA.length = 0;
+    messagesB.length = 0;
+
+    // Board snapshot the async broadcast will fetch after the bump commits.
+    store.query.orders.findMany.mockResolvedValueOnce([
+      { id: ORDER_A, orderNumber: 1, status: 'sent', type: 'dine_in', guestCount: 2, openedAt: new Date(), items: [{ id: ITEM_A, productName: 'Pica', quantity: 1, status: 'preparing', kitchenStation: 'Kitchen', course: 1, displayOrder: 1, sentAt: new Date(), createdAt: new Date(), modifiers: [] }] },
+    ]);
+
+    const res = await httpCall(app, 'PATCH', `/api/v1/kds/items/${ITEM_A}/bump`, {
+      orderId: ORDER_A,
+      toStatus: 'preparing',
+      employeeId: EMPLOYEE_A,
+    });
+    expect(res.status).toBe(200);
+
+    // Broadcast is fire-and-forget (async, after the HTTP response) — poll for it.
+    await waitUntil(() => messagesA.length >= 1);
+    expect(messagesA[0]).toMatchObject({ type: 'board:sync' });
+    expect((messagesA[0].payload as any).orders[0].items[0].status).toBe('preparing');
+
+    // Give the (nonexistent) cross-tenant broadcast a moment to arrive if it
+    // incorrectly would, then assert tenant B saw nothing.
+    await new Promise((r) => setTimeout(r, 150));
+    expect(messagesB).toHaveLength(0);
+
+    wsA.close();
+    wsB.close();
+  });
+});

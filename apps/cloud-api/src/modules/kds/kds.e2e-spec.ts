@@ -20,6 +20,7 @@
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { APP_FILTER } from '@nestjs/core';
 import { Test } from '@nestjs/testing';
+import { WsAdapter } from '@nestjs/platform-ws';
 import * as http from 'http';
 import * as schema from '../../database/schema';
 import { KdsModule } from './kds.module';
@@ -350,6 +351,10 @@ describe('KDS — e2e (pravi app + in-memory baza)', () => {
       .compile();
 
     app = moduleRef.createNestApplication();
+    // KdsModule now also registers KdsGateway (real-time board push); Nest
+    // needs an explicit WS adapter or it defaults to socket.io, which isn't
+    // installed in this repo (kds-web speaks plain WebSocket, see kds.gateway.ts).
+    app.useWebSocketAdapter(new WsAdapter(app));
     app.setGlobalPrefix('api/v1');
     app.useGlobalPipes(
       new ValidationPipe({

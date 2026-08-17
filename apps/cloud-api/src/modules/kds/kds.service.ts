@@ -7,6 +7,7 @@ import {
 import { Inject } from '@nestjs/common';
 import { eq, and, asc, inArray, sql } from 'drizzle-orm';
 import * as schema from '../../database/schema';
+import { KdsEventsService } from './kds-events.service';
 
 const PG_UNIQUE_VIOLATION = '23505';
 
@@ -29,7 +30,12 @@ const BOARD_ITEM_STATUSES = ['sent', 'preparing'];
 
 @Injectable()
 export class KdsService {
-  constructor(@Inject('DRIZZLE_DB') private db: any) {}
+  constructor(
+    @Inject('DRIZZLE_DB') private db: any,
+    // Optional/default so existing `new KdsService(db)` unit tests keep
+    // working unchanged; Nest DI always supplies the real singleton.
+    private readonly events: KdsEventsService = new KdsEventsService(),
+  ) {}
 
   // ---------------------------------------------------------------------------
   // Stanice (kitchen stations)
@@ -223,7 +229,11 @@ export class KdsService {
     tenantId?: string,
   ) {
     const toStatus = data.toStatus;
-    return this.db.transaction(async (tx: any) => {
+    // Populated inside the transaction only when a real transition happens,
+    // so we know what/who to notify over WS *after* the commit succeeds.
+    let changed: { tenantId: string; locationId: string; stationCode: string | null } | null = null;
+
+    const result = await this.db.transaction(async (tx: any) => {
       const order = await this.ensureOrder(data.orderId, tx);
       if (tenantId && order.tenantId !== tenantId) {
         throw new NotFoundException('Narudžba nije pronađena');
@@ -242,7 +252,7 @@ export class KdsService {
 
       const current = item.status as string;
       if (current === toStatus) {
-        // Idempotentno: već u ciljnom statusu → ništa ne menjamo.
+        // Idempotentno: već u ciljnom statusu → ništa ne menjamo, ništa ne emitujemo.
         return this.getOrderDetail(data.orderId, tx);
       }
       const allowed = KDS_ITEM_TRANSITIONS[current];
@@ -263,7 +273,43 @@ export class KdsService {
       await this.recordStatus(tx, data.orderId, current as any, toStatus as any, data.employeeId, `KDS bump stavke ${itemId}`);
 
       await this.bumpRevision(data.orderId, tx, data.expectedRevision);
+
+      changed = {
+        tenantId: order.tenantId as string,
+        locationId: order.locationId as string,
+        stationCode: (item.kitchenStation as string | null) ?? null,
+      };
       return this.getOrderDetail(data.orderId, tx);
+    });
+
+    if (changed) {
+      // Fire-and-forget: WS push is a convenience on top of REST + polling,
+      // never a correctness dependency, so we don't await/throw on it.
+      this.notifyBoardChanged(changed).catch(() => {
+        /* best-effort — REST response above already succeeded */
+      });
+    }
+    return result;
+  }
+
+  /** Resolves the changed station's id and emits `KdsEventsService.boardChanged` for it. */
+  private async notifyBoardChanged(changed: { tenantId: string; locationId: string; stationCode: string | null }): Promise<void> {
+    if (!changed.stationCode) return;
+    const [station] = await this.db
+      .select()
+      .from(schema.kitchenStations)
+      .where(
+        and(
+          eq(schema.kitchenStations.code, changed.stationCode),
+          eq(schema.kitchenStations.locationId, changed.locationId),
+        ),
+      )
+      .limit(1);
+    if (!station) return;
+    this.events.emitBoardChanged({
+      tenantId: changed.tenantId,
+      locationId: changed.locationId,
+      stationId: station.id,
     });
   }
 
