@@ -5,6 +5,7 @@ import { SkipTenancy } from '../../common/guards/tenancy.decorator';
 import { CentralAuthGuard } from '../central-auth/central-auth.guard';
 import { CentralTenantService } from './central-tenant.service';
 import { CentralSubscriptionService } from './central-subscription.service';
+import { CentralModuleService } from './central-module.service';
 import { UpdateTenantStatusDto } from './central-admin.dto';
 import { FRONTEND_SUBSCRIPTION_STATUS_TO_DB } from './central-admin.mappers';
 
@@ -23,6 +24,7 @@ export class CentralTenantController {
   constructor(
     private readonly tenantService: CentralTenantService,
     private readonly subscriptionService: CentralSubscriptionService,
+    private readonly moduleService: CentralModuleService,
   ) {}
 
   @Get()
@@ -37,6 +39,17 @@ export class CentralTenantController {
   @Get(':id')
   async getById(@Param('id') id: string) {
     return this.tenantService.getById(id);
+  }
+
+  /**
+   * `GET /central/tenants/:tenantId/modules` — resolves the tenant's current signed
+   * entitlement snapshot (via EntitlementService, reused from SubscriptionModule) and
+   * projects it against the full `@pos/module-registry` catalog. See
+   * CentralModuleService for exactly which fields are real vs. documented defaults.
+   */
+  @Get(':tenantId/modules')
+  async getModules(@Param('tenantId') tenantId: string) {
+    return this.moduleService.getTenantModuleOverrides(tenantId);
   }
 
   /**
