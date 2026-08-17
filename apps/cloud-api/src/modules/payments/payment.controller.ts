@@ -1,6 +1,7 @@
 import { Body, Controller, Get, Param, Post, Query } from '@nestjs/common';
 import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { RequirePermission } from '../../common/guards/permissions.decorator';
+import { Idempotent } from '../../common/idempotency/idempotency.decorator';
 import { PaymentService } from './payment.service';
 import {
   ApplyDiscountDto,
@@ -39,6 +40,7 @@ export class PaymentController {
   // Payments
   @Post()
   @RequirePermission('payments.create')
+  @Idempotent('payment.capture')
   @ApiOperation({ summary: 'Evidentiraj plaćanje (capture)' })
   @ApiResponse({ status: 201, description: 'Plaćanje je evidentirano' })
   async capturePayment(@Body() data: CapturePaymentDto) {
@@ -90,6 +92,7 @@ export class PaymentController {
 
   @Post('cash-sessions/:id/close')
   @RequirePermission('cash_shifts.close')
+  @Idempotent('cash_shift.close')
   @ApiOperation({ summary: 'Zatvori kasu' })
   @ApiResponse({ status: 200, description: 'Kasa je zatvorena' })
   async closeCashSession(

@@ -1,6 +1,6 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
-import { APP_FILTER, APP_GUARD } from '@nestjs/core';
+import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { parseConfig, AppConfig } from './config';
 import { DatabaseModule } from './database/database.module';
 import { HealthModule } from './modules/health/health.module';
@@ -20,6 +20,8 @@ import { TenancyGuard } from './common/guards/tenancy.guard';
 import { JwtAuthGuard } from './common/guards/jwt-auth.guard';
 import { PermissionGuard } from './common/guards/permission.guard';
 import { SubscriptionSnapshotGuard } from './modules/subscription/subscription.guard';
+import { IdempotencyModule } from './common/idempotency/idempotency.module';
+import { IdempotencyInterceptor } from './common/idempotency/idempotency.interceptor';
 
 @Module({
   imports: [
@@ -44,6 +46,7 @@ import { SubscriptionSnapshotGuard } from './modules/subscription/subscription.g
     PaymentsModule,
     KdsModule,
     InventoryModule,
+    IdempotencyModule,
   ],
   providers: [
     // Global error filter
@@ -70,6 +73,11 @@ import { SubscriptionSnapshotGuard } from './modules/subscription/subscription.g
     {
       provide: APP_GUARD,
       useClass: PermissionGuard,
+    },
+    // Global idempotency interceptor — no-op unless the handler has @Idempotent(...)
+    {
+      provide: APP_INTERCEPTOR,
+      useClass: IdempotencyInterceptor,
     },
   ],
 })

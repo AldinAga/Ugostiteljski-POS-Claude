@@ -153,6 +153,23 @@ export const auditLogRelations = relations(auditLogs, ({ one }) => ({
 }));
 
 // ----------------------------------------------------------------------------
+// Idempotency
+// ----------------------------------------------------------------------------
+
+export const idempotencyKeys = pgTable('idempotency_keys', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id').notNull().references(() => tenants.id, { onDelete: 'cascade' }),
+  idempotencyKey: varchar('idempotency_key', { length: 255 }).notNull(),
+  commandType: varchar('command_type', { length: 100 }).notNull(),
+  requestHash: varchar('request_hash', { length: 64 }).notNull(),
+  responseStatus: integer('response_status'),
+  responseBody: jsonb('response_body'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => ({
+  tenantKeyIdx: uniqueIndex('idempotency_keys_tenant_key_idx').on(table.tenantId, table.idempotencyKey),
+}));
+
+// ----------------------------------------------------------------------------
 // Subscription & Entitlement tables
 // ----------------------------------------------------------------------------
 
@@ -1445,6 +1462,7 @@ export const schema = {
   stockCountRelations,
   stockCountLineRelations,
   productIngredientRelations,
+  idempotencyKeys,
 };
 
 export type Schema = typeof schema;

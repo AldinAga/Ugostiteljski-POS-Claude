@@ -1,6 +1,7 @@
 import { Body, Controller, Get, Param, Patch, Post, Query } from '@nestjs/common';
 import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { RequirePermission } from '../../common/guards/permissions.decorator';
+import { Idempotent } from '../../common/idempotency/idempotency.decorator';
 import { OrderService } from './order.service';
 import {
   AddOrderItemDto,
@@ -21,6 +22,7 @@ export class OrderController {
 
   @Post()
   @RequirePermission('orders.create')
+  @Idempotent('order.create')
   @ApiOperation({ summary: 'Kreiraj novu narudžbu' })
   @ApiResponse({ status: 201, description: 'Narudžba je uspešno kreirana' })
   async create(@Body() data: CreateOrderDto) {
@@ -55,6 +57,7 @@ export class OrderController {
 
   @Post(':id/send-to-kitchen')
   @RequirePermission('orders.send')
+  @Idempotent('order.send')
   @ApiOperation({ summary: 'Pošalji stavke u kuhinju' })
   @ApiResponse({ status: 200, description: 'Stavke su poslate u kuhinju' })
   async sendToKitchen(
