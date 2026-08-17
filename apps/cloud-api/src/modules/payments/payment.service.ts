@@ -71,57 +71,62 @@ export class PaymentService {
     const order = await this.ensureOrder(data.orderId);
     const now = new Date();
 
-    const [payment] = await this.db.insert(schema.payments).values({
-      id: crypto.randomUUID(),
-      tenantId: data.tenantId,
-      locationId: data.locationId,
-      orderId: data.orderId,
-      paymentMethodId: data.paymentMethodId,
-      methodType: (data.methodType ?? 'cash') as any,
-      status: 'captured',
-      amountMinor: data.amountMinor,
-      tipMinor: data.tipMinor ?? 0,
-      currency: data.currency ?? order.currency ?? 'RSD',
-      reference: data.reference,
-      employeeId: data.employeeId,
-      cashSessionId: data.cashSessionId,
-      capturedAt: now,
-      createdAt: now,
-      updatedAt: now,
-    }).returning();
-
-    if (data.allocations?.length) {
-      await this.db.insert(schema.paymentAllocations).values(data.allocations.map((allocation) => ({
+    const paymentId = await this.db.transaction(async (tx: any) => {
+      const [payment] = await tx.insert(schema.payments).values({
         id: crypto.randomUUID(),
-        paymentId: payment.id,
+        tenantId: data.tenantId,
+        locationId: data.locationId,
         orderId: data.orderId,
-        orderItemId: allocation.orderItemId,
-        amountMinor: allocation.amountMinor,
-        createdAt: now,
-      })));
-    } else {
-      await this.db.insert(schema.paymentAllocations).values({
-        id: crypto.randomUUID(),
-        paymentId: payment.id,
-        orderId: data.orderId,
+        paymentMethodId: data.paymentMethodId,
+        methodType: (data.methodType ?? 'cash') as any,
+        status: 'captured',
         amountMinor: data.amountMinor,
-        createdAt: now,
-      });
-    }
-
-    if (data.cashSessionId && (data.methodType ?? 'cash') === 'cash') {
-      await this.createCashMovement({
-        cashSessionId: data.cashSessionId,
-        type: 'sale',
-        amountMinor: data.amountMinor,
-        paymentId: payment.id,
+        tipMinor: data.tipMinor ?? 0,
+        currency: data.currency ?? order.currency ?? 'RSD',
+        reference: data.reference,
         employeeId: data.employeeId,
-        note: 'Gotovinska uplata za narudžbu',
-      });
-    }
+        cashSessionId: data.cashSessionId,
+        capturedAt: now,
+        createdAt: now,
+        updatedAt: now,
+      }).returning();
 
-    await this.applyPaidToOrder(data.orderId, data.amountMinor, data.tipMinor ?? 0);
-    return this.findPayment(payment.id);
+      if (data.allocations?.length) {
+        await tx.insert(schema.paymentAllocations).values(data.allocations.map((allocation) => ({
+          id: crypto.randomUUID(),
+          paymentId: payment.id,
+          orderId: data.orderId,
+          orderItemId: allocation.orderItemId,
+          amountMinor: allocation.amountMinor,
+          createdAt: now,
+        })));
+      } else {
+        await tx.insert(schema.paymentAllocations).values({
+          id: crypto.randomUUID(),
+          paymentId: payment.id,
+          orderId: data.orderId,
+          amountMinor: data.amountMinor,
+          createdAt: now,
+        });
+      }
+
+      if (data.cashSessionId && (data.methodType ?? 'cash') === 'cash') {
+        await this.createCashMovement({
+          cashSessionId: data.cashSessionId,
+          type: 'sale',
+          amountMinor: data.amountMinor,
+          paymentId: payment.id,
+          employeeId: data.employeeId,
+          note: 'Gotovinska uplata za narudžbu',
+        }, tx);
+      }
+
+      await this.applyPaidToOrder(data.orderId, data.amountMinor, data.tipMinor ?? 0, tx);
+
+      return payment.id;
+    });
+
+    return this.findPayment(paymentId);
   }
 
   async findPayment(id: string) {
@@ -256,9 +261,9 @@ export class PaymentService {
     paymentId?: string;
     employeeId?: string;
     note?: string;
-  }) {
-    await this.ensureCashSession(data.cashSessionId);
-    const [movement] = await this.db.insert(schema.cashMovements).values({
+  }, db: any = this.db) {
+    await this.ensureCashSession(data.cashSessionId, db);
+    const [movement] = await db.insert(schema.cashMovements).values({
       id: crypto.randomUUID(),
       cashSessionId: data.cashSessionId,
       type: data.type as any,
@@ -358,20 +363,20 @@ export class PaymentService {
     return discount;
   }
 
-  private async ensureOrder(id: string) {
-    const [order] = await this.db.select().from(schema.orders).where(eq(schema.orders.id, id)).limit(1);
+  private async ensureOrder(id: string, db: any = this.db) {
+    const [order] = await db.select().from(schema.orders).where(eq(schema.orders.id, id)).limit(1);
     if (!order) throw new NotFoundException('Narudžba nije pronađena');
     return order;
   }
 
-  private async ensureCashSession(id: string) {
-    const [session] = await this.db.select().from(schema.cashSessions).where(eq(schema.cashSessions.id, id)).limit(1);
+  private async ensureCashSession(id: string, db: any = this.db) {
+    const [session] = await db.select().from(schema.cashSessions).where(eq(schema.cashSessions.id, id)).limit(1);
     if (!session) throw new NotFoundException('Kasa nije pronađena');
     return session;
   }
 
-  private async applyPaidToOrder(orderId: string, amountMinor: number, tipMinor: number) {
-    const order = await this.ensureOrder(orderId);
+  private async applyPaidToOrder(orderId: string, amountMinor: number, tipMinor: number, db: any = this.db) {
+    const order = await this.ensureOrder(orderId, db);
     const paidMinor = order.paidMinor + amountMinor;
     const set: Record<string, unknown> = {
       paidMinor,
@@ -382,10 +387,10 @@ export class PaymentService {
       set.status = 'closed';
       set.closedAt = new Date();
       if (order.tableId) {
-        await this.db.update(schema.tables).set({ status: 'available', updatedAt: new Date() }).where(eq(schema.tables.id, order.tableId));
+        await db.update(schema.tables).set({ status: 'available', updatedAt: new Date() }).where(eq(schema.tables.id, order.tableId));
       }
     }
-    await this.db.update(schema.orders).set(set).where(eq(schema.orders.id, orderId));
+    await db.update(schema.orders).set(set).where(eq(schema.orders.id, orderId));
   }
 
   // Tipovi kretanja koji ODUZIMAJU gotovinu iz fioke (money leaves the drawer).

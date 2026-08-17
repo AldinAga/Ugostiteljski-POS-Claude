@@ -1,5 +1,6 @@
 import { PaymentService } from './payment.service';
 import { BadRequestException } from '@nestjs/common';
+import * as schema from '../../database/schema';
 
 type Row = Record<string, any>;
 
@@ -58,6 +59,12 @@ describe('PaymentService', () => {
           }),
         }),
       })),
+      // capturePayment wraps its writes in a transaction — for these
+      // sequentially-mocked tests, run the callback against the same mock
+      // `db` so the existing insert/update/select expectations still apply
+      // in order (mirrors the transaction-passthrough pattern already used
+      // by CatalogService's specs).
+      transaction: jest.fn((cb: any) => cb(db)),
     };
     service = new PaymentService(db);
   });
@@ -404,5 +411,201 @@ describe('PaymentService', () => {
 
       expect(result.status).toBe('reconciled');
     });
+  });
+});
+
+// -----------------------------------------------------------------------------
+// PaymentService.capturePayment transactionality
+//
+// A fully mocked `db.transaction` (e.g. `db.transaction = (cb) => cb(db)`) would
+// trivially "pass" a rollback test without proving anything real, since a mock
+// has no concept of committing or undoing writes. To actually prove rollback
+// behavior we need a fake `db` with genuine transactional semantics: writes are
+// buffered against a pre-transaction snapshot and only kept if the transaction
+// callback resolves; if it throws, the snapshot is restored, exactly mirroring
+// what a real Postgres ROLLBACK does to the rows a caller can observe afterwards.
+//
+// This mirrors the in-memory Drizzle-condition-parsing technique already used by
+// `payment.e2e-spec.ts`'s in-memory store (the closest thing to a "real DB" test
+// harness in this repo — there is no testcontainers/pg-mem/real-Postgres harness
+// anywhere in apps/cloud-api's Jest setup), scoped down to just what this test
+// needs and extended with real snapshot/rollback around `transaction()`.
+// -----------------------------------------------------------------------------
+function isColumnChunk(c: any): boolean {
+  return (
+    !!c &&
+    typeof c === 'object' &&
+    typeof c.name === 'string' &&
+    !!c.table &&
+    !('value' in c) &&
+    !Array.isArray(c.queryChunks)
+  );
+}
+function isParamChunk(c: any): boolean {
+  return !!c && typeof c === 'object' && c.constructor?.name === 'Param';
+}
+function jsColumnName(col: any): string {
+  const table = col?.table;
+  if (table && typeof table === 'object') {
+    for (const key of Object.keys(table)) {
+      if (table[key] === col) return key;
+    }
+  }
+  return col?.name;
+}
+interface EqConstraint {
+  col: string;
+  values: any[];
+}
+/** Extracts { col, values } pairs from a drizzle `eq()`/`and(eq(), eq(), ...)` condition. */
+function collectConstraints(cond: any): EqConstraint[] {
+  const out: EqConstraint[] = [];
+  walk(cond);
+  return out;
+
+  function walk(node: any): void {
+    if (!node || !Array.isArray(node.queryChunks)) return;
+    let col: string | null = null;
+    const values: any[] = [];
+    for (const chunk of node.queryChunks) {
+      if (isColumnChunk(chunk)) {
+        col = jsColumnName(chunk);
+      } else if (isParamChunk(chunk)) {
+        values.push(chunk.value);
+      } else if (chunk && typeof chunk.getSQL === 'function' && chunk.constructor?.name === 'SQL') {
+        walk(chunk);
+      }
+    }
+    if (col !== null) out.push({ col, values });
+  }
+}
+function matchRow(row: Row, c: EqConstraint): boolean {
+  return c.values.length > 0 && c.values[0] === row[c.col];
+}
+
+function createTransactionalStore() {
+  const data = new Map<any, Row[]>();
+
+  const matching = (table: any, cond: any): Row[] => {
+    const rows = data.get(table) ?? [];
+    if (cond === undefined) return rows.slice();
+    const cs = collectConstraints(cond);
+    return rows.filter((r) => cs.every((c) => matchRow(r, c)));
+  };
+
+  const thenable = (rows: Row[]): any => {
+    const p = Promise.resolve(rows);
+    return {
+      then: p.then.bind(p),
+      catch: p.catch.bind(p),
+      finally: p.finally.bind(p),
+      returning: () => Promise.resolve(rows),
+    };
+  };
+
+  const store: any = {
+    // Test-only introspection helpers.
+    _seed: (table: any, rows: Row[]) => data.set(table, rows.slice()),
+    _table: (table: any) => data.get(table) ?? [],
+
+    insert: (table: any) => ({
+      values: (payload: any) => {
+        const rows = Array.isArray(payload) ? payload : [payload];
+        const list = data.get(table) ?? [];
+        for (const r of rows) list.push({ ...r });
+        data.set(table, list);
+        return thenable(rows);
+      },
+    }),
+
+    update: (table: any) => ({
+      set: (fields: Record<string, any>) => ({
+        where: (cond: any) => {
+          const list = data.get(table) ?? [];
+          const matched = list.filter((r) => collectConstraints(cond).every((c) => matchRow(r, c)));
+          for (const r of matched) Object.assign(r, fields);
+          return thenable(matched);
+        },
+      }),
+    }),
+
+    select: () => ({
+      from: (table: any) => ({
+        where: (cond: any) => {
+          const rows = matching(table, cond);
+          const p = Promise.resolve(rows);
+          const q: any = { then: p.then.bind(p), catch: p.catch.bind(p), finally: p.finally.bind(p) };
+          q.limit = (n: number) => Promise.resolve(rows.slice(0, n));
+          return q;
+        },
+      }),
+    }),
+
+    // Real snapshot/restore semantics: writes made by `cb` land directly in
+    // `data` (so reads within the same transaction see them, like a real
+    // Postgres tx), but if `cb` throws, `data` is fully restored to exactly
+    // what it was before the transaction started — a genuine rollback, not a
+    // no-op mock.
+    transaction: async (cb: (tx: any) => any) => {
+      const snapshot = new Map<any, Row[]>();
+      for (const [table, rows] of data.entries()) {
+        snapshot.set(table, rows.map((r) => ({ ...r })));
+      }
+      try {
+        return await cb(store);
+      } catch (err) {
+        data.clear();
+        for (const [table, rows] of snapshot.entries()) {
+          data.set(table, rows);
+        }
+        throw err;
+      }
+    },
+  };
+
+  return store;
+}
+
+describe('PaymentService.capturePayment transactionality', () => {
+  it('rolls back the payment insert if applying paid-to-order fails', async () => {
+    const store = createTransactionalStore();
+    const orderId = 'order-1';
+    store._seed(schema.orders, [
+      {
+        id: orderId,
+        tenantId: 't1',
+        locationId: 'l1',
+        status: 'open',
+        currency: 'RSD',
+        totalMinor: 5000,
+        paidMinor: 0,
+        tipMinor: 0,
+        tableId: null,
+      },
+    ]);
+    store._seed(schema.payments, []);
+    store._seed(schema.paymentAllocations, []);
+
+    // Force the order-status write inside applyPaidToOrder to fail (simulating,
+    // e.g., a DB constraint violation) *after* the payment row has already been
+    // written — this is exactly the scenario the fix must roll back.
+    const originalUpdate = store.update;
+    store.update = (table: any) => {
+      if (table === schema.orders) {
+        throw new Error('simulated failure updating order');
+      }
+      return originalUpdate(table);
+    };
+
+    const service = new PaymentService(store);
+
+    await expect(
+      service.capturePayment({ tenantId: 't1', locationId: 'l1', orderId, amountMinor: 1000 }),
+    ).rejects.toThrow('simulated failure updating order');
+
+    // The payment (and its allocation) must NOT be left orphaned in the DB —
+    // the insert has to have been rolled back along with the failed update.
+    expect(store._table(schema.payments)).toHaveLength(0);
+    expect(store._table(schema.paymentAllocations)).toHaveLength(0);
   });
 });
