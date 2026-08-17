@@ -3,10 +3,12 @@ import { ApiTags, ApiOperation } from '@nestjs/swagger';
 import { ConfigService } from '@nestjs/config';
 import { Pool } from 'pg';
 import { SkipTenancy } from '../../common/guards';
+import { SkipAuth } from '../../common/guards/jwt-auth.decorator';
 
 @ApiTags('health')
 @Controller('health')
 @SkipTenancy()
+@SkipAuth()
 export class HealthController implements OnModuleInit {
   private readonly logger = new Logger('Health');
   private pool?: Pool;

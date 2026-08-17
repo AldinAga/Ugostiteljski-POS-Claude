@@ -17,6 +17,7 @@ import { CorrelationIdMiddleware } from './common/middleware/correlation-id.midd
 import { RequestLoggingMiddleware } from './common/middleware/request-logging.middleware';
 import { ErrorFilter } from './common/filters/error.filter';
 import { TenancyGuard } from './common/guards/tenancy.guard';
+import { JwtAuthGuard } from './common/guards/jwt-auth.guard';
 
 @Module({
   imports: [
@@ -52,6 +53,11 @@ import { TenancyGuard } from './common/guards/tenancy.guard';
     {
       provide: APP_GUARD,
       useClass: TenancyGuard,
+    },
+    // Global JWT auth guard (must run after TenancyGuard, before RBAC/subscription guards)
+    {
+      provide: APP_GUARD,
+      useClass: JwtAuthGuard,
     },
   ],
 })

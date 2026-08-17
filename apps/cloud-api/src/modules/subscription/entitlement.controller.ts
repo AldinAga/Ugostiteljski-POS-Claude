@@ -2,6 +2,7 @@ import { Controller, Get, Post, Param, Body, HttpCode, HttpStatus } from '@nestj
 import { EntitlementService } from './entitlement.service';
 import { ApiTags, ApiOperation, ApiResponse } from '@nestjs/swagger';
 import { VerifyEntitlementDto } from './subscription.dto';
+import { SkipAuth } from '../../common/guards/jwt-auth.decorator';
 
 @ApiTags('entitlements')
 @Controller('entitlements')
@@ -12,6 +13,7 @@ export class EntitlementController {
   @ApiOperation({ summary: 'Get the active signed entitlement snapshot for a tenant (called by Site Gateway)' })
   @ApiResponse({ status: 200, description: 'Signed entitlement snapshot' })
   @ApiResponse({ status: 404, description: 'No active entitlement' })
+  @SkipAuth()
   async getCurrent(@Param('tenantId') tenantId: string) {
     const snapshot = await this.entitlementService.getActiveSnapshotForTenant(tenantId);
     if (!snapshot) {
@@ -39,6 +41,7 @@ export class EntitlementController {
   @Post('webhooks/subscription')
   @ApiOperation({ summary: 'Subscription provider webhook (stubbed, typed)' })
   @ApiResponse({ status: 200, description: 'Webhook received' })
+  @SkipAuth()
   async webhook() {
     // TODO: verify provider signature, map to subscription status update
     return { received: true };

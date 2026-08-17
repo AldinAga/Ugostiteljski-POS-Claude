@@ -3,6 +3,7 @@ import { EmployeeService } from './employee.service';
 import { AuthTokenService } from './auth-token.service';
 import { ApiTags, ApiOperation, ApiResponse } from '@nestjs/swagger';
 import { AssignRoleDto, CreateEmployeeDto, UpdateEmployeeDto, VerifyPinDto } from './auth.dto';
+import { SkipAuth } from '../../common/guards/jwt-auth.decorator';
 
 @ApiTags('employees')
 @Controller('employees')
@@ -68,6 +69,7 @@ export class EmployeeController {
   @Post('verify-pin')
   @ApiOperation({ summary: 'Verify employee PIN (POS login)' })
   @ApiResponse({ status: 200, description: 'PIN verification result' })
+  @SkipAuth()
   async verifyPin(@Body() body: VerifyPinDto) {
     const employee = await this.employeeService.verifyPin(body.tenantId, body.employeeCode, body.pin);
     if (!employee) {
