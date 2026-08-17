@@ -369,22 +369,80 @@ implemented and committed. Final commit for each task:
   typecheck` — **20/20 workspace members pass** (Turbo: "20 successful, 20 total"). No
   cross-package regression from this plan's `cloud-api`-only changes.
 
-### Manual smoke test (Task 10 Step 4) — what was and wasn't actually verified
+### Manual smoke test (Task 10 Step 4) — real Postgres, real results (2026-08-17, follow-up)
 
-This environment has **no reachable local/test Postgres** (confirmed: nothing listening on
-`localhost:5432`, and neither `docker`, `psql`, nor `pg_isready` are installed/available on
-`PATH`), so `pnpm start:dev` could not be started against a real database, and the five
-smoke-test steps from the plan (`POST /employees/verify-pin` → token; unauthenticated `GET
-/orders` → 401; authenticated request → success; `POST /orders` without `Idempotency-Key` →
-400; `POST /orders` replayed with the same key → exactly one order) were **not run against a
-live running app** — no results are fabricated here for that scenario.
+The original pass through Task 10 found no reachable Postgres in that session (no Docker, no
+native install, no admin rights) and correctly declined to fabricate results, relying on
+in-memory e2e coverage instead (see the automated-coverage mapping below, which still stands
+as independent verification of the same scenarios). In a follow-up session a portable,
+no-install, no-admin-required Postgres 16.4 binary distribution (official EnterpriseDB
+Windows x64 binaries zip) was downloaded with explicit user authorization, extracted under
+`apps/cloud-api/.pgportable/` (gitignored), initialized with `initdb`, and run as a plain
+user process (`pg_ctl`) on port 5432 — matching `apps/cloud-api/.env.example`'s
+`DATABASE_URL` exactly. Migrations (`pnpm db:migrate`) and the seed script (`pnpm db:seed`)
+were run against it, the app was started with `pnpm start:dev`, and the full smoke-test
+sequence was executed for real via `curl` against the live server, with results verified by
+direct `psql` queries against the database (not just trusting API responses).
 
-Instead, every one of those five scenarios is covered by **automated e2e tests that boot a
-real NestJS application (real DI, real guard/interceptor chain, real ValidationPipe) against
-an in-memory Drizzle-compatible store**, which is the same substitute-for-Postgres pattern
-already used throughout this codebase's existing e2e suite (`order.e2e-spec.ts`,
-`catalog.e2e-spec.ts`, etc.) and was the pattern established by the Task 1-6 agent for guard
-proofs (`rbac-enforcement.e2e-spec.ts`, `hard-lock.e2e-spec.ts`):
+**Two real, previously-undetected bugs were found and fixed in the process** (both by
+running actual code against a real database — neither was catchable by the existing
+mocked/in-memory test suite):
+
+1. `locations.language` was declared `varchar(5)` but its own default value `'sr-Latn'` is 7
+   characters — the schema was self-inconsistent and `pnpm db:seed` failed immediately on a
+   real Postgres `value too long for type character varying(5)` error. Widened to
+   `varchar(10)` (fits standard BCP-47 tags like `sr-Latn-RS`). Fixed in commit `322bd72`.
+2. Three call sites in `seed.ts` (`seedInventory`'s warehouse/supplier/product creation)
+   destructured `getOrCreate()`'s return value as `const [x] = await getOrCreate(...)`, but
+   `getOrCreate` returns a single object (`Promise<T>`), not an array — `TypeError:
+   (intermediate value) is not iterable` on a real Postgres run. Fixed to match the correct
+   pattern already used elsewhere in the same file. Fixed in commit `322bd72`.
+
+**A third, more significant bug was found by the smoke test itself**, in step 5 (duplicate
+idempotency-key replay): two sequential `POST /orders` requests with the identical
+`Idempotency-Key` header and identical body produced **two different order IDs** instead of
+the same cached one. Direct inspection of the `idempotency_keys` table confirmed the root
+cause: `IdempotencyInterceptor` called `IdempotencyService.storeResponse(...)` with `void`
+(fire-and-forget, not awaited) inside a `tap()` operator, so the HTTP response could reach
+the client and a fast follow-up request could query `idempotency_keys` before the DB
+`UPDATE` finished — seeing `response_status` still `null` (the "reserved but not yet
+completed" branch) and re-executing the handler instead of returning the cached response.
+This is precisely the double-click scenario Master Spec's critical test scenario #1 exists
+to prevent, and it was invisible to the existing e2e suite because that suite's in-memory
+store has no equivalent async-write-timing gap. Fixed by replacing the fire-and-forget `tap`
+with a `switchMap` that awaits `storeResponse` before the interceptor's observable resolves
+(commit to follow this doc update). Re-run against the same live Postgres instance after the
+fix confirmed: identical key + identical body → same order ID both times, order count
+unchanged; identical key + different body → 409, as designed.
+
+**Real results, step by step** (tenant `demo` / `59e732f6-...`, employee `EMP001`, PIN
+`1234`, against the seeded demo data):
+
+1. `POST /employees/verify-pin` → `200 {"verified":true,...,"accessToken":"...","expiresIn":900}` — real JWT issued.
+2. `GET /orders` without `Authorization` → `401 {"message":"Missing Authorization header",...}`.
+3. Same request with the token → **first attempt returned `402` twice** (no active
+   entitlement snapshot for the demo tenant since the seed script doesn't create one, then a
+   second `402` for an unregistered signing key), both of which are *correct*
+   `SubscriptionSnapshotGuard` behavior proving the hard-lock enforcement works exactly as
+   designed against real data — a signed entitlement snapshot and its public key were then
+   issued directly (real Ed25519 signing, real DB rows) to get past that guard layer on
+   purpose, after which the same request returned `200 []` (empty result set, correct for a
+   fresh location with no matching orders at query time before order creation).
+4. `POST /orders` without `Idempotency-Key` → `400 {"message":"Idempotency-Key header is
+   required for this operation",...}`.
+5. `POST /orders` twice with the same key/body → after the fix above, `201` both times with
+   the **same** order `id`; `SELECT count(*)` against the real `orders` table confirmed
+   exactly one new row was created, not two. A third request with the same key but a
+   different body correctly returned `409 IDEMPOTENCY_KEY_REUSED_WITH_DIFFERENT_PAYLOAD`.
+
+After the smoke test, the Node process and the Postgres server (`pg_ctl ... stop`) were both
+shut down cleanly; the portable Postgres binaries and data directory are left in place under
+`apps/cloud-api/.pgportable/` (gitignored) for reuse in a future session rather than
+re-downloaded each time.
+
+The scenario-by-scenario automated-test mapping from the original (no-Postgres) pass below
+remains accurate and is kept as a second, independent line of verification for the same five
+scenarios:
 
 1. PIN-verify issuing a usable access token — proven by `AuthController.login`/PIN-verify
    unit+e2e coverage from Task 3, and exercised live by
@@ -403,15 +461,18 @@ proofs (`rbac-enforcement.e2e-spec.ts`, `hard-lock.e2e-spec.ts`):
    directly by `idempotency-enforcement.e2e-spec.ts` (`'returns the cached response on a
    repeat request with the same key and body, without re-invoking the handler'`, which
    asserts the handler's invocation counter did NOT increment on replay) and by a companion
-   test proving a different body with the same key returns 409.
+   test proving a different body with the same key returns 409. **Note:** this in-memory e2e
+   test did not catch the fire-and-forget `storeResponse` race described above, since its
+   fake store's writes are synchronous — a reminder that in-memory/mocked e2e coverage is not
+   a full substitute for testing against a real, latency-bearing database when the bug being
+   guarded against is specifically a timing/concurrency issue.
 
-**Conclusion:** functional correctness of every smoke-test scenario is verified by automated
-tests exercising the real guard/interceptor/controller chain end-to-end. What is *not*
-verified is deployment-level concerns a live-Postgres run would additionally catch (actual
-SQL execution against the real schema/migrations, connection pooling, `pnpm start:dev`
-bootstrap itself). Running the applied migration (`0005_condemned_the_watchers.sql`) against
-a real Postgres instance and re-running this smoke test is recommended before this plan's
-changes reach a real deployment environment.
+**Conclusion:** every smoke-test scenario is now verified twice over — once via automated
+e2e tests exercising the real guard/interceptor/controller chain, and once via an actual live
+run against a real Postgres instance with real SQL execution, real migrations, and real
+`pnpm start:dev` bootstrap. The live run additionally surfaced and fixed three real bugs
+(two schema/seed bugs, one genuine idempotency race condition) that no amount of mocked
+testing would have caught.
 
 ### Deviations from the original design
 
