@@ -510,6 +510,29 @@ describe('Orders — e2e (pravi app + in-memory baza)', () => {
     expect(res.status).toBe(400);
   });
 
+  it('expectedRevision — reachable via the API: correct revision succeeds, stale revision gets 409', async () => {
+    const before = await httpCall(app, 'GET', `${BASE}/${orderId}`);
+    const currentRevision = before.body.revision;
+
+    // Correct expectedRevision → succeeds and bumps the revision again.
+    const ok = await httpCall(app, 'PATCH', `${BASE}/${orderId}/tip`, {
+      tipMinor: 600,
+      expectedRevision: currentRevision,
+    });
+    expect(ok.status).toBe(200);
+    expect(ok.body.tipMinor).toBe(600);
+    expect(ok.body.revision).toBe(currentRevision + 1);
+
+    // Same (now stale) expectedRevision replayed → 409 Conflict, optimistic
+    // concurrency is reachable end-to-end through the controller/DTO, not just
+    // inside order.service.ts.
+    const stale = await httpCall(app, 'PATCH', `${BASE}/${orderId}/tip`, {
+      tipMinor: 700,
+      expectedRevision: currentRevision,
+    });
+    expect(stale.status).toBe(409);
+  });
+
   it('PATCH /orders/:id/status — zatvara narudžbu i oslobađa sto', async () => {
     const res = await httpCall(app, 'PATCH', `${BASE}/${orderId}/status`, {
       status: 'closed',

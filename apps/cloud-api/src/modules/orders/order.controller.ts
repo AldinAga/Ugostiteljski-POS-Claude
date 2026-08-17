@@ -51,8 +51,8 @@ export class OrderController {
     @Param('id') id: string,
     @Body() body: AddOrderItemDto,
   ) {
-    const { employeeId, ...item } = body;
-    return this.orderService.addItem(id, item, employeeId);
+    const { employeeId, expectedRevision, ...item } = body;
+    return this.orderService.addItem(id, item, employeeId, expectedRevision);
   }
 
   @Post(':id/send-to-kitchen')
@@ -64,7 +64,7 @@ export class OrderController {
     @Param('id') id: string,
     @Body() body: SendToKitchenDto,
   ) {
-    return this.orderService.sendItemsToKitchen(id, body.itemIds, body.employeeId);
+    return this.orderService.sendItemsToKitchen(id, body.itemIds, body.employeeId, body.expectedRevision);
   }
 
   @Patch(':id/status')
@@ -75,7 +75,7 @@ export class OrderController {
     @Param('id') id: string,
     @Body() body: ChangeOrderStatusDto,
   ) {
-    return this.orderService.changeStatus(id, body.status, body.employeeId, body.note);
+    return this.orderService.changeStatus(id, body.status, body.employeeId, body.note, body.expectedRevision);
   }
 
   @Patch(':id/items/:itemId/void')
@@ -87,7 +87,7 @@ export class OrderController {
     @Param('itemId') itemId: string,
     @Body() body: VoidOrderItemDto,
   ) {
-    return this.orderService.voidItem(id, itemId, body.reason, body.employeeId);
+    return this.orderService.voidItem(id, itemId, body.reason, body.employeeId, body.expectedRevision);
   }
 
   @Post(':id/cancel')
@@ -95,7 +95,7 @@ export class OrderController {
   @ApiOperation({ summary: 'Otkaži narudžbu' })
   @ApiResponse({ status: 200, description: 'Narudžba je otkazana' })
   async cancel(@Param('id') id: string, @Body() body: CancelOrderDto) {
-    return this.orderService.cancelOrder(id, body.employeeId, body.reason);
+    return this.orderService.cancelOrder(id, body.employeeId, body.reason, body.expectedRevision);
   }
 
   @Post(':id/close')
@@ -103,7 +103,7 @@ export class OrderController {
   @ApiOperation({ summary: 'Zatvori narudžbu' })
   @ApiResponse({ status: 200, description: 'Narudžba je zatvorena' })
   async close(@Param('id') id: string, @Body() body: CloseOrderDto) {
-    return this.orderService.closeOrder(id, body.employeeId);
+    return this.orderService.closeOrder(id, body.employeeId, body.expectedRevision);
   }
 
   @Patch(':id/tip')
@@ -111,6 +111,6 @@ export class OrderController {
   @ApiOperation({ summary: 'Ažuriraj napojnicu' })
   @ApiResponse({ status: 200, description: 'Napojnica je ažurirana' })
   async setTip(@Param('id') id: string, @Body() body: SetTipDto) {
-    return this.orderService.setTip(id, body.tipMinor);
+    return this.orderService.setTip(id, body.tipMinor, body.expectedRevision);
   }
 }

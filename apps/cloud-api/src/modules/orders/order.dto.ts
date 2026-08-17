@@ -220,6 +220,11 @@ export class AddOrderItemDto {
   @IsOptional()
   @IsUUID()
   employeeId?: string;
+
+  @ApiPropertyOptional({ description: 'Očekivana revizija narudžbe (optimističko zaključavanje)' })
+  @IsOptional()
+  @IsInt()
+  expectedRevision?: number;
 }
 
 export class SendToKitchenDto {
@@ -233,6 +238,11 @@ export class SendToKitchenDto {
   @IsOptional()
   @IsUUID()
   employeeId?: string;
+
+  @ApiPropertyOptional({ description: 'Očekivana revizija narudžbe (optimističko zaključavanje)' })
+  @IsOptional()
+  @IsInt()
+  expectedRevision?: number;
 }
 
 export class ChangeOrderStatusDto {
@@ -250,6 +260,11 @@ export class ChangeOrderStatusDto {
   @IsOptional()
   @IsString()
   note?: string;
+
+  @ApiPropertyOptional({ description: 'Očekivana revizija narudžbe (optimističko zaključavanje)' })
+  @IsOptional()
+  @IsInt()
+  expectedRevision?: number;
 }
 
 export class VoidOrderItemDto {
@@ -262,6 +277,11 @@ export class VoidOrderItemDto {
   @IsOptional()
   @IsUUID()
   employeeId?: string;
+
+  @ApiPropertyOptional({ description: 'Očekivana revizija narudžbe (optimističko zaključavanje)' })
+  @IsOptional()
+  @IsInt()
+  expectedRevision?: number;
 }
 
 export class CancelOrderDto {
@@ -274,6 +294,11 @@ export class CancelOrderDto {
   @IsOptional()
   @IsString()
   reason?: string;
+
+  @ApiPropertyOptional({ description: 'Očekivana revizija narudžbe (optimističko zaključavanje)' })
+  @IsOptional()
+  @IsInt()
+  expectedRevision?: number;
 }
 
 export class CloseOrderDto {
@@ -281,6 +306,11 @@ export class CloseOrderDto {
   @IsOptional()
   @IsUUID()
   employeeId?: string;
+
+  @ApiPropertyOptional({ description: 'Očekivana revizija narudžbe (optimističko zaključavanje)' })
+  @IsOptional()
+  @IsInt()
+  expectedRevision?: number;
 }
 
 export class SetTipDto {
@@ -288,4 +318,9 @@ export class SetTipDto {
   @IsInt()
   @Min(0)
   tipMinor!: number;
+
+  @ApiPropertyOptional({ description: 'Očekivana revizija narudžbe (optimističko zaključavanje)' })
+  @IsOptional()
+  @IsInt()
+  expectedRevision?: number;
 }
