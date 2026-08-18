@@ -157,6 +157,11 @@ describe('CHAOS: outbox drain / redelivery correctness under a real flaky HTTP e
 
   afterEach(async () => {
     db.close();
+    // node:http keeps successful sockets alive by default (undici's fetch pools
+    // connections), so server.close() would otherwise block until Node's default
+    // ~5s keepAliveTimeout elapses per test instead of returning once the last
+    // in-flight request finishes.
+    server.closeAllConnections();
     await new Promise<void>((resolve) => server.close(() => resolve()));
   });
 
