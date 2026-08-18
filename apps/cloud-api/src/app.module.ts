@@ -16,6 +16,7 @@ import { PaymentsModule } from './modules/payments/payments.module';
 import { KdsModule } from './modules/kds/kds.module';
 import { InventoryModule } from './modules/inventory/inventory.module';
 import { AnalyticsModule } from './modules/analytics/analytics.module';
+import { NotificationsModule } from './modules/notifications/notifications.module';
 import { OwnerModule } from './modules/owner/owner.module';
 import { DevicesModule } from './modules/devices/devices.module';
 import { SyncModule } from './modules/sync/sync.module';
@@ -76,6 +77,7 @@ import { MetricsMiddleware } from './modules/metrics/metrics.middleware';
     KdsModule,
     InventoryModule,
     AnalyticsModule,
+    NotificationsModule,
     OwnerModule,
     DevicesModule,
     SyncModule,

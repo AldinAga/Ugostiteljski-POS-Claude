@@ -1,0 +1,250 @@
+/**
+ * Minimal in-memory Drizzle-query-builder stand-in shared by the
+ * notifications unit + e2e specs. Mirrors the SQL-predicate-parsing
+ * approach already used in kds.e2e-spec.ts (this repo's established
+ * pattern for exercising real service code against a fake DB without a
+ * live Postgres), extended with onConflictDoUpdate/onConflictDoNothing and
+ * a simple inner-join, both of which NotificationRuleEngineService /
+ * NotificationsService rely on.
+ */
+type Row = Record<string, any>;
+
+function isStringChunk(c: any): boolean {
+  return !!c && typeof c === 'object' && Array.isArray(c.value);
+}
+function isColumnChunk(c: any): boolean {
+  return (
+    !!c && typeof c === 'object' && typeof c.name === 'string' && !!c.table && !('value' in c) && !Array.isArray(c.queryChunks)
+  );
+}
+function isParamChunk(c: any): boolean {
+  return !!c && typeof c === 'object' && c.constructor?.name === 'Param';
+}
+
+function jsColumnName(col: any): string {
+  const table = col?.table;
+  if (table && typeof table === 'object') {
+    for (const key of Object.keys(table)) {
+      if (table[key] === col) return key;
+    }
+  }
+  return col?.name;
+}
+
+interface Constraint {
+  col: string;
+  op: 'eq' | 'isNull' | 'in';
+  values: any[];
+}
+
+function collectConstraints(cond: any): Constraint[] {
+  const out: Constraint[] = [];
+  walk(cond);
+  return out;
+
+  function walk(node: any): void {
+    if (!node || !Array.isArray(node.queryChunks)) return;
+    let col: string | null = null;
+    let op: Constraint['op'] = 'eq';
+    const values: any[] = [];
+    for (const chunk of node.queryChunks) {
+      if (Array.isArray(chunk)) {
+        op = 'in';
+        for (const v of chunk) values.push(isParamChunk(v) ? v.value : v);
+      } else if (isColumnChunk(chunk)) {
+        col = jsColumnName(chunk);
+      } else if (isParamChunk(chunk)) {
+        values.push(chunk.value);
+      } else if (chunk && typeof chunk.getSQL === 'function' && chunk.constructor?.name === 'SQL') {
+        walk(chunk);
+      } else if (isStringChunk(chunk)) {
+        const text = chunk.value.join('');
+        if (/is null/i.test(text)) op = 'isNull';
+        else if (/\bin\b/i.test(text)) op = 'in';
+      }
+    }
+    if (col !== null) out.push({ col, op, values });
+  }
+}
+
+function matchRow(row: Row, c: Constraint): boolean {
+  const actual = row[c.col];
+  if (c.op === 'isNull') return actual == null;
+  if (c.op === 'in') return c.values.some((v) => v === actual);
+  return c.values.length > 0 && c.values[0] === actual;
+}
+
+/**
+ * Join conditions (`eq(tableA.col, tableB.col)`) compare two columns, not a
+ * column against a literal Param — collectConstraints()/matchRow() above
+ * only handle the column-vs-literal shape used by `.where()`. This walks
+ * the same queryChunks tree looking for exactly two Column chunks and
+ * reports which table each belongs to, so the join can be evaluated as
+ * `baseRow[aCol] === joinedRow[bCol]`.
+ */
+function extractJoinColumnPair(cond: any, tableA: any, tableB: any): { aCol: string; bCol: string } | null {
+  const columns: Array<{ table: any; name: string }> = [];
+  walk(cond);
+  if (columns.length !== 2) return null;
+  const [c1, c2] = columns;
+  if (c1.table === tableA && c2.table === tableB) return { aCol: c1.name, bCol: c2.name };
+  if (c1.table === tableB && c2.table === tableA) return { aCol: c2.name, bCol: c1.name };
+  return null;
+
+  function walk(node: any): void {
+    if (!node || !Array.isArray(node.queryChunks)) return;
+    for (const chunk of node.queryChunks) {
+      if (isColumnChunk(chunk)) {
+        columns.push({ table: chunk.table, name: jsColumnName(chunk) });
+      } else if (chunk && typeof chunk.getSQL === 'function' && chunk.constructor?.name === 'SQL') {
+        walk(chunk);
+      }
+    }
+  }
+}
+
+export function createNotificationsTestStore() {
+  const data = new Map<any, Row[]>();
+
+  const matching = (table: any, cond: any): Row[] => {
+    const rows = data.get(table) ?? [];
+    if (cond === undefined) return rows.slice();
+    const cs = collectConstraints(cond);
+    return rows.filter((r) => cs.every((c) => matchRow(r, c)));
+  };
+
+  const thenable = (rows: Row[]): any => {
+    const p = Promise.resolve(rows);
+    return {
+      then: p.then.bind(p),
+      catch: p.catch.bind(p),
+      finally: p.finally.bind(p),
+      returning: () => Promise.resolve(rows),
+    };
+  };
+
+  const applySet = (row: Row, fields: Record<string, any>): void => {
+    for (const [k, v] of Object.entries(fields)) {
+      row[k] = v && typeof v === 'object' && typeof (v as any).getSQL === 'function' ? row[k] : v;
+    }
+  };
+
+  const store: any = {
+    _seed: (table: any, rows: Row[]) => data.set(table, rows.slice()),
+    _table: (table: any) => data.get(table) ?? [],
+
+    insert: (table: any) => {
+      let pendingRows: Row[] = [];
+      const api: any = {
+        values: (payload: any) => {
+          pendingRows = (Array.isArray(payload) ? payload : [payload]).map((r) => ({ ...r }));
+          return api;
+        },
+        onConflictDoNothing: (opts: { target: any[] }) => {
+          api.__conflict = { mode: 'nothing', target: opts.target };
+          return api;
+        },
+        onConflictDoUpdate: (opts: { target: any[]; set: Record<string, any> }) => {
+          api.__conflict = { mode: 'update', target: opts.target, set: opts.set };
+          return api;
+        },
+        returning: async () => {
+          const list = data.get(table) ?? [];
+          const targetCols = api.__conflict?.target?.map((c: any) => jsColumnName(c)) ?? [];
+          const results: Row[] = [];
+          for (const row of pendingRows) {
+            const existing = targetCols.length
+              ? list.find((r) => targetCols.every((c: string) => r[c] === row[c]))
+              : undefined;
+            if (existing) {
+              if (api.__conflict.mode === 'nothing') {
+                continue; // no row returned for this insert attempt
+              }
+              applySet(existing, api.__conflict.set);
+              results.push(existing);
+            } else {
+              list.push(row);
+              results.push(row);
+            }
+          }
+          data.set(table, list);
+          return results;
+        },
+        then: undefined,
+      };
+      return api;
+    },
+
+    update: (table: any) => ({
+      set: (fields: Record<string, any>) => ({
+        where: (cond: any) => {
+          const list = data.get(table) ?? [];
+          const matched = list.filter((r) => collectConstraints(cond).every((c) => matchRow(r, c)));
+          for (const r of matched) applySet(r, fields);
+          return thenable(matched);
+        },
+      }),
+    }),
+
+    select: (cols?: Record<string, any>) => ({
+      from: (table: any) => {
+        let joined: any = null;
+        let joinCond: any = null;
+        const project = (r: Row, jr?: Row): Row => {
+          if (!cols) return jr ? { ...jr, ...r } : r;
+          const out: Row = {};
+          for (const [alias, ref] of Object.entries(cols)) {
+            if (ref === table) out[alias] = r;
+            else if (jr && ref === joined) out[alias] = jr;
+            else {
+              const name = jsColumnName(ref);
+              const fromJoined = jr && Object.prototype.hasOwnProperty.call(jr, name) && (!Object.prototype.hasOwnProperty.call(r, name) || ref?.table !== table);
+              out[alias] = ref?.table === table ? r[name] : fromJoined ? jr![name] : r[name];
+            }
+          }
+          return out;
+        };
+        const chain: any = {
+          innerJoin: (joinTable: any, cond: any) => {
+            joined = joinTable;
+            joinCond = cond;
+            return chain;
+          },
+          where: (cond: any) => {
+            if (!joined) return finish(matching(table, cond).map((r) => project(r)));
+            const base = data.get(table) ?? [];
+            const jrows = data.get(joined) ?? [];
+            const joinPair = extractJoinColumnPair(joinCond, table, joined);
+            const filtered: Row[] = [];
+            for (const r of base) {
+              for (const jr of jrows) {
+                const joinOk = joinPair ? r[joinPair.aCol] === jr[joinPair.bCol] : true;
+                if (!joinOk) continue;
+                const merged = { ...jr, ...r };
+                if (!cond || collectConstraints(cond).every((c) => matchRow(merged, c))) {
+                  filtered.push(project(r, jr));
+                }
+              }
+            }
+            return finish(filtered);
+          },
+          then: undefined,
+        };
+        const finish = (rows: Row[]) => {
+          const p = Promise.resolve(rows);
+          const q: any = { then: p.then.bind(p), catch: p.catch.bind(p), finally: p.finally.bind(p) };
+          q.orderBy = () => q;
+          q.limit = () => q;
+          q.offset = () => q;
+          return q;
+        };
+        chain.then = undefined;
+        return chain;
+      },
+    }),
+
+    query: {},
+  };
+
+  return store;
+}

@@ -63,6 +63,21 @@ export const configSchema = z.object({
       forcePathStyle: z.boolean().default(false),
     })
     .optional(),
+
+  // Push notification delivery (Phase 6 §23/§49 — Notification Engine).
+  // Optional, same shape as `objectStorage`/`redis.enabled`: NotificationsModule
+  // must boot and accept in-app notifications without this configured; only
+  // the push channel degrades to an honest FAILED delivery (see
+  // FcmPushProvider / NoopPushProvider) instead of crashing.
+  push: z
+    .object({
+      // FCM HTTP v1 legacy server key. A real deployment would use a service
+      // account + OAuth2, but the legacy server-key API keeps the adapter
+      // implementation small while still being a genuine HTTP call to a real
+      // provider endpoint (not a stub).
+      fcmServerKey: z.string().min(1).optional(),
+    })
+    .optional(),
 });
 
 export type AppConfig = z.infer<typeof configSchema>;
@@ -87,6 +102,7 @@ export interface EnvConfig {
   OBJECT_STORAGE_ACCESS_KEY_ID?: string;
   OBJECT_STORAGE_SECRET_ACCESS_KEY?: string;
   OBJECT_STORAGE_FORCE_PATH_STYLE?: string;
+  FCM_SERVER_KEY?: string;
 }
 
 export function parseConfig(env: EnvConfig): AppConfig {
@@ -140,5 +156,11 @@ export function parseConfig(env: EnvConfig): AppConfig {
             forcePathStyle: env.OBJECT_STORAGE_FORCE_PATH_STYLE === 'true',
           }
         : undefined,
+
+    push: env.FCM_SERVER_KEY
+      ? {
+          fcmServerKey: env.FCM_SERVER_KEY,
+        }
+      : undefined,
   });
 }

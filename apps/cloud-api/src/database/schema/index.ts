@@ -1040,6 +1040,17 @@ export const productionTicketItems = pgTable('production_ticket_items', {
   readyAt: timestamp('ready_at', { withTimezone: true }),
   completedAt: timestamp('completed_at', { withTimezone: true }),
   cancelledAt: timestamp('cancelled_at', { withTimezone: true }),
+  // Slice 3 (recall + cancel/change delta events, see
+  // docs/superpowers/specs/2026-08-18-production-ticket-model.md §10). Kept
+  // as audit trail columns rather than deleting/overwriting history: a
+  // recalled item is NOT reset back to "never happened" (readyAt is cleared
+  // because the item genuinely is no longer ready, but recalledAt/recallReason/
+  // recallCount preserve that a recall occurred, by whom-noted-in-history and
+  // why). Same rationale for cancelReason next to the pre-existing cancelledAt.
+  recalledAt: timestamp('recalled_at', { withTimezone: true }),
+  recallReason: varchar('recall_reason', { length: 255 }),
+  recallCount: integer('recall_count').notNull().default(0),
+  cancelReason: varchar('cancel_reason', { length: 255 }),
   version: integer('version').notNull().default(1),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
@@ -1672,6 +1683,197 @@ export type NewTenantModuleSetting = typeof tenantModuleSettings.$inferInsert;
 export type LocationModuleSetting = typeof locationModuleSettings.$inferSelect;
 export type NewLocationModuleSetting = typeof locationModuleSettings.$inferInsert;
 
+// ---------------------------------------------------------------------------
+// PHASE 6 §23-28, §49-50 — Notification Engine
+//
+// Business Event -> Notification Rule Engine -> Notification Event ->
+// Delivery Queue -> Push / In-App / Email adapter (§23). Modeled as four
+// tables:
+//   - notification_rules: per-tenant configurable trigger (event type +
+//     condition + severity + channels + cooldown). `is_locked` implements
+//     §26 "critical/compliance notifications ne mogu se potpuno ugasiti za
+//     Owner/Admin" — UI/service must refuse to disable a locked rule.
+//   - notification_events: the deduplicated "alert" itself (§28) — one row
+//     per (tenant, dedup_key) that flips between 'active' and 'recovered'
+//     instead of accumulating duplicate rows while a condition persists.
+//   - notification_deliveries: per-recipient, per-channel delivery log
+//     (§50) — QUEUED/SENT/DELIVERED/FAILED/EXPIRED. A failed push must never
+//     roll back or mutate the business event (§50) — deliveries are
+//     append-only and independent of notification_events' lifecycle.
+//   - notification_preferences: per-employee, per-event-type, per-channel
+//     opt-in/out (§26).
+//   - push_tokens: per-employee/device push token registry (§49) — supports
+//     multiple devices per user and safe rotation (a token is a device
+//     credential, never a user identity).
+// ---------------------------------------------------------------------------
+
+export const notificationSeverityEnum = pgEnum('notification_severity', ['info', 'warning', 'high', 'critical']);
+export const notificationEventStatusEnum = pgEnum('notification_event_status', ['active', 'recovered']);
+export const notificationChannelEnum = pgEnum('notification_channel', ['in_app', 'push', 'email']);
+export const notificationDeliveryStatusEnum = pgEnum('notification_delivery_status', [
+  'queued',
+  'sent',
+  'delivered',
+  'failed',
+  'expired',
+]);
+export const pushPlatformEnum = pgEnum('push_platform', ['android', 'ios', 'web']);
+
+export const notificationRules = pgTable('notification_rules', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id').notNull().references(() => tenants.id, { onDelete: 'cascade' }),
+  // Stable catalog key, e.g. 'inventory.low_stock', 'kds.ticket_late',
+  // 'fiscalization.provider_offline' (§24 categories).
+  ruleKey: varchar('rule_key', { length: 150 }).notNull(),
+  name: varchar('name', { length: 200 }).notNull(),
+  category: varchar('category', { length: 50 }).notNull(),
+  eventType: varchar('event_type', { length: 150 }).notNull(),
+  severity: notificationSeverityEnum('severity').notNull().default('warning'),
+  enabled: boolean('enabled').notNull().default(true),
+  // Threshold/comparator config evaluated against the incoming business
+  // event payload, e.g. { field: 'quantityOnHand', op: 'lte', value: 0 }.
+  conditions: jsonb('conditions').notNull().default({}),
+  channels: jsonb('channels').notNull().default(['in_app']),
+  cooldownSeconds: integer('cooldown_seconds').notNull().default(1800),
+  locationScope: jsonb('location_scope'),
+  // §26: some security/compliance rules (fiscalization CRITICAL, subscription
+  // expired) may not be fully disabled for Owner/Admin roles.
+  isLocked: boolean('is_locked').notNull().default(false),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => ({
+  tenantRuleKeyIdx: uniqueIndex('notification_rules_tenant_rule_key_idx').on(table.tenantId, table.ruleKey),
+  tenantEventTypeIdx: index('notification_rules_tenant_event_type_idx').on(table.tenantId, table.eventType),
+}));
+
+export const notificationEvents = pgTable('notification_events', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id').notNull().references(() => tenants.id, { onDelete: 'cascade' }),
+  ruleId: uuid('rule_id').references(() => notificationRules.id, { onDelete: 'set null' }),
+  locationId: uuid('location_id').references(() => locations.id, { onDelete: 'set null' }),
+  eventType: varchar('event_type', { length: 150 }).notNull(),
+  // Deduplication key (§28) — e.g. `kds.station_offline:{stationId}`. A
+  // second occurrence with the same key while still ACTIVE bumps
+  // last_detected_at/occurrence_count instead of creating a new row; a
+  // RECOVERED event that fires again re-activates the same row.
+  dedupKey: varchar('dedup_key', { length: 300 }).notNull(),
+  severity: notificationSeverityEnum('severity').notNull().default('warning'),
+  status: notificationEventStatusEnum('status').notNull().default('active'),
+  title: varchar('title', { length: 255 }).notNull(),
+  body: text('body'),
+  payload: jsonb('payload').notNull().default({}),
+  firstDetectedAt: timestamp('first_detected_at', { withTimezone: true }).notNull().defaultNow(),
+  lastDetectedAt: timestamp('last_detected_at', { withTimezone: true }).notNull().defaultNow(),
+  recoveredAt: timestamp('recovered_at', { withTimezone: true }),
+  occurrenceCount: integer('occurrence_count').notNull().default(1),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => ({
+  tenantDedupIdx: uniqueIndex('notification_events_tenant_dedup_idx').on(table.tenantId, table.dedupKey),
+  tenantStatusIdx: index('notification_events_tenant_status_idx').on(table.tenantId, table.status),
+  tenantEventTypeIdx: index('notification_events_tenant_event_type_idx').on(table.tenantId, table.eventType),
+}));
+
+export const notificationDeliveries = pgTable('notification_deliveries', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id').notNull().references(() => tenants.id, { onDelete: 'cascade' }),
+  notificationEventId: uuid('notification_event_id').notNull().references(() => notificationEvents.id, { onDelete: 'cascade' }),
+  employeeId: uuid('employee_id').references(() => employees.id, { onDelete: 'set null' }),
+  channel: notificationChannelEnum('channel').notNull(),
+  status: notificationDeliveryStatusEnum('status').notNull().default('queued'),
+  providerMessageId: varchar('provider_message_id', { length: 255 }),
+  // Honest failure reason (e.g. "push provider not configured") — §50: a
+  // failed delivery must be visible, never silently swallowed and never
+  // mutate the underlying business event/order/etc.
+  error: text('error'),
+  queuedAt: timestamp('queued_at', { withTimezone: true }).notNull().defaultNow(),
+  sentAt: timestamp('sent_at', { withTimezone: true }),
+  deliveredAt: timestamp('delivered_at', { withTimezone: true }),
+  failedAt: timestamp('failed_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => ({
+  tenantEventIdx: index('notification_deliveries_tenant_event_idx').on(table.tenantId, table.notificationEventId),
+  employeeIdx: index('notification_deliveries_employee_idx').on(table.employeeId),
+  statusIdx: index('notification_deliveries_status_idx').on(table.status),
+}));
+
+export const notificationPreferences = pgTable('notification_preferences', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id').notNull().references(() => tenants.id, { onDelete: 'cascade' }),
+  employeeId: uuid('employee_id').notNull().references(() => employees.id, { onDelete: 'cascade' }),
+  // '*' matches every event type (a catch-all row) — a specific eventType
+  // row (if present) takes precedence over '*' for that type.
+  eventType: varchar('event_type', { length: 150 }).notNull().default('*'),
+  channel: notificationChannelEnum('channel').notNull(),
+  enabled: boolean('enabled').notNull().default(true),
+  minSeverity: notificationSeverityEnum('min_severity').notNull().default('info'),
+  locationScope: jsonb('location_scope'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => ({
+  employeeEventChannelIdx: uniqueIndex('notification_preferences_employee_event_channel_idx').on(
+    table.tenantId,
+    table.employeeId,
+    table.eventType,
+    table.channel,
+  ),
+}));
+
+export const pushTokens = pgTable('push_tokens', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id').notNull().references(() => tenants.id, { onDelete: 'cascade' }),
+  employeeId: uuid('employee_id').notNull().references(() => employees.id, { onDelete: 'cascade' }),
+  token: varchar('token', { length: 512 }).notNull(),
+  platform: pushPlatformEnum('platform').notNull(),
+  deviceId: varchar('device_id', { length: 255 }),
+  lastSeenAt: timestamp('last_seen_at', { withTimezone: true }).notNull().defaultNow(),
+  revokedAt: timestamp('revoked_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => ({
+  tenantTokenIdx: uniqueIndex('push_tokens_tenant_token_idx').on(table.tenantId, table.token),
+  employeeIdx: index('push_tokens_employee_idx').on(table.employeeId),
+}));
+
+export const notificationRuleRelations = relations(notificationRules, ({ one, many }) => ({
+  tenant: one(tenants, { fields: [notificationRules.tenantId], references: [tenants.id] }),
+  events: many(notificationEvents),
+}));
+
+export const notificationEventRelations = relations(notificationEvents, ({ one, many }) => ({
+  tenant: one(tenants, { fields: [notificationEvents.tenantId], references: [tenants.id] }),
+  rule: one(notificationRules, { fields: [notificationEvents.ruleId], references: [notificationRules.id] }),
+  location: one(locations, { fields: [notificationEvents.locationId], references: [locations.id] }),
+  deliveries: many(notificationDeliveries),
+}));
+
+export const notificationDeliveryRelations = relations(notificationDeliveries, ({ one }) => ({
+  tenant: one(tenants, { fields: [notificationDeliveries.tenantId], references: [tenants.id] }),
+  event: one(notificationEvents, { fields: [notificationDeliveries.notificationEventId], references: [notificationEvents.id] }),
+  employee: one(employees, { fields: [notificationDeliveries.employeeId], references: [employees.id] }),
+}));
+
+export const notificationPreferenceRelations = relations(notificationPreferences, ({ one }) => ({
+  tenant: one(tenants, { fields: [notificationPreferences.tenantId], references: [tenants.id] }),
+  employee: one(employees, { fields: [notificationPreferences.employeeId], references: [employees.id] }),
+}));
+
+export const pushTokenRelations = relations(pushTokens, ({ one }) => ({
+  tenant: one(tenants, { fields: [pushTokens.tenantId], references: [tenants.id] }),
+  employee: one(employees, { fields: [pushTokens.employeeId], references: [employees.id] }),
+}));
+
+export type NotificationRule = typeof notificationRules.$inferSelect;
+export type NewNotificationRule = typeof notificationRules.$inferInsert;
+export type NotificationEvent = typeof notificationEvents.$inferSelect;
+export type NewNotificationEvent = typeof notificationEvents.$inferInsert;
+export type NotificationDelivery = typeof notificationDeliveries.$inferSelect;
+export type NewNotificationDelivery = typeof notificationDeliveries.$inferInsert;
+export type NotificationPreference = typeof notificationPreferences.$inferSelect;
+export type NewNotificationPreference = typeof notificationPreferences.$inferInsert;
+export type PushToken = typeof pushTokens.$inferSelect;
+export type NewPushToken = typeof pushTokens.$inferInsert;
+
 export const schema = {
   tenants,
   legalEntities,
@@ -1811,6 +2013,21 @@ export const schema = {
   moduleSettingActorTypeEnum,
   tenantModuleSettingRelations,
   locationModuleSettingRelations,
+  notificationSeverityEnum,
+  notificationEventStatusEnum,
+  notificationChannelEnum,
+  notificationDeliveryStatusEnum,
+  pushPlatformEnum,
+  notificationRules,
+  notificationEvents,
+  notificationDeliveries,
+  notificationPreferences,
+  pushTokens,
+  notificationRuleRelations,
+  notificationEventRelations,
+  notificationDeliveryRelations,
+  notificationPreferenceRelations,
+  pushTokenRelations,
 };
 
 export type Schema = typeof schema;

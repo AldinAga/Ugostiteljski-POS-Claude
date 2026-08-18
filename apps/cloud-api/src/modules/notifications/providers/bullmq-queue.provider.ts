@@ -1,0 +1,76 @@
+import { Logger } from '@nestjs/common';
+import { Queue } from 'bullmq';
+import IORedis, { Redis } from 'ioredis';
+import type {
+  NotificationQueueEnqueueResult,
+  NotificationQueueJob,
+  NotificationQueueProvider,
+} from './queue-provider.interface';
+
+/**
+ * Real NotificationQueueProvider — enqueues onto the exact BullMQ queue
+ * ('notification', see apps/cloud-worker/src/config/index.ts QUEUE_NAMES.NOTIFICATION)
+ * that apps/cloud-worker's NotificationWorker already consumes, using the
+ * same job-data envelope shape (`{ type, payload, metadata }`,
+ * apps/cloud-worker/src/types/jobs.ts) so the existing worker process picks
+ * these jobs up without any protocol change on the consumer side.
+ */
+export class BullMqNotificationQueueProvider implements NotificationQueueProvider {
+  private readonly logger = new Logger(BullMqNotificationQueueProvider.name);
+  private readonly connection: Redis;
+  private readonly queue: Queue;
+
+  constructor(redisUrl: string, queuePrefix: string) {
+    this.connection = new IORedis(redisUrl, {
+      maxRetriesPerRequest: null, // required by BullMQ
+      enableReadyCheck: false,
+      lazyConnect: false,
+    });
+    this.queue = new Queue('notification', {
+      connection: this.connection,
+      prefix: queuePrefix,
+      defaultJobOptions: {
+        attempts: 3,
+        backoff: { type: 'exponential', delay: 1000 },
+        removeOnComplete: { age: 24 * 3600, count: 1000 },
+        removeOnFail: { age: 7 * 24 * 3600, count: 5000 },
+      },
+    });
+  }
+
+  isConfigured(): boolean {
+    return true;
+  }
+
+  async enqueue(job: NotificationQueueJob): Promise<NotificationQueueEnqueueResult> {
+    try {
+      const bullJob = await this.queue.add('notification:push', {
+        type: 'notification:push',
+        payload: {
+          channel: job.channel,
+          recipient_id: job.employeeId,
+          tenant_id: job.tenantId,
+          template_id: job.notificationEventId,
+          variables: { title: job.title, body: job.body, ...job.data },
+          transport: { tokens: job.tokens, notificationDeliveryId: job.notificationDeliveryId },
+        },
+        metadata: {
+          job_id: job.notificationDeliveryId,
+          max_attempts: 3,
+          backoff: { type: 'exponential', delay: 1000 },
+          correlation_id: job.notificationEventId,
+          created_at: new Date().toISOString(),
+        },
+      });
+      return { queued: true, jobId: String(bullJob.id) };
+    } catch (err: any) {
+      this.logger.error(`Failed to enqueue push notification job: ${err?.message ?? err}`);
+      return { queued: false, error: err?.message ?? 'unknown queue error' };
+    }
+  }
+
+  async close(): Promise<void> {
+    await this.queue.close();
+    this.connection.disconnect();
+  }
+}

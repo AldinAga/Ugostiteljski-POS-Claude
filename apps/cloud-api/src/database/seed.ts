@@ -128,6 +128,7 @@ const PERMISSION_DEFAULTS: Array<{ key: string; module: string; description: str
   { key: 'cash_shifts.cash_in', module: 'payments', description: 'Record a cash session movement' },
   { key: 'kds.manage_station', module: 'kds', description: 'Create/update kitchen stations' },
   { key: 'kds.bump_ticket', module: 'kds', description: 'Bump a KDS ticket item' },
+  { key: 'kds.recall_ticket', module: 'kds', description: 'Recall a ready KDS ticket item back to preparing' },
   { key: 'inventory.settings.manage', module: 'inventory', description: 'Manage units of measure and warehouses' },
   { key: 'procurement.supplier.create', module: 'procurement', description: 'Create a supplier' },
   { key: 'procurement.supplier.update', module: 'procurement', description: 'Update a supplier' },
@@ -142,6 +143,9 @@ const PERMISSION_DEFAULTS: Array<{ key: string; module: string; description: str
   { key: 'procurement.po.submit', module: 'procurement', description: 'Submit a purchase order' },
   { key: 'procurement.goods_receipt.post', module: 'procurement', description: 'Post a goods receipt / purchase order receiving' },
   { key: 'procurement.goods_receipt.create', module: 'procurement', description: 'Create a stock receipt' },
+  { key: 'notifications.view', module: 'notifications', description: 'View in-app notifications and delivery status' },
+  { key: 'notifications.manage_preferences', module: 'notifications', description: 'Manage own/tenant notification preferences' },
+  { key: 'notifications.rules.manage', module: 'notifications', description: 'Create/update/disable notification rules' },
 ];
 
 const PLANS: Array<{
