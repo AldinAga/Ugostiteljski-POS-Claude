@@ -1,8 +1,8 @@
-import { BadRequestException, Inject, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Inject, Injectable, NotFoundException, UnauthorizedException } from '@nestjs/common';
 import * as crypto from 'node:crypto';
 import * as schema from '../../database/schema';
 import { and, eq } from 'drizzle-orm';
-import { GeneratePairingCodeDto, RedeemPairingCodeDto } from './device.dto';
+import { GeneratePairingCodeDto, RedeemPairingCodeDto, DeviceHeartbeatDto } from './device.dto';
 
 const PAIRING_CODE_TTL_MS = 10 * 60 * 1000; // 10 minutes — short-lived per Phase 0 §33
 // Human-typeable alphabet, ambiguous characters (0/O, 1/I) excluded.
@@ -128,6 +128,43 @@ export class DeviceService {
       credential: plaintextCredential,
       device: toPublicDevice(device),
     };
+  }
+
+  /**
+   * Device heartbeat — refreshes `devices.last_seen_at` so central-admin can derive a real
+   * ONLINE/OFFLINE status instead of the "no heartbeat mechanism" placeholder. Authenticated
+   * by the device's own credential (issued once at pairing-code redemption), not by device ID
+   * alone — an unauthenticated `deviceId` would let any device spoof any other device's
+   * heartbeat. Uses a constant-time comparison on the SHA-256 digests to avoid leaking
+   * timing information about the stored hash.
+   */
+  async heartbeat(id: string, data: DeviceHeartbeatDto) {
+    const device = await this.findById(id);
+    if (!device) {
+      throw new NotFoundException('Device not found');
+    }
+    if (device.status === 'revoked') {
+      throw new UnauthorizedException('Device is revoked');
+    }
+
+    const providedHash = sha256Hex(data.credential);
+    const expected = Buffer.from(device.credentialHash, 'hex');
+    const provided = Buffer.from(providedHash, 'hex');
+    const credentialValid =
+      expected.length === provided.length && crypto.timingSafeEqual(expected, provided);
+
+    if (!credentialValid) {
+      throw new UnauthorizedException('Invalid device credential');
+    }
+
+    const now = new Date();
+    const [updated] = await this.db
+      .update(schema.devices)
+      .set({ lastSeenAt: now, updatedAt: now })
+      .where(eq(schema.devices.id, id))
+      .returning();
+
+    return { deviceId: id, lastSeenAt: (updated?.lastSeenAt ?? now) };
   }
 
   async revoke(id: string) {

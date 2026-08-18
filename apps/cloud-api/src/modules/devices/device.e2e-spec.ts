@@ -263,6 +263,29 @@ describe('Devices — e2e (real app + in-memory store)', () => {
     expect(getRes.body.credentialHash).toBeUndefined();
   });
 
+  it('POST /:id/heartbeat — accepted with the real credential, rejected with a wrong one', async () => {
+    const genRes = await httpCall(app, 'POST', `${BASE}/pairing-codes`, {
+      tenantId: TENANT,
+      deviceType: 'site_gateway',
+    });
+    const redeemRes = await httpCall(app, 'POST', `${BASE}/pairing-codes/redeem`, {
+      code: genRes.body.code,
+      name: 'Gateway 1',
+    });
+    const deviceId = redeemRes.body.deviceId;
+    const credential = redeemRes.body.credential;
+
+    const wrong = await httpCall(app, 'POST', `${BASE}/${deviceId}/heartbeat`, {
+      credential: 'not-the-real-credential',
+    });
+    expect(wrong.status).toBe(401);
+
+    const ok = await httpCall(app, 'POST', `${BASE}/${deviceId}/heartbeat`, { credential });
+    expect(ok.status).toBe(200);
+    expect(ok.body.deviceId).toBe(deviceId);
+    expect(ok.body.lastSeenAt).toBeDefined();
+  });
+
   it('POST /pairing-codes/redeem — reusing an already-redeemed code fails', async () => {
     const genRes = await httpCall(app, 'POST', `${BASE}/pairing-codes`, {
       tenantId: TENANT,

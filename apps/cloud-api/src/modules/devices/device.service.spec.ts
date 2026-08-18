@@ -1,5 +1,10 @@
 import { DeviceService } from './device.service';
-import { BadRequestException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, NotFoundException, UnauthorizedException } from '@nestjs/common';
+import * as crypto from 'node:crypto';
+
+function sha256Hex(value: string): string {
+  return crypto.createHash('sha256').update(value).digest('hex');
+}
 
 type Row = Record<string, any>;
 
@@ -159,6 +164,76 @@ describe('DeviceService', () => {
       expect(typeof result.credential).toBe('string');
       expect(result.credential.length).toBeGreaterThan(32);
       expect(result.device).not.toHaveProperty('credentialHash');
+      expect(db.update).toHaveBeenCalled();
+    });
+  });
+
+  describe('heartbeat', () => {
+    const plaintextCredential = 'super-secret-device-credential';
+    const credentialHash = sha256Hex(plaintextCredential);
+
+    it('throws NotFoundException when the device does not exist', async () => {
+      db.select.mockReturnValue({
+        from: () => ({ where: () => ({ limit: jest.fn().mockResolvedValue([]) }) }),
+      });
+
+      await expect(
+        service.heartbeat('missing', { credential: plaintextCredential }),
+      ).rejects.toBeInstanceOf(NotFoundException);
+      expect(db.update).not.toHaveBeenCalled();
+    });
+
+    it('throws UnauthorizedException when the device is revoked', async () => {
+      db.select.mockReturnValue({
+        from: () => ({
+          where: () => ({
+            limit: jest.fn().mockResolvedValue([{ id: 'dev-1', status: 'revoked', credentialHash }]),
+          }),
+        }),
+      });
+
+      await expect(
+        service.heartbeat('dev-1', { credential: plaintextCredential }),
+      ).rejects.toBeInstanceOf(UnauthorizedException);
+      expect(db.update).not.toHaveBeenCalled();
+    });
+
+    it('throws UnauthorizedException on a spoofed/wrong credential and does not update last_seen_at', async () => {
+      db.select.mockReturnValue({
+        from: () => ({
+          where: () => ({
+            limit: jest.fn().mockResolvedValue([{ id: 'dev-1', status: 'active', credentialHash }]),
+          }),
+        }),
+      });
+
+      await expect(
+        service.heartbeat('dev-1', { credential: 'totally-wrong-credential' }),
+      ).rejects.toBeInstanceOf(UnauthorizedException);
+      expect(db.update).not.toHaveBeenCalled();
+    });
+
+    it('updates last_seen_at on a valid credential for an active device', async () => {
+      db.select.mockReturnValue({
+        from: () => ({
+          where: () => ({
+            limit: jest.fn().mockResolvedValue([{ id: 'dev-1', status: 'active', credentialHash }]),
+          }),
+        }),
+      });
+      const now = new Date();
+      db.update.mockReturnValue({
+        set: jest.fn(() => ({
+          where: jest.fn(() => ({
+            returning: jest.fn().mockResolvedValue([{ id: 'dev-1', lastSeenAt: now }]),
+          })),
+        })),
+      });
+
+      const result = await service.heartbeat('dev-1', { credential: plaintextCredential });
+
+      expect(result.deviceId).toBe('dev-1');
+      expect(result.lastSeenAt).toBe(now);
       expect(db.update).toHaveBeenCalled();
     });
   });

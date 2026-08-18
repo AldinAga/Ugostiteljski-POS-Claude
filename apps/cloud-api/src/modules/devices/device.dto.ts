@@ -21,6 +21,13 @@ export class GeneratePairingCodeDto {
   deviceType!: DeviceType;
 }
 
+export class DeviceHeartbeatDto {
+  @ApiProperty({ description: 'Plaintext device credential issued once at pairing-code redemption' })
+  @IsString()
+  @IsNotEmpty()
+  credential!: string;
+}
+
 export class RedeemPairingCodeDto {
   @ApiProperty({ description: 'Plaintext one-time pairing code' })
   @IsString()

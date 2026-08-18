@@ -13,7 +13,7 @@ describe('CentralDeviceService', () => {
     name: 'GW-Centar',
     appVersion: '1.6.0',
     status: 'active',
-    lastSeenAt: new Date('2026-08-01T00:00:00Z'),
+    lastSeenAt: new Date('2026-08-01T00:00:00Z'), // stale (way outside the 3-minute online window)
     createdAt: new Date('2025-11-05T10:00:00Z'),
     revokedAt: null,
   };
@@ -42,7 +42,7 @@ describe('CentralDeviceService', () => {
         locationName: 'Centar',
         type: 'GATEWAY',
         displayName: 'GW-Centar',
-        status: 'UNKNOWN', // no heartbeat mechanism -> never fabricated ONLINE/OFFLINE
+        status: 'OFFLINE', // lastSeenAt is far outside the 3-minute online window
         appVersion: '1.6.0',
         protocolVersion: null,
         entitlementRevision: null,
@@ -73,6 +73,30 @@ describe('CentralDeviceService', () => {
 
       const result = await service.list({ tenantId: 'tenant-1' });
       expect(result.data).toHaveLength(1);
+    });
+
+    it('maps a device seen within the last 3 minutes to ONLINE (heartbeat is fresh)', async () => {
+      const freshlySeen = { ...deviceRow, lastSeenAt: new Date(Date.now() - 30_000) }; // 30s ago
+      db.select
+        .mockReturnValueOnce(chain([freshlySeen]))
+        .mockReturnValueOnce(chain([{ value: 1 }]))
+        .mockReturnValueOnce(chain([{ name: 'Tenant One' }]))
+        .mockReturnValueOnce(chain([{ name: 'Centar' }]));
+
+      const result = await service.list({});
+      expect(result.data[0].status).toBe('ONLINE');
+    });
+
+    it('maps an active device that has never been seen to OFFLINE', async () => {
+      const neverSeen = { ...deviceRow, lastSeenAt: null };
+      db.select
+        .mockReturnValueOnce(chain([neverSeen]))
+        .mockReturnValueOnce(chain([{ value: 1 }]))
+        .mockReturnValueOnce(chain([{ name: 'Tenant One' }]))
+        .mockReturnValueOnce(chain([{ name: 'Centar' }]));
+
+      const result = await service.list({});
+      expect(result.data[0].status).toBe('OFFLINE');
     });
 
     it('maps unmapped device types (backoffice_terminal/print_agent) to OTHER', async () => {

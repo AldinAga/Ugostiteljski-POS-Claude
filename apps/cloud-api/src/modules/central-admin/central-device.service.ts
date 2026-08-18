@@ -2,6 +2,17 @@ import { Inject, Injectable } from '@nestjs/common';
 import * as schema from '../../database/schema';
 import { count, desc, eq } from 'drizzle-orm';
 
+/**
+ * How stale `devices.last_seen_at` may be before a device is considered OFFLINE rather
+ * than ONLINE. `POST /devices/:id/heartbeat` (device.controller.ts) is the mechanism that
+ * now refreshes `last_seen_at`; the Site Gateway's heartbeat worker sends one roughly
+ * every 45s (see apps/site-gateway HEARTBEAT_INTERVAL_MS default). This window is set to
+ * several multiples of that so a couple of missed/delayed beats (a slow network blip)
+ * don't flip a healthy device to OFFLINE, while a genuine outage is still caught within
+ * a few minutes. Arbitrary, documented — no product-defined SLA exists yet.
+ */
+export const DEVICE_ONLINE_THRESHOLD_MS = 3 * 60 * 1000; // 3 minutes
+
 /** `devices.device_type` (DB enum) -> frontend `DeviceType`. */
 const DB_DEVICE_TYPE_TO_FRONTEND: Record<string, string> = {
   pos: 'POS',
@@ -79,22 +90,30 @@ export class CentralDeviceService {
       locationName,
       type: DB_DEVICE_TYPE_TO_FRONTEND[device.deviceType] ?? 'OTHER',
       displayName: device.name,
-      // `devices.status` only distinguishes active/revoked — there is no heartbeat/
-      // online-tracking mechanism (see `lastHeartbeatAt` below), so a live device
-      // reads as UNKNOWN rather than a fabricated ONLINE/OFFLINE/DEGRADED guess.
-      status: device.status === 'revoked' ? 'REVOKED' : 'UNKNOWN',
+      // `devices.status` distinguishes active/revoked; for active devices, ONLINE/OFFLINE
+      // is now derived from `last_seen_at` freshness — `POST /devices/:id/heartbeat`
+      // (device.service.ts) refreshes it periodically (Site Gateway's heartbeat worker),
+      // so a stale-or-never-seen timestamp genuinely means the device hasn't reported in.
+      status: device.status === 'revoked' ? 'REVOKED' : this.deriveOnlineStatus(device.lastSeenAt),
       appVersion: device.appVersion ?? null,
       protocolVersion: null, // no backing column
       entitlementRevision: null, // no per-device entitlement-ack tracking
-      // `devices.last_seen_at` IS a real column, but it is only ever written once, at
-      // pairing-code redemption (device.service.ts) — nothing updates it afterward
-      // (no heartbeat/ping endpoint exists yet). Passed through as-is; treat it as
-      // "last registered", not a live heartbeat.
+      // `devices.last_seen_at` is refreshed on every accepted heartbeat (see
+      // DeviceService.heartbeat), in addition to being set once at pairing-code
+      // redemption — this is now a live "last seen" timestamp, not just "last registered".
       lastHeartbeatAt: device.lastSeenAt ?? null,
       connectedPos: null, // no backing column/tracking
       connectedKds: null, // no backing column/tracking
       createdAt: device.createdAt,
       revokedAt: device.revokedAt ?? null,
     };
+  }
+
+  /** ONLINE if seen within DEVICE_ONLINE_THRESHOLD_MS, OFFLINE if stale or never seen. */
+  private deriveOnlineStatus(lastSeenAt: Date | string | null | undefined): 'ONLINE' | 'OFFLINE' {
+    if (!lastSeenAt) return 'OFFLINE';
+    const seenAt = lastSeenAt instanceof Date ? lastSeenAt.getTime() : new Date(lastSeenAt).getTime();
+    if (Number.isNaN(seenAt)) return 'OFFLINE';
+    return Date.now() - seenAt <= DEVICE_ONLINE_THRESHOLD_MS ? 'ONLINE' : 'OFFLINE';
   }
 }

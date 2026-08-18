@@ -1,9 +1,11 @@
 import { Body, Controller, Get, HttpCode, HttpStatus, Param, Post, Query, Req } from '@nestjs/common';
 import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { Throttle } from '@nestjs/throttler';
 import { DeviceService } from './device.service';
-import { GeneratePairingCodeDto, RedeemPairingCodeDto } from './device.dto';
+import { GeneratePairingCodeDto, RedeemPairingCodeDto, DeviceHeartbeatDto } from './device.dto';
 import { RequirePermission } from '../../common/guards/permissions.decorator';
 import { SkipAuth } from '../../common/guards/jwt-auth.decorator';
+import { SkipTenancy } from '../../common/guards/tenancy.decorator';
 
 @ApiTags('devices')
 @Controller('devices')
@@ -26,6 +28,21 @@ export class DeviceController {
   @HttpCode(HttpStatus.CREATED)
   async redeemPairingCode(@Body() data: RedeemPairingCodeDto) {
     return this.deviceService.redeemPairingCode(data);
+  }
+
+  @Post(':id/heartbeat')
+  @SkipAuth()
+  @SkipTenancy()
+  // Heartbeats are naturally low-frequency (one per interval per device); a low per-route
+  // limit still lets a misbehaving/misconfigured gateway be rejected instead of flooding
+  // the endpoint or the DB with UPDATEs.
+  @Throttle({ default: { limit: 12, ttl: 60_000 } })
+  @ApiOperation({ summary: 'Device heartbeat — refreshes last_seen_at (device-credential authenticated, no JWT)' })
+  @ApiResponse({ status: 200, description: 'Heartbeat accepted; last_seen_at updated' })
+  @ApiResponse({ status: 401, description: 'Unknown/revoked device or invalid credential' })
+  @HttpCode(HttpStatus.OK)
+  async heartbeat(@Param('id') id: string, @Body() data: DeviceHeartbeatDto) {
+    return this.deviceService.heartbeat(id, data);
   }
 
   @Post(':id/revoke')

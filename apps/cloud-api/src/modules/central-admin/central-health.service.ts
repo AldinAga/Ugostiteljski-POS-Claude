@@ -1,6 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import * as schema from '../../database/schema';
 import { and, count, eq, gte, lte } from 'drizzle-orm';
+import { DEVICE_ONLINE_THRESHOLD_MS } from './central-device.service';
 
 /** How far ahead a subscription's `currentPeriodEnd` must fall to count as "expiring soon". Documented, arbitrary window — no product-defined SLA exists yet. */
 const EXPIRING_SOON_WINDOW_DAYS = 7;
@@ -25,6 +26,8 @@ export class CentralHealthService {
       activeLocationsRow,
       posDevicesRow,
       kdsDevicesRow,
+      activeGatewaysRow,
+      onlineGatewaysRow,
     ] = await Promise.all([
       this.db.select({ value: count() }).from(schema.tenants).where(eq(schema.tenants.status, 'active')),
       this.db.select({ value: count() }).from(schema.subscriptions).where(eq(schema.subscriptions.status, 'trialing')),
@@ -46,7 +49,30 @@ export class CentralHealthService {
       this.db.select({ value: count() }).from(schema.locations).where(eq(schema.locations.isActive, true)),
       this.db.select({ value: count() }).from(schema.devices).where(eq(schema.devices.deviceType, 'pos')),
       this.db.select({ value: count() }).from(schema.devices).where(eq(schema.devices.deviceType, 'kds')),
+      // Total active (non-revoked) gateways — online/offline is a split of this count,
+      // derived below from a fresh-heartbeat sub-count rather than a separate query,
+      // so the two numbers are always internally consistent.
+      this.db
+        .select({ value: count() })
+        .from(schema.devices)
+        .where(and(eq(schema.devices.deviceType, 'site_gateway'), eq(schema.devices.status, 'active'))),
+      // `devices.last_seen_at` is now refreshed by `POST /devices/:id/heartbeat`
+      // (DeviceService.heartbeat) in addition to pairing-code redemption, so a device
+      // seen within DEVICE_ONLINE_THRESHOLD_MS is a real "online" signal.
+      this.db
+        .select({ value: count() })
+        .from(schema.devices)
+        .where(
+          and(
+            eq(schema.devices.deviceType, 'site_gateway'),
+            eq(schema.devices.status, 'active'),
+            gte(schema.devices.lastSeenAt, new Date(Date.now() - DEVICE_ONLINE_THRESHOLD_MS)),
+          ),
+        ),
     ]);
+
+    const activeGateways = this.toNumber(activeGatewaysRow);
+    const onlineGateways = this.toNumber(onlineGatewaysRow);
 
     return {
       activeTenants: this.toNumber(activeTenantsRow),
@@ -55,13 +81,8 @@ export class CentralHealthService {
       expired: this.toNumber(expiredSubsRow),
       suspended: this.toNumber(suspendedSubsRow),
       activeLocations: this.toNumber(activeLocationsRow),
-      // `devices.last_seen_at` is only ever written once at pairing-code redemption
-      // (see CentralDeviceService) — there is no heartbeat/ping mechanism that
-      // refreshes it, so there is no real signal to classify a gateway as online vs.
-      // offline today. Returning 0/0 rather than deriving a misleading split from a
-      // timestamp that never updates.
-      onlineGateways: 0,
-      offlineGateways: 0,
+      onlineGateways,
+      offlineGateways: Math.max(0, activeGateways - onlineGateways),
       posDevices: this.toNumber(posDevicesRow),
       kdsDevices: this.toNumber(kdsDevicesRow),
       // No ack/nack tracking table exists for entitlement snapshot delivery to
