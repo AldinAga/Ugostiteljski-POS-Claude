@@ -1,0 +1,253 @@
+import { gatewayClient } from '@/api/gatewayClient'
+import { formatMinor } from '@/utils/money'
+
+/**
+ * Minimal browser-side ESC/POS byte-sequence builder for the customer receipt.
+ *
+ * pos-web runs in the browser (no Node `Buffer`), so this is NOT a re-export of
+ * apps/site-gateway/src/components/print/escpos.ts — that module is internal to the
+ * site-gateway service and isn't published as a shared workspace package (no
+ * `packages/*` wraps ESC/POS generation either, see repo `packages/` listing). This
+ * file re-implements just the receipt subset of the same command set, using the exact
+ * same byte values (ESC @ / ESC E n / ESC a n / GS V n / LF) so payloads stay
+ * byte-compatible with what the gateway's print queue expects and already knows how
+ * to send to a real thermal printer. If ESC/POS generation is ever extracted into a
+ * shared `@pos/escpos` package, this file should import from it instead.
+ */
+
+const ESC = 0x1b
+const GS = 0x1d
+const LF = 0x0a
+
+const CMD = {
+  /** ESC @ — reset the printer to its power-on default state. */
+  INIT: [ESC, 0x40],
+  /** ESC E 1 / ESC E 0 — bold emphasis on/off. */
+  BOLD_ON: [ESC, 0x45, 0x01],
+  BOLD_OFF: [ESC, 0x45, 0x00],
+  /** ESC a n — 0 left, 1 center, 2 right. */
+  ALIGN_LEFT: [ESC, 0x61, 0x00],
+  ALIGN_CENTER: [ESC, 0x61, 0x01],
+  ALIGN_RIGHT: [ESC, 0x61, 0x02],
+  LF: [LF],
+  /** GS V 0 — full paper cut. */
+  CUT_FULL: [GS, 0x56, 0x00],
+} as const
+
+type Align = 'left' | 'center' | 'right'
+
+interface ReceiptLine {
+  text: string
+  bold?: boolean
+  align?: Align
+}
+
+function alignCommand(align: Align): readonly number[] {
+  switch (align) {
+    case 'center':
+      return CMD.ALIGN_CENTER
+    case 'right':
+      return CMD.ALIGN_RIGHT
+    default:
+      return CMD.ALIGN_LEFT
+  }
+}
+
+/** Encode text as Latin-1 bytes, matching escpos.ts's encodeText() on the gateway side. */
+function encodeTextBytes(text: string): number[] {
+  const bytes: number[] = []
+  for (let i = 0; i < text.length; i++) {
+    bytes.push(text.charCodeAt(i) & 0xff)
+  }
+  return bytes
+}
+
+function buildReceiptBytes(lines: ReceiptLine[]): Uint8Array {
+  const bytes: number[] = [...CMD.INIT]
+  let currentAlign: Align = 'left'
+
+  for (const line of lines) {
+    const align = line.align ?? 'left'
+    if (align !== currentAlign) {
+      bytes.push(...alignCommand(align))
+      currentAlign = align
+    }
+    if (line.bold) bytes.push(...CMD.BOLD_ON)
+    bytes.push(...encodeTextBytes(line.text))
+    if (line.bold) bytes.push(...CMD.BOLD_OFF)
+    bytes.push(...CMD.LF)
+  }
+
+  if (currentAlign !== 'left') bytes.push(...CMD.ALIGN_LEFT)
+
+  // Feed a couple of blank lines before cutting so the cut doesn't slice through content
+  // (mirrors buildReceipt() in the gateway's escpos.ts).
+  bytes.push(...CMD.LF, ...CMD.LF)
+  bytes.push(...CMD.CUT_FULL)
+
+  return Uint8Array.from(bytes)
+}
+
+/** btoa-based base64 encoding, chunked to avoid call-stack blowups on large byte arrays. */
+function base64FromBytes(bytes: Uint8Array): string {
+  let binary = ''
+  const chunkSize = 0x8000
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize))
+  }
+  return btoa(binary)
+}
+
+export interface PrintReceiptItem {
+  name: string
+  quantity: number
+  unitPriceMinor: number
+  lineTotalMinor: number
+}
+
+export interface EnqueueReceiptPrintInput {
+  tenantId?: string
+  locationId?: string
+  orderId: string
+  items: PrintReceiptItem[]
+  totalMinor: number
+  currency: string
+  /** Cash tendered, in minor units — omitted for non-cash tenders. */
+  tenderedMinor?: number
+  /** Change given back, in minor units — omitted for non-cash tenders. */
+  changeMinor?: number
+  cashier?: string
+  requestedBy?: string
+}
+
+function buildReceiptLines(input: EnqueueReceiptPrintInput): ReceiptLine[] {
+  // Plain ASCII on purpose: the printer's Latin-1/CP437-adjacent code page (see
+  // encodeTextBytes below, mirroring escpos.ts on the gateway side) doesn't reliably
+  // round-trip Serbian diacritics (Č, Ć, Š, Đ, Ž) without code-page switching, which is
+  // documented as future work on the gateway side too. Product names typed with
+  // diacritics will still be sent as-is (best effort), same limitation as upstream.
+  const lines: ReceiptLine[] = [{ text: 'RACUN', bold: true, align: 'center' }]
+
+  for (const item of input.items) {
+    lines.push({ text: `${item.quantity} x ${item.name}` })
+    lines.push({
+      text: `  ${formatMinor(item.unitPriceMinor, input.currency)}  =  ${formatMinor(item.lineTotalMinor, input.currency)}`,
+      align: 'right',
+    })
+  }
+
+  lines.push({ text: `UKUPNO: ${formatMinor(input.totalMinor, input.currency)}`, bold: true, align: 'right' })
+
+  if (input.tenderedMinor !== undefined) {
+    lines.push({ text: `Primljeno: ${formatMinor(input.tenderedMinor, input.currency)}`, align: 'right' })
+  }
+  if (input.changeMinor !== undefined) {
+    lines.push({ text: `Kusur: ${formatMinor(Math.max(input.changeMinor, 0), input.currency)}`, align: 'right' })
+  }
+
+  lines.push({ text: new Date().toLocaleString('sr-RS'), align: 'center' })
+
+  return lines
+}
+
+/** Build the base64-encoded ESC/POS payload for a customer receipt. Exported for testing. */
+export function buildReceiptPayloadBase64(input: EnqueueReceiptPrintInput): string {
+  return base64FromBytes(buildReceiptBytes(buildReceiptLines(input)))
+}
+
+export interface Printer {
+  id: string
+  name: string
+  location_id: string
+  connection_type: string
+  connection_target: string
+  paper_width: number
+  is_default: number
+  active: number
+}
+
+interface ListPrintersResponse {
+  printers: Printer[]
+}
+
+// Simplification: pos-web has no printer-selection settings screen yet, so we resolve
+// "the printer to print to" as the first active printer flagged is_default for the
+// current location (falling back to any active default, then any active printer at
+// all) via GET /printers, and cache the result for the life of the terminal session. A
+// real multi-printer setup (e.g. separate kitchen/receipt printers, per-station
+// selection) needs a proper settings UI — out of scope here.
+let cachedDefaultPrinterId: string | null = null
+let inFlightPrintersRequest: Promise<Printer[]> | null = null
+
+async function fetchPrinters(): Promise<Printer[]> {
+  if (!inFlightPrintersRequest) {
+    inFlightPrintersRequest = gatewayClient
+      .get<ListPrintersResponse>('/printers')
+      .then((response) => response.printers)
+      .catch((err) => {
+        // Don't poison the cache with a failed lookup — allow the next call to retry.
+        inFlightPrintersRequest = null
+        throw err
+      })
+  }
+  return inFlightPrintersRequest
+}
+
+export async function getDefaultPrinterId(locationId: string): Promise<string | null> {
+  if (cachedDefaultPrinterId) return cachedDefaultPrinterId
+
+  const printers = await fetchPrinters()
+  const match =
+    printers.find((p) => p.is_default && p.active && p.location_id === locationId) ??
+    printers.find((p) => p.is_default && p.active) ??
+    printers.find((p) => p.active) ??
+    null
+
+  cachedDefaultPrinterId = match?.id ?? null
+  return cachedDefaultPrinterId
+}
+
+/** Test-only escape hatch to reset the module-level printer cache between test cases. */
+export function __resetPrinterCacheForTests(): void {
+  cachedDefaultPrinterId = null
+  inFlightPrintersRequest = null
+}
+
+export interface PrintJob {
+  id: string
+  status: string
+  document_type: string
+  document_id: string
+  printer_id: string
+}
+
+interface EnqueuePrintJobResponse {
+  job: PrintJob
+}
+
+/**
+ * Enqueues a receipt print job on the local Site Gateway print queue. Fire-and-forget
+ * from the terminal's perspective: the gateway's PrintQueueService handles retry/backoff
+ * asynchronously and this call must never block or roll back an already-completed
+ * payment — callers are responsible for treating it as best-effort, exactly like
+ * issueFiscalInvoice() in ./fiscal.ts.
+ */
+export async function printReceipt(input: EnqueueReceiptPrintInput): Promise<PrintJob> {
+  const printerId = await getDefaultPrinterId(input.locationId ?? '')
+  if (!printerId) {
+    throw new Error('Nema podrazumevanog štampača za ovu lokaciju.')
+  }
+
+  const payload = buildReceiptPayloadBase64(input)
+
+  const response = await gatewayClient.post<EnqueuePrintJobResponse>('/print/jobs', {
+    tenantId: input.tenantId,
+    locationId: input.locationId,
+    documentType: 'receipt',
+    documentId: input.orderId,
+    printerId,
+    payload,
+    requestedBy: input.requestedBy,
+  })
+  return response.job
+}
