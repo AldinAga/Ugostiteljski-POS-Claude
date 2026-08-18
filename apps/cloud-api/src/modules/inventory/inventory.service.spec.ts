@@ -1,5 +1,6 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { InventoryService } from './inventory.service';
+import { NotificationsService } from '../notifications/notifications.service';
 import * as schema from '../../database/schema';
 
 // Mock database implementation.
@@ -62,12 +63,16 @@ const mockDatabase = () => {
 describe('InventoryService', () => {
   let service: InventoryService;
   let mockDb: any;
+  let mockNotifications: { raiseEvent: jest.Mock };
 
   beforeEach(async () => {
+    mockNotifications = { raiseEvent: jest.fn().mockResolvedValue({ evaluation: {}, deliveries: [] }) };
+
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         InventoryService,
         { provide: 'DRIZZLE_DB', useFactory: mockDatabase },
+        { provide: NotificationsService, useValue: mockNotifications },
       ],
     }).compile();
 
@@ -455,6 +460,102 @@ describe('InventoryService', () => {
         }),
       ]);
       expect(result).toHaveLength(2);
+    });
+  });
+
+  describe('Stock threshold notifications (Phase 6 producer)', () => {
+    // These tests drive recordAdjustment repeatedly and control exactly what
+    // each `.returning()` call resolves to (queued in call order): the
+    // movement insert's `.returning()` first, then applyLevelDelta's
+    // upsert `.returning()` (which is what the service reads back as the
+    // resulting quantityOnHand). `mockDb.__queryResult` is static across a
+    // test, so the product lookup (which carries reorderLevel) is set once.
+    const TENANT = 'tenant-123';
+    const PRODUCT = 'product-123';
+    const WAREHOUSE = 'warehouse-123';
+
+    function queueAdjustmentReturns(newQuantityOnHand: number) {
+      mockDb.returning
+        .mockResolvedValueOnce([{ id: 'mov-x' }]) // movement insert
+        .mockResolvedValueOnce([{ quantityOnHand: String(newQuantityOnHand) }]); // applyLevelDelta upsert
+    }
+
+    beforeEach(() => {
+      mockDb.__queryResult = [{ id: PRODUCT, tenantId: TENANT, defaultCostMinor: 4990, reorderLevel: '10' }];
+    });
+
+    it('fires inventory.low_stock exactly on the crossing, not on repeated calls that stay below the threshold, then fires a recovered:true event when it rises back above', async () => {
+      // 15 -> 7: crosses below reorderLevel(10) => fires low_stock.
+      queueAdjustmentReturns(7);
+      await service['recordAdjustment']({ tenantId: TENANT, inventoryProductId: PRODUCT, warehouseId: WAREHOUSE, quantityDelta: -8, reason: 'test' });
+
+      expect(mockNotifications.raiseEvent).toHaveBeenCalledTimes(1);
+      expect(mockNotifications.raiseEvent).toHaveBeenCalledWith(
+        expect.objectContaining({
+          tenantId: TENANT,
+          eventType: 'inventory.low_stock',
+          dedupKey: `inventory.low_stock:${PRODUCT}:${WAREHOUSE}`,
+          recovered: false,
+          payload: expect.objectContaining({ inventoryProductId: PRODUCT, warehouseId: WAREHOUSE, quantityOnHand: 7, reorderLevel: 10 }),
+        }),
+      );
+      mockNotifications.raiseEvent.mockClear();
+
+      // 7 -> 6: still below reorderLevel(10) — no new crossing, must NOT re-fire.
+      queueAdjustmentReturns(6);
+      await service['recordAdjustment']({ tenantId: TENANT, inventoryProductId: PRODUCT, warehouseId: WAREHOUSE, quantityDelta: -1, reason: 'test' });
+      expect(mockNotifications.raiseEvent).not.toHaveBeenCalled();
+
+      // 6 -> 11: crosses back above reorderLevel(10) — must fire a recovered:true
+      // event using the SAME dedupKey as the original alert.
+      queueAdjustmentReturns(11);
+      await service['recordAdjustment']({ tenantId: TENANT, inventoryProductId: PRODUCT, warehouseId: WAREHOUSE, quantityDelta: 5, reason: 'test' });
+      expect(mockNotifications.raiseEvent).toHaveBeenCalledTimes(1);
+      expect(mockNotifications.raiseEvent).toHaveBeenCalledWith(
+        expect.objectContaining({
+          eventType: 'inventory.low_stock',
+          dedupKey: `inventory.low_stock:${PRODUCT}:${WAREHOUSE}`,
+          recovered: true,
+        }),
+      );
+    });
+
+    it('fires inventory.out_of_stock and inventory.negative_stock together when a single delta crosses both thresholds at once', async () => {
+      // 5 -> -3 in one wastage write crosses low_stock (already active, no-op),
+      // out_of_stock, AND negative_stock together.
+      queueAdjustmentReturns(-3);
+      await service['recordAdjustment']({ tenantId: TENANT, inventoryProductId: PRODUCT, warehouseId: WAREHOUSE, quantityDelta: -8, reason: 'test' });
+
+      const eventTypes = mockNotifications.raiseEvent.mock.calls.map((c: any[]) => c[0].eventType);
+      expect(eventTypes).toEqual(
+        expect.arrayContaining(['inventory.out_of_stock', 'inventory.negative_stock']),
+      );
+      // 5 was already < reorderLevel(10), so low_stock was already active — must NOT re-fire.
+      expect(eventTypes).not.toContain('inventory.low_stock');
+
+      const negEvent = mockNotifications.raiseEvent.mock.calls.find((c: any[]) => c[0].eventType === 'inventory.negative_stock')[0];
+      expect(negEvent.dedupKey).toBe(`inventory.negative_stock:${PRODUCT}:${WAREHOUSE}`);
+      expect(negEvent.recovered).toBe(false);
+    });
+
+    it('recovers inventory.negative_stock but not inventory.out_of_stock when quantity rises from negative back to exactly zero', async () => {
+      // -3 -> 0: negative_stock recovers (q < 0 no longer true), out_of_stock
+      // stays active (q <= 0 is still true at exactly 0).
+      queueAdjustmentReturns(0);
+      await service['recordAdjustment']({ tenantId: TENANT, inventoryProductId: PRODUCT, warehouseId: WAREHOUSE, quantityDelta: 3, reason: 'test' });
+
+      const calls = mockNotifications.raiseEvent.mock.calls.map((c: any[]) => c[0]);
+      const negative = calls.find((e: any) => e.eventType === 'inventory.negative_stock');
+      expect(negative).toMatchObject({ recovered: true, dedupKey: `inventory.negative_stock:${PRODUCT}:${WAREHOUSE}` });
+      expect(calls.some((e: any) => e.eventType === 'inventory.out_of_stock')).toBe(false);
+    });
+
+    it('does not let a notification-pipeline failure break the inventory movement that already committed', async () => {
+      mockNotifications.raiseEvent.mockRejectedValueOnce(new Error('queue down'));
+      queueAdjustmentReturns(7); // crosses low_stock, so raiseEvent WILL be invoked and reject
+      await expect(
+        service['recordAdjustment']({ tenantId: TENANT, inventoryProductId: PRODUCT, warehouseId: WAREHOUSE, quantityDelta: -8, reason: 'test' }),
+      ).resolves.toBeDefined();
     });
   });
 

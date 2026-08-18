@@ -2,6 +2,7 @@ import {
   BadRequestException,
   ConflictException,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import { Inject } from '@nestjs/common';
@@ -9,12 +10,19 @@ import { and, asc, desc, eq, sql } from 'drizzle-orm';
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import * as schema from '../../database/schema';
 import { DRIZZLE_DB } from '../../database/database.module';
+import { NotificationsService } from '../notifications/notifications.service';
+import type { BusinessEvent } from '../notifications/notification-rule-engine.service';
 
 const PG_UNIQUE_VIOLATION = '23505';
 
 @Injectable()
 export class InventoryService {
-  constructor(@Inject(DRIZZLE_DB) private db: NodePgDatabase<typeof schema>) {}
+  private readonly logger = new Logger(InventoryService.name);
+
+  constructor(
+    @Inject(DRIZZLE_DB) private db: NodePgDatabase<typeof schema>,
+    private readonly notifications: NotificationsService,
+  ) {}
 
   // -------------------------------------------------------------------------
   // Numeric helpers — Postgres `numeric` columns round-trip as strings.
@@ -570,7 +578,11 @@ export class InventoryService {
    *  (warehouseId, inventoryProductId), creating the row if it doesn't exist
    *  yet. Uses ON CONFLICT DO UPDATE with an SQL-side increment (not a
    *  read-modify-write in application code) so concurrent movements against
-   *  the same product/warehouse can't race and lose an update. */
+   *  the same product/warehouse can't race and lose an update.
+   *
+   *  Returns the resulting quantityOnHand so callers can feed it into the
+   *  notification-engine threshold check (§below) without a second
+   *  read-after-write query. */
   private async applyLevelDelta(
     tx: any,
     params: {
@@ -580,8 +592,8 @@ export class InventoryService {
       delta: number;
       costMinor?: number;
     }
-  ) {
-    await tx
+  ): Promise<number> {
+    const [row] = await tx
       .insert(schema.inventoryLevels)
       .values({
         id: crypto.randomUUID(),
@@ -600,7 +612,106 @@ export class InventoryService {
           lastMovementAt: new Date(),
           updatedAt: new Date(),
         },
-      });
+      })
+      .returning();
+    return this.num(row?.quantityOnHand);
+  }
+
+  /**
+   * Notification-engine producer for the `inventory` category (Phase 6 §24).
+   * Called AFTER the owning db.transaction() has committed (never from
+   * inside it) so a rolled-back movement can never raise a phantom alert.
+   *
+   * Compares the resulting quantityOnHand against 0 and against
+   * inventoryProducts.reorderLevel using EXACTLY the same predicate
+   * getReorderReport() uses for `needsReorder`
+   * (`reorderLevel > onHand AND reorderLevel > 0`, i.e. `onHand < reorderLevel`)
+   * so this producer can never disagree with the reorder report about
+   * whether a product needs reordering.
+   *
+   * Three independent thresholds are checked (negative_stock ⊂ out_of_stock,
+   * and low_stock is a separate, usually-wider band) — a single delta can
+   * legitimately cross more than one at once (e.g. 5 -> -3 in one wastage
+   * write crosses low_stock, out_of_stock AND negative_stock together).
+   *
+   * `previousQuantity` is derived as `newQuantity - delta` rather than a
+   * second read — since applyLevelDelta's upsert means "no prior row" is
+   * equivalent to a prior quantity of 0, this is exact, not an approximation,
+   * for every call site (including the very first movement against a
+   * product/warehouse pair). Only an actual threshold CROSSING raises an
+   * event — a repeated call that keeps the same side of a threshold is a
+   * no-op here (the notification engine's own cooldown/dedup would also
+   * collapse repeats, but doing it here avoids the write entirely).
+   */
+  private async raiseStockThresholdEvents(params: {
+    tenantId: string;
+    inventoryProductId: string;
+    warehouseId: string;
+    delta: number;
+    newQuantity: number;
+    reorderLevel: number;
+  }) {
+    const { tenantId, inventoryProductId, warehouseId, delta, newQuantity, reorderLevel } = params;
+    const previousQuantity = newQuantity - delta;
+
+    const checks: Array<{
+      eventType: string;
+      isActive: (q: number) => boolean;
+      title: string;
+      recoveredTitle: string;
+    }> = [
+      {
+        eventType: 'inventory.negative_stock',
+        isActive: (q) => q < 0,
+        title: 'Negativno stanje zaliha',
+        recoveredTitle: 'Stanje zaliha više nije negativno',
+      },
+      {
+        eventType: 'inventory.out_of_stock',
+        isActive: (q) => q <= 0,
+        title: 'Artikl je na nuli',
+        recoveredTitle: 'Artikl je ponovo na stanju',
+      },
+      {
+        eventType: 'inventory.low_stock',
+        // Mirrors getReorderReport()'s `needsReorder` exactly — do not diverge.
+        isActive: (q) => reorderLevel > 0 && reorderLevel > q,
+        title: 'Artikl ispod minimuma zaliha',
+        recoveredTitle: 'Artikl je iznad minimuma zaliha',
+      },
+    ];
+
+    for (const check of checks) {
+      const wasActive = check.isActive(previousQuantity);
+      const isActive = check.isActive(newQuantity);
+      if (isActive === wasActive) continue; // no crossing — stay idempotent
+
+      const dedupKey = `${check.eventType}:${inventoryProductId}:${warehouseId}`;
+      const event: BusinessEvent = {
+        tenantId,
+        eventType: check.eventType,
+        dedupKey,
+        title: isActive ? check.title : check.recoveredTitle,
+        recovered: !isActive,
+        payload: { inventoryProductId, warehouseId, quantityOnHand: newQuantity, reorderLevel },
+      };
+      try {
+        await this.notifications.raiseEvent(event);
+      } catch (err: any) {
+        // Best-effort: a notification-pipeline failure must never fail (or
+        // retroactively invalidate) the inventory movement that already
+        // committed.
+        this.logger.warn(`Failed to raise ${check.eventType} for ${inventoryProductId}/${warehouseId}: ${err?.message}`);
+      }
+    }
+  }
+
+  private async getReorderLevel(tx: any, tenantId: string, inventoryProductId: string): Promise<number> {
+    const [product] = await tx
+      .select()
+      .from(schema.inventoryProducts)
+      .where(and(eq(schema.inventoryProducts.id, inventoryProductId), eq(schema.inventoryProducts.tenantId, tenantId)));
+    return this.num(product?.reorderLevel);
   }
 
   async recordAdjustment(data: {
@@ -610,7 +721,7 @@ export class InventoryService {
     quantityDelta: number;
     reason: string;
   }) {
-    return this.db.transaction(async (tx: any) => {
+    const result = await this.db.transaction(async (tx: any) => {
       const [product] = await tx
         .select()
         .from(schema.inventoryProducts)
@@ -639,7 +750,7 @@ export class InventoryService {
         })
         .returning();
 
-      await this.applyLevelDelta(tx, {
+      const newQuantity = await this.applyLevelDelta(tx, {
         tenantId: data.tenantId,
         inventoryProductId: data.inventoryProductId,
         warehouseId: data.warehouseId,
@@ -647,8 +758,19 @@ export class InventoryService {
         costMinor: product.defaultCostMinor,
       });
 
-      return row;
+      return { row, newQuantity, reorderLevel: this.num(product.reorderLevel) };
     });
+
+    await this.raiseStockThresholdEvents({
+      tenantId: data.tenantId,
+      inventoryProductId: data.inventoryProductId,
+      warehouseId: data.warehouseId,
+      delta: data.quantityDelta,
+      newQuantity: result.newQuantity,
+      reorderLevel: result.reorderLevel,
+    });
+
+    return result.row;
   }
 
   async recordWastage(data: {
@@ -658,7 +780,7 @@ export class InventoryService {
     quantityWasted: number;
     reason: string;
   }) {
-    return this.db.transaction(async (tx: any) => {
+    const result = await this.db.transaction(async (tx: any) => {
       const [product] = await tx
         .select()
         .from(schema.inventoryProducts)
@@ -687,7 +809,7 @@ export class InventoryService {
         })
         .returning();
 
-      await this.applyLevelDelta(tx, {
+      const newQuantity = await this.applyLevelDelta(tx, {
         tenantId: data.tenantId,
         inventoryProductId: data.inventoryProductId,
         warehouseId: data.warehouseId,
@@ -695,8 +817,19 @@ export class InventoryService {
         costMinor: product.defaultCostMinor,
       });
 
-      return row;
+      return { row, newQuantity, reorderLevel: this.num(product.reorderLevel) };
     });
+
+    await this.raiseStockThresholdEvents({
+      tenantId: data.tenantId,
+      inventoryProductId: data.inventoryProductId,
+      warehouseId: data.warehouseId,
+      delta: -data.quantityWasted,
+      newQuantity: result.newQuantity,
+      reorderLevel: result.reorderLevel,
+    });
+
+    return result.row;
   }
 
   async recordTransfer(data: {
@@ -706,7 +839,7 @@ export class InventoryService {
     fromWarehouseId: string;
     toWarehouseId: string;
   }) {
-    return this.db.transaction(async (tx: any) => {
+    const result = await this.db.transaction(async (tx: any) => {
       const [product] = await tx
         .select()
         .from(schema.inventoryProducts)
@@ -753,14 +886,14 @@ export class InventoryService {
         ])
         .returning();
 
-      await this.applyLevelDelta(tx, {
+      const fromQuantity = await this.applyLevelDelta(tx, {
         tenantId: data.tenantId,
         inventoryProductId: data.inventoryProductId,
         warehouseId: data.fromWarehouseId,
         delta: -Math.abs(data.quantity),
         costMinor: product.defaultCostMinor,
       });
-      await this.applyLevelDelta(tx, {
+      const toQuantity = await this.applyLevelDelta(tx, {
         tenantId: data.tenantId,
         inventoryProductId: data.inventoryProductId,
         warehouseId: data.toWarehouseId,
@@ -768,8 +901,27 @@ export class InventoryService {
         costMinor: product.defaultCostMinor,
       });
 
-      return rows;
+      return { rows, fromQuantity, toQuantity, reorderLevel: this.num(product.reorderLevel) };
     });
+
+    await this.raiseStockThresholdEvents({
+      tenantId: data.tenantId,
+      inventoryProductId: data.inventoryProductId,
+      warehouseId: data.fromWarehouseId,
+      delta: -Math.abs(data.quantity),
+      newQuantity: result.fromQuantity,
+      reorderLevel: result.reorderLevel,
+    });
+    await this.raiseStockThresholdEvents({
+      tenantId: data.tenantId,
+      inventoryProductId: data.inventoryProductId,
+      warehouseId: data.toWarehouseId,
+      delta: Math.abs(data.quantity),
+      newQuantity: result.toQuantity,
+      reorderLevel: result.reorderLevel,
+    });
+
+    return result.rows;
   }
 
   async inventoryMovements(
@@ -990,7 +1142,7 @@ export class InventoryService {
       receivedByLine: Record<string, number>;
     }
   ) {
-    return this.db.transaction(async (tx: any) => {
+    const result = await this.db.transaction(async (tx: any) => {
       const [order] = await tx
         .select()
         .from(schema.purchaseOrders)
@@ -1052,13 +1204,22 @@ export class InventoryService {
       if (movementRows.length > 0) {
         await tx.insert(schema.inventoryMovements).values(movementRows);
       }
+      const stockAlerts: Array<{ inventoryProductId: string; warehouseId: string; delta: number; newQuantity: number; reorderLevel: number }> = [];
       for (const d of levelDeltas) {
-        await this.applyLevelDelta(tx, {
+        const newQuantity = await this.applyLevelDelta(tx, {
           tenantId,
           inventoryProductId: d.inventoryProductId,
           warehouseId: data.warehouseId,
           delta: d.quantity,
           costMinor: d.unitCostMinor,
+        });
+        const reorderLevel = await this.getReorderLevel(tx, tenantId, d.inventoryProductId);
+        stockAlerts.push({
+          inventoryProductId: d.inventoryProductId,
+          warehouseId: data.warehouseId,
+          delta: d.quantity,
+          newQuantity,
+          reorderLevel,
         });
       }
 
@@ -1081,8 +1242,14 @@ export class InventoryService {
         .where(eq(schema.purchaseOrders.id, id))
         .returning();
 
-      return updatedOrder;
+      return { updatedOrder, stockAlerts };
     });
+
+    for (const alert of result.stockAlerts) {
+      await this.raiseStockThresholdEvents({ tenantId, ...alert });
+    }
+
+    return result.updatedOrder;
   }
 
   async cancelPurchaseOrder(id: string, tenantId: string) {
@@ -1279,7 +1446,7 @@ export class InventoryService {
   }
 
   async postStockCount(id: string, tenantId: string) {
-    return this.db.transaction(async (tx: any) => {
+    const result = await this.db.transaction(async (tx: any) => {
       const where = and(
         eq(schema.stockCounts.id, id),
         eq(schema.stockCounts.tenantId, tenantId),
@@ -1300,6 +1467,7 @@ export class InventoryService {
         .where(eq(schema.stockCountLines.stockCountId, id));
 
       const movementRows: (typeof schema.inventoryMovements.$inferInsert)[] = [];
+      const stockAlerts: Array<{ inventoryProductId: string; warehouseId: string; delta: number; newQuantity: number; reorderLevel: number }> = [];
       for (const line of lines) {
         const variance = this.num(line.countedQuantity) - this.num(line.systemQuantity);
         if (variance === 0) continue;
@@ -1317,11 +1485,19 @@ export class InventoryService {
           occurredAt: new Date(),
         });
 
-        await this.applyLevelDelta(tx, {
+        const newQuantity = await this.applyLevelDelta(tx, {
           tenantId,
           inventoryProductId: line.inventoryProductId,
           warehouseId: row.warehouseId,
           delta: variance,
+        });
+        const reorderLevel = await this.getReorderLevel(tx, tenantId, line.inventoryProductId);
+        stockAlerts.push({
+          inventoryProductId: line.inventoryProductId,
+          warehouseId: row.warehouseId,
+          delta: variance,
+          newQuantity,
+          reorderLevel,
         });
       }
 
@@ -1329,8 +1505,14 @@ export class InventoryService {
         await tx.insert(schema.inventoryMovements).values(movementRows);
       }
 
-      return row;
+      return { row, stockAlerts };
     });
+
+    for (const alert of result.stockAlerts) {
+      await this.raiseStockThresholdEvents({ tenantId, ...alert });
+    }
+
+    return result.row;
   }
 
   // -------------------------------------------------------------------------

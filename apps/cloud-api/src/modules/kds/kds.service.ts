@@ -2,6 +2,7 @@ import {
   BadRequestException,
   ConflictException,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import { Inject } from '@nestjs/common';
@@ -9,6 +10,8 @@ import { eq, and, asc, inArray, sql } from 'drizzle-orm';
 import * as schema from '../../database/schema';
 import { KdsEventsService } from './kds-events.service';
 import { deriveTicketStatus as deriveTicketStatusShared } from './production-ticket-status.util';
+import { NotificationsService } from '../notifications/notifications.service';
+import type { BusinessEvent } from '../notifications/notification-rule-engine.service';
 
 const PG_UNIQUE_VIOLATION = '23505';
 
@@ -103,11 +106,19 @@ const OVERALL_STATE_LABELS: Record<string, string> = {
 
 @Injectable()
 export class KdsService {
+  private readonly logger = new Logger(KdsService.name);
+
   constructor(
     @Inject('DRIZZLE_DB') private db: any,
     // Optional/default so existing `new KdsService(db)` unit tests keep
     // working unchanged; Nest DI always supplies the real singleton.
     private readonly events: KdsEventsService = new KdsEventsService(),
+    // Optional — undefined in raw `new KdsService(db)` unit tests (only
+    // `events` gets a default there); Nest DI always supplies the real
+    // singleton via KdsModule's NotificationsModule import. Every call site
+    // guards with `this.notifications?.` so the SLA producer is a no-op,
+    // not a crash, when it's undefined.
+    private readonly notifications?: NotificationsService,
   ) {}
 
   // ---------------------------------------------------------------------------
@@ -313,6 +324,16 @@ export class KdsService {
     const now = new Date().getTime();
     const { warningSeconds, criticalSeconds } = this.getStationSlaThresholds(station);
     const rows: any[] = [];
+    // Phase 6 §24 KDS producer: getBoard is the ONLY path that recomputes
+    // slaState against wall-clock time (bumpItem only reacts to explicit
+    // kitchen actions, so it can never *discover* a ticket that's stuck and
+    // never gets bumped — see raiseTicketCriticalAlert's doc comment for the
+    // full split of responsibility with bumpItem's recovery side). Collected
+    // here and awaited once at the end so a slow/failed notification write
+    // can never affect ordering of the board rows above it, and a single
+    // Promise.all keeps this a bounded, deterministic addition to the read
+    // path rather than N sequential awaits inside the render loop.
+    const criticalAlertPromises: Promise<void>[] = [];
     for (const [orderId, orderTickets] of ticketsByOrder) {
       const o: any = ordersById.get(orderId);
       const table: any = o.tableId ? tablesById.get(o.tableId) : null;
@@ -323,6 +344,7 @@ export class KdsService {
       for (const ticket of orderTickets) {
         for (const item of activeItemsByTicket.get(ticket.id) ?? []) {
           const elapsedSeconds = this.elapsedSeconds(item.queuedAt ?? ticket.sentAt, now);
+          const slaState = this.computeSlaState(elapsedSeconds, warningSeconds, criticalSeconds);
           items.push({
             id: item.sourceOrderItemId,
             productName: item.nameSnapshot,
@@ -336,7 +358,7 @@ export class KdsService {
             displayOrder: item.displayOrderSnapshot,
             sentAt: ticket.sentAt,
             elapsedSeconds,
-            slaState: this.computeSlaState(elapsedSeconds, warningSeconds, criticalSeconds),
+            slaState,
             modifiers: (item.modifierSnapshot ?? []).map((m: any, idx: number) => ({
               id: `${item.id}-mod-${idx}`,
               name: m.name,
@@ -344,6 +366,20 @@ export class KdsService {
               priceDeltaMinor: m.priceDeltaMinor,
             })),
           });
+          if (slaState === 'critical' && params.tenantId) {
+            criticalAlertPromises.push(
+              this.raiseTicketCriticalAlert({
+                tenantId: params.tenantId,
+                locationId: station.locationId as string,
+                itemId: item.sourceOrderItemId as string,
+                orderId: o.id as string,
+                orderNumber: o.orderNumber as number,
+                productName: item.nameSnapshot as string,
+                stationCode: station.code as string,
+                elapsedSeconds,
+              }),
+            );
+          }
         }
         // Recall lane (FAZA 3 §27) — same shape as `items` plus `readyAt` so
         // kds-web can show "ready Nm ago" and offer a Recall button. Never
@@ -395,6 +431,10 @@ export class KdsService {
       });
     }
     rows.sort((a, b) => new Date(a.openedAt).getTime() - new Date(b.openedAt).getTime());
+
+    // Best-effort — raiseTicketCriticalAlert already swallows its own
+    // errors, but Promise.all is defensive against a future change there.
+    await Promise.all(criticalAlertPromises).catch(() => {});
 
     return {
       station: { id: station.id, code: station.code, name: station.name, slaWarningSeconds: warningSeconds, slaCriticalSeconds: criticalSeconds },
@@ -553,6 +593,11 @@ export class KdsService {
       tableId: string | null;
       tableDisplayName: string | null;
     } | null = null;
+    // Populated only when this bump moves an item OUT of the active board
+    // (toStatus === 'ready') and it was in the 'critical' SLA state the
+    // instant before the bump — see raiseTicketCriticalRecovered's doc
+    // comment for why the recovery has to be detected here, not in getBoard.
+    let criticalRecovered: { tenantId: string; locationId: string; itemId: string } | null = null;
 
     const result = await this.db.transaction(async (tx: any) => {
       const order = await this.ensureOrder(data.orderId, tx);
@@ -592,6 +637,23 @@ export class KdsService {
       }
 
       const now = new Date();
+      if (toStatus === 'ready') {
+        // Was this item 'critical' the instant before this bump? Computed
+        // from the item's own queuedAt/ticket.sentAt against the station's
+        // thresholds — the same inputs getBoard() uses — so this can never
+        // disagree with what the board would have shown a moment earlier.
+        const [station] = await tx
+          .select()
+          .from(schema.kitchenStations)
+          .where(eq(schema.kitchenStations.id, ticket.stationId))
+          .limit(1);
+        const { warningSeconds, criticalSeconds } = this.getStationSlaThresholds(station);
+        const elapsedAtBump = this.elapsedSeconds(ticketItem.queuedAt ?? ticket.sentAt, now.getTime());
+        if (this.computeSlaState(elapsedAtBump, warningSeconds, criticalSeconds) === 'critical') {
+          criticalRecovered = { tenantId: order.tenantId as string, locationId: order.locationId as string, itemId };
+        }
+      }
+
       const itemSet: Record<string, unknown> = { status: toStatus, updatedAt: now };
       if (toStatus === 'preparing') itemSet.startedAt = now;
       if (toStatus === 'ready') itemSet.readyAt = now;
@@ -682,6 +744,12 @@ export class KdsService {
       this.notifyOrderReady(orderReady).catch(() => {
         /* best-effort — REST response above already succeeded */
       });
+    }
+    if (criticalRecovered) {
+      // Fire-and-forget for the same reason as notifyBoardChanged above —
+      // raiseTicketCriticalRecovered already catches its own errors, this
+      // is just defensive against a future change there.
+      this.raiseTicketCriticalRecovered(criticalRecovered).catch(() => {});
     }
     return result;
   }
@@ -854,6 +922,88 @@ export class KdsService {
     tableDisplayName: string | null;
   }): Promise<void> {
     this.events.emitOrderReady(event);
+  }
+
+  /**
+   * Notification-engine producer for `kds.ticket_critical` (Phase 6 §24,
+   * catalog entry in DEFAULT_RULE_CATALOG). Called from `getBoard()` — see
+   * that method's comment for why the crossing can only be *discovered*
+   * there (it's a pure function of elapsed wall-clock time, not of any
+   * kitchen action, so a stuck ticket that nobody ever bumps has to be
+   * found by a read path, not an action path).
+   *
+   * Deliberately does NOT try to detect "first time crossing into critical"
+   * itself — every call while an item is critical just calls raiseEvent()
+   * again. That is safe and correct because the notification engine's own
+   * cooldown/dedup (§28, `kds.ticket_critical`'s cooldownSeconds: 300 in the
+   * catalog) already collapses repeated firings into the same active
+   * notification_events row (bumping occurrence_count), so a busy board
+   * being polled every few seconds does not spam deliveries — see
+   * notification-rule-engine.service.ts's cooldown test for the proven
+   * behavior this relies on.
+   */
+  private async raiseTicketCriticalAlert(params: {
+    tenantId: string;
+    locationId: string;
+    itemId: string;
+    orderId: string;
+    orderNumber: number;
+    productName: string;
+    stationCode: string;
+    elapsedSeconds: number;
+  }): Promise<void> {
+    if (!this.notifications) return;
+    const event: BusinessEvent = {
+      tenantId: params.tenantId,
+      eventType: 'kds.ticket_critical',
+      dedupKey: `kds.ticket_critical:${params.itemId}`,
+      locationId: params.locationId,
+      title: `Kritičan ticket — ${params.productName}`,
+      body: `Stavka "${params.productName}" (${params.stationCode}) na narudžbi #${params.orderNumber} čeka ${Math.round(params.elapsedSeconds / 60)} min — iznad kritičnog SLA praga.`,
+      payload: {
+        orderId: params.orderId,
+        orderNumber: params.orderNumber,
+        itemId: params.itemId,
+        stationCode: params.stationCode,
+        elapsedSeconds: params.elapsedSeconds,
+      },
+    };
+    try {
+      await this.notifications.raiseEvent(event);
+    } catch (err: any) {
+      this.logger.warn(`Failed to raise kds.ticket_critical for item ${params.itemId}: ${err?.message}`);
+    }
+  }
+
+  /**
+   * Recovery half of the `kds.ticket_critical` producer — see
+   * `raiseTicketCriticalAlert`'s doc comment for why the CROSSING is
+   * detected in `getBoard()`. The RECOVERY is the mirror case: unlike the
+   * crossing (a passive function of elapsed time, invisible to any single
+   * action), leaving the critical state only ever happens because the
+   * kitchen actually bumps the item to 'ready' (elapsed time alone can
+   * never make a ticket LESS critical) — so `bumpItem` is the one place
+   * that can *know*, synchronously and for free, using the item's own
+   * `queuedAt`/ticket `sentAt` timestamps it already has in hand, that the
+   * item it just resolved had been critical the instant before this bump.
+   * Polling `getBoard()` for the recovery instead would mean the item might
+   * already be gone from the active board (bumped to ready) before any
+   * subsequent poll could observe the "no longer critical" transition.
+   */
+  private async raiseTicketCriticalRecovered(params: { tenantId: string; locationId: string; itemId: string }): Promise<void> {
+    if (!this.notifications) return;
+    try {
+      await this.notifications.raiseEvent({
+        tenantId: params.tenantId,
+        eventType: 'kds.ticket_critical',
+        dedupKey: `kds.ticket_critical:${params.itemId}`,
+        locationId: params.locationId,
+        title: 'Ticket više nije kritičan',
+        recovered: true,
+      });
+    } catch (err: any) {
+      this.logger.warn(`Failed to raise kds.ticket_critical recovery for item ${params.itemId}: ${err?.message}`);
+    }
   }
 
   /**

@@ -499,6 +499,175 @@ describe('KdsService', () => {
     });
   });
 
+  describe('kds.ticket_critical notification producer (Phase 6 §24)', () => {
+    function makeSlaBoardDb(station: Row, elapsedMinutesAgo: number, itemOverrides: Partial<any> = {}) {
+      const order = makeOrderRow();
+      const sentAt = new Date(Date.now() - elapsedMinutesAgo * 60 * 1000);
+      const ticket = {
+        id: 'ticket-1', tenantId: 't1', locationId: 'loc-1', stationId: 'station-1',
+        sourceOrderId: 'order-1', sourceOrderNumber: 3, status: 'queued', sentAt,
+      };
+      const item = {
+        id: 'ti-1', productionTicketId: 'ticket-1', sourceOrderItemId: 'item-1',
+        nameSnapshot: 'Pica', quantitySnapshot: 1, modifierSnapshot: [], courseSnapshot: 1,
+        displayOrderSnapshot: 1, status: 'queued', queuedAt: sentAt, ...itemOverrides,
+      };
+      return makeDb({
+        selectRows: (t: any) => {
+          if (t === schema.kitchenStations) return [station];
+          if (t === schema.productionTickets) return [ticket];
+          if (t === schema.orders) return [order];
+          if (t === schema.productionTicketItems) return [item];
+          return [];
+        },
+      });
+    }
+
+    it('getBoard raises kds.ticket_critical (with the exact dedupKey/payload) when an item is in the critical SLA state', async () => {
+      const notifications = { raiseEvent: jest.fn().mockResolvedValue({}) };
+      const station = makeStationRow({ settings: {} });
+      db = makeSlaBoardDb(station, 16); // >= 15min default critical threshold
+      service = new KdsService(db, undefined, notifications as any);
+
+      const board = await service.getBoard({ locationId: 'loc-1', stationId: 'station-1', tenantId: 't1' });
+      expect(board.orders[0].items[0].slaState).toBe('critical');
+
+      expect(notifications.raiseEvent).toHaveBeenCalledTimes(1);
+      expect(notifications.raiseEvent).toHaveBeenCalledWith(
+        expect.objectContaining({
+          tenantId: 't1',
+          eventType: 'kds.ticket_critical',
+          dedupKey: 'kds.ticket_critical:item-1',
+          locationId: 'loc-1',
+          payload: expect.objectContaining({ orderId: 'order-1', itemId: 'item-1', stationCode: 'Kitchen' }),
+        }),
+      );
+    });
+
+    it('getBoard does NOT call raiseEvent for an item that is only "ok" or "warning" (no threshold crossed)', async () => {
+      const notifications = { raiseEvent: jest.fn().mockResolvedValue({}) };
+      const station = makeStationRow({ settings: {} });
+      db = makeSlaBoardDb(station, 5); // well under warning
+      service = new KdsService(db, undefined, notifications as any);
+
+      await service.getBoard({ locationId: 'loc-1', stationId: 'station-1', tenantId: 't1' });
+      expect(notifications.raiseEvent).not.toHaveBeenCalled();
+    });
+
+    it('getBoard called repeatedly while an item stays critical keeps calling raiseEvent (relies on the notification engine\'s own cooldown/dedup, proven in notifications.service.spec.ts, to collapse repeats)', async () => {
+      const notifications = { raiseEvent: jest.fn().mockResolvedValue({}) };
+      const station = makeStationRow({ settings: {} });
+      db = makeSlaBoardDb(station, 20);
+      service = new KdsService(db, undefined, notifications as any);
+
+      await service.getBoard({ locationId: 'loc-1', stationId: 'station-1', tenantId: 't1' });
+      await service.getBoard({ locationId: 'loc-1', stationId: 'station-1', tenantId: 't1' });
+
+      expect(notifications.raiseEvent).toHaveBeenCalledTimes(2);
+      expect(notifications.raiseEvent.mock.calls[0][0].dedupKey).toBe('kds.ticket_critical:item-1');
+      expect(notifications.raiseEvent.mock.calls[1][0].dedupKey).toBe('kds.ticket_critical:item-1');
+    });
+
+    it('getBoard does not call raiseEvent when tenantId is omitted (cannot raise a tenant-scoped alert without one)', async () => {
+      const notifications = { raiseEvent: jest.fn().mockResolvedValue({}) };
+      const station = makeStationRow({ settings: {} });
+      db = makeSlaBoardDb(station, 20);
+      service = new KdsService(db, undefined, notifications as any);
+
+      await service.getBoard({ locationId: 'loc-1', stationId: 'station-1' });
+      expect(notifications.raiseEvent).not.toHaveBeenCalled();
+    });
+
+    it('bumpItem to "ready" raises a recovered:true kds.ticket_critical event (same dedupKey) when the item was critical the instant before the bump', async () => {
+      const notifications = { raiseEvent: jest.fn().mockResolvedValue({}) };
+      const order = makeOrderRow();
+      const staleQueuedAt = new Date(Date.now() - 20 * 60 * 1000); // 20min ago, well past critical
+      const ticketItemRow: Row = {
+        id: 'ti-1', productionTicketId: 'ticket-1', sourceOrderItemId: 'item-1',
+        status: 'preparing', version: 1, queuedAt: staleQueuedAt,
+      };
+      const ticketRow: Row = {
+        id: 'ticket-1', sourceOrderId: 'order-1', stationId: 'station-1',
+        status: 'preparing', version: 1, firstStartedAt: new Date(), sentAt: staleQueuedAt,
+      };
+      const station = makeStationRow({ settings: {} });
+      const tx: any = {
+        select: jest.fn(() => ({
+          from: jest.fn((table: any) => {
+            const rows =
+              table === schema.orders ? [order]
+              : table === schema.productionTicketItems ? [ticketItemRow]
+              : table === schema.productionTickets ? [ticketRow]
+              : table === schema.kitchenStations ? [station]
+              : [];
+            return { where: jest.fn(() => q(rows)), limit: jest.fn(() => q(rows)) };
+          }),
+        })),
+        update: jest.fn(() => ({
+          set: jest.fn(() => ({ where: jest.fn(() => ({ returning: jest.fn().mockResolvedValue([{ id: 'order-1' }]) })) })),
+        })),
+        insert: jest.fn(() => ({ values: jest.fn().mockResolvedValue(undefined) })),
+      };
+      db = makeDb();
+      db.transaction.mockImplementation(async (cb: any) => cb(tx));
+      service = new KdsService(db, undefined, notifications as any);
+
+      await service.bumpItem('item-1', { orderId: 'order-1', toStatus: 'ready' });
+
+      // Wait a tick — the recovered raise is fire-and-forget after the transaction commits.
+      await new Promise((resolve) => setImmediate(resolve));
+
+      expect(notifications.raiseEvent).toHaveBeenCalledWith(
+        expect.objectContaining({
+          tenantId: 't1',
+          eventType: 'kds.ticket_critical',
+          dedupKey: 'kds.ticket_critical:item-1',
+          recovered: true,
+        }),
+      );
+    });
+
+    it('bumpItem to "ready" does NOT raise a recovery event when the item was never critical', async () => {
+      const notifications = { raiseEvent: jest.fn().mockResolvedValue({}) };
+      const order = makeOrderRow();
+      const freshQueuedAt = new Date(); // just queued, nowhere near critical
+      const ticketItemRow: Row = {
+        id: 'ti-1', productionTicketId: 'ticket-1', sourceOrderItemId: 'item-1',
+        status: 'preparing', version: 1, queuedAt: freshQueuedAt,
+      };
+      const ticketRow: Row = {
+        id: 'ticket-1', sourceOrderId: 'order-1', stationId: 'station-1',
+        status: 'preparing', version: 1, firstStartedAt: new Date(), sentAt: freshQueuedAt,
+      };
+      const station = makeStationRow({ settings: {} });
+      const tx: any = {
+        select: jest.fn(() => ({
+          from: jest.fn((table: any) => {
+            const rows =
+              table === schema.orders ? [order]
+              : table === schema.productionTicketItems ? [ticketItemRow]
+              : table === schema.productionTickets ? [ticketRow]
+              : table === schema.kitchenStations ? [station]
+              : [];
+            return { where: jest.fn(() => q(rows)), limit: jest.fn(() => q(rows)) };
+          }),
+        })),
+        update: jest.fn(() => ({
+          set: jest.fn(() => ({ where: jest.fn(() => ({ returning: jest.fn().mockResolvedValue([{ id: 'order-1' }]) })) })),
+        })),
+        insert: jest.fn(() => ({ values: jest.fn().mockResolvedValue(undefined) })),
+      };
+      db = makeDb();
+      db.transaction.mockImplementation(async (cb: any) => cb(tx));
+      service = new KdsService(db, undefined, notifications as any);
+
+      await service.bumpItem('item-1', { orderId: 'order-1', toStatus: 'ready' });
+      await new Promise((resolve) => setImmediate(resolve));
+
+      expect(notifications.raiseEvent).not.toHaveBeenCalled();
+    });
+  });
+
   describe('getExpo', () => {
     function makeExpoRow(overrides: Partial<any> = {}) {
       return {
