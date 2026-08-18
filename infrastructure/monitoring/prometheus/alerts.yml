@@ -16,6 +16,10 @@ groups:
           description: "{{ $labels.job }} has not reported metrics for 1 minute."
 
   # ── Latency ─────────────────────────────────────────────────────────────
+  # Real for cloud-api (http_request_duration_seconds Histogram in
+  # metrics.service.ts). site-gateway doesn't emit this metric yet (only
+  # outbox/print/fiscal gauges) — no data for service="site-gateway", not a
+  # false alert.
   - name: latency
     rules:
       - alert: HighRequestLatency
@@ -32,14 +36,26 @@ groups:
           description: "p95 latency is {{ $value }}s, above 1s for 5m."
 
   # ── Errors ──────────────────────────────────────────────────────────────
+  # cloud-api emits `http_request_duration_seconds` as a Histogram
+  # (apps/cloud-api/src/modules/metrics/metrics.service.ts), not a separate
+  # `http_requests_total` counter — a Histogram auto-generates a `_count`
+  # series per label combination, which doubles as the request counter here.
+  # The status label is `status_code` (its real name in that Histogram's
+  # labelNames), not `status`.
+  #
+  # site-gateway does NOT currently emit this histogram at all (its
+  # metrics.service.ts only exports outbox/print/fiscal gauges) — this rule
+  # is effectively cloud-api-only until site-gateway gets HTTP request
+  # instrumentation. It fires no error and no false alert either way for
+  # site-gateway, just silently has no data for `service="site-gateway"`.
   - name: errors
     rules:
       - alert: HighErrorRate
         expr: |
           (
-            sum(rate(http_requests_total{status=~"5.."}[5m])) by (service)
+            sum(rate(http_request_duration_seconds_count{status_code=~"5.."}[5m])) by (service)
             /
-            clamp_min(sum(rate(http_requests_total[5m])) by (service), 1)
+            clamp_min(sum(rate(http_request_duration_seconds_count[5m])) by (service), 1)
           ) * 100 > 5
         for: 5m
         labels:
@@ -95,6 +111,14 @@ groups:
           description: "Redis using {{ $value | humanizePercentage }} of max memory."
 
   # ── Health checks ───────────────────────────────────────────────────────
+  # `ugpos_health_status` is real for cloud-api: HealthController.ready()
+  # sets one gauge per sub-check (currently just `database`) after every
+  # GET /health/ready call (apps/cloud-api/src/modules/health/health.controller.ts,
+  # apps/cloud-api/src/modules/metrics/metrics.service.ts). It's a
+  # last-known-result gauge, not scraped live per check — Prometheus won't
+  # see a fresh value unless something is actually calling /health/ready
+  # (e.g. an orchestrator's readiness probe). site-gateway does not emit
+  # this metric.
   - name: health
     rules:
       - alert: HealthCheckFailing

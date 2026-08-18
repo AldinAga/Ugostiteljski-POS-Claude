@@ -16,6 +16,7 @@ export class MetricsService {
   private readonly httpRequestDuration: client.Histogram<'method' | 'route' | 'status_code'>;
   private readonly idempotencyReplayCounter: client.Counter<'command_type'>;
   private readonly authFailureCounter: client.Counter<'guard' | 'reason'>;
+  private readonly healthStatus: client.Gauge<'check'>;
 
   constructor() {
     this.registry = new client.Registry();
@@ -47,6 +48,17 @@ export class MetricsService {
       labelNames: ['guard', 'reason'],
       registers: [this.registry],
     });
+
+    // Set by HealthController.ready() after each readiness check (GET
+    // /health/ready is not scraped by Prometheus, so this gauge is how the
+    // last-known readiness result reaches /metrics). 1 = check passed,
+    // 0 = failed. `alerts.yml`'s HealthCheckFailing rule reads this.
+    this.healthStatus = new client.Gauge({
+      name: 'ugpos_health_status',
+      help: 'Result of the last readiness check per sub-check (1 = ok, 0 = failing)',
+      labelNames: ['check'],
+      registers: [this.registry],
+    });
   }
 
   observeHttpRequest(method: string, route: string, statusCode: number, durationSeconds: number): void {
@@ -59,6 +71,10 @@ export class MetricsService {
 
   recordAuthFailure(guard: string, reason: string): void {
     this.authFailureCounter.inc({ guard, reason });
+  }
+
+  setHealthStatus(check: string, ok: boolean): void {
+    this.healthStatus.set({ check }, ok ? 1 : 0);
   }
 
   async getMetricsText(): Promise<string> {

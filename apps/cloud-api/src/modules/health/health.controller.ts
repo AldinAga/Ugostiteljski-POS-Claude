@@ -4,6 +4,7 @@ import { ConfigService } from '@nestjs/config';
 import { Pool } from 'pg';
 import { SkipTenancy } from '../../common/guards';
 import { SkipAuth } from '../../common/guards/jwt-auth.decorator';
+import { MetricsService } from '../metrics/metrics.service';
 
 @ApiTags('health')
 @Controller('health')
@@ -13,7 +14,10 @@ export class HealthController implements OnModuleInit {
   private readonly logger = new Logger('Health');
   private pool?: Pool;
 
-  constructor(private readonly configService: ConfigService) {}
+  constructor(
+    private readonly configService: ConfigService,
+    private readonly metrics: MetricsService,
+  ) {}
 
   onModuleInit() {
     const databaseUrl = this.configService.get<string>('database.url');
@@ -50,6 +54,10 @@ export class HealthController implements OnModuleInit {
     }
 
     const ready = Object.values(checks).every((status) => status === 'ok');
+
+    for (const [check, status] of Object.entries(checks)) {
+      this.metrics.setHealthStatus(check, status === 'ok');
+    }
 
     return {
       status: ready ? 'ok' : 'degraded',

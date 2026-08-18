@@ -53,4 +53,16 @@ describe('MetricsService', () => {
 
     expect(text).toMatch(/auth_failures_total\{guard="jwt",reason="invalid_token"\} 1/);
   });
+
+  it('sets a health-check gauge to 1 when passing and 0 when failing, per check', async () => {
+    service.setHealthStatus('database', true);
+
+    let text = await service.getMetricsText();
+    expect(text).toMatch(/ugpos_health_status\{check="database"\} 1/);
+
+    service.setHealthStatus('database', false);
+
+    text = await service.getMetricsText();
+    expect(text).toMatch(/ugpos_health_status\{check="database"\} 0/);
+  });
 });
