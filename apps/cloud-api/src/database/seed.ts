@@ -111,6 +111,7 @@ const PERMISSION_DEFAULTS: Array<{ key: string; module: string; description: str
   { key: 'tenancy.users.manage', module: 'tenancy', description: 'Manage employees' },
   { key: 'tenancy.roles.manage', module: 'tenancy', description: 'Manage roles' },
   { key: 'tenancy.locations.manage', module: 'tenancy', description: 'Manage locations' },
+  { key: 'tenancy.modules.manage', module: 'tenancy', description: 'Manage tenant-level and location-level module enable/disable settings (local-tenant-disable / location-disable precedence tiers)' },
   // --- RBAC enforcement round (@RequirePermission across controllers) ---
   { key: 'catalog.manage', module: 'catalog', description: 'Manage catalog (tax profiles, categories, products, modifiers, price lists)' },
   { key: 'orders.create', module: 'orders', description: 'Create orders' },

@@ -10,6 +10,8 @@ import { AreaService } from './area.service';
 import { AreaController } from './area.controller';
 import { TableService } from './table.service';
 import { TableController } from './table.controller';
+import { TenantModuleService } from './tenant-module.service';
+import { TenantModuleController } from './tenant-module.controller';
 
 @Module({
   providers: [
@@ -18,6 +20,7 @@ import { TableController } from './table.controller';
     LocationService,
     AreaService,
     TableService,
+    TenantModuleService,
   ],
   controllers: [
     TenantController,
@@ -25,6 +28,7 @@ import { TableController } from './table.controller';
     LocationController,
     AreaController,
     TableController,
+    TenantModuleController,
   ],
   exports: [
     TenantService,
@@ -32,6 +36,7 @@ import { TableController } from './table.controller';
     LocationService,
     AreaService,
     TableService,
+    TenantModuleService,
   ],
 })
 export class TenantModule implements NestModule {

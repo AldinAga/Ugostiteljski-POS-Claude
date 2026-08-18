@@ -945,6 +945,117 @@ export const kitchenStationRelations = relations(kitchenStations, ({ one }) => (
 }));
 
 // ----------------------------------------------------------------------------
+// Phase 3 — Production domain (ProductionTicket / ProductionTicketItem)
+//
+// First real slice of the Phase 3 KDS production model (FAZA 3 §10-23), which
+// replaces `order_items.status` as the *only* KDS state — the anti-pattern
+// FAZA 3 §212.1 explicitly forbids. `order_items` stays the POS-facing source
+// of truth for "what's in this order"; these two tables become the KDS-facing
+// source of truth for "what's queued/preparing/ready at a station right now".
+//
+// See docs/superpowers/specs/2026-08-18-production-ticket-model.md for the
+// full design (granularity, routing-snapshot rationale, deferred scope).
+// ----------------------------------------------------------------------------
+
+export const productionTicketStatusEnum = pgEnum('production_ticket_status', [
+  'queued', 'preparing', 'partially_ready', 'ready', 'completed', 'cancelled',
+]);
+export const productionTicketItemStatusEnum = pgEnum('production_ticket_item_status', [
+  'queued', 'preparing', 'ready', 'completed', 'cancelled',
+]);
+
+/**
+ * One ProductionTicket = one round of an order sent to one station (FAZA 3
+ * §16-18). Never mutated to absorb a later round — a second "send to
+ * kitchen" for the same order creates a new ticket (new `sourceRoundId`),
+ * even for the same station.
+ */
+export const productionTickets = pgTable('production_tickets', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id').notNull().references(() => tenants.id, { onDelete: 'cascade' }),
+  locationId: uuid('location_id').notNull().references(() => locations.id, { onDelete: 'cascade' }),
+  stationId: uuid('station_id').notNull().references(() => kitchenStations.id, { onDelete: 'restrict' }),
+  sourceOrderId: uuid('source_order_id').notNull().references(() => orders.id, { onDelete: 'cascade' }),
+  sourceOrderNumber: integer('source_order_number').notNull(),
+  // Groups every ticket (across stations) created by the same "send to
+  // kitchen" call — one round. Not a FK (rounds aren't a persisted entity
+  // in this slice), just a shared correlation id.
+  sourceRoundId: uuid('source_round_id').notNull(),
+  orderTypeSnapshot: orderTypeEnum('order_type_snapshot').notNull(),
+  tableId: uuid('table_id').references(() => tables.id, { onDelete: 'set null' }),
+  tableDisplayNameSnapshot: varchar('table_display_name_snapshot', { length: 100 }),
+  operatorId: uuid('operator_id').references(() => employees.id, { onDelete: 'set null' }),
+  priority: varchar('priority', { length: 20 }).notNull().default('normal'),
+  status: productionTicketStatusEnum('status').notNull().default('queued'),
+  sentAt: timestamp('sent_at', { withTimezone: true }).notNull().defaultNow(),
+  firstStartedAt: timestamp('first_started_at', { withTimezone: true }),
+  readyAt: timestamp('ready_at', { withTimezone: true }),
+  completedAt: timestamp('completed_at', { withTimezone: true }),
+  version: integer('version').notNull().default(1),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => ({
+  tenantLocationIdx: index('production_tickets_tenant_location_idx').on(table.tenantId, table.locationId),
+  stationStatusIdx: index('production_tickets_station_status_idx').on(table.stationId, table.status),
+  orderIdx: index('production_tickets_order_idx').on(table.sourceOrderId),
+  // Idempotency: a retried send-to-kitchen call for the same round must not
+  // create a second ticket for the same station (FAZA 3 §212.11).
+  roundStationIdx: uniqueIndex('production_tickets_round_station_idx').on(table.sourceRoundId, table.stationId),
+}));
+
+/**
+ * One row per production task within a ticket. Fields prefixed `*Snapshot`
+ * are captured at dispatch time (FAZA 3 §15 routing snapshot) and never
+ * re-derived from `order_items` afterwards — if the item's catalog routing
+ * or display fields change later, this row is unaffected.
+ */
+export const productionTicketItems = pgTable('production_ticket_items', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  productionTicketId: uuid('production_ticket_id').notNull().references(() => productionTickets.id, { onDelete: 'cascade' }),
+  sourceOrderItemId: uuid('source_order_item_id').notNull().references(() => orderItems.id, { onDelete: 'cascade' }),
+  catalogItemId: uuid('catalog_item_id'),
+  nameSnapshot: varchar('name_snapshot', { length: 255 }).notNull(),
+  variantNameSnapshot: varchar('variant_name_snapshot', { length: 150 }),
+  quantitySnapshot: integer('quantity_snapshot').notNull().default(1),
+  modifierSnapshot: jsonb('modifier_snapshot').notNull().default([]),
+  noteSnapshot: text('note_snapshot'),
+  seatNumberSnapshot: integer('seat_number_snapshot'),
+  courseSnapshot: integer('course_snapshot').notNull().default(1),
+  displayOrderSnapshot: integer('display_order_snapshot').notNull().default(0),
+  status: productionTicketItemStatusEnum('status').notNull().default('queued'),
+  queuedAt: timestamp('queued_at', { withTimezone: true }).notNull().defaultNow(),
+  startedAt: timestamp('started_at', { withTimezone: true }),
+  readyAt: timestamp('ready_at', { withTimezone: true }),
+  completedAt: timestamp('completed_at', { withTimezone: true }),
+  cancelledAt: timestamp('cancelled_at', { withTimezone: true }),
+  version: integer('version').notNull().default(1),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => ({
+  ticketIdx: index('production_ticket_items_ticket_idx').on(table.productionTicketId),
+  // One production task per source order item per ticket — a retried bump
+  // or a retried send-to-kitchen call resolves to the same row.
+  ticketSourceItemIdx: uniqueIndex('production_ticket_items_ticket_source_item_idx').on(
+    table.productionTicketId,
+    table.sourceOrderItemId,
+  ),
+  sourceItemIdx: index('production_ticket_items_source_item_idx').on(table.sourceOrderItemId),
+}));
+
+export const productionTicketRelations = relations(productionTickets, ({ one, many }) => ({
+  tenant: one(tenants, { fields: [productionTickets.tenantId], references: [tenants.id] }),
+  location: one(locations, { fields: [productionTickets.locationId], references: [locations.id] }),
+  station: one(kitchenStations, { fields: [productionTickets.stationId], references: [kitchenStations.id] }),
+  order: one(orders, { fields: [productionTickets.sourceOrderId], references: [orders.id] }),
+  items: many(productionTicketItems),
+}));
+
+export const productionTicketItemRelations = relations(productionTicketItems, ({ one }) => ({
+  ticket: one(productionTickets, { fields: [productionTicketItems.productionTicketId], references: [productionTickets.id] }),
+  sourceOrderItem: one(orderItems, { fields: [productionTicketItems.sourceOrderItemId], references: [orderItems.id] }),
+}));
+
+// ----------------------------------------------------------------------------
 // Phase 4 — Inventory & Procurement
 // ----------------------------------------------------------------------------
 
@@ -1360,6 +1471,10 @@ export type Discount = typeof discounts.$inferSelect;
 export type NewDiscount = typeof discounts.$inferInsert;
 export type KitchenStation = typeof kitchenStations.$inferSelect;
 export type NewKitchenStation = typeof kitchenStations.$inferInsert;
+export type ProductionTicket = typeof productionTickets.$inferSelect;
+export type NewProductionTicket = typeof productionTickets.$inferInsert;
+export type ProductionTicketItem = typeof productionTicketItems.$inferSelect;
+export type NewProductionTicketItem = typeof productionTicketItems.$inferInsert;
 export type UnitOfMeasure = typeof unitsOfMeasure.$inferSelect;
 export type NewUnitOfMeasure = typeof unitsOfMeasure.$inferInsert;
 export type Warehouse = typeof warehouses.$inferSelect;
@@ -1456,6 +1571,95 @@ export type NewDevice = typeof devices.$inferInsert;
 export type DevicePairingCode = typeof devicePairingCodes.$inferSelect;
 export type NewDevicePairingCode = typeof devicePairingCodes.$inferInsert;
 
+// ---------------------------------------------------------------------------
+// Module-entitlement precedence chain (Phase 1 §7): CENTRAL TENANT OVERRIDE
+// and LOCAL TENANT DISABLE / LOCATION DISABLE tiers.
+//
+// Phase 1 §24.3 specs a single `tenant_module_settings` table
+// (id/tenant_id/module_key/local_enabled/...) without a column distinguishing
+// "central admin forced this" from "the tenant's own admin voluntarily
+// disabled this" — but §6/§7 name these as two DIFFERENT precedence tiers
+// (E. CENTRAL TENANT OVERRIDE vs F. LOCAL TENANT SETTING) with different
+// actors and different precedence (central beats local). Since the DDL
+// doesn't prescribe how to carry that distinction, we add
+// `set_by_actor_type` ('central_admin' | 'tenant_admin') to this one table:
+// a central-admin row and a tenant-admin row for the same (tenant, module)
+// can coexist, and ModuleGuard checks the central-admin row first. This
+// also implements §7's example directly: "centralni sistem ponovo dozvoli
+// Inventory -> ako ga je lokalni admin prethodno isključio, on ostaje
+// lokalno isključen" — because the tenant-admin row is untouched by a
+// central-admin row being removed/re-enabled, and vice versa.
+export const moduleSettingActorTypeEnum = pgEnum('module_setting_actor_type', ['central_admin', 'tenant_admin']);
+
+export const tenantModuleSettings = pgTable('tenant_module_settings', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id').notNull().references(() => tenants.id, { onDelete: 'cascade' }),
+  moduleKey: varchar('module_key', { length: 100 }).notNull(),
+  // true = force ON (only meaningful for the tenant_admin row re-enabling a
+  // plan-entitled module it had previously disabled; a central_admin row can
+  // never grant something the plan didn't already include — see
+  // ModuleGuard's precedence comment), false = force OFF.
+  enabled: boolean('enabled').notNull(),
+  setByActorType: moduleSettingActorTypeEnum('set_by_actor_type').notNull(),
+  // Central-admin id or employee id of whoever set this row, as a string
+  // (mirrors `auditLogs.actorId`'s convention of not FK-ing across the
+  // central/tenant identity boundary).
+  setBy: varchar('set_by', { length: 100 }).notNull(),
+  setAt: timestamp('set_at', { withTimezone: true }).notNull().defaultNow(),
+  reason: text('reason'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => ({
+  // One row per (tenant, module, actor type): a new PATCH upserts in place
+  // rather than accumulating history (module_state_history, §24.7, is the
+  // audit trail — out of scope here).
+  tenantModuleActorIdx: uniqueIndex('tenant_module_settings_tenant_module_actor_idx').on(
+    table.tenantId,
+    table.moduleKey,
+    table.setByActorType,
+  ),
+  tenantIdx: index('tenant_module_settings_tenant_idx').on(table.tenantId),
+}));
+
+export const locationModuleSettings = pgTable('location_module_settings', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  // Denormalized alongside locationId per Phase 1 §24.4's column list —
+  // lets ModuleGuard/queries scope by tenant without a join to `locations`.
+  tenantId: uuid('tenant_id').notNull().references(() => tenants.id, { onDelete: 'cascade' }),
+  locationId: uuid('location_id').notNull().references(() => locations.id, { onDelete: 'cascade' }),
+  moduleKey: varchar('module_key', { length: 100 }).notNull(),
+  // Location-disable can only force OFF (§7 tier 8 sits below tenant-level
+  // tiers and can only narrow access further), so `enabled` is always false
+  // for a row that exists; there is no location-level "force on".
+  enabled: boolean('enabled').notNull().default(false),
+  setBy: varchar('set_by', { length: 100 }).notNull(),
+  setAt: timestamp('set_at', { withTimezone: true }).notNull().defaultNow(),
+  reason: text('reason'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => ({
+  locationModuleIdx: uniqueIndex('location_module_settings_location_module_idx').on(
+    table.locationId,
+    table.moduleKey,
+  ),
+  tenantIdx: index('location_module_settings_tenant_idx').on(table.tenantId),
+  locationIdx: index('location_module_settings_location_idx').on(table.locationId),
+}));
+
+export const tenantModuleSettingRelations = relations(tenantModuleSettings, ({ one }) => ({
+  tenant: one(tenants, { fields: [tenantModuleSettings.tenantId], references: [tenants.id] }),
+}));
+
+export const locationModuleSettingRelations = relations(locationModuleSettings, ({ one }) => ({
+  tenant: one(tenants, { fields: [locationModuleSettings.tenantId], references: [tenants.id] }),
+  location: one(locations, { fields: [locationModuleSettings.locationId], references: [locations.id] }),
+}));
+
+export type TenantModuleSetting = typeof tenantModuleSettings.$inferSelect;
+export type NewTenantModuleSetting = typeof tenantModuleSettings.$inferInsert;
+export type LocationModuleSetting = typeof locationModuleSettings.$inferSelect;
+export type NewLocationModuleSetting = typeof locationModuleSettings.$inferInsert;
+
 export const schema = {
   tenants,
   legalEntities,
@@ -1544,6 +1748,12 @@ export const schema = {
   discountRelations,
   kitchenStations,
   kitchenStationRelations,
+  productionTicketStatusEnum,
+  productionTicketItemStatusEnum,
+  productionTickets,
+  productionTicketItems,
+  productionTicketRelations,
+  productionTicketItemRelations,
   unitsOfMeasure,
   warehouses,
   suppliers,
@@ -1584,6 +1794,11 @@ export const schema = {
   deviceStatusEnum,
   deviceRelations,
   devicePairingCodeRelations,
+  tenantModuleSettings,
+  locationModuleSettings,
+  moduleSettingActorTypeEnum,
+  tenantModuleSettingRelations,
+  locationModuleSettingRelations,
 };
 
 export type Schema = typeof schema;

@@ -1,5 +1,7 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable, Inject, NotFoundException } from '@nestjs/common';
 import { ALL_MODULES, ModuleKey } from '@pos/module-registry';
+import { and, eq } from 'drizzle-orm';
+import * as schema from '../../database/schema';
 import { EntitlementService } from '../subscription/entitlement.service';
 
 export type ModuleCategory = 'core' | 'commercial' | 'compliance' | 'integration';
@@ -45,7 +47,10 @@ const MODULE_CATEGORY: Record<ModuleKey, ModuleCategory> = {
  */
 @Injectable()
 export class CentralModuleService {
-  constructor(private readonly entitlementService: EntitlementService) {}
+  constructor(
+    private readonly entitlementService: EntitlementService,
+    @Inject('DRIZZLE_DB') private readonly db: any,
+  ) {}
 
   listCatalog() {
     return (Object.keys(ALL_MODULES) as ModuleKey[]).map((key) => this.toCatalogItem(key));
@@ -53,13 +58,19 @@ export class CentralModuleService {
 
   /**
    * Builds `ModuleOverrideView[]` for a tenant from its current signed entitlement
-   * snapshot. Fields with no backing data model (see inline comments) are filled with
-   * honest defaults rather than fabricated values — there is no per-tenant module
-   * override table distinct from the plan-derived snapshot, so `tenantOverride` is
-   * always `null` and `effective` always equals the snapshot's `entitled` flag.
-   * `dependencyState` IS computed for real: a module marked entitled whose registry
-   * dependency is NOT entitled is reported `BLOCKED`; `FORCED_OFF` is never emitted
-   * since that requires an override mechanism that doesn't exist in the schema.
+   * snapshot PLUS the real central-tenant-override rows in `tenant_module_settings`
+   * (see ModuleGuard's doc comment for the full precedence chain this mirrors).
+   *
+   * `tenantOverride` reflects the central-admin row's `enabled` flag (`null` if no
+   * central-admin row exists for that module — i.e. "no active override", not
+   * "disabled"). `effective` folds the plan value through the same central-override
+   * rule ModuleGuard applies: a central row with `enabled: false` forces the module
+   * off even if the plan entitles it; a central row with `enabled: true` (or no row)
+   * never grants anything the plan didn't already include. `dependencyState` is
+   * `BLOCKED` when a dependency is plan-entitled-but-missing, and now `FORCED_OFF`
+   * for real when a dependency is centrally overridden off. `lastChangedBy`/
+   * `lastChangedAt`/`reason` come from the central-admin row when present, falling
+   * back to the snapshot's `issuedAt` (best available proxy) when there is no override.
    */
   async getTenantModuleOverrides(tenantId: string) {
     const snapshot = await this.entitlementService.getActiveSnapshotForTenant(tenantId);
@@ -71,24 +82,86 @@ export class CentralModuleService {
       snapshot.payload.module_entitlements.map((m) => [m.moduleId, m.entitled]),
     );
 
+    const centralRows: Array<{ moduleKey: string; enabled: boolean; setBy: string; setAt: Date; reason: string | null }> =
+      await this.db
+        .select()
+        .from(schema.tenantModuleSettings)
+        .where(
+          and(
+            eq(schema.tenantModuleSettings.tenantId, tenantId),
+            eq(schema.tenantModuleSettings.setByActorType, 'central_admin'),
+          ),
+        );
+    const centralByKey = new Map(centralRows.map((r) => [r.moduleKey, r]));
+
+    // Effective-off-by-central-override per module, computed once so
+    // dependencyState can see it for dependencies too.
+    const forcedOffByCentral = (key: string): boolean => centralByKey.get(key)?.enabled === false;
+
     return (Object.keys(ALL_MODULES) as ModuleKey[]).map((key) => {
       const module = ALL_MODULES[key];
       const planValue = entitledByKey.get(key) ?? false;
+      const central = centralByKey.get(key) ?? null;
+      const tenantOverride = central ? central.enabled : null;
+      const effective = planValue && !forcedOffByCentral(key);
+
       const dependenciesEntitled = module.dependencies.every((dep) => entitledByKey.get(dep) ?? false);
-      const dependencyState: 'OK' | 'BLOCKED' | 'FORCED_OFF' = planValue && !dependenciesEntitled ? 'BLOCKED' : 'OK';
+      const dependenciesForcedOff = module.dependencies.some((dep) => forcedOffByCentral(dep));
+
+      let dependencyState: 'OK' | 'BLOCKED' | 'FORCED_OFF' = 'OK';
+      if (planValue && dependenciesForcedOff) {
+        dependencyState = 'FORCED_OFF';
+      } else if (planValue && !dependenciesEntitled) {
+        dependencyState = 'BLOCKED';
+      }
 
       return {
         moduleKey: key,
         moduleName: module.name,
         planValue,
-        tenantOverride: null, // no per-tenant override table distinct from the plan-derived snapshot
-        effective: planValue,
+        tenantOverride,
+        effective,
         dependencyState,
-        lastChangedBy: null, // no audit trail for entitlement changes keyed by module
-        lastChangedAt: snapshot.issuedAt, // best real proxy: when the current snapshot was issued
-        reason: null, // no backing column
+        lastChangedBy: central?.setBy ?? null,
+        lastChangedAt: central?.setAt ?? snapshot.issuedAt,
+        reason: central?.reason ?? null,
       };
     });
+  }
+
+  /**
+   * Sets (upserts) the CENTRAL TENANT OVERRIDE row for `(tenantId, moduleKey)` —
+   * Phase 1 §7 tier 5. `actorType` is always `'central_admin'` here; the tenant-
+   * facing equivalent (`TenantModuleService.setLocalDisable`) hardcodes
+   * `'tenant_admin'` instead, since a tenant admin must never be able to write a
+   * central-admin row through their own endpoint.
+   */
+  async setCentralOverride(
+    tenantId: string,
+    moduleKey: ModuleKey,
+    data: { enabled: boolean; setBy: string; reason?: string },
+  ) {
+    const now = new Date();
+    const [row] = await this.db
+      .insert(schema.tenantModuleSettings)
+      .values({
+        id: crypto.randomUUID(),
+        tenantId,
+        moduleKey,
+        enabled: data.enabled,
+        setByActorType: 'central_admin',
+        setBy: data.setBy,
+        setAt: now,
+        reason: data.reason ?? null,
+        createdAt: now,
+        updatedAt: now,
+      })
+      .onConflictDoUpdate({
+        target: [schema.tenantModuleSettings.tenantId, schema.tenantModuleSettings.moduleKey, schema.tenantModuleSettings.setByActorType],
+        set: { enabled: data.enabled, setBy: data.setBy, setAt: now, reason: data.reason ?? null, updatedAt: now },
+      })
+      .returning();
+    return row;
   }
 
   private toCatalogItem(key: ModuleKey) {

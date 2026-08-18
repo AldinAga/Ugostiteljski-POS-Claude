@@ -145,6 +145,13 @@ describe('Module-entitlement enforcement — ModuleGuard (e2e proof)', () => {
         { provide: JwtService, useValue: new JwtService({ secret: 'test-secret-do-not-use-in-prod' }) },
         AuthTokenService,
         MetricsService,
+        // ModuleGuard now needs DB access for the central-tenant-override /
+        // local-tenant-disable / location-disable tiers (see module.guard.ts).
+        // This spec never sets request.tenantId (no TenancyGuard in this
+        // minimal guard chain), so those tiers are always skipped and the DB
+        // is never actually queried — this stub only needs to satisfy Nest's
+        // DI graph.
+        { provide: 'DRIZZLE_DB', useValue: {} },
         { provide: APP_GUARD, useClass: JwtAuthGuard },
         { provide: APP_GUARD, useClass: FakeSnapshotAttachGuard },
         { provide: APP_GUARD, useClass: ModuleGuard },

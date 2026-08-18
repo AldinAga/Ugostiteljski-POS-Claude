@@ -389,3 +389,18 @@ export class UpdateLegalEntityDto {
   @IsBoolean()
   isDefault?: boolean;
 }
+
+// ---------------------------------------------------------------------------
+// Module local-disable (Phase 1 §7 tier 7 — LOCAL TENANT DISABLE)
+// ---------------------------------------------------------------------------
+
+export class SetTenantModuleLocalDisableDto {
+  @ApiProperty({ description: "Force this module off tenant-wide (or re-enable it, if the tenant's own admin previously disabled it). Can never exceed plan entitlement or an active central-admin override." })
+  @IsBoolean()
+  enabled!: boolean;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  reason?: string;
+}

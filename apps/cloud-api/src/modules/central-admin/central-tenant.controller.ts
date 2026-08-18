@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Patch, Query, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, Patch, Query, Req, UseGuards } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import { SkipAuth } from '../../common/guards/jwt-auth.decorator';
 import { SkipTenancy } from '../../common/guards/tenancy.decorator';
@@ -6,7 +6,7 @@ import { CentralAuthGuard } from '../central-auth/central-auth.guard';
 import { CentralTenantService } from './central-tenant.service';
 import { CentralSubscriptionService } from './central-subscription.service';
 import { CentralModuleService } from './central-module.service';
-import { UpdateTenantStatusDto } from './central-admin.dto';
+import { UpdateTenantStatusDto, SetTenantModuleOverrideDto } from './central-admin.dto';
 import { FRONTEND_SUBSCRIPTION_STATUS_TO_DB } from './central-admin.mappers';
 
 /**
@@ -49,6 +49,29 @@ export class CentralTenantController {
    */
   @Get(':tenantId/modules')
   async getModules(@Param('tenantId') tenantId: string) {
+    return this.moduleService.getTenantModuleOverrides(tenantId);
+  }
+
+  /**
+   * `PATCH /central/tenants/:tenantId/modules/:moduleKey` — sets the
+   * CENTRAL TENANT OVERRIDE row (Phase 1 §7 tier 5) for this module. Always
+   * writes `setByActorType: 'central_admin'` — `request.centralAdminId` (set by
+   * `CentralAuthGuard`) is the `setBy` actor, never client-supplied. See
+   * `ModuleGuard`'s doc comment for how this interacts with plan entitlement,
+   * local-tenant-disable, and location-disable.
+   */
+  @Patch(':tenantId/modules/:moduleKey')
+  async setModuleOverride(
+    @Param('tenantId') tenantId: string,
+    @Param('moduleKey') moduleKey: string,
+    @Body() patch: SetTenantModuleOverrideDto,
+    @Req() request: any,
+  ) {
+    await this.moduleService.setCentralOverride(tenantId, moduleKey as any, {
+      enabled: patch.enabled,
+      setBy: request.centralAdminId,
+      reason: patch.reason,
+    });
     return this.moduleService.getTenantModuleOverrides(tenantId);
   }
 

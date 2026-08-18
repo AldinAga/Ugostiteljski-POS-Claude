@@ -109,3 +109,14 @@ export class UpdateCentralSubscriptionPlanDto {
   @IsUUID()
   planId!: string;
 }
+
+export class SetTenantModuleOverrideDto {
+  @ApiProperty({ description: 'Force the module on (within plan entitlement) or off for this tenant' })
+  @IsBoolean()
+  enabled!: boolean;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  reason?: string;
+}

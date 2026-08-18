@@ -64,6 +64,20 @@
       "when": 1786954408274,
       "tag": "0008_abandoned_red_ghost",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1755500000000,
+      "tag": "0009_module_settings_precedence",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1755600000000,
+      "tag": "0010_production_ticket_model",
+      "breakpoints": true
     }
   ]
 }
