@@ -92,13 +92,24 @@ pragmatic additions beyond that minimum: `variant_name_snapshot`, `seat_number_s
 snapshots (not live-joined) for the same dispatch-time-freezing reason as the rest of the
 routing snapshot (§15).
 
-**Environment note:** `drizzle-kit generate` fails silently (exit 1, no stack trace, on both the
-modified and an unmodified copy of the schema — confirmed by diffing) in this sandbox,
-independent of this change. The migration SQL and `meta/_journal.json` entry were hand-authored
-in the same style as the existing `000X_*.sql` files. `meta/0010_snapshot.json` was **not**
-regenerated (it's a `drizzle-kit generate`-only artifact used for future diffing, not needed by
-`drizzle-kit migrate`); running `pnpm db:generate` once on a machine where the tool doesn't hang
-will fill it in without any manual schema changes needed.
+**Environment note:** `drizzle-kit generate` failed silently in this sandbox at the time this
+migration was authored (exit 1, no stack trace, on both the modified and an unmodified copy of
+the schema — confirmed by diffing), independent of this change. The migration SQL and
+`meta/_journal.json` entry were hand-authored in the same style as the existing `000X_*.sql`
+files. `meta/0010_snapshot.json` was **not** regenerated at the time (it's a `drizzle-kit
+generate`-only artifact used for future diffing, not needed by `drizzle-kit migrate`).
+`meta/0001_snapshot.json` (predating this session) is missing for the same reason.
+
+Later in this same session `drizzle-kit generate` started working again (used successfully for
+migration `0011`), so this was re-checked: running `npx drizzle-kit generate` against the current
+schema reports "No schema changes, nothing to migrate" — confirming `drizzle-kit` diffs the
+current `schema/index.ts` against whichever numbered snapshot is *most recent on disk*
+(`0013_snapshot.json`), not by sequentially replaying every prior snapshot in the chain. The two
+missing intermediate snapshots (`0001`, `0010`) are therefore confirmed harmless, not just
+presumed low-risk — they cannot desync a future `drizzle-kit generate` diff, and
+`drizzle-kit migrate`/the hand-rolled `db:migrate` path never reads snapshot files at all, only
+the raw `.sql` files and `_journal.json`. Backfilling them retroactively would need to hand-craft
+a full historical schema snapshot with no functional benefit, so it's left undone by design.
 
 ## 4. Routing snapshot at dispatch time (§13/§15)
 
