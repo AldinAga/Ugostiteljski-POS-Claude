@@ -19,6 +19,8 @@ import { PrintQueueService } from './components/print/print-queue.service.js';
 import { registerPrintRoutes } from './components/print/print-routes.js';
 import { FiscalizationService } from './components/fiscal/fiscalization.service.js';
 import { registerFiscalRoutes } from './components/fiscal/fiscal-routes.js';
+import { LocalOrderService } from './components/orders/local-order.service.js';
+import { registerOrderRoutes } from './components/orders/order-routes.js';
 import helmet from '@fastify/helmet';
 import cors from '@fastify/cors';
 import websocket from '@fastify/websocket';
@@ -39,6 +41,7 @@ async function bootstrap() {
   const moduleAccess = new ModuleAccessResolver(config, entitlementCache);
   const printQueue = new PrintQueueService(db, logger);
   const fiscalService = new FiscalizationService(db, logger);
+  const localOrderService = new LocalOrderService(db, logger);
   const metricsService = new MetricsService(db);
 
   // Initial entitlement fetch (non-fatal)
@@ -87,6 +90,7 @@ async function bootstrap() {
 
   registerPrintRoutes(gateway, printQueue, logger);
   registerFiscalRoutes(gateway, fiscalService, logger);
+  registerOrderRoutes(gateway, localOrderService, logger);
   registerMetricsRoutes(gateway, metricsService);
 
   setupWebSocket(gateway, logger, devicePairing);

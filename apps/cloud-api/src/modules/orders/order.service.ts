@@ -50,6 +50,15 @@ export class OrderService {
    * transakciju ponavljamo sa svežim brojem (isprobamo najviše N puta).
    */
   async create(data: {
+    /**
+     * Optional client-generated durable id (Phase 2 offline slice — Site Gateway's
+     * local-first order CREATE, see docs/superpowers/specs/2026-08-18-offline-order-creation.md).
+     * When set, `create` is idempotent on this id: a retried call (e.g. a redelivered
+     * `order.created.offline` sync event) returns the already-created order instead of
+     * inserting a second one. When omitted, behaves exactly as before (cloud-direct
+     * order creation from pos-web) with a server-generated random id.
+     */
+    id?: string;
     tenantId: string;
     locationId: string;
     tableId?: string;
@@ -61,6 +70,11 @@ export class OrderService {
     note?: string;
     businessDate?: string;
   }) {
+    if (data.id) {
+      const [existing] = await this.db.select().from(schema.orders).where(eq(schema.orders.id, data.id)).limit(1);
+      if (existing) return existing;
+    }
+
     for (let attempt = 0; attempt < MAX_ORDER_NUMBER_RETRIES; attempt++) {
       try {
         return await this.db.transaction(async (tx: any) => {
@@ -74,7 +88,7 @@ export class OrderService {
           const [order] = await tx
             .insert(schema.orders)
             .values({
-              id: crypto.randomUUID(),
+              id: data.id ?? crypto.randomUUID(),
               tenantId: data.tenantId,
               locationId: data.locationId,
               tableId: data.tableId,

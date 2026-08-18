@@ -1,10 +1,26 @@
-import { BadRequestException, Inject, Injectable } from '@nestjs/common';
+import { BadRequestException, Inject, Injectable, Logger } from '@nestjs/common';
 import * as schema from '../../database/schema';
 import { SyncEventDto } from './sync.dto';
+import { OrderService } from '../orders/order.service';
 
 export interface SyncIngestResult {
   status: 'accepted' | 'duplicate';
   eventId: string;
+}
+
+/** Shape of the payload sent for `order.created.offline` events (see Site Gateway's
+ * LocalOrderService — apps/site-gateway/src/components/orders/local-order.service.ts). */
+interface OrderCreatedOfflinePayload {
+  clientOrderId: string;
+  locationId: string;
+  tableId?: string | null;
+  areaId?: string | null;
+  employeeId?: string | null;
+  type?: string;
+  guestCount?: number;
+  currency?: string;
+  note?: string | null;
+  businessDate?: string;
 }
 
 /**
@@ -20,13 +36,28 @@ export interface SyncIngestResult {
  */
 @Injectable()
 export class SyncService {
-  constructor(@Inject('DRIZZLE_DB') private db: any) {}
+  private readonly logger = new Logger(SyncService.name);
+
+  constructor(
+    @Inject('DRIZZLE_DB') private db: any,
+    private readonly orderService: OrderService,
+  ) {}
 
   async ingestEvent(tenantId: string | undefined, dto: SyncEventDto): Promise<SyncIngestResult> {
     const effectiveTenantId = dto.tenantId ?? tenantId;
     if (!effectiveTenantId) {
       throw new BadRequestException('SYNC_EVENT_MISSING_TENANT_ID');
     }
+
+    // Business-effect application runs before the inbox dedup insert, and unconditionally on
+    // every delivery (including replays) — for event types handled here, the effect itself is
+    // idempotent on a durable id carried in the event (e.g. order.created.offline is keyed on
+    // the Gateway-issued client order UUID, see OrderService.create), so re-applying it on a
+    // retry is always safe. This also means a transient failure here (e.g. a DB blip) surfaces
+    // as a 5xx and the Gateway's outbox worker retries with backoff — the inbox row below is
+    // only recorded once the effect has actually landed, so a retry always re-attempts a
+    // failed effect instead of getting silently swallowed by dedup.
+    await this.applyEvent(effectiveTenantId, dto);
 
     const inserted = await this.db
       .insert(schema.syncInboxEvents)
@@ -54,5 +85,56 @@ export class SyncService {
     }
 
     return { status: 'accepted', eventId: dto.eventId };
+  }
+
+  /**
+   * Dispatches known event types to their real business effect. Event types with no handler
+   * here are recorded in the inbox for audit purposes only (matches the pre-existing behavior
+   * for every event type before this dispatch existed, e.g. `fiscal.document.created`).
+   */
+  private async applyEvent(tenantId: string, dto: SyncEventDto): Promise<void> {
+    switch (dto.eventType) {
+      case 'order.created.offline':
+        await this.applyOrderCreatedOffline(tenantId, dto);
+        break;
+      default:
+        break;
+    }
+  }
+
+  /**
+   * Creates the real `orders` row for an order that was created locally on the Site Gateway
+   * while WAN was unavailable (Phase 2 offline slice — see
+   * docs/superpowers/specs/2026-08-18-offline-order-creation.md). Delegates entirely to
+   * OrderService.create so this stays the single source of truth for order-creation business
+   * logic (reference integrity, order_number generation, status history) — idempotent on
+   * `clientOrderId`, which becomes the real order's id.
+   */
+  private async applyOrderCreatedOffline(tenantId: string, dto: SyncEventDto): Promise<void> {
+    const payload = dto.payload as unknown as OrderCreatedOfflinePayload;
+    const clientOrderId = payload.clientOrderId ?? dto.aggregateId;
+
+    try {
+      await this.orderService.create({
+        id: clientOrderId,
+        tenantId,
+        locationId: payload.locationId,
+        tableId: payload.tableId ?? undefined,
+        areaId: payload.areaId ?? undefined,
+        employeeId: payload.employeeId ?? undefined,
+        type: payload.type,
+        guestCount: payload.guestCount,
+        currency: payload.currency,
+        note: payload.note ?? undefined,
+        businessDate: payload.businessDate,
+      });
+    } catch (error) {
+      this.logger.error(
+        `Failed to apply order.created.offline for clientOrderId=${clientOrderId}: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+      throw error;
+    }
   }
 }

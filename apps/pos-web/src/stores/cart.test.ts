@@ -4,12 +4,19 @@ import type { Product } from './catalog'
 const getMock = vi.fn()
 const postMock = vi.fn()
 const patchMock = vi.fn()
+const gatewayPostMock = vi.fn()
 
 vi.mock('@/api/client', () => ({
   apiClient: {
     get: (...args: unknown[]) => getMock(...args),
     post: (...args: unknown[]) => postMock(...args),
     patch: (...args: unknown[]) => patchMock(...args),
+  },
+}))
+
+vi.mock('@/api/gatewayClient', () => ({
+  gatewayClient: {
+    post: (...args: unknown[]) => gatewayPostMock(...args),
   },
 }))
 
@@ -54,6 +61,7 @@ describe('useCartStore', () => {
     getMock.mockReset()
     postMock.mockReset()
     patchMock.mockReset()
+    gatewayPostMock.mockReset()
     resetStore()
   })
 
@@ -69,47 +77,51 @@ describe('useCartStore', () => {
     expect(getMock).toHaveBeenCalledTimes(1)
   })
 
-  it('creates an order with an Idempotency-Key header the first time addProduct runs', async () => {
+  it('creates the order via the Site Gateway (local-first) with a client-generated id, then adds the item via cloud-api', async () => {
     getMock.mockResolvedValueOnce([{ id: 'loc-1' }])
-    postMock
-      .mockResolvedValueOnce({
-        id: 'order-1',
-        revision: 1,
-        status: 'open',
-        currency: 'RSD',
-        totalMinor: 0,
-        items: [],
-      })
-      .mockResolvedValueOnce({
-        id: 'order-1',
-        revision: 2,
-        status: 'open',
-        currency: 'RSD',
-        totalMinor: 25000,
-        items: [
-          {
-            id: 'item-1',
-            productId: 'prod-1',
-            productName: 'Espresso',
-            quantity: 1,
-            unitPriceMinor: 25000,
-            lineTotalMinor: 25000,
-            status: 'pending',
-          },
-        ],
-      })
+    gatewayPostMock.mockResolvedValueOnce({
+      id: 'order-1',
+      revision: 1,
+      status: 'open',
+      currency: 'RSD',
+      totalMinor: 0,
+      items: [],
+    })
+    postMock.mockResolvedValueOnce({
+      id: 'order-1',
+      revision: 2,
+      status: 'open',
+      currency: 'RSD',
+      totalMinor: 25000,
+      items: [
+        {
+          id: 'item-1',
+          productId: 'prod-1',
+          productName: 'Espresso',
+          quantity: 1,
+          unitPriceMinor: 25000,
+          lineTotalMinor: 25000,
+          status: 'pending',
+        },
+      ],
+    })
 
     await useCartStore.getState().addProduct(product, 1, 'emp-1')
 
-    // First POST creates the order, second POST adds the item.
-    expect(postMock).toHaveBeenNthCalledWith(
-      1,
+    // Order CREATE goes to the Site Gateway (local-first), not cloud-api.
+    expect(gatewayPostMock).toHaveBeenCalledTimes(1)
+    expect(gatewayPostMock).toHaveBeenCalledWith(
       '/orders',
-      expect.objectContaining({ tenantId: 'tenant-1', locationId: 'loc-1', employeeId: 'emp-1' }),
-      expect.objectContaining({ headers: expect.objectContaining({ 'Idempotency-Key': expect.any(String) }) }),
+      expect.objectContaining({
+        id: expect.any(String),
+        tenantId: 'tenant-1',
+        locationId: 'loc-1',
+        employeeId: 'emp-1',
+      }),
     )
-    expect(postMock).toHaveBeenNthCalledWith(
-      2,
+    // Adding the item still goes straight to cloud-api (unchanged, deferred to a later slice).
+    expect(postMock).toHaveBeenCalledTimes(1)
+    expect(postMock).toHaveBeenCalledWith(
       '/orders/order-1/items',
       expect.objectContaining({ productId: 'prod-1', quantity: 1, expectedRevision: 1 }),
     )

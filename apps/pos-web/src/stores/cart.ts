@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import { apiClient } from '@/api/client'
+import { gatewayClient } from '@/api/gatewayClient'
 import { config } from '@/utils/config'
 import { extractErrorMessage } from '@/utils/errors'
 import { newIdempotencyKey } from '@/utils/idempotency'
@@ -132,17 +133,22 @@ export const useCartStore = create<CartState>((set, get) => ({
     try {
       const locationId = await get().resolveLocationId()
       const tenantId = config.tenant.defaultTenantId
-      const order = await apiClient.post<OrderResponse>(
-        '/orders',
-        {
-          tenantId,
-          locationId,
-          employeeId,
-          type: 'dine_in',
-          currency: 'RSD',
-        },
-        { headers: { 'Idempotency-Key': newIdempotencyKey() } },
-      )
+      // Order CREATE goes through the Site Gateway's local-first endpoint, not cloud-api
+      // directly: the gateway writes the order to local SQLite plus an outbox row in one
+      // transaction, so a table can be opened even while WAN is down. `id` is a
+      // client-generated UUID that becomes both the order's durable identity and the
+      // idempotency key for this write (a retried POST with the same id is a no-op on the
+      // gateway) — see docs/superpowers/specs/2026-08-18-offline-order-creation.md.
+      // Adding items / sending to kitchen / payment still go straight to cloud-api and
+      // therefore still require WAN — see that doc's "Deferred" section.
+      const order = await gatewayClient.post<OrderResponse>('/orders', {
+        id: newIdempotencyKey(),
+        tenantId,
+        locationId,
+        employeeId,
+        type: 'dine_in',
+        currency: 'RSD',
+      })
       const mapped = mapOrder(order)
       set({
         orderId: mapped.orderId,
