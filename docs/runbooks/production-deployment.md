@@ -504,6 +504,30 @@ step needs the target environment's public API origin available before
   full container build + orchestration itself — run `docker compose
   config` and a real `docker compose up` in an environment with Docker
   before treating this as deploy-ready.
+- **Release engineering (Phase 8 gap) — resolved this session, with the
+  same "structurally reviewed, not live-executed" honesty caveat as
+  everything else in this list.** `.github/workflows/release.yml` (new)
+  builds `cloud-api`/`site-gateway`/`cloud-worker` images from the real
+  Dockerfiles above on annotated release tags (`vX.Y.Z`), pushes to GHCR,
+  signs every image keylessly with cosign (GitHub Actions OIDC, no key
+  material to manage), and generates a real SBOM two ways (buildx's native
+  `sbom: true` attestation, plus a standalone syft SPDX file attached to
+  the GitHub Release). Its `verify-tag` job refuses to release a commit
+  that isn't reachable from `main`, i.e. that skipped `ci.yml`'s
+  `ci-gate`. YAML-validated to parse correctly (`js-yaml`); action
+  versions/refs and image/Dockerfile paths were checked against this
+  repo's real files. **Never run** — no GitHub Actions runner, GHCR
+  credential, or Docker daemon exists in this sandbox, so the actual
+  build/push/sign/attest sequence is unverified beyond structural review.
+  `docs/runbooks/staged-rollout-canary.md` (new) is the companion
+  human-decision runbook for what to do with a released image: canary-
+  tenant traffic-split for cloud-api/cloud-worker (via a header-matching
+  Caddyfile block added to §2's base config) and canary-location deploy
+  order for site-gateway (using the existing per-location deployment model
+  and the real `/metrics`/`/central/devices` endpoints from §1.2/§1.3).
+  That runbook is explicit about what infrastructure it still needs
+  provisioned (a second cloud-api pool) before it can be exercised for
+  real — see its §1.6/§2.4.
 
 ---
 
@@ -667,3 +691,11 @@ mechanisms, one per tier — do not conflate them:
   production guidance is derived from.
 - `.github/workflows/ci.yml` — CI stages, including the `migrations` job
   referenced in §5.
+- `.github/workflows/release.yml` — tag-gated release pipeline: builds,
+  signs (cosign keyless), and SBOMs (syft + buildx attestation) the
+  cloud-api/site-gateway/cloud-worker images. See §4's release engineering
+  entry above for what is and is not verified.
+- `docs/runbooks/staged-rollout-canary.md` — canary-tenant rollout for
+  cloud-api/cloud-worker and canary-location rollout for site-gateway; the
+  procedure `docs/runbooks/incident-bad-release-rollback.md` now points to
+  as the preferred path once its infrastructure prerequisites exist.

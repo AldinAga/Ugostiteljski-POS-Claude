@@ -9,11 +9,19 @@ convention).
 **Scope:** a newly-deployed `cloud-api` version has a real bug (elevated
 error rate, broken endpoint, bad data write, crash loop) discovered after
 it started receiving traffic. This document covers detecting it fast and
-rolling back with the mechanism that **actually exists today** — it
-deliberately does not describe a staged-rollout, canary, or blue-green
-deployment system, because none is built in this repo. If that changes
-later, update this document rather than pretending it already works that
-way.
+rolling back with the mechanism that **actually exists today** — a full
+redeploy of the previous image tag, with no traffic-splitting in between.
+
+**Update:** a staged-rollout/canary procedure now exists —
+`docs/runbooks/staged-rollout-canary.md` (canary-tenant routing for
+cloud-api/cloud-worker, canary-location deploy order for site-gateway). It
+has been written and structurally reviewed but **not yet exercised against
+live infrastructure** (see that document's own status line), and it
+depends on infrastructure (a second cloud-api pool + Caddyfile routing
+block) that has not been provisioned anywhere yet. Until a canary is
+actually running, or if the canary infrastructure itself is what's
+suspect, the full-redeploy procedure below remains the real, load-bearing
+rollback path — treat it as the fallback, not as superseded.
 
 ---
 
@@ -193,3 +201,10 @@ first response.
 - `docs/runbooks/incident-cloud-api-outage.md` — if the release caused a
   full outage rather than a contained bug, that document's detection
   section covers the same metrics/alerts in more detail.
+- `docs/runbooks/staged-rollout-canary.md` — the canary-tenant/canary-
+  location procedure that, once its infrastructure prerequisites exist,
+  should catch most bad releases before they reach every tenant/location in
+  the first place, making a full rollback like this one rarer.
+- `.github/workflows/release.yml` — how a release image is built, signed
+  (cosign keyless), and SBOM'd before either this rollback procedure or the
+  canary rollout ever sees it.
