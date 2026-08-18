@@ -12,21 +12,39 @@ import { KdsEventsService } from './kds-events.service';
 const PG_UNIQUE_VIOLATION = '23505';
 
 /**
- * Dozvoljene KDS tranzicije statusa stavke. Kuhinja samo „bump-uje" napred:
- * sent → preparing → ready (uz dozvoljen skok sent → ready za brzu pripremu).
- * Poništavanje/void i served su odgovornost POS modula, ne KDS-a.
+ * Dozvoljene KDS tranzicije statusa `ProductionTicketItem` (FAZA 3 §21-22,
+ * osnovna grana bez recall/cancel — te grane su Deferred, vidi design doc).
+ * Kuhinja samo „bump-uje" napred: queued → preparing → ready (uz dozvoljen
+ * skok queued → ready za brzu pripremu). Poništavanje/void i served su
+ * odgovornost POS modula, ne KDS-a.
+ *
+ * Interni statusi ('queued'/'preparing'/'ready') se mapiraju na spoljne/board
+ * reči ('sent'/'preparing'/'ready') samo za 'queued' → 'sent' (istorijski
+ * naziv iz `order_items.status`); 'preparing'/'ready' su ista reč na oba
+ * nivoa, pa je ova mapa ključana direktno internim statusom.
  */
 const KDS_ITEM_TRANSITIONS: Record<string, Set<string>> = {
-  sent: new Set(['preparing', 'ready']),
+  queued: new Set(['preparing', 'ready']),
   preparing: new Set(['ready']),
   ready: new Set([]),
+};
+
+const INTERNAL_TO_BOARD_STATUS: Record<string, string> = {
+  queued: 'sent',
+  preparing: 'preparing',
+  ready: 'ready',
+  completed: 'completed',
+  cancelled: 'cancelled',
 };
 
 /** Statusi narudžbi koje su vidljive na KDS board-u. */
 const BOARD_ORDER_STATUSES = ['sent', 'in_progress'];
 
-/** Statusi stavki koje se prikazuju na board-u (još nisu gotove). */
-const BOARD_ITEM_STATUSES = ['sent', 'preparing'];
+/** ProductionTicket statusi koji su relevantni za board (nisu završeni/otkazani). */
+const BOARD_TICKET_STATUSES = ['queued', 'preparing', 'partially_ready', 'ready'];
+
+/** ProductionTicketItem statusi koji se prikazuju na board-u (još nisu gotovi). */
+const BOARD_ITEM_STATUSES = ['queued', 'preparing'];
 
 @Injectable()
 export class KdsService {
@@ -140,77 +158,126 @@ export class KdsService {
   // ---------------------------------------------------------------------------
 
   /**
-   * Board za jednu stanicu: aktivne narudžbe (sent / in_progress) sa stavkama
-   * koje su dodeljene stanici i još nisu gotove (sent / preparing). Grupisane
-   * po narudžbi, sa proteklim vremenom od slanja.
+   * Board za jednu stanicu, čitan iz `ProductionTicket`/`ProductionTicketItem`
+   * (FAZA 3 §10-20) — NE iz `order_items.status` direktno (§212.1 anti-pattern
+   * zabrana). `order_items` ostaje POS-facing izvor istine za "šta je u
+   * narudžbi"; ovo je KDS-facing izvor istine za "šta čeka/priprema se/gotovo
+   * je na stanici upravo sada". Response oblik (BoardResponse) je namerno
+   * nepromenjen u odnosu na pre-ticket implementaciju — kds-web ne zna niti
+   * treba da zna da ispod postoji ticket domena.
    */
   async getBoard(params: { locationId: string; stationId: string; tenantId?: string; businessDate?: string }) {
     const station = await this.findStation(params.stationId, params.tenantId);
     if (station.locationId !== params.locationId) {
       throw new BadRequestException('Stanica ne pripada ovoj lokaciji');
     }
+    const empty = { station: { id: station.id, code: station.code, name: station.name }, orders: [] as any[] };
 
-    const orderPredicates = [
-      eq(schema.orders.locationId, params.locationId),
-      inArray(schema.orders.status as any, BOARD_ORDER_STATUSES),
+    const ticketPredicates = [
+      eq(schema.productionTickets.stationId, station.id),
+      inArray(schema.productionTickets.status as any, BOARD_TICKET_STATUSES),
     ];
-    if (params.tenantId) orderPredicates.push(eq(schema.orders.tenantId, params.tenantId));
-    if (params.businessDate) orderPredicates.push(eq(schema.orders.businessDate, params.businessDate));
+    if (params.tenantId) ticketPredicates.push(eq(schema.productionTickets.tenantId, params.tenantId));
 
-    const orders = await this.db.query.orders.findMany({
-      where: and(...orderPredicates),
-      orderBy: [asc(schema.orders.openedAt)],
-      with: {
-        table: true,
-        area: true,
-        items: {
-          where: and(
-            eq(schema.orderItems.kitchenStation as any, station.code),
-            inArray(schema.orderItems.status as any, BOARD_ITEM_STATUSES),
-          ),
-          orderBy: [asc(schema.orderItems.course), asc(schema.orderItems.displayOrder)],
-          with: { modifiers: true },
-        },
-      },
+    const tickets = await this.db.select().from(schema.productionTickets).where(and(...ticketPredicates));
+    if (!tickets.length) return empty;
+
+    const orderIds = [...new Set(tickets.map((t: any) => t.sourceOrderId))];
+    const orderRows = await this.db.select().from(schema.orders).where(inArray(schema.orders.id, orderIds as string[]));
+    const ordersById = new Map(orderRows.map((o: any) => [o.id, o]));
+
+    const relevantTickets = tickets.filter((t: any) => {
+      const o: any = ordersById.get(t.sourceOrderId);
+      if (!o) return false;
+      if (!BOARD_ORDER_STATUSES.includes(o.status)) return false;
+      if (params.businessDate && o.businessDate !== params.businessDate) return false;
+      return true;
     });
+    if (!relevantTickets.length) return empty;
+
+    const ticketIds = relevantTickets.map((t: any) => t.id);
+    const itemRows = await this.db
+      .select()
+      .from(schema.productionTicketItems)
+      .where(inArray(schema.productionTicketItems.productionTicketId, ticketIds));
+
+    const activeItemsByTicket = new Map<string, any[]>();
+    for (const item of itemRows) {
+      if (!BOARD_ITEM_STATUSES.includes(item.status)) continue;
+      const list = activeItemsByTicket.get(item.productionTicketId) ?? [];
+      list.push(item);
+      activeItemsByTicket.set(item.productionTicketId, list);
+    }
+
+    const tableIds = [...new Set(orderRows.map((o: any) => o.tableId).filter(Boolean))];
+    const areaIds = [...new Set(orderRows.map((o: any) => o.areaId).filter(Boolean))];
+    const tableRows = tableIds.length
+      ? await this.db.select().from(schema.tables).where(inArray(schema.tables.id, tableIds as string[]))
+      : [];
+    const areaRows = areaIds.length
+      ? await this.db.select().from(schema.areas).where(inArray(schema.areas.id, areaIds as string[]))
+      : [];
+    const tablesById = new Map(tableRows.map((t: any) => [t.id, t]));
+    const areasById = new Map(areaRows.map((a: any) => [a.id, a]));
+
+    const ticketsByOrder = new Map<string, any[]>();
+    for (const ticket of relevantTickets) {
+      if (!activeItemsByTicket.has(ticket.id)) continue; // sve stavke ticket-a su ready/gotove → ne prikazuj prazan ticket
+      const list = ticketsByOrder.get(ticket.sourceOrderId) ?? [];
+      list.push(ticket);
+      ticketsByOrder.set(ticket.sourceOrderId, list);
+    }
 
     const now = new Date().getTime();
-    const rows = orders
-      .filter((o: any) => o.items && o.items.length > 0)
-      .map((o: any) => ({
+    const rows: any[] = [];
+    for (const [orderId, orderTickets] of ticketsByOrder) {
+      const o: any = ordersById.get(orderId);
+      const table: any = o.tableId ? tablesById.get(o.tableId) : null;
+      const area: any = o.areaId ? areasById.get(o.areaId) : null;
+
+      const items: any[] = [];
+      for (const ticket of orderTickets) {
+        for (const item of activeItemsByTicket.get(ticket.id) ?? []) {
+          items.push({
+            id: item.sourceOrderItemId,
+            productName: item.nameSnapshot,
+            variantName: item.variantNameSnapshot ?? null,
+            quantity: item.quantitySnapshot,
+            status: INTERNAL_TO_BOARD_STATUS[item.status as string] ?? item.status,
+            kitchenStation: station.code,
+            note: item.noteSnapshot ?? null,
+            seatNumber: item.seatNumberSnapshot ?? null,
+            course: item.courseSnapshot,
+            displayOrder: item.displayOrderSnapshot,
+            sentAt: ticket.sentAt,
+            elapsedSeconds: this.elapsedSeconds(item.queuedAt ?? ticket.sentAt, now),
+            modifiers: (item.modifierSnapshot ?? []).map((m: any, idx: number) => ({
+              id: `${item.id}-mod-${idx}`,
+              name: m.name,
+              quantity: m.quantity,
+              priceDeltaMinor: m.priceDeltaMinor,
+            })),
+          });
+        }
+      }
+      items.sort((a, b) => (a.course - b.course) || (a.displayOrder - b.displayOrder));
+
+      rows.push({
         orderId: o.id,
         orderNumber: o.orderNumber,
         status: o.status,
         type: o.type,
         guestCount: o.guestCount,
         tableId: o.tableId,
-        tableName: o.table ? (o.table.name ?? `Sto ${o.table.number}`) : null,
-        areaName: o.area?.name ?? null,
+        tableName: table ? (table.name ?? `Sto ${table.number}`) : null,
+        areaName: area?.name ?? null,
         note: o.note,
         openedAt: o.openedAt,
         elapsedSeconds: this.elapsedSeconds(o.openedAt, now),
-        items: o.items.map((item: any) => ({
-          id: item.id,
-          productName: item.productName,
-          variantName: item.variantName,
-          quantity: item.quantity,
-          status: item.status,
-          kitchenStation: item.kitchenStation,
-          note: item.note,
-          seatNumber: item.seatNumber,
-          course: item.course,
-          displayOrder: item.displayOrder,
-          sentAt: item.sentAt,
-          elapsedSeconds: this.elapsedSeconds(item.sentAt ?? item.createdAt, now),
-          modifiers:
-            item.modifiers?.map((m: any) => ({
-              id: m.id,
-              name: m.name,
-              quantity: m.quantity,
-              priceDeltaMinor: m.priceDeltaMinor,
-            })) ?? [],
-        })),
-      }));
+        items,
+      });
+    }
+    rows.sort((a, b) => new Date(a.openedAt).getTime() - new Date(b.openedAt).getTime());
 
     return { station: { id: station.id, code: station.code, name: station.name }, orders: rows };
   }
@@ -220,8 +287,11 @@ export class KdsService {
   // ---------------------------------------------------------------------------
 
   /**
-   * Bump-uj stavku na stanici: sent → preparing → ready.
-   * Atomično u transakciji, sa optimističkim zaključavanjem na narudžbi.
+   * Bump-uj stavku na stanici: queued → preparing → ready. Menja
+   * `ProductionTicketItem.status` (KDS-facing izvor istine) atomično u
+   * transakciji, sa optimističkim zaključavanjem na narudžbi, i mirror-uje
+   * isti prelaz na `order_items.status` radi POS-facing vidljivosti
+   * (POS ekrani i dalje čitaju order_items — nepromenjeno u ovom slice-u).
    */
   async bumpItem(
     itemId: string,
@@ -231,7 +301,7 @@ export class KdsService {
     const toStatus = data.toStatus;
     // Populated inside the transaction only when a real transition happens,
     // so we know what/who to notify over WS *after* the commit succeeds.
-    let changed: { tenantId: string; locationId: string; stationCode: string | null } | null = null;
+    let changed: { tenantId: string; locationId: string; stationId: string } | null = null;
 
     const result = await this.db.transaction(async (tx: any) => {
       const order = await this.ensureOrder(data.orderId, tx);
@@ -243,41 +313,79 @@ export class KdsService {
       }
       this.assertNotStale(order, data.expectedRevision);
 
-      const [item] = await tx
+      const [ticketItem] = await tx
         .select()
-        .from(schema.orderItems)
-        .where(and(eq(schema.orderItems.id, itemId), eq(schema.orderItems.orderId, data.orderId)))
+        .from(schema.productionTicketItems)
+        .where(eq(schema.productionTicketItems.sourceOrderItemId, itemId))
         .limit(1);
-      if (!item) throw new NotFoundException('Stavka nije pronađena u ovoj narudžbi');
+      if (!ticketItem) throw new NotFoundException('Stavka nije pronađena u ovoj narudžbi');
 
-      const current = item.status as string;
+      const [ticket] = await tx
+        .select()
+        .from(schema.productionTickets)
+        .where(eq(schema.productionTickets.id, ticketItem.productionTicketId))
+        .limit(1);
+      if (!ticket || ticket.sourceOrderId !== data.orderId) {
+        throw new NotFoundException('Stavka nije pronađena u ovoj narudžbi');
+      }
+
+      const current = ticketItem.status as string; // internal: queued|preparing|ready
       if (current === toStatus) {
         // Idempotentno: već u ciljnom statusu → ništa ne menjamo, ništa ne emitujemo.
         return this.getOrderDetail(data.orderId, tx);
       }
       const allowed = KDS_ITEM_TRANSITIONS[current];
       if (!allowed || !allowed.has(toStatus)) {
-        throw new BadRequestException(`Nedozvoljen KDS prelazak stavke ${current} → ${toStatus}`);
+        const fromLabel = INTERNAL_TO_BOARD_STATUS[current] ?? current;
+        throw new BadRequestException(`Nedozvoljen KDS prelazak stavke ${fromLabel} → ${toStatus}`);
       }
 
       const now = new Date();
-      const set: Record<string, unknown> = { status: toStatus, updatedAt: now };
-      if (toStatus === 'ready') set.readyAt = now;
+      const itemSet: Record<string, unknown> = { status: toStatus, updatedAt: now };
+      if (toStatus === 'preparing') itemSet.startedAt = now;
+      if (toStatus === 'ready') itemSet.readyAt = now;
+      await tx
+        .update(schema.productionTicketItems)
+        .set(itemSet)
+        .where(eq(schema.productionTicketItems.id, ticketItem.id));
 
+      // Mirror na order_items (POS-facing vidljivost) — POS ekrani i dalje
+      // čitaju ovaj status, nepromenjeno.
+      const orderItemSet: Record<string, unknown> = { status: toStatus, updatedAt: now };
+      if (toStatus === 'ready') orderItemSet.readyAt = now;
       await tx
         .update(schema.orderItems)
-        .set(set)
+        .set(orderItemSet)
         .where(and(eq(schema.orderItems.id, itemId), eq(schema.orderItems.orderId, data.orderId)));
 
-      // Zabeleži KDS tranziciju u status history narudžbe.
-      await this.recordStatus(tx, data.orderId, current as any, toStatus as any, data.employeeId, `KDS bump stavke ${itemId}`);
+      // Status ticket-a se izvodi iz stanja njegovih stavki (FAZA 3 §20),
+      // ne postavlja se ručno.
+      const siblings = await tx
+        .select()
+        .from(schema.productionTicketItems)
+        .where(eq(schema.productionTicketItems.productionTicketId, ticket.id));
+      const siblingStatuses = siblings.map((s: any) => (s.id === ticketItem.id ? toStatus : s.status));
+      const derivedStatus = this.deriveTicketStatus(siblingStatuses);
+      const ticketSet: Record<string, unknown> = {
+        status: derivedStatus,
+        updatedAt: now,
+        version: sql`${schema.productionTickets.version} + 1`,
+      };
+      if (derivedStatus === 'preparing' && !ticket.firstStartedAt) ticketSet.firstStartedAt = now;
+      if (derivedStatus === 'ready') ticketSet.readyAt = now;
+      await tx.update(schema.productionTickets).set(ticketSet).where(eq(schema.productionTickets.id, ticket.id));
+
+      // Zabeleži KDS tranziciju u status history narudžbe (isti oblik kao
+      // pre — domensko ime statusa "sent"/"preparing"/"ready", ne interno).
+      const fromLabel = INTERNAL_TO_BOARD_STATUS[current] ?? current;
+      await this.recordStatus(tx, data.orderId, fromLabel as any, toStatus as any, data.employeeId, `KDS bump stavke ${itemId}`);
 
       await this.bumpRevision(data.orderId, tx, data.expectedRevision);
 
       changed = {
         tenantId: order.tenantId as string,
         locationId: order.locationId as string,
-        stationCode: (item.kitchenStation as string | null) ?? null,
+        stationId: ticket.stationId as string,
       };
       return this.getOrderDetail(data.orderId, tx);
     });
@@ -292,25 +400,28 @@ export class KdsService {
     return result;
   }
 
-  /** Resolves the changed station's id and emits `KdsEventsService.boardChanged` for it. */
-  private async notifyBoardChanged(changed: { tenantId: string; locationId: string; stationCode: string | null }): Promise<void> {
-    if (!changed.stationCode) return;
-    const [station] = await this.db
-      .select()
-      .from(schema.kitchenStations)
-      .where(
-        and(
-          eq(schema.kitchenStations.code, changed.stationCode),
-          eq(schema.kitchenStations.locationId, changed.locationId),
-        ),
-      )
-      .limit(1);
-    if (!station) return;
+  /** Emits `KdsEventsService.boardChanged` for the affected station. */
+  private async notifyBoardChanged(changed: { tenantId: string; locationId: string; stationId: string }): Promise<void> {
     this.events.emitBoardChanged({
       tenantId: changed.tenantId,
       locationId: changed.locationId,
-      stationId: station.id,
+      stationId: changed.stationId,
     });
+  }
+
+  /**
+   * Izvodi status ticket-a iz statusa njegovih stavki (FAZA 3 §20).
+   * `cancelled`/`completed` grane su ovde radi kompletnosti state machine-a,
+   * ali se u ovom slice-u nikad ne dostižu (cancel/recall/expo su Deferred).
+   */
+  private deriveTicketStatus(itemStatuses: string[]): string {
+    const active = itemStatuses.filter((s) => s !== 'cancelled');
+    if (active.length === 0) return 'cancelled';
+    if (active.every((s) => s === 'completed')) return 'completed';
+    if (active.some((s) => s === 'preparing')) return 'preparing';
+    if (active.every((s) => s === 'ready')) return 'ready';
+    if (active.some((s) => s === 'ready')) return 'partially_ready';
+    return 'queued';
   }
 
   /** Lista stavki na stanici (za neposredni prikaz/izvoz), scoped na lokaciju. */

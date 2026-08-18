@@ -64,11 +64,6 @@ function makeItemRow(overrides: Partial<any> = {}) {
   };
 }
 
-/** Board mock: db.query.orders.findMany vraća narudžbe sa nested items/table/area. */
-function makeBoardOrders(rows: any[]) {
-  return jest.fn().mockResolvedValue(rows);
-}
-
 function makeDb(overrides: Partial<any> = {}) {
   const db: any = {
     select: jest.fn(() => ({
@@ -195,32 +190,48 @@ describe('KdsService', () => {
       );
     });
 
-    it('vraca samo narudžbe sa aktivnim stavkama na stanici', async () => {
-      const row = makeStationRow();
-      const boardOrders = [
-        {
-          ...makeOrderRow(),
-          table: { name: 'Sto 3', number: 3 },
-          area: { name: 'Sala' },
-          items: [
-            {
-              id: 'item-1',
-              productName: 'Pica Margarita',
-              quantity: 1,
-              status: 'sent',
-              kitchenStation: 'Kitchen',
-              course: 1,
-              displayOrder: 1,
-              sentAt: new Date(),
-              createdAt: new Date(),
-              modifiers: [{ id: 'm1', name: 'Extra kačkavalj', quantity: 1, priceDeltaMinor: 15000 }],
-            },
-          ],
+    it('vraca samo narudžbe sa aktivnim stavkama na stanici (čita ProductionTicket/Item, ne order_items)', async () => {
+      const station = makeStationRow();
+      const order = makeOrderRow({ areaId: 'area-1' });
+      const ticket = {
+        id: 'ticket-1',
+        tenantId: 't1',
+        locationId: 'loc-1',
+        stationId: 'station-1',
+        sourceOrderId: 'order-1',
+        sourceOrderNumber: 3,
+        status: 'queued',
+        sentAt: new Date(),
+      };
+      const ticketItem = {
+        id: 'ti-1',
+        productionTicketId: 'ticket-1',
+        sourceOrderItemId: 'item-1',
+        nameSnapshot: 'Pica Margarita',
+        variantNameSnapshot: null,
+        quantitySnapshot: 1,
+        modifierSnapshot: [{ name: 'Extra kačkavalj', priceDeltaMinor: 15000, quantity: 1 }],
+        noteSnapshot: null,
+        seatNumberSnapshot: null,
+        courseSnapshot: 1,
+        displayOrderSnapshot: 1,
+        status: 'queued',
+        queuedAt: new Date(),
+      };
+      const table = { id: 'table-1', name: 'Sto 3', number: 3 };
+      const area = { id: 'area-1', name: 'Sala' };
+
+      db = makeDb({
+        selectRows: (t: any) => {
+          if (t === schema.kitchenStations) return [station];
+          if (t === schema.productionTickets) return [ticket];
+          if (t === schema.orders) return [order];
+          if (t === schema.productionTicketItems) return [ticketItem];
+          if (t === schema.tables) return [table];
+          if (t === schema.areas) return [area];
+          return [];
         },
-        { ...makeOrderRow({ id: 'order-2', items: [] }) }, // nema stavki na stanici → isključi
-      ];
-      db = makeDb({ selectRows: (table: any) => (table === schema.kitchenStations ? [row] : []) });
-      db.query.orders.findMany = makeBoardOrders(boardOrders);
+      });
       service = new KdsService(db);
 
       const board = await service.getBoard({ locationId: 'loc-1', stationId: 'station-1', tenantId: 't1' });
@@ -229,19 +240,72 @@ describe('KdsService', () => {
       expect(board.orders[0].orderId).toBe('order-1');
       expect(board.orders[0].tableName).toBe('Sto 3');
       expect(board.orders[0].areaName).toBe('Sala');
+      expect(board.orders[0].items[0].status).toBe('sent'); // internal 'queued' → board 'sent'
       expect(board.orders[0].items[0].modifiers[0].name).toBe('Extra kačkavalj');
       expect(typeof board.orders[0].elapsedSeconds).toBe('number');
+    });
+
+    it('izostavlja ticket bez aktivnih (queued/preparing) stavki — sve već ready', async () => {
+      const station = makeStationRow();
+      const order = makeOrderRow();
+      const ticket = {
+        id: 'ticket-1', tenantId: 't1', locationId: 'loc-1', stationId: 'station-1',
+        sourceOrderId: 'order-1', sourceOrderNumber: 3, status: 'ready', sentAt: new Date(),
+      };
+      const readyItem = {
+        id: 'ti-1', productionTicketId: 'ticket-1', sourceOrderItemId: 'item-1',
+        nameSnapshot: 'Pasta', quantitySnapshot: 1, modifierSnapshot: [], courseSnapshot: 1,
+        displayOrderSnapshot: 1, status: 'ready', queuedAt: new Date(),
+      };
+      db = makeDb({
+        selectRows: (t: any) => {
+          if (t === schema.kitchenStations) return [station];
+          if (t === schema.productionTickets) return [ticket];
+          if (t === schema.orders) return [order];
+          if (t === schema.productionTicketItems) return [readyItem];
+          return [];
+        },
+      });
+      service = new KdsService(db);
+
+      const board = await service.getBoard({ locationId: 'loc-1', stationId: 'station-1', tenantId: 't1' });
+      expect(board.orders).toHaveLength(0);
     });
   });
 
   describe('bumpItem', () => {
-    function makeTx(itemStatus = 'sent', order: Row = makeOrderRow()) {
+    // `itemStatus` je interni ProductionTicketItem status ('queued'|'preparing'|'ready').
+    // 'queued' je ekvivalent starog order_items.status === 'sent'.
+    function makeTx(itemStatus = 'queued', order: Row = makeOrderRow()) {
+      const ticketItemRow: Row = {
+        id: 'ti-1',
+        productionTicketId: 'ticket-1',
+        sourceOrderItemId: 'item-1',
+        status: itemStatus,
+        version: 1,
+      };
+      const ticketRow: Row = {
+        id: 'ticket-1',
+        sourceOrderId: 'order-1',
+        stationId: 'station-1',
+        status: itemStatus,
+        version: 1,
+        firstStartedAt: null,
+      };
       const tx: any = {
         orderRow: order,
+        ticketItemRow,
+        ticketRow,
         select: jest.fn(() => ({
           from: jest.fn((table: any) => {
             const rows =
-              table === schema.orders ? [order] : table === schema.orderItems ? [{ id: 'item-1', status: itemStatus }] : [];
+              table === schema.orders
+                ? [order]
+                : table === schema.productionTicketItems
+                  ? [ticketItemRow]
+                  : table === schema.productionTickets
+                    ? [ticketRow]
+                    : [];
             return { where: jest.fn(() => q(rows)), limit: jest.fn(() => q(rows)) };
           }),
         })),
@@ -253,15 +317,17 @@ describe('KdsService', () => {
       return tx;
     }
 
-    it('bump sent → ready unutar transakcije i beleži istoriju', async () => {
-      const tx = makeTx('sent');
+    it('bump queued → ready unutar transakcije, menja ProductionTicketItem i mirror-uje na order_items, beleži istoriju', async () => {
+      const tx = makeTx('queued');
       db = makeDb();
       db.transaction.mockImplementation(async (cb: any) => cb(tx));
       service = new KdsService(db);
 
       const result = await service.bumpItem('item-1', { orderId: 'order-1', toStatus: 'ready' });
       expect(db.transaction).toHaveBeenCalledTimes(1);
+      expect(tx.update).toHaveBeenCalledWith(schema.productionTicketItems);
       expect(tx.update).toHaveBeenCalledWith(schema.orderItems);
+      expect(tx.update).toHaveBeenCalledWith(schema.productionTickets);
       expect(tx.insert).toHaveBeenCalledWith(schema.orderStatusHistory);
       expect(result).toMatchObject({ id: 'order-1' });
     });
@@ -277,7 +343,7 @@ describe('KdsService', () => {
     });
 
     it('odbija bump na zatvorenoj narudžbi', async () => {
-      const tx = makeTx('sent', makeOrderRow({ status: 'closed' }));
+      const tx = makeTx('queued', makeOrderRow({ status: 'closed' }));
       db = makeDb();
       db.transaction.mockImplementation(async (cb: any) => cb(tx));
       service = new KdsService(db);
@@ -287,7 +353,7 @@ describe('KdsService', () => {
     });
 
     it('baca ConflictException kada je narudžba zastarela (expectedRevision)', async () => {
-      const tx = makeTx('sent', makeOrderRow({ revision: 5 }));
+      const tx = makeTx('queued', makeOrderRow({ revision: 5 }));
       db = makeDb();
       db.transaction.mockImplementation(async (cb: any) => cb(tx));
       service = new KdsService(db);
@@ -297,7 +363,7 @@ describe('KdsService', () => {
     });
 
     it('ne vraća narudžbu drugog tenanta (tenant scoping)', async () => {
-      const tx = makeTx('sent', makeOrderRow({ tenantId: 't2' }));
+      const tx = makeTx('queued', makeOrderRow({ tenantId: 't2' }));
       db = makeDb();
       db.transaction.mockImplementation(async (cb: any) => cb(tx));
       service = new KdsService(db);
@@ -306,8 +372,8 @@ describe('KdsService', () => {
       );
     });
 
-    it('baca NotFoundException kada stavka ne postoji', async () => {
-      const tx = makeTx('sent');
+    it('baca NotFoundException kada stavka ne postoji (nema ProductionTicketItem za nju)', async () => {
+      const tx = makeTx('queued');
       tx.select = jest.fn(() => ({
         from: jest.fn((table: any) => {
           const rows = table === schema.orders ? [tx.orderRow] : [];
@@ -335,7 +401,7 @@ describe('KdsService', () => {
     });
 
     it('baca ConflictException kada optimistička revizija ne matira u bumpRevision', async () => {
-      const tx = makeTx('sent');
+      const tx = makeTx('queued');
       // bumpRevision: update(...).set(...).where(...).returning() → prazno
       tx.update = jest.fn(() => ({
         set: jest.fn(() => ({ where: jest.fn(() => ({ returning: jest.fn().mockResolvedValue([]) })) })),

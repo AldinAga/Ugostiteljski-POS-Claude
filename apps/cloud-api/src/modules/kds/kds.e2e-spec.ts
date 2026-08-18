@@ -13,7 +13,11 @@
  *   - select().from(table).where(cond)[.orderBy().limit().offset()]
  *   - db.transaction(cb)
  *   - db.query.locations.findFirst(...)  (assertLocationBelongsToTenant)
- *   - db.query.orders.findMany(...)      (getBoard — mockovan po testu)
+ *
+ * getBoard/bumpItem sada čitaju/pišu `production_tickets`/
+ * `production_ticket_items` (FAZA 3 §10-20 — ProductionTicket domen), NE
+ * `order_items.status` direktno; ti redovi se seed-uju u `seedStore` niže,
+ * ne mockuju se po testu.
  *
  * Predikati (eq/and) se tumače čitanjem `queryChunks` drizzle SQL objekta.
  */
@@ -51,6 +55,10 @@ const ITEM_PREPARING = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
 const ITEM_READY = '10101010-1010-4010-8010-101010101010';
 const MODIFIER = '12121212-1212-4122-8212-121212121212';
 const UNKNOWN = '13131313-1313-4133-8313-131313131313';
+const TICKET_SENT = '14141414-1414-4144-8414-141414141414';
+const TICKET_ITEM_SENT = '15151515-1515-4155-8515-151515151515';
+const TICKET_ITEM_PREPARING = '16161616-1616-4166-8616-161616161616';
+const TICKET_ITEM_READY = '17171717-1717-4177-8717-171717171717';
 
 // ---------------------------------------------------------------------------
 // Drizzle SQL predikat parser (eq / and / in)
@@ -283,6 +291,48 @@ function seedStore(store: any): void {
     { id: MODIFIER, orderItemId: ITEM_SENT, name: 'Extra kačkavalj', priceDeltaMinor: 15000, quantity: 1 },
   ]);
   store._seed(schema.orderStatusHistory, []);
+
+  // ProductionTicket/ProductionTicketItem — KDS-facing izvor istine za board
+  // i bump (FAZA 3 §10-20). Jedan ticket za ORDER_SENT na STATION, sa po
+  // jednim item-om za svaku od tri postojeće order_items stavke — statusi
+  // se poklapaju 1:1 sa starim order_items.status vrednostima
+  // ('sent' → interno 'queued', 'preparing'/'ready' isto ime).
+  store._seed(schema.productionTickets, [
+    {
+      id: TICKET_SENT, tenantId: TENANT, locationId: LOCATION, stationId: STATION,
+      sourceOrderId: ORDER_SENT, sourceOrderNumber: 1, sourceRoundId: '18181818-1818-4188-8818-181818181818',
+      orderTypeSnapshot: 'dine_in', tableId: TABLE, tableDisplayNameSnapshot: 'Sto 3',
+      operatorId: null, priority: 'normal', status: 'preparing',
+      sentAt: past, firstStartedAt: past, readyAt: null, completedAt: null,
+      version: 1, createdAt: past, updatedAt: past,
+    },
+  ]);
+  store._seed(schema.productionTicketItems, [
+    {
+      id: TICKET_ITEM_SENT, productionTicketId: TICKET_SENT, sourceOrderItemId: ITEM_SENT,
+      catalogItemId: null, nameSnapshot: 'Pica Margarita', variantNameSnapshot: null, quantitySnapshot: 1,
+      modifierSnapshot: [{ name: 'Extra kačkavalj', priceDeltaMinor: 15000, quantity: 1 }], noteSnapshot: null,
+      seatNumberSnapshot: null, courseSnapshot: 1, displayOrderSnapshot: 1, status: 'queued',
+      queuedAt: past, startedAt: null, readyAt: null, completedAt: null, cancelledAt: null,
+      version: 1, createdAt: past, updatedAt: past,
+    },
+    {
+      id: TICKET_ITEM_PREPARING, productionTicketId: TICKET_SENT, sourceOrderItemId: ITEM_PREPARING,
+      catalogItemId: null, nameSnapshot: 'Pica Kaprićoza', variantNameSnapshot: null, quantitySnapshot: 1,
+      modifierSnapshot: [], noteSnapshot: null,
+      seatNumberSnapshot: null, courseSnapshot: 2, displayOrderSnapshot: 2, status: 'preparing',
+      queuedAt: past, startedAt: past, readyAt: null, completedAt: null, cancelledAt: null,
+      version: 1, createdAt: past, updatedAt: past,
+    },
+    {
+      id: TICKET_ITEM_READY, productionTicketId: TICKET_SENT, sourceOrderItemId: ITEM_READY,
+      catalogItemId: null, nameSnapshot: 'Pasta', variantNameSnapshot: null, quantitySnapshot: 1,
+      modifierSnapshot: [], noteSnapshot: null,
+      seatNumberSnapshot: null, courseSnapshot: 1, displayOrderSnapshot: 3, status: 'ready',
+      queuedAt: past, startedAt: past, readyAt: past, completedAt: null, cancelledAt: null,
+      version: 1, createdAt: past, updatedAt: past,
+    },
+  ]);
 }
 
 // ---------------------------------------------------------------------------
@@ -443,40 +493,7 @@ describe('KDS — e2e (pravi app + in-memory baza)', () => {
   // -------------------------------------------------------------------------
   // Board
   // -------------------------------------------------------------------------
-  it('GET /kds/board — vraća aktivne narudžbe sa stavkama na stanici', async () => {
-    store.query.orders.findMany.mockResolvedValueOnce([
-      {
-        id: ORDER_SENT,
-        orderNumber: 1,
-        status: 'sent',
-        type: 'dine_in',
-        guestCount: 4,
-        tableId: TABLE,
-        note: null,
-        openedAt: new Date(Date.now() - 60_000),
-        table: { name: 'Sto 3', number: 1 },
-        area: { name: 'Sala' },
-        items: [
-          {
-            id: ITEM_SENT,
-            productName: 'Pica Margarita',
-            variantName: null,
-            quantity: 1,
-            status: 'sent',
-            kitchenStation: 'Kitchen',
-            note: null,
-            seatNumber: null,
-            course: 1,
-            displayOrder: 1,
-            sentAt: new Date(Date.now() - 60_000),
-            createdAt: new Date(Date.now() - 60_000),
-            modifiers: [{ id: MODIFIER, name: 'Extra kačkavalj', quantity: 1, priceDeltaMinor: 15000 }],
-          },
-        ],
-      },
-      { id: ORDER_CLOSED, orderNumber: 3, items: [] }, // nema stavki na stanici → isključi
-    ]);
-
+  it('GET /kds/board — vraća aktivne narudžbe sa stavkama na stanici (čita ProductionTicket/Item, ne order_items)', async () => {
     const res = await httpCall(app, 'GET', `${BASE}/board?locationId=${LOCATION}&stationId=${STATION}`);
     expect(res.status).toBe(200);
     expect(res.body.station).toMatchObject({ id: STATION, code: 'Kitchen', name: 'Kuhinja' });
@@ -485,14 +502,18 @@ describe('KDS — e2e (pravi app + in-memory baza)', () => {
     expect(o).toMatchObject({ orderId: ORDER_SENT, tableName: 'Sto 3', areaName: 'Sala', status: 'sent' });
     expect(typeof o.elapsedSeconds).toBe('number');
     expect(o.elapsedSeconds).toBeGreaterThanOrEqual(0);
-    expect(o.items).toHaveLength(1);
-    expect(o.items[0]).toMatchObject({ productName: 'Pica Margarita', status: 'sent', kitchenStation: 'Kitchen' });
-    expect(o.items[0].modifiers[0]).toMatchObject({ name: 'Extra kačkavalj', priceDeltaMinor: 15000 });
-    expect(typeof o.items[0].elapsedSeconds).toBe('number');
 
-    // findMany mora biti pozvan sa filterom stanice (code) i aktivnih statusa.
-    const arg = store.query.orders.findMany.mock.calls[0][0];
-    expect(arg.with.items).toBeDefined();
+    // ITEM_SENT (ticket item 'queued' → board 'sent') i ITEM_PREPARING
+    // ('preparing') su na board-u; ITEM_READY je već 'ready' → van board-a
+    // (isto ponašanje kao staro order_items.status filtriranje).
+    expect(o.items).toHaveLength(2);
+    const sentItem = o.items.find((i: Row) => i.id === ITEM_SENT);
+    expect(sentItem).toMatchObject({ productName: 'Pica Margarita', status: 'sent', kitchenStation: 'Kitchen' });
+    expect(sentItem.modifiers[0]).toMatchObject({ name: 'Extra kačkavalj', priceDeltaMinor: 15000 });
+    expect(typeof sentItem.elapsedSeconds).toBe('number');
+    const preparingItem = o.items.find((i: Row) => i.id === ITEM_PREPARING);
+    expect(preparingItem).toMatchObject({ productName: 'Pica Kaprićoza', status: 'preparing' });
+    expect(o.items.some((i: Row) => i.id === ITEM_READY)).toBe(false);
   });
 
   it('GET /kds/board — stanica koja ne pripada lokaciji → 400', async () => {
@@ -540,9 +561,16 @@ describe('KDS — e2e (pravi app + in-memory baza)', () => {
     expect(res.status).toBe(200);
     expect(res.body.id).toBe(ORDER_SENT);
 
+    // Mirror na order_items (POS-facing vidljivost) — nepromenjeno.
     const item = store._table(schema.orderItems).find((i: Row) => i.id === ITEM_SENT);
     expect(item.status).toBe('ready');
     expect(item.readyAt).toBeInstanceOf(Date);
+
+    // KDS-facing izvor istine: ProductionTicketItem stvarno promenio status
+    // (ne samo order_items) — ovo je suština ove migracije.
+    const ticketItem = store._table(schema.productionTicketItems).find((i: Row) => i.id === TICKET_ITEM_SENT);
+    expect(ticketItem.status).toBe('ready');
+    expect(ticketItem.readyAt).toBeInstanceOf(Date);
 
     const after = store._table(schema.orders).find((o: Row) => o.id === ORDER_SENT);
     expect(after.revision).toBe(before.revision + 1);
@@ -570,6 +598,25 @@ describe('KDS — e2e (pravi app + in-memory baza)', () => {
     }, { 'x-tenant-id': TENANT });
     expect(res.status).toBe(400);
     expect(res.body.statusCode).toBe(400);
+  });
+
+  it('PATCH /kds/items/:id/bump — kad sve stavke ticket-a postanu ready, status ticket-a se izvodi kao READY (FAZA 3 §20)', async () => {
+    // U prethodnim testovima je ITEM_SENT već bump-ovan na 'ready', a
+    // ITEM_READY je seed-ovan kao 'ready'. Bump-ujemo i poslednju
+    // ('preparing') stavku ticket-a → sve tri stavke su sada ready.
+    const res = await httpCall(app, 'PATCH', `${BASE}/items/${ITEM_PREPARING}/bump`, {
+      orderId: ORDER_SENT,
+      toStatus: 'ready',
+    }, { 'x-tenant-id': TENANT });
+    expect(res.status).toBe(200);
+
+    const ticketItem = store._table(schema.productionTicketItems).find((i: Row) => i.id === TICKET_ITEM_PREPARING);
+    expect(ticketItem.status).toBe('ready');
+
+    const ticket = store._table(schema.productionTickets).find((t: Row) => t.id === TICKET_SENT);
+    expect(ticket.status).toBe('ready');
+    expect(ticket.readyAt).toBeInstanceOf(Date);
+    expect(ticket.version).toBeGreaterThan(1);
   });
 
   it('PATCH /kds/items/:id/bump — zatvorena narudžba → 400', async () => {

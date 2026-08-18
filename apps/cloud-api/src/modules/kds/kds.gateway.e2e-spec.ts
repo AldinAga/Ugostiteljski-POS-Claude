@@ -45,6 +45,10 @@ const ITEM_A = '99999999-9999-4999-8999-999999999999';
 const ITEM_B = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const EMPLOYEE_A = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 const EMPLOYEE_B = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+const TICKET_A = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
+const TICKET_B = '11111111-2222-4333-8444-555555555555';
+const TICKET_ITEM_A = '22222222-3333-4444-8555-666666666666';
+const TICKET_ITEM_B = '33333333-4444-4555-8666-777777777777';
 
 // ---------------------------------------------------------------------------
 // Minimal in-memory Drizzle-like store (trimmed copy of the pattern used in
@@ -65,6 +69,7 @@ function jsColumnName(col: any): string {
 }
 interface Constraint {
   col: string;
+  op: 'eq' | 'in';
   values: any[];
 }
 function collectConstraints(cond: any): Constraint[] {
@@ -74,16 +79,21 @@ function collectConstraints(cond: any): Constraint[] {
   function walk(node: any): void {
     if (!node || !Array.isArray(node.queryChunks)) return;
     let col: string | null = null;
+    let op: Constraint['op'] = 'eq';
     const values: any[] = [];
     for (const chunk of node.queryChunks) {
-      if (isColumnChunk(chunk)) col = jsColumnName(chunk);
+      if (Array.isArray(chunk)) {
+        op = 'in';
+        for (const v of chunk) values.push(isParamChunk(v) ? v.value : v);
+      } else if (isColumnChunk(chunk)) col = jsColumnName(chunk);
       else if (isParamChunk(chunk)) values.push(chunk.value);
       else if (chunk && typeof chunk.getSQL === 'function' && chunk.constructor?.name === 'SQL') walk(chunk);
     }
-    if (col !== null) out.push({ col, values });
+    if (col !== null) out.push({ col, op, values });
   }
 }
 function matchRow(row: Row, c: Constraint): boolean {
+  if (c.op === 'in') return c.values.some((v) => v === row[c.col]);
   return c.values.length > 0 && c.values[0] === row[c.col];
 }
 function createStore() {
@@ -168,6 +178,45 @@ function seedStore(store: any): void {
     { id: ITEM_B, orderId: ORDER_B, productName: 'Pica', quantity: 1, status: 'sent', kitchenStation: 'Kitchen', course: 1, displayOrder: 1, sentAt: past, createdAt: past },
   ]);
   store._seed(schema.orderStatusHistory, []);
+
+  // ProductionTicket/ProductionTicketItem — getBoard/bumpItem sada čitaju
+  // odavde, ne iz order_items.status direktno (FAZA 3 §10-20).
+  store._seed(schema.productionTickets, [
+    {
+      id: TICKET_A, tenantId: TENANT_A, locationId: LOCATION_A, stationId: STATION_A,
+      sourceOrderId: ORDER_A, sourceOrderNumber: 1, sourceRoundId: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
+      orderTypeSnapshot: 'dine_in', tableId: null, tableDisplayNameSnapshot: null,
+      operatorId: null, priority: 'normal', status: 'queued',
+      sentAt: past, firstStartedAt: null, readyAt: null, completedAt: null,
+      version: 1, createdAt: past, updatedAt: past,
+    },
+    {
+      id: TICKET_B, tenantId: TENANT_B, locationId: LOCATION_B, stationId: STATION_B,
+      sourceOrderId: ORDER_B, sourceOrderNumber: 1, sourceRoundId: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',
+      orderTypeSnapshot: 'dine_in', tableId: null, tableDisplayNameSnapshot: null,
+      operatorId: null, priority: 'normal', status: 'queued',
+      sentAt: past, firstStartedAt: null, readyAt: null, completedAt: null,
+      version: 1, createdAt: past, updatedAt: past,
+    },
+  ]);
+  store._seed(schema.productionTicketItems, [
+    {
+      id: TICKET_ITEM_A, productionTicketId: TICKET_A, sourceOrderItemId: ITEM_A,
+      catalogItemId: null, nameSnapshot: 'Pica', variantNameSnapshot: null, quantitySnapshot: 1,
+      modifierSnapshot: [], noteSnapshot: null, seatNumberSnapshot: null,
+      courseSnapshot: 1, displayOrderSnapshot: 1, status: 'queued',
+      queuedAt: past, startedAt: null, readyAt: null, completedAt: null, cancelledAt: null,
+      version: 1, createdAt: past, updatedAt: past,
+    },
+    {
+      id: TICKET_ITEM_B, productionTicketId: TICKET_B, sourceOrderItemId: ITEM_B,
+      catalogItemId: null, nameSnapshot: 'Pica', variantNameSnapshot: null, quantitySnapshot: 1,
+      modifierSnapshot: [], noteSnapshot: null, seatNumberSnapshot: null,
+      courseSnapshot: 1, displayOrderSnapshot: 1, status: 'queued',
+      queuedAt: past, startedAt: null, readyAt: null, completedAt: null, cancelledAt: null,
+      version: 1, createdAt: past, updatedAt: past,
+    },
+  ]);
 }
 
 // ---------------------------------------------------------------------------
@@ -305,18 +354,8 @@ describe('KDS Gateway — WebSocket e2e (pravi app + in-memory baza)', () => {
     await waitForOpen(ws);
     const messages = collectMessages(ws);
 
-    store.query.orders.findMany.mockResolvedValueOnce([
-      {
-        id: ORDER_A,
-        orderNumber: 1,
-        status: 'sent',
-        type: 'dine_in',
-        guestCount: 2,
-        openedAt: new Date(),
-        items: [{ id: ITEM_A, productName: 'Pica', quantity: 1, status: 'sent', kitchenStation: 'Kitchen', course: 1, displayOrder: 1, sentAt: new Date(), createdAt: new Date(), modifiers: [] }],
-      },
-    ]);
-
+    // Board se čita iz seed-ovanog ProductionTicket/Item (TICKET_A/TICKET_ITEM_A),
+    // ne iz mock-ovanog upita — getBoard ne zna za order_items.status.
     ws.send(JSON.stringify({ type: 'board:subscribe', payload: { locationId: LOCATION_A, stationId: STATION_A } }));
     await waitUntil(() => messages.length >= 1);
 
@@ -339,26 +378,16 @@ describe('KDS Gateway — WebSocket e2e (pravi app + in-memory baza)', () => {
     const messagesA = collectMessages(wsA);
     const messagesB = collectMessages(wsB);
 
-    // Initial snapshots on subscribe for both.
-    store.query.orders.findMany.mockResolvedValueOnce([
-      { id: ORDER_A, orderNumber: 1, status: 'sent', type: 'dine_in', guestCount: 2, openedAt: new Date(), items: [{ id: ITEM_A, productName: 'Pica', quantity: 1, status: 'sent', kitchenStation: 'Kitchen', course: 1, displayOrder: 1, sentAt: new Date(), createdAt: new Date(), modifiers: [] }] },
-    ]);
+    // Initial snapshots on subscribe for both — čita se iz seed-ovanih
+    // ProductionTicket/Item redova (TICKET_A/TICKET_B), ne iz mock-a.
     wsA.send(JSON.stringify({ type: 'board:subscribe', payload: { locationId: LOCATION_A, stationId: STATION_A } }));
     await waitUntil(() => messagesA.length >= 1);
 
-    store.query.orders.findMany.mockResolvedValueOnce([
-      { id: ORDER_B, orderNumber: 1, status: 'sent', type: 'dine_in', guestCount: 2, openedAt: new Date(), items: [{ id: ITEM_B, productName: 'Pica', quantity: 1, status: 'sent', kitchenStation: 'Kitchen', course: 1, displayOrder: 1, sentAt: new Date(), createdAt: new Date(), modifiers: [] }] },
-    ]);
     wsB.send(JSON.stringify({ type: 'board:subscribe', payload: { locationId: LOCATION_B, stationId: STATION_B } }));
     await waitUntil(() => messagesB.length >= 1);
 
     messagesA.length = 0;
     messagesB.length = 0;
-
-    // Board snapshot the async broadcast will fetch after the bump commits.
-    store.query.orders.findMany.mockResolvedValueOnce([
-      { id: ORDER_A, orderNumber: 1, status: 'sent', type: 'dine_in', guestCount: 2, openedAt: new Date(), items: [{ id: ITEM_A, productName: 'Pica', quantity: 1, status: 'preparing', kitchenStation: 'Kitchen', course: 1, displayOrder: 1, sentAt: new Date(), createdAt: new Date(), modifiers: [] }] },
-    ]);
 
     const res = await httpCall(app, 'PATCH', `/api/v1/kds/items/${ITEM_A}/bump`, {
       orderId: ORDER_A,

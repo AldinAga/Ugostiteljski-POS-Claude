@@ -278,6 +278,13 @@ export class OrderService {
    * Pošalji stavke u kuhinju (status sent → in_progress na KDS-u).
    * Ako je `itemIds` undefined, šalje sve pending stavke. Ako je prazan niz,
    * ne radi ništa (klijent eksplicitno nije tražio slanje).
+   *
+   * Ovo je i "routing snapshot at dispatch time" tačka iz FAZA 3 §13/§15:
+   * pored `order_items.status = 'sent'` (POS-facing vidljivost), za svaku
+   * poslatu rundu se kreira po jedan `ProductionTicket` po stanici sa
+   * `ProductionTicketItem` redovima čiji su prikazni podaci snapshot-ovani
+   * u tom trenutku — kasnija promena kataloga/rutiranja ne menja već
+   * poslati ticket (vidi docs/superpowers/specs/2026-08-18-production-ticket-model.md).
    */
   async sendItemsToKitchen(orderId: string, itemIds: string[] | undefined, employeeId?: string, expectedRevision?: number) {
     return this.db.transaction(async (tx: any) => {
@@ -316,9 +323,110 @@ export class OrderService {
         await this.recordStatus(tx, orderId, fromStatus, 'sent', employeeId);
       }
 
+      await this.createProductionTickets(tx, { order, orderItemIds: targetIds, employeeId, now });
+
       await this.bumpRevision(orderId, tx, expectedRevision);
       return this.getOrderDetail(orderId, tx);
     });
+  }
+
+  /**
+   * Kreira ProductionTicket/ProductionTicketItem redove za jednu poslatu
+   * rundu (FAZA 3 §16-18: jedan ticket = jedna runda za jednu stanicu).
+   * Stavke bez `kitchenStation` (ili čiji kod ne odgovara nijednoj
+   * konfigurisanoj stanici na lokaciji) se preskaču — "no route available"
+   * (FAZA 3 §82) je van obima ovog slice-a; POS vidljivost stavke
+   * (`order_items.status`) time nije pogođena.
+   */
+  private async createProductionTickets(
+    tx: any,
+    params: { order: any; orderItemIds: string[]; employeeId?: string; now: Date },
+  ): Promise<void> {
+    const { order, orderItemIds, employeeId, now } = params;
+
+    const items = await tx
+      .select()
+      .from(schema.orderItems)
+      .where(inArray(schema.orderItems.id, orderItemIds));
+    const routableItems = items.filter((i: any) => !!i.kitchenStation);
+    if (!routableItems.length) return;
+
+    const modifierRows = await tx
+      .select()
+      .from(schema.orderItemModifiers)
+      .where(inArray(schema.orderItemModifiers.orderItemId, orderItemIds));
+    const modifiersByItem = new Map<string, any[]>();
+    for (const m of modifierRows) {
+      const list = modifiersByItem.get(m.orderItemId) ?? [];
+      list.push({ name: m.name, priceDeltaMinor: m.priceDeltaMinor, quantity: m.quantity });
+      modifiersByItem.set(m.orderItemId, list);
+    }
+
+    let tableDisplayName: string | null = null;
+    if (order.tableId) {
+      const [tableRow] = await tx.select().from(schema.tables).where(eq(schema.tables.id, order.tableId)).limit(1);
+      if (tableRow) tableDisplayName = tableRow.name ?? `Sto ${tableRow.number}`;
+    }
+
+    const byStation = new Map<string, any[]>();
+    for (const item of routableItems) {
+      const list = byStation.get(item.kitchenStation as string) ?? [];
+      list.push(item);
+      byStation.set(item.kitchenStation as string, list);
+    }
+
+    const sourceRoundId = crypto.randomUUID();
+
+    for (const [stationCode, stationItems] of byStation) {
+      const [station] = await tx
+        .select()
+        .from(schema.kitchenStations)
+        .where(and(eq(schema.kitchenStations.code, stationCode), eq(schema.kitchenStations.locationId, order.locationId)))
+        .limit(1);
+      if (!station) continue; // nema konfigurisane rute → van obima ovog slice-a
+
+      const ticketId = crypto.randomUUID();
+      await tx.insert(schema.productionTickets).values({
+        id: ticketId,
+        tenantId: order.tenantId,
+        locationId: order.locationId,
+        stationId: station.id,
+        sourceOrderId: order.id,
+        sourceOrderNumber: order.orderNumber,
+        sourceRoundId,
+        orderTypeSnapshot: order.type,
+        tableId: order.tableId ?? null,
+        tableDisplayNameSnapshot: tableDisplayName,
+        operatorId: employeeId ?? null,
+        status: 'queued',
+        sentAt: now,
+        version: 1,
+        createdAt: now,
+        updatedAt: now,
+      });
+
+      await tx.insert(schema.productionTicketItems).values(
+        stationItems.map((item: any) => ({
+          id: crypto.randomUUID(),
+          productionTicketId: ticketId,
+          sourceOrderItemId: item.id,
+          catalogItemId: item.productId ?? null,
+          nameSnapshot: item.productName,
+          variantNameSnapshot: item.variantName ?? null,
+          quantitySnapshot: item.quantity,
+          modifierSnapshot: modifiersByItem.get(item.id) ?? [],
+          noteSnapshot: item.note ?? null,
+          seatNumberSnapshot: item.seatNumber ?? null,
+          courseSnapshot: item.course ?? 1,
+          displayOrderSnapshot: item.displayOrder ?? 0,
+          status: 'queued',
+          queuedAt: now,
+          version: 1,
+          createdAt: now,
+          updatedAt: now,
+        })),
+      );
+    }
   }
 
   /**
