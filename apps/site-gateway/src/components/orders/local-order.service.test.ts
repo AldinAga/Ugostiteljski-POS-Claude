@@ -262,6 +262,108 @@ describe('LocalOrderService', () => {
     });
   });
 
+  describe('recordPayment', () => {
+    it('writes a local_payments row and an order.payment_recorded.offline outbox row in the same transaction', () => {
+      const service = new LocalOrderService(db, logger);
+      service.createOrder(baseInput({ id: 'order-pay-1' }));
+
+      const result = service.recordPayment('order-pay-1', {
+        id: 'payment-1',
+        amountMinor: 100000,
+        tipMinor: 500,
+        employeeId: 'emp-1',
+      });
+
+      expect(result).not.toBeNull();
+      expect(result!.payment).toMatchObject({
+        id: 'payment-1',
+        local_order_id: 'order-pay-1',
+        tenant_id: 'tenant-1',
+        location_id: 'loc-1',
+        method_type: 'cash',
+        amount_minor: 100000,
+        tip_minor: 500,
+        currency: 'RSD',
+        employee_id: 'emp-1',
+      });
+
+      const outboxRows = db
+        .prepare(`SELECT * FROM outbox WHERE event_type = 'order.payment_recorded.offline' AND aggregate_id = ?`)
+        .all('order-pay-1') as Array<{ payload: string }>;
+      expect(outboxRows).toHaveLength(1);
+      const payload = JSON.parse(outboxRows[0].payload);
+      expect(payload).toMatchObject({
+        clientOrderId: 'order-pay-1',
+        clientPaymentId: 'payment-1',
+        tenantId: 'tenant-1',
+        locationId: 'loc-1',
+        methodType: 'cash',
+        amountMinor: 100000,
+        tipMinor: 500,
+        currency: 'RSD',
+        employeeId: 'emp-1',
+      });
+    });
+
+    it('returns null for an unknown order id (route maps this to 404)', () => {
+      const service = new LocalOrderService(db, logger);
+      expect(service.recordPayment('nope', { amountMinor: 100 })).toBeNull();
+    });
+
+    it('is idempotent: recording with the same payment id twice enqueues only one outbox event and does not duplicate the row', () => {
+      const service = new LocalOrderService(db, logger);
+      service.createOrder(baseInput({ id: 'order-pay-2' }));
+
+      service.recordPayment('order-pay-2', { id: 'payment-x', amountMinor: 100000 });
+      const second = service.recordPayment('order-pay-2', {
+        id: 'payment-x',
+        amountMinor: 999999, // different amount ignored -- first write wins
+      });
+
+      expect(second!.payment.amount_minor).toBe(100000);
+
+      const paymentCount = db
+        .prepare('SELECT COUNT(*) AS c FROM local_payments WHERE id = ?')
+        .get('payment-x') as { c: number };
+      expect(paymentCount.c).toBe(1);
+
+      const outboxCount = db
+        .prepare(`SELECT COUNT(*) AS c FROM outbox WHERE event_type = 'order.payment_recorded.offline' AND aggregate_id = ?`)
+        .get('order-pay-2') as { c: number };
+      expect(outboxCount.c).toBe(1);
+    });
+
+    it('leaves no payment row and no outbox row if the write fails (transactional)', () => {
+      const service = new LocalOrderService(db, logger);
+      service.createOrder(baseInput({ id: 'order-pay-3' }));
+      db.exec('DROP TABLE outbox');
+
+      expect(() =>
+        service.recordPayment('order-pay-3', { id: 'payment-fail', amountMinor: 100000 }),
+      ).toThrow();
+
+      const row = db.prepare('SELECT * FROM local_payments WHERE id = ?').get('payment-fail');
+      expect(row).toBeUndefined();
+    });
+
+    it('defaults currency to the order currency and methodType to cash when omitted', () => {
+      const service = new LocalOrderService(db, logger);
+      service.createOrder(baseInput({ id: 'order-pay-4', currency: 'EUR' }));
+
+      const result = service.recordPayment('order-pay-4', { id: 'payment-4', amountMinor: 500 });
+
+      expect(result!.payment.currency).toBe('EUR');
+      expect(result!.payment.method_type).toBe('cash');
+    });
+
+    it('generates a client payment id when none is supplied', () => {
+      const service = new LocalOrderService(db, logger);
+      service.createOrder(baseInput({ id: 'order-pay-5' }));
+      const result = service.recordPayment('order-pay-5', { amountMinor: 500 });
+      expect(result!.payment.id).toBeTruthy();
+    });
+  });
+
   describe('getById / isSynced', () => {
     it('returns null for an unknown id', () => {
       const service = new LocalOrderService(db, logger);

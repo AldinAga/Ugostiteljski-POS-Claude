@@ -609,3 +609,76 @@ describe('PaymentService.capturePayment transactionality', () => {
     expect(store._table(schema.paymentAllocations)).toHaveLength(0);
   });
 });
+
+// -----------------------------------------------------------------------------
+// PaymentService.capturePayment idempotency on client-generated `id` (Phase 2 offline
+// slice 3 — see docs/superpowers/specs/2026-08-18-offline-order-creation.md "Offline payment
+// capture"). This is the same idempotency shape already proven for OrderService.create /
+// addItem: a redelivered sync event (same client id) must resolve to exactly one real payment
+// and must NOT double-credit the order's paidMinor.
+// -----------------------------------------------------------------------------
+describe('PaymentService.capturePayment idempotency (offline sync)', () => {
+  function seedOrder(store: any, orderId: string) {
+    store._seed(schema.orders, [
+      {
+        id: orderId,
+        tenantId: 't1',
+        locationId: 'l1',
+        status: 'open',
+        currency: 'RSD',
+        totalMinor: 5000,
+        paidMinor: 0,
+        tipMinor: 0,
+        tableId: null,
+      },
+    ]);
+    store._seed(schema.payments, []);
+    store._seed(schema.paymentAllocations, []);
+  }
+
+  it('a repeat capturePayment call with the same client id returns the already-captured payment instead of inserting a second one', async () => {
+    const store = createTransactionalStore();
+    const orderId = 'order-1';
+    seedOrder(store, orderId);
+    const service = new PaymentService(store);
+
+    const first = await service.capturePayment({
+      id: 'client-payment-1',
+      tenantId: 't1',
+      locationId: 'l1',
+      orderId,
+      methodType: 'cash',
+      amountMinor: 1000,
+    });
+    const second = await service.capturePayment({
+      id: 'client-payment-1',
+      tenantId: 't1',
+      locationId: 'l1',
+      orderId,
+      methodType: 'cash',
+      amountMinor: 1000,
+    });
+
+    expect(first.id).toBe('client-payment-1');
+    expect(second.id).toBe('client-payment-1');
+    expect(store._table(schema.payments)).toHaveLength(1);
+
+    // The order must only be credited once, not twice, across the two calls.
+    const [order] = store._table(schema.orders);
+    expect(order.paidMinor).toBe(1000);
+  });
+
+  it('generates a random id when none is supplied, matching pre-existing cloud-direct behavior', async () => {
+    const store = createTransactionalStore();
+    const orderId = 'order-1';
+    seedOrder(store, orderId);
+    const service = new PaymentService(store);
+
+    const result = await service.capturePayment({
+      tenantId: 't1', locationId: 'l1', orderId, methodType: 'cash', amountMinor: 1000,
+    });
+
+    expect(result.id).toBeTruthy();
+    expect(store._table(schema.payments)).toHaveLength(1);
+  });
+});

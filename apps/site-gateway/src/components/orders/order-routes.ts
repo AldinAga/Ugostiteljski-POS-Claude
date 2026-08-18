@@ -1,15 +1,23 @@
 import type { FastifyInstance } from 'fastify';
 import type { Logger } from '../../core/logger.js';
-import type { LocalOrderRow, LocalOrderItemRow, LocalOrderService } from './local-order.service.js';
+import type {
+  LocalOrderRow,
+  LocalOrderItemRow,
+  LocalPaymentRow,
+  LocalOrderService,
+} from './local-order.service.js';
 
 /**
- * Local-first order CREATE + add-item + send-to-kitchen (Phase 2 offline-POS slices 1-2; see
- * docs/superpowers/specs/2026-08-18-offline-order-creation.md). Payment / cash-shifts / catalog
- * cache stay cloud-direct (see the design doc's "Deferred" section).
+ * Local-first order CREATE + add-item + send-to-kitchen + payment capture (Phase 2 offline-POS
+ * slices 1-3; see docs/superpowers/specs/2026-08-18-offline-order-creation.md). Cash-shifts /
+ * catalog cache stay cloud-direct (see the design doc's "Deferred" section). Payment capture is
+ * CASH ONLY offline -- card/terminal payments genuinely require a live connection and are
+ * rejected here with 400 rather than pretending to work.
  *
  *   POST /orders                          create an order locally (local_orders + outbox, one tx)
  *   POST /orders/:localOrderId/items      add an item locally (local_order_items + outbox, one tx)
  *   POST /orders/:localOrderId/send-to-kitchen  mark pending local items sent (+ outbox, one tx)
+ *   POST /orders/:localOrderId/payments   record a cash payment locally (local_payments + outbox, one tx)
  *   GET  /orders/:id/local                 local order + sync status (debugging/POS-local use only --
  *                                          NOT a substitute for cloud-api's authoritative GET /orders/:id)
  */
@@ -142,6 +150,59 @@ export function registerOrderRoutes(
       return reply.status(500).send({ error: 'Failed to send order to kitchen' });
     }
   });
+
+  gateway.post('/orders/:localOrderId/payments', async (request, reply) => {
+    const { localOrderId } = request.params as { localOrderId: string };
+    const body = request.body as {
+      id?: string;
+      methodType?: string;
+      amountMinor?: number;
+      tipMinor?: number;
+      currency?: string;
+      reference?: string;
+      employeeId?: string;
+      cashSessionId?: string;
+    };
+
+    if (!Number.isInteger(body?.amountMinor) || (body.amountMinor as number) <= 0) {
+      return reply.status(400).send({ error: 'amountMinor must be a positive integer' });
+    }
+    if (body.tipMinor !== undefined && (!Number.isInteger(body.tipMinor) || body.tipMinor < 0)) {
+      return reply.status(400).send({ error: 'tipMinor must be a non-negative integer' });
+    }
+    // Offline recording is CASH ONLY -- card/terminal payments genuinely require a live
+    // connection to a card terminal / payment gateway, which the whole point of this route is
+    // to work without. Reject rather than silently accepting and pretending it captured a card
+    // payment (see schema.sql's comment on local_payments and the design doc's scope note).
+    const methodType = body.methodType ?? 'cash';
+    if (methodType !== 'cash') {
+      return reply
+        .status(400)
+        .send({ error: `Offline payment recording only supports 'cash' (got '${methodType}')` });
+    }
+
+    try {
+      const result = localOrderService.recordPayment(localOrderId, {
+        id: body.id,
+        methodType,
+        amountMinor: body.amountMinor as number,
+        tipMinor: body.tipMinor,
+        currency: body.currency,
+        reference: body.reference,
+        employeeId: body.employeeId,
+        cashSessionId: body.cashSessionId,
+      });
+
+      if (!result) {
+        return reply.status(404).send({ error: 'Order not found' });
+      }
+
+      return reply.status(201).send(toPaymentResponse(localOrderService, result.order, result.payment));
+    } catch (error) {
+      logger.error({ err: error }, 'Failed to record local payment');
+      return reply.status(500).send({ error: 'Failed to record payment' });
+    }
+  });
 }
 
 /**
@@ -177,6 +238,37 @@ function toOrderResponse(
       status: item.status,
     })),
     localSequence: order.local_sequence,
+    synced: localOrderService.isSynced(order.id),
+  };
+}
+
+/**
+ * Shapes a local order + a just-recorded local payment into a cloud-api Payment-like response
+ * shape (see apps/cloud-api/src/modules/payments/payment.service.ts's `findPayment`) closely
+ * enough for pos-web's PaymentPage to consume unchanged. `status` is always `'captured'` --
+ * offline recording only ever writes a completed cash payment, never a pending/failed one (see
+ * schema.sql's comment on local_payments for why card is out of scope entirely rather than
+ * modeled as a "pending" state here). `synced` mirrors the order-response contract's own field:
+ * false until this payment's `order.payment_recorded.offline` outbox event has been delivered
+ * to cloud-api.
+ */
+function toPaymentResponse(
+  localOrderService: LocalOrderService,
+  order: LocalOrderRow,
+  payment: LocalPaymentRow,
+) {
+  return {
+    id: payment.id,
+    orderId: order.id,
+    methodType: payment.method_type,
+    status: 'captured',
+    amountMinor: payment.amount_minor,
+    tipMinor: payment.tip_minor,
+    currency: payment.currency,
+    reference: payment.reference,
+    employeeId: payment.employee_id,
+    cashSessionId: payment.cash_session_id,
+    createdAt: payment.created_at,
     synced: localOrderService.isSynced(order.id),
   };
 }

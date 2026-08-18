@@ -69,6 +69,44 @@ export interface LocalOrderWithItems {
   items: LocalOrderItemRow[];
 }
 
+export interface LocalPaymentRow {
+  id: string;
+  local_order_id: string;
+  tenant_id: string;
+  location_id: string;
+  method_type: string;
+  amount_minor: number;
+  tip_minor: number;
+  currency: string;
+  reference: string | null;
+  employee_id: string | null;
+  cash_session_id: string | null;
+  created_at: string;
+}
+
+export interface RecordLocalPaymentInput {
+  /** Client-generated durable id (see class doc). Generated here if the caller omits it. */
+  id?: string;
+  /**
+   * Offline payment recording is CASH ONLY (see schema.sql's comment on local_payments) --
+   * card/terminal payments genuinely require a live card-terminal/gateway connection, so this
+   * field only ever validates as 'cash' at the route (order-routes.ts rejects anything else
+   * with 400 before this method is ever called). Defaults to 'cash' when omitted.
+   */
+  methodType?: string;
+  amountMinor: number;
+  tipMinor?: number;
+  currency?: string;
+  reference?: string;
+  employeeId?: string;
+  cashSessionId?: string;
+}
+
+export interface LocalOrderWithPayment {
+  order: LocalOrderRow;
+  payment: LocalPaymentRow;
+}
+
 /**
  * LocalOrderService -- local-first order CREATE for the Site Gateway (first slice of the
  * offline-POS architecture; see docs/superpowers/specs/2026-08-18-offline-order-creation.md).
@@ -94,7 +132,14 @@ export interface LocalOrderWithItems {
  * `createOrder`: idempotent-insert-then-outbox-row in one transaction, and both no-op cleanly
  * (return existing state, no duplicate outbox row) on a retried call with the same ids.
  *
- * Payments, cash shifts, and catalog cache remain cloud-direct (still deferred, see the doc).
+ * As of slice 3 (offline payment capture — see the design doc's "Offline payment capture"
+ * section), `recordPayment` extends this same class for the same reason `addItem`/
+ * `sendToKitchen` did: same aggregate, same idempotent-insert-then-outbox-row shape. Offline
+ * payment recording is CASH ONLY -- card/terminal payments genuinely need a live connection to
+ * a card terminal / payment gateway and are rejected by the route (see order-routes.ts) rather
+ * than pretending to work offline.
+ *
+ * Cash shifts and catalog cache remain cloud-direct (still deferred, see the doc).
  */
 export class LocalOrderService {
   private readonly db: Database.Database;
@@ -333,6 +378,112 @@ export class LocalOrderService {
       'Items sent to kitchen locally (pending cloud sync)',
     );
     return { order: this.getById(orderId)!, items: this.getItems(orderId) };
+  }
+
+  /**
+   * Records a cash payment against a (possibly still-unsynced) local order. Mirrors
+   * `createOrder`/`addItem`'s shape exactly: one transaction writes the `local_payments` row
+   * and the `order.payment_recorded.offline` outbox row together, so a cashier can close a
+   * cash sale while WAN is down and the write survives a Gateway restart.
+   *
+   * `tenantId`/`locationId` are read from the parent local order row rather than the caller --
+   * the Gateway already knows them from `createOrder`, so there's no need to trust (or
+   * validate) a second copy from the POS on every payment.
+   *
+   * Idempotency: `id` is the client-generated UUID that becomes the real cloud-api
+   * `payments.id` once synced (see cloud-api's SyncService.applyOrderPaymentRecordedOffline and
+   * PaymentService.capturePayment's optional `id`) -- a retried POST with the same id is a
+   * no-op here, same as `addItem`.
+   *
+   * Returns `null` if `orderId` does not refer to a known local order (the route maps this to
+   * a 404).
+   */
+  recordPayment(orderId: string, input: RecordLocalPaymentInput): LocalOrderWithPayment | null {
+    const order = this.getById(orderId);
+    if (!order) return null;
+
+    const id = input.id ?? randomUUID();
+    const existingPayment = this.getPaymentById(id);
+    if (existingPayment) {
+      this.logger.info(
+        { orderId, paymentId: id },
+        'Local payment already exists for this id (idempotent record); returning existing state',
+      );
+      return { order, payment: existingPayment };
+    }
+
+    const methodType = input.methodType ?? 'cash';
+    const tipMinor = input.tipMinor ?? 0;
+    const currency = input.currency ?? order.currency;
+
+    const outboxPayload = {
+      clientOrderId: orderId,
+      clientPaymentId: id,
+      tenantId: order.tenant_id,
+      locationId: order.location_id,
+      methodType,
+      amountMinor: input.amountMinor,
+      tipMinor,
+      currency,
+      reference: input.reference ?? null,
+      employeeId: input.employeeId ?? null,
+      cashSessionId: input.cashSessionId ?? null,
+    };
+
+    const runInTransaction = this.db.transaction(() => {
+      this.db
+        .prepare(
+          `INSERT INTO local_payments (
+             id, local_order_id, tenant_id, location_id, method_type, amount_minor,
+             tip_minor, currency, reference, employee_id, cash_session_id
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          id,
+          orderId,
+          order.tenant_id,
+          order.location_id,
+          methodType,
+          input.amountMinor,
+          tipMinor,
+          currency,
+          input.reference ?? null,
+          input.employeeId ?? null,
+          input.cashSessionId ?? null,
+        );
+
+      this.db
+        .prepare(
+          `INSERT INTO outbox (id, aggregate_type, aggregate_id, event_type, payload)
+           VALUES (?, 'order', ?, 'order.payment_recorded.offline', ?)`,
+        )
+        .run(randomUUID(), orderId, JSON.stringify(outboxPayload));
+
+      this.db.prepare(`UPDATE local_orders SET updated_at = datetime('now') WHERE id = ?`).run(orderId);
+    });
+
+    runInTransaction();
+
+    const payment = this.getPaymentById(id);
+    if (!payment) throw new Error('Failed to read back local payment after record');
+    this.logger.info(
+      { orderId, paymentId: id, amountMinor: input.amountMinor },
+      'Payment recorded locally (pending cloud sync)',
+    );
+    return { order: this.getById(orderId)!, payment };
+  }
+
+  getPayments(orderId: string): LocalPaymentRow[] {
+    return this.db
+      .prepare('SELECT * FROM local_payments WHERE local_order_id = ? ORDER BY created_at ASC')
+      .all(orderId) as LocalPaymentRow[];
+  }
+
+  getPaymentById(id: string): LocalPaymentRow | null {
+    const row = this.db.prepare('SELECT * FROM local_payments WHERE id = ?').get(id) as
+      | LocalPaymentRow
+      | undefined;
+    return row ?? null;
   }
 
   getItems(orderId: string): LocalOrderItemRow[] {

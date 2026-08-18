@@ -2,6 +2,7 @@ import { BadRequestException, Inject, Injectable, Logger } from '@nestjs/common'
 import * as schema from '../../database/schema';
 import { SyncEventDto } from './sync.dto';
 import { OrderService } from '../orders/order.service';
+import { PaymentService } from '../payments/payment.service';
 
 export interface SyncIngestResult {
   status: 'accepted' | 'duplicate';
@@ -47,6 +48,24 @@ interface OrderSentToKitchenOfflinePayload {
   employeeId?: string | null;
 }
 
+/** Shape of the payload sent for `order.payment_recorded.offline` events (see Site Gateway's
+ * LocalOrderService.recordPayment). Offline recording is CASH ONLY — see that method's doc
+ * comment and schema.sql's comment on local_payments for why card/terminal payments are
+ * deliberately not modeled here at all. */
+interface OrderPaymentRecordedOfflinePayload {
+  clientOrderId: string;
+  clientPaymentId: string;
+  tenantId?: string;
+  locationId: string;
+  methodType?: string;
+  amountMinor: number;
+  tipMinor?: number;
+  currency?: string;
+  reference?: string | null;
+  employeeId?: string | null;
+  cashSessionId?: string | null;
+}
+
 /**
  * Cloud-side inbox for the Site Gateway's transactional-outbox worker
  * (Phase 0 §22 inbox/dedup, §24 Gateway -> Cloud sync).
@@ -65,6 +84,7 @@ export class SyncService {
   constructor(
     @Inject('DRIZZLE_DB') private db: any,
     private readonly orderService: OrderService,
+    private readonly paymentService: PaymentService,
   ) {}
 
   async ingestEvent(tenantId: string | undefined, dto: SyncEventDto): Promise<SyncIngestResult> {
@@ -126,6 +146,9 @@ export class SyncService {
         break;
       case 'order.sent_to_kitchen.offline':
         await this.applyOrderSentToKitchenOffline(tenantId, dto);
+        break;
+      case 'order.payment_recorded.offline':
+        await this.applyOrderPaymentRecordedOffline(tenantId, dto);
         break;
       default:
         break;
@@ -254,6 +277,56 @@ export class SyncService {
     } catch (error) {
       this.logger.error(
         `Failed to apply order.sent_to_kitchen.offline for clientOrderId=${clientOrderId}: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+      throw error;
+    }
+  }
+
+  /**
+   * Records a cash payment that was captured locally on the Site Gateway while WAN was
+   * unavailable (Phase 2 offline slice 3 — see docs/superpowers/specs/2026-08-18-offline-order-
+   * creation.md "Offline payment capture"). Delegates entirely to PaymentService.capturePayment,
+   * which is itself idempotent on `clientPaymentId` (mirrors OrderService.create's own `id`
+   * pattern) — a redelivery of this event is a clean no-op instead of double-capturing the
+   * payment or double-crediting the order's `paidMinor`.
+   *
+   * Offline recording is CASH ONLY (see LocalOrderService.recordPayment's doc comment) — this
+   * handler does not special-case `methodType` because the Gateway route already rejects
+   * anything other than 'cash' before the event is ever written to the outbox; it is passed
+   * through as received rather than hardcoded here, so a future extension does not require
+   * touching this dispatch method.
+   *
+   * Ordering safety: same reasoning as applyOrderItemAddedOffline's doc comment (not repeated
+   * in full here) — `orderId` must already exist as a real `orders` row (from an earlier
+   * `order.created.offline` event) for `ensureOrder` inside `capturePayment` to succeed. A
+   * NotFoundException is deliberately not caught here, so the event is retried by the Gateway's
+   * outbox worker until the order it depends on has landed, instead of being lost or silently
+   * dropped.
+   */
+  private async applyOrderPaymentRecordedOffline(tenantId: string, dto: SyncEventDto): Promise<void> {
+    const payload = dto.payload as unknown as OrderPaymentRecordedOfflinePayload;
+    const clientOrderId = payload.clientOrderId ?? dto.aggregateId;
+    const clientPaymentId = payload.clientPaymentId;
+
+    try {
+      await this.paymentService.capturePayment({
+        id: clientPaymentId,
+        tenantId: payload.tenantId ?? tenantId,
+        locationId: payload.locationId,
+        orderId: clientOrderId,
+        methodType: payload.methodType ?? 'cash',
+        amountMinor: payload.amountMinor,
+        tipMinor: payload.tipMinor,
+        currency: payload.currency,
+        reference: payload.reference ?? undefined,
+        employeeId: payload.employeeId ?? undefined,
+        cashSessionId: payload.cashSessionId ?? undefined,
+      });
+    } catch (error) {
+      this.logger.error(
+        `Failed to apply order.payment_recorded.offline for clientOrderId=${clientOrderId} clientPaymentId=${clientPaymentId}: ${
           error instanceof Error ? error.message : String(error)
         }`,
       );

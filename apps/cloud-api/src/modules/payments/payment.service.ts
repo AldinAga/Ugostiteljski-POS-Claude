@@ -54,6 +54,15 @@ export class PaymentService {
   }
 
   async capturePayment(data: {
+    /**
+     * Optional client-generated durable id (Phase 2 offline slice — Site Gateway's local-first
+     * payment capture, see docs/superpowers/specs/2026-08-18-offline-order-creation.md "Offline
+     * payment capture"). When set, `capturePayment` is idempotent on this id: a retried call
+     * (e.g. a redelivered `order.payment_recorded.offline` sync event) returns the
+     * already-captured payment instead of inserting a second one. When omitted, behaves exactly
+     * as before (cloud-direct payment capture from pos-web) with a server-generated random id.
+     */
+    id?: string;
     tenantId: string;
     locationId: string;
     orderId: string;
@@ -67,13 +76,17 @@ export class PaymentService {
     cashSessionId?: string;
     allocations?: Array<{ orderItemId?: string; amountMinor: number }>;
   }) {
+    if (data.id) {
+      const [existing] = await this.db.select().from(schema.payments).where(eq(schema.payments.id, data.id)).limit(1);
+      if (existing) return this.findPayment(existing.id);
+    }
     if (data.amountMinor <= 0) throw new BadRequestException('Iznos plaćanja mora biti veći od nule');
     const order = await this.ensureOrder(data.orderId);
     const now = new Date();
 
     const paymentId = await this.db.transaction(async (tx: any) => {
       const [payment] = await tx.insert(schema.payments).values({
-        id: crypto.randomUUID(),
+        id: data.id ?? crypto.randomUUID(),
         tenantId: data.tenantId,
         locationId: data.locationId,
         orderId: data.orderId,

@@ -20,9 +20,16 @@ function makeOrderService(
   } as any;
 }
 
+function makePaymentService(overrides: Partial<{ capturePayment: jest.Mock }> = {}) {
+  return {
+    capturePayment: overrides.capturePayment ?? jest.fn().mockResolvedValue({ id: 'payment-1', status: 'captured' }),
+  } as any;
+}
+
 describe('SyncService', () => {
   let db: any;
   let orderService: ReturnType<typeof makeOrderService>;
+  let paymentService: ReturnType<typeof makePaymentService>;
   let service: SyncService;
 
   const dto: SyncEventDto = {
@@ -39,7 +46,8 @@ describe('SyncService', () => {
   beforeEach(() => {
     db = { insert: jest.fn() };
     orderService = makeOrderService();
-    service = new SyncService(db, orderService);
+    paymentService = makePaymentService();
+    service = new SyncService(db, orderService, paymentService);
   });
 
   it('accepts a new event on first delivery', async () => {
@@ -127,7 +135,7 @@ describe('SyncService', () => {
         .mockResolvedValueOnce({ id: 'client-order-uuid-1', orderNumber: 1 })
         .mockResolvedValueOnce({ id: 'client-order-uuid-1', orderNumber: 1 });
       orderService = makeOrderService({ create: createMock });
-      service = new SyncService(db, orderService);
+      service = new SyncService(db, orderService, paymentService);
 
       const firstChain = makeInsertChain([{ id: 'row-1' }]);
       db.insert.mockReturnValueOnce({ values: firstChain.values });
@@ -155,7 +163,7 @@ describe('SyncService', () => {
     it('does not record the inbox row (and lets the error surface for retry) when order creation fails', async () => {
       const createMock = jest.fn().mockRejectedValueOnce(new Error('DB blip'));
       orderService = makeOrderService({ create: createMock });
-      service = new SyncService(db, orderService);
+      service = new SyncService(db, orderService, paymentService);
 
       await expect(service.ingestEvent(undefined, orderEventDto)).rejects.toThrow('DB blip');
       expect(db.insert).not.toHaveBeenCalled();
@@ -208,7 +216,7 @@ describe('SyncService', () => {
     it('is idempotent end-to-end: a redelivery applies OrderService.addItem again, which itself de-dupes on the item id', async () => {
       const addItemMock = jest.fn().mockResolvedValue({ id: 'order-1', items: [{ id: 'client-item-uuid-1' }] });
       orderService = makeOrderService({ addItem: addItemMock });
-      service = new SyncService(db, orderService);
+      service = new SyncService(db, orderService, paymentService);
 
       const firstChain = makeInsertChain([{ id: 'row-1' }]);
       db.insert.mockReturnValueOnce({ values: firstChain.values });
@@ -228,7 +236,7 @@ describe('SyncService', () => {
     it('lets a NotFoundException (order not synced yet) surface for retry instead of swallowing the event', async () => {
       const addItemMock = jest.fn().mockRejectedValueOnce(new Error('Narudžba nije pronađena'));
       orderService = makeOrderService({ addItem: addItemMock });
-      service = new SyncService(db, orderService);
+      service = new SyncService(db, orderService, paymentService);
 
       await expect(service.ingestEvent(undefined, itemEventDto)).rejects.toThrow('Narudžba nije pronađena');
       // No inbox row recorded -- the Gateway's outbox worker will retry this event until the
@@ -272,7 +280,7 @@ describe('SyncService', () => {
     it('is idempotent end-to-end: a redelivery re-applies OrderService.sendItemsToKitchen, which is itself safe to re-run', async () => {
       const sendMock = jest.fn().mockResolvedValue({ id: 'order-1', items: [] });
       orderService = makeOrderService({ sendItemsToKitchen: sendMock });
-      service = new SyncService(db, orderService);
+      service = new SyncService(db, orderService, paymentService);
 
       const firstChain = makeInsertChain([{ id: 'row-1' }]);
       db.insert.mockReturnValueOnce({ values: firstChain.values });
@@ -289,9 +297,100 @@ describe('SyncService', () => {
     it('lets a NotFoundException (order not synced yet) surface for retry instead of swallowing the event', async () => {
       const sendMock = jest.fn().mockRejectedValueOnce(new Error('Narudžba nije pronađena'));
       orderService = makeOrderService({ sendItemsToKitchen: sendMock });
-      service = new SyncService(db, orderService);
+      service = new SyncService(db, orderService, paymentService);
 
       await expect(service.ingestEvent(undefined, sentEventDto)).rejects.toThrow('Narudžba nije pronađena');
+      expect(db.insert).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('order.payment_recorded.offline (Phase 2 offline slice 3 — cash only)', () => {
+    const paymentEventDto: SyncEventDto = {
+      eventId: 'outbox-row-payment-1',
+      tenantId: '11111111-1111-4111-8111-111111111111',
+      gatewayId: 'gw-1',
+      aggregateType: 'order',
+      aggregateId: 'client-order-uuid-1',
+      eventType: 'order.payment_recorded.offline',
+      occurredAt: new Date().toISOString(),
+      payload: {
+        clientOrderId: 'client-order-uuid-1',
+        clientPaymentId: 'client-payment-uuid-1',
+        locationId: 'loc-1',
+        methodType: 'cash',
+        amountMinor: 150000,
+        tipMinor: 500,
+        currency: 'RSD',
+        employeeId: 'emp-1',
+      },
+    };
+
+    it('delegates to the real PaymentService.capturePayment with the client-generated payment id, not duplicating capture/order-total logic', async () => {
+      const chain = makeInsertChain([{ id: 'row-1' }]);
+      db.insert.mockReturnValueOnce({ values: chain.values });
+
+      const result = await service.ingestEvent(undefined, paymentEventDto);
+
+      expect(result).toEqual({ status: 'accepted', eventId: paymentEventDto.eventId });
+      expect(paymentService.capturePayment).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: 'client-payment-uuid-1',
+          tenantId: paymentEventDto.tenantId,
+          locationId: 'loc-1',
+          orderId: 'client-order-uuid-1',
+          methodType: 'cash',
+          amountMinor: 150000,
+          tipMinor: 500,
+          currency: 'RSD',
+          employeeId: 'emp-1',
+        }),
+      );
+    });
+
+    it('is idempotent end-to-end: ingesting the same client payment id twice results in exactly one real capture, not two', async () => {
+      // PaymentService.capturePayment is itself idempotent by id (see payment.service.ts) — it
+      // returns the already-captured payment on a repeat call instead of inserting a second
+      // one. Simulate that here.
+      const captureMock = jest
+        .fn()
+        .mockResolvedValueOnce({ id: 'client-payment-uuid-1', status: 'captured' })
+        .mockResolvedValueOnce({ id: 'client-payment-uuid-1', status: 'captured' });
+      paymentService = makePaymentService({ capturePayment: captureMock });
+      service = new SyncService(db, orderService, paymentService);
+
+      const firstChain = makeInsertChain([{ id: 'row-1' }]);
+      db.insert.mockReturnValueOnce({ values: firstChain.values });
+      const first = await service.ingestEvent(undefined, paymentEventDto);
+      expect(first.status).toBe('accepted');
+
+      // Second delivery (e.g. Gateway retried after a timeout even though the first attempt
+      // actually succeeded) — the effect (PaymentService.capturePayment) is applied again, but
+      // since it is itself idempotent by id, exactly one real payment results.
+      const secondChain = makeInsertChain([]); // inbox row already exists -> onConflictDoNothing -> 0 rows
+      db.insert.mockReturnValueOnce({ values: secondChain.values });
+      const second = await service.ingestEvent(undefined, paymentEventDto);
+      expect(second.status).toBe('duplicate');
+
+      expect(captureMock).toHaveBeenCalledTimes(2);
+      expect(captureMock.mock.calls[0][0]).toMatchObject({ id: 'client-payment-uuid-1' });
+      expect(captureMock.mock.calls[1][0]).toMatchObject({ id: 'client-payment-uuid-1' });
+    });
+
+    it('does not record the inbox row (and lets the error surface for retry) when payment capture fails', async () => {
+      const captureMock = jest.fn().mockRejectedValueOnce(new Error('DB blip'));
+      paymentService = makePaymentService({ capturePayment: captureMock });
+      service = new SyncService(db, orderService, paymentService);
+
+      await expect(service.ingestEvent(undefined, paymentEventDto)).rejects.toThrow('DB blip');
+      expect(db.insert).not.toHaveBeenCalled();
+    });
+
+    it('lets a NotFoundException (order not synced yet) surface for retry instead of swallowing the event', async () => {
+      const captureMock = jest.fn().mockRejectedValueOnce(new Error('Narudžba nije pronađena'));
+      paymentService = makePaymentService({ capturePayment: captureMock });
+      service = new SyncService(db, orderService, paymentService);
+
+      await expect(service.ingestEvent(undefined, paymentEventDto)).rejects.toThrow('Narudžba nije pronađena');
       expect(db.insert).not.toHaveBeenCalled();
     });
   });

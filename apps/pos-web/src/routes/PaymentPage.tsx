@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { NumericKeypad, TouchButton } from '@/components'
-import { apiClient } from '@/api/client'
+import { gatewayClient } from '@/api/gatewayClient'
 import { config } from '@/utils/config'
 import { extractErrorMessage } from '@/utils/errors'
 import { newIdempotencyKey } from '@/utils/idempotency'
@@ -151,19 +151,23 @@ export function PaymentPage() {
     setPrintStatus(null)
     setFiscalBlocked(false)
     try {
-      await apiClient.post(
-        '/payments',
-        {
-          tenantId: config.tenant.defaultTenantId,
-          locationId,
-          orderId,
-          methodType: 'cash',
-          amountMinor: totalMinor,
-          currency,
-          employeeId: user.id,
-        },
-        { headers: { 'Idempotency-Key': newIdempotencyKey() } },
-      )
+      // Cash payment capture goes through the Site Gateway (offline slice 3 — see
+      // docs/superpowers/specs/2026-08-18-offline-order-creation.md "Offline payment capture"),
+      // the same local-first pattern already used by ensureOrder/addProduct/sendToKitchen in
+      // cart.ts: the gateway writes a local_payments row + an outbox event in one transaction
+      // and the existing OutboxWorker delivers it to cloud-api once WAN is back. `id` is a
+      // client-generated UUID -- the durable payment identity, reused verbatim as the real
+      // cloud-api `payments.id` once synced -- so a retried POST (or a redelivered sync event)
+      // is a no-op rather than a double capture. This page only ever submits cash (see the
+      // NumericKeypad UI above), which is exactly the scope offline recording supports; card/
+      // terminal payments would need a live connection and are deliberately not handled here.
+      await gatewayClient.post(`/orders/${orderId}/payments`, {
+        id: newIdempotencyKey(),
+        methodType: 'cash',
+        amountMinor: totalMinor,
+        currency,
+        employeeId: user.id,
+      })
     } catch (err) {
       setError(extractErrorMessage(err, 'Naplata nije uspela. Pokušajte ponovo.'))
       setIsSubmitting(false)

@@ -1,8 +1,11 @@
-# Offline Order Creation — Slice 1 of the Offline-POS Architecture
+# Offline Order Creation — Slices 1-3 of the Offline-POS Architecture
 
-**Date:** 2026-08-18
-**Status:** Implemented (this slice only — see "Deferred" below)
-**Scope:** Local-first order CREATE, end to end. Nothing else.
+**Date:** 2026-08-18 (slice 1) — updated for slice 2 (add-item/send-to-kitchen) and slice 3
+(cash payment capture)
+**Status:** Slices 1-3 implemented — see §8 ("Deferred") for what's still not covered.
+**Scope:** Local-first order CREATE (slice 1), add-item + send-to-kitchen (slice 2, §8), and
+cash-only payment capture (slice 3, §10). Card payments, cash shifts, and catalog cache remain
+cloud-direct.
 
 ## 1. Problem
 
@@ -198,8 +201,9 @@ This closes a small, honest fraction of the offline-POS gap. Explicitly **not** 
   from being attempted.
   **Still not covered by slice 2:** voiding a locally-added item, editing quantity/notes,
   removing an item before it's sent — `removeItem` in `cart.ts` remains cloud-direct.
-- **Offline payments.** Payment capture is unchanged (cloud-direct); closing a check requires
-  WAN regardless of this slice.
+- ~~**Offline payments.**~~ **DONE, CASH ONLY (slice 3).** See §10 below for full scope,
+  including the honest limitation: card/terminal payments are explicitly NOT recorded offline
+  and still require WAN.
 - **Offline catalog cache/sync.** `cart.ts`'s `resolveLocationId()` still calls cloud-api's
   `GET /locations` — if a device has never resolved its location before WAN drops, it cannot
   create even a local order. Once resolved, it's cached in the store for the session.
@@ -227,13 +231,129 @@ This closes a small, honest fraction of the offline-POS gap. Explicitly **not** 
    §8 above. `local_order_items` exists; total recalculation is a simple local sum (no
    tax/discount modeling locally — that stays server-side, same caveat as before for
    `revision`/`status`).
-2. Offline payment capture (cash only first — card/terminal integration is its own project).
-   **This is now the single biggest remaining practical gap**: an order can be opened and built
-   up entirely offline (create + add-item + send-to-kitchen all work now), but it cannot be
-   closed/paid without WAN.
+2. ~~Offline payment capture (cash only first — card/terminal integration is its own
+   project).~~ **Done** — see §10 below.
 3. Offline cash-shift open/close.
 4. Catalog cache on the Gateway so `resolveLocationId`/product lookups survive a cold WAN
    outage.
 5. Gateway-local order list so a second device at the same site can see pending-sync orders.
 6. Offline item void/edit (remove a locally-added item before it syncs) — `cart.ts`'s
    `removeItem` is still cloud-direct as of slice 2.
+
+## 10. Offline payment capture (slice 3) — CASH ONLY
+
+**Scope, stated honestly up front:** this slice makes **cash** payment recording local-first.
+**Card/terminal payments are explicitly out of scope and still require WAN** — a card payment
+genuinely needs a live connection to a card terminal / payment gateway (the whole transaction
+is mediated by that external system), so there is nothing meaningful to "record offline" for
+it. This is not a placeholder to be filled in later with the same pattern; it is a real
+limitation of what offline-first can mean for a card-present transaction. `PaymentPage.tsx` in
+pos-web already only ever submits cash (`methodType: 'cash'`, hardcoded — there is no card UI
+on this screen at all), so this slice's scope matches 1:1 what the POS actually offers today.
+
+**Pattern reused (identical shape to slices 1-2):**
+
+```
+pos-web PaymentPage.tsx
+  ↓ POST /orders/:localOrderId/payments (gatewayClient, NOT apiClient)
+site-gateway: LocalOrderService.recordPayment()
+  ↓ one SQLite transaction
+  ├── INSERT INTO local_payments
+  └── INSERT INTO outbox (event_type = 'order.payment_recorded.offline')
+  ↓
+OutboxWorker (existing, unmodified) — polls, delivers to cloud-api
+  ↓ POST /sync/events (X-Idempotency-Key: outbox.id)
+cloud-api: SyncController → SyncService.applyOrderPaymentRecordedOffline()
+  ↓
+PaymentService.capturePayment({ id: clientPaymentId, ... }) — existing method, extended with an
+optional idempotent `id`, exactly like OrderService.create's own extension in slice 1
+  ↓
+real `payments` row exists in Postgres, order.paidMinor credited, indistinguishable from a
+cloud-direct cash payment
+```
+
+**Site Gateway (`apps/site-gateway`):**
+- `src/database/schema.sql`: new `local_payments` table (schema version bumped 8 → 9 in
+  `migrate.ts` — no `applyAlterSteps` entry needed, since it's a brand-new table picked up by
+  the existing `CREATE TABLE IF NOT EXISTS` pass, same as `local_order_items` at v7→v8).
+  Columns mirror just enough of cloud-api's `payments` shape: `id` (client-generated UUID,
+  reused verbatim as the real `payments.id`), `local_order_id`, `tenant_id`/`location_id`
+  (copied from the parent `local_orders` row at write time, not trusted from the caller),
+  `method_type` (always `'cash'` in practice), `amount_minor`, `tip_minor`, `currency`,
+  `reference`, `employee_id`, `cash_session_id`.
+- `src/components/orders/local-order.service.ts`: `LocalOrderService.recordPayment()` extends
+  the same class as `createOrder`/`addItem`/`sendToKitchen` (same aggregate, same reasoning as
+  slice 2's doc comment for why payments live here rather than a sibling service). Idempotent
+  insert-then-outbox-row in one transaction, identical shape to `addItem`. `tenantId`/
+  `locationId` for the outbox payload are read from the local order row, not re-supplied by the
+  caller.
+- `src/components/orders/order-routes.ts`: new `POST /orders/:localOrderId/payments`. Validates
+  `amountMinor` (positive integer) and, critically, **rejects any `methodType` other than
+  `'cash'` with 400** — this is the enforcement point for the cash-only scope, not a suggestion
+  left to callers.
+
+**Cloud-api (`apps/cloud-api`):**
+- `src/modules/payments/payment.service.ts`: `PaymentService.capturePayment()` gains an
+  optional `id` field, following `OrderService.create`'s exact pattern — if `id` is supplied and
+  a payment with that id already exists, return it unchanged instead of inserting a second one
+  (and, importantly, without crediting `order.paidMinor` a second time). No DB migration was
+  needed: `payments.id` was already `uuid().primaryKey().defaultRandom()`, which accepts an
+  explicitly supplied value from `insert().values({ id: data.id ?? crypto.randomUUID(), ... })`
+  just as well as a generated one.
+- `src/modules/sync/sync.service.ts`: new `order.payment_recorded.offline` event type,
+  `applyOrderPaymentRecordedOffline()` delegates entirely to the existing
+  `PaymentService.capturePayment` (no business logic duplicated). Same ordering-safety
+  reasoning as slice 2's `applyOrderItemAddedOffline`: if the order hasn't synced yet,
+  `capturePayment`'s internal `ensureOrder` throws `NotFoundException`, which is not caught —
+  it propagates so the event is retried by the Gateway's outbox worker instead of being lost.
+- `src/modules/sync/sync.module.ts`: now also imports `PaymentsModule` (alongside the existing
+  `OrdersModule`) so `SyncService` can take `PaymentService` as a constructor dependency.
+- `CapturePaymentDto`/`PaymentController` are **untouched** — the sync path calls
+  `PaymentService.capturePayment()` directly (as `SyncService` already does for
+  `OrderService`), bypassing the HTTP controller/DTO layer entirely, so no public API surface
+  changed.
+
+**pos-web (`apps/pos-web`):**
+- `src/routes/PaymentPage.tsx`: `handlePay()` now calls `gatewayClient.post('/orders/${orderId}/
+  payments', ...)` instead of `apiClient.post('/payments', ...)`, passing a client-generated
+  `id` (via `newIdempotencyKey()`) as the durable payment identity — same pattern as
+  `cart.ts`'s `ensureOrder`/`addProduct`/`sendToKitchen`. Everything downstream of the payment
+  capture call — fiscal issuance (`attemptFiscalIssuance`, unchanged, already gateway-routed)
+  and receipt printing (unchanged, already gateway-routed) — is untouched.
+- **Fiscal fail-closed behavior is preserved exactly.** `fiscal_compliance_mode = 'required'`
+  still blocks checkout the same way regardless of whether the underlying payment capture was
+  cloud-direct or gateway-local — `attemptFiscalIssuance`/`resolveFiscalUiOutcome`/
+  `resolveFiscalUiOutcomeForError` in `fiscalComplianceUi.ts` are completely unmodified by this
+  slice, and their existing test coverage (`fiscalComplianceUi.test.ts`) continues to pass
+  unchanged. The payment-capture step and the fiscal-issuance step were already two separate
+  try/catch blocks in `handlePay` (payment succeeding does not imply fiscal succeeded, by
+  design, from the fiscalization slice) — routing the payment call through the gateway instead
+  of the cloud does not touch that separation.
+
+**Tests:**
+- `apps/site-gateway/src/components/orders/local-order.service.test.ts`: `recordPayment`
+  describe block — happy path (writes `local_payments` + outbox row transactionally),
+  idempotent redelivery (same payment id twice → one row, one outbox event, first write wins),
+  transactional rollback on failure, currency/methodType defaulting, unknown-order 404 mapping.
+- `apps/cloud-api/src/modules/sync/sync.service.spec.ts`: `order.payment_recorded.offline`
+  describe block — delegates to `PaymentService.capturePayment` with the client id, end-to-end
+  idempotent redelivery (exactly one real capture across two deliveries), does not record the
+  inbox row on capture failure, propagates `NotFoundException` for retry when the order hasn't
+  synced yet.
+- `apps/cloud-api/src/modules/payments/payment.service.spec.ts`: new
+  `PaymentService.capturePayment idempotency (offline sync)` describe block, built on the same
+  real snapshot/rollback in-memory transactional store already used by the existing
+  `capturePayment transactionality` tests — proves a repeat call with the same client id returns
+  the existing payment and credits `order.paidMinor` exactly once (not twice), and that omitting
+  `id` still falls back to the pre-existing cloud-direct random-id behavior.
+
+**Still not covered by slice 3:**
+- Card/terminal payments offline — by design, see the scope note above; this is a permanent
+  limitation, not a TODO.
+- Offline cash-shift open/close (`cashSessionId` can be passed through if the caller has one
+  from an earlier cloud-direct open, but there is no local-first shift-open path — see slice 4
+  in the Follow-up list).
+- Partial/split payments and refunds offline — `capturePayment`'s `allocations` field is passed
+  through unmodified but pos-web's `PaymentPage` doesn't currently build split payloads; this
+  slice does not add that UI.
+- Voiding/reversing an offline-recorded payment before it syncs.
