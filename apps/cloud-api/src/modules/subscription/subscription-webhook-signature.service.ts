@@ -94,8 +94,11 @@ export class SubscriptionWebhookSignatureService {
       throw new UnauthorizedException('Webhook timestamp outside allowed tolerance (possible replay)');
     }
 
+    // Concatenate as raw bytes, not `${timestamp}.${body.toString('utf8')}` — round-tripping
+    // rawBody through a UTF-8 string would replace any invalid byte sequence with U+FFFD
+    // before re-encoding, silently hashing different bytes than the sender actually signed.
     const body = rawBody ?? Buffer.alloc(0);
-    const signedPayload = `${timestampHeader}.${body.toString('utf8')}`;
+    const signedPayload = Buffer.concat([Buffer.from(`${timestampHeader}.`, 'utf8'), body]);
     const expectedHex = crypto.createHmac('sha256', this.webhookConfig.secret).update(signedPayload).digest('hex');
 
     if (!this.timingSafeEqualHex(expectedHex, signatureHeader)) {
