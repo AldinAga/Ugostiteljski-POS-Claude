@@ -635,6 +635,30 @@ mechanisms, one per tier — do not conflate them:
 - `docs/runbooks/backup-restore-drill.md` /
   `docs/runbooks/local-recovery-procedure.md` — backup/DR runbooks
   referenced in §6.
+- `docs/runbooks/incident-cloud-api-outage.md` — cloud tier down/degraded:
+  detection via the health/metrics endpoints in §1.2 above, what's still
+  functional at each restaurant while cloud is down, rollback/restart
+  guidance against the Docker image referenced in §5.
+- `docs/runbooks/incident-gateway-offline.md` — the inverse incident: one
+  restaurant's Site Gateway shows `OFFLINE` in the central fleet view while
+  cloud-api itself is healthy. Central/support perspective, using the
+  device heartbeat mechanism (`POST /devices/:id/heartbeat`,
+  `GET /central/health/summary`, `GET /central/devices`).
+- `docs/runbooks/incident-bad-release-rollback.md` — a newly-deployed
+  cloud-api version has a real bug: fast detection via the same
+  metrics/alerting as §1.2/§1.3, and the honest rollback procedure given
+  today's actual deployment mechanism (redeploy the previous image tag —
+  no staged-rollout/canary/blue-green exists yet). References this
+  document's §5 for migration expand/contract discipline rather than
+  duplicating it.
+- `infrastructure/load-testing/` — a k6 load test (`pos-critical-path.js`)
+  exercising employee PIN login → order create → add item → send to
+  kitchen → capture payment against a local, seeded cloud-api instance,
+  plus a README covering how the global/per-endpoint rate limits mentioned
+  in this document interact with it. Written and reviewed but **not
+  executed** in this environment (no live cloud-api/Postgres instance
+  available here) — see that directory's README for exactly what was and
+  wasn't verified.
 - `docs/architecture/system-context.md` — system boundaries.
 - `docs/superpowers/specs/2026-08-17-fiscalization-design.md` — honest
   fiscalization status and design.
