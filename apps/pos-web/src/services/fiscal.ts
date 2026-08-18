@@ -30,6 +30,52 @@ export type PaymentType = 'Cash' | 'Card' | 'WireTransfer' | 'Check' | 'Voucher'
 export type TransactionType = 'Sale' | 'Refund'
 export type InvoiceType = 'Normal' | 'Copy' | 'Advance' | 'Training' | 'Proforma'
 
+/**
+ * `required`  -- fiscalization is legally mandatory at this location; checkout must fail
+ *                closed when fiscal issuance genuinely (terminally) fails.
+ * `optional`  -- default; best-effort, auto-continue banner on failure (today's behavior).
+ * `disabled`  -- fiscalization not used at this location.
+ */
+export type FiscalComplianceMode = 'required' | 'optional' | 'disabled'
+
+export interface FiscalProfile {
+  id: string
+  tenant_id: string
+  location_id: string
+  provider: string
+  base_url: string | null
+  api_key_ref: string | null
+  pfr_type: string
+  business_name: string | null
+  tin: string | null
+  active: number
+  fiscal_compliance_mode: FiscalComplianceMode
+  created_at: string
+  updated_at: string
+}
+
+interface ListFiscalProfilesResponse {
+  profiles: FiscalProfile[]
+}
+
+/**
+ * Fetches the fiscal profile(s) configured for a location and returns the active one's
+ * compliance mode. Defaults to 'optional' (today's behavior, unchanged) whenever no active
+ * profile is configured or the lookup itself fails -- this call must never block or alter
+ * checkout on its own; it only informs how the UI should react to a *later* fiscal failure.
+ */
+export async function getFiscalComplianceMode(tenantId: string, locationId: string): Promise<FiscalComplianceMode> {
+  try {
+    const response = await gatewayClient.get<ListFiscalProfilesResponse>('/fiscal/profiles', {
+      params: { tenantId, locationId },
+    })
+    const active = response.profiles.find((p) => p.active === 1) ?? response.profiles[0]
+    return active?.fiscal_compliance_mode ?? 'optional'
+  } catch {
+    return 'optional'
+  }
+}
+
 export interface IssueFiscalInvoiceItem {
   name: string
   taxLabel: string

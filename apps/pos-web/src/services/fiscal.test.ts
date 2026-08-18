@@ -1,18 +1,21 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const postMock = vi.fn()
+const getMock = vi.fn()
 
 vi.mock('@/api/gatewayClient', () => ({
   gatewayClient: {
     post: (...args: unknown[]) => postMock(...args),
+    get: (...args: unknown[]) => getMock(...args),
   },
 }))
 
-const { issueFiscalInvoice } = await import('./fiscal')
+const { issueFiscalInvoice, getFiscalComplianceMode } = await import('./fiscal')
 
 describe('issueFiscalInvoice', () => {
   beforeEach(() => {
     postMock.mockReset()
+    getMock.mockReset()
   })
 
   it('posts the payload to /fiscal/invoices with money kept in minor units (no client-side division)', async () => {
@@ -111,5 +114,54 @@ describe('issueFiscalInvoice', () => {
 
     expect(document.status).toBe('pending')
     expect(document.invoice_number).toBeNull()
+  })
+})
+
+describe('getFiscalComplianceMode', () => {
+  beforeEach(() => {
+    getMock.mockReset()
+  })
+
+  it('returns the active profile\'s fiscal_compliance_mode', async () => {
+    getMock.mockResolvedValueOnce({
+      profiles: [
+        {
+          id: 'profile-1',
+          tenant_id: 't1',
+          location_id: 'l1',
+          provider: 'http',
+          base_url: 'http://127.0.0.1:9000',
+          api_key_ref: 'FISCAL_PROFILE_profile-1_API_KEY',
+          pfr_type: 'LPFR',
+          business_name: 'Test Bar',
+          tin: '123',
+          active: 1,
+          fiscal_compliance_mode: 'required',
+          created_at: '',
+          updated_at: '',
+        },
+      ],
+    })
+
+    const mode = await getFiscalComplianceMode('t1', 'l1')
+
+    expect(mode).toBe('required')
+    expect(getMock).toHaveBeenCalledWith('/fiscal/profiles', { params: { tenantId: 't1', locationId: 'l1' } })
+  })
+
+  it('defaults to "optional" when no profile is configured', async () => {
+    getMock.mockResolvedValueOnce({ profiles: [] })
+
+    const mode = await getFiscalComplianceMode('t1', 'l1')
+
+    expect(mode).toBe('optional')
+  })
+
+  it('defaults to "optional" when the lookup itself fails (must never block checkout)', async () => {
+    getMock.mockRejectedValueOnce(new Error('network error'))
+
+    const mode = await getFiscalComplianceMode('t1', 'l1')
+
+    expect(mode).toBe('optional')
   })
 })

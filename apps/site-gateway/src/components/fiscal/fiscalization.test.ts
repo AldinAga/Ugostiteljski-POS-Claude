@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { runMigrations } from '../../database/migrate.js';
 import { FiscalizationService, type IssueInput } from './fiscalization.service.js';
 import { FiscalProviderError, type FiscalizationProvider } from './types.js';
+import { HttpFiscalizationProvider } from './http-provider.js';
 
 function makeLogger() {
   return {
@@ -175,6 +176,123 @@ describe('FiscalizationService', () => {
       const after = service.getById(first.id)!;
       expect(after.status).toBe('failed_terminal');
       expect(after.attempt_count).toBe(2);
+    });
+  });
+
+  describe('secret handling: fiscal_profiles never stores a raw API key', () => {
+    it('upsertProfile persists only the api_key_ref (an env var name), never a raw secret value', () => {
+      const service = new FiscalizationService(db, logger);
+      const rawLookingSecret = 'sk_live_totally_a_real_pfr_api_key_1234567890';
+
+      const profile = service.upsertProfile({
+        id: 'profile-http',
+        tenant_id: 't1',
+        location_id: 'l1',
+        provider: 'http',
+        base_url: 'http://127.0.0.1:9000',
+        // Callers are expected to pass a REFERENCE (env var name), not the secret itself.
+        // This test proves the column stores exactly what it's given (a ref string) and that
+        // nothing in the persistence path ever contains what a raw key would look like.
+        api_key_ref: 'FISCAL_PROFILE_profile-http_API_KEY',
+        pfr_type: 'LPFR',
+        business_name: 'Test Bar',
+        tin: '123456789',
+        active: 1,
+        fiscal_compliance_mode: 'optional',
+      });
+
+      expect(profile.api_key_ref).toBe('FISCAL_PROFILE_profile-http_API_KEY');
+
+      // The raw DB row (as SQLite actually stored it) must never contain anything that looks
+      // like the raw secret -- only the ref name. There is no column at all named `api_key`.
+      const rawRow = db.prepare('SELECT * FROM fiscal_profiles WHERE id = ?').get('profile-http') as Record<
+        string,
+        unknown
+      >;
+      expect(rawRow).not.toHaveProperty('api_key');
+      expect(JSON.stringify(rawRow)).not.toContain(rawLookingSecret);
+      expect(rawRow.api_key_ref).toBe('FISCAL_PROFILE_profile-http_API_KEY');
+    });
+
+    it('HttpFiscalizationProvider resolves the real key from process.env at call time, never from the row', async () => {
+      const envVarName = 'FISCAL_TEST_PROFILE_KEY';
+      process.env[envVarName] = 'the-real-secret-value';
+      try {
+        const fetchFn = vi.fn().mockResolvedValue({
+          ok: true,
+          status: 200,
+          json: async () => ({
+            invoiceNumber: 'REAL-1',
+            verificationUrl: 'https://x',
+            verificationQRCode: 'qr',
+            signature: 'sig',
+            taxItems: [],
+            sdcDateTime: new Date().toISOString(),
+            totalAmount: 100,
+          }),
+        });
+        const provider = new HttpFiscalizationProvider({ fetchFn: fetchFn as unknown as typeof fetch });
+
+        const profile = {
+          id: 'p1',
+          tenant_id: 't1',
+          location_id: 'l1',
+          provider: 'http',
+          base_url: 'http://127.0.0.1:9000',
+          api_key_ref: envVarName,
+          pfr_type: 'LPFR',
+          business_name: null,
+          tin: null,
+          active: 1,
+          fiscal_compliance_mode: 'optional' as const,
+          created_at: '',
+          updated_at: '',
+        };
+
+        await provider.issueInvoice(profile, {
+          requestId: 'r1',
+          invoiceType: 'Normal',
+          transactionType: 'Sale',
+          items: [{ name: 'x', labels: ['Đ'], totalAmount: 100, unitPrice: 100, quantity: 1 }],
+          payment: [{ amount: 100, paymentType: 'Cash' }],
+        });
+
+        const [, options] = fetchFn.mock.calls[0] as [string, { headers: Record<string, string> }];
+        expect(options.headers.Authorization).toBe('Bearer the-real-secret-value');
+      } finally {
+        delete process.env[envVarName];
+      }
+    });
+
+    it('HttpFiscalizationProvider fails clearly (non-retryable) when api_key_ref does not resolve to a set env var', async () => {
+      const fetchFn = vi.fn();
+      const provider = new HttpFiscalizationProvider({ fetchFn: fetchFn as unknown as typeof fetch });
+      const profile = {
+        id: 'p1',
+        tenant_id: 't1',
+        location_id: 'l1',
+        provider: 'http',
+        base_url: 'http://127.0.0.1:9000',
+        api_key_ref: 'FISCAL_ENV_VAR_THAT_IS_DEFINITELY_NOT_SET',
+        pfr_type: 'LPFR',
+        business_name: null,
+        tin: null,
+        active: 1,
+        fiscal_compliance_mode: 'optional' as const,
+        created_at: '',
+        updated_at: '',
+      };
+
+      await expect(
+        provider.issueInvoice(profile, {
+          requestId: 'r1',
+          invoiceType: 'Normal',
+          transactionType: 'Sale',
+          items: [{ name: 'x', labels: ['Đ'], totalAmount: 100, unitPrice: 100, quantity: 1 }],
+          payment: [{ amount: 100, paymentType: 'Cash' }],
+        }),
+      ).rejects.toMatchObject({ retryable: false, errorCode: 'PROFILE_INCOMPLETE' });
+      expect(fetchFn).not.toHaveBeenCalled();
     });
   });
 

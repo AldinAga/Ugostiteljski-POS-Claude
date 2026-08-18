@@ -39,9 +39,14 @@ export class HttpFiscalizationProvider implements FiscalizationProvider {
     profile: FiscalProfileRow,
     request: FiscalInvoiceRequest,
   ): Promise<FiscalInvoiceResult> {
-    if (!profile.base_url || !profile.api_key) {
+    // The real API key is never stored in the business DB (Phase 5 spec §49-51) --
+    // fiscal_profiles.api_key_ref only holds the NAME of an environment variable; the raw
+    // value is resolved here, at call time, and never persisted or logged.
+    const apiKey = profile.api_key_ref ? process.env[profile.api_key_ref] : undefined;
+
+    if (!profile.base_url || !apiKey) {
       throw new FiscalProviderError(
-        'Fiscal profile is missing base_url/api_key for the http provider',
+        'Fiscal profile is missing base_url, or api_key_ref does not resolve to a set environment variable, for the http provider',
         false,
         'PROFILE_INCOMPLETE',
       );
@@ -76,7 +81,7 @@ export class HttpFiscalizationProvider implements FiscalizationProvider {
       response = await this.fetchFn(`${profile.base_url}/api/invoices`, {
         method: 'POST',
         headers: {
-          Authorization: `Bearer ${profile.api_key}`,
+          Authorization: `Bearer ${apiKey}`,
           RequestId: request.requestId,
           'Content-Type': 'application/json; charset=UTF-8',
         },

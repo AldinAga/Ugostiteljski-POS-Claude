@@ -77,17 +77,34 @@ export class FiscalProviderError extends Error {
   }
 }
 
+/**
+ * `fiscal_compliance_mode` per Phase 5 spec section 6 (`fiscal_compliance_mode`) / 16 / 86 /
+ * 113 / 147-148: governs what happens when fiscal issuance is unavailable at checkout time.
+ * `required`  -- fiscalization is legally mandatory for this location; checkout must fail
+ *                closed (block payment/order-close) when fiscal issuance genuinely fails.
+ * `optional`  -- default; today's dev-safe behavior (best-effort, auto-continue banner).
+ * `disabled`  -- fiscalization is not used at this location at all.
+ */
+export type FiscalComplianceMode = 'required' | 'optional' | 'disabled';
+
 export interface FiscalProfileRow {
   id: string;
   tenant_id: string;
   location_id: string;
   provider: string; // 'mock' | 'http'
   base_url: string | null;
-  api_key: string | null;
+  /**
+   * A REFERENCE to the real secret, never the secret itself -- per Phase 5 spec §49-51
+   * ("Bez raw secret vrednosti u business bazi"). Concretely: the NAME of an environment
+   * variable (e.g. "FISCAL_PROFILE_<id>_API_KEY") that holds the real API key at runtime.
+   * The literal key value is never written to this SQLite row.
+   */
+  api_key_ref: string | null;
   pfr_type: string;
   business_name: string | null;
   tin: string | null;
   active: number;
+  fiscal_compliance_mode: FiscalComplianceMode;
   created_at: string;
   updated_at: string;
 }

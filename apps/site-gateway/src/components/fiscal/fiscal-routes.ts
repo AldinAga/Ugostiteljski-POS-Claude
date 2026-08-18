@@ -1,15 +1,15 @@
 import type { FastifyInstance } from 'fastify';
 import type { Logger } from '../../core/logger.js';
 import type { FiscalizationService } from './fiscalization.service.js';
-import type { InvoiceType, TransactionType, PaymentType } from './types.js';
+import type { InvoiceType, TransactionType, PaymentType, FiscalComplianceMode } from './types.js';
 
 /**
  * Fiscalization HTTP surface (Phase 5).
  *
  *   POST /fiscal/invoices          issue (or return existing) fiscal document for an order
  *   GET  /fiscal/invoices/:id      document status
- *   GET  /fiscal/profiles          list configured fiscal profiles
- *   POST /fiscal/profiles          register/update a fiscal profile
+ *   GET  /fiscal/profiles          list configured fiscal profiles (includes fiscal_compliance_mode)
+ *   POST /fiscal/profiles          register/update a fiscal profile (accepts apiKeyRef, never a raw key)
  */
 export function registerFiscalRoutes(
   gateway: FastifyInstance,
@@ -79,6 +79,12 @@ export function registerFiscalRoutes(
     return reply.send({ document });
   });
 
+  gateway.get('/fiscal/profiles', async (request, reply) => {
+    const { tenantId, locationId } = request.query as { tenantId?: string; locationId?: string };
+    const profiles = fiscalService.listProfiles(tenantId, locationId);
+    return reply.send({ profiles });
+  });
+
   gateway.post('/fiscal/profiles', async (request, reply) => {
     const body = request.body as {
       id?: string;
@@ -86,18 +92,36 @@ export function registerFiscalRoutes(
       locationId?: string;
       provider?: 'mock' | 'http';
       baseUrl?: string;
-      apiKey?: string;
+      /**
+       * The NAME of an environment variable that holds the real API key -- e.g.
+       * "FISCAL_PROFILE_<id>_API_KEY". This endpoint never accepts or persists the raw key
+       * value itself (Phase 5 spec §49-51 "Bez raw secret vrednosti u business bazi"). The
+       * operator must set that environment variable on the gateway host themselves.
+       */
+      apiKeyRef?: string;
       pfrType?: 'LPFR' | 'VPFR';
       businessName?: string;
       tin?: string;
       active?: boolean;
+      fiscalComplianceMode?: FiscalComplianceMode;
     };
 
     if (!body?.id) {
       return reply.status(400).send({ error: 'id is required' });
     }
-    if (body.provider === 'http' && (!body.baseUrl || !body.apiKey)) {
-      return reply.status(400).send({ error: 'baseUrl and apiKey are required for the http provider' });
+    if (body.provider === 'http' && (!body.baseUrl || !body.apiKeyRef)) {
+      return reply.status(400).send({
+        error:
+          'baseUrl and apiKeyRef are required for the http provider. apiKeyRef must be the name of an ' +
+          'environment variable holding the real key (e.g. "FISCAL_PROFILE_<id>_API_KEY") -- set that ' +
+          'variable on the gateway host yourself; the raw key is never accepted by this endpoint.',
+      });
+    }
+    if (
+      body.fiscalComplianceMode !== undefined &&
+      !['required', 'optional', 'disabled'].includes(body.fiscalComplianceMode)
+    ) {
+      return reply.status(400).send({ error: 'fiscalComplianceMode must be one of required|optional|disabled' });
     }
 
     const profile = fiscalService.upsertProfile({
@@ -106,11 +130,12 @@ export function registerFiscalRoutes(
       location_id: body.locationId ?? '',
       provider: body.provider ?? 'mock',
       base_url: body.baseUrl ?? null,
-      api_key: body.apiKey ?? null,
+      api_key_ref: body.apiKeyRef ?? null,
       pfr_type: body.pfrType ?? 'LPFR',
       business_name: body.businessName ?? null,
       tin: body.tin ?? null,
       active: body.active === false ? 0 : 1,
+      fiscal_compliance_mode: body.fiscalComplianceMode ?? 'optional',
     });
 
     logger.info({ profileId: profile.id, provider: profile.provider }, 'Fiscal profile registered');

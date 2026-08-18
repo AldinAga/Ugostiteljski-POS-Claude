@@ -7,7 +7,9 @@ import { extractErrorMessage } from '@/utils/errors'
 import { newIdempotencyKey } from '@/utils/idempotency'
 import { formatMinor } from '@/utils/money'
 import { useAuthStore, useCartStore } from '@/stores'
-import { issueFiscalInvoice } from '@/services/fiscal'
+import { issueFiscalInvoice, getFiscalComplianceMode, type FiscalComplianceMode } from '@/services/fiscal'
+import { resolveFiscalUiOutcome, resolveFiscalUiOutcomeForError } from '@/services/fiscalComplianceUi'
+import { printReceipt } from '@/services/print'
 
 const MAX_CASH_DIGITS = 9 // caps entry well above any realistic bill total
 const FISCAL_RESULT_AUTO_CONTINUE_MS = 8000 // auto-advance so a busy cashier is never stuck here
@@ -28,6 +30,16 @@ export function PaymentPage() {
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [fiscalResult, setFiscalResult] = useState<FiscalResultBanner | null>(null)
+  const [printStatus, setPrintStatus] = useState<'queued' | 'unavailable' | null>(null)
+  // True only when fiscal_compliance_mode = 'required' at this location AND fiscal issuance
+  // has genuinely (terminally) failed. Payment already succeeded and stays captured — Payment
+  // and Fiscalization remain separate aggregate states — but the UI must make this an
+  // unmistakable compliance problem requiring an explicit manual retry or supervisor action,
+  // never an auto-dismissing banner. See docs/superpowers/specs/2026-08-17-fiscalization-
+  // design.md and Phase 5 spec §6/16/86/113/147-148 (fiscal_compliance_mode).
+  const [fiscalBlocked, setFiscalBlocked] = useState(false)
+  const [isRetryingFiscal, setIsRetryingFiscal] = useState(false)
+  const complianceModeRef = useRef<FiscalComplianceMode>('optional')
   const autoContinueTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   useEffect(() => {
@@ -35,6 +47,20 @@ export function PaymentPage() {
       if (autoContinueTimer.current) clearTimeout(autoContinueTimer.current)
     }
   }, [])
+
+  // Fetch the location's fiscal compliance mode up front so a payment-time fiscal failure can
+  // be judged correctly. Defaults to 'optional' (today's behavior, unchanged) if the lookup
+  // itself fails or no profile is configured — this fetch must never block the payment flow.
+  useEffect(() => {
+    if (!locationId) return
+    let cancelled = false
+    getFiscalComplianceMode(config.tenant.defaultTenantId, locationId).then((mode) => {
+      if (!cancelled) complianceModeRef.current = mode
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [locationId])
 
   const tenderedMinor = digits === '' ? 0 : Number(digits)
   const changeMinor = tenderedMinor - totalMinor
@@ -57,6 +83,63 @@ export function PaymentPage() {
     navigate('/orders', { replace: true })
   }
 
+  /**
+   * Attempts to issue the fiscal invoice for the given order and applies the fail-closed
+   * compliance signal. Returns true when the UI must block (fiscal_compliance_mode = 'required'
+   * and issuance genuinely/terminally failed or the call itself blew up), in which case the
+   * caller must NOT start the auto-continue timer.
+   */
+  async function attemptFiscalIssuance(orderIdArg: string, locationIdArg: string, cashierId: string): Promise<boolean> {
+    const mode = complianceModeRef.current
+    let outcome
+    try {
+      const document = await issueFiscalInvoice({
+        tenantId: config.tenant.defaultTenantId,
+        locationId: locationIdArg,
+        orderId: orderIdArg,
+        totalAmountMinor: totalMinor,
+        items: items.map((item) => ({
+          name: item.productName,
+          // Placeholder: the catalog has no real per-product tax-category
+          // field yet (real Serbian tax-category assignment is done
+          // per-business by the tax admin), so every item gets the same
+          // configurable default label for now.
+          taxLabel: config.fiscal.defaultTaxLabel,
+          totalAmountMinor: item.lineTotalMinor,
+          unitPriceMinor: item.unitPriceMinor,
+          quantity: item.quantity,
+        })),
+        payments: [{ amountMinor: totalMinor, paymentType: 'Cash' }],
+        cashier: cashierId,
+      })
+      outcome = resolveFiscalUiOutcome(mode, document)
+    } catch {
+      outcome = resolveFiscalUiOutcomeForError(mode)
+    }
+
+    setFiscalResult({
+      variant: outcome.kind === 'success' ? 'success' : outcome.kind === 'blocked' ? 'error' : 'warning',
+      message: outcome.message,
+      invoiceNumber: outcome.kind === 'success' ? outcome.invoiceNumber : undefined,
+      verificationUrl: outcome.kind === 'success' ? outcome.verificationUrl : undefined,
+    })
+    setFiscalBlocked(outcome.blocked)
+    return outcome.blocked
+  }
+
+  async function handleRetryFiscal() {
+    if (!user || !orderId || !locationId || isRetryingFiscal) return
+    setIsRetryingFiscal(true)
+    try {
+      const blocked = await attemptFiscalIssuance(orderId, locationId, user.id)
+      if (!blocked) {
+        autoContinueTimer.current = setTimeout(handleContinue, FISCAL_RESULT_AUTO_CONTINUE_MS)
+      }
+    } finally {
+      setIsRetryingFiscal(false)
+    }
+  }
+
   async function handlePay() {
     if (!canPay || !user || !orderId || !locationId) return
     // Disable immediately (isSubmitting flips synchronously before the
@@ -65,6 +148,8 @@ export function PaymentPage() {
     // this covers the UI-level double-click case.
     setIsSubmitting(true)
     setError(null)
+    setPrintStatus(null)
+    setFiscalBlocked(false)
     try {
       await apiClient.post(
         '/payments',
@@ -92,48 +177,41 @@ export function PaymentPage() {
     // used to fire immediately after payment just long enough to show the
     // cashier the invoice number (or a clear "will retry later" notice)
     // before moving on to the next order.
+    const blocked = await attemptFiscalIssuance(orderId, locationId, user.id)
+
+    // Printing is a third independent best-effort side effect, in its own try/catch —
+    // it must never block or roll back the payment (already captured above) or interact
+    // with fiscal issuance (handled above, also independently). The site-gateway print
+    // queue owns retry/backoff asynchronously, so there's nothing to await beyond the
+    // initial enqueue — a lightweight status line is enough, no blocking UI.
     try {
-      const document = await issueFiscalInvoice({
+      await printReceipt({
         tenantId: config.tenant.defaultTenantId,
         locationId,
         orderId,
-        totalAmountMinor: totalMinor,
         items: items.map((item) => ({
           name: item.productName,
-          // Placeholder: the catalog has no real per-product tax-category
-          // field yet (real Serbian tax-category assignment is done
-          // per-business by the tax admin), so every item gets the same
-          // configurable default label for now.
-          taxLabel: config.fiscal.defaultTaxLabel,
-          totalAmountMinor: item.lineTotalMinor,
-          unitPriceMinor: item.unitPriceMinor,
           quantity: item.quantity,
+          unitPriceMinor: item.unitPriceMinor,
+          lineTotalMinor: item.lineTotalMinor,
         })),
-        payments: [{ amountMinor: totalMinor, paymentType: 'Cash' }],
+        totalMinor,
+        currency,
+        tenderedMinor,
+        changeMinor: Math.max(changeMinor, 0),
         cashier: user.id,
+        requestedBy: user.id,
       })
-
-      if (document.status === 'succeeded') {
-        setFiscalResult({
-          variant: 'success',
-          message: 'Fiskalni račun izdat.',
-          invoiceNumber: document.invoice_number,
-          verificationUrl: document.verification_url,
-        })
-      } else {
-        setFiscalResult({
-          variant: 'warning',
-          message: 'Fiskalni račun će biti izdat naknadno.',
-        })
-      }
+      setPrintStatus('queued')
     } catch {
-      setFiscalResult({
-        variant: 'warning',
-        message: 'Fiskalizacija trenutno nije uspela, biće ponovljena automatski. Uplata je uspešno evidentirana.',
-      })
+      setPrintStatus('unavailable')
     }
 
-    autoContinueTimer.current = setTimeout(handleContinue, FISCAL_RESULT_AUTO_CONTINUE_MS)
+    // A REQUIRED-mode terminal fiscal failure must not silently auto-continue — the cashier
+    // has to take an explicit action (manual retry or supervisor override) instead.
+    if (!blocked) {
+      autoContinueTimer.current = setTimeout(handleContinue, FISCAL_RESULT_AUTO_CONTINUE_MS)
+    }
   }
 
   return (
@@ -185,9 +263,35 @@ export function PaymentPage() {
           {fiscalResult.verificationUrl && (
             <div className="fiscal-result__detail">{fiscalResult.verificationUrl}</div>
           )}
-          <TouchButton variant="success" size="xl" fullWidth onClick={handleContinue}>
-            Nastavi
-          </TouchButton>
+          {printStatus === 'queued' && (
+            <div className="fiscal-result__detail">🖶 Račun poslat na štampu</div>
+          )}
+          {printStatus === 'unavailable' && (
+            <div className="fiscal-result__detail">🖶 Štampanje računa trenutno nije dostupno</div>
+          )}
+          {fiscalBlocked ? (
+            // fiscal_compliance_mode = 'required' + terminal fiscal failure: no auto-continue,
+            // no soft-dismiss banner — an explicit action is mandatory (manual retry, or a
+            // supervisor override of the already-captured-but-unfiscalized sale).
+            <div className="fiscal-result__blocked" role="alert">
+              <TouchButton
+                variant="danger"
+                size="xl"
+                fullWidth
+                onClick={handleRetryFiscal}
+                disabled={isRetryingFiscal}
+              >
+                {isRetryingFiscal ? 'Ponovni pokušaj fiskalizacije…' : 'Pokušaj ponovo (fiskalizacija)'}
+              </TouchButton>
+              <TouchButton variant="secondary" size="lg" fullWidth onClick={handleContinue}>
+                Nastavi bez fiskalizacije (supervizor)
+              </TouchButton>
+            </div>
+          ) : (
+            <TouchButton variant="success" size="xl" fullWidth onClick={handleContinue}>
+              Nastavi
+            </TouchButton>
+          )}
         </div>
       ) : (
         <>

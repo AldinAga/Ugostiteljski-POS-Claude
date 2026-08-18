@@ -6,7 +6,7 @@ import type Database from 'better-sqlite3';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const SCHEMA_VERSION = 5;
+const SCHEMA_VERSION = 7;
 
 /**
  * Add a column to an existing table if it isn't already there.
@@ -36,6 +36,36 @@ function applyAlterSteps(db: Database.Database, fromVersion: number): void {
     addColumnIfMissing(db, 'inbox', 'retry_count', 'retry_count INTEGER NOT NULL DEFAULT 0');
     addColumnIfMissing(db, 'inbox', 'last_error', 'last_error TEXT');
   }
+
+  if (fromVersion > 0 && fromVersion < 6 && tableExistsSync(db, 'fiscal_profiles')) {
+    // v5 -> v6: fiscal_profiles.api_key (raw secret) -> api_key_ref (env var name only) --
+    // Phase 5 spec §49-51 "Bez raw secret vrednosti u business bazi" -- plus
+    // fiscal_compliance_mode (§6/16/86/113/147-148) for fail-closed checkout.
+    const columns = db.prepare(`PRAGMA table_info(fiscal_profiles)`).all() as Array<{ name: string }>;
+    const hasOldApiKey = columns.some((c) => c.name === 'api_key');
+    const hasNewApiKeyRef = columns.some((c) => c.name === 'api_key_ref');
+    if (hasOldApiKey && !hasNewApiKeyRef) {
+      // Never carry the old raw value forward -- rename the column shape only, drop the data.
+      // Any pre-existing 'http' profile will need its api_key_ref re-registered explicitly.
+      db.exec(`ALTER TABLE fiscal_profiles RENAME COLUMN api_key TO api_key_ref`);
+      db.exec(`UPDATE fiscal_profiles SET api_key_ref = NULL`);
+    } else {
+      addColumnIfMissing(db, 'fiscal_profiles', 'api_key_ref', 'api_key_ref TEXT');
+    }
+    addColumnIfMissing(
+      db,
+      'fiscal_profiles',
+      'fiscal_compliance_mode',
+      `fiscal_compliance_mode TEXT NOT NULL DEFAULT 'optional'`,
+    );
+  }
+}
+
+function tableExistsSync(db: Database.Database, table: string): boolean {
+  const row = db
+    .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name=?")
+    .get(table);
+  return !!row;
 }
 
 export function runMigrations(db: Database.Database): void {

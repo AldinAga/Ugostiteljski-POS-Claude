@@ -1,0 +1,67 @@
+import type { FiscalComplianceMode, FiscalDocument } from './fiscal'
+
+/**
+ * Pure decision logic for how PaymentPage must react to a fiscal issuance outcome, split out
+ * of the component so the fail-closed-vs-fail-open branching can be unit tested without a DOM
+ * renderer.
+ *
+ * `blocked` reflects Phase 5 spec §6/16/86/113/147-148 (`fiscal_compliance_mode`): only
+ * `required` mode combined with a *genuine* (terminal, or call-level) failure blocks. Anything
+ * still retryable (`pending` / `failed_retryable`) — even under `required` mode — is not a
+ * block, since the gateway's own worker may still fiscalize it. `optional`/`disabled` never
+ * block, matching pre-existing dev-safe behavior.
+ */
+export type FiscalUiOutcome =
+  | { kind: 'success'; message: string; invoiceNumber: string | null; verificationUrl: string | null; blocked: false }
+  | { kind: 'retry-later'; message: string; blocked: false }
+  | { kind: 'blocked'; message: string; blocked: true }
+
+/** A fiscal document is only "genuinely failed" (won't fix itself via background retry) once
+ * it reaches failed_terminal. `pending`/`failed_retryable` are still being retried by the
+ * gateway's worker. */
+export function isFiscalGenuinelyFailed(document: FiscalDocument): boolean {
+  return document.status === 'failed_terminal'
+}
+
+const REQUIRED_TERMINAL_MESSAGE =
+  'Fiskalizacija nije uspela, a fiskalni izlaz je OBAVEZAN za ovu lokaciju. Uplata je evidentirana, ali račun NIJE fiskalizovan — potreban je ručni pokušaj ili intervencija supervizora.'
+
+const REQUIRED_CALL_FAILED_MESSAGE =
+  'Fiskalizacija trenutno nije dostupna, a fiskalni izlaz je OBAVEZAN za ovu lokaciju. Uplata je evidentirana, ali račun NIJE fiskalizovan — potreban je ručni pokušaj ili intervencija supervizora.'
+
+const RETRY_LATER_MESSAGE = 'Fiskalni račun će biti izdat naknadno.'
+
+const CALL_FAILED_RETRY_LATER_MESSAGE =
+  'Fiskalizacija trenutno nije uspela, biće ponovljena automatski. Uplata je uspešno evidentirana.'
+
+/** Outcome when `issueFiscalInvoice` returned a document (the gateway call itself succeeded). */
+export function resolveFiscalUiOutcome(mode: FiscalComplianceMode, document: FiscalDocument): FiscalUiOutcome {
+  if (document.status === 'succeeded') {
+    return {
+      kind: 'success',
+      message: 'Fiskalni račun izdat.',
+      invoiceNumber: document.invoice_number,
+      verificationUrl: document.verification_url,
+      blocked: false,
+    }
+  }
+
+  if (mode === 'required' && isFiscalGenuinelyFailed(document)) {
+    return { kind: 'blocked', message: REQUIRED_TERMINAL_MESSAGE, blocked: true }
+  }
+
+  // optional/disabled mode, or still retryable (pending / failed_retryable) even under
+  // required mode -- today's existing best-effort behavior, unchanged.
+  return { kind: 'retry-later', message: RETRY_LATER_MESSAGE, blocked: false }
+}
+
+/** Outcome when the call to `issueFiscalInvoice` itself threw (network/gateway failure). */
+export function resolveFiscalUiOutcomeForError(mode: FiscalComplianceMode): FiscalUiOutcome {
+  if (mode === 'required') {
+    // We don't know whether the gateway will retry this on its own (the call to the gateway
+    // itself failed), so under REQUIRED mode we can't assume it's safe -- block rather than
+    // silently auto-continuing.
+    return { kind: 'blocked', message: REQUIRED_CALL_FAILED_MESSAGE, blocked: true }
+  }
+  return { kind: 'retry-later', message: CALL_FAILED_RETRY_LATER_MESSAGE, blocked: false }
+}

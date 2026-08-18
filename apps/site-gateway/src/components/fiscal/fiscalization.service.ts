@@ -250,15 +250,22 @@ export class FiscalizationService {
     return row ?? null;
   }
 
+  /**
+   * Persists a fiscal profile. `profile.api_key_ref` must be a REFERENCE (an environment
+   * variable NAME) -- never the raw secret value. The raw key itself is never written to
+   * this SQLite row (Phase 5 spec §49-51); see HttpFiscalizationProvider for how the ref is
+   * resolved to the real value from process.env at call time.
+   */
   upsertProfile(profile: Omit<FiscalProfileRow, 'created_at' | 'updated_at'>): FiscalProfileRow {
     this.db
       .prepare(
-        `INSERT INTO fiscal_profiles (id, tenant_id, location_id, provider, base_url, api_key, pfr_type, business_name, tin, active)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO fiscal_profiles (id, tenant_id, location_id, provider, base_url, api_key_ref, pfr_type, business_name, tin, active, fiscal_compliance_mode)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(id) DO UPDATE SET
-           provider = excluded.provider, base_url = excluded.base_url, api_key = excluded.api_key,
+           provider = excluded.provider, base_url = excluded.base_url, api_key_ref = excluded.api_key_ref,
            pfr_type = excluded.pfr_type, business_name = excluded.business_name, tin = excluded.tin,
-           active = excluded.active, updated_at = datetime('now')`,
+           active = excluded.active, fiscal_compliance_mode = excluded.fiscal_compliance_mode,
+           updated_at = datetime('now')`,
       )
       .run(
         profile.id,
@@ -266,14 +273,24 @@ export class FiscalizationService {
         profile.location_id,
         profile.provider,
         profile.base_url,
-        profile.api_key,
+        profile.api_key_ref,
         profile.pfr_type,
         profile.business_name,
         profile.tin,
         profile.active,
+        profile.fiscal_compliance_mode ?? 'optional',
       );
     const row = this.db.prepare('SELECT * FROM fiscal_profiles WHERE id = ?').get(profile.id) as FiscalProfileRow;
     return row;
+  }
+
+  listProfiles(tenantId?: string, locationId?: string): FiscalProfileRow[] {
+    if (tenantId && locationId) {
+      return this.db
+        .prepare(`SELECT * FROM fiscal_profiles WHERE tenant_id = ? AND location_id = ? ORDER BY created_at ASC`)
+        .all(tenantId, locationId) as FiscalProfileRow[];
+    }
+    return this.db.prepare(`SELECT * FROM fiscal_profiles ORDER BY created_at ASC`).all() as FiscalProfileRow[];
   }
 
   private resolveProvider(profile: FiscalProfileRow): FiscalizationProvider {

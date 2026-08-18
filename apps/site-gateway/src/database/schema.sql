@@ -160,11 +160,17 @@ CREATE TABLE IF NOT EXISTS fiscal_profiles (
   location_id TEXT NOT NULL DEFAULT '',
   provider TEXT NOT NULL DEFAULT 'mock', -- 'mock' | 'http'
   base_url TEXT,
-  api_key TEXT,
+  -- Reference to the real secret (env var NAME), never the raw secret value itself --
+  -- Phase 5 spec §49-51 "Bez raw secret vrednosti u business bazi". Resolved at call time
+  -- via process.env[api_key_ref] by HttpFiscalizationProvider's caller.
+  api_key_ref TEXT,
   pfr_type TEXT NOT NULL DEFAULT 'LPFR', -- 'LPFR' | 'VPFR'
   business_name TEXT,
   tin TEXT,
   active INTEGER NOT NULL DEFAULT 1,
+  -- 'required' | 'optional' | 'disabled' -- Phase 5 spec §6/16/86/113/147-148. Default
+  -- 'optional' keeps existing dev behavior unchanged unless a location explicitly opts in.
+  fiscal_compliance_mode TEXT NOT NULL DEFAULT 'optional',
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
@@ -228,3 +234,37 @@ CREATE TABLE IF NOT EXISTS fiscal_attempts (
 );
 
 CREATE INDEX IF NOT EXISTS idx_fiscal_attempts_document ON fiscal_attempts(fiscal_document_id);
+
+-- Local-first order CREATE (Phase 2 offline-POS slice 1 of N; see
+-- docs/superpowers/specs/2026-08-18-offline-order-creation.md). Only order creation is
+-- local-first as of this slice -- add-item / send-to-kitchen / payment / cash-shifts remain
+-- cloud-direct (deliberately deferred, see the design doc).
+--
+-- `id` is the client-generated UUID (produced by pos-web) -- the durable order identity,
+-- reused verbatim as the real cloud-api `orders.id` once this row's outbox event syncs (see
+-- cloud-api's SyncService.applyOrderCreatedOffline), so no separate id-mapping table is
+-- needed. `local_sequence` is a location+business-day-scoped, gateway-local display number for
+-- staff to reference before sync -- it is NOT a real fiscal/order_number (that is issued by
+-- cloud-api's OrderService.nextOrderNumber only once synced); the two numbering schemes are
+-- deliberately never conflated. Sync status is not stored as a column here (it would need an
+-- extra write path from the domain-agnostic OutboxWorker back into this table) -- instead it is
+-- derived on read by joining `outbox` on (aggregate_type='order', aggregate_id=id).
+CREATE TABLE IF NOT EXISTS local_orders (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  location_id TEXT NOT NULL,
+  table_id TEXT,
+  area_id TEXT,
+  employee_id TEXT,
+  type TEXT NOT NULL DEFAULT 'dine_in',
+  guest_count INTEGER NOT NULL DEFAULT 1,
+  currency TEXT NOT NULL DEFAULT 'RSD',
+  note TEXT,
+  business_date TEXT NOT NULL,
+  local_sequence INTEGER NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_local_orders_location_date ON local_orders(location_id, business_date);
+CREATE INDEX IF NOT EXISTS idx_local_orders_created ON local_orders(created_at);
