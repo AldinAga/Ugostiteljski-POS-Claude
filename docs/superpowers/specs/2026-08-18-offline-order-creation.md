@@ -176,10 +176,28 @@ creates a real order, not two") and in `order.service.ts` itself.
 
 This closes a small, honest fraction of the offline-POS gap. Explicitly **not** built here:
 
-- **Offline add-item / send-to-kitchen.** These still call cloud-api directly. Consequence: an
-  order created locally while WAN is down **cannot have items added to it** until WAN returns —
-  table can be opened, but the tab stays empty until connectivity is back. This is the single
-  biggest practical limitation of shipping CREATE alone; it is the natural next slice.
+- ~~**Offline add-item / send-to-kitchen.**~~ **DONE (slice 2).** `POST
+  /orders/:localOrderId/items` and `POST /orders/:localOrderId/send-to-kitchen` on the Site
+  Gateway now write to a new `local_order_items` table plus an outbox row (`order.item_added.
+  offline`, `order.sent_to_kitchen.offline`) in the same transaction as `local_orders`/
+  `order.created.offline` did in slice 1. `apps/pos-web/src/stores/cart.ts`'s `addProduct` and
+  `sendToKitchen` now call `gatewayClient` instead of `apiClient`, matching `ensureOrder`.
+  Cloud-side, `SyncService` dispatches both new event types to the existing
+  `OrderService.addItem`/`sendItemsToKitchen` (no business logic duplicated), keyed on the same
+  client-generated UUID scheme as slice 1. Both are idempotent on redelivery — `addItem` gained
+  an optional `id` (dedup check before the order-status guard, mirroring `create`'s own pattern),
+  and `sendItemsToKitchen` now only creates production tickets for items that were still
+  `'pending'` at the moment it runs, so a redelivered event can never double-ticket a round. A
+  referenced order that hasn't synced yet (the `order.created.offline` event is still pending)
+  makes `ensureOrder`'s internal lookup throw `NotFoundException`, which is deliberately not
+  caught — it propagates as a non-2xx response, so the Gateway's (unmodified) `OutboxWorker`
+  retries with backoff instead of losing or misapplying the event. See `sync.service.ts`'s
+  `applyOrderItemAddedOffline` doc comment for why this guard is needed even though
+  `OutboxWorker` delivers in `created_at` order — `deliverMessage` swallows its own errors
+  per-message, so one failed early delivery does not stop a later delivery in the same batch
+  from being attempted.
+  **Still not covered by slice 2:** voiding a locally-added item, editing quantity/notes,
+  removing an item before it's sent — `removeItem` in `cart.ts` remains cloud-direct.
 - **Offline payments.** Payment capture is unchanged (cloud-direct); closing a check requires
   WAN regardless of this slice.
 - **Offline catalog cache/sync.** `cart.ts`'s `resolveLocationId()` still calls cloud-api's
@@ -205,9 +223,17 @@ This closes a small, honest fraction of the offline-POS gap. Explicitly **not** 
 
 ## 9. Follow-up slices (not scheduled here)
 
-1. Offline add-item + local order_items table + local total recalculation.
+1. ~~Offline add-item + local order_items table + local total recalculation.~~ **Done** — see
+   §8 above. `local_order_items` exists; total recalculation is a simple local sum (no
+   tax/discount modeling locally — that stays server-side, same caveat as before for
+   `revision`/`status`).
 2. Offline payment capture (cash only first — card/terminal integration is its own project).
+   **This is now the single biggest remaining practical gap**: an order can be opened and built
+   up entirely offline (create + add-item + send-to-kitchen all work now), but it cannot be
+   closed/paid without WAN.
 3. Offline cash-shift open/close.
 4. Catalog cache on the Gateway so `resolveLocationId`/product lookups survive a cold WAN
    outage.
 5. Gateway-local order list so a second device at the same site can see pending-sync orders.
+6. Offline item void/edit (remove a locally-added item before it syncs) — `cart.ts`'s
+   `removeItem` is still cloud-direct as of slice 2.

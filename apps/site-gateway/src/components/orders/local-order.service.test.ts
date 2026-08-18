@@ -117,6 +117,151 @@ describe('LocalOrderService', () => {
     });
   });
 
+  describe('addItem', () => {
+    it('writes a local_order_items row and an order.item_added.offline outbox row in the same transaction', () => {
+      const service = new LocalOrderService(db, logger);
+      service.createOrder(baseInput({ id: 'order-1' }));
+
+      const result = service.addItem('order-1', {
+        id: 'item-1',
+        productId: 'prod-1',
+        productName: 'Espresso',
+        quantity: 2,
+        unitPriceMinor: 25000,
+        kitchenStation: 'bar',
+        employeeId: 'emp-1',
+      });
+
+      expect(result).not.toBeNull();
+      expect(result!.items).toHaveLength(1);
+      expect(result!.items[0]).toMatchObject({
+        id: 'item-1',
+        local_order_id: 'order-1',
+        product_id: 'prod-1',
+        product_name: 'Espresso',
+        quantity: 2,
+        unit_price_minor: 25000,
+        line_total_minor: 50000,
+        status: 'pending',
+        kitchen_station: 'bar',
+      });
+
+      const outboxRows = db
+        .prepare(`SELECT * FROM outbox WHERE event_type = 'order.item_added.offline' AND aggregate_id = ?`)
+        .all('order-1') as Array<{ payload: string }>;
+      expect(outboxRows).toHaveLength(1);
+      const payload = JSON.parse(outboxRows[0].payload);
+      expect(payload).toMatchObject({
+        clientOrderId: 'order-1',
+        clientItemId: 'item-1',
+        productId: 'prod-1',
+        productName: 'Espresso',
+        quantity: 2,
+        unitPriceMinor: 25000,
+        kitchenStation: 'bar',
+        employeeId: 'emp-1',
+      });
+    });
+
+    it('returns null for an unknown order id (route maps this to 404)', () => {
+      const service = new LocalOrderService(db, logger);
+      const result = service.addItem('nope', { productName: 'Espresso', quantity: 1, unitPriceMinor: 25000 });
+      expect(result).toBeNull();
+    });
+
+    it('is idempotent: adding the same item id twice enqueues only one outbox event and does not duplicate the row', () => {
+      const service = new LocalOrderService(db, logger);
+      service.createOrder(baseInput({ id: 'order-2' }));
+
+      service.addItem('order-2', { id: 'item-x', productName: 'Espresso', quantity: 1, unitPriceMinor: 25000 });
+      const second = service.addItem('order-2', {
+        id: 'item-x',
+        productName: 'Espresso (different name ignored)',
+        quantity: 5,
+        unitPriceMinor: 99,
+      });
+
+      expect(second!.items).toHaveLength(1);
+      expect(second!.items[0].quantity).toBe(1); // first write wins, second is a no-op
+
+      const outboxCount = db
+        .prepare(`SELECT COUNT(*) AS c FROM outbox WHERE event_type = 'order.item_added.offline' AND aggregate_id = ?`)
+        .get('order-2') as { c: number };
+      expect(outboxCount.c).toBe(1);
+    });
+
+    it('leaves no item row and no outbox row if the write fails (transactional)', () => {
+      const service = new LocalOrderService(db, logger);
+      service.createOrder(baseInput({ id: 'order-3' }));
+      db.exec('DROP TABLE outbox');
+
+      expect(() =>
+        service.addItem('order-3', { id: 'item-fail', productName: 'Espresso', quantity: 1, unitPriceMinor: 25000 }),
+      ).toThrow();
+
+      const row = db.prepare('SELECT * FROM local_order_items WHERE id = ?').get('item-fail');
+      expect(row).toBeUndefined();
+    });
+  });
+
+  describe('sendToKitchen', () => {
+    it('marks pending items sent and writes an order.sent_to_kitchen.offline outbox row with the pending item ids', () => {
+      const service = new LocalOrderService(db, logger);
+      service.createOrder(baseInput({ id: 'order-4' }));
+      service.addItem('order-4', { id: 'item-1', productName: 'Espresso', quantity: 1, unitPriceMinor: 25000 });
+      service.addItem('order-4', { id: 'item-2', productName: 'Tea', quantity: 1, unitPriceMinor: 15000 });
+
+      const result = service.sendToKitchen('order-4', { employeeId: 'emp-1' });
+
+      expect(result).not.toBeNull();
+      expect(result!.items.every((i) => i.status === 'sent')).toBe(true);
+
+      const outboxRows = db
+        .prepare(`SELECT * FROM outbox WHERE event_type = 'order.sent_to_kitchen.offline' AND aggregate_id = ?`)
+        .all('order-4') as Array<{ payload: string }>;
+      expect(outboxRows).toHaveLength(1);
+      const payload = JSON.parse(outboxRows[0].payload);
+      expect(payload.clientOrderId).toBe('order-4');
+      expect(payload.employeeId).toBe('emp-1');
+      expect(new Set(payload.itemIds)).toEqual(new Set(['item-1', 'item-2']));
+    });
+
+    it('returns null for an unknown order id', () => {
+      const service = new LocalOrderService(db, logger);
+      expect(service.sendToKitchen('nope', {})).toBeNull();
+    });
+
+    it('is a no-op (no outbox row) when nothing is pending', () => {
+      const service = new LocalOrderService(db, logger);
+      service.createOrder(baseInput({ id: 'order-5' }));
+
+      const result = service.sendToKitchen('order-5', {});
+      expect(result).toEqual({ order: expect.objectContaining({ id: 'order-5' }), items: [] });
+
+      const outboxCount = db
+        .prepare(`SELECT COUNT(*) AS c FROM outbox WHERE event_type = 'order.sent_to_kitchen.offline' AND aggregate_id = ?`)
+        .get('order-5') as { c: number };
+      expect(outboxCount.c).toBe(0);
+    });
+
+    it('only re-sends newly-pending items on a second call, leaving already-sent items untouched', () => {
+      const service = new LocalOrderService(db, logger);
+      service.createOrder(baseInput({ id: 'order-6' }));
+      service.addItem('order-6', { id: 'item-1', productName: 'Espresso', quantity: 1, unitPriceMinor: 25000 });
+      service.sendToKitchen('order-6', { employeeId: 'emp-1' });
+
+      service.addItem('order-6', { id: 'item-2', productName: 'Tea', quantity: 1, unitPriceMinor: 15000 });
+      service.sendToKitchen('order-6', { employeeId: 'emp-1' });
+
+      const outboxRows = db
+        .prepare(`SELECT payload FROM outbox WHERE event_type = 'order.sent_to_kitchen.offline' AND aggregate_id = ? ORDER BY created_at ASC`)
+        .all('order-6') as Array<{ payload: string }>;
+      expect(outboxRows).toHaveLength(2);
+      expect(JSON.parse(outboxRows[0].payload).itemIds).toEqual(['item-1']);
+      expect(JSON.parse(outboxRows[1].payload).itemIds).toEqual(['item-2']);
+    });
+  });
+
   describe('getById / isSynced', () => {
     it('returns null for an unknown id', () => {
       const service = new LocalOrderService(db, logger);

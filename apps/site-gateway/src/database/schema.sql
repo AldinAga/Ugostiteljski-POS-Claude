@@ -268,3 +268,32 @@ CREATE TABLE IF NOT EXISTS local_orders (
 
 CREATE INDEX IF NOT EXISTS idx_local_orders_location_date ON local_orders(location_id, business_date);
 CREATE INDEX IF NOT EXISTS idx_local_orders_created ON local_orders(created_at);
+
+-- Local-first order item ADD + SEND-TO-KITCHEN (Phase 2 offline-POS slice 2 of N; see
+-- docs/superpowers/specs/2026-08-18-offline-order-creation.md). Mirrors just enough of
+-- cloud-api's `order_items` shape to display a local cart and drive the send-to-kitchen
+-- pending/sent gate the same way pos-web's cart.ts already does for cloud-direct orders.
+--
+-- `id` is again a client-generated UUID (produced by pos-web), reused verbatim as the real
+-- cloud-api `order_items.id` once synced (see cloud-api's SyncService.applyOrderItemAddedOffline
+-- and OrderService.addItem's optional `id`) -- same "no id-mapping table" reasoning as
+-- local_orders.id. No FK enforcement (SQLite FKs are opt-in via PRAGMA and better-sqlite3's
+-- test doubles don't all enable it) but `local_order_id` is always populated from an existing
+-- local_orders row by LocalOrderService.
+CREATE TABLE IF NOT EXISTS local_order_items (
+  id TEXT PRIMARY KEY,
+  local_order_id TEXT NOT NULL REFERENCES local_orders(id),
+  product_id TEXT,
+  product_name TEXT NOT NULL,
+  quantity INTEGER NOT NULL,
+  unit_price_minor INTEGER NOT NULL,
+  line_total_minor INTEGER NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending', -- pending | sent (mirrors order_items.status subset used offline)
+  kitchen_station TEXT,
+  employee_id TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_local_order_items_order ON local_order_items(local_order_id);
+CREATE INDEX IF NOT EXISTS idx_local_order_items_status ON local_order_items(status);

@@ -15,6 +15,14 @@ const DEFAULT_PAGE_LIMIT = 100;
 const MAX_PAGE_LIMIT = 500;
 
 export interface AddOrderItemInput {
+  /**
+   * Optional client-generated durable id (Phase 2 offline slice 2 — Site Gateway's local-first
+   * add-item, see docs/superpowers/specs/2026-08-18-offline-order-creation.md). When set,
+   * `addItem` is idempotent on this id, mirroring `create`'s optional `id`: a retried call
+   * (e.g. a redelivered `order.item_added.offline` sync event) is a no-op instead of a second
+   * line item. When omitted, behaves exactly as before (cloud-direct add-item from pos-web).
+   */
+  id?: string;
   productId?: string;
   variantId?: string;
   productName: string;
@@ -202,6 +210,20 @@ export class OrderService {
   async addItem(orderId: string, input: AddOrderItemInput, employeeId?: string, expectedRevision?: number) {
     return this.db.transaction(async (tx: any) => {
       const order = await this.ensureOrder(orderId, tx);
+
+      // Idempotency check runs before the order-status guard on purpose: a retried/redelivered
+      // add-item for an item id that already landed must always be a clean no-op, even if the
+      // order's status has since moved on (e.g. it was closed after this exact item was added
+      // the first time) — see AddOrderItemInput.id's doc comment.
+      if (input.id) {
+        const [existingItem] = await tx
+          .select()
+          .from(schema.orderItems)
+          .where(eq(schema.orderItems.id, input.id))
+          .limit(1);
+        if (existingItem) return this.getOrderDetail(orderId, tx);
+      }
+
       if (order.status === 'closed' || order.status === 'voided' || order.status === 'cancelled') {
         throw new BadRequestException(`Narudžba je ${order.status} - nije moguće dodavati stavke`);
       }
@@ -229,7 +251,7 @@ export class OrderService {
       });
 
       const now = new Date();
-      const itemId = crypto.randomUUID();
+      const itemId = input.id ?? crypto.randomUUID();
       const maxDisplay = await this.maxDisplayOrder(orderId, tx);
 
       await tx.insert(schema.orderItems).values({
@@ -306,6 +328,19 @@ export class OrderService {
 
       if (!targetIds.length) return this.getOrderDetail(orderId, tx);
 
+      // Idempotency guard: only items that are still 'pending' right now actually transition
+      // and get a production ticket. This makes a redelivery of the *same* explicit itemIds
+      // safe (e.g. cloud-api's SyncService replaying `order.sent_to_kitchen.offline` after a
+      // Gateway retry) — without this, re-running the loop below on already-'sent' items would
+      // set the same status again (harmless) but createProductionTickets would insert a
+      // *second* ticket for the same round (not harmless). Also correct for the ordinary
+      // cloud-direct caller: retrying the same POST /send-to-kitchen twice no longer double-tickets.
+      const currentRows: Array<{ id: string; status: string }> = await tx
+        .select({ id: schema.orderItems.id, status: schema.orderItems.status })
+        .from(schema.orderItems)
+        .where(inArray(schema.orderItems.id, targetIds));
+      const newlySentIds = currentRows.filter((row) => row.status === 'pending').map((row) => row.id);
+
       for (const id of targetIds) {
         await tx
           .update(schema.orderItems)
@@ -323,7 +358,9 @@ export class OrderService {
         await this.recordStatus(tx, orderId, fromStatus, 'sent', employeeId);
       }
 
-      await this.createProductionTickets(tx, { order, orderItemIds: targetIds, employeeId, now });
+      if (newlySentIds.length) {
+        await this.createProductionTickets(tx, { order, orderItemIds: newlySentIds, employeeId, now });
+      }
 
       await this.bumpRevision(orderId, tx, expectedRevision);
       return this.getOrderDetail(orderId, tx);

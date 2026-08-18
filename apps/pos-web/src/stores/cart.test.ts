@@ -20,6 +20,12 @@ vi.mock('@/api/gatewayClient', () => ({
   },
 }))
 
+/**
+ * Offline slice 2 (see docs/superpowers/specs/2026-08-18-offline-order-creation.md):
+ * addProduct/sendToKitchen now route through the Site Gateway (gatewayPostMock), same as
+ * ensureOrder already did in slice 1 — not through cloud-api (postMock) directly.
+ */
+
 vi.mock('@/utils/config', () => ({
   config: {
     tenant: { defaultTenantId: 'tenant-1' },
@@ -77,7 +83,7 @@ describe('useCartStore', () => {
     expect(getMock).toHaveBeenCalledTimes(1)
   })
 
-  it('creates the order via the Site Gateway (local-first) with a client-generated id, then adds the item via cloud-api', async () => {
+  it('creates the order and adds the item via the Site Gateway (local-first, both slices)', async () => {
     getMock.mockResolvedValueOnce([{ id: 'loc-1' }])
     gatewayPostMock.mockResolvedValueOnce({
       id: 'order-1',
@@ -87,7 +93,7 @@ describe('useCartStore', () => {
       totalMinor: 0,
       items: [],
     })
-    postMock.mockResolvedValueOnce({
+    gatewayPostMock.mockResolvedValueOnce({
       id: 'order-1',
       revision: 2,
       status: 'open',
@@ -108,9 +114,10 @@ describe('useCartStore', () => {
 
     await useCartStore.getState().addProduct(product, 1, 'emp-1')
 
-    // Order CREATE goes to the Site Gateway (local-first), not cloud-api.
-    expect(gatewayPostMock).toHaveBeenCalledTimes(1)
-    expect(gatewayPostMock).toHaveBeenCalledWith(
+    // Order CREATE goes to the Site Gateway (local-first, slice 1).
+    expect(gatewayPostMock).toHaveBeenCalledTimes(2)
+    expect(gatewayPostMock).toHaveBeenNthCalledWith(
+      1,
       '/orders',
       expect.objectContaining({
         id: expect.any(String),
@@ -119,12 +126,13 @@ describe('useCartStore', () => {
         employeeId: 'emp-1',
       }),
     )
-    // Adding the item still goes straight to cloud-api (unchanged, deferred to a later slice).
-    expect(postMock).toHaveBeenCalledTimes(1)
-    expect(postMock).toHaveBeenCalledWith(
+    // Adding the item also goes through the Site Gateway now (slice 2), not cloud-api directly.
+    expect(gatewayPostMock).toHaveBeenNthCalledWith(
+      2,
       '/orders/order-1/items',
-      expect.objectContaining({ productId: 'prod-1', quantity: 1, expectedRevision: 1 }),
+      expect.objectContaining({ id: expect.any(String), productId: 'prod-1', quantity: 1 }),
     )
+    expect(postMock).not.toHaveBeenCalled()
 
     const state = useCartStore.getState()
     expect(state.orderId).toBe('order-1')
@@ -136,7 +144,7 @@ describe('useCartStore', () => {
 
   it('reuses the existing order on a second addProduct call (no duplicate order-create)', async () => {
     useCartStore.setState({ locationId: 'loc-1', orderId: 'order-1', revision: 3, status: 'open' })
-    postMock.mockResolvedValueOnce({
+    gatewayPostMock.mockResolvedValueOnce({
       id: 'order-1',
       revision: 4,
       status: 'open',
@@ -157,16 +165,16 @@ describe('useCartStore', () => {
 
     await useCartStore.getState().addProduct(product, 2, 'emp-1')
 
-    expect(postMock).toHaveBeenCalledTimes(1)
-    expect(postMock).toHaveBeenCalledWith(
+    expect(gatewayPostMock).toHaveBeenCalledTimes(1)
+    expect(gatewayPostMock).toHaveBeenCalledWith(
       '/orders/order-1/items',
-      expect.objectContaining({ quantity: 2, expectedRevision: 3 }),
+      expect.objectContaining({ quantity: 2 }),
     )
   })
 
   it('surfaces an error and does not hang when adding an item fails', async () => {
     useCartStore.setState({ locationId: 'loc-1', orderId: 'order-1', revision: 3, status: 'open' })
-    postMock.mockRejectedValueOnce(new Error('boom'))
+    gatewayPostMock.mockRejectedValueOnce(new Error('boom'))
 
     await useCartStore.getState().addProduct(product, 1, 'emp-1')
 
@@ -185,7 +193,7 @@ describe('useCartStore', () => {
     })
 
     await useCartStore.getState().sendToKitchen('emp-1')
-    expect(postMock).not.toHaveBeenCalled()
+    expect(gatewayPostMock).not.toHaveBeenCalled()
     expect(useCartStore.getState().error).toMatch(/nema/i)
 
     useCartStore.setState({
@@ -202,7 +210,7 @@ describe('useCartStore', () => {
       ],
       error: null,
     })
-    postMock.mockResolvedValueOnce({
+    gatewayPostMock.mockResolvedValueOnce({
       id: 'order-1',
       revision: 3,
       status: 'sent',
@@ -223,11 +231,10 @@ describe('useCartStore', () => {
 
     await useCartStore.getState().sendToKitchen('emp-1')
 
-    expect(postMock).toHaveBeenCalledWith(
-      '/orders/order-1/send-to-kitchen',
-      { employeeId: 'emp-1', expectedRevision: 2 },
-      expect.objectContaining({ headers: expect.objectContaining({ 'Idempotency-Key': expect.any(String) }) }),
-    )
+    // Send-to-kitchen also goes through the Site Gateway now (slice 2) — no Idempotency-Key
+    // header needed, the gateway's local send-to-kitchen is itself idempotent.
+    expect(gatewayPostMock).toHaveBeenCalledWith('/orders/order-1/send-to-kitchen', { employeeId: 'emp-1' })
+    expect(postMock).not.toHaveBeenCalled()
     expect(useCartStore.getState().status).toBe('sent')
   })
 

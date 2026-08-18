@@ -252,6 +252,31 @@ describe('OrderService', () => {
         service.addItem('order-1', { productName: 'X', quantity: 1, unitPriceMinor: 100 }, undefined, 6),
       ).rejects.toBeInstanceOf(ConflictException);
     });
+
+    it('is idempotent on a client-supplied id (Phase 2 offline slice 2): a redelivered add-item with an id that already exists is a no-op, even if the order has since closed', async () => {
+      const tx = makeTx();
+      tx.orderRow.status = 'closed'; // simulates the order having moved on since the first delivery
+      tx.select = makeSelect((table: any) =>
+        table === schema.orders ? [tx.orderRow] : table === schema.orderItems ? [{ id: 'client-item-1' }] : [],
+      );
+      db = makeDb(tx);
+      service = new OrderService(db);
+
+      const result = await service.addItem('order-1', {
+        id: 'client-item-1',
+        productName: 'Pizza',
+        quantity: 1,
+        unitPriceMinor: 500,
+      });
+
+      // No new item row inserted, no BadRequestException for the closed order -- the dedup
+      // check short-circuits before the status guard, exactly like OrderService.create's own
+      // id-based idempotency for order.created.offline redeliveries. `result` reflects the
+      // existing state read back via getOrderDetail (the mock's fixed orderItems fixture),
+      // not a fresh insert.
+      expect(tx.insert).not.toHaveBeenCalledWith(schema.orderItems);
+      expect(result.items).toEqual([{ id: 'client-item-1', modifiers: [] }]);
+    });
   });
 
   describe('changeStatus', () => {
@@ -353,6 +378,27 @@ describe('OrderService', () => {
       db = makeDb(tx);
       service = new OrderService(db);
       await expect(service.sendItemsToKitchen('order-1', undefined)).rejects.toBeInstanceOf(BadRequestException);
+    });
+
+    it('does not create duplicate production tickets on a redelivery of the same explicit itemIds (Phase 2 offline slice 2 idempotency)', async () => {
+      const tx = makeTx();
+      // Both items are already 'sent' -- as they would be on a redelivered
+      // order.sent_to_kitchen.offline sync event whose first application already succeeded.
+      const alreadySent = [
+        { id: 'item-1', orderId: 'order-1', status: 'sent', kitchenStation: 'bar' },
+        { id: 'item-2', orderId: 'order-1', status: 'sent', kitchenStation: 'bar' },
+      ];
+      tx.select = makeSelect((table: any) =>
+        table === schema.orders ? [tx.orderRow] : table === schema.orderItems ? alreadySent : [],
+      );
+      db = makeDb(tx);
+      service = new OrderService(db);
+
+      await service.sendItemsToKitchen('order-1', ['item-1', 'item-2'], 'emp-1');
+
+      // The status update still runs (harmless -- sets 'sent' items to 'sent' again), but no
+      // new production ticket may be created for items that were not newly transitioned.
+      expect(tx.insert).not.toHaveBeenCalledWith(schema.productionTickets);
     });
   });
 

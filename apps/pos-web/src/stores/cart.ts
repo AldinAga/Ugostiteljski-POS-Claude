@@ -139,8 +139,9 @@ export const useCartStore = create<CartState>((set, get) => ({
       // client-generated UUID that becomes both the order's durable identity and the
       // idempotency key for this write (a retried POST with the same id is a no-op on the
       // gateway) — see docs/superpowers/specs/2026-08-18-offline-order-creation.md.
-      // Adding items / sending to kitchen / payment still go straight to cloud-api and
-      // therefore still require WAN — see that doc's "Deferred" section.
+      // addProduct/sendToKitchen below now also go through the gateway (slice 2 of that doc);
+      // payment / cash-shifts / catalog cache still go straight to cloud-api and therefore
+      // still require WAN — see that doc's "Deferred" section.
       const order = await gatewayClient.post<OrderResponse>('/orders', {
         id: newIdempotencyKey(),
         tenantId,
@@ -170,14 +171,20 @@ export const useCartStore = create<CartState>((set, get) => ({
   addProduct: async (product: Product, quantity: number, employeeId: string) => {
     set({ isAddingItem: true, error: null })
     try {
-      const { orderId, revision } = await get().ensureOrder(employeeId)
-      const order = await apiClient.post<OrderResponse>(`/orders/${orderId}/items`, {
+      const { orderId } = await get().ensureOrder(employeeId)
+      // Add-item goes through the Site Gateway too (offline slice 2, see
+      // docs/superpowers/specs/2026-08-18-offline-order-creation.md): the gateway is either
+      // reachable (normal case, WAN up — it proxies the effect through to cloud-api via the
+      // outbox) or serving from local state (WAN down) — pos-web doesn't need to know which,
+      // same reasoning as ensureOrder's gateway call above. `id` is a client-generated UUID
+      // that becomes both the item's durable identity and the idempotency key for this write.
+      const order = await gatewayClient.post<OrderResponse>(`/orders/${orderId}/items`, {
+        id: newIdempotencyKey(),
         productId: product.id,
         productName: product.name,
         quantity,
         unitPriceMinor: product.basePriceMinor,
         employeeId,
-        expectedRevision: revision,
       })
       const mapped = mapOrder(order)
       set({
@@ -237,11 +244,12 @@ export const useCartStore = create<CartState>((set, get) => ({
 
     set({ isSending: true, error: null })
     try {
-      const order = await apiClient.post<OrderResponse>(
-        `/orders/${orderId}/send-to-kitchen`,
-        { employeeId, expectedRevision: revision },
-        { headers: { 'Idempotency-Key': newIdempotencyKey() } },
-      )
+      // Send-to-kitchen also goes through the Site Gateway (offline slice 2) — see addProduct's
+      // comment above. The gateway's local send-to-kitchen is itself idempotent (a repeat call
+      // with nothing pending is a no-op), so no Idempotency-Key header is needed here.
+      const order = await gatewayClient.post<OrderResponse>(`/orders/${orderId}/send-to-kitchen`, {
+        employeeId,
+      })
       const mapped = mapOrder(order)
       set({
         revision: mapped.revision,

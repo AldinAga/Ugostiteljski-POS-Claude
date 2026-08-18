@@ -23,6 +23,30 @@ interface OrderCreatedOfflinePayload {
   businessDate?: string;
 }
 
+/** Shape of the payload sent for `order.item_added.offline` events (see Site Gateway's
+ * LocalOrderService.addItem). */
+interface OrderItemAddedOfflinePayload {
+  clientOrderId: string;
+  clientItemId: string;
+  productId?: string | null;
+  productName: string;
+  quantity: number;
+  unitPriceMinor: number;
+  kitchenStation?: string | null;
+  employeeId?: string | null;
+}
+
+/** Shape of the payload sent for `order.sent_to_kitchen.offline` events (see Site Gateway's
+ * LocalOrderService.sendToKitchen). `itemIds` is the exact set of local items that were
+ * 'pending' at the moment the offline send-to-kitchen action happened — not "all pending",
+ * because by the time this event applies on the cloud side more items may have been added
+ * (and synced) since. */
+interface OrderSentToKitchenOfflinePayload {
+  clientOrderId: string;
+  itemIds: string[];
+  employeeId?: string | null;
+}
+
 /**
  * Cloud-side inbox for the Site Gateway's transactional-outbox worker
  * (Phase 0 §22 inbox/dedup, §24 Gateway -> Cloud sync).
@@ -97,6 +121,12 @@ export class SyncService {
       case 'order.created.offline':
         await this.applyOrderCreatedOffline(tenantId, dto);
         break;
+      case 'order.item_added.offline':
+        await this.applyOrderItemAddedOffline(tenantId, dto);
+        break;
+      case 'order.sent_to_kitchen.offline':
+        await this.applyOrderSentToKitchenOffline(tenantId, dto);
+        break;
       default:
         break;
     }
@@ -131,6 +161,99 @@ export class SyncService {
     } catch (error) {
       this.logger.error(
         `Failed to apply order.created.offline for clientOrderId=${clientOrderId}: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+      throw error;
+    }
+  }
+
+  /**
+   * Adds a line item to an order that was created locally on the Site Gateway (Phase 2 offline
+   * slice 2 — see docs/superpowers/specs/2026-08-18-offline-order-creation.md). Delegates
+   * entirely to OrderService.addItem, which is itself idempotent on `clientItemId` (see
+   * AddOrderItemInput.id's doc comment) — a redelivery of this event is a clean no-op.
+   *
+   * Ordering safety: this event's payload references an order by `clientOrderId`, which must
+   * already exist as a real `orders` row (created by an earlier `order.created.offline` event)
+   * for OrderService.addItem to succeed — it calls `ensureOrder` internally and throws
+   * NotFoundException if the order isn't there yet. That exception is deliberately NOT caught
+   * here: it propagates up through `ingestEvent` as a thrown error, so (a) the inbox dedup row
+   * is never recorded for this delivery, and (b) the Gateway's outbox worker sees a non-2xx
+   * response and retries with backoff (see OutboxWorker.deliverMessage — it treats *every*
+   * non-ok response as retryable, not just 5xx). The event is never silently dropped.
+   *
+   * Why this guard is needed even though the Gateway's OutboxWorker delivers events in
+   * `created_at` order (see OutboxWorker.processBatch's `ORDER BY created_at ASC`): that
+   * ordering only guarantees the *attempt* order within one poll batch, not the *success*
+   * order. `processBatch` awaits `deliverMessage` sequentially, but `deliverMessage` itself
+   * catches its own errors (to update retry/backoff bookkeeping) rather than throwing — so a
+   * transient failure on the order.created.offline row does NOT stop the loop from going on to
+   * attempt the next row (an order.item_added.offline for the same order) in the same batch.
+   * If that next row's HTTP call happened to succeed while the first is still pending, this
+   * event could reach the cloud before its order exists. The NotFoundException guard above is
+   * exactly what makes that race safe: the out-of-order item_added attempt fails cleanly and
+   * retries until order.created.offline lands (which will happen on one of its own retries),
+   * rather than being lost or applied against a nonexistent order.
+   */
+  private async applyOrderItemAddedOffline(tenantId: string, dto: SyncEventDto): Promise<void> {
+    const payload = dto.payload as unknown as OrderItemAddedOfflinePayload;
+    const clientOrderId = payload.clientOrderId;
+    const clientItemId = payload.clientItemId ?? dto.aggregateId;
+
+    try {
+      await this.orderService.addItem(
+        clientOrderId,
+        {
+          id: clientItemId,
+          productId: payload.productId ?? undefined,
+          productName: payload.productName,
+          quantity: payload.quantity,
+          unitPriceMinor: payload.unitPriceMinor,
+          kitchenStation: payload.kitchenStation ?? undefined,
+        },
+        payload.employeeId ?? undefined,
+        // No expectedRevision: there is no meaningful cloud-side revision to optimistically
+        // lock against when applying an offline-queued event — see the class doc.
+        undefined,
+      );
+    } catch (error) {
+      this.logger.error(
+        `Failed to apply order.item_added.offline for clientOrderId=${clientOrderId} clientItemId=${clientItemId}: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+      throw error;
+    }
+  }
+
+  /**
+   * Sends the (offline-time-)pending items of a locally-created order to the kitchen (Phase 2
+   * offline slice 2). Delegates entirely to OrderService.sendItemsToKitchen, which throws
+   * NotFoundException the same way addItem does if `clientOrderId` doesn't exist yet — same
+   * ordering-safety reasoning as applyOrderItemAddedOffline's doc comment applies here
+   * verbatim, and is not repeated.
+   *
+   * Idempotency on redelivery: OrderService.sendItemsToKitchen now only creates production
+   * tickets for items whose status was still 'pending' at the moment it runs (see the
+   * `newlySentIds` guard added to that method) — a repeat delivery of the same `itemIds` (all
+   * already 'sent' from the first successful application) creates zero new tickets, so this
+   * event is safe to re-apply exactly like the other two offline event types.
+   */
+  private async applyOrderSentToKitchenOffline(tenantId: string, dto: SyncEventDto): Promise<void> {
+    const payload = dto.payload as unknown as OrderSentToKitchenOfflinePayload;
+    const clientOrderId = payload.clientOrderId ?? dto.aggregateId;
+
+    try {
+      await this.orderService.sendItemsToKitchen(
+        clientOrderId,
+        payload.itemIds,
+        payload.employeeId ?? undefined,
+        undefined,
+      );
+    } catch (error) {
+      this.logger.error(
+        `Failed to apply order.sent_to_kitchen.offline for clientOrderId=${clientOrderId}: ${
           error instanceof Error ? error.message : String(error)
         }`,
       );

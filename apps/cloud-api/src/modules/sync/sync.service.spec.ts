@@ -10,9 +10,13 @@ function makeInsertChain(returningRows: Array<{ id: string }>) {
   return { values, onConflictDoNothing };
 }
 
-function makeOrderService(overrides: Partial<{ create: jest.Mock }> = {}) {
+function makeOrderService(
+  overrides: Partial<{ create: jest.Mock; addItem: jest.Mock; sendItemsToKitchen: jest.Mock }> = {},
+) {
   return {
     create: overrides.create ?? jest.fn().mockResolvedValue({ id: 'order-1' }),
+    addItem: overrides.addItem ?? jest.fn().mockResolvedValue({ id: 'order-1', items: [] }),
+    sendItemsToKitchen: overrides.sendItemsToKitchen ?? jest.fn().mockResolvedValue({ id: 'order-1', items: [] }),
   } as any;
 }
 
@@ -154,6 +158,140 @@ describe('SyncService', () => {
       service = new SyncService(db, orderService);
 
       await expect(service.ingestEvent(undefined, orderEventDto)).rejects.toThrow('DB blip');
+      expect(db.insert).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('order.item_added.offline (Phase 2 offline slice 2)', () => {
+    const itemEventDto: SyncEventDto = {
+      eventId: 'outbox-row-item-1',
+      tenantId: '11111111-1111-4111-8111-111111111111',
+      gatewayId: 'gw-1',
+      aggregateType: 'order',
+      aggregateId: 'client-order-uuid-1',
+      eventType: 'order.item_added.offline',
+      occurredAt: new Date().toISOString(),
+      payload: {
+        clientOrderId: 'client-order-uuid-1',
+        clientItemId: 'client-item-uuid-1',
+        productId: 'prod-1',
+        productName: 'Espresso',
+        quantity: 2,
+        unitPriceMinor: 25000,
+        kitchenStation: 'bar',
+        employeeId: 'emp-1',
+      },
+    };
+
+    it('delegates to the real OrderService.addItem with the client-generated item id, not duplicating pricing/revision logic', async () => {
+      const chain = makeInsertChain([{ id: 'row-1' }]);
+      db.insert.mockReturnValueOnce({ values: chain.values });
+
+      const result = await service.ingestEvent(undefined, itemEventDto);
+
+      expect(result).toEqual({ status: 'accepted', eventId: itemEventDto.eventId });
+      expect(orderService.addItem).toHaveBeenCalledWith(
+        'client-order-uuid-1',
+        expect.objectContaining({
+          id: 'client-item-uuid-1',
+          productId: 'prod-1',
+          productName: 'Espresso',
+          quantity: 2,
+          unitPriceMinor: 25000,
+          kitchenStation: 'bar',
+        }),
+        'emp-1',
+        undefined,
+      );
+    });
+
+    it('is idempotent end-to-end: a redelivery applies OrderService.addItem again, which itself de-dupes on the item id', async () => {
+      const addItemMock = jest.fn().mockResolvedValue({ id: 'order-1', items: [{ id: 'client-item-uuid-1' }] });
+      orderService = makeOrderService({ addItem: addItemMock });
+      service = new SyncService(db, orderService);
+
+      const firstChain = makeInsertChain([{ id: 'row-1' }]);
+      db.insert.mockReturnValueOnce({ values: firstChain.values });
+      const first = await service.ingestEvent(undefined, itemEventDto);
+      expect(first.status).toBe('accepted');
+
+      const secondChain = makeInsertChain([]); // redelivery -> inbox row already exists
+      db.insert.mockReturnValueOnce({ values: secondChain.values });
+      const second = await service.ingestEvent(undefined, itemEventDto);
+      expect(second.status).toBe('duplicate');
+
+      expect(addItemMock).toHaveBeenCalledTimes(2);
+      expect(addItemMock.mock.calls[0][1]).toMatchObject({ id: 'client-item-uuid-1' });
+      expect(addItemMock.mock.calls[1][1]).toMatchObject({ id: 'client-item-uuid-1' });
+    });
+
+    it('lets a NotFoundException (order not synced yet) surface for retry instead of swallowing the event', async () => {
+      const addItemMock = jest.fn().mockRejectedValueOnce(new Error('Narudžba nije pronađena'));
+      orderService = makeOrderService({ addItem: addItemMock });
+      service = new SyncService(db, orderService);
+
+      await expect(service.ingestEvent(undefined, itemEventDto)).rejects.toThrow('Narudžba nije pronađena');
+      // No inbox row recorded -- the Gateway's outbox worker will retry this event until the
+      // order.created.offline event it depends on has landed (see SyncService's
+      // applyOrderItemAddedOffline doc comment for the full ordering-safety argument).
+      expect(db.insert).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('order.sent_to_kitchen.offline (Phase 2 offline slice 2)', () => {
+    const sentEventDto: SyncEventDto = {
+      eventId: 'outbox-row-sent-1',
+      tenantId: '11111111-1111-4111-8111-111111111111',
+      gatewayId: 'gw-1',
+      aggregateType: 'order',
+      aggregateId: 'client-order-uuid-1',
+      eventType: 'order.sent_to_kitchen.offline',
+      occurredAt: new Date().toISOString(),
+      payload: {
+        clientOrderId: 'client-order-uuid-1',
+        itemIds: ['client-item-uuid-1', 'client-item-uuid-2'],
+        employeeId: 'emp-1',
+      },
+    };
+
+    it('delegates to the real OrderService.sendItemsToKitchen with the exact offline-pending item ids', async () => {
+      const chain = makeInsertChain([{ id: 'row-1' }]);
+      db.insert.mockReturnValueOnce({ values: chain.values });
+
+      const result = await service.ingestEvent(undefined, sentEventDto);
+
+      expect(result).toEqual({ status: 'accepted', eventId: sentEventDto.eventId });
+      expect(orderService.sendItemsToKitchen).toHaveBeenCalledWith(
+        'client-order-uuid-1',
+        ['client-item-uuid-1', 'client-item-uuid-2'],
+        'emp-1',
+        undefined,
+      );
+    });
+
+    it('is idempotent end-to-end: a redelivery re-applies OrderService.sendItemsToKitchen, which is itself safe to re-run', async () => {
+      const sendMock = jest.fn().mockResolvedValue({ id: 'order-1', items: [] });
+      orderService = makeOrderService({ sendItemsToKitchen: sendMock });
+      service = new SyncService(db, orderService);
+
+      const firstChain = makeInsertChain([{ id: 'row-1' }]);
+      db.insert.mockReturnValueOnce({ values: firstChain.values });
+      await service.ingestEvent(undefined, sentEventDto);
+
+      const secondChain = makeInsertChain([]);
+      db.insert.mockReturnValueOnce({ values: secondChain.values });
+      const second = await service.ingestEvent(undefined, sentEventDto);
+
+      expect(second.status).toBe('duplicate');
+      expect(sendMock).toHaveBeenCalledTimes(2);
+    });
+
+    it('lets a NotFoundException (order not synced yet) surface for retry instead of swallowing the event', async () => {
+      const sendMock = jest.fn().mockRejectedValueOnce(new Error('Narudžba nije pronađena'));
+      orderService = makeOrderService({ sendItemsToKitchen: sendMock });
+      service = new SyncService(db, orderService);
+
+      await expect(service.ingestEvent(undefined, sentEventDto)).rejects.toThrow('Narudžba nije pronađena');
       expect(db.insert).not.toHaveBeenCalled();
     });
   });

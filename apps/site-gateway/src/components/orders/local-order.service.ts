@@ -34,6 +34,41 @@ export interface CreateLocalOrderInput {
   businessDate?: string;
 }
 
+export interface LocalOrderItemRow {
+  id: string;
+  local_order_id: string;
+  product_id: string | null;
+  product_name: string;
+  quantity: number;
+  unit_price_minor: number;
+  line_total_minor: number;
+  status: string;
+  kitchen_station: string | null;
+  employee_id: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AddLocalOrderItemInput {
+  /** Client-generated durable id (see class doc). Generated here if the caller omits it. */
+  id?: string;
+  productId?: string;
+  productName: string;
+  quantity: number;
+  unitPriceMinor: number;
+  kitchenStation?: string;
+  employeeId?: string;
+}
+
+export interface SendLocalOrderToKitchenInput {
+  employeeId?: string;
+}
+
+export interface LocalOrderWithItems {
+  order: LocalOrderRow;
+  items: LocalOrderItemRow[];
+}
+
 /**
  * LocalOrderService -- local-first order CREATE for the Site Gateway (first slice of the
  * offline-POS architecture; see docs/superpowers/specs/2026-08-18-offline-order-creation.md).
@@ -51,8 +86,15 @@ export interface CreateLocalOrderInput {
  * SyncService.applyOrderCreatedOffline) -- a retried POST /orders with the same id is a pure
  * no-op here instead of a second local order + a second outbox event.
  *
- * Deliberately out of scope for this slice (see the design doc's "Deferred" section):
- * add-item, send-to-kitchen, payments, cash shifts, and catalog cache all remain cloud-direct.
+ * As of slice 2 (see docs/superpowers/specs/2026-08-18-offline-order-creation.md §"Follow-up
+ * slices"), `addItem`/`sendToKitchen` extend this same class rather than a sibling service:
+ * order + its items are one aggregate, cloud-api's own `OrderService` owns both for the same
+ * reason, and it avoids a second piece of wiring in main.ts for what is really one local
+ * write-ahead log keyed by `local_orders.id`. Both new methods follow the exact same shape as
+ * `createOrder`: idempotent-insert-then-outbox-row in one transaction, and both no-op cleanly
+ * (return existing state, no duplicate outbox row) on a retried call with the same ids.
+ *
+ * Payments, cash shifts, and catalog cache remain cloud-direct (still deferred, see the doc).
  */
 export class LocalOrderService {
   private readonly db: Database.Database;
@@ -158,6 +200,152 @@ export class LocalOrderService {
       )
       .get(id) as { processed_at: string | null } | undefined;
     return !!row?.processed_at;
+  }
+
+  /**
+   * Adds an item to a (possibly still-unsynced) local order. Mirrors `createOrder`'s shape:
+   * one transaction writes the `local_order_items` row and the `order.item_added.offline`
+   * outbox row together, so table service can keep going while WAN is down and the write
+   * survives a Gateway restart.
+   *
+   * Idempotency: `id` is the client-generated UUID that becomes the real cloud-api
+   * `order_items.id` once synced (see cloud-api's SyncService.applyOrderItemAddedOffline and
+   * OrderService.addItem's optional `id`) — a retried POST with the same id is a no-op here,
+   * same as `createOrder`.
+   *
+   * Returns `null` if `orderId` does not refer to a known local order (the route maps this to
+   * a 404 — see order-routes.ts).
+   */
+  addItem(orderId: string, input: AddLocalOrderItemInput): LocalOrderWithItems | null {
+    const order = this.getById(orderId);
+    if (!order) return null;
+
+    const id = input.id ?? randomUUID();
+    const existingItem = this.getItemById(id);
+    if (existingItem) {
+      this.logger.info(
+        { orderId, itemId: id },
+        'Local order item already exists for this id (idempotent add); returning existing state',
+      );
+      return { order, items: this.getItems(orderId) };
+    }
+
+    const lineTotalMinor = input.quantity * input.unitPriceMinor;
+    const outboxPayload = {
+      clientOrderId: orderId,
+      clientItemId: id,
+      productId: input.productId ?? null,
+      productName: input.productName,
+      quantity: input.quantity,
+      unitPriceMinor: input.unitPriceMinor,
+      kitchenStation: input.kitchenStation ?? null,
+      employeeId: input.employeeId ?? null,
+    };
+
+    const runInTransaction = this.db.transaction(() => {
+      this.db
+        .prepare(
+          `INSERT INTO local_order_items (
+             id, local_order_id, product_id, product_name, quantity, unit_price_minor,
+             line_total_minor, status, kitchen_station, employee_id
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`,
+        )
+        .run(
+          id,
+          orderId,
+          input.productId ?? null,
+          input.productName,
+          input.quantity,
+          input.unitPriceMinor,
+          lineTotalMinor,
+          input.kitchenStation ?? null,
+          input.employeeId ?? null,
+        );
+
+      this.db
+        .prepare(
+          `INSERT INTO outbox (id, aggregate_type, aggregate_id, event_type, payload)
+           VALUES (?, 'order', ?, 'order.item_added.offline', ?)`,
+        )
+        .run(randomUUID(), orderId, JSON.stringify(outboxPayload));
+
+      this.db.prepare(`UPDATE local_orders SET updated_at = datetime('now') WHERE id = ?`).run(orderId);
+    });
+
+    runInTransaction();
+
+    this.logger.info({ orderId, itemId: id }, 'Item added to local order (pending cloud sync)');
+    return { order: this.getById(orderId)!, items: this.getItems(orderId) };
+  }
+
+  /**
+   * Marks all currently-pending local items on `orderId` as sent (mirrors cart.ts's own
+   * `items.filter(i => i.status === 'pending')` gate — see apps/pos-web/src/stores/cart.ts).
+   * Same one-transaction local-write-plus-outbox-row shape as `createOrder`/`addItem`.
+   *
+   * A call with nothing pending (already sent, or no items yet) is a clean no-op: no outbox
+   * row is written, current state is returned unchanged. This makes the method safe to call
+   * repeatedly, which matters because it is also how a retried/duplicated client request
+   * behaves — no double 'order.sent_to_kitchen.offline' events for the same round.
+   *
+   * Returns `null` if `orderId` does not refer to a known local order (404 at the route).
+   */
+  sendToKitchen(orderId: string, input: SendLocalOrderToKitchenInput = {}): LocalOrderWithItems | null {
+    const order = this.getById(orderId);
+    if (!order) return null;
+
+    const allItems = this.getItems(orderId);
+    const pending = allItems.filter((item) => item.status === 'pending');
+    if (pending.length === 0) {
+      return { order, items: allItems };
+    }
+
+    const itemIds = pending.map((item) => item.id);
+    const outboxPayload = {
+      clientOrderId: orderId,
+      itemIds,
+      employeeId: input.employeeId ?? null,
+    };
+
+    const runInTransaction = this.db.transaction(() => {
+      const updateStmt = this.db.prepare(
+        `UPDATE local_order_items SET status = 'sent', updated_at = datetime('now')
+         WHERE id = ? AND local_order_id = ?`,
+      );
+      for (const itemId of itemIds) {
+        updateStmt.run(itemId, orderId);
+      }
+
+      this.db
+        .prepare(
+          `INSERT INTO outbox (id, aggregate_type, aggregate_id, event_type, payload)
+           VALUES (?, 'order', ?, 'order.sent_to_kitchen.offline', ?)`,
+        )
+        .run(randomUUID(), orderId, JSON.stringify(outboxPayload));
+
+      this.db.prepare(`UPDATE local_orders SET updated_at = datetime('now') WHERE id = ?`).run(orderId);
+    });
+
+    runInTransaction();
+
+    this.logger.info(
+      { orderId, itemCount: itemIds.length },
+      'Items sent to kitchen locally (pending cloud sync)',
+    );
+    return { order: this.getById(orderId)!, items: this.getItems(orderId) };
+  }
+
+  getItems(orderId: string): LocalOrderItemRow[] {
+    return this.db
+      .prepare('SELECT * FROM local_order_items WHERE local_order_id = ? ORDER BY created_at ASC')
+      .all(orderId) as LocalOrderItemRow[];
+  }
+
+  getItemById(id: string): LocalOrderItemRow | null {
+    const row = this.db.prepare('SELECT * FROM local_order_items WHERE id = ?').get(id) as
+      | LocalOrderItemRow
+      | undefined;
+    return row ?? null;
   }
 
   private nextLocalSequence(locationId: string, businessDate: string): number {
