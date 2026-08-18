@@ -555,7 +555,53 @@ export class InventoryService {
 
   // -------------------------------------------------------------------------
   // Inventory Movements
+  //
+  // Every movement below writes its inventory_movements row(s) AND applies
+  // the same delta onto inventory_levels.quantity_on_hand in the SAME
+  // transaction, via applyLevelDelta()'s atomic upsert. Previously these
+  // methods only recorded the movement and never touched quantity_on_hand,
+  // so it stayed frozen at whatever setOpeningBalance() last wrote — the
+  // reorder report and any low-stock detection would silently work off
+  // stale numbers forever. quantity_on_hand is now write-through with every
+  // movement, not a value recomputed by summing history.
   // -------------------------------------------------------------------------
+
+  /** Atomically applies `delta` to inventory_levels.quantity_on_hand for
+   *  (warehouseId, inventoryProductId), creating the row if it doesn't exist
+   *  yet. Uses ON CONFLICT DO UPDATE with an SQL-side increment (not a
+   *  read-modify-write in application code) so concurrent movements against
+   *  the same product/warehouse can't race and lose an update. */
+  private async applyLevelDelta(
+    tx: any,
+    params: {
+      tenantId: string;
+      inventoryProductId: string;
+      warehouseId: string;
+      delta: number;
+      costMinor?: number;
+    }
+  ) {
+    await tx
+      .insert(schema.inventoryLevels)
+      .values({
+        id: crypto.randomUUID(),
+        tenantId: params.tenantId,
+        inventoryProductId: params.inventoryProductId,
+        warehouseId: params.warehouseId,
+        quantityOnHand: String(params.delta),
+        quantityReserved: '0',
+        averageCostMinor: params.costMinor ?? 0,
+        lastMovementAt: new Date(),
+      })
+      .onConflictDoUpdate({
+        target: [schema.inventoryLevels.warehouseId, schema.inventoryLevels.inventoryProductId],
+        set: {
+          quantityOnHand: sql`${schema.inventoryLevels.quantityOnHand} + ${params.delta}`,
+          lastMovementAt: new Date(),
+          updatedAt: new Date(),
+        },
+      });
+  }
 
   async recordAdjustment(data: {
     tenantId: string;
@@ -564,34 +610,45 @@ export class InventoryService {
     quantityDelta: number;
     reason: string;
   }) {
-    const [product] = await this.db
-      .select()
-      .from(schema.inventoryProducts)
-      .where(
-        and(
-          eq(schema.inventoryProducts.id, data.inventoryProductId),
-          eq(schema.inventoryProducts.tenantId, data.tenantId)
-        )
-      );
-    if (!product) {
-      throw new NotFoundException('Inventory product not found');
-    }
+    return this.db.transaction(async (tx: any) => {
+      const [product] = await tx
+        .select()
+        .from(schema.inventoryProducts)
+        .where(
+          and(
+            eq(schema.inventoryProducts.id, data.inventoryProductId),
+            eq(schema.inventoryProducts.tenantId, data.tenantId)
+          )
+        );
+      if (!product) {
+        throw new NotFoundException('Inventory product not found');
+      }
 
-    const [row] = await this.db
-      .insert(schema.inventoryMovements)
-      .values({
-        id: crypto.randomUUID(),
+      const [row] = await tx
+        .insert(schema.inventoryMovements)
+        .values({
+          id: crypto.randomUUID(),
+          tenantId: data.tenantId,
+          inventoryProductId: data.inventoryProductId,
+          warehouseId: data.warehouseId,
+          type: data.quantityDelta >= 0 ? 'adjustment_in' : 'adjustment_out',
+          quantity: String(data.quantityDelta),
+          note: data.reason,
+          unitCostMinor: product.defaultCostMinor,
+          occurredAt: new Date(),
+        })
+        .returning();
+
+      await this.applyLevelDelta(tx, {
         tenantId: data.tenantId,
         inventoryProductId: data.inventoryProductId,
         warehouseId: data.warehouseId,
-        type: data.quantityDelta >= 0 ? 'adjustment_in' : 'adjustment_out',
-        quantity: String(data.quantityDelta),
-        note: data.reason,
-        unitCostMinor: product.defaultCostMinor,
-        occurredAt: new Date(),
-      })
-      .returning();
-    return row;
+        delta: data.quantityDelta,
+        costMinor: product.defaultCostMinor,
+      });
+
+      return row;
+    });
   }
 
   async recordWastage(data: {
@@ -601,34 +658,45 @@ export class InventoryService {
     quantityWasted: number;
     reason: string;
   }) {
-    const [product] = await this.db
-      .select()
-      .from(schema.inventoryProducts)
-      .where(
-        and(
-          eq(schema.inventoryProducts.id, data.inventoryProductId),
-          eq(schema.inventoryProducts.tenantId, data.tenantId)
-        )
-      );
-    if (!product) {
-      throw new NotFoundException('Inventory product not found');
-    }
+    return this.db.transaction(async (tx: any) => {
+      const [product] = await tx
+        .select()
+        .from(schema.inventoryProducts)
+        .where(
+          and(
+            eq(schema.inventoryProducts.id, data.inventoryProductId),
+            eq(schema.inventoryProducts.tenantId, data.tenantId)
+          )
+        );
+      if (!product) {
+        throw new NotFoundException('Inventory product not found');
+      }
 
-    const [row] = await this.db
-      .insert(schema.inventoryMovements)
-      .values({
-        id: crypto.randomUUID(),
+      const [row] = await tx
+        .insert(schema.inventoryMovements)
+        .values({
+          id: crypto.randomUUID(),
+          tenantId: data.tenantId,
+          inventoryProductId: data.inventoryProductId,
+          warehouseId: data.warehouseId,
+          type: 'wastage',
+          quantity: String(-data.quantityWasted),
+          note: data.reason,
+          unitCostMinor: product.defaultCostMinor,
+          occurredAt: new Date(),
+        })
+        .returning();
+
+      await this.applyLevelDelta(tx, {
         tenantId: data.tenantId,
         inventoryProductId: data.inventoryProductId,
         warehouseId: data.warehouseId,
-        type: 'wastage',
-        quantity: String(-data.quantityWasted),
-        note: data.reason,
-        unitCostMinor: product.defaultCostMinor,
-        occurredAt: new Date(),
-      })
-      .returning();
-    return row;
+        delta: -data.quantityWasted,
+        costMinor: product.defaultCostMinor,
+      });
+
+      return row;
+    });
   }
 
   async recordTransfer(data: {
@@ -638,52 +706,70 @@ export class InventoryService {
     fromWarehouseId: string;
     toWarehouseId: string;
   }) {
-    const [product] = await this.db
-      .select()
-      .from(schema.inventoryProducts)
-      .where(
-        and(
-          eq(schema.inventoryProducts.id, data.inventoryProductId),
-          eq(schema.inventoryProducts.tenantId, data.tenantId)
-        )
-      );
-    if (!product) {
-      throw new NotFoundException('Inventory product not found');
-    }
+    return this.db.transaction(async (tx: any) => {
+      const [product] = await tx
+        .select()
+        .from(schema.inventoryProducts)
+        .where(
+          and(
+            eq(schema.inventoryProducts.id, data.inventoryProductId),
+            eq(schema.inventoryProducts.tenantId, data.tenantId)
+          )
+        );
+      if (!product) {
+        throw new NotFoundException('Inventory product not found');
+      }
 
-    const note = 'stock transfer';
-    const rows = await this.db
-      .insert(schema.inventoryMovements)
-      .values([
-        {
-          id: crypto.randomUUID(),
-          tenantId: data.tenantId,
-          inventoryProductId: data.inventoryProductId,
-          warehouseId: data.fromWarehouseId,
-          type: 'transfer_out',
-          quantity: String(-Math.abs(data.quantity)),
-          fromWarehouseId: data.fromWarehouseId,
-          toWarehouseId: data.toWarehouseId,
-          unitCostMinor: product.defaultCostMinor,
-          note,
-          occurredAt: new Date(),
-        },
-        {
-          id: crypto.randomUUID(),
-          tenantId: data.tenantId,
-          inventoryProductId: data.inventoryProductId,
-          warehouseId: data.toWarehouseId,
-          type: 'transfer_in',
-          quantity: String(Math.abs(data.quantity)),
-          fromWarehouseId: data.fromWarehouseId,
-          toWarehouseId: data.toWarehouseId,
-          unitCostMinor: product.defaultCostMinor,
-          note,
-          occurredAt: new Date(),
-        },
-      ])
-      .returning();
-    return rows;
+      const note = 'stock transfer';
+      const rows = await tx
+        .insert(schema.inventoryMovements)
+        .values([
+          {
+            id: crypto.randomUUID(),
+            tenantId: data.tenantId,
+            inventoryProductId: data.inventoryProductId,
+            warehouseId: data.fromWarehouseId,
+            type: 'transfer_out',
+            quantity: String(-Math.abs(data.quantity)),
+            fromWarehouseId: data.fromWarehouseId,
+            toWarehouseId: data.toWarehouseId,
+            unitCostMinor: product.defaultCostMinor,
+            note,
+            occurredAt: new Date(),
+          },
+          {
+            id: crypto.randomUUID(),
+            tenantId: data.tenantId,
+            inventoryProductId: data.inventoryProductId,
+            warehouseId: data.toWarehouseId,
+            type: 'transfer_in',
+            quantity: String(Math.abs(data.quantity)),
+            fromWarehouseId: data.fromWarehouseId,
+            toWarehouseId: data.toWarehouseId,
+            unitCostMinor: product.defaultCostMinor,
+            note,
+            occurredAt: new Date(),
+          },
+        ])
+        .returning();
+
+      await this.applyLevelDelta(tx, {
+        tenantId: data.tenantId,
+        inventoryProductId: data.inventoryProductId,
+        warehouseId: data.fromWarehouseId,
+        delta: -Math.abs(data.quantity),
+        costMinor: product.defaultCostMinor,
+      });
+      await this.applyLevelDelta(tx, {
+        tenantId: data.tenantId,
+        inventoryProductId: data.inventoryProductId,
+        warehouseId: data.toWarehouseId,
+        delta: Math.abs(data.quantity),
+        costMinor: product.defaultCostMinor,
+      });
+
+      return rows;
+    });
   }
 
   async inventoryMovements(
@@ -904,82 +990,99 @@ export class InventoryService {
       receivedByLine: Record<string, number>;
     }
   ) {
-    const [order] = await this.db
-      .select()
-      .from(schema.purchaseOrders)
-      .where(
-        and(
-          eq(schema.purchaseOrders.id, id),
-          eq(schema.purchaseOrders.tenantId, tenantId),
-          eq(schema.purchaseOrders.status, 'submitted')
-        )
-      );
-    if (!order) {
-      throw new NotFoundException('Purchase order not found or not submitted');
-    }
+    return this.db.transaction(async (tx: any) => {
+      const [order] = await tx
+        .select()
+        .from(schema.purchaseOrders)
+        .where(
+          and(
+            eq(schema.purchaseOrders.id, id),
+            eq(schema.purchaseOrders.tenantId, tenantId),
+            eq(schema.purchaseOrders.status, 'submitted')
+          )
+        );
+      if (!order) {
+        throw new NotFoundException('Purchase order not found or not submitted');
+      }
 
-    const lines = await this.db
-      .select()
-      .from(schema.purchaseOrderLines)
-      .where(eq(schema.purchaseOrderLines.purchaseOrderId, id));
+      const lines = await tx
+        .select()
+        .from(schema.purchaseOrderLines)
+        .where(eq(schema.purchaseOrderLines.purchaseOrderId, id));
 
-    const movementRows: (typeof schema.inventoryMovements.$inferInsert)[] = [];
+      const movementRows: (typeof schema.inventoryMovements.$inferInsert)[] = [];
+      const levelDeltas: { inventoryProductId: string; quantity: number; unitCostMinor: number }[] = [];
 
-    for (const line of lines) {
-      const incoming = data.receivedByLine[line.id];
-      if (!incoming) continue;
+      for (const line of lines) {
+        const incoming = data.receivedByLine[line.id];
+        if (!incoming) continue;
 
-      const previouslyReceived = this.num(line.receivedQuantity);
-      const maxReceivable = Math.max(this.num(line.quantity) - previouslyReceived, 0);
-      const receiveNow = Math.min(incoming, maxReceivable);
-      if (receiveNow <= 0) continue;
+        const previouslyReceived = this.num(line.receivedQuantity);
+        const maxReceivable = Math.max(this.num(line.quantity) - previouslyReceived, 0);
+        const receiveNow = Math.min(incoming, maxReceivable);
+        if (receiveNow <= 0) continue;
 
-      await this.db
-        .update(schema.purchaseOrderLines)
-        .set({ receivedQuantity: String(previouslyReceived + receiveNow) })
-        .where(eq(schema.purchaseOrderLines.id, line.id));
+        await tx
+          .update(schema.purchaseOrderLines)
+          .set({ receivedQuantity: String(previouslyReceived + receiveNow) })
+          .where(eq(schema.purchaseOrderLines.id, line.id));
 
-      if (line.inventoryProductId) {
-        movementRows.push({
-          id: crypto.randomUUID(),
+        if (line.inventoryProductId) {
+          movementRows.push({
+            id: crypto.randomUUID(),
+            tenantId,
+            inventoryProductId: line.inventoryProductId,
+            warehouseId: data.warehouseId,
+            type: 'purchase_in',
+            quantity: String(receiveNow),
+            unitCostMinor: line.unitCostMinor,
+            referenceType: 'purchase_order',
+            referenceId: id,
+            note: 'Purchase order receipt',
+            occurredAt: new Date(),
+          });
+          levelDeltas.push({
+            inventoryProductId: line.inventoryProductId,
+            quantity: receiveNow,
+            unitCostMinor: line.unitCostMinor,
+          });
+        }
+      }
+
+      if (movementRows.length > 0) {
+        await tx.insert(schema.inventoryMovements).values(movementRows);
+      }
+      for (const d of levelDeltas) {
+        await this.applyLevelDelta(tx, {
           tenantId,
-          inventoryProductId: line.inventoryProductId,
+          inventoryProductId: d.inventoryProductId,
           warehouseId: data.warehouseId,
-          type: 'purchase_in',
-          quantity: String(receiveNow),
-          unitCostMinor: line.unitCostMinor,
-          referenceType: 'purchase_order',
-          referenceId: id,
-          note: 'Purchase order receipt',
-          occurredAt: new Date(),
+          delta: d.quantity,
+          costMinor: d.unitCostMinor,
         });
       }
-    }
 
-    if (movementRows.length > 0) {
-      await this.db.insert(schema.inventoryMovements).values(movementRows);
-    }
+      const updatedLines = await tx
+        .select()
+        .from(schema.purchaseOrderLines)
+        .where(eq(schema.purchaseOrderLines.purchaseOrderId, id));
 
-    const updatedLines = await this.db
-      .select()
-      .from(schema.purchaseOrderLines)
-      .where(eq(schema.purchaseOrderLines.purchaseOrderId, id));
+      const fullyReceived = updatedLines.every(
+        (line: typeof schema.purchaseOrderLines.$inferSelect) =>
+          this.num(line.receivedQuantity) >= this.num(line.quantity)
+      );
 
-    const fullyReceived = updatedLines.every(
-      (line: typeof schema.purchaseOrderLines.$inferSelect) =>
-        this.num(line.receivedQuantity) >= this.num(line.quantity)
-    );
+      const [updatedOrder] = await tx
+        .update(schema.purchaseOrders)
+        .set({
+          status: fullyReceived ? 'received' : 'partially_received',
+          receivedAt: fullyReceived ? new Date() : undefined,
+        })
+        .where(eq(schema.purchaseOrders.id, id))
+        .returning();
 
-    const [updatedOrder] = await this.db
-      .update(schema.purchaseOrders)
-      .set({
-        status: fullyReceived ? 'received' : 'partially_received',
-        receivedAt: fullyReceived ? new Date() : undefined,
-      })
-      .where(eq(schema.purchaseOrders.id, id))
-      .returning();
-
-    return updatedOrder;
+      return updatedOrder;
+    });
   }
 
   async cancelPurchaseOrder(id: string, tenantId: string) {
@@ -1176,20 +1279,58 @@ export class InventoryService {
   }
 
   async postStockCount(id: string, tenantId: string) {
-    const where = and(
-      eq(schema.stockCounts.id, id),
-      eq(schema.stockCounts.tenantId, tenantId),
-      eq(schema.stockCounts.status, 'completed')
-    );
-    const [row] = await this.db
-      .update(schema.stockCounts)
-      .set({ status: 'posted' })
-      .where(where)
-      .returning();
-    if (!row) {
-      throw new NotFoundException('Stock count not found or cannot be posted');
-    }
-    return row;
+    return this.db.transaction(async (tx: any) => {
+      const where = and(
+        eq(schema.stockCounts.id, id),
+        eq(schema.stockCounts.tenantId, tenantId),
+        eq(schema.stockCounts.status, 'completed')
+      );
+      const [row] = await tx
+        .update(schema.stockCounts)
+        .set({ status: 'posted', postedAt: new Date() })
+        .where(where)
+        .returning();
+      if (!row) {
+        throw new NotFoundException('Stock count not found or cannot be posted');
+      }
+
+      const lines = await tx
+        .select()
+        .from(schema.stockCountLines)
+        .where(eq(schema.stockCountLines.stockCountId, id));
+
+      const movementRows: (typeof schema.inventoryMovements.$inferInsert)[] = [];
+      for (const line of lines) {
+        const variance = this.num(line.countedQuantity) - this.num(line.systemQuantity);
+        if (variance === 0) continue;
+
+        movementRows.push({
+          id: crypto.randomUUID(),
+          tenantId,
+          inventoryProductId: line.inventoryProductId,
+          warehouseId: row.warehouseId,
+          type: 'count_correction',
+          quantity: String(variance),
+          referenceType: 'stock_count',
+          referenceId: id,
+          note: 'Stock count correction',
+          occurredAt: new Date(),
+        });
+
+        await this.applyLevelDelta(tx, {
+          tenantId,
+          inventoryProductId: line.inventoryProductId,
+          warehouseId: row.warehouseId,
+          delta: variance,
+        });
+      }
+
+      if (movementRows.length > 0) {
+        await tx.insert(schema.inventoryMovements).values(movementRows);
+      }
+
+      return row;
+    });
   }
 
   // -------------------------------------------------------------------------

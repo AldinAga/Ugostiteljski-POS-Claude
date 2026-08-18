@@ -37,6 +37,12 @@ const mockDatabase = () => {
     onConflictDoUpdate: jest.fn(() => mock),
     onConflictDoNothing: jest.fn(() => mock),
     returning: jest.fn(),
+    // Transactional methods (recordAdjustment/recordWastage/recordTransfer/
+    // receivePurchaseOrder/postStockCount) call `this.db.transaction(cb)` and
+    // pass `tx` through to every query — since this mock's chain already
+    // supports every method those callers use, just hand the same mock back
+    // as `tx` rather than building a separate transaction-scoped double.
+    transaction: jest.fn((cb: any) => cb(mock)),
   };
 
   // Mock return values for common operations
@@ -269,6 +275,65 @@ describe('InventoryService', () => {
   });
 
   describe('Inventory Movements', () => {
+    it('should apply every movement type as an atomic quantity_on_hand delta, not just record the movement', async () => {
+      // Regression test: inventory_levels.quantity_on_hand used to only be
+      // written once by setOpeningBalance() and never touched again by
+      // adjustment/wastage/transfer/receipt/count — the reorder report and
+      // any low-stock detection would silently work off stale numbers
+      // forever. Every movement path must now upsert inventory_levels via
+      // an ON CONFLICT DO UPDATE with an SQL-side increment (not a
+      // read-modify-write), inside the same transaction as the movement.
+      mockDb.__queryResult = [
+        { id: 'product-123', tenantId: 'tenant-123', defaultCostMinor: 4990 },
+      ];
+      mockDb.returning.mockResolvedValue([{ id: 'mov-1' }]);
+
+      await service['recordAdjustment']({
+        tenantId: 'tenant-123',
+        inventoryProductId: 'product-123',
+        warehouseId: 'warehouse-123',
+        quantityDelta: 10,
+        reason: 'test',
+      });
+
+      expect(mockDb.transaction).toHaveBeenCalled();
+      expect(mockDb.insert).toHaveBeenCalledWith(schema.inventoryLevels);
+      expect(mockDb.onConflictDoUpdate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          target: [schema.inventoryLevels.warehouseId, schema.inventoryLevels.inventoryProductId],
+          set: expect.objectContaining({ quantityOnHand: expect.anything() }),
+        })
+      );
+    });
+
+    it('should apply a transfer as two opposite quantity_on_hand deltas (one per warehouse)', async () => {
+      mockDb.__queryResult = [
+        { id: 'product-123', tenantId: 'tenant-123', defaultCostMinor: 4990 },
+      ];
+      mockDb.returning.mockResolvedValue([
+        { id: 'mov-a', type: 'transfer_out' },
+        { id: 'mov-b', type: 'transfer_in' },
+      ]);
+
+      await service['recordTransfer']({
+        tenantId: 'tenant-123',
+        inventoryProductId: 'product-123',
+        quantity: 8,
+        fromWarehouseId: 'warehouse-a',
+        toWarehouseId: 'warehouse-b',
+      });
+
+      const levelInsertCalls = mockDb.values.mock.calls
+        .map((call: any[]) => call[0])
+        .filter((v: any) => v && typeof v === 'object' && 'quantityOnHand' in v);
+      expect(levelInsertCalls).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ warehouseId: 'warehouse-a', quantityOnHand: String(-8) }),
+          expect.objectContaining({ warehouseId: 'warehouse-b', quantityOnHand: String(8) }),
+        ])
+      );
+    });
+
     it('should record a positive adjustment as adjustment_in', async () => {
       const adjustmentData = {
         tenantId: 'tenant-123',
@@ -437,6 +502,44 @@ describe('InventoryService', () => {
       expect(mockDb.from).toHaveBeenCalledWith(expect.any(Object));
       expect(mockDb.where).toHaveBeenCalled();
       expect(result).toBeDefined();
+    });
+  });
+
+  describe('postStockCount', () => {
+    it('should apply each counted line\'s variance as a quantity_on_hand delta and record a count_correction movement', async () => {
+      mockDb.returning.mockResolvedValueOnce([
+        { id: 'count-1', tenantId: 'tenant-123', warehouseId: 'warehouse-123', status: 'posted' },
+      ]);
+      mockDb.__queryResult = [
+        { id: 'line-1', inventoryProductId: 'product-123', systemQuantity: '10', countedQuantity: '7' },
+        { id: 'line-2', inventoryProductId: 'product-456', systemQuantity: '5', countedQuantity: '5' },
+      ];
+
+      await service['postStockCount']('count-1', 'tenant-123');
+
+      expect(mockDb.transaction).toHaveBeenCalled();
+      // line-2 has zero variance and must not generate a movement or level delta.
+      expect(mockDb.values).toHaveBeenCalledWith(
+        expect.arrayContaining([
+          expect.objectContaining({
+            inventoryProductId: 'product-123',
+            warehouseId: 'warehouse-123',
+            type: 'count_correction',
+            quantity: String(-3),
+          }),
+        ])
+      );
+      const movementBatches = mockDb.values.mock.calls
+        .map((call: any[]) => call[0])
+        .filter((v: any) => Array.isArray(v) && v[0]?.type === 'count_correction');
+      expect(movementBatches[0]).toHaveLength(1);
+
+      const levelInsertCalls = mockDb.values.mock.calls
+        .map((call: any[]) => call[0])
+        .filter((v: any) => v && typeof v === 'object' && 'quantityOnHand' in v);
+      expect(levelInsertCalls).toEqual([
+        expect.objectContaining({ inventoryProductId: 'product-123', quantityOnHand: String(-3) }),
+      ]);
     });
   });
 });
