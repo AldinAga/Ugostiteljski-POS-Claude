@@ -36,6 +36,27 @@ const ConfigSchema = Type.Object({
   SYNC_RETRY_BASE_MS: Type.Optional(Type.Number({ default: 2000 })),
   SYNC_RETRY_MAX_MS: Type.Optional(Type.Number({ default: 300000 })),
   SYNC_REQUEST_TIMEOUT_MS: Type.Optional(Type.Number({ default: 10000 })),
+
+  // Device heartbeat -> Cloud (POST /devices/:id/heartbeat) — see docs/architecture/
+  // deployment-topology.md §8 "Device heartbeat (gateway, POS, KDS)".
+  HEARTBEAT_ENDPOINT_URL: Type.Optional(Type.String()),
+  // Plaintext device credential issued once at pairing-code redemption
+  // (cloud-api DeviceService.redeemPairingCode); required to authenticate heartbeat
+  // calls since the Gateway has no tenant JWT. Unset until the device is paired.
+  DEVICE_CREDENTIAL: Type.Optional(Type.String()),
+  HEARTBEAT_INTERVAL_MS: Type.Optional(Type.Number({ default: 45000 })),
+  HEARTBEAT_REQUEST_TIMEOUT_MS: Type.Optional(Type.Number({ default: 10000 })),
+
+  // Periodic local SQLite snapshot (components/snapshot-worker.ts) — see
+  // docs/architecture/deployment-topology.md §7.2 "Periodični secure snapshot
+  // važnih lokalnih podataka" and docs/runbooks/local-recovery-procedure.md.
+  // SNAPSHOT_DIR defaults to a `snapshots` subdirectory of DATA_DIR; put it on
+  // a different disk/volume than DATA_DIR where possible (operator deployment
+  // choice, not enforced here) so the snapshot survives a failure of the disk
+  // holding the live site-gateway.db.
+  SNAPSHOT_DIR: Type.Optional(Type.String()),
+  SNAPSHOT_INTERVAL_MS: Type.Optional(Type.Number({ default: 6 * 60 * 60 * 1000 })),
+  SNAPSHOT_RETENTION_COUNT: Type.Optional(Type.Number({ default: 14 })),
 });
 
 type EnvConfig = Static<typeof ConfigSchema>;
@@ -51,6 +72,10 @@ export type Config = EnvConfig & {
   dataDir: string;
   /** Fully-resolved sync endpoint (SYNC_ENDPOINT_URL, or `${CLOUD_API_URL}/sync/events`). */
   syncEndpointUrl: string;
+  /** Fully-resolved heartbeat endpoint (HEARTBEAT_ENDPOINT_URL, or `${CLOUD_API_URL}/devices/${DEVICE_ID}/heartbeat`). */
+  heartbeatEndpointUrl?: string;
+  /** Fully-resolved snapshot directory (SNAPSHOT_DIR, or `${dataDir}/snapshots`). */
+  snapshotDir: string;
 };
 
 function getDefaultDataDir(): string {
@@ -93,6 +118,12 @@ export function loadConfig(): Config {
     LOG_LEVEL: env.LOG_LEVEL ?? (env.NODE_ENV === 'production' ? 'info' : 'debug'),
     syncEndpointUrl:
       env.SYNC_ENDPOINT_URL ??
-      `${(env.CLOUD_API_URL ?? 'http://localhost:3000').replace(/\/$/, '')}/sync/events`
+      `${(env.CLOUD_API_URL ?? 'http://localhost:3000').replace(/\/$/, '')}/sync/events`,
+    heartbeatEndpointUrl:
+      env.HEARTBEAT_ENDPOINT_URL ??
+      (env.DEVICE_ID
+        ? `${(env.CLOUD_API_URL ?? 'http://localhost:3000').replace(/\/$/, '')}/devices/${encodeURIComponent(env.DEVICE_ID)}/heartbeat`
+        : undefined),
+    snapshotDir: env.SNAPSHOT_DIR ?? path.join(dataDir, 'snapshots'),
   };
 }

@@ -4,8 +4,12 @@ import { createLogger } from './core/logger.js';
 import { createDatabase } from './database/connection.js';
 import { registerHealthRoutes } from './api/health.js';
 import { registerApiRoutes } from './api/routes.js';
+import { registerMetricsRoutes } from './api/metrics-routes.js';
 import { setupWebSocket } from './api/websocket.js';
+import { MetricsService } from './components/metrics.service.js';
 import { OutboxWorker } from './components/outbox-worker.js';
+import { SnapshotWorker } from './components/snapshot-worker.js';
+import { HeartbeatWorker } from './components/heartbeat-worker.js';
 import { InboxProcessor } from './components/inbox-processor.js';
 import { EntitlementCacheService } from './components/entitlement-cache.js';
 import { HardLockManager } from './components/hard-lock.js';
@@ -35,6 +39,7 @@ async function bootstrap() {
   const moduleAccess = new ModuleAccessResolver(config, entitlementCache);
   const printQueue = new PrintQueueService(db, logger);
   const fiscalService = new FiscalizationService(db, logger);
+  const metricsService = new MetricsService(db);
 
   // Initial entitlement fetch (non-fatal)
   logger.info('Fetching initial entitlement snapshot...');
@@ -82,6 +87,7 @@ async function bootstrap() {
 
   registerPrintRoutes(gateway, printQueue, logger);
   registerFiscalRoutes(gateway, fiscalService, logger);
+  registerMetricsRoutes(gateway, metricsService);
 
   setupWebSocket(gateway, logger, devicePairing);
 
@@ -97,11 +103,38 @@ async function bootstrap() {
     requestTimeoutMs: config.SYNC_REQUEST_TIMEOUT_MS,
   });
   const inboxProcessor = new InboxProcessor(db, logger, { entitlementCache });
+  const snapshotWorker = new SnapshotWorker(db, logger, {
+    snapshotDir: config.snapshotDir,
+    intervalMs: config.SNAPSHOT_INTERVAL_MS,
+    retentionCount: config.SNAPSHOT_RETENTION_COUNT,
+  });
+
+  // Device heartbeat -> cloud-api (Phase 0 §8). Only runs once the gateway has been
+  // paired (DEVICE_CREDENTIAL issued at pairing-code redemption) and a heartbeat
+  // endpoint can be resolved (config.heartbeatEndpointUrl requires DEVICE_ID); before
+  // pairing there is no credential to authenticate with, so the worker stays off.
+  const heartbeatWorker =
+    config.heartbeatEndpointUrl && config.DEVICE_CREDENTIAL
+      ? new HeartbeatWorker(logger, {
+          endpointUrl: config.heartbeatEndpointUrl,
+          credential: config.DEVICE_CREDENTIAL,
+          intervalMs: config.HEARTBEAT_INTERVAL_MS,
+          requestTimeoutMs: config.HEARTBEAT_REQUEST_TIMEOUT_MS,
+        })
+      : null;
 
   outboxWorker.start();
   inboxProcessor.start();
   printQueue.start();
   fiscalService.start();
+  snapshotWorker.start();
+  if (heartbeatWorker) {
+    heartbeatWorker.start();
+  } else {
+    logger.warn(
+      'Heartbeat worker not started: DEVICE_ID/DEVICE_CREDENTIAL not configured (device not yet paired)',
+    );
+  }
 
   // Periodic entitlement refresh
   const refreshIntervalMs = config.ENTITLEMENT_REFRESH_INTERVAL_MS ?? 300000;
@@ -136,6 +169,8 @@ async function bootstrap() {
     inboxProcessor.stop();
     printQueue.stop();
     fiscalService.stop();
+    snapshotWorker.stop();
+    heartbeatWorker?.stop();
     devicePairing.stop();
     await gateway.close();
     db.close();

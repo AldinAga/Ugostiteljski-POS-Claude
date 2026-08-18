@@ -70,14 +70,92 @@ For production:
    instances, any offline entitlement check) via the existing
    `ENTITLEMENT_PUBLIC_KEY` config path already present in
    `apps/site-gateway/.env.example`.
-4. Assign a real `ENTITLEMENT_KEY_ID` (not `dev-key-1`) and document a
-   rotation procedure: issue a new keypair under a new key ID, have
-   cloud-api sign new entitlement tokens with it while still accepting
-   verification against the previous key ID until all outstanding
-   tokens/verifiers have rolled over, then retire the old key ID.
-5. This rotation procedure is **not implemented or tested yet** — it is a
-   design requirement, not a shipped feature. Track it before relying on
-   entitlement enforcement in a real multi-tenant production environment.
+4. Assign a real `ENTITLEMENT_KEY_ID` (not `dev-key-1`) for the initial
+   production keypair. It does not need to come from the rotation endpoint
+   below for the very first key — it only needs to be registered as an
+   active row in `entitlement_public_keys` (matching the value of
+   `ENTITLEMENT_KEY_ID`) so `EntitlementService.verifySnapshot()` can find
+   it.
+5. **Rotation is now implemented** (`docs/architecture/entitlement-architecture.md`
+   §4, "Key Rotation"), operator-driven via `/central/entitlement-keys`
+   (`apps/cloud-api/src/modules/central-admin/central-entitlement-key.{service,controller}.ts`,
+   guarded by `CentralAuthGuard` like every other `/central/*` resource —
+   this is an operator action, never reachable by a tenant or tenant
+   employee). The exact procedure, matching the architecture doc's 30-day
+   overlap guidance:
+
+   1. **Generate**: `POST /central/entitlement-keys/rotate` with a central
+      admin bearer token. Generates a real Ed25519 keypair
+      (`Ed25519Service.generateKeyPair()`), inserts the **public** half into
+      `entitlement_public_keys` as an active trust-store row under a new
+      `key_id` (scheme: `entk_<unix-ms>_<4 random hex bytes>` — sortable by
+      generation time, collision-free without a DB round-trip), and returns
+      `{ keyId, publicKey, privateKey, algorithm, warning }` in the HTTP
+      response **exactly once**. The private key is never written to the
+      database, never logged, and cannot be recovered if this response is
+      lost — copy it out immediately.
+   2. **Deploy the new signing key**: set `ENTITLEMENT_PRIVATE_KEY` to the
+      returned `privateKey` and `ENTITLEMENT_KEY_ID` to the returned
+      `keyId` in the secrets manager, then roll out cloud-api. From this
+      point, newly-issued entitlement snapshots
+      (`EntitlementService.issueSnapshot()`) are signed with the new key.
+      The old key is still active in the trust store, so
+      `EntitlementService.verifySnapshot()` still accepts
+      previously-issued, not-yet-refreshed tokens signed with it — this is
+      the overlap window.
+   3. **Distribute the public key**: verifiers (Site Gateway instances)
+      pick up the new active key automatically. Site Gateway's
+      `EntitlementCacheService` already polls the cloud API on a REST-pull
+      cadence for entitlement snapshots
+      (`GET /entitlements/current/:tenantId`); `GET /entitlements/trust-keys`
+      (`EntitlementController.listTrustKeys()`,
+      `EntitlementService.listActivePublicKeys()`) rides that same
+      already-working REST-pull mechanism to list every currently-active
+      public key, so a gateway can refresh its local trust store on the
+      same cadence. **Caveat**: as of this session, Site Gateway's
+      `EntitlementCacheService` still verifies against a single static
+      `ENTITLEMENT_PUBLIC_KEY` env var rather than consuming
+      `/entitlements/trust-keys` into a multi-key local trust store — that
+      gateway-side wiring is a tracked follow-up, not yet done (see the
+      key-rotation session's report for why it was scoped out: it's a
+      genuinely separate, larger change to `apps/site-gateway`, not a
+      "minimal, clearly scoped" addition). Until that follow-up lands,
+      treat the overlap window as informational at the cloud-api level
+      only — a single gateway's `ENTITLEMENT_PUBLIC_KEY` still has to be
+      updated by redeploying that gateway with the new key once you're
+      ready to cut it over. The architecture doc's design intent (push via
+      "Cloud sync inbox", `entitlement.revision`/`entitlement.snapshot`
+      message types in `apps/site-gateway/src/components/inbox-processor.ts`)
+      is likewise designed but not wired to any network source today —
+      nothing in this codebase currently calls `InboxProcessor.enqueue()`
+      from the network, so `/entitlements/trust-keys` (REST pull, matching
+      the pattern that already works for snapshots) was chosen over
+      inventing a push channel that would sit unused like the existing one.
+   4. **Wait out the overlap window** — architecture doc guidance is ~30
+      days — while both keys stay active, monitoring that gateways have
+      picked up the new key (once the gateway-side consumer above is
+      built; until then, this step is "redeploy every gateway with the new
+      `ENTITLEMENT_PUBLIC_KEY`").
+   5. **Retire the old key**: `POST /central/entitlement-keys/:keyId/retire`
+      sets `isActive = false` and `rotatedAt = now()` on the old key.
+      `CentralEntitlementKeyService.retire()` refuses this call (409) if
+      `keyId` matches the **currently-configured** `ENTITLEMENT_KEY_ID` —
+      i.e. you cannot retire the key cloud-api is presently signing with,
+      only a key you've already rotated away from.
+   6. `GET /central/entitlement-keys` lists every key (id, key_id,
+      algorithm, isActive, rotatedAt, createdAt) at any point for an audit
+      trail — it never returns key material, public or private; the public
+      key is only ever exposed via `/entitlements/trust-keys` (intended for
+      machine verifiers) and the private key only ever appears once, in the
+      `rotate()` response.
+
+   Unit tests: `apps/cloud-api/src/modules/central-admin/central-entitlement-key.service.spec.ts`
+   (rotate/retire logic, refusal to retire the current signing key, proof
+   the private key is never persisted) and
+   `apps/cloud-api/src/modules/subscription/entitlement-key-distribution.spec.ts`
+   (end-to-end: a key generated by `rotate()` reaches
+   `listActivePublicKeys()` and verifies a signature made with it, proving
+   the distribution path actually works).
 
 ### 1.2 Observability — Prometheus metrics + OpenTelemetry tracing
 
@@ -148,6 +226,66 @@ existed in `apps/cloud-api`.
 - No live OTLP collector exists in this environment, so real end-to-end
   export has not been verified here — only the no-op-when-unconfigured
   behavior and SDK construction were tested.
+
+### 1.3 Site Gateway metrics — `GET /metrics` (per-location, not part of the cloud fleet scrape)
+
+Closes the remaining gap flagged in `deployment-topology.md` §8 ("Sync lag
+metrika", "Print queue status", "Fiscal provider status") — instrumentation
+now exists in `apps/site-gateway/src/components/metrics.service.ts`.
+
+- **Why local, not reported to cloud-api:** Site Gateway is a per-restaurant
+  local service, not part of cloud-api's fleet (unlike cloud-api/cloud-worker,
+  which run centrally and are already scraped by one Prometheus instance).
+  There is currently no heartbeat/telemetry channel from Site Gateway to
+  cloud-api that these values could ride along on, so the pragmatic choice —
+  matching cloud-api's own `/api/v1/metrics` pattern — is a standard
+  Prometheus "scrape the instance directly" endpoint exposed by Site Gateway
+  itself, at `GET /metrics` alongside its existing `/live`/`/ready`/
+  `/build-info` health endpoints. An operator who wants fleet-wide visibility
+  points a Prometheus instance at each location's gateway (e.g. via a VPN/
+  Tailscale mesh, or federation back to a central Prometheus) the same way
+  they'd scrape cloud-api. If/when a device-heartbeat mechanism lands (see
+  `apps/cloud-api/src/modules/devices/`), reporting these same values up to
+  cloud-api as an additional labeled-by-gateway export is a natural follow-up
+  for centralized fleet dashboards without a per-location Prometheus — but
+  that is not implemented here.
+- **Metrics exposed** (`prom-client`, plain module — Site Gateway is a
+  plain Fastify app with no DI container, so this is a hand-instantiated
+  class in `main.ts`, not an injectable):
+  - `outbox_pending_count` (gauge) — rows in the local outbox not yet
+    synced to cloud (`processed_at IS NULL`); the sync-lag headline number.
+  - `outbox_oldest_pending_age_seconds` (gauge) — age of the oldest
+    unsynced row, 0 if none pending; catches "a few rows stuck for hours"
+    even when the pending count itself looks small.
+  - `print_jobs_by_status` (gauge, labeled `status`) — one time series per
+    `print_jobs.status` value (`queued|printing|printed|failed_retryable|
+    failed_terminal`).
+  - `fiscal_documents_by_status` (gauge, labeled `status`) — one time
+    series per `fiscal_documents.status` value (`pending|succeeded|
+    failed_retryable|failed_terminal`).
+  - Node.js default process metrics (`collectDefaultMetrics()`), same as
+    cloud-api.
+- **Freshness model:** the domain gauges are recomputed from SQLite on
+  every scrape (`MetricsService.refresh()`, called from `getMetricsText()`)
+  rather than kept warm by a background poller — Prometheus already polls
+  this endpoint on its own interval, so a second internal poll loop would
+  just be redundant work between scrapes.
+- The `outbox_pending_count`/`outbox_oldest_pending_age_seconds` gauges and
+  the existing `GET /api/outbox/status` JSON endpoint both read from the
+  same `getOutboxStatus()` helper
+  (`apps/site-gateway/src/components/outbox-status.ts`), so the two can
+  never drift out of sync with each other.
+- No auth/network restriction is layered on `GET /metrics` at the
+  application level (matching how cloud-api's `/api/v1/metrics` is
+  unauthenticated at the app layer too) — if a location's gateway is
+  reachable from more than its own trusted LAN, put it behind the same
+  kind of reverse-proxy/firewall restriction described for cloud-api in §2
+  below.
+- Tested in `apps/site-gateway/src/components/metrics.service.test.ts`
+  (gauge query-logic correctness against a real in-memory SQLite DB, same
+  `makeDb()` convention as `print-queue.test.ts`) and
+  `apps/site-gateway/src/api/metrics-routes.test.ts` (the route returns
+  valid Prometheus text-exposition output).
 
 ---
 
@@ -294,6 +432,13 @@ step needs the target environment's public API origin available before
   `apps/cloud-api/src/tracing.ts`, no-op-when-unconfigured behavior tested
   in `tracing.spec.ts`. Real OTLP export to a live collector has **not**
   been verified in this environment (none available) — see §1.2.
+- **Observability — Site Gateway `GET /metrics`, real (not a stub)** —
+  `apps/site-gateway/src/components/metrics.service.ts` returns real
+  `prom-client` text-exposition output covering sync lag, print queue
+  status, and fiscal provider status (`deployment-topology.md` §8), tested
+  in `metrics.service.test.ts`/`metrics-routes.test.ts`. This is a
+  per-gateway local scrape target, not part of the cloud fleet's
+  `/api/v1/metrics` — see §1.3.
 
 ### Explicit, documented gaps — do not overclaim these
 
@@ -406,10 +551,90 @@ candidate is considered mergeable.
 
 ---
 
-## 6. References
+## 6. Backup i Disaster Recovery
+
+Closes `docs/architecture/deployment-topology.md` §7. Two independent
+mechanisms, one per tier — do not conflate them:
+
+### 6.1 Cloud (Postgres)
+
+- `infrastructure/backup/backup-postgres.sh` — `pg_dump -Fc` (compressed,
+  parallel-restorable), gpg-encrypted by default, uploaded to S3-compatible
+  object storage, with both local and remote lifecycle retention
+  (`BACKUP_RETENTION_DAYS`, default 30). Run on a schedule (cron/systemd
+  timer/CI scheduled job) — this script does not schedule itself.
+- Reuses the **same** `OBJECT_STORAGE_*` env vars as
+  `apps/cloud-api/src/modules/storage/object-storage.service.ts` (see §1
+  above and `infrastructure/docker/.env.example`), so one set of object
+  storage credentials serves both tenant asset storage and DB backups. The
+  encryption credential (`GPG_RECIPIENT` or `GPG_PASSPHRASE_FILE`) is
+  deliberately a **separate** credential from `OBJECT_STORAGE_*` — object
+  storage access and backup-decryption access are different privilege
+  levels (whoever can read the bucket should not automatically be able to
+  decrypt every backup in it), so they are provisioned and rotated
+  independently. See the script's own header comment for the full
+  rationale (why `pg_dump -Fc`, why `gpg`, why the `aws` CLI).
+- `infrastructure/backup/restore-postgres.sh` — inverse operation.
+  **Refuses to run without `--confirm-target=<db-name>` matching the real
+  target database name** — this is intentional friction against the
+  single most dangerous failure mode (a copy-pasted restore command
+  pointed at production). See the script's header comment.
+- `docs/runbooks/backup-restore-drill.md` — the periodic restore test
+  required by `deployment-topology.md` §7.1. **Weekly** cadence (see that
+  document's §2 for the full rationale) — restores the latest backup into
+  a throwaway Postgres instance and runs sanity queries (row counts,
+  migration state, referential integrity) before trusting any backup.
+- Point-in-time recovery and native object-storage backup (tenant
+  logos/images) are explicitly **not** owned by this script — they depend
+  on whichever managed Postgres/S3-compatible provider is locked in by
+  ADR-0014 and that provider's own PITR / bucket versioning features. See
+  the header comments in `backup-postgres.sh` and
+  `docs/runbooks/backup-restore-drill.md` §6 for the full scope
+  boundary.
+
+| Variable | Purpose | Notes |
+|---|---|---|
+| `BACKUP_DIR` | Local staging directory for dumps before upload | Defaults to `/tmp/pos-postgres-backups`; only needs disk space for one dump at a time. |
+| `BACKUP_RETENTION_DAYS` | Lifecycle retention window (local + remote) | Default 30. Can be complemented by the object storage provider's own native bucket lifecycle rule where supported — see script header. |
+| `BACKUP_S3_PREFIX` | Object key prefix under `OBJECT_STORAGE_BUCKET` | Default `postgres-backups/`. |
+| `GPG_RECIPIENT` | Asymmetric encryption recipient (public key already in the backup host's gpg keyring) | Recommended for automated jobs — no decryption secret needs to live on the backup host itself. |
+| `GPG_PASSPHRASE_FILE` | Symmetric encryption passphrase file, alternative to `GPG_RECIPIENT` | Simpler for small setups; the passphrase file must be provisioned securely (e.g. a secrets mount), never committed. |
+
+### 6.2 Local (Site Gateway)
+
+- `apps/site-gateway/src/components/snapshot-worker.ts` — periodic
+  point-in-time copy of the Gateway's local SQLite database via
+  better-sqlite3's `db.backup()` (SQLite's Online Backup API — safe
+  against a live WAL-mode database; deliberately **not** a raw file copy,
+  see the worker's header comment for why that would be unsafe). Wired
+  into the Gateway's lifecycle in `apps/site-gateway/src/main.ts`
+  alongside `outboxWorker`/`printQueue`/`fiscalService`.
+- Configuration: `SNAPSHOT_DIR` (recommend a different disk/volume than
+  the live DB — not enforced by the worker, an operator deployment
+  choice), `SNAPSHOT_INTERVAL_MS` (default 6h), `SNAPSHOT_RETENTION_COUNT`
+  (default 14, oldest pruned first). See
+  `apps/site-gateway/.env.example`.
+- `docs/runbooks/local-recovery-procedure.md` — what is and is not
+  automatically recoverable if a Gateway's disk fails. **Read this before
+  promising a restaurant owner their data is "backed up"** — already-synced
+  data is safe (it's in Postgres), but any outbox rows not yet delivered to
+  the cloud at the moment of a disk failure are only as recoverable as the
+  most recent local snapshot, and can be genuinely lost if both the live
+  disk and the snapshot volume are lost together (e.g. `SNAPSHOT_DIR` left
+  at its same-disk default). That document is intentionally not reassuring
+  where the honest answer is "not automatically recoverable."
+
+---
+
+## 7. References
 
 - `docs/architecture/deployment-topology.md` — cloud/Site Gateway/POS/KDS
   topology, environments, backup/DR, observability requirements.
+- `infrastructure/backup/backup-postgres.sh` / `restore-postgres.sh` —
+  cloud DB backup/restore scripts referenced in §6.1.
+- `docs/runbooks/backup-restore-drill.md` /
+  `docs/runbooks/local-recovery-procedure.md` — backup/DR runbooks
+  referenced in §6.
 - `docs/architecture/system-context.md` — system boundaries.
 - `docs/superpowers/specs/2026-08-17-fiscalization-design.md` — honest
   fiscalization status and design.
