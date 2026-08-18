@@ -5,6 +5,7 @@ import type { EntitlementCacheService } from '../components/entitlement-cache.js
 import type { HardLockManager } from '../components/hard-lock.js';
 import type { DevicePairingService } from '../components/device-pairing.js';
 import type { ModuleAccessResolver } from '../components/module-access-resolver.js';
+import { getOutboxStatus } from '../components/outbox-status.js';
 
 export function registerApiRoutes(
   gateway: FastifyInstance,
@@ -88,16 +89,13 @@ export function registerApiRoutes(
 
   // Outbox status
   gateway.get('/api/outbox/status', async (_request, reply) => {
-    const pending = db
-      .prepare('SELECT COUNT(*) as count FROM outbox WHERE processed_at IS NULL')
-      .get() as { count: number };
-    const failed = db
-      .prepare('SELECT COUNT(*) as count FROM outbox WHERE retry_count >= 5')
-      .get() as { count: number };
+    const status = getOutboxStatus(db);
 
     return reply.send({
-      pending: pending.count,
-      failed: failed.count,
+      pending: status.pending,
+      failed: status.failed,
+      oldestPendingCreatedAt: status.oldestPendingCreatedAt,
+      oldestPendingAgeSeconds: status.oldestPendingAgeSeconds,
     });
   });
 
