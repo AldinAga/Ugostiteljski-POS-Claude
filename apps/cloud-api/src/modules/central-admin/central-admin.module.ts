@@ -15,6 +15,8 @@ import { CentralDeviceController } from './central-device.controller';
 import { CentralDeviceService } from './central-device.service';
 import { CentralHealthController } from './central-health.controller';
 import { CentralHealthService } from './central-health.service';
+import { CentralEntitlementKeyController } from './central-entitlement-key.controller';
+import { CentralEntitlementKeyService } from './central-entitlement-key.service';
 
 /**
  * Registers all real CRUD resources for the Central Subscription Platform admin
@@ -39,6 +41,7 @@ import { CentralHealthService } from './central-health.service';
     CentralEntitlementController,
     CentralDeviceController,
     CentralHealthController,
+    CentralEntitlementKeyController,
   ],
   providers: [
     CentralTenantService,
@@ -48,6 +51,7 @@ import { CentralHealthService } from './central-health.service';
     CentralEntitlementService,
     CentralDeviceService,
     CentralHealthService,
+    CentralEntitlementKeyService,
   ],
   exports: [
     CentralTenantService,
@@ -57,6 +61,7 @@ import { CentralHealthService } from './central-health.service';
     CentralEntitlementService,
     CentralDeviceService,
     CentralHealthService,
+    CentralEntitlementKeyService,
   ],
 })
 export class CentralAdminModule {}

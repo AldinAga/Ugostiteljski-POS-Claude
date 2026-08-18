@@ -184,6 +184,32 @@ export class EntitlementService {
   }
 
   /**
+   * List all currently-active public keys in the trust store (key_id + public key +
+   * algorithm only — never private key material, which is never stored here at all).
+   *
+   * This is the real distribution path for key rotation
+   * (docs/architecture/entitlement-architecture.md §4, "Javni ključ se distribuira ka
+   * svim Gateway-ima"): Site Gateway's EntitlementCacheService already polls this
+   * cloud API on a REST-pull cadence (`fetchFromCloud()` against
+   * GET /entitlements/current/:tenantId) rather than any push/inbox channel — the
+   * `entitlement.revision`/`entitlement.snapshot` inbox message types exist in
+   * apps/site-gateway's InboxProcessor but nothing in this codebase currently enqueues
+   * into that local inbox from the network, so it is a designed-but-unwired channel.
+   * `GET /entitlements/trust-keys` (below) rides the same already-working REST-pull
+   * mechanism the Gateway already uses, so a gateway can rebuild its local trust store
+   * on the same cadence it already refreshes entitlements — see
+   * EntitlementController.listTrustKeys().
+   */
+  async listActivePublicKeys(): Promise<Array<{ keyId: string; publicKey: string; algorithm: string }>> {
+    const rows = await this.db
+      .select()
+      .from(schema.entitlementPublicKeys)
+      .where(eq(schema.entitlementPublicKeys.isActive, true));
+
+    return rows.map((row: any) => ({ keyId: row.keyId, publicKey: row.publicKey, algorithm: row.algorithm }));
+  }
+
+  /**
    * Revoke a snapshot by id (used for remote control / disable modules).
    */
   async revokeSnapshot(id: string): Promise<void> {

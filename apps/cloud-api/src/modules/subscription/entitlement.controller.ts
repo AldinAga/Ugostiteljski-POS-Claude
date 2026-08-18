@@ -22,6 +22,21 @@ export class EntitlementController {
     return { tenantId, snapshot, locked: false };
   }
 
+  @Get('trust-keys')
+  @ApiOperation({
+    summary:
+      'List all currently-active entitlement public keys (trust store) for offline verifiers ' +
+      'to pull. Real distribution path for key rotation — Site Gateway already polls the cloud ' +
+      'API on this same REST cadence (see EntitlementService.listActivePublicKeys()). Never ' +
+      'returns private key material.',
+  })
+  @ApiResponse({ status: 200, description: 'Active public keys' })
+  @SkipAuth()
+  async listTrustKeys() {
+    const keys = await this.entitlementService.listActivePublicKeys();
+    return { keys };
+  }
+
   @Post('verify')
   @ApiOperation({ summary: 'Verify a signed entitlement snapshot' })
   @ApiResponse({ status: 200, description: 'Verification result' })
