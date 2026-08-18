@@ -1000,6 +1000,23 @@ async function main() {
 
       // 2b. Central admin user (Phase 7) — dev-only default credentials, its own
       // identity space (central_admin_users), separate from tenant employees.
+      //
+      // MFA (Phase 8) is left DISABLED for this seed account so the existing
+      // `email + password` dev login flow keeps working out of the box. To
+      // exercise the MFA flow locally against this account:
+      //   1. POST /central/auth/login with the credentials below (mfaEnabled
+      //      is false, so this returns a normal { token, expiresIn } — use it
+      //      to call the next steps).
+      //   2. POST /central/auth/mfa/setup (Bearer <token>) -> { secret, otpauthUri }.
+      //      Feed `secret` into any RFC 6238 TOTP generator (e.g. `otplib`'s
+      //      authenticator.generate(secret)` in a node REPL, or scan
+      //      `otpauthUri` as a QR code with Google Authenticator/Authy).
+      //   3. POST /central/auth/mfa/confirm (Bearer <token>) with { code:
+      //      <6-digit code from step 2> } -> flips mfa_enabled to true.
+      //   4. Subsequent POST /central/auth/login calls now return
+      //      { mfaRequired: true, pendingToken, expiresIn } instead of a
+      //      token; exchange it via POST /central/auth/mfa/verify with
+      //      { pendingToken, code } to get the real access token.
       const centralAdminPasswordHash = await argon2.hash('CentralAdmin!1234', {
         type: argon2.argon2id,
         memoryCost: 19456,
@@ -1013,6 +1030,8 @@ async function main() {
         displayName: 'Central Admin (dev)',
         role: 'super_admin',
         isActive: true,
+        mfaEnabled: false,
+        mfaSecret: null,
         createdAt: now(), updatedAt: now(),
       }).onConflictDoNothing();
 

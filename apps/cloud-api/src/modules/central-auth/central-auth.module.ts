@@ -3,7 +3,9 @@ import { JwtModule } from '@nestjs/jwt';
 import { CentralAuthController } from './central-auth.controller';
 import { CentralAuthService } from './central-auth.service';
 import { CentralAuthGuard } from './central-auth.guard';
+import { CentralAuthTotpService } from './central-auth-totp.service';
 import { PasswordHasherService } from '../../common/security/password-hasher.service';
+import { MfaEncryptionService } from '../../common/security/mfa-encryption.service';
 
 @Module({
   imports: [
@@ -17,7 +19,13 @@ import { PasswordHasherService } from '../../common/security/password-hasher.ser
     }),
   ],
   controllers: [CentralAuthController],
-  providers: [CentralAuthService, CentralAuthGuard, PasswordHasherService],
+  providers: [
+    CentralAuthService,
+    CentralAuthGuard,
+    PasswordHasherService,
+    MfaEncryptionService,
+    CentralAuthTotpService,
+  ],
   exports: [CentralAuthService, CentralAuthGuard],
 })
 export class CentralAuthModule {}

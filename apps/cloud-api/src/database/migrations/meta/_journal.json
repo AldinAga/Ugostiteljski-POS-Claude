@@ -78,6 +78,13 @@
       "when": 1755600000000,
       "tag": "0010_production_ticket_model",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1787057687234,
+      "tag": "0011_optimal_ikaris",
+      "breakpoints": true
     }
   ]
 }

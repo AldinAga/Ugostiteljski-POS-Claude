@@ -109,12 +109,31 @@ class CentralApiClient {
 
   /**
    * POST /central/auth/login (via baseUrl `${API_URL}/central`).
-   * Real response shape per apps/cloud-api CentralAuthController: { token, expiresIn }.
+   * Real response shape per apps/cloud-api CentralAuthController (Phase 8 MFA):
+   *   - no MFA on the account: { token, expiresIn }
+   *   - MFA enabled on the account: { mfaRequired: true, pendingToken, expiresIn } —
+   *     the caller must then call verifyMfa(pendingToken, code) to get a real token.
    * No user profile (name/role/permissions) is returned by the API yet — callers must
    * synthesize a display user client-side until that lands.
    */
-  async login(email: string, password: string): Promise<{ token: string; expiresIn: number }> {
-    return this.post<{ token: string; expiresIn: number }>('/auth/login', { email, password });
+  async login(
+    email: string,
+    password: string
+  ): Promise<
+    | { token: string; expiresIn: number; mfaRequired?: false }
+    | { mfaRequired: true; pendingToken: string; expiresIn: number }
+  > {
+    return this.post('/auth/login', { email, password });
+  }
+
+  /**
+   * POST /central/auth/mfa/verify — step 2 of MFA login. Exchanges the
+   * short-lived pendingToken from login() + a 6-digit TOTP code for a real
+   * access token. This endpoint is itself rate-limited server-side (it's the
+   * actual brute-force target once email+password alone isn't enough).
+   */
+  async verifyMfa(pendingToken: string, code: string): Promise<{ token: string; expiresIn: number }> {
+    return this.post<{ token: string; expiresIn: number }>('/auth/mfa/verify', { pendingToken, code });
   }
 
   // ── Domain helpers (mock-aware) ──────────────────────────────────────────

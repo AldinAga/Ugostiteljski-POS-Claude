@@ -288,6 +288,18 @@ export const centralAdminUsers = pgTable('central_admin_users', {
   displayName: varchar('display_name', { length: 200 }),
   role: centralAdminRoleEnum('role').notNull().default('support'),
   isActive: boolean('is_active').notNull().default(true),
+  // --- MFA (Phase 8) --------------------------------------------------------
+  // mfaSecret holds the TOTP shared secret ENCRYPTED at rest (AES-256-GCM, see
+  // common/security/mfa-encryption.service.ts) — not hashed, because unlike a
+  // password/PIN the server must recover the original secret on every login
+  // to compute the expected 6-digit code, so a one-way hash cannot be used
+  // here. Column name deliberately avoids "plaintext"/"raw" to make clear at
+  // a glance that the stored value is ciphertext, not the usable secret.
+  // Populated (in "pending" state, mfaEnabled still false) by POST
+  // /central/auth/mfa/setup, and only takes effect for login once POST
+  // /central/auth/mfa/confirm verifies a real code against it.
+  mfaSecret: text('mfa_secret'),
+  mfaEnabled: boolean('mfa_enabled').notNull().default(false),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 }, (table) => ({
