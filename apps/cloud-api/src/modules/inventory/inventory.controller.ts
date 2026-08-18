@@ -301,6 +301,7 @@ export class InventoryController {
     @Param('id') id: string,
     @Query('tenantId') tenantId: string,
     @Body() data: {
+      warehouseId: string;
       quantityOnHand: number;
       costMinor?: number;
     },
@@ -319,6 +320,7 @@ export class InventoryController {
   recordAdjustment(@Body() data: {
     tenantId: string;
     inventoryProductId: string;
+    warehouseId: string;
     quantityDelta: number;
     reason: string;
   }) {
@@ -332,6 +334,7 @@ export class InventoryController {
   recordWastage(@Body() data: {
     tenantId: string;
     inventoryProductId: string;
+    warehouseId: string;
     quantityWasted: number;
     reason: string;
   }) {
@@ -346,8 +349,8 @@ export class InventoryController {
     tenantId: string;
     inventoryProductId: string;
     quantity: number;
-    fromWarehouseId?: string;
-    toWarehouseId?: string;
+    fromWarehouseId: string;
+    toWarehouseId: string;
   }) {
     return this.inventoryService.recordTransfer(data);
   }
@@ -503,7 +506,9 @@ export class InventoryController {
   @ApiResponse({ status: 201, description: 'Stock receipt created successfully' })
   createStockReceipt(@Body() data: {
     tenantId: string;
+    warehouseId: string;
     purchaseOrderId?: string;
+    supplierId?: string;
     status?: string;
     totalMinor: number;
   }) {
@@ -541,7 +546,6 @@ export class InventoryController {
   createStockCount(@Body() data: {
     tenantId: string;
     warehouseId: string;
-    locationId?: string;
     note?: string;
   }) {
     return this.inventoryService.createStockCount(data);
@@ -578,7 +582,7 @@ export class InventoryController {
     @Body() data: {
       inventoryProductId: string;
       countedQuantity: number;
-      unitCostMinor?: number;
+      systemQuantity?: number;
     },
   ) {
     return this.inventoryService.setStockCountLine(stockCountId, crypto.randomUUID(), tenantId, data);

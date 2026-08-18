@@ -5,14 +5,16 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { Inject } from '@nestjs/common';
-import { and, asc, desc, eq, max, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, sql } from 'drizzle-orm';
+import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import * as schema from '../../database/schema';
+import { DRIZZLE_DB } from '../../database/database.module';
 
 const PG_UNIQUE_VIOLATION = '23505';
 
 @Injectable()
 export class InventoryService {
-  constructor(@Inject('DRIZZLE_DB') private db: any) {}
+  constructor(@Inject(DRIZZLE_DB) private db: NodePgDatabase<typeof schema>) {}
 
   // -------------------------------------------------------------------------
   // Numeric helpers — Postgres `numeric` columns round-trip as strings.
@@ -56,9 +58,10 @@ export class InventoryService {
           code: data.code,
           name: data.name,
           abbreviation: data.abbreviation,
-          type: data.type,
+          type: data.type as typeof schema.unitsOfMeasure.$inferInsert.type,
           baseUnitId: data.baseUnitId,
-          conversionFactorToBase: data.conversionFactorToBase,
+          conversionFactorToBase:
+            data.conversionFactorToBase !== undefined ? String(data.conversionFactorToBase) : undefined,
           isBaseUnit: data.isBaseUnit,
         })
         .returning();
@@ -91,9 +94,11 @@ export class InventoryService {
     return this.db
       .select()
       .from(schema.unitsOfMeasure)
-      .where(eq(schema.unitsOfMeasure.tenantId, tenantId))
       .where(
-        activeOnly === false ? undefined : eq(schema.unitsOfMeasure.isActive, true)
+        and(
+          eq(schema.unitsOfMeasure.tenantId, tenantId),
+          activeOnly === false ? undefined : eq(schema.unitsOfMeasure.isActive, true)
+        )
       )
       .orderBy(asc(schema.unitsOfMeasure.name));
   }
@@ -123,9 +128,17 @@ export class InventoryService {
   ) {
     const [row] = await this.db
       .update(schema.unitsOfMeasure)
-      .set(data)
-      .where(eq(schema.unitsOfMeasure.id, id))
-      .where(eq(schema.unitsOfMeasure.tenantId, tenantId))
+      .set({
+        ...data,
+        conversionFactorToBase:
+          data.conversionFactorToBase !== undefined ? String(data.conversionFactorToBase) : undefined,
+      })
+      .where(
+        and(
+          eq(schema.unitsOfMeasure.id, id),
+          eq(schema.unitsOfMeasure.tenantId, tenantId)
+        )
+      )
       .returning();
     if (!row) {
       throw new NotFoundException('Unit of measure not found');
@@ -136,8 +149,12 @@ export class InventoryService {
   async deleteUnitOfMeasure(id: string, tenantId: string) {
     const [row] = await this.db
       .delete(schema.unitsOfMeasure)
-      .where(eq(schema.unitsOfMeasure.id, id))
-      .where(eq(schema.unitsOfMeasure.tenantId, tenantId))
+      .where(
+        and(
+          eq(schema.unitsOfMeasure.id, id),
+          eq(schema.unitsOfMeasure.tenantId, tenantId)
+        )
+      )
       .returning();
     if (!row) {
       throw new NotFoundException('Unit of measure not found');
@@ -363,7 +380,7 @@ export class InventoryService {
         description: data.description,
         purchasePriceMinor: data.purchasePriceMinor,
         defaultCostMinor: data.defaultCostMinor,
-        reorderLevel: data.reorderLevel,
+        reorderLevel: data.reorderLevel !== undefined ? String(data.reorderLevel) : undefined,
         unitOfMeasureId: data.unitOfMeasureId,
         isActive: data.isActive ?? true,
         isPerishable: data.isPerishable ?? false,
@@ -406,7 +423,7 @@ export class InventoryService {
     let total = 0;
     if (params?.page && params?.limit) {
       const countQuery = this.db
-        .select({ count: max(schema.inventoryProducts.id) })
+        .select({ count: sql<number>`COUNT(*)` })
         .from(schema.inventoryProducts)
         .where(where);
       const [{ count }] = await countQuery;
@@ -455,7 +472,10 @@ export class InventoryService {
     );
     const [row] = await this.db
       .update(schema.inventoryProducts)
-      .set(data)
+      .set({
+        ...data,
+        reorderLevel: data.reorderLevel !== undefined ? String(data.reorderLevel) : undefined,
+      })
       .where(where)
       .returning();
     if (!row) {
@@ -487,6 +507,7 @@ export class InventoryService {
     inventoryProductId: string,
     tenantId: string,
     data: {
+      warehouseId: string;
       quantityOnHand: number;
       costMinor?: number;
     }
@@ -508,12 +529,13 @@ export class InventoryService {
       .insert(schema.inventoryLevels)
       .values({
         id: crypto.randomUUID(),
-        inventoryProductId: inventoryProductId,
-        warehouseId: null,
-        quantityOnHand: data.quantityOnHand,
-        reservedQuantity: 0,
-        unitCostMinor: data.costMinor ?? product.defaultCostMinor,
-        lastUpdated: new Date(),
+        tenantId,
+        inventoryProductId,
+        warehouseId: data.warehouseId,
+        quantityOnHand: String(data.quantityOnHand),
+        quantityReserved: '0',
+        averageCostMinor: data.costMinor ?? product.defaultCostMinor,
+        lastMovementAt: new Date(),
       })
       .returning();
     return row;
@@ -538,6 +560,7 @@ export class InventoryService {
   async recordAdjustment(data: {
     tenantId: string;
     inventoryProductId: string;
+    warehouseId: string;
     quantityDelta: number;
     reason: string;
   }) {
@@ -560,13 +583,12 @@ export class InventoryService {
         id: crypto.randomUUID(),
         tenantId: data.tenantId,
         inventoryProductId: data.inventoryProductId,
-        warehouseId: null,
-        type: 'adjustment',
-        quantityDelta: data.quantityDelta,
-        reason: data.reason,
+        warehouseId: data.warehouseId,
+        type: data.quantityDelta >= 0 ? 'adjustment_in' : 'adjustment_out',
+        quantity: String(data.quantityDelta),
+        note: data.reason,
         unitCostMinor: product.defaultCostMinor,
-        totalValueMinor: this.minorCost(data.quantityDelta, product.defaultCostMinor),
-        movementDate: new Date(),
+        occurredAt: new Date(),
       })
       .returning();
     return row;
@@ -575,6 +597,7 @@ export class InventoryService {
   async recordWastage(data: {
     tenantId: string;
     inventoryProductId: string;
+    warehouseId: string;
     quantityWasted: number;
     reason: string;
   }) {
@@ -597,13 +620,12 @@ export class InventoryService {
         id: crypto.randomUUID(),
         tenantId: data.tenantId,
         inventoryProductId: data.inventoryProductId,
-        warehouseId: null,
+        warehouseId: data.warehouseId,
         type: 'wastage',
-        quantityDelta: -data.quantityWasted,
-        reason: data.reason,
+        quantity: String(-data.quantityWasted),
+        note: data.reason,
         unitCostMinor: product.defaultCostMinor,
-        totalValueMinor: -this.minorCost(data.quantityWasted, product.defaultCostMinor),
-        movementDate: new Date(),
+        occurredAt: new Date(),
       })
       .returning();
     return row;
@@ -613,34 +635,55 @@ export class InventoryService {
     tenantId: string;
     inventoryProductId: string;
     quantity: number;
-    fromWarehouseId?: string;
-    toWarehouseId?: string;
+    fromWarehouseId: string;
+    toWarehouseId: string;
   }) {
     const [product] = await this.db
       .select()
       .from(schema.inventoryProducts)
-      .where(eq(schema.inventoryProducts.id, data.inventoryProductId))
-      .where(eq(schema.inventoryProducts.tenantId, data.tenantId));
+      .where(
+        and(
+          eq(schema.inventoryProducts.id, data.inventoryProductId),
+          eq(schema.inventoryProducts.tenantId, data.tenantId)
+        )
+      );
     if (!product) {
       throw new NotFoundException('Inventory product not found');
     }
 
-    const [row] = await this.db
+    const note = 'stock transfer';
+    const rows = await this.db
       .insert(schema.inventoryMovements)
-      .values({
-        id: crypto.randomUUID(),
-        tenantId: data.tenantId,
-        inventoryProductId: data.inventoryProductId,
-        warehouseId: data.toWarehouseId || null,
-        type: 'transfer',
-        quantityDelta: data.quantity,
-        reason: data.fromWarehouseId && data.toWarehouseId ? 'warehouse transfer' : 'stock transfer',
-        unitCostMinor: product.defaultCostMinor,
-        totalValueMinor: this.minorCost(data.quantity, product.defaultCostMinor),
-        movementDate: new Date(),
-      })
+      .values([
+        {
+          id: crypto.randomUUID(),
+          tenantId: data.tenantId,
+          inventoryProductId: data.inventoryProductId,
+          warehouseId: data.fromWarehouseId,
+          type: 'transfer_out',
+          quantity: String(-Math.abs(data.quantity)),
+          fromWarehouseId: data.fromWarehouseId,
+          toWarehouseId: data.toWarehouseId,
+          unitCostMinor: product.defaultCostMinor,
+          note,
+          occurredAt: new Date(),
+        },
+        {
+          id: crypto.randomUUID(),
+          tenantId: data.tenantId,
+          inventoryProductId: data.inventoryProductId,
+          warehouseId: data.toWarehouseId,
+          type: 'transfer_in',
+          quantity: String(Math.abs(data.quantity)),
+          fromWarehouseId: data.fromWarehouseId,
+          toWarehouseId: data.toWarehouseId,
+          unitCostMinor: product.defaultCostMinor,
+          note,
+          occurredAt: new Date(),
+        },
+      ])
       .returning();
-    return row;
+    return rows;
   }
 
   async inventoryMovements(
@@ -682,11 +725,11 @@ export class InventoryService {
           tenantId: data.tenantId,
           productId: data.productId,
           inventoryProductId: ingredient.ingredientId,
-          quantityPerUnit: ingredient.quantity,
+          quantityPerUnit: String(ingredient.quantity),
         })
         .onConflictDoUpdate({
           target: [schema.productIngredients.productId, schema.productIngredients.inventoryProductId],
-          set: { quantityPerUnit: ingredient.quantity },
+          set: { quantityPerUnit: String(ingredient.quantity) },
         });
     }
 
@@ -710,20 +753,24 @@ export class InventoryService {
     }>;
   }) {
     const orderId = crypto.randomUUID();
-    const lines = data.lines.map((line) => ({
+    const lines = data.lines.map((line, index) => ({
       id: crypto.randomUUID(),
       purchaseOrderId: orderId,
       inventoryProductId: line.inventoryProductId,
-      quantity: line.quantity,
+      lineNumber: index + 1,
+      quantity: String(line.quantity),
       unitCostMinor: line.unitCostMinor,
-      receivedQuantity: 0,
+      receivedQuantity: '0',
     }));
+
+    const orderNumber = await this.nextPurchaseOrderNumber(data.tenantId);
 
     const [order] = await this.db
       .insert(schema.purchaseOrders)
       .values({
         id: orderId,
         tenantId: data.tenantId,
+        orderNumber,
         supplierId: data.supplierId,
         warehouseId: data.warehouseId,
         expectedDeliveryDate: data.expectedDeliveryDate,
@@ -793,7 +840,7 @@ export class InventoryService {
     );
     const [order] = await this.db
       .update(schema.purchaseOrders)
-      .set(data)
+      .set(data as Partial<typeof schema.purchaseOrders.$inferInsert>)
       .where(where)
       .returning();
     if (!order) {
@@ -824,13 +871,29 @@ export class InventoryService {
     );
     const [order] = await this.db
       .update(schema.purchaseOrders)
-      .set({ status: 'submitted', submittedAt: new Date() })
+      .set({ status: 'submitted', orderedAt: new Date() })
       .where(where)
       .returning();
     if (!order) {
       throw new NotFoundException('Purchase order not found');
     }
     return order;
+  }
+
+  private async nextPurchaseOrderNumber(tenantId: string): Promise<number> {
+    const rows = await this.db
+      .select({ max: sql<number>`COALESCE(MAX(${schema.purchaseOrders.orderNumber}), 0)` })
+      .from(schema.purchaseOrders)
+      .where(eq(schema.purchaseOrders.tenantId, tenantId));
+    return (rows[0]?.max ?? 0) + 1;
+  }
+
+  private async nextStockReceiptNumber(tenantId: string): Promise<number> {
+    const rows = await this.db
+      .select({ max: sql<number>`COALESCE(MAX(${schema.stockReceipts.receiptNumber}), 0)` })
+      .from(schema.stockReceipts)
+      .where(eq(schema.stockReceipts.tenantId, tenantId));
+    return (rows[0]?.max ?? 0) + 1;
   }
 
   async receivePurchaseOrder(
@@ -855,60 +918,66 @@ export class InventoryService {
       throw new NotFoundException('Purchase order not found or not submitted');
     }
 
-    await this.db
-      .update(schema.purchaseOrderLines)
-      .set((line: any) => ({
-        receivedQuantity: sql`LEAST(${line.receivedQuantity} + ${sql.raw(String(data.receivedByLine[line.id] || 0))}, ${line.quantity})`,
-      }))
-      .where(eq(schema.purchaseOrderLines.purchaseOrderId, id));
-
-    const totalReceived = await this.db
-      .select({ total: sql`SUM(${schema.purchaseOrderLines.receivedQuantity})` })
+    const lines = await this.db
+      .select()
       .from(schema.purchaseOrderLines)
       .where(eq(schema.purchaseOrderLines.purchaseOrderId, id));
 
-    const status = totalReceived[0].total >= order.totalMinor ? 'received' : 'partially_received';
+    const movementRows: (typeof schema.inventoryMovements.$inferInsert)[] = [];
+
+    for (const line of lines) {
+      const incoming = data.receivedByLine[line.id];
+      if (!incoming) continue;
+
+      const previouslyReceived = this.num(line.receivedQuantity);
+      const maxReceivable = Math.max(this.num(line.quantity) - previouslyReceived, 0);
+      const receiveNow = Math.min(incoming, maxReceivable);
+      if (receiveNow <= 0) continue;
+
+      await this.db
+        .update(schema.purchaseOrderLines)
+        .set({ receivedQuantity: String(previouslyReceived + receiveNow) })
+        .where(eq(schema.purchaseOrderLines.id, line.id));
+
+      if (line.inventoryProductId) {
+        movementRows.push({
+          id: crypto.randomUUID(),
+          tenantId,
+          inventoryProductId: line.inventoryProductId,
+          warehouseId: data.warehouseId,
+          type: 'purchase_in',
+          quantity: String(receiveNow),
+          unitCostMinor: line.unitCostMinor,
+          referenceType: 'purchase_order',
+          referenceId: id,
+          note: 'Purchase order receipt',
+          occurredAt: new Date(),
+        });
+      }
+    }
+
+    if (movementRows.length > 0) {
+      await this.db.insert(schema.inventoryMovements).values(movementRows);
+    }
+
+    const updatedLines = await this.db
+      .select()
+      .from(schema.purchaseOrderLines)
+      .where(eq(schema.purchaseOrderLines.purchaseOrderId, id));
+
+    const fullyReceived = updatedLines.every(
+      (line: typeof schema.purchaseOrderLines.$inferSelect) =>
+        this.num(line.receivedQuantity) >= this.num(line.quantity)
+    );
 
     const [updatedOrder] = await this.db
       .update(schema.purchaseOrders)
-      .set({ status })
+      .set({
+        status: fullyReceived ? 'received' : 'partially_received',
+        receivedAt: fullyReceived ? new Date() : undefined,
+      })
       .where(eq(schema.purchaseOrders.id, id))
       .returning();
-
-    if (status === 'received') {
-      await this.db
-        .insert(schema.inventoryMovements)
-        .values({
-          id: crypto.randomUUID(),
-          tenantId: tenantId,
-          inventoryProductId: sql`(
-            SELECT line.inventoryProductId
-            FROM ${schema.purchaseOrderLines} line
-            WHERE line.purchaseOrderId = ${id}
-          )`,
-          warehouseId: data.warehouseId,
-          type: 'purchase',
-          quantityDelta: sql`(
-            SELECT SUM(line.receivedQuantity)
-            FROM ${schema.purchaseOrderLines} line
-            WHERE line.purchaseOrderId = ${id}
-          )`,
-          reason: 'Purchase order receipt',
-          unitCostMinor: sql`(
-            SELECT line.unitCostMinor
-            FROM ${schema.purchaseOrderLines} line
-            WHERE line.purchaseOrderId = ${id}
-            LIMIT 1
-          )`,
-          totalValueMinor: sql`(
-            SELECT SUM(line.receivedQuantity * line.unitCostMinor)
-            FROM ${schema.purchaseOrderLines} line
-            WHERE line.purchaseOrderId = ${id}
-          )`,
-          movementDate: new Date(),
-        })
-        .returning();
-    }
 
     return updatedOrder;
   }
@@ -936,19 +1005,25 @@ export class InventoryService {
 
   async createStockReceipt(data: {
     tenantId: string;
+    warehouseId: string;
     purchaseOrderId?: string;
+    supplierId?: string;
     status?: string;
     totalMinor: number;
   }) {
+    const receiptNumber = await this.nextStockReceiptNumber(data.tenantId);
     const [row] = await this.db
       .insert(schema.stockReceipts)
       .values({
         id: crypto.randomUUID(),
         tenantId: data.tenantId,
+        warehouseId: data.warehouseId,
         purchaseOrderId: data.purchaseOrderId,
-        status: data.status ?? 'draft',
+        supplierId: data.supplierId,
+        receiptNumber,
+        status: (data.status as typeof schema.stockReceipts.$inferInsert.status) ?? 'draft',
         totalMinor: data.totalMinor,
-        receiptDate: new Date(),
+        receivedAt: new Date(),
       })
       .returning();
     return row;
@@ -995,7 +1070,6 @@ export class InventoryService {
   async createStockCount(data: {
     tenantId: string;
     warehouseId: string;
-    locationId?: string;
     note?: string;
   }) {
     const [row] = await this.db
@@ -1004,10 +1078,8 @@ export class InventoryService {
         id: crypto.randomUUID(),
         tenantId: data.tenantId,
         warehouseId: data.warehouseId,
-        locationId: data.locationId,
         note: data.note,
-        status: 'open',
-        countDate: new Date(),
+        status: 'draft',
       })
       .returning();
     return row;
@@ -1053,21 +1125,36 @@ export class InventoryService {
     data: {
       inventoryProductId: string;
       countedQuantity: number;
-      unitCostMinor?: number;
+      systemQuantity?: number;
     }
   ) {
+    // stockCountLines has no tenantId column of its own — verify the parent
+    // stock count belongs to this tenant before writing the line.
+    await this.getStockCount(stockCountId, tenantId);
+
+    const variance =
+      data.systemQuantity !== undefined ? data.countedQuantity - data.systemQuantity : undefined;
+
     const [row] = await this.db
       .insert(schema.stockCountLines)
       .values({
         id: lineId,
-        stockCountId: stockCountId,
-        tenantId: tenantId,
+        stockCountId,
         inventoryProductId: data.inventoryProductId,
-        countedQuantity: data.countedQuantity,
-        unitCostMinor: data.unitCostMinor,
+        systemQuantity: data.systemQuantity !== undefined ? String(data.systemQuantity) : '0',
+        countedQuantity: String(data.countedQuantity),
+        variance: variance !== undefined ? String(variance) : undefined,
       })
-      .onConflictUpdate()
-      .onConflictTarget([schema.stockCountLines.stockCountId, schema.stockCountLines.inventoryProductId]);
+      .onConflictDoUpdate({
+        target: [schema.stockCountLines.stockCountId, schema.stockCountLines.inventoryProductId],
+        set: {
+          countedQuantity: String(data.countedQuantity),
+          ...(data.systemQuantity !== undefined ? { systemQuantity: String(data.systemQuantity) } : {}),
+          ...(variance !== undefined ? { variance: String(variance) } : {}),
+          updatedAt: new Date(),
+        },
+      })
+      .returning();
     return row;
   }
 

@@ -188,7 +188,14 @@ describe('InventoryService', () => {
       await service['createInventoryProduct'](createData);
 
       expect(mockDb.insert).toHaveBeenCalledWith(schema.inventoryProducts);
-      expect(mockDb.values).toHaveBeenCalledWith(expect.objectContaining(createData));
+      // `reorderLevel` is a `numeric` column — Drizzle round-trips these as
+      // strings, so the service stringifies the incoming number.
+      expect(mockDb.values).toHaveBeenCalledWith(
+        expect.objectContaining({
+          ...createData,
+          reorderLevel: String(createData.reorderLevel),
+        })
+      );
     });
 
     it('should update an inventory product', async () => {
@@ -209,7 +216,10 @@ describe('InventoryService', () => {
       );
 
       expect(mockDb.update).toHaveBeenCalledWith(schema.inventoryProducts);
-      expect(mockDb.set).toHaveBeenCalledWith(updateData.data);
+      expect(mockDb.set).toHaveBeenCalledWith({
+        ...updateData.data,
+        reorderLevel: String(updateData.data.reorderLevel),
+      });
     });
   });
 
@@ -219,6 +229,7 @@ describe('InventoryService', () => {
         inventoryProductId: 'product-123',
         tenantId: 'tenant-123',
         data: {
+          warehouseId: 'warehouse-123',
           quantityOnHand: 100,
           costMinor: 49900,
         },
@@ -240,21 +251,29 @@ describe('InventoryService', () => {
       );
 
       expect(mockDb.insert).toHaveBeenCalledWith(schema.inventoryLevels);
+      // `quantityOnHand` is a `numeric` column — Drizzle round-trips these as
+      // strings, and `quantityReserved`/`averageCostMinor`/`lastMovementAt`
+      // are the real schema columns (there is no `reservedQuantity`,
+      // `unitCostMinor`, or `lastUpdated` column on `inventory_levels`).
       expect(mockDb.values).toHaveBeenCalledWith(
         expect.objectContaining({
+          tenantId: setBalanceData.tenantId,
           inventoryProductId: setBalanceData.inventoryProductId,
-          quantityOnHand: setBalanceData.data.quantityOnHand,
-          unitCostMinor: setBalanceData.data.costMinor,
+          warehouseId: setBalanceData.data.warehouseId,
+          quantityOnHand: String(setBalanceData.data.quantityOnHand),
+          quantityReserved: '0',
+          averageCostMinor: setBalanceData.data.costMinor,
         })
       );
     });
   });
 
   describe('Inventory Movements', () => {
-    it('should record an adjustment', async () => {
+    it('should record a positive adjustment as adjustment_in', async () => {
       const adjustmentData = {
         tenantId: 'tenant-123',
         inventoryProductId: 'product-123',
+        warehouseId: 'warehouse-123',
         quantityDelta: 10,
         reason: 'Adjustment reason',
       };
@@ -266,13 +285,41 @@ describe('InventoryService', () => {
       await service['recordAdjustment'](adjustmentData);
 
       expect(mockDb.insert).toHaveBeenCalledWith(schema.inventoryMovements);
+      // `type` must be a real `inventory_movement_type` enum value
+      // ('adjustment' is not one); `quantity` (numeric, signed) and `note`
+      // are the real schema columns — there is no `quantityDelta` or
+      // `reason` column on `inventory_movements`.
       expect(mockDb.values).toHaveBeenCalledWith(
         expect.objectContaining({
           tenantId: adjustmentData.tenantId,
           inventoryProductId: adjustmentData.inventoryProductId,
-          type: 'adjustment',
-          quantityDelta: adjustmentData.quantityDelta,
-          reason: adjustmentData.reason,
+          warehouseId: adjustmentData.warehouseId,
+          type: 'adjustment_in',
+          quantity: String(adjustmentData.quantityDelta),
+          note: adjustmentData.reason,
+        })
+      );
+    });
+
+    it('should record a negative adjustment as adjustment_out', async () => {
+      const adjustmentData = {
+        tenantId: 'tenant-123',
+        inventoryProductId: 'product-123',
+        warehouseId: 'warehouse-123',
+        quantityDelta: -4,
+        reason: 'Correction',
+      };
+
+      mockDb.__queryResult = [
+        { id: 'product-123', tenantId: 'tenant-123', defaultCostMinor: 4990 },
+      ];
+      mockDb.returning.mockResolvedValueOnce([{ id: 'mov-125', ...adjustmentData }]);
+      await service['recordAdjustment'](adjustmentData);
+
+      expect(mockDb.values).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: 'adjustment_out',
+          quantity: String(adjustmentData.quantityDelta),
         })
       );
     });
@@ -281,6 +328,7 @@ describe('InventoryService', () => {
       const wastageData = {
         tenantId: 'tenant-123',
         inventoryProductId: 'product-123',
+        warehouseId: 'warehouse-123',
         quantityWasted: 5,
         reason: 'Spoilage',
       };
@@ -292,17 +340,56 @@ describe('InventoryService', () => {
       await service['recordWastage'](wastageData);
 
       expect(mockDb.insert).toHaveBeenCalledWith(schema.inventoryMovements);
-      // The service records wastage as a negative `quantityDelta`, not the
-      // raw `quantityWasted` field the caller supplies.
+      // The service records wastage as a negative `quantity` (numeric
+      // string), and the reason goes in `note` — there is no
+      // `quantityDelta`/`reason` column on `inventory_movements`.
       expect(mockDb.values).toHaveBeenCalledWith(
         expect.objectContaining({
           tenantId: wastageData.tenantId,
           inventoryProductId: wastageData.inventoryProductId,
+          warehouseId: wastageData.warehouseId,
           type: 'wastage',
-          quantityDelta: -wastageData.quantityWasted,
-          reason: wastageData.reason,
+          quantity: String(-wastageData.quantityWasted),
+          note: wastageData.reason,
         })
       );
+    });
+
+    it('should record a transfer as a pair of transfer_out/transfer_in movements', async () => {
+      const transferData = {
+        tenantId: 'tenant-123',
+        inventoryProductId: 'product-123',
+        quantity: 8,
+        fromWarehouseId: 'warehouse-a',
+        toWarehouseId: 'warehouse-b',
+      };
+
+      mockDb.__queryResult = [
+        { id: 'product-123', tenantId: 'tenant-123', defaultCostMinor: 4990 },
+      ];
+      mockDb.returning.mockResolvedValueOnce([
+        { id: 'mov-126', type: 'transfer_out' },
+        { id: 'mov-127', type: 'transfer_in' },
+      ]);
+      const result = await service['recordTransfer'](transferData);
+
+      expect(mockDb.insert).toHaveBeenCalledWith(schema.inventoryMovements);
+      // `type: 'transfer'` is not a valid inventory_movement_type — a
+      // transfer must be recorded as a transfer_out row at the source
+      // warehouse and a transfer_in row at the destination warehouse.
+      expect(mockDb.values).toHaveBeenCalledWith([
+        expect.objectContaining({
+          warehouseId: transferData.fromWarehouseId,
+          type: 'transfer_out',
+          quantity: String(-transferData.quantity),
+        }),
+        expect.objectContaining({
+          warehouseId: transferData.toWarehouseId,
+          type: 'transfer_in',
+          quantity: String(transferData.quantity),
+        }),
+      ]);
+      expect(result).toHaveLength(2);
     });
   });
 
@@ -319,12 +406,14 @@ describe('InventoryService', () => {
       expect(mockDb.insert).toHaveBeenCalledWith(schema.productIngredients);
       // The `quantity` field maps to the schema's `quantityPerUnit` column,
       // and `ingredientId` maps to `inventoryProductId`.
+      // `quantityPerUnit` is a `numeric` column — Drizzle round-trips these
+      // as strings.
       expect(mockDb.values).toHaveBeenCalledWith(
         expect.objectContaining({
           tenantId: upsertData.tenantId,
           productId: upsertData.productId,
           inventoryProductId: upsertData.ingredients[0].ingredientId,
-          quantityPerUnit: upsertData.ingredients[0].quantity,
+          quantityPerUnit: String(upsertData.ingredients[0].quantity),
         })
       );
       expect(mockDb.onConflictDoUpdate).toHaveBeenCalled();
