@@ -647,6 +647,137 @@ describe('KdsService', () => {
     });
   });
 
+  describe('recallItem', () => {
+    // `lastSet` hvata polja prosleđena poslednjem `.set(...)` po tabeli, tako
+    // da testovi mogu da provere STVARNE vrednosti (readyAt: null itd.), ne
+    // samo "update je pozvan sa ovom tabelom" (za tu proveru vidi bumpItem
+    // testove iznad — ovde je bitna sama vrednost jer recall-ova ispravnost
+    // ZAVISI od toga da readyAt bude eksplicitno obrisan).
+    function makeRecallTx(itemStatus = 'ready', order: Row = makeOrderRow()) {
+      const ticketItemRow: Row = {
+        id: 'ti-1', productionTicketId: 'ticket-1', sourceOrderItemId: 'item-1',
+        status: itemStatus, version: 1, recallCount: 0,
+      };
+      const ticketRow: Row = {
+        id: 'ticket-1', sourceOrderId: 'order-1', stationId: 'station-1',
+        status: itemStatus === 'ready' ? 'ready' : 'preparing', version: 1,
+        readyAt: itemStatus === 'ready' ? new Date() : null,
+        tableDisplayNameSnapshot: 'Sto 3',
+      };
+      const lastSet = new Map<any, Record<string, unknown>>();
+      const tx: any = {
+        orderRow: order,
+        ticketItemRow,
+        ticketRow,
+        lastSet,
+        select: jest.fn(() => ({
+          from: jest.fn((table: any) => {
+            const rows =
+              table === schema.orders
+                ? [order]
+                : table === schema.productionTicketItems
+                  ? [ticketItemRow]
+                  : table === schema.productionTickets
+                    ? [ticketRow]
+                    : [];
+            return { where: jest.fn(() => q(rows)), limit: jest.fn(() => q(rows)) };
+          }),
+        })),
+        update: jest.fn((table: any) => ({
+          set: jest.fn((fields: Record<string, unknown>) => {
+            lastSet.set(table, fields);
+            return { where: jest.fn(() => ({ returning: jest.fn().mockResolvedValue([{ id: 'order-1' }]) })) };
+          }),
+        })),
+        insert: jest.fn(() => ({ values: jest.fn().mockResolvedValue(undefined) })),
+      };
+      return tx;
+    }
+
+    it('recall: ready → preparing, čisti readyAt/ticket.readyAt, upisuje recallReason i beleži istoriju', async () => {
+      const tx = makeRecallTx('ready');
+      db = makeDb();
+      db.transaction.mockImplementation(async (cb: any) => cb(tx));
+      service = new KdsService(db);
+
+      const result = await service.recallItem('item-1', { orderId: 'order-1', reason: 'pogrešan bump', employeeId: 'emp-1' });
+
+      expect(db.transaction).toHaveBeenCalledTimes(1);
+      const itemSet = tx.lastSet.get(schema.productionTicketItems);
+      expect(itemSet).toMatchObject({ status: 'preparing', readyAt: null, recallReason: 'pogrešan bump' });
+
+      const ticketSet = tx.lastSet.get(schema.productionTickets);
+      // Jedina stavka ticket-a (ona koja se recall-uje) je opet 'preparing' →
+      // ticket derivira na 'preparing', VIŠE NIJE 'ready' → readyAt mora biti
+      // obrisan (null), inače bi sledeći stvarni ready ostao "nevidljiv" jer
+      // bi ticket već izgledao ready.
+      expect(ticketSet).toMatchObject({ status: 'preparing', readyAt: null });
+
+      expect(tx.update).toHaveBeenCalledWith(schema.orderItems);
+      expect(tx.insert).toHaveBeenCalledWith(schema.orderStatusHistory);
+      expect(result).toMatchObject({ id: 'order-1' });
+    });
+
+    it('odbija recall stavke koja nije ready (npr. preparing)', async () => {
+      const tx = makeRecallTx('preparing');
+      db = makeDb();
+      db.transaction.mockImplementation(async (cb: any) => cb(tx));
+      service = new KdsService(db);
+      await expect(service.recallItem('item-1', { orderId: 'order-1' })).rejects.toBeInstanceOf(BadRequestException);
+      expect(tx.update).not.toHaveBeenCalled();
+    });
+
+    it('odbija recall na zatvorenoj narudžbi', async () => {
+      const tx = makeRecallTx('ready', makeOrderRow({ status: 'closed' }));
+      db = makeDb();
+      db.transaction.mockImplementation(async (cb: any) => cb(tx));
+      service = new KdsService(db);
+      await expect(service.recallItem('item-1', { orderId: 'order-1' })).rejects.toBeInstanceOf(BadRequestException);
+    });
+
+    it('ne dozvoljava recall narudžbe drugog tenanta (tenant scoping)', async () => {
+      const tx = makeRecallTx('ready', makeOrderRow({ tenantId: 't2' }));
+      db = makeDb();
+      db.transaction.mockImplementation(async (cb: any) => cb(tx));
+      service = new KdsService(db);
+      await expect(service.recallItem('item-1', { orderId: 'order-1' }, 't1')).rejects.toBeInstanceOf(NotFoundException);
+    });
+
+    it('baca NotFoundException kada stavka ne postoji', async () => {
+      const tx = makeRecallTx('ready');
+      tx.select = jest.fn(() => ({
+        from: jest.fn((table: any) => {
+          const rows = table === schema.orders ? [tx.orderRow ?? makeOrderRow()] : [];
+          return { where: jest.fn(() => q(rows)), limit: jest.fn(() => q(rows)) };
+        }),
+      }));
+      db = makeDb();
+      db.transaction.mockImplementation(async (cb: any) => cb(tx));
+      service = new KdsService(db);
+      await expect(service.recallItem('item-missing', { orderId: 'order-1' })).rejects.toBeInstanceOf(NotFoundException);
+    });
+
+    it('re-arms the exactly-once order:ready detection: nakon recall-a, ticket nije više ready pa naredni bump na ready može ponovo da emituje order:ready', async () => {
+      // Ovo je dokumentaciona provera invarijante iz doc-komentara iznad
+      // `recallItem`-a: pošto recall postavlja ticket.readyAt na null i
+      // ticket.status na 'preparing' (provereno u prvom testu iznad), ticket
+      // se ponaša IDENTIČNO svežem tiketu koji tek treba da postane ready —
+      // `bumpItem`'s `derivedStatus === 'ready'` provera (vidi njen test
+      // "emituje order-ready tačno jednom..." iznad u ovom fajlu) će se
+      // ponovo pokrenuti normalno na sledeći stvarni bump, ne ostaje
+      // "zauvek već emitovano".
+      const tx = makeRecallTx('ready');
+      db = makeDb();
+      db.transaction.mockImplementation(async (cb: any) => cb(tx));
+      service = new KdsService(db);
+      await service.recallItem('item-1', { orderId: 'order-1' });
+
+      const ticketSetAfterRecall = tx.lastSet.get(schema.productionTickets);
+      expect(ticketSetAfterRecall.status).toBe('preparing');
+      expect(ticketSetAfterRecall.readyAt).toBeNull();
+    });
+  });
+
   describe('listItems', () => {
     function makeListDb(rows: Row[], overrides: Partial<any> = {}) {
       db = makeDb({ selectRows: (table: any) => (table === schema.orderItems ? rows : []), ...overrides });

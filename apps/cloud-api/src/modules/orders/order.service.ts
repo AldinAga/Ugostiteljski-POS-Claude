@@ -8,6 +8,8 @@ import { Inject } from '@nestjs/common';
 import * as schema from '../../database/schema';
 import { eq, and, desc, asc, isNull, inArray, sql, count } from 'drizzle-orm';
 import { calculateOrderItemTotals, sumTotals } from './order-pricing';
+import { KdsEventsService } from '../kds/kds-events.service';
+import { deriveTicketStatus } from '../kds/production-ticket-status.util';
 
 const PG_UNIQUE_VIOLATION = '23505';
 const MAX_ORDER_NUMBER_RETRIES = 3;
@@ -47,7 +49,14 @@ export interface AddOrderItemInput {
 
 @Injectable()
 export class OrderService {
-  constructor(@Inject('DRIZZLE_DB') private db: any) {}
+  constructor(
+    @Inject('DRIZZLE_DB') private db: any,
+    // Optional/default so existing `new OrderService(db)` unit tests keep
+    // working unchanged (mirrors the same pattern in KdsService); Nest DI
+    // always supplies the real singleton shared with KdsGateway via
+    // OrdersModule importing KdsModule (see orders.module.ts).
+    private readonly kdsEvents: KdsEventsService = new KdsEventsService(),
+  ) {}
 
   /**
    * Kreiraj novu narudžbu, atomski unutar transakcije.
@@ -529,9 +538,39 @@ export class OrderService {
 
   /**
    * Poništi (void) pojedinačnu stavku.
+   *
+   * Cancel delta event (FAZA 3 §28-35, closes the "Cancel / change delta
+   * events" Deferred item from docs/superpowers/specs/2026-08-18-production-ticket-model.md
+   * §10): if this `order_items` row was already dispatched to a station
+   * (i.e. it has one or more non-cancelled/non-completed
+   * `production_ticket_items` rows), voiding it now ALSO marks those ticket
+   * items `cancelled` (audit trail: `cancelledAt`/`cancelReason`, never a
+   * delete — matches the existing `cancelledAt` column's intent), re-derives
+   * the parent `ProductionTicket.status` from its remaining siblings via the
+   * same `deriveTicketStatus` function `KdsService.bumpItem` uses, and pushes
+   * a live board-changed event over the KDS WS gateway — a cook must see the
+   * item disappear/gray out without waiting for the next poll. Without this,
+   * the ticket item snapshot would silently go stale relative to
+   * `order_items` (the exact gap the design doc called out).
+   *
+   * If cancelling the LAST still-active item on a ticket makes every
+   * remaining (non-cancelled) item on it `ready` — i.e. the ticket derives to
+   * `ready` where it wasn't before — this also runs the same Expo
+   * "order fully ready" exactly-once check `bumpItem` runs, so cancelling an
+   * item can legitimately be the action that completes an order's readiness.
    */
   async voidItem(orderId: string, itemId: string, reason?: string, employeeId?: string, expectedRevision?: number) {
-    return this.db.transaction(async (tx: any) => {
+    let boardChanged: { tenantId: string; locationId: string; stationId: string } | null = null;
+    let orderReady: {
+      tenantId: string;
+      locationId: string;
+      orderId: string;
+      orderNumber: number;
+      tableId: string | null;
+      tableDisplayName: string | null;
+    } | null = null;
+
+    const result = await this.db.transaction(async (tx: any) => {
       const order = await this.ensureOrder(orderId, tx);
       if (order.status === 'closed' || order.status === 'voided' || order.status === 'cancelled') {
         throw new BadRequestException(`Narudžba je ${order.status} - nije moguće poništavati stavke`);
@@ -554,10 +593,205 @@ export class OrderService {
         employeeId,
         `Poništena stavka ${item.id}${reason ? `: ${reason}` : ''}`,
       );
+
+      // --- Cancel delta event onto the KDS ticket item(s), if dispatched ---
+      const ticketItems = await tx
+        .select()
+        .from(schema.productionTicketItems)
+        .where(eq(schema.productionTicketItems.sourceOrderItemId, itemId));
+      const activeTicketItems = ticketItems.filter(
+        (ti: any) => ti.status !== 'cancelled' && ti.status !== 'completed',
+      );
+
+      for (const ti of activeTicketItems) {
+        await tx
+          .update(schema.productionTicketItems)
+          .set({
+            status: 'cancelled',
+            cancelledAt: now,
+            cancelReason: reason ?? null,
+            version: sql`${schema.productionTicketItems.version} + 1`,
+            updatedAt: now,
+          })
+          .where(eq(schema.productionTicketItems.id, ti.id));
+
+        const [ticket] = await tx
+          .select()
+          .from(schema.productionTickets)
+          .where(eq(schema.productionTickets.id, ti.productionTicketId))
+          .limit(1);
+        if (!ticket) continue;
+
+        const siblings = await tx
+          .select()
+          .from(schema.productionTicketItems)
+          .where(eq(schema.productionTicketItems.productionTicketId, ticket.id));
+        const siblingStatuses = siblings.map((s: any) => (s.id === ti.id ? 'cancelled' : s.status));
+        const derivedStatus = deriveTicketStatus(siblingStatuses);
+        const wasReady = ticket.status === 'ready';
+        const ticketSet: Record<string, unknown> = {
+          status: derivedStatus,
+          updatedAt: now,
+          version: sql`${schema.productionTickets.version} + 1`,
+        };
+        if (derivedStatus === 'ready' && !wasReady) ticketSet.readyAt = now;
+        await tx.update(schema.productionTickets).set(ticketSet).where(eq(schema.productionTickets.id, ticket.id));
+
+        boardChanged = {
+          tenantId: order.tenantId as string,
+          locationId: order.locationId as string,
+          stationId: ticket.stationId as string,
+        };
+
+        // Same Expo "fully ready" exactly-once check bumpItem runs — a cancel
+        // can be the action that makes the LAST remaining items on a ticket
+        // all-ready, so it must be checked here too, not just in bumpItem.
+        if (derivedStatus === 'ready' && !wasReady) {
+          const siblingTickets = await tx
+            .select()
+            .from(schema.productionTickets)
+            .where(eq(schema.productionTickets.sourceOrderId, ticket.sourceOrderId));
+          const othersAllReady = siblingTickets
+            .filter((t: any) => t.id !== ticket.id)
+            .every((t: any) => ['ready', 'completed', 'cancelled'].includes(t.status as string));
+          if (othersAllReady) {
+            orderReady = {
+              tenantId: order.tenantId as string,
+              locationId: order.locationId as string,
+              orderId: order.id as string,
+              orderNumber: order.orderNumber as number,
+              tableId: (order.tableId as string) ?? null,
+              tableDisplayName: (ticket.tableDisplayNameSnapshot as string) ?? null,
+            };
+          }
+        }
+      }
+
       await this.recalculateTotals(orderId, tx);
       await this.bumpRevision(orderId, tx, expectedRevision);
       return this.getOrderDetail(orderId, tx);
     });
+
+    if (boardChanged) this.kdsEvents.emitBoardChanged(boardChanged);
+    if (orderReady) this.kdsEvents.emitOrderReady(orderReady);
+    return result;
+  }
+
+  /**
+   * Izmeni količinu stavke (FAZA 3 §28-35 change-delta half of "Cancel /
+   * change delta events" — see `voidItem`'s doc comment for the cancel
+   * half). Preračunava cenu stavke (`calculateOrderItemTotals`, isti helper
+   * kao `addItem`) i, ako je stavka već poslata u kuhinju, upisuje novu
+   * `quantitySnapshot` na SVAKI njen još-aktivan `ProductionTicketItem` i
+   * pushuje `board:changed` na KDS WS gateway — kuhinja odmah vidi novu
+   * količinu, ne mora da čeka sledeći poll. Ne postoji ranije nijedan
+   * endpoint za izmenu količine posle send-to-kitchen — ovo je nov, minimalan
+   * put koji ne dira ništa drugo (statusi/prelasci ostaju nepromenjeni,
+   * samo `quantitySnapshot`/cena).
+   */
+  async updateItemQuantity(
+    orderId: string,
+    itemId: string,
+    quantity: number,
+    employeeId?: string,
+    expectedRevision?: number,
+  ) {
+    if (!Number.isInteger(quantity) || quantity <= 0) {
+      throw new BadRequestException('Količina mora biti pozitivan ceo broj');
+    }
+    let boardChanged: { tenantId: string; locationId: string; stationId: string } | null = null;
+
+    const result = await this.db.transaction(async (tx: any) => {
+      const order = await this.ensureOrder(orderId, tx);
+      if (order.status === 'closed' || order.status === 'voided' || order.status === 'cancelled') {
+        throw new BadRequestException(`Narudžba je ${order.status} - nije moguće menjati stavke`);
+      }
+      this.assertNotStale(order, expectedRevision);
+
+      const [item] = await tx
+        .select()
+        .from(schema.orderItems)
+        .where(and(eq(schema.orderItems.id, itemId), eq(schema.orderItems.orderId, orderId)))
+        .limit(1);
+      if (!item) throw new NotFoundException('Stavka nije pronađena');
+      if (item.status === 'voided' || item.status === 'cancelled') {
+        throw new BadRequestException('Poništena stavka ne može da promeni količinu');
+      }
+
+      const now = new Date();
+      const previousQuantity = item.quantity as number;
+
+      const modifierRows = await tx
+        .select()
+        .from(schema.orderItemModifiers)
+        .where(eq(schema.orderItemModifiers.orderItemId, itemId));
+      const totals = calculateOrderItemTotals({
+        quantity,
+        unitPriceMinor: item.unitPriceMinor,
+        taxRateBps: item.taxRateBps,
+        discountMinor: item.discountMinor,
+        modifiers: modifierRows.map((m: any) => ({ priceDeltaMinor: m.priceDeltaMinor, quantity: m.quantity })),
+      });
+
+      await tx
+        .update(schema.orderItems)
+        .set({
+          quantity,
+          taxMinor: totals.taxMinor,
+          discountMinor: totals.discountMinor,
+          lineTotalMinor: totals.totalMinor,
+          updatedAt: now,
+        })
+        .where(and(eq(schema.orderItems.id, itemId), eq(schema.orderItems.orderId, orderId)));
+
+      // --- Change delta event onto the KDS ticket item(s), if dispatched ---
+      const ticketItems = await tx
+        .select()
+        .from(schema.productionTicketItems)
+        .where(eq(schema.productionTicketItems.sourceOrderItemId, itemId));
+      const activeTicketItems = ticketItems.filter(
+        (ti: any) => ti.status !== 'cancelled' && ti.status !== 'completed',
+      );
+      if (activeTicketItems.length) {
+        for (const ti of activeTicketItems) {
+          await tx
+            .update(schema.productionTicketItems)
+            .set({
+              quantitySnapshot: quantity,
+              version: sql`${schema.productionTicketItems.version} + 1`,
+              updatedAt: now,
+            })
+            .where(eq(schema.productionTicketItems.id, ti.id));
+        }
+        const [ticket] = await tx
+          .select()
+          .from(schema.productionTickets)
+          .where(eq(schema.productionTickets.id, activeTicketItems[0].productionTicketId))
+          .limit(1);
+        if (ticket) {
+          boardChanged = {
+            tenantId: order.tenantId as string,
+            locationId: order.locationId as string,
+            stationId: ticket.stationId as string,
+          };
+        }
+        await this.recordStatus(
+          tx,
+          orderId,
+          order.status as string,
+          order.status as string,
+          employeeId,
+          `Izmenjena količina stavke ${itemId}: ${previousQuantity} → ${quantity}`,
+        );
+      }
+
+      await this.recalculateTotals(orderId, tx);
+      await this.bumpRevision(orderId, tx, expectedRevision);
+      return this.getOrderDetail(orderId, tx);
+    });
+
+    if (boardChanged) this.kdsEvents.emitBoardChanged(boardChanged);
+    return result;
   }
 
   /**

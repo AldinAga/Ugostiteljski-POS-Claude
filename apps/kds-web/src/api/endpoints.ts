@@ -3,6 +3,7 @@ import {
   BoardResponse,
   BumpRequest,
   KDSStation,
+  RecallRequest,
 } from "@/types/kds";
 
 export interface AuthResponse {
@@ -53,6 +54,10 @@ export const boardApi = {
   /** Bump stavke na stanici: sent → preparing → ready. */
   bump: (itemId: string, body: BumpRequest) =>
     api.patch<unknown>(`/kds/items/${itemId}/bump`, body),
+
+  /** Recall stavke (ready → preparing) — poništi pogrešan bump (FAZA 3 §27). */
+  recall: (itemId: string, body: RecallRequest) =>
+    api.patch<unknown>(`/kds/items/${itemId}/recall`, body),
 };
 
 export const entitlementApi = {

@@ -9,6 +9,6 @@ import { AuthModule } from '../auth/auth.module';
   imports: [AuthModule],
   controllers: [KdsController],
   providers: [KdsService, KdsGateway, KdsEventsService],
-  exports: [KdsService],
+  exports: [KdsService, KdsEventsService],
 })
 export class KdsModule {}

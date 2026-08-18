@@ -619,6 +619,112 @@ describe('KDS — e2e (pravi app + in-memory baza)', () => {
     expect(ticket.version).toBeGreaterThan(1);
   });
 
+  // -------------------------------------------------------------------------
+  // Recall (FAZA 3 §27) — ready → preparing, jedini izuzetak od "ready je dead end"
+  // -------------------------------------------------------------------------
+  it('GET /kds/board — ready stavka je vidljiva u readyItems (recall prozor) odmah pošto je bump-ovana', async () => {
+    // TICKET_SENT je sada potpuno READY (prethodni test) — items ostaje
+    // prazan (isto kao pre recall funkcionalnosti). ITEM_SENT/ITEM_PREPARING
+    // su TEK bump-ovani na ready od strane OVOG test fajla (fresh readyAt) —
+    // sigurno unutar RECALL_WINDOW_SECONDS — i treba da se pojave u
+    // readyItems. ITEM_READY je seed-ovan sa readyAt ~5min pre početka CELOG
+    // test fajla (namerno "davno gotovo" fixture za druge testove), pa mu
+    // se ne garantuje da je unutar prozora u ovom trenutku — ne provera se.
+    const res = await httpCall(app, 'GET', `${BASE}/board?locationId=${LOCATION}&stationId=${STATION}`);
+    expect(res.status).toBe(200);
+    expect(res.body.orders).toHaveLength(1);
+    const o = res.body.orders[0];
+    expect(o.items).toHaveLength(0);
+    const readyIds = o.readyItems.map((i: Row) => i.id);
+    expect(readyIds).toContain(ITEM_SENT);
+    expect(readyIds).toContain(ITEM_PREPARING);
+    expect(o.readyItems.every((i: Row) => i.status === 'ready')).toBe(true);
+  });
+
+  it('PATCH /kds/items/:id/recall — odbija recall stavke koja nije ready', async () => {
+    // U ovom trenutku SVE tri stavke ORDER_SENT-a su ready — koristimo
+    // ORDER_IN_PROGRESS (koji nema ProductionTicketItem uopšte) da izazovemo
+    // "nije pronađena" umesto "nije ready"; za "nije ready" bump-ujemo ka
+    // nekom drugom itemu bi zahtevalo dodatni seed. Umesto toga, provera
+    // "nije ready" se testira jedinično u kds.service.spec.ts (potpunije,
+    // bez potrebe da se ovde ponovo kroji seed) — ovde samo provera 404.
+    const res = await httpCall(app, 'PATCH', `${BASE}/items/${UNKNOWN}/recall`, {
+      orderId: ORDER_SENT,
+    }, { 'x-tenant-id': TENANT });
+    expect(res.status).toBe(404);
+  });
+
+  it('PATCH /kds/items/:id/recall — ready → preparing: item se vraća na aktivni board, ticket nije više ready, revizija narudžbe rastе', async () => {
+    // Kloniramo `before` (kao i original bump test iznad) — store vraća
+    // referencu na živi red koji se mutira in-place, pa bez kopije
+    // `before`/`after` bi bili isti objekat.
+    const before = { ...store._table(schema.orders).find((o: Row) => o.id === ORDER_SENT)! };
+    const res = await httpCall(app, 'PATCH', `${BASE}/items/${ITEM_SENT}/recall`, {
+      orderId: ORDER_SENT,
+      employeeId: EMPLOYEE,
+      reason: 'pogrešan bump',
+    }, { 'x-tenant-id': TENANT });
+    expect(res.status).toBe(200);
+
+    const ticketItem = store._table(schema.productionTicketItems).find((i: Row) => i.id === TICKET_ITEM_SENT);
+    expect(ticketItem.status).toBe('preparing');
+    expect(ticketItem.readyAt).toBeNull();
+    expect(ticketItem.recalledAt).toBeInstanceOf(Date);
+    expect(ticketItem.recallReason).toBe('pogrešan bump');
+    expect(ticketItem.recallCount).toBe(1);
+
+    // Mirror na order_items (POS-facing vidljivost).
+    const orderItem = store._table(schema.orderItems).find((i: Row) => i.id === ITEM_SENT);
+    expect(orderItem.status).toBe('preparing');
+    expect(orderItem.readyAt).toBeNull();
+
+    // Ticket nije više fully-ready (bar jedna stavka je opet preparing) —
+    // un-terminated, readyAt obrisan (re-arms the exactly-once order:ready
+    // detection for the NEXT genuine ready transition).
+    const ticket = store._table(schema.productionTickets).find((t: Row) => t.id === TICKET_SENT);
+    expect(ticket.status).not.toBe('ready');
+    expect(ticket.readyAt).toBeNull();
+
+    const after = store._table(schema.orders).find((o: Row) => o.id === ORDER_SENT);
+    expect(after.revision).toBe(before.revision + 1);
+
+    const history = store._table(schema.orderStatusHistory);
+    const recall = history.find((h: Row) => h.orderId === ORDER_SENT && h.note?.includes('KDS recall'));
+    expect(recall).toMatchObject({ fromStatus: 'ready', toStatus: 'preparing', employeeId: EMPLOYEE });
+
+    // Board-level: item je opet u `items` (aktivan), ne više u `readyItems`.
+    const board = await httpCall(app, 'GET', `${BASE}/board?locationId=${LOCATION}&stationId=${STATION}`);
+    const orderRow = board.body.orders[0];
+    expect(orderRow.items.map((i: Row) => i.id)).toContain(ITEM_SENT);
+    expect(orderRow.readyItems.map((i: Row) => i.id)).not.toContain(ITEM_SENT);
+  });
+
+  it('PATCH /kds/items/:id/recall — re-bump nakon recall-a na ready radi normalno (exactly-once detekcija je re-arm-ovana, ne zaglavljena)', async () => {
+    const res = await httpCall(app, 'PATCH', `${BASE}/items/${ITEM_SENT}/bump`, {
+      orderId: ORDER_SENT,
+      toStatus: 'ready',
+    }, { 'x-tenant-id': TENANT });
+    expect(res.status).toBe(200);
+
+    const ticket = store._table(schema.productionTickets).find((t: Row) => t.id === TICKET_SENT);
+    expect(ticket.status).toBe('ready');
+    expect(ticket.readyAt).toBeInstanceOf(Date);
+  });
+
+  it('PATCH /kds/items/:id/recall — nedozvoljeno na zatvorenoj narudžbi → 400', async () => {
+    const res = await httpCall(app, 'PATCH', `${BASE}/items/${ITEM_SENT}/recall`, {
+      orderId: ORDER_CLOSED,
+    }, { 'x-tenant-id': TENANT });
+    expect(res.status).toBe(400);
+  });
+
+  it('PATCH /kds/items/:id/recall — narudžba drugog tenanta → 404 (tenant scoping)', async () => {
+    const res = await httpCall(app, 'PATCH', `${BASE}/items/${ITEM_SENT}/recall`, {
+      orderId: ORDER_OTHER_TENANT,
+    }, { 'x-tenant-id': TENANT });
+    expect(res.status).toBe(404);
+  });
+
   it('PATCH /kds/items/:id/bump — zatvorena narudžba → 400', async () => {
     const res = await httpCall(app, 'PATCH', `${BASE}/items/${ITEM_SENT}/bump`, {
       orderId: ORDER_CLOSED,

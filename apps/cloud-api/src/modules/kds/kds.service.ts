@@ -8,15 +8,23 @@ import { Inject } from '@nestjs/common';
 import { eq, and, asc, inArray, sql } from 'drizzle-orm';
 import * as schema from '../../database/schema';
 import { KdsEventsService } from './kds-events.service';
+import { deriveTicketStatus as deriveTicketStatusShared } from './production-ticket-status.util';
 
 const PG_UNIQUE_VIOLATION = '23505';
 
 /**
- * Dozvoljene KDS tranzicije statusa `ProductionTicketItem` (FAZA 3 §21-22,
- * osnovna grana bez recall/cancel — te grane su Deferred, vidi design doc).
- * Kuhinja samo „bump-uje" napred: queued → preparing → ready (uz dozvoljen
- * skok queued → ready za brzu pripremu). Poništavanje/void i served su
- * odgovornost POS modula, ne KDS-a.
+ * Dozvoljene KDS FORWARD tranzicije statusa `ProductionTicketItem` (FAZA 3
+ * §21-22). Kuhinja "bump-uje" napred: queued → preparing → ready (uz
+ * dozvoljen skok queued → ready za brzu pripremu). `ready` ostaje terminalno
+ * ZA OVU mapu — namerno nema `ready → preparing` ovde.
+ *
+ * Recall (FAZA 3 §27, `ready → preparing`) je jedini dozvoljeni izuzetak od
+ * "ready je dead end", i implementiran je kao poseban metod (`recallItem`),
+ * NE kao dodatni unos u ovoj mapi — vidi njegov doc-komentar za zašto je to
+ * bitno za "emit exactly once" garanciju u `bumpItem`. Cancel (FAZA 3 §28-35)
+ * takođe ne prolazi kroz ovu mapu: `OrderService.voidItem` postavlja
+ * `ProductionTicketItem.status = 'cancelled'` direktno (cancel delta event),
+ * jer je to POS-inicirana akcija na `order_items`, ne KDS bump.
  *
  * Interni statusi ('queued'/'preparing'/'ready') se mapiraju na spoljne/board
  * reči ('sent'/'preparing'/'ready') samo za 'queued' → 'sent' (istorijski
@@ -45,6 +53,21 @@ const BOARD_TICKET_STATUSES = ['queued', 'preparing', 'partially_ready', 'ready'
 
 /** ProductionTicketItem statusi koji se prikazuju na board-u (još nisu gotovi). */
 const BOARD_ITEM_STATUSES = ['queued', 'preparing'];
+
+/**
+ * Koliko dugo posle `readyAt` se stavka i dalje prikazuje na board-u kao
+ * "ready" (u posebnoj `readyItems` listi, ODVOJENO od aktivnih
+ * queued/preparing stavki) tako da kuhinja ima realan prozor da je
+ * recall-uje (FAZA 3 §27) ako je bump na 'ready' bio greška. Bez ovoga,
+ * `getBoard`'s postojeći filter (§8: "ready item drops off the board") bi
+ * uklonio stavku sa ekrana ODMAH kada postane ready, i recall dugme ne bi
+ * imalo gde da se prikaže — kuhinja bi morala da zove/pipe drugu stanicu.
+ * 5 minuta je izabrano kao razuman "još je na šanku/still on the pass"
+ * prozor; van njega, stavka se i dalje MOŽE recall-ovati preko API-ja
+ * (endpoint ne provjerava ovaj prozor — samo `getBoard`'s prikaz radi), samo
+ * više nije prikazana na glavnom board-u.
+ */
+const RECALL_WINDOW_SECONDS = 300;
 
 /**
  * SLA thresholds (FAZA 3 §39-41) — slice 2. "Core Faza 3 koristi jednostavne
@@ -244,11 +267,25 @@ export class KdsService {
       .where(inArray(schema.productionTicketItems.productionTicketId, ticketIds));
 
     const activeItemsByTicket = new Map<string, any[]>();
+    // Recall support (FAZA 3 §27): a 'ready' item is normally gone from the
+    // board (§8), but stays visible for a short grace window in its OWN list
+    // (`readyItems`, never mixed into `items`) so a cook can recall a
+    // mis-tapped bump without needing a separate Expo screen — see
+    // RECALL_WINDOW_SECONDS' doc comment.
+    const recentReadyItemsByTicket = new Map<string, any[]>();
+    const nowMs = Date.now();
     for (const item of itemRows) {
-      if (!BOARD_ITEM_STATUSES.includes(item.status)) continue;
-      const list = activeItemsByTicket.get(item.productionTicketId) ?? [];
-      list.push(item);
-      activeItemsByTicket.set(item.productionTicketId, list);
+      if (BOARD_ITEM_STATUSES.includes(item.status)) {
+        const list = activeItemsByTicket.get(item.productionTicketId) ?? [];
+        list.push(item);
+        activeItemsByTicket.set(item.productionTicketId, list);
+        continue;
+      }
+      if (item.status === 'ready' && item.readyAt && this.elapsedSeconds(item.readyAt, nowMs) <= RECALL_WINDOW_SECONDS) {
+        const list = recentReadyItemsByTicket.get(item.productionTicketId) ?? [];
+        list.push(item);
+        recentReadyItemsByTicket.set(item.productionTicketId, list);
+      }
     }
 
     const tableIds = [...new Set(orderRows.map((o: any) => o.tableId).filter(Boolean))];
@@ -264,7 +301,10 @@ export class KdsService {
 
     const ticketsByOrder = new Map<string, any[]>();
     for (const ticket of relevantTickets) {
-      if (!activeItemsByTicket.has(ticket.id)) continue; // sve stavke ticket-a su ready/gotove → ne prikazuj prazan ticket
+      // Prikaži ticket ako ima aktivnih (queued/preparing) stavki ILI bar
+      // jednu nedavno-ready stavku (recall prozor) — inače je stvarno prazan
+      // za ovaj board i preskačemo ga.
+      if (!activeItemsByTicket.has(ticket.id) && !recentReadyItemsByTicket.has(ticket.id)) continue;
       const list = ticketsByOrder.get(ticket.sourceOrderId) ?? [];
       list.push(ticket);
       ticketsByOrder.set(ticket.sourceOrderId, list);
@@ -279,6 +319,7 @@ export class KdsService {
       const area: any = o.areaId ? areasById.get(o.areaId) : null;
 
       const items: any[] = [];
+      const readyItems: any[] = [];
       for (const ticket of orderTickets) {
         for (const item of activeItemsByTicket.get(ticket.id) ?? []) {
           const elapsedSeconds = this.elapsedSeconds(item.queuedAt ?? ticket.sentAt, now);
@@ -304,8 +345,37 @@ export class KdsService {
             })),
           });
         }
+        // Recall lane (FAZA 3 §27) — same shape as `items` plus `readyAt` so
+        // kds-web can show "ready Nm ago" and offer a Recall button. Never
+        // merged into `items`: a ready item is NOT part of the active queue,
+        // it's a distinct "just finished, still recallable" affordance.
+        for (const item of recentReadyItemsByTicket.get(ticket.id) ?? []) {
+          readyItems.push({
+            id: item.sourceOrderItemId,
+            productName: item.nameSnapshot,
+            variantName: item.variantNameSnapshot ?? null,
+            quantity: item.quantitySnapshot,
+            status: 'ready',
+            kitchenStation: station.code,
+            note: item.noteSnapshot ?? null,
+            seatNumber: item.seatNumberSnapshot ?? null,
+            course: item.courseSnapshot,
+            displayOrder: item.displayOrderSnapshot,
+            sentAt: ticket.sentAt,
+            readyAt: item.readyAt,
+            elapsedSeconds: this.elapsedSeconds(item.readyAt, now),
+            slaState: 'ok' as const,
+            modifiers: (item.modifierSnapshot ?? []).map((m: any, idx: number) => ({
+              id: `${item.id}-mod-${idx}`,
+              name: m.name,
+              quantity: m.quantity,
+              priceDeltaMinor: m.priceDeltaMinor,
+            })),
+          });
+        }
       }
       items.sort((a, b) => (a.course - b.course) || (a.displayOrder - b.displayOrder));
+      readyItems.sort((a, b) => (a.course - b.course) || (a.displayOrder - b.displayOrder));
 
       rows.push({
         orderId: o.id,
@@ -321,6 +391,7 @@ export class KdsService {
         elapsedSeconds: this.elapsedSeconds(o.openedAt, now),
         slaState: this.worstSlaState(items.map((i) => i.slaState)),
         items,
+        readyItems,
       });
     }
     rows.sort((a, b) => new Date(a.openedAt).getTime() - new Date(b.openedAt).getTime());
@@ -615,6 +686,155 @@ export class KdsService {
     return result;
   }
 
+  /**
+   * Recall (FAZA 3 §27): `ready → preparing` — the ONE exception to
+   * `KDS_ITEM_TRANSITIONS.ready` being an empty set (i.e. a dead end). Used
+   * when a cook mis-taps "ready" and needs the item back on the active board.
+   *
+   * Design decision (see docs/superpowers/specs/2026-08-18-production-ticket-model.md
+   * §10 for the write-up this implements): recall targets `preparing`, not
+   * `queued` — a recalled item is being re-worked, not re-queued from
+   * scratch, and this matches FAZA 3 §27's own worked transition
+   * (`READY → RECALLED/REOPENED → PREPARING`).
+   *
+   * **Why this can't break `bumpItem`'s "emit order:ready exactly once"
+   * invariant:** that invariant's proof (see the comment above the
+   * `if (derivedStatus === 'ready')` branch in `bumpItem`) rests entirely on
+   * `ready` being a terminal state for the ticket ITEM inside
+   * `KDS_ITEM_TRANSITIONS` — once every item transitions there, nothing in
+   * that map can move it again, so the ticket-level 'ready' branch runs at
+   * most once per ticket. Recall bypasses that map on purpose (it's a
+   * different method, not a new entry in it), so it does NOT contradict that
+   * proof — it just means the proof's premise ("once ready, an item's status
+   * literally cannot change again") is no longer globally true across the
+   * whole service, only within `bumpItem`'s own transition table.
+   *
+   * Recall explicitly RE-ARMS the exactly-once detection rather than trying
+   * to "undo" a notification that may have already reached POS clients
+   * (retracting a push notification a waiter already saw is its own can of
+   * worms, and out of scope here): it clears `ticketItem.readyAt`, and
+   * recomputes `ProductionTicket.status` via the same `deriveTicketStatus`
+   * function `bumpItem` uses. If the ticket had been the one that made its
+   * order "fully ready", it is no longer `ready` after this call (it derives
+   * to `preparing` or `partially_ready`), so `ticket.readyAt` is cleared too.
+   * The NEXT time this (or another) item on the ticket is genuinely
+   * bump-ed to `ready` again, `bumpItem`'s `derivedStatus === 'ready'` branch
+   * runs again — by then the ticket is back to a fresh non-ready state, so
+   * this is a normal, correct re-fire, not a duplicate. Net effect: at most
+   * one `order:ready` per "the order actually became ready" event, even
+   * across a recall/re-ready cycle — never zero, never a stale duplicate for
+   * the SAME readiness episode.
+   */
+  async recallItem(
+    itemId: string,
+    data: { orderId: string; employeeId?: string; expectedRevision?: number; reason?: string },
+    tenantId?: string,
+  ) {
+    let changed: { tenantId: string; locationId: string; stationId: string } | null = null;
+
+    const result = await this.db.transaction(async (tx: any) => {
+      const order = await this.ensureOrder(data.orderId, tx);
+      if (tenantId && order.tenantId !== tenantId) {
+        throw new NotFoundException('Narudžba nije pronađena');
+      }
+      if (['closed', 'voided', 'cancelled'].includes(order.status as string)) {
+        throw new BadRequestException(`Narudžba je ${order.status} - nije moguće recall-ovati stavke`);
+      }
+      this.assertNotStale(order, data.expectedRevision);
+
+      const [ticketItem] = await tx
+        .select()
+        .from(schema.productionTicketItems)
+        .where(eq(schema.productionTicketItems.sourceOrderItemId, itemId))
+        .limit(1);
+      if (!ticketItem) throw new NotFoundException('Stavka nije pronađena u ovoj narudžbi');
+
+      const [ticket] = await tx
+        .select()
+        .from(schema.productionTickets)
+        .where(eq(schema.productionTickets.id, ticketItem.productionTicketId))
+        .limit(1);
+      if (!ticket || ticket.sourceOrderId !== data.orderId) {
+        throw new NotFoundException('Stavka nije pronađena u ovoj narudžbi');
+      }
+
+      const current = ticketItem.status as string;
+      if (current !== 'ready') {
+        const fromLabel = INTERNAL_TO_BOARD_STATUS[current] ?? current;
+        throw new BadRequestException(
+          `Recall je dozvoljen samo iz statusa ready (trenutni status: ${fromLabel})`,
+        );
+      }
+
+      const now = new Date();
+      await tx
+        .update(schema.productionTicketItems)
+        .set({
+          status: 'preparing',
+          readyAt: null,
+          recalledAt: now,
+          recallReason: data.reason ?? null,
+          recallCount: sql`${schema.productionTicketItems.recallCount} + 1`,
+          version: sql`${schema.productionTicketItems.version} + 1`,
+          updatedAt: now,
+        })
+        .where(eq(schema.productionTicketItems.id, ticketItem.id));
+
+      // Mirror na order_items (POS-facing vidljivost) — item više nije ready.
+      await tx
+        .update(schema.orderItems)
+        .set({ status: 'preparing', readyAt: null, updatedAt: now })
+        .where(and(eq(schema.orderItems.id, itemId), eq(schema.orderItems.orderId, data.orderId)));
+
+      // Re-derivuj status ticket-a (isto pravilo kao bumpItem) — "un-terminira"
+      // ticket ako je bio ready, čime se re-arm-uje order:ready exactly-once
+      // detekcija za sledeći stvarni ready prelaz (vidi doc-komentar iznad).
+      const siblings = await tx
+        .select()
+        .from(schema.productionTicketItems)
+        .where(eq(schema.productionTicketItems.productionTicketId, ticket.id));
+      const siblingStatuses = siblings.map((s: any) => (s.id === ticketItem.id ? 'preparing' : s.status));
+      const derivedStatus = deriveTicketStatusShared(siblingStatuses);
+      const ticketSet: Record<string, unknown> = {
+        status: derivedStatus,
+        updatedAt: now,
+        version: sql`${schema.productionTickets.version} + 1`,
+      };
+      // Ticket nije više ready (derivedStatus je preparing/partially_ready
+      // pošto je bar jedna stavka opet 'preparing') — očisti readyAt tako da
+      // sledeći put kad SVE stavke ponovo postanu ready, ticket.readyAt
+      // ispravno odražava TAJ (drugi) trenutak, ne stari.
+      ticketSet.readyAt = derivedStatus === 'ready' ? ticket.readyAt : null;
+      await tx.update(schema.productionTickets).set(ticketSet).where(eq(schema.productionTickets.id, ticket.id));
+
+      const fromLabel = INTERNAL_TO_BOARD_STATUS[current] ?? current;
+      await this.recordStatus(
+        tx,
+        data.orderId,
+        fromLabel as any,
+        'preparing' as any,
+        data.employeeId,
+        `KDS recall stavke ${itemId}${data.reason ? `: ${data.reason}` : ''}`,
+      );
+
+      await this.bumpRevision(data.orderId, tx, data.expectedRevision);
+
+      changed = {
+        tenantId: order.tenantId as string,
+        locationId: order.locationId as string,
+        stationId: ticket.stationId as string,
+      };
+      return this.getOrderDetail(data.orderId, tx);
+    });
+
+    if (changed) {
+      this.notifyBoardChanged(changed).catch(() => {
+        /* best-effort — REST response above already succeeded */
+      });
+    }
+    return result;
+  }
+
   /** Emits `KdsEventsService.boardChanged` for the affected station. */
   private async notifyBoardChanged(changed: { tenantId: string; locationId: string; stationId: string }): Promise<void> {
     this.events.emitBoardChanged({
@@ -642,13 +862,7 @@ export class KdsService {
    * ali se u ovom slice-u nikad ne dostižu (cancel/recall/expo su Deferred).
    */
   private deriveTicketStatus(itemStatuses: string[]): string {
-    const active = itemStatuses.filter((s) => s !== 'cancelled');
-    if (active.length === 0) return 'cancelled';
-    if (active.every((s) => s === 'completed')) return 'completed';
-    if (active.some((s) => s === 'preparing')) return 'preparing';
-    if (active.every((s) => s === 'ready')) return 'ready';
-    if (active.some((s) => s === 'ready')) return 'partially_ready';
-    return 'queued';
+    return deriveTicketStatusShared(itemStatuses);
   }
 
   /**

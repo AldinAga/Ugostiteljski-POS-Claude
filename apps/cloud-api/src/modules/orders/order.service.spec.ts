@@ -1,6 +1,7 @@
 import { OrderService } from './order.service';
 import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import * as schema from '../../database/schema';
+import { KdsEventsService } from '../kds/kds-events.service';
 
 type Row = Record<string, any>;
 
@@ -439,6 +440,210 @@ describe('OrderService', () => {
       db = makeDb(tx);
       service = new OrderService(db);
       await expect(service.voidItem('order-1', 'item-1')).rejects.toBeInstanceOf(BadRequestException);
+    });
+
+    // ---------------------------------------------------------------------
+    // Cancel delta event (FAZA 3 §28-35) — closes the "Cancel / change delta
+    // events" Deferred item. `lastSet` hvata polja poslednjeg `.set(...)` po
+    // tabeli tako da test provjeri STVARNE vrednosti (cancelledAt/cancelReason/
+    // derived ticket status), ne samo da je update pozvan.
+    // ---------------------------------------------------------------------
+    function makeVoidDeltaTx(options: {
+      ticketItemStatus?: string;
+      siblingStatus?: string;
+      ticketStatus?: string;
+    } = {}) {
+      const base = makeTx();
+      const ticketItemRow: Row = {
+        id: 'ti-1', productionTicketId: 'ticket-1', sourceOrderItemId: 'item-1',
+        status: options.ticketItemStatus ?? 'preparing', version: 1,
+      };
+      const siblingRow: Row = {
+        id: 'ti-2', productionTicketId: 'ticket-1', sourceOrderItemId: 'item-2',
+        status: options.siblingStatus ?? 'ready', version: 1,
+      };
+      const ticketRow: Row = {
+        id: 'ticket-1', sourceOrderId: 'order-1', stationId: 'station-1',
+        status: options.ticketStatus ?? 'preparing', version: 1, tableDisplayNameSnapshot: 'Sto 3',
+      };
+      let ticketItemsQueryCount = 0;
+      const lastSet = new Map<any, Record<string, unknown>>();
+      base.lastSet = lastSet;
+      base.select = jest.fn(() => ({
+        from: jest.fn((table: any) => {
+          if (table === schema.orders) return { where: jest.fn(() => q([base.orderRow])), limit: jest.fn(() => q([base.orderRow])) };
+          if (table === schema.productionTicketItems) {
+            ticketItemsQueryCount += 1;
+            // 1st call: "find this order item's ticket item(s)" (source_order_item_id filter,
+            // just the one row) — 2nd+ call: "load ticket siblings" (production_ticket_id filter,
+            // the whole ticket). The generic mock can't apply real predicates, so this call-count
+            // split stands in for it, mirroring how kds.service.spec.ts's makeTx does the same.
+            const rows = ticketItemsQueryCount === 1 ? [ticketItemRow] : [ticketItemRow, siblingRow];
+            return { where: jest.fn(() => q(rows)) };
+          }
+          if (table === schema.productionTickets) {
+            return { where: jest.fn(() => q([ticketRow])), limit: jest.fn(() => q([ticketRow])) };
+          }
+          return { where: jest.fn(() => q([])) };
+        }),
+      }));
+      base.update = jest.fn((table: any) => ({
+        set: jest.fn((fields: Record<string, unknown>) => {
+          lastSet.set(table, fields);
+          return {
+            where: jest.fn(() => ({ returning: jest.fn().mockResolvedValue([{ id: 'item-1' }]) })),
+          };
+        }),
+      }));
+      return base;
+    }
+
+    it('cancel delta: void-ovana stavka koja je poslata u kuhinju otkazuje ProductionTicketItem, re-derivuje ticket i emituje board-changed', async () => {
+      const tx = makeVoidDeltaTx({ siblingStatus: 'preparing', ticketStatus: 'preparing' });
+      db = makeDb(tx);
+      const kdsEvents = new KdsEventsService();
+      const boardSpy = jest.spyOn(kdsEvents, 'emitBoardChanged');
+      const readySpy = jest.spyOn(kdsEvents, 'emitOrderReady');
+      service = new OrderService(db, kdsEvents);
+
+      await service.voidItem('order-1', 'item-1', 'pogrešna stavka');
+
+      const itemSet = tx.lastSet.get(schema.productionTicketItems);
+      expect(itemSet).toMatchObject({ status: 'cancelled', cancelReason: 'pogrešna stavka' });
+      expect(itemSet.cancelledAt).toBeInstanceOf(Date);
+
+      // Preostala (ne-cancelled) sibling stavka je 'preparing' → ticket i dalje 'preparing'.
+      const ticketSet = tx.lastSet.get(schema.productionTickets);
+      expect(ticketSet).toMatchObject({ status: 'preparing' });
+
+      expect(boardSpy).toHaveBeenCalledWith({ tenantId: 't1', locationId: 'loc-1', stationId: 'station-1' });
+      expect(readySpy).not.toHaveBeenCalled();
+    });
+
+    it('cancel delta: kad otkazivanje ostavi SVE preostale stavke ready, ticket derivira na ready i emituje order:ready (exactly-once check)', async () => {
+      const tx = makeVoidDeltaTx({ siblingStatus: 'ready', ticketStatus: 'preparing' });
+      db = makeDb(tx);
+      const kdsEvents = new KdsEventsService();
+      const boardSpy = jest.spyOn(kdsEvents, 'emitBoardChanged');
+      const readySpy = jest.spyOn(kdsEvents, 'emitOrderReady');
+      service = new OrderService(db, kdsEvents);
+
+      await service.voidItem('order-1', 'item-1', 'stavka nedostupna');
+
+      const ticketSet = tx.lastSet.get(schema.productionTickets);
+      expect(ticketSet).toMatchObject({ status: 'ready' });
+      expect(ticketSet.readyAt).toBeInstanceOf(Date);
+
+      expect(boardSpy).toHaveBeenCalled();
+      expect(readySpy).toHaveBeenCalledWith(
+        expect.objectContaining({ orderId: 'order-1', tableDisplayName: 'Sto 3' }),
+      );
+    });
+
+    it('cancel delta: preskače stavke koje nemaju ProductionTicketItem (nikad poslate u kuhinju) — ne emituje ništa', async () => {
+      const tx = makeTx(); // default: productionTicketItems select → []
+      db = makeDb(tx);
+      const kdsEvents = new KdsEventsService();
+      const boardSpy = jest.spyOn(kdsEvents, 'emitBoardChanged');
+      service = new OrderService(db, kdsEvents);
+
+      await service.voidItem('order-1', 'item-1', 'nikad poslato');
+      expect(boardSpy).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('updateItemQuantity', () => {
+    function makeQuantityTx() {
+      const base = makeTx();
+      const orderItemRow: Row = {
+        id: 'item-1', orderId: 'order-1', quantity: 2, unitPriceMinor: 500,
+        taxRateBps: 1000, discountMinor: 0, status: 'preparing',
+      };
+      const ticketItemRow: Row = {
+        id: 'ti-1', productionTicketId: 'ticket-1', sourceOrderItemId: 'item-1',
+        status: 'preparing', quantitySnapshot: 2, version: 1,
+      };
+      const ticketRow: Row = { id: 'ticket-1', stationId: 'station-1' };
+      const lastSet = new Map<any, Record<string, unknown>>();
+      base.lastSet = lastSet;
+      base.select = jest.fn(() => ({
+        from: jest.fn((table: any) => {
+          if (table === schema.orders) return { where: jest.fn(() => q([base.orderRow])), limit: jest.fn(() => q([base.orderRow])) };
+          if (table === schema.orderItems) return { where: jest.fn(() => q([orderItemRow])), limit: jest.fn(() => q([orderItemRow])) };
+          if (table === schema.orderItemModifiers) return { where: jest.fn(() => q([])) };
+          if (table === schema.productionTicketItems) return { where: jest.fn(() => q([ticketItemRow])) };
+          if (table === schema.productionTickets) return { where: jest.fn(() => q([ticketRow])), limit: jest.fn(() => q([ticketRow])) };
+          return { where: jest.fn(() => q([])) };
+        }),
+      }));
+      base.update = jest.fn((table: any) => ({
+        set: jest.fn((fields: Record<string, unknown>) => {
+          lastSet.set(table, fields);
+          return { where: jest.fn(() => ({ returning: jest.fn().mockResolvedValue([{ id: 'item-1' }]) })) };
+        }),
+      }));
+      return base;
+    }
+
+    it('odbija nevalidnu (≤0 ili neceo broj) količinu', async () => {
+      db = makeDb();
+      service = new OrderService(db);
+      await expect(service.updateItemQuantity('order-1', 'item-1', 0)).rejects.toBeInstanceOf(BadRequestException);
+      await expect(service.updateItemQuantity('order-1', 'item-1', -2)).rejects.toBeInstanceOf(BadRequestException);
+      await expect(service.updateItemQuantity('order-1', 'item-1', 1.5)).rejects.toBeInstanceOf(BadRequestException);
+    });
+
+    it('baca NotFoundException kada stavka ne postoji', async () => {
+      const tx = makeTx();
+      tx.select = jest.fn(() => ({
+        from: jest.fn((table: any) => {
+          if (table === schema.orders) return { where: jest.fn(() => q([tx.orderRow])) };
+          return { where: jest.fn(() => q([])) };
+        }),
+      }));
+      db = makeDb(tx);
+      service = new OrderService(db);
+      await expect(service.updateItemQuantity('order-1', 'missing', 3)).rejects.toBeInstanceOf(NotFoundException);
+    });
+
+    it('menja količinu i cenu stavke; ako je već poslata u kuhinju, upisuje quantitySnapshot na ProductionTicketItem i emituje board-changed', async () => {
+      const tx = makeQuantityTx();
+      db = makeDb(tx);
+      const kdsEvents = new KdsEventsService();
+      const boardSpy = jest.spyOn(kdsEvents, 'emitBoardChanged');
+      service = new OrderService(db, kdsEvents);
+
+      await service.updateItemQuantity('order-1', 'item-1', 5, 'emp-1');
+
+      const orderItemSet = tx.lastSet.get(schema.orderItems);
+      expect(orderItemSet).toMatchObject({ quantity: 5 });
+
+      const ticketItemSet = tx.lastSet.get(schema.productionTicketItems);
+      expect(ticketItemSet).toMatchObject({ quantitySnapshot: 5 });
+
+      expect(boardSpy).toHaveBeenCalledWith({ tenantId: 't1', locationId: 'loc-1', stationId: 'station-1' });
+    });
+
+    it('ne dira KDS ticket i ne emituje ništa kad stavka nikad nije poslata u kuhinju', async () => {
+      const tx = makeTx();
+      const orderItemRow: Row = {
+        id: 'item-1', orderId: 'order-1', quantity: 2, unitPriceMinor: 500,
+        taxRateBps: 1000, discountMinor: 0, status: 'pending',
+      };
+      tx.select = jest.fn(() => ({
+        from: jest.fn((table: any) => {
+          if (table === schema.orders) return { where: jest.fn(() => q([tx.orderRow])), limit: jest.fn(() => q([tx.orderRow])) };
+          if (table === schema.orderItems) return { where: jest.fn(() => q([orderItemRow])), limit: jest.fn(() => q([orderItemRow])) };
+          return { where: jest.fn(() => q([])) }; // productionTicketItems → [] (never dispatched)
+        }),
+      }));
+      db = makeDb(tx);
+      const kdsEvents = new KdsEventsService();
+      const boardSpy = jest.spyOn(kdsEvents, 'emitBoardChanged');
+      service = new OrderService(db, kdsEvents);
+
+      await service.updateItemQuantity('order-1', 'item-1', 4);
+      expect(boardSpy).not.toHaveBeenCalled();
     });
   });
 

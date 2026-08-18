@@ -225,6 +225,14 @@ pick items up, so "drops off the board" is still the only exit for now).
 > `apps/pos-web/src/hooks/useOrderReadyNotifications.ts`. Everything else in this list (recall,
 > cancel/change delta events, multi-station fan-out, device registration, printer fallback,
 > idempotency key, `priority`) is still genuinely deferred — not touched by slice 2.
+>
+> **Update (slice 3, same date):** Recall and cancel/change delta events — the next two items
+> below — are now implemented. See `KdsService.recallItem` (`PATCH /kds/items/:itemId/recall`),
+> `OrderService.voidItem`'s cancel-delta addition, and the new `OrderService.updateItemQuantity`
+> (`PATCH /orders/:id/items/:itemId/quantity`). Multi-station fan-out, device registration,
+> printer fallback, the send-to-kitchen idempotency key, and `priority` remain genuinely
+> deferred — see §11 for the slice-3 design writeup (recall's interaction with the exactly-once
+> `order:ready` invariant in particular).
 
 Explicitly out of scope, each a real follow-up task:
 
@@ -250,14 +258,31 @@ Explicitly out of scope, each a real follow-up task:
   what this slice implements, nothing beyond it. `kds-web`'s `OrderCard` now colors item rows and
   the card border on `warning`/`critical` and adds a text badge ("Sporo"/"KASNI") so the signal
   isn't color-only (§42).
-- **Recall** (§27): `READY → PREPARING` reopen with permission/reason/audit. The
+- ~~**Recall** (§27): `READY → PREPARING` reopen with permission/reason/audit. The
   `production_ticket_item_status` enum has room for it (`ready` could theoretically transition
-  backward) but `KDS_ITEM_TRANSITIONS` doesn't allow it yet.
-- **Cancel / change delta events** (§28-35, `ProductionChange`): if a POS item is voided or its
+  backward) but `KDS_ITEM_TRANSITIONS` doesn't allow it yet.~~ **Done (slice 3):**
+  `PATCH /kds/items/:itemId/recall` (permission `kds.recall_ticket`), implemented as
+  `KdsService.recallItem` — a dedicated method, deliberately NOT a new entry in
+  `KDS_ITEM_TRANSITIONS` (see §11.1 for why that distinction matters for the exactly-once
+  `order:ready` proof). Audit columns `recalled_at`/`recall_reason`/`recall_count` added to
+  `production_ticket_items` (migration `0012_kds_recall_cancel_delta.sql`). `kds-web`'s
+  `OrderCard` shows a short-lived "recall lane" (`readyItems`, separate from the active
+  `items` list) with a Recall button — see §12.2.
+- ~~**Cancel / change delta events** (§28-35, `ProductionChange`): if a POS item is voided or its
   quantity/modifiers/note change after being sent, nothing today creates a
   `CANCEL_REQUESTED`/acknowledgement flow or a change event on the ticket — the ticket item
   snapshot simply goes stale relative to `order_items`. This is the next most important gap to
-  close after this slice.
+  close after this slice.~~ **Done (slice 3), cancel + quantity only (not modifiers/note yet):**
+  `OrderService.voidItem` now also marks the matching `production_ticket_item`(s) `cancelled`
+  (audit: `cancelled_at`/new `cancel_reason` column, never deleted) and re-derives the parent
+  ticket's status; a new `OrderService.updateItemQuantity`
+  (`PATCH /orders/:id/items/:itemId/quantity` — there was no quantity-change endpoint at all
+  before this slice) writes the new `quantitySnapshot` onto the same ticket item(s). Both push a
+  live `board:changed` → `board:sync` WS event via the shared `KdsEventsService` singleton (see
+  §12.3 for the module-wiring note). Modifier/note changes after send-to-kitchen are still
+  unsupported (no endpoint exists for them pre- or post-this-slice) — narrower than the full
+  `ProductionChange` envelope §28-35 describes, but closes the two cases (void, quantity) that
+  actually have an existing POS-facing entry point today.
 - **Multi-item-to-multiple-stations** (§14, e.g. a combo routing to both `kitchen.hot` and
   `bar.coffee`): today one `order_items` row routes to exactly one station (its single
   `kitchenStation` string), so it produces at most one `ProductionTicketItem`. The
@@ -275,7 +300,94 @@ Explicitly out of scope, each a real follow-up task:
 - **`priority` field**: column exists (`production_tickets.priority`, default `'normal'`), no
   code reads or sets anything else yet (§37, urgent-order prioritization).
 
-## 11. Honest scope assessment
+## 11. Slice 3 design — recall and cancel/change delta events
+
+### 11.1 Recall vs. the exactly-once `order:ready` invariant
+
+Slice 2's `bumpItem` fires `KdsEventsService.emitOrderReady` at most once per order by relying on
+one structural fact: **`ready` is terminal inside `KDS_ITEM_TRANSITIONS`** (`ready: new Set([])`).
+Once every item on a ticket is `ready`, nothing in that map can move any of them again, so the
+`if (derivedStatus === 'ready')` branch that checks "are all sibling tickets also ready?" can only
+be reached once per ticket, ever — that's the whole proof.
+
+Recall (`READY → PREPARING`) breaks that premise, on purpose: an item genuinely needs to leave
+`ready` again. The design choice that keeps the exactly-once proof intact anyway:
+
+- **Recall is a separate method (`KdsService.recallItem`), never a new entry in
+  `KDS_ITEM_TRANSITIONS`.** `bumpItem`'s proof only ever talked about that map; recall living
+  outside it means the proof's premise is still true *for `bumpItem`'s own transition table* —
+  `bumpItem` alone still can't move an item off `ready`. Recall is a deliberate, explicit,
+  separately-authorized escape hatch (its own permission, `kds.recall_ticket`), not a hole in the
+  forward state machine.
+- **Recall un-terminates the ticket, not just the item.** It clears `ticketItem.readyAt`,
+  re-derives `ProductionTicket.status` via the exact same `deriveTicketStatus` function `bumpItem`
+  uses (now shared in `production-ticket-status.util.ts` so the two write paths can never drift),
+  and — critically — clears `ticket.readyAt` too whenever the derived status isn't `ready`
+  anymore. After a recall, the ticket looks, to `bumpItem`'s next invocation, exactly like a
+  ticket that was never ready: fresh, not-yet-terminal.
+- **Consequence: the NEXT genuine bump-to-ready re-arms the exactly-once check and fires
+  `order:ready` again**, correctly, for what is a second, distinct "this order became ready"
+  episode. This was a deliberate choice over the alternative (try to suppress the second
+  `order:ready` because "we already told the waiter once") — retracting a push notification a
+  waiter may have already acted on is a can of worms this slice doesn't open. The chosen
+  behavior means: at most one `order:ready` per readiness episode, never zero, never a stale
+  duplicate for the *same* episode. `kds.service.spec.ts`'s `recallItem` describe block and its
+  "re-arms the exactly-once order:ready detection" test, plus `kds.e2e-spec.ts`'s
+  recall→re-bump-to-ready sequence, both assert this directly.
+- **Recall's target status is `preparing`, not `queued`.** FAZA 3 §27's own worked example is
+  `READY → RECALLED/REOPENED → PREPARING`; a recalled item is being re-worked, not restarted from
+  the back of the queue.
+- **Board visibility problem this had to solve first:** §8 says a `ready` item "drops off the
+  board" — `KdsService.getBoard` never returns `ready` items in `BoardItem[]` at all. Without a
+  place to click Recall, the feature would have no UI surface. Rather than reworking the core
+  `items` filter (which many existing tests pin), `getBoard` now ALSO returns a `readyItems[]`
+  list per order: items that are `ready` AND became so within the last `RECALL_WINDOW_SECONDS`
+  (300s) — a short, separate "just finished, still recallable" lane, never merged into `items`.
+  Outside that window the item is still recallable via the API (the window only gates the board
+  *display*, `recallItem` itself has no time limit), it just isn't surfaced in this particular UI
+  affordance anymore — a cook would need the (still-deferred) Expo screen for that, same as today.
+
+### 11.2 Cancel/change delta events — what actually reaches the ticket
+
+`OrderService.voidItem` (void a POS item, possibly already sent) and the new
+`OrderService.updateItemQuantity` (no equivalent endpoint existed before this slice — the only
+existing "modify an item" operation to build the delta into was pricing/void) both, in the same
+transaction as their `order_items` write:
+
+1. Look up the item's `production_ticket_item`(s) by `sourceOrderItemId`, restricted to ones not
+   already `cancelled`/`completed`.
+2. **Cancel path:** mark them `cancelled`, stamp `cancelledAt`/the new `cancelReason` column
+   (never delete — matches the existing `cancelledAt` column's own audit intent), re-derive the
+   parent ticket's status via the shared `deriveTicketStatus`, and — if that derivation newly
+   reaches `ready` (i.e. cancelling the last non-ready item left everything else ready) — run the
+   same cross-station "is every other ticket for this order also ready?" check `bumpItem` runs,
+   so a cancel can legitimately be the action that completes an order's readiness.
+3. **Quantity path:** overwrite `quantitySnapshot` on the matching ticket item(s). No status
+   re-derivation needed — quantity doesn't move the state machine.
+4. Push `KdsEventsService.emitBoardChanged` (and `emitOrderReady` for the cancel-completes-order
+   case) — the same events `bumpItem`/`recallItem` emit, so `KdsGateway` broadcasts a fresh
+   `board:sync` to any subscribed KDS screen without it needing to know cancel/quantity-change is
+   a thing that can happen; it just reacts to "the board changed."
+
+Deliberately NOT built this slice: modifier/note changes after send-to-kitchen. There was no
+endpoint for that before or after this change (unlike quantity, where the gap was "no endpoint
+existed" and this slice closed it) — narrower scope than FAZA 3 §28-35's full `ProductionChange`
+envelope, but it closes the two cases (void, quantity) that have a real POS-facing caller today.
+
+### 11.3 Module wiring: sharing `KdsEventsService` across `OrdersModule`/`KdsModule`
+
+`OrderService` needs to emit on the exact same `KdsEventsService` instance `KdsGateway` listens
+on — a second, module-local `KdsEventsService` provider would be a disconnected emitter nobody's
+WS gateway ever hears. `KdsModule` now exports `KdsEventsService` (previously only `KdsService`),
+and `OrdersModule` imports `KdsModule` to receive that exported singleton via normal Nest DI
+(Nest instantiates a module once across the whole app graph even when multiple modules import
+it, so this is the same instance `KdsGateway` already had). One side effect: any e2e test that
+boots `OrdersModule` in isolation now also boots `KdsGateway` (transitively, since Nest registers
+every controller/gateway found anywhere in the module graph) and needs the same
+`app.useWebSocketAdapter(new WsAdapter(app))` fix `kds.e2e-spec.ts` already had — applied to
+`order.e2e-spec.ts` as part of this slice.
+
+## 12. Honest scope assessment
 
 This closes a meaningful fraction of the Phase 3 gap: the `ProductionTicket`/
 `ProductionTicketItem` aggregate exists and is real (persisted, migrated, covered by unit +
@@ -283,7 +395,9 @@ e2e tests), the routing snapshot is genuinely captured at dispatch time and does
 from live catalog state, and the KDS board/bump flow now has its own state machine instead of
 directly mutating `orders.kitchen_status`'s stand-in (`order_items.status`). Slice 2 (same date)
 closed Expo cross-station aggregation, core SLA timers, and the POS ready notification on top of
-this — see the updated §10 above. **KDS still does not fully match the Phase 3 spec** — recall,
-change/cancel delta events, multi-station fan-out, device registration, printer fallback, and the
-send-to-kitchen idempotency key are all still missing, each substantial enough to be its own
-follow-up slice.
+this. Slice 3 (same date) closed recall and cancel/change (quantity) delta events — see §11 for
+the design writeup, in particular §11.1 for why recall doesn't break the exactly-once `order:ready`
+guarantee. **KDS still does not fully match the Phase 3 spec** — multi-station fan-out, device
+registration, printer fallback, the send-to-kitchen idempotency key, modifier/note change-delta
+events, and `priority` are all still missing, each substantial enough to be its own follow-up
+slice.

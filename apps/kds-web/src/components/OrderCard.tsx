@@ -1,4 +1,4 @@
-import { BoardItem, BoardOrder, BumpTarget } from "@/types/kds";
+import { BoardItem, BoardOrder, BumpTarget, ReadyBoardItem } from "@/types/kds";
 import { useKDSStore } from "@/stores/kdsStore";
 import { formatElapsedClock } from "@/utils/format";
 import styles from "./OrderCard.module.css";
@@ -85,6 +85,64 @@ function ItemRow({ item, orderId }: { item: BoardItem; orderId: string }) {
   );
 }
 
+/**
+ * Recall lane (FAZA 3 §27): a ready item is NOT part of the active
+ * queued/preparing queue (`OrderCard`'s main `.items` list above), but stays
+ * visible here for a short server-side grace window
+ * (`RECALL_WINDOW_SECONDS`, see kds.service.ts) so a cook can undo a
+ * mis-tapped bump. Deliberately a separate, visually distinct row group
+ * rather than mixed into `.items` — a ready item is "done", recall is the
+ * exception, not the normal flow.
+ */
+function ReadyItemRow({ item, orderId }: { item: ReadyBoardItem; orderId: string }) {
+  const recallItem = useKDSStore((s) => s.recallItem);
+  const bumpingIds = useKDSStore((s) => s.bumpingIds);
+  const isRecalling = bumpingIds.includes(item.id);
+
+  const onRecall = () => {
+    if (isRecalling) return;
+    void recallItem(orderId, item.id);
+  };
+
+  return (
+    <div className={`${styles.item} ${styles.item_ready_lane}`} data-status="ready" data-recallable="true">
+      <div className={styles.itemMain}>
+        <div className={styles.itemTitle}>
+          <span className={styles.qty}>{item.quantity}×</span>
+          <span className={styles.name}>{item.productName}</span>
+          {item.variantName && (
+            <span className={styles.variant}>{item.variantName}</span>
+          )}
+        </div>
+        {(item.modifiers.length > 0 || item.note) && (
+          <div className={styles.itemMeta}>
+            {item.modifiers.map((m) => (
+              <span key={m.id} className={styles.modifier}>
+                {m.quantity > 1 ? `${m.quantity}× ` : ""}
+                {m.name}
+              </span>
+            ))}
+            {item.note && <span className={styles.note}>„{item.note}”</span>}
+          </div>
+        )}
+      </div>
+
+      <div className={styles.itemActions}>
+        <span className={styles.itemElapsed}>{formatElapsedClock(item.elapsedSeconds)}</span>
+        <button
+          className={`${styles.bumpButton} ${styles.recallButton}`}
+          onClick={onRecall}
+          disabled={isRecalling}
+          aria-label={`Recall stavku ${item.productName}`}
+          title="Vrati stavku na pripremu (pogrešan bump)"
+        >
+          {isRecalling ? "…" : "Recall"}
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export function OrderCard({ order }: OrderCardProps) {
   const urgent = order.type === "urgent";
   const elapsedMin = Math.floor(order.elapsedSeconds / 60);
@@ -119,6 +177,15 @@ export function OrderCard({ order }: OrderCardProps) {
           <ItemRow key={item.id} item={item} orderId={order.orderId} />
         ))}
       </div>
+
+      {order.readyItems.length > 0 && (
+        <div className={styles.readyLane}>
+          <div className={styles.readyLaneLabel}>Gotovo — dostupno za recall</div>
+          {order.readyItems.map((item) => (
+            <ReadyItemRow key={item.id} item={item} orderId={order.orderId} />
+          ))}
+        </div>
+      )}
     </article>
   );
 }

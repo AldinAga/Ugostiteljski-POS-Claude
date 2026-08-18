@@ -57,6 +57,20 @@ export interface BoardItemModifier {
   priceDeltaMinor: number;
 }
 
+/**
+ * Stavka koja je nedavno postala "ready" (FAZA 3 §27 recall prozor —
+ * `RECALL_WINDOW_SECONDS` na serveru). Nikad se ne meša sa `BoardItem[]`:
+ * ready stavka NIJE deo aktivnog reda za pripremu, ali kuhinja ima kratak
+ * prozor da je recall-uje (vrati na `preparing`) ako je bump bio greška.
+ * Van tog prozora, stavka i dalje postoji (KDS-facing state), samo se ne
+ * prikazuje ovde — recall endpoint i dalje radi, samo ne kroz ovaj UI.
+ */
+export interface ReadyBoardItem extends Omit<BoardItem, "status"> {
+  status: "ready";
+  /** Kada je stavka bump-ovana na ready — za "gotovo pre Nm" prikaz. */
+  readyAt: string | null;
+}
+
 /** Narudžba na board-u (aktivne: sent / in_progress). */
 export interface BoardOrder {
   orderId: string;
@@ -73,6 +87,8 @@ export interface BoardOrder {
   /** Najgore (worst-of) SLA stanje među stavkama narudžbe — za bojenje kartice. */
   slaState: SlaState;
   items: BoardItem[];
+  /** Nedavno-ready stavke (recall lane) — vidi `ReadyBoardItem`. */
+  readyItems: ReadyBoardItem[];
 }
 
 /** Odgovor GET /kds/board. */
@@ -93,5 +109,13 @@ export interface BumpRequest {
   orderId: string;
   toStatus: BumpTarget;
   employeeId?: string;
+  expectedRevision?: number;
+}
+
+/** Zahtjev PATCH /kds/items/:itemId/recall (FAZA 3 §27). */
+export interface RecallRequest {
+  orderId: string;
+  employeeId?: string;
+  reason?: string;
   expectedRevision?: number;
 }

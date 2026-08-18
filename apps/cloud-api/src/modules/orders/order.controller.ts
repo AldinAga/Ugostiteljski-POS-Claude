@@ -13,6 +13,7 @@ import {
   ListOrdersDto,
   SendToKitchenDto,
   SetTipDto,
+  UpdateItemQuantityDto,
   VoidOrderItemDto,
 } from './order.dto';
 
@@ -90,6 +91,18 @@ export class OrderController {
     @Body() body: VoidOrderItemDto,
   ) {
     return this.orderService.voidItem(id, itemId, body.reason, body.employeeId, body.expectedRevision);
+  }
+
+  @Patch(':id/items/:itemId/quantity')
+  @RequirePermission('orders.add_item')
+  @ApiOperation({ summary: 'Izmeni količinu stavke (i pošalji KDS delta event ako je već poslata)' })
+  @ApiResponse({ status: 200, description: 'Količina stavke je izmenjena' })
+  async updateItemQuantity(
+    @Param('id') id: string,
+    @Param('itemId') itemId: string,
+    @Body() body: UpdateItemQuantityDto,
+  ) {
+    return this.orderService.updateItemQuantity(id, itemId, body.quantity, body.employeeId, body.expectedRevision);
   }
 
   @Post(':id/cancel')

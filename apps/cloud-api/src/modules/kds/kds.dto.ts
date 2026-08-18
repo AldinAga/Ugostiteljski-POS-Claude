@@ -140,6 +140,29 @@ export class BumpItemDto {
   expectedRevision?: number;
 }
 
+export class RecallItemDto {
+  @ApiProperty({ description: 'ID narudžbe kojoj stavka pripada' })
+  @IsUUID()
+  orderId!: string;
+
+  @ApiPropertyOptional({ description: 'ID zaposlenog koji recall-uje stavku' })
+  @IsOptional()
+  @IsUUID()
+  employeeId?: string;
+
+  @ApiPropertyOptional({ description: 'Razlog recall-a (npr. pogrešan bump)' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(255)
+  reason?: string;
+
+  @ApiPropertyOptional({ description: 'Očekivana revizija narudžbe (optimističko zaključavanje)' })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  expectedRevision?: number;
+}
+
 export class ListItemsDto {
   @ApiProperty({ description: 'ID lokacije' })
   @IsUUID()

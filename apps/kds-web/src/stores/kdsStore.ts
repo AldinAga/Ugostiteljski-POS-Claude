@@ -42,6 +42,14 @@ interface KDSState {
   setBoard: (board: BoardResponse) => void;
   /** Optimistički bump stavke; pri grešci vraća prethodni status. */
   bumpItem: (orderId: string, itemId: string, toStatus: BumpTarget) => Promise<void>;
+  /**
+   * Recall stavke (ready → preparing, FAZA 3 §27). Ne radi optimistički kao
+   * `bumpItem` — stavka trenutno živi u `readyItems`, ne u `items`, pa je
+   * jednostavnije i sigurnije sačekati server-potvrdu pa osloniti se na
+   * sledeći `board:sync`/poll da premesti stavku, nego ručno duplirati
+   * getBoard-ovu items/readyItems podelu na klijentu.
+   */
+  recallItem: (orderId: string, itemId: string, reason?: string) => Promise<void>;
 }
 
 export const useKDSStore = create<KDSState>()((set, get) => ({
@@ -173,5 +181,24 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
     }
 
     set((s) => ({ bumpingIds: s.bumpingIds.filter((id) => id !== itemId) }));
+  },
+
+  recallItem: async (orderId, itemId, reason) => {
+    const state = get();
+    if (state.bumpingIds.includes(itemId)) return;
+
+    set((s) => ({ bumpingIds: [...s.bumpingIds, itemId] }));
+    try {
+      await boardApi.recall(itemId, { orderId, reason });
+      // No optimistic local mutation — the item lives in `readyItems`, and
+      // the next board:sync/poll (triggered server-side by the recall's own
+      // board-changed event) will move it back into `items`. Trying to
+      // hand-roll that move here would duplicate getBoard's derivation logic
+      // on the client for a case (recall) that isn't on the hot path.
+    } catch (err) {
+      logger.error("Recall stavke nije uspio", { itemId, orderId, err });
+    } finally {
+      set((s) => ({ bumpingIds: s.bumpingIds.filter((id) => id !== itemId) }));
+    }
   },
 }));

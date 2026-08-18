@@ -245,6 +245,38 @@
   background: var(--color-ready);
 }
 
+/* Recall lane (FAZA 3 §27) — visually separated from `.items` (border-top +
+   muted background) so it reads as "already done, this is the undo shelf",
+   not as part of the active queue. */
+.readyLane {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-sm);
+  padding: var(--spacing-sm);
+  margin-top: var(--spacing-xs);
+  border-top: 1px dashed var(--color-bg-highlight);
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.readyLaneLabel {
+  font-size: var(--font-size-sm);
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  color: var(--color-ready);
+  text-transform: uppercase;
+  padding: 0 var(--spacing-xs);
+}
+
+.item_ready_lane {
+  border-left-color: var(--color-ready);
+  opacity: 0.85;
+}
+
+.recallButton {
+  background: var(--color-pending, #f5a623);
+  min-width: 100px;
+}
+
 @keyframes fadeIn {
   from {
     opacity: 0;

@@ -19,6 +19,7 @@ import {
   ExpoQueryDto,
   ListItemsDto,
   ListStationsQueryDto,
+  RecallItemDto,
   UpdateKitchenStationDto,
 } from './kds.dto';
 
@@ -101,5 +102,13 @@ export class KdsController {
   @ApiResponse({ status: 200, description: 'Stavka je bump-ovana' })
   bumpItem(@Param('itemId') itemId: string, @Body() body: BumpItemDto, @Headers('x-tenant-id') tenantId?: string) {
     return this.kdsService.bumpItem(itemId, body, this.tenantIdOf(tenantId));
+  }
+
+  @Patch('items/:itemId/recall')
+  @RequirePermission('kds.recall_ticket')
+  @ApiOperation({ summary: 'Recall stavke (ready → preparing) — poništi pogrešan bump (FAZA 3 §27)' })
+  @ApiResponse({ status: 200, description: 'Stavka je recall-ovana' })
+  recallItem(@Param('itemId') itemId: string, @Body() body: RecallItemDto, @Headers('x-tenant-id') tenantId?: string) {
+    return this.kdsService.recallItem(itemId, body, this.tenantIdOf(tenantId));
   }
 }

@@ -20,6 +20,7 @@
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { APP_FILTER } from '@nestjs/core';
 import { Test } from '@nestjs/testing';
+import { WsAdapter } from '@nestjs/platform-ws';
 import * as http from 'http';
 import { and, eq } from 'drizzle-orm';
 import * as schema from '../../database/schema';
@@ -362,6 +363,12 @@ describe('Orders — e2e (pravi app + in-memory baza)', () => {
       .compile();
 
     app = moduleRef.createNestApplication();
+    // OrdersModule now imports KdsModule (recall/cancel delta events need the
+    // shared KdsEventsService singleton — see orders.module.ts), which pulls
+    // in KdsGateway. Same WS adapter fix as kds.e2e-spec.ts: without it,
+    // Nest defaults to socket.io, which isn't installed (kds-web speaks
+    // plain WebSocket).
+    app.useWebSocketAdapter(new WsAdapter(app));
     // Identična konfiguracija kao u main.ts (osim CORS/swagger koji nisu od značaja).
     app.setGlobalPrefix('api/v1');
     app.useGlobalPipes(

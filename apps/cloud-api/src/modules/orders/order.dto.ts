@@ -284,6 +284,23 @@ export class VoidOrderItemDto {
   expectedRevision?: number;
 }
 
+export class UpdateItemQuantityDto {
+  @ApiProperty({ description: 'Nova količina (ceo broj > 0)' })
+  @IsInt()
+  @Min(1)
+  quantity!: number;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsUUID()
+  employeeId?: string;
+
+  @ApiPropertyOptional({ description: 'Očekivana revizija narudžbe (optimističko zaključavanje)' })
+  @IsOptional()
+  @IsInt()
+  expectedRevision?: number;
+}
+
 export class CancelOrderDto {
   @ApiPropertyOptional()
   @IsOptional()
