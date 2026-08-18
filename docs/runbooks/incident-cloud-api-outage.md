@@ -96,10 +96,14 @@ being up.
 This is the entire point of the Site Gateway architecture
 (`docs/architecture/system-context.md` §3.1, §6: "Cloud ne sme biti
 dependency za svaki račun. Cloud availability ne sme zaustaviti aktivnu
-smenu.") — but the honest picture as of this session is **partial**, not
-complete, local-first coverage. Per
-`docs/superpowers/specs/2026-08-18-offline-order-creation.md` (the only
-offline-POS slice built so far):
+smenu.") — and as of slices 1-3 of
+`docs/superpowers/specs/2026-08-18-offline-order-creation.md`, coverage is
+now substantially wider than the original single-slice draft of this
+runbook described. Per that spec's §1 scope line and §8/§10 ("Deferred"):
+order CREATE (slice 1), add-item + send-to-kitchen (slice 2), and
+cash-only payment capture (slice 3) are all local-first now. **Card
+payments, cash-shift open/close, and catalog cache resolution remain the
+real gaps** — see that spec's §8/§9/§10 for the full, current, honest list.
 
 **Still functional locally, cloud down or not:**
 
@@ -109,47 +113,73 @@ offline-POS slice built so far):
   writes to the Gateway's local SQLite (`local_orders` table) and queues an
   `order.created.offline` outbox event. The order exists and is usable
   locally immediately, with no cloud round-trip.
+- **Adding items to an order, and sending an order to the kitchen (slice
+  2).** `cart.ts`'s `addProduct` and `sendToKitchen` now call
+  `gatewayClient`, not `apiClient`. `POST /orders/:localOrderId/items` and
+  `POST /orders/:localOrderId/send-to-kitchen`
+  (`apps/site-gateway/src/components/orders/order-routes.ts`,
+  `local-order.service.ts`) write to a local `local_order_items` table plus
+  an outbox row in the same Gateway SQLite transaction, same pattern as
+  order CREATE. A server can now ring in a full order and fire it to the
+  kitchen during a cloud outage — this was the single biggest gap the
+  previous version of this section flagged, and it's closed as of slice 2.
+- **Cash payment capture (slice 3, cash only).** `PaymentPage.tsx`'s
+  `handlePay()` now calls `gatewayClient.post('/orders/:orderId/payments',
+  ...)`, not `apiClient`. `POST /orders/:localOrderId/payments`
+  (`order-routes.ts`) writes a `local_payments` row + outbox event locally
+  and **rejects any `methodType` other than `'cash'` with 400** — this is
+  the enforcement point, not a suggestion. Fiscal fail-closed behavior
+  (`fiscal_compliance_mode = 'required'`) is unchanged and still blocks
+  checkout the same way regardless of whether payment capture was
+  cloud-direct or gateway-local. **A restaurant can now close out and
+  collect a cash-paying check while cloud is down** — this is a change
+  from the previous version of this runbook, which stated payment capture
+  always required WAN; that was true only through slice 1.
 - **Printing** (via the Gateway's existing print queue) and **local
   fiscal adapter** where configured — these were already local-first before
-  this session's offline-order-creation slice, per
+  the offline-order-creation slices, per
   `docs/architecture/system-context.md` §3.1.
 - **KDS display for already-sent tickets** — WebSocket delta transport
   between POS/KDS and the Gateway (`system-context.md` §5.4) does not
   depend on cloud.
 
-**NOT functional locally — still requires cloud (this is the real gap, be
-precise about it, not reassuring):**
+**NOT functional locally — still requires cloud (this is the real gap now,
+be precise about it, not reassuring):**
 
-- **Adding items to an order, or sending an order to the kitchen.**
-  `cart.ts`'s `addProduct`, `removeItem`, and `sendToKitchen` all still call
-  `apiClient` (cloud-api) directly, unchanged by the offline-order-creation
-  slice — see that spec's §8 "Deferred": *"Offline add-item /
-  send-to-kitchen ... an order created locally while WAN is down cannot
-  have items added to it until WAN returns — table can be opened, but the
-  tab stays empty until connectivity is back."* This is the single biggest
-  practical limitation today: a server can walk up to a table and "open" it
-  during a cloud outage, but cannot actually ring in what the guest ordered
-  until the WAN comes back.
-- **Payment capture.** Also unchanged/cloud-direct per the same spec's §8:
-  *"Offline payments. Payment capture is unchanged (cloud-direct); closing
-  a check requires WAN regardless of this slice."* `PaymentController.
-  capturePayment()` (`apps/cloud-api/src/modules/payments/
-  payment.controller.ts`) is a cloud-api-only endpoint with no Gateway-local
-  equivalent. **A restaurant cannot close out and collect payment on any
-  check while cloud is down**, full stop — this has not changed as of this
-  session.
-- **Cash shift open/close**, **catalog/product lookups the device hasn't
-  already cached in-session**, and **cross-device visibility of a locally
-  created order** (a second POS/KDS at the same site can't see an order
-  created locally on another device until it syncs) — all explicitly listed
-  as deferred in the same spec.
+- **Card/terminal payments.** Explicitly and permanently out of scope per
+  spec §10: a card payment genuinely needs a live connection to a card
+  terminal/payment gateway, so there is nothing meaningful to record
+  offline for it. `PaymentPage.tsx` only ever submits `methodType: 'cash'`
+  today (no card UI exists on that screen), so this matches what the POS
+  actually offers. If a location takes card payments, those checks cannot
+  be closed while cloud is down, full stop.
+- **Cash shift open/close.** No local-first path exists (spec §8, §9 item
+  3 — scheduled but not built).
+- **Catalog/location resolution the device hasn't already cached
+  in-session.** `cart.ts`'s `resolveLocationId()` still calls cloud-api's
+  `GET /locations` — if a device has never resolved its location before
+  WAN drops, it cannot create even a local order (spec §8). Once resolved
+  once, it's cached for the session and survives a later outage.
+- **Voiding/editing/removing an item before it's sent, and partial/split
+  payments or refunds.** `cart.ts`'s `removeItem` remains cloud-direct
+  (spec §8's slice-2 caveat), and `PaymentPage` doesn't build split-payment
+  payloads even though `capturePayment`'s `allocations` field is passed
+  through unmodified (spec §10's slice-3 caveat).
+- **Cross-device visibility of a locally created order.** A second
+  POS/KDS at the same site can't see an order created locally on another
+  device until it syncs back down through cloud — there is no Gateway-local
+  order list/broadcast yet (spec §8, §9 item 5).
 
 **The one sentence that matters for a restaurant owner during this
-incident:** during a cloud outage, staff can seat guests and open tabs, but
-cannot ring in orders, send them to the kitchen, or take payment — this is
-materially better than a fully cloud-dependent POS (nothing was possible
-before this slice) but is not yet "the restaurant keeps operating normally
-offline." Do not promise more than that.
+incident:** as of slices 1-3, staff can seat guests, ring in the full
+order, send it to the kitchen, and take cash payment entirely offline —
+the only things that still genuinely require WAN are card/terminal
+payments, opening or closing a cash shift, and a device's very first
+catalog/location lookup. This is a materially different (and much better)
+picture than the single-slice version of this document described; don't
+undersell it, but don't oversell it either — voiding items, split
+payments, and multi-device visibility of offline-created orders are still
+gaps.
 
 ---
 
@@ -216,12 +246,16 @@ fiscal, print-adjacent) in each Gateway's local SQLite. The moment cloud-api
 is reachable again, **every Gateway drains its backlog automatically, no
 manual per-location intervention needed** — this is the same mechanism
 covered in more detail from the Gateway-down-from-cloud's-perspective view
-in `docs/runbooks/incident-gateway-offline.md` §3. What does **not**
-recover automatically: any order that was opened locally during the outage
-but never had items added or was never paid (see §2 above) is exactly where
-staff left it — the outage recovering does not retroactively let a server
-"catch up" the tab; they still have to walk through add-item/send/payment
-now that cloud is back, same as they would have during normal operation.
+in `docs/runbooks/incident-gateway-offline.md` §3. This now applies to
+`order.created.offline`, `order.item_added.offline`,
+`order.sent_to_kitchen.offline`, and `order.payment_recorded.offline`
+outbox rows alike (slices 1-3), all delivered and applied idempotently on
+the cloud side once reachable. What does **not** recover automatically:
+anything genuinely blocked on WAN during the outage (see §2 above) —
+opening/closing a cash shift, a card payment, or a device's first
+location/catalog lookup — is exactly where staff left it; they still have
+to complete that step now that cloud is back, same as they would have
+during normal operation.
 
 ---
 
@@ -233,10 +267,12 @@ now that cloud is back, same as they would have during normal operation.
 - `infrastructure/monitoring/prometheus/alerts.yml` — alerting rules
   (partially aspirational, see §1.2 caveat).
 - `docs/superpowers/specs/2026-08-18-offline-order-creation.md` — the real,
-  current scope of Site Gateway's offline capability, including its
-  explicit "Deferred" section.
-- `apps/pos-web/src/stores/cart.ts` — which calls go to `gatewayClient`
-  (local) vs. `apiClient` (cloud) today.
+  current scope of Site Gateway's offline capability (slices 1-3: order
+  create, add-item/send-to-kitchen, cash payment), including its explicit
+  §8/§9/§10 "Deferred" sections for what's still not covered.
+- `apps/pos-web/src/stores/cart.ts` and `apps/pos-web/src/routes/
+  PaymentPage.tsx` — which calls go to `gatewayClient` (local) vs.
+  `apiClient` (cloud) today.
 - `apps/site-gateway/src/components/outbox-worker.ts` — automatic drain on
   reconnect.
 - `infrastructure/docker/Dockerfile.cloud-api` — build/healthcheck.

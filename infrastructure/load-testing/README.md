@@ -179,7 +179,13 @@ This script is designed around both limits:
   tuned here.
 - **No chaos/fault-injection testing** (killing Postgres mid-run, network
   partition simulation, etc.) — this script is a functional load test
-  only.
+  only. Real chaos coverage (cloud-api-unreachable, outbox
+  retry/redelivery idempotency) lives separately in
+  `apps/site-gateway/src/components/orders/chaos-wan-partition.test.ts`
+  and `apps/site-gateway/src/components/chaos-outbox-redelivery.test.ts`
+  (real, executable `vitest` tests, not k6) — see
+  `docs/runbooks/chaos-testing.md` for what's proven there vs. what still
+  needs a real deployed stack.
 - **Single item per order, cash payment only** — does not exercise
   multi-item orders, modifiers, discounts, card/voucher payment methods,
   or partial/split payments. A reasonable next extension, not built here.
