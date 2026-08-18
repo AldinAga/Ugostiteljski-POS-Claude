@@ -671,4 +671,71 @@ describe('KDS — e2e (pravi app + in-memory baza)', () => {
     }, { 'x-tenant-id': TENANT });
     expect(res.status).toBe(400);
   });
+
+  // -------------------------------------------------------------------------
+  // Expo (FAZA 3 §52-56) — cross-station aggregation
+  // -------------------------------------------------------------------------
+  it('GET /kds/expo — validacija: nedostaje locationId → 400', async () => {
+    const res = await httpCall(app, 'GET', `${BASE}/expo`);
+    expect(res.status).toBe(400);
+  });
+
+  it('GET /kds/expo — ORDER_SENT je allReady:true jer je jedina njegova stanica (STATION) sada READY (posle prethodnih bump-ova)', async () => {
+    // Prethodni bump testovi su doveli TICKET_SENT (jedini ticket za ORDER_SENT)
+    // do statusa 'ready' — pa je Expo overall state za ovu narudžbu takođe READY.
+    const res = await httpCall(app, 'GET', `${BASE}/expo?locationId=${LOCATION}`, undefined, { 'x-tenant-id': TENANT });
+    expect(res.status).toBe(200);
+    const order = res.body.orders.find((o: Row) => o.orderId === ORDER_SENT);
+    expect(order).toBeDefined();
+    expect(order.allReady).toBe(true);
+    expect(order.overallState).toBe('READY');
+    expect(order.stations).toHaveLength(1);
+    expect(order.stations[0]).toMatchObject({ stationId: STATION, status: 'ready' });
+  });
+
+  it('GET /kds/expo — multi-station narudžba je allReady:false dok SVAKA stanica nije ready', async () => {
+    const MULTI_ORDER = '19191919-1919-4199-8919-191919191919';
+    const MULTI_TICKET_HOT = '20202020-2020-4200-8020-202020202020';
+    const MULTI_TICKET_COLD = '21212121-2121-4211-8121-212121212121';
+    const MULTI_STATION_COLD = '23232323-2323-4233-8323-232323232323';
+    const past = new Date(Date.now() - 60_000);
+
+    store._table(schema.orders).push({
+      id: MULTI_ORDER, tenantId: TENANT, locationId: LOCATION,
+      status: 'sent', type: 'dine_in', orderNumber: 9, guestCount: 2, revision: 1, openedAt: past,
+    });
+    store._table(schema.kitchenStations).push({
+      id: MULTI_STATION_COLD, tenantId: TENANT, locationId: LOCATION, code: 'Cold', name: 'Hladna kuhinja',
+      displayOrder: 3, settings: {}, isActive: true,
+    });
+    store._table(schema.productionTickets).push(
+      {
+        id: MULTI_TICKET_HOT, tenantId: TENANT, locationId: LOCATION, stationId: STATION,
+        sourceOrderId: MULTI_ORDER, sourceOrderNumber: 9, sourceRoundId: '24242424-2424-4244-8424-242424242424',
+        orderTypeSnapshot: 'dine_in', tableId: null, tableDisplayNameSnapshot: null,
+        operatorId: null, priority: 'normal', status: 'ready',
+        sentAt: past, firstStartedAt: past, readyAt: past, completedAt: null,
+        version: 1, createdAt: past, updatedAt: past,
+      },
+      {
+        id: MULTI_TICKET_COLD, tenantId: TENANT, locationId: LOCATION, stationId: MULTI_STATION_COLD,
+        sourceOrderId: MULTI_ORDER, sourceOrderNumber: 9, sourceRoundId: '25252525-2525-4255-8525-252525252525',
+        orderTypeSnapshot: 'dine_in', tableId: null, tableDisplayNameSnapshot: null,
+        operatorId: null, priority: 'normal', status: 'preparing',
+        sentAt: past, firstStartedAt: past, readyAt: null, completedAt: null,
+        version: 1, createdAt: past, updatedAt: past,
+      },
+    );
+
+    const res = await httpCall(app, 'GET', `${BASE}/expo?locationId=${LOCATION}&orderId=${MULTI_ORDER}`, undefined, { 'x-tenant-id': TENANT });
+    expect(res.status).toBe(200);
+    expect(res.body.orders).toHaveLength(1);
+    const order = res.body.orders[0];
+    expect(order.allReady).toBe(false);
+    expect(order.overallState).toBe('IN_PROGRESS');
+    const hot = order.stations.find((s: Row) => s.stationId === STATION);
+    const cold = order.stations.find((s: Row) => s.stationId === MULTI_STATION_COLD);
+    expect(hot.status).toBe('ready');
+    expect(cold.status).toBe('preparing');
+  });
 });

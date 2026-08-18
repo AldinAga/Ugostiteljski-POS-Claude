@@ -33,8 +33,9 @@ function ItemRow({ item, orderId }: { item: BoardItem; orderId: string }) {
 
   return (
     <div
-      className={`${styles.item} ${styles[`item_${item.status}`]}`}
+      className={`${styles.item} ${styles[`item_${item.status}`]} ${styles[`sla_${item.slaState}`] ?? ""}`}
       data-status={item.status}
+      data-sla={item.slaState}
     >
       <div className={styles.itemMain}>
         <div className={styles.itemTitle}>
@@ -62,6 +63,14 @@ function ItemRow({ item, orderId }: { item: BoardItem; orderId: string }) {
       </div>
 
       <div className={styles.itemActions}>
+        {item.slaState !== "ok" && (
+          <span
+            className={`${styles.slaBadge} ${styles[`slaBadge_${item.slaState}`]}`}
+            role="status"
+          >
+            {item.slaState === "critical" ? "KASNI" : "Sporo"}
+          </span>
+        )}
         <span className={styles.itemElapsed}>{formatElapsedClock(item.elapsedSeconds)}</span>
         <button
           className={`${styles.bumpButton} ${ready ? styles.done : ""}`}
@@ -82,8 +91,9 @@ export function OrderCard({ order }: OrderCardProps) {
 
   return (
     <article
-      className={`${styles.card} ${urgent ? styles.urgent : ""}`}
+      className={`${styles.card} ${urgent ? styles.urgent : ""} ${styles[`card_sla_${order.slaState}`] ?? ""}`}
       data-urgent={urgent || undefined}
+      data-sla={order.slaState}
     >
       <header className={styles.header}>
         <div className={styles.headerLeft}>

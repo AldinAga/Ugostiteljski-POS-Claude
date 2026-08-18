@@ -4,7 +4,7 @@ import type { IncomingMessage } from 'http';
 import type { WebSocket } from 'ws';
 import { AuthTokenService } from '../auth/auth-token.service';
 import { KdsService } from './kds.service';
-import { KdsEventsService } from './kds-events.service';
+import { KdsEventsService, KdsOrderReadyEvent } from './kds-events.service';
 
 const OPEN_STATE = 1;
 
@@ -13,6 +13,14 @@ interface ClientState {
   employeeId: string;
   locationId?: string;
   stationId?: string;
+  /**
+   * Set when a client subscribes to `order-ready:subscribe` — a POS terminal
+   * wanting "order ready for pickup" notifications for its location, distinct
+   * from (and independent of) the KDS station-board subscription above. A
+   * single connection may hold both, though in practice a KDS screen only
+   * ever sets `stationId` and a POS terminal only ever sets this.
+   */
+  orderReadyLocationId?: string;
 }
 
 /**
@@ -27,6 +35,14 @@ interface ClientState {
  *   client -> server: { type: 'board:subscribe', payload: { locationId, stationId } }
  *   client -> server: { type: 'board:snapshot:request' }
  *   server -> client: { type: 'board:sync', payload: <BoardResponse> }
+ *
+ * Slice 2 (Expo/POS ready notification, FAZA 3 §55-56) adds a second,
+ * independent subscription on the SAME connection/path — reusing this
+ * transport rather than standing up a separate gateway for pos-web, since a
+ * POS terminal only needs one thing here (an occasional "order ready" ping),
+ * not the full KDS board protocol:
+ *   client -> server: { type: 'order-ready:subscribe', payload: { locationId } }
+ *   server -> client: { type: 'order:ready', payload: { orderId, orderNumber, tableId, tableDisplayName, locationId } }
  *
  * Auth: handshake-time JWT required as `?token=` query param (the same
  * access token used for REST calls). Connections without a valid token are
@@ -52,6 +68,9 @@ export class KdsGateway implements OnGatewayConnection, OnGatewayDisconnect, OnM
   onModuleInit(): void {
     this.kdsEvents.onBoardChanged((event) => {
       void this.broadcastBoardChanged(event);
+    });
+    this.kdsEvents.onOrderReady((event) => {
+      this.broadcastOrderReady(event);
     });
   }
 
@@ -112,6 +131,13 @@ export class KdsGateway implements OnGatewayConnection, OnGatewayDisconnect, OnM
 
     if (msg.type === 'board:snapshot:request') {
       await this.sendSnapshot(client, state);
+      return;
+    }
+
+    if (msg.type === 'order-ready:subscribe') {
+      const payload = (msg.payload ?? {}) as { locationId?: unknown };
+      if (typeof payload.locationId !== 'string') return;
+      state.orderReadyLocationId = payload.locationId;
     }
   }
 
@@ -168,6 +194,32 @@ export class KdsGateway implements OnGatewayConnection, OnGatewayDisconnect, OnM
 
     for (const [client] of targets) {
       this.sendTo(client, 'board:sync', board);
+    }
+  }
+
+  /**
+   * Push `order:ready` to every client subscribed (via
+   * `order-ready:subscribe`) to the affected tenant + location — typically
+   * POS terminals, not KDS station boards (those two subscriptions on a
+   * connection are independent; see `ClientState.orderReadyLocationId`).
+   * Synchronous/best-effort like `broadcastBoardChanged`: `KdsService` already
+   * calls this fire-and-forget after its own transaction has committed.
+   */
+  broadcastOrderReady(event: KdsOrderReadyEvent): void {
+    const targets = Array.from(this.clients.entries()).filter(([, state]) => {
+      return state.tenantId === event.tenantId && state.orderReadyLocationId === event.locationId;
+    });
+    if (targets.length === 0) return;
+
+    const payload = {
+      orderId: event.orderId,
+      orderNumber: event.orderNumber,
+      locationId: event.locationId,
+      tableId: event.tableId,
+      tableDisplayName: event.tableDisplayName,
+    };
+    for (const [client] of targets) {
+      this.sendTo(client, 'order:ready', payload);
     }
   }
 }

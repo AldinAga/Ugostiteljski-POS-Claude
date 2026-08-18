@@ -16,6 +16,7 @@ import {
   BoardQueryDto,
   BumpItemDto,
   CreateKitchenStationDto,
+  ExpoQueryDto,
   ListItemsDto,
   ListStationsQueryDto,
   UpdateKitchenStationDto,
@@ -71,6 +72,18 @@ export class KdsController {
       locationId: query.locationId,
       stationId: query.stationId,
       businessDate: query.businessDate,
+      tenantId: this.tenantIdOf(tenantId),
+    });
+  }
+
+  @Get('expo')
+  @ApiOperation({ summary: 'Expo — agregirano stanje svih stanica po narudžbini (FAZA 3 §52-56)' })
+  @ApiResponse({ status: 200, description: 'Lista narudžbi sa per-station statusom i overall allReady' })
+  getExpo(@Query() query: ExpoQueryDto, @Headers('x-tenant-id') tenantId?: string) {
+    return this.kdsService.getExpo({
+      locationId: query.locationId,
+      businessDate: query.businessDate,
+      orderId: query.orderId,
       tenantId: this.tenantIdOf(tenantId),
     });
   }

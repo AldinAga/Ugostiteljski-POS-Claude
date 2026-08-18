@@ -409,4 +409,109 @@ describe('KDS Gateway — WebSocket e2e (pravi app + in-memory baza)', () => {
     wsA.close();
     wsB.close();
   });
+
+  it('order-ready:subscribe → order:ready se emituje TAČNO JEDNOM kada poslednja stanica narudžbe postane ready', async () => {
+    // Nova narudžba/dve stanice: kad HOT postane ready pre COLD, order:ready
+    // se NE emituje. Tek kad COLD (poslednja preostala stanica) postane
+    // ready, order:ready se emituje — i to samo jednom, ne po svakom bump-u.
+    const MULTI_TENANT = TENANT_A;
+    const MULTI_ORDER = 'dddddddd-1111-4ddd-8ddd-dddddddddddd';
+    const MULTI_STATION_HOT = STATION_A;
+    const MULTI_STATION_COLD = 'eeeeeeee-2222-4eee-8eee-eeeeeeeeeeee';
+    const MULTI_TICKET_HOT = 'ffffffff-3333-4fff-8fff-ffffffffffff';
+    const MULTI_TICKET_COLD = 'aaaaaaaa-4444-4aaa-8aaa-aaaaaaaaaaaa';
+    const MULTI_ITEM_HOT = 'bbbbbbbb-5555-4bbb-8bbb-bbbbbbbbbbbb';
+    const MULTI_ITEM_COLD = 'cccccccc-6666-4ccc-8ccc-cccccccccccc';
+    const MULTI_TICKET_ITEM_HOT = '11111111-7777-4111-8111-111111111177';
+    const MULTI_TICKET_ITEM_COLD = '22222222-8888-4222-8222-222222222288';
+    const past = new Date(Date.now() - 60_000);
+
+    store._table(schema.orders).push({
+      id: MULTI_ORDER, tenantId: MULTI_TENANT, locationId: LOCATION_A, tableId: null,
+      status: 'sent', type: 'dine_in', orderNumber: 42, guestCount: 2, revision: 1, openedAt: past,
+    });
+    store._table(schema.kitchenStations).push({
+      id: MULTI_STATION_COLD, tenantId: MULTI_TENANT, locationId: LOCATION_A, code: 'Cold', name: 'Cold',
+      displayOrder: 2, settings: {}, isActive: true,
+    });
+    store._table(schema.orderItems).push(
+      { id: MULTI_ITEM_HOT, orderId: MULTI_ORDER, productName: 'Steak', quantity: 1, status: 'sent', kitchenStation: 'Kitchen', course: 1, displayOrder: 1, sentAt: past, createdAt: past },
+      { id: MULTI_ITEM_COLD, orderId: MULTI_ORDER, productName: 'Salad', quantity: 1, status: 'sent', kitchenStation: 'Cold', course: 1, displayOrder: 1, sentAt: past, createdAt: past },
+    );
+    store._table(schema.productionTickets).push(
+      {
+        id: MULTI_TICKET_HOT, tenantId: MULTI_TENANT, locationId: LOCATION_A, stationId: MULTI_STATION_HOT,
+        sourceOrderId: MULTI_ORDER, sourceOrderNumber: 42, sourceRoundId: '33333333-9999-4333-8333-333333333399',
+        orderTypeSnapshot: 'dine_in', tableId: null, tableDisplayNameSnapshot: 'Sto 7',
+        operatorId: null, priority: 'normal', status: 'queued',
+        sentAt: past, firstStartedAt: null, readyAt: null, completedAt: null,
+        version: 1, createdAt: past, updatedAt: past,
+      },
+      {
+        id: MULTI_TICKET_COLD, tenantId: MULTI_TENANT, locationId: LOCATION_A, stationId: MULTI_STATION_COLD,
+        sourceOrderId: MULTI_ORDER, sourceOrderNumber: 42, sourceRoundId: '44444444-0000-4444-8444-444444440000',
+        orderTypeSnapshot: 'dine_in', tableId: null, tableDisplayNameSnapshot: 'Sto 7',
+        operatorId: null, priority: 'normal', status: 'queued',
+        sentAt: past, firstStartedAt: null, readyAt: null, completedAt: null,
+        version: 1, createdAt: past, updatedAt: past,
+      },
+    );
+    store._table(schema.productionTicketItems).push(
+      {
+        id: MULTI_TICKET_ITEM_HOT, productionTicketId: MULTI_TICKET_HOT, sourceOrderItemId: MULTI_ITEM_HOT,
+        catalogItemId: null, nameSnapshot: 'Steak', variantNameSnapshot: null, quantitySnapshot: 1,
+        modifierSnapshot: [], noteSnapshot: null, seatNumberSnapshot: null,
+        courseSnapshot: 1, displayOrderSnapshot: 1, status: 'queued',
+        queuedAt: past, startedAt: null, readyAt: null, completedAt: null, cancelledAt: null,
+        version: 1, createdAt: past, updatedAt: past,
+      },
+      {
+        id: MULTI_TICKET_ITEM_COLD, productionTicketId: MULTI_TICKET_COLD, sourceOrderItemId: MULTI_ITEM_COLD,
+        catalogItemId: null, nameSnapshot: 'Salad', variantNameSnapshot: null, quantitySnapshot: 1,
+        modifierSnapshot: [], noteSnapshot: null, seatNumberSnapshot: null,
+        courseSnapshot: 1, displayOrderSnapshot: 1, status: 'queued',
+        queuedAt: past, startedAt: null, readyAt: null, completedAt: null, cancelledAt: null,
+        version: 1, createdAt: past, updatedAt: past,
+      },
+    );
+
+    const { token } = tokenService.issueAccessToken(EMPLOYEE_A, MULTI_TENANT);
+    const wsPos = new WebSocket(`${wsBase}?token=${token}`);
+    await waitForOpen(wsPos);
+    const messages = collectMessages(wsPos);
+
+    wsPos.send(JSON.stringify({ type: 'order-ready:subscribe', payload: { locationId: LOCATION_A } }));
+    await new Promise((r) => setTimeout(r, 50)); // subscribe has no immediate reply — just give it a moment to register
+
+    // Bump HOT straight to ready — COLD is still queued, so no order:ready yet.
+    const res1 = await httpCall(app, 'PATCH', `/api/v1/kds/items/${MULTI_ITEM_HOT}/bump`, {
+      orderId: MULTI_ORDER,
+      toStatus: 'ready',
+      employeeId: EMPLOYEE_A,
+    });
+    expect(res1.status).toBe(200);
+    await new Promise((r) => setTimeout(r, 150));
+    expect(messages.filter((m) => m.type === 'order:ready')).toHaveLength(0);
+
+    // Bump COLD to ready too — now every station is ready → order:ready fires exactly once.
+    const res2 = await httpCall(app, 'PATCH', `/api/v1/kds/items/${MULTI_ITEM_COLD}/bump`, {
+      orderId: MULTI_ORDER,
+      toStatus: 'ready',
+      employeeId: EMPLOYEE_A,
+    });
+    expect(res2.status).toBe(200);
+    await waitUntil(() => messages.some((m) => m.type === 'order:ready'));
+    await new Promise((r) => setTimeout(r, 150)); // let any accidental duplicate arrive
+
+    const readyMessages = messages.filter((m) => m.type === 'order:ready');
+    expect(readyMessages).toHaveLength(1);
+    expect(readyMessages[0].payload).toMatchObject({
+      orderId: MULTI_ORDER,
+      orderNumber: 42,
+      locationId: LOCATION_A,
+      tableDisplayName: 'Sto 7',
+    });
+
+    wsPos.close();
+  });
 });

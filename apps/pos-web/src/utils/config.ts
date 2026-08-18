@@ -11,6 +11,15 @@ export const config = {
     baseUrl: import.meta.env.VITE_GATEWAY_BASE_URL || 'http://localhost:3100',
     timeout: Number(import.meta.env.VITE_GATEWAY_TIMEOUT) || 15000,
   },
+  ws: {
+    // Reuses cloud-api's existing KdsGateway (apps/cloud-api/src/modules/kds/kds.gateway.ts,
+    // path /ws/kds, same HTTP port as the REST API) — POS only opens an
+    // `order-ready:subscribe` channel on it for "order ready for pickup"
+    // notifications; it is not a KDS board client. Empty string disables the
+    // feature (no toast, no connection attempt) rather than failing loudly —
+    // this is a convenience notification, not a correctness dependency.
+    url: import.meta.env.VITE_WS_URL || '',
+  },
   tenant: {
     // Single hardcoded tenant for this round — no terminal-side tenant
     // selection UI exists yet. See VITE_DEFAULT_TENANT_ID in .env.example.

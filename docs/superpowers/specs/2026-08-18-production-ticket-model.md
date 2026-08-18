@@ -218,12 +218,38 @@ pick items up, so "drops off the board" is still the only exit for now).
 
 ## 10. Deferred — NOT in this slice
 
+> **Update (slice 2, same date):** Expo cross-station aggregation, SLA timers, and the POS
+> "order ready" notification — the first three items below — are now implemented. See
+> `KdsService.getExpo` (`GET /kds/expo`), `KdsService.getBoard`'s `slaState` fields, and
+> `KdsGateway`'s `order-ready:subscribe`/`order:ready` messages plus
+> `apps/pos-web/src/hooks/useOrderReadyNotifications.ts`. Everything else in this list (recall,
+> cancel/change delta events, multi-station fan-out, device registration, printer fallback,
+> idempotency key, `priority`) is still genuinely deferred — not touched by slice 2.
+
 Explicitly out of scope, each a real follow-up task:
 
-- **Expo** (§52-56): cross-station aggregation of a table's tickets into one "overall ready"
-  view, `ProductionProjection`. Today each station's board is independent, same as before.
-- **SLA timers** (§39-41, `ProductionSlaPolicy`): no clock/threshold/color-state logic; `sentAt`
-  is recorded but nothing acts on elapsed time beyond the existing `elapsedSeconds` display field.
+- ~~**Expo** (§52-56): cross-station aggregation of a table's tickets into one "overall ready"
+  view, `ProductionProjection`. Today each station's board is independent, same as before.~~
+  **Done (slice 2):** `GET /kds/expo?locationId=...` returns, per order, every station's
+  aggregated ticket status plus `overallState`/`allReady` — computed live from
+  `production_tickets`/`production_ticket_items` on every read rather than a separate
+  materialized `ExpoOrderProjection` table (see slice-2 addendum below for why). When the last
+  station's ticket for an order reaches `ready`, `KdsService.bumpItem` also emits a
+  `ProductionOrderReady`-equivalent event (`KdsEventsService.emitOrderReady`) exactly once, which
+  `KdsGateway` forwards over WS as `order:ready` to any POS client subscribed via
+  `order-ready:subscribe` — see §56's "Waiter/POS ready notifikacija".
+- ~~**SLA timers** (§39-41, `ProductionSlaPolicy`): no clock/threshold/color-state logic; `sentAt`
+  is recorded but nothing acts on elapsed time beyond the existing `elapsedSeconds` display
+  field.~~ **Done (slice 2), core-scope only:** `GET /kds/board` now returns a server-computed
+  `slaState` (`ok`/`warning`/`critical`) per item (and a worst-of `slaState` per order), compared
+  against per-station `warningSeconds`/`criticalSeconds` thresholds read from the existing
+  `kitchenStations.settings` jsonb column (`slaWarningSeconds`/`slaCriticalSeconds`), falling back
+  to a global default (600s/900s) when a station has no override. A dedicated
+  `production_sla_policies` table (§100/§117 `kds.advanced_sla`: per-item, per-order-type, dynamic
+  thresholds) is still deferred — "Core Faza 3 koristi jednostavne stabilne thresholds" (§117) is
+  what this slice implements, nothing beyond it. `kds-web`'s `OrderCard` now colors item rows and
+  the card border on `warning`/`critical` and adds a text badge ("Sporo"/"KASNI") so the signal
+  isn't color-only (§42).
 - **Recall** (§27): `READY → PREPARING` reopen with permission/reason/audit. The
   `production_ticket_item_status` enum has room for it (`ready` could theoretically transition
   backward) but `KDS_ITEM_TRANSITIONS` doesn't allow it yet.
@@ -255,6 +281,9 @@ This closes a meaningful fraction of the Phase 3 gap: the `ProductionTicket`/
 `ProductionTicketItem` aggregate exists and is real (persisted, migrated, covered by unit +
 e2e tests), the routing snapshot is genuinely captured at dispatch time and does not re-derive
 from live catalog state, and the KDS board/bump flow now has its own state machine instead of
-directly mutating `orders.kitchen_status`'s stand-in (`order_items.status`). **KDS does not yet
-match the Phase 3 spec** — Expo, SLA, recall, change events, multi-station fan-out, and device
-registration are all still missing, each substantial enough to be its own follow-up slice.
+directly mutating `orders.kitchen_status`'s stand-in (`order_items.status`). Slice 2 (same date)
+closed Expo cross-station aggregation, core SLA timers, and the POS ready notification on top of
+this — see the updated §10 above. **KDS still does not fully match the Phase 3 spec** — recall,
+change/cancel delta events, multi-station fan-out, device registration, printer fallback, and the
+send-to-kitchen idempotency key are all still missing, each substantial enough to be its own
+follow-up slice.

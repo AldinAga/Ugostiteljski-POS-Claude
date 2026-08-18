@@ -46,6 +46,38 @@ const BOARD_TICKET_STATUSES = ['queued', 'preparing', 'partially_ready', 'ready'
 /** ProductionTicketItem statusi koji se prikazuju na board-u (još nisu gotovi). */
 const BOARD_ITEM_STATUSES = ['queued', 'preparing'];
 
+/**
+ * SLA thresholds (FAZA 3 §39-41) — slice 2. "Core Faza 3 koristi jednostavne
+ * stabilne thresholds" (§117): a single global warning/critical pair, used
+ * whenever a station has no per-station override. Per-station overrides are
+ * read from `kitchenStations.settings.slaWarningSeconds`/`slaCriticalSeconds`
+ * (a jsonb column that already exists — no new table/migration needed for
+ * this simple case; `production_sla_policies` as its own table is left for
+ * the `kds.advanced_sla` entitlement work in §117, e.g. per-item/per-order-type
+ * thresholds, which genuinely need a normalized table).
+ *
+ * Defaults picked as a generic middle ground between the spec's own two
+ * worked examples (bar.coffee 180/300, kitchen.hot 900/1200) — operators
+ * should override per-station via station settings for real tuning.
+ */
+const DEFAULT_SLA_WARNING_SECONDS = 600;
+const DEFAULT_SLA_CRITICAL_SECONDS = 900;
+
+type SlaState = 'ok' | 'warning' | 'critical';
+
+/**
+ * Overall Expo state labels (FAZA 3 §54) — uppercase, distinct from the
+ * lowercase internal ticket/item status lexicon used elsewhere in this file.
+ */
+const OVERALL_STATE_LABELS: Record<string, string> = {
+  queued: 'QUEUED',
+  preparing: 'IN_PROGRESS',
+  partially_ready: 'PARTIALLY_READY',
+  ready: 'READY',
+  completed: 'COMPLETED',
+  cancelled: 'CANCELLED',
+};
+
 @Injectable()
 export class KdsService {
   constructor(
@@ -171,7 +203,17 @@ export class KdsService {
     if (station.locationId !== params.locationId) {
       throw new BadRequestException('Stanica ne pripada ovoj lokaciji');
     }
-    const empty = { station: { id: station.id, code: station.code, name: station.name }, orders: [] as any[] };
+    const emptyThresholds = this.getStationSlaThresholds(station);
+    const empty = {
+      station: {
+        id: station.id,
+        code: station.code,
+        name: station.name,
+        slaWarningSeconds: emptyThresholds.warningSeconds,
+        slaCriticalSeconds: emptyThresholds.criticalSeconds,
+      },
+      orders: [] as any[],
+    };
 
     const ticketPredicates = [
       eq(schema.productionTickets.stationId, station.id),
@@ -229,6 +271,7 @@ export class KdsService {
     }
 
     const now = new Date().getTime();
+    const { warningSeconds, criticalSeconds } = this.getStationSlaThresholds(station);
     const rows: any[] = [];
     for (const [orderId, orderTickets] of ticketsByOrder) {
       const o: any = ordersById.get(orderId);
@@ -238,6 +281,7 @@ export class KdsService {
       const items: any[] = [];
       for (const ticket of orderTickets) {
         for (const item of activeItemsByTicket.get(ticket.id) ?? []) {
+          const elapsedSeconds = this.elapsedSeconds(item.queuedAt ?? ticket.sentAt, now);
           items.push({
             id: item.sourceOrderItemId,
             productName: item.nameSnapshot,
@@ -250,7 +294,8 @@ export class KdsService {
             course: item.courseSnapshot,
             displayOrder: item.displayOrderSnapshot,
             sentAt: ticket.sentAt,
-            elapsedSeconds: this.elapsedSeconds(item.queuedAt ?? ticket.sentAt, now),
+            elapsedSeconds,
+            slaState: this.computeSlaState(elapsedSeconds, warningSeconds, criticalSeconds),
             modifiers: (item.modifierSnapshot ?? []).map((m: any, idx: number) => ({
               id: `${item.id}-mod-${idx}`,
               name: m.name,
@@ -274,12 +319,136 @@ export class KdsService {
         note: o.note,
         openedAt: o.openedAt,
         elapsedSeconds: this.elapsedSeconds(o.openedAt, now),
+        slaState: this.worstSlaState(items.map((i) => i.slaState)),
         items,
       });
     }
     rows.sort((a, b) => new Date(a.openedAt).getTime() - new Date(b.openedAt).getTime());
 
-    return { station: { id: station.id, code: station.code, name: station.name }, orders: rows };
+    return {
+      station: { id: station.id, code: station.code, name: station.name, slaWarningSeconds: warningSeconds, slaCriticalSeconds: criticalSeconds },
+      orders: rows,
+    };
+  }
+
+  // ---------------------------------------------------------------------------
+  // Expo — cross-station aggregation (FAZA 3 §52-56)
+  // ---------------------------------------------------------------------------
+
+  /**
+   * Expo view: per order, the status of EVERY production ticket across ALL
+   * stations that order was sent to, plus a derived `overallState`/`allReady`
+   * (FAZA 3 §52-54). This is intentionally a real-time computed query over
+   * `production_tickets`/`production_ticket_items`, not a separate
+   * materialized `ExpoOrderProjection` table (§53 explicitly allows this: "To
+   * je projection, ne novi finansijski aggregate" — and at this data volume
+   * (per-location active orders) a live aggregation of already-indexed
+   * `production_tickets` rows is simple and always consistent, unlike a
+   * projection table that would need its own rebuild/consistency story for a
+   * `Deferred` item this slice doesn't want to take on). If this ever needs to
+   * scale to very large numbers of concurrently active orders, promoting this
+   * into `production_order_projections` (FAZA 3 §102) — updated in the same
+   * transaction as `bumpItem` instead of recomputed on every read — is the
+   * natural next step; nothing here is incompatible with that later move.
+   */
+  async getExpo(params: { locationId: string; tenantId?: string; businessDate?: string; orderId?: string }) {
+    const orderPredicates = [
+      eq(schema.orders.locationId, params.locationId),
+      inArray(schema.orders.status as any, BOARD_ORDER_STATUSES),
+    ];
+    if (params.tenantId) orderPredicates.push(eq(schema.orders.tenantId, params.tenantId));
+    if (params.businessDate) orderPredicates.push(eq(schema.orders.businessDate, params.businessDate));
+    if (params.orderId) orderPredicates.push(eq(schema.orders.id, params.orderId));
+
+    const orderRows = await this.db.select().from(schema.orders).where(and(...orderPredicates));
+    if (!orderRows.length) return { orders: [] };
+
+    const orderIds = orderRows.map((o: any) => o.id);
+    const ticketRows = await this.db
+      .select()
+      .from(schema.productionTickets)
+      .where(inArray(schema.productionTickets.sourceOrderId, orderIds));
+    if (!ticketRows.length) return { orders: [] }; // ništa poslato u kuhinju -> van Expo-a
+
+    const stationIds = [...new Set(ticketRows.map((t: any) => t.stationId))];
+    const stationRows = stationIds.length
+      ? await this.db.select().from(schema.kitchenStations).where(inArray(schema.kitchenStations.id, stationIds as string[]))
+      : [];
+    const stationsById = new Map(stationRows.map((s: any) => [s.id, s]));
+
+    const tableIds = [...new Set(orderRows.map((o: any) => o.tableId).filter(Boolean))];
+    const areaIds = [...new Set(orderRows.map((o: any) => o.areaId).filter(Boolean))];
+    const tableRows = tableIds.length
+      ? await this.db.select().from(schema.tables).where(inArray(schema.tables.id, tableIds as string[]))
+      : [];
+    const areaRows = areaIds.length
+      ? await this.db.select().from(schema.areas).where(inArray(schema.areas.id, areaIds as string[]))
+      : [];
+    const tablesById = new Map(tableRows.map((t: any) => [t.id, t]));
+    const areasById = new Map(areaRows.map((a: any) => [a.id, a]));
+
+    const ticketsByOrder = new Map<string, any[]>();
+    for (const t of ticketRows) {
+      const list = ticketsByOrder.get(t.sourceOrderId) ?? [];
+      list.push(t);
+      ticketsByOrder.set(t.sourceOrderId, list);
+    }
+
+    const results: any[] = [];
+    for (const order of orderRows) {
+      const tickets = ticketsByOrder.get(order.id);
+      if (!tickets || !tickets.length) continue; // ništa poslato u kuhinju za ovu narudžbu
+
+      const byStation = new Map<string, any[]>();
+      for (const t of tickets) {
+        const list = byStation.get(t.stationId) ?? [];
+        list.push(t);
+        byStation.set(t.stationId, list);
+      }
+
+      const stations = [...byStation.entries()]
+        .map(([stationId, stationTickets]) => {
+          const station: any = stationsById.get(stationId);
+          const status = this.deriveAggregateStatus(stationTickets.map((t: any) => t.status));
+          const queuedAts = stationTickets.map((t: any) => new Date(t.sentAt).getTime());
+          const readyAts = stationTickets.filter((t: any) => t.readyAt).map((t: any) => new Date(t.readyAt).getTime());
+          return {
+            stationId,
+            stationCode: station?.code ?? null,
+            stationName: station?.name ?? null,
+            status,
+            ticketCount: stationTickets.length,
+            oldestQueuedAt: new Date(Math.min(...queuedAts)).toISOString(),
+            readyAt: readyAts.length ? new Date(Math.max(...readyAts)).toISOString() : null,
+          };
+        })
+        .sort((a, b) => (a.stationName ?? '').localeCompare(b.stationName ?? ''));
+
+      const overallStatus = this.deriveAggregateStatus(stations.map((s) => s.status));
+      const allReady = overallStatus === 'ready' || overallStatus === 'completed';
+      const allQueuedAts = tickets.map((t: any) => new Date(t.sentAt).getTime());
+      const stationReadyTimes = stations.filter((s) => s.readyAt).map((s) => new Date(s.readyAt as string).getTime());
+
+      const table: any = order.tableId ? tablesById.get(order.tableId) : null;
+      const area: any = order.areaId ? areasById.get(order.areaId) : null;
+
+      results.push({
+        orderId: order.id,
+        orderNumber: order.orderNumber,
+        status: order.status,
+        tableId: order.tableId ?? null,
+        tableName: table ? (table.name ?? `Sto ${table.number}`) : null,
+        areaName: area?.name ?? null,
+        stations,
+        overallState: OVERALL_STATE_LABELS[overallStatus] ?? overallStatus.toUpperCase(),
+        allReady,
+        oldestQueuedAt: new Date(Math.min(...allQueuedAts)).toISOString(),
+        allReadyAt: allReady && stationReadyTimes.length ? new Date(Math.max(...stationReadyTimes)).toISOString() : null,
+      });
+    }
+
+    results.sort((a, b) => new Date(a.oldestQueuedAt).getTime() - new Date(b.oldestQueuedAt).getTime());
+    return { orders: results };
   }
 
   // ---------------------------------------------------------------------------
@@ -302,6 +471,17 @@ export class KdsService {
     // Populated inside the transaction only when a real transition happens,
     // so we know what/who to notify over WS *after* the commit succeeds.
     let changed: { tenantId: string; locationId: string; stationId: string } | null = null;
+    // Populated only on the exact bump that makes EVERY station's tickets for
+    // this order ready (Expo "ProductionOrderReady", FAZA 3 §55-56) — see the
+    // comment at its computation below for why this fires exactly once.
+    let orderReady: {
+      tenantId: string;
+      locationId: string;
+      orderId: string;
+      orderNumber: number;
+      tableId: string | null;
+      tableDisplayName: string | null;
+    } | null = null;
 
     const result = await this.db.transaction(async (tx: any) => {
       const order = await this.ensureOrder(data.orderId, tx);
@@ -375,6 +555,36 @@ export class KdsService {
       if (derivedStatus === 'ready') ticketSet.readyAt = now;
       await tx.update(schema.productionTickets).set(ticketSet).where(eq(schema.productionTickets.id, ticket.id));
 
+      // Expo cross-station "order ready" detection (FAZA 3 §55-56). Fires
+      // exactly once: it only runs when THIS ticket's own derived status just
+      // became fully 'ready' (not 'partially_ready') — and once a ticket is
+      // fully ready, none of its items have any further allowed transition
+      // (KDS_ITEM_TRANSITIONS.ready is empty), so this branch can never run
+      // again for the same ticket. Combined with checking that every OTHER
+      // station's ticket(s) for the order are already ready/completed/
+      // cancelled, this branch is reached exactly once per order — on the
+      // bump that makes the LAST remaining station ready, never earlier and
+      // never again afterwards.
+      if (derivedStatus === 'ready') {
+        const siblingTickets = await tx
+          .select()
+          .from(schema.productionTickets)
+          .where(eq(schema.productionTickets.sourceOrderId, ticket.sourceOrderId));
+        const othersAllReady = siblingTickets
+          .filter((t: any) => t.id !== ticket.id)
+          .every((t: any) => ['ready', 'completed', 'cancelled'].includes(t.status as string));
+        if (othersAllReady) {
+          orderReady = {
+            tenantId: order.tenantId as string,
+            locationId: order.locationId as string,
+            orderId: order.id as string,
+            orderNumber: order.orderNumber as number,
+            tableId: (order.tableId as string) ?? null,
+            tableDisplayName: (ticket.tableDisplayNameSnapshot as string) ?? null,
+          };
+        }
+      }
+
       // Zabeleži KDS tranziciju u status history narudžbe (isti oblik kao
       // pre — domensko ime statusa "sent"/"preparing"/"ready", ne interno).
       const fromLabel = INTERNAL_TO_BOARD_STATUS[current] ?? current;
@@ -397,6 +607,11 @@ export class KdsService {
         /* best-effort — REST response above already succeeded */
       });
     }
+    if (orderReady) {
+      this.notifyOrderReady(orderReady).catch(() => {
+        /* best-effort — REST response above already succeeded */
+      });
+    }
     return result;
   }
 
@@ -407,6 +622,18 @@ export class KdsService {
       locationId: changed.locationId,
       stationId: changed.stationId,
     });
+  }
+
+  /** Emits `KdsEventsService.orderReady` — see `bumpItem`'s Expo detection above for the exactly-once guarantee. */
+  private async notifyOrderReady(event: {
+    tenantId: string;
+    locationId: string;
+    orderId: string;
+    orderNumber: number;
+    tableId: string | null;
+    tableDisplayName: string | null;
+  }): Promise<void> {
+    this.events.emitOrderReady(event);
   }
 
   /**
@@ -422,6 +649,59 @@ export class KdsService {
     if (active.every((s) => s === 'ready')) return 'ready';
     if (active.some((s) => s === 'ready')) return 'partially_ready';
     return 'queued';
+  }
+
+  /**
+   * Izvodi agregatni status iz niza statusa (FAZA 3 §52-54) — koristi se za
+   * Expo agregaciju na dva nivoa: (a) po stanici, kombinujući statuse svih
+   * ticket-a te stanice za jednu narudžbu (obično jedan, više ako je bilo više
+   * "rundi"); i (b) preko svih stanica, kombinujući njihove već-agregirane
+   * statuse u jedan overall status za narudžbu. Za razliku od
+   * `deriveTicketStatus` (item-status → ticket-status, nikad ne prima
+   * `partially_ready` kao ulaz), ova funkcija MORA da tretira `partially_ready`
+   * kao "još nije gotovo na toj stanici", inače bi se pogrešno svrstalo u
+   * `queued` granu.
+   */
+  private deriveAggregateStatus(statuses: string[]): string {
+    const active = statuses.filter((s) => s !== 'cancelled');
+    if (active.length === 0) return 'cancelled';
+    if (active.every((s) => s === 'completed')) return 'completed';
+    if (active.some((s) => s === 'preparing' || s === 'partially_ready')) return 'preparing';
+    if (active.every((s) => s === 'ready' || s === 'completed')) return 'ready';
+    if (active.some((s) => s === 'ready')) return 'partially_ready';
+    return 'queued';
+  }
+
+  /**
+   * SLA pragovi za stanicu (FAZA 3 §39). Per-station override čita se iz
+   * `kitchenStations.settings` (`slaWarningSeconds`/`slaCriticalSeconds`),
+   * inače se koristi globalni default — vidi komentar uz
+   * `DEFAULT_SLA_WARNING_SECONDS` iznad.
+   */
+  private getStationSlaThresholds(station: any): { warningSeconds: number; criticalSeconds: number } {
+    const settings = (station?.settings ?? {}) as Record<string, unknown>;
+    const warningSeconds = this.positiveNumberOr(settings.slaWarningSeconds, DEFAULT_SLA_WARNING_SECONDS);
+    const criticalSeconds = this.positiveNumberOr(settings.slaCriticalSeconds, DEFAULT_SLA_CRITICAL_SECONDS);
+    return { warningSeconds, criticalSeconds };
+  }
+
+  private positiveNumberOr(value: unknown, fallback: number): number {
+    const n = Number(value);
+    return Number.isFinite(n) && n > 0 ? n : fallback;
+  }
+
+  /** SLA clock (FAZA 3 §40): elapsed >= threshold uses ">=" so a ticket exactly at the threshold is already flagged. */
+  private computeSlaState(elapsedSeconds: number, warningSeconds: number, criticalSeconds: number): SlaState {
+    if (elapsedSeconds >= criticalSeconds) return 'critical';
+    if (elapsedSeconds >= warningSeconds) return 'warning';
+    return 'ok';
+  }
+
+  /** Worst-of aggregate for a card that has multiple items with different SLA states. */
+  private worstSlaState(states: SlaState[]): SlaState {
+    if (states.includes('critical')) return 'critical';
+    if (states.includes('warning')) return 'warning';
+    return 'ok';
   }
 
   /** Lista stavki na stanici (za neposredni prikaz/izvoz), scoped na lokaciju. */

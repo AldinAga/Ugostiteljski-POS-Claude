@@ -14,6 +14,18 @@
   box-shadow: 0 0 0 2px var(--color-urgent), 0 4px 20px rgba(244, 67, 54, 0.3);
 }
 
+/* SLA (FAZA 3 §39-42) — worst-of item state colors the card border. Never the
+   only signal (§42 "ne oslanjati se samo na boju") — see .slaBadge text label
+   on the item row, and data-sla="..." attribute for testability/a11y tooling. */
+.card_sla_warning:not(.urgent) {
+  border-color: var(--color-pending, #f5a623);
+}
+
+.card_sla_critical:not(.urgent) {
+  border-color: var(--color-urgent);
+  box-shadow: 0 0 0 2px var(--color-urgent);
+}
+
 .header {
   display: flex;
   align-items: center;
@@ -108,6 +120,33 @@
 .item_ready {
   border-left-color: var(--color-ready);
   opacity: 0.85;
+}
+
+.sla_warning {
+  background: rgba(245, 166, 35, 0.12);
+}
+
+.sla_critical {
+  background: rgba(244, 67, 54, 0.16);
+}
+
+.slaBadge {
+  font-size: var(--font-size-sm);
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  padding: 2px 8px;
+  border-radius: 0.5rem;
+  color: #fff;
+  white-space: nowrap;
+}
+
+.slaBadge_warning {
+  background: var(--color-pending, #f5a623);
+}
+
+.slaBadge_critical {
+  background: var(--color-urgent);
+  animation: pulse 1s infinite;
 }
 
 .itemMain {

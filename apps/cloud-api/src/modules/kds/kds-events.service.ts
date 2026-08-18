@@ -12,7 +12,24 @@ export interface KdsBoardChangedEvent {
   stationId: string;
 }
 
+/**
+ * Fired at most once per order, on the exact bump that makes every one of an
+ * order's production tickets (across all stations) ready — the Expo
+ * "ProductionOrderReady" moment (FAZA 3 §55-56). Consumed by `KdsGateway` to
+ * push a lightweight `order:ready` message to POS clients subscribed to the
+ * order's location (not to the KDS station board — a different audience).
+ */
+export interface KdsOrderReadyEvent {
+  tenantId: string;
+  locationId: string;
+  orderId: string;
+  orderNumber: number;
+  tableId: string | null;
+  tableDisplayName: string | null;
+}
+
 const BOARD_CHANGED = 'kds.board.changed';
+const ORDER_READY = 'kds.order.ready';
 
 /**
  * Minimal in-process pub/sub that decouples `KdsService` (emits after a
@@ -34,5 +51,13 @@ export class KdsEventsService {
 
   onBoardChanged(listener: (event: KdsBoardChangedEvent) => void): void {
     this.emitter.on(BOARD_CHANGED, listener);
+  }
+
+  emitOrderReady(event: KdsOrderReadyEvent): void {
+    this.emitter.emit(ORDER_READY, event);
+  }
+
+  onOrderReady(listener: (event: KdsOrderReadyEvent) => void): void {
+    this.emitter.on(ORDER_READY, listener);
   }
 }

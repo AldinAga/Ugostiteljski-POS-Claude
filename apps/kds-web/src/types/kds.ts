@@ -25,6 +25,13 @@ export type ItemStatus = "sent" | "preparing" | "ready";
 /** Dozvoljeni bump targeti (sent → preparing → ready, skok sent → ready). */
 export type BumpTarget = "preparing" | "ready";
 
+/**
+ * SLA stanje (FAZA 3 §39-41), server-computed u `KdsService.getBoard` po
+ * pragovima stanice (`station.slaWarningSeconds`/`slaCriticalSeconds`) —
+ * klijent ne izračunava pragove sam, samo prikazuje ono što server vrati.
+ */
+export type SlaState = "ok" | "warning" | "critical";
+
 /** Stavka na board-u (dodijeljena stanici, još nije gotova). */
 export interface BoardItem {
   id: string;
@@ -39,6 +46,7 @@ export interface BoardItem {
   displayOrder: number | null;
   sentAt: string | null;
   elapsedSeconds: number;
+  slaState: SlaState;
   modifiers: BoardItemModifier[];
 }
 
@@ -62,6 +70,8 @@ export interface BoardOrder {
   note: string | null;
   openedAt: string;
   elapsedSeconds: number;
+  /** Najgore (worst-of) SLA stanje među stavkama narudžbe — za bojenje kartice. */
+  slaState: SlaState;
   items: BoardItem[];
 }
 
@@ -71,6 +81,9 @@ export interface BoardResponse {
     id: string;
     code: string;
     name: string;
+    /** SLA pragovi ove stanice (sekunde) — FAZA 3 §39, koristi se samo informativno na klijentu. */
+    slaWarningSeconds?: number;
+    slaCriticalSeconds?: number;
   };
   orders: BoardOrder[];
 }

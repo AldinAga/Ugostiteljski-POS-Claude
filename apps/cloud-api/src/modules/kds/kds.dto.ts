@@ -103,6 +103,22 @@ export class BoardQueryDto {
   businessDate?: string;
 }
 
+export class ExpoQueryDto {
+  @ApiProperty({ description: 'ID lokacije' })
+  @IsUUID()
+  locationId!: string;
+
+  @ApiPropertyOptional({ description: 'Poslovni datum (YYYY-MM-DD); default = danas' })
+  @IsOptional()
+  @IsString()
+  businessDate?: string;
+
+  @ApiPropertyOptional({ description: 'Ograniči na jednu narudžbu' })
+  @IsOptional()
+  @IsUUID()
+  orderId?: string;
+}
+
 export class BumpItemDto {
   @ApiProperty({ description: 'ID narudžbe kojoj stavka pripada' })
   @IsUUID()
