@@ -1,13 +1,19 @@
-import { Controller, Get, Post, Param, Body, HttpCode, HttpStatus } from '@nestjs/common';
+import { Controller, Get, Post, Param, Body, Headers, Req, HttpCode, HttpStatus } from '@nestjs/common';
+import type { RawBodyRequest } from '@nestjs/common';
+import type { Request } from 'express';
 import { EntitlementService } from './entitlement.service';
-import { ApiTags, ApiOperation, ApiResponse } from '@nestjs/swagger';
+import { SubscriptionWebhookSignatureService } from './subscription-webhook-signature.service';
+import { ApiTags, ApiOperation, ApiResponse, ApiHeader } from '@nestjs/swagger';
 import { VerifyEntitlementDto } from './subscription.dto';
 import { SkipAuth } from '../../common/guards/jwt-auth.decorator';
 
 @ApiTags('entitlements')
 @Controller('entitlements')
 export class EntitlementController {
-  constructor(private readonly entitlementService: EntitlementService) {}
+  constructor(
+    private readonly entitlementService: EntitlementService,
+    private readonly webhookSignature: SubscriptionWebhookSignatureService,
+  ) {}
 
   @Get('current/:tenantId')
   @ApiOperation({ summary: 'Get the active signed entitlement snapshot for a tenant (called by Site Gateway)' })
@@ -54,11 +60,44 @@ export class EntitlementController {
   }
 
   @Post('webhooks/subscription')
-  @ApiOperation({ summary: 'Subscription provider webhook (stubbed, typed)' })
-  @ApiResponse({ status: 200, description: 'Webhook received' })
+  @ApiOperation({
+    summary:
+      'Subscription/billing provider webhook. No specific provider is wired into this ' +
+      'codebase yet — see SubscriptionWebhookSignatureService for the generic ' +
+      'HMAC-SHA256 signature scheme enforced here until a real provider is chosen.',
+  })
+  @ApiHeader({
+    name: 'x-webhook-signature',
+    required: true,
+    description: 'hex(HMAC-SHA256(SUBSCRIPTION_WEBHOOK_SECRET, `${timestamp}.${rawBody}`))',
+  })
+  @ApiHeader({
+    name: 'x-webhook-timestamp',
+    required: true,
+    description: 'Unix seconds the payload was signed at (replay-protection window, default 5 min)',
+  })
+  @ApiResponse({ status: 200, description: 'Webhook received and signature verified' })
+  @ApiResponse({ status: 401, description: 'Missing/invalid signature or stale timestamp' })
+  @ApiResponse({ status: 503, description: 'Webhook receiver not configured (SUBSCRIPTION_WEBHOOK_SECRET unset)' })
   @SkipAuth()
-  async webhook() {
-    // TODO: verify provider signature, map to subscription status update
+  async webhook(
+    @Req() req: RawBodyRequest<Request>,
+    @Headers('x-webhook-signature') signature: string | undefined,
+    @Headers('x-webhook-timestamp') timestamp: string | undefined,
+    @Body() _body: Record<string, unknown>,
+  ) {
+    // Signature is verified BEFORE any state mutation below (there is none
+    // yet — see the TODO). An invalid/missing signature or stale timestamp
+    // throws (401), and an unconfigured secret throws (503); either way this
+    // line never returns `{ received: true }` for an unverified request.
+    this.webhookSignature.verify(req.rawBody, signature, timestamp);
+
+    // TODO: once a real subscription/billing provider is integrated, map its
+    // (now signature-verified) payload to a subscription status update here
+    // (e.g. SubscriptionService.setStatus / EntitlementService.issueSnapshot).
+    // No provider-specific payload shape exists yet in this codebase to map
+    // from — see SubscriptionWebhookSignatureService's doc comment for why a
+    // generic verifier was implemented instead of a vendor-specific one.
     return { received: true };
   }
 }

@@ -7,14 +7,21 @@ import { NestFactory } from '@nestjs/core';
 import { ValidationPipe, Logger } from '@nestjs/common';
 import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
 import { WsAdapter } from '@nestjs/platform-ws';
+import type { NestExpressApplication } from '@nestjs/platform-express';
 import { AppModule } from './app.module';
 import { ConfigService } from '@nestjs/config';
 
 async function bootstrap() {
   const logger = new Logger('Bootstrap');
 
-  const app = await NestFactory.create(AppModule, {
+  // rawBody: true attaches req.rawBody (Buffer) on every request alongside
+  // the normal parsed req.body — needed by SubscriptionWebhookSignatureService
+  // to HMAC-verify the exact bytes a webhook sender signed, not a
+  // re-serialized/parsed reconstruction of them. Does not change parsing
+  // behavior for any other route.
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, {
     logger: ['error', 'warn', 'log', 'debug', 'verbose'],
+    rawBody: true,
   });
 
   const configService = app.get(ConfigService);

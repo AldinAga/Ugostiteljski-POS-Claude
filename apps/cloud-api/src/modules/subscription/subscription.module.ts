@@ -6,6 +6,7 @@ import { EntitlementService } from './entitlement.service';
 import { PlanService } from './plan.service';
 import { SubscriptionService } from './subscription.service';
 import { SubscriptionSnapshotGuard } from './subscription.guard';
+import { SubscriptionWebhookSignatureService } from './subscription-webhook-signature.service';
 import { PlanController } from './plan.controller';
 import { SubscriptionController } from './subscription.controller';
 import { EntitlementController } from './entitlement.controller';
@@ -19,6 +20,7 @@ import { EntitlementController } from './entitlement.controller';
     PlanService,
     SubscriptionService,
     SubscriptionSnapshotGuard,
+    SubscriptionWebhookSignatureService,
   ],
   controllers: [PlanController, SubscriptionController, EntitlementController],
   exports: [
@@ -28,6 +30,7 @@ import { EntitlementController } from './entitlement.controller';
     PlanService,
     SubscriptionService,
     SubscriptionSnapshotGuard,
+    SubscriptionWebhookSignatureService,
   ],
 })
 export class SubscriptionModule {}

@@ -78,6 +78,29 @@ export const configSchema = z.object({
       fcmServerKey: z.string().min(1).optional(),
     })
     .optional(),
+
+  // Subscription/billing provider webhook signature verification
+  // (EntitlementController POST /entitlements/webhooks/subscription). No
+  // specific payment/subscription provider is wired into this codebase yet —
+  // there is no STRIPE_*/PADDLE_*/etc. config anywhere and the webhook
+  // handler has never parsed a provider-specific payload — so this is a
+  // provider-agnostic HMAC-SHA256 verifier (shared secret + timestamped
+  // signature, the near-universal webhook-auth pattern) rather than a fake
+  // vendor-specific scheme. Once a real provider is chosen, replace
+  // SubscriptionWebhookSignatureService with that provider's actual scheme.
+  // Optional at the top level, same `redis.enabled`/`objectStorage` pattern:
+  // the endpoint must still boot without it configured, but
+  // SubscriptionWebhookSignatureService.verify() REJECTS every webhook with
+  // 503 while unset rather than silently accepting unsigned requests — see
+  // that service for the "fail honest, not fake" rationale.
+  subscriptionWebhook: z
+    .object({
+      secret: z.string().min(1),
+      // Replay-protection window: how far a webhook's `X-Webhook-Timestamp`
+      // header may drift from "now" (either direction) before it's rejected.
+      toleranceSeconds: z.number().int().positive().default(300),
+    })
+    .optional(),
 });
 
 export type AppConfig = z.infer<typeof configSchema>;
@@ -103,6 +126,8 @@ export interface EnvConfig {
   OBJECT_STORAGE_SECRET_ACCESS_KEY?: string;
   OBJECT_STORAGE_FORCE_PATH_STYLE?: string;
   FCM_SERVER_KEY?: string;
+  SUBSCRIPTION_WEBHOOK_SECRET?: string;
+  SUBSCRIPTION_WEBHOOK_TOLERANCE_SECONDS?: string;
 }
 
 export function parseConfig(env: EnvConfig): AppConfig {
@@ -160,6 +185,15 @@ export function parseConfig(env: EnvConfig): AppConfig {
     push: env.FCM_SERVER_KEY
       ? {
           fcmServerKey: env.FCM_SERVER_KEY,
+        }
+      : undefined,
+
+    subscriptionWebhook: env.SUBSCRIPTION_WEBHOOK_SECRET
+      ? {
+          secret: env.SUBSCRIPTION_WEBHOOK_SECRET,
+          toleranceSeconds: env.SUBSCRIPTION_WEBHOOK_TOLERANCE_SECONDS
+            ? parseInt(env.SUBSCRIPTION_WEBHOOK_TOLERANCE_SECONDS, 10)
+            : undefined,
         }
       : undefined,
   });
