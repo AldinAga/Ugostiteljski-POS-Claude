@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Patch, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, Param, Patch, Post, Query, Req } from '@nestjs/common';
 import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { RequirePermission } from '../../common/guards/permissions.decorator';
 import { RequireModule } from '../../common/guards/module.decorator';
@@ -35,15 +35,16 @@ export class OrderController {
   @Get()
   @ApiOperation({ summary: 'Listaj narudžbe za lokaciju' })
   @ApiResponse({ status: 200, description: 'Lista narudžbi' })
-  async list(@Query() query: ListOrdersDto) {
-    return this.orderService.list(query);
+  async list(@Query() query: ListOrdersDto, @Req() request: any) {
+    return this.orderService.list({ ...query, tenantId: request.tenantId });
   }
 
   @Get(':id')
   @ApiOperation({ summary: 'Detalj narudžbe sa stavkama' })
   @ApiResponse({ status: 200, description: 'Detalj narudžbe' })
-  async findById(@Param('id') id: string) {
-    return this.orderService.findById(id);
+  @ApiResponse({ status: 404, description: 'Narudžba nije pronađena (ili ne pripada pozivaocevom tenant-u)' })
+  async findById(@Param('id') id: string, @Req() request: any) {
+    return this.orderService.findById(id, request.tenantId);
   }
 
   @Post(':id/items')
@@ -53,9 +54,10 @@ export class OrderController {
   async addItem(
     @Param('id') id: string,
     @Body() body: AddOrderItemDto,
+    @Req() request: any,
   ) {
     const { employeeId, expectedRevision, ...item } = body;
-    return this.orderService.addItem(id, item, employeeId, expectedRevision);
+    return this.orderService.addItem(id, item, employeeId, expectedRevision, request.tenantId);
   }
 
   @Post(':id/send-to-kitchen')
@@ -66,8 +68,9 @@ export class OrderController {
   async sendToKitchen(
     @Param('id') id: string,
     @Body() body: SendToKitchenDto,
+    @Req() request: any,
   ) {
-    return this.orderService.sendItemsToKitchen(id, body.itemIds, body.employeeId, body.expectedRevision);
+    return this.orderService.sendItemsToKitchen(id, body.itemIds, body.employeeId, body.expectedRevision, request.tenantId);
   }
 
   @Patch(':id/status')
@@ -77,8 +80,9 @@ export class OrderController {
   async changeStatus(
     @Param('id') id: string,
     @Body() body: ChangeOrderStatusDto,
+    @Req() request: any,
   ) {
-    return this.orderService.changeStatus(id, body.status, body.employeeId, body.note, body.expectedRevision);
+    return this.orderService.changeStatus(id, body.status, body.employeeId, body.note, body.expectedRevision, request.tenantId);
   }
 
   @Patch(':id/items/:itemId/void')
@@ -89,8 +93,9 @@ export class OrderController {
     @Param('id') id: string,
     @Param('itemId') itemId: string,
     @Body() body: VoidOrderItemDto,
+    @Req() request: any,
   ) {
-    return this.orderService.voidItem(id, itemId, body.reason, body.employeeId, body.expectedRevision);
+    return this.orderService.voidItem(id, itemId, body.reason, body.employeeId, body.expectedRevision, request.tenantId);
   }
 
   @Patch(':id/items/:itemId/quantity')
@@ -101,31 +106,32 @@ export class OrderController {
     @Param('id') id: string,
     @Param('itemId') itemId: string,
     @Body() body: UpdateItemQuantityDto,
+    @Req() request: any,
   ) {
-    return this.orderService.updateItemQuantity(id, itemId, body.quantity, body.employeeId, body.expectedRevision);
+    return this.orderService.updateItemQuantity(id, itemId, body.quantity, body.employeeId, body.expectedRevision, request.tenantId);
   }
 
   @Post(':id/cancel')
   @RequirePermission('orders.cancel_order')
   @ApiOperation({ summary: 'Otkaži narudžbu' })
   @ApiResponse({ status: 200, description: 'Narudžba je otkazana' })
-  async cancel(@Param('id') id: string, @Body() body: CancelOrderDto) {
-    return this.orderService.cancelOrder(id, body.employeeId, body.reason, body.expectedRevision);
+  async cancel(@Param('id') id: string, @Body() body: CancelOrderDto, @Req() request: any) {
+    return this.orderService.cancelOrder(id, body.employeeId, body.reason, body.expectedRevision, request.tenantId);
   }
 
   @Post(':id/close')
   @RequirePermission('orders.send')
   @ApiOperation({ summary: 'Zatvori narudžbu' })
   @ApiResponse({ status: 200, description: 'Narudžba je zatvorena' })
-  async close(@Param('id') id: string, @Body() body: CloseOrderDto) {
-    return this.orderService.closeOrder(id, body.employeeId, body.expectedRevision);
+  async close(@Param('id') id: string, @Body() body: CloseOrderDto, @Req() request: any) {
+    return this.orderService.closeOrder(id, body.employeeId, body.expectedRevision, request.tenantId);
   }
 
   @Patch(':id/tip')
   @RequirePermission('orders.add_item')
   @ApiOperation({ summary: 'Ažuriraj napojnicu' })
   @ApiResponse({ status: 200, description: 'Napojnica je ažurirana' })
-  async setTip(@Param('id') id: string, @Body() body: SetTipDto) {
-    return this.orderService.setTip(id, body.tipMinor, body.expectedRevision);
+  async setTip(@Param('id') id: string, @Body() body: SetTipDto, @Req() request: any) {
+    return this.orderService.setTip(id, body.tipMinor, body.expectedRevision, request.tenantId);
   }
 }

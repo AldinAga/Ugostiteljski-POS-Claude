@@ -55,7 +55,6 @@ interface OrderSentToKitchenOfflinePayload {
 interface OrderPaymentRecordedOfflinePayload {
   clientOrderId: string;
   clientPaymentId: string;
-  tenantId?: string;
   locationId: string;
   methodType?: string;
   amountMinor: number;
@@ -239,6 +238,7 @@ export class SyncService {
         // No expectedRevision: there is no meaningful cloud-side revision to optimistically
         // lock against when applying an offline-queued event — see the class doc.
         undefined,
+        tenantId,
       );
     } catch (error) {
       this.logger.error(
@@ -273,6 +273,7 @@ export class SyncService {
         payload.itemIds,
         payload.employeeId ?? undefined,
         undefined,
+        tenantId,
       );
     } catch (error) {
       this.logger.error(
@@ -313,7 +314,11 @@ export class SyncService {
     try {
       await this.paymentService.capturePayment({
         id: clientPaymentId,
-        tenantId: payload.tenantId ?? tenantId,
+        // Always the resolved effectiveTenantId this event's inbox dedup row is recorded
+        // under (see ingestEvent) — never payload.tenantId, which is caller-controlled and
+        // would let a forged/misrouted event capture a real payment under a different
+        // tenant than the one the sync pipeline's own audit trail says it came from.
+        tenantId,
         locationId: payload.locationId,
         orderId: clientOrderId,
         methodType: payload.methodType ?? 'cash',

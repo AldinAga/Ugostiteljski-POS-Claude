@@ -210,6 +210,7 @@ describe('SyncService', () => {
         }),
         'emp-1',
         undefined,
+        itemEventDto.tenantId,
       );
     });
 
@@ -274,6 +275,7 @@ describe('SyncService', () => {
         ['client-item-uuid-1', 'client-item-uuid-2'],
         'emp-1',
         undefined,
+        sentEventDto.tenantId,
       );
     });
 

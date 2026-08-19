@@ -216,9 +216,9 @@ export class OrderService {
    * `expectedRevision` omogućava optimističko zaključavanje: ako se narudžba
    * istovremeno menja u drugom toku, revizija se ne poklapa i dobijamo 409.
    */
-  async addItem(orderId: string, input: AddOrderItemInput, employeeId?: string, expectedRevision?: number) {
+  async addItem(orderId: string, input: AddOrderItemInput, employeeId?: string, expectedRevision?: number, tenantId?: string) {
     return this.db.transaction(async (tx: any) => {
-      const order = await this.ensureOrder(orderId, tx);
+      const order = await this.ensureOrder(orderId, tx, tenantId);
 
       // Idempotency check runs before the order-status guard on purpose: a retried/redelivered
       // add-item for an item id that already landed must always be a clean no-op, even if the
@@ -317,9 +317,9 @@ export class OrderService {
    * u tom trenutku — kasnija promena kataloga/rutiranja ne menja već
    * poslati ticket (vidi docs/superpowers/specs/2026-08-18-production-ticket-model.md).
    */
-  async sendItemsToKitchen(orderId: string, itemIds: string[] | undefined, employeeId?: string, expectedRevision?: number) {
+  async sendItemsToKitchen(orderId: string, itemIds: string[] | undefined, employeeId?: string, expectedRevision?: number, tenantId?: string) {
     return this.db.transaction(async (tx: any) => {
-      const order = await this.ensureOrder(orderId, tx);
+      const order = await this.ensureOrder(orderId, tx, tenantId);
       if (order.status === 'closed' || order.status === 'voided' || order.status === 'cancelled') {
         throw new BadRequestException(`Narudžba je ${order.status} - nije moguće slati u kuhinju`);
       }
@@ -497,12 +497,12 @@ export class OrderService {
   /**
    * Promeni status narudžbe (atomski, sa optimističkim zaključavanjem).
    */
-  async changeStatus(orderId: string, toStatus: string, employeeId?: string, note?: string, expectedRevision?: number) {
+  async changeStatus(orderId: string, toStatus: string, employeeId?: string, note?: string, expectedRevision?: number, tenantId?: string) {
     if (!OrderService.VALID_ORDER_STATUSES.has(toStatus)) {
       throw new BadRequestException(`Nepoznat status narudžbe: ${toStatus}`);
     }
     return this.db.transaction(async (tx: any) => {
-      const order = await this.ensureOrder(orderId, tx);
+      const order = await this.ensureOrder(orderId, tx, tenantId);
       const fromStatus = order.status as string;
       if (fromStatus === toStatus) return this.getOrderDetail(orderId, tx);
 
@@ -559,7 +559,7 @@ export class OrderService {
    * "order fully ready" exactly-once check `bumpItem` runs, so cancelling an
    * item can legitimately be the action that completes an order's readiness.
    */
-  async voidItem(orderId: string, itemId: string, reason?: string, employeeId?: string, expectedRevision?: number) {
+  async voidItem(orderId: string, itemId: string, reason?: string, employeeId?: string, expectedRevision?: number, tenantId?: string) {
     let boardChanged: { tenantId: string; locationId: string; stationId: string } | null = null;
     let orderReady: {
       tenantId: string;
@@ -571,7 +571,7 @@ export class OrderService {
     } | null = null;
 
     const result = await this.db.transaction(async (tx: any) => {
-      const order = await this.ensureOrder(orderId, tx);
+      const order = await this.ensureOrder(orderId, tx, tenantId);
       if (order.status === 'closed' || order.status === 'voided' || order.status === 'cancelled') {
         throw new BadRequestException(`Narudžba je ${order.status} - nije moguće poništavati stavke`);
       }
@@ -695,6 +695,7 @@ export class OrderService {
     quantity: number,
     employeeId?: string,
     expectedRevision?: number,
+    tenantId?: string,
   ) {
     if (!Number.isInteger(quantity) || quantity <= 0) {
       throw new BadRequestException('Količina mora biti pozitivan ceo broj');
@@ -702,7 +703,7 @@ export class OrderService {
     let boardChanged: { tenantId: string; locationId: string; stationId: string } | null = null;
 
     const result = await this.db.transaction(async (tx: any) => {
-      const order = await this.ensureOrder(orderId, tx);
+      const order = await this.ensureOrder(orderId, tx, tenantId);
       if (order.status === 'closed' || order.status === 'voided' || order.status === 'cancelled') {
         throw new BadRequestException(`Narudžba je ${order.status} - nije moguće menjati stavke`);
       }
@@ -797,26 +798,26 @@ export class OrderService {
   /**
    * Otkaži (cancel) narudžbu.
    */
-  async cancelOrder(orderId: string, employeeId?: string, reason?: string, expectedRevision?: number) {
-    return this.changeStatus(orderId, 'cancelled', employeeId, reason, expectedRevision);
+  async cancelOrder(orderId: string, employeeId?: string, reason?: string, expectedRevision?: number, tenantId?: string) {
+    return this.changeStatus(orderId, 'cancelled', employeeId, reason, expectedRevision, tenantId);
   }
 
   /**
    * Zatvori narudžbu.
    */
-  async closeOrder(orderId: string, employeeId?: string, expectedRevision?: number) {
-    return this.changeStatus(orderId, 'closed', employeeId, undefined, expectedRevision);
+  async closeOrder(orderId: string, employeeId?: string, expectedRevision?: number, tenantId?: string) {
+    return this.changeStatus(orderId, 'closed', employeeId, undefined, expectedRevision, tenantId);
   }
 
   /**
    * Ažuriraj napojnicu.
    */
-  async setTip(orderId: string, tipMinor: number, expectedRevision?: number) {
+  async setTip(orderId: string, tipMinor: number, expectedRevision?: number, tenantId?: string) {
     if (!Number.isInteger(tipMinor) || tipMinor < 0) {
       throw new BadRequestException('Napojnica mora biti nenegativan ceo iznos');
     }
     return this.db.transaction(async (tx: any) => {
-      const order = await this.ensureOrder(orderId, tx);
+      const order = await this.ensureOrder(orderId, tx, tenantId);
       if (order.status === 'closed' || order.status === 'voided' || order.status === 'cancelled') {
         throw new BadRequestException(`Narudžba je ${order.status} - nije moguće menjati napojnicu`);
       }
@@ -835,12 +836,12 @@ export class OrderService {
   /**
    * Osveži paidMinor (koristi payments modul).
    */
-  async setPaid(orderId: string, paidMinor: number, employeeId?: string, expectedRevision?: number) {
+  async setPaid(orderId: string, paidMinor: number, employeeId?: string, expectedRevision?: number, tenantId?: string) {
     if (!Number.isInteger(paidMinor) || paidMinor < 0) {
       throw new BadRequestException('Iznos plaćanja mora biti nenegativan ceo broj');
     }
     return this.db.transaction(async (tx: any) => {
-      const order = await this.ensureOrder(orderId, tx);
+      const order = await this.ensureOrder(orderId, tx, tenantId);
       if (order.status === 'closed' || order.status === 'voided' || order.status === 'cancelled') {
         throw new BadRequestException(`Narudžba je ${order.status} - nije moguće evidentirati plaćanje`);
       }
@@ -901,8 +902,18 @@ export class OrderService {
     return { ...order, items: itemsWithModifiers };
   }
 
-  private async ensureOrder(id: string, client: any = this.db) {
-    const [order] = await client.select().from(schema.orders).where(eq(schema.orders.id, id)).limit(1);
+  /**
+   * `tenantId`, kad je prosleđen, ograničava lookup na narudžbe TOG tenanta —
+   * isti IDOR-safety razlog kao `getOrderDetail`'s tenantId param (sprečava
+   * zaposlenog jednog tenanta da po pogađanom/poznatom ID-u čita ili menja
+   * narudžbu drugog tenanta preko bilo koje mutacije koja prolazi kroz
+   * `ensureOrder`: addItem, sendItemsToKitchen, changeStatus, voidItem,
+   * updateItemQuantity, setTip, setPaid).
+   */
+  private async ensureOrder(id: string, client: any = this.db, tenantId?: string) {
+    const predicates = [eq(schema.orders.id, id)];
+    if (tenantId) predicates.push(eq(schema.orders.tenantId, tenantId));
+    const [order] = await client.select().from(schema.orders).where(and(...predicates)).limit(1);
     if (!order) throw new NotFoundException('Narudžba nije pronađena');
     return order;
   }
