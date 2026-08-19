@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, Param, Post, Query, Req } from '@nestjs/common';
 import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { RequirePermission } from '../../common/guards/permissions.decorator';
 import { RequireModule } from '../../common/guards/module.decorator';
@@ -97,19 +97,22 @@ export class PaymentController {
   @Idempotent('cash_shift.close')
   @ApiOperation({ summary: 'Zatvori kasu' })
   @ApiResponse({ status: 200, description: 'Kasa je zatvorena' })
+  @ApiResponse({ status: 404, description: 'Kasa nije pronađena (ili ne pripada pozivaocevom tenant-u)' })
   async closeCashSession(
     @Param('id') id: string,
     @Body() data: CloseCashSessionDto,
+    @Req() request: any,
   ) {
-    return this.paymentService.closeCashSession(id, data);
+    return this.paymentService.closeCashSession(id, data, request.tenantId);
   }
 
   @Post('cash-sessions/:id/reconcile')
   @RequirePermission('cash_shifts.approve_difference')
   @ApiOperation({ summary: 'Usagladi kasu' })
   @ApiResponse({ status: 200, description: 'Kasa je usaglašena' })
-  async reconcileCashSession(@Param('id') id: string) {
-    return this.paymentService.reconcileCashSession(id);
+  @ApiResponse({ status: 404, description: 'Kasa nije pronađena (ili ne pripada pozivaocevom tenant-u)' })
+  async reconcileCashSession(@Param('id') id: string, @Req() request: any) {
+    return this.paymentService.reconcileCashSession(id, request.tenantId);
   }
 
   // Cash movements
@@ -117,23 +120,27 @@ export class PaymentController {
   @RequirePermission('cash_shifts.cash_in')
   @ApiOperation({ summary: 'Evidentiraj kretanje kase (pay_in/pay_out/refund/tip)' })
   @ApiResponse({ status: 201, description: 'Kretanje je evidentirano' })
+  @ApiResponse({ status: 404, description: 'Kasa nije pronađena (ili ne pripada pozivaocevom tenant-u)' })
   async createCashMovement(
     @Param('id') id: string,
     @Body() data: CreateCashMovementDto,
+    @Req() request: any,
   ) {
-    return this.paymentService.createCashMovement({ ...data, cashSessionId: id });
+    return this.paymentService.createCashMovement({ ...data, cashSessionId: id, tenantId: request.tenantId });
   }
 
   @Get('cash-sessions/:id/movements')
   @ApiOperation({ summary: 'Listaj kretanja kase (pagirano)' })
   @ApiResponse({ status: 200, description: 'Lista kretanja' })
+  @ApiResponse({ status: 404, description: 'Kasa nije pronađena (ili ne pripada pozivaocevom tenant-u)' })
   async listCashMovements(
     @Param('id') id: string,
     @Query() query: ListCashMovementsDto,
+    @Req() request: any,
   ) {
     return this.paginate(
-      this.paymentService.listCashMovements(id, query.page, query.pageSize),
-      this.paymentService.countCashMovements(id),
+      this.paymentService.listCashMovements(id, query.page, query.pageSize, request.tenantId),
+      this.paymentService.countCashMovements(id, request.tenantId),
       query.page,
       query.pageSize,
     );
@@ -151,10 +158,12 @@ export class PaymentController {
   // Parametrizovana ruta MORA biti posle svih statičkih ruta
   // (cash-sessions, discounts), inače bi :id presreo njihove GET pozive.
   @Get(':id')
+  @RequirePermission('payments.view')
   @ApiOperation({ summary: 'Detalj plaćanja sa alokacijama' })
   @ApiResponse({ status: 200, description: 'Detalj plaćanja' })
-  async findPayment(@Param('id') id: string) {
-    return this.paymentService.findPayment(id);
+  @ApiResponse({ status: 404, description: 'Plaćanje nije pronađeno (ili ne pripada pozivaocevom tenant-u)' })
+  async findPayment(@Param('id') id: string, @Req() request: any) {
+    return this.paymentService.findPayment(id, request.tenantId);
   }
 
   private async paginate(

@@ -1,5 +1,5 @@
 import { PaymentService } from './payment.service';
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import * as schema from '../../database/schema';
 
 type Row = Record<string, any>;
@@ -107,6 +107,31 @@ describe('PaymentService', () => {
     });
   });
 
+  describe('findPayment (tenant scoping — IDOR fix)', () => {
+    it('vraća plaćanje kada nema tenantId filtera (isti-tenant poziv bez filtera)', async () => {
+      const payment = { id: 'pay-1', tenantId: 't1', amountMinor: 500 };
+      db.select.mockReturnValueOnce(makeSelectLimit([payment]));
+      db.select.mockReturnValueOnce(makeSelectWhere([]));
+      const result = await service.findPayment('pay-1');
+      expect(result.id).toBe('pay-1');
+    });
+
+    it('vraća plaćanje kada tenantId odgovara vlasniku', async () => {
+      const payment = { id: 'pay-1', tenantId: 't1', amountMinor: 500 };
+      db.select.mockReturnValueOnce(makeSelectLimit([payment]));
+      db.select.mockReturnValueOnce(makeSelectWhere([]));
+      const result = await service.findPayment('pay-1', 't1');
+      expect(result.id).toBe('pay-1');
+    });
+
+    it('baca NotFoundException kada plaćanje pripada drugom tenantu (cross-tenant IDOR)', async () => {
+      // Predikat (id + tenantId) se primenjuje u samom upitu — simuliramo da baza ne vrati
+      // ništa za tenant 't2' pošto plaćanje zapravo pripada 't1'.
+      db.select.mockReturnValueOnce(makeSelectLimit([]));
+      await expect(service.findPayment('pay-1', 't2')).rejects.toBeInstanceOf(NotFoundException);
+    });
+  });
+
   describe('listPayments (pagination)', () => {
     it('primenjuje limit i offset iz page/pageSize', async () => {
       const rows = [{ id: 'p1' }];
@@ -201,8 +226,14 @@ describe('PaymentService', () => {
 
       expect(tableUpdate.set.mock.calls[0][0]).toMatchObject({ status: 'available' });
       const orderSet = orderUpdate.set.mock.calls[0][0];
-      expect(orderSet).toMatchObject({ status: 'closed', paidMinor: 1000 });
+      expect(orderSet.status).toBe('closed');
       expect(orderSet.closedAt).toBeInstanceOf(Date);
+      // paidMinor must be written as an ATOMIC SQL increment (`orders.paidMinor + amountMinor`),
+      // not a plain-JS-computed literal — a literal write is exactly the read-modify-write race
+      // this fix closes (two concurrent captures could both read the same starting value and
+      // one increment would silently be lost).
+      expect(sqlColumnNames(orderSet.paidMinor)).toEqual(['paidMinor']);
+      expect(sqlParamValues(orderSet.paidMinor)).toEqual([1000]);
     });
 
     it('ne zatvara narudžbu kada je vec zatvorena', async () => {
@@ -412,6 +443,75 @@ describe('PaymentService', () => {
       expect(result.status).toBe('reconciled');
     });
   });
+
+  describe('cash session tenant scoping (IDOR fix)', () => {
+    it('closeCashSession radi kada tenantId odgovara vlasniku kase', async () => {
+      const session = { id: 'cs-1', status: 'open', openingFloatMinor: 0 };
+      db.select.mockReturnValueOnce(makeSelectLimit([session])); // ensureCashSession(id, tenantId='t1') → pronađeno
+      db.select.mockReturnValueOnce(makeSelectWhere([])); // expectedCash
+      db.select.mockReturnValueOnce(makeSelectLimit([session])); // createCashMovement→ensureCashSession
+      db.insert.mockReturnValueOnce(makeInsertReturning([{ id: 'mv-1', type: 'close_count' }]));
+      const closed = { id: 'cs-1', status: 'closed' };
+      db.update.mockReturnValueOnce(makeUpdateReturning([closed]));
+
+      const result = await service.closeCashSession('cs-1', { closingCountMinor: 0 }, 't1');
+      expect(result).toBe(closed);
+    });
+
+    it('closeCashSession baca NotFoundException kada kasa pripada drugom tenantu', async () => {
+      // Sa tenantId filterom u WHERE-u, baza ne vraća red koji pripada drugom tenantu.
+      db.select.mockReturnValueOnce(makeSelectLimit([]));
+      await expect(
+        service.closeCashSession('cs-1', { closingCountMinor: 1000 }, 't2'),
+      ).rejects.toBeInstanceOf(NotFoundException);
+    });
+
+    it('reconcileCashSession baca NotFoundException kada kasa pripada drugom tenantu', async () => {
+      db.select.mockReturnValueOnce(makeSelectLimit([]));
+      await expect(service.reconcileCashSession('cs-1', 't2')).rejects.toBeInstanceOf(NotFoundException);
+    });
+
+    it('createCashMovement baca NotFoundException kada kasa pripada drugom tenantu', async () => {
+      db.select.mockReturnValueOnce(makeSelectLimit([]));
+      await expect(
+        service.createCashMovement({ cashSessionId: 'cs-1', type: 'pay_in', amountMinor: 100, tenantId: 't2' }),
+      ).rejects.toBeInstanceOf(NotFoundException);
+    });
+
+    it('createCashMovement radi kada tenantId odgovara vlasniku kase', async () => {
+      const session = { id: 'cs-1', status: 'open' };
+      db.select.mockReturnValueOnce(makeSelectLimit([session]));
+      const movement = { id: 'mv-1', type: 'pay_in', amountMinor: 100 };
+      db.insert.mockReturnValueOnce(makeInsertReturning([movement]));
+      const result = await service.createCashMovement({ cashSessionId: 'cs-1', type: 'pay_in', amountMinor: 100, tenantId: 't1' });
+      expect(result).toBe(movement);
+    });
+
+    it('listCashMovements baca NotFoundException kada kasa pripada drugom tenantu', async () => {
+      db.select.mockReturnValueOnce(makeSelectLimit([]));
+      await expect(service.listCashMovements('cs-1', undefined, undefined, 't2')).rejects.toBeInstanceOf(NotFoundException);
+    });
+
+    it('countCashMovements baca NotFoundException kada kasa pripada drugom tenantu', async () => {
+      db.select.mockReturnValueOnce(makeSelectLimit([]));
+      await expect(service.countCashMovements('cs-1', 't2')).rejects.toBeInstanceOf(NotFoundException);
+    });
+
+    it('listCashMovements/countCashMovements rade kada tenantId odgovara vlasniku kase', async () => {
+      const session = { id: 'cs-1', status: 'open' };
+      db.select.mockReturnValueOnce(makeSelectLimit([session])); // ensureCashSession
+      db.select.mockReturnValueOnce({
+        from: () => ({ where: () => ({ orderBy: () => ({ limit: () => ({ offset: () => Promise.resolve([{ id: 'mv-1' }]) }) }) }) }),
+      });
+      const list = await service.listCashMovements('cs-1', undefined, undefined, 't1');
+      expect(list).toEqual([{ id: 'mv-1' }]);
+
+      db.select.mockReturnValueOnce(makeSelectLimit([session])); // ensureCashSession
+      db.select.mockReturnValueOnce({ from: () => ({ where: () => Promise.resolve([{ value: 3 }]) }) });
+      const total = await service.countCashMovements('cs-1', 't1');
+      expect(total).toBe(3);
+    });
+  });
 });
 
 // -----------------------------------------------------------------------------
@@ -452,6 +552,59 @@ function jsColumnName(col: any): string {
     }
   }
   return col?.name;
+}
+/** Is `v` a drizzle `sql\`...\`` builder object (as opposed to a plain literal value)? */
+function isSqlExpr(v: any): boolean {
+  return !!v && typeof v === 'object' && typeof v.getSQL === 'function' && Array.isArray(v.queryChunks);
+}
+/**
+ * A raw `sql\`...\`` tagged-template chunk representing an interpolated literal (as opposed to
+ * an `eq()`-style condition, whose params are wrapped in a `Param` object — see `isParamChunk`).
+ * Plain JS primitives interpolated directly into a `sql\`...\`` template (e.g. the `amountMinor`
+ * in `sql\`${orders.paidMinor} + ${amountMinor}\``) show up as bare values in `queryChunks`, not
+ * wrapped in any class.
+ */
+function isRawLiteralChunk(c: any): boolean {
+  return isParamChunk(c) || typeof c === 'number' || typeof c === 'string';
+}
+function rawLiteralValue(c: any): any {
+  return isParamChunk(c) ? c.value : c;
+}
+/** Column names referenced by a drizzle `sql\`...\`` expression (e.g. `paidMinor` in `sql\`${orders.paidMinor} + ${x}\``). */
+function sqlColumnNames(expr: any): string[] {
+  if (!isSqlExpr(expr)) return [];
+  return expr.queryChunks.filter(isColumnChunk).map(jsColumnName);
+}
+/** Bound literal values in a drizzle `sql\`...\`` expression. */
+function sqlParamValues(expr: any): any[] {
+  if (!isSqlExpr(expr)) return [];
+  return expr.queryChunks.filter(isRawLiteralChunk).map(rawLiteralValue);
+}
+/**
+ * Evaluates a simple `sql\`${col} +/- ${literal}\`` increment/decrement expression against a
+ * row's CURRENT value, so the in-memory transactional store below can apply atomic-increment
+ * writes (e.g. `applyPaidToOrder`'s `paidMinor: sql\`${orders.paidMinor} + ${amountMinor}\`\`)
+ * the same way a real Postgres `UPDATE ... SET x = x + $1` would — reading the row's value at
+ * write time, not at some earlier snapshot. Only handles a single `+`/`-` operator, which is all
+ * this codebase's atomic-increment writes currently use.
+ */
+function evalSqlIncrement(row: Row, expr: any): number {
+  let acc: number | null = null;
+  let pendingOp: '+' | '-' = '+';
+  for (const chunk of expr.queryChunks) {
+    if (isColumnChunk(chunk)) {
+      const val = Number(row[jsColumnName(chunk)] ?? 0);
+      acc = acc === null ? val : (pendingOp === '-' ? acc - val : acc + val);
+    } else if (isRawLiteralChunk(chunk)) {
+      const val = Number(rawLiteralValue(chunk));
+      acc = acc === null ? val : (pendingOp === '-' ? acc - val : acc + val);
+    } else if (chunk && Array.isArray(chunk.value)) {
+      const text = chunk.value.join('');
+      if (text.includes('-')) pendingOp = '-';
+      else if (text.includes('+')) pendingOp = '+';
+    }
+  }
+  return acc ?? 0;
 }
 interface EqConstraint {
   col: string;
@@ -523,7 +676,13 @@ function createTransactionalStore() {
         where: (cond: any) => {
           const list = data.get(table) ?? [];
           const matched = list.filter((r) => collectConstraints(cond).every((c) => matchRow(r, c)));
-          for (const r of matched) Object.assign(r, fields);
+          for (const r of matched) {
+            const resolved: Record<string, any> = {};
+            for (const [k, v] of Object.entries(fields)) {
+              resolved[k] = isSqlExpr(v) ? evalSqlIncrement(r, v) : v;
+            }
+            Object.assign(r, resolved);
+          }
           return thenable(matched);
         },
       }),
@@ -680,5 +839,80 @@ describe('PaymentService.capturePayment idempotency (offline sync)', () => {
 
     expect(result.id).toBeTruthy();
     expect(store._table(schema.payments)).toHaveLength(1);
+  });
+
+  // ---------------------------------------------------------------------------
+  // Idempotency short-circuit cross-tenant/cross-order conflict (CRITICAL fix):
+  // a same-`id` collision against a DIFFERENT tenant or DIFFERENT order must be
+  // rejected as a real conflict, never silently handed back as "the" idempotent
+  // result — that would be a cross-tenant IDOR through the idempotency path.
+  // ---------------------------------------------------------------------------
+  it('baca ConflictException kada se isti client id poklopi sa plaćanjem DRUGOG tenanta', async () => {
+    const store = createTransactionalStore();
+    seedOrder(store, 'order-1');
+    const service = new PaymentService(store);
+
+    await service.capturePayment({
+      id: 'client-payment-1', tenantId: 't1', locationId: 'l1', orderId: 'order-1',
+      methodType: 'cash', amountMinor: 1000,
+    });
+
+    await expect(
+      service.capturePayment({
+        id: 'client-payment-1', tenantId: 't2', locationId: 'l1', orderId: 'order-1',
+        methodType: 'cash', amountMinor: 1000,
+      }),
+    ).rejects.toBeInstanceOf(ConflictException);
+
+    // I dalje postoji tačno jedno plaćanje — nije "prihvaćen" tuđi id kao da je isti.
+    expect(store._table(schema.payments)).toHaveLength(1);
+  });
+
+  it('baca ConflictException kada se isti client id poklopi sa plaćanjem DRUGE narudžbe (isti tenant)', async () => {
+    const store = createTransactionalStore();
+    seedOrder(store, 'order-1');
+    store._table(schema.orders).push({
+      id: 'order-2', tenantId: 't1', locationId: 'l1', status: 'open', currency: 'RSD',
+      totalMinor: 5000, paidMinor: 0, tipMinor: 0, tableId: null,
+    });
+    const service = new PaymentService(store);
+
+    await service.capturePayment({
+      id: 'client-payment-1', tenantId: 't1', locationId: 'l1', orderId: 'order-1',
+      methodType: 'cash', amountMinor: 1000,
+    });
+
+    await expect(
+      service.capturePayment({
+        id: 'client-payment-1', tenantId: 't1', locationId: 'l1', orderId: 'order-2',
+        methodType: 'cash', amountMinor: 1000,
+      }),
+    ).rejects.toBeInstanceOf(ConflictException);
+
+    expect(store._table(schema.payments)).toHaveLength(1);
+  });
+
+  // ---------------------------------------------------------------------------
+  // applyPaidToOrder atomicity (HIGH fix): two payments captured against the
+  // same order (distinct ids — no idempotency short-circuit involved) must both
+  // land in the final paidMinor total. The old code read `order.paidMinor` once
+  // per call and wrote back `read + amountMinor`; under this in-memory store
+  // (which now evaluates `sql`-increment writes against the row's value AT
+  // WRITE TIME, mirroring a real `UPDATE ... SET x = x + $1`) the fixed
+  // atomic-increment write is the only way both amounts reliably land.
+  // ---------------------------------------------------------------------------
+  it('dva uzastopna capturePayment poziva na istoj narudžbi tačno sabiraju paidMinor (atomic increment)', async () => {
+    const store = createTransactionalStore();
+    seedOrder(store, 'order-1');
+    // totalMinor 5000 je veći od zbira uplata (1500+2000=3500) tako da narudžba ostaje otvorena
+    // i oba poziva prolaze kroz identičan "increment" put (bez close-order grane koja bi zamaskirala bug).
+    const service = new PaymentService(store);
+
+    await service.capturePayment({ tenantId: 't1', locationId: 'l1', orderId: 'order-1', methodType: 'cash', amountMinor: 1500 });
+    await service.capturePayment({ tenantId: 't1', locationId: 'l1', orderId: 'order-1', methodType: 'cash', amountMinor: 2000 });
+
+    const [order] = store._table(schema.orders);
+    expect(order.paidMinor).toBe(3500);
+    expect(store._table(schema.payments)).toHaveLength(2);
   });
 });

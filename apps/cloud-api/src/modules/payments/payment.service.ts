@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { Inject } from '@nestjs/common';
 import * as schema from '../../database/schema';
 import { and, count, desc, eq, sql } from 'drizzle-orm';
@@ -78,7 +78,20 @@ export class PaymentService {
   }) {
     if (data.id) {
       const [existing] = await this.db.select().from(schema.payments).where(eq(schema.payments.id, data.id)).limit(1);
-      if (existing) return this.findPayment(existing.id);
+      if (existing) {
+        // Idempotency short-circuit: a redelivered/retried capture with the same
+        // client id must resolve to exactly one payment — but ONLY if that
+        // existing row truly is the same payment (same tenant AND same order).
+        // Without this check, an attacker (or a buggy retry) supplying an id that
+        // happens to collide with another tenant's/order's payment would silently
+        // receive that other payment's data back — a cross-tenant IDOR via the
+        // idempotency path. A same-id collision against a different tenant/order
+        // is a real conflict, not a safe no-op.
+        if (existing.tenantId !== data.tenantId || existing.orderId !== data.orderId) {
+          throw new ConflictException('Plaćanje sa ovim ID-jem već postoji za drugog tenanta ili drugu narudžbu');
+        }
+        return this.findPayment(existing.id, data.tenantId);
+      }
     }
     if (data.amountMinor <= 0) throw new BadRequestException('Iznos plaćanja mora biti veći od nule');
     const order = await this.ensureOrder(data.orderId);
@@ -139,11 +152,20 @@ export class PaymentService {
       return payment.id;
     });
 
-    return this.findPayment(paymentId);
+    return this.findPayment(paymentId, data.tenantId);
   }
 
-  async findPayment(id: string) {
-    const [payment] = await this.db.select().from(schema.payments).where(eq(schema.payments.id, id)).limit(1);
+  /**
+   * Detalj plaćanja sa alokacijama.
+   * Ako je dat `tenantId`, vraća plaćanje samo ako pripada TOM tenantu —
+   * isti IDOR-safety razlog kao OrderService.findById's tenantId param
+   * (sprečava zaposlenog jednog tenanta da po pogađanom/poznatom ID-u čita
+   * plaćanje drugog tenanta).
+   */
+  async findPayment(id: string, tenantId?: string) {
+    const predicates = [eq(schema.payments.id, id)];
+    if (tenantId) predicates.push(eq(schema.payments.tenantId, tenantId));
+    const [payment] = await this.db.select().from(schema.payments).where(and(...predicates)).limit(1);
     if (!payment) throw new NotFoundException('Plaćanje nije pronađeno');
     const allocations = await this.db.select().from(schema.paymentAllocations).where(eq(schema.paymentAllocations.paymentId, id));
     return { ...payment, allocations };
@@ -182,30 +204,33 @@ export class PaymentService {
     note?: string;
   }) {
     const now = new Date();
-    const [session] = await this.db.insert(schema.cashSessions).values({
-      id: crypto.randomUUID(),
-      tenantId: data.tenantId,
-      locationId: data.locationId,
-      employeeId: data.employeeId,
-      status: 'open',
-      openingFloatMinor: data.openingFloatMinor ?? 0,
-      currency: data.currency ?? 'RSD',
-      openedAt: now,
-      note: data.note,
-      createdAt: now,
-      updatedAt: now,
-    }).returning();
-
-    if ((data.openingFloatMinor ?? 0) > 0) {
-      await this.createCashMovement({
-        cashSessionId: session.id,
-        type: 'open_float',
-        amountMinor: data.openingFloatMinor ?? 0,
+    return this.db.transaction(async (tx: any) => {
+      const [session] = await tx.insert(schema.cashSessions).values({
+        id: crypto.randomUUID(),
+        tenantId: data.tenantId,
+        locationId: data.locationId,
         employeeId: data.employeeId,
-        note: 'Početno stanje kase',
-      });
-    }
-    return session;
+        status: 'open',
+        openingFloatMinor: data.openingFloatMinor ?? 0,
+        currency: data.currency ?? 'RSD',
+        openedAt: now,
+        note: data.note,
+        createdAt: now,
+        updatedAt: now,
+      }).returning();
+
+      if ((data.openingFloatMinor ?? 0) > 0) {
+        await this.createCashMovement({
+          cashSessionId: session.id,
+          type: 'open_float',
+          amountMinor: data.openingFloatMinor ?? 0,
+          employeeId: data.employeeId,
+          note: 'Početno stanje kase',
+          tenantId: data.tenantId,
+        }, tx);
+      }
+      return session;
+    });
   }
 
   async listCashSessions(locationId: string, status?: string, page?: number, pageSize?: number) {
@@ -229,8 +254,8 @@ export class PaymentService {
     return Number(row?.value ?? 0);
   }
 
-  async closeCashSession(id: string, data: { closingCountMinor: number; employeeId?: string; note?: string }) {
-    const session = await this.ensureCashSession(id);
+  async closeCashSession(id: string, data: { closingCountMinor: number; employeeId?: string; note?: string }, tenantId?: string) {
+    const session = await this.ensureCashSession(id, this.db, tenantId);
     if (session.status !== 'open') throw new BadRequestException('Kasa nije otvorena');
 
     const expectedCashMinor = await this.expectedCash(id, session.openingFloatMinor);
@@ -243,6 +268,7 @@ export class PaymentService {
       amountMinor: data.closingCountMinor,
       employeeId: data.employeeId,
       note: data.note ?? 'Zaključno brojanje kase',
+      tenantId,
     });
 
     const [closed] = await this.db.update(schema.cashSessions).set({
@@ -257,8 +283,8 @@ export class PaymentService {
     return closed;
   }
 
-  async reconcileCashSession(id: string) {
-    const session = await this.ensureCashSession(id);
+  async reconcileCashSession(id: string, tenantId?: string) {
+    const session = await this.ensureCashSession(id, this.db, tenantId);
     if (session.status !== 'closed') throw new BadRequestException('Kasa mora biti zatvorena pre usaglašavanja');
     const [reconciled] = await this.db.update(schema.cashSessions)
       .set({ status: 'reconciled', updatedAt: new Date() })
@@ -274,8 +300,9 @@ export class PaymentService {
     paymentId?: string;
     employeeId?: string;
     note?: string;
+    tenantId?: string;
   }, db: any = this.db) {
-    await this.ensureCashSession(data.cashSessionId, db);
+    await this.ensureCashSession(data.cashSessionId, db, data.tenantId);
     const [movement] = await db.insert(schema.cashMovements).values({
       id: crypto.randomUUID(),
       cashSessionId: data.cashSessionId,
@@ -289,7 +316,8 @@ export class PaymentService {
     return movement;
   }
 
-  async listCashMovements(cashSessionId: string, page?: number, pageSize?: number) {
+  async listCashMovements(cashSessionId: string, page?: number, pageSize?: number, tenantId?: string) {
+    await this.ensureCashSession(cashSessionId, this.db, tenantId);
     const p = this.clampPage(page);
     const size = this.clampPageSize(pageSize);
     return this.db.select().from(schema.cashMovements)
@@ -299,7 +327,8 @@ export class PaymentService {
       .offset((p - 1) * size);
   }
 
-  async countCashMovements(cashSessionId: string) {
+  async countCashMovements(cashSessionId: string, tenantId?: string) {
+    await this.ensureCashSession(cashSessionId, this.db, tenantId);
     const [row] = await this.db.select({ value: count() })
       .from(schema.cashMovements)
       .where(eq(schema.cashMovements.cashSessionId, cashSessionId));
@@ -347,33 +376,38 @@ export class PaymentService {
       appliedMinor = Math.min(appliedMinor, Math.max(0, order.totalMinor - order.paidMinor));
     }
 
-    const [discount] = await this.db.insert(schema.discounts).values({
-      id: crypto.randomUUID(),
-      tenantId: data.tenantId,
-      orderId: data.orderId,
-      orderItemId: data.orderItemId,
-      code: data.code,
-      name: data.name,
-      percentBps: data.percentBps,
-      amountMinor: data.amountMinor,
-      appliedMinor,
-      employeeId: data.employeeId,
-      reason: data.reason,
-      createdAt: new Date(),
-    }).returning();
+    // Discount insert + order total update must be atomic: a crash/failure
+    // between the two would otherwise leave a `discounts` row recorded with
+    // no corresponding effect on the order's totals (or vice versa).
+    return this.db.transaction(async (tx: any) => {
+      const [discount] = await tx.insert(schema.discounts).values({
+        id: crypto.randomUUID(),
+        tenantId: data.tenantId,
+        orderId: data.orderId,
+        orderItemId: data.orderItemId,
+        code: data.code,
+        name: data.name,
+        percentBps: data.percentBps,
+        amountMinor: data.amountMinor,
+        appliedMinor,
+        employeeId: data.employeeId,
+        reason: data.reason,
+        createdAt: new Date(),
+      }).returning();
 
-    if (data.orderId && appliedMinor > 0) {
-      await this.db
-        .update(schema.orders)
-        .set({
-          discountMinor: sql`${schema.orders.discountMinor} + ${appliedMinor}`,
-          totalMinor: sql`GREATEST(${schema.orders.totalMinor} - ${appliedMinor}, 0)`,
-          updatedAt: new Date(),
-        })
-        .where(eq(schema.orders.id, data.orderId));
-    }
+      if (data.orderId && appliedMinor > 0) {
+        await tx
+          .update(schema.orders)
+          .set({
+            discountMinor: sql`${schema.orders.discountMinor} + ${appliedMinor}`,
+            totalMinor: sql`GREATEST(${schema.orders.totalMinor} - ${appliedMinor}, 0)`,
+            updatedAt: new Date(),
+          })
+          .where(eq(schema.orders.id, data.orderId));
+      }
 
-    return discount;
+      return discount;
+    });
   }
 
   private async ensureOrder(id: string, db: any = this.db) {
@@ -382,21 +416,36 @@ export class PaymentService {
     return order;
   }
 
-  private async ensureCashSession(id: string, db: any = this.db) {
-    const [session] = await db.select().from(schema.cashSessions).where(eq(schema.cashSessions.id, id)).limit(1);
+  /**
+   * `tenantId`, kad je prosleđen, ograničava lookup na kase TOG tenanta —
+   * isti IDOR-safety razlog kao `findPayment`'s tenantId param (sprečava
+   * zaposlenog jednog tenanta da po pogađanom/poznatom ID-u čita ili menja
+   * kasu drugog tenanta preko closeCashSession/reconcileCashSession/
+   * createCashMovement/listCashMovements/countCashMovements).
+   */
+  private async ensureCashSession(id: string, db: any = this.db, tenantId?: string) {
+    const predicates = [eq(schema.cashSessions.id, id)];
+    if (tenantId) predicates.push(eq(schema.cashSessions.tenantId, tenantId));
+    const [session] = await db.select().from(schema.cashSessions).where(and(...predicates)).limit(1);
     if (!session) throw new NotFoundException('Kasa nije pronađena');
     return session;
   }
 
   private async applyPaidToOrder(orderId: string, amountMinor: number, tipMinor: number, db: any = this.db) {
     const order = await this.ensureOrder(orderId, db);
-    const paidMinor = order.paidMinor + amountMinor;
+    // Atomic increment (mirrors applyDiscount's sql`col + literal` pattern):
+    // a plain "read order.paidMinor, then write order.paidMinor + amountMinor"
+    // is a classic read-modify-write race under concurrent payments on the
+    // same order — two captures racing each other could both read the same
+    // starting value and one increment would be lost. Doing the addition in
+    // the SQL expression itself makes the UPDATE atomic regardless of races.
+    const projectedPaidMinor = order.paidMinor + amountMinor;
     const set: Record<string, unknown> = {
-      paidMinor,
-      tipMinor: order.tipMinor + tipMinor,
+      paidMinor: sql`${schema.orders.paidMinor} + ${amountMinor}`,
+      tipMinor: sql`${schema.orders.tipMinor} + ${tipMinor}`,
       updatedAt: new Date(),
     };
-    if (paidMinor >= order.totalMinor && order.status !== 'closed') {
+    if (projectedPaidMinor >= order.totalMinor && order.status !== 'closed') {
       set.status = 'closed';
       set.closedAt = new Date();
       if (order.tableId) {

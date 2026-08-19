@@ -122,6 +122,7 @@ const PERMISSION_DEFAULTS: Array<{ key: string; module: string; description: str
   { key: 'orders.discount', module: 'orders', description: 'Apply a discount to an order' },
   { key: 'settings.manage', module: 'tenancy', description: 'Manage tenant/location/area/table settings and payment methods' },
   { key: 'payments.create', module: 'payments', description: 'Capture a payment' },
+  { key: 'payments.view', module: 'payments', description: 'View a single payment by id' },
   { key: 'cash_shifts.open', module: 'payments', description: 'Open a cash session' },
   { key: 'cash_shifts.close', module: 'payments', description: 'Close a cash session' },
   { key: 'cash_shifts.approve_difference', module: 'payments', description: 'Reconcile/approve a cash session difference' },
@@ -509,7 +510,7 @@ async function seedRbacAndSubscription(tx: Tx, tenantId: string, locationId: str
     { key: 'admin', name: 'Admin', isSystem: true, perms: [], desc: 'Administrator — pun pristup' },
     { key: 'cashier', name: 'Kasir', isSystem: false, perms: [
       'orders.create', 'orders.add_item', 'orders.send', 'orders.cancel_sent_item', 'orders.cancel_order',
-      'payments.create', 'cash_shifts.open', 'cash_shifts.close', 'cash_shifts.cash_in',
+      'payments.create', 'payments.view', 'cash_shifts.open', 'cash_shifts.close', 'cash_shifts.cash_in',
     ], desc: 'Kasir — prodaja i plaćanja' },
     { key: 'waiter', name: 'Konobar', isSystem: false, perms: [
       'orders.create', 'orders.add_item', 'orders.send',

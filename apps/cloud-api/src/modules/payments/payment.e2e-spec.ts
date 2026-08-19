@@ -169,11 +169,48 @@ function createStore() {
     };
   };
 
+  /**
+   * Vrednost `sql`-parametra ugrađenog direktno u `sql`...`` template (za razliku od
+   * `eq()`-uslova, čiji parametri su umotani u `Param` — vidi `isParamChunk`). Obični JS
+   * literali interpolovani direktno u `sql` template (npr. `amountMinor` u
+   * `sql`${orders.paidMinor} + ${amountMinor}``) se pojavljuju kao goli brojevi/stringovi u
+   * `queryChunks`, bez ikakvog omotača.
+   */
+  function isRawLiteralChunk(c: any): boolean {
+    return isParamChunk(c) || typeof c === 'number' || typeof c === 'string';
+  }
+  function rawLiteralValue(c: any): any {
+    return isParamChunk(c) ? c.value : c;
+  }
+  /**
+   * Izračunava jednostavan `sql`${col} +/- ${literal}`` izraz nad TRENUTNOM vrednošću reda —
+   * isto kao što bi to uradio pravi `UPDATE ... SET x = x + $1` u Postgres-u (čita vrednost u
+   * trenutku pisanja, ne iz nekog ranijeg snapshot-a). Ovo je ono što `applyPaidToOrder` (atomic
+   * increment fix) i `bumpRevision`-stil (+1) izrazi zahtevaju od ovog in-memory store-a.
+   */
+  function evalSqlExpr(row: Row, expr: any): number {
+    let acc: number | null = null;
+    let pendingOp: '+' | '-' = '+';
+    for (const chunk of expr.queryChunks) {
+      if (isColumnChunk(chunk)) {
+        const val = Number(row[jsColumnName(chunk)] ?? 0);
+        acc = acc === null ? val : pendingOp === '-' ? acc - val : acc + val;
+      } else if (isRawLiteralChunk(chunk)) {
+        const val = Number(rawLiteralValue(chunk));
+        acc = acc === null ? val : pendingOp === '-' ? acc - val : acc + val;
+      } else if (isStringChunk(chunk)) {
+        const text = chunk.value.join('');
+        if (text.includes('-')) pendingOp = '-';
+        else if (text.includes('+')) pendingOp = '+';
+      }
+    }
+    return acc ?? 0;
+  }
+
   const applySet = (row: Row, fields: Record<string, any>): void => {
     for (const [k, v] of Object.entries(fields)) {
-      if (v && typeof v === 'object' && typeof (v as any).getSQL === 'function') {
-        // sql`<col> + 1` (npr. bumpRevision) — povećaj trenutnu brojčanu vrednost.
-        row[k] = (Number(row[k]) || 0) + 1;
+      if (v && typeof v === 'object' && typeof (v as any).getSQL === 'function' && Array.isArray((v as any).queryChunks)) {
+        row[k] = evalSqlExpr(row, v);
       } else {
         row[k] = v;
       }
