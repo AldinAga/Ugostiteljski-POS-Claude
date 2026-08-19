@@ -18,7 +18,15 @@ export class DeviceController {
   @ApiResponse({ status: 201, description: 'Pairing code generated; plaintext code returned once' })
   @HttpCode(HttpStatus.CREATED)
   async generatePairingCode(@Body() data: GeneratePairingCodeDto, @Req() request: any) {
-    return this.deviceService.generatePairingCode(data, request.employeeId);
+    // PermissionGuard only checks the caller's OWN settings.manage permission within
+    // request.tenantId (set by TenancyGuard, cross-checked against the JWT by
+    // JwtAuthGuard). Without overriding it here, a caller authorized in their own
+    // tenant could pass an arbitrary tenantId in the body and mint a valid pairing
+    // code for a DIFFERENT tenant, which could then be redeemed via the public
+    // POST /devices/pairing-codes/redeem to register a rogue device inside that
+    // tenant — never trust a body-supplied tenantId once an authenticated tenant
+    // context exists (same convention as EmployeeController.create/RoleController.create).
+    return this.deviceService.generatePairingCode({ ...data, tenantId: request.tenantId }, request.employeeId);
   }
 
   @Post('pairing-codes/redeem')
@@ -49,8 +57,14 @@ export class DeviceController {
   @RequirePermission('settings.manage')
   @ApiOperation({ summary: 'Revoke a device (admin only)' })
   @ApiResponse({ status: 200, description: 'Device revoked' })
-  async revoke(@Param('id') id: string) {
-    return this.deviceService.revoke(id);
+  @ApiResponse({ status: 404, description: 'Device not found (or does not belong to the caller\'s tenant)' })
+  async revoke(@Param('id') id: string, @Req() request: any) {
+    // settings.manage is checked by PermissionGuard against the caller's OWN
+    // tenant (request.tenantId) — it does NOT verify the target device (:id)
+    // belongs to that same tenant. Threading request.tenantId through to
+    // DeviceService.revoke closes that gap so an admin in one tenant cannot
+    // revoke a device belonging to another tenant.
+    return this.deviceService.revoke(id, request.tenantId);
   }
 
   @Get()
@@ -64,8 +78,12 @@ export class DeviceController {
   @Get(':id')
   @ApiOperation({ summary: 'Get device by ID' })
   @ApiResponse({ status: 200, description: 'Device found' })
-  @ApiResponse({ status: 404, description: 'Device not found' })
-  async findById(@Param('id') id: string) {
-    return this.deviceService.findByIdPublic(id);
+  @ApiResponse({ status: 404, description: 'Device not found (or does not belong to the caller\'s tenant)' })
+  async findById(@Param('id') id: string, @Req() request: any) {
+    // Scope the lookup to the caller's own tenant (request.tenantId) — without
+    // this, any authenticated employee of ANY tenant could read another
+    // tenant's device details (name, platform, appVersion, stationId, locationId,
+    // status) by guessing/enumerating device ids.
+    return this.deviceService.findByIdPublic(id, request.tenantId);
   }
 }

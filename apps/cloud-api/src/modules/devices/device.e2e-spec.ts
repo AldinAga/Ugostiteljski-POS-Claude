@@ -77,7 +77,13 @@ function collectConstraints(cond: any): Constraint[] {
 }
 
 function matchRow(row: Row, c: Constraint): boolean {
-  return c.values.length > 0 && c.values[0] === row[c.col];
+  // A constraint with no captured Param value corresponds to a value-less
+  // predicate like `isNull(col)` (`sql`${col} is null``) — there's no bound
+  // parameter to compare, so treat it as an IS NULL check. This is needed for
+  // the atomic pairing-code redemption claim (`WHERE id = ? AND redeemedAt IS
+  // NULL`) exercised by the TOCTOU race test below.
+  if (c.values.length === 0) return row[c.col] === null || row[c.col] === undefined;
+  return c.values[0] === row[c.col];
 }
 
 // ---------------------------------------------------------------------------
@@ -114,7 +120,22 @@ function createStore() {
     _seed: (table: any, rows: Row[]) => data.set(table, rows.slice()),
     _table: (table: any) => data.get(table) ?? [],
 
-    transaction: async (cb: (tx: any) => any) => cb(store),
+    // Snapshot/rollback so a thrown error inside the callback (e.g. the pairing-code
+    // redemption's lost-the-race rejection) undoes any inserts/updates made earlier
+    // in that same "transaction" — mirrors real Postgres ROLLBACK semantics closely
+    // enough to let the concurrent-redemption test below assert exactly one device
+    // is left standing.
+    transaction: async (cb: (tx: any) => any) => {
+      const snapshot = new Map<any, Row[]>();
+      for (const [table, rows] of data.entries()) snapshot.set(table, rows.map((r) => ({ ...r })));
+      try {
+        return await cb(store);
+      } catch (err) {
+        data.clear();
+        for (const [table, rows] of snapshot.entries()) data.set(table, rows);
+        throw err;
+      }
+    },
 
     insert: (table: any) => ({
       values: (payload: any) => {
@@ -219,6 +240,16 @@ describe('Devices — e2e (real app + in-memory store)', () => {
 
     app = moduleRef.createNestApplication();
     app.setGlobalPrefix('api/v1');
+    // TenancyGuard (which normally populates `request.tenantId` from the JWT) is
+    // not active in this spec — only DevicesModule + DatabaseModule are imported
+    // (see file header). DeviceController now relies on `request.tenantId` for
+    // its tenant-scoping fixes (generatePairingCode's body-tenantId override,
+    // revoke/findById's tenant filter), so this stand-in middleware supplies the
+    // same authenticated-tenant context TenancyGuard would in the real app.
+    app.use((req: any, _res: any, next: any) => {
+      req.tenantId = TENANT;
+      next();
+    });
     app.useGlobalPipes(
       new ValidationPipe({
         whitelist: true,
@@ -321,6 +352,25 @@ describe('Devices — e2e (real app + in-memory store)', () => {
       name: 'Late device',
     });
     expect(res.status).toBe(400);
+  });
+
+  it('POST /pairing-codes/redeem — concurrent double-redemption of the same code creates exactly ONE device', async () => {
+    const genRes = await httpCall(app, 'POST', `${BASE}/pairing-codes`, {
+      tenantId: TENANT,
+      deviceType: 'pos',
+    });
+    const code = genRes.body.code;
+
+    const [first, second] = await Promise.all([
+      httpCall(app, 'POST', `${BASE}/pairing-codes/redeem`, { code, name: 'Race A' }),
+      httpCall(app, 'POST', `${BASE}/pairing-codes/redeem`, { code, name: 'Race B' }),
+    ]);
+
+    const statuses = [first.status, second.status].sort();
+    expect(statuses).toEqual([201, 400]);
+
+    const devicesForThisCode = store._table(schema.devices).filter((d: Row) => d.name === 'Race A' || d.name === 'Race B');
+    expect(devicesForThisCode).toHaveLength(1);
   });
 
   it('POST /pairing-codes/redeem — an unknown code is rejected', async () => {

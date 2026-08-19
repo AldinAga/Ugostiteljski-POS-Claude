@@ -1,7 +1,7 @@
 import { BadRequestException, Inject, Injectable, NotFoundException, UnauthorizedException } from '@nestjs/common';
 import * as crypto from 'node:crypto';
 import * as schema from '../../database/schema';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, isNull } from 'drizzle-orm';
 import { GeneratePairingCodeDto, RedeemPairingCodeDto, DeviceHeartbeatDto } from './device.dto';
 
 const PAIRING_CODE_TTL_MS = 10 * 60 * 1000; // 10 minutes — short-lived per Phase 0 §33
@@ -77,57 +77,85 @@ export class DeviceService {
     };
   }
 
+  /**
+   * Redeem a one-time pairing code and register the device it authorizes.
+   *
+   * Atomic: the whole read-check-insert-claim sequence runs inside a single
+   * transaction, and the final "mark the code redeemed" step is a CONDITIONAL
+   * UPDATE (`WHERE id = ? AND redeemedAt IS NULL`) whose returned row count is
+   * checked. Without this, two concurrent redemptions of the same code could
+   * both pass the `if (pairingCode.redeemedAt)` check above (read before either
+   * writes) and both create a device — a classic TOCTOU race on a one-time
+   * code. If the conditional update matches zero rows, we lost the race: the
+   * transaction throws and rolls back (including the just-inserted device row),
+   * so exactly one device is ever created per code.
+   */
   async redeemPairingCode(data: RedeemPairingCodeDto) {
     const codeHash = sha256Hex(data.code);
-    const [pairingCode] = await this.db
-      .select()
-      .from(schema.devicePairingCodes)
-      .where(eq(schema.devicePairingCodes.codeHash, codeHash))
-      .limit(1);
 
-    if (!pairingCode) {
-      throw new BadRequestException('Invalid pairing code');
-    }
-    if (pairingCode.redeemedAt) {
-      throw new BadRequestException('Pairing code has already been used');
-    }
-    if (new Date(pairingCode.expiresAt).getTime() <= Date.now()) {
-      throw new BadRequestException('Pairing code has expired');
-    }
+    return this.db.transaction(async (tx: any) => {
+      const [pairingCode] = await tx
+        .select()
+        .from(schema.devicePairingCodes)
+        .where(eq(schema.devicePairingCodes.codeHash, codeHash))
+        .limit(1);
 
-    const plaintextCredential = generateCredential();
-    const now = new Date();
+      if (!pairingCode) {
+        throw new BadRequestException('Invalid pairing code');
+      }
+      if (pairingCode.redeemedAt) {
+        throw new BadRequestException('Pairing code has already been used');
+      }
+      if (new Date(pairingCode.expiresAt).getTime() <= Date.now()) {
+        throw new BadRequestException('Pairing code has expired');
+      }
 
-    const [device] = await this.db
-      .insert(schema.devices)
-      .values({
-        id: crypto.randomUUID(),
-        tenantId: pairingCode.tenantId,
-        locationId: pairingCode.locationId,
-        deviceType: pairingCode.deviceType,
-        name: data.name,
-        platform: data.platform ?? null,
-        appVersion: data.appVersion ?? null,
-        stationId: data.stationId ?? null,
-        credentialHash: sha256Hex(plaintextCredential),
-        status: 'active',
-        registeredAt: now,
-        lastSeenAt: now,
-        createdAt: now,
-        updatedAt: now,
-      })
-      .returning();
+      const plaintextCredential = generateCredential();
+      const now = new Date();
 
-    await this.db
-      .update(schema.devicePairingCodes)
-      .set({ redeemedAt: now, redeemedDeviceId: device.id })
-      .where(eq(schema.devicePairingCodes.id, pairingCode.id));
+      const [device] = await tx
+        .insert(schema.devices)
+        .values({
+          id: crypto.randomUUID(),
+          tenantId: pairingCode.tenantId,
+          locationId: pairingCode.locationId,
+          deviceType: pairingCode.deviceType,
+          name: data.name,
+          platform: data.platform ?? null,
+          appVersion: data.appVersion ?? null,
+          stationId: data.stationId ?? null,
+          credentialHash: sha256Hex(plaintextCredential),
+          status: 'active',
+          registeredAt: now,
+          lastSeenAt: now,
+          createdAt: now,
+          updatedAt: now,
+        })
+        .returning();
 
-    return {
-      deviceId: device.id,
-      credential: plaintextCredential,
-      device: toPublicDevice(device),
-    };
+      const claimed = await tx
+        .update(schema.devicePairingCodes)
+        .set({ redeemedAt: now, redeemedDeviceId: device.id })
+        .where(
+          and(
+            eq(schema.devicePairingCodes.id, pairingCode.id),
+            isNull(schema.devicePairingCodes.redeemedAt),
+          ),
+        )
+        .returning({ id: schema.devicePairingCodes.id });
+
+      if (!claimed.length) {
+        // Lost the race to a concurrent redemption of the same code — roll back
+        // (the device insert above is undone with this transaction) and reject.
+        throw new BadRequestException('Pairing code has already been used');
+      }
+
+      return {
+        deviceId: device.id,
+        credential: plaintextCredential,
+        device: toPublicDevice(device),
+      };
+    });
   }
 
   /**
@@ -167,8 +195,16 @@ export class DeviceService {
     return { deviceId: id, lastSeenAt: (updated?.lastSeenAt ?? now) };
   }
 
-  async revoke(id: string) {
-    const device = await this.findById(id);
+  /**
+   * `tenantId`, when supplied, scopes the revoke to devices owned by that
+   * tenant — without it, `findById(id)` resolves by id alone, so an admin
+   * authorized (via settings.manage) only within their OWN tenant could revoke
+   * a device belonging to a different tenant. A cross-tenant miss looks
+   * identical to "device does not exist" (NotFoundException), matching the
+   * OrderService `ensureOrder`/`getOrderDetail` convention.
+   */
+  async revoke(id: string, tenantId?: string) {
+    const device = await this.findById(id, tenantId);
     if (!device) {
       throw new NotFoundException('Device not found');
     }
@@ -185,13 +221,22 @@ export class DeviceService {
     return toPublicDevice(updated);
   }
 
-  async findById(id: string): Promise<schema.Device | undefined> {
-    const [device] = await this.db.select().from(schema.devices).where(eq(schema.devices.id, id)).limit(1);
+  /**
+   * `tenantId`, when supplied, restricts the lookup to devices owned by that
+   * tenant (same IDOR-safety convention as `OrderService.ensureOrder`) —
+   * callers with an authenticated tenant context (e.g. the controller) should
+   * always pass it; internal/device-credential-authenticated callers that
+   * intentionally look up by id alone (e.g. `heartbeat`) may omit it.
+   */
+  async findById(id: string, tenantId?: string): Promise<schema.Device | undefined> {
+    const predicates = [eq(schema.devices.id, id)];
+    if (tenantId) predicates.push(eq(schema.devices.tenantId, tenantId));
+    const [device] = await this.db.select().from(schema.devices).where(and(...predicates)).limit(1);
     return device;
   }
 
-  async findByIdPublic(id: string) {
-    const device = await this.findById(id);
+  async findByIdPublic(id: string, tenantId?: string) {
+    const device = await this.findById(id, tenantId);
     if (!device) {
       throw new NotFoundException('Device not found');
     }

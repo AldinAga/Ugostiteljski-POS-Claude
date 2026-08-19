@@ -23,6 +23,10 @@ describe('DeviceService', () => {
       select: jest.fn(),
       ...overrides,
     };
+    // Mirrors the OrderService unit-test convention (order.service.spec.ts): `transaction`
+    // just invokes the callback with the same mocked db, so tests can set up
+    // db.select/insert/update exactly as before without a separate tx double.
+    base.transaction = jest.fn().mockImplementation((cb: any) => cb(base));
     return base;
   }
 
@@ -156,7 +160,11 @@ describe('DeviceService', () => {
         status: 'active',
       };
       db.insert.mockReturnValueOnce(makeInsertReturning([deviceRow]));
-      db.update.mockReturnValue({ set: jest.fn(() => ({ where: jest.fn().mockResolvedValue(undefined) })) });
+      db.update.mockReturnValue({
+        set: jest.fn(() => ({
+          where: jest.fn(() => ({ returning: jest.fn().mockResolvedValue([{ id: 'pc-1' }]) })),
+        })),
+      });
 
       const result = await service.redeemPairingCode({ code: 'ABCDEFGHJK', name: 'POS 1' });
 
@@ -165,6 +173,87 @@ describe('DeviceService', () => {
       expect(result.credential.length).toBeGreaterThan(32);
       expect(result.device).not.toHaveProperty('credentialHash');
       expect(db.update).toHaveBeenCalled();
+      expect(db.transaction).toHaveBeenCalledTimes(1);
+    });
+
+    it('TOCTOU: rejects and does not return a device when the conditional claim UPDATE loses the race (0 rows matched)', async () => {
+      // Simulates two concurrent redemptions of the same one-time code: both read
+      // pairingCode.redeemedAt === null and pass the initial check, but only one
+      // can win the atomic `WHERE id = ? AND redeemedAt IS NULL` claim. The loser
+      // must see its claim UPDATE return zero rows and reject instead of also
+      // returning a freshly-minted device/credential.
+      db.select.mockReturnValue({
+        from: () => ({
+          where: () => ({
+            limit: jest.fn().mockResolvedValue([
+              {
+                id: 'pc-1',
+                tenantId: 't1',
+                locationId: 'loc-1',
+                deviceType: 'pos',
+                redeemedAt: null,
+                expiresAt: new Date(Date.now() + 10000),
+              },
+            ]),
+          }),
+        }),
+      });
+
+      db.insert.mockReturnValue(makeInsertReturning([{ id: 'dev-loser', tenantId: 't1', credentialHash: 'x' }]));
+      // The claim UPDATE matches zero rows — the other concurrent redemption won.
+      db.update.mockReturnValue({
+        set: jest.fn(() => ({
+          where: jest.fn(() => ({ returning: jest.fn().mockResolvedValue([]) })),
+        })),
+      });
+
+      await expect(
+        service.redeemPairingCode({ code: 'ABCDEFGHJK', name: 'POS 1 (loser)' }),
+      ).rejects.toBeInstanceOf(BadRequestException);
+    });
+
+    it('TOCTOU: a simulated concurrent double-redemption of the same code creates exactly ONE device', async () => {
+      // First call's claim UPDATE succeeds (still unredeemed); second call's claim
+      // UPDATE loses the race (redeemedAt is no longer null). Only the winner's
+      // device insert should be treated as the "real" registered device.
+      const pairingRow = {
+        id: 'pc-1',
+        tenantId: 't1',
+        locationId: 'loc-1',
+        deviceType: 'pos',
+        redeemedAt: null,
+        expiresAt: new Date(Date.now() + 10000),
+      };
+      db.select.mockReturnValue({
+        from: () => ({ where: () => ({ limit: jest.fn().mockResolvedValue([pairingRow]) }) }),
+      });
+
+      let insertCount = 0;
+      db.insert.mockImplementation(() =>
+        makeInsertReturning([{ id: `dev-${++insertCount}`, tenantId: 't1', credentialHash: 'x' }]),
+      );
+
+      let updateAttempt = 0;
+      db.update.mockImplementation(() => ({
+        set: jest.fn(() => ({
+          where: jest.fn(() => ({
+            // First attempt "wins" the atomic claim; every subsequent (concurrent)
+            // attempt loses it — exactly what `WHERE redeemedAt IS NULL` enforces.
+            returning: jest.fn().mockResolvedValue(++updateAttempt === 1 ? [{ id: 'pc-1' }] : []),
+          })),
+        })),
+      }));
+
+      const [winner, loserResult] = await Promise.allSettled([
+        service.redeemPairingCode({ code: 'ABCDEFGHJK', name: 'POS A' }),
+        service.redeemPairingCode({ code: 'ABCDEFGHJK', name: 'POS B' }),
+      ]);
+
+      const fulfilled = [winner, loserResult].filter((r) => r.status === 'fulfilled');
+      const rejected = [winner, loserResult].filter((r) => r.status === 'rejected');
+      expect(fulfilled).toHaveLength(1);
+      expect(rejected).toHaveLength(1);
+      expect((rejected[0] as PromiseRejectedResult).reason).toBeInstanceOf(BadRequestException);
     });
   });
 
@@ -247,6 +336,42 @@ describe('DeviceService', () => {
       await expect(service.revoke('missing')).rejects.toBeInstanceOf(NotFoundException);
     });
 
+    it('revokes a device that belongs to the caller\'s own tenant (tenantId supplied and matches)', async () => {
+      db.select.mockReturnValue({
+        from: () => ({
+          where: () => ({
+            limit: jest.fn().mockResolvedValue([{ id: 'dev-1', tenantId: 't1', status: 'active', credentialHash: 'x' }]),
+          }),
+        }),
+      });
+      db.update.mockReturnValue({
+        set: jest.fn(() => ({
+          where: jest.fn(() => ({
+            returning: jest.fn().mockResolvedValue([
+              { id: 'dev-1', tenantId: 't1', status: 'revoked', revokedAt: new Date(), credentialHash: 'x' },
+            ]),
+          })),
+        })),
+      });
+
+      const result = await service.revoke('dev-1', 't1');
+      expect(result.status).toBe('revoked');
+    });
+
+    // Cross-tenant IDOR fix: an admin authorized (settings.manage) only within
+    // their OWN tenant must not be able to revoke a device belonging to a
+    // DIFFERENT tenant. DeviceController now threads request.tenantId through;
+    // at the service layer this means the id+tenantId lookup finds nothing —
+    // same "cross-tenant miss looks like not-found" convention as OrderService.
+    it('throws NotFoundException (not the device) when the device belongs to a DIFFERENT tenant', async () => {
+      db.select.mockReturnValue({
+        from: () => ({ where: () => ({ limit: jest.fn().mockResolvedValue([]) }) }), // simulates tenantId predicate excluding the row
+      });
+
+      await expect(service.revoke('dev-1', 't2')).rejects.toBeInstanceOf(NotFoundException);
+      expect(db.update).not.toHaveBeenCalled();
+    });
+
     it('is idempotent when the device is already revoked', async () => {
       db.select.mockReturnValue({
         from: () => ({
@@ -282,6 +407,47 @@ describe('DeviceService', () => {
       const result = await service.revoke('dev-1');
       expect(result.status).toBe('revoked');
       expect(result).not.toHaveProperty('credentialHash');
+    });
+  });
+
+  describe('findByIdPublic / findById (IDOR fix)', () => {
+    it('returns the device when it belongs to the caller\'s own tenant', async () => {
+      db.select.mockReturnValue({
+        from: () => ({
+          where: () => ({
+            limit: jest.fn().mockResolvedValue([{ id: 'dev-1', tenantId: 't1', status: 'active', credentialHash: 'x' }]),
+          }),
+        }),
+      });
+
+      const result = await service.findByIdPublic('dev-1', 't1');
+      expect(result.id).toBe('dev-1');
+      expect(result).not.toHaveProperty('credentialHash');
+    });
+
+    // Cross-tenant IDOR fix: GET /devices/:id previously had no @RequirePermission
+    // AND no tenant filtering, so any authenticated employee of ANY tenant could
+    // read another tenant's device details by id. DeviceController now threads
+    // request.tenantId into findByIdPublic; a cross-tenant id must 404.
+    it('throws NotFoundException when the device belongs to a DIFFERENT tenant', async () => {
+      db.select.mockReturnValue({
+        from: () => ({ where: () => ({ limit: jest.fn().mockResolvedValue([]) }) }), // simulates tenantId predicate excluding the row
+      });
+
+      await expect(service.findByIdPublic('dev-1', 't2')).rejects.toBeInstanceOf(NotFoundException);
+    });
+
+    it('findById without a tenantId (e.g. heartbeat\'s device-credential-authenticated lookup) is unaffected', async () => {
+      db.select.mockReturnValue({
+        from: () => ({
+          where: () => ({
+            limit: jest.fn().mockResolvedValue([{ id: 'dev-1', tenantId: 't1', status: 'active', credentialHash: 'x' }]),
+          }),
+        }),
+      });
+
+      const device = await service.findById('dev-1');
+      expect(device?.id).toBe('dev-1');
     });
   });
 });
