@@ -188,9 +188,10 @@ export class CatalogService {
     return product;
   }
 
-  async getProductByTenant(id: string, tenantId: string) {
+  async getProductByTenant(id: string, tenantId?: string) {
     const product = await this.db.query.products.findFirst({
-      where: (fields: any, { and, eq }: any) => and(eq(fields.id, id), eq(fields.tenantId, tenantId)),
+      where: (fields: any, { and, eq }: any) =>
+        tenantId ? and(eq(fields.id, id), eq(fields.tenantId, tenantId)) : eq(fields.id, id),
       with: {
         variants: true,
         productModifierGroups: { with: { group: { with: { modifiers: true } } } },
@@ -208,15 +209,18 @@ export class CatalogService {
     'allergens', 'tags', 'imageUrl', 'displayOrder', 'metadata', 'isActive',
   ];
 
-  async updateProduct(id: string, data: Partial<schema.NewProduct>) {
-    // Validate cross-tenant references before applying any change. Because the
-    // update payload carries no tenantId, resolve the owner from the persisted row.
-    if (data.categoryId !== undefined || data.taxProfileId !== undefined) {
-      const existing = await this.ensureProduct(id);
-      const ownerTenantId = existing.tenantId as string; // tenantId is not-null in the DB
-      if (data.categoryId !== undefined) await this.assertCategoryBelongsToTenant(data.categoryId, ownerTenantId);
-      if (data.taxProfileId !== undefined) await this.assertTaxProfileBelongsToTenant(data.taxProfileId, ownerTenantId);
-    }
+  async updateProduct(id: string, data: Partial<schema.NewProduct>, tenantId?: string) {
+    // Resolve+scope the owner row first — this both validates any cross-tenant
+    // reference changes (categoryId/taxProfileId) AND (when `tenantId` is
+    // supplied by the caller, see catalog.controller.ts's PUT route) guarantees
+    // the UPDATE below only ever touches a product owned by that tenant. Same
+    // IDOR-safety reasoning as OrderService.ensureOrder's tenantId param —
+    // without this the UPDATE was previously scoped by id only, so a tenant
+    // could edit another tenant's product by guessing/knowing its id.
+    const existing = await this.ensureProduct(id, tenantId);
+    const ownerTenantId = existing.tenantId as string; // tenantId is not-null in the DB
+    if (data.categoryId !== undefined) await this.assertCategoryBelongsToTenant(data.categoryId, ownerTenantId);
+    if (data.taxProfileId !== undefined) await this.assertTaxProfileBelongsToTenant(data.taxProfileId, ownerTenantId);
 
     const allowed: Record<string, unknown> = {};
     for (const key of CatalogService.UPDATABLE_PRODUCT_FIELDS as string[]) {
@@ -224,10 +228,12 @@ export class CatalogService {
         allowed[key] = data[key as keyof schema.NewProduct];
       }
     }
+    const predicates = [eq(schema.products.id, id)];
+    if (tenantId) predicates.push(eq(schema.products.tenantId, tenantId));
     const [product] = await this.db
       .update(schema.products)
       .set({ ...allowed, updatedAt: new Date() })
-      .where(eq(schema.products.id, id))
+      .where(and(...predicates))
       .returning();
 
     if (!product) throw new NotFoundException('Product not found');
@@ -240,44 +246,52 @@ export class CatalogService {
     priceDeltaMinor?: number;
     isDefault?: boolean;
     displayOrder?: number;
-  }) {
-    await this.ensureProduct(productId);
+  }, tenantId?: string) {
+    await this.ensureProduct(productId, tenantId);
 
     // Exactly one variant may be the default. If the incoming variant claims the
     // default flag, demote every existing default first. If it does not and the
     // product has no default yet, promote the new variant automatically so a
     // product never ends up without a default.
-    const isDefault = data.isDefault ?? false;
-    let effectiveIsDefault = isDefault;
-    if (isDefault) {
-      await this.db
-        .update(schema.productVariants)
-        .set({ isDefault: false, updatedAt: new Date() })
-        .where(and(eq(schema.productVariants.productId, productId), eq(schema.productVariants.isDefault, true)));
-    } else {
-      const existing = await this.db.query.productVariants.findFirst({
-        where: (fields: any, { and, eq }: any) =>
-          and(eq(fields.productId, productId), eq(fields.isDefault, true)),
-      });
-      effectiveIsDefault = !existing;
-    }
+    //
+    // Wrapped in a transaction (mirroring createModifierGroup/upsertPriceList's
+    // multi-step writes) so the "read current default, then write" sequence is
+    // atomic — outside a transaction two concurrent addVariant calls could both
+    // read "no default yet" before either insert lands, and both end up
+    // promoting themselves, violating the "exactly one default variant" invariant.
+    return this.db.transaction(async (tx: any) => {
+      const isDefault = data.isDefault ?? false;
+      let effectiveIsDefault = isDefault;
+      if (isDefault) {
+        await tx
+          .update(schema.productVariants)
+          .set({ isDefault: false, updatedAt: new Date() })
+          .where(and(eq(schema.productVariants.productId, productId), eq(schema.productVariants.isDefault, true)));
+      } else {
+        const existing = await tx.query.productVariants.findFirst({
+          where: (fields: any, { and, eq }: any) =>
+            and(eq(fields.productId, productId), eq(fields.isDefault, true)),
+        });
+        effectiveIsDefault = !existing;
+      }
 
-    const [variant] = await this.db
-      .insert(schema.productVariants)
-      .values({
-        id: crypto.randomUUID(),
-        productId,
-        name: data.name,
-        sku: data.sku,
-        priceDeltaMinor: data.priceDeltaMinor ?? 0,
-        isDefault: effectiveIsDefault,
-        displayOrder: data.displayOrder ?? 0,
-        isActive: true,
-        createdAt: new Date(),
-        updatedAt: new Date(),
-      })
-      .returning();
-    return variant;
+      const [variant] = await tx
+        .insert(schema.productVariants)
+        .values({
+          id: crypto.randomUUID(),
+          productId,
+          name: data.name,
+          sku: data.sku,
+          priceDeltaMinor: data.priceDeltaMinor ?? 0,
+          isDefault: effectiveIsDefault,
+          displayOrder: data.displayOrder ?? 0,
+          isActive: true,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        })
+        .returning();
+      return variant;
+    });
   }
 
   async createModifierGroup(data: {
@@ -331,10 +345,16 @@ export class CatalogService {
     }
   }
 
-  async assignModifierGroup(productId: string, groupId: string, displayOrder = 0) {
-    await this.ensureProduct(productId);
+  async assignModifierGroup(productId: string, groupId: string, displayOrder = 0, tenantId?: string) {
+    const product = await this.ensureProduct(productId, tenantId);
+    // Same IDOR-safety reasoning as the product lookup above: scope the
+    // modifier-group lookup to the product's own tenant (falling back to
+    // `tenantId` when it's the only thing we have) so a group belonging to
+    // another tenant can't be attached to this product.
+    const ownerTenantId = tenantId ?? (product.tenantId as string);
     const group = await this.db.query.modifierGroups.findFirst({
-      where: (fields: any, { eq }: any) => eq(fields.id, groupId),
+      where: (fields: any, { and, eq }: any) =>
+        ownerTenantId ? and(eq(fields.id, groupId), eq(fields.tenantId, ownerTenantId)) : eq(fields.id, groupId),
     });
     if (!group) throw new NotFoundException('Modifier group not found');
 
@@ -405,9 +425,17 @@ export class CatalogService {
     }
   }
 
-  private async ensureProduct(id: string) {
+  /**
+   * `tenantId`, kad je prosleđen, ograničava lookup na proizvode TOG tenanta —
+   * isti IDOR-safety razlog kao `getProductByTenant` (sprečava zaposlenog
+   * jednog tenanta da po pogađanom/poznatom ID-u čita ili menja proizvod
+   * drugog tenanta preko bilo koje mutacije koja prolazi kroz `ensureProduct`:
+   * addVariant, assignModifierGroup).
+   */
+  private async ensureProduct(id: string, tenantId?: string) {
     const product = await this.db.query.products.findFirst({
-      where: (fields: any, { eq }: any) => eq(fields.id, id),
+      where: (fields: any, { and, eq }: any) =>
+        tenantId ? and(eq(fields.id, id), eq(fields.tenantId, tenantId)) : eq(fields.id, id),
     });
     if (!product) throw new NotFoundException('Product not found');
     return product;

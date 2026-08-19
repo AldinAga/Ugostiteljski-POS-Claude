@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Post, Put, Param, Query } from '@nestjs/common';
+import { Body, Controller, Get, Post, Put, Param, Query, Req } from '@nestjs/common';
 import { ApiOperation, ApiParam, ApiQuery, ApiResponse, ApiTags } from '@nestjs/swagger';
 
 import { RequirePermission } from '../../common/guards/permissions.decorator';
@@ -109,9 +109,9 @@ export class CatalogController {
   @ApiOperation({ summary: 'Get product with variants and modifier groups' })
   @ApiParam({ name: 'id' })
   @ApiResponse({ status: 200, description: 'Product details' })
-  @ApiResponse({ status: 404, description: 'Product not found' })
-  async getProduct(@Param('id') id: string) {
-    return this.catalogService.getProduct(id);
+  @ApiResponse({ status: 404, description: 'Product not found (or does not belong to caller tenant)' })
+  async getProduct(@Param('id') id: string, @Req() request: any) {
+    return this.catalogService.getProductByTenant(id, request.tenantId);
   }
 
   @Put('products/:id')
@@ -122,8 +122,9 @@ export class CatalogController {
   async updateProduct(
     @Param('id') id: string,
     @Body() data: UpdateProductDto,
+    @Req() request: any,
   ) {
-    return this.catalogService.updateProduct(id, data);
+    return this.catalogService.updateProduct(id, data, request.tenantId);
   }
 
   @Post('products/:id/variants')
@@ -134,8 +135,9 @@ export class CatalogController {
   async addVariant(
     @Param('id') id: string,
     @Body() data: AddVariantDto,
+    @Req() request: any,
   ) {
-    return this.catalogService.addVariant(id, data);
+    return this.catalogService.addVariant(id, data, request.tenantId);
   }
 
   @Post('modifier-groups')
@@ -157,9 +159,10 @@ export class CatalogController {
     @Param('id') productId: string,
     @Param('groupId') groupId: string,
     @Query('displayOrder') displayOrder?: string,
+    @Req() request?: any,
   ) {
     const parsed = Number(displayOrder ?? '0');
-    return this.catalogService.assignModifierGroup(productId, groupId, Number.isFinite(parsed) ? parsed : 0);
+    return this.catalogService.assignModifierGroup(productId, groupId, Number.isFinite(parsed) ? parsed : 0, request?.tenantId);
   }
 
   @Post('price-lists')

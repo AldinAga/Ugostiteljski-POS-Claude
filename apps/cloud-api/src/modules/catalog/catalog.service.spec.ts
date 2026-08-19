@@ -40,16 +40,70 @@ describe('CatalogService', () => {
   });
 
   describe('addVariant', () => {
+    // addVariant now runs its default-variant read-then-write logic inside
+    // this.db.transaction(...) (closes the concurrent-default race — see
+    // catalog.service.ts's addVariant doc comment), so tests drive a `tx`
+    // that mirrors `db`'s query/insert/update surface, exactly like the
+    // existing createModifierGroup/upsertPriceList transaction tests below.
+    function makeTx(overrides: Partial<any> = {}): any {
+      return {
+        insert: jest.fn(),
+        update: jest.fn(),
+        query: { productVariants: { findFirst: jest.fn() } },
+        ...overrides,
+      };
+    }
+
     it('baca NotFoundException kad proizvod ne postoji', async () => {
       db.query.products.findFirst.mockResolvedValue(undefined);
       await expect(service.addVariant('nema', { name: 'X' })).rejects.toBeInstanceOf(NotFoundException);
     });
 
+    it('baca NotFoundException kad proizvod ne pripada datom tenant-u (cross-tenant)', async () => {
+      // Simulira scoped lookup koji ne pronalazi proizvod za tudji tenant.
+      db.query.products.findFirst.mockResolvedValue(undefined);
+      await expect(service.addVariant('prod-1', { name: 'X' }, 't2')).rejects.toBeInstanceOf(NotFoundException);
+    });
+
+    it('dodaje varijantu za ispravan tenant kada proizvod pripada tom tenant-u', async () => {
+      db.query.products.findFirst.mockResolvedValue(productRow); // vlasnik = t1
+      const tx = makeTx();
+      tx.query.productVariants.findFirst.mockResolvedValue(defaultVariantRow);
+      const variant = { id: 'v-1', productId: 'prod-1', name: 'Mala', priceDeltaMinor: 0, isDefault: false };
+      tx.insert.mockReturnValueOnce(makeInsertReturning([variant]));
+      db.transaction.mockImplementation(async (cb: any) => cb(tx));
+
+      const result = await service.addVariant('prod-1', { name: 'Mala' }, 't1');
+      expect(result.name).toBe('Mala');
+      expect(result.isDefault).toBe(false);
+    });
+
+    it('runs the default-variant read-then-write logic inside a transaction', async () => {
+      db.query.products.findFirst.mockResolvedValue(productRow);
+      const tx = makeTx();
+      tx.query.productVariants.findFirst.mockResolvedValue(defaultVariantRow);
+      const variant = { id: 'v-1', productId: 'prod-1', name: 'Mala', priceDeltaMinor: 0, isDefault: false };
+      tx.insert.mockReturnValueOnce(makeInsertReturning([variant]));
+      db.transaction.mockImplementation(async (cb: any) => cb(tx));
+
+      await service.addVariant('prod-1', { name: 'Mala' });
+
+      expect(db.transaction).toHaveBeenCalledTimes(1);
+      // The default-check read and the variant insert must both run against
+      // the transactional client (tx), not the raw db — otherwise the race
+      // this fix closes would reopen.
+      expect(tx.query.productVariants.findFirst).toHaveBeenCalled();
+      expect(tx.insert).toHaveBeenCalledWith(schema.productVariants);
+      expect(db.insert).not.toHaveBeenCalled();
+    });
+
     it('dodaje varijantu sa podrazumevanom cenom kad proizvod vec ima default', async () => {
       db.query.products.findFirst.mockResolvedValue(productRow);
-      db.query.productVariants.findFirst.mockResolvedValue(defaultVariantRow);
+      const tx = makeTx();
+      tx.query.productVariants.findFirst.mockResolvedValue(defaultVariantRow);
       const variant = { id: 'v-1', productId: 'prod-1', name: 'Mala', priceDeltaMinor: 0, isDefault: false };
-      db.insert.mockReturnValueOnce(makeInsertReturning([variant]));
+      tx.insert.mockReturnValueOnce(makeInsertReturning([variant]));
+      db.transaction.mockImplementation(async (cb: any) => cb(tx));
 
       const result = await service.addVariant('prod-1', { name: 'Mala' });
       expect(result.name).toBe('Mala');
@@ -59,9 +113,11 @@ describe('CatalogService', () => {
 
     it('auto-promovishe prvu varijantu kao default kad proizvod nema nijedan', async () => {
       db.query.products.findFirst.mockResolvedValue(productRow);
-      db.query.productVariants.findFirst.mockResolvedValue(undefined); // nema default-a
+      const tx = makeTx();
+      tx.query.productVariants.findFirst.mockResolvedValue(undefined); // nema default-a
       const promoted = { id: 'v-1', productId: 'prod-1', name: 'Mala', priceDeltaMinor: 0, isDefault: true };
-      db.insert.mockReturnValueOnce(makeInsertReturning([promoted]));
+      tx.insert.mockReturnValueOnce(makeInsertReturning([promoted]));
+      db.transaction.mockImplementation(async (cb: any) => cb(tx));
 
       const result = await service.addVariant('prod-1', { name: 'Mala' });
       expect(result.isDefault).toBe(true);
@@ -70,14 +126,44 @@ describe('CatalogService', () => {
     it('resetuje postojeci default pre nego sto novi postane default', async () => {
       db.query.products.findFirst.mockResolvedValue(productRow);
       const variant = { id: 'v-2', productId: 'prod-1', name: 'Velika', priceDeltaMinor: 200, isDefault: true };
-      db.update.mockReturnValue({
-        set: jest.fn(() => ({ where: jest.fn().mockResolvedValue(undefined) })),
+      const tx = makeTx({
+        update: jest.fn(() => ({
+          set: jest.fn(() => ({ where: jest.fn().mockResolvedValue(undefined) })),
+        })),
       });
-      db.insert.mockReturnValueOnce(makeInsertReturning([variant]));
+      tx.insert.mockReturnValueOnce(makeInsertReturning([variant]));
+      db.transaction.mockImplementation(async (cb: any) => cb(tx));
 
       const result = await service.addVariant('prod-1', { name: 'Velika', isDefault: true });
-      expect(db.update).toHaveBeenCalledWith(schema.productVariants);
+      expect(tx.update).toHaveBeenCalledWith(schema.productVariants);
       expect(result.isDefault).toBe(true);
+    });
+
+    it('sekvencijalni pozivi: samo jedna varijanta zavrsi kao default (race zatvoren)', async () => {
+      // Simulira dva "konkurentna" (ovde sekvencijalna, jer je transakcija
+      // sad atomska po pozivu) addVariant poziva bez eksplicitnog isDefault.
+      // Nakon prvog poziva postoji default; drugi poziv to mora da vidi.
+      db.query.products.findFirst.mockResolvedValue(productRow);
+      let hasDefault = false;
+
+      db.transaction.mockImplementation(async (cb: any) => {
+        const tx = makeTx();
+        tx.query.productVariants.findFirst.mockImplementation(async () =>
+          hasDefault ? defaultVariantRow : undefined,
+        );
+        tx.insert.mockReturnValue(
+          makeInsertReturning([{ id: 'v-x', productId: 'prod-1', name: 'V', isDefault: !hasDefault }]),
+        );
+        const result = await cb(tx);
+        if (result.isDefault) hasDefault = true;
+        return result;
+      });
+
+      const first = await service.addVariant('prod-1', { name: 'Prva' });
+      const second = await service.addVariant('prod-1', { name: 'Druga' });
+
+      expect(first.isDefault).toBe(true);
+      expect(second.isDefault).toBe(false);
     });
   });
 
@@ -87,6 +173,16 @@ describe('CatalogService', () => {
         set: () => ({ where: () => ({ returning: jest.fn().mockResolvedValue([]) }) }),
       });
       await expect(service.updateProduct('nema', { name: 'X' })).rejects.toBeInstanceOf(NotFoundException);
+    });
+
+    it('baca NotFoundException kad proizvod ne pripada datom tenant-u (cross-tenant IDOR)', async () => {
+      // Scoped lookup (ensureProduct(id, tenantId)) ne pronalazi proizvod za tudji tenant —
+      // UPDATE se nikad ne izvrsava za tudji red.
+      db.query.products.findFirst.mockResolvedValue(undefined);
+      await expect(
+        service.updateProduct('prod-1', { name: 'Hack' }, 't2'),
+      ).rejects.toBeInstanceOf(NotFoundException);
+      expect(db.update).not.toHaveBeenCalled();
     });
 
     it('odbija prebacivanje na kategoriju drugog tenant-a', async () => {
@@ -104,10 +200,24 @@ describe('CatalogService', () => {
       await expect(service.assignModifierGroup('nema', 'g1')).rejects.toBeInstanceOf(NotFoundException);
     });
 
+    it('baca NotFoundException kad proizvod ne pripada datom tenant-u (cross-tenant IDOR)', async () => {
+      db.query.products.findFirst.mockResolvedValue(undefined);
+      await expect(service.assignModifierGroup('prod-1', 'g1', 0, 't2')).rejects.toBeInstanceOf(NotFoundException);
+    });
+
     it('baca NotFoundException kad grupa ne postoji', async () => {
       db.query.products.findFirst.mockResolvedValue(productRow);
       db.query.modifierGroups.findFirst.mockResolvedValue(undefined);
       await expect(service.assignModifierGroup('prod-1', 'g1')).rejects.toBeInstanceOf(NotFoundException);
+    });
+
+    it('baca NotFoundException kad grupa pripada drugom tenant-u (cross-tenant IDOR)', async () => {
+      // Proizvod pripada t1; grupa postoji ali za drugi tenant, pa scoped lookup ne nadje nista.
+      db.query.products.findFirst.mockResolvedValue(productRow); // vlasnik = t1
+      db.query.modifierGroups.findFirst.mockResolvedValue(undefined);
+      await expect(
+        service.assignModifierGroup('prod-1', 'g-from-t2', 0, 't1'),
+      ).rejects.toBeInstanceOf(NotFoundException);
     });
   });
 
@@ -338,6 +448,7 @@ describe('CatalogService', () => {
     });
 
     it('azurira dozvoljena polja i postavlja updatedAt', async () => {
+      db.query.products.findFirst.mockResolvedValue(productRow); // vlasnik = t1
       const updated: Row = { id: 'prod-1', name: 'Pizza Nova', basePriceMinor: 1200 };
       db.update.mockReturnValue({
         set: jest.fn(() => ({
@@ -348,6 +459,19 @@ describe('CatalogService', () => {
       const result = await service.updateProduct('prod-1', { name: 'Pizza Nova', basePriceMinor: 1200 });
       expect(result).toBe(updated);
       expect(db.update).toHaveBeenCalledWith(schema.products);
+    });
+
+    it('azurira proizvod kada je prosledjen ispravan (isti) tenant-id', async () => {
+      db.query.products.findFirst.mockResolvedValue(productRow); // vlasnik = t1
+      const updated: Row = { id: 'prod-1', name: 'Pizza Nova' };
+      db.update.mockReturnValue({
+        set: jest.fn(() => ({
+          where: jest.fn(() => ({ returning: jest.fn().mockResolvedValue([updated]) })),
+        })),
+      });
+
+      const result = await service.updateProduct('prod-1', { name: 'Pizza Nova' }, 't1');
+      expect(result).toBe(updated);
     });
   });
 
@@ -387,6 +511,20 @@ describe('CatalogService', () => {
       const result = await service.assignModifierGroup('prod-1', 'g1');
       expect(result).toEqual(link);
       expect(db.insert).toHaveBeenCalledWith(schema.productModifierGroups);
+    });
+
+    it('dodeljuje grupu proizvodu kada su proizvod i grupa iz istog (prosledjenog) tenant-a', async () => {
+      db.query.products.findFirst.mockResolvedValue(productRow); // vlasnik = t1
+      db.query.modifierGroups.findFirst.mockResolvedValue({ id: 'g1', tenantId: 't1' });
+      const link: Row = { productId: 'prod-1', groupId: 'g1', displayOrder: 0 };
+      db.insert.mockReturnValueOnce({
+        values: jest.fn(() => ({
+          onConflictDoUpdate: jest.fn(() => ({ returning: jest.fn().mockResolvedValue([link]) })),
+        })),
+      });
+
+      const result = await service.assignModifierGroup('prod-1', 'g1', 0, 't1');
+      expect(result).toEqual(link);
     });
   });
 
