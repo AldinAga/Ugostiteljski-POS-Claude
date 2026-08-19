@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Put, Delete, Param, Body, Query, HttpCode, HttpStatus } from '@nestjs/common';
+import { Controller, Get, Post, Put, Delete, Param, Body, Query, Req, HttpCode, HttpStatus } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import { EmployeeService } from './employee.service';
 import { AuthTokenService } from './auth-token.service';
@@ -6,7 +6,14 @@ import { ApiTags, ApiOperation, ApiResponse } from '@nestjs/swagger';
 import { AssignRoleDto, CreateEmployeeDto, UpdateEmployeeDto, VerifyPinDto } from './auth.dto';
 import { SkipAuth } from '../../common/guards/jwt-auth.decorator';
 import { RequireModule } from '../../common/guards/module.decorator';
+import { RequirePermission } from '../../common/guards/permissions.decorator';
 
+/**
+ * Sve rute (osim `/verify-pin`, koja je `@SkipAuth`) su tenant-scoped preko
+ * normalnog JwtAuthGuard/TenancyGuard/PermissionGuard lanca —
+ * `request.tenantId` dolazi iz autentifikovanog tenant zaposlenog, nikad iz
+ * URL/body/query parametra.
+ */
 @ApiTags('employees')
 @Controller('employees')
 @RequireModule('identity')
@@ -17,56 +24,64 @@ export class EmployeeController {
   ) {}
 
   @Post()
+  @RequirePermission('tenancy.users.manage')
   @ApiOperation({ summary: 'Create an employee' })
   @ApiResponse({ status: 201, description: 'Employee created' })
-  async create(@Body() data: CreateEmployeeDto) {
-    return this.employeeService.create(data);
+  async create(@Body() data: CreateEmployeeDto, @Req() request: any) {
+    return this.employeeService.create({ ...data, tenantId: request.tenantId });
   }
 
   @Get()
-  @ApiOperation({ summary: 'List employees for a tenant' })
-  async findAll(@Query('tenantId') tenantId?: string, @Query('activeOnly') activeOnly?: string) {
-    if (!tenantId) throw new Error('tenantId query parameter is required');
-    return this.employeeService.findByTenant(tenantId, activeOnly === 'true');
+  @RequirePermission('tenancy.users.manage')
+  @ApiOperation({ summary: 'List employees for the caller\'s tenant' })
+  async findAll(@Req() request: any, @Query('activeOnly') activeOnly?: string) {
+    return this.employeeService.findByTenant(request.tenantId, activeOnly === 'true');
   }
 
   @Get(':id')
+  @RequirePermission('tenancy.users.manage')
   @ApiOperation({ summary: 'Get employee by ID' })
-  async findById(@Param('id') id: string) {
-    return this.employeeService.findById(id);
+  @ApiResponse({ status: 404, description: 'Employee not found (or does not belong to the caller\'s tenant)' })
+  async findById(@Param('id') id: string, @Req() request: any) {
+    return this.employeeService.findById(id, request.tenantId);
   }
 
   @Put(':id')
+  @RequirePermission('tenancy.users.manage')
   @ApiOperation({ summary: 'Update employee' })
-  async update(@Param('id') id: string, @Body() data: UpdateEmployeeDto) {
-    return this.employeeService.update(id, data);
+  async update(@Param('id') id: string, @Body() data: UpdateEmployeeDto, @Req() request: any) {
+    return this.employeeService.update(id, data, request.tenantId);
   }
 
   @Delete(':id')
+  @RequirePermission('tenancy.users.manage')
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({ summary: 'Deactivate employee' })
-  async delete(@Param('id') id: string) {
-    await this.employeeService.delete(id);
+  async delete(@Param('id') id: string, @Req() request: any) {
+    await this.employeeService.delete(id, request.tenantId);
   }
 
   @Post(':id/roles')
+  @RequirePermission('tenancy.users.manage')
   @ApiOperation({ summary: 'Assign a role to an employee' })
-  async assignRole(@Param('id') id: string, @Body() body: AssignRoleDto) {
-    await this.employeeService.assignRole(id, body.roleId);
+  async assignRole(@Param('id') id: string, @Body() body: AssignRoleDto, @Req() request: any) {
+    await this.employeeService.assignRole(id, body.roleId, request.tenantId);
     return { assigned: true };
   }
 
   @Delete(':id/roles/:roleId')
+  @RequirePermission('tenancy.users.manage')
   @ApiOperation({ summary: 'Revoke a role from an employee' })
-  async revokeRole(@Param('id') id: string, @Param('roleId') roleId: string) {
-    await this.employeeService.revokeRole(id, roleId);
+  async revokeRole(@Param('id') id: string, @Param('roleId') roleId: string, @Req() request: any) {
+    await this.employeeService.revokeRole(id, roleId, request.tenantId);
     return { revoked: true };
   }
 
   @Get(':id/roles')
+  @RequirePermission('tenancy.users.manage')
   @ApiOperation({ summary: 'List roles for an employee' })
-  async getRoles(@Param('id') id: string) {
-    return this.employeeService.getRoles(id);
+  async getRoles(@Param('id') id: string, @Req() request: any) {
+    return this.employeeService.getRoles(id, request.tenantId);
   }
 
   @Post('verify-pin')

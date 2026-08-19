@@ -23,8 +23,18 @@ export class RoleService {
     return role;
   }
 
-  async findById(id: string) {
-    const [role] = await this.db.select().from(schema.roles).where(eq(schema.roles.id, id)).limit(1);
+  /**
+   * `tenantId`, kad je prosleđen, ograničava lookup na uloge TOG tenanta —
+   * sprečava zaposlenog jednog tenanta da po pogađanom/poznatom ID-u čita
+   * (ili preko `update`/`delete`/`assignPermission`/`revokePermission` menja)
+   * ulogu drugog tenanta. NotFoundException (ne ForbiddenException) na
+   * cross-tenant promašaj — ne otkriva pozivaocu ni da resurs postoji.
+   */
+  async findById(id: string, tenantId?: string) {
+    const predicates = [eq(schema.roles.id, id)];
+    if (tenantId) predicates.push(eq(schema.roles.tenantId, tenantId));
+    const [role] = await this.db.select().from(schema.roles).where(and(...predicates)).limit(1);
+    if (!role) throw new NotFoundException('Role not found');
     return role;
   }
 
@@ -32,23 +42,28 @@ export class RoleService {
     return this.db.select().from(schema.roles).where(eq(schema.roles.tenantId, tenantId)).orderBy(desc(schema.roles.createdAt));
   }
 
-  async update(id: string, data: Partial<{ name: string; description: string; permissions: Record<string, unknown> }>) {
+  async update(id: string, data: Partial<{ name: string; description: string; permissions: Record<string, unknown> }>, tenantId?: string) {
+    const predicates = [eq(schema.roles.id, id)];
+    if (tenantId) predicates.push(eq(schema.roles.tenantId, tenantId));
     const [role] = await this.db
       .update(schema.roles)
       .set({ ...data, updatedAt: new Date() })
-      .where(eq(schema.roles.id, id))
+      .where(and(...predicates))
       .returning();
+    if (!role) throw new NotFoundException('Role not found');
     return role;
   }
 
-  async delete(id: string) {
-    const role = await this.findById(id);
-    if (!role) throw new NotFoundException('Role not found');
+  async delete(id: string, tenantId?: string) {
+    const role = await this.findById(id, tenantId);
     if (role.isSystem) throw new Error('Cannot delete system role');
-    await this.db.delete(schema.roles).where(eq(schema.roles.id, id));
+    const predicates = [eq(schema.roles.id, id)];
+    if (tenantId) predicates.push(eq(schema.roles.tenantId, tenantId));
+    await this.db.delete(schema.roles).where(and(...predicates));
   }
 
-  async assignPermission(roleId: string, permissionKey: string) {
+  async assignPermission(roleId: string, permissionKey: string, tenantId?: string) {
+    await this.findById(roleId, tenantId);
     await this.db.insert(schema.rolePermissions).values({
       roleId,
       permissionKey,
@@ -56,7 +71,8 @@ export class RoleService {
     }).onConflictDoNothing({ target: [schema.rolePermissions.roleId, schema.rolePermissions.permissionKey] });
   }
 
-  async revokePermission(roleId: string, permissionKey: string) {
+  async revokePermission(roleId: string, permissionKey: string, tenantId?: string) {
+    await this.findById(roleId, tenantId);
     await this.db
       .delete(schema.rolePermissions)
       .where(and(eq(schema.rolePermissions.roleId, roleId), eq(schema.rolePermissions.permissionKey, permissionKey)));

@@ -59,7 +59,7 @@ export class AuthController {
   @Get('me')
   @ApiOperation({ summary: 'Current authenticated employee + effective permissions' })
   async me(@Req() request: any) {
-    const employee = await this.employeeService.findById(request.employeeId);
+    const employee = await this.employeeService.findById(request.employeeId, request.tenantId);
     const permissions = await this.rbacService.getEffectivePermissions(request.tenantId, request.employeeId);
     return {
       id: employee.id,

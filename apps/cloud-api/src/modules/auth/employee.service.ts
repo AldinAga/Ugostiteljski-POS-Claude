@@ -1,4 +1,4 @@
-import { Injectable, Inject } from '@nestjs/common';
+import { Injectable, Inject, NotFoundException } from '@nestjs/common';
 import * as schema from '../../database/schema';
 import { eq, and, desc } from 'drizzle-orm';
 import * as crypto from 'node:crypto';
@@ -36,9 +36,24 @@ export class EmployeeService {
     return employee;
   }
 
-  async findById(id: string) {
-    const [employee] = await this.db.select().from(schema.employees).where(eq(schema.employees.id, id)).limit(1);
+  /**
+   * `tenantId`, kad je prosleđen, ograničava lookup na zaposlene TOG tenanta —
+   * sprečava zaposlenog jednog tenanta da po pogađanom/poznatom ID-u čita
+   * (ili preko `update`/`delete`/`assignRole`/`revokeRole`/`getRoles` menja)
+   * zaposlenog drugog tenanta. NotFoundException (ne ForbiddenException) na
+   * cross-tenant promašaj — ne otkriva pozivaocu ni da resurs postoji.
+   */
+  async findById(id: string, tenantId?: string) {
+    const predicates = [eq(schema.employees.id, id)];
+    if (tenantId) predicates.push(eq(schema.employees.tenantId, tenantId));
+    const [employee] = await this.db.select().from(schema.employees).where(and(...predicates)).limit(1);
+    if (!employee) throw new NotFoundException('Employee not found');
     return employee;
+  }
+
+  /** Interno: proverava da zaposleni pripada tenantu, bez izlaganja punog objekta. */
+  private async ensureEmployee(id: string, tenantId?: string) {
+    return this.findById(id, tenantId);
   }
 
   async findByTenant(tenantId: string, activeOnly = false) {
@@ -57,20 +72,31 @@ export class EmployeeService {
     return employee;
   }
 
-  async update(id: string, data: Partial<{ email: string; firstName: string; lastName: string; phone: string; isActive: boolean; locationId: string }>) {
+  async update(id: string, data: Partial<{ email: string; firstName: string; lastName: string; phone: string; isActive: boolean; locationId: string }>, tenantId?: string) {
+    const predicates = [eq(schema.employees.id, id)];
+    if (tenantId) predicates.push(eq(schema.employees.tenantId, tenantId));
     const [employee] = await this.db
       .update(schema.employees)
       .set({ ...data, updatedAt: new Date() })
-      .where(eq(schema.employees.id, id))
+      .where(and(...predicates))
       .returning();
+    if (!employee) throw new NotFoundException('Employee not found');
     return employee;
   }
 
-  async delete(id: string) {
-    await this.db.update(schema.employees).set({ isActive: false, updatedAt: new Date() }).where(eq(schema.employees.id, id));
+  async delete(id: string, tenantId?: string) {
+    const predicates = [eq(schema.employees.id, id)];
+    if (tenantId) predicates.push(eq(schema.employees.tenantId, tenantId));
+    const updated = await this.db
+      .update(schema.employees)
+      .set({ isActive: false, updatedAt: new Date() })
+      .where(and(...predicates))
+      .returning({ id: schema.employees.id });
+    if (!updated.length) throw new NotFoundException('Employee not found');
   }
 
-  async assignRole(employeeId: string, roleId: string) {
+  async assignRole(employeeId: string, roleId: string, tenantId?: string) {
+    await this.ensureEmployee(employeeId, tenantId);
     await this.db.insert(schema.employeeRoles).values({
       employeeId,
       roleId,
@@ -78,13 +104,15 @@ export class EmployeeService {
     }).onConflictDoNothing({ target: [schema.employeeRoles.employeeId, schema.employeeRoles.roleId] });
   }
 
-  async revokeRole(employeeId: string, roleId: string) {
+  async revokeRole(employeeId: string, roleId: string, tenantId?: string) {
+    await this.ensureEmployee(employeeId, tenantId);
     await this.db
       .delete(schema.employeeRoles)
       .where(and(eq(schema.employeeRoles.employeeId, employeeId), eq(schema.employeeRoles.roleId, roleId)));
   }
 
-  async getRoles(employeeId: string) {
+  async getRoles(employeeId: string, tenantId?: string) {
+    await this.ensureEmployee(employeeId, tenantId);
     const rows = await this.db
       .select({ roleId: schema.employeeRoles.roleId, roleName: schema.roles.name, isSystem: schema.roles.isSystem })
       .from(schema.employeeRoles)
