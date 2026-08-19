@@ -45,8 +45,8 @@ export class CentralAuthController {
   // bearer token is still required, this is not an unauthenticated endpoint.
   @SkipAuth()
   @UseGuards(CentralAuthGuard)
-  async setupMfa(@CentralAdminId() centralAdminId: string) {
-    return this.centralAuthService.setupMfa(centralAdminId);
+  async setupMfa(@CentralAdminId() centralAdminId: string, @Body() body: { code?: string }) {
+    return this.centralAuthService.setupMfa(centralAdminId, body?.code);
   }
 
   @Post('mfa/confirm')

@@ -105,11 +105,29 @@ export class CentralAuthService {
    * during setup can't lock anyone out), and returns the secret + an
    * otpauth:// URI for the frontend to render as a QR code. Calling this
    * again before confirm() simply overwrites the pending secret.
+   *
+   * If MFA is ALREADY enabled, a valid `currentCode` is required before the
+   * secret can be replaced — otherwise mere possession of a still-valid
+   * access token (e.g. a leaked/stolen short-lived token) would be enough to
+   * silently plant an attacker-controlled MFA secret on an already-protected
+   * account, with mfaEnabled staying true the whole time so the legitimate
+   * owner has no visible sign anything changed until their authenticator app
+   * stops working. This mirrors disableMfa's existing code requirement.
    */
-  async setupMfa(centralAdminId: string): Promise<{ secret: string; otpauthUri: string }> {
+  async setupMfa(centralAdminId: string, currentCode?: string): Promise<{ secret: string; otpauthUri: string }> {
     const user = await this.findUserById(centralAdminId);
     if (!user) {
       throw new UnauthorizedException('Unknown central admin account');
+    }
+
+    if (user.mfaEnabled) {
+      if (!currentCode || !user.mfaSecret) {
+        throw new UnauthorizedException('Current MFA code is required to replace an active MFA secret');
+      }
+      const existingSecret = this.mfaEncryption.decrypt(user.mfaSecret);
+      if (!this.totp.verify(currentCode, existingSecret)) {
+        throw new UnauthorizedException('Invalid MFA code');
+      }
     }
 
     const secret = this.totp.generateSecret();
@@ -208,12 +226,21 @@ export class CentralAuthService {
     return user;
   }
 
+  /**
+   * Filters on isActive so a deactivated admin's still-valid (unexpired)
+   * access token can't keep working for MFA setup/confirm/disable — mirrors
+   * findActiveUserByEmail's isActive check used by login(). Every current
+   * caller (setupMfa/confirmMfa/disableMfa/verifyMfaLogin) wants an active
+   * user only; there is no legitimate case for looking up a deactivated
+   * admin through this method.
+   */
   private async findUserById(id: string): Promise<any | null> {
     const [user] = await this.db
       .select()
       .from(centralAdminUsers)
       .where(eq(centralAdminUsers.id, id))
       .limit(1);
-    return user ?? null;
+    if (!user || !user.isActive) return null;
+    return user;
   }
 }

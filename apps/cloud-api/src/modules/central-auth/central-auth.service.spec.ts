@@ -66,6 +66,17 @@ describe('CentralAuthService — MFA', () => {
   });
 
   describe('setup -> confirm -> enabled flow', () => {
+    it('rejects setupMfa/confirmMfa/disableMfa for a deactivated account even with a still-valid centralAdminId', async () => {
+      db.select.mockReturnValueOnce(chain([{ ...baseUser, isActive: false }]));
+      await expect(service.setupMfa('admin-1')).rejects.toBeInstanceOf(UnauthorizedException);
+
+      db.select.mockReturnValueOnce(chain([{ ...baseUser, isActive: false, mfaSecret: 'irrelevant' }]));
+      await expect(service.confirmMfa('admin-1', '123456')).rejects.toBeInstanceOf(BadRequestException);
+
+      db.select.mockReturnValueOnce(chain([{ ...baseUser, isActive: false, mfaEnabled: true, mfaSecret: 'irrelevant' }]));
+      await expect(service.disableMfa('admin-1', '123456')).rejects.toBeInstanceOf(BadRequestException);
+    });
+
     it('setupMfa generates and persists a pending secret without enabling MFA', async () => {
       db.select.mockReturnValueOnce(chain([{ ...baseUser }]));
       const setSpy = jest.fn((_fields: Record<string, any>) => chain(undefined));
@@ -110,6 +121,38 @@ describe('CentralAuthService — MFA', () => {
     it('confirmMfa without a prior setupMfa call is rejected', async () => {
       db.select.mockReturnValueOnce(chain([{ ...baseUser, mfaSecret: null }]));
       await expect(service.confirmMfa('admin-1', '123456')).rejects.toBeInstanceOf(BadRequestException);
+    });
+
+    it('setupMfa on an account with MFA already enabled requires the CURRENT code and rejects without one', async () => {
+      const existingSecret = totp.generateSecret();
+      const encrypted = mfaEncryption.encrypt(existingSecret);
+      db.select.mockReturnValueOnce(chain([{ ...baseUser, mfaEnabled: true, mfaSecret: encrypted }]));
+
+      await expect(service.setupMfa('admin-1')).rejects.toBeInstanceOf(UnauthorizedException);
+      expect(db.update).not.toHaveBeenCalled();
+    });
+
+    it('setupMfa on an account with MFA already enabled rejects a WRONG current code without overwriting the secret', async () => {
+      const existingSecret = totp.generateSecret();
+      const encrypted = mfaEncryption.encrypt(existingSecret);
+      db.select.mockReturnValueOnce(chain([{ ...baseUser, mfaEnabled: true, mfaSecret: encrypted }]));
+
+      await expect(service.setupMfa('admin-1', '000000')).rejects.toBeInstanceOf(UnauthorizedException);
+      expect(db.update).not.toHaveBeenCalled();
+    });
+
+    it('setupMfa on an account with MFA already enabled succeeds and rotates the secret given the CURRENT valid code', async () => {
+      const existingSecret = totp.generateSecret();
+      const encrypted = mfaEncryption.encrypt(existingSecret);
+      db.select.mockReturnValueOnce(chain([{ ...baseUser, mfaEnabled: true, mfaSecret: encrypted }]));
+      const setSpy = jest.fn(() => chain(undefined));
+      db.update.mockReturnValueOnce({ set: setSpy });
+
+      const currentCode = authenticator.generate(existingSecret);
+      const result = await service.setupMfa('admin-1', currentCode);
+
+      expect(result.secret).not.toBe(existingSecret);
+      expect(setSpy).toHaveBeenCalledWith(expect.objectContaining({ mfaSecret: expect.any(String) }));
     });
 
     it('a full login now requires the MFA step, and the pending token cannot be used as a real access token', async () => {

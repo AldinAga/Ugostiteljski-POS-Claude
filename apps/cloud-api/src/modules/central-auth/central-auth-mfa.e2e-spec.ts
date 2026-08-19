@@ -350,11 +350,39 @@ describe('Central-admin MFA — e2e (real app + in-memory store)', () => {
     expect(verifyRes.status).toBe(201);
     expect(typeof verifyRes.body.token).toBe('string');
 
-    // And the resulting token DOES work against a real guarded route.
-    const worksNow = await httpCall(app, 'POST', `${BASE}/mfa/setup`, {}, {
+    // And the resulting token DOES work against a real guarded route. mfa/setup on an
+    // already-enabled account now requires the CURRENT code (see setupMfa's doc comment —
+    // otherwise a leaked/stolen access token alone could silently replace the MFA secret),
+    // so this also doubles as a check that the current code is still accepted post-verify.
+    const worksNow = await httpCall(app, 'POST', `${BASE}/mfa/setup`, { code: authenticator.generate(secret) }, {
       Authorization: `Bearer ${verifyRes.body.token}`,
     });
     expect(worksNow.status).toBe(201);
+  });
+
+  it('mfa/setup on an already-enabled account requires the current code and rejects a bearer token alone', async () => {
+    const loginRes = await httpCall(app, 'POST', `${BASE}/login`, { email: ADMIN_EMAIL, password: ADMIN_PASSWORD });
+    const bearer = { Authorization: `Bearer ${loginRes.body.token}` };
+    const setupRes = await httpCall(app, 'POST', `${BASE}/mfa/setup`, {}, bearer);
+    const secret = setupRes.body.secret;
+    await httpCall(app, 'POST', `${BASE}/mfa/confirm`, { code: authenticator.generate(secret) }, bearer);
+
+    // A fresh normal (non-MFA-gated) login no longer exists once MFA is enabled, but the
+    // account's OWN already-issued token before enabling still authenticates fine — what
+    // must fail now is calling mfa/setup again with no code, or the wrong code.
+    const noCode = await httpCall(app, 'POST', `${BASE}/mfa/setup`, {}, bearer);
+    expect(noCode.status).toBe(401);
+
+    const wrongCode = await httpCall(app, 'POST', `${BASE}/mfa/setup`, { code: '000000' }, bearer);
+    expect(wrongCode.status).toBe(401);
+
+    // The rejected (no-code / wrong-code) attempts must not have overwritten the stored
+    // secret — only a call with the correct current code rotates it.
+    const rowBeforeGoodCall = store._table(schema.centralAdminUsers).find((u: Row) => u.id === ADMIN_ID).mfaSecret;
+    const goodCode = await httpCall(app, 'POST', `${BASE}/mfa/setup`, { code: authenticator.generate(secret) }, bearer);
+    expect(goodCode.status).toBe(201);
+    const rowAfterGoodCall = store._table(schema.centralAdminUsers).find((u: Row) => u.id === ADMIN_ID).mfaSecret;
+    expect(rowAfterGoodCall).not.toBe(rowBeforeGoodCall);
   });
 
   it('disable requires the current TOTP code, not just a bearer token', async () => {

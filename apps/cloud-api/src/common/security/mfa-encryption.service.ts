@@ -28,10 +28,10 @@ import * as crypto from 'node:crypto';
  *
  * Key source: CENTRAL_MFA_ENCRYPTION_KEY, expected as 32 raw bytes encoded
  * as a 64-char hex string (openssl rand -hex 32). Falls back to a fixed
- * dev-only key when unset, mirroring the existing CENTRAL_JWT_SECRET /
- * JwtModule.register(...) dev-fallback pattern in central-auth.module.ts —
- * so local dev / CI never breaks, but production MUST set this explicitly
- * (a fixed fallback key in prod would defeat the whole point).
+ * dev-only key when unset in development/test/staging (APP_ENV != 'production'),
+ * so local dev / CI never breaks — but throws at construction time if unset
+ * with APP_ENV=production, since a fixed, source-visible fallback key in
+ * production would defeat MFA secret encryption entirely.
  *
  * Stored format: "<hex iv (12 bytes)>:<hex authTag (16 bytes)>:<hex ciphertext>"
  * — colon-separated hex segments, matching the legacy PBKDF2 password format
@@ -46,6 +46,15 @@ export class MfaEncryptionService {
   private readonly key: Buffer;
 
   constructor() {
+    if (!process.env.CENTRAL_MFA_ENCRYPTION_KEY && process.env.APP_ENV === 'production') {
+      // Fail closed in production: unlike dev/test/staging, there is no acceptable fallback
+      // here — the dev key is checked into source control, so encrypting real central-admin
+      // TOTP secrets with it would be equivalent to not encrypting them at all.
+      throw new Error(
+        'CENTRAL_MFA_ENCRYPTION_KEY must be set in production (APP_ENV=production) — refusing to ' +
+          'start with the source-visible dev fallback key, which would defeat MFA secret encryption entirely.',
+      );
+    }
     const hex = process.env.CENTRAL_MFA_ENCRYPTION_KEY ?? MfaEncryptionService.DEV_FALLBACK_KEY_HEX;
     const buf = Buffer.from(hex, 'hex');
     if (buf.length !== 32) {
