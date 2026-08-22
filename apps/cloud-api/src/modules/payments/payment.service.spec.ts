@@ -59,6 +59,9 @@ describe('PaymentService', () => {
           }),
         }),
       })),
+      query: {
+        locations: { findFirst: jest.fn().mockResolvedValue({ id: 'l1', tenantId: 't1' }) },
+      },
       // capturePayment wraps its writes in a transaction — for these
       // sequentially-mocked tests, run the callback against the same mock
       // `db` so the existing insert/update/select expectations still apply
@@ -395,6 +398,25 @@ describe('PaymentService', () => {
       expect(db.insert).toHaveBeenCalledTimes(1); // samo cashSessions
       expect(db.select).not.toHaveBeenCalled();
     });
+
+    it('baca BadRequestException kada lokacija ne pripada tenantu (defense-in-depth)', async () => {
+      // Simuliraj da baza ne vrati lokaciju za datog tenanta
+      db.query.locations.findFirst.mockResolvedValueOnce(null);
+
+      await expect(
+        service.openCashSession({ tenantId: 't1', locationId: 'l1' }),
+      ).rejects.toBeInstanceOf(BadRequestException);
+    });
+
+    it('radi kada lokacija pripada tenantu', async () => {
+      // Default mock već vraća { id: 'l1', tenantId: 't1' } — validacija prolazi
+      const session = { id: 'cs-1', status: 'open', openingFloatMinor: 0 };
+      db.insert.mockReturnValueOnce(makeInsertReturning([session]));
+
+      const result = await service.openCashSession({ tenantId: 't1', locationId: 'l1' });
+
+      expect(result).toBe(session);
+    });
   });
 
   describe('closeCashSession / reconcileCashSession', () => {
@@ -700,6 +722,22 @@ function createTransactionalStore() {
       }),
     }),
 
+    // Drizzle's relational-query API, used by assertLocationBelongsToTenant's
+    // reference-integrity check. The `where` callback is invoked with the real
+    // drizzle column objects and real `and`/`eq`, so the resulting condition
+    // runs through the same collectConstraints/matchRow machinery as `.where()`
+    // above — a genuine tenant-scoped lookup against seeded rows, not a stub
+    // that always says yes.
+    query: {
+      locations: {
+        findFirst: async ({ where }: { where: (fields: any, ops: any) => any }) => {
+          const { and: drizzleAnd, eq: drizzleEq } = require('drizzle-orm');
+          const cond = where(schema.locations, { and: drizzleAnd, eq: drizzleEq });
+          return matching(schema.locations, cond)[0];
+        },
+      },
+    },
+
     // Real snapshot/restore semantics: writes made by `cb` land directly in
     // `data` (so reads within the same transaction see them, like a real
     // Postgres tx), but if `cb` throws, `data` is fully restored to exactly
@@ -742,6 +780,7 @@ describe('PaymentService.capturePayment transactionality', () => {
         tableId: null,
       },
     ]);
+    store._seed(schema.locations, [{ id: 'l1', tenantId: 't1' }]);
     store._seed(schema.payments, []);
     store._seed(schema.paymentAllocations, []);
 
@@ -791,6 +830,8 @@ describe('PaymentService.capturePayment idempotency (offline sync)', () => {
         tableId: null,
       },
     ]);
+    // capturePayment asserts the location belongs to the tenant before writing.
+    store._seed(schema.locations, [{ id: 'l1', tenantId: 't1' }]);
     store._seed(schema.payments, []);
     store._seed(schema.paymentAllocations, []);
   }
@@ -914,5 +955,121 @@ describe('PaymentService.capturePayment idempotency (offline sync)', () => {
     const [order] = store._table(schema.orders);
     expect(order.paidMinor).toBe(3500);
     expect(store._table(schema.payments)).toHaveLength(2);
+  });
+});
+
+/**
+ * Covers the Phase 6 `cash` notification producer wired into
+ * PaymentService.closeCashSession (catalog entry
+ * `cash.difference_above_limit` in DEFAULT_RULE_CATALOG).
+ *
+ * NOTE ON "the limit": there is no hardcoded variance threshold in the service
+ * — see raiseCashDifferenceEvent's doc comment. The limit lives in the rule's
+ * tenant-editable `conditions` (evaluated by
+ * NotificationRuleEngineService.matchesConditions against this payload), so
+ * these tests assert the producer emits the raw numbers the condition needs
+ * (`varianceMinor` / `absVarianceMinor`), not that it applies a threshold.
+ *
+ * There is deliberately no `recovered: true` case: a cash session closes
+ * exactly once and the variance it closed with is immutable, so the condition
+ * instance can never clear.
+ */
+describe('PaymentService.closeCashSession — cash notification producer (Phase 6)', () => {
+  let db: any;
+  let notifications: { raiseEvent: jest.Mock };
+  let service: PaymentService;
+
+  const SESSION = { id: 'cs-1', status: 'open', openingFloatMinor: 1000, tenantId: 't1', locationId: 'loc-1' };
+
+  /** Queues the three selects closeCashSession issues, the movement insert, and the update. */
+  function primeClose(cashMovements: Row[], closedRow: Row) {
+    db.select.mockReturnValueOnce(makeSelectLimit([SESSION])); // ensureCashSession
+    db.select.mockReturnValueOnce(makeSelectWhere(cashMovements)); // expectedCash
+    db.select.mockReturnValueOnce(makeSelectLimit([SESSION])); // createCashMovement → ensureCashSession
+    db.insert.mockReturnValueOnce(makeInsertReturning([{ id: 'mv-1', type: 'close_count' }]));
+    db.update.mockReturnValueOnce(makeUpdateReturning([closedRow]));
+  }
+
+  beforeEach(() => {
+    db = {
+      insert: jest.fn(),
+      update: jest.fn(),
+      select: jest.fn(),
+      transaction: jest.fn((cb: any) => cb(db)),
+    };
+    notifications = { raiseEvent: jest.fn().mockResolvedValue({ evaluation: {}, deliveries: [] }) };
+    service = new PaymentService(db, notifications as any);
+  });
+
+  it('raises cash.difference_above_limit with the real variance and the {eventType}:{entityId} dedupKey when the count does not match', async () => {
+    // expected = 1000 (open_float) + 500 (sale) = 1500; counted 1200 => variance -300
+    primeClose(
+      [{ type: 'open_float', amountMinor: 1000 }, { type: 'sale', amountMinor: 500 }],
+      { ...SESSION, status: 'closed', expectedCashMinor: 1500, varianceMinor: -300 },
+    );
+
+    await service.closeCashSession('cs-1', { closingCountMinor: 1200 }, 't1');
+
+    expect(notifications.raiseEvent).toHaveBeenCalledTimes(1);
+    expect(notifications.raiseEvent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        tenantId: 't1',
+        eventType: 'cash.difference_above_limit',
+        dedupKey: 'cash.difference_above_limit:cs-1',
+        locationId: 'loc-1',
+        payload: expect.objectContaining({
+          cashSessionId: 'cs-1',
+          varianceMinor: -300,
+          absVarianceMinor: 300,
+          expectedCashMinor: 1500,
+          closingCountMinor: 1200,
+        }),
+      }),
+    );
+  });
+
+  it('raises nothing when the count matches exactly (variance 0 is definitionally not a difference)', async () => {
+    primeClose(
+      [{ type: 'open_float', amountMinor: 1000 }, { type: 'sale', amountMinor: 500 }],
+      { ...SESSION, status: 'closed', expectedCashMinor: 1500, varianceMinor: 0 },
+    );
+
+    await service.closeCashSession('cs-1', { closingCountMinor: 1500 }, 't1');
+
+    expect(notifications.raiseEvent).not.toHaveBeenCalled();
+  });
+
+  it('raises a positive-variance (overage) event too, not just shortages', async () => {
+    primeClose(
+      [{ type: 'open_float', amountMinor: 1000 }],
+      { ...SESSION, status: 'closed', expectedCashMinor: 1000, varianceMinor: 250 },
+    );
+
+    await service.closeCashSession('cs-1', { closingCountMinor: 1250 }, 't1');
+
+    expect(notifications.raiseEvent.mock.calls[0][0].payload).toMatchObject({
+      varianceMinor: 250,
+      absVarianceMinor: 250,
+    });
+  });
+
+  it('does not let a notification-pipeline failure break the close that already committed', async () => {
+    primeClose(
+      [{ type: 'open_float', amountMinor: 1000 }],
+      { ...SESSION, status: 'closed', expectedCashMinor: 1000, varianceMinor: -300 },
+    );
+    notifications.raiseEvent.mockRejectedValueOnce(new Error('queue down'));
+
+    await expect(service.closeCashSession('cs-1', { closingCountMinor: 700 }, 't1')).resolves.toBeDefined();
+  });
+
+  it('is a silent no-op when no NotificationsService is injected (raw `new PaymentService(db)`)', async () => {
+    const bare = new PaymentService(db);
+    primeClose(
+      [{ type: 'open_float', amountMinor: 1000 }],
+      { ...SESSION, status: 'closed', expectedCashMinor: 1000, varianceMinor: -300 },
+    );
+
+    await expect(bare.closeCashSession('cs-1', { closingCountMinor: 700 }, 't1')).resolves.toBeDefined();
   });
 });

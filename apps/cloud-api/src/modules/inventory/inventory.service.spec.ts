@@ -559,6 +559,137 @@ describe('InventoryService', () => {
     });
   });
 
+  describe('Procurement notifications (Phase 6 producer)', () => {
+    const TENANT = 'tenant-123';
+    const PO = 'po-123';
+    const WAREHOUSE = 'warehouse-123';
+    const LOCATION = 'location-123';
+
+    const ORDER_ROW = {
+      id: PO,
+      tenantId: TENANT,
+      locationId: LOCATION,
+      warehouseId: WAREHOUSE,
+      supplierId: 'supplier-123',
+      orderNumber: 42,
+      expectedDeliveryDate: null,
+    };
+
+    describe('submitPurchaseOrder', () => {
+      it('fires procurement.po_awaiting_receipt on the draft -> submitted crossing with the {eventType}:{entityId} dedupKey', async () => {
+        mockDb.__queryResult = [{ status: 'draft' }]; // prior-status read
+        mockDb.returning.mockResolvedValueOnce([{ ...ORDER_ROW, status: 'submitted' }]);
+
+        await service['submitPurchaseOrder'](PO, TENANT);
+
+        expect(mockNotifications.raiseEvent).toHaveBeenCalledTimes(1);
+        expect(mockNotifications.raiseEvent).toHaveBeenCalledWith(
+          expect.objectContaining({
+            tenantId: TENANT,
+            eventType: 'procurement.po_awaiting_receipt',
+            dedupKey: `procurement.po_awaiting_receipt:${PO}`,
+            locationId: LOCATION,
+            payload: expect.objectContaining({
+              purchaseOrderId: PO,
+              orderNumber: 42,
+              supplierId: 'supplier-123',
+              warehouseId: WAREHOUSE,
+            }),
+          }),
+        );
+      });
+
+      it('does NOT re-fire when an already-submitted order is submitted again (not a new crossing)', async () => {
+        mockDb.__queryResult = [{ status: 'submitted' }];
+        mockDb.returning.mockResolvedValueOnce([{ ...ORDER_ROW, status: 'submitted' }]);
+
+        await service['submitPurchaseOrder'](PO, TENANT);
+
+        expect(mockNotifications.raiseEvent).not.toHaveBeenCalled();
+      });
+
+      it('does not let a notification-pipeline failure break the submit that already committed', async () => {
+        mockDb.__queryResult = [{ status: 'draft' }];
+        mockDb.returning.mockResolvedValueOnce([{ ...ORDER_ROW, status: 'submitted' }]);
+        mockNotifications.raiseEvent.mockRejectedValueOnce(new Error('queue down'));
+
+        await expect(service['submitPurchaseOrder'](PO, TENANT)).resolves.toBeDefined();
+      });
+    });
+
+    describe('receivePurchaseOrder', () => {
+      // receivePurchaseOrder reads (in order, all off the shared thenable
+      // chain): the order row, the PO lines, then the PO lines again after the
+      // per-line receivedQuantity updates. `mockDb.__queryResult` is static per
+      // test, so lines are shaped to already reflect the post-update state and
+      // the order row is supplied via a one-shot `then` override below.
+      function primeReceive(lines: any[]) {
+        const queue: any[][] = [[{ ...ORDER_ROW, status: 'submitted' }], lines, lines];
+        mockDb.then = (onFulfilled: any, onRejected: any) =>
+          Promise.resolve(queue.shift() ?? lines).then(onFulfilled, onRejected);
+      }
+
+      it('fires procurement.partial_receipt (and does NOT recover po_awaiting_receipt) when the order is only partially received', async () => {
+        primeReceive([
+          { id: 'line-1', inventoryProductId: null, quantity: '10', receivedQuantity: '4', unitCostMinor: 100 },
+          { id: 'line-2', inventoryProductId: null, quantity: '5', receivedQuantity: '5', unitCostMinor: 100 },
+        ]);
+        mockDb.returning.mockResolvedValue([{ ...ORDER_ROW, status: 'partially_received' }]);
+
+        await service['receivePurchaseOrder'](PO, TENANT, { warehouseId: WAREHOUSE, receivedByLine: { 'line-1': 4 } });
+
+        const calls = mockNotifications.raiseEvent.mock.calls.map((c: any[]) => c[0]);
+        expect(calls).toHaveLength(1);
+        expect(calls[0]).toMatchObject({
+          tenantId: TENANT,
+          eventType: 'procurement.partial_receipt',
+          dedupKey: `procurement.partial_receipt:${PO}`,
+          locationId: LOCATION,
+        });
+        expect(calls[0].recovered).toBeUndefined();
+        expect(calls[0].payload).toMatchObject({ purchaseOrderId: PO, lineCount: 2, receivedLineCount: 1 });
+      });
+
+      it('fires procurement.receipt_completed AND recovers both po_awaiting_receipt and partial_receipt on the SAME dedupKeys when fully received', async () => {
+        primeReceive([
+          { id: 'line-1', inventoryProductId: null, quantity: '10', receivedQuantity: '10', unitCostMinor: 100 },
+          { id: 'line-2', inventoryProductId: null, quantity: '5', receivedQuantity: '5', unitCostMinor: 100 },
+        ]);
+        mockDb.returning.mockResolvedValue([{ ...ORDER_ROW, status: 'received' }]);
+
+        await service['receivePurchaseOrder'](PO, TENANT, { warehouseId: WAREHOUSE, receivedByLine: { 'line-1': 6 } });
+
+        const calls = mockNotifications.raiseEvent.mock.calls.map((c: any[]) => c[0]);
+        expect(calls.map((e: any) => e.eventType)).toEqual([
+          'procurement.receipt_completed',
+          'procurement.po_awaiting_receipt',
+          'procurement.partial_receipt',
+        ]);
+
+        expect(calls[0]).toMatchObject({
+          dedupKey: `procurement.receipt_completed:${PO}`,
+          payload: expect.objectContaining({ lineCount: 2, receivedLineCount: 2 }),
+        });
+        expect(calls[0].recovered).toBeUndefined();
+
+        // Recoveries MUST reuse the dedupKeys the original alerts were raised
+        // under, otherwise §28 can't pair them back.
+        expect(calls[1]).toMatchObject({ dedupKey: `procurement.po_awaiting_receipt:${PO}`, recovered: true });
+        expect(calls[2]).toMatchObject({ dedupKey: `procurement.partial_receipt:${PO}`, recovered: true });
+      });
+
+      it('does not let a notification-pipeline failure break the receipt that already committed', async () => {
+        primeReceive([{ id: 'line-1', inventoryProductId: null, quantity: '10', receivedQuantity: '4', unitCostMinor: 100 }]);
+        mockDb.returning.mockResolvedValue([{ ...ORDER_ROW, status: 'partially_received' }]);
+        mockNotifications.raiseEvent.mockRejectedValueOnce(new Error('queue down'));
+
+        await expect(
+          service['receivePurchaseOrder'](PO, TENANT, { warehouseId: WAREHOUSE, receivedByLine: { 'line-1': 4 } }),
+        ).resolves.toBeDefined();
+      });
+    });
+  });
+
   describe('Upsert Product Ingredients', () => {
     it('should upsert product ingredients', async () => {
       const upsertData = {

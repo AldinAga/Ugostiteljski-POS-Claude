@@ -45,8 +45,11 @@ export class PaymentController {
   @Idempotent('payment.capture')
   @ApiOperation({ summary: 'Evidentiraj plaćanje (capture)' })
   @ApiResponse({ status: 201, description: 'Plaćanje je evidentirano' })
-  async capturePayment(@Body() data: CapturePaymentDto) {
-    return this.paymentService.capturePayment(data);
+  async capturePayment(@Body() data: CapturePaymentDto, @Req() request: any) {
+    // CRITICAL: Override body tenantId with authenticated tenantId from TenancyGuard
+    // This prevents cross-tenant payment creation where an attacker in Tenant A
+    // could pass tenantId: "tenant-b-id" in the body to create payments for Tenant B.
+    return this.paymentService.capturePayment({ ...data, tenantId: request.tenantId });
   }
 
   @Get()
@@ -76,17 +79,20 @@ export class PaymentController {
   @RequirePermission('cash_shifts.open')
   @ApiOperation({ summary: 'Otvori kasu (cash session)' })
   @ApiResponse({ status: 201, description: 'Kasa je otvorena' })
-  async openCashSession(@Body() data: OpenCashSessionDto) {
-    return this.paymentService.openCashSession(data);
+  async openCashSession(@Body() data: OpenCashSessionDto, @Req() request: any) {
+    // CRITICAL: Override body tenantId with authenticated tenantId from TenancyGuard
+    // This prevents cross-tenant cash session creation where an attacker in Tenant A
+    // could pass tenantId: "tenant-b-id" in the body to create sessions for Tenant B.
+    return this.paymentService.openCashSession({ ...data, tenantId: request.tenantId });
   }
 
   @Get('cash-sessions')
   @ApiOperation({ summary: 'Listaj kase (pagirano)' })
   @ApiResponse({ status: 200, description: 'Lista kasa' })
-  async listCashSessions(@Query() query: ListCashSessionsDto) {
+  async listCashSessions(@Query() query: ListCashSessionsDto, @Req() request: any) {
     return this.paginate(
-      this.paymentService.listCashSessions(query.locationId, query.status, query.page, query.pageSize),
-      this.paymentService.countCashSessions(query.locationId, query.status),
+      this.paymentService.listCashSessions({ locationId: query.locationId, tenantId: request.tenantId, status: query.status, page: query.page, pageSize: query.pageSize }),
+      this.paymentService.countCashSessions({ locationId: query.locationId, tenantId: request.tenantId, status: query.status }),
       query.page,
       query.pageSize,
     );

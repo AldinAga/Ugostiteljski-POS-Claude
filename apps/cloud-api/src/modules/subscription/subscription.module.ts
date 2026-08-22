@@ -10,9 +10,13 @@ import { SubscriptionWebhookSignatureService } from './subscription-webhook-sign
 import { PlanController } from './plan.controller';
 import { SubscriptionController } from './subscription.controller';
 import { EntitlementController } from './entitlement.controller';
+import { NotificationsModule } from '../notifications/notifications.module';
 
+// NotificationsModule only imports ConfigModule (see notifications.module.ts)
+// — it does not import SubscriptionModule (directly or transitively) — so this
+// import is a plain DAG edge, not a cycle; no forwardRef() needed.
 @Module({
-  imports: [ConfigModule],
+  imports: [ConfigModule, NotificationsModule],
   providers: [
     Ed25519Service,
     EntitlementSignerService,

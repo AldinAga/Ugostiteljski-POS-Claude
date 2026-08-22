@@ -706,6 +706,32 @@ export class InventoryService {
     }
   }
 
+  /**
+   * Notification-engine producer for the `procurement` category (Phase 6 §24,
+   * catalog entries `procurement.po_awaiting_receipt`,
+   * `procurement.partial_receipt`, `procurement.receipt_completed` in
+   * DEFAULT_RULE_CATALOG).
+   *
+   * Same contract as raiseStockThresholdEvents: ALWAYS called after the owning
+   * write (and, for receivePurchaseOrder, after its db.transaction() has
+   * committed) so a rollback can never produce a phantom alert, and wrapped in
+   * try/catch so a notification-pipeline failure never invalidates the
+   * purchase-order operation that already committed.
+   *
+   * dedupKey follows the documented `{eventType}:{entityId}` convention keyed
+   * on the purchase order id — the purchase order IS the underlying condition
+   * instance here ("PO #12 is awaiting receipt" / "PO #12 is partially
+   * received"), so a later `recovered: true` firing on the same key pairs back
+   * to the original alert when the order is fully received.
+   */
+  private async raiseProcurementEvent(event: BusinessEvent) {
+    try {
+      await this.notifications.raiseEvent(event);
+    } catch (err: any) {
+      this.logger.warn(`Failed to raise ${event.eventType} for ${event.dedupKey}: ${err?.message}`);
+    }
+  }
+
   private async getReorderLevel(tx: any, tenantId: string, inventoryProductId: string): Promise<number> {
     const [product] = await tx
       .select()
@@ -1107,6 +1133,17 @@ export class InventoryService {
       eq(schema.purchaseOrders.id, id),
       eq(schema.purchaseOrders.tenantId, tenantId)
     );
+    // Read the prior status BEFORE the update purely so the notification
+    // producer below can distinguish a real "now awaiting receipt" CROSSING
+    // from a re-submit of an order that was already submitted (this UPDATE's
+    // WHERE deliberately has no status predicate — that pre-existing behavior
+    // is left untouched). Mirrors raiseStockThresholdEvents' crossing
+    // discipline: only an actual transition raises an alert.
+    const [before] = await this.db
+      .select({ status: schema.purchaseOrders.status })
+      .from(schema.purchaseOrders)
+      .where(where);
+
     const [order] = await this.db
       .update(schema.purchaseOrders)
       .set({ status: 'submitted', orderedAt: new Date() })
@@ -1115,6 +1152,25 @@ export class InventoryService {
     if (!order) {
       throw new NotFoundException('Purchase order not found');
     }
+
+    if (before?.status !== 'submitted') {
+      await this.raiseProcurementEvent({
+        tenantId,
+        eventType: 'procurement.po_awaiting_receipt',
+        dedupKey: `procurement.po_awaiting_receipt:${id}`,
+        locationId: order.locationId ?? undefined,
+        title: `Narudžbenica #${order.orderNumber} čeka prijem`,
+        body: `Narudžbenica #${order.orderNumber} je poslata dobavljaču i čeka prijem robe.`,
+        payload: {
+          purchaseOrderId: id,
+          orderNumber: order.orderNumber,
+          supplierId: order.supplierId,
+          warehouseId: order.warehouseId,
+          expectedDeliveryDate: order.expectedDeliveryDate ?? null,
+        },
+      });
+    }
+
     return order;
   }
 
@@ -1242,14 +1298,110 @@ export class InventoryService {
         .where(eq(schema.purchaseOrders.id, id))
         .returning();
 
-      return { updatedOrder, stockAlerts };
+      return {
+        updatedOrder,
+        stockAlerts,
+        fullyReceived,
+        lineCount: updatedLines.length,
+        receivedLineCount: updatedLines.filter(
+          (line: typeof schema.purchaseOrderLines.$inferSelect) =>
+            this.num(line.receivedQuantity) >= this.num(line.quantity)
+        ).length,
+      };
     });
 
     for (const alert of result.stockAlerts) {
       await this.raiseStockThresholdEvents({ tenantId, ...alert });
     }
 
+    await this.raisePurchaseOrderReceiptEvents(id, tenantId, result);
+
     return result.updatedOrder;
+  }
+
+  /**
+   * `procurement` producer half that belongs to receivePurchaseOrder — split
+   * out only for readability. Called AFTER receivePurchaseOrder's
+   * db.transaction() has committed (see raiseProcurementEvent's doc comment).
+   *
+   * `fullyReceived` is reused verbatim from the transaction (it is the exact
+   * same value that decided `status: 'received' | 'partially_received'`), so
+   * the notification can never disagree with the order's persisted status.
+   *
+   * Full receipt is BOTH a new informational event (`receipt_completed`) and
+   * the recovery of the two conditions it clears — the order is no longer
+   * awaiting receipt, and no longer only partially received — so both are
+   * re-fired with `recovered: true` on their ORIGINAL dedupKeys, which is what
+   * pairs them back to the alerts raised by submitPurchaseOrder / an earlier
+   * partial receipt (§28). A recovery firing for a condition that was never
+   * raised is harmless: the rule engine returns 'nothing active to recover'
+   * and suppresses it.
+   */
+  private async raisePurchaseOrderReceiptEvents(
+    id: string,
+    tenantId: string,
+    result: {
+      updatedOrder: typeof schema.purchaseOrders.$inferSelect;
+      fullyReceived: boolean;
+      lineCount: number;
+      receivedLineCount: number;
+    }
+  ) {
+    const { updatedOrder, fullyReceived, lineCount, receivedLineCount } = result;
+    const locationId = updatedOrder?.locationId ?? undefined;
+    const orderNumber = updatedOrder?.orderNumber;
+    const payload = {
+      purchaseOrderId: id,
+      orderNumber,
+      supplierId: updatedOrder?.supplierId,
+      warehouseId: updatedOrder?.warehouseId,
+      status: updatedOrder?.status,
+      lineCount,
+      receivedLineCount,
+    };
+
+    if (!fullyReceived) {
+      await this.raiseProcurementEvent({
+        tenantId,
+        eventType: 'procurement.partial_receipt',
+        dedupKey: `procurement.partial_receipt:${id}`,
+        locationId,
+        title: `Delimičan prijem — narudžbenica #${orderNumber}`,
+        body: `Primljeno ${receivedLineCount} od ${lineCount} stavki narudžbenice #${orderNumber}.`,
+        payload,
+      });
+      return;
+    }
+
+    await this.raiseProcurementEvent({
+      tenantId,
+      eventType: 'procurement.receipt_completed',
+      dedupKey: `procurement.receipt_completed:${id}`,
+      locationId,
+      title: `Prijem završen — narudžbenica #${orderNumber}`,
+      body: `Sve stavke narudžbenice #${orderNumber} su primljene.`,
+      payload,
+    });
+
+    await this.raiseProcurementEvent({
+      tenantId,
+      eventType: 'procurement.po_awaiting_receipt',
+      dedupKey: `procurement.po_awaiting_receipt:${id}`,
+      locationId,
+      title: `Narudžbenica #${orderNumber} više ne čeka prijem`,
+      recovered: true,
+      payload,
+    });
+
+    await this.raiseProcurementEvent({
+      tenantId,
+      eventType: 'procurement.partial_receipt',
+      dedupKey: `procurement.partial_receipt:${id}`,
+      locationId,
+      title: `Narudžbenica #${orderNumber} više nije delimično primljena`,
+      recovered: true,
+      payload,
+    });
   }
 
   async cancelPurchaseOrder(id: string, tenantId: string) {

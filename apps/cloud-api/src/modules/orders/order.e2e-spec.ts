@@ -369,6 +369,14 @@ describe('Orders — e2e (pravi app + in-memory baza)', () => {
     // Nest defaults to socket.io, which isn't installed (kds-web speaks
     // plain WebSocket).
     app.useWebSocketAdapter(new WsAdapter(app));
+    // OrderController sada uzima tenantId iz `request.tenantId` (koji u produkciji
+    // postavlja TenancyGuard iz JWT-a/headera), a NE iz tela zahteva — v. komentar u
+    // order.controller.ts. Ovaj spec namerno ne montira ceo guard lanac, pa stand-in
+    // middleware postavlja istu vrednost koju bi guard postavio.
+    app.use((req: any, _res: any, next: any) => {
+      req.tenantId = TENANT;
+      next();
+    });
     // Identična konfiguracija kao u main.ts (osim CORS/swagger koji nisu od značaja).
     app.setGlobalPrefix('api/v1');
     app.useGlobalPipes(
@@ -389,7 +397,6 @@ describe('Orders — e2e (pravi app + in-memory baza)', () => {
 
   it('POST /orders — kreira narudžbu sa default vrednostima i beleži istoriju', async () => {
     const res = await httpCall(app, 'POST', BASE, {
-      tenantId: TENANT,
       locationId: LOCATION,
       tableId: TABLE,
       employeeId: EMPLOYEE,
@@ -425,7 +432,6 @@ describe('Orders — e2e (pravi app + in-memory baza)', () => {
 
   it('POST /orders — sekvencijalno dodeljuje orderNumber (2. narudžba → 2)', async () => {
     const res = await httpCall(app, 'POST', BASE, {
-      tenantId: TENANT,
       locationId: LOCATION,
     });
     expect(res.status).toBe(201);
@@ -434,7 +440,6 @@ describe('Orders — e2e (pravi app + in-memory baza)', () => {
 
   it('POST /orders — odbija lokaciju koja ne pripada tenantu (400)', async () => {
     const res = await httpCall(app, 'POST', BASE, {
-      tenantId: TENANT,
       locationId: UNKNOWN,
     });
     expect(res.status).toBe(400);
@@ -442,12 +447,15 @@ describe('Orders — e2e (pravi app + in-memory baza)', () => {
   });
 
   it('POST /orders — validacija tela: nedostaje locationId → 400', async () => {
-    const res = await httpCall(app, 'POST', BASE, { tenantId: TENANT });
+    const res = await httpCall(app, 'POST', BASE, {});
     expect(res.status).toBe(400);
   });
 
-  it('POST /orders — validacija tela: nevalidan UUID tenantId → 400', async () => {
-    const res = await httpCall(app, 'POST', BASE, { tenantId: 'nije-uuid', locationId: LOCATION });
+  it('POST /orders — tenantId u telu se odbija (uzima se iz autentifikovanog konteksta, ne iz tela)', async () => {
+    // CreateOrderDto namerno više ne deklariše `tenantId` — kontroler ga uvek uzima iz
+    // `request.tenantId`. Uz `forbidNonWhitelisted: true` (isto kao main.ts), pokušaj da
+    // se tenant pošalje kroz telo zahteva je tvrda greška, a ne tiho ignorisanje.
+    const res = await httpCall(app, 'POST', BASE, { tenantId: TENANT, locationId: LOCATION });
     expect(res.status).toBe(400);
   });
 

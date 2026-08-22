@@ -1,14 +1,24 @@
-import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { Inject } from '@nestjs/common';
 import * as schema from '../../database/schema';
 import { and, count, desc, eq, sql } from 'drizzle-orm';
+import { NotificationsService } from '../notifications/notifications.service';
 
 const DEFAULT_PAGE_SIZE = 50;
 const MAX_PAGE_SIZE = 200;
 
 @Injectable()
 export class PaymentService {
-  constructor(@Inject('DRIZZLE_DB') private db: any) {}
+  private readonly logger = new Logger(PaymentService.name);
+
+  constructor(
+    @Inject('DRIZZLE_DB') private db: any,
+    // Optional so a raw `new PaymentService(db)` keeps working in unit tests
+    // that don't care about notifications; Nest DI always supplies the real
+    // singleton via PaymentsModule's NotificationsModule import. The single
+    // call site guards with `this.notifications?.`.
+    private readonly notifications?: NotificationsService,
+  ) {}
 
   async createMethod(data: {
     tenantId: string;
@@ -94,6 +104,9 @@ export class PaymentService {
       }
     }
     if (data.amountMinor <= 0) throw new BadRequestException('Iznos plaćanja mora biti veći od nule');
+    // Reference integrity: lokacija mora da pripada tenantu (sprečava kreiranje
+    // plaćanja za lokaciju drugog tenanta).
+    await this.assertLocationBelongsToTenant(this.db, data.locationId, data.tenantId);
     const order = await this.ensureOrder(data.orderId);
     const now = new Date();
 
@@ -205,6 +218,12 @@ export class PaymentService {
   }) {
     const now = new Date();
     return this.db.transaction(async (tx: any) => {
+      // Reference integrity: lokacija mora da pripada tenantu (sprečava kreiranje
+      // kase za lokaciju drugog tenanta — iako TenancyGuard već override-uje
+      // tenantId iz JWT-a, ovaj check je defense-in-depth za slučajeve kada
+      // se `openCashSession` poziva direktno iz servisa sa netačnim podacima).
+      await this.assertLocationBelongsToTenant(tx, data.locationId, data.tenantId);
+
       const [session] = await tx.insert(schema.cashSessions).values({
         id: crypto.randomUUID(),
         tenantId: data.tenantId,
@@ -233,24 +252,24 @@ export class PaymentService {
     });
   }
 
-  async listCashSessions(locationId: string, status?: string, page?: number, pageSize?: number) {
-    const where = status
-      ? and(eq(schema.cashSessions.locationId, locationId), eq(schema.cashSessions.status, status as any))
-      : eq(schema.cashSessions.locationId, locationId);
-    const p = this.clampPage(page);
-    const size = this.clampPageSize(pageSize);
+  async listCashSessions(filters: { locationId: string; tenantId?: string; status?: string; page?: number; pageSize?: number }) {
+    const predicates = [eq(schema.cashSessions.locationId, filters.locationId)];
+    if (filters.tenantId) predicates.push(eq(schema.cashSessions.tenantId, filters.tenantId));
+    if (filters.status) predicates.push(eq(schema.cashSessions.status, filters.status as any));
+    const p = this.clampPage(filters.page);
+    const size = this.clampPageSize(filters.pageSize);
     return this.db.select().from(schema.cashSessions)
-      .where(where)
+      .where(and(...predicates))
       .orderBy(desc(schema.cashSessions.openedAt))
       .limit(size)
       .offset((p - 1) * size);
   }
 
-  async countCashSessions(locationId: string, status?: string) {
-    const where = status
-      ? and(eq(schema.cashSessions.locationId, locationId), eq(schema.cashSessions.status, status as any))
-      : eq(schema.cashSessions.locationId, locationId);
-    const [row] = await this.db.select({ value: count() }).from(schema.cashSessions).where(where);
+  async countCashSessions(filters: { locationId: string; tenantId?: string; status?: string }) {
+    const predicates = [eq(schema.cashSessions.locationId, filters.locationId)];
+    if (filters.tenantId) predicates.push(eq(schema.cashSessions.tenantId, filters.tenantId));
+    if (filters.status) predicates.push(eq(schema.cashSessions.status, filters.status as any));
+    const [row] = await this.db.select({ value: count() }).from(schema.cashSessions).where(and(...predicates));
     return Number(row?.value ?? 0);
   }
 
@@ -280,7 +299,72 @@ export class PaymentService {
       note: data.note ?? session.note,
       updatedAt: now,
     }).where(eq(schema.cashSessions.id, id)).returning();
+
+    await this.raiseCashDifferenceEvent(closed ?? session, varianceMinor, expectedCashMinor, data.closingCountMinor);
+
     return closed;
+  }
+
+  /**
+   * Notification-engine producer for the `cash` category (Phase 6 §24, catalog
+   * entry `cash.difference_above_limit`). Raised after the cash session row has
+   * been written, and wrapped in try/catch so a notification-pipeline failure
+   * can never fail the close that already committed — same contract as
+   * InventoryService.raiseStockThresholdEvents.
+   *
+   * WHERE THE "LIMIT" COMES FROM — read this before changing the guard below.
+   * There is deliberately NO hardcoded variance limit here, and none is
+   * invented: no such column, tenant setting or config value exists in the
+   * schema. The limit lives in the rule's own `conditions` field
+   * (notification_rules.conditions), which is a first-class, already-implemented,
+   * already-tenant-editable threshold mechanism — see
+   * NotificationRuleEngineService.matchesConditions and the
+   * PATCH /notifications/rules/:id API (UpdateNotificationRuleDto.conditions).
+   * An operator sets e.g. `{ field: 'absVarianceMinor', op: 'gt', value: 5000 }`
+   * and the engine suppresses everything below it with reason
+   * 'conditions not met'. This producer's only job is therefore to emit the
+   * raw, real numbers and let the configured rule decide.
+   *
+   * CONSEQUENCE OF THE DEFAULT: DEFAULT_RULE_CATALOG provisions this rule with
+   * `conditions: {}`, which matches everything — so until an operator configures
+   * a limit, EVERY close with a non-zero variance raises a `high` alert. The
+   * `varianceMinor !== 0` guard below is the definitional minimum (a session
+   * that counted exactly right has no difference at all), not a chosen
+   * threshold. The rule is not locked, so it can be tuned or disabled.
+   *
+   * No recovery half: a cash session closes exactly once and the variance it
+   * closed with is immutable, so the condition instance can never "clear" —
+   * hence the per-session dedupKey and the catalog's cooldownSeconds: 0.
+   */
+  private async raiseCashDifferenceEvent(
+    session: { id: string; tenantId?: string | null; locationId?: string | null },
+    varianceMinor: number,
+    expectedCashMinor: number,
+    closingCountMinor: number,
+  ) {
+    if (!this.notifications) return;
+    if (varianceMinor === 0) return;
+    if (!session?.tenantId) return;
+
+    try {
+      await this.notifications.raiseEvent({
+        tenantId: session.tenantId,
+        eventType: 'cash.difference_above_limit',
+        dedupKey: `cash.difference_above_limit:${session.id}`,
+        locationId: session.locationId ?? undefined,
+        title: 'Razlika u kasi pri zatvaranju',
+        body: `Prebrojano ${closingCountMinor}, očekivano ${expectedCashMinor} — razlika ${varianceMinor}.`,
+        payload: {
+          cashSessionId: session.id,
+          varianceMinor,
+          absVarianceMinor: Math.abs(varianceMinor),
+          expectedCashMinor,
+          closingCountMinor,
+        },
+      });
+    } catch (err: any) {
+      this.logger.warn(`Failed to raise cash.difference_above_limit for session ${session.id}: ${err?.message}`);
+    }
   }
 
   async reconcileCashSession(id: string, tenantId?: string) {
@@ -414,6 +498,14 @@ export class PaymentService {
     const [order] = await db.select().from(schema.orders).where(eq(schema.orders.id, id)).limit(1);
     if (!order) throw new NotFoundException('Narudžba nije pronađena');
     return order;
+  }
+
+  // Ensures a location reference points at a row owned by the given tenant.
+  private async assertLocationBelongsToTenant(db: any, locationId: string, tenantId: string) {
+    const location = await db.query.locations.findFirst({
+      where: (fields: any, { and, eq }: any) => and(eq(fields.id, locationId), eq(fields.tenantId, tenantId)),
+    });
+    if (!location) throw new BadRequestException('Location does not belong to this tenant');
   }
 
   /**

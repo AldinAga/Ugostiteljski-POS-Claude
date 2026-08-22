@@ -28,8 +28,12 @@ export class OrderController {
   @Idempotent('order.create')
   @ApiOperation({ summary: 'Kreiraj novu narudžbu' })
   @ApiResponse({ status: 201, description: 'Narudžba je uspešno kreirana' })
-  async create(@Body() data: CreateOrderDto) {
-    return this.orderService.create(data);
+  async create(@Body() data: CreateOrderDto, @Req() request: any) {
+    // CRITICAL: Override body tenantId with authenticated tenantId from TenancyGuard
+    // This prevents cross-tenant order creation where an attacker in Tenant A
+    // could pass tenantId: "tenant-b-id" in the body to create orders for Tenant B.
+    // The TenancyGuard validates request.tenantId matches the JWT's tenant claim.
+    return this.orderService.create({ ...data, tenantId: request.tenantId });
   }
 
   @Get()

@@ -26,9 +26,11 @@ export const ORDER_STATUSES = [
 ] as const;
 
 export class CreateOrderDto {
-  @ApiProperty({ description: 'ID tenanta' })
-  @IsUUID()
-  tenantId!: string;
+  // tenantId is set by the controller from authenticated context (request.tenantId)
+  // NOT accepted from request body to prevent cross-tenant order creation
+  // @ApiProperty({ description: 'ID tenanta' })
+  // @IsUUID()
+  // tenantId!: string;
 
   @ApiProperty({ description: 'ID lokacije' })
   @IsUUID()

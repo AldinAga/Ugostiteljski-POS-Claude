@@ -1,8 +1,13 @@
 import { Module } from '@nestjs/common';
 import { PaymentController } from './payment.controller';
 import { PaymentService } from './payment.service';
+import { NotificationsModule } from '../notifications/notifications.module';
 
+// NotificationsModule only imports ConfigModule (see notifications.module.ts)
+// — it does not import PaymentsModule (directly or transitively) — so this
+// import is a plain DAG edge, not a cycle; no forwardRef() needed.
 @Module({
+  imports: [NotificationsModule],
   controllers: [PaymentController],
   providers: [PaymentService],
   exports: [PaymentService],

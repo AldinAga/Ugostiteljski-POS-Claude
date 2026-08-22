@@ -304,8 +304,21 @@ function createStore() {
       }),
     }),
 
-    // Stubovi koje drugi moduli mogu koristiti; PaymentService ih ne poziva.
-    query: {},
+    // Drizzle relational-query API. PaymentService.assertLocationBelongsToTenant
+    // ga koristi za proveru referencijalnog integriteta (lokacija mora pripadati
+    // tenantu) pre upisa plaćanja/kase. `where` callback dobija prave drizzle
+    // kolone i prave `and`/`eq`, pa rezultujući uslov prolazi kroz istu
+    // collectConstraints/matchRow mašineriju kao `.where()` iznad — stvarna
+    // tenant-scoped provera nad seed-ovanim redovima, ne stub koji uvek prolazi.
+    query: {
+      locations: {
+        findFirst: async ({ where }: { where: (fields: any, ops: any) => any }) => {
+          const { and: drizzleAnd, eq: drizzleEq } = require('drizzle-orm');
+          const cond = where(schema.locations, { and: drizzleAnd, eq: drizzleEq });
+          return matching(schema.locations, cond)[0];
+        },
+      },
+    },
   };
 
   return store;
@@ -413,6 +426,13 @@ describe('Payments — e2e (pravi app + in-memory baza)', () => {
       .compile();
 
     app = moduleRef.createNestApplication();
+    // PaymentController sada uzima tenantId iz `request.tenantId` (koji u produkciji
+    // postavlja TenancyGuard iz JWT-a/headera), a NE iz tela zahteva. Ovaj spec namerno
+    // ne montira ceo guard lanac, pa stand-in middleware postavlja istu vrednost.
+    app.use((req: any, _res: any, next: any) => {
+      req.tenantId = TENANT;
+      next();
+    });
     app.setGlobalPrefix('api/v1');
     app.useGlobalPipes(
       new ValidationPipe({
