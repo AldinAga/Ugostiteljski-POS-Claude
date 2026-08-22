@@ -2,6 +2,7 @@ import { useEffect, useRef, useCallback } from "react";
 import { useKDSStore } from "@/stores/kdsStore";
 import { useAuthStore } from "@/stores/authStore";
 import { logger } from "@/utils/logger";
+import { buildAuthMessage, buildWsUrl } from "@/utils/wsAuth";
 
 interface UseWebSocketOptions {
   url: string;
@@ -52,11 +53,15 @@ export function useWebSocket(options: UseWebSocketOptions) {
     }
 
     try {
+      // Token handling lives in utils/wsAuth so kds-web and pos-web stay in lockstep — see
+      // that file for why the token is still on the URL by default and what cloud-api's
+      // KdsGateway must change before VITE_WS_AUTH_MODE=message can be turned on.
       const token = useAuthStore.getState().token;
-      const wsUrl = token ? `${url}?token=${token}` : url;
-      const ws = new WebSocket(wsUrl);
+      const ws = new WebSocket(buildWsUrl(url, token));
 
       ws.onopen = () => {
+        // Auth frame first, before onOpen re-sends board:subscribe.
+        if (token) ws.send(buildAuthMessage(token));
         logger.info("WS povezan");
         setConnected(true);
         setWsConnected(true);

@@ -3,6 +3,7 @@ import { renderHook, act } from "@testing-library/react";
 import { useWebSocket } from "./useWebSocket";
 import { useKDSStore } from "@/stores/kdsStore";
 import { useAuthStore } from "@/stores/authStore";
+import { buildWsUrl } from "@/utils/wsAuth";
 
 /**
  * Minimal controllable fake of the browser WebSocket API — jsdom's own
@@ -137,10 +138,57 @@ describe("useWebSocket", () => {
     const ok = result.current.send("board:subscribe", { locationId: "L", stationId: "S" });
 
     expect(ok).toBe(true);
-    expect(ws.sent).toHaveLength(1);
-    expect(JSON.parse(ws.sent[0]!)).toEqual({
+    // sent[0] is the post-connect auth frame (see utils/wsAuth).
+    expect(JSON.parse(ws.sent.at(-1)!)).toEqual({
       type: "board:subscribe",
       payload: { locationId: "L", stationId: "S" },
+    });
+  });
+
+  describe("token handling (utils/wsAuth)", () => {
+    it("sends the token as a post-connect auth frame, before anything else", () => {
+      renderHook(() => useWebSocket({ url: "ws://x/ws" }));
+      const ws = FakeWebSocket.instances[0]!;
+
+      act(() => ws.triggerOpen());
+
+      expect(ws.sent).toHaveLength(1);
+      expect(JSON.parse(ws.sent[0]!)).toEqual({ type: "auth", payload: { token: "test-token" } });
+    });
+
+    it("re-sends the auth frame on every reconnect", () => {
+      vi.useFakeTimers();
+      renderHook(() => useWebSocket({ url: "ws://x/ws", reconnectInterval: 1000, maxReconnectAttempts: 5 }));
+      act(() => FakeWebSocket.instances[0]!.triggerOpen());
+      act(() => FakeWebSocket.instances[0]!.close());
+      act(() => vi.advanceTimersByTime(1500));
+
+      const reconnected = FakeWebSocket.instances[1]!;
+      act(() => reconnected.triggerOpen());
+
+      expect(JSON.parse(reconnected.sent[0]!)).toMatchObject({ type: "auth" });
+    });
+
+    it("sends no auth frame and no query token when the user is logged out", () => {
+      useAuthStore.setState({ token: null } as Partial<ReturnType<typeof useAuthStore.getState>>);
+      renderHook(() => useWebSocket({ url: "ws://x/ws" }));
+      const ws = FakeWebSocket.instances[0]!;
+
+      act(() => ws.triggerOpen());
+
+      expect(ws.url).toBe("ws://x/ws");
+      expect(ws.sent).toHaveLength(0);
+    });
+
+    it("buildWsUrl keeps the token off the URL entirely in message mode", () => {
+      // The one-line flip that completes the migration once cloud-api's KdsGateway
+      // authenticates from the `auth` frame instead of the handshake query string.
+      expect(buildWsUrl("ws://x/ws", "test-token", "message")).toBe("ws://x/ws");
+      expect(buildWsUrl("ws://x/ws", "test-token", "query")).toBe("ws://x/ws?token=test-token");
+      // A token with URL-hostile characters must not corrupt the handshake URL.
+      expect(buildWsUrl("ws://x/ws", "a+b/c=", "query")).toBe("ws://x/ws?token=a%2Bb%2Fc%3D");
+      // An existing query string is appended to, not clobbered.
+      expect(buildWsUrl("ws://x/ws?v=2", "t", "query")).toBe("ws://x/ws?v=2&token=t");
     });
   });
 });

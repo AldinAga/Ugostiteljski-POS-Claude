@@ -3,6 +3,7 @@ import { useAuthStore } from '@/stores'
 import { useCartStore } from '@/stores/cart'
 import { useNotificationStore } from '@/stores/notifications'
 import { config } from '@/utils/config'
+import { buildAuthMessage, buildWsUrl } from '@/utils/wsAuth'
 
 const RECONNECT_INTERVAL_MS = 5000
 
@@ -56,12 +57,16 @@ export function useOrderReadyNotifications(): void {
       }
       if (stoppedRef.current) return
 
+      // Token handling lives in utils/wsAuth so pos-web and kds-web stay in lockstep — see
+      // that file for why the token is still on the URL by default and what cloud-api's
+      // KdsGateway must change before VITE_WS_AUTH_MODE=message can be turned on.
       const token = localStorage.getItem('auth_token')
-      const url = token ? `${config.ws.url}?token=${token}` : config.ws.url
-      const ws = new WebSocket(url)
+      const ws = new WebSocket(buildWsUrl(config.ws.url, token))
       wsRef.current = ws
 
       ws.onopen = () => {
+        // Auth frame first, before any subscription.
+        if (token) ws.send(buildAuthMessage(token))
         ws.send(JSON.stringify({ type: 'order-ready:subscribe', payload: { locationId } }))
       }
 

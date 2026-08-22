@@ -46,6 +46,8 @@ const product: Product = {
 }
 
 function resetStore() {
+  // reset() also drops any in-flight order-creation promise, which setState alone cannot.
+  useCartStore.getState().reset()
   useCartStore.setState({
     locationId: null,
     orderId: null,
@@ -81,6 +83,84 @@ describe('useCartStore', () => {
     // Second call must not re-fetch — the id is cached on the store.
     await useCartStore.getState().resolveLocationId()
     expect(getMock).toHaveBeenCalledTimes(1)
+  })
+
+  describe('ensureOrder concurrency (duplicate-order guard)', () => {
+    /** A gateway POST /orders that does not resolve until we say so. */
+    function deferredOrderCreate() {
+      let release!: () => void
+      const gate = new Promise<void>((resolve) => {
+        release = resolve
+      })
+      gatewayPostMock.mockImplementation(async (path: string) => {
+        if (path === '/orders') {
+          await gate
+          return { id: 'order-1', revision: 1, status: 'open', currency: 'RSD', totalMinor: 0, items: [] }
+        }
+        return { id: 'order-1', revision: 2, status: 'open', currency: 'RSD', totalMinor: 0, items: [] }
+      })
+      return { release }
+    }
+
+    it('two concurrent ensureOrder calls create exactly ONE order', async () => {
+      getMock.mockResolvedValue([{ id: 'loc-1' }])
+      const { release } = deferredOrderCreate()
+
+      // Both callers observe orderId === null before the first POST resolves.
+      const a = useCartStore.getState().ensureOrder('emp-1')
+      const b = useCartStore.getState().ensureOrder('emp-1')
+      release()
+      const [first, second] = await Promise.all([a, b])
+
+      const createCalls = gatewayPostMock.mock.calls.filter(([path]) => path === '/orders')
+      expect(createCalls).toHaveLength(1)
+      expect(first).toEqual(second)
+      expect(useCartStore.getState().orderId).toBe('order-1')
+    })
+
+    it('a rapid double-tap on "Add product" still opens exactly ONE order', async () => {
+      getMock.mockResolvedValue([{ id: 'loc-1' }])
+      const { release } = deferredOrderCreate()
+
+      const taps = Promise.all([
+        useCartStore.getState().addProduct(product, 1, 'emp-1'),
+        useCartStore.getState().addProduct(product, 1, 'emp-1'),
+      ])
+      release()
+      await taps
+
+      const createCalls = gatewayPostMock.mock.calls.filter(([path]) => path === '/orders')
+      expect(createCalls).toHaveLength(1)
+      // ...and every add-item went to that same single order.
+      const itemCalls = gatewayPostMock.mock.calls.filter(([path]) => String(path).includes('/items'))
+      expect(itemCalls).toHaveLength(2)
+      expect(itemCalls.every(([path]) => path === '/orders/order-1/items')).toBe(true)
+    })
+
+    it('does not leak the in-flight promise: a failed creation is retryable', async () => {
+      getMock.mockResolvedValue([{ id: 'loc-1' }])
+      gatewayPostMock.mockRejectedValueOnce(new Error('gateway down'))
+
+      await expect(useCartStore.getState().ensureOrder('emp-1')).rejects.toThrow()
+
+      gatewayPostMock.mockResolvedValueOnce({
+        id: 'order-2',
+        revision: 1,
+        status: 'open',
+        currency: 'RSD',
+        totalMinor: 0,
+        items: [],
+      })
+      const retried = await useCartStore.getState().ensureOrder('emp-1')
+      expect(retried.orderId).toBe('order-2')
+    })
+
+    it('returns the existing order without a POST once one is already open', async () => {
+      useCartStore.setState({ orderId: 'order-9', revision: 3 })
+      const result = await useCartStore.getState().ensureOrder('emp-1')
+      expect(result).toEqual({ orderId: 'order-9', revision: 3 })
+      expect(gatewayPostMock).not.toHaveBeenCalled()
+    })
   })
 
   it('creates the order and adds the item via the Site Gateway (local-first, both slices)', async () => {

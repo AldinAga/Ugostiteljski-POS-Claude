@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { Navigate, useNavigate } from "react-router-dom";
 import { useAuth } from "@/components/AuthProvider";
 import { authApi } from "@/api/endpoints";
 
@@ -11,9 +11,12 @@ export function Login() {
   const { login, isAuthenticated } = useAuth();
   const navigate = useNavigate();
 
+  // Declarative redirect, not an imperative navigate() in the render body: calling navigate()
+  // during render updates the router while React is rendering this component ("Cannot update a
+  // component while rendering a different component") and fires twice under StrictMode. Same
+  // pattern Layout.tsx already uses for its unauthenticated redirect.
   if (isAuthenticated) {
-    navigate("/dashboard", { replace: true });
-    return null;
+    return <Navigate to="/dashboard" replace />;
   }
 
   const handleSubmit = async (e: React.FormEvent): Promise<void> => {

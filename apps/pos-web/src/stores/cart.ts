@@ -84,6 +84,14 @@ function mapOrder(order: OrderResponse) {
   }
 }
 
+/**
+ * The single in-flight order-creation promise, shared by every concurrent ensureOrder()
+ * caller. Deliberately module-scoped rather than part of the store state: it must never
+ * trigger a re-render, and it must be readable/writable synchronously inside ensureOrder
+ * (a `set()` would not be visible to a caller that already passed the check).
+ */
+let inFlightOrderCreation: Promise<{ orderId: string; revision: number }> | null = null
+
 export const useCartStore = create<CartState>((set, get) => ({
   locationId: null,
   orderId: null,
@@ -129,8 +137,19 @@ export const useCartStore = create<CartState>((set, get) => ({
       return { orderId: existing, revision: existingRevision }
     }
 
-    set({ isCreatingOrder: true, error: null })
-    try {
+    // Check-then-act guard. Without it, two concurrent callers (a rapid double-tap on "Add
+    // product", or two UI actions both calling addProduct -> ensureOrder) BOTH observe
+    // orderId === null before the first POST resolves, and each generates its own
+    // idempotency key — so the gateway's id-based dedup does not catch it and TWO real
+    // orders are created for one table, producing a split/duplicate bill. Concurrent callers
+    // must await the SAME in-flight creation instead of starting a second one.
+    if (inFlightOrderCreation) {
+      return inFlightOrderCreation
+    }
+
+    const createOrder = async (): Promise<{ orderId: string; revision: number }> => {
+      set({ isCreatingOrder: true, error: null })
+      try {
       const locationId = await get().resolveLocationId()
       const tenantId = config.tenant.defaultTenantId
       // Order CREATE goes through the Site Gateway's local-first endpoint, not cloud-api
@@ -161,10 +180,22 @@ export const useCartStore = create<CartState>((set, get) => ({
         isCreatingOrder: false,
       })
       return { orderId: mapped.orderId, revision: mapped.revision }
-    } catch (err) {
-      const message = extractErrorMessage(err, 'Neuspešno kreiranje narudžbe.')
-      set({ isCreatingOrder: false, error: message })
-      throw err instanceof Error ? err : new Error(message)
+      } catch (err) {
+        const message = extractErrorMessage(err, 'Neuspešno kreiranje narudžbe.')
+        set({ isCreatingOrder: false, error: message })
+        throw err instanceof Error ? err : new Error(message)
+      }
+    }
+
+    const creation = createOrder()
+    inFlightOrderCreation = creation
+    try {
+      return await creation
+    } finally {
+      // Cleared on success AND failure: a failed creation must be retryable.
+      if (inFlightOrderCreation === creation) {
+        inFlightOrderCreation = null
+      }
     }
   },
 
@@ -268,6 +299,8 @@ export const useCartStore = create<CartState>((set, get) => ({
   },
 
   reset: () => {
+    // Drop any in-flight creation: after a reset its result belongs to the previous table.
+    inFlightOrderCreation = null
     set({
       orderId: null,
       revision: null,
