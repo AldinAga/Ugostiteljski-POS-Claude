@@ -48,8 +48,21 @@ export interface FiscalDocumentRow {
   attempt_count: number;
   last_error: string | null;
   next_attempt_at: string | null;
+  /** JSON PersistedRequestInput -- see buildRequest / schema.sql. Null only for pre-v10 rows. */
+  request_payload: string | null;
   created_at: string;
   completed_at: string | null;
+}
+
+/**
+ * The subset of IssueInput needed to rebuild a faithful PFR request, persisted on the
+ * document row (schema v10). Everything else on the request is derivable from the row itself.
+ */
+export interface PersistedRequestInput {
+  items: IssueItemInput[];
+  payments: IssuePaymentInput[];
+  cashier?: string;
+  referentDocumentDT?: string;
 }
 
 export interface IssueItemInput {
@@ -110,7 +123,10 @@ export class FiscalizationService {
   private readonly maxBackoffMs: number;
   private readonly batchSize: number;
   private readonly explicitProvider: FiscalizationProvider | undefined;
-  private readonly providerCache = new Map<string, FiscalizationProvider>();
+  private readonly providerCache = new Map<
+    string,
+    { kind: FiscalProfileRow['provider']; provider: FiscalizationProvider }
+  >();
   private intervalId: NodeJS.Timeout | null = null;
   private running = false;
   private ticking = false;
@@ -177,16 +193,22 @@ export class FiscalizationService {
     }
 
     const id = randomUUID().replace(/-/g, ''); // 32 hex chars -- also the PFR RequestId
-    const itemsJson = JSON.stringify(input.items);
-    const paymentsJson = JSON.stringify(input.payments);
+    // Persisted in the SAME statement that creates the document: a crash between the two
+    // would leave a pending document that can never be faithfully retried.
+    const requestPayloadJson = JSON.stringify({
+      items: input.items,
+      payments: input.payments,
+      cashier: input.cashier,
+      referentDocumentDT: input.referentDocumentDT,
+    } satisfies PersistedRequestInput);
 
     try {
       this.db
         .prepare(
           `INSERT INTO fiscal_documents (
              id, tenant_id, location_id, order_id, invoice_type, transaction_type,
-             total_amount_minor, referent_document_number, status, attempt_count
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', 0)`,
+             total_amount_minor, referent_document_number, request_payload, status, attempt_count
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 0)`,
         )
         .run(
           id,
@@ -197,16 +219,13 @@ export class FiscalizationService {
           transactionType,
           input.totalAmountMinor,
           input.referentDocumentNumber ?? null,
+          requestPayloadJson,
         );
     } catch {
       const winner = this.findOriginal(tenantId, locationId, input.orderId, transactionType);
       if (winner) return winner;
       throw new Error('Failed to create fiscal document');
     }
-
-    // Stash the raw items/payments alongside the document only for the duration of the first
-    // attempt (not persisted as columns -- attempt rows keep the audit trail of what was sent).
-    this.pendingInput.set(id, { ...input, transactionType, invoiceType, itemsJson, paymentsJson });
 
     await this.attemptById(id);
 
@@ -215,10 +234,22 @@ export class FiscalizationService {
     return created;
   }
 
-  private pendingInput = new Map<
-    string,
-    IssueInput & { itemsJson: string; paymentsJson: string }
-  >();
+  /**
+   * Reads back the persisted IssueInput snapshot for a document. Returns null for rows
+   * created before schema v10 (or with unparseable JSON) -- those cannot be faithfully
+   * retried and must fail loudly rather than be reconstructed by guesswork.
+   */
+  private loadRequestInput(doc: FiscalDocumentRow): PersistedRequestInput | null {
+    if (!doc.request_payload) return null;
+    try {
+      const parsed = JSON.parse(doc.request_payload) as PersistedRequestInput;
+      if (!Array.isArray(parsed.items) || !Array.isArray(parsed.payments)) return null;
+      if (parsed.items.length === 0 || parsed.payments.length === 0) return null;
+      return parsed;
+    } catch {
+      return null;
+    }
+  }
 
   private findOriginal(
     tenantId: string,
@@ -280,6 +311,10 @@ export class FiscalizationService {
         profile.active,
         profile.fiscal_compliance_mode ?? 'optional',
       );
+    // Evict the memoised provider instance: base_url / api_key_ref / provider may all have
+    // changed, and a stale instance would keep talking to the old backend (or keep issuing
+    // MOCK- invoices after a switch to real fiscalization) until the process restarted.
+    this.providerCache.delete(profile.id);
     const row = this.db.prepare('SELECT * FROM fiscal_profiles WHERE id = ?').get(profile.id) as FiscalProfileRow;
     return row;
   }
@@ -293,13 +328,24 @@ export class FiscalizationService {
     return this.db.prepare(`SELECT * FROM fiscal_profiles ORDER BY created_at ASC`).all() as FiscalProfileRow[];
   }
 
+  /**
+   * Resolves (and memoises) the provider instance for a profile.
+   *
+   * The cache is keyed by profile id AND validated against the profile's CURRENT `provider`
+   * value: switching a location from 'mock' to 'http' (or back) must take effect immediately,
+   * without a gateway restart. Caching on id alone meant a location switched to real
+   * fiscalization silently kept issuing fake `MOCK-` invoices until the process was
+   * restarted -- unacceptable on a system whose purpose is legally-mandated invoice issuance.
+   * `upsertProfile()` additionally evicts the entry, so this check is belt-and-braces for
+   * profiles mutated by any other writer.
+   */
   private resolveProvider(profile: FiscalProfileRow): FiscalizationProvider {
     if (this.explicitProvider) return this.explicitProvider;
     const cached = this.providerCache.get(profile.id);
-    if (cached) return cached;
+    if (cached && cached.kind === profile.provider) return cached.provider;
     const provider =
       profile.provider === 'http' ? new HttpFiscalizationProvider() : new MockFiscalizationProvider();
-    this.providerCache.set(profile.id, provider);
+    this.providerCache.set(profile.id, { kind: profile.provider, provider });
     return provider;
   }
 
@@ -337,12 +383,29 @@ export class FiscalizationService {
     const attemptCount = doc.attempt_count + 1;
 
     if (!profile) {
-      this.recordAttempt(doc.id, attemptCount, this.pendingInput.get(id)?.itemsJson ?? '{}', null, 'FISCAL_PROFILE_NOT_CONFIGURED');
+      this.recordAttempt(doc.id, attemptCount, doc.request_payload ?? '{}', null, 'FISCAL_PROFILE_NOT_CONFIGURED');
       this.fail(doc.id, attemptCount, 'FISCAL_PROFILE_NOT_CONFIGURED', false);
       return;
     }
 
-    const input = this.pendingInput.get(id);
+    const input = this.loadRequestInput(doc);
+    if (!input) {
+      // No faithful request can be rebuilt. Fail TERMINALLY and loudly instead of submitting
+      // a fabricated item breakdown / payment type to the tax authority.
+      this.recordAttempt(
+        doc.id,
+        attemptCount,
+        doc.request_payload ?? '{}',
+        null,
+        'FISCAL_REQUEST_PAYLOAD_UNAVAILABLE',
+      );
+      this.fail(doc.id, attemptCount, 'FISCAL_REQUEST_PAYLOAD_UNAVAILABLE', false);
+      this.logger.error(
+        { documentId: doc.id, orderId: doc.order_id },
+        'Fiscal document has no persisted request payload (pre-v10 row or corrupted JSON); manual intervention required — refusing to submit a fabricated invoice to the PFR',
+      );
+      return;
+    }
     const request = this.buildRequest(doc, input);
     const requestJson = JSON.stringify(request);
 
@@ -352,7 +415,6 @@ export class FiscalizationService {
       this.recordAttempt(doc.id, attemptCount, requestJson, 200, null);
       this.succeed(doc.id, result);
       this.enqueueOutboxEvent(doc);
-      this.pendingInput.delete(id);
     } catch (error) {
       const err =
         error instanceof FiscalProviderError
@@ -364,42 +426,32 @@ export class FiscalizationService {
   }
 
   /**
-   * Reconstructs the invoice request from the document row when the in-memory pendingInput
-   * (set only during the same-process issue() call) is unavailable -- e.g. a retry picked up
-   * by tick() after a process restart. In that case we can only retry with what's durably
-   * stored on the document row itself (no full item list survives a restart mid-flight), so we
-   * fall back to a single synthetic line item carrying the total. This is a known limitation:
-   * a full-fidelity crash-safe retry would require persisting the item list on the row, which
-   * is deferred (see design doc's "out of scope" list) since orders/payments already remain
-   * the source of truth for what was sold.
+   * Builds the PFR invoice request from the document row plus its persisted request payload
+   * (schema v10). Because the payload is written in the same INSERT that creates the document,
+   * a retry picked up by tick() after a process restart rebuilds the SAME request -- the real
+   * item breakdown and the real payment types.
+   *
+   * There is deliberately NO synthetic fallback: an earlier version fabricated a single line
+   * item named `Order <id>` with a hardcoded `Cash` payment type, which silently reported a
+   * wrong payment method and a wrong (differently-taxed) item breakdown to the tax authority.
+   * Callers must handle a missing payload by failing the document -- see attemptById.
    */
-  private buildRequest(doc: FiscalDocumentRow, input: (IssueInput & { itemsJson: string; paymentsJson: string }) | undefined): FiscalInvoiceRequest {
-    const amount = minorToDecimal(doc.total_amount_minor);
-    if (input) {
-      return {
-        requestId: doc.id,
-        invoiceType: doc.invoice_type,
-        transactionType: doc.transaction_type,
-        cashier: input.cashier,
-        referentDocumentNumber: doc.referent_document_number ?? undefined,
-        referentDocumentDT: input.referentDocumentDT,
-        items: input.items.map((item) => ({
-          name: item.name,
-          labels: [item.taxLabel],
-          totalAmount: minorToDecimal(item.totalAmountMinor),
-          unitPrice: minorToDecimal(item.unitPriceMinor),
-          quantity: item.quantity,
-        })),
-        payment: input.payments.map((p) => ({ amount: minorToDecimal(p.amountMinor), paymentType: p.paymentType })),
-      };
-    }
+  private buildRequest(doc: FiscalDocumentRow, input: PersistedRequestInput): FiscalInvoiceRequest {
     return {
       requestId: doc.id,
       invoiceType: doc.invoice_type,
       transactionType: doc.transaction_type,
+      cashier: input.cashier,
       referentDocumentNumber: doc.referent_document_number ?? undefined,
-      items: [{ name: `Order ${doc.order_id}`, labels: ['Đ'], totalAmount: amount, unitPrice: amount, quantity: 1 }],
-      payment: [{ amount, paymentType: 'Cash' }],
+      referentDocumentDT: input.referentDocumentDT,
+      items: input.items.map((item) => ({
+        name: item.name,
+        labels: [item.taxLabel],
+        totalAmount: minorToDecimal(item.totalAmountMinor),
+        unitPrice: minorToDecimal(item.unitPriceMinor),
+        quantity: item.quantity,
+      })),
+      payment: input.payments.map((p) => ({ amount: minorToDecimal(p.amountMinor), paymentType: p.paymentType })),
     };
   }
 
@@ -452,7 +504,6 @@ export class FiscalizationService {
           `UPDATE fiscal_documents SET status = 'failed_terminal', attempt_count = ?, last_error = ?, next_attempt_at = NULL WHERE id = ?`,
         )
         .run(attemptCount, errorMessage, documentId);
-      this.pendingInput.delete(documentId);
       this.logger.error({ documentId, attemptCount, error: errorMessage }, 'Fiscal document failed terminally');
       return;
     }

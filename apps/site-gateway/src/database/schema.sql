@@ -200,6 +200,11 @@ CREATE TABLE IF NOT EXISTS fiscal_documents (
   attempt_count INTEGER NOT NULL DEFAULT 0,
   last_error TEXT,
   next_attempt_at TEXT,
+  -- JSON snapshot of the caller's IssueInput (items / payments / cashier / referentDocumentDT).
+  -- Persisted, not just held in memory, so a retry picked up by tick() AFTER a process restart
+  -- can rebuild a faithful PFR request instead of fabricating one. Submitting a fabricated
+  -- item breakdown or payment type to the tax authority is not an acceptable fallback.
+  request_payload TEXT,
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   completed_at TEXT
 );

@@ -6,7 +6,7 @@ import type Database from 'better-sqlite3';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const SCHEMA_VERSION = 9;
+const SCHEMA_VERSION = 10;
 
 /**
  * Add a column to an existing table if it isn't already there.
@@ -58,6 +58,15 @@ function applyAlterSteps(db: Database.Database, fromVersion: number): void {
       'fiscal_compliance_mode',
       `fiscal_compliance_mode TEXT NOT NULL DEFAULT 'optional'`,
     );
+  }
+
+  if (fromVersion > 0 && fromVersion < 10 && tableExistsSync(db, 'fiscal_documents')) {
+    // v9 -> v10: persist the caller's IssueInput (items/payments/cashier) on the document so a
+    // retry after a process restart rebuilds the real PFR request instead of fabricating a
+    // single synthetic line item with a hardcoded 'Cash' payment type. Pre-existing rows keep
+    // request_payload NULL -- those now fail loudly (FISCAL_REQUEST_PAYLOAD_UNAVAILABLE)
+    // rather than silently submitting invented data to the tax authority.
+    addColumnIfMissing(db, 'fiscal_documents', 'request_payload', 'request_payload TEXT');
   }
 }
 

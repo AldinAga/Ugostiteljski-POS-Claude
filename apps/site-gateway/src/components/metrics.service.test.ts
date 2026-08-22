@@ -2,6 +2,7 @@ import Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { runMigrations } from '../database/migrate.js';
 import { MetricsService } from './metrics.service.js';
+import { getOutboxStatus, parseSqliteUtcMs } from './outbox-status.js';
 
 function makeDb(): Database.Database {
   const db = new Database(':memory:');
@@ -105,6 +106,84 @@ describe('MetricsService', () => {
       expect(text).toMatch(/fiscal_documents_by_status\{status="pending"\} 1/);
       expect(text).toMatch(/fiscal_documents_by_status\{status="failed_retryable"\} 1/);
       expect(text).toMatch(/fiscal_documents_by_status\{status="failed_terminal"\} 0/);
+    });
+  });
+
+  describe('getOutboxStatus: failed gauge', () => {
+    it('excludes rows that were retried many times but eventually DELIVERED', () => {
+      // Failed 5 times, then succeeded on the 6th attempt: processed_at is set but
+      // retry_count stays 5 forever. It must NOT be reported as failed.
+      insertOutboxRow(db, { id: 'delivered-after-retries', retryCount: 5, processedAt: new Date().toISOString() });
+      // Still stuck: pending AND over the threshold -- this one IS failed.
+      insertOutboxRow(db, { id: 'stuck', retryCount: 5, processedAt: null });
+      // Pending but still under the threshold -- not failed yet.
+      insertOutboxRow(db, { id: 'young', retryCount: 1, processedAt: null });
+
+      const status = getOutboxStatus(db);
+
+      expect(status.failed).toBe(1);
+      expect(status.pending).toBe(2);
+    });
+
+    it('reports zero failed once every over-threshold row has been delivered', () => {
+      insertOutboxRow(db, { retryCount: 9, processedAt: new Date().toISOString() });
+      insertOutboxRow(db, { retryCount: 7, processedAt: new Date().toISOString() });
+
+      expect(getOutboxStatus(db).failed).toBe(0);
+    });
+  });
+
+  describe('getOutboxStatus: oldest-pending age is parsed as UTC', () => {
+    const originalTz = process.env.TZ;
+
+    afterEach(() => {
+      process.env.TZ = originalTz;
+    });
+
+    it('parses the space-separated SQLite datetime() form as UTC, not local time', () => {
+      // ECMA-262 parses 'YYYY-MM-DD HH:MM:SS' (no T, no Z) as LOCAL time. SQLite writes it
+      // as UTC. Assert the helper resolves it to the UTC instant in any process timezone.
+      const expected = Date.UTC(2026, 7, 22, 12, 0, 0);
+      for (const tz of ['Asia/Tokyo', 'America/New_York', 'UTC']) {
+        process.env.TZ = tz;
+        expect(parseSqliteUtcMs('2026-08-22 12:00:00')).toBe(expected);
+      }
+    });
+
+    it('still honours values that already carry an explicit UTC offset', () => {
+      process.env.TZ = 'Asia/Tokyo';
+      expect(parseSqliteUtcMs('2026-08-22T12:00:00.000Z')).toBe(Date.UTC(2026, 7, 22, 12, 0, 0));
+    });
+
+    it('computes a near-zero age for a row SQLite just wrote, whatever the process timezone', () => {
+      // created_at comes from the column DEFAULT (datetime('now')) -- the real production path.
+      db.prepare(
+        `INSERT INTO outbox (id, aggregate_type, aggregate_id, event_type, payload)
+         VALUES ('tz-row', 'test_aggregate', 'agg-1', 'test.created', '{}')`,
+      ).run();
+
+      for (const tz of ['Asia/Tokyo', 'America/New_York', 'UTC']) {
+        process.env.TZ = tz;
+        const status = getOutboxStatus(db);
+        // Old (local-time) parse would be off by the UTC offset: +9h clamps to 0 and hides a
+        // real outage, -4h reports ~14400s and fires a false staleness alert.
+        expect(status.oldestPendingAgeSeconds).toBeLessThan(60);
+        expect(status.oldestPendingAgeSeconds).toBeGreaterThanOrEqual(0);
+      }
+    });
+
+    it('reports a genuinely stale UTC-stored row with the correct age', () => {
+      db.prepare(
+        `INSERT INTO outbox (id, aggregate_type, aggregate_id, event_type, payload, created_at)
+         VALUES ('stale-row', 'test_aggregate', 'agg-1', 'test.created', '{}', datetime('now', '-2 hours'))`,
+      ).run();
+
+      for (const tz of ['Asia/Tokyo', 'America/New_York']) {
+        process.env.TZ = tz;
+        const age = getOutboxStatus(db).oldestPendingAgeSeconds;
+        expect(age).toBeGreaterThan(7100);
+        expect(age).toBeLessThan(7300);
+      }
     });
   });
 

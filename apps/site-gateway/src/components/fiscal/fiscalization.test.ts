@@ -2,7 +2,7 @@ import Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { runMigrations } from '../../database/migrate.js';
 import { FiscalizationService, type IssueInput } from './fiscalization.service.js';
-import { FiscalProviderError, type FiscalizationProvider } from './types.js';
+import { FiscalProviderError, type FiscalizationProvider, type FiscalInvoiceRequest } from './types.js';
 import { HttpFiscalizationProvider } from './http-provider.js';
 
 function makeLogger() {
@@ -293,6 +293,178 @@ describe('FiscalizationService', () => {
         }),
       ).rejects.toMatchObject({ retryable: false, errorCode: 'PROFILE_INCOMPLETE' });
       expect(fetchFn).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('provider cache invalidation (switching mock <-> http takes effect without a restart)', () => {
+    function upsertProviderKind(service: FiscalizationService, kind: string) {
+      return service.upsertProfile({
+        id: 'profile-1',
+        tenant_id: '',
+        location_id: '',
+        provider: kind,
+        base_url: null,
+        api_key_ref: null,
+        pfr_type: 'LPFR',
+        business_name: 'Test Bar',
+        tin: '123456789',
+        active: 1,
+        fiscal_compliance_mode: 'optional',
+      });
+    }
+
+    it('stops issuing MOCK- invoices immediately after the profile is switched to http', async () => {
+      const service = new FiscalizationService(db, logger);
+
+      const mockDoc = await service.issue(baseIssueInput({ orderId: 'order-mock' }));
+      expect(mockDoc.status).toBe('succeeded');
+      expect(mockDoc.invoice_number).toMatch(/^MOCK-/);
+
+      // Same live process -- no restart.
+      upsertProviderKind(service, 'http');
+
+      const httpDoc = await service.issue(baseIssueInput({ orderId: 'order-http' }));
+      // The real HTTP provider is now in play: this profile has no base_url/api_key_ref, so
+      // it fails PROFILE_INCOMPLETE. What matters is that it did NOT quietly issue another
+      // fake MOCK- invoice from a stale cached provider instance.
+      expect(httpDoc.invoice_number).toBeNull();
+      expect(httpDoc.status).toBe('failed_terminal');
+      expect(httpDoc.last_error).toMatch(/base_url|api_key_ref|PROFILE_INCOMPLETE|not configured/i);
+    });
+
+    it('switches back from http to mock without a restart too', async () => {
+      const service = new FiscalizationService(db, logger);
+      upsertProviderKind(service, 'http');
+      const httpDoc = await service.issue(baseIssueInput({ orderId: 'order-http-2' }));
+      expect(httpDoc.invoice_number).toBeNull();
+
+      upsertProviderKind(service, 'mock');
+      const mockDoc = await service.issue(baseIssueInput({ orderId: 'order-mock-2' }));
+      expect(mockDoc.invoice_number).toMatch(/^MOCK-/);
+    });
+
+    it('also picks up a provider change written directly to the DB by another writer', async () => {
+      const service = new FiscalizationService(db, logger);
+      const first = await service.issue(baseIssueInput({ orderId: 'order-a' }));
+      expect(first.invoice_number).toMatch(/^MOCK-/);
+
+      // Bypass upsertProfile entirely -- the cache must still validate against the row.
+      db.prepare(`UPDATE fiscal_profiles SET provider = 'http' WHERE id = 'profile-1'`).run();
+
+      const second = await service.issue(baseIssueInput({ orderId: 'order-b' }));
+      expect(second.invoice_number).toBeNull();
+      expect(second.status).toBe('failed_terminal');
+    });
+  });
+
+  describe('crash-safe retry: the request is rebuilt from persisted data, never fabricated', () => {
+    const successResult = {
+      invoiceNumber: 'REAL-42',
+      verificationUrl: 'https://x',
+      qrCodeBase64: 'q',
+      signature: 's',
+      taxItems: [],
+      invoiceImageBase64: null,
+      sdcDateTime: new Date().toISOString(),
+      totalAmount: 100,
+    };
+
+    const multiItemCardInput = (): IssueInput =>
+      baseIssueInput({
+        orderId: 'order-card',
+        totalAmountMinor: 24000,
+        cashier: 'Marko',
+        items: [
+          { name: 'Espresso', taxLabel: 'Đ', totalAmountMinor: 10000, unitPriceMinor: 5000, quantity: 2 },
+          { name: 'Rakija', taxLabel: 'A', totalAmountMinor: 14000, unitPriceMinor: 7000, quantity: 2 },
+        ],
+        payments: [{ amountMinor: 24000, paymentType: 'Card' }],
+      });
+
+    it('a retry AFTER a process restart submits the real items and the real payment type', async () => {
+      const failing: FiscalizationProvider = {
+        issueInvoice: vi.fn().mockRejectedValue(new FiscalProviderError('timeout', true, 'NETWORK_ERROR')),
+      };
+      const firstProcess = new FiscalizationService(db, logger, { provider: failing, baseBackoffMs: 0 });
+      const doc = await firstProcess.issue(multiItemCardInput());
+      expect(doc.status).toBe('failed_retryable');
+
+      // Simulate a gateway restart: a brand-new service instance over the same SQLite file.
+      // Nothing survives except what is on disk.
+      const issueInvoice = vi.fn().mockResolvedValue(successResult);
+      const secondProcess = new FiscalizationService(db, logger, {
+        provider: { issueInvoice },
+        baseBackoffMs: 0,
+      });
+      await secondProcess.tick();
+
+      expect(secondProcess.getById(doc.id)!.status).toBe('succeeded');
+      const [, request] = issueInvoice.mock.calls[0] as [unknown, FiscalInvoiceRequest];
+      expect(request.requestId).toBe(doc.id);
+      expect(request.cashier).toBe('Marko');
+      expect(request.items).toHaveLength(2);
+      expect(request.items.map((i) => i.name)).toEqual(['Espresso', 'Rakija']);
+      expect(request.items.map((i) => i.labels[0])).toEqual(['Đ', 'A']);
+      // The old fabricated fallback hardcoded 'Cash' -- an order paid by card was reported
+      // to the PFR with the wrong payment method.
+      expect(request.payment).toEqual([{ amount: 240, paymentType: 'Card' }]);
+    });
+
+    it('persists the request payload on the document row at creation time', async () => {
+      const service = new FiscalizationService(db, logger);
+      const doc = await service.issue(multiItemCardInput());
+      const parsed = JSON.parse(doc.request_payload!) as {
+        items: Array<{ name: string }>;
+        payments: Array<{ paymentType: string }>;
+        cashier?: string;
+      };
+      expect(parsed.items.map((i) => i.name)).toEqual(['Espresso', 'Rakija']);
+      expect(parsed.payments[0].paymentType).toBe('Card');
+      expect(parsed.cashier).toBe('Marko');
+    });
+
+    it('fails LOUDLY (never fabricates) when the persisted payload is missing, e.g. a pre-v10 row', async () => {
+      const issueInvoice = vi.fn().mockResolvedValue(successResult);
+      const service = new FiscalizationService(db, logger, { provider: { issueInvoice }, baseBackoffMs: 0 });
+
+      // A row as a pre-v10 database would have left it: pending, no request_payload.
+      db.prepare(
+        `INSERT INTO fiscal_documents (id, tenant_id, location_id, order_id, invoice_type, transaction_type, total_amount_minor, status, attempt_count)
+         VALUES ('legacyrow00000000000000000000000', '', '', 'order-legacy', 'Normal', 'Sale', 24000, 'pending', 0)`,
+      ).run();
+
+      await service.tick();
+
+      const after = service.getById('legacyrow00000000000000000000000')!;
+      expect(after.status).toBe('failed_terminal');
+      expect(after.last_error).toBe('FISCAL_REQUEST_PAYLOAD_UNAVAILABLE');
+      // Crucially: nothing was submitted to the tax authority.
+      expect(issueInvoice).not.toHaveBeenCalled();
+      expect(logger.error).toHaveBeenCalled();
+      // The failure is on the audit trail.
+      const attempts = db
+        .prepare('SELECT error_message FROM fiscal_attempts WHERE fiscal_document_id = ?')
+        .all('legacyrow00000000000000000000000') as Array<{ error_message: string }>;
+      expect(attempts).toHaveLength(1);
+      expect(attempts[0].error_message).toBe('FISCAL_REQUEST_PAYLOAD_UNAVAILABLE');
+    });
+
+    it('treats a corrupted request_payload the same way (fail terminal, submit nothing)', async () => {
+      const issueInvoice = vi.fn().mockResolvedValue(successResult);
+      const failing = new FiscalizationService(db, logger, {
+        provider: { issueInvoice: vi.fn().mockRejectedValue(new FiscalProviderError('timeout', true)) },
+        baseBackoffMs: 0,
+      });
+      const doc = await failing.issue(multiItemCardInput());
+      db.prepare(`UPDATE fiscal_documents SET request_payload = '{not json' WHERE id = ?`).run(doc.id);
+
+      const service = new FiscalizationService(db, logger, { provider: { issueInvoice }, baseBackoffMs: 0 });
+      await service.tick();
+
+      const after = service.getById(doc.id)!;
+      expect(after.status).toBe('failed_terminal');
+      expect(after.last_error).toBe('FISCAL_REQUEST_PAYLOAD_UNAVAILABLE');
+      expect(issueInvoice).not.toHaveBeenCalled();
     });
   });
 
