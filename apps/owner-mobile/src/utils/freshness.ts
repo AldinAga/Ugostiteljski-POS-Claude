@@ -1,0 +1,127 @@
+/**
+ * Data-freshness and offline-state derivation.
+ *
+ * Implements Phase 6 §38 (DATA FRESHNESS) and §39 (OFFLINE OWNER MOBILE):
+ * a screen must never present stale or cached numbers as if they were live.
+ *
+ * Pure functions only — no React, no network, no native modules — so the
+ * whole rule set is unit-testable under the plain-node vitest harness.
+ */
+
+export type FreshnessState = 'live' | 'delayed' | 'offline';
+
+export interface Freshness {
+  state: FreshnessState;
+  /** Short badge text, e.g. "OFFLINE PODACI". */
+  label: string;
+  /** Timestamp line, e.g. "Poslednje azuriranje: 19:42:10". */
+  detail: string;
+}
+
+/**
+ * How old a successful fetch may be before we stop calling it "live".
+ * §38 wants "Data delayed / Last sync: ..." rather than a silent stale number.
+ */
+export const DEFAULT_STALE_AFTER_MS = 5 * 60 * 1000;
+
+/**
+ * True when a failure is a transport failure (no HTTP response came back)
+ * rather than a server-side rejection.
+ *
+ * This app has no NetInfo dependency, so connectivity is inferred from the
+ * shape of the axios error rather than observed from a native listener: an
+ * axios error carries `response` only when the server actually answered.
+ */
+export function isOfflineError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const err = error as {
+    response?: unknown;
+    request?: unknown;
+    code?: string;
+    message?: string;
+  };
+
+  // The server answered (4xx/5xx) — that is not an offline condition.
+  if (err.response) return false;
+
+  const code = typeof err.code === 'string' ? err.code : '';
+  if (
+    ['ERR_NETWORK', 'ECONNABORTED', 'ETIMEDOUT', 'ENOTFOUND', 'ECONNREFUSED'].includes(code)
+  ) {
+    return true;
+  }
+
+  // A request was issued but never answered.
+  if (err.request) return true;
+
+  return /network|timeout/i.test(typeof err.message === 'string' ? err.message : '');
+}
+
+/** "20:14:32" in the location's display locale. */
+export function formatClock(timestamp: number | string | Date): string {
+  const date =
+    typeof timestamp === 'number' || typeof timestamp === 'string'
+      ? new Date(timestamp)
+      : timestamp;
+  if (Number.isNaN(date.getTime())) return '--:--:--';
+  return date.toLocaleTimeString('sr-RS', {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  });
+}
+
+export interface DescribeFreshnessOptions {
+  /** Epoch-ms of the last SUCCESSFUL fetch, or null if nothing loaded yet. */
+  lastUpdatedAt: number | null;
+  now: number;
+  /** True when the most recent attempt failed for transport reasons. */
+  offline: boolean;
+  staleAfterMs?: number;
+}
+
+/**
+ * Maps (last success, clock, connectivity) onto the three states §38/§39
+ * require. `offline` always wins: cached data must be labelled as cached even
+ * if it was fetched two seconds ago.
+ */
+export function describeFreshness({
+  lastUpdatedAt,
+  now,
+  offline,
+  staleAfterMs = DEFAULT_STALE_AFTER_MS,
+}: DescribeFreshnessOptions): Freshness {
+  if (offline) {
+    return {
+      state: 'offline',
+      label: 'OFFLINE PODACI',
+      detail:
+        lastUpdatedAt === null
+          ? 'Nema kesiranih podataka'
+          : `Poslednje azuriranje: ${formatClock(lastUpdatedAt)}`,
+    };
+  }
+
+  if (lastUpdatedAt === null) {
+    return { state: 'delayed', label: 'Nema podataka', detail: 'Jos nije sinhronizovano' };
+  }
+
+  if (now - lastUpdatedAt > staleAfterMs) {
+    return {
+      state: 'delayed',
+      label: 'Podaci kasne',
+      detail: `Poslednja sinhronizacija: ${formatClock(lastUpdatedAt)}`,
+    };
+  }
+
+  return {
+    state: 'live',
+    label: 'Azurno',
+    detail: `Azurirano: ${formatClock(lastUpdatedAt)}`,
+  };
+}
+
+/** Screen-reader sentence for the freshness badge (icons alone are not enough). */
+export function freshnessAccessibilityLabel(freshness: Freshness): string {
+  return `Stanje podataka: ${freshness.label}. ${freshness.detail}`;
+}

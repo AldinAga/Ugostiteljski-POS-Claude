@@ -9,16 +9,32 @@ import {
   Alert,
   ActivityIndicator,
 } from 'react-native';
+import { useNavigation, CompositeNavigationProp } from '@react-navigation/native';
+import type { BottomTabNavigationProp } from '@react-navigation/bottom-tabs';
+import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '../stores/ThemeContext';
 import { useAuth } from '../stores/AuthContext';
 import { Card } from '../components/Card';
 import { StatCard } from '../components/StatCard';
 import { dashboardApi, ActivityItem } from '../api/dashboardApi';
 import { formatCurrency, formatDate } from '../utils';
-import { DashboardStats } from '../types';
+import { DashboardStats, MainStackParamList, MainTabParamList } from '../types';
+
+/**
+ * The dashboard sits inside the tab navigator, which itself sits inside the
+ * main stack — so it can navigate to a sibling tab AND to a pushed stack
+ * screen. Composing both navigation props keeps that type-safe instead of
+ * casting to `any`.
+ */
+type DashboardNavigation = CompositeNavigationProp<
+  BottomTabNavigationProp<MainTabParamList, 'DashboardTab'>,
+  NativeStackNavigationProp<MainStackParamList>
+>;
 
 export function DashboardScreen() {
   const { theme } = useTheme();
+  const navigation = useNavigation<DashboardNavigation>();
   const { user, logout } = useAuth();
   const [refreshing, setRefreshing] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -56,6 +72,50 @@ export function DashboardScreen() {
       { text: 'Odjavi se', style: 'destructive', onPress: () => void logout() },
     ]);
   };
+
+  /**
+   * Every tile navigates to a screen that actually exists. The previous four
+   * tiles all popped an "Ova funkcionalnost je u razvoju" alert; the two that
+   * still had no destination (Zaposleni, which is a report dimension rather
+   * than a screen, and a duplicate Podesavanja tab link) were removed rather
+   * than left as dead affordances.
+   */
+  const quickActions: Array<{
+    label: string;
+    hint: string;
+    icon: keyof typeof Ionicons.glyphMap;
+    color: string;
+    onPress: () => void;
+  }> = [
+    {
+      label: 'Izvestaji',
+      hint: 'Otvara izvestaje o prodaji',
+      icon: 'bar-chart-outline',
+      color: theme.colors.primary,
+      onPress: () => navigation.navigate('ReportsTab'),
+    },
+    {
+      label: 'Upozorenja',
+      hint: 'Otvara listu obavestenja i upozorenja',
+      icon: 'notifications-outline',
+      color: theme.colors.error,
+      onPress: () => navigation.navigate('AlertsTab'),
+    },
+    {
+      label: 'Zalihe',
+      hint: 'Otvara artikle ispod minimuma zaliha',
+      icon: 'cube-outline',
+      color: theme.colors.warning,
+      onPress: () => navigation.navigate('Inventory'),
+    },
+    {
+      label: 'Restorani',
+      hint: 'Otvara listu restorana',
+      icon: 'restaurant-outline',
+      color: theme.colors.success,
+      onPress: () => navigation.navigate('RestaurantsTab'),
+    },
+  ];
 
   const statCards = stats
     ? [
@@ -119,6 +179,9 @@ export function DashboardScreen() {
           <TouchableOpacity
             style={[styles.logoutButton, { backgroundColor: theme.colors.error }]}
             onPress={handleLogout}
+            accessibilityRole="button"
+            accessibilityLabel="Odjava"
+            accessibilityHint="Odjavljuje vas iz aplikacije"
           >
             <Text style={styles.logoutButtonText}>Odjava</Text>
           </TouchableOpacity>
@@ -127,7 +190,12 @@ export function DashboardScreen() {
         {error ? (
           <Card style={styles.errorCard}>
             <Text style={[styles.errorText, { color: theme.colors.error }]}>{error}</Text>
-            <TouchableOpacity onPress={() => void loadDashboard()}>
+            <TouchableOpacity
+              onPress={() => void loadDashboard()}
+              accessibilityRole="button"
+              accessibilityLabel="Pokusaj ponovo"
+              accessibilityHint="Ponovo ucitava podatke kontrolne table"
+            >
               <Text style={[styles.retryText, { color: theme.colors.primary }]}>Pokusaj ponovo</Text>
             </TouchableOpacity>
           </Card>
@@ -151,20 +219,16 @@ export function DashboardScreen() {
         <View style={styles.section}>
           <Text style={[styles.sectionTitle, { color: theme.colors.text }]}>Brze akcije</Text>
           <View style={styles.actionsGrid}>
-            {[
-              { label: 'Izvestaji', color: theme.colors.primary },
-              { label: 'Zaposleni', color: theme.colors.success },
-              { label: 'Inventar', color: theme.colors.warning },
-              { label: 'Podesavanja', color: theme.colors.secondary },
-            ].map((action) => (
+            {quickActions.map((action) => (
               <TouchableOpacity
                 key={action.label}
                 style={[styles.actionCard, { backgroundColor: theme.colors.surface, borderColor: theme.colors.border }]}
-                onPress={() =>
-                  Alert.alert(action.label, 'Ova funkcionalnost je u razvoju.', [{ text: 'OK' }])
-                }
+                onPress={action.onPress}
+                accessibilityRole="button"
+                accessibilityLabel={action.label}
+                accessibilityHint={action.hint}
               >
-                <View style={[styles.actionDot, { backgroundColor: action.color }]} />
+                <Ionicons name={action.icon} size={26} color={action.color} />
                 <Text style={[styles.actionLabel, { color: theme.colors.text }]}>{action.label}</Text>
               </TouchableOpacity>
             ))}
@@ -268,11 +332,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
     gap: 10,
-  },
-  actionDot: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
   },
   actionLabel: {
     fontSize: 14,

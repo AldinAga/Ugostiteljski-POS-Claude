@@ -3,8 +3,9 @@ import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { Ionicons } from '@expo/vector-icons';
 import { DashboardScreen } from '../screens/DashboardScreen';
 import { RestaurantsScreen } from '../screens/RestaurantsScreen';
+import { ReportsScreen } from '../screens/ReportsScreen';
+import { AlertsScreen } from '../screens/AlertsScreen';
 import { SettingsScreen } from '../screens/SettingsScreen';
-import { ProfileScreen } from '../screens/ProfileScreen';
 import { useTheme } from '../stores/ThemeContext';
 import { MainTabParamList } from '../types';
 
@@ -23,14 +24,17 @@ export function MainTabNavigator() {
             case 'DashboardTab':
               iconName = focused ? 'home' : 'home-outline';
               break;
+            case 'ReportsTab':
+              iconName = focused ? 'bar-chart' : 'bar-chart-outline';
+              break;
+            case 'AlertsTab':
+              iconName = focused ? 'notifications' : 'notifications-outline';
+              break;
             case 'RestaurantsTab':
               iconName = focused ? 'restaurant' : 'restaurant-outline';
               break;
             case 'SettingsTab':
               iconName = focused ? 'settings' : 'settings-outline';
-              break;
-            case 'ProfileTab':
-              iconName = focused ? 'person' : 'person-outline';
               break;
             default:
               iconName = 'ellipse';
@@ -50,10 +54,31 @@ export function MainTabNavigator() {
         headerShown: false,
       })}
     >
-      <Tab.Screen name="DashboardTab" component={DashboardScreen} options={{ title: 'Pocetna' }} />
-      <Tab.Screen name="RestaurantsTab" component={RestaurantsScreen} options={{ title: 'Restorani' }} />
-      <Tab.Screen name="SettingsTab" component={SettingsScreen} options={{ title: 'Podesavanja' }} />
-      <Tab.Screen name="ProfileTab" component={ProfileScreen} options={{ title: 'Profil' }} />
+      <Tab.Screen
+        name="DashboardTab"
+        component={DashboardScreen}
+        options={{ title: 'Pocetna', tabBarAccessibilityLabel: 'Pocetna strana' }}
+      />
+      <Tab.Screen
+        name="ReportsTab"
+        component={ReportsScreen}
+        options={{ title: 'Izvestaji', tabBarAccessibilityLabel: 'Izvestaji o prodaji' }}
+      />
+      <Tab.Screen
+        name="AlertsTab"
+        component={AlertsScreen}
+        options={{ title: 'Upozorenja', tabBarAccessibilityLabel: 'Upozorenja i obavestenja' }}
+      />
+      <Tab.Screen
+        name="RestaurantsTab"
+        component={RestaurantsScreen}
+        options={{ title: 'Restorani', tabBarAccessibilityLabel: 'Lista restorana' }}
+      />
+      <Tab.Screen
+        name="SettingsTab"
+        component={SettingsScreen}
+        options={{ title: 'Podesavanja', tabBarAccessibilityLabel: 'Podesavanja aplikacije' }}
+      />
     </Tab.Navigator>
   );
 }

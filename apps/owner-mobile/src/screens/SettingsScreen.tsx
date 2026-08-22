@@ -8,16 +8,15 @@ import {
   Switch,
   Alert,
 } from 'react-native';
+import { useNavigation } from '@react-navigation/native';
+import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useTheme } from '../stores/ThemeContext';
-
-interface SettingRow {
-  id: string;
-  label: string;
-  description: string;
-}
+import { appVersionLabel } from '../utils/version';
+import { MainStackParamList } from '../types';
 
 export function SettingsScreen() {
   const { theme, isDark, setTheme } = useTheme();
+  const navigation = useNavigation<NativeStackNavigationProp<MainStackParamList>>();
   const [notificationsEnabled, setNotificationsEnabled] = useState(true);
   const [biometricsEnabled, setBiometricsEnabled] = useState(false);
   const [language, setLanguage] = useState<'sr' | 'en'>('sr');
@@ -48,6 +47,9 @@ export function SettingsScreen() {
               <Switch
                 value={isDark}
                 onValueChange={toggleTheme}
+                accessibilityRole="switch"
+                accessibilityLabel="Tamna tema"
+                accessibilityState={{ checked: isDark }}
                 trackColor={{ false: theme.colors.border, true: theme.colors.primary }}
                 thumbColor="#FFFFFF"
               />
@@ -66,6 +68,9 @@ export function SettingsScreen() {
               <Switch
                 value={notificationsEnabled}
                 onValueChange={setNotificationsEnabled}
+                accessibilityRole="switch"
+                accessibilityLabel="Push obavestenja"
+                accessibilityState={{ checked: notificationsEnabled }}
                 trackColor={{ false: theme.colors.border, true: theme.colors.primary }}
                 thumbColor="#FFFFFF"
               />
@@ -84,6 +89,9 @@ export function SettingsScreen() {
               <Switch
                 value={biometricsEnabled}
                 onValueChange={setBiometricsEnabled}
+                accessibilityRole="switch"
+                accessibilityLabel="Biometrijska prijava"
+                accessibilityState={{ checked: biometricsEnabled }}
                 trackColor={{ false: theme.colors.border, true: theme.colors.primary }}
                 thumbColor="#FFFFFF"
               />
@@ -94,7 +102,12 @@ export function SettingsScreen() {
         <View style={styles.section}>
           <Text style={[styles.sectionTitle, { color: theme.colors.textSecondary }]}>Jezik</Text>
           <View style={[styles.card, { backgroundColor: theme.colors.surface, borderColor: theme.colors.border }]}>
-            <TouchableOpacity style={styles.settingRow} onPress={() => showComingSoon('Jezik')}>
+            <TouchableOpacity
+              style={styles.settingRow}
+              onPress={() => showComingSoon('Jezik')}
+              accessibilityRole="button"
+              accessibilityLabel="Jezik aplikacije"
+              accessibilityHint="Izbor jezika jos nije dostupan">
               <View style={styles.settingInfo}>
                 <Text style={[styles.settingLabel, { color: theme.colors.text }]}>Jezik aplikacije</Text>
                 <Text style={[styles.settingDescription, { color: theme.colors.textSecondary }]}>
@@ -107,15 +120,45 @@ export function SettingsScreen() {
         </View>
 
         <View style={styles.section}>
-          <Text style={[styles.sectionTitle, { color: theme.colors.textSecondary }]}>O aplikaciji</Text>
+          <Text style={[styles.sectionTitle, { color: theme.colors.textSecondary }]}>Nalog</Text>
           <View style={[styles.card, { backgroundColor: theme.colors.surface, borderColor: theme.colors.border }]}>
-            <TouchableOpacity style={styles.settingRow} onPress={() => showComingSoon('Verzija')}>
+            <TouchableOpacity
+              style={styles.settingRow}
+              onPress={() => navigation.navigate('Profile')}
+              accessibilityRole="button"
+              accessibilityLabel="Profil"
+              accessibilityHint="Otvara podatke o vasem nalogu"
+            >
               <View style={styles.settingInfo}>
-                <Text style={[styles.settingLabel, { color: theme.colors.text }]}>Verzija</Text>
-                <Text style={[styles.settingDescription, { color: theme.colors.textSecondary }]}>0.1.0 (Phase 0)</Text>
+                <Text style={[styles.settingLabel, { color: theme.colors.text }]}>Profil</Text>
+                <Text style={[styles.settingDescription, { color: theme.colors.textSecondary }]}>
+                  Podaci o nalogu i odjava
+                </Text>
               </View>
               <Text style={[styles.chevron, { color: theme.colors.textSecondary }]}>›</Text>
             </TouchableOpacity>
+          </View>
+        </View>
+
+        <View style={styles.section}>
+          <Text style={[styles.sectionTitle, { color: theme.colors.textSecondary }]}>O aplikaciji</Text>
+          <View style={[styles.card, { backgroundColor: theme.colors.surface, borderColor: theme.colors.border }]}>
+            {/*
+              Read-only informational row: there is nothing to open, so it is
+              plain text rather than a tappable row that would lead nowhere.
+            */}
+            <View
+              style={styles.settingRow}
+              accessible
+              accessibilityLabel={`Verzija aplikacije ${appVersionLabel()}`}
+            >
+              <View style={styles.settingInfo}>
+                <Text style={[styles.settingLabel, { color: theme.colors.text }]}>Verzija</Text>
+                <Text style={[styles.settingDescription, { color: theme.colors.textSecondary }]}>
+                  {appVersionLabel()}
+                </Text>
+              </View>
+            </View>
           </View>
         </View>
       </ScrollView>

@@ -1,0 +1,274 @@
+import React, { useCallback, useMemo, useState } from 'react';
+import { View, Text, StyleSheet, FlatList, RefreshControl } from 'react-native';
+import { useTheme } from '../stores/ThemeContext';
+import { DataFreshnessBar } from '../components/DataFreshnessBar';
+import { EmptyState, ErrorState, LoadingState } from '../components/ScreenState';
+import { FilterChips, ChipOption } from '../components/FilterChips';
+import { useResource } from '../hooks/useResource';
+import {
+  inventoryApi,
+  NormalizedReorderRow,
+  ReorderReportRow,
+  StockUrgency,
+  Warehouse,
+  normalizeReorderRows,
+  sortReorderRows,
+  summarizeReorder,
+  urgencyLabel,
+} from '../api/inventoryApi';
+import { formatQuantity } from '../utils';
+
+/**
+ * Inventory (EPIC-612 / Milestone G "Inventory").
+ *
+ * Scoped deliberately to the ONE inventory question an owner asks on a phone:
+ * "what am I about to run out of?" — GET /inventory/reorder-report, optionally
+ * narrowed by warehouse via GET /inventory/warehouses. The rest of the
+ * inventory controller (movements, counts, receipts, purchase orders) is
+ * data-entry work that belongs on the POS/admin surfaces, not a read-only
+ * owner app, so it is not mirrored here.
+ *
+ * The report is already server-filtered to items below their reorder level,
+ * and the urgency bands below reuse the exact thresholds the notification
+ * engine fires on, so this screen and Alerts can never contradict each other.
+ */
+export function InventoryScreen() {
+  const { theme } = useTheme();
+  const [warehouseId, setWarehouseId] = useState<string>('all');
+
+  const loadWarehouses = useCallback(() => inventoryApi.warehouses(), []);
+  const warehouses = useResource<Warehouse[]>({
+    key: 'inventory:warehouses',
+    load: loadWarehouses,
+    errorMessage: 'Nije moguce ucitati magacine.',
+  });
+
+  const loadReport = useCallback(
+    () => inventoryApi.reorderReport(warehouseId === 'all' ? undefined : { warehouseId }),
+    [warehouseId]
+  );
+
+  const report = useResource<ReorderReportRow[]>({
+    key: `inventory:reorder:${warehouseId}`,
+    load: loadReport,
+    errorMessage: 'Nije moguce ucitati stanje zaliha.',
+  });
+
+  const rows = useMemo(
+    () => sortReorderRows(normalizeReorderRows(report.data ?? [])),
+    [report.data]
+  );
+  const summary = useMemo(() => summarizeReorder(rows), [rows]);
+
+  const warehouseOptions = useMemo<Array<ChipOption<string>>>(
+    () => [
+      { value: 'all', label: 'Svi magacini' },
+      ...(warehouses.data ?? []).map((warehouse) => ({
+        value: warehouse.id,
+        label: warehouse.name,
+      })),
+    ],
+    [warehouses.data]
+  );
+
+  const urgencyColor = (urgency: StockUrgency) => {
+    switch (urgency) {
+      case 'negative':
+        return theme.colors.error;
+      case 'out':
+        return theme.colors.error;
+      case 'low':
+      default:
+        return theme.colors.warning;
+    }
+  };
+
+  if (report.loading && !report.data) {
+    return <LoadingState message="Ucitavanje zaliha..." />;
+  }
+
+  if (report.error && !report.data) {
+    return <ErrorState message={report.error} onRetry={() => void report.reload()} />;
+  }
+
+  return (
+    <View style={[styles.container, { backgroundColor: theme.colors.background }]}>
+      {warehouseOptions.length > 1 ? (
+        <View style={styles.filters}>
+          <FilterChips
+            groupLabel="Magacin"
+            options={warehouseOptions}
+            selected={warehouseId}
+            onSelect={setWarehouseId}
+          />
+        </View>
+      ) : null}
+
+      <DataFreshnessBar lastUpdatedAt={report.lastUpdatedAt} offline={report.offline} />
+
+      {rows.length > 0 ? (
+        <View
+          style={styles.summaryRow}
+          accessible
+          accessibilityLabel={`${summary.items} artikala ispod minimuma. ${summary.negative} sa negativnim stanjem, ${summary.outOfStock} bez zaliha.`}
+        >
+          <Text style={[styles.summaryText, { color: theme.colors.textSecondary }]}>
+            {summary.items} artikala ispod minimuma · {summary.outOfStock} bez zaliha ·{' '}
+            {summary.negative} negativnih
+          </Text>
+        </View>
+      ) : null}
+
+      <FlatList
+        data={rows}
+        keyExtractor={(item: NormalizedReorderRow) => item.key}
+        contentContainerStyle={styles.listContent}
+        refreshControl={
+          <RefreshControl
+            refreshing={report.refreshing}
+            onRefresh={() => void report.refresh()}
+            colors={[theme.colors.primary]}
+            tintColor={theme.colors.primary}
+          />
+        }
+        ListEmptyComponent={
+          <EmptyState
+            icon="checkmark-done-outline"
+            title="Sve zalihe su iznad minimuma"
+            description="Nijedan artikal trenutno ne zahteva narucivanje."
+          />
+        }
+        renderItem={({ item }) => {
+          const color = urgencyColor(item.urgency);
+          return (
+            <View
+              style={[styles.card, { backgroundColor: theme.colors.surface, borderColor: theme.colors.border }]}
+              accessible
+              accessibilityLabel={`${item.name}. ${urgencyLabel(item.urgency)}. Na stanju ${formatQuantity(item.onHand)}, minimum ${formatQuantity(item.reorderLevel)}, naruciti ${formatQuantity(item.reorderQuantity)}.`}
+            >
+              <View style={styles.cardHeader}>
+                <Text style={[styles.name, { color: theme.colors.text }]} numberOfLines={2}>
+                  {item.name}
+                </Text>
+                <View style={[styles.badge, { backgroundColor: color + '20' }]}>
+                  <Text style={[styles.badgeText, { color }]}>{urgencyLabel(item.urgency)}</Text>
+                </View>
+              </View>
+
+              {item.sku ? (
+                <Text style={[styles.sku, { color: theme.colors.textSecondary }]}>
+                  SKU: {item.sku}
+                </Text>
+              ) : null}
+
+              <View style={[styles.metrics, { borderTopColor: theme.colors.border }]}>
+                <View style={styles.metric}>
+                  <Text style={[styles.metricValue, { color }]}>
+                    {formatQuantity(item.onHand)}
+                  </Text>
+                  <Text style={[styles.metricLabel, { color: theme.colors.textSecondary }]}>
+                    Na stanju
+                  </Text>
+                </View>
+                <View style={[styles.metricDivider, { backgroundColor: theme.colors.border }]} />
+                <View style={styles.metric}>
+                  <Text style={[styles.metricValue, { color: theme.colors.text }]}>
+                    {formatQuantity(item.reorderLevel)}
+                  </Text>
+                  <Text style={[styles.metricLabel, { color: theme.colors.textSecondary }]}>
+                    Minimum
+                  </Text>
+                </View>
+                <View style={[styles.metricDivider, { backgroundColor: theme.colors.border }]} />
+                <View style={styles.metric}>
+                  <Text style={[styles.metricValue, { color: theme.colors.primary }]}>
+                    {formatQuantity(item.reorderQuantity)}
+                  </Text>
+                  <Text style={[styles.metricLabel, { color: theme.colors.textSecondary }]}>
+                    Naruciti
+                  </Text>
+                </View>
+              </View>
+            </View>
+          );
+        }}
+      />
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+  },
+  filters: {
+    paddingTop: 12,
+    paddingBottom: 4,
+  },
+  summaryRow: {
+    paddingHorizontal: 16,
+    paddingBottom: 8,
+  },
+  summaryText: {
+    fontSize: 12,
+  },
+  listContent: {
+    padding: 16,
+    paddingTop: 0,
+    paddingBottom: 100,
+    gap: 12,
+    flexGrow: 1,
+  },
+  card: {
+    borderRadius: 12,
+    borderWidth: 1,
+    padding: 16,
+    gap: 4,
+  },
+  cardHeader: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  name: {
+    flex: 1,
+    fontSize: 16,
+    fontWeight: '600',
+  },
+  badge: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 20,
+  },
+  badgeText: {
+    fontSize: 11,
+    fontWeight: '700',
+    textTransform: 'uppercase',
+  },
+  sku: {
+    fontSize: 12,
+  },
+  metrics: {
+    flexDirection: 'row',
+    borderTopWidth: 1,
+    paddingTop: 12,
+    marginTop: 8,
+  },
+  metric: {
+    flex: 1,
+    alignItems: 'center',
+  },
+  metricDivider: {
+    width: 1,
+    height: 32,
+  },
+  metricValue: {
+    fontSize: 16,
+    fontWeight: '700',
+    marginBottom: 2,
+  },
+  metricLabel: {
+    fontSize: 11,
+  },
+});

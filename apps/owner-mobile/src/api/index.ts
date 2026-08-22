@@ -8,3 +8,43 @@ export {
 } from './authApi';
 export { dashboardApi, type OwnerDashboardResponse, type ActivityItem } from './dashboardApi';
 export { restaurantsApi, type RestaurantQuery } from './restaurantsApi';
+export {
+  notificationsApi,
+  NOTIFICATION_SEVERITIES,
+  summarizeAlerts,
+  sortAlerts,
+  severityLabel,
+  occurrenceLabel,
+  isUnacknowledged,
+  type NotificationFeedItem,
+  type NotificationQuery,
+  type NotificationSeverity,
+  type NotificationStatus,
+} from './notificationsApi';
+export {
+  analyticsApi,
+  REPORT_TABS,
+  RANGE_PRESETS,
+  presetRange,
+  toBusinessDate,
+  totalDailySales,
+  revenueShare,
+  formatShare,
+  type AnalyticsRange,
+  type DailySalesRow,
+  type SalesByItemRow,
+  type SalesByEmployeeRow,
+  type ReportTab,
+} from './analyticsApi';
+export {
+  inventoryApi,
+  normalizeReorderRows,
+  sortReorderRows,
+  summarizeReorder,
+  stockUrgency,
+  urgencyLabel,
+  type ReorderReportRow,
+  type NormalizedReorderRow,
+  type Warehouse,
+  type StockUrgency,
+} from './inventoryApi';

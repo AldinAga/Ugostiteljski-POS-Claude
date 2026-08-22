@@ -110,6 +110,8 @@ export function RestaurantsScreen() {
         <TouchableOpacity
           style={[styles.searchButton, { backgroundColor: theme.colors.primary }]}
           onPress={onSearchSubmit}
+          accessibilityRole="button"
+          accessibilityLabel="Pretrazi restorane"
         >
           <Ionicons name="search" size={20} color="#FFFFFF" />
         </TouchableOpacity>
@@ -140,6 +142,8 @@ export function RestaurantsScreen() {
           <TouchableOpacity
             style={[styles.card, { backgroundColor: theme.colors.surface, borderColor: theme.colors.border }]}
             activeOpacity={0.7}
+            accessibilityRole="button"
+            accessibilityLabel={`${item.name}. ${getStatusText(item.status)}. ${item.tablesCount} stolova. Danasnji promet ${formatCurrency(item.todayRevenue)}.`}
           >
             <View style={styles.cardHeader}>
               <View style={styles.restaurantInfo}>

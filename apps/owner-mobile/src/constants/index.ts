@@ -19,6 +19,9 @@ export const DEEP_LINK_ROUTES = {
   RESTAURANT: 'restaurant',
   ORDER: 'order',
   REPORT: 'report',
+  /** Target for push notifications raised by the cloud notification engine. */
+  ALERT: 'alert',
+  INVENTORY: 'inventory',
   SETTINGS: 'settings',
 } as const;
 

@@ -1,0 +1,157 @@
+import React from 'react';
+import { View, Text, StyleSheet, ActivityIndicator, TouchableOpacity } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import { useTheme } from '../stores/ThemeContext';
+
+/**
+ * The three non-data states every data-backed screen in this app owes the
+ * user, so none of them degrades into a bare spinner or a blank list.
+ *
+ * All three are announced to screen readers, and the retry affordance is a
+ * labelled button rather than a bare tappable line of text.
+ */
+
+interface LoadingStateProps {
+  message?: string;
+}
+
+export function LoadingState({ message = 'Ucitavanje...' }: LoadingStateProps) {
+  const { theme } = useTheme();
+  return (
+    <View
+      style={[styles.container, { backgroundColor: theme.colors.background }]}
+      accessible
+      accessibilityRole="progressbar"
+      accessibilityLabel={message}
+      accessibilityLiveRegion="polite"
+    >
+      <ActivityIndicator size="large" color={theme.colors.primary} />
+      <Text style={[styles.message, { color: theme.colors.textSecondary }]}>{message}</Text>
+    </View>
+  );
+}
+
+interface ErrorStateProps {
+  message: string;
+  onRetry?: () => void;
+  retryLabel?: string;
+}
+
+export function ErrorState({ message, onRetry, retryLabel = 'Pokusaj ponovo' }: ErrorStateProps) {
+  const { theme } = useTheme();
+  return (
+    <View
+      style={[styles.container, { backgroundColor: theme.colors.background }]}
+      accessibilityLiveRegion="polite"
+    >
+      <Ionicons name="alert-circle-outline" size={56} color={theme.colors.error} />
+      <Text
+        style={[styles.title, { color: theme.colors.text }]}
+        accessibilityRole="header"
+      >
+        Greska pri ucitavanju
+      </Text>
+      <Text style={[styles.message, { color: theme.colors.textSecondary }]}>{message}</Text>
+      {onRetry ? (
+        <TouchableOpacity
+          style={[styles.retryButton, { backgroundColor: theme.colors.primary }]}
+          onPress={onRetry}
+          accessibilityRole="button"
+          accessibilityLabel={retryLabel}
+          accessibilityHint="Ponovo ucitava podatke sa servera"
+        >
+          <Text style={styles.retryButtonText}>{retryLabel}</Text>
+        </TouchableOpacity>
+      ) : null}
+    </View>
+  );
+}
+
+interface EmptyStateProps {
+  icon?: keyof typeof Ionicons.glyphMap;
+  title: string;
+  description?: string;
+}
+
+export function EmptyState({ icon = 'file-tray-outline', title, description }: EmptyStateProps) {
+  const { theme } = useTheme();
+  return (
+    <View style={styles.container} accessible accessibilityLabel={`${title}. ${description ?? ''}`}>
+      <Ionicons name={icon} size={56} color={theme.colors.textSecondary} />
+      <Text style={[styles.title, { color: theme.colors.text }]}>{title}</Text>
+      {description ? (
+        <Text style={[styles.message, { color: theme.colors.textSecondary }]}>{description}</Text>
+      ) : null}
+    </View>
+  );
+}
+
+/** Inline non-fatal banner: data is on screen, but the last refresh failed. */
+export function InlineErrorBanner({ message, onRetry }: ErrorStateProps) {
+  const { theme } = useTheme();
+  return (
+    <View
+      style={[styles.banner, { backgroundColor: theme.colors.error + '1A', borderColor: theme.colors.error + '55' }]}
+      accessibilityLiveRegion="polite"
+    >
+      <Text style={[styles.bannerText, { color: theme.colors.error }]}>{message}</Text>
+      {onRetry ? (
+        <TouchableOpacity
+          onPress={onRetry}
+          accessibilityRole="button"
+          accessibilityLabel="Pokusaj ponovo"
+        >
+          <Text style={[styles.bannerRetry, { color: theme.colors.primary }]}>Pokusaj ponovo</Text>
+        </TouchableOpacity>
+      ) : null}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 32,
+    gap: 12,
+  },
+  title: {
+    fontSize: 16,
+    fontWeight: '600',
+    textAlign: 'center',
+  },
+  message: {
+    fontSize: 14,
+    lineHeight: 20,
+    textAlign: 'center',
+  },
+  retryButton: {
+    marginTop: 8,
+    paddingHorizontal: 20,
+    paddingVertical: 10,
+    borderRadius: 8,
+    minHeight: 44,
+    justifyContent: 'center',
+  },
+  retryButtonText: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  banner: {
+    marginHorizontal: 16,
+    marginBottom: 8,
+    padding: 12,
+    borderRadius: 8,
+    borderWidth: 1,
+    gap: 4,
+  },
+  bannerText: {
+    fontSize: 13,
+  },
+  bannerRetry: {
+    fontSize: 13,
+    fontWeight: '600',
+  },
+});

@@ -75,16 +75,28 @@ class ApiClient {
 
   private initializeInterceptors() {
     this.instance.interceptors.request.use(
-      async (config: InternalAxiosRequestConfig) => {
+      async (requestConfig: InternalAxiosRequestConfig) => {
+        // cloud-api's global TenancyGuard runs BEFORE the JWT guard and rejects
+        // any request with 403 "Tenant context required" unless a tenant is
+        // resolvable from the x-tenant-id header, a tenantId query/body param,
+        // or a route param — there is NO middleware that derives it from the
+        // bearer token (apps/cloud-api/src/common/guards/tenancy.guard.ts, and
+        // app.module.ts registers no tenant middleware). apps/pos-web already
+        // solves this exactly this way (apps/pos-web/src/api/client.ts).
+        // Without this header every authenticated call from this app 403s.
+        if (config.tenant.defaultTenantId && !requestConfig.headers['x-tenant-id']) {
+          requestConfig.headers['x-tenant-id'] = config.tenant.defaultTenantId;
+        }
+
         try {
           const tokens = await this.readStoredTokens();
           if (tokens?.accessToken) {
-            config.headers.Authorization = `Bearer ${tokens.accessToken}`;
+            requestConfig.headers.Authorization = `Bearer ${tokens.accessToken}`;
           }
         } catch (error) {
           console.error('Error attaching token in interceptor:', error);
         }
-        return config;
+        return requestConfig;
       },
       (error: unknown) => Promise.reject(error)
     );

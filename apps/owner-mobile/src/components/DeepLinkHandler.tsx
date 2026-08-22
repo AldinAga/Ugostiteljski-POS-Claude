@@ -35,10 +35,16 @@ export function DeepLinkHandler({ children }: DeepLinkHandlerProps) {
           return;
         }
 
+        // Tabs are now nested one level deeper: Main (stack) -> Tabs (tabs) ->
+        // <tab>. Targeting a tab therefore needs the two-level `screen`/`params`
+        // form; the old single-level form silently no-ops against the stack.
+        const toTab = (tab: string) =>
+          navigationRef.navigate('Main', { screen: 'Tabs', params: { screen: tab } });
+
         switch (segment) {
           case DEEP_LINK_ROUTES.RESTAURANT:
           case 'restaurant': {
-            navigationRef.navigate('Main', { screen: 'RestaurantsTab' });
+            toTab('RestaurantsTab');
             if (id || queryParams?.restaurantId) {
               console.log('Restaurant deep link id:', id ?? queryParams?.restaurantId);
             }
@@ -46,13 +52,26 @@ export function DeepLinkHandler({ children }: DeepLinkHandlerProps) {
           }
           case DEEP_LINK_ROUTES.SETTINGS:
           case 'settings':
-            navigationRef.navigate('Main', { screen: 'SettingsTab' });
+            toTab('SettingsTab');
             break;
           case DEEP_LINK_ROUTES.REPORT:
           case 'report':
+            toTab('ReportsTab');
+            break;
+          case DEEP_LINK_ROUTES.ALERT:
+          case 'alert':
+          case 'notification':
+            // Push notifications raised by the notification engine deep-link
+            // here, which is the whole point of the Alerts screen existing.
+            toTab('AlertsTab');
+            break;
+          case DEEP_LINK_ROUTES.INVENTORY:
+          case 'inventory':
+            navigationRef.navigate('Main', { screen: 'Inventory' });
+            break;
           case DEEP_LINK_ROUTES.ORDER:
           case 'order':
-            navigationRef.navigate('Main', { screen: 'DashboardTab' });
+            toTab('DashboardTab');
             break;
           default:
             console.log('Unhandled deep link path:', path, queryParams);

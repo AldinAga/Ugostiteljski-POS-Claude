@@ -108,11 +108,25 @@ export type AuthStackParamList = {
   ForgotPassword: undefined;
 };
 
+/**
+ * Bottom tabs. Capped at five — the platform limit before labels start
+ * truncating — so lower-frequency destinations (Inventar, Profil) live on the
+ * stack above the tabs instead, reachable from the dashboard's quick actions
+ * and from Settings.
+ */
 export type MainTabParamList = {
   DashboardTab: undefined;
+  ReportsTab: undefined;
+  AlertsTab: undefined;
   RestaurantsTab: undefined;
   SettingsTab: undefined;
-  ProfileTab: undefined;
+};
+
+/** Stack hosting the tab navigator plus the pushed, non-tab destinations. */
+export type MainStackParamList = {
+  Tabs: undefined;
+  Inventory: undefined;
+  Profile: undefined;
 };
 
 export interface Theme {
