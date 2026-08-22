@@ -50,9 +50,16 @@ export class ErrorFilter implements ExceptionFilter {
         error = (exceptionResponse as any).error || error;
       }
     } else if (exception instanceof Error) {
-      message = exception.message;
-      error = exception.name;
-      this.logger.error(exception.message, exception.stack);
+      // Deliberately do NOT echo `exception.message` to the client. Raw
+      // messages from the Postgres driver and other internals leak schema,
+      // table, index and constraint names (e.g. 'duplicate key value
+      // violates unique constraint "idempotency_keys_tenant_key_idx"').
+      // Only HttpException messages are intended for clients; everything
+      // else stays server-side and the caller gets the generic envelope
+      // plus the correlationId needed to find the real error in the logs.
+      this.logger.error(`${exception.name}: ${exception.message}`, exception.stack);
+    } else {
+      this.logger.error(`Non-Error exception thrown: ${String(exception)}`);
     }
 
     const errorEnvelope: ErrorEnvelope = {

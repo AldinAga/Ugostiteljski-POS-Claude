@@ -18,9 +18,27 @@ export class NotificationsController {
 
   @Get('notifications')
   @RequirePermission('notifications.view')
-  @ApiOperation({ summary: 'In-app notification feed for the current employee (§23/§50)' })
-  list(@Query() query: ListNotificationsQueryDto, @Req() request: any) {
-    return this.notificationsService.listForEmployee(request.tenantId, request.employeeId, query);
+  @ApiOperation({ summary: 'In-app notification feed for the current employee, paginated (§23/§50)' })
+  async list(@Query() query: ListNotificationsQueryDto, @Req() request: any) {
+    const [items, total] = await Promise.all([
+      this.notificationsService.listForEmployee(request.tenantId, request.employeeId, query),
+      this.notificationsService.countForEmployee(request.tenantId, request.employeeId, query),
+    ]);
+    const pageSize = this.clampPageSize(query.pageSize);
+    const page = this.clampPage(query.page);
+    return { items, total, page, pageSize, pageCount: Math.ceil(total / pageSize) };
+  }
+
+  // Mirrors PaymentController's paginate()/clampPage()/clampSize() helpers —
+  // this repo's established envelope for paged list endpoints.
+  private clampPage(page?: number): number {
+    if (page === undefined || page === null) return 1;
+    return Math.max(Math.trunc(page), 1);
+  }
+
+  private clampPageSize(pageSize?: number): number {
+    if (pageSize === undefined || pageSize === null) return 50;
+    return Math.min(Math.max(Math.trunc(pageSize), 1), 200);
   }
 
   @Patch('notifications/:deliveryId/ack')

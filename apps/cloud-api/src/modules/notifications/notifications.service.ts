@@ -1,5 +1,5 @@
 import { BadRequestException, Inject, Injectable, NotFoundException } from '@nestjs/common';
-import { and, desc, eq, isNull } from 'drizzle-orm';
+import { and, count, desc, eq, inArray, isNull, type SQL } from 'drizzle-orm';
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import * as schema from '../../database/schema';
 import { DRIZZLE_DB } from '../../database/database.module';
@@ -8,6 +8,11 @@ import { NotificationDispatchService } from './notification-dispatch.service';
 import type { UpdateNotificationRuleDto, SetNotificationPreferenceDto, RegisterPushTokenDto, ListNotificationsQueryDto } from './notifications.dto';
 
 const SEVERITY_ORDER = ['info', 'warning', 'high', 'critical'] as const;
+
+// Same convention as PaymentService (DEFAULT_PAGE_SIZE / MAX_PAGE_SIZE +
+// clampPage/clampPageSize) — see payment.service.ts.
+const DEFAULT_PAGE_SIZE = 50;
+const MAX_PAGE_SIZE = 200;
 
 @Injectable()
 export class NotificationsService {
@@ -38,7 +43,42 @@ export class NotificationsService {
   // Notifications (in-app feed) — EPIC-620
   // -------------------------------------------------------------------------
 
+  /**
+   * Every filter is pushed into the SQL WHERE and the result set is paged.
+   * This used to SELECT an employee's entire notification-delivery history
+   * and then filter/sort it in application memory, so both response time and
+   * heap use grew without bound as a tenant aged.
+   */
+  private feedPredicates(tenantId: string, employeeId: string, query: ListNotificationsQueryDto): SQL[] {
+    const predicates: SQL[] = [
+      eq(schema.notificationDeliveries.tenantId, tenantId),
+      eq(schema.notificationDeliveries.employeeId, employeeId),
+      eq(schema.notificationDeliveries.channel, 'in_app'),
+    ];
+    if (query.status) predicates.push(eq(schema.notificationEvents.status, query.status));
+    if (query.locationId) predicates.push(eq(schema.notificationEvents.locationId, query.locationId));
+    if (query.minSeverity) {
+      // Severity is an enum, not an ordered numeric column — express
+      // ">= minSeverity" as membership in the ranked tail so it stays in SQL.
+      const atLeast = SEVERITY_ORDER.slice(SEVERITY_ORDER.indexOf(query.minSeverity));
+      predicates.push(inArray(schema.notificationEvents.severity, [...atLeast]));
+    }
+    return predicates;
+  }
+
+  async countForEmployee(tenantId: string, employeeId: string, query: ListNotificationsQueryDto): Promise<number> {
+    const [row] = await this.db
+      .select({ value: count() })
+      .from(schema.notificationDeliveries)
+      .innerJoin(schema.notificationEvents, eq(schema.notificationDeliveries.notificationEventId, schema.notificationEvents.id))
+      .where(and(...this.feedPredicates(tenantId, employeeId, query)));
+    return Number(row?.value ?? 0);
+  }
+
   async listForEmployee(tenantId: string, employeeId: string, query: ListNotificationsQueryDto) {
+    const page = this.clampPage(query.page);
+    const pageSize = this.clampPageSize(query.pageSize);
+
     const deliveries = await this.db
       .select({
         deliveryId: schema.notificationDeliveries.id,
@@ -48,23 +88,12 @@ export class NotificationsService {
       })
       .from(schema.notificationDeliveries)
       .innerJoin(schema.notificationEvents, eq(schema.notificationDeliveries.notificationEventId, schema.notificationEvents.id))
-      .where(
-        and(
-          eq(schema.notificationDeliveries.tenantId, tenantId),
-          eq(schema.notificationDeliveries.employeeId, employeeId),
-          eq(schema.notificationDeliveries.channel, 'in_app'),
-        ),
-      )
-      .orderBy(desc(schema.notificationEvents.lastDetectedAt));
+      .where(and(...this.feedPredicates(tenantId, employeeId, query)))
+      .orderBy(desc(schema.notificationEvents.lastDetectedAt))
+      .limit(pageSize)
+      .offset((page - 1) * pageSize);
 
     return deliveries
-      .filter((d) => (query.status ? d.event.status === query.status : true))
-      .filter((d) => (query.locationId ? d.event.locationId === query.locationId : true))
-      .filter((d) =>
-        query.minSeverity
-          ? SEVERITY_ORDER.indexOf(d.event.severity as any) >= SEVERITY_ORDER.indexOf(query.minSeverity)
-          : true,
-      )
       .map((d) => ({
         deliveryId: d.deliveryId,
         deliveryStatus: d.deliveryStatus,
@@ -81,6 +110,16 @@ export class NotificationsService {
         recoveredAt: d.event.recoveredAt,
         occurrenceCount: d.event.occurrenceCount,
       }));
+  }
+
+  private clampPage(page?: number): number {
+    if (page === undefined || page === null) return 1;
+    return Math.max(Math.trunc(page), 1);
+  }
+
+  private clampPageSize(pageSize?: number): number {
+    if (pageSize === undefined || pageSize === null) return DEFAULT_PAGE_SIZE;
+    return Math.min(Math.max(Math.trunc(pageSize), 1), MAX_PAGE_SIZE);
   }
 
   async acknowledge(tenantId: string, employeeId: string, deliveryId: string) {

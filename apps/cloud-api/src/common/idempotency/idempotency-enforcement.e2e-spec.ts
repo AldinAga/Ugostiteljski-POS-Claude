@@ -23,7 +23,7 @@
  * like production) against a throwaway controller, to prove the interceptor's
  * behavior directly.
  */
-import { Body, Controller, INestApplication, Post } from '@nestjs/common';
+import { Body, Controller, HttpCode, INestApplication, Post } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { APP_GUARD, APP_INTERCEPTOR, Reflector } from '@nestjs/core';
 import * as http from 'http';
@@ -75,12 +75,27 @@ function createStore() {
         }),
       }),
     }),
-    insert: () => ({
-      values: (payload: any) => {
-        rows.push({ ...payload, responseStatus: null, responseBody: null });
-        return Promise.resolve(undefined);
-      },
-    }),
+    // Mirrors the real INSERT ... ON CONFLICT DO NOTHING RETURNING the
+    // service now uses to reserve a key atomically: the unique
+    // (tenant_id, idempotency_key) index means a duplicate inserts nothing
+    // and therefore RETURNS no row.
+    insert: () => {
+      let pending: any = null;
+      const api: any = {
+        values: (payload: any) => {
+          pending = { ...payload, responseStatus: null, responseBody: null };
+          return api;
+        },
+        onConflictDoNothing: () => api,
+        returning: () => {
+          const clash = rows.some((r) => matches(r, pending.tenantId, pending.idempotencyKey));
+          if (clash) return Promise.resolve([]);
+          rows.push(pending);
+          return Promise.resolve([pending]);
+        },
+      };
+      return api;
+    },
     update: () => ({
       set: (fields: Record<string, any>) => ({
         where: (cond: any) => {
@@ -114,6 +129,16 @@ class IdempotencyTestController {
   @Post('idempotent-test')
   @Idempotent('test.op')
   idempotentRoute(@Body() body: any) {
+    handlerInvocations += 1;
+    return { received: body, invocation: handlerInvocations };
+  }
+
+  // Same route shape but with an explicit @HttpCode — proves the interceptor
+  // reads the route's real status rather than assuming POST => 201.
+  @Post('idempotent-ok-test')
+  @HttpCode(200)
+  @Idempotent('test.op.ok')
+  idempotentOkRoute(@Body() body: any) {
     handlerInvocations += 1;
     return { received: body, invocation: handlerInvocations };
   }
@@ -257,5 +282,46 @@ describe('Idempotency — IdempotencyInterceptor (e2e proof)', () => {
     expect(res1.status).toBe(201);
     expect(res2.status).toBe(201);
     expect(handlerInvocations).toBe(2);
+  });
+
+  it('persists the handler\'s real HTTP status, not a hardcoded 200', async () => {
+    const res = await httpCall(app, 'POST', '/idempotent-test', { c: 1 }, {
+      'x-tenant-id': TENANT,
+      'idempotency-key': 'status-key-1',
+    });
+    expect(res.status).toBe(201);
+
+    const stored = store._rows.find((r: any) => r.idempotencyKey === 'status-key-1');
+    expect(stored).toBeDefined();
+    // Previously hardcoded to 200 regardless of what the route actually returned.
+    expect(stored?.responseStatus).toBe(201);
+  });
+
+  it('persists 200 for an @HttpCode(200) POST route', async () => {
+    const res = await httpCall(app, 'POST', '/idempotent-ok-test', { d: 1 }, {
+      'x-tenant-id': TENANT,
+      'idempotency-key': 'status-key-2',
+    });
+    expect(res.status).toBe(200);
+
+    const stored = store._rows.find((r: any) => r.idempotencyKey === 'status-key-2');
+    expect(stored?.responseStatus).toBe(200);
+  });
+
+  it('a concurrent duplicate key does not surface as a 500 — the loser replays instead', async () => {
+    // Fire both requests before either has finished reserving, which is the
+    // exact TOCTOU window that used to hit the unique index and 500.
+    const fire = () =>
+      httpCall(app, 'POST', '/idempotent-test', { e: 1 }, {
+        'x-tenant-id': TENANT,
+        'idempotency-key': 'race-key-1',
+      });
+    const [a, b] = await Promise.all([fire(), fire()]);
+
+    expect(a.status).toBe(201);
+    expect(b.status).toBe(201);
+    expect([a.status, b.status]).not.toContain(500);
+    // Exactly one reservation row exists for the key.
+    expect(store._rows.filter((r: any) => r.idempotencyKey === 'race-key-1')).toHaveLength(1);
   });
 });

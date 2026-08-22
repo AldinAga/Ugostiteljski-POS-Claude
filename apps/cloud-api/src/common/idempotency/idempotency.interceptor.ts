@@ -1,4 +1,5 @@
 import { CallHandler, ExecutionContext, Injectable, NestInterceptor, BadRequestException } from '@nestjs/common';
+import { HTTP_CODE_METADATA } from '@nestjs/common/constants';
 import { Reflector } from '@nestjs/core';
 import { Observable, from, of } from 'rxjs';
 import { switchMap } from 'rxjs/operators';
@@ -45,12 +46,35 @@ export class IdempotencyInterceptor implements NestInterceptor {
           // null and re-execute the handler instead of getting the cached
           // response.
           switchMap((responseBody) =>
-            from(this.idempotencyService.storeResponse(tenantId, idempotencyKey, 200, responseBody)).pipe(
-              switchMap(() => of(responseBody)),
-            ),
+            from(
+              this.idempotencyService.storeResponse(tenantId, idempotencyKey, this.resolveStatus(context), responseBody),
+            ).pipe(switchMap(() => of(responseBody))),
           ),
         );
       }),
     );
+  }
+
+  /**
+   * The status a replay should report. Hardcoding 200 here persisted the
+   * wrong status for every 201-returning POST.
+   *
+   * NestJS only calls `res.status(...)` when it actually writes the
+   * response — i.e. after this interceptor has run — so `res.statusCode` is
+   * still the express default at this point unless the handler set it
+   * itself. The authoritative source is therefore the same metadata Nest
+   * uses: `@HttpCode(...)` when present, otherwise Nest's own default of
+   * 201 for POST and 200 for every other verb.
+   */
+  private resolveStatus(context: ExecutionContext): number {
+    const httpCode = this.reflector.get<number>(HTTP_CODE_METADATA, context.getHandler());
+    if (typeof httpCode === 'number') return httpCode;
+
+    const http = context.switchToHttp();
+    const statusCode = http.getResponse()?.statusCode;
+    // Only trust an explicitly-set status (handler used @Res()/res.status()).
+    if (typeof statusCode === 'number' && statusCode !== 200) return statusCode;
+
+    return http.getRequest()?.method === 'POST' ? 201 : 200;
   }
 }

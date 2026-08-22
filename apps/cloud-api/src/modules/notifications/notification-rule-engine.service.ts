@@ -1,5 +1,5 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import * as schema from '../../database/schema';
 import { DRIZZLE_DB } from '../../database/database.module';
@@ -265,10 +265,23 @@ export class NotificationRuleEngineService {
     if (existing && existing.status === 'active') {
       const cooldownMs = (rule.cooldownSeconds ?? 0) * 1000;
       const elapsedMs = now.getTime() - new Date(existing.lastDetectedAt).getTime();
+      // NOTE on the cooldown decision itself: two concurrent firings of the
+      // same dedupKey can both read the same `lastDetectedAt` snapshot and so
+      // both take the same branch — at worst one extra dispatch of an alert
+      // that is already firing. Making this strictly serializable would need
+      // a row lock (SELECT ... FOR UPDATE) on every event firing, which costs
+      // more than the duplicate it prevents for an at-least-once alerting
+      // path. The occurrence counter below, by contrast, must NOT lose
+      // increments, so it is written as an atomic SQL expression rather than
+      // computed in JS from this snapshot.
       if (cooldownMs > 0 && elapsedMs < cooldownMs) {
         await this.db
           .update(schema.notificationEvents)
-          .set({ lastDetectedAt: now, occurrenceCount: (existing.occurrenceCount ?? 1) + 1, updatedAt: now })
+          .set({
+            lastDetectedAt: now,
+            occurrenceCount: sql`${schema.notificationEvents.occurrenceCount} + 1`,
+            updatedAt: now,
+          })
           .where(eq(schema.notificationEvents.id, existing.id));
         return {
           matched: true,
@@ -284,7 +297,7 @@ export class NotificationRuleEngineService {
         .update(schema.notificationEvents)
         .set({
           lastDetectedAt: now,
-          occurrenceCount: (existing.occurrenceCount ?? 1) + 1,
+          occurrenceCount: sql`${schema.notificationEvents.occurrenceCount} + 1`,
           title: event.title,
           body: event.body,
           payload,

@@ -33,6 +33,10 @@ function jsColumnName(col: any): string {
 
 interface Constraint {
   col: string;
+  /** Owning drizzle table, so a predicate on a joined table's column is not
+   *  accidentally evaluated against the base table's same-named column
+   *  (notification_deliveries.status vs notification_events.status). */
+  table?: any;
   op: 'eq' | 'isNull' | 'in';
   values: any[];
 }
@@ -45,6 +49,7 @@ function collectConstraints(cond: any): Constraint[] {
   function walk(node: any): void {
     if (!node || !Array.isArray(node.queryChunks)) return;
     let col: string | null = null;
+    let table: any;
     let op: Constraint['op'] = 'eq';
     const values: any[] = [];
     for (const chunk of node.queryChunks) {
@@ -53,6 +58,7 @@ function collectConstraints(cond: any): Constraint[] {
         for (const v of chunk) values.push(isParamChunk(v) ? v.value : v);
       } else if (isColumnChunk(chunk)) {
         col = jsColumnName(chunk);
+        table = chunk.table;
       } else if (isParamChunk(chunk)) {
         values.push(chunk.value);
       } else if (chunk && typeof chunk.getSQL === 'function' && chunk.constructor?.name === 'SQL') {
@@ -63,7 +69,7 @@ function collectConstraints(cond: any): Constraint[] {
         else if (/\bin\b/i.test(text)) op = 'in';
       }
     }
-    if (col !== null) out.push({ col, op, values });
+    if (col !== null) out.push({ col, table, op, values });
   }
 }
 
@@ -123,10 +129,58 @@ export function createNotificationsTestStore() {
     };
   };
 
+  /**
+   * Evaluates a simple `sql`${col} +/- ${literal}`` expression against the
+   * row's CURRENT value — exactly what a real `UPDATE ... SET x = x + $1`
+   * does in Postgres (it reads at write time, not from an earlier snapshot).
+   * Ported from the same helper in payment.e2e-spec.ts; needed here because
+   * NotificationRuleEngineService now writes occurrence_count as an atomic
+   * SQL increment instead of computing it in JS.
+   */
+  const evalSqlExpr = (row: Row, expr: any): number => {
+    let acc: number | null = null;
+    let pendingOp: '+' | '-' = '+';
+    const apply = (val: number) => {
+      acc = acc === null ? val : pendingOp === '-' ? acc - val : acc + val;
+    };
+
+    for (const chunk of expr.queryChunks) {
+      if (isColumnChunk(chunk)) {
+        apply(Number(row[jsColumnName(chunk)] ?? 0));
+      } else if (isParamChunk(chunk)) {
+        apply(Number(chunk.value));
+      } else if (typeof chunk === 'number') {
+        apply(chunk);
+      } else if (isStringChunk(chunk)) {
+        // A static template literal such as sql`${col} + 1` bakes the operand
+        // into the string chunk (" + 1") instead of producing a Param, so the
+        // operator AND any inline numeric literal have to be read from here.
+        const text = chunk.value.join('');
+        const tokens = text.match(/[+-]|\d+(?:\.\d+)?/g) ?? [];
+        for (const token of tokens) {
+          if (token === '+' || token === '-') pendingOp = token;
+          else apply(Number(token));
+        }
+      }
+    }
+    return acc ?? 0;
+  };
+
+  const isSqlExpr = (v: any): boolean =>
+    !!v && typeof v === 'object' && typeof v.getSQL === 'function' && Array.isArray(v.queryChunks);
+
   const applySet = (row: Row, fields: Record<string, any>): void => {
     for (const [k, v] of Object.entries(fields)) {
-      row[k] = v && typeof v === 'object' && typeof (v as any).getSQL === 'function' ? row[k] : v;
+      row[k] = isSqlExpr(v) ? evalSqlExpr(row, v) : v;
     }
+  };
+
+  const isAggregateCount = (v: any): boolean => {
+    if (!isSqlExpr(v)) return false;
+    const text = v.queryChunks
+      .map((c: any) => (isStringChunk(c) ? c.value.join('') : ''))
+      .join('');
+    return /\bcount\s*\(/i.test(text);
   };
 
   const store: any = {
@@ -194,7 +248,8 @@ export function createNotificationsTestStore() {
           if (!cols) return jr ? { ...jr, ...r } : r;
           const out: Row = {};
           for (const [alias, ref] of Object.entries(cols)) {
-            if (ref === table) out[alias] = r;
+            if (isAggregateCount(ref)) out[alias] = null; // filled in by finish()
+            else if (ref === table) out[alias] = r;
             else if (jr && ref === joined) out[alias] = jr;
             else {
               const name = jsColumnName(ref);
@@ -221,7 +276,12 @@ export function createNotificationsTestStore() {
                 const joinOk = joinPair ? r[joinPair.aCol] === jr[joinPair.bCol] : true;
                 if (!joinOk) continue;
                 const merged = { ...jr, ...r };
-                if (!cond || collectConstraints(cond).every((c) => matchRow(merged, c))) {
+                // Resolve each predicate against the row of ITS OWN table —
+                // the two tables share column names (e.g. `status`), so a
+                // naive merge would silently evaluate the wrong one.
+                const rowFor = (c: Constraint): Row =>
+                  c.table === table ? r : c.table === joined ? jr : merged;
+                if (!cond || collectConstraints(cond).every((c) => matchRow(rowFor(c), c))) {
                   filtered.push(project(r, jr));
                 }
               }
@@ -230,12 +290,44 @@ export function createNotificationsTestStore() {
           },
           then: undefined,
         };
+        // `limit`/`offset` are applied for real (not swallowed as no-ops) so
+        // specs can prove that a paginated query actually bounds its result
+        // set rather than fetching everything and slicing in memory.
         const finish = (rows: Row[]) => {
-          const p = Promise.resolve(rows);
-          const q: any = { then: p.then.bind(p), catch: p.catch.bind(p), finally: p.finally.bind(p) };
+          const countAliases = cols ? Object.entries(cols).filter(([, ref]) => isAggregateCount(ref)).map(([a]) => a) : [];
+          if (countAliases.length > 0) {
+            const row: Row = {};
+            for (const alias of countAliases) row[alias] = rows.length;
+            const cp = Promise.resolve([row]);
+            const cq: any = { then: cp.then.bind(cp), catch: cp.catch.bind(cp), finally: cp.finally.bind(cp) };
+            cq.orderBy = () => cq;
+            cq.limit = () => cq;
+            cq.offset = () => cq;
+            return cq;
+          }
+
+          let windowed = rows;
+          let offsetValue = 0;
+          let limitValue: number | null = null;
+          const recompute = () => {
+            windowed = rows.slice(offsetValue, limitValue === null ? undefined : offsetValue + limitValue);
+          };
+          const q: any = {
+            then: (...args: any[]) => Promise.resolve(windowed).then(...args),
+            catch: (...args: any[]) => Promise.resolve(windowed).catch(...args),
+            finally: (...args: any[]) => Promise.resolve(windowed).finally(...args),
+          };
           q.orderBy = () => q;
-          q.limit = () => q;
-          q.offset = () => q;
+          q.limit = (n: number) => {
+            limitValue = n;
+            recompute();
+            return q;
+          };
+          q.offset = (n: number) => {
+            offsetValue = n;
+            recompute();
+            return q;
+          };
           return q;
         };
         chain.then = undefined;

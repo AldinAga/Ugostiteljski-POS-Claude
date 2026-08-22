@@ -12,6 +12,22 @@ function makeUpdate() {
   return { set };
 }
 
+/**
+ * INSERT ... ON CONFLICT DO NOTHING ... RETURNING.
+ * `returnedRows` empty models the concurrent-duplicate case: the unique
+ * (tenant_id, idempotency_key) index swallowed the insert, so no row comes
+ * back and nothing throws.
+ */
+function makeInsert(returnedRows: Row[]) {
+  const values = jest.fn();
+  const onConflictDoNothing = jest.fn();
+  const returning = jest.fn(() => Promise.resolve(returnedRows));
+  const api: any = { values, onConflictDoNothing, returning };
+  values.mockReturnValue(api);
+  onConflictDoNothing.mockReturnValue(api);
+  return api;
+}
+
 describe('IdempotencyService', () => {
   let db: any;
   let service: IdempotencyService;
@@ -27,15 +43,89 @@ describe('IdempotencyService', () => {
 
   it('returns null (proceed) on first use of a key', async () => {
     db.select.mockReturnValueOnce(makeSelectLimit([]));
-    const insertValues = jest.fn().mockResolvedValue(undefined);
-    db.insert.mockReturnValueOnce({ values: insertValues });
+    const insert = makeInsert([{ id: 'ik-1', tenantId: 't1', idempotencyKey: 'key-1' }]);
+    db.insert.mockReturnValueOnce(insert);
 
     const result = await service.checkAndReserve('t1', 'key-1', 'order.create', 'hash-a');
 
     expect(result.cached).toBeNull();
-    expect(insertValues).toHaveBeenCalledWith(
+    expect(insert.values).toHaveBeenCalledWith(
       expect.objectContaining({ tenantId: 't1', idempotencyKey: 'key-1', commandType: 'order.create', requestHash: 'hash-a' }),
     );
+    // The reservation must be atomic — a bare INSERT would let two concurrent
+    // requests race and blow the second one up on the unique index.
+    expect(insert.onConflictDoNothing).toHaveBeenCalled();
+    expect(insert.returning).toHaveBeenCalled();
+  });
+
+  it('a concurrent duplicate that loses the insert race resolves as "already reserved", not a 500', async () => {
+    // Both requests saw no existing row (the TOCTOU window)...
+    db.select.mockReturnValueOnce(makeSelectLimit([]));
+    // ...this one lost: ON CONFLICT DO NOTHING returned no row.
+    db.insert.mockReturnValueOnce(makeInsert([]));
+    // Read-back of the winner's reservation, still in flight (no response yet).
+    db.select.mockReturnValueOnce(
+      makeSelectLimit([{ id: 'ik-1', tenantId: 't1', idempotencyKey: 'key-1', requestHash: 'hash-a', responseStatus: null, responseBody: null }]),
+    );
+
+    const result = await service.checkAndReserve('t1', 'key-1', 'order.create', 'hash-a');
+
+    expect(result.cached).toBeNull();
+    expect(db.select).toHaveBeenCalledTimes(2);
+  });
+
+  it('a concurrent duplicate whose winner already completed gets the winner\'s cached response', async () => {
+    db.select.mockReturnValueOnce(makeSelectLimit([]));
+    db.insert.mockReturnValueOnce(makeInsert([]));
+    db.select.mockReturnValueOnce(
+      makeSelectLimit([{ id: 'ik-1', tenantId: 't1', idempotencyKey: 'key-1', requestHash: 'hash-a', responseStatus: 201, responseBody: { id: 'order-1' } }]),
+    );
+
+    const result = await service.checkAndReserve('t1', 'key-1', 'order.create', 'hash-a');
+
+    expect(result.cached).toEqual({ status: 201, body: { id: 'order-1' } });
+  });
+
+  it('a concurrent duplicate with a different payload still conflicts', async () => {
+    db.select.mockReturnValueOnce(makeSelectLimit([]));
+    db.insert.mockReturnValueOnce(makeInsert([]));
+    db.select.mockReturnValueOnce(
+      makeSelectLimit([{ id: 'ik-1', tenantId: 't1', idempotencyKey: 'key-1', requestHash: 'hash-a', responseStatus: null, responseBody: null }]),
+    );
+
+    await expect(service.checkAndReserve('t1', 'key-1', 'order.create', 'hash-b')).rejects.toBeInstanceOf(ConflictException);
+  });
+
+  it('two concurrent checkAndReserve calls against one shared row both settle — exactly one reserves', async () => {
+    // A single shared "table" both calls race over, with the unique index
+    // enforced the way Postgres would.
+    const table: Row[] = [];
+    db.select.mockImplementation(() => makeSelectLimit(table.filter((r) => r.idempotencyKey === 'key-1')));
+    db.insert.mockImplementation(() => {
+      const api: any = {
+        values: (payload: Row) => {
+          api.__payload = { ...payload, responseStatus: null, responseBody: null };
+          return api;
+        },
+        onConflictDoNothing: () => api,
+        returning: async () => {
+          if (table.some((r) => r.idempotencyKey === api.__payload.idempotencyKey)) return [];
+          table.push(api.__payload);
+          return [api.__payload];
+        },
+      };
+      return api;
+    });
+
+    const [a, b] = await Promise.all([
+      service.checkAndReserve('t1', 'key-1', 'order.create', 'hash-a'),
+      service.checkAndReserve('t1', 'key-1', 'order.create', 'hash-a'),
+    ]);
+
+    // Neither throws, and only one row was ever written.
+    expect(a.cached).toBeNull();
+    expect(b.cached).toBeNull();
+    expect(table).toHaveLength(1);
   });
 
   it('returns the cached response on a repeat request with the same hash', async () => {

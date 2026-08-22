@@ -211,7 +211,10 @@ describe('Notifications — e2e (pravi app + in-memory baza)', () => {
 
     const res = await httpCall(app, 'GET', `${BASE}/notifications`, undefined, AUTH);
     expect(res.status).toBe(200);
-    const match = res.body.find((n: Row) => n.eventType === 'subscription.entitlement_changed');
+    // Paginated envelope (same shape as the payments/orders list endpoints).
+    expect(res.body).toMatchObject({ page: 1, pageSize: 50 });
+    expect(Array.isArray(res.body.items)).toBe(true);
+    const match = res.body.items.find((n: Row) => n.eventType === 'subscription.entitlement_changed');
     expect(match).toBeDefined();
     expect(match.deliveryStatus).toBe('delivered');
     expect(match.status).toBe('active');
@@ -219,7 +222,7 @@ describe('Notifications — e2e (pravi app + in-memory baza)', () => {
 
   it('PATCH /notifications/:deliveryId/ack — acknowledges a delivery belonging to the caller', async () => {
     const listRes = await httpCall(app, 'GET', `${BASE}/notifications`, undefined, AUTH);
-    const delivery = listRes.body[0];
+    const delivery = listRes.body.items[0];
     const res = await httpCall(app, 'PATCH', `${BASE}/notifications/${delivery.deliveryId}/ack`, undefined, AUTH);
     expect(res.status).toBe(200);
     expect(res.body.status).toBe('delivered');
@@ -227,7 +230,7 @@ describe('Notifications — e2e (pravi app + in-memory baza)', () => {
 
   it('PATCH /notifications/:deliveryId/ack — a delivery belonging to another tenant is not visible → 404', async () => {
     const listRes = await httpCall(app, 'GET', `${BASE}/notifications`, undefined, AUTH);
-    const delivery = listRes.body[0];
+    const delivery = listRes.body.items[0];
     const res = await httpCall(app, 'PATCH', `${BASE}/notifications/${delivery.deliveryId}/ack`, undefined, {
       'x-tenant-id': OTHER_TENANT,
       'x-employee-id': EMPLOYEE,
@@ -255,6 +258,44 @@ describe('Notifications — e2e (pravi app + in-memory baza)', () => {
 
     const res = await httpCall(app, 'GET', `${BASE}/notifications?status=recovered`, undefined, AUTH);
     expect(res.status).toBe(200);
-    expect(res.body.some((n: Row) => n.eventType === 'kds.station_offline' && n.status === 'recovered')).toBe(true);
+    expect(res.body.items.some((n: Row) => n.eventType === 'kds.station_offline' && n.status === 'recovered')).toBe(true);
+    // The status filter is now a SQL predicate, not a post-fetch JS filter —
+    // so nothing ACTIVE may come back, and `total` must reflect the filter.
+    expect(res.body.items.every((n: Row) => n.status === 'recovered')).toBe(true);
+    expect(res.body.total).toBe(res.body.items.length);
+  });
+
+  it('GET /notifications — pageSize bounds the result set and the envelope reports the true total', async () => {
+    const service = app.get(NotificationsService);
+    for (let i = 0; i < 5; i += 1) {
+      await service.raiseEvent({
+        tenantId: TENANT,
+        eventType: 'subscription.entitlement_changed',
+        dedupKey: `subscription.entitlement_changed:page-${i}`,
+        title: `Paged ${i}`,
+        recipientEmployeeIds: [EMPLOYEE],
+      });
+    }
+
+    const all = await httpCall(app, 'GET', `${BASE}/notifications`, undefined, AUTH);
+    expect(all.body.total).toBeGreaterThanOrEqual(5);
+
+    const firstPage = await httpCall(app, 'GET', `${BASE}/notifications?page=1&pageSize=2`, undefined, AUTH);
+    expect(firstPage.status).toBe(200);
+    expect(firstPage.body.items).toHaveLength(2);
+    expect(firstPage.body.pageSize).toBe(2);
+    // `total` counts every matching row, not just the page.
+    expect(firstPage.body.total).toBe(all.body.total);
+    expect(firstPage.body.pageCount).toBe(Math.ceil(all.body.total / 2));
+
+    const secondPage = await httpCall(app, 'GET', `${BASE}/notifications?page=2&pageSize=2`, undefined, AUTH);
+    expect(secondPage.body.items).toHaveLength(2);
+    const firstIds = firstPage.body.items.map((n: Row) => n.deliveryId);
+    expect(secondPage.body.items.some((n: Row) => firstIds.includes(n.deliveryId))).toBe(false);
+  });
+
+  it('GET /notifications — rejects an out-of-range pageSize at the validation layer', async () => {
+    const res = await httpCall(app, 'GET', `${BASE}/notifications?pageSize=5000`, undefined, AUTH);
+    expect(res.status).toBe(400);
   });
 });

@@ -7,6 +7,7 @@ import {
   DEFAULT_RULE_CATALOG,
 } from './notification-rule-engine.service';
 import { NotificationDispatchService } from './notification-dispatch.service';
+import { NotificationsService } from './notifications.service';
 import { NoopNotificationQueueProvider } from './providers/noop-queue.provider';
 import type { NotificationQueueJob, NotificationQueueProvider } from './providers/queue-provider.interface';
 
@@ -150,6 +151,54 @@ describe('NotificationRuleEngineService', () => {
     const [eventRow] = store._table(schema.notificationEvents).filter((r: any) => r.dedupKey === dedupKey);
     expect(eventRow.occurrenceCount).toBe(2);
     expect(eventRow.status).toBe('active');
+  });
+
+  it('occurrence_count is incremented atomically in SQL, so a concurrent firing cannot be lost (cooldown path)', async () => {
+    const dedupKey = 'kds.station_offline:atomic-1';
+    await engine.evaluateEvent({ tenantId: TENANT, eventType: 'kds.station_offline', dedupKey, title: 'Offline' });
+    const [row] = store._table(schema.notificationEvents).filter((r: any) => r.dedupKey === dedupKey);
+    expect(row.occurrenceCount).toBe(1);
+
+    // Simulate a concurrent firing landing AFTER this call read its snapshot
+    // but BEFORE it writes — the exact lost-update window.
+    const realUpdate = store.update.bind(store);
+    let injected = false;
+    store.update = (table: any) => {
+      if (!injected) {
+        injected = true;
+        row.occurrenceCount += 1; // the other firing's increment
+      }
+      return realUpdate(table);
+    };
+
+    const second = await engine.evaluateEvent({ tenantId: TENANT, eventType: 'kds.station_offline', dedupKey, title: 'Offline' });
+    expect(second.reason).toBe('cooldown active');
+
+    // 1 (initial) + 1 (concurrent firing) + 1 (this firing) = 3.
+    // A JS-computed `(snapshot.occurrenceCount ?? 1) + 1` would have written 2
+    // and silently swallowed the concurrent increment.
+    expect(row.occurrenceCount).toBe(3);
+  });
+
+  it('occurrence_count is incremented atomically on the re-fire (post-cooldown) path too', async () => {
+    const dedupKey = 'kds.station_offline:atomic-2';
+    await engine.evaluateEvent({ tenantId: TENANT, eventType: 'kds.station_offline', dedupKey, title: 'Offline' });
+    const [row] = store._table(schema.notificationEvents).filter((r: any) => r.dedupKey === dedupKey);
+    row.lastDetectedAt = new Date(Date.now() - 2 * 3600 * 1000); // past the 900s cooldown
+
+    const realUpdate = store.update.bind(store);
+    let injected = false;
+    store.update = (table: any) => {
+      if (!injected) {
+        injected = true;
+        row.occurrenceCount += 1;
+      }
+      return realUpdate(table);
+    };
+
+    const result = await engine.evaluateEvent({ tenantId: TENANT, eventType: 'kds.station_offline', dedupKey, title: 'Still offline' });
+    expect(result.suppressed).toBe(false);
+    expect(row.occurrenceCount).toBe(3);
   });
 
   it('re-fires after the cooldown elapses while still active (does not suppress)', async () => {
@@ -361,5 +410,112 @@ describe('NotificationDispatchService', () => {
     expect(outcomes).toHaveLength(1);
     expect(outcomes[0]).toMatchObject({ channel: 'email', status: 'failed' });
     expect(outcomes[0].error).toMatch(/reserved/i);
+  });
+});
+
+describe('NotificationsService.listForEmployee (pagination + SQL-side filtering)', () => {
+  let store: any;
+  let service: NotificationsService;
+
+  const EVENT_COUNT = 120;
+  const LOCATION_A = 'loc-a';
+  const LOCATION_B = 'loc-b';
+
+  beforeEach(() => {
+    store = createNotificationsTestStore();
+    const engine = new NotificationRuleEngineService(store);
+    const dispatch = new NotificationDispatchService(store, new NoopNotificationQueueProvider());
+    service = new NotificationsService(store, engine, dispatch);
+
+    const events: any[] = [];
+    const deliveries: any[] = [];
+    for (let i = 0; i < EVENT_COUNT; i += 1) {
+      events.push({
+        id: `evt-${i}`,
+        tenantId: TENANT,
+        locationId: i % 2 === 0 ? LOCATION_A : LOCATION_B,
+        eventType: 'kds.station_offline',
+        dedupKey: `kds.station_offline:${i}`,
+        severity: i % 4 === 0 ? 'critical' : 'info',
+        status: i % 3 === 0 ? 'recovered' : 'active',
+        title: `Event ${i}`,
+        body: null,
+        payload: {},
+        firstDetectedAt: new Date(),
+        lastDetectedAt: new Date(),
+        recoveredAt: null,
+        occurrenceCount: 1,
+      });
+      deliveries.push({
+        id: `del-${i}`,
+        tenantId: TENANT,
+        notificationEventId: `evt-${i}`,
+        employeeId: EMPLOYEE_A,
+        channel: 'in_app',
+        status: 'delivered',
+        deliveredAt: new Date(),
+      });
+    }
+    store._seed(schema.notificationEvents, events);
+    store._seed(schema.notificationDeliveries, deliveries);
+  });
+
+  it('applies a default page size instead of returning the whole history', async () => {
+    const rows = await service.listForEmployee(TENANT, EMPLOYEE_A, {});
+    expect(rows).toHaveLength(50); // DEFAULT_PAGE_SIZE, not all 120
+  });
+
+  it('honours an explicit page/pageSize and pages without overlap', async () => {
+    const page1 = await service.listForEmployee(TENANT, EMPLOYEE_A, { page: 1, pageSize: 10 });
+    const page2 = await service.listForEmployee(TENANT, EMPLOYEE_A, { page: 2, pageSize: 10 });
+    expect(page1).toHaveLength(10);
+    expect(page2).toHaveLength(10);
+    const ids1 = page1.map((r) => r.deliveryId);
+    expect(page2.some((r) => ids1.includes(r.deliveryId))).toBe(false);
+  });
+
+  it('clamps an absurd pageSize to the maximum', async () => {
+    const rows = await service.listForEmployee(TENANT, EMPLOYEE_A, { pageSize: 10_000 });
+    expect(rows.length).toBeLessThanOrEqual(200); // MAX_PAGE_SIZE
+  });
+
+  it('pushes the status filter into SQL — the page is filled with matching rows, not filtered after the fact', async () => {
+    const rows = await service.listForEmployee(TENANT, EMPLOYEE_A, { status: 'recovered', pageSize: 10 });
+    expect(rows).toHaveLength(10);
+    expect(rows.every((r) => r.status === 'recovered')).toBe(true);
+
+    const total = await service.countForEmployee(TENANT, EMPLOYEE_A, { status: 'recovered' });
+    expect(total).toBe(store._table(schema.notificationEvents).filter((e: any) => e.status === 'recovered').length);
+  });
+
+  it('pushes the locationId filter into SQL', async () => {
+    const rows = await service.listForEmployee(TENANT, EMPLOYEE_A, { locationId: LOCATION_B, pageSize: 200 });
+    expect(rows.length).toBeGreaterThan(0);
+    const total = await service.countForEmployee(TENANT, EMPLOYEE_A, { locationId: LOCATION_B });
+    expect(total).toBe(EVENT_COUNT / 2);
+  });
+
+  it('pushes minSeverity into SQL as a severity-set membership test', async () => {
+    const total = await service.countForEmployee(TENANT, EMPLOYEE_A, { minSeverity: 'warning' });
+    // Only the 'critical' rows (every 4th) rank at or above 'warning'.
+    expect(total).toBe(EVENT_COUNT / 4);
+
+    const rows = await service.listForEmployee(TENANT, EMPLOYEE_A, { minSeverity: 'warning', pageSize: 200 });
+    expect(rows.every((r) => r.severity === 'critical')).toBe(true);
+
+    // 'info' is the floor — every row qualifies.
+    expect(await service.countForEmployee(TENANT, EMPLOYEE_A, { minSeverity: 'info' })).toBe(EVENT_COUNT);
+  });
+
+  it('countForEmployee reports the full matching total, independent of the page', async () => {
+    const page = await service.listForEmployee(TENANT, EMPLOYEE_A, { pageSize: 5 });
+    const total = await service.countForEmployee(TENANT, EMPLOYEE_A, {});
+    expect(page).toHaveLength(5);
+    expect(total).toBe(EVENT_COUNT);
+  });
+
+  it('never returns another employee\'s deliveries', async () => {
+    const rows = await service.listForEmployee(TENANT, EMPLOYEE_B, { pageSize: 200 });
+    expect(rows).toHaveLength(0);
   });
 });

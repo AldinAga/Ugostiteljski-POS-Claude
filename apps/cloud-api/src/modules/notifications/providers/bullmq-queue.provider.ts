@@ -1,4 +1,4 @@
-import { Logger } from '@nestjs/common';
+import { Logger, OnModuleDestroy } from '@nestjs/common';
 import { Queue } from 'bullmq';
 import IORedis, { Redis } from 'ioredis';
 import type {
@@ -15,10 +15,11 @@ import type {
  * apps/cloud-worker/src/types/jobs.ts) so the existing worker process picks
  * these jobs up without any protocol change on the consumer side.
  */
-export class BullMqNotificationQueueProvider implements NotificationQueueProvider {
+export class BullMqNotificationQueueProvider implements NotificationQueueProvider, OnModuleDestroy {
   private readonly logger = new Logger(BullMqNotificationQueueProvider.name);
   private readonly connection: Redis;
   private readonly queue: Queue;
+  private closed = false;
 
   constructor(redisUrl: string, queuePrefix: string) {
     this.connection = new IORedis(redisUrl, {
@@ -69,8 +70,28 @@ export class BullMqNotificationQueueProvider implements NotificationQueueProvide
     }
   }
 
+  /**
+   * NestJS lifecycle hook. Nest invokes onModuleDestroy on the *instance* a
+   * `useFactory` provider returned (see notifications.module.ts) exactly as
+   * it does for class providers, so registering via a factory does not stop
+   * this from firing — but it only fires at all once main.ts has called
+   * `app.enableShutdownHooks()`, which is why that call is now there.
+   *
+   * Without this, every graceful shutdown / rolling deploy left the ioredis
+   * connection and BullMQ queue opened in the constructor dangling.
+   */
+  async onModuleDestroy(): Promise<void> {
+    await this.close();
+  }
+
   async close(): Promise<void> {
-    await this.queue.close();
+    if (this.closed) return;
+    this.closed = true;
+    try {
+      await this.queue.close();
+    } catch (err: any) {
+      this.logger.warn(`Error closing notification queue: ${err?.message ?? err}`);
+    }
     this.connection.disconnect();
   }
 }

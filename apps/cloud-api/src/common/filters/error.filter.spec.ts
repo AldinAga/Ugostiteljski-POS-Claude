@@ -1,0 +1,103 @@
+import { BadRequestException, HttpException, HttpStatus, NotFoundException } from '@nestjs/common';
+import { ErrorFilter } from './error.filter';
+
+function makeHost(url = '/api/v1/orders', correlationId = 'corr-1') {
+  const json = jest.fn();
+  const status = jest.fn(() => ({ json }));
+  const response = { status };
+  const request = { url, correlationId };
+  const host: any = {
+    switchToHttp: () => ({
+      getResponse: () => response,
+      getRequest: () => request,
+    }),
+  };
+  return { host, status, json };
+}
+
+describe('ErrorFilter', () => {
+  let filter: ErrorFilter;
+  let logSpy: jest.SpyInstance;
+
+  beforeEach(() => {
+    filter = new ErrorFilter();
+    logSpy = jest.spyOn((filter as any).logger, 'error').mockImplementation(() => undefined);
+  });
+
+  afterEach(() => {
+    logSpy.mockRestore();
+  });
+
+  it('passes an HttpException message through — those ARE intended for clients', () => {
+    const { host, status, json } = makeHost();
+
+    filter.catch(new NotFoundException('Order not found'), host);
+
+    expect(status).toHaveBeenCalledWith(HttpStatus.NOT_FOUND);
+    expect(json).toHaveBeenCalledWith(
+      expect.objectContaining({ statusCode: 404, message: 'Order not found', correlationId: 'corr-1', path: '/api/v1/orders' }),
+    );
+  });
+
+  it('preserves a ValidationPipe-style array message and its `error` field', () => {
+    const { host, json } = makeHost();
+
+    filter.catch(new BadRequestException({ statusCode: 400, message: ['name must be a string'], error: 'Bad Request' }), host);
+
+    expect(json).toHaveBeenCalledWith(
+      expect.objectContaining({ statusCode: 400, message: ['name must be a string'], error: 'Bad Request' }),
+    );
+  });
+
+  it('preserves a string-response HttpException', () => {
+    const { host, json } = makeHost();
+
+    filter.catch(new HttpException('Teapot', 418), host);
+
+    expect(json).toHaveBeenCalledWith(expect.objectContaining({ statusCode: 418, message: 'Teapot' }));
+  });
+
+  it('does NOT echo a raw database error message to the client', () => {
+    const { host, status, json } = makeHost();
+    const dbError = new Error('duplicate key value violates unique constraint "idempotency_keys_tenant_key_idx"');
+    dbError.name = 'PostgresError';
+
+    filter.catch(dbError, host);
+
+    expect(status).toHaveBeenCalledWith(HttpStatus.INTERNAL_SERVER_ERROR);
+    const envelope = json.mock.calls[0][0];
+    expect(envelope).toMatchObject({
+      statusCode: 500,
+      message: 'Internal server error',
+      error: 'Internal Server Error',
+      correlationId: 'corr-1',
+    });
+    // The leak this filter used to have: schema/index/constraint names in the body.
+    const serialized = JSON.stringify(envelope);
+    expect(serialized).not.toContain('idempotency_keys_tenant_key_idx');
+    expect(serialized).not.toContain('duplicate key');
+    expect(serialized).not.toContain('PostgresError');
+  });
+
+  it('still logs the real error message and stack server-side', () => {
+    const { host } = makeHost();
+    const dbError = new Error('relation "orders" does not exist');
+
+    filter.catch(dbError, host);
+
+    expect(logSpy).toHaveBeenCalledTimes(1);
+    expect(String(logSpy.mock.calls[0][0])).toContain('relation "orders" does not exist');
+    expect(logSpy.mock.calls[0][1]).toBe(dbError.stack);
+  });
+
+  it('handles a thrown non-Error value with the same generic envelope', () => {
+    const { host, json } = makeHost();
+
+    filter.catch('something odd', host);
+
+    expect(json).toHaveBeenCalledWith(
+      expect.objectContaining({ statusCode: 500, message: 'Internal server error', error: 'Internal Server Error' }),
+    );
+    expect(logSpy).toHaveBeenCalled();
+  });
+});

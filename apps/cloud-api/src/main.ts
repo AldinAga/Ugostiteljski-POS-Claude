@@ -82,6 +82,12 @@ async function bootstrap() {
     logger.log(`Swagger UI available at ${publicBaseUrl}/api/docs`);
   }
 
+  // Required for OnModuleDestroy/OnApplicationShutdown hooks to run on
+  // SIGTERM/SIGINT (rolling deploys). Without this, providers holding real
+  // connections — e.g. BullMqNotificationQueueProvider's ioredis client —
+  // are never closed and leak on every restart.
+  app.enableShutdownHooks();
+
   const port = configService.get('port') || 3000;
   await app.listen(port);
 
