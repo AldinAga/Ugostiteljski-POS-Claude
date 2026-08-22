@@ -1,5 +1,5 @@
 import { CentralPlanService } from './central-plan.service';
-import { BadRequestException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import { chain } from './test-helpers';
 
 describe('CentralPlanService', () => {
@@ -18,6 +18,20 @@ describe('CentralPlanService', () => {
       ).rejects.toBeInstanceOf(BadRequestException);
       expect(db.insert).not.toHaveBeenCalled();
     });
+
+    /**
+     * `key in ALL_MODULES` walks the prototype chain, so these Object.prototype members would
+     * pass a naive registry check and get persisted into plans.features as bogus module keys.
+     */
+    it.each(['__proto__', 'toString', 'constructor', 'hasOwnProperty'])(
+      'rejects the Object.prototype member %p as a feature key',
+      async (key) => {
+        await expect(
+          service.create({ code: 'pro', name: 'Pro', priceMonthlyCents: 5000, features: [key] }),
+        ).rejects.toBeInstanceOf(BadRequestException);
+        expect(db.insert).not.toHaveBeenCalled();
+      },
+    );
 
     it('accepts real module-registry keys and maps the response to the frontend Plan shape', async () => {
       const row = {
@@ -89,6 +103,48 @@ describe('CentralPlanService', () => {
       db.delete.mockReturnValueOnce(chain(undefined));
       await service.delete('plan-1');
       expect(db.delete).toHaveBeenCalled();
+    });
+
+    /**
+     * `subscriptions.plan_id` is FK-restrict, so the DELETE itself raises 23503 when the plan
+     * is still assigned. Before the fix nothing caught it and the operator got a 500 with the
+     * raw Postgres message; it must be a 409 that explains the plan is still in use.
+     */
+    it('translates the FK-restrict violation from an in-use plan into a 409 Conflict, not a 500', async () => {
+      db.select.mockReturnValueOnce(chain([{ id: 'plan-1' }]));
+      db.delete.mockImplementationOnce(() => {
+        throw Object.assign(new Error('update or delete on table "plans" violates foreign key constraint'), {
+          code: '23503',
+        });
+      });
+
+      const error = await service.delete('plan-1').catch((e) => e);
+
+      expect(error).toBeInstanceOf(ConflictException);
+      expect(error.getStatus()).toBe(409);
+      expect(error.message).toContain('still assigned');
+      // The raw Postgres text must not be what the operator sees.
+      expect(error.message).not.toContain('foreign key constraint');
+    });
+
+    it('also unwraps a 23503 hidden behind a wrapper error `cause`', async () => {
+      db.select.mockReturnValueOnce(chain([{ id: 'plan-1' }]));
+      db.delete.mockImplementationOnce(() => {
+        throw Object.assign(new Error('Failed query'), { cause: { code: '23503' } });
+      });
+
+      await expect(service.delete('plan-1')).rejects.toBeInstanceOf(ConflictException);
+    });
+
+    it('does NOT swallow unrelated database errors as a conflict', async () => {
+      db.select.mockReturnValueOnce(chain([{ id: 'plan-1' }]));
+      db.delete.mockImplementationOnce(() => {
+        throw Object.assign(new Error('connection terminated'), { code: '08006' });
+      });
+
+      const error = await service.delete('plan-1').catch((e) => e);
+      expect(error).not.toBeInstanceOf(ConflictException);
+      expect(error.message).toBe('connection terminated');
     });
   });
 

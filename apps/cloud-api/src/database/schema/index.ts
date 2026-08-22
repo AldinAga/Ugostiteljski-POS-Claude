@@ -242,6 +242,13 @@ export const entitlementSnapshots = pgTable('entitlement_snapshots', {
 }, (table) => ({
   tenantIdx: index('entitlement_snapshots_tenant_idx').on(table.tenantId),
   issuedIdx: index('entitlement_snapshots_issued_idx').on(table.issuedAt),
+  // Also present in the database, but NOT declarable here: the UNIQUE expression index
+  // `entitlement_snapshots_tenant_revision_idx` on (tenant_id, (payload->>'revision')::int),
+  // added by migration 0015_entitlement_snapshot_revision_unique.sql. `revision` lives inside
+  // the signed `payload` jsonb rather than in a column, and drizzle's index builder cannot
+  // express an index over a jsonb expression — so it is hand-authored in SQL only. It is what
+  // stops two concurrent subscription mutations for one tenant from issuing two distinct
+  // signed snapshots claiming the same revision (see CentralSubscriptionService.issueSnapshotFor).
 }));
 
 export const entitlementPublicKeys = pgTable('entitlement_public_keys', {

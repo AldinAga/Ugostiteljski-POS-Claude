@@ -1,5 +1,5 @@
 import { CentralModuleService } from './central-module.service';
-import { NotFoundException } from '@nestjs/common';
+import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { ALL_MODULES } from '@pos/module-registry';
 
 describe('CentralModuleService', () => {
@@ -208,6 +208,33 @@ describe('CentralModuleService', () => {
       expect(inventory.effective).toBe(false);
       expect(inventory.lastChangedBy).toBe('central-admin-9');
       expect(inventory.reason).toBe('Temporary rollout hold');
+    });
+
+    /**
+     * `moduleKey` reaches this method as a raw URL path segment. An unvalidated one used to be
+     * written straight into tenant_module_settings, where it was permanently invisible —
+     * getTenantModuleOverrides only iterates real ALL_MODULES keys, so the junk row could never
+     * be read back, listed, or cleared through the API. Mirrors the registry check
+     * CentralPlanService.validateFeatures already applies to plan features.
+     */
+    it.each(['not-a-real-module', 'ORDERS', 'orders ', '__proto__', 'toString', 'constructor', ''])(
+      'rejects the unknown module key %p with a BadRequestException and writes no row',
+      async (moduleKey) => {
+        await expect(
+          service.setCentralOverride('tenant-1', moduleKey, { enabled: false, setBy: 'central-admin-9' }),
+        ).rejects.toBeInstanceOf(BadRequestException);
+
+        expect(tenantModuleSettingsRows).toHaveLength(0);
+      },
+    );
+
+    it('accepts every real key in the module registry', async () => {
+      for (const key of Object.keys(ALL_MODULES)) {
+        await expect(
+          service.setCentralOverride('tenant-1', key, { enabled: true, setBy: 'central-admin-9' }),
+        ).resolves.toBeDefined();
+      }
+      expect(tenantModuleSettingsRows).toHaveLength(Object.keys(ALL_MODULES).length);
     });
   });
 });

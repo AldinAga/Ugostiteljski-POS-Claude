@@ -1,11 +1,21 @@
 import { Inject, Injectable, NotFoundException } from '@nestjs/common';
 import * as schema from '../../database/schema';
-import { count, desc, eq } from 'drizzle-orm';
+import { count, desc, eq, sql } from 'drizzle-orm';
 import { ALL_MODULES } from '@pos/module-registry';
 import { SubscriptionService } from '../subscription/subscription.service';
 import { EntitlementService } from '../subscription/entitlement.service';
 import { CentralPlanService } from './central-plan.service';
 import { dbSubscriptionStatusToFrontend } from './central-admin.mappers';
+
+/** Postgres `unique_violation` — same convention as CatalogService/OrderService. */
+const PG_UNIQUE_VIOLATION = '23505';
+
+/**
+ * How many times issueSnapshotFor re-derives the next revision after losing a race to a
+ * concurrent mutation for the same tenant. Each retry re-reads MAX(revision), so it only
+ * needs to cover simultaneous writers, not a long queue.
+ */
+const REVISION_CONFLICT_MAX_ATTEMPTS = 4;
 
 /**
  * Handles `/central/subscriptions`. This is a thin orchestration layer over the
@@ -103,6 +113,22 @@ export class CentralSubscriptionService {
     return this.subscriptionService.getCurrentForTenant(tenantId);
   }
 
+  /**
+   * Issues the next signed entitlement snapshot for `subscription`'s tenant.
+   *
+   * Revision allocation is MAX(revision)+1 rather than COUNT()+1: COUNT is only equal to the
+   * highest revision when no snapshot row was ever removed, and — more importantly — it says
+   * nothing about what revisions are actually taken. Neither read is transactional with the
+   * INSERT that EntitlementService.issueSnapshot performs (that method owns its own write and
+   * takes no tx handle), so two concurrent mutations for the same tenant can still both read
+   * the same MAX and try to claim the same revision.
+   *
+   * The authoritative guard is therefore the database: migration 0015 adds a UNIQUE index on
+   * `(tenant_id, (payload->>'revision')::int)`, which makes the second writer fail with a
+   * unique violation (23505) instead of silently producing two distinct signed snapshots
+   * sharing one revision number. That loser is retried here with a freshly re-read MAX, so the
+   * caller still gets a snapshot — just the next revision up.
+   */
   private async issueSnapshotFor(subscription: schema.Subscription) {
     const plan = await this.planService.findRawById(subscription.planId);
     const moduleEntitlements = Object.keys(ALL_MODULES).map((key) => ({
@@ -110,14 +136,40 @@ export class CentralSubscriptionService {
       entitled: plan.features.includes(key),
     }));
 
-    const [{ value: existingSnapshotCount }] = await this.db
-      .select({ value: count() })
-      .from(schema.entitlementSnapshots)
-      .where(eq(schema.entitlementSnapshots.tenantId, subscription.tenantId));
+    let lastError: any;
+    for (let attempt = 0; attempt < REVISION_CONFLICT_MAX_ATTEMPTS; attempt++) {
+      const revision = await this.nextRevisionFor(subscription.tenantId);
+      try {
+        return await this.entitlementService.issueSnapshot(
+          subscription.tenantId,
+          subscription,
+          plan,
+          moduleEntitlements,
+          { revision },
+        );
+      } catch (error: any) {
+        if (!this.isUniqueViolation(error)) throw error;
+        lastError = error;
+      }
+    }
+    throw lastError;
+  }
 
-    return this.entitlementService.issueSnapshot(subscription.tenantId, subscription, plan, moduleEntitlements, {
-      revision: Number(existingSnapshotCount ?? 0) + 1,
-    });
+  /** Highest revision already issued for this tenant, +1. Reads the revision out of the snapshot payload (there is no revision column). */
+  private async nextRevisionFor(tenantId: string): Promise<number> {
+    const [row] = await this.db
+      .select({
+        value: sql<number>`coalesce(max((${schema.entitlementSnapshots.payload} ->> 'revision')::int), 0)`,
+      })
+      .from(schema.entitlementSnapshots)
+      .where(eq(schema.entitlementSnapshots.tenantId, tenantId));
+
+    return Number(row?.value ?? 0) + 1;
+  }
+
+  private isUniqueViolation(err: any): boolean {
+    if (!err || typeof err !== 'object') return false;
+    return err.code === PG_UNIQUE_VIOLATION || (err.cause as any)?.code === PG_UNIQUE_VIOLATION;
   }
 
   private async findOrThrow(id: string) {

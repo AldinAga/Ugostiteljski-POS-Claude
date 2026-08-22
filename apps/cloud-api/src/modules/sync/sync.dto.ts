@@ -1,4 +1,4 @@
-import { IsNotEmpty, IsObject, IsOptional, IsString, IsUUID } from 'class-validator';
+import { IsDateString, IsNotEmpty, IsObject, IsOptional, IsString, IsUUID } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 /**
@@ -37,9 +37,18 @@ export class SyncEventDto {
   @IsNotEmpty()
   eventType!: string;
 
-  @ApiPropertyOptional()
+  /**
+   * Validated as a real ISO-8601 date at the DTO boundary, not just as a string.
+   * SyncService.ingestEvent applies the event's BUSINESS EFFECT before writing the
+   * inbox row, and `new Date(occurredAt)` is only evaluated on that INSERT — so a
+   * malformed value used to produce an Invalid Date that failed *after* the effect
+   * had already landed: the effect stuck, the inbox row never did, the request 500'd,
+   * and the Gateway's outbox worker retried forever. Rejecting it here turns that into
+   * a clean 400 before `applyEvent` is ever reached.
+   */
+  @ApiPropertyOptional({ description: 'ISO-8601 timestamp of when the event occurred on the Gateway' })
   @IsOptional()
-  @IsString()
+  @IsDateString()
   occurredAt?: string;
 
   @ApiProperty()

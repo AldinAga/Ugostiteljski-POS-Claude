@@ -1,7 +1,10 @@
-import { BadRequestException, Inject, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import * as schema from '../../database/schema';
 import { asc, eq } from 'drizzle-orm';
 import { ALL_MODULES } from '@pos/module-registry';
+
+/** Postgres `foreign_key_violation` — same convention as CatalogService/OrderService's PG_UNIQUE_VIOLATION. */
+const PG_FOREIGN_KEY_VIOLATION = '23503';
 
 export interface CentralPlanInput {
   code: string;
@@ -71,9 +74,35 @@ export class CentralPlanService {
     return this.toView(plan);
   }
 
+  /**
+   * `subscriptions.plan_id` references `plans.id` with `onDelete: 'restrict'`, so deleting a
+   * plan that is still assigned to any tenant raises a Postgres foreign_key_violation (23503).
+   * Uncaught, that surfaces as a 500 with the raw DB error text; translated here into a 409 so
+   * the operator is told the real reason — reassign the affected tenants first.
+   *
+   * Deliberately NOT a pre-flight `SELECT ... FROM subscriptions WHERE plan_id = ?` check:
+   * that would be a TOCTOU race (a subscription can be created between the check and the
+   * DELETE). The FK constraint is the authoritative, race-free guard; this only maps its
+   * error onto the right HTTP status.
+   */
   async delete(id: string): Promise<void> {
     await this.findOrThrow(id);
-    await this.db.delete(schema.plans).where(eq(schema.plans.id, id));
+    try {
+      await this.db.delete(schema.plans).where(eq(schema.plans.id, id));
+    } catch (error: any) {
+      if (this.isForeignKeyViolation(error)) {
+        throw new ConflictException(
+          `Plan ${id} is still assigned to one or more subscriptions and cannot be deleted. Move those tenants to another plan first.`,
+        );
+      }
+      throw error;
+    }
+  }
+
+  /** Drizzle re-throws the underlying node-postgres error, but unwrap `cause` too in case it is wrapped. */
+  private isForeignKeyViolation(err: any): boolean {
+    if (!err || typeof err !== 'object') return false;
+    return err.code === PG_FOREIGN_KEY_VIOLATION || (err.cause as any)?.code === PG_FOREIGN_KEY_VIOLATION;
   }
 
   /** Returns the raw DB row (features normalized to an array), for callers that need real feature keys — e.g. entitlement issuance. */
@@ -84,7 +113,9 @@ export class CentralPlanService {
 
   private validateFeatures(features: string[] | undefined): string[] {
     const normalized = features ?? [];
-    const unknown = normalized.filter((key) => !(key in ALL_MODULES));
+    // `hasOwnProperty`, not `in`: `in` walks the prototype chain, so '__proto__'/'toString'/
+    // 'constructor' would pass as real module keys and end up persisted in plans.features.
+    const unknown = normalized.filter((key) => !Object.prototype.hasOwnProperty.call(ALL_MODULES, key));
     if (unknown.length > 0) {
       throw new BadRequestException(`Unknown module key(s) in features: ${unknown.join(', ')}`);
     }

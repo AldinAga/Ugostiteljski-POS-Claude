@@ -148,4 +148,102 @@ describe('CentralSubscriptionService', () => {
       expect(result.status).toBe('SUSPENDED');
     });
   });
+
+  /**
+   * Revision used to be COUNT(existing snapshots) + 1, read non-transactionally. Two concurrent
+   * mutations for the same tenant could both read the same count and both issue a distinct
+   * signed snapshot claiming the same revision, with no unique constraint to catch it.
+   *
+   * It is now MAX(revision) + 1, and migration 0015 adds a UNIQUE index on
+   * (tenant_id, (payload->>'revision')::int) so the database — not the read — is the guard.
+   * The loser of the race gets a 23505 and is retried against a freshly re-read MAX.
+   */
+  describe('entitlement snapshot revision allocation', () => {
+    /** Queues `nextRevisionFor`'s MAX(revision) select. */
+    function queueMaxRevision(value: number) {
+      db.select.mockReturnValueOnce(chain([{ value }]));
+    }
+
+    it('derives the revision from MAX(revision) + 1, not from a row count', async () => {
+      subscriptionService.findById.mockResolvedValueOnce(subscription);
+      subscriptionService.setStatus.mockResolvedValueOnce(subscription);
+      planService.findRawById.mockResolvedValueOnce(plan);
+      // Only 2 snapshot rows survive, but the highest revision ever issued is 7 — a COUNT-based
+      // implementation would hand out revision 3 and collide with history.
+      queueMaxRevision(7);
+      queueToViewSelects();
+
+      await service.setStatus('sub-1', 'active');
+
+      const [, , , , optionsArg] = entitlementService.issueSnapshot.mock.calls[0];
+      expect(optionsArg).toEqual({ revision: 8 });
+    });
+
+    it('retries with a re-read MAX when a concurrent writer already claimed that revision (23505)', async () => {
+      subscriptionService.findById.mockResolvedValueOnce(subscription);
+      subscriptionService.setStatus.mockResolvedValueOnce(subscription);
+      planService.findRawById.mockResolvedValueOnce(plan);
+
+      // First attempt reads MAX=4 -> tries revision 5 -> loses the race to a concurrent
+      // mutation that already inserted revision 5. Second attempt re-reads MAX (now 5).
+      queueMaxRevision(4);
+      queueMaxRevision(5);
+      queueToViewSelects();
+
+      entitlementService.issueSnapshot
+        .mockRejectedValueOnce(Object.assign(new Error('duplicate key value violates unique constraint'), { code: '23505' }))
+        .mockResolvedValueOnce({ id: 'snap-1' });
+
+      await service.setStatus('sub-1', 'active');
+
+      expect(entitlementService.issueSnapshot).toHaveBeenCalledTimes(2);
+      expect(entitlementService.issueSnapshot.mock.calls[0][4]).toEqual({ revision: 5 });
+      // The retry must NOT reuse 5 — that is exactly the duplicate-revision bug.
+      expect(entitlementService.issueSnapshot.mock.calls[1][4]).toEqual({ revision: 6 });
+    });
+
+    it('unwraps a 23505 hidden behind a wrapper error `cause` and still retries', async () => {
+      subscriptionService.findById.mockResolvedValueOnce(subscription);
+      subscriptionService.setStatus.mockResolvedValueOnce(subscription);
+      planService.findRawById.mockResolvedValueOnce(plan);
+      queueMaxRevision(1);
+      queueMaxRevision(2);
+      queueToViewSelects();
+
+      entitlementService.issueSnapshot
+        .mockRejectedValueOnce(Object.assign(new Error('Failed query'), { cause: { code: '23505' } }))
+        .mockResolvedValueOnce({ id: 'snap-1' });
+
+      await service.setStatus('sub-1', 'active');
+
+      expect(entitlementService.issueSnapshot).toHaveBeenCalledTimes(2);
+      expect(entitlementService.issueSnapshot.mock.calls[1][4]).toEqual({ revision: 3 });
+    });
+
+    it('gives up after the retry budget rather than looping forever', async () => {
+      subscriptionService.findById.mockResolvedValueOnce(subscription);
+      subscriptionService.setStatus.mockResolvedValueOnce(subscription);
+      planService.findRawById.mockResolvedValueOnce(plan);
+      for (let i = 0; i < 10; i++) queueMaxRevision(1);
+
+      entitlementService.issueSnapshot.mockRejectedValue(
+        Object.assign(new Error('duplicate key value violates unique constraint'), { code: '23505' }),
+      );
+
+      await expect(service.setStatus('sub-1', 'active')).rejects.toThrow('duplicate key');
+      expect(entitlementService.issueSnapshot).toHaveBeenCalledTimes(4);
+    });
+
+    it('does NOT retry an unrelated failure', async () => {
+      subscriptionService.findById.mockResolvedValueOnce(subscription);
+      subscriptionService.setStatus.mockResolvedValueOnce(subscription);
+      planService.findRawById.mockResolvedValueOnce(plan);
+      queueMaxRevision(1);
+
+      entitlementService.issueSnapshot.mockRejectedValueOnce(new Error('Entitlement signing key not configured'));
+
+      await expect(service.setStatus('sub-1', 'active')).rejects.toThrow('Entitlement signing key not configured');
+      expect(entitlementService.issueSnapshot).toHaveBeenCalledTimes(1);
+    });
+  });
 });

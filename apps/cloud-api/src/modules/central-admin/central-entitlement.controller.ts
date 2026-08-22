@@ -4,6 +4,7 @@ import { SkipAuth } from '../../common/guards/jwt-auth.decorator';
 import { SkipTenancy } from '../../common/guards/tenancy.decorator';
 import { CentralAuthGuard } from '../central-auth/central-auth.guard';
 import { CentralEntitlementService } from './central-entitlement.service';
+import { CentralPaginationQueryDto } from './central-admin.dto';
 
 /**
  * `/central/entitlements` — central-admin only, cross-tenant paginated entitlement
@@ -18,10 +19,7 @@ export class CentralEntitlementController {
   constructor(private readonly entitlementService: CentralEntitlementService) {}
 
   @Get()
-  async list(@Query('page') page?: string, @Query('pageSize') pageSize?: string) {
-    return this.entitlementService.list({
-      page: page ? Number(page) : undefined,
-      pageSize: pageSize ? Number(pageSize) : undefined,
-    });
+  async list(@Query() query: CentralPaginationQueryDto) {
+    return this.entitlementService.list({ page: query.page, pageSize: query.pageSize });
   }
 }

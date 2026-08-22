@@ -1,4 +1,4 @@
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, ValidationPipe } from '@nestjs/common';
 import { SyncService } from './sync.service';
 import { SyncEventDto } from './sync.dto';
 
@@ -89,6 +89,66 @@ describe('SyncService', () => {
       BadRequestException,
     );
     expect(db.insert).not.toHaveBeenCalled();
+  });
+
+  /**
+   * `occurredAt` is only turned into a Date on the inbox INSERT, which runs AFTER applyEvent
+   * has already committed the business effect. If a malformed value gets that far, the effect
+   * lands, the inbox row does not, the request 500s, and the Gateway's outbox worker retries
+   * that event forever. These tests pin the fix at the DTO boundary: the request never reaches
+   * the service at all.
+   */
+  describe('occurredAt validation (rejected at the DTO boundary, before any business effect)', () => {
+    // Same config as main.ts's global pipe.
+    const pipe = new ValidationPipe({
+      whitelist: true,
+      forbidNonWhitelisted: true,
+      transform: true,
+      transformOptions: { enableImplicitConversion: true },
+    });
+    const metadata = { type: 'body' as const, metatype: SyncEventDto };
+
+    const offlineOrderBody = {
+      eventId: 'outbox-row-bad-date',
+      tenantId: '11111111-1111-4111-8111-111111111111',
+      gatewayId: 'gw-1',
+      aggregateType: 'order',
+      aggregateId: 'client-order-uuid-1',
+      eventType: 'order.created.offline',
+      payload: { clientOrderId: 'client-order-uuid-1', locationId: 'loc-1' },
+    };
+
+    it.each(['not-a-date', '2026-13-45T99:99:99Z', ''])(
+      'rejects a malformed occurredAt (%p) with a 400 and never applies the order-creation effect',
+      async (occurredAt) => {
+        await expect(pipe.transform({ ...offlineOrderBody, occurredAt }, metadata)).rejects.toBeInstanceOf(
+          BadRequestException,
+        );
+
+        // The whole point: the effect is never applied, so nothing to retry forever over.
+        expect(orderService.create).not.toHaveBeenCalled();
+        expect(db.insert).not.toHaveBeenCalled();
+      },
+    );
+
+    it('accepts a real ISO-8601 occurredAt and still applies the effect', async () => {
+      const occurredAt = '2026-08-18T10:30:00.000Z';
+      const validated = (await pipe.transform({ ...offlineOrderBody, occurredAt }, metadata)) as SyncEventDto;
+      expect(validated.occurredAt).toBe(occurredAt);
+
+      const chain = makeInsertChain([{ id: 'row-1' }]);
+      db.insert.mockReturnValueOnce({ values: chain.values });
+
+      await service.ingestEvent(undefined, validated);
+
+      expect(orderService.create).toHaveBeenCalledTimes(1);
+      expect(chain.values).toHaveBeenCalledWith(expect.objectContaining({ occurredAt: new Date(occurredAt) }));
+    });
+
+    it('still accepts an omitted occurredAt (the field is optional)', async () => {
+      const validated = (await pipe.transform(offlineOrderBody, metadata)) as SyncEventDto;
+      expect(validated.occurredAt).toBeUndefined();
+    });
   });
 
   describe('order.created.offline (Phase 2 offline order-creation slice)', () => {

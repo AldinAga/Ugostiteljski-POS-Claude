@@ -1,4 +1,4 @@
-import { Injectable, Inject, NotFoundException } from '@nestjs/common';
+import { Injectable, Inject, BadRequestException, NotFoundException } from '@nestjs/common';
 import { ALL_MODULES, ModuleKey } from '@pos/module-registry';
 import { and, eq } from 'drizzle-orm';
 import * as schema from '../../database/schema';
@@ -135,12 +135,19 @@ export class CentralModuleService {
    * facing equivalent (`TenantModuleService.setLocalDisable`) hardcodes
    * `'tenant_admin'` instead, since a tenant admin must never be able to write a
    * central-admin row through their own endpoint.
+   *
+   * `moduleKey` arrives as a raw URL path segment, so it is validated against the real
+   * `@pos/module-registry` catalog first — exactly as `CentralPlanService.validateFeatures`
+   * already does for plan `features`. Without this, a typo'd key would write a row that
+   * `getTenantModuleOverrides` can never surface (it only iterates real ALL_MODULES keys),
+   * i.e. permanently invisible junk in `tenant_module_settings`.
    */
   async setCentralOverride(
     tenantId: string,
-    moduleKey: ModuleKey,
+    moduleKey: string,
     data: { enabled: boolean; setBy: string; reason?: string },
   ) {
+    this.assertKnownModuleKey(moduleKey);
     const now = new Date();
     const [row] = await this.db
       .insert(schema.tenantModuleSettings)
@@ -162,6 +169,19 @@ export class CentralModuleService {
       })
       .returning();
     return row;
+  }
+
+  /**
+   * Mirrors CentralPlanService.validateFeatures — same registry, same BadRequestException shape.
+   *
+   * `hasOwnProperty`, not `in`: the `in` operator walks the prototype chain, so `'__proto__'`,
+   * `'toString'`, `'constructor'` etc. would all "exist" in ALL_MODULES and slip through as
+   * valid module keys — writing exactly the invisible junk row this check exists to prevent.
+   */
+  private assertKnownModuleKey(moduleKey: string): asserts moduleKey is ModuleKey {
+    if (!Object.prototype.hasOwnProperty.call(ALL_MODULES, moduleKey)) {
+      throw new BadRequestException(`Unknown module key: ${moduleKey}`);
+    }
   }
 
   private toCatalogItem(key: ModuleKey) {

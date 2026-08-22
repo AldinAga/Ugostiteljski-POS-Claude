@@ -4,7 +4,11 @@ import { SkipAuth } from '../../common/guards/jwt-auth.decorator';
 import { SkipTenancy } from '../../common/guards/tenancy.decorator';
 import { CentralAuthGuard } from '../central-auth/central-auth.guard';
 import { CentralSubscriptionService } from './central-subscription.service';
-import { CreateCentralSubscriptionDto, UpdateCentralSubscriptionPlanDto } from './central-admin.dto';
+import {
+  CentralPaginationQueryDto,
+  CreateCentralSubscriptionDto,
+  UpdateCentralSubscriptionPlanDto,
+} from './central-admin.dto';
 
 /**
  * `/central/subscriptions` — central-admin only. Reuses the existing
@@ -23,11 +27,8 @@ export class CentralSubscriptionController {
   constructor(private readonly subscriptionService: CentralSubscriptionService) {}
 
   @Get()
-  async list(@Query('page') page?: string, @Query('pageSize') pageSize?: string) {
-    return this.subscriptionService.list({
-      page: page ? Number(page) : undefined,
-      pageSize: pageSize ? Number(pageSize) : undefined,
-    });
+  async list(@Query() query: CentralPaginationQueryDto) {
+    return this.subscriptionService.list({ page: query.page, pageSize: query.pageSize });
   }
 
   @Post()

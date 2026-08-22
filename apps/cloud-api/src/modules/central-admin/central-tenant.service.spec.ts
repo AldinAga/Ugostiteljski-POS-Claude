@@ -1,6 +1,7 @@
 import { CentralTenantService } from './central-tenant.service';
-import { BadRequestException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, NotFoundException, ValidationPipe } from '@nestjs/common';
 import { chain } from './test-helpers';
+import { CentralPaginationQueryDto, ListCentralDevicesDto, ListCentralTenantsDto } from './central-admin.dto';
 
 describe('CentralTenantService', () => {
   let db: any;
@@ -112,5 +113,111 @@ describe('CentralTenantService', () => {
       expect(result.totalPages).toBe(1);
       expect(result.data).toHaveLength(1);
     });
+  });
+});
+
+/**
+ * Every paginated `/central/*` list endpoint used to read `?page=`/`?pageSize=` as raw strings
+ * and do `page ? Number(page) : undefined` with no NaN check. `Number('abc')` is NaN, which
+ * survives `Math.max(NaN, 1)` (still NaN) and lands in `.limit(NaN).offset(NaN)` — a driver
+ * error surfacing as a 500 with a raw DB message, or undefined pagination behavior.
+ *
+ * The four list endpoints now take these DTOs via `@Query()`, so the app's global
+ * ValidationPipe rejects the bad value with a 400 before any service or SQL is reached.
+ * This block exercises that pipe with main.ts's exact configuration.
+ */
+describe('central-admin pagination query DTOs', () => {
+  const pipe = new ValidationPipe({
+    whitelist: true,
+    forbidNonWhitelisted: true,
+    transform: true,
+    transformOptions: { enableImplicitConversion: true },
+  });
+
+  const dtos: Array<[string, any]> = [
+    ['CentralPaginationQueryDto (subscriptions, entitlements)', CentralPaginationQueryDto],
+    ['ListCentralTenantsDto (tenants)', ListCentralTenantsDto],
+    ['ListCentralDevicesDto (devices)', ListCentralDevicesDto],
+  ];
+
+  describe.each(dtos)('%s', (_name, metatype) => {
+    const metadata = () => ({ type: 'query' as const, metatype });
+
+    it.each(['abc', '', '1.5', '1e', 'Infinity', 'NaN'])(
+      'rejects ?page=%p instead of letting it become NaN',
+      async (page) => {
+        await expect(pipe.transform({ page }, metadata())).rejects.toBeInstanceOf(BadRequestException);
+      },
+    );
+
+    it.each(['abc', '0', '-5', '201'])('rejects ?pageSize=%p', async (pageSize) => {
+      await expect(pipe.transform({ pageSize }, metadata())).rejects.toBeInstanceOf(BadRequestException);
+    });
+
+    it('rejects a page below 1', async () => {
+      await expect(pipe.transform({ page: '0' }, metadata())).rejects.toBeInstanceOf(BadRequestException);
+      await expect(pipe.transform({ page: '-3' }, metadata())).rejects.toBeInstanceOf(BadRequestException);
+    });
+
+    it('coerces valid numeric strings to real numbers', async () => {
+      const result: any = await pipe.transform({ page: '2', pageSize: '25' }, metadata());
+      expect(result.page).toBe(2);
+      expect(result.pageSize).toBe(25);
+      expect(Number.isNaN(result.page)).toBe(false);
+      expect(Number.isNaN(result.pageSize)).toBe(false);
+    });
+
+    it('leaves both undefined when neither is supplied, so the service defaults apply', async () => {
+      const result: any = await pipe.transform({}, metadata());
+      expect(result.page).toBeUndefined();
+      expect(result.pageSize).toBeUndefined();
+    });
+  });
+
+  it('still accepts the tenant list `q` search param', async () => {
+    const result: any = await pipe.transform(
+      { q: 'konoba', page: '1' },
+      { type: 'query', metatype: ListCentralTenantsDto },
+    );
+    expect(result.q).toBe('konoba');
+    expect(result.page).toBe(1);
+  });
+
+  it('still accepts the device list `tenantId` filter param', async () => {
+    const result: any = await pipe.transform(
+      { tenantId: 'tenant-1', pageSize: '10' },
+      { type: 'query', metatype: ListCentralDevicesDto },
+    );
+    expect(result.tenantId).toBe('tenant-1');
+    expect(result.pageSize).toBe(10);
+  });
+
+  /**
+   * The end-to-end point of the DTO: what the service receives can no longer be NaN, so
+   * `.limit()`/`.offset()` always get real integers.
+   */
+  it('a validated page/pageSize flows into the service as real numbers (never NaN offsets)', async () => {
+    const query: any = await pipe.transform(
+      { page: '3', pageSize: '10' },
+      { type: 'query', metatype: ListCentralTenantsDto },
+    );
+
+    const limit = jest.fn(() => ({ offset: jest.fn(() => chain([])) }));
+    const db = {
+      select: jest
+        .fn()
+        .mockReturnValueOnce({ from: () => ({ where: () => ({ orderBy: () => ({ limit }) }) }) })
+        .mockReturnValueOnce(chain([{ value: 0 }])),
+    };
+    const service = new CentralTenantService(db);
+
+    const result = await service.list({ q: query.q, page: query.page, pageSize: query.pageSize });
+
+    expect(limit).toHaveBeenCalledWith(10);
+    const offsetArg = limit.mock.results[0].value.offset.mock.calls[0][0];
+    expect(offsetArg).toBe(20); // (3 - 1) * 10
+    expect(Number.isNaN(offsetArg)).toBe(false);
+    expect(result.page).toBe(3);
+    expect(result.pageSize).toBe(10);
   });
 });

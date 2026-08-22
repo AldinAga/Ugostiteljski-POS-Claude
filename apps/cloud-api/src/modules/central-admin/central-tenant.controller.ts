@@ -6,7 +6,7 @@ import { CentralAuthGuard } from '../central-auth/central-auth.guard';
 import { CentralTenantService } from './central-tenant.service';
 import { CentralSubscriptionService } from './central-subscription.service';
 import { CentralModuleService } from './central-module.service';
-import { UpdateTenantStatusDto, SetTenantModuleOverrideDto } from './central-admin.dto';
+import { UpdateTenantStatusDto, SetTenantModuleOverrideDto, ListCentralTenantsDto } from './central-admin.dto';
 import { FRONTEND_SUBSCRIPTION_STATUS_TO_DB } from './central-admin.mappers';
 
 /**
@@ -28,12 +28,8 @@ export class CentralTenantController {
   ) {}
 
   @Get()
-  async list(@Query('q') q?: string, @Query('page') page?: string, @Query('pageSize') pageSize?: string) {
-    return this.tenantService.list({
-      q,
-      page: page ? Number(page) : undefined,
-      pageSize: pageSize ? Number(pageSize) : undefined,
-    });
+  async list(@Query() query: ListCentralTenantsDto) {
+    return this.tenantService.list({ q: query.q, page: query.page, pageSize: query.pageSize });
   }
 
   @Get(':id')
@@ -67,7 +63,9 @@ export class CentralTenantController {
     @Body() patch: SetTenantModuleOverrideDto,
     @Req() request: any,
   ) {
-    await this.moduleService.setCentralOverride(tenantId, moduleKey as any, {
+    // `moduleKey` is validated against @pos/module-registry inside setCentralOverride
+    // (mirrors CentralPlanService.validateFeatures) — no unchecked `as any` cast here.
+    await this.moduleService.setCentralOverride(tenantId, moduleKey, {
       enabled: patch.enabled,
       setBy: request.centralAdminId,
       reason: patch.reason,

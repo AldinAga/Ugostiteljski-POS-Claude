@@ -1,4 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { Type } from 'class-transformer';
 import {
   ArrayUnique,
   IsArray,
@@ -9,12 +10,53 @@ import {
   IsOptional,
   IsString,
   IsUUID,
+  Max,
   Min,
 } from 'class-validator';
 
 const TECHNICAL_STATUS_VALUES = ['ACTIVE', 'MAINTENANCE', 'LOCKED', 'DECOMMISSIONED'] as const;
 const SUBSCRIPTION_STATUS_VALUES = ['TRIAL', 'ACTIVE', 'PAST_DUE', 'SUSPENDED', 'EXPIRED', 'CANCELLED'] as const;
 const BILLING_MODE_VALUES = ['MANUAL', 'PROVIDER'] as const;
+
+/**
+ * Shared `?page=&pageSize=` query contract for every paginated `/central/*` list
+ * endpoint. Declared as a DTO (rather than hand-rolled `Number(page)` in each
+ * controller) so the app's global ValidationPipe — `transform: true` +
+ * `enableImplicitConversion` — does the coercion: a non-numeric value like
+ * `?page=abc` becomes NaN, fails `@IsInt()`, and is rejected with a 400 BEFORE it
+ * can reach a service and end up as `.limit(NaN).offset(NaN)` in the driver.
+ * Mirrors the pagination DTOs already used by the payments module.
+ */
+export class CentralPaginationQueryDto {
+  @ApiPropertyOptional({ description: 'Page number (1-based)', default: 1, minimum: 1 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  page?: number;
+
+  @ApiPropertyOptional({ description: 'Rows per page', default: 50, minimum: 1, maximum: 200 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(200)
+  pageSize?: number;
+}
+
+export class ListCentralTenantsDto extends CentralPaginationQueryDto {
+  @ApiPropertyOptional({ description: 'Free-text search over tenant name/slug' })
+  @IsOptional()
+  @IsString()
+  q?: string;
+}
+
+export class ListCentralDevicesDto extends CentralPaginationQueryDto {
+  @ApiPropertyOptional({ description: 'Restrict the cross-tenant fleet view to one tenant' })
+  @IsOptional()
+  @IsString()
+  tenantId?: string;
+}
 
 export class UpdateTenantStatusDto {
   @ApiPropertyOptional({ enum: SUBSCRIPTION_STATUS_VALUES })
