@@ -1,25 +1,57 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useAuthStore } from '@/stores/auth-store';
+import { PERMISSIONS, hasAnyPermission } from '@/lib/permissions';
 
-const navigation = [
-  { name: 'Dashboard', href: '/dashboard', icon: '📊' },
-  { name: 'Lokacije', href: '/dashboard/locations', icon: '🏪' },
-  { name: 'Artikli', href: '/dashboard/items', icon: '📦' },
-  { name: 'Nabava', href: '/dashboard/procurement', icon: '🛒' },
-  { name: 'Zaposlenici', href: '/dashboard/staff', icon: '👥' },
-  { name: 'Izvještaji', href: '/dashboard/reports', icon: '📈' },
-  { name: 'Konfiguracija', href: '/dashboard/konfiguracija', icon: '🔧' },
-  { name: 'Postavke', href: '/dashboard/settings', icon: '⚙️' },
+/**
+ * `anyOf: []` (or omitted) means the route's data is readable by any
+ * authenticated employee — the matching cloud-api GET carries no
+ * `@RequirePermission`. Everything else lists the real key(s) the server
+ * enforces on that route's primary endpoint.
+ *
+ * Hrefs are the actual App Router paths: `(dashboard)` is a route *group*, so
+ * it contributes no URL segment — these pages live at `/`, `/locations`, … not
+ * under a `/dashboard` prefix.
+ */
+export interface NavItem {
+  name: string;
+  href: string;
+  icon: string;
+  anyOf?: readonly string[];
+}
+
+export const navigation: readonly NavItem[] = [
+  { name: 'Nadzorna ploča', href: '/', icon: '📊' },
+  { name: 'Lokacije', href: '/locations', icon: '🏪' },
+  { name: 'Artikli', href: '/items', icon: '📦' },
+  { name: 'Jedinice mjere', href: '/units-of-measure', icon: '⚖️' },
+  { name: 'Nabava', href: '/procurement', icon: '🛒' },
+  { name: 'Zaposlenici', href: '/staff', icon: '👥', anyOf: [PERMISSIONS.TENANCY_USERS_MANAGE] },
+  { name: 'Izvještaji', href: '/reports', icon: '📈', anyOf: [PERMISSIONS.ANALYTICS_REPORTS_VIEW] },
+  {
+    name: 'Postavke',
+    href: '/settings',
+    icon: '⚙️',
+    anyOf: [PERMISSIONS.SETTINGS_MANAGE, PERMISSIONS.TENANCY_MODULES_MANAGE],
+  },
 ];
+
+/** Pure, testable nav filter: an item survives only if the caller holds one of its keys. */
+export function visibleNavigation(
+  permissions: readonly string[] | null | undefined,
+  items: readonly NavItem[] = navigation,
+): NavItem[] {
+  return items.filter((item) => hasAnyPermission(permissions, item.anyOf ?? []));
+}
 
 export default function DashboardSidebar() {
   const pathname = usePathname();
   const [collapsed, setCollapsed] = useState(false);
   const { user, logout } = useAuthStore();
+  const items = visibleNavigation(user?.permissions);
 
   return (
     <aside
@@ -30,7 +62,7 @@ export default function DashboardSidebar() {
         {/* Brand */}
         <div className="flex items-center justify-between h-16 px-4 border-b border-gray-200 dark:border-gray-700">
           {!collapsed && (
-            <Link href="/dashboard" className="flex items-center gap-2">
+            <Link href="/" className="flex items-center gap-2">
               <span className="text-2xl">🍽️</span>
               <span className="font-bold text-lg text-gray-900 dark:text-white">
                 POS Admin
@@ -55,8 +87,9 @@ export default function DashboardSidebar() {
         {/* Navigation */}
         <nav className="flex-1 py-4 px-2 overflow-y-auto" aria-label="Glavna navigacija">
           <ul className="space-y-1" role="list">
-            {navigation.map((item) => {
-              const isActive = pathname === item.href || pathname.startsWith(item.href + '/');
+            {items.map((item) => {
+              const isActive =
+                item.href === '/' ? pathname === '/' : pathname === item.href || pathname.startsWith(item.href + '/');
               return (
                 <li key={item.name}>
                   <Link
@@ -90,8 +123,10 @@ export default function DashboardSidebar() {
             </div>
           )}
           <button
+            type="button"
             onClick={logout}
-            className={`flex items-center gap-2 w-full px-3 py-2 text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-lg transition-colors ${
+            aria-label="Odjava"
+            className={`flex items-center gap-2 w-full px-3 py-2 text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-lg transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 ${
               collapsed ? 'justify-center' : ''
             }`}
           >

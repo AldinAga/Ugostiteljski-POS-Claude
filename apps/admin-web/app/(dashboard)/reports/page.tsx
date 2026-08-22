@@ -10,6 +10,8 @@ import {
   buildAnalyticsExportUrl,
 } from '@/hooks';
 import { getApiUrl } from '@/lib/env';
+import { PERMISSIONS } from '@/lib/permissions';
+import PermissionGate, { PermissionRequired } from '@/components/PermissionGate';
 import type { AnalyticsReportType } from '@/types';
 
 function formatMinor(minor: number | undefined | null) {
@@ -33,7 +35,18 @@ const TABS: { key: AnalyticsReportType; label: string }[] = [
   { key: 'by-employee', label: 'Po zaposleniku' },
 ];
 
+// Every /analytics/* read is behind @RequirePermission('analytics.reports.view')
+// server-side; mirror that here so the page states the reason instead of
+// rendering three empty tables over three 403s.
 export default function ReportsPage() {
+  return (
+    <PermissionRequired permission={PERMISSIONS.ANALYTICS_REPORTS_VIEW}>
+      <ReportsView />
+    </PermissionRequired>
+  );
+}
+
+function ReportsView() {
   const tenantId = useAuthStore((s) => s.user?.tenantId ?? '');
   const token = useAuthStore((s) => s.token);
   const initialRange = useMemo(defaultDateRange, []);
@@ -45,7 +58,7 @@ export default function ReportsPage() {
   const [exportError, setExportError] = useState<string | null>(null);
 
   const enabled = Boolean(tenantId);
-  const locationsQuery = useLocations(tenantId, { enabled });
+  const locationsQuery = useLocations(tenantId, undefined, { enabled });
   const locations = locationsQuery.data ?? [];
 
   // The cloud-api analytics endpoints require a locationId (@IsUUID(),
@@ -170,14 +183,16 @@ export default function ReportsPage() {
         <div className="rounded-lg bg-white p-4 shadow dark:bg-gray-800">
           <div className="mb-3 flex items-center justify-between">
             <h2 className="font-semibold text-gray-900 dark:text-white">Dnevna prodaja</h2>
-            <button
-              type="button"
-              disabled={!hasLocation}
-              onClick={() => onExport('daily')}
-              className="rounded border px-3 py-1.5 text-sm disabled:opacity-50 dark:border-gray-600"
-            >
-              Izvezi CSV
-            </button>
+            <PermissionGate permission={PERMISSIONS.ANALYTICS_REPORTS_EXPORT}>
+              <button
+                type="button"
+                disabled={!hasLocation}
+                onClick={() => onExport('daily')}
+                className="rounded border px-3 py-1.5 text-sm disabled:opacity-50 dark:border-gray-600"
+              >
+                Izvezi CSV
+              </button>
+            </PermissionGate>
           </div>
           {!hasLocation ? null : dailyQuery.isLoading ? (
             <p className="py-6 text-center text-gray-500">Učitavanje…</p>
@@ -220,14 +235,16 @@ export default function ReportsPage() {
         <div className="rounded-lg bg-white p-4 shadow dark:bg-gray-800">
           <div className="mb-3 flex items-center justify-between">
             <h2 className="font-semibold text-gray-900 dark:text-white">Prodaja po artiklu</h2>
-            <button
-              type="button"
-              disabled={!hasLocation}
-              onClick={() => onExport('by-item')}
-              className="rounded border px-3 py-1.5 text-sm disabled:opacity-50 dark:border-gray-600"
-            >
-              Izvezi CSV
-            </button>
+            <PermissionGate permission={PERMISSIONS.ANALYTICS_REPORTS_EXPORT}>
+              <button
+                type="button"
+                disabled={!hasLocation}
+                onClick={() => onExport('by-item')}
+                className="rounded border px-3 py-1.5 text-sm disabled:opacity-50 dark:border-gray-600"
+              >
+                Izvezi CSV
+              </button>
+            </PermissionGate>
           </div>
           {itemQuery.data?.marginNote && (
             <p className="mb-3 text-xs text-gray-400 dark:text-gray-500">{itemQuery.data.marginNote}</p>
@@ -267,14 +284,16 @@ export default function ReportsPage() {
         <div className="rounded-lg bg-white p-4 shadow dark:bg-gray-800">
           <div className="mb-3 flex items-center justify-between">
             <h2 className="font-semibold text-gray-900 dark:text-white">Prodaja po zaposleniku</h2>
-            <button
-              type="button"
-              disabled={!hasLocation}
-              onClick={() => onExport('by-employee')}
-              className="rounded border px-3 py-1.5 text-sm disabled:opacity-50 dark:border-gray-600"
-            >
-              Izvezi CSV
-            </button>
+            <PermissionGate permission={PERMISSIONS.ANALYTICS_REPORTS_EXPORT}>
+              <button
+                type="button"
+                disabled={!hasLocation}
+                onClick={() => onExport('by-employee')}
+                className="rounded border px-3 py-1.5 text-sm disabled:opacity-50 dark:border-gray-600"
+              >
+                Izvezi CSV
+              </button>
+            </PermissionGate>
           </div>
           {!hasLocation ? null : employeeQuery.isLoading ? (
             <p className="py-6 text-center text-gray-500">Učitavanje…</p>

@@ -17,6 +17,8 @@ import {
   useWarehouses,
 } from '@/hooks';
 import type { CreatePurchaseOrderLineDto } from '@/types';
+import { PERMISSIONS } from '@/lib/permissions';
+import { usePermission } from '@/components/PermissionGate';
 
 const PO_STATUS: Record<string, string> = {
   draft: 'Nacrt',
@@ -30,6 +32,17 @@ const PO_STATUS: Record<string, string> = {
 export default function ProcurementPage() {
   const tenantId = useAuthStore((s) => s.user?.tenantId ?? '');
   const [tab, setTab] = useState<'orders' | 'receipts' | 'counts' | 'reorder'>('orders');
+  // Mirrors the @RequirePermission keys on the matching cloud-api routes:
+  // POST /inventory/purchase-orders -> procurement.po.create
+  // PATCH .../submit                -> procurement.po.submit
+  // PATCH .../receive               -> procurement.goods_receipt.post
+  // PATCH .../cancel                -> procurement.po.cancel
+  // POST /inventory/stock-counts    -> inventory.adjustment.create
+  const canCreatePo = usePermission(PERMISSIONS.PROCUREMENT_PO_CREATE);
+  const canSubmitPo = usePermission(PERMISSIONS.PROCUREMENT_PO_SUBMIT);
+  const canReceivePo = usePermission(PERMISSIONS.PROCUREMENT_GOODS_RECEIPT_POST);
+  const canCancelPo = usePermission(PERMISSIONS.PROCUREMENT_PO_CANCEL);
+  const canCreateCount = usePermission(PERMISSIONS.INVENTORY_ADJUSTMENT_CREATE);
   const [status, setStatus] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [lines, setLines] = useState<CreatePurchaseOrderLineDto[]>([
@@ -131,6 +144,7 @@ export default function ProcurementPage() {
 
       {tab === 'orders' && (
         <div className="space-y-6">
+          {canCreatePo && (
           <form onSubmit={onCreateOrder} className="space-y-3 rounded-lg bg-white p-6 shadow dark:bg-gray-800">
             <h2 className="font-semibold text-gray-900 dark:text-white">Nova narudžbenica</h2>
             <div className="grid gap-3 md:grid-cols-3">
@@ -206,6 +220,7 @@ export default function ProcurementPage() {
             </div>
             <input name="note" placeholder="Napomena" className="w-full rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900" />
           </form>
+          )}
 
           <div className="rounded-lg bg-white p-4 shadow dark:bg-gray-800">
             <div className="mb-3 flex items-center justify-between">
@@ -240,17 +255,17 @@ export default function ProcurementPage() {
                       <td>{PO_STATUS[order.status] ?? order.status}</td>
                       <td>{(order.totalMinor / 100).toFixed(2)}</td>
                       <td className="space-x-2 text-right">
-                        {order.status === 'draft' && (
+                        {canSubmitPo && order.status === 'draft' && (
                           <button type="button" className="text-primary-600" onClick={() => submitPo.mutate({ id: order.id })}>
                             Pošalji
                           </button>
                         )}
-                        {['submitted', 'confirmed', 'partially_received'].includes(order.status) && (
+                        {canReceivePo && ['submitted', 'confirmed', 'partially_received'].includes(order.status) && (
                           <button type="button" className="text-primary-600" onClick={() => receiveOrder(order.id, order.warehouseId)}>
                             Primi
                           </button>
                         )}
-                        {!['received', 'cancelled'].includes(order.status) && (
+                        {canCancelPo && !['received', 'cancelled'].includes(order.status) && (
                           <button type="button" className="text-red-600" onClick={() => cancelPo.mutate(order.id)}>
                             Otkaži
                           </button>
@@ -286,6 +301,7 @@ export default function ProcurementPage() {
 
       {tab === 'counts' && (
         <div className="space-y-4 rounded-lg bg-white p-6 shadow dark:bg-gray-800">
+          {canCreateCount && (
           <form
             className="flex flex-wrap gap-2"
             onSubmit={async (event) => {
@@ -304,6 +320,7 @@ export default function ProcurementPage() {
             </select>
             <button type="submit" className="rounded bg-primary-600 px-4 py-2 text-sm text-white">Novi popis</button>
           </form>
+          )}
           {(countsQuery.data ?? []).length === 0 ? (
             <p className="text-center text-gray-500">Nema popisa zaliha.</p>
           ) : (

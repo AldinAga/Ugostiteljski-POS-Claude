@@ -38,6 +38,18 @@ import type {
   ItemSalesReportRow,
   EmployeeSalesReportRow,
   Location,
+  CreateLocationDto,
+  UpdateLocationDto,
+  LegalEntity,
+  Employee,
+  CreateEmployeeDto,
+  UpdateEmployeeDto,
+  EmployeeRole,
+  Role,
+  Tenant,
+  UpdateTenantDto,
+  SetTenantModuleLocalDisableDto,
+  TenantModuleSetting,
 } from '@/types';
 
 // Base generic hooks
@@ -468,12 +480,178 @@ export function useReorderReport(tenantId: string, warehouseId?: string, options
 // Locations
 // ============================================
 
-export function useLocations(tenantId: string, options?: { enabled?: boolean }) {
+export function useLocations(
+  tenantId: string,
+  params?: { activeOnly?: boolean },
+  options?: { enabled?: boolean },
+) {
+  const searchParams = new URLSearchParams({ tenantId });
+  // LocationController.findAll only narrows to active rows when the query
+  // param is the literal string 'true'; anything else lists everything.
+  if (params?.activeOnly) searchParams.append('activeOnly', 'true');
+
   return useApiQuery<Location[]>(
-    ['locations', tenantId],
-    `/locations?${new URLSearchParams({ tenantId }).toString()}`,
+    ['locations', tenantId, params?.activeOnly ? 'active' : 'all'],
+    `/locations?${searchParams.toString()}`,
     { enabled: (options?.enabled ?? true) && Boolean(tenantId) },
   );
+}
+
+function invalidateLocations(queryClient: ReturnType<typeof useQueryClient>) {
+  queryClient.invalidateQueries({ queryKey: ['locations'] });
+}
+
+// POST /locations — @RequirePermission('settings.manage')
+export function useCreateLocation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (data: CreateLocationDto) => apiClient.post<Location>('/locations', data),
+    onSuccess: () => invalidateLocations(queryClient),
+  });
+}
+
+// PUT /locations/:id — @RequirePermission('settings.manage')
+export function useUpdateLocation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, data }: { id: string; data: UpdateLocationDto }) =>
+      apiClient.put<Location>(`/locations/${id}`, data),
+    onSuccess: () => invalidateLocations(queryClient),
+  });
+}
+
+// DELETE /locations/:id — deactivates (isActive = false), does not hard-delete.
+export function useDeactivateLocation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => apiClient.delete<void>(`/locations/${id}`),
+    onSuccess: () => invalidateLocations(queryClient),
+  });
+}
+
+// GET /legal-entities?tenantId=... — required to create a location
+// (CreateLocationDto.legalEntityId is a mandatory UUID).
+export function useLegalEntities(tenantId: string, options?: { enabled?: boolean }) {
+  return useApiQuery<LegalEntity[]>(
+    ['legal-entities', tenantId],
+    `/legal-entities?${new URLSearchParams({ tenantId }).toString()}`,
+    { enabled: (options?.enabled ?? true) && Boolean(tenantId) },
+  );
+}
+
+// ============================================
+// Employees & Roles (identity)
+// ============================================
+
+function invalidateEmployees(queryClient: ReturnType<typeof useQueryClient>) {
+  queryClient.invalidateQueries({ queryKey: ['employees'] });
+}
+
+/**
+ * GET /employees — @RequirePermission('tenancy.users.manage').
+ * The tenant comes from the authenticated request server-side; there is no
+ * tenantId query param on this endpoint.
+ */
+export function useEmployees(params?: { activeOnly?: boolean }, options?: { enabled?: boolean }) {
+  const qs = params?.activeOnly ? '?activeOnly=true' : '';
+  return useApiQuery<Employee[]>(
+    ['employees', params?.activeOnly ? 'active' : 'all'],
+    `/employees${qs}`,
+    options,
+  );
+}
+
+export function useCreateEmployee() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (data: CreateEmployeeDto) => apiClient.post<Employee>('/employees', data),
+    onSuccess: () => invalidateEmployees(queryClient),
+  });
+}
+
+export function useUpdateEmployee() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, data }: { id: string; data: UpdateEmployeeDto }) =>
+      apiClient.put<Employee>(`/employees/${id}`, data),
+    onSuccess: () => invalidateEmployees(queryClient),
+  });
+}
+
+/** DELETE /employees/:id deactivates the employee (204), never hard-deletes. */
+export function useDeactivateEmployee() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => apiClient.delete<void>(`/employees/${id}`),
+    onSuccess: () => invalidateEmployees(queryClient),
+  });
+}
+
+export function useEmployeeRoles(employeeId: string, options?: { enabled?: boolean }) {
+  return useApiQuery<EmployeeRole[]>(
+    ['employees', 'roles', employeeId],
+    `/employees/${employeeId}/roles`,
+    { enabled: (options?.enabled ?? true) && Boolean(employeeId) },
+  );
+}
+
+export function useAssignEmployeeRole() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ employeeId, roleId }: { employeeId: string; roleId: string }) =>
+      apiClient.post<{ assigned: boolean }>(`/employees/${employeeId}/roles`, { roleId }),
+    onSuccess: () => invalidateEmployees(queryClient),
+  });
+}
+
+export function useRevokeEmployeeRole() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ employeeId, roleId }: { employeeId: string; roleId: string }) =>
+      apiClient.delete<{ revoked: boolean }>(`/employees/${employeeId}/roles/${roleId}`),
+    onSuccess: () => invalidateEmployees(queryClient),
+  });
+}
+
+/** GET /roles — @RequirePermission('tenancy.roles.manage'), tenant from the JWT. */
+export function useRoles(options?: { enabled?: boolean }) {
+  return useApiQuery<Role[]>(['roles'], '/roles', options);
+}
+
+// ============================================
+// Tenant profile & module toggles
+// ============================================
+
+export function useTenant(tenantId: string, options?: { enabled?: boolean }) {
+  return useApiQuery<Tenant>(['tenant', tenantId], `/tenants/${tenantId}`, {
+    enabled: (options?.enabled ?? true) && Boolean(tenantId),
+  });
+}
+
+// PUT /tenants/:id — @RequirePermission('settings.manage')
+export function useUpdateTenant() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, data }: { id: string; data: UpdateTenantDto }) =>
+      apiClient.put<Tenant>(`/tenants/${id}`, data),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['tenant'] }),
+  });
+}
+
+/**
+ * PATCH /modules/:moduleKey — @RequirePermission('tenancy.modules.manage').
+ * The tenant's own admin voluntarily disabling/re-enabling a module their plan
+ * already grants (LOCAL TENANT DISABLE tier). `setByActorType` is hardcoded to
+ * 'tenant_admin' server-side and is not settable from here.
+ *
+ * NOTE: cloud-api exposes no GET counterpart for these rows, so the current
+ * per-module state cannot be read back — only written.
+ */
+export function useSetTenantModuleEnabled() {
+  return useMutation({
+    mutationFn: ({ moduleKey, data }: { moduleKey: string; data: SetTenantModuleLocalDisableDto }) =>
+      apiClient.patch<TenantModuleSetting>(`/modules/${encodeURIComponent(moduleKey)}`, data),
+  });
 }
 
 // ============================================

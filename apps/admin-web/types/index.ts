@@ -1,26 +1,168 @@
+// Mirrors `schema.tenants` as returned by GET /tenants/:id.
 export interface Tenant {
   id: string;
   name: string;
   slug: string;
-  plan: 'starter' | 'professional' | 'enterprise';
+  branding: Record<string, unknown>;
+  status: 'active' | 'suspended';
+  createdAt: string;
+  updatedAt: string;
+}
+
+// PUT /tenants/:id (UpdateTenantDto) — `settings.manage`.
+export interface UpdateTenantDto {
+  name?: string;
+  branding?: Record<string, unknown>;
+  status?: 'active' | 'suspended';
+}
+
+export type LocationType =
+  | 'restaurant'
+  | 'cafe'
+  | 'bar'
+  | 'bakery'
+  | 'food_truck'
+  | 'catering'
+  | 'other';
+
+// Mirrors `schema.locations` as returned by GET /locations?tenantId=...
+export interface Location {
+  id: string;
+  tenantId: string;
+  legalEntityId: string;
+  name: string;
+  code: string;
+  type: LocationType;
+  address: Record<string, unknown>;
+  timezone: string;
+  currency: string;
+  language: string;
+  settings: Record<string, unknown>;
   isActive: boolean;
   createdAt: string;
   updatedAt: string;
 }
 
-export interface Location {
+// POST /locations (CreateLocationDto) — `settings.manage`. `legalEntityId` is
+// a required UUID, so the form must pick one from GET /legal-entities.
+export interface CreateLocationDto {
+  tenantId: string;
+  legalEntityId: string;
+  name: string;
+  code: string;
+  type?: LocationType;
+  address?: Record<string, unknown>;
+  timezone?: string;
+  currency?: string;
+  language?: string;
+  settings?: Record<string, unknown>;
+}
+
+// PUT /locations/:id (UpdateLocationDto) — note: no `tenantId`/`legalEntityId`.
+export interface UpdateLocationDto {
+  name?: string;
+  code?: string;
+  type?: LocationType;
+  address?: Record<string, unknown>;
+  timezone?: string;
+  currency?: string;
+  language?: string;
+  settings?: Record<string, unknown>;
+  isActive?: boolean;
+}
+
+// Mirrors `schema.legalEntities` as returned by GET /legal-entities?tenantId=...
+export interface LegalEntity {
   id: string;
   tenantId: string;
   name: string;
-  address: string;
-  city: string;
-  postalCode: string;
-  country: string;
-  phone?: string;
-  email?: string;
+  type: string;
+  taxId?: string | null;
+  registrationNumber?: string | null;
+  isDefault: boolean;
+}
+
+// ---------------------------------------------------------------------------
+// Identity: employees & roles (cloud-api EmployeeController / RoleController)
+// ---------------------------------------------------------------------------
+
+// Mirrors `schema.employees` as returned by GET /employees. `pinHash` /
+// `passwordHash` are selected server-side but never rendered here.
+export interface Employee {
+  id: string;
+  tenantId: string;
+  locationId?: string | null;
+  userId?: string | null;
+  email?: string | null;
+  firstName?: string | null;
+  lastName?: string | null;
+  phone?: string | null;
+  employeeCode?: string | null;
   isActive: boolean;
+  hiredAt?: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+// POST /employees (CreateEmployeeDto). `tenantId` is overwritten server-side
+// from the authenticated request, but the DTO still validates it as a UUID.
+export interface CreateEmployeeDto {
+  tenantId: string;
+  locationId?: string;
+  email?: string;
+  firstName: string;
+  lastName: string;
+  phone?: string;
+  employeeCode: string;
+  /** POS terminal PIN — required by the DTO on create. */
+  pin: string;
+}
+
+// PUT /employees/:id (UpdateEmployeeDto). There is no PIN/password field.
+export interface UpdateEmployeeDto {
+  email?: string;
+  firstName?: string;
+  lastName?: string;
+  phone?: string;
+  isActive?: boolean;
+  locationId?: string;
+}
+
+// Mirrors `schema.roles` as returned by GET /roles.
+export interface Role {
+  id: string;
+  tenantId: string;
+  name: string;
+  description?: string | null;
+  isSystem: boolean;
+  permissions: Record<string, boolean>;
+  createdAt: string;
+  updatedAt: string;
+}
+
+// GET /employees/:id/roles projection (EmployeeService.getRoles).
+export interface EmployeeRole {
+  roleId: string;
+  roleName: string;
+  isSystem: boolean;
+}
+
+// PATCH /modules/:moduleKey (SetTenantModuleLocalDisableDto) —
+// `tenancy.modules.manage`. Returns the upserted tenant_module_settings row.
+export interface SetTenantModuleLocalDisableDto {
+  enabled: boolean;
+  reason?: string;
+}
+
+export interface TenantModuleSetting {
+  id: string;
+  tenantId: string;
+  moduleKey: string;
+  enabled: boolean;
+  setByActorType: string;
+  setBy?: string | null;
+  setAt: string;
+  reason?: string | null;
 }
 
 export interface Item {
@@ -49,21 +191,6 @@ export interface Category {
   description?: string;
   parentId?: string;
   sortOrder: number;
-  isActive: boolean;
-  createdAt: string;
-  updatedAt: string;
-}
-
-export interface Staff {
-  id: string;
-  tenantId: string;
-  locationId?: string;
-  firstName: string;
-  lastName: string;
-  email: string;
-  phone?: string;
-  role: 'admin' | 'manager' | 'cashier' | 'waiter' | 'kitchen';
-  permissions: string[];
   isActive: boolean;
   createdAt: string;
   updatedAt: string;

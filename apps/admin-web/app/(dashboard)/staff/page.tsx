@@ -1,14 +1,442 @@
+'use client';
+
+import { FormEvent, useState } from 'react';
+import { useAuthStore } from '@/stores/auth-store';
+import {
+  useAssignEmployeeRole,
+  useCreateEmployee,
+  useDeactivateEmployee,
+  useEmployeeRoles,
+  useEmployees,
+  useLocations,
+  useRevokeEmployeeRole,
+  useRoles,
+  useUpdateEmployee,
+} from '@/hooks';
+import { PERMISSIONS } from '@/lib/permissions';
+import { PermissionRequired, usePermission } from '@/components/PermissionGate';
+import type { Employee } from '@/types';
+
+function fullName(employee: Employee) {
+  return `${employee.firstName ?? ''} ${employee.lastName ?? ''}`.trim() || '—';
+}
+
+/**
+ * `GET/POST/PUT/DELETE /employees` are all behind
+ * `@RequirePermission('tenancy.users.manage')`, so the whole page is gated on
+ * that single key. Role assignment additionally reads `GET /roles`, which is
+ * behind `tenancy.roles.manage` — a separate key, gated separately below.
+ */
 export default function StaffPage() {
   return (
+    <PermissionRequired permission={PERMISSIONS.TENANCY_USERS_MANAGE}>
+      <StaffView />
+    </PermissionRequired>
+  );
+}
+
+function StaffView() {
+  const tenantId = useAuthStore((s) => s.user?.tenantId ?? '');
+  const canManageRoles = usePermission(PERMISSIONS.TENANCY_ROLES_MANAGE);
+
+  const [activeOnly, setActiveOnly] = useState(false);
+  const [showForm, setShowForm] = useState(false);
+  const [editing, setEditing] = useState<Employee | null>(null);
+  const [rolesFor, setRolesFor] = useState<Employee | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const employeesQuery = useEmployees({ activeOnly });
+  const locationsQuery = useLocations(tenantId, undefined, { enabled: Boolean(tenantId) });
+  const createEmployee = useCreateEmployee();
+  const updateEmployee = useUpdateEmployee();
+  const deactivateEmployee = useDeactivateEmployee();
+
+  const employees = employeesQuery.data ?? [];
+  const locations = locationsQuery.data ?? [];
+  const saving = createEmployee.isPending || updateEmployee.isPending;
+
+  function openCreate() {
+    setEditing(null);
+    setError(null);
+    setShowForm(true);
+  }
+
+  function openEdit(employee: Employee) {
+    setEditing(employee);
+    setError(null);
+    setShowForm(true);
+  }
+
+  async function onSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError(null);
+    const form = new FormData(event.currentTarget);
+    const firstName = String(form.get('firstName') ?? '').trim();
+    const lastName = String(form.get('lastName') ?? '').trim();
+    const employeeCode = String(form.get('employeeCode') ?? '').trim();
+    const pin = String(form.get('pin') ?? '').trim();
+    const email = String(form.get('email') ?? '').trim();
+    const phone = String(form.get('phone') ?? '').trim();
+    const locationId = String(form.get('locationId') ?? '');
+
+    if (!firstName || !lastName) {
+      setError('Ime i prezime su obavezni.');
+      return;
+    }
+
+    try {
+      if (editing) {
+        // UpdateEmployeeDto has no employeeCode/pin fields — those are
+        // create-only server-side.
+        await updateEmployee.mutateAsync({
+          id: editing.id,
+          data: {
+            firstName,
+            lastName,
+            email: email || undefined,
+            phone: phone || undefined,
+            locationId: locationId || undefined,
+          },
+        });
+      } else {
+        if (!employeeCode || !pin) {
+          setError('Šifra zaposlenika i PIN su obavezni za novog zaposlenika.');
+          return;
+        }
+        await createEmployee.mutateAsync({
+          tenantId,
+          firstName,
+          lastName,
+          employeeCode,
+          pin,
+          email: email || undefined,
+          phone: phone || undefined,
+          locationId: locationId || undefined,
+        });
+      }
+      setShowForm(false);
+      setEditing(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Spremanje zaposlenika nije uspjelo.');
+    }
+  }
+
+  async function onToggleActive(employee: Employee) {
+    setError(null);
+    try {
+      if (employee.isActive) {
+        if (!confirm(`Deaktivirati zaposlenika ${fullName(employee)}?`)) return;
+        // DELETE /employees/:id is a soft deactivate (isActive = false).
+        await deactivateEmployee.mutateAsync(employee.id);
+      } else {
+        await updateEmployee.mutateAsync({ id: employee.id, data: { isActive: true } });
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Promjena statusa nije uspjela.');
+    }
+  }
+
+  return (
     <div>
-      <h1 className="text-2xl font-bold text-gray-900 dark:text-white mb-6">
-        Zaposlenici
-      </h1>
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow p-6">
-        <p className="text-gray-500 dark:text-gray-400 text-center py-8">
-          Lista zaposlenika će se prikazati ovdje.
-        </p>
+      <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
+        <h1 className="text-2xl font-bold text-gray-900 dark:text-white">Zaposlenici</h1>
+        <button
+          type="button"
+          onClick={() => (showForm ? setShowForm(false) : openCreate())}
+          className="rounded-lg bg-primary-600 px-4 py-2 text-sm font-medium text-white hover:bg-primary-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
+        >
+          {showForm ? 'Zatvori' : 'Novi zaposlenik'}
+        </button>
       </div>
+
+      <div className="mb-4">
+        <label className="flex items-center gap-2 text-sm text-gray-600 dark:text-gray-300">
+          <input type="checkbox" checked={activeOnly} onChange={(e) => setActiveOnly(e.target.checked)} />
+          Prikaži samo aktivne
+        </label>
+      </div>
+
+      {error && (
+        <p role="alert" className="mb-4 text-sm text-red-600">
+          {error}
+        </p>
+      )}
+
+      {showForm && (
+        <form
+          onSubmit={onSubmit}
+          className="mb-6 grid gap-3 rounded-lg bg-white p-6 shadow dark:bg-gray-800 md:grid-cols-2"
+          aria-label={editing ? 'Uredi zaposlenika' : 'Novi zaposlenik'}
+        >
+          <div className="flex flex-col">
+            <label htmlFor="firstName" className="mb-1 text-xs text-gray-500 dark:text-gray-400">
+              Ime
+            </label>
+            <input
+              id="firstName"
+              name="firstName"
+              defaultValue={editing?.firstName ?? ''}
+              required
+              className="rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900"
+            />
+          </div>
+          <div className="flex flex-col">
+            <label htmlFor="lastName" className="mb-1 text-xs text-gray-500 dark:text-gray-400">
+              Prezime
+            </label>
+            <input
+              id="lastName"
+              name="lastName"
+              defaultValue={editing?.lastName ?? ''}
+              required
+              className="rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900"
+            />
+          </div>
+          <div className="flex flex-col">
+            <label htmlFor="email" className="mb-1 text-xs text-gray-500 dark:text-gray-400">
+              Email
+            </label>
+            <input
+              id="email"
+              name="email"
+              type="email"
+              defaultValue={editing?.email ?? ''}
+              className="rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900"
+            />
+          </div>
+          <div className="flex flex-col">
+            <label htmlFor="phone" className="mb-1 text-xs text-gray-500 dark:text-gray-400">
+              Telefon
+            </label>
+            <input
+              id="phone"
+              name="phone"
+              defaultValue={editing?.phone ?? ''}
+              className="rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900"
+            />
+          </div>
+          <div className="flex flex-col">
+            <label htmlFor="locationId" className="mb-1 text-xs text-gray-500 dark:text-gray-400">
+              Lokacija
+            </label>
+            <select
+              id="locationId"
+              name="locationId"
+              defaultValue={editing?.locationId ?? ''}
+              className="rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900"
+            >
+              <option value="">Bez lokacije</option>
+              {locations.map((location) => (
+                <option key={location.id} value={location.id}>
+                  {location.name}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {!editing && (
+            <>
+              <div className="flex flex-col">
+                <label htmlFor="employeeCode" className="mb-1 text-xs text-gray-500 dark:text-gray-400">
+                  Šifra zaposlenika
+                </label>
+                <input
+                  id="employeeCode"
+                  name="employeeCode"
+                  required
+                  className="rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900"
+                />
+              </div>
+              <div className="flex flex-col">
+                <label htmlFor="pin" className="mb-1 text-xs text-gray-500 dark:text-gray-400">
+                  PIN za POS terminal
+                </label>
+                <input
+                  id="pin"
+                  name="pin"
+                  type="password"
+                  inputMode="numeric"
+                  autoComplete="off"
+                  required
+                  className="rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900"
+                />
+              </div>
+            </>
+          )}
+
+          <div className="md:col-span-2">
+            <button
+              type="submit"
+              disabled={saving}
+              className="rounded-lg bg-primary-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
+            >
+              {saving ? 'Spremanje…' : editing ? 'Spremi izmjene' : 'Kreiraj zaposlenika'}
+            </button>
+          </div>
+        </form>
+      )}
+
+      <div className="overflow-x-auto rounded-lg bg-white shadow dark:bg-gray-800">
+        {employeesQuery.isLoading ? (
+          <p role="status" className="p-6 text-center text-gray-500">
+            Učitavanje…
+          </p>
+        ) : employeesQuery.isError ? (
+          <p role="alert" className="p-6 text-center text-red-600">
+            Nije moguće učitati zaposlenike
+            {employeesQuery.error instanceof Error ? `: ${employeesQuery.error.message}` : '.'}
+          </p>
+        ) : employees.length === 0 ? (
+          <p className="p-6 text-center text-gray-500">Nema zaposlenika. Dodajte prvog zaposlenika.</p>
+        ) : (
+          <table className="min-w-full text-left text-sm">
+            <caption className="sr-only">Popis zaposlenika</caption>
+            <thead className="border-b border-gray-200 text-gray-500 dark:border-gray-700">
+              <tr>
+                <th scope="col" className="px-4 py-3">
+                  Ime i prezime
+                </th>
+                <th scope="col" className="px-4 py-3">
+                  Šifra
+                </th>
+                <th scope="col" className="px-4 py-3">
+                  Email
+                </th>
+                <th scope="col" className="px-4 py-3">
+                  Telefon
+                </th>
+                <th scope="col" className="px-4 py-3">
+                  Status
+                </th>
+                <th scope="col" className="px-4 py-3 text-right">
+                  Akcije
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {employees.map((employee) => (
+                <tr key={employee.id} className="border-b border-gray-100 dark:border-gray-700">
+                  <td className="px-4 py-3 font-medium text-gray-900 dark:text-white">{fullName(employee)}</td>
+                  <td className="px-4 py-3">{employee.employeeCode ?? '—'}</td>
+                  <td className="px-4 py-3">{employee.email ?? '—'}</td>
+                  <td className="px-4 py-3">{employee.phone ?? '—'}</td>
+                  <td className="px-4 py-3">{employee.isActive ? 'Aktivan' : 'Neaktivan'}</td>
+                  <td className="px-4 py-3">
+                    <div className="flex justify-end gap-3">
+                      <button type="button" className="text-primary-600 hover:underline" onClick={() => openEdit(employee)}>
+                        Uredi
+                      </button>
+                      {canManageRoles && (
+                        <button
+                          type="button"
+                          className="text-primary-600 hover:underline"
+                          onClick={() => setRolesFor(rolesFor?.id === employee.id ? null : employee)}
+                          aria-expanded={rolesFor?.id === employee.id}
+                        >
+                          Uloge
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="text-red-600 hover:underline"
+                        onClick={() => onToggleActive(employee)}
+                      >
+                        {employee.isActive ? 'Deaktiviraj' : 'Aktiviraj'}
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+
+      {canManageRoles && rolesFor && <EmployeeRolesPanel employee={rolesFor} onClose={() => setRolesFor(null)} />}
     </div>
+  );
+}
+
+/**
+ * Role assignment for a single employee. Both `GET /roles` and
+ * `POST|DELETE /employees/:id/roles` are permission-gated server-side
+ * (`tenancy.roles.manage` / `tenancy.users.manage`); this panel is only
+ * rendered when the caller holds the roles key.
+ */
+function EmployeeRolesPanel({ employee, onClose }: { employee: Employee; onClose: () => void }) {
+  const [error, setError] = useState<string | null>(null);
+  const rolesQuery = useRoles();
+  const assignedQuery = useEmployeeRoles(employee.id);
+  const assignRole = useAssignEmployeeRole();
+  const revokeRole = useRevokeEmployeeRole();
+
+  const allRoles = rolesQuery.data ?? [];
+  const assigned = assignedQuery.data ?? [];
+  const assignedIds = new Set(assigned.map((role) => role.roleId));
+
+  async function onToggle(roleId: string, isAssigned: boolean) {
+    setError(null);
+    try {
+      if (isAssigned) {
+        await revokeRole.mutateAsync({ employeeId: employee.id, roleId });
+      } else {
+        await assignRole.mutateAsync({ employeeId: employee.id, roleId });
+      }
+      await assignedQuery.refetch();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Promjena uloge nije uspjela.');
+    }
+  }
+
+  return (
+    <section className="mt-6 rounded-lg bg-white p-6 shadow dark:bg-gray-800" aria-label={`Uloge — ${fullName(employee)}`}>
+      <div className="mb-4 flex items-center justify-between">
+        <h2 className="font-semibold text-gray-900 dark:text-white">Uloge — {fullName(employee)}</h2>
+        <button type="button" onClick={onClose} className="text-sm text-gray-500 hover:underline" aria-label="Zatvori uloge">
+          Zatvori
+        </button>
+      </div>
+
+      {error && (
+        <p role="alert" className="mb-3 text-sm text-red-600">
+          {error}
+        </p>
+      )}
+
+      {rolesQuery.isLoading || assignedQuery.isLoading ? (
+        <p role="status" className="py-4 text-center text-gray-500">
+          Učitavanje…
+        </p>
+      ) : rolesQuery.isError ? (
+        <p role="alert" className="py-4 text-center text-red-600">
+          Nije moguće učitati uloge.
+        </p>
+      ) : allRoles.length === 0 ? (
+        <p className="py-4 text-center text-gray-500">Nema definiranih uloga.</p>
+      ) : (
+        <ul className="space-y-2" role="list">
+          {allRoles.map((role) => {
+            const isAssigned = assignedIds.has(role.id);
+            return (
+              <li key={role.id} className="flex items-center justify-between gap-4">
+                <span className="text-sm text-gray-700 dark:text-gray-200">
+                  {role.name}
+                  {role.isSystem && <span className="ml-2 text-xs text-gray-400">(sistemska)</span>}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => onToggle(role.id, isAssigned)}
+                  className={`rounded border px-3 py-1.5 text-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 ${
+                    isAssigned ? 'border-red-300 text-red-600' : 'border-gray-300 text-primary-600 dark:border-gray-600'
+                  }`}
+                >
+                  {isAssigned ? 'Ukloni' : 'Dodijeli'}
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </section>
   );
 }

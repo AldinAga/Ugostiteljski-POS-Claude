@@ -1,0 +1,74 @@
+/**
+ * Permission keys.
+ *
+ * Every key below is copied verbatim from the cloud-api permission catalog
+ * (`PERMISSION_DEFAULTS` in apps/cloud-api/src/database/seed.ts) and is
+ * actually enforced by a `@RequirePermission(...)` decorator on the endpoint
+ * this admin app calls. No key here is invented: if an endpoint carries no
+ * `@RequirePermission`, it is NOT listed here and the UI does not gate it.
+ *
+ * The effective permission list for the signed-in employee comes from
+ * `GET /auth/me` (AuthController.me -> RbacService.getEffectivePermissions),
+ * which is the ONLY endpoint that returns it — `POST /auth/login` returns
+ * `{ accessToken, expiresIn, employee }` and nothing about roles.
+ *
+ * UI gating is a usability layer, never the security boundary: the server
+ * re-checks every one of these on every request via PermissionGuard.
+ */
+export const PERMISSIONS = {
+  // analytics module
+  ANALYTICS_REPORTS_VIEW: 'analytics.reports.view',
+  ANALYTICS_REPORTS_EXPORT: 'analytics.reports.export',
+  // tenancy module
+  TENANCY_USERS_MANAGE: 'tenancy.users.manage',
+  TENANCY_ROLES_MANAGE: 'tenancy.roles.manage',
+  TENANCY_MODULES_MANAGE: 'tenancy.modules.manage',
+  // LocationController/TenantController guard writes with `settings.manage`
+  // (NOT `tenancy.locations.manage`, which exists in the catalog but is not
+  // referenced by any controller).
+  SETTINGS_MANAGE: 'settings.manage',
+  // inventory module
+  INVENTORY_SETTINGS_MANAGE: 'inventory.settings.manage',
+  INVENTORY_ITEM_CREATE: 'inventory.item.create',
+  INVENTORY_ITEM_UPDATE: 'inventory.item.update',
+  INVENTORY_ITEM_DEACTIVATE: 'inventory.item.deactivate',
+  INVENTORY_OPENING_BALANCE_CREATE: 'inventory.opening_balance.create',
+  INVENTORY_ADJUSTMENT_CREATE: 'inventory.adjustment.create',
+  // procurement module
+  PROCUREMENT_SUPPLIER_CREATE: 'procurement.supplier.create',
+  PROCUREMENT_SUPPLIER_UPDATE: 'procurement.supplier.update',
+  PROCUREMENT_PO_CREATE: 'procurement.po.create',
+  PROCUREMENT_PO_SUBMIT: 'procurement.po.submit',
+  PROCUREMENT_PO_CANCEL: 'procurement.po.cancel',
+  PROCUREMENT_GOODS_RECEIPT_CREATE: 'procurement.goods_receipt.create',
+  PROCUREMENT_GOODS_RECEIPT_POST: 'procurement.goods_receipt.post',
+} as const;
+
+export type PermissionKey = (typeof PERMISSIONS)[keyof typeof PERMISSIONS];
+
+/**
+ * Deny by default. An employee with no roles resolves to `[]` server-side
+ * (RbacService.getEffectivePermissions returns an empty array when the
+ * employee has no role rows), so an empty list must mean "no access" — never
+ * "not loaded yet, assume yes".
+ *
+ * `'*'` is not something cloud-api ever returns (owner/admin system roles are
+ * expanded into the full explicit key list server-side); it is accepted here
+ * only so a future wildcard grant does not silently lock everyone out.
+ */
+export function hasPermission(
+  permissions: readonly string[] | null | undefined,
+  required: string,
+): boolean {
+  if (!permissions || permissions.length === 0) return false;
+  return permissions.includes('*') || permissions.includes(required);
+}
+
+/** True when the caller holds at least one of `required` (empty list => open). */
+export function hasAnyPermission(
+  permissions: readonly string[] | null | undefined,
+  required: readonly string[],
+): boolean {
+  if (required.length === 0) return true;
+  return required.some((key) => hasPermission(permissions, key));
+}

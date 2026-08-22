@@ -19,7 +19,9 @@ export default function LoginPage() {
 
     try {
       await login(email, password);
-      router.push('/dashboard');
+      // `(dashboard)` is a route group, so the dashboard home lives at '/',
+      // not '/dashboard'.
+      router.push('/');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Neispravan email ili lozinka.');
     } finally {

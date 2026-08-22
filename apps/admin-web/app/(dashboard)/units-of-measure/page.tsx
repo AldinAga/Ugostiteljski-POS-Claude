@@ -8,10 +8,15 @@ import {
   useUpdateUnitOfMeasure,
   useDeleteUnitOfMeasure,
 } from '@/hooks';
+import { PERMISSIONS } from '@/lib/permissions';
+import { usePermission } from '@/components/PermissionGate';
 import type { CreateUnitOfMeasureDto, UnitOfMeasure } from '@/types';
 
 export default function UnitsOfMeasurePage() {
   const tenantId = useAuthStore((s) => s.user?.tenantId ?? '');
+  // Every write on /inventory/units-of-measure is behind
+  // @RequirePermission('inventory.settings.manage'); the GET is not.
+  const canManage = usePermission(PERMISSIONS.INVENTORY_SETTINGS_MANAGE);
   const [showForm, setShowForm] = useState(false);
   const [editing, setEditing] = useState<UnitOfMeasure | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -80,21 +85,23 @@ export default function UnitsOfMeasurePage() {
     <div>
       <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-2xl font-bold text-gray-900 dark:text-white">Jedinice mjere</h1>
-        <button
-          type="button"
-          onClick={() => {
-            setEditing(null);
-            setShowForm((open) => !open);
-          }}
-          className="rounded-lg bg-primary-600 px-4 py-2 text-sm font-medium text-white hover:bg-primary-700"
-        >
-          {showForm ? 'Zatvori' : 'Nova jedinica mjere'}
-        </button>
+        {canManage && (
+          <button
+            type="button"
+            onClick={() => {
+              setEditing(null);
+              setShowForm((open) => !open);
+            }}
+            className="rounded-lg bg-primary-600 px-4 py-2 text-sm font-medium text-white hover:bg-primary-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
+          >
+            {showForm ? 'Zatvori' : 'Nova jedinica mjere'}
+          </button>
+        )}
       </div>
 
       {error && <p className="mb-4 text-sm text-red-600">{error}</p>}
 
-      {showForm && (
+      {canManage && showForm && (
         <form onSubmit={onSubmit} className="mb-6 grid gap-3 rounded-lg bg-white p-6 shadow dark:bg-gray-800 md:grid-cols-2">
           <input
             name="code"
@@ -175,23 +182,27 @@ export default function UnitsOfMeasurePage() {
                   <td className="px-4 py-3">{unit.baseUnitId ? 'Da' : '—'}</td>
                   <td className="px-4 py-3">{unit.conversionFactorToBase ?? '—'}</td>
                   <td className="px-4 py-3 text-right">
-                    <button
-                      type="button"
-                      className="text-primary-600 hover:underline"
-                      onClick={() => {
-                        setEditing(unit);
-                        setShowForm(true);
-                      }}
-                    >
-                      Uredi
-                    </button>
-                    <button
-                      type="button"
-                      className="ml-2 text-red-600 hover:underline"
-                      onClick={() => onDelete(unit.id)}
-                    >
-                      Obriši
-                    </button>
+                    {canManage && (
+                      <>
+                        <button
+                          type="button"
+                          className="text-primary-600 hover:underline"
+                          onClick={() => {
+                            setEditing(unit);
+                            setShowForm(true);
+                          }}
+                        >
+                          Uredi
+                        </button>
+                        <button
+                          type="button"
+                          className="ml-2 text-red-600 hover:underline"
+                          onClick={() => onDelete(unit.id)}
+                        >
+                          Obriši
+                        </button>
+                      </>
+                    )}
                   </td>
                 </tr>
               ))}

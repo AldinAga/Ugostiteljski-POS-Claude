@@ -8,6 +8,8 @@ import {
   useUnitsOfMeasure,
   useUpdateInventoryProduct,
 } from '@/hooks';
+import { PERMISSIONS } from '@/lib/permissions';
+import { usePermission } from '@/components/PermissionGate';
 import type { InventoryProduct } from '@/types';
 
 function formatMinor(minor: number) {
@@ -16,6 +18,10 @@ function formatMinor(minor: number) {
 
 export default function ItemsPage() {
   const tenantId = useAuthStore((s) => s.user?.tenantId ?? '');
+  // POST /inventory/products -> inventory.item.create,
+  // PUT /inventory/products/:id -> inventory.item.update.
+  const canCreate = usePermission(PERMISSIONS.INVENTORY_ITEM_CREATE);
+  const canUpdate = usePermission(PERMISSIONS.INVENTORY_ITEM_UPDATE);
   const [category, setCategory] = useState('');
   const [showForm, setShowForm] = useState(false);
   const [editing, setEditing] = useState<InventoryProduct | null>(null);
@@ -77,16 +83,18 @@ export default function ItemsPage() {
     <div>
       <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-2xl font-bold text-gray-900 dark:text-white">Zalihe artikala</h1>
-        <button
-          type="button"
-          onClick={() => {
-            setEditing(null);
-            setShowForm((open) => !open);
-          }}
-          className="rounded-lg bg-primary-600 px-4 py-2 text-sm font-medium text-white hover:bg-primary-700"
-        >
-          {showForm ? 'Zatvori' : 'Novi artikl'}
-        </button>
+        {canCreate && (
+          <button
+            type="button"
+            onClick={() => {
+              setEditing(null);
+              setShowForm((open) => !open);
+            }}
+            className="rounded-lg bg-primary-600 px-4 py-2 text-sm font-medium text-white hover:bg-primary-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
+          >
+            {showForm ? 'Zatvori' : 'Novi artikl'}
+          </button>
+        )}
       </div>
 
       <div className="mb-4">
@@ -98,7 +106,7 @@ export default function ItemsPage() {
         />
       </div>
 
-      {showForm && (
+      {showForm && (canCreate || (editing && canUpdate)) && (
         <form onSubmit={onSubmit} className="mb-6 grid gap-3 rounded-lg bg-white p-6 shadow dark:bg-gray-800 md:grid-cols-2">
           <input name="name" defaultValue={editing?.name} required placeholder="Naziv" className="rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900" />
           <select name="unitOfMeasureId" defaultValue={editing?.unitOfMeasureId} required className="rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900">
@@ -161,16 +169,18 @@ export default function ItemsPage() {
                   <td className="px-4 py-3">{product.reorderLevel ?? '—'}</td>
                   <td className="px-4 py-3">{product.isActive ? 'Aktivan' : 'Neaktivan'}</td>
                   <td className="px-4 py-3 text-right">
-                    <button
-                      type="button"
-                      className="text-primary-600 hover:underline"
-                      onClick={() => {
-                        setEditing(product);
-                        setShowForm(true);
-                      }}
-                    >
-                      Uredi
-                    </button>
+                    {canUpdate && (
+                      <button
+                        type="button"
+                        className="text-primary-600 hover:underline"
+                        onClick={() => {
+                          setEditing(product);
+                          setShowForm(true);
+                        }}
+                      >
+                        Uredi
+                      </button>
+                    )}
                   </td>
                 </tr>
               ))}

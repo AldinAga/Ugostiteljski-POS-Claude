@@ -9,10 +9,10 @@ export default function NotFound() {
           Stranica nije pronađena
         </p>
         <Link
-          href="/dashboard"
+          href="/"
           className="inline-block px-4 py-2 bg-primary-600 text-white rounded-md hover:bg-primary-700 transition-colors"
         >
-          Natrag na dashboard
+          Natrag na nadzornu ploču
         </Link>
       </div>
     </div>

@@ -1,33 +1,203 @@
 'use client';
 
+import { useMemo, useState } from 'react';
+import Link from 'next/link';
 import { useAuthStore } from '@/stores/auth-store';
+import { useDailySalesReport, useEmployees, useLocations } from '@/hooks';
+import { PERMISSIONS } from '@/lib/permissions';
+import { usePermission } from '@/components/PermissionGate';
+import type { DailySalesReportRow } from '@/types';
+
+function toIsoDate(date: Date) {
+  return date.toISOString().slice(0, 10);
+}
+
+function last7Days() {
+  const to = new Date();
+  const from = new Date();
+  from.setDate(from.getDate() - 6);
+  return { from: toIsoDate(from), to: toIsoDate(to) };
+}
+
+function formatMoney(minor: number, currency: string) {
+  return `${(minor / 100).toFixed(2)} ${currency}`;
+}
 
 export default function DashboardPage() {
-  const { user } = useAuthStore();
+  const user = useAuthStore((s) => s.user);
+  const tenantId = user?.tenantId ?? '';
+  const permissionsError = useAuthStore((s) => s.permissionsError);
+
+  const canViewReports = usePermission(PERMISSIONS.ANALYTICS_REPORTS_VIEW);
+  const canManageUsers = usePermission(PERMISSIONS.TENANCY_USERS_MANAGE);
+
+  const range = useMemo(last7Days, []);
+  const [locationId, setLocationId] = useState('');
+
+  const locationsQuery = useLocations(tenantId, undefined, { enabled: Boolean(tenantId) });
+  const locations = locationsQuery.data ?? [];
+  const activeLocations = locations.filter((location) => location.isActive);
+
+  // AnalyticsRangeDto.locationId is a required UUID, so the dashboard reports
+  // on one location at a time — defaulting to the first one available.
+  const effectiveLocationId = locationId || activeLocations[0]?.id || locations[0]?.id || '';
+  const currency = locations.find((location) => location.id === effectiveLocationId)?.currency ?? 'RSD';
+
+  const salesQuery = useDailySalesReport(
+    tenantId,
+    { locationId: effectiveLocationId, from: range.from, to: range.to },
+    { enabled: canViewReports && Boolean(tenantId) && Boolean(effectiveLocationId) },
+  );
+
+  // GET /employees is behind tenancy.users.manage — don't even issue the
+  // request without it, or the headcount tile just renders a 403.
+  const employeesQuery = useEmployees({ activeOnly: true }, { enabled: canManageUsers });
+
+  const rows: DailySalesReportRow[] = salesQuery.data?.rows ?? [];
+  const today = toIsoDate(new Date());
+  const todayRow = rows.find((row) => row.businessDate === today);
+
+  const salesUnavailable = !canViewReports
+    ? 'Nemate ovlaštenje analytics.reports.view'
+    : !effectiveLocationId
+      ? 'Nema lokacije'
+      : salesQuery.isError
+        ? 'Greška pri učitavanju'
+        : null;
 
   return (
     <div>
-      <h1 className="text-2xl font-bold text-gray-900 dark:text-white mb-6">
+      <h1 className="mb-6 text-2xl font-bold text-gray-900 dark:text-white">
         Dobrodošli, {user?.name || 'Korisnik'}!
       </h1>
 
-      {/* Quick stats placeholder */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
-        <StatCard title="Današnja prodaja" value="0,00 €" trend="+0%" />
-        <StatCard title="Porudžbine danas" value="0" trend="+0%" />
-        <StatCard title="Aktivne lokacije" value="0" />
-        <StatCard title="Zaposlenici" value="0" />
+      {permissionsError && (
+        <p role="alert" className="mb-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-800 dark:bg-amber-900/30 dark:text-amber-200">
+          Ovlaštenja nije bilo moguće učitati ({permissionsError}). Dio sučelja je sakriven dok se ne osvježe.
+        </p>
+      )}
+
+      {canViewReports && locations.length > 1 && (
+        <div className="mb-6 flex flex-col">
+          <label htmlFor="dashboard-location" className="mb-1 text-xs text-gray-500 dark:text-gray-400">
+            Lokacija
+          </label>
+          <select
+            id="dashboard-location"
+            value={effectiveLocationId}
+            onChange={(event) => setLocationId(event.target.value)}
+            className="max-w-xs rounded border px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-900"
+          >
+            {locations.map((location) => (
+              <option key={location.id} value={location.id}>
+                {location.name}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+
+      <div className="mb-8 grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-4">
+        <StatCard
+          title="Današnja prodaja"
+          loading={salesQuery.isLoading}
+          unavailable={salesUnavailable}
+          value={formatMoney(todayRow?.grossRevenueMinor ?? 0, currency)}
+          hint={`Poslovni dan ${today}`}
+        />
+        <StatCard
+          title="Narudžbe danas"
+          loading={salesQuery.isLoading}
+          unavailable={salesUnavailable}
+          value={String(todayRow?.orderCount ?? 0)}
+          hint={`Poslovni dan ${today}`}
+        />
+        <StatCard
+          title="Aktivne lokacije"
+          loading={locationsQuery.isLoading}
+          unavailable={locationsQuery.isError ? 'Greška pri učitavanju' : null}
+          value={String(activeLocations.length)}
+          hint={`Ukupno ${locations.length}`}
+        />
+        <StatCard
+          title="Aktivni zaposlenici"
+          loading={employeesQuery.isLoading}
+          unavailable={
+            !canManageUsers
+              ? 'Nemate ovlaštenje tenancy.users.manage'
+              : employeesQuery.isError
+                ? 'Greška pri učitavanju'
+                : null
+          }
+          value={String(employeesQuery.data?.length ?? 0)}
+        />
       </div>
 
-      {/* Recent activity placeholder */}
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow p-6">
-        <h2 className="text-lg font-semibold text-gray-900 dark:text-white mb-4">
-          Nedavna aktivnost
-        </h2>
-        <p className="text-gray-500 dark:text-gray-400 text-center py-8">
-          Nedavna aktivnost će se prikazati ovdje.
-        </p>
-      </div>
+      <section className="rounded-lg bg-white p-6 shadow dark:bg-gray-800" aria-label="Prodaja zadnjih 7 dana">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-lg font-semibold text-gray-900 dark:text-white">Prodaja zadnjih 7 dana</h2>
+          {canViewReports && (
+            <Link href="/reports" className="text-sm text-primary-600 hover:underline">
+              Svi izvještaji
+            </Link>
+          )}
+        </div>
+
+        {!canViewReports ? (
+          <p className="py-8 text-center text-gray-500 dark:text-gray-400">
+            Za prikaz prodaje potrebno je ovlaštenje <code>analytics.reports.view</code>.
+          </p>
+        ) : !effectiveLocationId ? (
+          <p className="py-8 text-center text-gray-500 dark:text-gray-400">
+            {locationsQuery.isLoading ? 'Učitavanje…' : 'Nema lokacija za prikaz prodaje.'}
+          </p>
+        ) : salesQuery.isLoading ? (
+          <p role="status" className="py-8 text-center text-gray-500">
+            Učitavanje…
+          </p>
+        ) : salesQuery.isError ? (
+          <p role="alert" className="py-8 text-center text-red-600">
+            Nije moguće učitati prodaju
+            {salesQuery.error instanceof Error ? `: ${salesQuery.error.message}` : '.'}
+          </p>
+        ) : rows.length === 0 ? (
+          <p className="py-8 text-center text-gray-500">Nema prodaje u zadnjih 7 dana.</p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="min-w-full text-left text-sm">
+              <caption className="sr-only">
+                Dnevna prodaja od {range.from} do {range.to}
+              </caption>
+              <thead className="border-b border-gray-200 text-gray-500 dark:border-gray-700">
+                <tr>
+                  <th scope="col" className="px-4 py-3">
+                    Datum
+                  </th>
+                  <th scope="col" className="px-4 py-3">
+                    Narudžbe
+                  </th>
+                  <th scope="col" className="px-4 py-3">
+                    Bruto prihod
+                  </th>
+                  <th scope="col" className="px-4 py-3">
+                    Popusti
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((row) => (
+                  <tr key={row.businessDate} className="border-b border-gray-100 dark:border-gray-700">
+                    <td className="px-4 py-3">{row.businessDate}</td>
+                    <td className="px-4 py-3">{row.orderCount}</td>
+                    <td className="px-4 py-3">{formatMoney(row.grossRevenueMinor, currency)}</td>
+                    <td className="px-4 py-3">{formatMoney(row.discountMinor, currency)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
     </div>
   );
 }
@@ -35,18 +205,31 @@ export default function DashboardPage() {
 function StatCard({
   title,
   value,
-  trend,
+  hint,
+  loading,
+  unavailable,
 }: {
   title: string;
   value: string;
-  trend?: string;
+  hint?: string;
+  loading?: boolean;
+  /** Non-null renders the reason instead of a misleading zero. */
+  unavailable?: string | null;
 }) {
   return (
-    <div className="bg-white dark:bg-gray-800 rounded-lg shadow p-6">
-      <p className="text-sm text-gray-500 dark:text-gray-400 mb-1">{title}</p>
-      <p className="text-2xl font-bold text-gray-900 dark:text-white">{value}</p>
-      {trend && (
-        <p className="text-xs text-green-600 dark:text-green-400 mt-1">{trend}</p>
+    <div className="rounded-lg bg-white p-6 shadow dark:bg-gray-800">
+      <p className="mb-1 text-sm text-gray-500 dark:text-gray-400">{title}</p>
+      {unavailable ? (
+        <p className="text-sm text-gray-400 dark:text-gray-500">{unavailable}</p>
+      ) : loading ? (
+        <p role="status" className="text-sm text-gray-400 dark:text-gray-500">
+          Učitavanje…
+        </p>
+      ) : (
+        <>
+          <p className="text-2xl font-bold text-gray-900 dark:text-white">{value}</p>
+          {hint && <p className="mt-1 text-xs text-gray-400 dark:text-gray-500">{hint}</p>}
+        </>
       )}
     </div>
   );

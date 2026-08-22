@@ -1,19 +1,15 @@
 import { useAuthStore } from '@/stores/auth-store';
+import { hasPermission } from '@/lib/permissions';
 import type { Entitlement } from '@/types';
 
+/**
+ * Permission check by `module.feature` key. There is no role-name bypass:
+ * cloud-api never tells the client a role name (see User.role in
+ * stores/auth-store.ts), and owner/admin system roles are already expanded
+ * into the full explicit key list by RbacService before GET /auth/me returns.
+ */
 export function useEntitlement(module: string, feature: string): boolean {
-  const { user } = useAuthStore();
-
-  if (!user) return false;
-
-  // Admin users have access to everything
-  if (user.role === 'admin' || user.permissions.includes('*')) {
-    return true;
-  }
-
-  // Check specific permission
-  const permission = `${module}.${feature}`;
-  return user.permissions.includes(permission);
+  return useAuthStore((state) => hasPermission(state.user?.permissions, `${module}.${feature}`));
 }
 
 export function checkEntitlements(
