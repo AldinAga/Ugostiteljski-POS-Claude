@@ -353,6 +353,7 @@ export const employees = pgTable('employees', {
 }, (table) => ({
   tenantIdx: index('employees_tenant_idx').on(table.tenantId),
   codeIdx: uniqueIndex('employees_code_tenant_idx').on(table.tenantId, table.employeeCode),
+  emailIdx: uniqueIndex('employees_email_tenant_idx').on(table.tenantId, table.email),
   activeIdx: index('employees_active_idx').on(table.tenantId, table.isActive),
 }));
 
