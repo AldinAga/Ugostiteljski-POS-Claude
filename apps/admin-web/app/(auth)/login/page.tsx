@@ -18,11 +18,10 @@ export default function LoginPage() {
     setLoading(true);
 
     try {
-      // Placeholder: real auth will go through @pos/api-client
       await login(email, password);
       router.push('/dashboard');
     } catch (err) {
-      setError('Neispravan email ili lozinka.');
+      setError(err instanceof Error ? err.message : 'Neispravan email ili lozinka.');
     } finally {
       setLoading(false);
     }
@@ -83,11 +82,6 @@ export default function LoginPage() {
           {loading ? 'Prijava...' : 'Prijavi se'}
         </button>
       </form>
-
-      <p className="mt-4 text-xs text-gray-500 dark:text-gray-400 text-center">
-        Placeholder prijava - stvarna autentifikacija će biti implementirana u
-        kasnijoj fazi.
-      </p>
     </div>
   );
 }
