@@ -5,9 +5,15 @@ export interface User {
   email: string;
   firstName: string;
   lastName: string;
+  /** Tenant this employee belongs to. Single-tenant-per-install, see utils/config.ts. */
+  tenantId: string;
+  /**
+   * Not returned by cloud-api's auth endpoints — client-side display default
+   * only. Do not treat as an authorization signal; real authorization comes
+   * from the `permissions` array on GET /auth/me.
+   */
   role: 'owner' | 'admin';
   restaurants: Restaurant[];
-  createdAt: string;
 }
 
 export interface Restaurant {
@@ -21,9 +27,15 @@ export interface Restaurant {
   createdAt: string;
 }
 
+/**
+ * cloud-api's POST /auth/login returns `{ accessToken, expiresIn, employee }`.
+ * There is NO refresh token and no POST /auth/refresh route, so this type
+ * deliberately has no `refreshToken` field — see the header comment in
+ * src/api/authApi.ts for the full known-limitation write-up.
+ */
 export interface AuthTokens {
   accessToken: string;
-  refreshToken: string;
+  /** Absolute epoch-ms expiry, derived from the API's `expiresIn` seconds. */
   expiresAt: number;
 }
 
@@ -32,6 +44,12 @@ export interface AuthState {
   tokens: AuthTokens | null;
   isAuthenticated: boolean;
   isLoading: boolean;
+  /**
+   * Set when a stored session was dropped because its access token expired.
+   * With no server-side refresh flow, expiry surfaces as a normal re-login
+   * prompt rather than a silent (and impossible) token refresh.
+   */
+  sessionExpired: boolean;
 }
 
 export interface ApiResponse<T> {

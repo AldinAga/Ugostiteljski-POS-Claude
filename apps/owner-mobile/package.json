@@ -3,18 +3,19 @@
   "version": "0.0.1",
   "private": true,
   "description": "Mobile application for restaurant owners",
+  "main": "index.js",
   "scripts": {
     "start": "expo start",
     "android": "expo start --android",
     "ios": "expo start --ios",
-    "web": "expo start --web",
-    "build": "expo export",
+    "build": "expo export --platform android",
     "lint": "eslint src/",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "clean": "rm -rf dist node_modules"
   },
   "dependencies": {
+    "@babel/runtime": "^7.29.7",
     "@expo/vector-icons": "^14.1.0",
     "@pos/api-client": "workspace:*",
     "@pos/contracts": "workspace:*",

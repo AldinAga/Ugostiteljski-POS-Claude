@@ -115,8 +115,29 @@ export function usePushNotifications(): UsePushNotificationsResult {
 
   const sendTokenToServer = useCallback(async (): Promise<void> => {
     if (!pushToken) return;
+
+    // RegisterPushTokenDto only accepts platform 'android' | 'ios' | 'web'
+    // (@IsIn, apps/cloud-api/src/modules/notifications/notifications.dto.ts).
+    // Platform.OS can also be 'macos'/'windows', which would 400.
+    const platform = Platform.OS;
+    if (platform !== 'android' && platform !== 'ios' && platform !== 'web') {
+      console.warn(`Push tokens are not supported on platform "${platform}"`);
+      return;
+    }
+
     try {
-      await apiClient.post<void>('/auth/push-token', { token: pushToken, platform: Platform.OS });
+      // Real route is POST /notifications/push-tokens
+      // (apps/cloud-api/src/modules/notifications/notifications.controller.ts).
+      // The old '/auth/push-token' path does not exist on cloud-api.
+      // Body must match RegisterPushTokenDto: { token, platform, deviceId? }.
+      // `deviceId` is optional and intentionally omitted — there is no stable
+      // per-device identifier available here (expo-device/expo-application are
+      // not dependencies of this app), and sending an unstable one would create
+      // a new server-side device record on every install.
+      await apiClient.post<void>('/notifications/push-tokens', {
+        token: pushToken,
+        platform,
+      });
       if (Platform.OS === 'web') {
         webStorage.setItem(STORAGE_KEYS.PUSH_TOKEN, pushToken);
       } else {

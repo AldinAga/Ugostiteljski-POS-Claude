@@ -27,9 +27,7 @@
       "package": "com.ugostiteljskipos.owner",
       "permissions": ["NOTIFICATIONS"]
     },
-    "web": {
-      "favicon": "./assets/favicon.png"
-    },
+    "platforms": ["ios", "android"],
     "plugins": [
       "expo-secure-store",
       [
@@ -42,7 +40,8 @@
     ],
     "scheme": "pos-owner",
     "extra": {
-      "apiUrl": "https://api.ugostiteljskipos.com",
+      "apiUrl": "https://api.ugostiteljskipos.com/api/v1",
+      "defaultTenantId": "",
       "eas": {
         "projectId": "your-project-id-here"
       }

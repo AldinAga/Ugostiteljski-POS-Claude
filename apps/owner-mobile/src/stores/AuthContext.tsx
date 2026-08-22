@@ -5,10 +5,18 @@ import { STORAGE_KEYS } from '../constants';
 import { authApi } from '../api/authApi';
 import { apiClient } from '../api/client';
 
+/**
+ * Session lifecycle notes (see src/api/authApi.ts for the full contract map):
+ *
+ * - cloud-api issues ONE short-lived access token from POST /auth/login and
+ *   has no refresh endpoint, so there is no `refreshTokens()` here. An expired
+ *   or rejected token clears the session and the user re-logs in.
+ * - Logout is local-only; the server has no token-revocation route.
+ */
 interface AuthContextType extends AuthState {
   login: (email: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
-  refreshTokens: () => Promise<AuthTokens | null>;
+  clearSessionExpired: () => void;
 }
 
 const initialState: AuthState = {
@@ -16,6 +24,7 @@ const initialState: AuthState = {
   tokens: null,
   isAuthenticated: false,
   isLoading: true,
+  sessionExpired: false,
 };
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -39,54 +48,40 @@ export function AuthProvider({ children }: AuthProviderProps) {
         tokens,
         isAuthenticated: true,
         isLoading: false,
+        sessionExpired: false,
       });
     },
     [setItem]
   );
 
-  const clearSession = useCallback(async () => {
-    tokensRef.current = null;
-    try {
-      await removeItem(STORAGE_KEYS.AUTH_TOKENS);
-      await removeItem(STORAGE_KEYS.USER_DATA);
-    } catch (error) {
-      console.error('Error clearing storage:', error);
-    }
-    setState({
-      user: null,
-      tokens: null,
-      isAuthenticated: false,
-      isLoading: false,
-    });
-  }, [removeItem]);
-
-  const refreshTokens = useCallback(async (): Promise<AuthTokens | null> => {
-    const current = tokensRef.current;
-    if (!current?.refreshToken) {
-      await clearSession();
-      return null;
-    }
-
-    try {
-      const next = await authApi.refresh(current.refreshToken);
-      tokensRef.current = next;
-      await setItem(STORAGE_KEYS.AUTH_TOKENS, JSON.stringify(next));
-      setState((prev) => ({
-        ...prev,
-        tokens: next,
-        isAuthenticated: true,
-      }));
-      return next;
-    } catch (error) {
-      console.error('Token refresh failed:', error);
-      await clearSession();
-      return null;
-    }
-  }, [clearSession, setItem]);
+  /**
+   * Local-only session teardown. Used for explicit logout, for expired tokens
+   * and for 401s alike — in every case all we can do client-side is forget the
+   * token, because cloud-api has no revocation endpoint.
+   */
+  const clearSession = useCallback(
+    async (opts?: { expired?: boolean }) => {
+      tokensRef.current = null;
+      try {
+        await removeItem(STORAGE_KEYS.AUTH_TOKENS);
+        await removeItem(STORAGE_KEYS.USER_DATA);
+      } catch (error) {
+        console.error('Error clearing storage:', error);
+      }
+      setState({
+        user: null,
+        tokens: null,
+        isAuthenticated: false,
+        isLoading: false,
+        sessionExpired: opts?.expired ?? false,
+      });
+    },
+    [removeItem]
+  );
 
   const login = useCallback(
     async (email: string, password: string) => {
-      setState((prev) => ({ ...prev, isLoading: true }));
+      setState((prev) => ({ ...prev, isLoading: true, sessionExpired: false }));
 
       try {
         const { tokens, user } = await authApi.login({ email, password });
@@ -99,15 +94,17 @@ export function AuthProvider({ children }: AuthProviderProps) {
     [persistSession]
   );
 
+  // Logout is a purely local session clear: there is no POST /auth/logout on
+  // cloud-api and no server-side token revocation, so the access token remains
+  // valid on the server until it expires by itself.
   const logout = useCallback(async () => {
-    const refreshToken = tokensRef.current?.refreshToken;
-    try {
-      await authApi.logout(refreshToken);
-    } catch {
-      // ignore
-    }
+    await authApi.logout(); // no-op network-wise, kept as the single entry point
     await clearSession();
   }, [clearSession]);
+
+  const clearSessionExpired = useCallback(() => {
+    setState((prev) => ({ ...prev, sessionExpired: false }));
+  }, []);
 
   const initializeAuth = useCallback(async () => {
     try {
@@ -125,24 +122,12 @@ export function AuthProvider({ children }: AuthProviderProps) {
             tokens,
             isAuthenticated: true,
             isLoading: false,
+            sessionExpired: false,
           });
-        } else if (tokens.refreshToken) {
-          // Try silent refresh
-          try {
-            const next = await authApi.refresh(tokens.refreshToken);
-            tokensRef.current = next;
-            await setItem(STORAGE_KEYS.AUTH_TOKENS, JSON.stringify(next));
-            setState({
-              user,
-              tokens: next,
-              isAuthenticated: true,
-              isLoading: false,
-            });
-          } catch {
-            await clearSession();
-          }
         } else {
-          await clearSession();
+          // Expired stored token. No silent refresh is possible (no refresh
+          // token, no /auth/refresh route) — surface it as a re-login prompt.
+          await clearSession({ expired: true });
         }
       } else {
         setState((prev) => ({ ...prev, isLoading: false }));
@@ -151,25 +136,24 @@ export function AuthProvider({ children }: AuthProviderProps) {
       console.error('Error initializing auth:', error);
       setState((prev) => ({ ...prev, isLoading: false }));
     }
-  }, [getItem, setItem, clearSession]);
+  }, [getItem, clearSession]);
 
   // Wire API client auth helpers once
   React.useEffect(() => {
     apiClient.configureAuth({
       getTokens: async () => tokensRef.current,
-      refreshTokens,
       onAuthFailure: () => {
-        void clearSession();
+        void clearSession({ expired: true });
       },
     });
-  }, [refreshTokens, clearSession]);
+  }, [clearSession]);
 
   React.useEffect(() => {
     void initializeAuth();
   }, [initializeAuth]);
 
   return (
-    <AuthContext.Provider value={{ ...state, login, logout, refreshTokens }}>
+    <AuthContext.Provider value={{ ...state, login, logout, clearSessionExpired }}>
       {children}
     </AuthContext.Provider>
   );

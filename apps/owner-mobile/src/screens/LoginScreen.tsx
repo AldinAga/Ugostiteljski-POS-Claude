@@ -15,12 +15,13 @@ import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useAuth } from '../stores/AuthContext';
 import { useTheme } from '../stores/ThemeContext';
 import { isValidEmail } from '../utils';
+import { TenantNotConfiguredError } from '../api/authApi';
 import { AuthStackParamList } from '../types';
 
 type Nav = NativeStackNavigationProp<AuthStackParamList, 'Login'>;
 
 export function LoginScreen() {
-  const { login, isLoading: authLoading } = useAuth();
+  const { login, isLoading: authLoading, sessionExpired } = useAuth();
   const { theme } = useTheme();
   const navigation = useNavigation<Nav>();
   const [email, setEmail] = useState('');
@@ -44,11 +45,13 @@ export function LoginScreen() {
     try {
       await login(email.trim(), password);
     } catch (err) {
-      const message =
-        err instanceof Error && err.message
-          ? 'Pogresan email ili lozinka'
-          : 'Pogresan email ili lozinka';
-      setError(message);
+      // A misconfigured build (no tenant ID baked in) is an operator problem,
+      // not a wrong password — don't disguise it as bad credentials.
+      setError(
+        err instanceof TenantNotConfiguredError
+          ? err.message
+          : 'Pogresan email ili lozinka'
+      );
     } finally {
       setIsLoading(false);
     }
@@ -69,6 +72,12 @@ export function LoginScreen() {
         </View>
 
         <View style={styles.formContainer}>
+          {sessionExpired && !error ? (
+            <Text style={[styles.errorText, { color: theme.colors.warning }]}>
+              Sesija je istekla. Prijavite se ponovo.
+            </Text>
+          ) : null}
+
           {error ? (
             <Text style={[styles.errorText, { color: theme.colors.error }]}>{error}</Text>
           ) : null}

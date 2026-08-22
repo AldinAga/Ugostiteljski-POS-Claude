@@ -3,6 +3,7 @@ import { STORAGE_KEYS } from '../constants';
 import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
 import { AuthTokens } from '../types';
+import { config } from '../utils/config';
 
 // Web storage polyfill - use a safe approach that works in all environments
 const webStorage = {
@@ -14,35 +15,24 @@ const webStorage = {
     } catch {}
     return null;
   },
-  setItem: (key: string, value: string): void => {
-    try {
-      if (typeof window !== 'undefined' && window.localStorage) {
-        window.localStorage.setItem(key, value);
-      }
-    } catch {}
-  },
 };
 
 interface ApiRequestConfig extends AxiosRequestConfig {
   params?: Record<string, unknown>;
-  _retry?: boolean;
 }
 
 type TokenGetter = () => Promise<AuthTokens | null>;
-type TokenRefresher = () => Promise<AuthTokens | null>;
 type OnAuthFailure = () => void;
 
 class ApiClient {
   private instance: AxiosInstance;
   private getTokens: TokenGetter | null = null;
-  private refreshTokens: TokenRefresher | null = null;
   private onAuthFailure: OnAuthFailure | null = null;
-  private refreshingPromise: Promise<AuthTokens | null> | null = null;
 
   constructor() {
     this.instance = axios.create({
-      baseURL: process.env.EXPO_PUBLIC_API_URL || process.env.API_URL || 'https://api.ugostiteljskipos.com',
-      timeout: 30000,
+      baseURL: config.api.baseUrl,
+      timeout: config.api.timeout,
       headers: {
         'Content-Type': 'application/json',
         Accept: 'application/json',
@@ -53,15 +43,15 @@ class ApiClient {
   }
 
   /**
-   * Wire auth helpers from AuthContext so interceptors can attach/refresh tokens.
+   * Wire auth helpers from AuthContext so interceptors can attach the token
+   * and react to auth failures.
+   *
+   * NOTE: there is deliberately no token-refresh hook. cloud-api has no
+   * POST /auth/refresh route and issues no refresh token, so a 401 is
+   * terminal for the current session — see src/api/authApi.ts.
    */
-  public configureAuth(opts: {
-    getTokens: TokenGetter;
-    refreshTokens: TokenRefresher;
-    onAuthFailure: OnAuthFailure;
-  }) {
+  public configureAuth(opts: { getTokens: TokenGetter; onAuthFailure: OnAuthFailure }) {
     this.getTokens = opts.getTokens;
-    this.refreshTokens = opts.refreshTokens;
     this.onAuthFailure = opts.onAuthFailure;
   }
 
@@ -103,85 +93,19 @@ class ApiClient {
       (response) => response,
       async (error: unknown) => {
         const axiosError = error as { config?: ApiRequestConfig; response?: { status: number } };
-        const originalRequest = axiosError.config;
 
-        if (axiosError.response?.status === 401 && originalRequest && !originalRequest._retry) {
-          originalRequest._retry = true;
-          try {
-            const newTokens = await this.handleTokenRefresh();
-            if (newTokens?.accessToken) {
-              originalRequest.headers = {
-                ...originalRequest.headers,
-                Authorization: `Bearer ${newTokens.accessToken}`,
-              };
-              return this.instance(originalRequest);
-            }
-            this.onAuthFailure?.();
-          } catch (refreshError) {
-            console.error('Token refresh failed:', refreshError);
-            this.onAuthFailure?.();
-          }
+        // A 401 ends the session. There is no silent-refresh path: cloud-api
+        // exposes no POST /auth/refresh and returns no refresh token from
+        // POST /auth/login, so the previous retry-with-refreshed-token branch
+        // could only ever hit a nonexistent route and fail. The user is sent
+        // back to the login screen instead.
+        if (axiosError.response?.status === 401) {
+          this.onAuthFailure?.();
         }
 
         return Promise.reject(error);
       }
     );
-  }
-
-  private async handleTokenRefresh(): Promise<AuthTokens | null> {
-    if (this.refreshingPromise) {
-      return this.refreshingPromise;
-    }
-
-    this.refreshingPromise = (async () => {
-      try {
-        if (this.refreshTokens) {
-          return await this.refreshTokens();
-        }
-
-        const tokens = await this.readStoredTokens();
-        if (!tokens?.refreshToken) return null;
-
-        const response = await axios.post(
-          `${this.instance.defaults.baseURL}/auth/refresh`,
-          { refreshToken: tokens.refreshToken },
-          { timeout: 15000 }
-        );
-
-        const data = response.data as {
-          accessToken: string;
-          refreshToken?: string;
-          expiresInSeconds?: number;
-          accessTokenExpiresAt?: string;
-        };
-
-        const expiresAt = data.accessTokenExpiresAt
-          ? new Date(data.accessTokenExpiresAt).getTime()
-          : Date.now() + (data.expiresInSeconds ?? 3600) * 1000;
-
-        const next: AuthTokens = {
-          accessToken: data.accessToken,
-          refreshToken: data.refreshToken ?? tokens.refreshToken,
-          expiresAt,
-        };
-
-        // Persist refreshed tokens
-        const raw = JSON.stringify(next);
-        if (Platform.OS === 'web') {
-          webStorage.setItem(STORAGE_KEYS.AUTH_TOKENS, raw);
-        } else {
-          await SecureStore.setItemAsync(STORAGE_KEYS.AUTH_TOKENS, raw);
-        }
-
-        return next;
-      } catch {
-        return null;
-      } finally {
-        this.refreshingPromise = null;
-      }
-    })();
-
-    return this.refreshingPromise;
   }
 
   public async get<T>(url: string, config?: ApiRequestConfig): Promise<T> {
