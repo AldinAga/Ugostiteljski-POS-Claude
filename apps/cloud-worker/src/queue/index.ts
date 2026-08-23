@@ -2,36 +2,11 @@ import { Queue, Worker, Job } from 'bullmq';
 import { queueConfig, workerSettings } from '../config/index.js';
 import { logger } from '../config/logger.js';
 import { redis } from './redis.js';
+import { JobProcessor } from './processor.js';
 import type { JobData, JobMetadata, JobResult } from '../types/jobs.js';
 
 export { redis, connectRedis, disconnectRedis, checkRedisHealth } from './redis.js';
-
-/**
- * Base class for job processors
- */
-export abstract class JobProcessor<TPayload, TResult = unknown> {
-  abstract readonly jobType: string;
-
-  /**
-   * Process the job
-   */
-  abstract process(payload: TPayload, metadata: JobMetadata): Promise<TResult>;
-
-  /**
-   * Called when job completes successfully
-   */
-  async onSuccess?(job: Job<JobData<TPayload>>, result: TResult): Promise<void>;
-
-  /**
-   * Called when job fails
-   */
-  async onFailure?(job: Job<JobData<TPayload>>, error: Error): Promise<void>;
-
-  /**
-   * Called before job starts
-   */
-  async onBeforeProcess?(job: Job<JobData<TPayload>>): Promise<void>;
-}
+export { JobProcessor } from './processor.js';
 
 /**
  * Create a BullMQ queue

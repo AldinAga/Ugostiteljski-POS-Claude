@@ -15,10 +15,34 @@ const envSchema = z.object({
   REDIS_PORT: z.coerce.number().default(6379),
   REDIS_PASSWORD: z.string().optional(),
   REDIS_DB: z.coerce.number().default(0),
+  // NOTE: deliberately NOT applied as ioredis `keyPrefix` — see redisConfig
+  // below. BullMQ namespaces with its own `prefix` option (QUEUE_PREFIX).
   REDIS_KEY_PREFIX: z.string().default('pos:'),
 
   // Health Server Configuration
   HEALTH_PORT: z.coerce.number().default(8081),
+
+  // Database (OPTIONAL, mirrors the objectStorage/redis "optional external
+  // dependency" pattern used by cloud-api). Required for the NotificationWorker
+  // to reconcile notification_deliveries rows; without it push jobs cannot be
+  // honestly completed and are failed/retried with a clear reason rather than
+  // silently reported as sent.
+  DATABASE_URL: z.string().optional(),
+  DATABASE_POOL_SIZE: z.coerce.number().default(5),
+
+  // Push delivery provider.
+  // 'noop'  — default. No credentials/opt-in present: never reports success,
+  //            records an honest failure reason on the delivery row.
+  // 'expo'  — real Expo Push API (https://exp.host/--/api/v2/push/send). This
+  //            is the correct provider because apps/owner-mobile registers
+  //            tokens via Notifications.getExpoPushTokenAsync() (i.e.
+  //            `ExponentPushToken[...]`), NOT raw FCM/APNs tokens.
+  PUSH_PROVIDER: z.enum(['noop', 'expo']).default('noop'),
+  EXPO_PUSH_API_URL: z.string().default('https://exp.host/--/api/v2/push/send'),
+  /** Expo access token. Required only when the Expo project has "enhanced push
+   *  security" enabled; Expo otherwise accepts unauthenticated sends. */
+  EXPO_ACCESS_TOKEN: z.string().optional(),
+  PUSH_REQUEST_TIMEOUT_MS: z.coerce.number().default(15000),
 
   // Worker Configuration
   WORKER_CONCURRENCY: z.coerce.number().default(5),
@@ -69,7 +93,16 @@ function parseRedisUrl(url: string | undefined) {
 const redisUrlOpts = parseRedisUrl(env.REDIS_URL);
 
 /**
- * Redis connection configuration
+ * Redis connection configuration.
+ *
+ * NO `keyPrefix` here, on purpose. BullMQ >= 5 throws at Queue/Worker
+ * construction when handed an ioredis instance that has one
+ * ("BullMQ: ioredis does not support ioredis prefixes, use the prefix option
+ * instead" — node_modules/bullmq/.../redis-connection.js), which made this
+ * process crash on startup before it consumed a single job. Queue namespacing
+ * is done with BullMQ's own `prefix` (QUEUE_PREFIX / queueConfig.prefix),
+ * which is also what cloud-api's BullMqNotificationQueueProvider passes — the
+ * two must agree or producer and consumer write to different Redis keys.
  */
 export const redisConfig = {
   host: redisUrlOpts?.host ?? env.REDIS_HOST,
@@ -77,7 +110,6 @@ export const redisConfig = {
   password: redisUrlOpts?.password ?? env.REDIS_PASSWORD ?? undefined,
   db: redisUrlOpts?.db ?? env.REDIS_DB,
   username: redisUrlOpts?.username,
-  keyPrefix: env.REDIS_KEY_PREFIX,
   maxRetriesPerRequest: null, // Required for BullMQ
   enableReadyCheck: false,
 };
@@ -101,6 +133,26 @@ export const workerSettings = {
 export const queueConfig = {
   prefix: env.QUEUE_PREFIX,
   deadLetterQueueMaxSize: env.DEAD_LETTER_QUEUE_MAX_SIZE,
+};
+
+/**
+ * Database configuration. `enabled` is false when DATABASE_URL is unset — the
+ * worker still boots, but any job that needs the DB fails honestly.
+ */
+export const databaseConfig = {
+  enabled: Boolean(env.DATABASE_URL),
+  url: env.DATABASE_URL,
+  poolSize: env.DATABASE_POOL_SIZE,
+};
+
+/**
+ * Push delivery configuration.
+ */
+export const pushConfig = {
+  provider: env.PUSH_PROVIDER,
+  expoApiUrl: env.EXPO_PUSH_API_URL,
+  expoAccessToken: env.EXPO_ACCESS_TOKEN,
+  timeoutMs: env.PUSH_REQUEST_TIMEOUT_MS,
 };
 
 /**

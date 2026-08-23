@@ -1,5 +1,5 @@
 import type { Queue, Worker } from 'bullmq';
-import { env } from '../config/index.js';
+import { databaseConfig, env, pushConfig } from '../config/index.js';
 import type {
   WorkerHealthStatus,
   QueueMetrics,
@@ -95,6 +95,13 @@ export async function getHealthSnapshot(
   uptime_seconds: number;
   workers: WorkerHealthStatus[];
   queues: QueueMetrics[];
+  dependencies: {
+    database_configured: boolean;
+    push_provider: string;
+    push_configured: boolean;
+    /** Present only when something is unconfigured — the honest warning. */
+    notes?: string[];
+  };
 }> {
   const [queueMetrics, workerHealth] = await Promise.all([
     Promise.all(queues.map((q) => getQueueMetrics(q))),
@@ -103,12 +110,30 @@ export async function getHealthSnapshot(
 
   const failedTotal = queueMetrics.reduce((sum, q) => sum + q.dead_letter_count, 0);
 
+  // Optional dependencies are reported, not hidden: a deployment that never
+  // configured push must be able to see that from /healthz instead of
+  // wondering why notification_deliveries rows keep coming back 'failed'.
+  const pushConfigured = pushConfig.provider !== 'noop';
+  const notes: string[] = [];
+  if (!databaseConfig.enabled) {
+    notes.push('DATABASE_URL is unset: push deliveries cannot be reconciled and will be retried, never marked sent.');
+  }
+  if (!pushConfigured) {
+    notes.push('PUSH_PROVIDER=noop: push notifications are NOT sent; deliveries are recorded as failed.');
+  }
+
   return {
     service: 'ugostiteljski-pos-cloud-worker',
     status: failedTotal > 0 ? 'degraded' : 'healthy',
     uptime_seconds: process.uptime(),
     workers: workerHealth,
     queues: queueMetrics,
+    dependencies: {
+      database_configured: databaseConfig.enabled,
+      push_provider: pushConfig.provider,
+      push_configured: pushConfigured,
+      ...(notes.length > 0 ? { notes } : {}),
+    },
   };
 }
 

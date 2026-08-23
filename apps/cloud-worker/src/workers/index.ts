@@ -1,5 +1,6 @@
 import type { Queue, Worker } from 'bullmq';
 import { QUEUE_NAMES } from '../config/index.js';
+import { closeDb } from '../db/index.js';
 import { createQueue, createWorker, getDeadLetterQueue } from '../queue/index.js';
 import { OutboxPublisherWorker } from './OutboxPublisherWorker.js';
 import { SyncWorker } from './SyncWorker.js';
@@ -72,4 +73,6 @@ export async function closeWorkerRegistry(registry: WorkerRegistry): Promise<voi
   await Promise.all(registry.workers.map((w) => w.close()));
   await Promise.all(registry.queues.map((q) => q.close()));
   await registry.deadLetterQueue.close();
+  // Opened lazily by NotificationWorker when DATABASE_URL is set; no-op otherwise.
+  await closeDb();
 }
