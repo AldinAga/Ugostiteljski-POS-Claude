@@ -55,7 +55,7 @@ export class OrderService {
     // working unchanged (mirrors the same pattern in KdsService); Nest DI
     // always supplies the real singleton shared with KdsGateway via
     // OrdersModule importing KdsModule (see orders.module.ts).
-    private readonly kdsEvents: KdsEventsService = new KdsEventsService(),
+    private readonly kdsEvents: KdsEventsService = new KdsEventsService()
   ) {}
 
   /**
@@ -88,7 +88,11 @@ export class OrderService {
     businessDate?: string;
   }) {
     if (data.id) {
-      const [existing] = await this.db.select().from(schema.orders).where(eq(schema.orders.id, data.id)).limit(1);
+      const [existing] = await this.db
+        .select()
+        .from(schema.orders)
+        .where(eq(schema.orders.id, data.id))
+        .limit(1);
       if (existing) return existing;
     }
 
@@ -97,7 +101,8 @@ export class OrderService {
         return await this.db.transaction(async (tx: any) => {
           // Reference integrity: lokacija mora da pripada tenantu, a sto lokaciji.
           await this.assertLocationBelongsToTenant(tx, data.locationId, data.tenantId);
-          if (data.tableId) await this.assertTableBelongsToLocation(tx, data.tableId, data.locationId);
+          if (data.tableId)
+            await this.assertTableBelongsToLocation(tx, data.tableId, data.locationId);
 
           const now = new Date();
           const orderNumber = await this.nextOrderNumber(tx, data.locationId, data.businessDate);
@@ -196,7 +201,10 @@ export class OrderService {
     if (filters.tableId) predicates.push(eq(schema.orders.tableId, filters.tableId));
     if (filters.businessDate) predicates.push(eq(schema.orders.businessDate, filters.businessDate));
 
-    const [row] = await this.db.select({ value: count() }).from(schema.orders).where(and(...predicates));
+    const [row] = await this.db
+      .select({ value: count() })
+      .from(schema.orders)
+      .where(and(...predicates));
     return Number(row?.value ?? 0);
   }
 
@@ -216,7 +224,13 @@ export class OrderService {
    * `expectedRevision` omogućava optimističko zaključavanje: ako se narudžba
    * istovremeno menja u drugom toku, revizija se ne poklapa i dobijamo 409.
    */
-  async addItem(orderId: string, input: AddOrderItemInput, employeeId?: string, expectedRevision?: number, tenantId?: string) {
+  async addItem(
+    orderId: string,
+    input: AddOrderItemInput,
+    employeeId?: string,
+    expectedRevision?: number,
+    tenantId?: string
+  ) {
     return this.db.transaction(async (tx: any) => {
       const order = await this.ensureOrder(orderId, tx, tenantId);
 
@@ -243,20 +257,29 @@ export class OrderService {
       if (!Number.isInteger(input.unitPriceMinor) || input.unitPriceMinor < 0) {
         throw new BadRequestException('Jedinična cena mora biti nenegativan ceo broj');
       }
-      if (input.discountMinor !== undefined && (input.discountMinor < 0 || input.discountMinor > input.unitPriceMinor * input.quantity)) {
-        throw new BadRequestException('Popust ne može biti negativan niti veći od vrednosti stavke');
+      if (
+        input.discountMinor !== undefined &&
+        (input.discountMinor < 0 || input.discountMinor > input.unitPriceMinor * input.quantity)
+      ) {
+        throw new BadRequestException(
+          'Popust ne može biti negativan niti veći od vrednosti stavke'
+        );
       }
 
       // Reference integrity: proizvod/varijanta moraju da pripadaju istom tenantu.
       await this.assertProductBelongsToTenant(tx, input.productId, order.tenantId);
-      if (input.variantId) await this.assertVariantBelongsToProduct(tx, input.variantId, input.productId);
+      if (input.variantId)
+        await this.assertVariantBelongsToProduct(tx, input.variantId, input.productId);
 
       const totals = calculateOrderItemTotals({
         quantity: input.quantity,
         unitPriceMinor: input.unitPriceMinor,
         taxRateBps: input.taxRateBps,
         discountMinor: input.discountMinor,
-        modifiers: input.modifiers?.map(m => ({ priceDeltaMinor: m.priceDeltaMinor ?? 0, quantity: m.quantity ?? 1 })),
+        modifiers: input.modifiers?.map((m) => ({
+          priceDeltaMinor: m.priceDeltaMinor ?? 0,
+          quantity: m.quantity ?? 1,
+        })),
       });
 
       const now = new Date();
@@ -287,16 +310,18 @@ export class OrderService {
       });
 
       if (input.modifiers?.length) {
-        await tx.insert(schema.orderItemModifiers).values(input.modifiers.map((modifier) => ({
-          id: crypto.randomUUID(),
-          orderItemId: itemId,
-          modifierId: modifier.modifierId,
-          groupId: modifier.groupId,
-          name: modifier.name,
-          priceDeltaMinor: modifier.priceDeltaMinor ?? 0,
-          quantity: modifier.quantity ?? 1,
-          createdAt: now,
-        })));
+        await tx.insert(schema.orderItemModifiers).values(
+          input.modifiers.map((modifier) => ({
+            id: crypto.randomUUID(),
+            orderItemId: itemId,
+            modifierId: modifier.modifierId,
+            groupId: modifier.groupId,
+            name: modifier.name,
+            priceDeltaMinor: modifier.priceDeltaMinor ?? 0,
+            quantity: modifier.quantity ?? 1,
+            createdAt: now,
+          }))
+        );
       }
 
       await this.recalculateTotals(orderId, tx);
@@ -327,7 +352,13 @@ export class OrderService {
    * genuinely concurrent redelivery of the same `order.sent_to_kitchen.offline`
    * event is a real scenario — not a theoretical one.
    */
-  async sendItemsToKitchen(orderId: string, itemIds: string[] | undefined, employeeId?: string, expectedRevision?: number, tenantId?: string) {
+  async sendItemsToKitchen(
+    orderId: string,
+    itemIds: string[] | undefined,
+    employeeId?: string,
+    expectedRevision?: number,
+    tenantId?: string
+  ) {
     return this.db.transaction(async (tx: any) => {
       const order = await this.ensureOrder(orderId, tx, tenantId);
       if (order.status === 'closed' || order.status === 'voided' || order.status === 'cancelled') {
@@ -342,15 +373,22 @@ export class OrderService {
       // locked one. Postgres re-evaluates `status = 'pending'` after acquiring each lock
       // (EvalPlanQual), so a concurrent sender that already flipped these rows to 'sent'
       // leaves us with an empty target list rather than a stale "pending" snapshot.
-      const targetIds = itemIds === undefined
-        ? (await tx
-            .select()
-            .from(schema.orderItems)
-            .where(and(eq(schema.orderItems.orderId, orderId), eq(schema.orderItems.status, 'pending')))
-            .orderBy(schema.orderItems.id)
-            .for('update'))
-          .map((i: any) => i.id)
-        : itemIds;
+      const targetIds =
+        itemIds === undefined
+          ? (
+              await tx
+                .select()
+                .from(schema.orderItems)
+                .where(
+                  and(
+                    eq(schema.orderItems.orderId, orderId),
+                    eq(schema.orderItems.status, 'pending')
+                  )
+                )
+                .orderBy(schema.orderItems.id)
+                .for('update')
+            ).map((i: any) => i.id)
+          : itemIds;
 
       if (!targetIds.length) return this.getOrderDetail(orderId, tx);
 
@@ -377,13 +415,23 @@ export class OrderService {
       //
       // `.orderBy(id)` on both locking selects gives a deterministic lock acquisition order,
       // so two overlapping calls with differently-ordered/overlapping id sets can't deadlock.
+      // Scoped by orderId as well as id: `itemIds` is caller-supplied, so without this an
+      // employee could pass the UUID of an item on ANOTHER order (or another tenant's order)
+      // and have it treated as newly-sent. The UPDATE below is already orderId-scoped so the
+      // foreign row would not flip status — but `createProductionTickets` re-selects these ids
+      // and snapshots their name/quantity/note/modifiers onto a ticket owned by THIS order's
+      // tenant and location, i.e. another business's line items rendered on our KDS board.
       const currentRows: Array<{ id: string; status: string }> = await tx
         .select({ id: schema.orderItems.id, status: schema.orderItems.status })
         .from(schema.orderItems)
-        .where(inArray(schema.orderItems.id, targetIds))
+        .where(
+          and(eq(schema.orderItems.orderId, orderId), inArray(schema.orderItems.id, targetIds))
+        )
         .orderBy(schema.orderItems.id)
         .for('update');
-      const newlySentIds = currentRows.filter((row) => row.status === 'pending').map((row) => row.id);
+      const newlySentIds = currentRows
+        .filter((row) => row.status === 'pending')
+        .map((row) => row.id);
 
       for (const id of targetIds) {
         await tx
@@ -403,7 +451,12 @@ export class OrderService {
       }
 
       if (newlySentIds.length) {
-        await this.createProductionTickets(tx, { order, orderItemIds: newlySentIds, employeeId, now });
+        await this.createProductionTickets(tx, {
+          order,
+          orderItemIds: newlySentIds,
+          employeeId,
+          now,
+        });
       }
 
       await this.bumpRevision(orderId, tx, expectedRevision);
@@ -421,14 +474,21 @@ export class OrderService {
    */
   private async createProductionTickets(
     tx: any,
-    params: { order: any; orderItemIds: string[]; employeeId?: string; now: Date },
+    params: { order: any; orderItemIds: string[]; employeeId?: string; now: Date }
   ): Promise<void> {
     const { order, orderItemIds, employeeId, now } = params;
 
+    // Scoped by the ticket's own order as well as by id — defence in depth alongside the
+    // same scoping on the caller's locking select. These rows' name/quantity/note/modifier
+    // values are snapshotted onto a ticket owned by `order`'s tenant and location, so an
+    // unscoped lookup would render another order's (or another tenant's) line items on this
+    // location's KDS board.
     const items = await tx
       .select()
       .from(schema.orderItems)
-      .where(inArray(schema.orderItems.id, orderItemIds));
+      .where(
+        and(eq(schema.orderItems.orderId, order.id), inArray(schema.orderItems.id, orderItemIds))
+      );
     const routableItems = items.filter((i: any) => !!i.kitchenStation);
     if (!routableItems.length) return;
 
@@ -445,7 +505,11 @@ export class OrderService {
 
     let tableDisplayName: string | null = null;
     if (order.tableId) {
-      const [tableRow] = await tx.select().from(schema.tables).where(eq(schema.tables.id, order.tableId)).limit(1);
+      const [tableRow] = await tx
+        .select()
+        .from(schema.tables)
+        .where(eq(schema.tables.id, order.tableId))
+        .limit(1);
       if (tableRow) tableDisplayName = tableRow.name ?? `Sto ${tableRow.number}`;
     }
 
@@ -462,7 +526,12 @@ export class OrderService {
       const [station] = await tx
         .select()
         .from(schema.kitchenStations)
-        .where(and(eq(schema.kitchenStations.code, stationCode), eq(schema.kitchenStations.locationId, order.locationId)))
+        .where(
+          and(
+            eq(schema.kitchenStations.code, stationCode),
+            eq(schema.kitchenStations.locationId, order.locationId)
+          )
+        )
         .limit(1);
       if (!station) continue; // nema konfigurisane rute → van obima ovog slice-a
 
@@ -505,7 +574,7 @@ export class OrderService {
           version: 1,
           createdAt: now,
           updatedAt: now,
-        })),
+        }))
       );
     }
   }
@@ -526,13 +595,28 @@ export class OrderService {
   };
 
   private static readonly VALID_ORDER_STATUSES = new Set([
-    'draft', 'open', 'sent', 'in_progress', 'ready', 'served', 'closed', 'voided', 'cancelled',
+    'draft',
+    'open',
+    'sent',
+    'in_progress',
+    'ready',
+    'served',
+    'closed',
+    'voided',
+    'cancelled',
   ]);
 
   /**
    * Promeni status narudžbe (atomski, sa optimističkim zaključavanjem).
    */
-  async changeStatus(orderId: string, toStatus: string, employeeId?: string, note?: string, expectedRevision?: number, tenantId?: string) {
+  async changeStatus(
+    orderId: string,
+    toStatus: string,
+    employeeId?: string,
+    note?: string,
+    expectedRevision?: number,
+    tenantId?: string
+  ) {
     if (!OrderService.VALID_ORDER_STATUSES.has(toStatus)) {
       throw new BadRequestException(`Nepoznat status narudžbe: ${toStatus}`);
     }
@@ -551,10 +635,7 @@ export class OrderService {
       const set: Record<string, unknown> = { status: toStatus as any, updatedAt: now };
       if (toStatus === 'closed') set.closedAt = now;
 
-      await tx
-        .update(schema.orders)
-        .set(set)
-        .where(eq(schema.orders.id, orderId));
+      await tx.update(schema.orders).set(set).where(eq(schema.orders.id, orderId));
 
       await this.recordStatus(tx, orderId, fromStatus as any, toStatus as any, employeeId, note);
 
@@ -594,7 +675,14 @@ export class OrderService {
    * "order fully ready" exactly-once check `bumpItem` runs, so cancelling an
    * item can legitimately be the action that completes an order's readiness.
    */
-  async voidItem(orderId: string, itemId: string, reason?: string, employeeId?: string, expectedRevision?: number, tenantId?: string) {
+  async voidItem(
+    orderId: string,
+    itemId: string,
+    reason?: string,
+    employeeId?: string,
+    expectedRevision?: number,
+    tenantId?: string
+  ) {
     let boardChanged: { tenantId: string; locationId: string; stationId: string } | null = null;
     let orderReady: {
       tenantId: string;
@@ -608,7 +696,9 @@ export class OrderService {
     const result = await this.db.transaction(async (tx: any) => {
       const order = await this.ensureOrder(orderId, tx, tenantId);
       if (order.status === 'closed' || order.status === 'voided' || order.status === 'cancelled') {
-        throw new BadRequestException(`Narudžba je ${order.status} - nije moguće poništavati stavke`);
+        throw new BadRequestException(
+          `Narudžba je ${order.status} - nije moguće poništavati stavke`
+        );
       }
       this.assertNotStale(order, expectedRevision);
       const now = new Date();
@@ -626,7 +716,7 @@ export class OrderService {
         order.status as string,
         order.status as string,
         employeeId,
-        `Poništena stavka ${item.id}${reason ? `: ${reason}` : ''}`,
+        `Poništena stavka ${item.id}${reason ? `: ${reason}` : ''}`
       );
 
       // --- Cancel delta event onto the KDS ticket item(s), if dispatched ---
@@ -635,7 +725,7 @@ export class OrderService {
         .from(schema.productionTicketItems)
         .where(eq(schema.productionTicketItems.sourceOrderItemId, itemId));
       const activeTicketItems = ticketItems.filter(
-        (ti: any) => ti.status !== 'cancelled' && ti.status !== 'completed',
+        (ti: any) => ti.status !== 'cancelled' && ti.status !== 'completed'
       );
 
       for (const ti of activeTicketItems) {
@@ -670,7 +760,10 @@ export class OrderService {
           version: sql`${schema.productionTickets.version} + 1`,
         };
         if (derivedStatus === 'ready' && !wasReady) ticketSet.readyAt = now;
-        await tx.update(schema.productionTickets).set(ticketSet).where(eq(schema.productionTickets.id, ticket.id));
+        await tx
+          .update(schema.productionTickets)
+          .set(ticketSet)
+          .where(eq(schema.productionTickets.id, ticket.id));
 
         boardChanged = {
           tenantId: order.tenantId as string,
@@ -730,7 +823,7 @@ export class OrderService {
     quantity: number,
     employeeId?: string,
     expectedRevision?: number,
-    tenantId?: string,
+    tenantId?: string
   ) {
     if (!Number.isInteger(quantity) || quantity <= 0) {
       throw new BadRequestException('Količina mora biti pozitivan ceo broj');
@@ -766,7 +859,10 @@ export class OrderService {
         unitPriceMinor: item.unitPriceMinor,
         taxRateBps: item.taxRateBps,
         discountMinor: item.discountMinor,
-        modifiers: modifierRows.map((m: any) => ({ priceDeltaMinor: m.priceDeltaMinor, quantity: m.quantity })),
+        modifiers: modifierRows.map((m: any) => ({
+          priceDeltaMinor: m.priceDeltaMinor,
+          quantity: m.quantity,
+        })),
       });
 
       await tx
@@ -786,7 +882,7 @@ export class OrderService {
         .from(schema.productionTicketItems)
         .where(eq(schema.productionTicketItems.sourceOrderItemId, itemId));
       const activeTicketItems = ticketItems.filter(
-        (ti: any) => ti.status !== 'cancelled' && ti.status !== 'completed',
+        (ti: any) => ti.status !== 'cancelled' && ti.status !== 'completed'
       );
       if (activeTicketItems.length) {
         for (const ti of activeTicketItems) {
@@ -817,7 +913,7 @@ export class OrderService {
           order.status as string,
           order.status as string,
           employeeId,
-          `Izmenjena količina stavke ${itemId}: ${previousQuantity} → ${quantity}`,
+          `Izmenjena količina stavke ${itemId}: ${previousQuantity} → ${quantity}`
         );
       }
 
@@ -833,14 +929,25 @@ export class OrderService {
   /**
    * Otkaži (cancel) narudžbu.
    */
-  async cancelOrder(orderId: string, employeeId?: string, reason?: string, expectedRevision?: number, tenantId?: string) {
+  async cancelOrder(
+    orderId: string,
+    employeeId?: string,
+    reason?: string,
+    expectedRevision?: number,
+    tenantId?: string
+  ) {
     return this.changeStatus(orderId, 'cancelled', employeeId, reason, expectedRevision, tenantId);
   }
 
   /**
    * Zatvori narudžbu.
    */
-  async closeOrder(orderId: string, employeeId?: string, expectedRevision?: number, tenantId?: string) {
+  async closeOrder(
+    orderId: string,
+    employeeId?: string,
+    expectedRevision?: number,
+    tenantId?: string
+  ) {
     return this.changeStatus(orderId, 'closed', employeeId, undefined, expectedRevision, tenantId);
   }
 
@@ -854,7 +961,9 @@ export class OrderService {
     return this.db.transaction(async (tx: any) => {
       const order = await this.ensureOrder(orderId, tx, tenantId);
       if (order.status === 'closed' || order.status === 'voided' || order.status === 'cancelled') {
-        throw new BadRequestException(`Narudžba je ${order.status} - nije moguće menjati napojnicu`);
+        throw new BadRequestException(
+          `Narudžba je ${order.status} - nije moguće menjati napojnicu`
+        );
       }
       this.assertNotStale(order, expectedRevision);
       const now = new Date();
@@ -871,14 +980,22 @@ export class OrderService {
   /**
    * Osveži paidMinor (koristi payments modul).
    */
-  async setPaid(orderId: string, paidMinor: number, employeeId?: string, expectedRevision?: number, tenantId?: string) {
+  async setPaid(
+    orderId: string,
+    paidMinor: number,
+    employeeId?: string,
+    expectedRevision?: number,
+    tenantId?: string
+  ) {
     if (!Number.isInteger(paidMinor) || paidMinor < 0) {
       throw new BadRequestException('Iznos plaćanja mora biti nenegativan ceo broj');
     }
     return this.db.transaction(async (tx: any) => {
       const order = await this.ensureOrder(orderId, tx, tenantId);
       if (order.status === 'closed' || order.status === 'voided' || order.status === 'cancelled') {
-        throw new BadRequestException(`Narudžba je ${order.status} - nije moguće evidentirati plaćanje`);
+        throw new BadRequestException(
+          `Narudžba je ${order.status} - nije moguće evidentirati plaćanje`
+        );
       }
       this.assertNotStale(order, expectedRevision);
       const now = new Date();
@@ -890,7 +1007,10 @@ export class OrderService {
         set.closedAt = now;
         await this.recordStatus(tx, orderId, order.status as any, 'closed');
         if (order.tableId) {
-          await tx.update(schema.tables).set({ status: 'available', updatedAt: now }).where(eq(schema.tables.id, order.tableId));
+          await tx
+            .update(schema.tables)
+            .set({ status: 'available', updatedAt: now })
+            .where(eq(schema.tables.id, order.tableId));
         }
       }
       await tx.update(schema.orders).set(set).where(eq(schema.orders.id, orderId));
@@ -948,12 +1068,20 @@ export class OrderService {
   private async ensureOrder(id: string, client: any = this.db, tenantId?: string) {
     const predicates = [eq(schema.orders.id, id)];
     if (tenantId) predicates.push(eq(schema.orders.tenantId, tenantId));
-    const [order] = await client.select().from(schema.orders).where(and(...predicates)).limit(1);
+    const [order] = await client
+      .select()
+      .from(schema.orders)
+      .where(and(...predicates))
+      .limit(1);
     if (!order) throw new NotFoundException('Narudžba nije pronađena');
     return order;
   }
 
-  private async nextOrderNumber(client: any, locationId: string, businessDate?: string): Promise<number> {
+  private async nextOrderNumber(
+    client: any,
+    locationId: string,
+    businessDate?: string
+  ): Promise<number> {
     const date = businessDate ?? new Date().toISOString().slice(0, 10);
     const rows = await client
       .select({ max: sql<number>`COALESCE(MAX(${schema.orders.orderNumber}), 0)` })
@@ -986,7 +1114,11 @@ export class OrderService {
         totalMinor: i.lineTotalMinor,
       }));
 
-    const [order] = await client.select().from(schema.orders).where(eq(schema.orders.id, orderId)).limit(1);
+    const [order] = await client
+      .select()
+      .from(schema.orders)
+      .where(eq(schema.orders.id, orderId))
+      .limit(1);
     const totals = sumTotals(itemTotals, order?.tipMinor ?? 0);
 
     await client
@@ -1008,7 +1140,11 @@ export class OrderService {
    * Ako se nijedan red ne poklopi, neko je istovremeno menjao narudžbu →
    * 409 Conflict (transakcija se povlači).
    */
-  private async bumpRevision(orderId: string, client: any = this.db, expectedRevision?: number): Promise<void> {
+  private async bumpRevision(
+    orderId: string,
+    client: any = this.db,
+    expectedRevision?: number
+  ): Promise<void> {
     if (expectedRevision === undefined) {
       await client
         .update(schema.orders)
@@ -1024,13 +1160,17 @@ export class OrderService {
       .returning({ id: schema.orders.id });
 
     if (!updated.length) {
-      throw new ConflictException('Narudžba je istovremeno izmenjena — osvežite podatke i pokušajte ponovo');
+      throw new ConflictException(
+        'Narudžba je istovremeno izmenjena — osvežite podatke i pokušajte ponovo'
+      );
     }
   }
 
   private assertNotStale(order: any, expectedRevision?: number): void {
     if (expectedRevision !== undefined && Number(order.revision) !== Number(expectedRevision)) {
-      throw new ConflictException('Narudžba je istovremeno izmenjena — osvežite podatke i pokušajte ponovo');
+      throw new ConflictException(
+        'Narudžba je istovremeno izmenjena — osvežite podatke i pokušajte ponovo'
+      );
     }
   }
 
@@ -1040,7 +1180,7 @@ export class OrderService {
     fromStatus: string | null,
     toStatus: string,
     employeeId?: string,
-    note?: string,
+    note?: string
   ): Promise<void> {
     await client.insert(schema.orderStatusHistory).values({
       id: crypto.randomUUID(),
@@ -1057,10 +1197,15 @@ export class OrderService {
   // Reference integrity
   // -----------------------------------------------------------------------
 
-  private async assertProductBelongsToTenant(client: any, productId: string | undefined, tenantId: string) {
+  private async assertProductBelongsToTenant(
+    client: any,
+    productId: string | undefined,
+    tenantId: string
+  ) {
     if (!productId) return;
     const product = await client.query.products.findFirst({
-      where: (fields: any, { and, eq }: any) => and(eq(fields.id, productId), eq(fields.tenantId, tenantId)),
+      where: (fields: any, { and, eq }: any) =>
+        and(eq(fields.id, productId), eq(fields.tenantId, tenantId)),
     });
     if (!product) throw new BadRequestException('Proizvod ne pripada ovom tenantu');
   }
@@ -1077,7 +1222,8 @@ export class OrderService {
 
   private async assertLocationBelongsToTenant(client: any, locationId: string, tenantId: string) {
     const location = await client.query.locations.findFirst({
-      where: (fields: any, { and, eq }: any) => and(eq(fields.id, locationId), eq(fields.tenantId, tenantId)),
+      where: (fields: any, { and, eq }: any) =>
+        and(eq(fields.id, locationId), eq(fields.tenantId, tenantId)),
     });
     if (!location) throw new BadRequestException('Lokacija ne pripada ovom tenantu');
   }

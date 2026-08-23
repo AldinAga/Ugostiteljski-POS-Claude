@@ -98,7 +98,8 @@ function collectConstraints(cond: any): Constraint[] {
         for (const v of chunk) values.push(isParamChunk(v) ? v.value : v);
       } else if (isColumnChunk(chunk)) col = jsColumnName(chunk);
       else if (isParamChunk(chunk)) values.push(chunk.value);
-      else if (chunk && typeof chunk.getSQL === 'function' && chunk.constructor?.name === 'SQL') walk(chunk);
+      else if (chunk && typeof chunk.getSQL === 'function' && chunk.constructor?.name === 'SQL')
+        walk(chunk);
       else if (isStringChunk(chunk)) {
         const text = chunk.value.join('');
         if (/is null/i.test(text)) op = 'isNull';
@@ -115,7 +116,9 @@ function matchRow(row: Row, c: Constraint): boolean {
   return c.values.length > 0 && c.values[0] === actual;
 }
 function sqlText(s: any): string {
-  return (s?.queryChunks ?? []).map((c: any) => (isStringChunk(c) ? c.value.join('') : '')).join(' ');
+  return (s?.queryChunks ?? [])
+    .map((c: any) => (isStringChunk(c) ? c.value.join('') : ''))
+    .join(' ');
 }
 function colOf(s: any): string | null {
   for (const c of s?.queryChunks ?? []) if (isColumnChunk(c)) return jsColumnName(c);
@@ -135,13 +138,15 @@ function createStore() {
   /** Resolvers waiting for ANY lock release (a simple, fair-enough wake-all). */
   const releaseWaiters = new Set<() => void>();
 
-  const rowKey = (table: any, row: Row): string => `${(table as any)?.[Symbol.for('drizzle:Name')] ?? 'table'}:${row.id}`;
+  const rowKey = (table: any, row: Row): string =>
+    `${(table as any)?.[Symbol.for('drizzle:Name')] ?? 'table'}:${row.id}`;
   const notifyRelease = (): void => {
     const listeners = Array.from(releaseWaiters);
     releaseWaiters.clear();
     for (const l of listeners) l();
   };
-  const waitForRelease = (): Promise<void> => new Promise<void>((resolve) => releaseWaiters.add(resolve));
+  const waitForRelease = (): Promise<void> =>
+    new Promise<void>((resolve) => releaseWaiters.add(resolve));
 
   async function lockRows(txId: symbol | null, table: any, rows: Row[]): Promise<void> {
     if (!txId) return; // outside a transaction there is nothing to hold the lock for
@@ -184,7 +189,8 @@ function createStore() {
 
   const applySet = (row: Row, fields: Record<string, any>): void => {
     for (const [k, v] of Object.entries(fields)) {
-      if (v && typeof v === 'object' && typeof (v as any).getSQL === 'function') row[k] = (Number(row[k]) || 0) + 1;
+      if (v && typeof v === 'object' && typeof (v as any).getSQL === 'function')
+        row[k] = (Number(row[k]) || 0) + 1;
       else row[k] = v;
     }
   };
@@ -204,7 +210,8 @@ function createStore() {
           const text = sqlText(v);
           const col = colOf(v);
           if (/\bcount\s*\(/i.test(text)) out[k] = rows.length;
-          else if (/MAX\s*\(/i.test(text)) out[k] = rows.length ? Math.max(...rows.map((x) => Number(x[col ?? ''] ?? 0))) : 0;
+          else if (/MAX\s*\(/i.test(text))
+            out[k] = rows.length ? Math.max(...rows.map((x) => Number(x[col ?? ''] ?? 0))) : 0;
           else out[k] = col ? src[col] : 0;
         } else out[k] = v;
       }
@@ -241,7 +248,8 @@ function createStore() {
     };
     q.orderBy = () => q;
     q.for = (strength: string) => {
-      if (strength !== 'update') throw new Error(`unsupported lock strength in test store: ${strength}`);
+      if (strength !== 'update')
+        throw new Error(`unsupported lock strength in test store: ${strength}`);
       opts.forUpdate = true;
       return q;
     };
@@ -287,16 +295,20 @@ function createStore() {
     }),
     query: {
       locations: {
-        findFirst: ({ where }: any) => matching(schema.locations, where(schema.locations, { and, eq }))[0],
+        findFirst: ({ where }: any) =>
+          matching(schema.locations, where(schema.locations, { and, eq }))[0],
       },
       products: {
-        findFirst: ({ where }: any) => matching(schema.products, where(schema.products, { and, eq }))[0],
+        findFirst: ({ where }: any) =>
+          matching(schema.products, where(schema.products, { and, eq }))[0],
       },
       productVariants: {
-        findFirst: ({ where }: any) => matching(schema.productVariants, where(schema.productVariants, { and, eq }))[0],
+        findFirst: ({ where }: any) =>
+          matching(schema.productVariants, where(schema.productVariants, { and, eq }))[0],
       },
       tables: {
-        findFirst: ({ where }: any) => matching(schema.tables, where(schema.tables, { and, eq }))[0],
+        findFirst: ({ where }: any) =>
+          matching(schema.tables, where(schema.tables, { and, eq }))[0],
       },
       orders: { findMany: jest.fn().mockResolvedValue([]) },
     },
@@ -312,26 +324,75 @@ function seedStore(store: any): void {
   const now = new Date();
   store._seed(schema.locations, [{ id: LOCATION, tenantId: TENANT, code: 'LOC1' }]);
   store._seed(schema.kitchenStations, [
-    { id: STATION, tenantId: TENANT, locationId: LOCATION, code: 'Kitchen', name: 'Kuhinja', displayOrder: 1, settings: {}, isActive: true },
+    {
+      id: STATION,
+      tenantId: TENANT,
+      locationId: LOCATION,
+      code: 'Kitchen',
+      name: 'Kuhinja',
+      displayOrder: 1,
+      settings: {},
+      isActive: true,
+    },
   ]);
   store._seed(schema.tables, []);
   store._seed(schema.orders, [
     {
-      id: ORDER, tenantId: TENANT, locationId: LOCATION, tableId: null, status: 'open', type: 'dine_in',
-      orderNumber: 1, guestCount: 2, revision: 1, openedAt: now, businessDate: '2026-08-22',
-      subtotalMinor: 800, taxMinor: 0, discountMinor: 0, tipMinor: 0, totalMinor: 800, paidMinor: 0,
+      id: ORDER,
+      tenantId: TENANT,
+      locationId: LOCATION,
+      tableId: null,
+      status: 'open',
+      type: 'dine_in',
+      orderNumber: 1,
+      guestCount: 2,
+      revision: 1,
+      openedAt: now,
+      businessDate: '2026-08-22',
+      subtotalMinor: 800,
+      taxMinor: 0,
+      discountMinor: 0,
+      tipMinor: 0,
+      totalMinor: 800,
+      paidMinor: 0,
     },
   ]);
   store._seed(schema.orderItems, [
     {
-      id: ITEM_A, orderId: ORDER, productName: 'Pica', quantity: 1, unitPriceMinor: 500, taxRateBps: 0,
-      taxMinor: 0, discountMinor: 0, lineTotalMinor: 500, status: 'pending', kitchenStation: 'Kitchen',
-      course: 1, displayOrder: 1, sentAt: null, voidedAt: null, createdAt: now,
+      id: ITEM_A,
+      orderId: ORDER,
+      productName: 'Pica',
+      quantity: 1,
+      unitPriceMinor: 500,
+      taxRateBps: 0,
+      taxMinor: 0,
+      discountMinor: 0,
+      lineTotalMinor: 500,
+      status: 'pending',
+      kitchenStation: 'Kitchen',
+      course: 1,
+      displayOrder: 1,
+      sentAt: null,
+      voidedAt: null,
+      createdAt: now,
     },
     {
-      id: ITEM_B, orderId: ORDER, productName: 'Salata', quantity: 1, unitPriceMinor: 300, taxRateBps: 0,
-      taxMinor: 0, discountMinor: 0, lineTotalMinor: 300, status: 'pending', kitchenStation: 'Kitchen',
-      course: 1, displayOrder: 2, sentAt: null, voidedAt: null, createdAt: now,
+      id: ITEM_B,
+      orderId: ORDER,
+      productName: 'Salata',
+      quantity: 1,
+      unitPriceMinor: 300,
+      taxRateBps: 0,
+      taxMinor: 0,
+      discountMinor: 0,
+      lineTotalMinor: 300,
+      status: 'pending',
+      kitchenStation: 'Kitchen',
+      course: 1,
+      displayOrder: 2,
+      sentAt: null,
+      voidedAt: null,
+      createdAt: now,
     },
   ]);
   store._seed(schema.orderItemModifiers, []);
@@ -340,7 +401,12 @@ function seedStore(store: any): void {
   store._seed(schema.productionTicketItems, []);
 }
 
-function httpCall(app: INestApplication, method: string, path: string, body?: unknown): Promise<{ status: number; body: any }> {
+function httpCall(
+  app: INestApplication,
+  method: string,
+  path: string,
+  body?: unknown
+): Promise<{ status: number; body: any }> {
   const server = app.getHttpServer();
   const addr = server.address();
   const port = typeof addr === 'object' && addr ? addr.port : 3000;
@@ -369,7 +435,7 @@ function httpCall(app: INestApplication, method: string, path: string, body?: un
           }
           resolve({ status: res.statusCode ?? 0, body: parsed });
         });
-      },
+      }
     );
     req.on('error', reject);
     if (payload !== undefined) req.write(payload);
@@ -406,7 +472,12 @@ describe('sendItemsToKitchen — concurrency (pravi app + in-memory baza sa row 
     app.useWebSocketAdapter(new WsAdapter(app));
     app.setGlobalPrefix('api/v1');
     app.useGlobalPipes(
-      new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true, transformOptions: { enableImplicitConversion: true } }),
+      new ValidationPipe({
+        whitelist: true,
+        forbidNonWhitelisted: true,
+        transform: true,
+        transformOptions: { enableImplicitConversion: true },
+      })
     );
     await app.init();
     await app.listen(0);
@@ -430,12 +501,18 @@ describe('sendItemsToKitchen — concurrency (pravi app + in-memory baza sa row 
 
     const tickets = store._table(schema.productionTickets);
     expect(tickets).toHaveLength(1);
-    expect(tickets[0]).toMatchObject({ stationId: STATION, sourceOrderId: ORDER, status: 'queued' });
+    expect(tickets[0]).toMatchObject({
+      stationId: STATION,
+      sourceOrderId: ORDER,
+      status: 'queued',
+    });
 
     // …and exactly one production task per sent item, not two.
     const ticketItems = store._table(schema.productionTicketItems);
     expect(ticketItems).toHaveLength(2);
-    expect(ticketItems.map((i: Row) => i.sourceOrderItemId).sort()).toEqual([ITEM_A, ITEM_B].sort());
+    expect(ticketItems.map((i: Row) => i.sourceOrderItemId).sort()).toEqual(
+      [ITEM_A, ITEM_B].sort()
+    );
     expect(ticketItems.every((i: Row) => i.productionTicketId === tickets[0].id)).toBe(true);
 
     // Both items really are sent (the winner's UPDATE stands).
@@ -454,8 +531,14 @@ describe('sendItemsToKitchen — concurrency (pravi app + in-memory baza sa row 
 
   it('two concurrent POST /orders/:id/send-to-kitchen requests over real HTTP create exactly one kitchen ticket', async () => {
     const [a, b] = await Promise.all([
-      httpCall(app, 'POST', `/api/v1/orders/${ORDER}/send-to-kitchen`, { itemIds: [ITEM_A, ITEM_B], employeeId: EMPLOYEE }),
-      httpCall(app, 'POST', `/api/v1/orders/${ORDER}/send-to-kitchen`, { itemIds: [ITEM_A, ITEM_B], employeeId: EMPLOYEE }),
+      httpCall(app, 'POST', `/api/v1/orders/${ORDER}/send-to-kitchen`, {
+        itemIds: [ITEM_A, ITEM_B],
+        employeeId: EMPLOYEE,
+      }),
+      httpCall(app, 'POST', `/api/v1/orders/${ORDER}/send-to-kitchen`, {
+        itemIds: [ITEM_A, ITEM_B],
+        employeeId: EMPLOYEE,
+      }),
     ]);
 
     expect([a.status, b.status]).toEqual([201, 201]);
@@ -482,5 +565,64 @@ describe('sendItemsToKitchen — concurrency (pravi app + in-memory baza sa row 
     // (source_round_id, station_id) unique index cannot defend against the
     // concurrent case: each call mints a fresh round id).
     expect(tickets[0].sourceRoundId).not.toEqual(tickets[1].sourceRoundId);
+  });
+
+  /**
+   * `itemIds` is caller-supplied, so it must never be able to pull a row that does not
+   * belong to the order named in the path. Before the orderId predicate was added to both
+   * the locking select and createProductionTickets' lookup, passing a foreign item id here
+   * snapshotted THAT item's name/quantity/note onto a ticket owned by this order's tenant
+   * and location — another business's line items rendered on our KDS board.
+   */
+  it('ignores an itemId belonging to a DIFFERENT order and never snapshots it onto this order-s ticket', async () => {
+    const FOREIGN_ORDER = '99999999-9999-4999-8999-999999999999';
+    const FOREIGN_ITEM = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    store._table(schema.orders).push({
+      id: FOREIGN_ORDER,
+      tenantId: 'ffffffff-ffff-4fff-8fff-ffffffffffff',
+      locationId: LOCATION,
+      tableId: null,
+      status: 'open',
+      type: 'dine_in',
+      orderNumber: 99,
+      guestCount: 1,
+      revision: 1,
+      openedAt: new Date(),
+      businessDate: '2026-08-22',
+      subtotalMinor: 0,
+      taxMinor: 0,
+      discountMinor: 0,
+      tipMinor: 0,
+      totalMinor: 0,
+      paidMinor: 0,
+    });
+    store._table(schema.orderItems).push({
+      id: FOREIGN_ITEM,
+      orderId: FOREIGN_ORDER,
+      productName: 'TUĐA STAVKA',
+      quantity: 7,
+      unitPriceMinor: 100,
+      taxRateBps: 0,
+      taxMinor: 0,
+      discountMinor: 0,
+      lineTotalMinor: 700,
+      status: 'pending',
+      kitchenStation: 'Kitchen',
+      course: 1,
+      displayOrder: 1,
+      sentAt: null,
+      voidedAt: null,
+      createdAt: new Date(),
+    });
+
+    await service.sendItemsToKitchen(ORDER, [ITEM_A, FOREIGN_ITEM], EMPLOYEE);
+
+    // The foreign item is untouched…
+    const foreign = store._table(schema.orderItems).find((r: Row) => r.id === FOREIGN_ITEM);
+    expect(foreign.status).toBe('pending');
+    // …and nothing of it reached a ticket on this location's board.
+    const ticketItems = store._table(schema.productionTicketItems);
+    expect(ticketItems.map((t: Row) => t.sourceOrderItemId)).toEqual([ITEM_A]);
+    expect(ticketItems.some((t: Row) => t.nameSnapshot === 'TUĐA STAVKA')).toBe(false);
   });
 });
