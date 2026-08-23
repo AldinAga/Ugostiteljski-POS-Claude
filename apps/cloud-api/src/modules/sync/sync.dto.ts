@@ -46,7 +46,9 @@ export class SyncEventDto {
    * and the Gateway's outbox worker retried forever. Rejecting it here turns that into
    * a clean 400 before `applyEvent` is ever reached.
    */
-  @ApiPropertyOptional({ description: 'ISO-8601 timestamp of when the event occurred on the Gateway' })
+  @ApiPropertyOptional({
+    description: 'ISO-8601 timestamp of when the event occurred on the Gateway',
+  })
   @IsOptional()
   @IsDateString()
   occurredAt?: string;

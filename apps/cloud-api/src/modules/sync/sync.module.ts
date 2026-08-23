@@ -1,12 +1,17 @@
 import { Module } from '@nestjs/common';
 import { SyncService } from './sync.service';
 import { SyncController } from './sync.controller';
+import { SyncDeviceAuthGuard } from './sync-device-auth.guard';
 import { OrdersModule } from '../orders/orders.module';
 import { PaymentsModule } from '../payments/payments.module';
+// DevicesModule (not a parallel credential store) is what makes /sync/events
+// authenticable by the delivering gateway's real device credential — see
+// SyncDeviceAuthGuard.
+import { DevicesModule } from '../devices/devices.module';
 
 @Module({
-  imports: [OrdersModule, PaymentsModule],
-  providers: [SyncService],
+  imports: [OrdersModule, PaymentsModule, DevicesModule],
+  providers: [SyncService, SyncDeviceAuthGuard],
   controllers: [SyncController],
   exports: [SyncService],
 })

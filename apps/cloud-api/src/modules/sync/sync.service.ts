@@ -1,4 +1,10 @@
-import { BadRequestException, Inject, Injectable, Logger } from '@nestjs/common';
+import {
+  BadRequestException,
+  ForbiddenException,
+  Inject,
+  Injectable,
+  Logger,
+} from '@nestjs/common';
 import * as schema from '../../database/schema';
 import { SyncEventDto } from './sync.dto';
 import { OrderService } from '../orders/order.service';
@@ -83,14 +89,41 @@ export class SyncService {
   constructor(
     @Inject('DRIZZLE_DB') private db: any,
     private readonly orderService: OrderService,
-    private readonly paymentService: PaymentService,
+    private readonly paymentService: PaymentService
   ) {}
 
-  async ingestEvent(tenantId: string | undefined, dto: SyncEventDto): Promise<SyncIngestResult> {
-    const effectiveTenantId = dto.tenantId ?? tenantId;
-    if (!effectiveTenantId) {
+  /**
+   * @param authenticatedTenantId tenant of the AUTHENTICATED device that delivered this
+   *   event (set by SyncDeviceAuthGuard from the `devices` row the `X-Device-ID` /
+   *   `X-Device-Credential` pair resolved to). This is the only source of tenancy for
+   *   an ingested event — it is never taken from the request body or the `x-tenant-id`
+   *   header, both of which are caller-controlled and used to be all that stood between
+   *   an anonymous POST and a real order + cash payment in another business's books.
+   */
+  async ingestEvent(
+    authenticatedTenantId: string | undefined,
+    dto: SyncEventDto
+  ): Promise<SyncIngestResult> {
+    if (!authenticatedTenantId) {
+      // Defence in depth: the controller only reaches here past SyncDeviceAuthGuard,
+      // which cannot succeed without a tenant-bearing device row. Fail closed anyway
+      // rather than fall back to a body/header-supplied tenant.
       throw new BadRequestException('SYNC_EVENT_MISSING_TENANT_ID');
     }
+
+    // A body tenantId that disagrees with the authenticated device is a hard rejection,
+    // NOT a silent override: a gateway legitimately paired to tenant A has no reason to
+    // ever emit an event labelled tenant B, so the disagreement is an attack signal
+    // (forged/replayed envelope) and must not be quietly normalised away. Thrown before
+    // applyEvent, so no business effect is applied.
+    if (dto.tenantId && dto.tenantId !== authenticatedTenantId) {
+      this.logger.warn(
+        `Rejected sync event ${dto.eventId}: body tenantId does not match the authenticated device's tenant`
+      );
+      throw new ForbiddenException('SYNC_EVENT_TENANT_MISMATCH');
+    }
+
+    const effectiveTenantId = authenticatedTenantId;
 
     // Business-effect application runs before the inbox dedup insert, and unconditionally on
     // every delivery (including replays) — for event types handled here, the effect itself is
@@ -184,7 +217,7 @@ export class SyncService {
       this.logger.error(
         `Failed to apply order.created.offline for clientOrderId=${clientOrderId}: ${
           error instanceof Error ? error.message : String(error)
-        }`,
+        }`
       );
       throw error;
     }
@@ -238,13 +271,13 @@ export class SyncService {
         // No expectedRevision: there is no meaningful cloud-side revision to optimistically
         // lock against when applying an offline-queued event — see the class doc.
         undefined,
-        tenantId,
+        tenantId
       );
     } catch (error) {
       this.logger.error(
         `Failed to apply order.item_added.offline for clientOrderId=${clientOrderId} clientItemId=${clientItemId}: ${
           error instanceof Error ? error.message : String(error)
-        }`,
+        }`
       );
       throw error;
     }
@@ -273,13 +306,13 @@ export class SyncService {
         payload.itemIds,
         payload.employeeId ?? undefined,
         undefined,
-        tenantId,
+        tenantId
       );
     } catch (error) {
       this.logger.error(
         `Failed to apply order.sent_to_kitchen.offline for clientOrderId=${clientOrderId}: ${
           error instanceof Error ? error.message : String(error)
-        }`,
+        }`
       );
       throw error;
     }
@@ -306,7 +339,10 @@ export class SyncService {
    * outbox worker until the order it depends on has landed, instead of being lost or silently
    * dropped.
    */
-  private async applyOrderPaymentRecordedOffline(tenantId: string, dto: SyncEventDto): Promise<void> {
+  private async applyOrderPaymentRecordedOffline(
+    tenantId: string,
+    dto: SyncEventDto
+  ): Promise<void> {
     const payload = dto.payload as unknown as OrderPaymentRecordedOfflinePayload;
     const clientOrderId = payload.clientOrderId ?? dto.aggregateId;
     const clientPaymentId = payload.clientPaymentId;
@@ -333,7 +369,7 @@ export class SyncService {
       this.logger.error(
         `Failed to apply order.payment_recorded.offline for clientOrderId=${clientOrderId} clientPaymentId=${clientPaymentId}: ${
           error instanceof Error ? error.message : String(error)
-        }`,
+        }`
       );
       throw error;
     }

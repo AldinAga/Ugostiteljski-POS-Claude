@@ -1,15 +1,50 @@
-import { Body, Controller, Headers, HttpCode, HttpStatus, Post } from '@nestjs/common';
-import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { Body, Controller, HttpCode, HttpStatus, Post, Req, UseGuards } from '@nestjs/common';
+import { ApiHeader, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { SyncService } from './sync.service';
 import { SyncEventDto } from './sync.dto';
 import { SkipAuth } from '../../common/guards/jwt-auth.decorator';
+import { SkipTenancy } from '../../common/guards/tenancy.decorator';
+import {
+  SYNC_DEVICE_CREDENTIAL_HEADER,
+  SYNC_DEVICE_ID_HEADER,
+  SyncDeviceAuthGuard,
+} from './sync-device-auth.guard';
 
 /**
  * Cloud-side endpoint the Site Gateway's outbox worker delivers to
- * (Phase 0 §24 Gateway -> Cloud sync). Same trust model as EntitlementController's
- * `GET /entitlements/current/:tenantId`: the Gateway does not hold a human JWT, so
- * this route is `@SkipAuth()`-marked pending the per-device credential work tracked
- * for Gateway<->Cloud auth (Phase 0 §34).
+ * (Phase 0 §24 Gateway -> Cloud sync).
+ *
+ * AUTHENTICATION: per-device credential, not a human JWT (the Gateway holds no
+ * JWT), so the route is `@SkipAuth()`/`@SkipTenancy()`-marked for the global
+ * JWT/tenancy guards and authenticated instead by SyncDeviceAuthGuard using the
+ * SAME credential mechanism as `POST /devices/:id/heartbeat` — `X-Device-ID` +
+ * `X-Device-Credential`, verified against `devices.credential_hash` with a
+ * timing-safe compare. This closes the Phase 0 §34 Gateway<->Cloud auth gap this
+ * comment used to describe as knowingly open.
+ *
+ * TENANT: derived exclusively from the AUTHENTICATED device row. The request body's
+ * `tenantId` and the `x-tenant-id` header are no longer trusted as a source; if
+ * either is present and disagrees with the device's tenant the request is rejected
+ * (403) rather than silently overridden — an event claiming another tenant is an
+ * attack signal, not a mistake to paper over.
+ *
+ * MIGRATION DECISION (deliberate, no bypass): enforcement is UNCONDITIONAL — there
+ * is no `SYNC_DEVICE_AUTH_ENFORCED`-style flag and no warn-only mode, in any
+ * environment. Rationale:
+ *   1. A warn-only mode is indistinguishable from the hole it replaces: an attacker
+ *      simply omits the credential exactly like an un-paired legacy gateway would,
+ *      so the "transitional" path is the whole vulnerability, preserved verbatim, on
+ *      an endpoint that creates real orders and records real cash payments.
+ *   2. Nothing is lost by breaking an un-paired gateway: its outbox is durable by
+ *      design (rows are never deleted, only retried with backoff), so events queue
+ *      locally and deliver once the operator pairs the device. The failure mode is a
+ *      stalled sync with a loud 401, not data loss.
+ *   3. The credential already exists on paired gateways — `DEVICE_ID` /
+ *      `DEVICE_CREDENTIAL` are existing site-gateway config consumed by
+ *      HeartbeatWorker. The only gateway this breaks is one that was never paired,
+ *      which is precisely the caller that must stop being trusted.
+ * Operator action for an un-paired gateway: redeem a pairing code
+ * (`POST /devices/pairing-codes/redeem`) and set `DEVICE_ID` + `DEVICE_CREDENTIAL`.
  */
 @ApiTags('sync')
 @Controller('sync')
@@ -18,10 +53,34 @@ export class SyncController {
 
   @Post('events')
   @SkipAuth()
+  @SkipTenancy()
+  @UseGuards(SyncDeviceAuthGuard)
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'Idempotently ingest one outbox event from a Site Gateway' })
-  @ApiResponse({ status: 200, description: 'Accepted (first delivery) or duplicate (replay, still 200)' })
-  async ingestEvent(@Body() dto: SyncEventDto, @Headers('x-tenant-id') tenantIdHeader?: string) {
-    return this.syncService.ingestEvent(tenantIdHeader, dto);
+  @ApiOperation({
+    summary:
+      'Idempotently ingest one outbox event from a Site Gateway (device-credential authenticated)',
+  })
+  @ApiHeader({ name: SYNC_DEVICE_ID_HEADER, required: true, description: 'Paired device id' })
+  @ApiHeader({
+    name: SYNC_DEVICE_CREDENTIAL_HEADER,
+    required: true,
+    description: 'Plaintext device credential issued at pairing-code redemption',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Accepted (first delivery) or duplicate (replay, still 200)',
+  })
+  @ApiResponse({
+    status: 401,
+    description: 'Missing/invalid device credential, or unknown/revoked device',
+  })
+  @ApiResponse({
+    status: 403,
+    description: "Event claims a tenant other than the authenticated device's",
+  })
+  async ingestEvent(@Body() dto: SyncEventDto, @Req() request: any) {
+    // request.tenantId is set by SyncDeviceAuthGuard from the authenticated device
+    // row — never from the body or the x-tenant-id header.
+    return this.syncService.ingestEvent(request.tenantId, dto);
   }
 }

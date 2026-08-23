@@ -15,12 +15,25 @@ import type { Logger } from '../core/logger.js';
  *   - `event_id` (== outbox.id, generated at write time) is sent as the idempotency key, so a
  *     retried delivery that the cloud already applied is a no-op there too (see cloud-api's
  *     `sync` module), not a duplicate.
+ *
+ * AUTHENTICATION: every delivery carries this gateway's own device credential
+ * (`X-Device-ID` + `X-Device-Credential`) — the same credential HeartbeatWorker sends to
+ * `POST /devices/:id/heartbeat`, issued once at pairing-code redemption and held in config
+ * as DEVICE_ID/DEVICE_CREDENTIAL. cloud-api's `POST /sync/events` derives the tenant events
+ * are applied under from that authenticated device (SyncDeviceAuthGuard) and rejects an
+ * uncredentialed delivery with 401 before any effect is applied, so an un-paired gateway
+ * cannot sync at all. The credential is only ever put in a request header — never logged,
+ * never written to the outbox row, never included in an error message.
  */
 
 export interface OutboxWorkerConfig {
   syncEndpointUrl: string;
   gatewayId?: string;
   tenantId?: string;
+  /** Paired device id (config DEVICE_ID). Required by cloud-api's /sync/events. */
+  deviceId?: string;
+  /** Plaintext device credential (config DEVICE_CREDENTIAL). Never logged. */
+  deviceCredential?: string;
   pollIntervalMs?: number;
   batchSize?: number;
   maxRetryCount?: number;
@@ -62,12 +75,14 @@ export class OutboxWorker {
   private running = false;
   private intervalId: NodeJS.Timeout | null = null;
   private polling = false;
+  /** So the "not paired" error below is loud but logged once per process, not once per row. */
+  private warnedMissingCredential = false;
 
   constructor(
     db: Database.Database,
     logger: Logger,
     config: OutboxWorkerConfig,
-    fetchFn: FetchLike = fetch,
+    fetchFn: FetchLike = fetch
   ) {
     this.db = db;
     this.logger = logger;
@@ -76,6 +91,8 @@ export class OutboxWorker {
       syncEndpointUrl: config.syncEndpointUrl,
       gatewayId: config.gatewayId ?? 'unknown',
       tenantId: config.tenantId ?? '',
+      deviceId: config.deviceId ?? '',
+      deviceCredential: config.deviceCredential ?? '',
       pollIntervalMs: config.pollIntervalMs ?? DEFAULTS.pollIntervalMs,
       batchSize: config.batchSize ?? DEFAULTS.batchSize,
       maxRetryCount: config.maxRetryCount ?? DEFAULTS.maxRetryCount,
@@ -136,7 +153,7 @@ export class OutboxWorker {
             AND (next_attempt_at IS NULL OR next_attempt_at <= ?)
           ORDER BY created_at ASC
           LIMIT ?
-        `,
+        `
         )
         .all(this.cfg.maxRetryCount, nowIso, this.cfg.batchSize) as OutboxRow[];
     } catch (error) {
@@ -149,14 +166,32 @@ export class OutboxWorker {
     }
   }
 
+  private hasDeviceCredential(): boolean {
+    return this.cfg.deviceId.length > 0 && this.cfg.deviceCredential.length > 0;
+  }
+
   private async deliverMessage(message: OutboxRow): Promise<void> {
     this.logger.debug(
       { messageId: message.id, eventType: message.event_type },
-      'Delivering outbox message',
+      'Delivering outbox message'
     );
 
     const nowIso = new Date().toISOString();
     this.db.prepare('UPDATE outbox SET last_attempt_at = ? WHERE id = ?').run(nowIso, message.id);
+
+    if (!this.hasDeviceCredential() && !this.warnedMissingCredential) {
+      // Loud, once: cloud-api rejects uncredentialed /sync/events with 401 (no
+      // warn-only/transitional mode exists there, by design — see SyncController).
+      // The attempt is still made rather than skipped, so the failure shows up as a
+      // real HTTP rejection in last_error instead of a silent local no-op; nothing is
+      // lost either way because failed rows are retained, never deleted.
+      this.warnedMissingCredential = true;
+      this.logger.error(
+        { endpoint: this.cfg.syncEndpointUrl },
+        'Gateway has no DEVICE_ID/DEVICE_CREDENTIAL configured — cloud-api will reject every ' +
+          'outbox delivery with 401 until this device is paired (POST /devices/pairing-codes/redeem)'
+      );
+    }
 
     try {
       const payload = JSON.parse(message.payload);
@@ -179,6 +214,14 @@ export class OutboxWorker {
           'X-Idempotency-Key': message.id,
           'X-Gateway-ID': this.cfg.gatewayId,
           ...(this.cfg.tenantId ? { 'X-Tenant-ID': this.cfg.tenantId } : {}),
+          // Device credential — what actually authenticates this delivery and
+          // determines the tenant the event is applied under on the cloud side.
+          ...(this.hasDeviceCredential()
+            ? {
+                'X-Device-ID': this.cfg.deviceId,
+                'X-Device-Credential': this.cfg.deviceCredential,
+              }
+            : {}),
         },
         body: JSON.stringify(envelope),
         signal: AbortSignal.timeout(this.cfg.requestTimeoutMs),
@@ -195,7 +238,7 @@ export class OutboxWorker {
       const result = this.db
         .prepare(
           `UPDATE outbox SET processed_at = ?, last_error = NULL
-           WHERE id = ? AND processed_at IS NULL`,
+           WHERE id = ? AND processed_at IS NULL`
         )
         .run(nowIso, message.id);
 
@@ -204,20 +247,20 @@ export class OutboxWorker {
       } else {
         this.logger.debug(
           { messageId: message.id },
-          'Outbox message already marked delivered (race-safe no-op)',
+          'Outbox message already marked delivered (race-safe no-op)'
         );
       }
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : 'Unknown error';
       this.logger.warn(
         { err: error, messageId: message.id },
-        'Failed to deliver outbox message; will retry with backoff',
+        'Failed to deliver outbox message; will retry with backoff'
       );
 
       const nextRetryCount = message.retry_count + 1;
       const backoffMs = Math.min(
         this.cfg.retryBaseMs * 2 ** message.retry_count,
-        this.cfg.retryMaxMs,
+        this.cfg.retryMaxMs
       );
       const nextAttemptAt = new Date(Date.now() + backoffMs).toISOString();
 
@@ -230,14 +273,14 @@ export class OutboxWorker {
            SET retry_count = ?,
                last_error = ?,
                next_attempt_at = ?
-           WHERE id = ? AND processed_at IS NULL`,
+           WHERE id = ? AND processed_at IS NULL`
         )
         .run(nextRetryCount, errorMessage, nextAttemptAt, message.id);
 
       if (nextRetryCount >= this.cfg.maxRetryCount) {
         this.logger.error(
           { messageId: message.id, retryCount: nextRetryCount },
-          'Outbox message exhausted retry budget; held for manual review (not deleted)',
+          'Outbox message exhausted retry budget; held for manual review (not deleted)'
         );
       }
     }

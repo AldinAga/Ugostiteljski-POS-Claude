@@ -56,7 +56,7 @@ async function bootstrap() {
         revision: initialResult.snapshot.revision,
         modules: initialResult.snapshot.features,
       },
-      'Entitlement snapshot loaded',
+      'Entitlement snapshot loaded'
     );
   }
 
@@ -85,7 +85,7 @@ async function bootstrap() {
     entitlementCache,
     hardLockManager,
     devicePairing,
-    moduleAccess,
+    moduleAccess
   );
 
   registerPrintRoutes(gateway, printQueue, logger);
@@ -99,6 +99,12 @@ async function bootstrap() {
     syncEndpointUrl: config.syncEndpointUrl,
     gatewayId: config.SITE_ID ?? config.DEVICE_ID ?? 'unknown',
     tenantId: config.TENANT_ID,
+    // Authenticates every /sync/events delivery (cloud-api SyncDeviceAuthGuard), and is
+    // what the cloud derives the event's tenant from. Same pairing-issued credential the
+    // HeartbeatWorker below uses — unset until the device is paired, in which case the
+    // worker logs a loud error and the cloud rejects deliveries with 401.
+    deviceId: config.DEVICE_ID,
+    deviceCredential: config.DEVICE_CREDENTIAL,
     pollIntervalMs: config.SYNC_POLL_INTERVAL_MS,
     batchSize: config.SYNC_BATCH_SIZE,
     maxRetryCount: config.SYNC_MAX_RETRY_COUNT,
@@ -136,7 +142,7 @@ async function bootstrap() {
     heartbeatWorker.start();
   } else {
     logger.warn(
-      'Heartbeat worker not started: DEVICE_ID/DEVICE_CREDENTIAL not configured (device not yet paired)',
+      'Heartbeat worker not started: DEVICE_ID/DEVICE_CREDENTIAL not configured (device not yet paired)'
     );
   }
 
@@ -154,7 +160,7 @@ async function bootstrap() {
             revision: result.snapshot.revision,
             isFresh: result.isFresh,
           },
-          'Entitlement refreshed',
+          'Entitlement refreshed'
         );
         await hardLockManager.forceRefresh();
       }
