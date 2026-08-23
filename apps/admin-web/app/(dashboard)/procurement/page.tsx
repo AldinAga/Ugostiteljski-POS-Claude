@@ -112,7 +112,7 @@ export default function ProcurementPage() {
       order.lines.map((line) => [line.id, Number(line.quantity) - Number(line.receivedQuantity || 0)]),
     );
     try {
-      await receivePo.mutateAsync({ id: orderId, data: { warehouseId, receivedByLine } });
+      await receivePo.mutateAsync({ id: orderId, tenantId, data: { warehouseId, receivedByLine } });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Prijem nije uspio.');
     }
@@ -256,7 +256,7 @@ export default function ProcurementPage() {
                       <td>{(order.totalMinor / 100).toFixed(2)}</td>
                       <td className="space-x-2 text-right">
                         {canSubmitPo && order.status === 'draft' && (
-                          <button type="button" className="text-primary-600" onClick={() => submitPo.mutate({ id: order.id })}>
+                          <button type="button" className="text-primary-600" onClick={() => submitPo.mutate({ id: order.id, tenantId })}>
                             Pošalji
                           </button>
                         )}
@@ -266,7 +266,7 @@ export default function ProcurementPage() {
                           </button>
                         )}
                         {canCancelPo && !['received', 'cancelled'].includes(order.status) && (
-                          <button type="button" className="text-red-600" onClick={() => cancelPo.mutate(order.id)}>
+                          <button type="button" className="text-red-600" onClick={() => cancelPo.mutate({ id: order.id, tenantId })}>
                             Otkaži
                           </button>
                         )}

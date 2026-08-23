@@ -17,7 +17,6 @@ import type {
   InventoryMovement,
   PurchaseOrder,
   CreatePurchaseOrderDto,
-  SubmitPurchaseOrderDto,
   ReceivePurchaseOrderDto,
   StockReceipt,
   CreateStockReceiptDto,
@@ -121,7 +120,8 @@ export function useUpdateUnitOfMeasure() {
   return useMutation({
     mutationFn: ({ id, tenantId, data }: { id: string; tenantId?: string; data: UpdateUnitOfMeasureDto }) => {
       const qs = tenantId ? `?tenantId=${encodeURIComponent(tenantId)}` : '';
-      return apiClient.put<UnitOfMeasure>(`/inventory/units-of-measure/${id}${qs}`, data);
+      // PATCH, not PUT — InventoryController declares @Patch('units-of-measure/:id').
+      return apiClient.patch<UnitOfMeasure>(`/inventory/units-of-measure/${id}${qs}`, data);
     },
     onSuccess: () => invalidateInventory(queryClient),
   });
@@ -160,7 +160,8 @@ export function useUpdateWarehouse() {
   return useMutation({
     mutationFn: ({ id, tenantId, data }: { id: string; tenantId?: string; data: UpdateWarehouseDto }) => {
       const qs = tenantId ? `?tenantId=${encodeURIComponent(tenantId)}` : '';
-      return apiClient.put<Warehouse>(`/inventory/warehouses/${id}${qs}`, data);
+      // PATCH, not PUT — InventoryController declares @Patch('warehouses/:id').
+      return apiClient.patch<Warehouse>(`/inventory/warehouses/${id}${qs}`, data);
     },
     onSuccess: () => invalidateInventory(queryClient),
   });
@@ -188,7 +189,8 @@ export function useUpdateSupplier() {
   return useMutation({
     mutationFn: ({ id, tenantId, data }: { id: string; tenantId?: string; data: UpdateSupplierDto }) => {
       const qs = tenantId ? `?tenantId=${encodeURIComponent(tenantId)}` : '';
-      return apiClient.put<Supplier>(`/inventory/suppliers/${id}${qs}`, data);
+      // PATCH, not PUT — InventoryController declares @Patch('suppliers/:id').
+      return apiClient.patch<Supplier>(`/inventory/suppliers/${id}${qs}`, data);
     },
     onSuccess: () => invalidateInventory(queryClient),
   });
@@ -240,25 +242,32 @@ export function useUpdateInventoryProduct() {
   return useMutation({
     mutationFn: ({ id, tenantId, data }: { id: string; tenantId?: string; data: UpdateInventoryProductDto }) => {
       const qs = tenantId ? `?tenantId=${encodeURIComponent(tenantId)}` : '';
-      return apiClient.put<InventoryProduct>(`/inventory/products/${id}${qs}`, data);
+      // PATCH, not PUT — InventoryController declares @Patch('products/:id').
+      return apiClient.patch<InventoryProduct>(`/inventory/products/${id}${qs}`, data);
     },
     onSuccess: () => invalidateInventory(queryClient),
   });
 }
 
-export function useInventoryLevels(tenantId: string, warehouseId: string, options?: { enabled?: boolean }) {
-  return useApiQuery<InventoryLevel[]>(
-    ['inventory', 'levels', tenantId, warehouseId],
-    `/inventory/levels?tenantId=${encodeURIComponent(tenantId)}&warehouseId=${encodeURIComponent(warehouseId)}`,
-    { enabled: (options?.enabled ?? true) && Boolean(tenantId) && Boolean(warehouseId) },
-  );
-}
+// NOTE: there is deliberately no `useInventoryLevels` hook. cloud-api's
+// InventoryController exposes no GET /inventory/levels route — on-hand
+// quantities are only reachable through GET /inventory/reorder-report
+// (useReorderReport) and the `levels` relation embedded in a product.
 
+// POST /inventory/products/:id/opening-balance — the controller reads the
+// tenant from the `tenantId` QUERY param (@Query('tenantId')), not the body.
 export function useSetOpeningBalance() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ inventoryProductId, data }: { inventoryProductId: string; data: SetOpeningBalanceDto }) =>
-      apiClient.post<InventoryLevel>(`/inventory/products/${inventoryProductId}/opening-balance`, data),
+    mutationFn: ({
+      inventoryProductId,
+      tenantId,
+      data,
+    }: { inventoryProductId: string; tenantId: string; data: SetOpeningBalanceDto }) =>
+      apiClient.post<InventoryLevel>(
+        `/inventory/products/${inventoryProductId}/opening-balance?tenantId=${encodeURIComponent(tenantId)}`,
+        data,
+      ),
     onSuccess: () => invalidateInventory(queryClient),
   });
 }
@@ -290,11 +299,16 @@ export function useRecordTransfer() {
   });
 }
 
+// PUT /inventory/products/:id/ingredients — tenant comes from the `tenantId`
+// QUERY param; the body carries only `{ ingredients }`.
 export function useUpsertProductIngredients() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ productId, data }: { productId: string; data: UpsertProductIngredientsDto }) =>
-      apiClient.put(`/inventory/products/${productId}/ingredients`, data),
+    mutationFn: ({ productId, tenantId, data }: { productId: string; tenantId: string; data: UpsertProductIngredientsDto }) =>
+      apiClient.put(
+        `/inventory/products/${productId}/ingredients?tenantId=${encodeURIComponent(tenantId)}`,
+        data,
+      ),
     onSuccess: () => invalidateInventory(queryClient),
   });
 }
@@ -309,6 +323,12 @@ export function useInventoryMovements(
   if (params?.warehouseId) searchParams.append('warehouseId', params.warehouseId);
   if (params?.type) searchParams.append('type', params.type);
 
+  // KNOWN CROSS-APP DEFECT (cloud-api, not fixable from admin-web): the listing
+  // handler in InventoryController is annotated `@Post('movements')` even though
+  // it takes only @Query params and is documented as "List inventory movements".
+  // This hook keeps the semantically correct GET; it will start working the
+  // moment that decorator is corrected to @Get. Do not "fix" this by switching
+  // the client to POST — the server annotation is the bug.
   return useApiQuery<InventoryMovement[]>(
     ['inventory', 'movements', tenantId, JSON.stringify(params ?? {})],
     `/inventory/movements?${searchParams.toString()}`,
@@ -349,19 +369,28 @@ export function useCreatePurchaseOrder() {
   });
 }
 
+/**
+ * The purchase-order state machine cloud-api actually exposes is:
+ *   PATCH /inventory/purchase-orders/:id/submit   (procurement.po.submit)
+ *   PATCH /inventory/purchase-orders/:id/receive  (procurement.goods_receipt.post)
+ *   PATCH /inventory/purchase-orders/:id/cancel   (procurement.po.cancel)
+ * All three are @Patch (not @Post) and all three read the tenant from the
+ * `tenantId` QUERY param — the service filters on it, so omitting it makes the
+ * UPDATE match zero rows and the route answers 404.
+ *
+ * There is no `/confirm` route: the `confirmed` status is only reachable via the
+ * generic PATCH /inventory/purchase-orders/:id body (`{ status }`), so no
+ * dedicated confirm hook exists here.
+ */
 export function useSubmitPurchaseOrder() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, data }: { id: string; data?: SubmitPurchaseOrderDto }) =>
-      apiClient.post<PurchaseOrder>(`/inventory/purchase-orders/${id}/submit`, data ?? {}),
-    onSuccess: () => invalidateInventory(queryClient),
-  });
-}
-
-export function useConfirmPurchaseOrder() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (id: string) => apiClient.post<PurchaseOrder>(`/inventory/purchase-orders/${id}/confirm`, {}),
+    // The submit route takes no @Body — only :id and ?tenantId.
+    mutationFn: ({ id, tenantId }: { id: string; tenantId: string }) =>
+      apiClient.patch<PurchaseOrder>(
+        `/inventory/purchase-orders/${id}/submit?tenantId=${encodeURIComponent(tenantId)}`,
+        {},
+      ),
     onSuccess: () => invalidateInventory(queryClient),
   });
 }
@@ -369,8 +398,11 @@ export function useConfirmPurchaseOrder() {
 export function useReceivePurchaseOrder() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, data }: { id: string; data: ReceivePurchaseOrderDto }) =>
-      apiClient.post<PurchaseOrder>(`/inventory/purchase-orders/${id}/receive`, data),
+    mutationFn: ({ id, tenantId, data }: { id: string; tenantId: string; data: ReceivePurchaseOrderDto }) =>
+      apiClient.patch<PurchaseOrder>(
+        `/inventory/purchase-orders/${id}/receive?tenantId=${encodeURIComponent(tenantId)}`,
+        data,
+      ),
     onSuccess: () => invalidateInventory(queryClient),
   });
 }
@@ -378,7 +410,11 @@ export function useReceivePurchaseOrder() {
 export function useCancelPurchaseOrder() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (id: string) => apiClient.post<PurchaseOrder>(`/inventory/purchase-orders/${id}/cancel`, {}),
+    mutationFn: ({ id, tenantId }: { id: string; tenantId: string }) =>
+      apiClient.patch<PurchaseOrder>(
+        `/inventory/purchase-orders/${id}/cancel?tenantId=${encodeURIComponent(tenantId)}`,
+        {},
+      ),
     onSuccess: () => invalidateInventory(queryClient),
   });
 }
@@ -407,10 +443,15 @@ export function useCreateStockReceipt() {
   });
 }
 
+// PATCH (not POST) /inventory/stock-receipts/:id/post?tenantId=…
 export function usePostStockReceipt() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (id: string) => apiClient.post<StockReceipt>(`/inventory/stock-receipts/${id}/post`, {}),
+    mutationFn: ({ id, tenantId }: { id: string; tenantId: string }) =>
+      apiClient.patch<StockReceipt>(
+        `/inventory/stock-receipts/${id}/post?tenantId=${encodeURIComponent(tenantId)}`,
+        {},
+      ),
     onSuccess: () => invalidateInventory(queryClient),
   });
 }
@@ -440,27 +481,42 @@ export function useCreateStockCount() {
   });
 }
 
+// The route is PATCH `stock-counts/:id/set-line` — there is no `/lines`
+// collection route on InventoryController.
 export function useSetStockCountLine() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, data }: { id: string; data: SetStockCountLineDto }) =>
-      apiClient.post<StockCountLine>(`/inventory/stock-counts/${id}/lines`, data),
+    mutationFn: ({ id, tenantId, data }: { id: string; tenantId: string; data: SetStockCountLineDto }) =>
+      apiClient.patch<StockCountLine>(
+        `/inventory/stock-counts/${id}/set-line?tenantId=${encodeURIComponent(tenantId)}`,
+        data,
+      ),
     onSuccess: () => invalidateInventory(queryClient),
   });
 }
 
+// PATCH (not POST) /inventory/stock-counts/:id/complete?tenantId=…
 export function useCompleteStockCount() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (id: string) => apiClient.post<StockCount>(`/inventory/stock-counts/${id}/complete`, {}),
+    mutationFn: ({ id, tenantId }: { id: string; tenantId: string }) =>
+      apiClient.patch<StockCount>(
+        `/inventory/stock-counts/${id}/complete?tenantId=${encodeURIComponent(tenantId)}`,
+        {},
+      ),
     onSuccess: () => invalidateInventory(queryClient),
   });
 }
 
+// PATCH (not POST) /inventory/stock-counts/:id/post?tenantId=…
 export function usePostStockCount() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (id: string) => apiClient.post<StockCount>(`/inventory/stock-counts/${id}/post`, {}),
+    mutationFn: ({ id, tenantId }: { id: string; tenantId: string }) =>
+      apiClient.patch<StockCount>(
+        `/inventory/stock-counts/${id}/post?tenantId=${encodeURIComponent(tenantId)}`,
+        {},
+      ),
     onSuccess: () => invalidateInventory(queryClient),
   });
 }
