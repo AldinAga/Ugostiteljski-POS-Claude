@@ -17,9 +17,7 @@ export function checkEntitlements(
   module: string,
   feature: string
 ): boolean {
-  const entitlement = entitlements.find(
-    (e) => e.module === module && e.feature === feature
-  );
+  const entitlement = entitlements.find((e) => e.module === module && e.feature === feature);
   return entitlement?.enabled ?? false;
 }
 
@@ -28,8 +26,6 @@ export function getEntitlementLimit(
   module: string,
   feature: string
 ): number | undefined {
-  const entitlement = entitlements.find(
-    (e) => e.module === module && e.feature === feature
-  );
+  const entitlement = entitlements.find((e) => e.module === module && e.feature === feature);
   return entitlement?.limit;
 }

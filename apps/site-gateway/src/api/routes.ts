@@ -14,13 +14,12 @@ export function registerApiRoutes(
   entitlementCache: EntitlementCacheService,
   hardLockManager: HardLockManager,
   devicePairing: DevicePairingService,
-  moduleAccess?: ModuleAccessResolver,
+  moduleAccess?: ModuleAccessResolver
 ): void {
   // Device identity (legacy single-row helpers)
   gateway.get('/api/device', async (_request, reply) => {
     const device = db.prepare('SELECT * FROM device LIMIT 1').get() as
-      | Record<string, unknown>
-      | undefined;
+      Record<string, unknown> | undefined;
 
     if (!device) {
       return reply.status(404).send({ error: 'Device not configured' });
@@ -46,7 +45,7 @@ export function registerApiRoutes(
        ON CONFLICT(id) DO UPDATE SET
          site_id = excluded.site_id,
          name = excluded.name,
-         updated_at = datetime('now')`,
+         updated_at = datetime('now')`
     ).run(id, siteId, name || null);
 
     logger.info({ deviceId: id, siteId }, 'Device registered');
@@ -58,8 +57,7 @@ export function registerApiRoutes(
   gateway.get('/api/config/:key', async (request, reply) => {
     const { key } = request.params as { key: string };
     const config = db.prepare('SELECT * FROM local_config WHERE key = ?').get(key) as
-      | { value: string }
-      | undefined;
+      { value: string } | undefined;
 
     if (!config) {
       return reply.status(404).send({ error: 'Config not found' });
@@ -81,7 +79,7 @@ export function registerApiRoutes(
        VALUES (?, ?)
        ON CONFLICT(key) DO UPDATE SET
          value = excluded.value,
-         updated_at = datetime('now')`,
+         updated_at = datetime('now')`
     ).run(key, JSON.stringify(value));
 
     return reply.send({ key, value });
@@ -182,7 +180,12 @@ export function registerApiRoutes(
         tenantId: (request.headers['x-tenant-id'] as string) ?? '',
         moduleKey: params.moduleId,
       });
-      return reply.send({ moduleId: params.moduleId, enabled: access.enabled, reason: access.reason, config: access.config });
+      return reply.send({
+        moduleId: params.moduleId,
+        enabled: access.enabled,
+        reason: access.reason,
+        config: access.config,
+      });
     }
     const enabled = entitlementCache.isModuleEnabled(params.moduleId);
     return reply.send({ moduleId: params.moduleId, enabled });

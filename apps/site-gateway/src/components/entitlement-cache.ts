@@ -69,7 +69,7 @@ export function canonicalize(value: unknown): string {
   }
   const keys = Object.keys(value as Record<string, unknown>).sort();
   const pairs = keys.map(
-    (k) => JSON.stringify(k) + ':' + canonicalize((value as Record<string, unknown>)[k]),
+    (k) => JSON.stringify(k) + ':' + canonicalize((value as Record<string, unknown>)[k])
   );
   return '{' + pairs.join(',') + '}';
 }
@@ -85,7 +85,7 @@ export function computeSnapshotHash(payload: EntitlementPayload): string {
 export function verifyEd25519Signature(
   publicKeyInput: string,
   data: string,
-  signatureBase64: string,
+  signatureBase64: string
 ): boolean {
   if (!publicKeyInput || !signatureBase64) return false;
   try {
@@ -149,7 +149,7 @@ export class EntitlementCacheService {
       .prepare(
         `INSERT INTO local_config (key, value, updated_at)
          VALUES (?, ?, datetime('now'))
-         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = datetime('now')`,
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = datetime('now')`
       )
       .run(key, value);
   }
@@ -175,7 +175,7 @@ export class EntitlementCacheService {
     if (local + 60 * 60 * 1000 < trusted) {
       this.logger.warn(
         { local: new Date(local).toISOString(), trusted: this.lastTrustedCentralTime },
-        'Clock rollback suspected; using last trusted central time',
+        'Clock rollback suspected; using last trusted central time'
       );
       return new Date(trusted);
     }
@@ -332,7 +332,7 @@ export class EntitlementCacheService {
            expires_at = excluded.expires_at,
            revoked_at = NULL,
            fetched_at = excluded.fetched_at,
-           last_refresh_error = NULL`,
+           last_refresh_error = NULL`
       )
       .run(
         payload.tenant_id,
@@ -342,7 +342,7 @@ export class EntitlementCacheService {
         signed.issuerKeyId || payload.key_id,
         issuedAt,
         expiresAt,
-        now,
+        now
       );
 
     if (typeof payload.revision === 'number' && payload.revision > this.lastActivatedRevision) {
@@ -352,7 +352,7 @@ export class EntitlementCacheService {
 
     this.logger.info(
       { tenantId: payload.tenant_id, snapshotHash, revision: payload.revision },
-      'Entitlement snapshot cached',
+      'Entitlement snapshot cached'
     );
   }
 
@@ -362,7 +362,7 @@ export class EntitlementCacheService {
         `SELECT snapshot_hash FROM entitlement_cache
          WHERE tenant_id = ?
          ORDER BY fetched_at DESC
-         LIMIT 1`,
+         LIMIT 1`
       )
       .get(tenantId) as { snapshot_hash: string } | undefined;
 
@@ -370,7 +370,7 @@ export class EntitlementCacheService {
       this.db
         .prepare(
           `UPDATE entitlement_cache SET last_refresh_error = ?
-           WHERE tenant_id = ? AND snapshot_hash = ?`,
+           WHERE tenant_id = ? AND snapshot_hash = ?`
         )
         .run(error, tenantId, existing.snapshot_hash);
     } else {
@@ -389,7 +389,7 @@ export class EntitlementCacheService {
       .prepare(
         `SELECT * FROM entitlement_cache
          WHERE tenant_id = ?
-         ORDER BY fetched_at DESC`,
+         ORDER BY fetched_at DESC`
       )
       .all(tenantId) as Array<{
       tenant_id: string;
@@ -463,7 +463,12 @@ export class EntitlementCacheService {
         if (cached.snapshot) {
           return { ...cached, error: cached.error ?? 'No snapshot from cloud (using cache)' };
         }
-        return { snapshot: null, snapshotHash: '', isFresh: false, error: 'No snapshot from cloud' };
+        return {
+          snapshot: null,
+          snapshotHash: '',
+          isFresh: false,
+          error: 'No snapshot from cloud',
+        };
       }
 
       const verification = this.verifySignature(signed);

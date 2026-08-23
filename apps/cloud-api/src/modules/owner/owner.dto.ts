@@ -51,7 +51,9 @@ export class OwnerRevenueQueryDto {
   @Matches(BUSINESS_DATE_RE, { message: 'to mora biti u formatu YYYY-MM-DD' })
   to?: string;
 
-  @ApiPropertyOptional({ description: 'ID lokacije (restorana). Ako izostavljen, agregira sve lokacije tenant-a.' })
+  @ApiPropertyOptional({
+    description: 'ID lokacije (restorana). Ako izostavljen, agregira sve lokacije tenant-a.',
+  })
   @IsOptional()
   @IsUUID()
   restaurantId?: string;

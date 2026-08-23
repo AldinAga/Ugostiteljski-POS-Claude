@@ -18,8 +18,8 @@ Accepted
 
 Two distinct concerns are frequently conflated in feature-gated SaaS systems and must be kept structurally separate here:
 
-- **Entitlement**: whether a tenant has commercial/contractual *right* to use a module (a plan/subscription question, owned by the Central Subscription Platform).
-- **Module access decision**: whether a given request, at a given moment, from a given user/device/location, is actually *allowed* to use that module right now — which folds entitlement together with platform safety blocks, tenant/location-level toggles, RBAC permissions, and device capability.
+- **Entitlement**: whether a tenant has commercial/contractual _right_ to use a module (a plan/subscription question, owned by the Central Subscription Platform).
+- **Module access decision**: whether a given request, at a given moment, from a given user/device/location, is actually _allowed_ to use that module right now — which folds entitlement together with platform safety blocks, tenant/location-level toggles, RBAC permissions, and device capability.
 
 Phase 0 §39 states this distinction directly:
 
@@ -34,7 +34,7 @@ Entitlement govori da li korisnik ima pravo na modul.
 Oba mogu blokirati funkciju, ali nisu isti sistem.
 ```
 
-`docs/architecture/entitlement-architecture.md` already documents the entitlement half of this system in detail: the signed entitlement payload shape, Ed25519 signing/verification by the Central Subscription Platform, key rotation, offline verification rules, clock-rollback protection, the `SubscriptionGuard` contract, and the `ModuleAccessResolver` contract stub. This ADR does not duplicate that document — it records the *boundary decision* (why these are two separate components with two separate contracts) and cross-references the detailed mechanics there and in Phase 1 §9/§56.
+`docs/architecture/entitlement-architecture.md` already documents the entitlement half of this system in detail: the signed entitlement payload shape, Ed25519 signing/verification by the Central Subscription Platform, key rotation, offline verification rules, clock-rollback protection, the `SubscriptionGuard` contract, and the `ModuleAccessResolver` contract stub. This ADR does not duplicate that document — it records the _boundary decision_ (why these are two separate components with two separate contracts) and cross-references the detailed mechanics there and in Phase 1 §9/§56.
 
 Phase 1 §9 ("ModuleAccessResolver") specifies it as the single authority for computing effective module state:
 
@@ -91,7 +91,7 @@ function resolveModuleAccess(context, moduleKey):
     return enabled()
 ```
 
-Note that `subscriptionGuard.inspect(...)` and `entitlementProjection.get(...)` appear as *inputs* to this algorithm — `ModuleAccessResolver` calls into `SubscriptionGuard`/the entitlement layer, it does not reimplement entitlement logic itself. This is the structural boundary this ADR records.
+Note that `subscriptionGuard.inspect(...)` and `entitlementProjection.get(...)` appear as _inputs_ to this algorithm — `ModuleAccessResolver` calls into `SubscriptionGuard`/the entitlement layer, it does not reimplement entitlement logic itself. This is the structural boundary this ADR records.
 
 ## Decision
 
@@ -162,10 +162,10 @@ Keeping them separate lets each evolve independently: `SubscriptionGuard`'s corr
 
 ### Mitigations
 
-| Concern | Mitigation |
-|---------|------------|
-| Enforcement points bypassing the resolver | Enforced via code review + the module Definition of Done (Phase 1 §54), which requires resolver integration for any new module |
-| Recursive dependency-graph evaluation cost (Phase 1 §56 notes this) | Registry and entitlement projection cached with controlled invalidation (Phase 1 §57 cache invalidation) |
+| Concern                                                             | Mitigation                                                                                                                     |
+| ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| Enforcement points bypassing the resolver                           | Enforced via code review + the module Definition of Done (Phase 1 §54), which requires resolver integration for any new module |
+| Recursive dependency-graph evaluation cost (Phase 1 §56 notes this) | Registry and entitlement projection cached with controlled invalidation (Phase 1 §57 cache invalidation)                       |
 
 ## Migration / Reversal Plan
 

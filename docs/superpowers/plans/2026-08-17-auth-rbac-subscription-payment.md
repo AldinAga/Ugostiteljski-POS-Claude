@@ -37,12 +37,14 @@ dependency), Jest (already configured), class-validator DTOs (existing pattern).
 ### Task 1: Extract `PasswordHasherService` and fix the PIN-verification bug
 
 **Files:**
+
 - Create: `apps/cloud-api/src/common/security/password-hasher.service.ts`
 - Create: `apps/cloud-api/src/common/security/password-hasher.service.spec.ts`
 - Modify: `apps/cloud-api/src/modules/auth/employee.service.ts`
 - Modify: `apps/cloud-api/src/modules/auth/auth.module.ts`
 
 **Interfaces:**
+
 - Produces: `PasswordHasherService.hash(plaintext: string): string`,
   `PasswordHasherService.verify(plaintext: string, stored: string): boolean` — used by
   Task 2/3 for password-based login.
@@ -143,6 +145,7 @@ Expected: PASS, all 5 tests.
 In `apps/cloud-api/src/modules/auth/employee.service.ts`:
 
 Change the constructor and imports:
+
 ```typescript
 import { Injectable, Inject } from '@nestjs/common';
 import * as schema from '../../database/schema';
@@ -159,6 +162,7 @@ export class EmployeeService {
 ```
 
 Change the `create` method's hash call:
+
 ```typescript
   async create(data: { tenantId: string; locationId?: string; email?: string; firstName: string; lastName: string; phone?: string; employeeCode: string; pin: string; userId?: string }) {
     const pinHash = this.passwordHasher.hash(data.pin);
@@ -166,6 +170,7 @@ Change the `create` method's hash call:
 
 Replace `verifyPin` (this is the bug fix — was comparing a fresh hash to the stored one,
 now correctly verifies against the stored hash):
+
 ```typescript
   async verifyPin(tenantId: string, employeeCode: string, pin: string): Promise<schema.Employee | null> {
     const employee = await this.findByCode(tenantId, employeeCode);
@@ -216,7 +221,7 @@ export class AuthModule {}
 Run: `cd apps/cloud-api && npx tsc --noEmit && npx jest common/security auth/employee`
 Expected: typecheck clean, all tests pass (including any pre-existing `employee.service`
 tests — if there's an existing spec file exercising `verifyPin`, its expectations should
-now reflect *correct* PIN verification; if it currently asserts the broken always-false
+now reflect _correct_ PIN verification; if it currently asserts the broken always-false
 behavior, that assertion needs updating to assert correct verification instead — check
 `apps/cloud-api/src/modules/auth/employee.service.spec.ts` if it exists).
 
@@ -232,6 +237,7 @@ git commit -m "fix(auth): extract PasswordHasherService, fix PIN verification bu
 ### Task 2: Add `password_hash` column and `AuthTokenService`
 
 **Files:**
+
 - Create: `apps/cloud-api/src/database/migrations/<next-numbered>_employees_password_hash.sql` (exact filename determined by `drizzle-kit generate` — see Step 1)
 - Modify: `apps/cloud-api/src/database/schema/index.ts`
 - Create: `apps/cloud-api/src/modules/auth/auth-token.service.ts`
@@ -240,6 +246,7 @@ git commit -m "fix(auth): extract PasswordHasherService, fix PIN verification bu
 - Modify: `apps/cloud-api/src/modules/auth/auth.module.ts`
 
 **Interfaces:**
+
 - Consumes: `PasswordHasherService` (Task 1).
 - Produces: `AuthTokenService.issueAccessToken(employeeId: string, tenantId: string): { token: string, expiresIn: number }`,
   `AuthTokenService.verifyAccessToken(token: string): { employeeId: string, tenantId: string } | null` —
@@ -300,7 +307,10 @@ describe('AuthTokenService', () => {
   it('returns null for an expired token', () => {
     const jwtService = new JwtService({ secret: 'test-secret-do-not-use-in-prod' });
     const shortLivedService = new AuthTokenService(jwtService);
-    const token = jwtService.sign({ employeeId: 'emp-1', tenantId: 'tenant-1' }, { expiresIn: '0s' });
+    const token = jwtService.sign(
+      { employeeId: 'emp-1', tenantId: 'tenant-1' },
+      { expiresIn: '0s' }
+    );
     // give the clock a moment to pass the 0s expiry
     return new Promise((resolve) => setTimeout(resolve, 50)).then(() => {
       expect(shortLivedService.verifyAccessToken(token)).toBeNull();
@@ -334,10 +344,9 @@ export class AuthTokenService {
 
   issueAccessToken(employeeId: string, tenantId: string): { token: string; expiresIn: number } {
     const expiresIn = Number(process.env.JWT_ACCESS_TTL_SECONDS ?? DEFAULT_ACCESS_TTL_SECONDS);
-    const token = this.jwtService.sign(
-      { employeeId, tenantId } satisfies AccessTokenPayload,
-      { expiresIn },
-    );
+    const token = this.jwtService.sign({ employeeId, tenantId } satisfies AccessTokenPayload, {
+      expiresIn,
+    });
     return { token, expiresIn };
   }
 
@@ -419,6 +428,7 @@ git commit -m "feat(auth): add password_hash column and AuthTokenService (JWT is
 ### Task 3: Wire real login, PIN-login token issuance, and `/auth/me`
 
 **Files:**
+
 - Modify: `apps/cloud-api/src/modules/auth/auth.controller.ts`
 - Modify: `apps/cloud-api/src/modules/auth/auth.dto.ts`
 - Modify: `apps/cloud-api/src/modules/auth/employee.controller.ts`
@@ -427,6 +437,7 @@ git commit -m "feat(auth): add password_hash column and AuthTokenService (JWT is
 - Create: `apps/cloud-api/src/modules/auth/employee.controller.e2e-spec.ts` (or extend an existing e2e spec file if `apps/cloud-api/test/` already has one for employees — check first)
 
 **Interfaces:**
+
 - Consumes: `PasswordHasherService` (Task 1), `AuthTokenService` (Task 2).
 - Produces: `POST /auth/login` and `POST /employees/verify-pin` both now return an
   `accessToken` — consumed by Task 4's `JwtAuthGuard` tests and any future client code.
@@ -485,12 +496,26 @@ import { AuthTokenService } from './auth-token.service';
 
 describe('AuthController.login', () => {
   it('returns an access token for valid credentials', async () => {
-    const employee = { id: 'emp-1', tenantId: 't-1', email: 'a@b.com', firstName: 'A', lastName: 'B' };
-    const employeeService = { verifyPassword: jest.fn().mockResolvedValue(employee) } as unknown as EmployeeService;
-    const tokenService = { issueAccessToken: jest.fn().mockReturnValue({ token: 'jwt-token', expiresIn: 900 }) } as unknown as AuthTokenService;
+    const employee = {
+      id: 'emp-1',
+      tenantId: 't-1',
+      email: 'a@b.com',
+      firstName: 'A',
+      lastName: 'B',
+    };
+    const employeeService = {
+      verifyPassword: jest.fn().mockResolvedValue(employee),
+    } as unknown as EmployeeService;
+    const tokenService = {
+      issueAccessToken: jest.fn().mockReturnValue({ token: 'jwt-token', expiresIn: 900 }),
+    } as unknown as AuthTokenService;
     const controller = new AuthController(employeeService, tokenService);
 
-    const result = await controller.login({ tenantId: 't-1', email: 'a@b.com', password: 'secret' });
+    const result = await controller.login({
+      tenantId: 't-1',
+      email: 'a@b.com',
+      password: 'secret',
+    });
 
     expect(employeeService.verifyPassword).toHaveBeenCalledWith('t-1', 'a@b.com', 'secret');
     expect(tokenService.issueAccessToken).toHaveBeenCalledWith('emp-1', 't-1');
@@ -502,12 +527,15 @@ describe('AuthController.login', () => {
   });
 
   it('throws 401 for invalid credentials', async () => {
-    const employeeService = { verifyPassword: jest.fn().mockResolvedValue(null) } as unknown as EmployeeService;
+    const employeeService = {
+      verifyPassword: jest.fn().mockResolvedValue(null),
+    } as unknown as EmployeeService;
     const tokenService = { issueAccessToken: jest.fn() } as unknown as AuthTokenService;
     const controller = new AuthController(employeeService, tokenService);
 
-    await expect(controller.login({ tenantId: 't-1', email: 'a@b.com', password: 'wrong' }))
-      .rejects.toThrow(UnauthorizedException);
+    await expect(
+      controller.login({ tenantId: 't-1', email: 'a@b.com', password: 'wrong' })
+    ).rejects.toThrow(UnauthorizedException);
   });
 });
 ```
@@ -523,7 +551,16 @@ Expected: FAIL — `AuthController` constructor doesn't accept these dependencie
 Replace `apps/cloud-api/src/modules/auth/auth.controller.ts` entirely:
 
 ```typescript
-import { Body, Controller, Get, HttpCode, HttpStatus, Post, Req, UnauthorizedException } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Post,
+  Req,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { ApiTags, ApiOperation } from '@nestjs/swagger';
 import { SkipTenancy } from '../../common/guards';
 import { SkipAuth } from '../../common/guards/jwt-auth.decorator';
@@ -539,7 +576,7 @@ export class AuthController {
   constructor(
     private readonly employeeService: EmployeeService,
     private readonly authTokenService: AuthTokenService,
-    private readonly rbacService: RbacService,
+    private readonly rbacService: RbacService
   ) {}
 
   @Post('register')
@@ -558,11 +595,18 @@ export class AuthController {
   @HttpCode(HttpStatus.OK)
   @SkipAuth()
   async login(@Body() body: LoginDto) {
-    const employee = await this.employeeService.verifyPassword(body.tenantId, body.email, body.password);
+    const employee = await this.employeeService.verifyPassword(
+      body.tenantId,
+      body.email,
+      body.password
+    );
     if (!employee) {
       throw new UnauthorizedException('Invalid email or password');
     }
-    const { token, expiresIn } = this.authTokenService.issueAccessToken(employee.id, employee.tenantId);
+    const { token, expiresIn } = this.authTokenService.issueAccessToken(
+      employee.id,
+      employee.tenantId
+    );
     return {
       accessToken: token,
       expiresIn,
@@ -579,7 +623,10 @@ export class AuthController {
   @ApiOperation({ summary: 'Current authenticated employee + effective permissions' })
   async me(@Req() request: any) {
     const employee = await this.employeeService.findById(request.employeeId);
-    const permissions = await this.rbacService.getEffectivePermissions(request.tenantId, request.employeeId);
+    const permissions = await this.rbacService.getEffectivePermissions(
+      request.tenantId,
+      request.employeeId
+    );
     return {
       id: employee.id,
       firstName: employee.firstName,
@@ -611,7 +658,7 @@ import { AuthTokenService } from './auth-token.service';
 export class EmployeeController {
   constructor(
     private readonly employeeService: EmployeeService,
-    private readonly authTokenService: AuthTokenService,
+    private readonly authTokenService: AuthTokenService
   ) {}
 
   // ... existing methods unchanged ...
@@ -620,11 +667,18 @@ export class EmployeeController {
   @ApiOperation({ summary: 'Verify employee PIN (POS login)' })
   @ApiResponse({ status: 200, description: 'PIN verification result' })
   async verifyPin(@Body() body: VerifyPinDto) {
-    const employee = await this.employeeService.verifyPin(body.tenantId, body.employeeCode, body.pin);
+    const employee = await this.employeeService.verifyPin(
+      body.tenantId,
+      body.employeeCode,
+      body.pin
+    );
     if (!employee) {
       return { verified: false };
     }
-    const { token, expiresIn } = this.authTokenService.issueAccessToken(employee.id, employee.tenantId);
+    const { token, expiresIn } = this.authTokenService.issueAccessToken(
+      employee.id,
+      employee.tenantId
+    );
     return { verified: true, employeeId: employee.id, accessToken: token, expiresIn };
   }
 }
@@ -649,6 +703,7 @@ git commit -m "feat(auth): wire real login (email+password) and PIN-verify token
 ### Task 4: `JwtAuthGuard`, `@SkipAuth()` decorator, global registration
 
 **Files:**
+
 - Create: `apps/cloud-api/src/common/guards/jwt-auth.guard.ts`
 - Create: `apps/cloud-api/src/common/guards/jwt-auth.decorator.ts`
 - Create: `apps/cloud-api/src/common/guards/jwt-auth.guard.spec.ts`
@@ -658,6 +713,7 @@ git commit -m "feat(auth): wire real login (email+password) and PIN-verify token
 - Modify: `apps/cloud-api/src/modules/health/health.controller.ts`
 
 **Interfaces:**
+
 - Consumes: `AuthTokenService` (Task 2).
 - Produces: sets `request.employeeId` — consumed by the already-existing `PermissionGuard`
   (no changes needed there, it already reads this exact field) and by Task 3's `/auth/me`.
@@ -768,7 +824,7 @@ import { AuthTokenService } from '../../modules/auth/auth-token.service';
 export class JwtAuthGuard implements CanActivate {
   constructor(
     private readonly reflector: Reflector,
-    private readonly authTokenService: AuthTokenService,
+    private readonly authTokenService: AuthTokenService
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
@@ -894,7 +950,7 @@ export async function loginTestEmployee(
   app: INestApplication,
   tenantId: string,
   employeeCode: string,
-  pin: string,
+  pin: string
 ): Promise<string> {
   const response = await request(app.getHttpServer())
     .post('/employees/verify-pin')
@@ -908,9 +964,8 @@ export async function loginTestEmployee(
 
 Update each existing e2e spec's `beforeAll`/`beforeEach` to seed a test employee (with a
 known PIN) via the existing test fixtures/seed pattern already used in that spec file, call
-`loginTestEmployee`, and attach `.set('Authorization', \`Bearer ${token}\`)` to every request
-in that file. This is mechanical, repeated per file — apply the same pattern to each
-`*.e2e-spec.ts` found, matching whatever tenant/employee seeding convention each file
+`loginTestEmployee`, and attach `.set('Authorization', \`Bearer ${token}\`)`to every request
+in that file. This is mechanical, repeated per file — apply the same pattern to each`*.e2e-spec.ts` found, matching whatever tenant/employee seeding convention each file
 already uses for its other test data.
 
 - [ ] **Step 11: Verify again**
@@ -930,6 +985,7 @@ git commit -m "feat(auth): add JwtAuthGuard, register globally, mark public rout
 ### Task 5: Apply RBAC (`@RequirePermission`) across all controllers + register `PermissionGuard` globally
 
 **Files:**
+
 - Modify: `apps/cloud-api/src/app.module.ts`
 - Modify: `apps/cloud-api/src/modules/catalog/catalog.controller.ts`
 - Modify: `apps/cloud-api/src/modules/orders/order.controller.ts`
@@ -988,16 +1044,16 @@ whatever pattern the rest of `seed.ts` uses for other entities.
 In `apps/cloud-api/src/modules/catalog/catalog.controller.ts`, add
 `import { RequirePermission } from '../../common/guards/permissions.decorator';` and decorate:
 
-| Route | Permission key |
-|---|---|
-| `POST tax-profiles` | `catalog.manage` |
-| `POST categories` | `catalog.manage` |
-| `POST products` | `catalog.manage` |
-| `PUT products/:id` | `catalog.manage` |
-| `POST products/:id/variants` | `catalog.manage` |
-| `POST modifier-groups` | `catalog.manage` |
+| Route                                        | Permission key   |
+| -------------------------------------------- | ---------------- |
+| `POST tax-profiles`                          | `catalog.manage` |
+| `POST categories`                            | `catalog.manage` |
+| `POST products`                              | `catalog.manage` |
+| `PUT products/:id`                           | `catalog.manage` |
+| `POST products/:id/variants`                 | `catalog.manage` |
+| `POST modifier-groups`                       | `catalog.manage` |
 | `POST products/:id/modifier-groups/:groupId` | `catalog.manage` |
-| `POST price-lists` | `catalog.manage` |
+| `POST price-lists`                           | `catalog.manage` |
 
 All `GET` routes in this controller stay unguarded (tenant-scoped read access, matching
 Master Spec §4's `catalog.view` being a lighter-weight permission most roles have — leaving
@@ -1016,16 +1072,16 @@ Example of the exact decorator placement (apply the same shape to each row above
 
 In `apps/cloud-api/src/modules/orders/order.controller.ts`:
 
-| Route | Permission key |
-|---|---|
-| `POST /orders` (create) | `orders.create` |
-| `POST :id/items` (addItem) | `orders.add_item` |
-| `POST :id/send-to-kitchen` | `orders.send` |
-| `PATCH :id/status` (changeStatus) | `orders.send` |
-| `PATCH :id/items/:itemId/void` | `orders.cancel_sent_item` |
-| `POST :id/cancel` | `orders.cancel_order` |
-| `POST :id/close` | `orders.send` |
-| `PATCH :id/tip` | `orders.add_item` |
+| Route                             | Permission key            |
+| --------------------------------- | ------------------------- |
+| `POST /orders` (create)           | `orders.create`           |
+| `POST :id/items` (addItem)        | `orders.add_item`         |
+| `POST :id/send-to-kitchen`        | `orders.send`             |
+| `PATCH :id/status` (changeStatus) | `orders.send`             |
+| `PATCH :id/items/:itemId/void`    | `orders.cancel_sent_item` |
+| `POST :id/cancel`                 | `orders.cancel_order`     |
+| `POST :id/close`                  | `orders.send`             |
+| `PATCH :id/tip`                   | `orders.add_item`         |
 
 `GET` routes (`list`, `findById`) stay unguarded.
 
@@ -1033,15 +1089,15 @@ In `apps/cloud-api/src/modules/orders/order.controller.ts`:
 
 In `apps/cloud-api/src/modules/payments/payment.controller.ts`:
 
-| Route | Permission key |
-|---|---|
-| `POST methods` | `settings.manage` |
-| `POST /` (capturePayment) | `payments.create` |
-| `POST cash-sessions` (open) | `cash_shifts.open` |
-| `POST cash-sessions/:id/close` | `cash_shifts.close` |
+| Route                              | Permission key                   |
+| ---------------------------------- | -------------------------------- |
+| `POST methods`                     | `settings.manage`                |
+| `POST /` (capturePayment)          | `payments.create`                |
+| `POST cash-sessions` (open)        | `cash_shifts.open`               |
+| `POST cash-sessions/:id/close`     | `cash_shifts.close`              |
 | `POST cash-sessions/:id/reconcile` | `cash_shifts.approve_difference` |
-| `POST cash-sessions/:id/movements` | `cash_shifts.cash_in` |
-| `POST discounts` (applyDiscount) | `orders.discount` |
+| `POST cash-sessions/:id/movements` | `cash_shifts.cash_in`            |
+| `POST discounts` (applyDiscount)   | `orders.discount`                |
 
 `GET` routes (`listMethods`, `listPayments`, `listCashSessions`, `listCashMovements`,
 `findPayment`) stay unguarded.
@@ -1050,11 +1106,11 @@ In `apps/cloud-api/src/modules/payments/payment.controller.ts`:
 
 In `apps/cloud-api/src/modules/kds/kds.controller.ts`:
 
-| Route | Permission key |
-|---|---|
-| `POST stations` | `kds.manage_station` |
-| `PATCH stations/:id` | `kds.manage_station` |
-| `PATCH items/:itemId/bump` | `kds.bump_ticket` |
+| Route                      | Permission key       |
+| -------------------------- | -------------------- |
+| `POST stations`            | `kds.manage_station` |
+| `PATCH stations/:id`       | `kds.manage_station` |
+| `PATCH items/:itemId/bump` | `kds.bump_ticket`    |
 
 `GET` routes (`stations`, `board`, `items`) stay unguarded.
 
@@ -1062,37 +1118,37 @@ In `apps/cloud-api/src/modules/kds/kds.controller.ts`:
 
 In `apps/cloud-api/src/modules/inventory/inventory.controller.ts`:
 
-| Route | Permission key |
-|---|---|
-| `POST units-of-measure` | `inventory.settings.manage` |
-| `PATCH units-of-measure/:id` | `inventory.settings.manage` |
-| `DELETE units-of-measure/:id` | `inventory.settings.manage` |
-| `POST warehouses` | `inventory.settings.manage` |
-| `PATCH warehouses/:id` | `inventory.settings.manage` |
-| `DELETE warehouses/:id` | `inventory.settings.manage` |
-| `POST suppliers` | `procurement.supplier.create` |
-| `PATCH suppliers/:id` | `procurement.supplier.update` |
-| `DELETE suppliers/:id` | `procurement.supplier.update` |
-| `POST products` | `inventory.item.create` |
-| `PATCH products/:id` | `inventory.item.update` |
-| `DELETE products/:id` | `inventory.item.deactivate` |
+| Route                               | Permission key                     |
+| ----------------------------------- | ---------------------------------- |
+| `POST units-of-measure`             | `inventory.settings.manage`        |
+| `PATCH units-of-measure/:id`        | `inventory.settings.manage`        |
+| `DELETE units-of-measure/:id`       | `inventory.settings.manage`        |
+| `POST warehouses`                   | `inventory.settings.manage`        |
+| `PATCH warehouses/:id`              | `inventory.settings.manage`        |
+| `DELETE warehouses/:id`             | `inventory.settings.manage`        |
+| `POST suppliers`                    | `procurement.supplier.create`      |
+| `PATCH suppliers/:id`               | `procurement.supplier.update`      |
+| `DELETE suppliers/:id`              | `procurement.supplier.update`      |
+| `POST products`                     | `inventory.item.create`            |
+| `PATCH products/:id`                | `inventory.item.update`            |
+| `DELETE products/:id`               | `inventory.item.deactivate`        |
 | `POST products/:id/opening-balance` | `inventory.opening_balance.create` |
-| `POST movements/adjustment` | `inventory.adjustment.create` |
-| `POST movements/wastage` | `inventory.adjustment.create` |
-| `POST movements/transfer` | `inventory.adjustment.create` |
-| `PUT products/:id/ingredients` | `inventory.item.update` |
-| `POST purchase-orders` | `procurement.po.create` |
-| `PATCH purchase-orders/:id` | `procurement.po.update_draft` |
-| `DELETE purchase-orders/:id` | `procurement.po.cancel` |
-| `PATCH purchase-orders/:id/submit` | `procurement.po.submit` |
-| `PATCH purchase-orders/:id/receive` | `procurement.goods_receipt.post` |
-| `PATCH purchase-orders/:id/cancel` | `procurement.po.cancel` |
-| `POST stock-receipts` | `procurement.goods_receipt.create` |
-| `PATCH stock-receipts/:id/post` | `procurement.goods_receipt.post` |
-| `POST stock-counts` | `inventory.adjustment.create` |
-| `PATCH stock-counts/:id/set-line` | `inventory.adjustment.create` |
-| `PATCH stock-counts/:id/complete` | `inventory.adjustment.create` |
-| `PATCH stock-counts/:id/post` | `inventory.adjustment.create` |
+| `POST movements/adjustment`         | `inventory.adjustment.create`      |
+| `POST movements/wastage`            | `inventory.adjustment.create`      |
+| `POST movements/transfer`           | `inventory.adjustment.create`      |
+| `PUT products/:id/ingredients`      | `inventory.item.update`            |
+| `POST purchase-orders`              | `procurement.po.create`            |
+| `PATCH purchase-orders/:id`         | `procurement.po.update_draft`      |
+| `DELETE purchase-orders/:id`        | `procurement.po.cancel`            |
+| `PATCH purchase-orders/:id/submit`  | `procurement.po.submit`            |
+| `PATCH purchase-orders/:id/receive` | `procurement.goods_receipt.post`   |
+| `PATCH purchase-orders/:id/cancel`  | `procurement.po.cancel`            |
+| `POST stock-receipts`               | `procurement.goods_receipt.create` |
+| `PATCH stock-receipts/:id/post`     | `procurement.goods_receipt.post`   |
+| `POST stock-counts`                 | `inventory.adjustment.create`      |
+| `PATCH stock-counts/:id/set-line`   | `inventory.adjustment.create`      |
+| `PATCH stock-counts/:id/complete`   | `inventory.adjustment.create`      |
+| `PATCH stock-counts/:id/post`       | `inventory.adjustment.create`      |
 
 `GET` routes stay unguarded.
 
@@ -1138,6 +1194,7 @@ git commit -m "feat(rbac): register PermissionGuard globally, apply @RequirePerm
 ### Task 6: Register `SubscriptionSnapshotGuard` globally
 
 **Files:**
+
 - Modify: `apps/cloud-api/src/app.module.ts`
 - Modify: `apps/cloud-api/src/modules/auth/auth.controller.ts` (mark `login`/`register` also skip-subscription — reuse `@SkipAuth()`)
 - Create/extend: an e2e spec asserting hard-lock behavior
@@ -1215,7 +1272,7 @@ approach for auth tokens.
 
 Add a test (in `subscription`'s own e2e spec, or a new
 `apps/cloud-api/src/modules/subscription/hard-lock.e2e-spec.ts` if none exists) that: seeds a
-tenant with an *expired* entitlement snapshot, makes an authenticated request to a non-skip
+tenant with an _expired_ entitlement snapshot, makes an authenticated request to a non-skip
 route (e.g. `GET /orders`), and asserts the response status is `402` with
 `code: 'subscription_expired'`. Then asserts `GET /health/live` and
 `GET /entitlements/current/:tenantId` still succeed for the same expired tenant.
@@ -1237,12 +1294,13 @@ git commit -m "feat(subscription): register SubscriptionSnapshotGuard globally w
 ### Task 7: Make `capturePayment` transactional
 
 **Files:**
+
 - Modify: `apps/cloud-api/src/modules/payments/payment.service.ts`
 - Modify/create: `apps/cloud-api/src/modules/payments/payment.service.spec.ts`
 
 **Interfaces:** No signature changes to any public method — `capturePayment`,
 `createCashMovement`, `applyPaidToOrder`, `ensureOrder`, `ensureCashSession` keep their
-existing call shapes for all *other* callers; they gain an optional trailing `db` parameter
+existing call shapes for all _other_ callers; they gain an optional trailing `db` parameter
 (defaulting to `this.db`) so `capturePayment` can thread a transaction handle through them.
 
 - [ ] **Step 1: Write the failing test proving the current bug**
@@ -1443,6 +1501,7 @@ git commit -m "fix(payments): wrap capturePayment in a single DB transaction (wa
 ### Task 8: Idempotency store + interceptor
 
 **Files:**
+
 - Modify: `apps/cloud-api/src/database/schema/index.ts`
 - Create: migration via `drizzle-kit generate`
 - Create: `apps/cloud-api/src/common/idempotency/idempotency.service.ts`
@@ -1459,18 +1518,27 @@ git commit -m "fix(payments): wrap capturePayment in a single DB transaction (wa
 In `apps/cloud-api/src/database/schema/index.ts`, add near the other operational tables:
 
 ```typescript
-export const idempotencyKeys = pgTable('idempotency_keys', {
-  id: uuid('id').primaryKey().defaultRandom(),
-  tenantId: uuid('tenant_id').notNull().references(() => tenants.id, { onDelete: 'cascade' }),
-  idempotencyKey: varchar('idempotency_key', { length: 255 }).notNull(),
-  commandType: varchar('command_type', { length: 100 }).notNull(),
-  requestHash: varchar('request_hash', { length: 64 }).notNull(),
-  responseStatus: integer('response_status'),
-  responseBody: jsonb('response_body'),
-  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
-}, (table) => ({
-  tenantKeyIdx: uniqueIndex('idempotency_keys_tenant_key_idx').on(table.tenantId, table.idempotencyKey),
-}));
+export const idempotencyKeys = pgTable(
+  'idempotency_keys',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    tenantId: uuid('tenant_id')
+      .notNull()
+      .references(() => tenants.id, { onDelete: 'cascade' }),
+    idempotencyKey: varchar('idempotency_key', { length: 255 }).notNull(),
+    commandType: varchar('command_type', { length: 100 }).notNull(),
+    requestHash: varchar('request_hash', { length: 64 }).notNull(),
+    responseStatus: integer('response_status'),
+    responseBody: jsonb('response_body'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    tenantKeyIdx: uniqueIndex('idempotency_keys_tenant_key_idx').on(
+      table.tenantId,
+      table.idempotencyKey
+    ),
+  })
+);
 ```
 
 (Match the exact import names for `integer`/`jsonb`/`uniqueIndex`/etc. already used
@@ -1489,9 +1557,15 @@ describe('IdempotencyService', () => {
   // PaymentService — this needs a real transactional test DB to prove
   // the unique-constraint-based dedup actually works.
 
-  it('returns null (proceed) on first use of a key', async () => { /* ... */ });
-  it('returns the cached response on a repeat request with the same hash', async () => { /* ... */ });
-  it('throws a conflict when the same key is reused with a different request hash', async () => { /* ... */ });
+  it('returns null (proceed) on first use of a key', async () => {
+    /* ... */
+  });
+  it('returns the cached response on a repeat request with the same hash', async () => {
+    /* ... */
+  });
+  it('throws a conflict when the same key is reused with a different request hash', async () => {
+    /* ... */
+  });
 });
 ```
 
@@ -1518,19 +1592,27 @@ export class IdempotencyService {
   constructor(@Inject('DRIZZLE_DB') private db: any) {}
 
   hashRequestBody(body: unknown): string {
-    return crypto.createHash('sha256').update(JSON.stringify(body ?? {})).digest('hex');
+    return crypto
+      .createHash('sha256')
+      .update(JSON.stringify(body ?? {}))
+      .digest('hex');
   }
 
   async checkAndReserve(
     tenantId: string,
     idempotencyKey: string,
     commandType: string,
-    requestHash: string,
+    requestHash: string
   ): Promise<IdempotencyCheckResult> {
     const [existing] = await this.db
       .select()
       .from(schema.idempotencyKeys)
-      .where(and(eq(schema.idempotencyKeys.tenantId, tenantId), eq(schema.idempotencyKeys.idempotencyKey, idempotencyKey)))
+      .where(
+        and(
+          eq(schema.idempotencyKeys.tenantId, tenantId),
+          eq(schema.idempotencyKeys.idempotencyKey, idempotencyKey)
+        )
+      )
       .limit(1);
 
     if (existing) {
@@ -1555,11 +1637,21 @@ export class IdempotencyService {
     return { cached: null };
   }
 
-  async storeResponse(tenantId: string, idempotencyKey: string, status: number, body: unknown): Promise<void> {
+  async storeResponse(
+    tenantId: string,
+    idempotencyKey: string,
+    status: number,
+    body: unknown
+  ): Promise<void> {
     await this.db
       .update(schema.idempotencyKeys)
       .set({ responseStatus: status, responseBody: body })
-      .where(and(eq(schema.idempotencyKeys.tenantId, tenantId), eq(schema.idempotencyKeys.idempotencyKey, idempotencyKey)));
+      .where(
+        and(
+          eq(schema.idempotencyKeys.tenantId, tenantId),
+          eq(schema.idempotencyKeys.idempotencyKey, idempotencyKey)
+        )
+      );
   }
 }
 ```
@@ -1587,7 +1679,13 @@ export const Idempotent = (commandType: string) => (target: any, key?: any, desc
 
 ```typescript
 // apps/cloud-api/src/common/idempotency/idempotency.interceptor.ts
-import { CallHandler, ExecutionContext, Injectable, NestInterceptor, BadRequestException } from '@nestjs/common';
+import {
+  CallHandler,
+  ExecutionContext,
+  Injectable,
+  NestInterceptor,
+  BadRequestException,
+} from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { Observable, from, of } from 'rxjs';
 import { switchMap, tap } from 'rxjs/operators';
@@ -1598,14 +1696,17 @@ import { IDEMPOTENT_KEY, IDEMPOTENT_COMMAND_TYPE_KEY } from './idempotency.decor
 export class IdempotencyInterceptor implements NestInterceptor {
   constructor(
     private readonly reflector: Reflector,
-    private readonly idempotencyService: IdempotencyService,
+    private readonly idempotencyService: IdempotencyService
   ) {}
 
   intercept(context: ExecutionContext, next: CallHandler): Observable<any> {
     const isIdempotent = this.reflector.get<boolean>(IDEMPOTENT_KEY, context.getHandler());
     if (!isIdempotent) return next.handle();
 
-    const commandType = this.reflector.get<string>(IDEMPOTENT_COMMAND_TYPE_KEY, context.getHandler());
+    const commandType = this.reflector.get<string>(
+      IDEMPOTENT_COMMAND_TYPE_KEY,
+      context.getHandler()
+    );
     const request = context.switchToHttp().getRequest();
     const idempotencyKey = request.headers['idempotency-key'];
     if (!idempotencyKey) {
@@ -1615,7 +1716,9 @@ export class IdempotencyInterceptor implements NestInterceptor {
     const tenantId = request.tenantId;
     const requestHash = this.idempotencyService.hashRequestBody(request.body);
 
-    return from(this.idempotencyService.checkAndReserve(tenantId, idempotencyKey, commandType, requestHash)).pipe(
+    return from(
+      this.idempotencyService.checkAndReserve(tenantId, idempotencyKey, commandType, requestHash)
+    ).pipe(
       switchMap((result) => {
         if (result.cached) {
           return of(result.cached.body);
@@ -1623,9 +1726,9 @@ export class IdempotencyInterceptor implements NestInterceptor {
         return next.handle().pipe(
           tap((responseBody) => {
             void this.idempotencyService.storeResponse(tenantId, idempotencyKey, 200, responseBody);
-          }),
+          })
         );
-      }),
+      })
     );
   }
 }
@@ -1671,12 +1774,14 @@ no-op-by-default pattern as `PermissionGuard`.)
 - [ ] **Step 8: Apply `@Idempotent()` to the mandatory routes**
 
 In `order.controller.ts`:
+
 ```typescript
   @Post()
   @RequirePermission('orders.create')
   @Idempotent('order.create')
   async create(@Body() data: CreateOrderDto) {
 ```
+
 ```typescript
   @Post(':id/send-to-kitchen')
   @RequirePermission('orders.send')
@@ -1685,12 +1790,14 @@ In `order.controller.ts`:
 ```
 
 In `payment.controller.ts`:
+
 ```typescript
   @Post()
   @RequirePermission('payments.create')
   @Idempotent('payment.capture')
   async capturePayment(@Body() data: CapturePaymentDto) {
 ```
+
 ```typescript
   @Post('cash-sessions/:id/close')
   @RequirePermission('cash_shifts.close')
@@ -1708,7 +1815,7 @@ Expected: clean.
 Add a test in `order.e2e-spec.ts` (or wherever order e2e coverage lives) sending the same
 `POST /orders` request twice with the same `Idempotency-Key` header and the same body,
 asserting exactly one order row was created (query the count) and both responses are
-identical. Add a second test sending the same key with a *different* body, asserting a 409.
+identical. Add a second test sending the same key with a _different_ body, asserting a 409.
 Repeat the same two-test pattern for `POST /payments` (capturePayment) in its e2e spec.
 
 - [ ] **Step 11: Run the full suite**
@@ -1728,6 +1835,7 @@ git commit -m "feat(idempotency): add idempotency_keys table + interceptor, appl
 ### Task 9: Wire `expectedRevision` through the order API
 
 **Files:**
+
 - Modify: `apps/cloud-api/src/modules/orders/order.dto.ts`
 - Modify: `apps/cloud-api/src/modules/orders/order.controller.ts`
 - Modify/create: `apps/cloud-api/src/modules/orders/order.controller.spec.ts` or extend the e2e spec
@@ -1818,7 +1926,7 @@ Add to the order e2e spec: create an order, add an item (revision becomes 2), th
 concurrent `PATCH :id/tip` requests both with `expectedRevision: 1` (the stale value) —
 assert the first succeeds (200) and the second returns 409. Alternatively (simpler,
 deterministic): call `setTip` once successfully, note the new revision, then call it again
-passing the *old* `expectedRevision` and assert 409.
+passing the _old_ `expectedRevision` and assert 409.
 
 - [ ] **Step 5: Run the full suite**
 
@@ -1861,6 +1969,7 @@ confirm no cross-package regression, e.g. if any other app imports cloud-api typ
 
 Start the app locally (`cd apps/cloud-api && pnpm start:dev`, against a local/test Postgres)
 and manually verify with curl/httpie:
+
 1. `POST /employees/verify-pin` with a valid seeded PIN returns an `accessToken`.
 2. A request to a protected route (e.g. `GET /orders`) without `Authorization` returns 401.
 3. The same request with the token from step 1 succeeds (assuming the seeded employee has

@@ -5,14 +5,14 @@ const serviceName = 'UgostiteljskiPOS-Gateway';
 
 const svc = new Service({
   name: serviceName,
-  script: path.join(__dirname, '..', 'dist', 'main.js')
+  script: path.join(__dirname, '..', 'dist', 'main.js'),
 });
 
-svc.on('uninstall', function() {
+svc.on('uninstall', function () {
   console.log(`${serviceName} uninstalled successfully`);
 });
 
-svc.on('error', function(err) {
+svc.on('error', function (err) {
   console.error(`Failed to uninstall ${serviceName}:`, err);
 });
 

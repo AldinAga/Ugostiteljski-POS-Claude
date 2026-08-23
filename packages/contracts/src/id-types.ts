@@ -26,8 +26,7 @@ export function asId<T extends string>(id: string): BrandedId<T> {
  * UUIDv7 pattern: timestamp + random bits
  * Format: 00000000-0000-7000-8000-000000000000
  */
-const UUID_V7_REGEX =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const UUID_V7_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 /**
  * Validates if a string is a valid UUIDv7

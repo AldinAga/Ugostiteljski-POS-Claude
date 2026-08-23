@@ -56,6 +56,7 @@ We will implement the **Transactional Outbox Pattern** for reliable message publ
 ### Outbox Pattern Implementation
 
 **Database Table**:
+
 ```sql
 CREATE TABLE outbox (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -76,6 +77,7 @@ CREATE INDEX idx_outbox_aggregate ON outbox(aggregate_type, aggregate_id);
 ```
 
 **Publishing in Transaction**:
+
 ```typescript
 @Injectable()
 export class OutboxService {
@@ -102,9 +104,9 @@ export class OutboxService {
           metadata: {
             ...metadata,
             correlationId: metadata.correlationId || randomUUID(),
-            causationId: metadata.causationId
-          }
-        }
+            causationId: metadata.causationId,
+          },
+        },
       });
     });
   }
@@ -112,6 +114,7 @@ export class OutboxService {
 ```
 
 **Message Relay** (Polling or CDC):
+
 ```typescript
 @Injectable()
 export class OutboxRelay {
@@ -125,7 +128,7 @@ export class OutboxRelay {
     const messages = await this.prisma.outbox.findMany({
       where: { publishedAt: null, publishAttempts: { lt: 10 } },
       orderBy: { createdAt: 'asc' },
-      take: 100
+      take: 100,
     });
 
     for (const msg of messages) {
@@ -133,15 +136,15 @@ export class OutboxRelay {
         await this.messageBus.publish(msg.eventType, msg.payload, msg.metadata);
         await this.prisma.outbox.update({
           where: { id: msg.id },
-          data: { publishedAt: new Date() }
+          data: { publishedAt: new Date() },
         });
       } catch (error) {
         await this.prisma.outbox.update({
           where: { id: msg.id },
           data: {
             publishAttempts: { increment: 1 },
-            lastError: error.message
-          }
+            lastError: error.message,
+          },
         });
       }
     }
@@ -152,6 +155,7 @@ export class OutboxRelay {
 ### Inbox Pattern Implementation
 
 **Database Table**:
+
 ```sql
 CREATE TABLE inbox (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -170,6 +174,7 @@ CREATE INDEX idx_inbox_unprocessed ON inbox(received_at)
 ```
 
 **Processing with Deduplication**:
+
 ```typescript
 @Injectable()
 export class InboxProcessor {
@@ -185,11 +190,12 @@ export class InboxProcessor {
             eventType: message.type,
             payload: message.payload,
             metadata: message.metadata,
-            handler: this.getHandlerName(message.type)
-          }
+            handler: this.getHandlerName(message.type),
+          },
         });
       } catch (error) {
-        if (error.code === 'P2002') { // Unique constraint violation
+        if (error.code === 'P2002') {
+          // Unique constraint violation
           return; // Already processed
         }
         throw error;
@@ -201,7 +207,7 @@ export class InboxProcessor {
       // 3. Mark as processed
       await tx.inbox.update({
         where: { messageId: message.id },
-        data: { processedAt: new Date() }
+        data: { processedAt: new Date() },
       });
     });
   }
@@ -217,7 +223,7 @@ export interface DomainEvent<T = unknown> {
   eventType: string;
   aggregateType: string;
   aggregateId: string;
-  occurredAt: string;        // ISO 8601
+  occurredAt: string; // ISO 8601
   payload: T;
   metadata?: {
     correlationId?: string;
@@ -268,11 +274,13 @@ For Site Gateway synchronization, we use a dedicated sync queue:
 ### Direct HTTP Calls Between Services
 
 **Pros:**
+
 - Simple to implement
 - Immediate feedback
 - No additional infrastructure
 
 **Cons:**
+
 - Tight coupling
 - No retry on failure (unless implemented per call)
 - Cascade failures
@@ -283,11 +291,13 @@ For Site Gateway synchronization, we use a dedicated sync queue:
 ### Message Queue Only (RabbitMQ, Kafka)
 
 **Pros:**
+
 - Built-in ordering, retries, dead letter queues
 - High throughput
 - Mature tooling
 
 **Cons:**
+
 - Additional infrastructure to manage
 - No transactional guarantee with database
 - Dual-write problem (database + message queue)
@@ -297,11 +307,13 @@ For Site Gateway synchronization, we use a dedicated sync queue:
 ### Change Data Capture (CDC) Only
 
 **Pros:**
+
 - No application code changes
 - Captures all changes
 - Real-time
 
 **Cons:**
+
 - Exposes internal schema
 - Hard to map to domain events
 - Ordering per aggregate not guaranteed
@@ -312,11 +324,13 @@ For Site Gateway synchronization, we use a dedicated sync queue:
 ### Event Sourcing
 
 **Pros:**
+
 - Complete audit trail
 - Time-travel debugging
 - Rebuild state from events
 
 **Cons:**
+
 - Significant complexity
 - New paradigm for team
 - Event schema evolution challenges
@@ -345,12 +359,12 @@ For Site Gateway synchronization, we use a dedicated sync queue:
 
 ### Mitigations
 
-| Concern | Mitigation |
-|---------|------------|
-| Latency | Reduce poll interval, use CDC for critical paths |
-| Storage growth | Archive processed messages, retention policy |
+| Concern        | Mitigation                                        |
+| -------------- | ------------------------------------------------- |
+| Latency        | Reduce poll interval, use CDC for critical paths  |
+| Storage growth | Archive processed messages, retention policy      |
 | Large payloads | Store blob in object storage, reference in outbox |
-| Complexity | Centralize in shared library, good documentation |
+| Complexity     | Centralize in shared library, good documentation  |
 
 ## Migration / Reversal Plan
 
@@ -364,7 +378,8 @@ If message volume increases significantly:
 4. Use Kafka for ordering, partitioning
 
 **Trigger conditions**:
-- >10,000 messages/second
+
+- > 10,000 messages/second
 - Need for streaming processing
 - Multiple consumer groups
 
@@ -378,6 +393,7 @@ If audit trail becomes critical:
 4. Build projections for read models
 
 **Trigger conditions**:
+
 - Regulatory audit requirements
 - Complex business logic needing replay
 

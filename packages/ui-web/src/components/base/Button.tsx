@@ -2,8 +2,7 @@ import React from 'react';
 import { classNames } from '../../utils/classNames';
 import type { ButtonVariant, ButtonSize } from '../../types';
 
-export interface ButtonProps
-  extends React.ButtonHTMLAttributes<HTMLButtonElement> {
+export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: ButtonVariant;
   size?: ButtonSize;
   loading?: boolean;
@@ -17,8 +16,7 @@ const variantStyles: Record<ButtonVariant, string> = {
   solid: 'bg-[var(--color-primary)] text-white hover:bg-[var(--color-primary-dark)]',
   outline:
     'border border-[var(--color-primary)] text-[var(--color-primary)] hover:bg-[var(--color-primary)] hover:text-white',
-  ghost:
-    'text-[var(--color-primary)] hover:bg-[var(--color-primary)] hover:text-white',
+  ghost: 'text-[var(--color-primary)] hover:bg-[var(--color-primary)] hover:text-white',
   link: 'text-[var(--color-primary)] underline hover:text-[var(--color-primary-dark)]',
 };
 

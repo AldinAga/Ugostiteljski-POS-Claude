@@ -22,7 +22,9 @@ describe('hasPermission', () => {
   it('does not treat a prefix as a match', () => {
     // 'tenancy.users' must never satisfy 'tenancy.users.manage'.
     expect(hasPermission(['tenancy.users'], PERMISSIONS.TENANCY_USERS_MANAGE)).toBe(false);
-    expect(hasPermission(['tenancy.users.manage.extra'], PERMISSIONS.TENANCY_USERS_MANAGE)).toBe(false);
+    expect(hasPermission(['tenancy.users.manage.extra'], PERMISSIONS.TENANCY_USERS_MANAGE)).toBe(
+      false
+    );
   });
 
   it('honours a wildcard grant', () => {
@@ -33,13 +35,19 @@ describe('hasPermission', () => {
 describe('hasAnyPermission', () => {
   it('grants when at least one key matches', () => {
     expect(
-      hasAnyPermission(['tenancy.modules.manage'], [PERMISSIONS.SETTINGS_MANAGE, PERMISSIONS.TENANCY_MODULES_MANAGE]),
+      hasAnyPermission(
+        ['tenancy.modules.manage'],
+        [PERMISSIONS.SETTINGS_MANAGE, PERMISSIONS.TENANCY_MODULES_MANAGE]
+      )
     ).toBe(true);
   });
 
   it('denies when none match', () => {
     expect(
-      hasAnyPermission(['orders.create'], [PERMISSIONS.SETTINGS_MANAGE, PERMISSIONS.TENANCY_MODULES_MANAGE]),
+      hasAnyPermission(
+        ['orders.create'],
+        [PERMISSIONS.SETTINGS_MANAGE, PERMISSIONS.TENANCY_MODULES_MANAGE]
+      )
     ).toBe(false);
   });
 

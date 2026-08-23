@@ -15,6 +15,7 @@ investigation agents confirmed the following state (verified by reading source, 
 inferred from file/directory names):
 
 **Solid and already working:**
+
 - `apps/cloud-api/src/common/guards/tenancy.guard.ts` (`TenancyGuard`) — real, registered
   globally via `APP_GUARD` in `app.module.ts`, validates `tenantId` presence on every request.
 - `apps/cloud-api/src/modules/auth/rbac.service.ts` (`RbacService.canAccess`) — real
@@ -40,6 +41,7 @@ inferred from file/directory names):
   real `expectedRevision`-based optimistic concurrency check exists in the service layer.
 
 **Confirmed broken/missing (this design's scope):**
+
 - `apps/cloud-api/src/modules/auth/auth.controller.ts` — `register()`, `login()`, `me()` are
   100% placeholder, returning `{ message: '...', implemented: false }`. No JWT, no password
   hashing library, no session mechanism exists anywhere in `apps/cloud-api` (`package.json`
@@ -122,6 +124,7 @@ Add `@nestjs/jwt` as a dependency (idiomatic for NestJS, avoids pulling in the h
 Passport strategy machinery for what's a straightforward bearer-token check).
 
 New `apps/cloud-api/src/modules/auth/auth-token.service.ts`:
+
 - `issueAccessToken(employeeId, tenantId): string` — signs a JWT with a short expiry
   (15 minutes; configurable via env `JWT_ACCESS_TTL_SECONDS`, default 900). Payload carries
   only `{ employeeId, tenantId }` — no roles/permissions embedded. `PermissionGuard` already
@@ -154,6 +157,7 @@ session refresh is tracked as a follow-up).
 ### 3.5 JwtAuthGuard
 
 New `apps/cloud-api/src/common/guards/jwt-auth.guard.ts`:
+
 - Reads `Authorization: Bearer <token>` header.
 - Verifies via `AuthTokenService.verifyAccessToken`.
 - Rejects with 401 if missing/invalid/expired.
@@ -256,9 +260,10 @@ idempotency_keys
 
 New `apps/cloud-api/src/common/idempotency/idempotency.interceptor.ts` (NestJS
 interceptor, not a guard — needs to capture and cache the response):
+
 - Reads `Idempotency-Key` header (required on the routes it's applied to).
 - On first request: proceeds normally, then stores `{request_hash, response_status,
-  response_body}` keyed by `(tenantId, idempotencyKey)`.
+response_body}` keyed by `(tenantId, idempotencyKey)`.
 - On a repeat request with the same key: if `request_hash` matches, returns the cached
   response without re-executing the handler. If `request_hash` differs, returns 409
   (`IDEMPOTENCY_KEY_REUSED_WITH_DIFFERENT_PAYLOAD`, per Phase 2 §67).
@@ -300,7 +305,7 @@ Per package/area, both unit and integration/e2e (Jest, already configured in
   invalid/expired token, rejects tenant-mismatched token, allows `@SkipAuth()` routes through
   without a token.
 - **Login/PIN e2e**: `POST /auth/login` with correct/incorrect credentials, `POST
-  /auth/employees/verify-pin` issues a usable token, `GET /auth/me` returns real data with a
+/auth/employees/verify-pin` issues a usable token, `GET /auth/me` returns real data with a
   valid token and 401 without one.
 - **RBAC e2e**: a request to a `@RequirePermission`-guarded route without that permission
   returns 403; with it, succeeds. Confirm existing `RbacService`/`PermissionGuard` unit tests
@@ -366,7 +371,7 @@ implemented and committed. Final commit for each task:
   `kds.e2e-spec.ts`, `rbac-enforcement.e2e-spec.ts`, `hard-lock.e2e-spec.ts`, and the new
   `idempotency-enforcement.e2e-spec.ts`). All green.
 - Workspace-wide regression check: `cd "D:\Claude\Ugostiteljski POS\repo" && pnpm -w
-  typecheck` — **20/20 workspace members pass** (Turbo: "20 successful, 20 total"). No
+typecheck` — **20/20 workspace members pass** (Turbo: "20 successful, 20 total"). No
   cross-package regression from this plan's `cloud-api`-only changes.
 
 ### Manual smoke test (Task 10 Step 4) — real Postgres, real results (2026-08-17, follow-up)
@@ -395,7 +400,7 @@ mocked/in-memory test suite):
 2. Three call sites in `seed.ts` (`seedInventory`'s warehouse/supplier/product creation)
    destructured `getOrCreate()`'s return value as `const [x] = await getOrCreate(...)`, but
    `getOrCreate` returns a single object (`Promise<T>`), not an array — `TypeError:
-   (intermediate value) is not iterable` on a real Postgres run. Fixed to match the correct
+(intermediate value) is not iterable` on a real Postgres run. Fixed to match the correct
    pattern already used elsewhere in the same file. Fixed in commit `322bd72`.
 
 **A third, more significant bug was found by the smoke test itself**, in step 5 (duplicate
@@ -422,14 +427,14 @@ unchanged; identical key + different body → 409, as designed.
 2. `GET /orders` without `Authorization` → `401 {"message":"Missing Authorization header",...}`.
 3. Same request with the token → **first attempt returned `402` twice** (no active
    entitlement snapshot for the demo tenant since the seed script doesn't create one, then a
-   second `402` for an unregistered signing key), both of which are *correct*
+   second `402` for an unregistered signing key), both of which are _correct_
    `SubscriptionSnapshotGuard` behavior proving the hard-lock enforcement works exactly as
    designed against real data — a signed entitlement snapshot and its public key were then
    issued directly (real Ed25519 signing, real DB rows) to get past that guard layer on
    purpose, after which the same request returned `200 []` (empty result set, correct for a
    fresh location with no matching orders at query time before order creation).
 4. `POST /orders` without `Idempotency-Key` → `400 {"message":"Idempotency-Key header is
-   required for this operation",...}`.
+required for this operation",...}`.
 5. `POST /orders` twice with the same key/body → after the fix above, `201` both times with
    the **same** order `id`; `SELECT count(*)` against the real `orders` table confirmed
    exactly one new row was created, not two. A third request with the same key but a
@@ -452,14 +457,14 @@ scenarios:
    `rbac-enforcement.e2e-spec.ts` (`'rejects an unauthenticated request with 401...'`).
 3. Authenticated + permitted request → success — proven by
    `rbac-enforcement.e2e-spec.ts` (`'allows an authenticated request that has the required
-   permission'`) and by every non-`@SkipAuth()` route already covered in
+permission'`) and by every non-`@SkipAuth()` route already covered in
    `order.e2e-spec.ts`/`payment.e2e-spec.ts`/`catalog.e2e-spec.ts`/`kds.e2e-spec.ts`.
 4. `POST` to an `@Idempotent()` route without `Idempotency-Key` → 400 — proven directly by
    `idempotency-enforcement.e2e-spec.ts` (`'rejects a request with no Idempotency-Key header
-   on an @Idempotent() route with 400'`).
+on an @Idempotent() route with 400'`).
 5. Same key + same body replayed → exactly one execution, cached response returned — proven
    directly by `idempotency-enforcement.e2e-spec.ts` (`'returns the cached response on a
-   repeat request with the same key and body, without re-invoking the handler'`, which
+repeat request with the same key and body, without re-invoking the handler'`, which
    asserts the handler's invocation counter did NOT increment on replay) and by a companion
    test proving a different body with the same key returns 409. **Note:** this in-memory e2e
    test did not catch the fire-and-forget `storeResponse` race described above, since its

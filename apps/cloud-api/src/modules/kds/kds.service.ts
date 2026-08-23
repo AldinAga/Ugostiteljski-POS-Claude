@@ -118,7 +118,7 @@ export class KdsService {
     // singleton via KdsModule's NotificationsModule import. Every call site
     // guards with `this.notifications?.` so the SLA producer is a no-op,
     // not a crash, when it's undefined.
-    private readonly notifications?: NotificationsService,
+    private readonly notifications?: NotificationsService
   ) {}
 
   // ---------------------------------------------------------------------------
@@ -200,7 +200,7 @@ export class KdsService {
       settings?: Record<string, unknown>;
       isActive?: boolean;
     },
-    tenantId?: string,
+    tenantId?: string
   ) {
     await this.findStation(id, tenantId);
     const set: Record<string, unknown> = {
@@ -232,7 +232,12 @@ export class KdsService {
    * nepromenjen u odnosu na pre-ticket implementaciju — kds-web ne zna niti
    * treba da zna da ispod postoji ticket domena.
    */
-  async getBoard(params: { locationId: string; stationId: string; tenantId?: string; businessDate?: string }) {
+  async getBoard(params: {
+    locationId: string;
+    stationId: string;
+    tenantId?: string;
+    businessDate?: string;
+  }) {
     const station = await this.findStation(params.stationId, params.tenantId);
     if (station.locationId !== params.locationId) {
       throw new BadRequestException('Stanica ne pripada ovoj lokaciji');
@@ -253,13 +258,20 @@ export class KdsService {
       eq(schema.productionTickets.stationId, station.id),
       inArray(schema.productionTickets.status as any, BOARD_TICKET_STATUSES),
     ];
-    if (params.tenantId) ticketPredicates.push(eq(schema.productionTickets.tenantId, params.tenantId));
+    if (params.tenantId)
+      ticketPredicates.push(eq(schema.productionTickets.tenantId, params.tenantId));
 
-    const tickets = await this.db.select().from(schema.productionTickets).where(and(...ticketPredicates));
+    const tickets = await this.db
+      .select()
+      .from(schema.productionTickets)
+      .where(and(...ticketPredicates));
     if (!tickets.length) return empty;
 
     const orderIds = [...new Set(tickets.map((t: any) => t.sourceOrderId))];
-    const orderRows = await this.db.select().from(schema.orders).where(inArray(schema.orders.id, orderIds as string[]));
+    const orderRows = await this.db
+      .select()
+      .from(schema.orders)
+      .where(inArray(schema.orders.id, orderIds as string[]));
     const ordersById = new Map(orderRows.map((o: any) => [o.id, o]));
 
     const relevantTickets = tickets.filter((t: any) => {
@@ -292,7 +304,11 @@ export class KdsService {
         activeItemsByTicket.set(item.productionTicketId, list);
         continue;
       }
-      if (item.status === 'ready' && item.readyAt && this.elapsedSeconds(item.readyAt, nowMs) <= RECALL_WINDOW_SECONDS) {
+      if (
+        item.status === 'ready' &&
+        item.readyAt &&
+        this.elapsedSeconds(item.readyAt, nowMs) <= RECALL_WINDOW_SECONDS
+      ) {
         const list = recentReadyItemsByTicket.get(item.productionTicketId) ?? [];
         list.push(item);
         recentReadyItemsByTicket.set(item.productionTicketId, list);
@@ -302,10 +318,16 @@ export class KdsService {
     const tableIds = [...new Set(orderRows.map((o: any) => o.tableId).filter(Boolean))];
     const areaIds = [...new Set(orderRows.map((o: any) => o.areaId).filter(Boolean))];
     const tableRows = tableIds.length
-      ? await this.db.select().from(schema.tables).where(inArray(schema.tables.id, tableIds as string[]))
+      ? await this.db
+          .select()
+          .from(schema.tables)
+          .where(inArray(schema.tables.id, tableIds as string[]))
       : [];
     const areaRows = areaIds.length
-      ? await this.db.select().from(schema.areas).where(inArray(schema.areas.id, areaIds as string[]))
+      ? await this.db
+          .select()
+          .from(schema.areas)
+          .where(inArray(schema.areas.id, areaIds as string[]))
       : [];
     const tablesById = new Map(tableRows.map((t: any) => [t.id, t]));
     const areasById = new Map(areaRows.map((a: any) => [a.id, a]));
@@ -377,7 +399,7 @@ export class KdsService {
                 productName: item.nameSnapshot as string,
                 stationCode: station.code as string,
                 elapsedSeconds,
-              }),
+              })
             );
           }
         }
@@ -410,8 +432,8 @@ export class KdsService {
           });
         }
       }
-      items.sort((a, b) => (a.course - b.course) || (a.displayOrder - b.displayOrder));
-      readyItems.sort((a, b) => (a.course - b.course) || (a.displayOrder - b.displayOrder));
+      items.sort((a, b) => a.course - b.course || a.displayOrder - b.displayOrder);
+      readyItems.sort((a, b) => a.course - b.course || a.displayOrder - b.displayOrder);
 
       rows.push({
         orderId: o.id,
@@ -437,7 +459,13 @@ export class KdsService {
     await Promise.all(criticalAlertPromises).catch(() => {});
 
     return {
-      station: { id: station.id, code: station.code, name: station.name, slaWarningSeconds: warningSeconds, slaCriticalSeconds: criticalSeconds },
+      station: {
+        id: station.id,
+        code: station.code,
+        name: station.name,
+        slaWarningSeconds: warningSeconds,
+        slaCriticalSeconds: criticalSeconds,
+      },
       orders: rows,
     };
   }
@@ -462,16 +490,25 @@ export class KdsService {
    * transaction as `bumpItem` instead of recomputed on every read — is the
    * natural next step; nothing here is incompatible with that later move.
    */
-  async getExpo(params: { locationId: string; tenantId?: string; businessDate?: string; orderId?: string }) {
+  async getExpo(params: {
+    locationId: string;
+    tenantId?: string;
+    businessDate?: string;
+    orderId?: string;
+  }) {
     const orderPredicates = [
       eq(schema.orders.locationId, params.locationId),
       inArray(schema.orders.status as any, BOARD_ORDER_STATUSES),
     ];
     if (params.tenantId) orderPredicates.push(eq(schema.orders.tenantId, params.tenantId));
-    if (params.businessDate) orderPredicates.push(eq(schema.orders.businessDate, params.businessDate));
+    if (params.businessDate)
+      orderPredicates.push(eq(schema.orders.businessDate, params.businessDate));
     if (params.orderId) orderPredicates.push(eq(schema.orders.id, params.orderId));
 
-    const orderRows = await this.db.select().from(schema.orders).where(and(...orderPredicates));
+    const orderRows = await this.db
+      .select()
+      .from(schema.orders)
+      .where(and(...orderPredicates));
     if (!orderRows.length) return { orders: [] };
 
     const orderIds = orderRows.map((o: any) => o.id);
@@ -483,17 +520,26 @@ export class KdsService {
 
     const stationIds = [...new Set(ticketRows.map((t: any) => t.stationId))];
     const stationRows = stationIds.length
-      ? await this.db.select().from(schema.kitchenStations).where(inArray(schema.kitchenStations.id, stationIds as string[]))
+      ? await this.db
+          .select()
+          .from(schema.kitchenStations)
+          .where(inArray(schema.kitchenStations.id, stationIds as string[]))
       : [];
     const stationsById = new Map(stationRows.map((s: any) => [s.id, s]));
 
     const tableIds = [...new Set(orderRows.map((o: any) => o.tableId).filter(Boolean))];
     const areaIds = [...new Set(orderRows.map((o: any) => o.areaId).filter(Boolean))];
     const tableRows = tableIds.length
-      ? await this.db.select().from(schema.tables).where(inArray(schema.tables.id, tableIds as string[]))
+      ? await this.db
+          .select()
+          .from(schema.tables)
+          .where(inArray(schema.tables.id, tableIds as string[]))
       : [];
     const areaRows = areaIds.length
-      ? await this.db.select().from(schema.areas).where(inArray(schema.areas.id, areaIds as string[]))
+      ? await this.db
+          .select()
+          .from(schema.areas)
+          .where(inArray(schema.areas.id, areaIds as string[]))
       : [];
     const tablesById = new Map(tableRows.map((t: any) => [t.id, t]));
     const areasById = new Map(areaRows.map((a: any) => [a.id, a]));
@@ -522,7 +568,9 @@ export class KdsService {
           const station: any = stationsById.get(stationId);
           const status = this.deriveAggregateStatus(stationTickets.map((t: any) => t.status));
           const queuedAts = stationTickets.map((t: any) => new Date(t.sentAt).getTime());
-          const readyAts = stationTickets.filter((t: any) => t.readyAt).map((t: any) => new Date(t.readyAt).getTime());
+          const readyAts = stationTickets
+            .filter((t: any) => t.readyAt)
+            .map((t: any) => new Date(t.readyAt).getTime());
           return {
             stationId,
             stationCode: station?.code ?? null,
@@ -538,7 +586,9 @@ export class KdsService {
       const overallStatus = this.deriveAggregateStatus(stations.map((s) => s.status));
       const allReady = overallStatus === 'ready' || overallStatus === 'completed';
       const allQueuedAts = tickets.map((t: any) => new Date(t.sentAt).getTime());
-      const stationReadyTimes = stations.filter((s) => s.readyAt).map((s) => new Date(s.readyAt as string).getTime());
+      const stationReadyTimes = stations
+        .filter((s) => s.readyAt)
+        .map((s) => new Date(s.readyAt as string).getTime());
 
       const table: any = order.tableId ? tablesById.get(order.tableId) : null;
       const area: any = order.areaId ? areasById.get(order.areaId) : null;
@@ -554,11 +604,16 @@ export class KdsService {
         overallState: OVERALL_STATE_LABELS[overallStatus] ?? overallStatus.toUpperCase(),
         allReady,
         oldestQueuedAt: new Date(Math.min(...allQueuedAts)).toISOString(),
-        allReadyAt: allReady && stationReadyTimes.length ? new Date(Math.max(...stationReadyTimes)).toISOString() : null,
+        allReadyAt:
+          allReady && stationReadyTimes.length
+            ? new Date(Math.max(...stationReadyTimes)).toISOString()
+            : null,
       });
     }
 
-    results.sort((a, b) => new Date(a.oldestQueuedAt).getTime() - new Date(b.oldestQueuedAt).getTime());
+    results.sort(
+      (a, b) => new Date(a.oldestQueuedAt).getTime() - new Date(b.oldestQueuedAt).getTime()
+    );
     return { orders: results };
   }
 
@@ -575,8 +630,13 @@ export class KdsService {
    */
   async bumpItem(
     itemId: string,
-    data: { orderId: string; toStatus: 'preparing' | 'ready'; employeeId?: string; expectedRevision?: number },
-    tenantId?: string,
+    data: {
+      orderId: string;
+      toStatus: 'preparing' | 'ready';
+      employeeId?: string;
+      expectedRevision?: number;
+    },
+    tenantId?: string
   ) {
     const toStatus = data.toStatus;
     // Populated inside the transaction only when a real transition happens,
@@ -605,7 +665,9 @@ export class KdsService {
         throw new NotFoundException('Narudžba nije pronađena');
       }
       if (['closed', 'voided', 'cancelled'].includes(order.status as string)) {
-        throw new BadRequestException(`Narudžba je ${order.status} - nije moguće bump-ovati stavke`);
+        throw new BadRequestException(
+          `Narudžba je ${order.status} - nije moguće bump-ovati stavke`
+        );
       }
       this.assertNotStale(order, data.expectedRevision);
 
@@ -648,9 +710,16 @@ export class KdsService {
           .where(eq(schema.kitchenStations.id, ticket.stationId))
           .limit(1);
         const { warningSeconds, criticalSeconds } = this.getStationSlaThresholds(station);
-        const elapsedAtBump = this.elapsedSeconds(ticketItem.queuedAt ?? ticket.sentAt, now.getTime());
+        const elapsedAtBump = this.elapsedSeconds(
+          ticketItem.queuedAt ?? ticket.sentAt,
+          now.getTime()
+        );
         if (this.computeSlaState(elapsedAtBump, warningSeconds, criticalSeconds) === 'critical') {
-          criticalRecovered = { tenantId: order.tenantId as string, locationId: order.locationId as string, itemId };
+          criticalRecovered = {
+            tenantId: order.tenantId as string,
+            locationId: order.locationId as string,
+            itemId,
+          };
         }
       }
 
@@ -677,7 +746,9 @@ export class KdsService {
         .select()
         .from(schema.productionTicketItems)
         .where(eq(schema.productionTicketItems.productionTicketId, ticket.id));
-      const siblingStatuses = siblings.map((s: any) => (s.id === ticketItem.id ? toStatus : s.status));
+      const siblingStatuses = siblings.map((s: any) =>
+        s.id === ticketItem.id ? toStatus : s.status
+      );
       const derivedStatus = this.deriveTicketStatus(siblingStatuses);
       const ticketSet: Record<string, unknown> = {
         status: derivedStatus,
@@ -686,7 +757,10 @@ export class KdsService {
       };
       if (derivedStatus === 'preparing' && !ticket.firstStartedAt) ticketSet.firstStartedAt = now;
       if (derivedStatus === 'ready') ticketSet.readyAt = now;
-      await tx.update(schema.productionTickets).set(ticketSet).where(eq(schema.productionTickets.id, ticket.id));
+      await tx
+        .update(schema.productionTickets)
+        .set(ticketSet)
+        .where(eq(schema.productionTickets.id, ticket.id));
 
       // Expo cross-station "order ready" detection (FAZA 3 §55-56). Fires
       // exactly once: it only runs when THIS ticket's own derived status just
@@ -721,7 +795,14 @@ export class KdsService {
       // Zabeleži KDS tranziciju u status history narudžbe (isti oblik kao
       // pre — domensko ime statusa "sent"/"preparing"/"ready", ne interno).
       const fromLabel = INTERNAL_TO_BOARD_STATUS[current] ?? current;
-      await this.recordStatus(tx, data.orderId, fromLabel as any, toStatus as any, data.employeeId, `KDS bump stavke ${itemId}`);
+      await this.recordStatus(
+        tx,
+        data.orderId,
+        fromLabel as any,
+        toStatus as any,
+        data.employeeId,
+        `KDS bump stavke ${itemId}`
+      );
 
       await this.bumpRevision(data.orderId, tx, data.expectedRevision);
 
@@ -796,7 +877,7 @@ export class KdsService {
   async recallItem(
     itemId: string,
     data: { orderId: string; employeeId?: string; expectedRevision?: number; reason?: string },
-    tenantId?: string,
+    tenantId?: string
   ) {
     let changed: { tenantId: string; locationId: string; stationId: string } | null = null;
 
@@ -806,7 +887,9 @@ export class KdsService {
         throw new NotFoundException('Narudžba nije pronađena');
       }
       if (['closed', 'voided', 'cancelled'].includes(order.status as string)) {
-        throw new BadRequestException(`Narudžba je ${order.status} - nije moguće recall-ovati stavke`);
+        throw new BadRequestException(
+          `Narudžba je ${order.status} - nije moguće recall-ovati stavke`
+        );
       }
       this.assertNotStale(order, data.expectedRevision);
 
@@ -830,7 +913,7 @@ export class KdsService {
       if (current !== 'ready') {
         const fromLabel = INTERNAL_TO_BOARD_STATUS[current] ?? current;
         throw new BadRequestException(
-          `Recall je dozvoljen samo iz statusa ready (trenutni status: ${fromLabel})`,
+          `Recall je dozvoljen samo iz statusa ready (trenutni status: ${fromLabel})`
         );
       }
 
@@ -861,7 +944,9 @@ export class KdsService {
         .select()
         .from(schema.productionTicketItems)
         .where(eq(schema.productionTicketItems.productionTicketId, ticket.id));
-      const siblingStatuses = siblings.map((s: any) => (s.id === ticketItem.id ? 'preparing' : s.status));
+      const siblingStatuses = siblings.map((s: any) =>
+        s.id === ticketItem.id ? 'preparing' : s.status
+      );
       const derivedStatus = deriveTicketStatusShared(siblingStatuses);
       const ticketSet: Record<string, unknown> = {
         status: derivedStatus,
@@ -873,7 +958,10 @@ export class KdsService {
       // sledeći put kad SVE stavke ponovo postanu ready, ticket.readyAt
       // ispravno odražava TAJ (drugi) trenutak, ne stari.
       ticketSet.readyAt = derivedStatus === 'ready' ? ticket.readyAt : null;
-      await tx.update(schema.productionTickets).set(ticketSet).where(eq(schema.productionTickets.id, ticket.id));
+      await tx
+        .update(schema.productionTickets)
+        .set(ticketSet)
+        .where(eq(schema.productionTickets.id, ticket.id));
 
       const fromLabel = INTERNAL_TO_BOARD_STATUS[current] ?? current;
       await this.recordStatus(
@@ -882,7 +970,7 @@ export class KdsService {
         fromLabel as any,
         'preparing' as any,
         data.employeeId,
-        `KDS recall stavke ${itemId}${data.reason ? `: ${data.reason}` : ''}`,
+        `KDS recall stavke ${itemId}${data.reason ? `: ${data.reason}` : ''}`
       );
 
       await this.bumpRevision(data.orderId, tx, data.expectedRevision);
@@ -904,7 +992,11 @@ export class KdsService {
   }
 
   /** Emits `KdsEventsService.boardChanged` for the affected station. */
-  private async notifyBoardChanged(changed: { tenantId: string; locationId: string; stationId: string }): Promise<void> {
+  private async notifyBoardChanged(changed: {
+    tenantId: string;
+    locationId: string;
+    stationId: string;
+  }): Promise<void> {
     this.events.emitBoardChanged({
       tenantId: changed.tenantId,
       locationId: changed.locationId,
@@ -971,7 +1063,9 @@ export class KdsService {
     try {
       await this.notifications.raiseEvent(event);
     } catch (err: any) {
-      this.logger.warn(`Failed to raise kds.ticket_critical for item ${params.itemId}: ${err?.message}`);
+      this.logger.warn(
+        `Failed to raise kds.ticket_critical for item ${params.itemId}: ${err?.message}`
+      );
     }
   }
 
@@ -990,7 +1084,11 @@ export class KdsService {
    * already be gone from the active board (bumped to ready) before any
    * subsequent poll could observe the "no longer critical" transition.
    */
-  private async raiseTicketCriticalRecovered(params: { tenantId: string; locationId: string; itemId: string }): Promise<void> {
+  private async raiseTicketCriticalRecovered(params: {
+    tenantId: string;
+    locationId: string;
+    itemId: string;
+  }): Promise<void> {
     if (!this.notifications) return;
     try {
       await this.notifications.raiseEvent({
@@ -1002,7 +1100,9 @@ export class KdsService {
         recovered: true,
       });
     } catch (err: any) {
-      this.logger.warn(`Failed to raise kds.ticket_critical recovery for item ${params.itemId}: ${err?.message}`);
+      this.logger.warn(
+        `Failed to raise kds.ticket_critical recovery for item ${params.itemId}: ${err?.message}`
+      );
     }
   }
 
@@ -1042,10 +1142,19 @@ export class KdsService {
    * inače se koristi globalni default — vidi komentar uz
    * `DEFAULT_SLA_WARNING_SECONDS` iznad.
    */
-  private getStationSlaThresholds(station: any): { warningSeconds: number; criticalSeconds: number } {
+  private getStationSlaThresholds(station: any): {
+    warningSeconds: number;
+    criticalSeconds: number;
+  } {
     const settings = (station?.settings ?? {}) as Record<string, unknown>;
-    const warningSeconds = this.positiveNumberOr(settings.slaWarningSeconds, DEFAULT_SLA_WARNING_SECONDS);
-    const criticalSeconds = this.positiveNumberOr(settings.slaCriticalSeconds, DEFAULT_SLA_CRITICAL_SECONDS);
+    const warningSeconds = this.positiveNumberOr(
+      settings.slaWarningSeconds,
+      DEFAULT_SLA_WARNING_SECONDS
+    );
+    const criticalSeconds = this.positiveNumberOr(
+      settings.slaCriticalSeconds,
+      DEFAULT_SLA_CRITICAL_SECONDS
+    );
     return { warningSeconds, criticalSeconds };
   }
 
@@ -1055,7 +1164,11 @@ export class KdsService {
   }
 
   /** SLA clock (FAZA 3 §40): elapsed >= threshold uses ">=" so a ticket exactly at the threshold is already flagged. */
-  private computeSlaState(elapsedSeconds: number, warningSeconds: number, criticalSeconds: number): SlaState {
+  private computeSlaState(
+    elapsedSeconds: number,
+    warningSeconds: number,
+    criticalSeconds: number
+  ): SlaState {
     if (elapsedSeconds >= criticalSeconds) return 'critical';
     if (elapsedSeconds >= warningSeconds) return 'warning';
     return 'ok';
@@ -1081,7 +1194,8 @@ export class KdsService {
     const predicates = [eq(schema.orders.locationId, filters.locationId)];
     if (filters.tenantId) predicates.push(eq(schema.orders.tenantId, filters.tenantId));
     if (filters.status) predicates.push(eq(schema.orderItems.status as any, filters.status));
-    if (filters.kitchenStation) predicates.push(eq(schema.orderItems.kitchenStation as any, filters.kitchenStation));
+    if (filters.kitchenStation)
+      predicates.push(eq(schema.orderItems.kitchenStation as any, filters.kitchenStation));
     if (filters.orderId) predicates.push(eq(schema.orderItems.orderId, filters.orderId));
 
     const limit = Math.min(Math.max(Math.trunc(filters.limit ?? 200), 1), 1000);
@@ -1102,7 +1216,11 @@ export class KdsService {
   // ---------------------------------------------------------------------------
 
   private async getOrderDetail(id: string, client: any) {
-    const [order] = await client.select().from(schema.orders).where(eq(schema.orders.id, id)).limit(1);
+    const [order] = await client
+      .select()
+      .from(schema.orders)
+      .where(eq(schema.orders.id, id))
+      .limit(1);
     if (!order) throw new NotFoundException('Narudžba nije pronađena');
 
     const items = await client
@@ -1114,19 +1232,28 @@ export class KdsService {
   }
 
   private async ensureOrder(id: string, client: any) {
-    const [order] = await client.select().from(schema.orders).where(eq(schema.orders.id, id)).limit(1);
+    const [order] = await client
+      .select()
+      .from(schema.orders)
+      .where(eq(schema.orders.id, id))
+      .limit(1);
     if (!order) throw new NotFoundException('Narudžba nije pronađena');
     return order;
   }
 
   private async assertLocationBelongsToTenant(locationId: string, tenantId: string) {
     const location = await this.db.query.locations.findFirst({
-      where: (fields: any, { and, eq }: any) => and(eq(fields.id, locationId), eq(fields.tenantId, tenantId)),
+      where: (fields: any, { and, eq }: any) =>
+        and(eq(fields.id, locationId), eq(fields.tenantId, tenantId)),
     });
     if (!location) throw new BadRequestException('Lokacija ne pripada ovom tenantu');
   }
 
-  private async bumpRevision(orderId: string, client: any, expectedRevision?: number): Promise<void> {
+  private async bumpRevision(
+    orderId: string,
+    client: any,
+    expectedRevision?: number
+  ): Promise<void> {
     const set = {
       revision: sql`${schema.orders.revision} + 1`,
       updatedAt: new Date(),
@@ -1141,7 +1268,9 @@ export class KdsService {
       .where(and(eq(schema.orders.id, orderId), eq(schema.orders.revision, expectedRevision)))
       .returning({ id: schema.orders.id });
     if (!updated.length) {
-      throw new ConflictException('Narudžba je istovremeno izmenjena — osvežite podatke i pokušajte ponovo');
+      throw new ConflictException(
+        'Narudžba je istovremeno izmenjena — osvežite podatke i pokušajte ponovo'
+      );
     }
   }
 
@@ -1151,7 +1280,7 @@ export class KdsService {
     fromStatus: string | null,
     toStatus: string,
     employeeId?: string,
-    note?: string,
+    note?: string
   ): Promise<void> {
     await client.insert(schema.orderStatusHistory).values({
       id: crypto.randomUUID(),
@@ -1166,7 +1295,9 @@ export class KdsService {
 
   private assertNotStale(order: any, expectedRevision?: number): void {
     if (expectedRevision !== undefined && Number(order.revision) !== Number(expectedRevision)) {
-      throw new ConflictException('Narudžba je istovremeno izmenjena — osvežite podatke i pokušajte ponovo');
+      throw new ConflictException(
+        'Narudžba je istovremeno izmenjena — osvežite podatke i pokušajte ponovo'
+      );
     }
   }
 

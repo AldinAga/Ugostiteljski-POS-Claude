@@ -5,7 +5,11 @@ import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import * as schema from '../../database/schema';
 import { DRIZZLE_DB } from '../../database/database.module';
 import type { AppConfig } from '../../config';
-import type { NotificationChannel, NotificationSeverity, RuleEvaluationResult } from './notification-rule-engine.service';
+import type {
+  NotificationChannel,
+  NotificationSeverity,
+  RuleEvaluationResult,
+} from './notification-rule-engine.service';
 import { severityAtLeast as severityAtLeastFn } from './notification-rule-engine.service';
 import type { NotificationQueueProvider } from './providers/queue-provider.interface';
 import { BullMqNotificationQueueProvider } from './providers/bullmq-queue.provider';
@@ -19,7 +23,9 @@ export const NOTIFICATION_QUEUE_PROVIDER = 'NOTIFICATION_QUEUE_PROVIDER';
  * gracefully" pattern: real BullMQ provider when REDIS_URL is configured,
  * a Noop provider (honest FAILED deliveries, no crash) otherwise.
  */
-export function createNotificationQueueProvider(configService: ConfigService<AppConfig>): NotificationQueueProvider {
+export function createNotificationQueueProvider(
+  configService: ConfigService<AppConfig>
+): NotificationQueueProvider {
   const redis = configService.get<AppConfig['redis']>('redis');
   const queuePrefix = process.env.QUEUE_PREFIX || 'ugpos:jobs:';
   if (redis?.enabled && redis.url) {
@@ -42,7 +48,7 @@ export class NotificationDispatchService {
 
   constructor(
     @Inject(DRIZZLE_DB) private readonly db: NodePgDatabase<typeof schema>,
-    @Inject(NOTIFICATION_QUEUE_PROVIDER) private readonly queueProvider: NotificationQueueProvider,
+    @Inject(NOTIFICATION_QUEUE_PROVIDER) private readonly queueProvider: NotificationQueueProvider
   ) {}
 
   /**
@@ -52,21 +58,45 @@ export class NotificationDispatchService {
    * notification_deliveries row per (employee, channel) and actually
    * attempt delivery for that channel.
    */
-  async dispatch(event: BusinessEvent, evaluation: RuleEvaluationResult): Promise<DispatchOutcome[]> {
-    if (evaluation.suppressed || !evaluation.notificationEventId || !evaluation.channels || !evaluation.severity) {
+  async dispatch(
+    event: BusinessEvent,
+    evaluation: RuleEvaluationResult
+  ): Promise<DispatchOutcome[]> {
+    if (
+      evaluation.suppressed ||
+      !evaluation.notificationEventId ||
+      !evaluation.channels ||
+      !evaluation.severity
+    ) {
       return [];
     }
 
     const recipientIds = event.recipientEmployeeIds?.length
       ? event.recipientEmployeeIds
-      : (await this.db.select({ id: schema.employees.id }).from(schema.employees).where(
-          and(eq(schema.employees.tenantId, event.tenantId), eq(schema.employees.isActive, true)),
-        )).map((r) => r.id);
+      : (
+          await this.db
+            .select({ id: schema.employees.id })
+            .from(schema.employees)
+            .where(
+              and(
+                eq(schema.employees.tenantId, event.tenantId),
+                eq(schema.employees.isActive, true)
+              )
+            )
+        ).map((r) => r.id);
 
     const outcomes: DispatchOutcome[] = [];
     for (const employeeId of recipientIds) {
       for (const channel of evaluation.channels) {
-        const allowed = evaluation.isLocked || (await this.isChannelAllowed(event.tenantId, employeeId, event.eventType, channel, evaluation.severity));
+        const allowed =
+          evaluation.isLocked ||
+          (await this.isChannelAllowed(
+            event.tenantId,
+            employeeId,
+            event.eventType,
+            channel,
+            evaluation.severity
+          ));
         if (!allowed) continue;
 
         const outcome = await this.deliverOne(event, evaluation, employeeId, channel);
@@ -81,7 +111,7 @@ export class NotificationDispatchService {
     employeeId: string,
     eventType: string,
     channel: NotificationChannel,
-    severity: NotificationSeverity,
+    severity: NotificationSeverity
   ): Promise<boolean> {
     const rows = await this.db
       .select()
@@ -90,8 +120,8 @@ export class NotificationDispatchService {
         and(
           eq(schema.notificationPreferences.tenantId, tenantId),
           eq(schema.notificationPreferences.employeeId, employeeId),
-          eq(schema.notificationPreferences.channel, channel),
-        ),
+          eq(schema.notificationPreferences.channel, channel)
+        )
       );
     const specific = rows.find((r) => r.eventType === eventType);
     const catchAll = rows.find((r) => r.eventType === '*');
@@ -106,7 +136,7 @@ export class NotificationDispatchService {
     event: BusinessEvent,
     evaluation: RuleEvaluationResult,
     employeeId: string,
-    channel: NotificationChannel,
+    channel: NotificationChannel
   ): Promise<DispatchOutcome> {
     const now = new Date();
     const [delivery] = await this.db
@@ -138,25 +168,51 @@ export class NotificationDispatchService {
       // than a silent drop or a fake success.
       const [updated] = await this.db
         .update(schema.notificationDeliveries)
-        .set({ status: 'failed', failedAt: now, error: 'Email delivery adapter is reserved but not implemented in Phase 6.' })
+        .set({
+          status: 'failed',
+          failedAt: now,
+          error: 'Email delivery adapter is reserved but not implemented in Phase 6.',
+        })
         .where(eq(schema.notificationDeliveries.id, delivery.id))
         .returning();
-      return { employeeId, channel, status: 'failed', deliveryId: delivery.id, error: updated.error ?? undefined };
+      return {
+        employeeId,
+        channel,
+        status: 'failed',
+        deliveryId: delivery.id,
+        error: updated.error ?? undefined,
+      };
     }
 
     // channel === 'push'
     const tokens = await this.db
       .select()
       .from(schema.pushTokens)
-      .where(and(eq(schema.pushTokens.tenantId, event.tenantId), eq(schema.pushTokens.employeeId, employeeId), isNull(schema.pushTokens.revokedAt)));
+      .where(
+        and(
+          eq(schema.pushTokens.tenantId, event.tenantId),
+          eq(schema.pushTokens.employeeId, employeeId),
+          isNull(schema.pushTokens.revokedAt)
+        )
+      );
 
     if (tokens.length === 0) {
       const [updated] = await this.db
         .update(schema.notificationDeliveries)
-        .set({ status: 'failed', failedAt: now, error: 'No active push token registered for this employee.' })
+        .set({
+          status: 'failed',
+          failedAt: now,
+          error: 'No active push token registered for this employee.',
+        })
         .where(eq(schema.notificationDeliveries.id, delivery.id))
         .returning();
-      return { employeeId, channel, status: 'failed', deliveryId: delivery.id, error: updated.error ?? undefined };
+      return {
+        employeeId,
+        channel,
+        status: 'failed',
+        deliveryId: delivery.id,
+        error: updated.error ?? undefined,
+      };
     }
 
     const result = await this.queueProvider.enqueue({
@@ -174,10 +230,20 @@ export class NotificationDispatchService {
     if (!result.queued) {
       const [updated] = await this.db
         .update(schema.notificationDeliveries)
-        .set({ status: 'failed', failedAt: now, error: result.error ?? 'Push delivery failed to queue.' })
+        .set({
+          status: 'failed',
+          failedAt: now,
+          error: result.error ?? 'Push delivery failed to queue.',
+        })
         .where(eq(schema.notificationDeliveries.id, delivery.id))
         .returning();
-      return { employeeId, channel, status: 'failed', deliveryId: delivery.id, error: updated.error ?? undefined };
+      return {
+        employeeId,
+        channel,
+        status: 'failed',
+        deliveryId: delivery.id,
+        error: updated.error ?? undefined,
+      };
     }
 
     const [updated] = await this.db

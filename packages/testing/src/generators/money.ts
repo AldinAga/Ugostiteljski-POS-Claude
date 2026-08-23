@@ -22,7 +22,10 @@ export function genMoney(majorAmount: number, currency: CurrencyCode = DEFAULT_C
 /**
  * Creates a Money value directly from minor units.
  */
-export function genMoneyMinor(minorAmount: number, currency: CurrencyCode = DEFAULT_CURRENCY): Money {
+export function genMoneyMinor(
+  minorAmount: number,
+  currency: CurrencyCode = DEFAULT_CURRENCY
+): Money {
   return money(minorAmount, currency);
 }
 
@@ -34,7 +37,11 @@ export const ZERO_MONEY: Money = money(0, DEFAULT_CURRENCY);
 /**
  * Creates a random Money value within a range (major units).
  */
-export function randomMoney(minMajor: number, maxMajor: number, currency: CurrencyCode = DEFAULT_CURRENCY): Money {
+export function randomMoney(
+  minMajor: number,
+  maxMajor: number,
+  currency: CurrencyCode = DEFAULT_CURRENCY
+): Money {
   const major = minMajor + Math.random() * (maxMajor - minMajor);
   return moneyFromMajor(Number(major.toFixed(2)), currency);
 }

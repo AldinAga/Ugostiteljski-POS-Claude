@@ -1,5 +1,5 @@
-import { z } from "zod";
-import type { Platform } from "./env.js";
+import { z } from 'zod';
+import type { Platform } from './env.js';
 
 // ─── Validation Result ────────────────────────────────────────────────────────
 
@@ -12,7 +12,7 @@ export interface ValidationResult<T> {
 export interface ConfigError {
   path: string;
   message: string;
-  code: "missing" | "invalid" | "parse_error";
+  code: 'missing' | 'invalid' | 'parse_error';
   suggestion?: string;
 }
 
@@ -20,11 +20,11 @@ export interface ConfigError {
 
 function formatZodError(error: z.ZodError): ConfigError[] {
   return error.issues.map((issue) => {
-    const path = issue.path.join(".") || "root";
+    const path = issue.path.join('.') || 'root';
 
-    let code: ConfigError["code"] = "invalid";
-    if (issue.code === z.ZodIssueCode.invalid_type && issue.received === "undefined") {
-      code = "missing";
+    let code: ConfigError['code'] = 'invalid';
+    if (issue.code === z.ZodIssueCode.invalid_type && issue.received === 'undefined') {
+      code = 'missing';
     }
 
     let suggestion: string | undefined;
@@ -65,8 +65,8 @@ export function validateConfig<T extends z.ZodSchema>(
 
   const errors = formatZodError(result.error);
 
-  if (failFast && errors.some((e) => e.code === "missing")) {
-    const missing = errors.filter((e) => e.code === "missing");
+  if (failFast && errors.some((e) => e.code === 'missing')) {
+    const missing = errors.filter((e) => e.code === 'missing');
     throw new ConfigValidationError(missing, options?.platform);
   }
 
@@ -85,39 +85,39 @@ export class ConfigValidationError extends Error {
   ) {
     const message = formatErrorMessage(errors, platform);
     super(message);
-    this.name = "ConfigValidationError";
+    this.name = 'ConfigValidationError';
   }
 }
 
 function formatErrorMessage(errors: ConfigError[], platform?: Platform): string {
   const lines = [
-    "Configuration validation failed:",
-    "",
+    'Configuration validation failed:',
+    '',
     ...errors.map((e) => {
-      const prefix = e.code === "missing" ? "MISSING" : "INVALID";
+      const prefix = e.code === 'missing' ? 'MISSING' : 'INVALID';
       let line = `  [${prefix}] ${e.path}: ${e.message}`;
       if (e.suggestion) {
         line += `\n           Suggestion: ${e.suggestion}`;
       }
       return line;
     }),
-    "",
+    '',
     platform
       ? `Please check your ${getPlatformEnvHint(platform)}`
-      : "Please check your environment variables.",
+      : 'Please check your environment variables.',
   ];
 
-  return lines.join("\n");
+  return lines.join('\n');
 }
 
 function getPlatformEnvHint(platform: Platform): string {
   switch (platform) {
-    case "node":
-      return ".env file or environment variables.";
-    case "browser":
-      return "build-time environment injection or window.__CONFIG__ object.";
-    case "react-native":
-      return "app.json, .env file, or react-native-config setup.";
+    case 'node':
+      return '.env file or environment variables.';
+    case 'browser':
+      return 'build-time environment injection or window.__CONFIG__ object.';
+    case 'react-native':
+      return 'app.json, .env file, or react-native-config setup.';
   }
 }
 

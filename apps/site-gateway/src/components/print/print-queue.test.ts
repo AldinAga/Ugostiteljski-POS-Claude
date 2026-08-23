@@ -29,7 +29,7 @@ describe('PrintQueueService', () => {
     logger = makeLogger();
     db.prepare(
       `INSERT INTO printers (id, name, connection_type, connection_target, paper_width)
-       VALUES ('printer-1', 'Cashier', 'network', '192.168.1.50:9100', 80)`,
+       VALUES ('printer-1', 'Cashier', 'network', '192.168.1.50:9100', 80)`
     ).run();
   });
 
@@ -73,7 +73,7 @@ describe('PrintQueueService', () => {
 
       const count = db
         .prepare(
-          `SELECT COUNT(*) as c FROM print_jobs WHERE document_type = 'internal_receipt' AND document_id = 'order-1'`,
+          `SELECT COUNT(*) as c FROM print_jobs WHERE document_type = 'internal_receipt' AND document_id = 'order-1'`
         )
         .get() as { c: number };
       expect(count.c).toBe(1);
@@ -108,7 +108,10 @@ describe('PrintQueueService', () => {
         requestedBy: 'cashier-1',
       });
 
-      const reprint1 = service.reprint(original.id, { requestedBy: 'manager-1', reason: 'faded paper' });
+      const reprint1 = service.reprint(original.id, {
+        requestedBy: 'manager-1',
+        reason: 'faded paper',
+      });
       const reprint2 = service.reprint(original.id, { requestedBy: 'manager-1' });
 
       expect(reprint1).not.toBeNull();
@@ -121,7 +124,9 @@ describe('PrintQueueService', () => {
       expect(reprint2).not.toBeNull();
       expect(reprint2!.id).not.toBe(reprint1!.id);
 
-      const total = db.prepare(`SELECT COUNT(*) as c FROM print_jobs WHERE document_id = 'order-1'`).get() as {
+      const total = db
+        .prepare(`SELECT COUNT(*) as c FROM print_jobs WHERE document_id = 'order-1'`)
+        .get() as {
         c: number;
       };
       expect(total.c).toBe(3); // 1 original + 2 reprints
@@ -174,8 +179,15 @@ describe('PrintQueueService', () => {
     });
 
     it('marks a job failed_retryable with backoff when the sender reports a connection failure', async () => {
-      const sender = vi.fn(async (): Promise<PrinterSendResult> => ({ success: false, error: 'ECONNREFUSED' }));
-      const service = new PrintQueueService(db, logger, { sender, maxAttempts: 5, baseBackoffMs: 1000 });
+      const sender = vi.fn(async (): Promise<PrinterSendResult> => ({
+        success: false,
+        error: 'ECONNREFUSED',
+      }));
+      const service = new PrintQueueService(db, logger, {
+        sender,
+        maxAttempts: 5,
+        baseBackoffMs: 1000,
+      });
 
       const job = service.enqueue({
         documentType: 'internal_receipt',
@@ -195,7 +207,10 @@ describe('PrintQueueService', () => {
     });
 
     it('does not retry a job before its next_attempt_at backoff window elapses', async () => {
-      const sender = vi.fn(async (): Promise<PrinterSendResult> => ({ success: false, error: 'timeout' }));
+      const sender = vi.fn(async (): Promise<PrinterSendResult> => ({
+        success: false,
+        error: 'timeout',
+      }));
       const service = new PrintQueueService(db, logger, { sender, baseBackoffMs: 60_000 });
 
       const job = service.enqueue({
@@ -217,9 +232,16 @@ describe('PrintQueueService', () => {
     });
 
     it('marks a job failed_terminal after exceeding maxAttempts', async () => {
-      const sender = vi.fn(async (): Promise<PrinterSendResult> => ({ success: false, error: 'refused' }));
+      const sender = vi.fn(async (): Promise<PrinterSendResult> => ({
+        success: false,
+        error: 'refused',
+      }));
       // baseBackoffMs = 0 so retries are immediately due for the test.
-      const service = new PrintQueueService(db, logger, { sender, maxAttempts: 3, baseBackoffMs: 0 });
+      const service = new PrintQueueService(db, logger, {
+        sender,
+        maxAttempts: 3,
+        baseBackoffMs: 0,
+      });
 
       const job = service.enqueue({
         documentType: 'internal_receipt',
@@ -241,7 +263,7 @@ describe('PrintQueueService', () => {
     it('fails terminally without retry when the printer connection type is not network (USB placeholder)', async () => {
       db.prepare(
         `INSERT INTO printers (id, name, connection_type, connection_target, paper_width)
-         VALUES ('printer-usb', 'USB Kitchen', 'usb', 'COM3', 80)`,
+         VALUES ('printer-usb', 'USB Kitchen', 'usb', 'COM3', 80)`
       ).run();
       const sender = vi.fn(async (): Promise<PrinterSendResult> => ({ success: true }));
       const service = new PrintQueueService(db, logger, { sender });

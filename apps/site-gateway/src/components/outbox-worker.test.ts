@@ -27,18 +27,18 @@ function insertOutboxRow(
     aggregateId: string;
     eventType: string;
     payload: Record<string, unknown>;
-  }> = {},
+  }> = {}
 ) {
   const id = overrides.id ?? `evt-${Math.random().toString(36).slice(2)}`;
   db.prepare(
     `INSERT INTO outbox (id, aggregate_type, aggregate_id, event_type, payload)
-     VALUES (?, ?, ?, ?, ?)`,
+     VALUES (?, ?, ?, ?, ?)`
   ).run(
     id,
     overrides.aggregateType ?? 'test_aggregate',
     overrides.aggregateId ?? 'agg-1',
     overrides.eventType ?? 'test.created',
-    JSON.stringify(overrides.payload ?? { hello: 'world' }),
+    JSON.stringify(overrides.payload ?? { hello: 'world' })
   );
   return id;
 }
@@ -62,13 +62,15 @@ describe('OutboxWorker', () => {
 
   it('delivers a pending row and marks it processed on a 200 response', async () => {
     const id = insertOutboxRow(db);
-    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ status: 'accepted' }), { status: 200 }));
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(new Response(JSON.stringify({ status: 'accepted' }), { status: 200 }));
 
     const worker = new OutboxWorker(
       db,
       logger,
       { syncEndpointUrl: 'https://cloud.example/sync/events' },
-      fetchMock as any,
+      fetchMock as any
     );
     await worker.pollOnce();
 
@@ -91,7 +93,7 @@ describe('OutboxWorker', () => {
       db,
       logger,
       { syncEndpointUrl: 'https://cloud.example/sync/events', retryBaseMs: 1000 },
-      fetchMock as any,
+      fetchMock as any
     );
     await worker.pollOnce();
 
@@ -113,7 +115,7 @@ describe('OutboxWorker', () => {
       db,
       logger,
       { syncEndpointUrl: 'https://cloud.example/sync/events', retryBaseMs: 60000 },
-      fetchMock as any,
+      fetchMock as any
     );
     await worker.pollOnce();
     expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -134,13 +136,15 @@ describe('OutboxWorker', () => {
       db,
       logger,
       { syncEndpointUrl: 'https://cloud.example/sync/events', retryBaseMs: 1 },
-      fetchMock as any,
+      fetchMock as any
     );
     await worker.pollOnce();
     expect(fetchMock).toHaveBeenCalledTimes(1);
 
     // Force the backoff window to have already elapsed (avoids a real sleep in the test).
-    db.prepare("UPDATE outbox SET next_attempt_at = datetime('now', '-1 second') WHERE id = ?").run(id);
+    db.prepare("UPDATE outbox SET next_attempt_at = datetime('now', '-1 second') WHERE id = ?").run(
+      id
+    );
 
     await worker.pollOnce();
     expect(fetchMock).toHaveBeenCalledTimes(2);
@@ -155,15 +159,19 @@ describe('OutboxWorker', () => {
       db,
       logger,
       { syncEndpointUrl: 'https://cloud.example/sync/events', maxRetryCount: 2, retryBaseMs: 1 },
-      fetchMock as any,
+      fetchMock as any
     );
 
     await worker.pollOnce();
-    db.prepare("UPDATE outbox SET next_attempt_at = datetime('now', '-1 second') WHERE id = ?").run(id);
+    db.prepare("UPDATE outbox SET next_attempt_at = datetime('now', '-1 second') WHERE id = ?").run(
+      id
+    );
     await worker.pollOnce();
     expect(fetchMock).toHaveBeenCalledTimes(2);
 
-    db.prepare("UPDATE outbox SET next_attempt_at = datetime('now', '-1 second') WHERE id = ?").run(id);
+    db.prepare("UPDATE outbox SET next_attempt_at = datetime('now', '-1 second') WHERE id = ?").run(
+      id
+    );
     await worker.pollOnce(); // retry_count is now 2 == maxRetryCount, excluded from the WHERE clause
     expect(fetchMock).toHaveBeenCalledTimes(2);
 
@@ -183,7 +191,7 @@ describe('OutboxWorker', () => {
       db,
       logger,
       { syncEndpointUrl: 'https://cloud.example/sync/events' },
-      fetchMock as any,
+      fetchMock as any
     );
     await worker.pollOnce();
 
@@ -199,7 +207,7 @@ describe('OutboxWorker', () => {
       db,
       logger,
       { syncEndpointUrl: 'https://cloud.example/sync/events' },
-      fetchMock as any,
+      fetchMock as any
     );
     await worker.pollOnce();
 
@@ -218,7 +226,7 @@ describe('OutboxWorker', () => {
         db,
         logger,
         { syncEndpointUrl: 'https://cloud.example/sync/events', retryBaseMs: 1 },
-        fetchMock as any,
+        fetchMock as any
       );
 
       await worker.pollOnce();
@@ -262,6 +270,125 @@ describe('OutboxWorker', () => {
       const callsBeforeReplay = fetchMock.mock.calls.length;
       await worker.pollOnce();
       expect(fetchMock.mock.calls.length).toBe(callsBeforeReplay);
+    });
+  });
+
+  /**
+   * cloud-api's POST /sync/events is authenticated by the gateway's own device
+   * credential (SyncDeviceAuthGuard) and derives the tenant events are applied under
+   * from the authenticated device — so the credential must ride along on EVERY
+   * delivery, including retries, or the gateway simply cannot sync.
+   */
+  describe('device-credential authentication', () => {
+    const DEVICE_ID = 'device-gateway-1';
+    const CREDENTIAL = 'a'.repeat(64);
+
+    function credentialedWorker(db: Database.Database, fetchMock: any, overrides: any = {}) {
+      return new OutboxWorker(
+        db,
+        logger,
+        {
+          syncEndpointUrl: 'https://cloud.example/sync/events',
+          deviceId: DEVICE_ID,
+          deviceCredential: CREDENTIAL,
+          retryBaseMs: 1,
+          ...overrides,
+        },
+        fetchMock
+      );
+    }
+
+    it('sends the device credential headers on delivery', async () => {
+      insertOutboxRow(db);
+      const fetchMock = vi.fn().mockResolvedValue(new Response('{}', { status: 200 }));
+
+      await credentialedWorker(db, fetchMock).pollOnce();
+
+      const [, init] = fetchMock.mock.calls[0];
+      expect(init.headers['X-Device-ID']).toBe(DEVICE_ID);
+      expect(init.headers['X-Device-Credential']).toBe(CREDENTIAL);
+    });
+
+    it('re-sends the credential on every retry, not just the first attempt', async () => {
+      const id = insertOutboxRow(db);
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValueOnce(new Response('unauthorized', { status: 401 }))
+        .mockResolvedValueOnce(new Response('{}', { status: 200 }));
+
+      const worker = credentialedWorker(db, fetchMock);
+      await worker.pollOnce();
+      db.prepare(
+        "UPDATE outbox SET next_attempt_at = datetime('now', '-1 second') WHERE id = ?"
+      ).run(id);
+      await worker.pollOnce();
+
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      for (const [, init] of fetchMock.mock.calls) {
+        expect(init.headers['X-Device-Credential']).toBe(CREDENTIAL);
+      }
+      expect(getRow(db, id).processed_at).not.toBeNull();
+    });
+
+    it('never puts the credential in the request body, the outbox row, or a log line', async () => {
+      const id = insertOutboxRow(db);
+      // 401 exercises the failure path, where last_error is persisted.
+      const fetchMock = vi.fn().mockResolvedValue(new Response('unauthorized', { status: 401 }));
+
+      await credentialedWorker(db, fetchMock).pollOnce();
+
+      const [, init] = fetchMock.mock.calls[0];
+      expect(init.body).not.toContain(CREDENTIAL);
+
+      const row = getRow(db, id);
+      expect(JSON.stringify(row)).not.toContain(CREDENTIAL);
+
+      const allLogArgs = JSON.stringify(
+        [
+          ...logger.info.mock.calls,
+          ...logger.warn.mock.calls,
+          ...logger.error.mock.calls,
+          ...logger.debug.mock.calls,
+        ],
+        (_k, v) => (v instanceof Error ? v.message : v)
+      );
+      expect(allLogArgs).not.toContain(CREDENTIAL);
+    });
+
+    it('treats a cloud 401 as a retryable failure and keeps the row (never marked delivered)', async () => {
+      const id = insertOutboxRow(db);
+      const fetchMock = vi.fn().mockResolvedValue(new Response('unauthorized', { status: 401 }));
+
+      await credentialedWorker(db, fetchMock).pollOnce();
+
+      const row = getRow(db, id);
+      expect(row.processed_at).toBeNull();
+      expect(row.retry_count).toBe(1);
+      expect(row.last_error).toContain('401');
+    });
+
+    it('logs a loud error exactly once when the gateway is not paired, and omits the auth headers', async () => {
+      insertOutboxRow(db);
+      insertOutboxRow(db);
+      const fetchMock = vi.fn().mockResolvedValue(new Response('unauthorized', { status: 401 }));
+
+      const worker = new OutboxWorker(
+        db,
+        logger,
+        { syncEndpointUrl: 'https://cloud.example/sync/events', retryBaseMs: 1 },
+        fetchMock as any
+      );
+      await worker.pollOnce();
+
+      const notPairedErrors = logger.error.mock.calls.filter((call: any[]) =>
+        String(call[1] ?? '').includes('DEVICE_ID/DEVICE_CREDENTIAL')
+      );
+      expect(notPairedErrors).toHaveLength(1); // loud, but once per process — not once per row
+
+      for (const [, init] of fetchMock.mock.calls) {
+        expect(init.headers['X-Device-ID']).toBeUndefined();
+        expect(init.headers['X-Device-Credential']).toBeUndefined();
+      }
     });
   });
 });

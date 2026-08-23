@@ -1,18 +1,18 @@
-import { TouchButton } from './TouchButton'
+import { TouchButton } from './TouchButton';
 
 interface NumericKeypadProps {
   /** Called with the digit tapped ('0'-'9'). */
-  onDigit: (digit: string) => void
-  onBackspace: () => void
-  onClear: () => void
-  disabled?: boolean
+  onDigit: (digit: string) => void;
+  onBackspace: () => void;
+  onClear: () => void;
+  disabled?: boolean;
 }
 
 const DIGIT_ROWS = [
   ['1', '2', '3'],
   ['4', '5', '6'],
   ['7', '8', '9'],
-]
+];
 
 /**
  * Large-target numeric keypad for quantity/PIN/cash entry — the touchscreen
@@ -67,5 +67,5 @@ export function NumericKeypad({ onDigit, onBackspace, onClear, disabled }: Numer
         </TouchButton>
       </div>
     </div>
-  )
+  );
 }

@@ -15,7 +15,7 @@ import type {
 export class MockFiscalizationProvider implements FiscalizationProvider {
   async issueInvoice(
     _profile: FiscalProfileRow,
-    request: FiscalInvoiceRequest,
+    request: FiscalInvoiceRequest
   ): Promise<FiscalInvoiceResult> {
     const totalAmount = request.items.reduce((sum, item) => sum + item.totalAmount, 0);
     const label = request.items[0]?.labels[0] ?? 'MOCK';

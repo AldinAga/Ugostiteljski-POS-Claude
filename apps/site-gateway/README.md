@@ -41,14 +41,14 @@ npm start             # node dist/main.js
 
 Environment variables (all optional; sensible defaults provided):
 
-| Variable       | Default               | Description                              |
-|----------------|-----------------------|------------------------------------------|
-| `PORT`         | 3100                  | HTTP server port                          |
-| `HOST`         | 0.0.0.0               | HTTP server host                          |
-| `NODE_ENV`     | development           | development / production / test           |
-| `LOG_LEVEL`    | info (debug in dev)   | Logging level                             |
-| `DATA_DIR`     | platform-specific     | Data storage directory (DB lives here)    |
-| `CORS_ORIGINS` | http://localhost:3000 | Comma-separated allowed origins           |
+| Variable       | Default               | Description                            |
+| -------------- | --------------------- | -------------------------------------- |
+| `PORT`         | 3100                  | HTTP server port                       |
+| `HOST`         | 0.0.0.0               | HTTP server host                       |
+| `NODE_ENV`     | development           | development / production / test        |
+| `LOG_LEVEL`    | info (debug in dev)   | Logging level                          |
+| `DATA_DIR`     | platform-specific     | Data storage directory (DB lives here) |
+| `CORS_ORIGINS` | http://localhost:3000 | Comma-separated allowed origins        |
 
 On Windows the data directory defaults to `%LOCALAPPDATA%\ugostiteljski-pos\site-gateway`. Override with `DATA_DIR` for full control.
 

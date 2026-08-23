@@ -1,5 +1,5 @@
-import { gatewayClient } from '@/api/gatewayClient'
-import { formatMinor } from '@/utils/money'
+import { gatewayClient } from '@/api/gatewayClient';
+import { formatMinor } from '@/utils/money';
 
 /**
  * Minimal browser-side ESC/POS byte-sequence builder for the customer receipt.
@@ -15,9 +15,9 @@ import { formatMinor } from '@/utils/money'
  * shared `@pos/escpos` package, this file should import from it instead.
  */
 
-const ESC = 0x1b
-const GS = 0x1d
-const LF = 0x0a
+const ESC = 0x1b;
+const GS = 0x1d;
+const LF = 0x0a;
 
 const CMD = {
   /** ESC @ — reset the printer to its power-on default state. */
@@ -32,92 +32,92 @@ const CMD = {
   LF: [LF],
   /** GS V 0 — full paper cut. */
   CUT_FULL: [GS, 0x56, 0x00],
-} as const
+} as const;
 
-type Align = 'left' | 'center' | 'right'
+type Align = 'left' | 'center' | 'right';
 
 interface ReceiptLine {
-  text: string
-  bold?: boolean
-  align?: Align
+  text: string;
+  bold?: boolean;
+  align?: Align;
 }
 
 function alignCommand(align: Align): readonly number[] {
   switch (align) {
     case 'center':
-      return CMD.ALIGN_CENTER
+      return CMD.ALIGN_CENTER;
     case 'right':
-      return CMD.ALIGN_RIGHT
+      return CMD.ALIGN_RIGHT;
     default:
-      return CMD.ALIGN_LEFT
+      return CMD.ALIGN_LEFT;
   }
 }
 
 /** Encode text as Latin-1 bytes, matching escpos.ts's encodeText() on the gateway side. */
 function encodeTextBytes(text: string): number[] {
-  const bytes: number[] = []
+  const bytes: number[] = [];
   for (let i = 0; i < text.length; i++) {
-    bytes.push(text.charCodeAt(i) & 0xff)
+    bytes.push(text.charCodeAt(i) & 0xff);
   }
-  return bytes
+  return bytes;
 }
 
 function buildReceiptBytes(lines: ReceiptLine[]): Uint8Array {
-  const bytes: number[] = [...CMD.INIT]
-  let currentAlign: Align = 'left'
+  const bytes: number[] = [...CMD.INIT];
+  let currentAlign: Align = 'left';
 
   for (const line of lines) {
-    const align = line.align ?? 'left'
+    const align = line.align ?? 'left';
     if (align !== currentAlign) {
-      bytes.push(...alignCommand(align))
-      currentAlign = align
+      bytes.push(...alignCommand(align));
+      currentAlign = align;
     }
-    if (line.bold) bytes.push(...CMD.BOLD_ON)
-    bytes.push(...encodeTextBytes(line.text))
-    if (line.bold) bytes.push(...CMD.BOLD_OFF)
-    bytes.push(...CMD.LF)
+    if (line.bold) bytes.push(...CMD.BOLD_ON);
+    bytes.push(...encodeTextBytes(line.text));
+    if (line.bold) bytes.push(...CMD.BOLD_OFF);
+    bytes.push(...CMD.LF);
   }
 
-  if (currentAlign !== 'left') bytes.push(...CMD.ALIGN_LEFT)
+  if (currentAlign !== 'left') bytes.push(...CMD.ALIGN_LEFT);
 
   // Feed a couple of blank lines before cutting so the cut doesn't slice through content
   // (mirrors buildReceipt() in the gateway's escpos.ts).
-  bytes.push(...CMD.LF, ...CMD.LF)
-  bytes.push(...CMD.CUT_FULL)
+  bytes.push(...CMD.LF, ...CMD.LF);
+  bytes.push(...CMD.CUT_FULL);
 
-  return Uint8Array.from(bytes)
+  return Uint8Array.from(bytes);
 }
 
 /** btoa-based base64 encoding, chunked to avoid call-stack blowups on large byte arrays. */
 function base64FromBytes(bytes: Uint8Array): string {
-  let binary = ''
-  const chunkSize = 0x8000
+  let binary = '';
+  const chunkSize = 0x8000;
   for (let i = 0; i < bytes.length; i += chunkSize) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize))
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
   }
-  return btoa(binary)
+  return btoa(binary);
 }
 
 export interface PrintReceiptItem {
-  name: string
-  quantity: number
-  unitPriceMinor: number
-  lineTotalMinor: number
+  name: string;
+  quantity: number;
+  unitPriceMinor: number;
+  lineTotalMinor: number;
 }
 
 export interface EnqueueReceiptPrintInput {
-  tenantId?: string
-  locationId?: string
-  orderId: string
-  items: PrintReceiptItem[]
-  totalMinor: number
-  currency: string
+  tenantId?: string;
+  locationId?: string;
+  orderId: string;
+  items: PrintReceiptItem[];
+  totalMinor: number;
+  currency: string;
   /** Cash tendered, in minor units — omitted for non-cash tenders. */
-  tenderedMinor?: number
+  tenderedMinor?: number;
   /** Change given back, in minor units — omitted for non-cash tenders. */
-  changeMinor?: number
-  cashier?: string
-  requestedBy?: string
+  changeMinor?: number;
+  cashier?: string;
+  requestedBy?: string;
 }
 
 function buildReceiptLines(input: EnqueueReceiptPrintInput): ReceiptLine[] {
@@ -126,48 +126,58 @@ function buildReceiptLines(input: EnqueueReceiptPrintInput): ReceiptLine[] {
   // round-trip Serbian diacritics (Č, Ć, Š, Đ, Ž) without code-page switching, which is
   // documented as future work on the gateway side too. Product names typed with
   // diacritics will still be sent as-is (best effort), same limitation as upstream.
-  const lines: ReceiptLine[] = [{ text: 'RACUN', bold: true, align: 'center' }]
+  const lines: ReceiptLine[] = [{ text: 'RACUN', bold: true, align: 'center' }];
 
   for (const item of input.items) {
-    lines.push({ text: `${item.quantity} x ${item.name}` })
+    lines.push({ text: `${item.quantity} x ${item.name}` });
     lines.push({
       text: `  ${formatMinor(item.unitPriceMinor, input.currency)}  =  ${formatMinor(item.lineTotalMinor, input.currency)}`,
       align: 'right',
-    })
+    });
   }
 
-  lines.push({ text: `UKUPNO: ${formatMinor(input.totalMinor, input.currency)}`, bold: true, align: 'right' })
+  lines.push({
+    text: `UKUPNO: ${formatMinor(input.totalMinor, input.currency)}`,
+    bold: true,
+    align: 'right',
+  });
 
   if (input.tenderedMinor !== undefined) {
-    lines.push({ text: `Primljeno: ${formatMinor(input.tenderedMinor, input.currency)}`, align: 'right' })
+    lines.push({
+      text: `Primljeno: ${formatMinor(input.tenderedMinor, input.currency)}`,
+      align: 'right',
+    });
   }
   if (input.changeMinor !== undefined) {
-    lines.push({ text: `Kusur: ${formatMinor(Math.max(input.changeMinor, 0), input.currency)}`, align: 'right' })
+    lines.push({
+      text: `Kusur: ${formatMinor(Math.max(input.changeMinor, 0), input.currency)}`,
+      align: 'right',
+    });
   }
 
-  lines.push({ text: new Date().toLocaleString('sr-RS'), align: 'center' })
+  lines.push({ text: new Date().toLocaleString('sr-RS'), align: 'center' });
 
-  return lines
+  return lines;
 }
 
 /** Build the base64-encoded ESC/POS payload for a customer receipt. Exported for testing. */
 export function buildReceiptPayloadBase64(input: EnqueueReceiptPrintInput): string {
-  return base64FromBytes(buildReceiptBytes(buildReceiptLines(input)))
+  return base64FromBytes(buildReceiptBytes(buildReceiptLines(input)));
 }
 
 export interface Printer {
-  id: string
-  name: string
-  location_id: string
-  connection_type: string
-  connection_target: string
-  paper_width: number
-  is_default: number
-  active: number
+  id: string;
+  name: string;
+  location_id: string;
+  connection_type: string;
+  connection_target: string;
+  paper_width: number;
+  is_default: number;
+  active: number;
 }
 
 interface ListPrintersResponse {
-  printers: Printer[]
+  printers: Printer[];
 }
 
 // Simplification: pos-web has no printer-selection settings screen yet, so we resolve
@@ -176,8 +186,8 @@ interface ListPrintersResponse {
 // all) via GET /printers, and cache the result for the life of the terminal session. A
 // real multi-printer setup (e.g. separate kitchen/receipt printers, per-station
 // selection) needs a proper settings UI — out of scope here.
-let cachedDefaultPrinterId: string | null = null
-let inFlightPrintersRequest: Promise<Printer[]> | null = null
+let cachedDefaultPrinterId: string | null = null;
+let inFlightPrintersRequest: Promise<Printer[]> | null = null;
 
 async function fetchPrinters(): Promise<Printer[]> {
   if (!inFlightPrintersRequest) {
@@ -186,43 +196,43 @@ async function fetchPrinters(): Promise<Printer[]> {
       .then((response) => response.printers)
       .catch((err) => {
         // Don't poison the cache with a failed lookup — allow the next call to retry.
-        inFlightPrintersRequest = null
-        throw err
-      })
+        inFlightPrintersRequest = null;
+        throw err;
+      });
   }
-  return inFlightPrintersRequest
+  return inFlightPrintersRequest;
 }
 
 export async function getDefaultPrinterId(locationId: string): Promise<string | null> {
-  if (cachedDefaultPrinterId) return cachedDefaultPrinterId
+  if (cachedDefaultPrinterId) return cachedDefaultPrinterId;
 
-  const printers = await fetchPrinters()
+  const printers = await fetchPrinters();
   const match =
     printers.find((p) => p.is_default && p.active && p.location_id === locationId) ??
     printers.find((p) => p.is_default && p.active) ??
     printers.find((p) => p.active) ??
-    null
+    null;
 
-  cachedDefaultPrinterId = match?.id ?? null
-  return cachedDefaultPrinterId
+  cachedDefaultPrinterId = match?.id ?? null;
+  return cachedDefaultPrinterId;
 }
 
 /** Test-only escape hatch to reset the module-level printer cache between test cases. */
 export function __resetPrinterCacheForTests(): void {
-  cachedDefaultPrinterId = null
-  inFlightPrintersRequest = null
+  cachedDefaultPrinterId = null;
+  inFlightPrintersRequest = null;
 }
 
 export interface PrintJob {
-  id: string
-  status: string
-  document_type: string
-  document_id: string
-  printer_id: string
+  id: string;
+  status: string;
+  document_type: string;
+  document_id: string;
+  printer_id: string;
 }
 
 interface EnqueuePrintJobResponse {
-  job: PrintJob
+  job: PrintJob;
 }
 
 /**
@@ -233,12 +243,12 @@ interface EnqueuePrintJobResponse {
  * issueFiscalInvoice() in ./fiscal.ts.
  */
 export async function printReceipt(input: EnqueueReceiptPrintInput): Promise<PrintJob> {
-  const printerId = await getDefaultPrinterId(input.locationId ?? '')
+  const printerId = await getDefaultPrinterId(input.locationId ?? '');
   if (!printerId) {
-    throw new Error('Nema podrazumevanog štampača za ovu lokaciju.')
+    throw new Error('Nema podrazumevanog štampača za ovu lokaciju.');
   }
 
-  const payload = buildReceiptPayloadBase64(input)
+  const payload = buildReceiptPayloadBase64(input);
 
   const response = await gatewayClient.post<EnqueuePrintJobResponse>('/print/jobs', {
     tenantId: input.tenantId,
@@ -248,6 +258,6 @@ export async function printReceipt(input: EnqueueReceiptPrintInput): Promise<Pri
     printerId,
     payload,
     requestedBy: input.requestedBy,
-  })
-  return response.job
+  });
+  return response.job;
 }

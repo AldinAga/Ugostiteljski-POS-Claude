@@ -1,12 +1,5 @@
 import React from 'react';
-import {
-  View,
-  ActivityIndicator,
-  Text,
-  ViewStyle,
-  StyleProp,
-  StyleSheet,
-} from 'react-native';
+import { View, ActivityIndicator, Text, ViewStyle, StyleProp, StyleSheet } from 'react-native';
 import { useTheme } from '../../theme';
 
 export type SpinnerSize = 'small' | 'medium' | 'large';
@@ -43,10 +36,7 @@ export const LoadingSpinner: React.FC<LoadingSpinnerProps> = ({
   if (fullScreen) {
     return (
       <View style={[styles.fullScreen, { backgroundColor: theme.colors.background }, style]}>
-        <ActivityIndicator
-          size={getSizeValue(size)}
-          color={color || theme.colors.primary}
-        />
+        <ActivityIndicator size={getSizeValue(size)} color={color || theme.colors.primary} />
         {message && (
           <Text
             style={[
@@ -63,10 +53,7 @@ export const LoadingSpinner: React.FC<LoadingSpinnerProps> = ({
 
   return (
     <View style={[styles.container, style]}>
-      <ActivityIndicator
-        size={getSizeValue(size)}
-        color={color || theme.colors.primary}
-      />
+      <ActivityIndicator size={getSizeValue(size)} color={color || theme.colors.primary} />
       {message && (
         <Text
           style={[

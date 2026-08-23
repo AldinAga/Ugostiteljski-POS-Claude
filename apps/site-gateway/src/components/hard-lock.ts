@@ -1,9 +1,6 @@
 import type { Config } from '../config/index.js';
 import type { Logger } from '../core/logger.js';
-import {
-  EntitlementCacheService,
-  type EntitlementCacheResult,
-} from './entitlement-cache.js';
+import { EntitlementCacheService, type EntitlementCacheResult } from './entitlement-cache.js';
 
 export interface HardLockConfig {
   allowlistedActions: string[];
@@ -49,11 +46,7 @@ export class HardLockManager {
   private stateCacheTtl = 5_000;
   private cachedHardLockState: HardLockState | null = null;
 
-  constructor(
-    config: Config,
-    entitlementCache: EntitlementCacheService,
-    logger: Logger,
-  ) {
+  constructor(config: Config, entitlementCache: EntitlementCacheService, logger: Logger) {
     this.config = config;
     this.entitlementCache = entitlementCache;
     this.logger = logger;
@@ -187,20 +180,23 @@ export class HardLockManager {
   isActionAllowed(action: string): boolean {
     const normalized = action.toLowerCase().replace(/-/g, '_');
     return this.hardLockConfig.allowlistedActions.some(
-      (a) => a.toLowerCase().replace(/-/g, '_') === normalized,
+      (a) => a.toLowerCase().replace(/-/g, '_') === normalized
     );
   }
 
-  async hardLockMiddleware(request: {
-    method?: string;
-    url?: string;
-    headers?: Record<string, unknown>;
-    body?: { action?: string };
-    routeOptions?: { url?: string };
-  }, reply: {
-    code: (n: number) => { send: (body: unknown) => void };
-    sent?: boolean;
-  }): Promise<void> {
+  async hardLockMiddleware(
+    request: {
+      method?: string;
+      url?: string;
+      headers?: Record<string, unknown>;
+      body?: { action?: string };
+      routeOptions?: { url?: string };
+    },
+    reply: {
+      code: (n: number) => { send: (body: unknown) => void };
+      sent?: boolean;
+    }
+  ): Promise<void> {
     const method = request.method?.toUpperCase() ?? 'GET';
     if (['GET', 'HEAD', 'OPTIONS'].includes(method)) {
       return;

@@ -23,9 +23,9 @@ against new CI jobs being added without updating rule sets.
 Enable **"Require status checks to pass before merging"** and require this
 status check:
 
-| Required check | Source job in `<output placeholder>`1 | Notes |
-|----------------|------|-------|
-| `ci-gate` | `ci-gate` | Aggregates: setup, format, lint, typecheck, unit, contract, migrations, build, integration, security |
+| Required check | Source job in `<output placeholder>`1 | Notes                                                                                                |
+| -------------- | ------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `ci-gate`      | `ci-gate`                             | Aggregates: setup, format, lint, typecheck, unit, contract, migrations, build, integration, security |
 
 - Set **"Require branches to be up to date before merging"** = ON.
   Ensures the PR is rebased on the target branch before merge so CI ran
@@ -77,20 +77,20 @@ on, GitHub automatically requests review from the owners listed in
 Critical paths that **require** a CODEOWNER approval (cannot be overridden by
 a single non-owner approval):
 
-| Path pattern | Required reviewer team | Why |
-|---|---|---|
-| `apps/cloud-api/src/**/payments*` | `@ugostiteljski-pos/payments` | Money movement |
-| `apps/cloud-api/src/**/fiscal*` | `@ugostiteljski-pos/fiscalization` | Serbian fiscal law compliance |
-| `apps/cloud-api/src/**/invoice*` | `@ugostiteljski-pos/fiscalization` | Fiscal documents |
-| `apps/cloud-api/src/**/subscription*` | `@ugostiteljski-pos/subscriptions` | Billing / licenses |
-| `apps/cloud-api/src/**/entitlement*` | `@ugostiteljski-pos/subscriptions` | Feature gating |
-| `apps/cloud-api/src/**/auth*` | `@ugostiteljski-pos/security` | Identity |
-| `apps/cloud-api/src/**/guard*` | `@ugostiteljski-pos/security` | Authz |
-| `**/.env.example` | `@ugostiteljski-pos/security` | Secret hygiene |
-| `apps/cloud-api/**/migrations/` | `@ugostiteljski-pos/database` | Can break deployed sites |
-| `apps/site-gateway/**/migrations/` | `@ugostiteljski-pos/database` | Site-local DB |
-| `apps/site-gateway/src/**/update*` | `@ugostiteljski-pos/update-system` | OTA risk |
-| `.github/` | `@ugostiteljski-pos/devops` | CI / workflows |
+| Path pattern                          | Required reviewer team             | Why                           |
+| ------------------------------------- | ---------------------------------- | ----------------------------- |
+| `apps/cloud-api/src/**/payments*`     | `@ugostiteljski-pos/payments`      | Money movement                |
+| `apps/cloud-api/src/**/fiscal*`       | `@ugostiteljski-pos/fiscalization` | Serbian fiscal law compliance |
+| `apps/cloud-api/src/**/invoice*`      | `@ugostiteljski-pos/fiscalization` | Fiscal documents              |
+| `apps/cloud-api/src/**/subscription*` | `@ugostiteljski-pos/subscriptions` | Billing / licenses            |
+| `apps/cloud-api/src/**/entitlement*`  | `@ugostiteljski-pos/subscriptions` | Feature gating                |
+| `apps/cloud-api/src/**/auth*`         | `@ugostiteljski-pos/security`      | Identity                      |
+| `apps/cloud-api/src/**/guard*`        | `@ugostiteljski-pos/security`      | Authz                         |
+| `**/.env.example`                     | `@ugostiteljski-pos/security`      | Secret hygiene                |
+| `apps/cloud-api/**/migrations/`       | `@ugostiteljski-pos/database`      | Can break deployed sites      |
+| `apps/site-gateway/**/migrations/`    | `@ugostiteljski-pos/database`      | Site-local DB                 |
+| `apps/site-gateway/src/**/update*`    | `@ugostiteljski-pos/update-system` | OTA risk                      |
+| `.github/`                            | `@ugostiteljski-pos/devops`        | CI / workflows                |
 
 Set the number of required codeowner approvals to **1** for each critical
 path. (You can enforce this via separate rulesets keyed on monorepo path
@@ -159,19 +159,19 @@ globs.)
 
 ## 9. Team permissions
 
-| Team | Role on repo |
-|---|---|
-| `@ugostiteljski-pos/maintainers` | Admin |
-| `@ugostiteljski-pos/backend` | Write |
-| `@ugostiteljski-pos/frontend` | Write |
-| `@ugostiteljski-pos/mobile` | Write |
-| `@ugostiteljski-pos/devops` | Write |
-| `@ugostiteljski-pos/security` | Write |
-| `@ugostiteljski-pos/payments` | Triage (review-only on critical paths) |
-| `@ugostiteljski-pos/fiscalization` | Triage |
-| `@ugostiteljski-pos/subscriptions` | Triage |
-| `@ugostiteljski-pos/database` | Triage |
-| `@ugostiteljski-pos/update-system` | Triage |
+| Team                               | Role on repo                           |
+| ---------------------------------- | -------------------------------------- |
+| `@ugostiteljski-pos/maintainers`   | Admin                                  |
+| `@ugostiteljski-pos/backend`       | Write                                  |
+| `@ugostiteljski-pos/frontend`      | Write                                  |
+| `@ugostiteljski-pos/mobile`        | Write                                  |
+| `@ugostiteljski-pos/devops`        | Write                                  |
+| `@ugostiteljski-pos/security`      | Write                                  |
+| `@ugostiteljski-pos/payments`      | Triage (review-only on critical paths) |
+| `@ugostiteljski-pos/fiscalization` | Triage                                 |
+| `@ugostiteljski-pos/subscriptions` | Triage                                 |
+| `@ugostiteljski-pos/database`      | Triage                                 |
+| `@ugostiteljski-pos/update-system` | Triage                                 |
 
 Critical-path teams get **Triage** (not Write) so they can review but not
 merge their own changes; the merge is gated by the `ci-gate` check and by

@@ -44,14 +44,14 @@ const dbConfig = {
   filename: '/data/gateway.db',
   mode: sqlite.OPEN_READWRITE | sqlite.OPEN_CREATE,
   pragma: {
-    journal_mode: 'WAL',           // Write-Ahead Logging
-    synchronous: 'NORMAL',          // Balance safety and performance
-    busy_timeout: 5000,             // Wait 5s on locks
-    foreign_keys: 'ON',             // Enforce referential integrity
-    cache_size: -64000,             // 64MB cache
-    temp_store: 'MEMORY',           // Temp tables in memory
-    mmap_size: 268435456,           // 256MB memory-mapped I/O
-  }
+    journal_mode: 'WAL', // Write-Ahead Logging
+    synchronous: 'NORMAL', // Balance safety and performance
+    busy_timeout: 5000, // Wait 5s on locks
+    foreign_keys: 'ON', // Enforce referential integrity
+    cache_size: -64000, // 64MB cache
+    temp_store: 'MEMORY', // Temp tables in memory
+    mmap_size: 268435456, // 256MB memory-mapped I/O
+  },
 };
 ```
 
@@ -152,11 +152,13 @@ CREATE TABLE menu_items (
 ### PostgreSQL on Site
 
 **Pros:**
+
 - Same database as cloud
 - More features
 - Team familiarity
 
 **Cons:**
+
 - Heavyweight for edge devices
 - Requires PostgreSQL installation and configuration
 - Higher memory and disk requirements
@@ -167,11 +169,13 @@ CREATE TABLE menu_items (
 ### LevelDB / RocksDB
 
 **Pros:**
+
 - Extremely fast key-value operations
 - Embedded, zero configuration
 - Good for write-heavy workloads
 
 **Cons:**
+
 - No SQL queries
 - No joins, relations, or complex queries
 - Manual indexing and query implementation
@@ -182,11 +186,13 @@ CREATE TABLE menu_items (
 ### PouchDB / CouchDB
 
 **Pros:**
+
 - Built-in sync with CouchDB
 - Conflict resolution
 - Offline-first design
 
 **Cons:**
+
 - Less performant for real-time queries
 - Different query paradigm (MapReduce views)
 - Larger footprint
@@ -197,11 +203,13 @@ CREATE TABLE menu_items (
 ### File-based JSON storage
 
 **Pros:**
+
 - Simple to implement
 - Human-readable
 - No database dependencies
 
 **Cons:**
+
 - No ACID guarantees
 - No concurrent access
 - Performance degrades with size
@@ -232,21 +240,21 @@ CREATE TABLE menu_items (
 
 ### Mitigations
 
-| Concern | Mitigation |
-|---------|------------|
-| Single writer bottleneck | WAL mode, fast writes (<1ms typical) |
-| Power failure | WAL mode + NORMAL synchronous, UPS recommended |
-| Disk corruption | Regular backups, cloud sync |
-| Large datasets | Archive old orders, vacuum database |
+| Concern                  | Mitigation                                     |
+| ------------------------ | ---------------------------------------------- |
+| Single writer bottleneck | WAL mode, fast writes (<1ms typical)           |
+| Power failure            | WAL mode + NORMAL synchronous, UPS recommended |
+| Disk corruption          | Regular backups, cloud sync                    |
+| Large datasets           | Archive old orders, vacuum database            |
 
 ### Hardware Recommendations
 
-| Component | Minimum | Recommended |
-|-----------|---------|-------------|
-| CPU | ARM Cortex-A53 | ARM Cortex-A72 or x86 |
-| RAM | 512MB | 2GB+ |
-| Storage | 8GB SSD | 32GB+ SSD |
-| Power | Basic | UPS for clean shutdown |
+| Component | Minimum        | Recommended            |
+| --------- | -------------- | ---------------------- |
+| CPU       | ARM Cortex-A53 | ARM Cortex-A72 or x86  |
+| RAM       | 512MB          | 2GB+                   |
+| Storage   | 8GB SSD        | 32GB+ SSD              |
+| Power     | Basic          | UPS for clean shutdown |
 
 ## Migration / Reversal Plan
 
@@ -273,6 +281,7 @@ If Site Gateway needs PostgreSQL:
 4. Adjust application connection string
 
 **Trigger conditions**:
+
 - Need for PostgreSQL-specific features
 - Site hardware upgraded significantly
 - Unified database stack requirement

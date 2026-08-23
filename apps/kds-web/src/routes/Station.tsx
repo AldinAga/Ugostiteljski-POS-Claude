@@ -1,12 +1,12 @@
-import { useEffect, useState } from "react";
-import { Link, useParams } from "react-router-dom";
-import { useKDSStore } from "@/stores/kdsStore";
-import { useSettingsStore } from "@/stores/settingsStore";
-import { useBoardSync } from "@/hooks/useBoardSync";
-import { useFullscreen } from "@/hooks/useFullscreen";
-import { useInterval } from "@/hooks/useInterval";
-import { OrderCard } from "@/components/OrderCard";
-import styles from "./Station.module.css";
+import { useEffect, useState } from 'react';
+import { Link, useParams } from 'react-router-dom';
+import { useKDSStore } from '@/stores/kdsStore';
+import { useSettingsStore } from '@/stores/settingsStore';
+import { useBoardSync } from '@/hooks/useBoardSync';
+import { useFullscreen } from '@/hooks/useFullscreen';
+import { useInterval } from '@/hooks/useInterval';
+import { OrderCard } from '@/components/OrderCard';
+import styles from './Station.module.css';
 
 export function Station() {
   const { stationId } = useParams<{ stationId: string }>();
@@ -69,32 +69,30 @@ export function Station() {
           <Link to="/dashboard" className={styles.backLink} aria-label="Nazad na stanice">
             ←
           </Link>
-          <h1 className={styles.stationTitle}>
-            {stationName ?? "Kuhinjska stanica"}
-          </h1>
+          <h1 className={styles.stationTitle}>{stationName ?? 'Kuhinjska stanica'}</h1>
           <span
             className={`${styles.status} ${
               isConnected ? styles.statusOnline : styles.statusOffline
             }`}
           >
-            {isConnected ? "Povezano" : "Bez veze"}
+            {isConnected ? 'Povezano' : 'Bez veze'}
           </span>
         </div>
 
         <div className={styles.topRight}>
           <span className={styles.clock}>
-            {new Date(now).toLocaleTimeString("hr-HR", {
-              hour: "2-digit",
-              minute: "2-digit",
-              second: "2-digit",
+            {new Date(now).toLocaleTimeString('hr-HR', {
+              hour: '2-digit',
+              minute: '2-digit',
+              second: '2-digit',
             })}
           </span>
           <button
             className={styles.fullscreenButton}
             onClick={() => void toggleFullscreen()}
-            aria-label={isFullscreen ? "Izađi iz fullscreen-a" : "Uključi fullscreen"}
+            aria-label={isFullscreen ? 'Izađi iz fullscreen-a' : 'Uključi fullscreen'}
           >
-            {isFullscreen ? "⊖" : "⛶"}
+            {isFullscreen ? '⊖' : '⛶'}
           </button>
         </div>
       </header>
@@ -113,8 +111,8 @@ export function Station() {
         <div className={styles.empty}>
           <h2>Nije podešena lokacija</h2>
           <p>
-            Postavite <strong>VITE_KDS_LOCATION_ID</strong> (ili u Postavkama) da
-            biste prikazali board.
+            Postavite <strong>VITE_KDS_LOCATION_ID</strong> (ili u Postavkama) da biste prikazali
+            board.
           </p>
           <Link to="/settings" className={styles.settingsLink}>
             Otvori postavke

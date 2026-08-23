@@ -26,12 +26,19 @@ export class RbacService {
       })
       .from(schema.employeeRoles)
       .innerJoin(schema.roles, eq(schema.employeeRoles.roleId, schema.roles.id))
-      .where(and(eq(schema.roles.tenantId, tenantId), eq(schema.employeeRoles.employeeId, employeeId)));
+      .where(
+        and(eq(schema.roles.tenantId, tenantId), eq(schema.employeeRoles.employeeId, employeeId))
+      );
 
     if (!roleRows || roleRows.length === 0) return false;
 
     // 2. System role bypass: 'owner' / 'admin' roles have all access
-    if (roleRows.some((r: any) => r.isSystem && (r.name.toLowerCase() === 'owner' || r.name.toLowerCase() === 'admin'))) {
+    if (
+      roleRows.some(
+        (r: any) =>
+          r.isSystem && (r.name.toLowerCase() === 'owner' || r.name.toLowerCase() === 'admin')
+      )
+    ) {
       return true;
     }
 
@@ -46,7 +53,12 @@ export class RbacService {
     const rolePermRows = await this.db
       .select()
       .from(schema.rolePermissions)
-      .where(and(inArray(schema.rolePermissions.roleId, roleIds), eq(schema.rolePermissions.permissionKey, permissionKey)));
+      .where(
+        and(
+          inArray(schema.rolePermissions.roleId, roleIds),
+          eq(schema.rolePermissions.permissionKey, permissionKey)
+        )
+      );
     if (rolePermRows && rolePermRows.length > 0) return true;
 
     return false;
@@ -65,11 +77,18 @@ export class RbacService {
       })
       .from(schema.employeeRoles)
       .innerJoin(schema.roles, eq(schema.employeeRoles.roleId, schema.roles.id))
-      .where(and(eq(schema.roles.tenantId, tenantId), eq(schema.employeeRoles.employeeId, employeeId)));
+      .where(
+        and(eq(schema.roles.tenantId, tenantId), eq(schema.employeeRoles.employeeId, employeeId))
+      );
 
     if (!roleRows || roleRows.length === 0) return [];
 
-    if (roleRows.some((r: any) => r.isSystem && (r.name.toLowerCase() === 'owner' || r.name.toLowerCase() === 'admin'))) {
+    if (
+      roleRows.some(
+        (r: any) =>
+          r.isSystem && (r.name.toLowerCase() === 'owner' || r.name.toLowerCase() === 'admin')
+      )
+    ) {
       // Return the full known permission set
       const allPerms = await this.db.select().from(schema.permissions);
       return allPerms.map((p: any) => p.key);

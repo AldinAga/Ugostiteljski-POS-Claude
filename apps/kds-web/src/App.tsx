@@ -1,13 +1,13 @@
-import { Routes, Route, Navigate } from "react-router-dom";
-import { AuthProvider } from "./components/AuthProvider";
-import { Layout } from "./components/Layout";
-import { Dashboard } from "./routes/Dashboard";
-import { Station } from "./routes/Station";
-import { Settings } from "./routes/Settings";
-import { Login } from "./routes/Login";
-import { NotFound } from "./routes/NotFound";
-import { useSettingsStore } from "./stores/settingsStore";
-import { useEffect } from "react";
+import { Routes, Route, Navigate } from 'react-router-dom';
+import { AuthProvider } from './components/AuthProvider';
+import { Layout } from './components/Layout';
+import { Dashboard } from './routes/Dashboard';
+import { Station } from './routes/Station';
+import { Settings } from './routes/Settings';
+import { Login } from './routes/Login';
+import { NotFound } from './routes/NotFound';
+import { useSettingsStore } from './stores/settingsStore';
+import { useEffect } from 'react';
 
 export function App() {
   const largeFonts = useSettingsStore((s) => s.largeFonts);
@@ -16,8 +16,8 @@ export function App() {
   // Primijeni izgled (fontovi/kontrast) na cijeli dokument.
   useEffect(() => {
     const root = document.documentElement;
-    root.classList.toggle("kds-large-fonts", largeFonts);
-    root.classList.toggle("kds-high-contrast", highContrast);
+    root.classList.toggle('kds-large-fonts', largeFonts);
+    root.classList.toggle('kds-high-contrast', highContrast);
   }, [largeFonts, highContrast]);
 
   return (

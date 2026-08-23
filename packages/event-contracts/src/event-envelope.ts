@@ -5,13 +5,7 @@
  * Provides metadata for event sourcing, tracing, and replay.
  */
 
-import {
-  EventId,
-  TenantId,
-  LocationId,
-  CorrelationId,
-  AggregateId,
-} from '@pos/contracts';
+import { EventId, TenantId, LocationId, CorrelationId, AggregateId } from '@pos/contracts';
 
 /**
  * Schema version for event envelope format
@@ -111,9 +105,7 @@ export function createEventEnvelope<T>(params: {
 /**
  * Parses an event type into entity and action
  */
-export function parseEventType(
-  eventType: string
-): { entity: string; action: string } | null {
+export function parseEventType(eventType: string): { entity: string; action: string } | null {
   const parts = eventType.split('.');
   if (parts.length !== 2) {
     return null;

@@ -1,12 +1,5 @@
 import React from 'react';
-import {
-  View,
-  ViewStyle,
-  StyleProp,
-  Platform,
-  StatusBar,
-  StyleSheet,
-} from 'react-native';
+import { View, ViewStyle, StyleProp, Platform, StatusBar, StyleSheet } from 'react-native';
 import { Edge } from 'react-native-safe-area-context';
 import { useTheme } from '../../theme';
 import { SafeAreaWrapper } from './SafeAreaWrapper';
@@ -60,11 +53,7 @@ export const Screen: React.FC<ScreenProps> = ({
     }
   }, [statusBarStyle]);
 
-  const content = (
-    <View style={[styles.content, contentStyle]}>
-      {children}
-    </View>
-  );
+  const content = <View style={[styles.content, contentStyle]}>{children}</View>;
 
   const screenContent = scrollable ? (
     <ScrollViewWrapper style={style}>{content}</ScrollViewWrapper>
@@ -92,9 +81,7 @@ export const Screen: React.FC<ScreenProps> = ({
         {avoidKeyboard ? (
           <KeyboardAvoidingViewWrapper
             style={{ flex: 1 }}
-            keyboardVerticalOffset={
-              keyboardVerticalOffset ?? (Platform.OS === 'ios' ? 0 : 0)
-            }
+            keyboardVerticalOffset={keyboardVerticalOffset ?? (Platform.OS === 'ios' ? 0 : 0)}
           >
             {screenContent}
           </KeyboardAvoidingViewWrapper>

@@ -43,7 +43,12 @@ class RbacTestController {
   }
 }
 
-function httpCall(app: INestApplication, method: string, path: string, headers: Record<string, string> = {}): Promise<{ status: number; body: any }> {
+function httpCall(
+  app: INestApplication,
+  method: string,
+  path: string,
+  headers: Record<string, string> = {}
+): Promise<{ status: number; body: any }> {
   const server = app.getHttpServer();
   const addr = server.address();
   const port = typeof addr === 'object' && addr ? addr.port : 3000;
@@ -81,7 +86,10 @@ describe('RBAC enforcement — JwtAuthGuard + PermissionGuard (e2e proof)', () =
       controllers: [RbacTestController],
       providers: [
         Reflector,
-        { provide: JwtService, useValue: new JwtService({ secret: 'test-secret-do-not-use-in-prod' }) },
+        {
+          provide: JwtService,
+          useValue: new JwtService({ secret: 'test-secret-do-not-use-in-prod' }),
+        },
         AuthTokenService,
         MetricsService,
         { provide: RbacService, useValue: { canAccess: canAccessMock } },

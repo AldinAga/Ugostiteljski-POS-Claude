@@ -19,7 +19,7 @@ export class JwtAuthGuard implements CanActivate {
   constructor(
     private readonly reflector: Reflector,
     private readonly authTokenService: AuthTokenService,
-    private readonly metricsService: MetricsService,
+    private readonly metricsService: MetricsService
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {

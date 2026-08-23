@@ -94,7 +94,10 @@ function TenantProfileSection({ canEdit }: { canEdit: boolean }) {
   }
 
   return (
-    <section className="rounded-lg bg-white p-6 shadow dark:bg-gray-800" aria-label="Podaci o organizaciji">
+    <section
+      className="rounded-lg bg-white p-6 shadow dark:bg-gray-800"
+      aria-label="Podaci o organizaciji"
+    >
       <h2 className="mb-4 text-lg font-semibold text-gray-900 dark:text-white">Organizacija</h2>
 
       {tenantQuery.isLoading ? (
@@ -207,9 +210,9 @@ function ModuleTogglesSection() {
     <section className="mt-6 rounded-lg bg-white p-6 shadow dark:bg-gray-800" aria-label="Moduli">
       <h2 className="mb-2 text-lg font-semibold text-gray-900 dark:text-white">Moduli</h2>
       <p className="mb-4 text-sm text-gray-500 dark:text-gray-400">
-        Ovdje možete dobrovoljno isključiti modul koji vaš paket omogućuje. Ova postavka nikada ne može nadjačati
-        ograničenja paketa ni odluku središnjeg administratora. Trenutno stanje nije prikazano jer ga poslužitelj ne
-        izlaže putem API-ja.
+        Ovdje možete dobrovoljno isključiti modul koji vaš paket omogućuje. Ova postavka nikada ne
+        može nadjačati ograničenja paketa ni odluku središnjeg administratora. Trenutno stanje nije
+        prikazano jer ga poslužitelj ne izlaže putem API-ja.
       </p>
 
       {error && (

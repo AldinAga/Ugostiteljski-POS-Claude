@@ -18,7 +18,9 @@ export class NotificationsController {
 
   @Get('notifications')
   @RequirePermission('notifications.view')
-  @ApiOperation({ summary: 'In-app notification feed for the current employee, paginated (§23/§50)' })
+  @ApiOperation({
+    summary: 'In-app notification feed for the current employee, paginated (§23/§50)',
+  })
   async list(@Query() query: ListNotificationsQueryDto, @Req() request: any) {
     const [items, total] = await Promise.all([
       this.notificationsService.listForEmployee(request.tenantId, request.employeeId, query),
@@ -57,8 +59,15 @@ export class NotificationsController {
 
   @Patch('notification-rules/:ruleId')
   @RequirePermission('notifications.rules.manage')
-  @ApiOperation({ summary: 'Update a notification rule (enabled/severity/channels/cooldown/conditions) — locked rules cannot be disabled (§26)' })
-  updateRule(@Param('ruleId') ruleId: string, @Body() dto: UpdateNotificationRuleDto, @Req() request: any) {
+  @ApiOperation({
+    summary:
+      'Update a notification rule (enabled/severity/channels/cooldown/conditions) — locked rules cannot be disabled (§26)',
+  })
+  updateRule(
+    @Param('ruleId') ruleId: string,
+    @Body() dto: UpdateNotificationRuleDto,
+    @Req() request: any
+  ) {
     return this.notificationsService.updateRule(request.tenantId, ruleId, dto);
   }
 

@@ -21,15 +21,26 @@ export class PermissionService {
   }
 
   async listAll() {
-    return this.db.select().from(schema.permissions).orderBy(asc(schema.permissions.module), asc(schema.permissions.key));
+    return this.db
+      .select()
+      .from(schema.permissions)
+      .orderBy(asc(schema.permissions.module), asc(schema.permissions.key));
   }
 
   async findByModule(module: string) {
-    return this.db.select().from(schema.permissions).where(eq(schema.permissions.module, module)).orderBy(asc(schema.permissions.key));
+    return this.db
+      .select()
+      .from(schema.permissions)
+      .where(eq(schema.permissions.module, module))
+      .orderBy(asc(schema.permissions.key));
   }
 
   async findByKey(key: string) {
-    const [perm] = await this.db.select().from(schema.permissions).where(eq(schema.permissions.key, key)).limit(1);
+    const [perm] = await this.db
+      .select()
+      .from(schema.permissions)
+      .where(eq(schema.permissions.key, key))
+      .limit(1);
     return perm;
   }
 
@@ -49,8 +60,16 @@ export class PermissionService {
       { key: 'inventory.stock.adjust', module: 'inventory', description: 'Adjust stock' },
       { key: 'inventory.transfers.create', module: 'inventory', description: 'Create transfers' },
       // Procurement
-      { key: 'procurement.orders.create', module: 'procurement', description: 'Create purchase orders' },
-      { key: 'procurement.orders.approve', module: 'procurement', description: 'Approve purchase orders' },
+      {
+        key: 'procurement.orders.create',
+        module: 'procurement',
+        description: 'Create purchase orders',
+      },
+      {
+        key: 'procurement.orders.approve',
+        module: 'procurement',
+        description: 'Approve purchase orders',
+      },
       { key: 'procurement.receiving', module: 'procurement', description: 'Receive goods' },
       // KDS
       { key: 'kds.orders.view', module: 'kds', description: 'View KDS orders' },
@@ -60,7 +79,11 @@ export class PermissionService {
       { key: 'analytics.reports.view', module: 'analytics', description: 'View reports' },
       { key: 'analytics.reports.export', module: 'analytics', description: 'Export reports' },
       // Fiscalization
-      { key: 'fiscalization.invoices.create', module: 'fiscalization', description: 'Create fiscal invoices' },
+      {
+        key: 'fiscalization.invoices.create',
+        module: 'fiscalization',
+        description: 'Create fiscal invoices',
+      },
       { key: 'fiscalization.zreports', module: 'fiscalization', description: 'Z-reports' },
       // Tenancy/Users
       { key: 'tenancy.users.manage', module: 'tenancy', description: 'Manage employees' },

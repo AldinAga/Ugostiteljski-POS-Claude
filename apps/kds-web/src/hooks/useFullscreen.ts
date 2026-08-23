@@ -1,4 +1,4 @@
-import { useCallback, useState, useEffect } from "react";
+import { useCallback, useState, useEffect } from 'react';
 
 export function useFullscreen() {
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -8,9 +8,8 @@ export function useFullscreen() {
       setIsFullscreen(!!document.fullscreenElement);
     };
 
-    document.addEventListener("fullscreenchange", handleFullscreenChange);
-    return () =>
-      document.removeEventListener("fullscreenchange", handleFullscreenChange);
+    document.addEventListener('fullscreenchange', handleFullscreenChange);
+    return () => document.removeEventListener('fullscreenchange', handleFullscreenChange);
   }, []);
 
   const toggleFullscreen = useCallback(async () => {
@@ -18,13 +17,13 @@ export function useFullscreen() {
       try {
         await document.documentElement.requestFullscreen();
       } catch (err) {
-        console.warn("Failed to enter fullscreen:", err);
+        console.warn('Failed to enter fullscreen:', err);
       }
     } else {
       try {
         await document.exitFullscreen();
       } catch (err) {
-        console.warn("Failed to exit fullscreen:", err);
+        console.warn('Failed to exit fullscreen:', err);
       }
     }
   }, []);

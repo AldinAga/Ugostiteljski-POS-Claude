@@ -49,7 +49,7 @@ const MODULE_CATEGORY: Record<ModuleKey, ModuleCategory> = {
 export class CentralModuleService {
   constructor(
     private readonly entitlementService: EntitlementService,
-    @Inject('DRIZZLE_DB') private readonly db: any,
+    @Inject('DRIZZLE_DB') private readonly db: any
   ) {}
 
   listCatalog() {
@@ -79,19 +79,24 @@ export class CentralModuleService {
     }
 
     const entitledByKey = new Map<string, boolean>(
-      snapshot.payload.module_entitlements.map((m) => [m.moduleId, m.entitled]),
+      snapshot.payload.module_entitlements.map((m) => [m.moduleId, m.entitled])
     );
 
-    const centralRows: Array<{ moduleKey: string; enabled: boolean; setBy: string; setAt: Date; reason: string | null }> =
-      await this.db
-        .select()
-        .from(schema.tenantModuleSettings)
-        .where(
-          and(
-            eq(schema.tenantModuleSettings.tenantId, tenantId),
-            eq(schema.tenantModuleSettings.setByActorType, 'central_admin'),
-          ),
-        );
+    const centralRows: Array<{
+      moduleKey: string;
+      enabled: boolean;
+      setBy: string;
+      setAt: Date;
+      reason: string | null;
+    }> = await this.db
+      .select()
+      .from(schema.tenantModuleSettings)
+      .where(
+        and(
+          eq(schema.tenantModuleSettings.tenantId, tenantId),
+          eq(schema.tenantModuleSettings.setByActorType, 'central_admin')
+        )
+      );
     const centralByKey = new Map(centralRows.map((r) => [r.moduleKey, r]));
 
     // Effective-off-by-central-override per module, computed once so
@@ -105,7 +110,9 @@ export class CentralModuleService {
       const tenantOverride = central ? central.enabled : null;
       const effective = planValue && !forcedOffByCentral(key);
 
-      const dependenciesEntitled = module.dependencies.every((dep) => entitledByKey.get(dep) ?? false);
+      const dependenciesEntitled = module.dependencies.every(
+        (dep) => entitledByKey.get(dep) ?? false
+      );
       const dependenciesForcedOff = module.dependencies.some((dep) => forcedOffByCentral(dep));
 
       let dependencyState: 'OK' | 'BLOCKED' | 'FORCED_OFF' = 'OK';
@@ -145,7 +152,7 @@ export class CentralModuleService {
   async setCentralOverride(
     tenantId: string,
     moduleKey: string,
-    data: { enabled: boolean; setBy: string; reason?: string },
+    data: { enabled: boolean; setBy: string; reason?: string }
   ) {
     this.assertKnownModuleKey(moduleKey);
     const now = new Date();
@@ -164,8 +171,18 @@ export class CentralModuleService {
         updatedAt: now,
       })
       .onConflictDoUpdate({
-        target: [schema.tenantModuleSettings.tenantId, schema.tenantModuleSettings.moduleKey, schema.tenantModuleSettings.setByActorType],
-        set: { enabled: data.enabled, setBy: data.setBy, setAt: now, reason: data.reason ?? null, updatedAt: now },
+        target: [
+          schema.tenantModuleSettings.tenantId,
+          schema.tenantModuleSettings.moduleKey,
+          schema.tenantModuleSettings.setByActorType,
+        ],
+        set: {
+          enabled: data.enabled,
+          setBy: data.setBy,
+          setAt: now,
+          reason: data.reason ?? null,
+          updatedAt: now,
+        },
       })
       .returning();
     return row;

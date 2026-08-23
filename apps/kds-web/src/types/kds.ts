@@ -20,17 +20,17 @@ export interface KDSStation {
 }
 
 /** Statusi stavki koje KDS „bump-uje" naprijed. */
-export type ItemStatus = "sent" | "preparing" | "ready";
+export type ItemStatus = 'sent' | 'preparing' | 'ready';
 
 /** Dozvoljeni bump targeti (sent → preparing → ready, skok sent → ready). */
-export type BumpTarget = "preparing" | "ready";
+export type BumpTarget = 'preparing' | 'ready';
 
 /**
  * SLA stanje (FAZA 3 §39-41), server-computed u `KdsService.getBoard` po
  * pragovima stanice (`station.slaWarningSeconds`/`slaCriticalSeconds`) —
  * klijent ne izračunava pragove sam, samo prikazuje ono što server vrati.
  */
-export type SlaState = "ok" | "warning" | "critical";
+export type SlaState = 'ok' | 'warning' | 'critical';
 
 /** Stavka na board-u (dodijeljena stanici, još nije gotova). */
 export interface BoardItem {
@@ -65,8 +65,8 @@ export interface BoardItemModifier {
  * Van tog prozora, stavka i dalje postoji (KDS-facing state), samo se ne
  * prikazuje ovde — recall endpoint i dalje radi, samo ne kroz ovaj UI.
  */
-export interface ReadyBoardItem extends Omit<BoardItem, "status"> {
-  status: "ready";
+export interface ReadyBoardItem extends Omit<BoardItem, 'status'> {
+  status: 'ready';
   /** Kada je stavka bump-ovana na ready — za "gotovo pre Nm" prikaz. */
   readyAt: string | null;
 }

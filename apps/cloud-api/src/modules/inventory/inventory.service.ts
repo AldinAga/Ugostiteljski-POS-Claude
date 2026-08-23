@@ -21,7 +21,7 @@ export class InventoryService {
 
   constructor(
     @Inject(DRIZZLE_DB) private db: NodePgDatabase<typeof schema>,
-    private readonly notifications: NotificationsService,
+    private readonly notifications: NotificationsService
   ) {}
 
   // -------------------------------------------------------------------------
@@ -69,7 +69,9 @@ export class InventoryService {
           type: data.type as typeof schema.unitsOfMeasure.$inferInsert.type,
           baseUnitId: data.baseUnitId,
           conversionFactorToBase:
-            data.conversionFactorToBase !== undefined ? String(data.conversionFactorToBase) : undefined,
+            data.conversionFactorToBase !== undefined
+              ? String(data.conversionFactorToBase)
+              : undefined,
           isBaseUnit: data.isBaseUnit,
         })
         .returning();
@@ -86,12 +88,7 @@ export class InventoryService {
     const [row] = await this.db
       .select()
       .from(schema.unitsOfMeasure)
-      .where(
-        and(
-          eq(schema.unitsOfMeasure.id, id),
-          eq(schema.unitsOfMeasure.tenantId, tenantId)
-        )
-      );
+      .where(and(eq(schema.unitsOfMeasure.id, id), eq(schema.unitsOfMeasure.tenantId, tenantId)));
     if (!row) {
       throw new NotFoundException('Unit of measure not found');
     }
@@ -139,14 +136,11 @@ export class InventoryService {
       .set({
         ...data,
         conversionFactorToBase:
-          data.conversionFactorToBase !== undefined ? String(data.conversionFactorToBase) : undefined,
+          data.conversionFactorToBase !== undefined
+            ? String(data.conversionFactorToBase)
+            : undefined,
       })
-      .where(
-        and(
-          eq(schema.unitsOfMeasure.id, id),
-          eq(schema.unitsOfMeasure.tenantId, tenantId)
-        )
-      )
+      .where(and(eq(schema.unitsOfMeasure.id, id), eq(schema.unitsOfMeasure.tenantId, tenantId)))
       .returning();
     if (!row) {
       throw new NotFoundException('Unit of measure not found');
@@ -157,12 +151,7 @@ export class InventoryService {
   async deleteUnitOfMeasure(id: string, tenantId: string) {
     const [row] = await this.db
       .delete(schema.unitsOfMeasure)
-      .where(
-        and(
-          eq(schema.unitsOfMeasure.id, id),
-          eq(schema.unitsOfMeasure.tenantId, tenantId)
-        )
-      )
+      .where(and(eq(schema.unitsOfMeasure.id, id), eq(schema.unitsOfMeasure.tenantId, tenantId)))
       .returning();
     if (!row) {
       throw new NotFoundException('Unit of measure not found');
@@ -232,15 +221,8 @@ export class InventoryService {
       isActive?: boolean;
     }
   ) {
-    const where = and(
-      eq(schema.warehouses.id, id),
-      eq(schema.warehouses.tenantId, tenantId)
-    );
-    const [row] = await this.db
-      .update(schema.warehouses)
-      .set(data)
-      .where(where)
-      .returning();
+    const where = and(eq(schema.warehouses.id, id), eq(schema.warehouses.tenantId, tenantId));
+    const [row] = await this.db.update(schema.warehouses).set(data).where(where).returning();
     if (!row) {
       throw new NotFoundException('Warehouse not found');
     }
@@ -248,14 +230,8 @@ export class InventoryService {
   }
 
   async deleteWarehouse(id: string, tenantId: string) {
-    const where = and(
-      eq(schema.warehouses.id, id),
-      eq(schema.warehouses.tenantId, tenantId)
-    );
-    const [row] = await this.db
-      .delete(schema.warehouses)
-      .where(where)
-      .returning();
+    const where = and(eq(schema.warehouses.id, id), eq(schema.warehouses.tenantId, tenantId));
+    const [row] = await this.db.delete(schema.warehouses).where(where).returning();
     if (!row) {
       throw new NotFoundException('Warehouse not found');
     }
@@ -327,15 +303,8 @@ export class InventoryService {
       address?: string;
     }
   ) {
-    const where = and(
-      eq(schema.suppliers.id, id),
-      eq(schema.suppliers.tenantId, tenantId)
-    );
-    const [row] = await this.db
-      .update(schema.suppliers)
-      .set(data)
-      .where(where)
-      .returning();
+    const where = and(eq(schema.suppliers.id, id), eq(schema.suppliers.tenantId, tenantId));
+    const [row] = await this.db.update(schema.suppliers).set(data).where(where).returning();
     if (!row) {
       throw new NotFoundException('Supplier not found');
     }
@@ -343,14 +312,8 @@ export class InventoryService {
   }
 
   async deleteSupplier(id: string, tenantId: string) {
-    const where = and(
-      eq(schema.suppliers.id, id),
-      eq(schema.suppliers.tenantId, tenantId)
-    );
-    const [row] = await this.db
-      .delete(schema.suppliers)
-      .where(where)
-      .returning();
+    const where = and(eq(schema.suppliers.id, id), eq(schema.suppliers.tenantId, tenantId));
+    const [row] = await this.db.delete(schema.suppliers).where(where).returning();
     if (!row) {
       throw new NotFoundException('Supplier not found');
     }
@@ -410,9 +373,7 @@ export class InventoryService {
     const where = and(
       eq(schema.inventoryProducts.tenantId, tenantId),
       params?.category ? eq(schema.inventoryProducts.category, params.category) : undefined,
-      params?.activeOnly === false
-        ? undefined
-        : eq(schema.inventoryProducts.isActive, true)
+      params?.activeOnly === false ? undefined : eq(schema.inventoryProducts.isActive, true)
     );
 
     const query = this.db
@@ -446,10 +407,7 @@ export class InventoryService {
       eq(schema.inventoryProducts.id, id),
       tenantId ? eq(schema.inventoryProducts.tenantId, tenantId) : undefined
     );
-    const [row] = await this.db
-      .select()
-      .from(schema.inventoryProducts)
-      .where(where);
+    const [row] = await this.db.select().from(schema.inventoryProducts).where(where);
     if (!row) {
       throw new NotFoundException('Inventory product not found');
     }
@@ -497,10 +455,7 @@ export class InventoryService {
       eq(schema.inventoryProducts.id, id),
       eq(schema.inventoryProducts.tenantId, tenantId)
     );
-    const [row] = await this.db
-      .delete(schema.inventoryProducts)
-      .where(where)
-      .returning();
+    const [row] = await this.db.delete(schema.inventoryProducts).where(where).returning();
     if (!row) {
       throw new NotFoundException('Inventory product not found');
     }
@@ -554,10 +509,7 @@ export class InventoryService {
       eq(schema.inventoryLevels.inventoryProductId, inventoryProductId),
       warehouseId ? eq(schema.inventoryLevels.warehouseId, warehouseId) : undefined
     );
-    const [row] = await this.db
-      .select()
-      .from(schema.inventoryLevels)
-      .where(where);
+    const [row] = await this.db.select().from(schema.inventoryLevels).where(where);
     return row;
   }
 
@@ -701,7 +653,9 @@ export class InventoryService {
         // Best-effort: a notification-pipeline failure must never fail (or
         // retroactively invalidate) the inventory movement that already
         // committed.
-        this.logger.warn(`Failed to raise ${check.eventType} for ${inventoryProductId}/${warehouseId}: ${err?.message}`);
+        this.logger.warn(
+          `Failed to raise ${check.eventType} for ${inventoryProductId}/${warehouseId}: ${err?.message}`
+        );
       }
     }
   }
@@ -732,11 +686,20 @@ export class InventoryService {
     }
   }
 
-  private async getReorderLevel(tx: any, tenantId: string, inventoryProductId: string): Promise<number> {
+  private async getReorderLevel(
+    tx: any,
+    tenantId: string,
+    inventoryProductId: string
+  ): Promise<number> {
     const [product] = await tx
       .select()
       .from(schema.inventoryProducts)
-      .where(and(eq(schema.inventoryProducts.id, inventoryProductId), eq(schema.inventoryProducts.tenantId, tenantId)));
+      .where(
+        and(
+          eq(schema.inventoryProducts.id, inventoryProductId),
+          eq(schema.inventoryProducts.tenantId, tenantId)
+        )
+      );
     return this.num(product?.reorderLevel);
   }
 
@@ -992,7 +955,10 @@ export class InventoryService {
           quantityPerUnit: String(ingredient.quantity),
         })
         .onConflictDoUpdate({
-          target: [schema.productIngredients.productId, schema.productIngredients.inventoryProductId],
+          target: [
+            schema.productIngredients.productId,
+            schema.productIngredients.inventoryProductId,
+          ],
           set: { quantityPerUnit: String(ingredient.quantity) },
         });
     }
@@ -1056,10 +1022,7 @@ export class InventoryService {
       eq(schema.purchaseOrders.id, id),
       tenantId ? eq(schema.purchaseOrders.tenantId, tenantId) : undefined
     );
-    const [order] = await this.db
-      .select()
-      .from(schema.purchaseOrders)
-      .where(where);
+    const [order] = await this.db.select().from(schema.purchaseOrders).where(where);
     if (!order) {
       throw new NotFoundException('Purchase order not found');
     }
@@ -1076,9 +1039,7 @@ export class InventoryService {
     const where = and(
       eq(schema.purchaseOrders.tenantId, tenantId),
       params?.status ? eq(schema.purchaseOrders.status, params.status as any) : undefined,
-      params?.supplierId
-        ? eq(schema.purchaseOrders.supplierId, params.supplierId)
-        : undefined
+      params?.supplierId ? eq(schema.purchaseOrders.supplierId, params.supplierId) : undefined
     );
     return this.db
       .select()
@@ -1118,10 +1079,7 @@ export class InventoryService {
       eq(schema.purchaseOrders.id, id),
       eq(schema.purchaseOrders.tenantId, tenantId)
     );
-    const [order] = await this.db
-      .delete(schema.purchaseOrders)
-      .where(where)
-      .returning();
+    const [order] = await this.db.delete(schema.purchaseOrders).where(where).returning();
     if (!order) {
       throw new NotFoundException('Purchase order not found');
     }
@@ -1219,7 +1177,8 @@ export class InventoryService {
         .where(eq(schema.purchaseOrderLines.purchaseOrderId, id));
 
       const movementRows: (typeof schema.inventoryMovements.$inferInsert)[] = [];
-      const levelDeltas: { inventoryProductId: string; quantity: number; unitCostMinor: number }[] = [];
+      const levelDeltas: { inventoryProductId: string; quantity: number; unitCostMinor: number }[] =
+        [];
 
       for (const line of lines) {
         const incoming = data.receivedByLine[line.id];
@@ -1260,7 +1219,13 @@ export class InventoryService {
       if (movementRows.length > 0) {
         await tx.insert(schema.inventoryMovements).values(movementRows);
       }
-      const stockAlerts: Array<{ inventoryProductId: string; warehouseId: string; delta: number; newQuantity: number; reorderLevel: number }> = [];
+      const stockAlerts: Array<{
+        inventoryProductId: string;
+        warehouseId: string;
+        delta: number;
+        newQuantity: number;
+        reorderLevel: number;
+      }> = [];
       for (const d of levelDeltas) {
         const newQuantity = await this.applyLevelDelta(tx, {
           tenantId,
@@ -1489,11 +1454,7 @@ export class InventoryService {
   // Stock Counts
   // -------------------------------------------------------------------------
 
-  async createStockCount(data: {
-    tenantId: string;
-    warehouseId: string;
-    note?: string;
-  }) {
+  async createStockCount(data: { tenantId: string; warehouseId: string; note?: string }) {
     const [row] = await this.db
       .insert(schema.stockCounts)
       .values({
@@ -1528,9 +1489,7 @@ export class InventoryService {
   ) {
     const where = and(
       eq(schema.stockCounts.tenantId, tenantId),
-      params?.warehouseId
-        ? eq(schema.stockCounts.warehouseId, params.warehouseId)
-        : undefined,
+      params?.warehouseId ? eq(schema.stockCounts.warehouseId, params.warehouseId) : undefined,
       params?.status ? eq(schema.stockCounts.status, params.status as any) : undefined
     );
     return this.db
@@ -1571,7 +1530,9 @@ export class InventoryService {
         target: [schema.stockCountLines.stockCountId, schema.stockCountLines.inventoryProductId],
         set: {
           countedQuantity: String(data.countedQuantity),
-          ...(data.systemQuantity !== undefined ? { systemQuantity: String(data.systemQuantity) } : {}),
+          ...(data.systemQuantity !== undefined
+            ? { systemQuantity: String(data.systemQuantity) }
+            : {}),
           ...(variance !== undefined ? { variance: String(variance) } : {}),
           updatedAt: new Date(),
         },
@@ -1619,7 +1580,13 @@ export class InventoryService {
         .where(eq(schema.stockCountLines.stockCountId, id));
 
       const movementRows: (typeof schema.inventoryMovements.$inferInsert)[] = [];
-      const stockAlerts: Array<{ inventoryProductId: string; warehouseId: string; delta: number; newQuantity: number; reorderLevel: number }> = [];
+      const stockAlerts: Array<{
+        inventoryProductId: string;
+        warehouseId: string;
+        delta: number;
+        newQuantity: number;
+        reorderLevel: number;
+      }> = [];
       for (const line of lines) {
         const variance = this.num(line.countedQuantity) - this.num(line.systemQuantity);
         if (variance === 0) continue;
@@ -1689,7 +1656,10 @@ export class InventoryService {
         needsReorder: sql`(${schema.inventoryProducts.reorderLevel} > ${schema.inventoryLevels.quantityOnHand} AND ${schema.inventoryProducts.reorderLevel} > 0)`,
       })
       .from(schema.inventoryProducts)
-      .leftJoin(schema.inventoryLevels, eq(schema.inventoryProducts.id, schema.inventoryLevels.inventoryProductId))
+      .leftJoin(
+        schema.inventoryLevels,
+        eq(schema.inventoryProducts.id, schema.inventoryLevels.inventoryProductId)
+      )
       .where(where)
       .groupBy(
         schema.inventoryProducts.id,

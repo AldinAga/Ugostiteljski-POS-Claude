@@ -1,4 +1,9 @@
-import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { Inject } from '@nestjs/common';
 import * as schema from '../../database/schema';
 import { and, asc, count, eq } from 'drizzle-orm';
@@ -117,7 +122,8 @@ export class CatalogService {
     metadata?: Record<string, unknown>;
   }) {
     if (data.categoryId) await this.assertCategoryBelongsToTenant(data.categoryId, data.tenantId);
-    if (data.taxProfileId) await this.assertTaxProfileBelongsToTenant(data.taxProfileId, data.tenantId);
+    if (data.taxProfileId)
+      await this.assertTaxProfileBelongsToTenant(data.taxProfileId, data.tenantId);
 
     const [product] = await this.db
       .insert(schema.products)
@@ -149,7 +155,13 @@ export class CatalogService {
     return product;
   }
 
-  async listProducts(filters: { tenantId: string; categoryId?: string; activeOnly?: boolean; limit?: number; offset?: number }) {
+  async listProducts(filters: {
+    tenantId: string;
+    categoryId?: string;
+    activeOnly?: boolean;
+    limit?: number;
+    offset?: number;
+  }) {
     const predicates = [eq(schema.products.tenantId, filters.tenantId)];
     if (filters.categoryId) predicates.push(eq(schema.products.categoryId, filters.categoryId));
     if (filters.activeOnly !== false) predicates.push(eq(schema.products.isActive, true));
@@ -171,7 +183,10 @@ export class CatalogService {
     if (filters.categoryId) predicates.push(eq(schema.products.categoryId, filters.categoryId));
     if (filters.activeOnly !== false) predicates.push(eq(schema.products.isActive, true));
 
-    const [row] = await this.db.select({ value: count() }).from(schema.products).where(and(...predicates));
+    const [row] = await this.db
+      .select({ value: count() })
+      .from(schema.products)
+      .where(and(...predicates));
     return Number(row?.value ?? 0);
   }
 
@@ -204,9 +219,24 @@ export class CatalogService {
 
   // Kolone koje klijent sme da menja — sprečava prepisivanje id/tenantId/createdAt.
   private static readonly UPDATABLE_PRODUCT_FIELDS: ReadonlyArray<keyof schema.NewProduct> = [
-    'categoryId', 'taxProfileId', 'sku', 'barcode', 'name', 'description', 'status',
-    'basePriceMinor', 'currency', 'isSoldByWeight', 'kitchenStation', 'preparationMinutes',
-    'allergens', 'tags', 'imageUrl', 'displayOrder', 'metadata', 'isActive',
+    'categoryId',
+    'taxProfileId',
+    'sku',
+    'barcode',
+    'name',
+    'description',
+    'status',
+    'basePriceMinor',
+    'currency',
+    'isSoldByWeight',
+    'kitchenStation',
+    'preparationMinutes',
+    'allergens',
+    'tags',
+    'imageUrl',
+    'displayOrder',
+    'metadata',
+    'isActive',
   ];
 
   async updateProduct(id: string, data: Partial<schema.NewProduct>, tenantId?: string) {
@@ -219,8 +249,10 @@ export class CatalogService {
     // could edit another tenant's product by guessing/knowing its id.
     const existing = await this.ensureProduct(id, tenantId);
     const ownerTenantId = existing.tenantId as string; // tenantId is not-null in the DB
-    if (data.categoryId !== undefined) await this.assertCategoryBelongsToTenant(data.categoryId, ownerTenantId);
-    if (data.taxProfileId !== undefined) await this.assertTaxProfileBelongsToTenant(data.taxProfileId, ownerTenantId);
+    if (data.categoryId !== undefined)
+      await this.assertCategoryBelongsToTenant(data.categoryId, ownerTenantId);
+    if (data.taxProfileId !== undefined)
+      await this.assertTaxProfileBelongsToTenant(data.taxProfileId, ownerTenantId);
 
     const allowed: Record<string, unknown> = {};
     for (const key of CatalogService.UPDATABLE_PRODUCT_FIELDS as string[]) {
@@ -240,13 +272,17 @@ export class CatalogService {
     return product;
   }
 
-  async addVariant(productId: string, data: {
-    name: string;
-    sku?: string;
-    priceDeltaMinor?: number;
-    isDefault?: boolean;
-    displayOrder?: number;
-  }, tenantId?: string) {
+  async addVariant(
+    productId: string,
+    data: {
+      name: string;
+      sku?: string;
+      priceDeltaMinor?: number;
+      isDefault?: boolean;
+      displayOrder?: number;
+    },
+    tenantId?: string
+  ) {
     await this.ensureProduct(productId, tenantId);
 
     // Exactly one variant may be the default. If the incoming variant claims the
@@ -266,7 +302,12 @@ export class CatalogService {
         await tx
           .update(schema.productVariants)
           .set({ isDefault: false, updatedAt: new Date() })
-          .where(and(eq(schema.productVariants.productId, productId), eq(schema.productVariants.isDefault, true)));
+          .where(
+            and(
+              eq(schema.productVariants.productId, productId),
+              eq(schema.productVariants.isDefault, true)
+            )
+          );
       } else {
         const existing = await tx.query.productVariants.findFirst({
           where: (fields: any, { and, eq }: any) =>
@@ -301,7 +342,12 @@ export class CatalogService {
     minSelect?: number;
     maxSelect?: number;
     isRequired?: boolean;
-    modifiers?: Array<{ name: string; priceDeltaMinor?: number; isDefault?: boolean; displayOrder?: number }>;
+    modifiers?: Array<{
+      name: string;
+      priceDeltaMinor?: number;
+      isDefault?: boolean;
+      displayOrder?: number;
+    }>;
   }) {
     try {
       return await this.db.transaction(async (tx: any) => {
@@ -322,17 +368,19 @@ export class CatalogService {
           .returning();
 
         if (data.modifiers?.length) {
-          await tx.insert(schema.modifiers).values(data.modifiers.map((modifier) => ({
-            id: crypto.randomUUID(),
-            groupId: group.id,
-            name: modifier.name,
-            priceDeltaMinor: modifier.priceDeltaMinor ?? 0,
-            isDefault: modifier.isDefault ?? false,
-            displayOrder: modifier.displayOrder ?? 0,
-            isActive: true,
-            createdAt: new Date(),
-            updatedAt: new Date(),
-          })));
+          await tx.insert(schema.modifiers).values(
+            data.modifiers.map((modifier) => ({
+              id: crypto.randomUUID(),
+              groupId: group.id,
+              name: modifier.name,
+              priceDeltaMinor: modifier.priceDeltaMinor ?? 0,
+              isDefault: modifier.isDefault ?? false,
+              displayOrder: modifier.displayOrder ?? 0,
+              isActive: true,
+              createdAt: new Date(),
+              updatedAt: new Date(),
+            }))
+          );
         }
 
         return tx.query.modifierGroups.findFirst({
@@ -345,7 +393,12 @@ export class CatalogService {
     }
   }
 
-  async assignModifierGroup(productId: string, groupId: string, displayOrder = 0, tenantId?: string) {
+  async assignModifierGroup(
+    productId: string,
+    groupId: string,
+    displayOrder = 0,
+    tenantId?: string
+  ) {
     const product = await this.ensureProduct(productId, tenantId);
     // Same IDOR-safety reasoning as the product lookup above: scope the
     // modifier-group lookup to the product's own tenant (falling back to
@@ -354,7 +407,9 @@ export class CatalogService {
     const ownerTenantId = tenantId ?? (product.tenantId as string);
     const group = await this.db.query.modifierGroups.findFirst({
       where: (fields: any, { and, eq }: any) =>
-        ownerTenantId ? and(eq(fields.id, groupId), eq(fields.tenantId, ownerTenantId)) : eq(fields.id, groupId),
+        ownerTenantId
+          ? and(eq(fields.id, groupId), eq(fields.tenantId, ownerTenantId))
+          : eq(fields.id, groupId),
     });
     if (!group) throw new NotFoundException('Modifier group not found');
 
@@ -396,7 +451,12 @@ export class CatalogService {
           })
           .onConflictDoUpdate({
             target: [schema.priceLists.tenantId, schema.priceLists.code],
-            set: { name: data.name, locationId: data.locationId, scope: (data.scope ?? 'location') as any, updatedAt: new Date() },
+            set: {
+              name: data.name,
+              locationId: data.locationId,
+              scope: (data.scope ?? 'location') as any,
+              updatedAt: new Date(),
+            },
           })
           .returning();
 
@@ -407,15 +467,17 @@ export class CatalogService {
             .delete(schema.priceListItems)
             .where(eq(schema.priceListItems.priceListId, priceList.id));
 
-          await tx.insert(schema.priceListItems).values(data.items.map((item) => ({
-            id: crypto.randomUUID(),
-            priceListId: priceList.id,
-            productId: item.productId,
-            variantId: item.variantId,
-            priceMinor: item.priceMinor,
-            createdAt: new Date(),
-            updatedAt: new Date(),
-          })));
+          await tx.insert(schema.priceListItems).values(
+            data.items.map((item) => ({
+              id: crypto.randomUUID(),
+              priceListId: priceList.id,
+              productId: item.productId,
+              variantId: item.variantId,
+              priceMinor: item.priceMinor,
+              createdAt: new Date(),
+              updatedAt: new Date(),
+            }))
+          );
         }
 
         return priceList;
@@ -442,19 +504,27 @@ export class CatalogService {
   }
 
   // Ensures a category reference points at a row owned by the given tenant.
-  private async assertCategoryBelongsToTenant(categoryId: string | null | undefined, tenantId: string) {
+  private async assertCategoryBelongsToTenant(
+    categoryId: string | null | undefined,
+    tenantId: string
+  ) {
     if (!categoryId) return;
     const category = await this.db.query.categories.findFirst({
-      where: (fields: any, { and, eq }: any) => and(eq(fields.id, categoryId), eq(fields.tenantId, tenantId)),
+      where: (fields: any, { and, eq }: any) =>
+        and(eq(fields.id, categoryId), eq(fields.tenantId, tenantId)),
     });
     if (!category) throw new BadRequestException('Category does not belong to this tenant');
   }
 
   // Ensures a tax profile reference points at a row owned by the given tenant.
-  private async assertTaxProfileBelongsToTenant(taxProfileId: string | null | undefined, tenantId: string) {
+  private async assertTaxProfileBelongsToTenant(
+    taxProfileId: string | null | undefined,
+    tenantId: string
+  ) {
     if (!taxProfileId) return;
     const profile = await this.db.query.taxProfiles.findFirst({
-      where: (fields: any, { and, eq }: any) => and(eq(fields.id, taxProfileId), eq(fields.tenantId, tenantId)),
+      where: (fields: any, { and, eq }: any) =>
+        and(eq(fields.id, taxProfileId), eq(fields.tenantId, tenantId)),
     });
     if (!profile) throw new BadRequestException('Tax profile does not belong to this tenant');
   }

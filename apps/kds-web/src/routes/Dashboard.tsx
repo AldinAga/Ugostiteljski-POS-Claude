@@ -1,10 +1,10 @@
-import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
-import { stationApi } from "@/api/endpoints";
-import { KDSStation } from "@/types/kds";
-import { useSettingsStore } from "@/stores/settingsStore";
-import { logger } from "@/utils/logger";
-import styles from "./Dashboard.module.css";
+import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { stationApi } from '@/api/endpoints';
+import { KDSStation } from '@/types/kds';
+import { useSettingsStore } from '@/stores/settingsStore';
+import { logger } from '@/utils/logger';
+import styles from './Dashboard.module.css';
 
 export function Dashboard() {
   const locationId = useSettingsStore((s) => s.locationId);
@@ -28,8 +28,8 @@ export function Dashboard() {
           setError(null);
         }
       } catch (err) {
-        logger.warn("Učitavanje stanica nije uspjelo", err);
-        if (!cancelled) setError("Nije moguće učitati stanice.");
+        logger.warn('Učitavanje stanica nije uspjelo', err);
+        if (!cancelled) setError('Nije moguće učitati stanice.');
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -47,8 +47,8 @@ export function Dashboard() {
       {!locationId ? (
         <div className={styles.empty}>
           <p>
-            Nije podešena lokacija. Postavite <strong>VITE_KDS_LOCATION_ID</strong>{" "}
-            ili upišite ID u <Link to="/settings">Postavkama</Link>.
+            Nije podešena lokacija. Postavite <strong>VITE_KDS_LOCATION_ID</strong> ili upišite ID u{' '}
+            <Link to="/settings">Postavkama</Link>.
           </p>
         </div>
       ) : loading ? (
@@ -62,11 +62,7 @@ export function Dashboard() {
       ) : (
         <div className={styles.grid}>
           {stations.map((station) => (
-            <Link
-              key={station.id}
-              to={`/station/${station.id}`}
-              className={styles.stationCard}
-            >
+            <Link key={station.id} to={`/station/${station.id}`} className={styles.stationCard}>
               <h2 className={styles.stationName}>{station.name}</h2>
               <div className={styles.stationStatus}>
                 <span
@@ -74,7 +70,7 @@ export function Dashboard() {
                     station.isActive ? styles.active : styles.idle
                   }`}
                 />
-                {station.isActive ? "Aktivna" : "Neaktivna"}
+                {station.isActive ? 'Aktivna' : 'Neaktivna'}
               </div>
               <div className={styles.pendingCount}>
                 Kod: <strong>{station.code}</strong>

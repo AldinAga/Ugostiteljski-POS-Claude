@@ -8,7 +8,7 @@ import { AUDIT_ACTION_KEY } from './audit.decorator';
 export class AuditInterceptor implements NestInterceptor {
   constructor(
     private readonly auditService: AuditService,
-    private readonly reflector: Reflector,
+    private readonly reflector: Reflector
   ) {}
 
   intercept(context: ExecutionContext, next: CallHandler): Observable<any> {
@@ -33,7 +33,8 @@ export class AuditInterceptor implements NestInterceptor {
     // Get tenant/actor from request (set by middleware/guards)
     const tenantId = request.tenantId;
     const actorId = request.actorId ?? request.user?.id ?? request.employee?.id;
-    const actorType = request.actorType ?? (request.employee ? 'employee' : request.user ? 'user' : 'system');
+    const actorType =
+      request.actorType ?? (request.employee ? 'employee' : request.user ? 'user' : 'system');
     const correlationId = request.correlationId;
     const requestId = request.requestId;
     const ipAddress = request.ip;

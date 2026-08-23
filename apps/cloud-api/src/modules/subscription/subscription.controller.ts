@@ -44,7 +44,7 @@ export class SubscriptionController {
   }
 
   @Get(':id')
-  @ApiOperation({ summary: 'Get subscription by ID (scoped to the caller\'s own tenant)' })
+  @ApiOperation({ summary: "Get subscription by ID (scoped to the caller's own tenant)" })
   async findById(@Param('id') id: string, @Req() request: any) {
     const subscription = await this.subscriptionService.findById(id);
     if (!subscription || subscription.tenantId !== request.tenantId) {

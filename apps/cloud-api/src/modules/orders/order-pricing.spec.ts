@@ -3,7 +3,12 @@ import { calculateOrderItemTotals, sumTotals } from './order-pricing';
 describe('calculateOrderItemTotals', () => {
   it('obračunava osnovni iznos bez modifikatora i poreza', () => {
     const totals = calculateOrderItemTotals({ quantity: 2, unitPriceMinor: 1000 });
-    expect(totals).toEqual({ subtotalMinor: 2000, taxMinor: 0, discountMinor: 0, totalMinor: 2000 });
+    expect(totals).toEqual({
+      subtotalMinor: 2000,
+      taxMinor: 0,
+      discountMinor: 0,
+      totalMinor: 2000,
+    });
   });
 
   it('dodaje modifikatore na jediničnu cenu pre množenja količinom', () => {
@@ -17,13 +22,22 @@ describe('calculateOrderItemTotals', () => {
   });
 
   it('obračunava porez u basis poena (2000 bps = 20%)', () => {
-    const totals = calculateOrderItemTotals({ quantity: 1, unitPriceMinor: 1000, taxRateBps: 2000 });
+    const totals = calculateOrderItemTotals({
+      quantity: 1,
+      unitPriceMinor: 1000,
+      taxRateBps: 2000,
+    });
     expect(totals.taxMinor).toBe(200);
     expect(totals.totalMinor).toBe(1200);
   });
 
   it('obračunava porez nakon popusta (na oporezivu osnovicu)', () => {
-    const totals = calculateOrderItemTotals({ quantity: 1, unitPriceMinor: 1000, taxRateBps: 2000, discountMinor: 200 });
+    const totals = calculateOrderItemTotals({
+      quantity: 1,
+      unitPriceMinor: 1000,
+      taxRateBps: 2000,
+      discountMinor: 200,
+    });
     expect(totals.discountMinor).toBe(200);
     expect(totals.taxMinor).toBe(160); // (1000-200) * 0.20
     expect(totals.totalMinor).toBe(960);
@@ -35,13 +49,22 @@ describe('calculateOrderItemTotals', () => {
   });
 
   it('popust ne može biti veći od subtotala', () => {
-    const totals = calculateOrderItemTotals({ quantity: 1, unitPriceMinor: 500, discountMinor: 1000 });
+    const totals = calculateOrderItemTotals({
+      quantity: 1,
+      unitPriceMinor: 500,
+      discountMinor: 1000,
+    });
     expect(totals.discountMinor).toBe(500);
     expect(totals.totalMinor).toBe(0);
   });
 
   it('porez ne može biti negativan kad popust pokrije sve', () => {
-    const totals = calculateOrderItemTotals({ quantity: 1, unitPriceMinor: 100, taxRateBps: 2000, discountMinor: 200 });
+    const totals = calculateOrderItemTotals({
+      quantity: 1,
+      unitPriceMinor: 100,
+      taxRateBps: 2000,
+      discountMinor: 200,
+    });
     expect(totals.taxMinor).toBe(0);
     expect(totals.totalMinor).toBe(0);
   });
@@ -65,6 +88,12 @@ describe('sumTotals', () => {
   });
 
   it('prazan spisak stavki daje nulu', () => {
-    expect(sumTotals([])).toEqual({ subtotalMinor: 0, taxMinor: 0, discountMinor: 0, totalMinor: 0, tipMinor: 0 });
+    expect(sumTotals([])).toEqual({
+      subtotalMinor: 0,
+      taxMinor: 0,
+      discountMinor: 0,
+      totalMinor: 0,
+      tipMinor: 0,
+    });
   });
 });

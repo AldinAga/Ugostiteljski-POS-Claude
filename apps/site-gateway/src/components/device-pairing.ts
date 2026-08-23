@@ -53,7 +53,7 @@ export class DevicePairingService {
 
   async generatePairingCode(
     deviceType: 'pos' | 'kds' | 'mobile',
-    name?: string,
+    name?: string
   ): Promise<DevicePairingCode> {
     const code = this.generateNumericCode();
     const expiresAt = new Date(Date.now() + this.CODE_TTL_MS).toISOString();
@@ -99,7 +99,7 @@ export class DevicePairingService {
     this.db
       .prepare(
         `INSERT INTO device (id, site_id, name, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?)`
       )
       .run(deviceId, this.siteId, name, now, now);
 
@@ -114,7 +114,10 @@ export class DevicePairingService {
       updatedAt: now,
     };
 
-    this.logger.info({ deviceId, deviceType: pairingCode.deviceType }, 'Device paired successfully');
+    this.logger.info(
+      { deviceId, deviceType: pairingCode.deviceType },
+      'Device paired successfully'
+    );
     return { success: true, device: pairedDevice };
   }
 
@@ -202,7 +205,7 @@ export class DevicePairingService {
       .prepare(
         `INSERT INTO local_config (key, value, updated_at)
          VALUES (?, ?, datetime('now'))
-         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = datetime('now')`,
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = datetime('now')`
       )
       .run(key, value);
   }
@@ -210,8 +213,7 @@ export class DevicePairingService {
   private getPersistedCode(code: string): DevicePairingCode | null {
     const key = `pairing_code_${code}`;
     const row = this.db.prepare(`SELECT value FROM local_config WHERE key = ?`).get(key) as
-      | { value: string }
-      | undefined;
+      { value: string } | undefined;
     if (!row) return null;
     try {
       return JSON.parse(row.value) as DevicePairingCode;

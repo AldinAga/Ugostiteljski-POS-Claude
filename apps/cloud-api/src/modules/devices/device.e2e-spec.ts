@@ -101,7 +101,12 @@ function createStore() {
 
   const thenable = (rows: Row[]): any => {
     const p = Promise.resolve(rows);
-    return { then: p.then.bind(p), catch: p.catch.bind(p), finally: p.finally.bind(p), returning: () => Promise.resolve(rows) };
+    return {
+      then: p.then.bind(p),
+      catch: p.catch.bind(p),
+      finally: p.finally.bind(p),
+      returning: () => Promise.resolve(rows),
+    };
   };
 
   const selectResult = (table: any, cond: any): any => {
@@ -127,7 +132,11 @@ function createStore() {
     // is left standing.
     transaction: async (cb: (tx: any) => any) => {
       const snapshot = new Map<any, Row[]>();
-      for (const [table, rows] of data.entries()) snapshot.set(table, rows.map((r) => ({ ...r })));
+      for (const [table, rows] of data.entries())
+        snapshot.set(
+          table,
+          rows.map((r) => ({ ...r }))
+        );
       try {
         return await cb(store);
       } catch (err) {
@@ -149,7 +158,8 @@ function createStore() {
           return rows;
         };
         return {
-          then: (onFulfilled?: any, onRejected?: any) => thenable(doInsert()).then(onFulfilled, onRejected),
+          then: (onFulfilled?: any, onRejected?: any) =>
+            thenable(doInsert()).then(onFulfilled, onRejected),
           returning: () => Promise.resolve(doInsert()),
         };
       },
@@ -179,7 +189,12 @@ function createStore() {
 // ---------------------------------------------------------------------------
 // HTTP helper (no supertest dependency)
 // ---------------------------------------------------------------------------
-function httpCall(app: INestApplication, method: string, path: string, body?: unknown): Promise<HTTPRes> {
+function httpCall(
+  app: INestApplication,
+  method: string,
+  path: string,
+  body?: unknown
+): Promise<HTTPRes> {
   const server = app.getHttpServer();
   const addr = server.address();
   const port = typeof addr === 'object' && addr ? addr.port : 3000;
@@ -208,7 +223,7 @@ function httpCall(app: INestApplication, method: string, path: string, body?: un
           }
           resolve({ status: res.statusCode ?? 0, body: parsed });
         });
-      },
+      }
     );
     req.on('error', reject);
     if (payload !== undefined) req.write(payload);
@@ -256,7 +271,7 @@ describe('Devices — e2e (real app + in-memory store)', () => {
         forbidNonWhitelisted: true,
         transform: true,
         transformOptions: { enableImplicitConversion: true },
-      }),
+      })
     );
     await app.init();
     await app.listen(0);
@@ -324,16 +339,25 @@ describe('Devices — e2e (real app + in-memory store)', () => {
     });
     const code = genRes.body.code;
 
-    const first = await httpCall(app, 'POST', `${BASE}/pairing-codes/redeem`, { code, name: 'KDS 1' });
+    const first = await httpCall(app, 'POST', `${BASE}/pairing-codes/redeem`, {
+      code,
+      name: 'KDS 1',
+    });
     expect(first.status).toBe(201);
 
-    const second = await httpCall(app, 'POST', `${BASE}/pairing-codes/redeem`, { code, name: 'KDS 1 retry' });
+    const second = await httpCall(app, 'POST', `${BASE}/pairing-codes/redeem`, {
+      code,
+      name: 'KDS 1 retry',
+    });
     expect(second.status).toBe(400);
   });
 
   it('POST /pairing-codes/redeem — an expired code is rejected', async () => {
     // Seed an already-expired pairing code directly (bypassing the 10-minute TTL).
-    const expiredCodeHash = require('node:crypto').createHash('sha256').update('EXPIREDCODE').digest('hex');
+    const expiredCodeHash = require('node:crypto')
+      .createHash('sha256')
+      .update('EXPIREDCODE')
+      .digest('hex');
     store._table(schema.devicePairingCodes).push({
       id: 'expired-pc',
       tenantId: TENANT,
@@ -369,7 +393,9 @@ describe('Devices — e2e (real app + in-memory store)', () => {
     const statuses = [first.status, second.status].sort();
     expect(statuses).toEqual([201, 400]);
 
-    const devicesForThisCode = store._table(schema.devices).filter((d: Row) => d.name === 'Race A' || d.name === 'Race B');
+    const devicesForThisCode = store
+      ._table(schema.devices)
+      .filter((d: Row) => d.name === 'Race A' || d.name === 'Race B');
     expect(devicesForThisCode).toHaveLength(1);
   });
 

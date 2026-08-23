@@ -1,4 +1,10 @@
-import { Injectable, CanActivate, ExecutionContext, HttpException, HttpStatus } from '@nestjs/common';
+import {
+  Injectable,
+  CanActivate,
+  ExecutionContext,
+  HttpException,
+  HttpStatus,
+} from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { SKIP_AUTH_KEY } from '../../common/guards/jwt-auth.decorator';
 import { EntitlementService } from './entitlement.service';
@@ -20,7 +26,7 @@ import { EntitlementService } from './entitlement.service';
 export class SubscriptionSnapshotGuard implements CanActivate {
   constructor(
     private readonly reflector: Reflector,
-    private readonly entitlementService: EntitlementService,
+    private readonly entitlementService: EntitlementService
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
@@ -34,15 +40,22 @@ export class SubscriptionSnapshotGuard implements CanActivate {
     const tenantId = request.tenantId ?? request.headers['x-tenant-id'];
 
     if (!tenantId) {
-      throw new HttpException('Tenant context required for subscription check', HttpStatus.FORBIDDEN);
+      throw new HttpException(
+        'Tenant context required for subscription check',
+        HttpStatus.FORBIDDEN
+      );
     }
 
     const snapshot = await this.entitlementService.getActiveSnapshotForTenant(tenantId);
 
     if (!snapshot) {
       throw new HttpException(
-        { statusCode: HttpStatus.PAYMENT_REQUIRED, message: 'No active subscription. Subscription required.', code: 'no_entitlement' },
-        HttpStatus.PAYMENT_REQUIRED,
+        {
+          statusCode: HttpStatus.PAYMENT_REQUIRED,
+          message: 'No active subscription. Subscription required.',
+          code: 'no_entitlement',
+        },
+        HttpStatus.PAYMENT_REQUIRED
       );
     }
 
@@ -60,7 +73,7 @@ export class SubscriptionSnapshotGuard implements CanActivate {
           message: `Subscription access denied: ${reason}`,
           code,
         },
-        HttpStatus.PAYMENT_REQUIRED,
+        HttpStatus.PAYMENT_REQUIRED
       );
     }
 

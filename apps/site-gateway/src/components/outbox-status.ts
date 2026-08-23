@@ -54,7 +54,9 @@ export function getOutboxStatus(db: Database.Database): OutboxStatus {
     .prepare('SELECT COUNT(*) as count FROM outbox WHERE processed_at IS NULL AND retry_count >= ?')
     .get(FAILED_RETRY_THRESHOLD) as { count: number };
   const oldest = db
-    .prepare('SELECT created_at FROM outbox WHERE processed_at IS NULL ORDER BY created_at ASC LIMIT 1')
+    .prepare(
+      'SELECT created_at FROM outbox WHERE processed_at IS NULL ORDER BY created_at ASC LIMIT 1'
+    )
     .get() as { created_at: string } | undefined;
 
   const oldestPendingCreatedAt = oldest?.created_at ?? null;

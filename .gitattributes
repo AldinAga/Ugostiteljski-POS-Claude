@@ -1,0 +1,24 @@
+# Keep line endings LF in the working tree on every platform.
+#
+# Why this file exists: .prettierrc sets "endOfLine": "lf", but this repo is
+# cloned with core.autocrlf=true on Windows, which materialises CRLF in the
+# working tree. That made `pnpm format:check` fail on ~500 otherwise correctly
+# formatted files for Windows contributors, while CI (ubuntu-latest) passed.
+# Pinning eol=lf makes the local check agree with CI.
+
+* text=auto eol=lf
+
+# Binary / generated: never touch line endings.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.pdf binary
+*.zip binary
+*.woff binary
+*.woff2 binary
+*.ttf binary
+*.eot binary
+
+pnpm-lock.yaml linguist-generated=true

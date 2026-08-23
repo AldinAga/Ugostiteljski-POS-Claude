@@ -41,7 +41,7 @@ import { ThemeProvider, useTheme, lightColors, darkColors } from '@ugostiteljski
 // Wrap your app
 <ThemeProvider initialMode="light">
   <App />
-</ThemeProvider>
+</ThemeProvider>;
 
 // Use theme in components
 const { theme, isDark, toggleTheme } = useTheme();
@@ -70,12 +70,12 @@ const { theme, isDark, toggleTheme } = useTheme();
 ### Utilities
 
 ```tsx
-import { 
-  formatCurrency, 
-  formatDate, 
-  required, 
-  email, 
-  validateForm 
+import {
+  formatCurrency,
+  formatDate,
+  required,
+  email,
+  validateForm,
 } from '@ugostiteljski/ui-mobile';
 
 // Formatters

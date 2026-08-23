@@ -24,10 +24,10 @@ docker compose -f monitoring/docker-compose.monitoring.yml up -d
 
 UIs (default ports):
 
-| Service     | URL                          |
-| ----------- | ---------------------------- |
-| Prometheus  | http://localhost:9090        |
-| Grafana     | http://localhost:3002         |
+| Service    | URL                   |
+| ---------- | --------------------- |
+| Prometheus | http://localhost:9090 |
+| Grafana    | http://localhost:3002 |
 
 Default Grafana login: `admin / admin` (override with `GRAFANA_ADMIN_PASSWORD`).
 
@@ -50,6 +50,7 @@ monitoring/
 ## Alert rules (summary)
 
 The `alerts.yml` file covers the basics for Phase 0:
+
 - `ServiceDown` (1m, critical)
 - `HighRequestLatency` (p95 > 1s, 5m)
 - `HighErrorRate` (5xx > 5%, 5m)

@@ -19,12 +19,7 @@ const sizeStyles: Record<Size, string> = {
 /**
  * LoadingSpinner component
  */
-export function LoadingSpinner({
-  size = 'md',
-  color,
-  label,
-  className,
-}: LoadingSpinnerProps) {
+export function LoadingSpinner({ size = 'md', color, label, className }: LoadingSpinnerProps) {
   return (
     <div
       className={classNames('inline-flex flex-col items-center justify-center gap-2', className)}
@@ -38,11 +33,7 @@ export function LoadingSpinner({
         )}
         style={color ? { borderTopColor: color } : undefined}
       />
-      {label && (
-        <span className="text-sm text-[var(--color-text-secondary)]">
-          {label}
-        </span>
-      )}
+      {label && <span className="text-sm text-[var(--color-text-secondary)]">{label}</span>}
     </div>
   );
 }
@@ -50,11 +41,7 @@ export function LoadingSpinner({
 /**
  * Full page loading overlay
  */
-export function PageLoader({
-  label = 'Loading...',
-}: {
-  label?: string;
-}) {
+export function PageLoader({ label = 'Loading...' }: { label?: string }) {
   return (
     <div className="flex h-full min-h-screen w-full items-center justify-center">
       <LoadingSpinner size="lg" label={label} />

@@ -6,11 +6,11 @@ import os from 'os';
 import fs from 'fs';
 
 const ConfigSchema = Type.Object({
-  NODE_ENV: Type.Optional(Type.Union([
-    Type.Literal('development'),
-    Type.Literal('production'),
-    Type.Literal('test')
-  ], { default: 'development' })),
+  NODE_ENV: Type.Optional(
+    Type.Union([Type.Literal('development'), Type.Literal('production'), Type.Literal('test')], {
+      default: 'development',
+    })
+  ),
   PORT: Type.Number({ default: 3100 }),
   HOST: Type.String({ default: '0.0.0.0' }),
   LOG_LEVEL: Type.Optional(Type.String({ default: 'info' })),
@@ -25,8 +25,9 @@ const ConfigSchema = Type.Object({
   ENTITLEMENT_REFRESH_INTERVAL_MS: Type.Optional(Type.Number({ default: 300000 })),
   ENTITLEMENT_HARD_LOCK_ACTIONS: Type.Optional(
     Type.String({
-      default: 'close_order,print_receipt,login,logout,refresh_entitlement,subscription_status,health',
-    }),
+      default:
+        'close_order,print_receipt,login,logout,refresh_entitlement,subscription_status,health',
+    })
   ),
   // Outbox -> Cloud sync delivery
   SYNC_ENDPOINT_URL: Type.Optional(Type.String()),
@@ -112,9 +113,9 @@ export function loadConfig(): Config {
     dataDir,
     database: {
       filename: dbFilename,
-      wal: true
+      wal: true,
     },
-    corsOrigins: (env.CORS_ORIGINS ?? 'http://localhost:3000').split(',').map(s => s.trim()),
+    corsOrigins: (env.CORS_ORIGINS ?? 'http://localhost:3000').split(',').map((s) => s.trim()),
     LOG_LEVEL: env.LOG_LEVEL ?? (env.NODE_ENV === 'production' ? 'info' : 'debug'),
     syncEndpointUrl:
       env.SYNC_ENDPOINT_URL ??

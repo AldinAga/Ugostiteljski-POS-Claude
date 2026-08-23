@@ -1,13 +1,5 @@
 import React, { useState } from 'react';
-import {
-  View,
-  Text,
-  TouchableOpacity,
-  FlatList,
-  Modal,
-  Pressable,
-  ViewStyle,
-} from 'react-native';
+import { View, Text, TouchableOpacity, FlatList, Modal, Pressable, ViewStyle } from 'react-native';
 import { useTheme } from '../../theme';
 
 export interface SelectOption<T extends string | number = string> {
@@ -95,12 +87,7 @@ export const Select = <T extends string | number>({
         </Text>
       )}
 
-      <Modal
-        visible={open}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setOpen(false)}
-      >
+      <Modal visible={open} transparent animationType="fade" onRequestClose={() => setOpen(false)}>
         <Pressable
           style={{
             flex: 1,
@@ -139,9 +126,7 @@ export const Select = <T extends string | number>({
                       justifyContent: 'space-between',
                       paddingVertical: theme.spacing.md,
                       paddingHorizontal: theme.spacing.lg,
-                      backgroundColor: isSelected
-                        ? theme.colors.surfaceVariant
-                        : 'transparent',
+                      backgroundColor: isSelected ? theme.colors.surfaceVariant : 'transparent',
                       opacity: itemDisabled ? theme.opacity.disabled : 1,
                     }}
                   >
@@ -149,17 +134,13 @@ export const Select = <T extends string | number>({
                       style={[
                         theme.typography.body1,
                         {
-                          color: isSelected
-                            ? theme.colors.primary
-                            : theme.colors.text,
+                          color: isSelected ? theme.colors.primary : theme.colors.text,
                         },
                       ]}
                     >
                       {item.label}
                     </Text>
-                    {isSelected && (
-                      <Text style={{ color: theme.colors.primary }}>✓</Text>
-                    )}
+                    {isSelected && <Text style={{ color: theme.colors.primary }}>✓</Text>}
                   </TouchableOpacity>
                 );
               }}

@@ -22,7 +22,9 @@ export class OwnerController {
 
   @Get('dashboard')
   @RequirePermission('owner.dashboard.view')
-  @ApiOperation({ summary: 'Owner dashboard: agregirane statistike, restorani i skorašnja aktivnost za tenant' })
+  @ApiOperation({
+    summary: 'Owner dashboard: agregirane statistike, restorani i skorašnja aktivnost za tenant',
+  })
   @ApiResponse({ status: 200, description: 'OwnerDashboardResponse' })
   async getDashboard(@Req() request: any) {
     return this.ownerService.getOwnerDashboard(request.tenantId);
@@ -30,7 +32,10 @@ export class OwnerController {
 
   @Get('analytics/revenue')
   @RequirePermission('owner.dashboard.view')
-  @ApiOperation({ summary: 'Dnevna serija prometa/broja narudžbina, preko svih lokacija tenant-a ili jedne (restaurantId)' })
+  @ApiOperation({
+    summary:
+      'Dnevna serija prometa/broja narudžbina, preko svih lokacija tenant-a ili jedne (restaurantId)',
+  })
   @ApiResponse({ status: 200, description: 'Niz { date, revenue, orders } po poslovnom danu' })
   async getRevenue(@Query() query: OwnerRevenueQueryDto, @Req() request: any) {
     return this.ownerService.getRevenueSeries(request.tenantId, query);

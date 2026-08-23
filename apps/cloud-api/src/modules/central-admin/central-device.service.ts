@@ -59,7 +59,10 @@ export class CentralDeviceService {
       .limit(pageSize)
       .offset(offset);
 
-    const [totalRow] = await this.db.select({ value: count() }).from(schema.devices).where(predicate);
+    const [totalRow] = await this.db
+      .select({ value: count() })
+      .from(schema.devices)
+      .where(predicate);
     const total = Number(totalRow?.value ?? 0);
 
     const data = await Promise.all(rows.map((row: any) => this.toView(row)));
@@ -74,11 +77,19 @@ export class CentralDeviceService {
   }
 
   private async toView(device: any) {
-    const [tenant] = await this.db.select().from(schema.tenants).where(eq(schema.tenants.id, device.tenantId)).limit(1);
+    const [tenant] = await this.db
+      .select()
+      .from(schema.tenants)
+      .where(eq(schema.tenants.id, device.tenantId))
+      .limit(1);
 
     let locationName: string | null = null;
     if (device.locationId) {
-      const [location] = await this.db.select().from(schema.locations).where(eq(schema.locations.id, device.locationId)).limit(1);
+      const [location] = await this.db
+        .select()
+        .from(schema.locations)
+        .where(eq(schema.locations.id, device.locationId))
+        .limit(1);
       locationName = location?.name ?? null;
     }
 
@@ -112,7 +123,8 @@ export class CentralDeviceService {
   /** ONLINE if seen within DEVICE_ONLINE_THRESHOLD_MS, OFFLINE if stale or never seen. */
   private deriveOnlineStatus(lastSeenAt: Date | string | null | undefined): 'ONLINE' | 'OFFLINE' {
     if (!lastSeenAt) return 'OFFLINE';
-    const seenAt = lastSeenAt instanceof Date ? lastSeenAt.getTime() : new Date(lastSeenAt).getTime();
+    const seenAt =
+      lastSeenAt instanceof Date ? lastSeenAt.getTime() : new Date(lastSeenAt).getTime();
     if (Number.isNaN(seenAt)) return 'OFFLINE';
     return Date.now() - seenAt <= DEVICE_ONLINE_THRESHOLD_MS ? 'ONLINE' : 'OFFLINE';
   }

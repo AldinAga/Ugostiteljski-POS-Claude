@@ -1,5 +1,5 @@
-import { createContext, useContext, useState, useEffect, ReactNode } from "react";
-import { useAuthStore } from "@/stores/authStore";
+import { createContext, useContext, useState, useEffect, ReactNode } from 'react';
+import { useAuthStore } from '@/stores/authStore';
 
 interface AuthContextValue {
   isAuthenticated: boolean;
@@ -47,13 +47,13 @@ export function AuthProvider({ children }: Props) {
     return (
       <div
         style={{
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
-          height: "100vh",
-          background: "var(--color-bg-primary)",
-          color: "var(--color-text-primary)",
-          fontSize: "2rem",
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          height: '100vh',
+          background: 'var(--color-bg-primary)',
+          color: 'var(--color-text-primary)',
+          fontSize: '2rem',
         }}
       >
         Učitavanje...
@@ -78,7 +78,7 @@ export function AuthProvider({ children }: Props) {
 export function useAuth(): AuthContextValue {
   const context = useContext(AuthContext);
   if (!context) {
-    throw new Error("useAuth must be used within AuthProvider");
+    throw new Error('useAuth must be used within AuthProvider');
   }
   return context;
 }

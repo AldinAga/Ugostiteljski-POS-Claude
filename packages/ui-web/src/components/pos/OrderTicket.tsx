@@ -47,12 +47,7 @@ export function OrderTicket({
         )}
       >
         <div className="flex items-center gap-3">
-          <span
-            className={classNames(
-              'h-3 w-3 rounded-full',
-              dotColor[statusDot]
-            )}
-          />
+          <span className={classNames('h-3 w-3 rounded-full', dotColor[statusDot])} />
           <div>
             <p className="font-semibold text-[var(--color-text)]">
               Order #{order.id.slice(-6).toUpperCase()}
@@ -98,9 +93,7 @@ export function OrderTicket({
                   )}
                 </div>
                 <div className="flex items-center gap-3 shrink-0">
-                  <div className="flex items-center gap-1">
-                    {formatCurrency(item.unitPrice)}
-                  </div>
+                  <div className="flex items-center gap-1">{formatCurrency(item.unitPrice)}</div>
                   <div className="flex items-center gap-1">
                     <span className="text-[var(--color-text-secondary)]">×</span>
                     <span className="font-medium">{item.quantity}</span>
@@ -121,9 +114,7 @@ export function OrderTicket({
       <div className="border-t border-[var(--color-border)] bg-[var(--color-background)] px-4 py-3">
         <div className="flex items-center justify-between text-lg font-bold">
           <span className="text-[var(--color-text)]">Total</span>
-          <span className="text-[var(--color-primary)]">
-            {formatCurrency(order.total)}
-          </span>
+          <span className="text-[var(--color-primary)]">{formatCurrency(order.total)}</span>
         </div>
 
         {onAction && !compact && (

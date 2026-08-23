@@ -72,7 +72,9 @@ describe('useLocations', () => {
 
   it('appends activeOnly only when requested', async () => {
     get().mockResolvedValue([]);
-    const { result } = renderHook(() => useLocations('tenant-1', { activeOnly: true }), { wrapper });
+    const { result } = renderHook(() => useLocations('tenant-1', { activeOnly: true }), {
+      wrapper,
+    });
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(apiClient.get).toHaveBeenCalledWith('/locations?tenantId=tenant-1&activeOnly=true');
   });

@@ -124,10 +124,7 @@ export function createError(
 /**
  * Creates a success envelope
  */
-export function createSuccess<T>(
-  data: T,
-  requestId?: string
-): SuccessEnvelope<T> {
+export function createSuccess<T>(data: T, requestId?: string): SuccessEnvelope<T> {
   return Object.freeze({
     success: true,
     data,

@@ -2,7 +2,10 @@ import * as crypto from 'node:crypto';
 import { PasswordHasherService } from './password-hasher.service';
 
 /** Builds a legacy PBKDF2 "<hex salt>:<hex hash>" value, matching the pre-Argon2 format. */
-function legacyPbkdf2Hash(plaintext: string, salt = crypto.randomBytes(16).toString('hex')): string {
+function legacyPbkdf2Hash(
+  plaintext: string,
+  salt = crypto.randomBytes(16).toString('hex')
+): string {
   const derived = crypto.pbkdf2Sync(plaintext, salt, 100000, 64, 'sha512').toString('hex');
   return `${salt}:${derived}`;
 }

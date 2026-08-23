@@ -112,14 +112,14 @@ export class InboxProcessor {
     const result = this.db
       .prepare(
         `INSERT OR IGNORE INTO inbox (id, message_type, source, payload, revision)
-         VALUES (?, ?, ?, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?)`
       )
       .run(
         message.id,
         message.messageType,
         message.source,
         JSON.stringify(message.payload),
-        message.revision ?? null,
+        message.revision ?? null
       );
     return result.changes > 0;
   }
@@ -134,7 +134,7 @@ export class InboxProcessor {
           WHERE processed_at IS NULL AND retry_count < ?
           ORDER BY received_at ASC
           LIMIT 10
-        `,
+        `
         )
         .all(this.maxRetryCount) as InboxRow[];
     } catch (error) {
@@ -150,7 +150,7 @@ export class InboxProcessor {
   private async processMessage(message: InboxRow): Promise<void> {
     this.logger.debug(
       { messageId: message.id, messageType: message.message_type },
-      'Processing inbox message',
+      'Processing inbox message'
     );
 
     try {
@@ -161,7 +161,7 @@ export class InboxProcessor {
       const result = this.db
         .prepare(
           `UPDATE inbox SET processed_at = datetime('now'), last_error = NULL
-           WHERE id = ? AND processed_at IS NULL`,
+           WHERE id = ? AND processed_at IS NULL`
         )
         .run(message.id);
 
@@ -172,7 +172,7 @@ export class InboxProcessor {
       const errorMessage = error instanceof Error ? error.message : 'Unknown error';
       this.logger.error(
         { err: error, messageId: message.id },
-        'Failed to process inbox message; will retry',
+        'Failed to process inbox message; will retry'
       );
 
       // Left unprocessed on purpose so it is retried on the next poll (subject to
@@ -180,7 +180,7 @@ export class InboxProcessor {
       this.db
         .prepare(
           `UPDATE inbox SET retry_count = retry_count + 1, last_error = ?
-           WHERE id = ?`,
+           WHERE id = ?`
         )
         .run(errorMessage, message.id);
     }
@@ -200,7 +200,7 @@ export class InboxProcessor {
       default:
         this.logger.warn(
           { messageId: message.id, messageType: message.message_type },
-          'Inbox message has no registered handler; acknowledging without applying',
+          'Inbox message has no registered handler; acknowledging without applying'
         );
         return 'unhandled_type';
     }
@@ -210,7 +210,7 @@ export class InboxProcessor {
     if (!this.entitlementCache) {
       this.logger.warn(
         { messageId: message.id },
-        'Received entitlement revision but no EntitlementCacheService is wired; acknowledging without applying',
+        'Received entitlement revision but no EntitlementCacheService is wired; acknowledging without applying'
       );
       return 'no_entitlement_cache';
     }
@@ -219,7 +219,10 @@ export class InboxProcessor {
     try {
       signed = JSON.parse(message.payload) as SignedEntitlement;
     } catch {
-      this.logger.error({ messageId: message.id }, 'Entitlement inbox payload is not valid JSON; rejecting');
+      this.logger.error(
+        { messageId: message.id },
+        'Entitlement inbox payload is not valid JSON; rejecting'
+      );
       return 'malformed_payload';
     }
 
@@ -227,7 +230,7 @@ export class InboxProcessor {
     if (!verification.valid) {
       this.logger.warn(
         { messageId: message.id, reason: verification.reason },
-        'Entitlement inbox message failed signature verification; rejecting',
+        'Entitlement inbox message failed signature verification; rejecting'
       );
       return 'invalid_signature';
     }
@@ -239,7 +242,7 @@ export class InboxProcessor {
       // already applied does not corrupt state (Phase 0 §26). Acknowledge, don't apply.
       this.logger.info(
         { messageId: message.id, revision, lastActivated },
-        'Stale entitlement revision received; not applying (already have a newer revision)',
+        'Stale entitlement revision received; not applying (already have a newer revision)'
       );
       return 'stale_revision';
     }

@@ -60,16 +60,16 @@ We will use **PostgreSQL** as the primary database for the Cloud API.
 
 ### Key PostgreSQL Features We Will Use
 
-| Feature | Use Case |
-|---------|----------|
-| JSONB | Menu item variants, modifier rules, integration configs |
-| Arrays | Tag lists, permission arrays |
-| Full-text search | Menu search, order filtering |
-| Partial indexes | Active records per tenant |
-| Row-level security | Optional: Tenant isolation at DB level |
-| LISTEN/NOTIFY | Real-time notifications (optional) |
-| Generated columns | Computed fields |
-| Table inheritance | Optional: Shared columns across entity types |
+| Feature            | Use Case                                                |
+| ------------------ | ------------------------------------------------------- |
+| JSONB              | Menu item variants, modifier rules, integration configs |
+| Arrays             | Tag lists, permission arrays                            |
+| Full-text search   | Menu search, order filtering                            |
+| Partial indexes    | Active records per tenant                               |
+| Row-level security | Optional: Tenant isolation at DB level                  |
+| LISTEN/NOTIFY      | Real-time notifications (optional)                      |
+| Generated columns  | Computed fields                                         |
+| Table inheritance  | Optional: Shared columns across entity types            |
 
 ### Multi-Tenancy Strategy
 
@@ -88,6 +88,7 @@ CREATE TABLE menu_items (
 ```
 
 **Row-level security (optional enhancement)**:
+
 ```sql
 ALTER TABLE menu_items ENABLE ROW LEVEL SECURITY;
 CREATE POLICY tenant_isolation ON menu_items
@@ -99,11 +100,13 @@ CREATE POLICY tenant_isolation ON menu_items
 ### MySQL / MariaDB
 
 **Pros:**
+
 - Widely used, large ecosystem
 - Good read performance
 - Lower memory footprint
 
 **Cons:**
+
 - Weaker JSON support (JSON without indexing)
 - Less advanced features (no arrays, weaker full-text)
 - More manual work for complex queries
@@ -114,12 +117,14 @@ CREATE POLICY tenant_isolation ON menu_items
 ### MongoDB (Document Database)
 
 **Pros:**
+
 - Flexible schema for menu data
 - Good for hierarchical data (menus with categories and items)
 - Horizontal scaling built-in
 - JSON-native
 
 **Cons:**
+
 - No ACID transactions across documents (limited multi-document transactions)
 - Weaker relational integrity
 - Reporting and analytics more complex
@@ -130,12 +135,14 @@ CREATE POLICY tenant_isolation ON menu_items
 ### Separate Databases per Tenant
 
 **Pros:**
+
 - Perfect tenant isolation
 - Can scale per-tenant
 - Easy backup/restore per tenant
 - Data residency compliance per tenant
 
 **Cons:**
+
 - Operational complexity (1000s of databases)
 - Schema migrations across all databases
 - Connection pool management
@@ -163,13 +170,13 @@ CREATE POLICY tenant_isolation ON menu_items
 
 ### Operational Considerations
 
-| Concern | Mitigation |
-|---------|------------|
-| Connection limits | PgBouncer or managed pooler |
-| Backup and recovery | Managed service with PITR |
-| High availability | Managed service with automatic failover |
-| Monitoring | pg_stat_statements, provider dashboards |
-| Cost scaling | Start with smallest tier, monitor usage |
+| Concern             | Mitigation                              |
+| ------------------- | --------------------------------------- |
+| Connection limits   | PgBouncer or managed pooler             |
+| Backup and recovery | Managed service with PITR               |
+| High availability   | Managed service with automatic failover |
+| Monitoring          | pg_stat_statements, provider dashboards |
+| Cost scaling        | Start with smallest tier, monitor usage |
 
 ## Migration / Reversal Plan
 
@@ -178,22 +185,26 @@ CREATE POLICY tenant_isolation ON menu_items
 If we need to switch databases:
 
 **To another PostgreSQL provider**:
+
 1. Use `pg_dump` / `pg_restore`
 2. Or logical replication for minimal downtime
 
 **To MySQL**:
+
 1. Export schema and data
 2. Convert PostgreSQL-specific features (JSONB to JSON, arrays to separate tables)
 3. Adjust Prisma schema
 4. Test extensively
 
 **To a document database**:
+
 1. Redesign data model for document structure
 2. Implement new data access layer
 3. Dual-write period for migration
 4. Backfill data
 
 **Trigger conditions**:
+
 - Cost becomes prohibitive
 - Performance issues at scale (10M+ records per table)
 - Need for horizontal write scaling

@@ -91,9 +91,7 @@ export function Modal({
         {/* Header */}
         {(title || showCloseButton) && (
           <div className="flex items-center justify-between border-b border-[var(--color-border)] px-5 py-4">
-            <h2 className="text-lg font-semibold text-[var(--color-text)]">
-              {title}
-            </h2>
+            <h2 className="text-lg font-semibold text-[var(--color-text)]">{title}</h2>
             {showCloseButton && (
               <button
                 type="button"
@@ -101,12 +99,7 @@ export function Modal({
                 className="rounded-md p-1 text-[var(--color-text-secondary)] hover:bg-[var(--color-border-light)]"
                 aria-label="Close"
               >
-                <svg
-                  className="h-5 w-5"
-                  fill="none"
-                  viewBox="0 0 24 24"
-                  stroke="currentColor"
-                >
+                <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                   <path
                     strokeLinecap="round"
                     strokeLinejoin="round"

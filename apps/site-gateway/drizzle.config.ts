@@ -8,6 +8,6 @@ export default {
   out: './drizzle',
   driver: 'better-sqlite',
   dbCredentials: {
-    filename: config.database.filename
-  }
+    filename: config.database.filename,
+  },
 } satisfies Config;

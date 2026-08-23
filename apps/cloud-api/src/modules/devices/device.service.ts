@@ -1,4 +1,10 @@
-import { BadRequestException, Inject, Injectable, NotFoundException, UnauthorizedException } from '@nestjs/common';
+import {
+  BadRequestException,
+  Inject,
+  Injectable,
+  NotFoundException,
+  UnauthorizedException,
+} from '@nestjs/common';
 import * as crypto from 'node:crypto';
 import * as schema from '../../database/schema';
 import { and, eq, isNull } from 'drizzle-orm';
@@ -45,7 +51,12 @@ export class DeviceService {
       const [location] = await this.db
         .select()
         .from(schema.locations)
-        .where(and(eq(schema.locations.id, data.locationId), eq(schema.locations.tenantId, data.tenantId)))
+        .where(
+          and(
+            eq(schema.locations.id, data.locationId),
+            eq(schema.locations.tenantId, data.tenantId)
+          )
+        )
         .limit(1);
       if (!location) {
         throw new BadRequestException('locationId does not belong to tenantId');
@@ -139,8 +150,8 @@ export class DeviceService {
         .where(
           and(
             eq(schema.devicePairingCodes.id, pairingCode.id),
-            isNull(schema.devicePairingCodes.redeemedAt),
-          ),
+            isNull(schema.devicePairingCodes.redeemedAt)
+          )
         )
         .returning({ id: schema.devicePairingCodes.id });
 
@@ -192,7 +203,7 @@ export class DeviceService {
       .where(eq(schema.devices.id, id))
       .returning();
 
-    return { deviceId: id, lastSeenAt: (updated?.lastSeenAt ?? now) };
+    return { deviceId: id, lastSeenAt: updated?.lastSeenAt ?? now };
   }
 
   /**
@@ -231,7 +242,11 @@ export class DeviceService {
   async findById(id: string, tenantId?: string): Promise<schema.Device | undefined> {
     const predicates = [eq(schema.devices.id, id)];
     if (tenantId) predicates.push(eq(schema.devices.tenantId, tenantId));
-    const [device] = await this.db.select().from(schema.devices).where(and(...predicates)).limit(1);
+    const [device] = await this.db
+      .select()
+      .from(schema.devices)
+      .where(and(...predicates))
+      .limit(1);
     return device;
   }
 
@@ -244,7 +259,10 @@ export class DeviceService {
   }
 
   async findByTenant(tenantId: string) {
-    const rows = await this.db.select().from(schema.devices).where(eq(schema.devices.tenantId, tenantId));
+    const rows = await this.db
+      .select()
+      .from(schema.devices)
+      .where(eq(schema.devices.tenantId, tenantId));
     return rows.map(toPublicDevice);
   }
 }

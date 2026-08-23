@@ -14,7 +14,7 @@ workspace with 8 apps (`cloud-api`, `cloud-worker`, `site-gateway`,
 The scaffold was never under version control and had never been fully
 type-checked as one workspace. On first `git init` + `pnpm typecheck` run,
 the workspace does not pass. This spec scopes the work to get the
-*existing* scaffold to a genuinely consistent, buildable, honestly-documented
+_existing_ scaffold to a genuinely consistent, buildable, honestly-documented
 state — it does not add new business features (per Phase 0 doc §100, "Šta NE
 raditi u Phase 0").
 
@@ -27,6 +27,7 @@ raditi u Phase 0").
 `kds-web`, `owner-mobile`, `pos-web`, `site-gateway`.
 
 **Already fixed this session (committed):**
+
 - `git init` + baseline commit
 - `@pos/money` and `@pos/event-contracts` were missing `@pos/contracts` as a
   declared `dependencies` entry (imported it, but pnpm never linked it) —
@@ -35,21 +36,21 @@ raditi u Phase 0").
 
 **Still broken (7 of 20 workspace members):**
 
-| Package/App | Failure | Nature |
-|---|---|---|
-| `@pos/api-client` | `RequestCredentials` undefined (missing DOM lib), `AuthTokens` not exported from `@pos/contracts`, duplicate `RequestInterceptor`/`ResponseInterceptor` exports, two `Promise`-returning callbacks typed as `void`-returning | tsconfig lib gap + contract drift + type mismatches |
-| `@pos/testing` | `../api/matchers` module doesn't exist, `vitest` has no exported `Config`, `registerMatchers` not exported from `../matchers` | incomplete implementation — file was referenced but never written |
-| `@pos/ui-web` | ~15 errors: unused imports (`React`, `Size`, `Product`, `Badge`, `index`), `Toast`'s `ColorVariant` record missing an `error` key, `OrderItem` type missing a `unit` field used by `CartItem.tsx` | lint-level noise + one real contract mismatch |
-| `@pos/cloud-worker` | BullMQ `Worker` accessed via nonexistent `.queueName` property | wrong BullMQ API usage |
-| `apps/owner-mobile` | Uses `window` without DOM lib in tsconfig (5 call sites), React Navigation `.navigate(["Main", {...}])` tuple shape wrong (should be 2 args, not 1 array), Expo Notifications permission result checked via a `.granted` property that doesn't exist on the installed API shape | tsconfig gap + 2 real API-shape bugs |
-| `apps/admin-web` | **Architecture violation:** `src/types.ts` imports directly from `@/cloud-api/src/modules/inventory/dto` (i.e. reaches into another app's internal `src/`, bypassing `@pos/contracts`) — 9 unresolvable-module errors from this alone. Also: a hook (`useDeleteUnitOfMeasure`) referenced but not exported from `@/hooks`, and a form submits a `code` field / string `unit` value that don't match the actual DTO shape | cross-app boundary violation (must fix per Master Spec §2.3 module boundaries) + 2 real bugs |
-| `apps/cloud-api` | Literal `{ ... }` placeholder left in TypeScript type annotations in `purchase-order.service.ts` (3 call sites) and `stock-count.service.ts` (2 call sites) — this is invalid syntax, not a stub marker TS understands | unfinished scaffolding, never completed |
+| Package/App         | Failure                                                                                                                                                                                                                                                                                                                                                                                                                  | Nature                                                                                       |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------- |
+| `@pos/api-client`   | `RequestCredentials` undefined (missing DOM lib), `AuthTokens` not exported from `@pos/contracts`, duplicate `RequestInterceptor`/`ResponseInterceptor` exports, two `Promise`-returning callbacks typed as `void`-returning                                                                                                                                                                                             | tsconfig lib gap + contract drift + type mismatches                                          |
+| `@pos/testing`      | `../api/matchers` module doesn't exist, `vitest` has no exported `Config`, `registerMatchers` not exported from `../matchers`                                                                                                                                                                                                                                                                                            | incomplete implementation — file was referenced but never written                            |
+| `@pos/ui-web`       | ~15 errors: unused imports (`React`, `Size`, `Product`, `Badge`, `index`), `Toast`'s `ColorVariant` record missing an `error` key, `OrderItem` type missing a `unit` field used by `CartItem.tsx`                                                                                                                                                                                                                        | lint-level noise + one real contract mismatch                                                |
+| `@pos/cloud-worker` | BullMQ `Worker` accessed via nonexistent `.queueName` property                                                                                                                                                                                                                                                                                                                                                           | wrong BullMQ API usage                                                                       |
+| `apps/owner-mobile` | Uses `window` without DOM lib in tsconfig (5 call sites), React Navigation `.navigate(["Main", {...}])` tuple shape wrong (should be 2 args, not 1 array), Expo Notifications permission result checked via a `.granted` property that doesn't exist on the installed API shape                                                                                                                                          | tsconfig gap + 2 real API-shape bugs                                                         |
+| `apps/admin-web`    | **Architecture violation:** `src/types.ts` imports directly from `@/cloud-api/src/modules/inventory/dto` (i.e. reaches into another app's internal `src/`, bypassing `@pos/contracts`) — 9 unresolvable-module errors from this alone. Also: a hook (`useDeleteUnitOfMeasure`) referenced but not exported from `@/hooks`, and a form submits a `code` field / string `unit` value that don't match the actual DTO shape | cross-app boundary violation (must fix per Master Spec §2.3 module boundaries) + 2 real bugs |
+| `apps/cloud-api`    | Literal `{ ... }` placeholder left in TypeScript type annotations in `purchase-order.service.ts` (3 call sites) and `stock-count.service.ts` (2 call sites) — this is invalid syntax, not a stub marker TS understands                                                                                                                                                                                                   | unfinished scaffolding, never completed                                                      |
 
 **Tooling inconsistency found while investigating:** `admin-web` and
 `central-admin-web` name their type-check script `type-check` while every
 other workspace member uses `typecheck` — Turborepo's `typecheck` pipeline
 silently skips them because the script name doesn't match. This means
-these two apps were *never actually covered* by `pnpm -w typecheck` before
+these two apps were _never actually covered_ by `pnpm -w typecheck` before
 today. `cloud-api` and `site-gateway` have no dedicated typecheck script at
 all (build-only). Once verified directly, `central-admin-web` and
 `site-gateway` do in fact pass type checking; `cloud-api` does not (see
@@ -154,6 +155,7 @@ code and deleted.
 **Scope additions beyond the original written plan** (both mechanical,
 both verified against real errors before being applied, both explicitly
 authorized mid-execution):
+
 - `packages/testing/src/vitest/setup.ts` had an unrelated module resolution
   collision (`matchers.d.ts` ambient file vs `matchers/` directory sharing
   one specifier) hiding `registerMatchers` — fixed by making the import

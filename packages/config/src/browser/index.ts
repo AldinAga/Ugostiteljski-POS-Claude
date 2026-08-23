@@ -1,2 +1,2 @@
 // Browser specific exports
-export * from "./loader.js";
+export * from './loader.js';

@@ -42,19 +42,13 @@ if (isValidUuidV7(someString)) {
 Monetary values are stored as integers (minor units) to avoid floating-point precision issues:
 
 ```typescript
-import {
-  money,
-  moneyFromMajor,
-  add,
-  multiply,
-  CurrencyCode
-} from '@pos/contracts';
+import { money, moneyFromMajor, add, multiply, CurrencyCode } from '@pos/contracts';
 
 // Create from minor units (e.g., cents, para)
 const price = money(1999, 'RSD'); // 19.99 RSD (1999 para)
 
 // Create from major units
-const total = moneyFromMajor(25.50, 'EUR'); // 2550 minor units
+const total = moneyFromMajor(25.5, 'EUR'); // 2550 minor units
 
 // Arithmetic operations (all return new Money objects)
 const sum = add(price, otherPrice);
@@ -64,11 +58,7 @@ const discounted = multiply(price, 0.9); // 10% discount
 ### Tenant Context
 
 ```typescript
-import {
-  createTenantContext,
-  createLocationContext,
-  requireLocation
-} from '@pos/contracts';
+import { createTenantContext, createLocationContext, requireLocation } from '@pos/contracts';
 
 const tenantCtx = createTenantContext({
   tenant_id: tenantId,
@@ -124,7 +114,11 @@ const pagination = createPaginationParams({
 // Create response
 const response = createPaginatedResponse(orders, {
   hasMore: orders.length === pagination.limit,
-  nextCursor: encodeCursor({ field: 'created_at', value: lastOrder.created_at, direction: 'forward' }),
+  nextCursor: encodeCursor({
+    field: 'created_at',
+    value: lastOrder.created_at,
+    direction: 'forward',
+  }),
 });
 ```
 
@@ -133,6 +127,7 @@ const response = createPaginatedResponse(orders, {
 ### Why UUIDv7?
 
 UUIDv7 provides:
+
 - Time-ordered IDs (better for database indexing)
 - Distributed generation (no coordination needed)
 - Standard format (compatible with existing tools)
@@ -140,6 +135,7 @@ UUIDv7 provides:
 ### Why Integer Money?
 
 Floating-point numbers cannot precisely represent many decimal values:
+
 - `0.1 + 0.2 !== 0.3` in JavaScript
 - Financial calculations require exact precision
 - Storing in minor units (cents, para) avoids these issues
@@ -147,6 +143,7 @@ Floating-point numbers cannot precisely represent many decimal values:
 ### Why Cursor-Based Pagination?
 
 Offset-based pagination has issues with:
+
 - Real-time data (new rows shifting offsets)
 - Large offsets (performance degrades)
 - Consistency (same item appearing on multiple pages)

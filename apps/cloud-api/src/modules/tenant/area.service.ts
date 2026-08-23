@@ -7,7 +7,14 @@ import { eq, and, desc, asc } from 'drizzle-orm';
 export class AreaService {
   constructor(@Inject('DRIZZLE_DB') private db: any) {}
 
-  async create(data: { locationId: string; name: string; code: string; type?: string; displayOrder?: number; settings?: Record<string, unknown> }) {
+  async create(data: {
+    locationId: string;
+    name: string;
+    code: string;
+    type?: string;
+    displayOrder?: number;
+    settings?: Record<string, unknown>;
+  }) {
     const location = await this.db.query.locations.findFirst({
       where: (fields: any, { eq }: any) => eq(fields.id, data.locationId),
     });
@@ -52,13 +59,20 @@ export class AreaService {
   }
 
   async findAll() {
-    return this.db
-      .select()
-      .from(schema.areas)
-      .orderBy(desc(schema.areas.createdAt));
+    return this.db.select().from(schema.areas).orderBy(desc(schema.areas.createdAt));
   }
 
-  async update(id: string, data: Partial<{ name: string; code: string; type: string; displayOrder: number; settings: Record<string, unknown>; isActive: boolean }>) {
+  async update(
+    id: string,
+    data: Partial<{
+      name: string;
+      code: string;
+      type: string;
+      displayOrder: number;
+      settings: Record<string, unknown>;
+      isActive: boolean;
+    }>
+  ) {
     const [area] = await this.db
       .update(schema.areas)
       .set({ ...data, updatedAt: new Date() })

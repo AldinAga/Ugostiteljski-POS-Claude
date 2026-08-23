@@ -11,20 +11,20 @@ export function createLogger(config: Config): pino.Logger {
         options: {
           colorize: true,
           translateTime: 'SYS:standard',
-          ignore: 'pid,hostname'
-        }
+          ignore: 'pid,hostname',
+        },
       };
 
   return pino({
     level: config.LOG_LEVEL || 'info',
     transport,
     formatters: {
-      level: (label) => ({ level: label })
+      level: (label) => ({ level: label }),
     },
     serializers: {
       err: pino.stdSerializers.err,
-      error: pino.stdSerializers.err
-    }
+      error: pino.stdSerializers.err,
+    },
   });
 }
 

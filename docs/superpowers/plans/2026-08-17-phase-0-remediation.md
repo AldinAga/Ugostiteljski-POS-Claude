@@ -23,6 +23,7 @@
 ### Task 1: Fix `packages/api-client` typecheck errors
 
 **Files:**
+
 - Modify: `packages/api-client/tsconfig.json`
 - Modify: `packages/api-client/src/types.ts`
 - Modify: `packages/api-client/src/auth.ts`
@@ -53,10 +54,9 @@ In `packages/api-client/tsconfig.json`, add a `lib` override so `RequestCredenti
 In `packages/api-client/src/types.ts`, the file imports `AuthTokens as ContractsAuthTokens` from `@pos/contracts` and re-exports it as `ContractsAuthTokens` — but `@pos/contracts` has no `AuthTokens` export, and nothing in the codebase imports `ContractsAuthTokens`. The file already defines its own canonical `AuthTokens` interface below. Delete the dead import block:
 
 Remove these lines from the top of the file:
+
 ```ts
-import type {
-  AuthTokens as ContractsAuthTokens,
-} from '@pos/contracts';
+import type { AuthTokens as ContractsAuthTokens } from '@pos/contracts';
 
 export type { ContractsAuthTokens };
 ```
@@ -68,6 +68,7 @@ Keep the rest of the file (the `Paginated`, `ApiResponse`, `AuthTokens`, `AuthTo
 In `packages/api-client/src/auth.ts`, `AuthManager.getTokens()`, `setTokens()`, and `clearTokens()` declare synchronous return types (`AuthTokensNullable`, `void`, `void`) but delegate to `this.storage.get()/set()/clear()`, whose `TokenStorage` interface allows `Promise<...>` returns. Both concrete implementations (`MemoryTokenStorage`, `LocalStorageTokenStorage`) are actually synchronous, so narrow the interface to match reality instead of loosening the callers:
 
 Change:
+
 ```ts
 export interface TokenStorage {
   get(): AuthTokensNullable | Promise<AuthTokensNullable>;
@@ -75,7 +76,9 @@ export interface TokenStorage {
   clear(): void | Promise<void>;
 }
 ```
+
 to:
+
 ```ts
 export interface TokenStorage {
   get(): AuthTokensNullable;
@@ -87,22 +90,29 @@ export interface TokenStorage {
 - [ ] **Step 4: Add missing `AuthTokens` import in config.ts**
 
 In `packages/api-client/src/config.ts`, `AuthTokens` and `RequestCredentials` are used but only `AuthTokensNullable` is imported. Change the import line:
+
 ```ts
 import type { AuthTokensNullable } from './types';
 ```
+
 to:
+
 ```ts
 import type { AuthTokens, AuthTokensNullable } from './types';
 ```
+
 (`RequestCredentials` will now resolve via the DOM lib added in Step 1.)
 
 - [ ] **Step 5: Fix duplicate export in client.ts**
 
 In `packages/api-client/src/client.ts`, `RequestInterceptor` and `ResponseInterceptor` are declared with `export type` at the top of the file (lines ~41, ~46) AND re-exported again at the bottom:
+
 ```ts
 export type { RequestInterceptor, ResponseInterceptor, ApiClientConfig };
 ```
+
 Change the bottom re-export line to only re-export `ApiClientConfig` (which is imported, not locally declared, so it has no conflict):
+
 ```ts
 export type { ApiClientConfig };
 ```
@@ -124,6 +134,7 @@ git commit -m "fix(api-client): resolve typecheck errors (DOM lib, dead import, 
 ### Task 2: Fix `packages/testing` typecheck errors
 
 **Files:**
+
 - Modify: `packages/testing/src/matchers/index.ts`
 - Modify: `packages/testing/src/vitest/coverage.ts`
 - Modify: `packages/testing/src/generators/primitives.ts`
@@ -133,6 +144,7 @@ git commit -m "fix(api-client): resolve typecheck errors (DOM lib, dead import, 
 `packages/testing/src/matchers/index.ts` imports `apiMatchers` from `../api/matchers`, a file that does not exist anywhere in the package (confirmed via `find src -type f`). It is also not declared in `packages/testing/src/matchers.d.ts`'s ambient `Assertion`/`AsymmetricMatchersContaining` interfaces, meaning it was never wired into the actual Vitest matcher typings. Remove the import and its usage:
 
 Change:
+
 ```ts
 import { expect } from 'vitest';
 import { moneyMatchers } from './money';
@@ -150,7 +162,9 @@ export const allMatchers = {
   ...apiMatchers,
 };
 ```
+
 to:
+
 ```ts
 import { expect } from 'vitest';
 import { moneyMatchers } from './money';
@@ -172,18 +186,25 @@ Also update the doc comment on `registerMatchers()` a few lines below — it cur
 - [ ] **Step 2: Fix the `Config` type import in coverage.ts**
 
 `packages/testing/src/vitest/coverage.ts` imports `type { Config } from 'vitest'`, which vitest 1.6 does not export. The correct exported type for the `coverage` option shape is `CoverageOptions`. Change:
+
 ```ts
 import type { Config } from 'vitest';
 ```
+
 to:
+
 ```ts
 import type { CoverageOptions } from 'vitest';
 ```
+
 and change:
+
 ```ts
 export const coverageConfig: Config['coverage'] = {
 ```
+
 to:
+
 ```ts
 export const coverageConfig: CoverageOptions = {
 ```
@@ -191,13 +212,16 @@ export const coverageConfig: CoverageOptions = {
 - [ ] **Step 3: Fix `genString` passing a string where an array is expected**
 
 In `packages/testing/src/generators/primitives.ts`, `genString` calls `pickOne(chars)` where `chars` is a `string` but `pickOne<T>(arr: readonly T[]): T` expects an array. Change:
+
 ```ts
 export function genString(len = 10): string {
   const chars = 'abcdefghijklmnopqrstuvwxyz0123456789';
   return Array.from({ length: len }, () => pickOne(chars)).join('');
 }
 ```
+
 to:
+
 ```ts
 export function genString(len = 10): string {
   const chars = 'abcdefghijklmnopqrstuvwxyz0123456789'.split('');
@@ -222,6 +246,7 @@ git commit -m "fix(testing): remove dead api-matchers import, fix vitest Config 
 ### Task 3: Fix `packages/ui-web` typecheck errors
 
 **Files:**
+
 - Modify: `packages/ui-web/src/components/base/Badge.tsx`
 - Modify: `packages/ui-web/src/components/base/LoadingSpinner.tsx`
 - Modify: `packages/ui-web/src/components/base/Pagination.tsx`
@@ -237,13 +262,17 @@ The project uses `"jsx": "react-jsx"` (confirmed in `packages/ui-web/tsconfig.js
 - [ ] **Step 1: Badge.tsx — remove unused `Size` import**
 
 Change:
+
 ```ts
 import type { ColorVariant, Size } from '../../types';
 ```
+
 to:
+
 ```ts
 import type { ColorVariant } from '../../types';
 ```
+
 (`React` import stays — `BadgeProps.children: React.ReactNode` uses it.)
 
 - [ ] **Step 2: LoadingSpinner.tsx — remove unused `React` import**
@@ -257,13 +286,17 @@ Find `{pages.map((page, index) => {` and change to `{pages.map((page) => {` (con
 - [ ] **Step 4: Select.tsx — remove unused default `React` import**
 
 Change:
+
 ```ts
 import React, { useRef, useState, useEffect } from 'react';
 ```
+
 to:
+
 ```ts
 import { useRef, useState, useEffect } from 'react';
 ```
+
 (confirmed no `React.` usage in this file).
 
 - [ ] **Step 5: Toast.tsx — rename `'error'` variant key to `'danger'`**
@@ -271,6 +304,7 @@ import { useRef, useState, useEffect } from 'react';
 `ColorVariant` (in `packages/ui-web/src/types/index.ts`) uses `'danger'`, not `'error'`. `Toast.tsx`'s `ToastVariant = ColorVariant`, but the file uses `'error'` as an object key/value in three places. Fix all three to use `'danger'`:
 
 In `variantStyles`, change the `error:` key to `danger:`:
+
 ```ts
 const variantStyles: Record<ToastVariant, string> = {
   success: 'border-l-[var(--color-success)]',
@@ -280,6 +314,7 @@ const variantStyles: Record<ToastVariant, string> = {
 ```
 
 In `variantIcon`, change the `error:` key to `danger:` (keep the SVG value unchanged):
+
 ```ts
 const variantIcon: Record<ToastVariant, React.ReactNode> = {
   success: (...),
@@ -292,9 +327,11 @@ const variantIcon: Record<ToastVariant, React.ReactNode> = {
 ```
 
 In the `ToastContextValue` implementation, the public method stays named `error` (it's the public API), but its internal `variant:` value changes:
+
 ```ts
 const value: ToastContextValue = {
-  toast: (message, options) => pushToast(message, { ...options, variant: options?.variant || 'info' }),
+  toast: (message, options) =>
+    pushToast(message, { ...options, variant: options?.variant || 'info' }),
   success: (message, options) => pushToast(message, { ...options, variant: 'success' }),
   error: (message, options) => pushToast(message, { ...options, variant: 'danger' }),
   warning: (message, options) => pushToast(message, { ...options, variant: 'warning' }),
@@ -307,6 +344,7 @@ const value: ToastContextValue = {
 `OrderItem` (in `packages/ui-web/src/types/index.ts`) has no `unit` field — the field lives on the nested `Product` (`OrderItem.product.unit`). Also `React`, `Product`, and `Badge` are imported but unused.
 
 Change:
+
 ```ts
 import React from 'react';
 import { classNames } from '../../utils/classNames';
@@ -314,7 +352,9 @@ import { formatCurrency } from '../../utils/formatters';
 import type { OrderItem, Product } from '../../types';
 import { Badge } from '../base/Badge';
 ```
+
 to:
+
 ```ts
 import { classNames } from '../../utils/classNames';
 import { formatCurrency } from '../../utils/formatters';
@@ -322,12 +362,19 @@ import type { OrderItem } from '../../types';
 ```
 
 Change:
+
 ```ts
-            {item.unit !== undefined ? `/${item.unit}` : ''}
+{
+  item.unit !== undefined ? `/${item.unit}` : '';
+}
 ```
+
 to:
+
 ```ts
-            {item.product.unit !== undefined ? `/${item.product.unit}` : ''}
+{
+  item.product.unit !== undefined ? `/${item.product.unit}` : '';
+}
 ```
 
 - [ ] **Step 7: Numpad.tsx — remove unused `isLast` variable**
@@ -359,15 +406,19 @@ git commit -m "fix(ui-web): remove unused imports, fix ColorVariant danger/error
 ### Task 4: Fix `apps/cloud-worker` typecheck error
 
 **Files:**
+
 - Modify: `apps/cloud-worker/src/health/index.ts`
 
 - [ ] **Step 1: Fix `worker.queueName` → `worker.name`**
 
 BullMQ's `Worker` class (v5.81.3, confirmed via `node_modules/bullmq/dist/esm/classes/worker.d.ts`) extends `QueueBase`, which exposes the queue name as `readonly name: string` — there is no `queueName` property. In `getWorkerHealth`, change:
+
 ```ts
     queue_name: worker.queueName,
 ```
+
 to:
+
 ```ts
     queue_name: worker.name,
 ```
@@ -389,6 +440,7 @@ git commit -m "fix(cloud-worker): use BullMQ Worker.name instead of nonexistent 
 ### Task 5: Fix `apps/owner-mobile` typecheck errors
 
 **Files:**
+
 - Modify: `apps/owner-mobile/tsconfig.json`
 - Modify: `apps/owner-mobile/src/components/DeepLinkHandler.tsx`
 - Modify: `apps/owner-mobile/src/hooks/usePushNotifications.ts`
@@ -396,10 +448,13 @@ git commit -m "fix(cloud-worker): use BullMQ Worker.name instead of nonexistent 
 - [ ] **Step 1: Add DOM lib to tsconfig**
 
 `window`/`localStorage` are referenced (always behind `typeof window !== 'undefined'` runtime guards, for Expo's web target) but the tsconfig's `lib` is `["ESNext"]` only. Change in `apps/owner-mobile/tsconfig.json`:
+
 ```json
     "lib": ["ESNext"],
 ```
+
 to:
+
 ```json
     "lib": ["ESNext", "DOM"],
 ```
@@ -409,21 +464,27 @@ to:
 `useNavigationContainerRef<NavigationProp<any>>()` produces a ref whose `.navigate()` overloads don't accept the `navigate('Main', { screen: 'X' })` nested-navigator call pattern used in this file. Relax the generic to `any`:
 
 Change:
+
 ```ts
 import { useNavigationContainerRef, NavigationProp } from '@react-navigation/native';
 ```
+
 to:
+
 ```ts
 import { useNavigationContainerRef } from '@react-navigation/native';
 ```
 
 Change:
+
 ```ts
-  const navigationRef = useNavigationContainerRef<NavigationProp<any>>();
+const navigationRef = useNavigationContainerRef<NavigationProp<any>>();
 ```
+
 to:
+
 ```ts
-  const navigationRef = useNavigationContainerRef<any>();
+const navigationRef = useNavigationContainerRef<any>();
 ```
 
 - [ ] **Step 3: Fix `usePushNotifications.ts`'s `.granted` access**
@@ -431,12 +492,15 @@ to:
 `expo-notifications@57.0.10`'s `NotificationPermissionsStatus` type extends `PermissionResponse` imported from the `expo` package — but the installed `expo` version is `~51.0.0`, which does not export `PermissionResponse` at all (confirmed: `expo`'s `Expo.d.ts` entry point has no such export). This is a version mismatch between `expo` and the `expo-*` peer packages (flagged as a separate, larger issue — see note at the end of this task; not fixed here). The file already works around this at one call site with `(x as any).granted`; apply the same pattern at the two call sites that currently destructure `{ granted }` directly and fail to compile.
 
 Change (first occurrence, inside `registerForPushNotifications`):
+
 ```ts
       if (!((existingStatus as any).granted)) {
         const { granted } = await Notifications.requestPermissionsAsync();
         setPermissionStatus(granted ? 'granted' : 'denied');
 ```
+
 to:
+
 ```ts
       if (!((existingStatus as any).granted)) {
         const requested = await Notifications.requestPermissionsAsync();
@@ -445,12 +509,15 @@ to:
 ```
 
 Change (second occurrence, inside `requestPermission`):
+
 ```ts
     try {
       const { granted } = await Notifications.requestPermissionsAsync();
       const status = granted ? 'granted' : 'denied';
 ```
+
 to:
+
 ```ts
     try {
       const requested = await Notifications.requestPermissionsAsync();
@@ -477,6 +544,7 @@ git commit -m "fix(owner-mobile): add DOM lib, fix navigation ref generic, cast 
 ### Task 6: Fix `apps/admin-web` typecheck errors and cross-app boundary violation
 
 **Files:**
+
 - Delete: `apps/admin-web/src/types.ts`
 - Delete: `apps/admin-web/src/hooks/useApi.ts`
 - Delete: `apps/admin-web/src/hooks/index.ts`
@@ -513,6 +581,7 @@ export function useDeleteUnitOfMeasure() {
 ```
 
 Then in `apps/admin-web/hooks/index.ts`, add `useDeleteUnitOfMeasure` to the re-export list, right after `useUpdateUnitOfMeasure,`:
+
 ```ts
   useCreateUnitOfMeasure,
   useUpdateUnitOfMeasure,
@@ -524,50 +593,55 @@ Then in `apps/admin-web/hooks/index.ts`, add `useDeleteUnitOfMeasure` to the re-
 `apps/admin-web/app/(dashboard)/units-of-measure/page.tsx`'s `onSubmit` handler builds an update payload with `code`, `type`, and `baseUnitId` fields, but `UpdateUnitOfMeasureDto` (in `apps/admin-web/types/index.ts`) only allows `name?`, `abbreviation?`, `conversionFactorToBase?`, `isBaseUnit?`, `isActive?` — those three fields are not updatable by design (code is immutable identity; the DTO doesn't support changing type/baseUnitId post-creation). Separately, `type` is a raw form string but `CreateUnitOfMeasureDto.type` expects a literal union.
 
 Add an import at the top of the file:
+
 ```ts
 import type { CreateUnitOfMeasureDto, UnitOfMeasure } from '@/types';
 ```
+
 (replacing the existing `import type { UnitOfMeasure } from '@/types';` line).
 
 Then change the submit handler body:
+
 ```ts
-      if (editing) {
-        await updateUnit.mutateAsync({
-          id: editing.id,
-          tenantId,
-          data: { code, name, abbreviation, type, baseUnitId, conversionFactorToBase: conversionFactor },
-        });
-      } else {
-        await createUnit.mutateAsync({
-          tenantId,
-          code,
-          name,
-          abbreviation,
-          type,
-          baseUnitId,
-          conversionFactorToBase: conversionFactor,
-        });
-      }
+if (editing) {
+  await updateUnit.mutateAsync({
+    id: editing.id,
+    tenantId,
+    data: { code, name, abbreviation, type, baseUnitId, conversionFactorToBase: conversionFactor },
+  });
+} else {
+  await createUnit.mutateAsync({
+    tenantId,
+    code,
+    name,
+    abbreviation,
+    type,
+    baseUnitId,
+    conversionFactorToBase: conversionFactor,
+  });
+}
 ```
+
 to:
+
 ```ts
-      if (editing) {
-        await updateUnit.mutateAsync({
-          id: editing.id,
-          tenantId,
-          data: { name, abbreviation, conversionFactorToBase: conversionFactor },
-        });
-      } else {
-        await createUnit.mutateAsync({
-          tenantId,
-          code,
-          name,
-          abbreviation,
-          type: (type || undefined) as CreateUnitOfMeasureDto['type'],
-          baseUnitId,
-          conversionFactorToBase: conversionFactor,
-        });
-      }
+if (editing) {
+  await updateUnit.mutateAsync({
+    id: editing.id,
+    tenantId,
+    data: { name, abbreviation, conversionFactorToBase: conversionFactor },
+  });
+} else {
+  await createUnit.mutateAsync({
+    tenantId,
+    code,
+    name,
+    abbreviation,
+    type: (type || undefined) as CreateUnitOfMeasureDto['type'],
+    baseUnitId,
+    conversionFactorToBase: conversionFactor,
+  });
+}
 ```
 
 - [ ] **Step 4: Verify**
@@ -587,6 +661,7 @@ git commit -m "fix(admin-web): delete dead orphaned src/ directory (cross-app bo
 ### Task 7: Fix `apps/cloud-api` typecheck errors
 
 **Files:**
+
 - Delete: `apps/cloud-api/src/modules/purchase-order/` (entire directory — 2 files)
 - Rename: `apps/cloud-api/src/modules/inventory/purchase-order.service.ts` → `apps/cloud-api/src/modules/inventory/_disabled.purchase-order.service.ts.txt`
 - Modify: `apps/cloud-api/src/modules/inventory/stock-count.service.ts`
@@ -596,7 +671,7 @@ git commit -m "fix(admin-web): delete dead orphaned src/ directory (cross-app bo
 **Context — read before starting:** This package's real schema (`apps/cloud-api/src/database/schema/index.ts`) defines tables `purchaseOrderLines`, `inventoryLevels`, `stockReceiptLines`, `purchaseOrders`, `stockReceipts`, `stockCounts`, `productIngredients` with specific real column names. Several files in `src/modules/inventory/` and `src/modules/purchase-order/` were written against a different, imagined schema shape and never reconciled. Two categories of file exist here:
 
 1. **Live, wired-in code** (`inventory.controller.ts`, `inventory.service.ts`, `stock-count.service.ts` — all registered via `InventoryModule` in `app.module.ts`): these get real, targeted fixes below.
-2. **Orphaned, unwired code**: `src/modules/purchase-order/purchase-order.service.ts` (37 lines, every method body is an empty stub with invalid `{ ... }` placeholder syntax — confirmed referenced by nothing except its own spec test) and `src/modules/inventory/purchase-order.service.ts` (527 lines, a *substantive* but schema-mismatched implementation — confirmed referenced by nothing, not provided in any `.module.ts`, not `InventoryModule`'s providers). Neither is reachable from the running app. The first is deleted outright (100% dead stub). The second contains real effort worth preserving for a future Phase 4 implementer, so it is renamed with a `_disabled.` prefix and `.txt` extension (excluded from TS compilation by extension alone, no tsconfig changes needed) rather than deleted or half-fixed — a full fix requires rewriting ~15 field references against the real schema and is out of scope for a typecheck-only remediation.
+2. **Orphaned, unwired code**: `src/modules/purchase-order/purchase-order.service.ts` (37 lines, every method body is an empty stub with invalid `{ ... }` placeholder syntax — confirmed referenced by nothing except its own spec test) and `src/modules/inventory/purchase-order.service.ts` (527 lines, a _substantive_ but schema-mismatched implementation — confirmed referenced by nothing, not provided in any `.module.ts`, not `InventoryModule`'s providers). Neither is reachable from the running app. The first is deleted outright (100% dead stub). The second contains real effort worth preserving for a future Phase 4 implementer, so it is renamed with a `_disabled.` prefix and `.txt` extension (excluded from TS compilation by extension alone, no tsconfig changes needed) rather than deleted or half-fixed — a full fix requires rewriting ~15 field references against the real schema and is out of scope for a typecheck-only remediation.
 
 - [ ] **Step 1: Delete the fully-dead stub module**
 
@@ -613,6 +688,7 @@ mv "apps/cloud-api/src/modules/inventory/purchase-order.service.ts" "apps/cloud-
 ```
 
 Add a one-line note at the very top of that renamed file (open it and insert before the first line):
+
 ```ts
 // DISABLED: not wired into any NestJS module, and written against an earlier
 // version of the schema (uses purchaseOrderItems/inventoryStockLevels/
@@ -623,6 +699,7 @@ Add a one-line note at the very top of that renamed file (open it and insert bef
 ```
 
 If a corresponding spec file `apps/cloud-api/src/modules/inventory/purchase-order.service.spec.ts` exists, rename it the same way:
+
 ```bash
 mv "apps/cloud-api/src/modules/inventory/purchase-order.service.spec.ts" "apps/cloud-api/src/modules/inventory/_disabled.purchase-order.service.spec.ts.txt" 2>/dev/null || true
 ```
@@ -630,19 +707,25 @@ mv "apps/cloud-api/src/modules/inventory/purchase-order.service.spec.ts" "apps/c
 - [ ] **Step 3: Fix `stock-count.service.ts`'s invalid placeholder syntax**
 
 Change:
+
 ```ts
   async createStockCount(data: { tenantId: string; ... }) {
 ```
+
 to:
+
 ```ts
   async createStockCount(data: { tenantId: string; warehouseId?: string; locationId?: string; note?: string }) {
 ```
 
 Change:
+
 ```ts
   async setStockCountLine(id: string, lineId: string, lineData: { ... }) {
 ```
+
 to:
+
 ```ts
   async setStockCountLine(id: string, lineId: string, lineData: { inventoryProductId?: string; countedQuantity?: number; unitCostMinor?: number }) {
 ```
@@ -652,6 +735,7 @@ to:
 **Explicitly authorized by the project owner.** `inventory.controller.ts` is the only controller in the codebase that references `JwtAuthGuard`, `RolesGuard`, `TenantGuard` (from `../auth/jwt-auth.guard`, `../auth/roles.guard`, `../auth/tenant.guard` — none of these files exist anywhere in the repo) and a `Roles` decorator (from `../auth/roles.decorator` — also nonexistent). Every other controller (`catalog.controller.ts`, `orders.controller.ts`, `payments.controller.ts`) has no per-route guards at all and relies solely on the global `TenancyGuard` already registered via `APP_GUARD` in `app.module.ts`. This brings `inventory.controller.ts` in line with that established, working pattern. (Fine-grained per-route RBAC is a legitimate future need — track it as a separate Phase 1/2 auth-infrastructure item, not fixed here.)
 
 In the top import block, change:
+
 ```ts
 import {
   Controller,
@@ -672,7 +756,9 @@ import { TenantGuard } from '../auth/tenant.guard';
 import { RolesGuard } from '../auth/roles.guard';
 import { Roles } from '../auth/roles.decorator';
 ```
+
 to:
+
 ```ts
 import {
   Controller,
@@ -693,6 +779,7 @@ import { InventoryService } from './inventory.service';
 (`Put` is added because the file uses `@Put('products/:id/ingredients')` later without ever importing the `Put` decorator — a separate pre-existing bug fixed here at the same time.)
 
 Then, throughout the rest of the file:
+
 - Remove the class-level `@UseGuards(JwtAuthGuard, RolesGuard, TenantGuard)` (appears once, right above `export class InventoryController {`).
 - Remove every route-level `@UseGuards(JwtAuthGuard, RolesGuard, TenantGuard)` line (appears ~45 times, one above nearly every route method).
 - Remove every `@Roles('...')` / `@Roles('...', '...')` line (appears ~29 times).
@@ -702,6 +789,7 @@ Do this as a mechanical find-and-delete of exactly those decorator lines — do 
 - [ ] **Step 5: Fix the three routes missing `tenantId`**
 
 **`listUnitsOfMeasure`** — the service method requires `tenantId` as its first parameter (`async listUnitsOfMeasure(tenantId: string, activeOnly?: boolean)`), but the controller never extracts or passes it. Change:
+
 ```ts
   @Get('units-of-measure')
   @ApiQuery({ name: 'activeOnly', required: false, type: Boolean })
@@ -717,7 +805,9 @@ Do this as a mechanical find-and-delete of exactly those decorator lines — do 
     return this.inventoryService.listUnitsOfMeasure(activeOnly ? activeOnly : undefined);
   }
 ```
+
 to:
+
 ```ts
   @Get('units-of-measure')
   @ApiQuery({ name: 'tenantId', required: true })
@@ -737,6 +827,7 @@ to:
 ```
 
 **`listInventoryProducts`** — same issue; the service signature is `async listInventoryProducts(tenantId: string, params?: { category?: string; activeOnly?: boolean; page?: number; limit?: number })`. Change:
+
 ```ts
   @Get('products')
   @ApiQuery({ name: 'category', required: false, type: String })
@@ -754,7 +845,9 @@ to:
     return this.inventoryService.listInventoryProducts(activeOnly ? activeOnly : undefined);
   }
 ```
+
 to:
+
 ```ts
   @Get('products')
   @ApiQuery({ name: 'tenantId', required: true })
@@ -776,6 +869,7 @@ to:
 ```
 
 **`getReorderReport`** — service signature is `async getReorderReport(tenantId: string, warehouseId?: string)`. Change:
+
 ```ts
   @Get('reorder-report')
   @ApiQuery({ name: 'warehouseId', required: false, type: String })
@@ -785,7 +879,9 @@ to:
     return this.inventoryService.getReorderReport(warehouseId);
   }
 ```
+
 to:
+
 ```ts
   @Get('reorder-report')
   @ApiQuery({ name: 'tenantId', required: true })
@@ -798,6 +894,7 @@ to:
 ```
 
 **`setStockCountLine`** — service signature is `async setStockCountLine(stockCountId: string, lineId: string, tenantId: string, data: {...})` (4 args), but the controller only passes `(stockCountId, data)` (2 args) and the route has no `:lineId` path segment. Since the line ID is server-generated (not client-supplied), generate it in the controller with `crypto.randomUUID()` (Node global, no import needed — same pattern already used in `purchase-order.service.ts`) and extract `tenantId` from the query string, matching the pattern used by the neighboring `completeStockCount`/`postStockCount` methods in this same file. Change:
+
 ```ts
   @Patch('stock-counts/:id/set-line')
   @ApiOperation({ summary: 'Set a stock count line' })
@@ -813,7 +910,9 @@ to:
     return this.inventoryService.setStockCountLine(stockCountId, data);
   }
 ```
+
 to:
+
 ```ts
   @Patch('stock-counts/:id/set-line')
   @ApiQuery({ name: 'tenantId', required: true })
@@ -847,15 +946,19 @@ All of these are in `apps/cloud-api/src/modules/inventory/inventory.service.ts`.
    `.orderBy(desc(schema.inventoryMovements.occurredAt));`
 
 3. Wrong column name in an insert values object (product ingredients) — the real `productIngredients` table has no `ingredientId` column, only `inventoryProductId`. Change:
+
    ```ts
            ingredientId: ingredient.ingredientId,
            quantity: ingredient.quantity,
    ```
+
    to:
+
    ```ts
            inventoryProductId: ingredient.ingredientId,
            quantity: ingredient.quantity,
    ```
+
    (keep the local variable name `ingredient.ingredientId` as-is — that's the input DTO field name, unrelated to the schema column name being fixed here)
 
 4. Wrong column reference in `.onConflictTarget(...)`: change
@@ -921,6 +1024,7 @@ git commit -m "fix(cloud-api): delete dead purchase-order stub, quarantine unwir
 ### Task 8: Standardize `typecheck` script naming across the workspace
 
 **Files:**
+
 - Modify: `apps/admin-web/package.json`
 - Modify: `apps/central-admin-web/package.json`
 - Modify: `apps/cloud-api/package.json`
@@ -931,18 +1035,23 @@ git commit -m "fix(cloud-api): delete dead purchase-order stub, quarantine unwir
 - [ ] **Step 1: Rename `type-check` to `typecheck` in admin-web and central-admin-web**
 
 In `apps/admin-web/package.json` and `apps/central-admin-web/package.json`, find:
+
 ```json
     "type-check": "tsc --noEmit",
 ```
+
 and rename the key to:
+
 ```json
     "typecheck": "tsc --noEmit",
 ```
+
 (Do this in both files — they have identical script blocks.)
 
 - [ ] **Step 2: Add a `typecheck` script to `cloud-api`**
 
 In `apps/cloud-api/package.json`, add a `typecheck` entry to the `scripts` object (alongside the existing `build`/`lint`/`test` scripts):
+
 ```json
     "typecheck": "tsc --noEmit",
 ```
@@ -950,6 +1059,7 @@ In `apps/cloud-api/package.json`, add a `typecheck` entry to the `scripts` objec
 - [ ] **Step 3: Add a `typecheck` script to `site-gateway`**
 
 In `apps/site-gateway/package.json`, add a `typecheck` entry to the `scripts` object:
+
 ```json
     "typecheck": "tsc --noEmit",
 ```
@@ -971,6 +1081,7 @@ git commit -m "fix(workspace): standardize typecheck script naming so all 20 pac
 ### Task 9: Write the 10 missing ADRs (ADR-0011 through ADR-0020)
 
 **Files:**
+
 - Create: `docs/adr/ADR-0011-tenant-isolation.md`
 - Create: `docs/adr/ADR-0012-realtime-transport.md`
 - Create: `docs/adr/ADR-0013-background-jobs.md`

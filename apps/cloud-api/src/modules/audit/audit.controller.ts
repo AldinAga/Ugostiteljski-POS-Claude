@@ -29,7 +29,7 @@ export class AuditController {
     @Query('actorId') actorId?: string,
     @Query('actorType') actorType?: string,
     @Query('resourceType') resourceType?: string,
-    @Query('resourceId') resourceId?: string,
+    @Query('resourceId') resourceId?: string
   ) {
     if (!tenantId) {
       throw new Error('tenantId query parameter is required');
@@ -56,7 +56,7 @@ export class AuditController {
   async export(
     @Query('tenantId') tenantId: string,
     @Query('fromDate') fromDate: string,
-    @Query('toDate') toDate: string,
+    @Query('toDate') toDate: string
   ) {
     if (!tenantId || !fromDate || !toDate) {
       throw new Error('tenantId, fromDate, and toDate query parameters are required');

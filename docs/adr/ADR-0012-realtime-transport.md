@@ -122,10 +122,10 @@ Per Phase 0 §11 (REST + JSON, OpenAPI as the primary API standard, "GraphQL ne 
 
 ### Mitigations
 
-| Concern | Mitigation |
-|---------|------------|
-| Reconnect storms | Snapshot-then-delta pattern with jittered backoff on reconnect (mirrors sync-protocol.md's backoff approach) |
-| Contract drift | Versioned client-safe realtime contract, tested independently of internal event shape |
+| Concern                        | Mitigation                                                                                                          |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------------- |
+| Reconnect storms               | Snapshot-then-delta pattern with jittered backoff on reconnect (mirrors sync-protocol.md's backoff approach)        |
+| Contract drift                 | Versioned client-safe realtime contract, tested independently of internal event shape                               |
 | Two implementations to operate | Both instrumented per ADR-0015 (Observability) — `realtime connections` is an explicit minimum metric (Phase 0 §54) |
 
 ## Migration / Reversal Plan

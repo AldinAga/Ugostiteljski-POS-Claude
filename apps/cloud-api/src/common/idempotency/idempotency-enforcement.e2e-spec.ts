@@ -62,7 +62,11 @@ function createStore() {
               for (const chunk of node.queryChunks) {
                 if (chunk && typeof chunk === 'object' && chunk.constructor?.name === 'Param') {
                   values.push(chunk.value);
-                } else if (chunk && typeof chunk.getSQL === 'function' && chunk.constructor?.name === 'SQL') {
+                } else if (
+                  chunk &&
+                  typeof chunk.getSQL === 'function' &&
+                  chunk.constructor?.name === 'SQL'
+                ) {
                   walk(chunk);
                 }
               }
@@ -105,7 +109,11 @@ function createStore() {
             for (const chunk of node.queryChunks) {
               if (chunk && typeof chunk === 'object' && chunk.constructor?.name === 'Param') {
                 values.push(chunk.value);
-              } else if (chunk && typeof chunk.getSQL === 'function' && chunk.constructor?.name === 'SQL') {
+              } else if (
+                chunk &&
+                typeof chunk.getSQL === 'function' &&
+                chunk.constructor?.name === 'SQL'
+              ) {
                 walk(chunk);
               }
             }
@@ -155,7 +163,7 @@ function httpCall(
   method: string,
   path: string,
   body?: unknown,
-  headers: Record<string, string> = {},
+  headers: Record<string, string> = {}
 ): Promise<{ status: number; body: any }> {
   const server = app.getHttpServer();
   const addr = server.address();
@@ -186,7 +194,7 @@ function httpCall(
           }
           resolve({ status: res.statusCode ?? 0, body: parsed });
         });
-      },
+      }
     );
     req.on('error', reject);
     if (payload !== undefined) req.write(payload);
@@ -226,26 +234,44 @@ describe('Idempotency — IdempotencyInterceptor (e2e proof)', () => {
   });
 
   it('rejects a request with no Idempotency-Key header on an @Idempotent() route with 400', async () => {
-    const res = await httpCall(app, 'POST', '/idempotent-test', { a: 1 }, { 'x-tenant-id': TENANT });
+    const res = await httpCall(
+      app,
+      'POST',
+      '/idempotent-test',
+      { a: 1 },
+      { 'x-tenant-id': TENANT }
+    );
     expect(res.status).toBe(400);
     expect(handlerInvocations).toBe(0);
   });
 
   it('executes the handler and persists the response on first use of a key', async () => {
-    const res = await httpCall(app, 'POST', '/idempotent-test', { a: 1 }, {
-      'x-tenant-id': TENANT,
-      'idempotency-key': 'replay-key-1',
-    });
+    const res = await httpCall(
+      app,
+      'POST',
+      '/idempotent-test',
+      { a: 1 },
+      {
+        'x-tenant-id': TENANT,
+        'idempotency-key': 'replay-key-1',
+      }
+    );
     expect(res.status).toBe(201);
     expect(res.body).toEqual({ received: { a: 1 }, invocation: 1 });
     expect(handlerInvocations).toBe(1);
   });
 
   it('returns the cached response on a repeat request with the same key and body, without re-invoking the handler', async () => {
-    const res = await httpCall(app, 'POST', '/idempotent-test', { a: 1 }, {
-      'x-tenant-id': TENANT,
-      'idempotency-key': 'replay-key-1',
-    });
+    const res = await httpCall(
+      app,
+      'POST',
+      '/idempotent-test',
+      { a: 1 },
+      {
+        'x-tenant-id': TENANT,
+        'idempotency-key': 'replay-key-1',
+      }
+    );
     // NestJS derives the HTTP status from the route's own metadata (default 201
     // for POST), regardless of whether the interceptor short-circuited the
     // handler — so replay still reports 201; what matters is the cached body
@@ -256,10 +282,16 @@ describe('Idempotency — IdempotencyInterceptor (e2e proof)', () => {
   });
 
   it('returns 409 when the same key is reused with a different request body', async () => {
-    const res = await httpCall(app, 'POST', '/idempotent-test', { a: 2 }, {
-      'x-tenant-id': TENANT,
-      'idempotency-key': 'replay-key-1',
-    });
+    const res = await httpCall(
+      app,
+      'POST',
+      '/idempotent-test',
+      { a: 2 },
+      {
+        'x-tenant-id': TENANT,
+        'idempotency-key': 'replay-key-1',
+      }
+    );
     expect(res.status).toBe(409);
     expect(handlerInvocations).toBe(0);
   });
@@ -271,24 +303,42 @@ describe('Idempotency — IdempotencyInterceptor (e2e proof)', () => {
   });
 
   it('two different keys for the same tenant both execute the handler independently', async () => {
-    const res1 = await httpCall(app, 'POST', '/idempotent-test', { b: 1 }, {
-      'x-tenant-id': TENANT,
-      'idempotency-key': 'replay-key-2',
-    });
-    const res2 = await httpCall(app, 'POST', '/idempotent-test', { b: 1 }, {
-      'x-tenant-id': TENANT,
-      'idempotency-key': 'replay-key-3',
-    });
+    const res1 = await httpCall(
+      app,
+      'POST',
+      '/idempotent-test',
+      { b: 1 },
+      {
+        'x-tenant-id': TENANT,
+        'idempotency-key': 'replay-key-2',
+      }
+    );
+    const res2 = await httpCall(
+      app,
+      'POST',
+      '/idempotent-test',
+      { b: 1 },
+      {
+        'x-tenant-id': TENANT,
+        'idempotency-key': 'replay-key-3',
+      }
+    );
     expect(res1.status).toBe(201);
     expect(res2.status).toBe(201);
     expect(handlerInvocations).toBe(2);
   });
 
-  it('persists the handler\'s real HTTP status, not a hardcoded 200', async () => {
-    const res = await httpCall(app, 'POST', '/idempotent-test', { c: 1 }, {
-      'x-tenant-id': TENANT,
-      'idempotency-key': 'status-key-1',
-    });
+  it("persists the handler's real HTTP status, not a hardcoded 200", async () => {
+    const res = await httpCall(
+      app,
+      'POST',
+      '/idempotent-test',
+      { c: 1 },
+      {
+        'x-tenant-id': TENANT,
+        'idempotency-key': 'status-key-1',
+      }
+    );
     expect(res.status).toBe(201);
 
     const stored = store._rows.find((r: any) => r.idempotencyKey === 'status-key-1');
@@ -298,10 +348,16 @@ describe('Idempotency — IdempotencyInterceptor (e2e proof)', () => {
   });
 
   it('persists 200 for an @HttpCode(200) POST route', async () => {
-    const res = await httpCall(app, 'POST', '/idempotent-ok-test', { d: 1 }, {
-      'x-tenant-id': TENANT,
-      'idempotency-key': 'status-key-2',
-    });
+    const res = await httpCall(
+      app,
+      'POST',
+      '/idempotent-ok-test',
+      { d: 1 },
+      {
+        'x-tenant-id': TENANT,
+        'idempotency-key': 'status-key-2',
+      }
+    );
     expect(res.status).toBe(200);
 
     const stored = store._rows.find((r: any) => r.idempotencyKey === 'status-key-2');
@@ -312,10 +368,16 @@ describe('Idempotency — IdempotencyInterceptor (e2e proof)', () => {
     // Fire both requests before either has finished reserving, which is the
     // exact TOCTOU window that used to hit the unique index and 500.
     const fire = () =>
-      httpCall(app, 'POST', '/idempotent-test', { e: 1 }, {
-        'x-tenant-id': TENANT,
-        'idempotency-key': 'race-key-1',
-      });
+      httpCall(
+        app,
+        'POST',
+        '/idempotent-test',
+        { e: 1 },
+        {
+          'x-tenant-id': TENANT,
+          'idempotency-key': 'race-key-1',
+        }
+      );
     const [a, b] = await Promise.all([fire(), fire()]);
 
     expect(a.status).toBe(201);

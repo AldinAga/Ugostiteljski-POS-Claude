@@ -11,9 +11,7 @@ import { type Money } from '@pos/contracts';
 function isMoney(value: unknown): value is Money {
   if (typeof value !== 'object' || value === null) return false;
   const v = value as Record<string, unknown>;
-  return (
-    typeof v.amount_minor === 'number' && typeof v.currency_code === 'string'
-  );
+  return typeof v.amount_minor === 'number' && typeof v.currency_code === 'string';
 }
 
 function describeMoney(value: unknown): string {
@@ -27,7 +25,10 @@ function describeMoney(value: unknown): string {
  * Asserts that `received` is a Money value equal (by value) to `expected`.
  */
 export const toEqualMoney = (received: unknown, expected: Money) => {
-  const pass = isMoney(received) && received.amount_minor === expected.amount_minor && received.currency_code === expected.currency_code;
+  const pass =
+    isMoney(received) &&
+    received.amount_minor === expected.amount_minor &&
+    received.currency_code === expected.currency_code;
 
   return {
     pass,

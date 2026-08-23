@@ -17,7 +17,7 @@ import { MfaEncryptionService } from '../../common/security/mfa-encryption.servi
 if (!process.env.CENTRAL_JWT_SECRET && process.env.APP_ENV === 'production') {
   throw new Error(
     'CENTRAL_JWT_SECRET must be set in production (APP_ENV=production) — refusing to start ' +
-      'with the source-visible dev fallback secret, which would let anyone with repo access forge central-admin tokens.',
+      'with the source-visible dev fallback secret, which would let anyone with repo access forge central-admin tokens.'
   );
 }
 
@@ -28,7 +28,8 @@ if (!process.env.CENTRAL_JWT_SECRET && process.env.APP_ENV === 'production') {
     // tenant-employee tokens are signed with different secrets and can never be replayed
     // against each other's routes even if both guards were (incorrectly) applied together.
     JwtModule.register({
-      secret: process.env.CENTRAL_JWT_SECRET ?? 'dev-only-insecure-central-secret-change-in-production',
+      secret:
+        process.env.CENTRAL_JWT_SECRET ?? 'dev-only-insecure-central-secret-change-in-production',
       signOptions: { expiresIn: (process.env.CENTRAL_JWT_TTL_SECONDS ?? '3600s') as any },
     }),
   ],

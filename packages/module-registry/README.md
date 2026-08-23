@@ -25,12 +25,12 @@ pnpm add @pos/module-registry
 
 ```typescript
 interface ModuleConfig {
-  key: ModuleKey;                    // immutable — never changes
-  name: string;                      // mutable UI label
+  key: ModuleKey; // immutable — never changes
+  name: string; // mutable UI label
   dependencies: readonly ModuleKey[]; // must be enabled first
   surfaces: readonly ModuleSurface[]; // 'web' | 'mobile' | 'edge'
-  central_control_allowed: boolean;   // operator may control centrally
-  tenant_toggle_allowed: boolean;     // tenant may toggle
+  central_control_allowed: boolean; // operator may control centrally
+  tenant_toggle_allowed: boolean; // tenant may toggle
   location_override_allowed: boolean; // per-location override
 }
 ```
@@ -40,16 +40,12 @@ interface ModuleConfig {
 ### Lookup
 
 ```typescript
-import {
-  getModule,
-  getAllModules,
-  getModuleDependencies,
-} from '@pos/module-registry';
+import { getModule, getAllModules, getModuleDependencies } from '@pos/module-registry';
 
 const inventory = getModule('inventory');
 // { key: 'inventory', name: 'Inventory', dependencies: ['catalog'], ... }
 
-const all = getAllModules();          // fresh copy — safe to mutate
+const all = getAllModules(); // fresh copy — safe to mutate
 const deps = getModuleDependencies('procurement'); // ['inventory', 'catalog']
 ```
 
@@ -65,7 +61,7 @@ const ctx = {
 };
 
 isModuleEnabled('inventory', ctx); // false — catalog (a dependency) is off
-getModuleStatus('orders', ctx);    // { status, reason, dependencies, enabled }
+getModuleStatus('orders', ctx); // { status, reason, dependencies, enabled }
 ```
 
 Resolution order: **central block → tenant toggle → location override → defaults to enabled**, then every dependency must resolve to enabled. Tenant and location toggles only apply to modules that allow them (`tenant_toggle_allowed` / `location_override_allowed`).
@@ -75,12 +71,14 @@ Resolution order: **central block → tenant toggle → location override → de
 ```typescript
 import { validateModuleConfig, assertNoCycles } from '@pos/module-registry';
 
-validateModuleConfig({ key: 'inventory' });            // ok
-assertNoCycles();                                       // fails load if graph is cyclic
+validateModuleConfig({ key: 'inventory' }); // ok
+assertNoCycles(); // fails load if graph is cyclic
 
 try {
-  validateModuleConfig({ key: 'bogus' });               // throws ModuleValidationError
-} catch (err) { /* handle */ }
+  validateModuleConfig({ key: 'bogus' }); // throws ModuleValidationError
+} catch (err) {
+  /* handle */
+}
 ```
 
 ## Architecture notes

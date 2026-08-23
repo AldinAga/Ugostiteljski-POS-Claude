@@ -17,7 +17,7 @@ export function calculateOrderItemTotals(input: OrderItemPricingInput): OrderTot
   const quantity = input.quantity || 1;
   const modifierSubtotal = (input.modifiers ?? []).reduce(
     (sum, modifier) => sum + modifier.priceDeltaMinor * (modifier.quantity ?? 1),
-    0,
+    0
   );
   const subtotalMinor = (input.unitPriceMinor + modifierSubtotal) * quantity;
   const discountMinor = Math.min(input.discountMinor ?? 0, subtotalMinor);

@@ -13,12 +13,14 @@ export const configSchema = z.object({
   // (3000) and kds-web (3003). PRODUCTION MUST SET CORS_ORIGINS EXPLICITLY
   // to the real deployed frontend origin(s) — the dev default is not safe
   // for production use.
-  corsOrigins: z.array(z.string()).default([
-    'http://localhost:3000',
-    'http://localhost:3001',
-    'http://localhost:3002',
-    'http://localhost:3003',
-  ]),
+  corsOrigins: z
+    .array(z.string())
+    .default([
+      'http://localhost:3000',
+      'http://localhost:3001',
+      'http://localhost:3002',
+      'http://localhost:3003',
+    ]),
 
   database: z.object({
     url: z.string().min(1),
@@ -138,7 +140,9 @@ export function parseConfig(env: EnvConfig): AppConfig {
     port: env.PORT ? parseInt(env.PORT, 10) : 3000,
 
     corsOrigins: env.CORS_ORIGINS
-      ? env.CORS_ORIGINS.split(',').map((s) => s.trim()).filter(Boolean)
+      ? env.CORS_ORIGINS.split(',')
+          .map((s) => s.trim())
+          .filter(Boolean)
       : undefined,
 
     database: {

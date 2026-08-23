@@ -105,7 +105,9 @@ export function Table<T>({
                       col.className
                     )}
                   >
-                    {col.accessor ? col.accessor(row) : (row as Record<string, React.ReactNode>)[col.key]}
+                    {col.accessor
+                      ? col.accessor(row)
+                      : (row as Record<string, React.ReactNode>)[col.key]}
                   </td>
                 ))}
               </tr>

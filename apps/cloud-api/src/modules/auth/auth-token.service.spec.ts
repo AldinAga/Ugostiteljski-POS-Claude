@@ -30,7 +30,10 @@ describe('AuthTokenService', () => {
   it('returns null for an expired token', () => {
     const jwtService = new JwtService({ secret: 'test-secret-do-not-use-in-prod' });
     const shortLivedService = new AuthTokenService(jwtService);
-    const token = jwtService.sign({ employeeId: 'emp-1', tenantId: 'tenant-1' }, { expiresIn: '0s' });
+    const token = jwtService.sign(
+      { employeeId: 'emp-1', tenantId: 'tenant-1' },
+      { expiresIn: '0s' }
+    );
     // give the clock a moment to pass the 0s expiry
     return new Promise((resolve) => setTimeout(resolve, 50)).then(() => {
       expect(shortLivedService.verifyAccessToken(token)).toBeNull();

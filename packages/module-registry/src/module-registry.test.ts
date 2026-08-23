@@ -68,10 +68,7 @@ describe('module registry catalogue', () => {
 
 describe('getModuleDependencies', () => {
   it('returns transitive-agnostic direct dependencies', () => {
-    expect(getModuleDependencies('procurement')).toEqual([
-      'inventory',
-      'catalog',
-    ]);
+    expect(getModuleDependencies('procurement')).toEqual(['inventory', 'catalog']);
   });
 });
 
@@ -85,32 +82,24 @@ describe('isModuleEnabled', () => {
   });
 
   it('honors tenant toggling when allowed', () => {
-    expect(
-      isModuleEnabled('catalog', ctx({ disabled: new Set(['catalog']) }))
-    ).toBe(false);
+    expect(isModuleEnabled('catalog', ctx({ disabled: new Set(['catalog']) }))).toBe(false);
   });
 
   it('ignores tenant toggling when disallowed', () => {
     // tenancy disallows tenant toggling.
-    expect(isModuleEnabled('tenancy', ctx({ disabled: new Set(['tenancy']) }))).toBe(
-      true
-    );
+    expect(isModuleEnabled('tenancy', ctx({ disabled: new Set(['tenancy']) }))).toBe(true);
   });
 
   it('honors location override only when allowed', () => {
-    expect(
-      isModuleEnabled('catalog', ctx({}, { disabled: new Set(['catalog']) }))
-    ).toBe(false);
+    expect(isModuleEnabled('catalog', ctx({}, { disabled: new Set(['catalog']) }))).toBe(false);
     // identity disallows location override.
-    expect(
-      isModuleEnabled('identity', ctx({}, { disabled: new Set(['identity']) }))
-    ).toBe(true);
+    expect(isModuleEnabled('identity', ctx({}, { disabled: new Set(['identity']) }))).toBe(true);
   });
 
   it('honors central blocking', () => {
-    expect(
-      isModuleEnabled('orders', ctx(undefined, undefined) as ModuleEnablementContext)
-    ).toBe(true);
+    expect(isModuleEnabled('orders', ctx(undefined, undefined) as ModuleEnablementContext)).toBe(
+      true
+    );
     const blocked = ctx({}, {});
     blocked.centrallyDisabled = new Set(['orders']);
     expect(isModuleEnabled('orders', blocked)).toBe(false);
@@ -125,10 +114,7 @@ describe('getModuleStatus', () => {
   });
 
   it('reports dependency failure reason', () => {
-    const status = getModuleStatus(
-      'orders',
-      ctx({ disabled: new Set(['catalog']) })
-    );
+    const status = getModuleStatus('orders', ctx({ disabled: new Set(['catalog']) }));
     expect(status.enabled).toBe(false);
     expect(status.reason).toContain('dependency');
   });
@@ -140,9 +126,7 @@ describe('validateModuleConfig', () => {
   });
 
   it('rejects an unknown key', () => {
-    expect(() =>
-      validateModuleConfig({ key: 'nope' as ModuleKey })
-    ).toThrow(ModuleValidationError);
+    expect(() => validateModuleConfig({ key: 'nope' as ModuleKey })).toThrow(ModuleValidationError);
   });
 
   it('rejects unknown dependencies and surfaces', () => {
@@ -159,8 +143,8 @@ describe('validateModuleConfig', () => {
   });
 
   it('rejects a module depending on itself', () => {
-    expect(() =>
-      validateModuleConfig({ key: 'inventory', dependencies: ['inventory'] })
-    ).toThrow(/depend on itself/);
+    expect(() => validateModuleConfig({ key: 'inventory', dependencies: ['inventory'] })).toThrow(
+      /depend on itself/
+    );
   });
 });

@@ -27,8 +27,11 @@ function makeDb(employeeRow: Row | null, opts: { updateRows?: Row[] } = {}) {
     select: jest.fn((_cols?: any) => ({
       from: jest.fn((table: any) =>
         table === schema.employeeRoles
-          ? { where: jest.fn(() => q([])), innerJoin: jest.fn(() => ({ where: jest.fn(() => q([])) })) }
-          : { where: jest.fn(() => q(selectResult)) },
+          ? {
+              where: jest.fn(() => q([])),
+              innerJoin: jest.fn(() => ({ where: jest.fn(() => q([])) })),
+            }
+          : { where: jest.fn(() => q(selectResult)) }
       ),
     })),
     update: jest.fn(() => ({
@@ -84,7 +87,9 @@ describe('EmployeeService — tenant scoping (IDOR fix)', () => {
     it('baca NotFoundException kad update ne pogodi nijedan red (cross-tenant)', async () => {
       const db = makeDb(employee, { updateRows: [] });
       const service = new EmployeeService(db as any, passwordHasher);
-      await expect(service.update('emp-1', { firstName: 'X' }, 't2')).rejects.toBeInstanceOf(NotFoundException);
+      await expect(service.update('emp-1', { firstName: 'X' }, 't2')).rejects.toBeInstanceOf(
+        NotFoundException
+      );
     });
   });
 
@@ -112,13 +117,17 @@ describe('EmployeeService — tenant scoping (IDOR fix)', () => {
     it('assignRole baca NotFoundException za tuđi tenant', async () => {
       const db = makeDb(null);
       const service = new EmployeeService(db as any, passwordHasher);
-      await expect(service.assignRole('emp-1', 'role-1', 't2')).rejects.toBeInstanceOf(NotFoundException);
+      await expect(service.assignRole('emp-1', 'role-1', 't2')).rejects.toBeInstanceOf(
+        NotFoundException
+      );
     });
 
     it('revokeRole baca NotFoundException za tuđi tenant', async () => {
       const db = makeDb(null);
       const service = new EmployeeService(db as any, passwordHasher);
-      await expect(service.revokeRole('emp-1', 'role-1', 't2')).rejects.toBeInstanceOf(NotFoundException);
+      await expect(service.revokeRole('emp-1', 'role-1', 't2')).rejects.toBeInstanceOf(
+        NotFoundException
+      );
     });
 
     it('getRoles baca NotFoundException za tuđi tenant', async () => {

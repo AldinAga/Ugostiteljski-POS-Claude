@@ -18,7 +18,7 @@ function addColumnIfMissing(
   db: Database.Database,
   table: string,
   column: string,
-  ddl: string,
+  ddl: string
 ): void {
   const columns = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
   if (!columns.some((c) => c.name === column)) {
@@ -41,7 +41,9 @@ function applyAlterSteps(db: Database.Database, fromVersion: number): void {
     // v5 -> v6: fiscal_profiles.api_key (raw secret) -> api_key_ref (env var name only) --
     // Phase 5 spec §49-51 "Bez raw secret vrednosti u business bazi" -- plus
     // fiscal_compliance_mode (§6/16/86/113/147-148) for fail-closed checkout.
-    const columns = db.prepare(`PRAGMA table_info(fiscal_profiles)`).all() as Array<{ name: string }>;
+    const columns = db.prepare(`PRAGMA table_info(fiscal_profiles)`).all() as Array<{
+      name: string;
+    }>;
     const hasOldApiKey = columns.some((c) => c.name === 'api_key');
     const hasNewApiKeyRef = columns.some((c) => c.name === 'api_key_ref');
     if (hasOldApiKey && !hasNewApiKeyRef) {
@@ -56,7 +58,7 @@ function applyAlterSteps(db: Database.Database, fromVersion: number): void {
       db,
       'fiscal_profiles',
       'fiscal_compliance_mode',
-      `fiscal_compliance_mode TEXT NOT NULL DEFAULT 'optional'`,
+      `fiscal_compliance_mode TEXT NOT NULL DEFAULT 'optional'`
     );
   }
 
@@ -71,9 +73,7 @@ function applyAlterSteps(db: Database.Database, fromVersion: number): void {
 }
 
 function tableExistsSync(db: Database.Database, table: string): boolean {
-  const row = db
-    .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name=?")
-    .get(table);
+  const row = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name=?").get(table);
   return !!row;
 }
 
@@ -84,7 +84,8 @@ export function runMigrations(db: Database.Database): void {
     .get();
 
   const currentVersion = tableExists
-    ? (db.prepare('SELECT version FROM schema_version').get() as { version: number } | undefined)?.version || 0
+    ? (db.prepare('SELECT version FROM schema_version').get() as { version: number } | undefined)
+        ?.version || 0
     : 0;
 
   if (currentVersion < SCHEMA_VERSION) {
@@ -96,7 +97,7 @@ export function runMigrations(db: Database.Database): void {
     // would otherwise fracture a naive split(';') into invalid fragments.
     const schemaWithoutComments = schema
       .split('\n')
-      .map(line => {
+      .map((line) => {
         const idx = line.indexOf('--');
         return idx === -1 ? line : line.slice(0, idx);
       })
@@ -104,8 +105,8 @@ export function runMigrations(db: Database.Database): void {
 
     const statements = schemaWithoutComments
       .split(';')
-      .map(s => s.trim())
-      .filter(s => s.length > 0);
+      .map((s) => s.trim())
+      .filter((s) => s.length > 0);
 
     db.transaction(() => {
       applyAlterSteps(db, currentVersion);
@@ -115,9 +116,7 @@ export function runMigrations(db: Database.Database): void {
       }
 
       // Update schema version
-      db.prepare(
-        'INSERT OR REPLACE INTO schema_version (version) VALUES (?)'
-      ).run(SCHEMA_VERSION);
+      db.prepare('INSERT OR REPLACE INTO schema_version (version) VALUES (?)').run(SCHEMA_VERSION);
     })();
 
     console.log(`Migrated database from version ${currentVersion} to ${SCHEMA_VERSION}`);

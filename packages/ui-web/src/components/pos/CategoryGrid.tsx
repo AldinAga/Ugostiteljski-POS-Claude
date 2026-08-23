@@ -28,10 +28,7 @@ export function CategoryGrid({
 }: CategoryGridProps) {
   return (
     <div
-      className={classNames(
-        'grid gap-3',
-        className
-      )}
+      className={classNames('grid gap-3', className)}
       style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}
     >
       {categories.map((category) => (
@@ -49,9 +46,7 @@ export function CategoryGrid({
           )}
         >
           {category.icon && (
-            <div className="flex h-10 w-10 items-center justify-center">
-              {category.icon}
-            </div>
+            <div className="flex h-10 w-10 items-center justify-center">{category.icon}</div>
           )}
           <span className="text-center text-sm font-medium text-[var(--color-text)]">
             {category.name}

@@ -42,7 +42,7 @@ describe('DeviceService', () => {
       });
 
       await expect(
-        service.generatePairingCode({ tenantId: 't1', locationId: 'loc-other', deviceType: 'pos' }),
+        service.generatePairingCode({ tenantId: 't1', locationId: 'loc-other', deviceType: 'pos' })
       ).rejects.toBeInstanceOf(BadRequestException);
     });
 
@@ -68,7 +68,7 @@ describe('DeviceService', () => {
 
     it('does not query locations when locationId is omitted', async () => {
       db.insert.mockReturnValueOnce(
-        makeInsertReturning([{ id: 'pc-1', deviceType: 'kds', expiresAt: new Date() }]),
+        makeInsertReturning([{ id: 'pc-1', deviceType: 'kds', expiresAt: new Date() }])
       );
       await service.generatePairingCode({ tenantId: 't1', deviceType: 'kds' });
       expect(db.select).not.toHaveBeenCalled();
@@ -82,7 +82,7 @@ describe('DeviceService', () => {
       });
 
       await expect(
-        service.redeemPairingCode({ code: 'NOPE', name: 'POS 1' }),
+        service.redeemPairingCode({ code: 'NOPE', name: 'POS 1' })
       ).rejects.toBeInstanceOf(BadRequestException);
     });
 
@@ -105,7 +105,7 @@ describe('DeviceService', () => {
       });
 
       await expect(
-        service.redeemPairingCode({ code: 'ABCDEFGHJK', name: 'POS 1' }),
+        service.redeemPairingCode({ code: 'ABCDEFGHJK', name: 'POS 1' })
       ).rejects.toBeInstanceOf(BadRequestException);
     });
 
@@ -128,7 +128,7 @@ describe('DeviceService', () => {
       });
 
       await expect(
-        service.redeemPairingCode({ code: 'ABCDEFGHJK', name: 'POS 1' }),
+        service.redeemPairingCode({ code: 'ABCDEFGHJK', name: 'POS 1' })
       ).rejects.toBeInstanceOf(BadRequestException);
     });
 
@@ -199,7 +199,9 @@ describe('DeviceService', () => {
         }),
       });
 
-      db.insert.mockReturnValue(makeInsertReturning([{ id: 'dev-loser', tenantId: 't1', credentialHash: 'x' }]));
+      db.insert.mockReturnValue(
+        makeInsertReturning([{ id: 'dev-loser', tenantId: 't1', credentialHash: 'x' }])
+      );
       // The claim UPDATE matches zero rows — the other concurrent redemption won.
       db.update.mockReturnValue({
         set: jest.fn(() => ({
@@ -208,7 +210,7 @@ describe('DeviceService', () => {
       });
 
       await expect(
-        service.redeemPairingCode({ code: 'ABCDEFGHJK', name: 'POS 1 (loser)' }),
+        service.redeemPairingCode({ code: 'ABCDEFGHJK', name: 'POS 1 (loser)' })
       ).rejects.toBeInstanceOf(BadRequestException);
     });
 
@@ -230,7 +232,7 @@ describe('DeviceService', () => {
 
       let insertCount = 0;
       db.insert.mockImplementation(() =>
-        makeInsertReturning([{ id: `dev-${++insertCount}`, tenantId: 't1', credentialHash: 'x' }]),
+        makeInsertReturning([{ id: `dev-${++insertCount}`, tenantId: 't1', credentialHash: 'x' }])
       );
 
       let updateAttempt = 0;
@@ -267,7 +269,7 @@ describe('DeviceService', () => {
       });
 
       await expect(
-        service.heartbeat('missing', { credential: plaintextCredential }),
+        service.heartbeat('missing', { credential: plaintextCredential })
       ).rejects.toBeInstanceOf(NotFoundException);
       expect(db.update).not.toHaveBeenCalled();
     });
@@ -276,13 +278,15 @@ describe('DeviceService', () => {
       db.select.mockReturnValue({
         from: () => ({
           where: () => ({
-            limit: jest.fn().mockResolvedValue([{ id: 'dev-1', status: 'revoked', credentialHash }]),
+            limit: jest
+              .fn()
+              .mockResolvedValue([{ id: 'dev-1', status: 'revoked', credentialHash }]),
           }),
         }),
       });
 
       await expect(
-        service.heartbeat('dev-1', { credential: plaintextCredential }),
+        service.heartbeat('dev-1', { credential: plaintextCredential })
       ).rejects.toBeInstanceOf(UnauthorizedException);
       expect(db.update).not.toHaveBeenCalled();
     });
@@ -297,7 +301,7 @@ describe('DeviceService', () => {
       });
 
       await expect(
-        service.heartbeat('dev-1', { credential: 'totally-wrong-credential' }),
+        service.heartbeat('dev-1', { credential: 'totally-wrong-credential' })
       ).rejects.toBeInstanceOf(UnauthorizedException);
       expect(db.update).not.toHaveBeenCalled();
     });
@@ -336,11 +340,15 @@ describe('DeviceService', () => {
       await expect(service.revoke('missing')).rejects.toBeInstanceOf(NotFoundException);
     });
 
-    it('revokes a device that belongs to the caller\'s own tenant (tenantId supplied and matches)', async () => {
+    it("revokes a device that belongs to the caller's own tenant (tenantId supplied and matches)", async () => {
       db.select.mockReturnValue({
         from: () => ({
           where: () => ({
-            limit: jest.fn().mockResolvedValue([{ id: 'dev-1', tenantId: 't1', status: 'active', credentialHash: 'x' }]),
+            limit: jest
+              .fn()
+              .mockResolvedValue([
+                { id: 'dev-1', tenantId: 't1', status: 'active', credentialHash: 'x' },
+              ]),
           }),
         }),
       });
@@ -348,7 +356,13 @@ describe('DeviceService', () => {
         set: jest.fn(() => ({
           where: jest.fn(() => ({
             returning: jest.fn().mockResolvedValue([
-              { id: 'dev-1', tenantId: 't1', status: 'revoked', revokedAt: new Date(), credentialHash: 'x' },
+              {
+                id: 'dev-1',
+                tenantId: 't1',
+                status: 'revoked',
+                revokedAt: new Date(),
+                credentialHash: 'x',
+              },
             ]),
           })),
         })),
@@ -376,7 +390,9 @@ describe('DeviceService', () => {
       db.select.mockReturnValue({
         from: () => ({
           where: () => ({
-            limit: jest.fn().mockResolvedValue([{ id: 'dev-1', status: 'revoked', credentialHash: 'x' }]),
+            limit: jest
+              .fn()
+              .mockResolvedValue([{ id: 'dev-1', status: 'revoked', credentialHash: 'x' }]),
           }),
         }),
       });
@@ -390,16 +406,20 @@ describe('DeviceService', () => {
       db.select.mockReturnValue({
         from: () => ({
           where: () => ({
-            limit: jest.fn().mockResolvedValue([{ id: 'dev-1', status: 'active', credentialHash: 'x' }]),
+            limit: jest
+              .fn()
+              .mockResolvedValue([{ id: 'dev-1', status: 'active', credentialHash: 'x' }]),
           }),
         }),
       });
       db.update.mockReturnValue({
         set: jest.fn(() => ({
           where: jest.fn(() => ({
-            returning: jest.fn().mockResolvedValue([
-              { id: 'dev-1', status: 'revoked', revokedAt: new Date(), credentialHash: 'x' },
-            ]),
+            returning: jest
+              .fn()
+              .mockResolvedValue([
+                { id: 'dev-1', status: 'revoked', revokedAt: new Date(), credentialHash: 'x' },
+              ]),
           })),
         })),
       });
@@ -411,11 +431,15 @@ describe('DeviceService', () => {
   });
 
   describe('findByIdPublic / findById (IDOR fix)', () => {
-    it('returns the device when it belongs to the caller\'s own tenant', async () => {
+    it("returns the device when it belongs to the caller's own tenant", async () => {
       db.select.mockReturnValue({
         from: () => ({
           where: () => ({
-            limit: jest.fn().mockResolvedValue([{ id: 'dev-1', tenantId: 't1', status: 'active', credentialHash: 'x' }]),
+            limit: jest
+              .fn()
+              .mockResolvedValue([
+                { id: 'dev-1', tenantId: 't1', status: 'active', credentialHash: 'x' },
+              ]),
           }),
         }),
       });
@@ -437,11 +461,15 @@ describe('DeviceService', () => {
       await expect(service.findByIdPublic('dev-1', 't2')).rejects.toBeInstanceOf(NotFoundException);
     });
 
-    it('findById without a tenantId (e.g. heartbeat\'s device-credential-authenticated lookup) is unaffected', async () => {
+    it("findById without a tenantId (e.g. heartbeat's device-credential-authenticated lookup) is unaffected", async () => {
       db.select.mockReturnValue({
         from: () => ({
           where: () => ({
-            limit: jest.fn().mockResolvedValue([{ id: 'dev-1', tenantId: 't1', status: 'active', credentialHash: 'x' }]),
+            limit: jest
+              .fn()
+              .mockResolvedValue([
+                { id: 'dev-1', tenantId: 't1', status: 'active', credentialHash: 'x' },
+              ]),
           }),
         }),
       });

@@ -9,17 +9,17 @@ integration testing (see the `full-stack-dev` Compose profile).
 
 ## Which Dockerfile is for which service
 
-| Dockerfile | Service | Runtime | Port |
-|---|---|---|---|
-| `Dockerfile.cloud-api` | `apps/cloud-api` — NestJS API | Node 20 | 3000 |
-| `Dockerfile.cloud-worker` | `apps/cloud-worker` — BullMQ background job worker | Node 20 | 8081 (health only) |
-| `Dockerfile.admin-web` | `apps/admin-web` — location-level admin (Next.js 14) | Node 20 (standalone) | 3000 |
-| `Dockerfile.central-admin-web` | `apps/central-admin-web` — Central Subscription Platform admin (Next.js 14) | Node 20 (standalone) | 3000 |
-| `Dockerfile.pos-web` | `apps/pos-web` — POS Touch PWA (Vite SPA) | nginx:alpine | 80 |
-| `Dockerfile.kds-web` | `apps/kds-web` — Kitchen Display PWA (Vite SPA) | nginx:alpine | 80 |
-| `Dockerfile.site-gateway` | `apps/site-gateway` | Node 20 | 3100 — dev/test only, real deployments run it as an OS service at the restaurant, not in a container |
-| `nginx-spa.conf` | shared by `Dockerfile.pos-web` / `Dockerfile.kds-web` | — | SPA fallback (routes everything to `index.html`) |
-| `docker-compose.yml` | wires all of the above into a local "cloud" stack (+ optional `full-stack-dev`/`tools` profiles) | — | see `.env.example` in this directory |
+| Dockerfile                     | Service                                                                                          | Runtime              | Port                                                                                                 |
+| ------------------------------ | ------------------------------------------------------------------------------------------------ | -------------------- | ---------------------------------------------------------------------------------------------------- |
+| `Dockerfile.cloud-api`         | `apps/cloud-api` — NestJS API                                                                    | Node 20              | 3000                                                                                                 |
+| `Dockerfile.cloud-worker`      | `apps/cloud-worker` — BullMQ background job worker                                               | Node 20              | 8081 (health only)                                                                                   |
+| `Dockerfile.admin-web`         | `apps/admin-web` — location-level admin (Next.js 14)                                             | Node 20 (standalone) | 3000                                                                                                 |
+| `Dockerfile.central-admin-web` | `apps/central-admin-web` — Central Subscription Platform admin (Next.js 14)                      | Node 20 (standalone) | 3000                                                                                                 |
+| `Dockerfile.pos-web`           | `apps/pos-web` — POS Touch PWA (Vite SPA)                                                        | nginx:alpine         | 80                                                                                                   |
+| `Dockerfile.kds-web`           | `apps/kds-web` — Kitchen Display PWA (Vite SPA)                                                  | nginx:alpine         | 80                                                                                                   |
+| `Dockerfile.site-gateway`      | `apps/site-gateway`                                                                              | Node 20              | 3100 — dev/test only, real deployments run it as an OS service at the restaurant, not in a container |
+| `nginx-spa.conf`               | shared by `Dockerfile.pos-web` / `Dockerfile.kds-web`                                            | —                    | SPA fallback (routes everything to `index.html`)                                                     |
+| `docker-compose.yml`           | wires all of the above into a local "cloud" stack (+ optional `full-stack-dev`/`tools` profiles) | —                    | see `.env.example` in this directory                                                                 |
 
 ## Build context: REPO ROOT, always
 
@@ -111,15 +111,15 @@ Build-time: none (server-rendered NestJS, no client bundle to inline vars into).
 
 Runtime (see `apps/cloud-api/.env.example`, `apps/cloud-api/src/config/config.schema.ts`, and this directory's `.env.example`):
 
-| Var | Purpose | Notes |
-|---|---|---|
-| `DATABASE_URL` | Postgres connection string | required |
-| `REDIS_URL` | Redis connection string | optional, enables Redis-backed features when set |
-| `APP_ENV`, `LOG_LEVEL`, `PUBLIC_BASE_URL`, `PORT` | app/env config | `PORT` defaults to 3000 |
-| `JWT_SECRET`, `JWT_ACCESS_TTL_SECONDS` | tenant-scoped auth token signing | **must** be set in any real deployment — falls back to an insecure dev default otherwise (see `apps/cloud-api/src/modules/auth/auth.module.ts`) |
-| `CENTRAL_JWT_SECRET`, `CENTRAL_JWT_TTL_SECONDS` | Central Admin auth token signing (deliberately a *different* secret from `JWT_SECRET`) | same "must set in production" caveat (see `apps/cloud-api/src/modules/central-auth/central-auth.module.ts`) |
-| `ENTITLEMENT_PRIVATE_KEY`, `ENTITLEMENT_KEY_ID`, `ENTITLEMENT_KEY_PUBLIC` | Ed25519 entitlement/license signing key material | required for the entitlement/subscription module to sign valid tokens; cloud-worker needs the same private key/key id to produce tokens cloud-api can verify |
-| `BUILD_VERSION`, `BUILD_COMMIT`, `BUILD_TIMESTAMP` | surfaced on `/api/v1/health/build-info` | optional, informational |
+| Var                                                                       | Purpose                                                                                | Notes                                                                                                                                                        |
+| ------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `DATABASE_URL`                                                            | Postgres connection string                                                             | required                                                                                                                                                     |
+| `REDIS_URL`                                                               | Redis connection string                                                                | optional, enables Redis-backed features when set                                                                                                             |
+| `APP_ENV`, `LOG_LEVEL`, `PUBLIC_BASE_URL`, `PORT`                         | app/env config                                                                         | `PORT` defaults to 3000                                                                                                                                      |
+| `JWT_SECRET`, `JWT_ACCESS_TTL_SECONDS`                                    | tenant-scoped auth token signing                                                       | **must** be set in any real deployment — falls back to an insecure dev default otherwise (see `apps/cloud-api/src/modules/auth/auth.module.ts`)              |
+| `CENTRAL_JWT_SECRET`, `CENTRAL_JWT_TTL_SECONDS`                           | Central Admin auth token signing (deliberately a _different_ secret from `JWT_SECRET`) | same "must set in production" caveat (see `apps/cloud-api/src/modules/central-auth/central-auth.module.ts`)                                                  |
+| `ENTITLEMENT_PRIVATE_KEY`, `ENTITLEMENT_KEY_ID`, `ENTITLEMENT_KEY_PUBLIC` | Ed25519 entitlement/license signing key material                                       | required for the entitlement/subscription module to sign valid tokens; cloud-worker needs the same private key/key id to produce tokens cloud-api can verify |
+| `BUILD_VERSION`, `BUILD_COMMIT`, `BUILD_TIMESTAMP`                        | surfaced on `/api/v1/health/build-info`                                                | optional, informational                                                                                                                                      |
 
 ### cloud-worker
 
@@ -127,14 +127,14 @@ Build-time: none.
 
 Runtime (see `apps/cloud-worker/.env.example`):
 
-| Var | Purpose |
-|---|---|
-| `REDIS_HOST`, `REDIS_PORT`, `REDIS_PASSWORD`, `REDIS_DB` (or `REDIS_URL` if wired via `docker-compose.yml`) | BullMQ Redis connection |
-| `WORKER_CONCURRENCY`, `WORKER_MAX_ATTEMPTS`, `WORKER_BACKOFF_MS`, `WORKER_BACKOFF_MAX_MS` | job processing tuning |
-| `QUEUE_PREFIX`, `DEAD_LETTER_QUEUE_MAX_SIZE` | queue naming/limits |
-| `HEALTH_PORT` | health/readiness HTTP server port, default `8081` (`/healthz`, `/readyz`) — must match `EXPOSE`/`HEALTHCHECK` in the Dockerfile if overridden |
-| `ENTITLEMENT_PRIVATE_KEY`, `ENTITLEMENT_KEY_ID` | shared with cloud-api so entitlement recomputation jobs produce verifiable tokens |
-| `LOG_LEVEL`, `LOG_PRETTY`, `NODE_ENV` | logging/env |
+| Var                                                                                                         | Purpose                                                                                                                                       |
+| ----------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `REDIS_HOST`, `REDIS_PORT`, `REDIS_PASSWORD`, `REDIS_DB` (or `REDIS_URL` if wired via `docker-compose.yml`) | BullMQ Redis connection                                                                                                                       |
+| `WORKER_CONCURRENCY`, `WORKER_MAX_ATTEMPTS`, `WORKER_BACKOFF_MS`, `WORKER_BACKOFF_MAX_MS`                   | job processing tuning                                                                                                                         |
+| `QUEUE_PREFIX`, `DEAD_LETTER_QUEUE_MAX_SIZE`                                                                | queue naming/limits                                                                                                                           |
+| `HEALTH_PORT`                                                                                               | health/readiness HTTP server port, default `8081` (`/healthz`, `/readyz`) — must match `EXPOSE`/`HEALTHCHECK` in the Dockerfile if overridden |
+| `ENTITLEMENT_PRIVATE_KEY`, `ENTITLEMENT_KEY_ID`                                                             | shared with cloud-api so entitlement recomputation jobs produce verifiable tokens                                                             |
+| `LOG_LEVEL`, `LOG_PRETTY`, `NODE_ENV`                                                                       | logging/env                                                                                                                                   |
 
 ### admin-web / central-admin-web
 
@@ -161,9 +161,9 @@ Runtime-only vars (read from `process.env` inside Next's server, not
 inlined into the client bundle) can be passed normally via
 `docker run -e` / your orchestrator's secret mechanism:
 
-| App | Build-time (`--build-arg`, see `.env.example`) | Runtime-only |
-|---|---|---|
-| admin-web | `NEXT_PUBLIC_API_URL`, `NEXT_PUBLIC_APP_NAME`, `NEXT_PUBLIC_AUTH_PROVIDER`, `NEXT_PUBLIC_ENABLE_ANALYTICS`, `NEXT_PUBLIC_ENABLE_MULTI_TENANT` | `AUTH_SECRET` |
+| App               | Build-time (`--build-arg`, see `.env.example`)                                                                                                                                                               | Runtime-only  |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------- |
+| admin-web         | `NEXT_PUBLIC_API_URL`, `NEXT_PUBLIC_APP_NAME`, `NEXT_PUBLIC_AUTH_PROVIDER`, `NEXT_PUBLIC_ENABLE_ANALYTICS`, `NEXT_PUBLIC_ENABLE_MULTI_TENANT`                                                                | `AUTH_SECRET` |
 | central-admin-web | `NEXT_PUBLIC_API_URL`, `NEXT_PUBLIC_APP_NAME`, `NEXT_PUBLIC_USE_MOCK_API`, `NEXT_PUBLIC_AUTH_PROVIDER`, `NEXT_PUBLIC_ENABLE_TENANT_MANAGEMENT`, `NEXT_PUBLIC_ENABLE_ANALYTICS`, `NEXT_PUBLIC_ENABLE_BILLING` | `AUTH_SECRET` |
 
 Both `next.config.js` files were updated to set `output: 'standalone'`
@@ -178,9 +178,9 @@ Both Dockerfiles declare full `ARG`/`ENV` sets for every var in their
 `.env.example` (`docker-compose.yml` only overrides the two most important
 ones per app; the rest fall back to their `.env.example` defaults).
 
-| App | Build-time vars (see `.env.example`) |
-|---|---|
-| pos-web | `VITE_API_BASE_URL`, `VITE_API_TIMEOUT`, `VITE_GATEWAY_BASE_URL`, `VITE_GATEWAY_TIMEOUT`, `VITE_DEFAULT_TENANT_ID`, `VITE_DEFAULT_TAX_LABEL`, `VITE_APP_NAME`, `VITE_APP_VERSION`, `VITE_ENABLE_OFFLINE_MODE`, `VITE_ENABLE_DEBUG_MODE`, `VITE_DEFAULT_THEME`, `VITE_BRAND_NAME` |
+| App     | Build-time vars (see `.env.example`)                                                                                                                                                                                                                                                                                      |
+| ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| pos-web | `VITE_API_BASE_URL`, `VITE_API_TIMEOUT`, `VITE_GATEWAY_BASE_URL`, `VITE_GATEWAY_TIMEOUT`, `VITE_DEFAULT_TENANT_ID`, `VITE_DEFAULT_TAX_LABEL`, `VITE_APP_NAME`, `VITE_APP_VERSION`, `VITE_ENABLE_OFFLINE_MODE`, `VITE_ENABLE_DEBUG_MODE`, `VITE_DEFAULT_THEME`, `VITE_BRAND_NAME`                                          |
 | kds-web | `VITE_API_BASE_URL`, `VITE_API_TIMEOUT`, `VITE_WS_URL`, `VITE_WS_RECONNECT_INTERVAL`, `VITE_WS_MAX_RECONNECT_ATTEMPTS`, `VITE_AUTH_PROVIDER`, `VITE_AUTH_TOKEN_KEY`, `VITE_KDS_STATION_ID`, `VITE_KDS_LOCATION_ID`, `VITE_KDS_AUTO_REFRESH_INTERVAL`, `VITE_KDS_SOUND_ENABLED`, `VITE_ENABLE_PWA`, `VITE_ENABLE_DEVTOOLS` |
 
 These are pure static SPAs served by nginx at runtime — there is no

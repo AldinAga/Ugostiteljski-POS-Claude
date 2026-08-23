@@ -6,7 +6,12 @@ import { eq, asc } from 'drizzle-orm';
 export class PlanService {
   constructor(@Inject('DRIZZLE_DB') private db: any) {}
 
-  async create(data: { code: string; name: string; priceMonthlyCents: number; features?: Record<string, unknown> }) {
+  async create(data: {
+    code: string;
+    name: string;
+    priceMonthlyCents: number;
+    features?: Record<string, unknown>;
+  }) {
     const [plan] = await this.db
       .insert(schema.plans)
       .values({
@@ -24,12 +29,20 @@ export class PlanService {
   }
 
   async findById(id: string) {
-    const [plan] = await this.db.select().from(schema.plans).where(eq(schema.plans.id, id)).limit(1);
+    const [plan] = await this.db
+      .select()
+      .from(schema.plans)
+      .where(eq(schema.plans.id, id))
+      .limit(1);
     return plan;
   }
 
   async findByCode(code: string) {
-    const [plan] = await this.db.select().from(schema.plans).where(eq(schema.plans.code, code)).limit(1);
+    const [plan] = await this.db
+      .select()
+      .from(schema.plans)
+      .where(eq(schema.plans.code, code))
+      .limit(1);
     return plan;
   }
 

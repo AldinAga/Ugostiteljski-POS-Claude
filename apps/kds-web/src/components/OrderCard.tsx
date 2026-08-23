@@ -1,22 +1,22 @@
-import { BoardItem, BoardOrder, BumpTarget, ReadyBoardItem } from "@/types/kds";
-import { useKDSStore } from "@/stores/kdsStore";
-import { formatElapsedClock } from "@/utils/format";
-import styles from "./OrderCard.module.css";
+import { BoardItem, BoardOrder, BumpTarget, ReadyBoardItem } from '@/types/kds';
+import { useKDSStore } from '@/stores/kdsStore';
+import { formatElapsedClock } from '@/utils/format';
+import styles from './OrderCard.module.css';
 
 interface OrderCardProps {
   order: BoardOrder;
 }
 
-function nextBump(status: BoardItem["status"]): BumpTarget | null {
-  if (status === "sent") return "preparing";
-  if (status === "preparing") return "ready";
+function nextBump(status: BoardItem['status']): BumpTarget | null {
+  if (status === 'sent') return 'preparing';
+  if (status === 'preparing') return 'ready';
   return null;
 }
 
-function bumpLabel(status: BoardItem["status"]): string {
-  if (status === "sent") return "Start";
-  if (status === "preparing") return "Gotovo";
-  return "Done";
+function bumpLabel(status: BoardItem['status']): string {
+  if (status === 'sent') return 'Start';
+  if (status === 'preparing') return 'Gotovo';
+  return 'Done';
 }
 
 function ItemRow({ item, orderId }: { item: BoardItem; orderId: string }) {
@@ -24,7 +24,7 @@ function ItemRow({ item, orderId }: { item: BoardItem; orderId: string }) {
   const bumpingIds = useKDSStore((s) => s.bumpingIds);
   const isBumping = bumpingIds.includes(item.id);
   const target = nextBump(item.status);
-  const ready = item.status === "ready";
+  const ready = item.status === 'ready';
 
   const onBump = () => {
     if (!target || isBumping) return;
@@ -33,7 +33,7 @@ function ItemRow({ item, orderId }: { item: BoardItem; orderId: string }) {
 
   return (
     <div
-      className={`${styles.item} ${styles[`item_${item.status}`]} ${styles[`sla_${item.slaState}`] ?? ""}`}
+      className={`${styles.item} ${styles[`item_${item.status}`]} ${styles[`sla_${item.slaState}`] ?? ''}`}
       data-status={item.status}
       data-sla={item.slaState}
     >
@@ -41,19 +41,15 @@ function ItemRow({ item, orderId }: { item: BoardItem; orderId: string }) {
         <div className={styles.itemTitle}>
           <span className={styles.qty}>{item.quantity}×</span>
           <span className={styles.name}>{item.productName}</span>
-          {item.variantName && (
-            <span className={styles.variant}>{item.variantName}</span>
-          )}
+          {item.variantName && <span className={styles.variant}>{item.variantName}</span>}
         </div>
 
         {(item.modifiers.length > 0 || item.note || item.seatNumber != null) && (
           <div className={styles.itemMeta}>
-            {item.seatNumber != null && (
-              <span className={styles.seat}>Stol {item.seatNumber}</span>
-            )}
+            {item.seatNumber != null && <span className={styles.seat}>Stol {item.seatNumber}</span>}
             {item.modifiers.map((m) => (
               <span key={m.id} className={styles.modifier}>
-                {m.quantity > 1 ? `${m.quantity}× ` : ""}
+                {m.quantity > 1 ? `${m.quantity}× ` : ''}
                 {m.name}
               </span>
             ))}
@@ -63,22 +59,22 @@ function ItemRow({ item, orderId }: { item: BoardItem; orderId: string }) {
       </div>
 
       <div className={styles.itemActions}>
-        {item.slaState !== "ok" && (
+        {item.slaState !== 'ok' && (
           <span
             className={`${styles.slaBadge} ${styles[`slaBadge_${item.slaState}`]}`}
             role="status"
           >
-            {item.slaState === "critical" ? "KASNI" : "Sporo"}
+            {item.slaState === 'critical' ? 'KASNI' : 'Sporo'}
           </span>
         )}
         <span className={styles.itemElapsed}>{formatElapsedClock(item.elapsedSeconds)}</span>
         <button
-          className={`${styles.bumpButton} ${ready ? styles.done : ""}`}
+          className={`${styles.bumpButton} ${ready ? styles.done : ''}`}
           onClick={onBump}
           disabled={!target || isBumping}
-          aria-label={ready ? "Stavka gotova" : `${bumpLabel(item.status)} stavku`}
+          aria-label={ready ? 'Stavka gotova' : `${bumpLabel(item.status)} stavku`}
         >
-          {isBumping ? "…" : ready ? "✓" : bumpLabel(item.status)}
+          {isBumping ? '…' : ready ? '✓' : bumpLabel(item.status)}
         </button>
       </div>
     </div>
@@ -105,20 +101,22 @@ function ReadyItemRow({ item, orderId }: { item: ReadyBoardItem; orderId: string
   };
 
   return (
-    <div className={`${styles.item} ${styles.item_ready_lane}`} data-status="ready" data-recallable="true">
+    <div
+      className={`${styles.item} ${styles.item_ready_lane}`}
+      data-status="ready"
+      data-recallable="true"
+    >
       <div className={styles.itemMain}>
         <div className={styles.itemTitle}>
           <span className={styles.qty}>{item.quantity}×</span>
           <span className={styles.name}>{item.productName}</span>
-          {item.variantName && (
-            <span className={styles.variant}>{item.variantName}</span>
-          )}
+          {item.variantName && <span className={styles.variant}>{item.variantName}</span>}
         </div>
         {(item.modifiers.length > 0 || item.note) && (
           <div className={styles.itemMeta}>
             {item.modifiers.map((m) => (
               <span key={m.id} className={styles.modifier}>
-                {m.quantity > 1 ? `${m.quantity}× ` : ""}
+                {m.quantity > 1 ? `${m.quantity}× ` : ''}
                 {m.name}
               </span>
             ))}
@@ -136,7 +134,7 @@ function ReadyItemRow({ item, orderId }: { item: ReadyBoardItem; orderId: string
           aria-label={`Recall stavku ${item.productName}`}
           title="Vrati stavku na pripremu (pogrešan bump)"
         >
-          {isRecalling ? "…" : "Recall"}
+          {isRecalling ? '…' : 'Recall'}
         </button>
       </div>
     </div>
@@ -144,12 +142,12 @@ function ReadyItemRow({ item, orderId }: { item: ReadyBoardItem; orderId: string
 }
 
 export function OrderCard({ order }: OrderCardProps) {
-  const urgent = order.type === "urgent";
+  const urgent = order.type === 'urgent';
   const elapsedMin = Math.floor(order.elapsedSeconds / 60);
 
   return (
     <article
-      className={`${styles.card} ${urgent ? styles.urgent : ""} ${styles[`card_sla_${order.slaState}`] ?? ""}`}
+      className={`${styles.card} ${urgent ? styles.urgent : ''} ${styles[`card_sla_${order.slaState}`] ?? ''}`}
       data-urgent={urgent || undefined}
       data-sla={order.slaState}
     >
@@ -157,14 +155,12 @@ export function OrderCard({ order }: OrderCardProps) {
         <div className={styles.headerLeft}>
           <span className={styles.orderNumber}>#{order.orderNumber}</span>
           <span className={styles.table}>
-            {order.tableName ?? `Sto ${order.guestCount ?? "?"}`}
+            {order.tableName ?? `Sto ${order.guestCount ?? '?'}`}
           </span>
         </div>
         <div className={styles.headerRight}>
           {urgent && <span className={styles.urgentBadge}>URGENTNO</span>}
-          <span className={styles.elapsed}>
-            {formatElapsedClock(order.elapsedSeconds)}
-          </span>
+          <span className={styles.elapsed}>{formatElapsedClock(order.elapsedSeconds)}</span>
           {elapsedMin >= 10 && <span className={styles.lateBadge}>Dugo čeka</span>}
         </div>
       </header>

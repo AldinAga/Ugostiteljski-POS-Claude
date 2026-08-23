@@ -52,9 +52,15 @@ export class CentralEntitlementService {
   }
 
   private async toView(snapshot: any) {
-    const [tenant] = await this.db.select().from(schema.tenants).where(eq(schema.tenants.id, snapshot.tenantId)).limit(1);
+    const [tenant] = await this.db
+      .select()
+      .from(schema.tenants)
+      .where(eq(schema.tenants.id, snapshot.tenantId))
+      .limit(1);
     const payload = snapshot.payload ?? {};
-    const moduleEntitlements = Array.isArray(payload.module_entitlements) ? payload.module_entitlements : [];
+    const moduleEntitlements = Array.isArray(payload.module_entitlements)
+      ? payload.module_entitlements
+      : [];
 
     return {
       id: snapshot.id,

@@ -22,7 +22,7 @@ export interface ModuleAccessResult {
 export class ModuleAccessResolver {
   constructor(
     private readonly config: Config,
-    private readonly entitlementCache: EntitlementCacheService,
+    private readonly entitlementCache: EntitlementCacheService
   ) {}
 
   resolve(params: ResolveParams): ModuleAccessResult {
@@ -35,9 +35,10 @@ export class ModuleAccessResolver {
     if (!result.snapshot) {
       return {
         enabled: false,
-        reason: result.error === 'CLOCK_TAMPER_SUSPECTED'
-          ? 'CLOCK_TAMPER_SUSPECTED'
-          : 'NO_VALID_ENTITLEMENT',
+        reason:
+          result.error === 'CLOCK_TAMPER_SUSPECTED'
+            ? 'CLOCK_TAMPER_SUSPECTED'
+            : 'NO_VALID_ENTITLEMENT',
       };
     }
 

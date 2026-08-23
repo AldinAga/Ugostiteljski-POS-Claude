@@ -35,7 +35,7 @@ export class CatalogController {
   @ApiResponse({ status: 200, description: 'List of tax profiles' })
   async listTaxProfiles(
     @Query('tenantId') tenantId: string,
-    @Query('activeOnly') activeOnly?: string,
+    @Query('activeOnly') activeOnly?: string
   ) {
     return this.catalogService.listTaxProfiles(tenantId, activeOnly !== 'false');
   }
@@ -55,7 +55,7 @@ export class CatalogController {
   @ApiResponse({ status: 200, description: 'List of categories' })
   async listCategories(
     @Query('tenantId') tenantId: string,
-    @Query('activeOnly') activeOnly?: string,
+    @Query('activeOnly') activeOnly?: string
   ) {
     return this.catalogService.listCategories(tenantId, activeOnly !== 'false');
   }
@@ -81,7 +81,7 @@ export class CatalogController {
     @Query('categoryId') categoryId?: string,
     @Query('activeOnly') activeOnly?: string,
     @Query('page') page?: string,
-    @Query('limit') limit?: string,
+    @Query('limit') limit?: string
   ) {
     const currentPage = Math.max(Number(page ?? '1'), 1);
     const perPage = Math.min(Math.max(Number(limit ?? '20'), 1), 500);
@@ -109,7 +109,10 @@ export class CatalogController {
   @ApiOperation({ summary: 'Get product with variants and modifier groups' })
   @ApiParam({ name: 'id' })
   @ApiResponse({ status: 200, description: 'Product details' })
-  @ApiResponse({ status: 404, description: 'Product not found (or does not belong to caller tenant)' })
+  @ApiResponse({
+    status: 404,
+    description: 'Product not found (or does not belong to caller tenant)',
+  })
   async getProduct(@Param('id') id: string, @Req() request: any) {
     return this.catalogService.getProductByTenant(id, request.tenantId);
   }
@@ -122,7 +125,7 @@ export class CatalogController {
   async updateProduct(
     @Param('id') id: string,
     @Body() data: UpdateProductDto,
-    @Req() request: any,
+    @Req() request: any
   ) {
     return this.catalogService.updateProduct(id, data, request.tenantId);
   }
@@ -132,11 +135,7 @@ export class CatalogController {
   @ApiOperation({ summary: 'Add a product variant' })
   @ApiParam({ name: 'id' })
   @ApiResponse({ status: 201, description: 'Variant created successfully' })
-  async addVariant(
-    @Param('id') id: string,
-    @Body() data: AddVariantDto,
-    @Req() request: any,
-  ) {
+  async addVariant(@Param('id') id: string, @Body() data: AddVariantDto, @Req() request: any) {
     return this.catalogService.addVariant(id, data, request.tenantId);
   }
 
@@ -159,10 +158,15 @@ export class CatalogController {
     @Param('id') productId: string,
     @Param('groupId') groupId: string,
     @Query('displayOrder') displayOrder?: string,
-    @Req() request?: any,
+    @Req() request?: any
   ) {
     const parsed = Number(displayOrder ?? '0');
-    return this.catalogService.assignModifierGroup(productId, groupId, Number.isFinite(parsed) ? parsed : 0, request?.tenantId);
+    return this.catalogService.assignModifierGroup(
+      productId,
+      groupId,
+      Number.isFinite(parsed) ? parsed : 0,
+      request?.tenantId
+    );
   }
 
   @Post('price-lists')

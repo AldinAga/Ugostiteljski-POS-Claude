@@ -46,16 +46,17 @@ export function ProductButton({
 
       {product.imageUrl ? (
         <div className="flex h-16 w-16 items-center justify-center overflow-hidden rounded-md">
-          <img
-            src={product.imageUrl}
-            alt={product.name}
-            className="h-full w-full object-cover"
-          />
+          <img src={product.imageUrl} alt={product.name} className="h-full w-full object-cover" />
         </div>
       ) : (
         <div className="flex h-16 w-16 items-center justify-center rounded-md bg-[var(--color-border-light)] text-[var(--color-text-secondary)]">
           <svg className="h-8 w-8" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 10h16M4 14h16M4 18h16" />
+            <path
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              strokeWidth={2}
+              d="M4 6h16M4 10h16M4 14h16M4 18h16"
+            />
           </svg>
         </div>
       )}

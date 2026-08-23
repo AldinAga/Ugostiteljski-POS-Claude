@@ -7,7 +7,7 @@
 // confusing "Invalid Chai property: toBeInTheDocument" even though the setup
 // file ran. Importing the raw matchers and extending explicitly binds them to
 // this app's vitest, which is resolution-order independent.
-import * as matchers from "@testing-library/jest-dom/matchers";
-import { expect } from "vitest";
+import * as matchers from '@testing-library/jest-dom/matchers';
+import { expect } from 'vitest';
 
 expect.extend(matchers);

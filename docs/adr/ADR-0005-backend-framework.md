@@ -43,16 +43,16 @@ We will use **NestJS** as the backend framework for the Cloud API.
 
 ### Core Technologies
 
-| Component | Choice | Rationale |
-|-----------|--------|-----------|
-| Framework | NestJS | Modular architecture, TypeScript-first |
-| HTTP | Express (default) | Mature ecosystem, middleware support |
-| Validation | class-validator + class-transformer | Decorator-based validation |
-| ORM | Prisma | Type-safe database access |
-| Queue | BullMQ (Redis-backed) | Job queues for sync, webhooks |
-| WebSockets | @nestjs/platform-socket.io | Real-time updates |
-| Testing | Jest + @nestjs/testing | Built-in testing utilities |
-| Documentation | @nestjs/swagger | OpenAPI generation |
+| Component     | Choice                              | Rationale                              |
+| ------------- | ----------------------------------- | -------------------------------------- |
+| Framework     | NestJS                              | Modular architecture, TypeScript-first |
+| HTTP          | Express (default)                   | Mature ecosystem, middleware support   |
+| Validation    | class-validator + class-transformer | Decorator-based validation             |
+| ORM           | Prisma                              | Type-safe database access              |
+| Queue         | BullMQ (Redis-backed)               | Job queues for sync, webhooks          |
+| WebSockets    | @nestjs/platform-socket.io          | Real-time updates                      |
+| Testing       | Jest + @nestjs/testing              | Built-in testing utilities             |
+| Documentation | @nestjs/swagger                     | OpenAPI generation                     |
 
 ### Project Structure
 
@@ -100,6 +100,7 @@ apps/cloud-api/
 ### Key NestJS Features We Will Use
 
 **Modules** for domain boundaries:
+
 ```typescript
 @Module({
   imports: [PrismaModule],
@@ -111,6 +112,7 @@ export class MenuModule {}
 ```
 
 **Guards** for authentication and authorization:
+
 ```typescript
 @Injectable()
 export class JwtAuthGuard extends AuthGuard('jwt') {}
@@ -120,25 +122,25 @@ export class RolesGuard implements CanActivate {
   canActivate(context: ExecutionContext): boolean {
     const requiredRoles = this.reflector.get<Role[]>('roles', context.getHandler());
     const user = context.switchToHttp().getRequest().user;
-    return requiredRoles.some(role => user.roles.includes(role));
+    return requiredRoles.some((role) => user.roles.includes(role));
   }
 }
 ```
 
 **Interceptors** for cross-cutting concerns:
+
 ```typescript
 @Injectable()
 export class LoggingInterceptor implements NestInterceptor {
   intercept(context: ExecutionContext, next: CallHandler): Observable<any> {
     const now = Date.now();
-    return next.handle().pipe(
-      tap(() => console.log(`After... ${Date.now() - now}ms`))
-    );
+    return next.handle().pipe(tap(() => console.log(`After... ${Date.now() - now}ms`)));
   }
 }
 ```
 
 **Event emitters** for decoupled communication:
+
 ```typescript
 @Injectable()
 export class OrderService {
@@ -153,6 +155,7 @@ export class OrderService {
 ```
 
 **BullMQ integration** for background jobs:
+
 ```typescript
 @Module({
   imports: [
@@ -170,11 +173,13 @@ export class SyncModule {}
 ### Express (Standalone)
 
 **Pros:**
+
 - Minimal overhead
 - Maximum flexibility
 - Largest ecosystem
 
 **Cons:**
+
 - No built-in structure (DI, modules)
 - Manual organization required
 - More boilerplate for testing
@@ -185,11 +190,13 @@ export class SyncModule {}
 ### Fastify
 
 **Pros:**
+
 - Better performance than Express
 - Built-in validation (JSON Schema)
 - Lower overhead
 
 **Cons:**
+
 - Smaller ecosystem than Express
 - Less familiar to team
 - NestJS supports Fastify as alternative platform
@@ -199,11 +206,13 @@ export class SyncModule {}
 ### Hono
 
 **Pros:**
+
 - Extremely fast
 - Lightweight
 - Edge-runtime friendly
 
 **Cons:**
+
 - Newer framework, smaller ecosystem
 - Less structure than NestJS
 - TypeScript but not decorator-based
@@ -213,10 +222,12 @@ export class SyncModule {}
 ### NestJS with Fastify
 
 **Pros:**
+
 - Better performance
 - All NestJS benefits
 
 **Cons:**
+
 - Some Express middleware incompatible
 - Slightly smaller ecosystem
 
@@ -225,11 +236,13 @@ export class SyncModule {}
 ### AdonisJS
 
 **Pros:**
+
 - TypeScript-first
 - Full-featured (ORM, auth, validation)
 - MVC structure
 
 **Cons:**
+
 - Less popular than NestJS
 - Smaller community
 - Different paradigm (MVC vs modules)
@@ -258,11 +271,11 @@ export class SyncModule {}
 
 ### Performance Characteristics
 
-| Metric | NestJS (Express) | Bare Express | Difference |
-|--------|------------------|--------------|------------|
-| Requests/sec | ~30,000 | ~40,000 | ~25% slower |
-| Latency (p99) | ~3ms | ~2ms | ~1ms |
-| Memory (idle) | ~80MB | ~40MB | ~40MB more |
+| Metric        | NestJS (Express) | Bare Express | Difference  |
+| ------------- | ---------------- | ------------ | ----------- |
+| Requests/sec  | ~30,000          | ~40,000      | ~25% slower |
+| Latency (p99) | ~3ms             | ~2ms         | ~1ms        |
+| Memory (idle) | ~80MB            | ~40MB        | ~40MB more  |
 
 **Verdict**: Performance difference is acceptable for our scale.
 
@@ -274,15 +287,15 @@ If Express performance becomes a bottleneck:
 
 1. Install `@nestjs/platform-fastify`
 2. Update `main.ts`:
+
 ```typescript
-const app = await NestFactory.create<NestFastifyApplication>(
-  AppModule,
-  new FastifyAdapter()
-);
+const app = await NestFactory.create<NestFastifyApplication>(AppModule, new FastifyAdapter());
 ```
+
 3. Test and adjust middleware (some Express middleware incompatible)
 
 **Trigger conditions**:
+
 - API latency requirements not met
 - Need for HTTP/2 or better performance
 
@@ -297,6 +310,7 @@ If a module needs to become a separate service:
 5. Deploy independently
 
 **Trigger conditions**:
+
 - Module has different scaling requirements
 - Separate team ownership
 - Need for independent deployment
@@ -311,6 +325,7 @@ Unlikely, but possible path:
 4. Replace DI with manual wiring or different DI library
 
 **Trigger conditions**:
+
 - Severe performance issues
 - Framework abandonment
 - Fundamental architecture change

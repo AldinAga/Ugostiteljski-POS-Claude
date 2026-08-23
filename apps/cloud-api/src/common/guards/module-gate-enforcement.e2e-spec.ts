@@ -21,7 +21,16 @@
  * explicitly, against a throwaway controller, following the same pattern as
  * rbac-enforcement.e2e-spec.ts and hard-lock.e2e-spec.ts.
  */
-import { CanActivate, Controller, ExecutionContext, Get, INestApplication, Injectable, Post, UseGuards } from '@nestjs/common';
+import {
+  CanActivate,
+  Controller,
+  ExecutionContext,
+  Get,
+  INestApplication,
+  Injectable,
+  Post,
+  UseGuards,
+} from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { APP_GUARD, Reflector } from '@nestjs/core';
 import { JwtService } from '@nestjs/jwt';
@@ -79,7 +88,12 @@ class ModuleGateTestController {
   }
 }
 
-function httpCall(app: INestApplication, method: string, path: string, headers: Record<string, string> = {}): Promise<{ status: number; body: any }> {
+function httpCall(
+  app: INestApplication,
+  method: string,
+  path: string,
+  headers: Record<string, string> = {}
+): Promise<{ status: number; body: any }> {
   const server = app.getHttpServer();
   const addr = server.address();
   const port = typeof addr === 'object' && addr ? addr.port : 3000;
@@ -142,7 +156,10 @@ describe('Module-entitlement enforcement — ModuleGuard (e2e proof)', () => {
       controllers: [ModuleGateTestController],
       providers: [
         Reflector,
-        { provide: JwtService, useValue: new JwtService({ secret: 'test-secret-do-not-use-in-prod' }) },
+        {
+          provide: JwtService,
+          useValue: new JwtService({ secret: 'test-secret-do-not-use-in-prod' }),
+        },
         AuthTokenService,
         MetricsService,
         // ModuleGuard now needs DB access for the central-tenant-override /

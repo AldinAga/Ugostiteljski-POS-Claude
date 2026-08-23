@@ -1,4 +1,14 @@
-import { Body, Controller, Get, HttpCode, HttpStatus, Param, Post, Query, Req } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Param,
+  Post,
+  Query,
+  Req,
+} from '@nestjs/common';
 import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import { DeviceService } from './device.service';
@@ -26,13 +36,21 @@ export class DeviceController {
     // POST /devices/pairing-codes/redeem to register a rogue device inside that
     // tenant — never trust a body-supplied tenantId once an authenticated tenant
     // context exists (same convention as EmployeeController.create/RoleController.create).
-    return this.deviceService.generatePairingCode({ ...data, tenantId: request.tenantId }, request.employeeId);
+    return this.deviceService.generatePairingCode(
+      { ...data, tenantId: request.tenantId },
+      request.employeeId
+    );
   }
 
   @Post('pairing-codes/redeem')
   @SkipAuth()
-  @ApiOperation({ summary: 'Redeem a pairing code and register a new device (device has no identity yet)' })
-  @ApiResponse({ status: 201, description: 'Device registered; plaintext credential returned once' })
+  @ApiOperation({
+    summary: 'Redeem a pairing code and register a new device (device has no identity yet)',
+  })
+  @ApiResponse({
+    status: 201,
+    description: 'Device registered; plaintext credential returned once',
+  })
   @HttpCode(HttpStatus.CREATED)
   async redeemPairingCode(@Body() data: RedeemPairingCodeDto) {
     return this.deviceService.redeemPairingCode(data);
@@ -45,7 +63,9 @@ export class DeviceController {
   // limit still lets a misbehaving/misconfigured gateway be rejected instead of flooding
   // the endpoint or the DB with UPDATEs.
   @Throttle({ default: { limit: 12, ttl: 60_000 } })
-  @ApiOperation({ summary: 'Device heartbeat — refreshes last_seen_at (device-credential authenticated, no JWT)' })
+  @ApiOperation({
+    summary: 'Device heartbeat — refreshes last_seen_at (device-credential authenticated, no JWT)',
+  })
   @ApiResponse({ status: 200, description: 'Heartbeat accepted; last_seen_at updated' })
   @ApiResponse({ status: 401, description: 'Unknown/revoked device or invalid credential' })
   @HttpCode(HttpStatus.OK)
@@ -57,7 +77,10 @@ export class DeviceController {
   @RequirePermission('settings.manage')
   @ApiOperation({ summary: 'Revoke a device (admin only)' })
   @ApiResponse({ status: 200, description: 'Device revoked' })
-  @ApiResponse({ status: 404, description: 'Device not found (or does not belong to the caller\'s tenant)' })
+  @ApiResponse({
+    status: 404,
+    description: "Device not found (or does not belong to the caller's tenant)",
+  })
   async revoke(@Param('id') id: string, @Req() request: any) {
     // settings.manage is checked by PermissionGuard against the caller's OWN
     // tenant (request.tenantId) — it does NOT verify the target device (:id)
@@ -78,7 +101,10 @@ export class DeviceController {
   @Get(':id')
   @ApiOperation({ summary: 'Get device by ID' })
   @ApiResponse({ status: 200, description: 'Device found' })
-  @ApiResponse({ status: 404, description: 'Device not found (or does not belong to the caller\'s tenant)' })
+  @ApiResponse({
+    status: 404,
+    description: "Device not found (or does not belong to the caller's tenant)",
+  })
   async findById(@Param('id') id: string, @Req() request: any) {
     // Scope the lookup to the caller's own tenant (request.tenantId) — without
     // this, any authenticated employee of ANY tenant could read another

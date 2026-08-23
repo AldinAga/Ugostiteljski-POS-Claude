@@ -2,7 +2,7 @@
 
 **Status:** dev-safe integration layer, NOT production-certified. No real PFR/ESIR
 device, tax certificate, or `RS...` TIN is available in this environment — the
-real HTTP provider talks to the *shape* of the Serbian eFiskalizacija PFR API
+real HTTP provider talks to the _shape_ of the Serbian eFiskalizacija PFR API
 (verified against public integrator docs), but has never been run against a real
 Poreska uprava sandbox. Going live requires: a certified L-PFR/V-PFR product,
 business fiscalization registration, and a real API key issued to that device.
@@ -22,13 +22,13 @@ business fiscalization registration, and a real API key issued to that device.
   double-issuing. This maps directly onto our existing idempotency-key
   pattern (`apps/cloud-api/.../idempotency.interceptor.ts`).
 - Request body: `{ invoiceRequest: { invoiceType, transactionType, payment[],
-  items[], cashier, buyerId?, referentDocumentNumber?, referentDocumentDT?,
-  advancePayment? } }`.
+items[], cashier, buyerId?, referentDocumentNumber?, referentDocumentDT?,
+advancePayment? } }`.
   - `invoiceType`: `Normal | Copy | Advance | Training | Proforma`.
   - `transactionType`: `Sale | Refund`.
   - `items[]`: `{ name, labels: string[] (tax rate labels, e.g. "Ђ"/"Е"/"А" —
-    assigned per-business by the tax admin, never hardcoded), totalAmount,
-    unitPrice, quantity }`.
+assigned per-business by the tax admin, never hardcoded), totalAmount,
+unitPrice, quantity }`.
   - `payment[]`: `{ amount, paymentType: Cash|Card|WireTransfer|Check|Voucher|Other }`.
   - `Copy`/`Refund` add `referentDocumentNumber` + `referentDocumentDT`
     pointing at the original fiscal invoice.
@@ -50,7 +50,7 @@ business fiscalization registration, and a real API key issued to that device.
 Fiscalization is **local-first**, owned by the Site Gateway, not cloud-api —
 consistent with `docs/architecture/local-cloud-ownership.md`
 ("Fiscal Documents/Attempts — Gateway (Location) — Gateway → Cloud").
-cloud-api only ever *sees the result* via the existing outbox/inbox sync path,
+cloud-api only ever _sees the result_ via the existing outbox/inbox sync path,
 mirroring how `print_jobs` already works in `apps/site-gateway`.
 
 This phase builds:
@@ -64,15 +64,15 @@ This phase builds:
    - `HttpFiscalizationProvider` — real PFR JSON client per the schema
      above, disabled unless `FISCAL_PROVIDER=http` + `FISCAL_API_KEY` +
      `FISCAL_BASE_URL` are configured.
-   `FiscalizationService.issue()`: idempotent by `(tenant, location,
-   order_id, transaction_type)` — mirrors `PrintQueueService`'s partial
-   unique index pattern — generates a stable `RequestId`, calls the
-   provider, persists the result, and enqueues a `fiscal.document.created`
-   outbox event for cloud-api. Never issues a second invoice for the same
-   order on retry.
-   A local route `POST /fiscal/invoices` (device-authenticated, like
-   `/print/jobs`) so pos-web can trigger issuance right after payment
-   capture.
+     `FiscalizationService.issue()`: idempotent by `(tenant, location,
+order_id, transaction_type)` — mirrors `PrintQueueService`'s partial
+     unique index pattern — generates a stable `RequestId`, calls the
+     provider, persists the result, and enqueues a `fiscal.document.created`
+     outbox event for cloud-api. Never issues a second invoice for the same
+     order on retry.
+     A local route `POST /fiscal/invoices` (device-authenticated, like
+     `/print/jobs`) so pos-web can trigger issuance right after payment
+     capture.
 2. **`apps/pos-web`** — after a successful cash/card payment, call the
    gateway's `/fiscal/invoices` endpoint and show the resulting invoice
    number / QR on the payment confirmation screen. Fiscalization failure

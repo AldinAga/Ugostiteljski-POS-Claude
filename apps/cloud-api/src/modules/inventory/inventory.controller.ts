@@ -27,16 +27,19 @@ export class InventoryController {
   @RequirePermission('inventory.settings.manage')
   @ApiOperation({ summary: 'Create a unit of measure' })
   @ApiResponse({ status: 201, description: 'Unit of measure created successfully' })
-  createUnitOfMeasure(@Body() data: {
-    tenantId: string;
-    code: string;
-    name: string;
-    abbreviation: string;
-    type?: string;
-    baseUnitId?: string;
-    conversionFactorToBase?: number;
-    isBaseUnit?: boolean;
-  }) {
+  createUnitOfMeasure(
+    @Body()
+    data: {
+      tenantId: string;
+      code: string;
+      name: string;
+      abbreviation: string;
+      type?: string;
+      baseUnitId?: string;
+      conversionFactorToBase?: number;
+      isBaseUnit?: boolean;
+    }
+  ) {
     return this.inventoryService.createUnitOfMeasure(data);
   }
 
@@ -51,7 +54,7 @@ export class InventoryController {
     @Query('tenantId') tenantId: string,
     @Query('activeOnly') activeOnly?: boolean,
     @Query('page') page?: number,
-    @Query('limit') limit?: number,
+    @Query('limit') limit?: number
   ) {
     return this.inventoryService.listUnitsOfMeasure(tenantId, activeOnly ? activeOnly : undefined);
   }
@@ -70,13 +73,14 @@ export class InventoryController {
   updateUnitOfMeasure(
     @Param('id') id: string,
     @Query('tenantId') tenantId: string,
-    @Body() data: {
+    @Body()
+    data: {
       name?: string;
       abbreviation?: string;
       conversionFactorToBase?: number;
       isBaseUnit?: boolean;
       isActive?: boolean;
-    },
+    }
   ) {
     return this.inventoryService.updateUnitOfMeasure(id, tenantId, data);
   }
@@ -97,13 +101,16 @@ export class InventoryController {
   @RequirePermission('inventory.settings.manage')
   @ApiOperation({ summary: 'Create a warehouse' })
   @ApiResponse({ status: 201, description: 'Warehouse created successfully' })
-  createWarehouse(@Body() data: {
-    tenantId: string;
-    name: string;
-    code: string;
-    locationId?: string;
-    isActive?: boolean;
-  }) {
+  createWarehouse(
+    @Body()
+    data: {
+      tenantId: string;
+      name: string;
+      code: string;
+      locationId?: string;
+      isActive?: boolean;
+    }
+  ) {
     return this.inventoryService.createWarehouse(data);
   }
 
@@ -128,12 +135,13 @@ export class InventoryController {
   updateWarehouse(
     @Param('id') id: string,
     @Query('tenantId') tenantId: string,
-    @Body() data: {
+    @Body()
+    data: {
       name?: string;
       code?: string;
       locationId?: string;
       isActive?: boolean;
-    },
+    }
   ) {
     return this.inventoryService.updateWarehouse(id, tenantId, data);
   }
@@ -154,14 +162,17 @@ export class InventoryController {
   @RequirePermission('procurement.supplier.create')
   @ApiOperation({ summary: 'Create a supplier' })
   @ApiResponse({ status: 201, description: 'Supplier created successfully' })
-  createSupplier(@Body() data: {
-    tenantId: string;
-    name: string;
-    code: string;
-    contactEmail?: string;
-    phone?: string;
-    address?: string;
-  }) {
+  createSupplier(
+    @Body()
+    data: {
+      tenantId: string;
+      name: string;
+      code: string;
+      contactEmail?: string;
+      phone?: string;
+      address?: string;
+    }
+  ) {
     return this.inventoryService.createSupplier(data);
   }
 
@@ -186,13 +197,14 @@ export class InventoryController {
   updateSupplier(
     @Param('id') id: string,
     @Query('tenantId') tenantId: string,
-    @Body() data: {
+    @Body()
+    data: {
       name?: string;
       code?: string;
       contactEmail?: string;
       phone?: string;
       address?: string;
-    },
+    }
   ) {
     return this.inventoryService.updateSupplier(id, tenantId, data);
   }
@@ -213,21 +225,24 @@ export class InventoryController {
   @RequirePermission('inventory.item.create')
   @ApiOperation({ summary: 'Create an inventory product' })
   @ApiResponse({ status: 201, description: 'Inventory product created successfully' })
-  createInventoryProduct(@Body() data: {
-    tenantId: string;
-    name: string;
-    sku?: string;
-    barcode?: string;
-    category?: string;
-    description?: string;
-    purchasePriceMinor: number;
-    defaultCostMinor: number;
-    reorderLevel?: number;
-    unitOfMeasureId: string;
-    isActive?: boolean;
-    isPerishable?: boolean;
-    isTracked?: boolean;
-  }) {
+  createInventoryProduct(
+    @Body()
+    data: {
+      tenantId: string;
+      name: string;
+      sku?: string;
+      barcode?: string;
+      category?: string;
+      description?: string;
+      purchasePriceMinor: number;
+      defaultCostMinor: number;
+      reorderLevel?: number;
+      unitOfMeasureId: string;
+      isActive?: boolean;
+      isPerishable?: boolean;
+      isTracked?: boolean;
+    }
+  ) {
     return this.inventoryService.createInventoryProduct(data);
   }
 
@@ -244,9 +259,14 @@ export class InventoryController {
     @Query('category') category?: string,
     @Query('activeOnly') activeOnly?: boolean,
     @Query('page') page?: number,
-    @Query('limit') limit?: number,
+    @Query('limit') limit?: number
   ) {
-    return this.inventoryService.listInventoryProducts(tenantId, { category, activeOnly, page, limit });
+    return this.inventoryService.listInventoryProducts(tenantId, {
+      category,
+      activeOnly,
+      page,
+      limit,
+    });
   }
 
   @Get('products/:id')
@@ -263,7 +283,8 @@ export class InventoryController {
   updateInventoryProduct(
     @Param('id') id: string,
     @Query('tenantId') tenantId: string,
-    @Body() data: {
+    @Body()
+    data: {
       name?: string;
       sku?: string;
       barcode?: string;
@@ -276,7 +297,7 @@ export class InventoryController {
       isActive?: boolean;
       isPerishable?: boolean;
       isTracked?: boolean;
-    },
+    }
   ) {
     return this.inventoryService.updateInventoryProduct(id, tenantId, data);
   }
@@ -300,11 +321,12 @@ export class InventoryController {
   setOpeningBalance(
     @Param('id') id: string,
     @Query('tenantId') tenantId: string,
-    @Body() data: {
+    @Body()
+    data: {
       warehouseId: string;
       quantityOnHand: number;
       costMinor?: number;
-    },
+    }
   ) {
     return this.inventoryService.setOpeningBalance(id, tenantId, data);
   }
@@ -317,13 +339,16 @@ export class InventoryController {
   @RequirePermission('inventory.adjustment.create')
   @ApiOperation({ summary: 'Record an inventory adjustment' })
   @ApiResponse({ status: 201, description: 'Inventory adjustment recorded successfully' })
-  recordAdjustment(@Body() data: {
-    tenantId: string;
-    inventoryProductId: string;
-    warehouseId: string;
-    quantityDelta: number;
-    reason: string;
-  }) {
+  recordAdjustment(
+    @Body()
+    data: {
+      tenantId: string;
+      inventoryProductId: string;
+      warehouseId: string;
+      quantityDelta: number;
+      reason: string;
+    }
+  ) {
     return this.inventoryService.recordAdjustment(data);
   }
 
@@ -331,13 +356,16 @@ export class InventoryController {
   @RequirePermission('inventory.adjustment.create')
   @ApiOperation({ summary: 'Record inventory wastage' })
   @ApiResponse({ status: 201, description: 'Inventory wastage recorded successfully' })
-  recordWastage(@Body() data: {
-    tenantId: string;
-    inventoryProductId: string;
-    warehouseId: string;
-    quantityWasted: number;
-    reason: string;
-  }) {
+  recordWastage(
+    @Body()
+    data: {
+      tenantId: string;
+      inventoryProductId: string;
+      warehouseId: string;
+      quantityWasted: number;
+      reason: string;
+    }
+  ) {
     return this.inventoryService.recordWastage(data);
   }
 
@@ -345,13 +373,16 @@ export class InventoryController {
   @RequirePermission('inventory.adjustment.create')
   @ApiOperation({ summary: 'Record inventory transfer' })
   @ApiResponse({ status: 201, description: 'Inventory transfer recorded successfully' })
-  recordTransfer(@Body() data: {
-    tenantId: string;
-    inventoryProductId: string;
-    quantity: number;
-    fromWarehouseId: string;
-    toWarehouseId: string;
-  }) {
+  recordTransfer(
+    @Body()
+    data: {
+      tenantId: string;
+      inventoryProductId: string;
+      quantity: number;
+      fromWarehouseId: string;
+      toWarehouseId: string;
+    }
+  ) {
     return this.inventoryService.recordTransfer(data);
   }
 
@@ -365,7 +396,7 @@ export class InventoryController {
     @Query('tenantId') tenantId: string,
     @Query('inventoryProductId') inventoryProductId?: string,
     @Query('warehouseId') warehouseId?: string,
-    @Query('type') type?: string,
+    @Query('type') type?: string
   ) {
     return this.inventoryService.inventoryMovements(tenantId, {
       inventoryProductId,
@@ -385,9 +416,10 @@ export class InventoryController {
   upsertProductIngredients(
     @Param('id') id: string,
     @Query('tenantId') tenantId: string,
-    @Body() data: {
+    @Body()
+    data: {
       ingredients: Array<{ ingredientId: string; quantity: number }>;
-    },
+    }
   ) {
     return this.inventoryService.upsertProductIngredients({
       tenantId,
@@ -404,18 +436,21 @@ export class InventoryController {
   @RequirePermission('procurement.po.create')
   @ApiOperation({ summary: 'Create a purchase order' })
   @ApiResponse({ status: 201, description: 'Purchase order created successfully' })
-  createPurchaseOrder(@Body() data: {
-    tenantId: string;
-    supplierId?: string;
-    warehouseId?: string;
-    expectedDeliveryDate?: Date;
-    note?: string;
-    lines: Array<{
-      inventoryProductId: string;
-      quantity: number;
-      unitCostMinor: number;
-    }>;
-  }) {
+  createPurchaseOrder(
+    @Body()
+    data: {
+      tenantId: string;
+      supplierId?: string;
+      warehouseId?: string;
+      expectedDeliveryDate?: Date;
+      note?: string;
+      lines: Array<{
+        inventoryProductId: string;
+        quantity: number;
+        unitCostMinor: number;
+      }>;
+    }
+  ) {
     return this.inventoryService.createPurchaseOrder(data);
   }
 
@@ -427,7 +462,7 @@ export class InventoryController {
   listPurchaseOrders(
     @Query('tenantId') tenantId: string,
     @Query('status') status?: string,
-    @Query('supplierId') supplierId?: string,
+    @Query('supplierId') supplierId?: string
   ) {
     return this.inventoryService.listPurchaseOrders(tenantId, { status, supplierId });
   }
@@ -446,13 +481,14 @@ export class InventoryController {
   updatePurchaseOrder(
     @Param('id') id: string,
     @Query('tenantId') tenantId: string,
-    @Body() data: {
+    @Body()
+    data: {
       supplierId?: string;
       warehouseId?: string;
       expectedDeliveryDate?: Date;
       note?: string;
       status?: string;
-    },
+    }
   ) {
     return this.inventoryService.updatePurchaseOrder(id, tenantId, data);
   }
@@ -480,10 +516,11 @@ export class InventoryController {
   receivePurchaseOrder(
     @Param('id') id: string,
     @Query('tenantId') tenantId: string,
-    @Body() data: {
+    @Body()
+    data: {
       warehouseId: string;
       receivedByLine: Record<string, number>;
-    },
+    }
   ) {
     return this.inventoryService.receivePurchaseOrder(id, tenantId, data);
   }
@@ -504,14 +541,17 @@ export class InventoryController {
   @RequirePermission('procurement.goods_receipt.create')
   @ApiOperation({ summary: 'Create a stock receipt' })
   @ApiResponse({ status: 201, description: 'Stock receipt created successfully' })
-  createStockReceipt(@Body() data: {
-    tenantId: string;
-    warehouseId: string;
-    purchaseOrderId?: string;
-    supplierId?: string;
-    status?: string;
-    totalMinor: number;
-  }) {
+  createStockReceipt(
+    @Body()
+    data: {
+      tenantId: string;
+      warehouseId: string;
+      purchaseOrderId?: string;
+      supplierId?: string;
+      status?: string;
+      totalMinor: number;
+    }
+  ) {
     return this.inventoryService.createStockReceipt(data);
   }
 
@@ -528,10 +568,7 @@ export class InventoryController {
   @ApiQuery({ name: 'tenantId', required: false, type: String })
   @ApiOperation({ summary: 'List stock receipts' })
   @ApiResponse({ status: 200, description: 'List of stock receipts' })
-  listStockReceipts(
-    @Query('tenantId') tenantId?: string,
-    @Query('status') status?: string,
-  ) {
+  listStockReceipts(@Query('tenantId') tenantId?: string, @Query('status') status?: string) {
     return this.inventoryService.listStockReceipts(tenantId ?? '', { status });
   }
 
@@ -543,11 +580,7 @@ export class InventoryController {
   @RequirePermission('inventory.adjustment.create')
   @ApiOperation({ summary: 'Create a stock count' })
   @ApiResponse({ status: 201, description: 'Stock count created successfully' })
-  createStockCount(@Body() data: {
-    tenantId: string;
-    warehouseId: string;
-    note?: string;
-  }) {
+  createStockCount(@Body() data: { tenantId: string; warehouseId: string; note?: string }) {
     return this.inventoryService.createStockCount(data);
   }
 
@@ -566,7 +599,7 @@ export class InventoryController {
   listStockCounts(
     @Query('tenantId') tenantId: string,
     @Query('warehouseId') warehouseId?: string,
-    @Query('status') status?: string,
+    @Query('status') status?: string
   ) {
     return this.inventoryService.listStockCounts(tenantId, { warehouseId, status });
   }
@@ -579,13 +612,19 @@ export class InventoryController {
   setStockCountLine(
     @Param('id') stockCountId: string,
     @Query('tenantId') tenantId: string,
-    @Body() data: {
+    @Body()
+    data: {
       inventoryProductId: string;
       countedQuantity: number;
       systemQuantity?: number;
-    },
+    }
   ) {
-    return this.inventoryService.setStockCountLine(stockCountId, crypto.randomUUID(), tenantId, data);
+    return this.inventoryService.setStockCountLine(
+      stockCountId,
+      crypto.randomUUID(),
+      tenantId,
+      data
+    );
   }
 
   @Patch('stock-counts/:id/complete')
@@ -613,7 +652,10 @@ export class InventoryController {
   @ApiQuery({ name: 'warehouseId', required: false, type: String })
   @ApiOperation({ summary: 'Get reorder report' })
   @ApiResponse({ status: 200, description: 'Reorder report retrieved successfully' })
-  getReorderReport(@Query('tenantId') tenantId: string, @Query('warehouseId') warehouseId?: string) {
+  getReorderReport(
+    @Query('tenantId') tenantId: string,
+    @Query('warehouseId') warehouseId?: string
+  ) {
     return this.inventoryService.getReorderReport(tenantId, warehouseId);
   }
 }

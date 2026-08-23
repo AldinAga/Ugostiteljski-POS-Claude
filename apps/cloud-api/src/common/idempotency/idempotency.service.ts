@@ -12,19 +12,27 @@ export class IdempotencyService {
   constructor(@Inject('DRIZZLE_DB') private db: any) {}
 
   hashRequestBody(body: unknown): string {
-    return crypto.createHash('sha256').update(JSON.stringify(body ?? {})).digest('hex');
+    return crypto
+      .createHash('sha256')
+      .update(JSON.stringify(body ?? {}))
+      .digest('hex');
   }
 
   async checkAndReserve(
     tenantId: string,
     idempotencyKey: string,
     commandType: string,
-    requestHash: string,
+    requestHash: string
   ): Promise<IdempotencyCheckResult> {
     const [existing] = await this.db
       .select()
       .from(schema.idempotencyKeys)
-      .where(and(eq(schema.idempotencyKeys.tenantId, tenantId), eq(schema.idempotencyKeys.idempotencyKey, idempotencyKey)))
+      .where(
+        and(
+          eq(schema.idempotencyKeys.tenantId, tenantId),
+          eq(schema.idempotencyKeys.idempotencyKey, idempotencyKey)
+        )
+      )
       .limit(1);
 
     if (existing) {
@@ -62,7 +70,12 @@ export class IdempotencyService {
     const [winner] = await this.db
       .select()
       .from(schema.idempotencyKeys)
-      .where(and(eq(schema.idempotencyKeys.tenantId, tenantId), eq(schema.idempotencyKeys.idempotencyKey, idempotencyKey)))
+      .where(
+        and(
+          eq(schema.idempotencyKeys.tenantId, tenantId),
+          eq(schema.idempotencyKeys.idempotencyKey, idempotencyKey)
+        )
+      )
       .limit(1);
 
     // Extremely unlikely (the winner's row was deleted between the failed
@@ -83,10 +96,20 @@ export class IdempotencyService {
     return { cached: null };
   }
 
-  async storeResponse(tenantId: string, idempotencyKey: string, status: number, body: unknown): Promise<void> {
+  async storeResponse(
+    tenantId: string,
+    idempotencyKey: string,
+    status: number,
+    body: unknown
+  ): Promise<void> {
     await this.db
       .update(schema.idempotencyKeys)
       .set({ responseStatus: status, responseBody: body })
-      .where(and(eq(schema.idempotencyKeys.tenantId, tenantId), eq(schema.idempotencyKeys.idempotencyKey, idempotencyKey)));
+      .where(
+        and(
+          eq(schema.idempotencyKeys.tenantId, tenantId),
+          eq(schema.idempotencyKeys.idempotencyKey, idempotencyKey)
+        )
+      );
   }
 }

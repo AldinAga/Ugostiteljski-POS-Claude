@@ -25,7 +25,9 @@ export default function SupportPage() {
     <div className="space-y-6">
       <div>
         <h1 className="text-2xl font-bold text-gray-900 dark:text-white">Podrška</h1>
-        <p className="text-gray-500 dark:text-gray-400">Upravljanje support tiketima i internim bilješkama</p>
+        <p className="text-gray-500 dark:text-gray-400">
+          Upravljanje support tiketima i internim bilješkama
+        </p>
       </div>
 
       {/* Tabs */}
@@ -33,13 +35,23 @@ export default function SupportPage() {
         <nav className="flex gap-8" aria-label="Support tabs">
           <button
             onClick={() => setActiveTab('tickets')}
-            className={cn('py-3 px-1 border-b-2 font-medium text-sm transition-colors', activeTab === 'tickets' ? 'border-primary-600 text-primary-600' : 'border-transparent text-gray-500 hover:text-gray-700')}
+            className={cn(
+              'py-3 px-1 border-b-2 font-medium text-sm transition-colors',
+              activeTab === 'tickets'
+                ? 'border-primary-600 text-primary-600'
+                : 'border-transparent text-gray-500 hover:text-gray-700'
+            )}
           >
             Tiketi ({tickets?.data?.length ?? 0})
           </button>
           <button
             onClick={() => setActiveTab('notes')}
-            className={cn('py-3 px-1 border-b-2 font-medium text-sm transition-colors', activeTab === 'notes' ? 'border-primary-600 text-primary-600' : 'border-transparent text-gray-500 hover:text-gray-700')}
+            className={cn(
+              'py-3 px-1 border-b-2 font-medium text-sm transition-colors',
+              activeTab === 'notes'
+                ? 'border-primary-600 text-primary-600'
+                : 'border-transparent text-gray-500 hover:text-gray-700'
+            )}
           >
             Bilješke ({notes?.length ?? 0})
           </button>
@@ -68,7 +80,9 @@ export default function SupportPage() {
                 <tbody className="divide-y divide-gray-200 dark:divide-gray-700">
                   {tickets?.data?.map((t) => (
                     <tr key={t.id} className="hover:bg-gray-50 dark:hover:bg-gray-700/50">
-                      <td className="p-4 font-medium text-gray-900 dark:text-white">{t.tenantName}</td>
+                      <td className="p-4 font-medium text-gray-900 dark:text-white">
+                        {t.tenantName}
+                      </td>
                       <td className="p-4 text-sm text-gray-600 dark:text-gray-300">{t.subject}</td>
                       <td className="p-4">
                         <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-blue-100 text-blue-800 dark:bg-blue-900/40 dark:text-blue-300">
@@ -76,17 +90,29 @@ export default function SupportPage() {
                         </span>
                       </td>
                       <td className="p-4">
-                        <span className={cn('inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium', priorityClass(t.priority))}>
+                        <span
+                          className={cn(
+                            'inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium',
+                            priorityClass(t.priority)
+                          )}
+                        >
                           {t.priority}
                         </span>
                       </td>
-                      <td className="p-4 text-sm text-gray-500 dark:text-gray-400">{formatRelative(t.createdAt)}</td>
-                      <td className="p-4 text-sm text-gray-500 dark:text-gray-400">{formatRelative(t.updatedAt)}</td>
+                      <td className="p-4 text-sm text-gray-500 dark:text-gray-400">
+                        {formatRelative(t.createdAt)}
+                      </td>
+                      <td className="p-4 text-sm text-gray-500 dark:text-gray-400">
+                        {formatRelative(t.updatedAt)}
+                      </td>
                     </tr>
                   ))}
                   {(!tickets?.data || tickets.data.length === 0) && (
                     <tr>
-                      <td colSpan={6} className="px-4 py-12 text-center text-gray-500 dark:text-gray-400">
+                      <td
+                        colSpan={6}
+                        className="px-4 py-12 text-center text-gray-500 dark:text-gray-400"
+                      >
                         Nema support tiketa
                       </td>
                     </tr>
@@ -110,8 +136,12 @@ export default function SupportPage() {
                 <div key={n.id} className="p-6 hover:bg-gray-50 dark:hover:bg-gray-700/50">
                   <div className="flex items-start justify-between gap-4 mb-2">
                     <div>
-                      <p className="font-medium text-gray-900 dark:text-white">{tenantMap.get(n.tenantId) ?? n.tenantName}</p>
-                      <p className="text-sm text-gray-500 dark:text-gray-400">{n.authorName} · {formatRelative(n.createdAt)}</p>
+                      <p className="font-medium text-gray-900 dark:text-white">
+                        {tenantMap.get(n.tenantId) ?? n.tenantName}
+                      </p>
+                      <p className="text-sm text-gray-500 dark:text-gray-400">
+                        {n.authorName} · {formatRelative(n.createdAt)}
+                      </p>
                     </div>
                   </div>
                   <p className="text-gray-600 dark:text-gray-300 whitespace-pre-wrap">{n.body}</p>

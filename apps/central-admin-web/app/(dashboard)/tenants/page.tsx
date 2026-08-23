@@ -10,7 +10,16 @@ import { cn } from '@/lib/utils';
 import Link from 'next/link';
 
 function StatusBadge({ status, classes }: { status: string; classes?: string }) {
-  return <span className={cn('inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium', classes)}>{status}</span>;
+  return (
+    <span
+      className={cn(
+        'inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium',
+        classes
+      )}
+    >
+      {status}
+    </span>
+  );
 }
 
 export default function TenantsPage() {
@@ -34,7 +43,9 @@ export default function TenantsPage() {
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-gray-900 dark:text-white">Tenanti</h1>
-          <p className="text-gray-500 dark:text-gray-400">Upravljanje tenantima i njihovim statusima</p>
+          <p className="text-gray-500 dark:text-gray-400">
+            Upravljanje tenantima i njihovim statusima
+          </p>
         </div>
         <div className="flex gap-2">
           <input
@@ -45,7 +56,10 @@ export default function TenantsPage() {
             onKeyDown={(e) => e.key === 'Enter' && refetch()}
             className="w-64 px-4 py-2 bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-600 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-500"
           />
-          <Link href="/dashboard/tenants/new" className="px-4 py-2 bg-primary-600 text-white rounded-lg hover:bg-primary-700 transition-colors text-sm font-medium">
+          <Link
+            href="/dashboard/tenants/new"
+            className="px-4 py-2 bg-primary-600 text-white rounded-lg hover:bg-primary-700 transition-colors text-sm font-medium"
+          >
             Novi tenant
           </Link>
         </div>
@@ -75,32 +89,55 @@ export default function TenantsPage() {
                 {data?.data?.map((t) => (
                   <tr key={t.id} className="hover:bg-gray-50 dark:hover:bg-gray-700/50">
                     <td className="p-4">
-                      <Link href={`/dashboard/tenants/${t.id}`} className="font-medium text-gray-900 dark:text-white hover:text-primary-600">
+                      <Link
+                        href={`/dashboard/tenants/${t.id}`}
+                        className="font-medium text-gray-900 dark:text-white hover:text-primary-600"
+                      >
                         {t.displayName}
                       </Link>
                       <p className="text-xs text-gray-500 dark:text-gray-400">{t.slug}</p>
                       <p className="text-xs text-gray-400 dark:text-gray-500 font-mono">{t.id}</p>
                     </td>
                     <td className="p-4 text-sm text-gray-600 dark:text-gray-300">{t.planName}</td>
-                    <td className="p-4 text-sm text-gray-600 dark:text-gray-300">{t.locationCount}</td>
-                    <td className="p-4 text-sm text-gray-600 dark:text-gray-300">{t.deviceCount}</td>
-                    <td className="p-4">
-                      <StatusBadge status={t.subscriptionStatus} classes={subscriptionStatusClass(t.subscriptionStatus)} />
+                    <td className="p-4 text-sm text-gray-600 dark:text-gray-300">
+                      {t.locationCount}
+                    </td>
+                    <td className="p-4 text-sm text-gray-600 dark:text-gray-300">
+                      {t.deviceCount}
                     </td>
                     <td className="p-4">
-                      <StatusBadge status={t.technicalStatus} classes={technicalStatusClass(t.technicalStatus)} />
+                      <StatusBadge
+                        status={t.subscriptionStatus}
+                        classes={subscriptionStatusClass(t.subscriptionStatus)}
+                      />
                     </td>
-                    <td className="p-4 text-sm text-gray-600 dark:text-gray-300">{t.validUntil ? formatDateTime(t.validUntil) : '—'}</td>
+                    <td className="p-4">
+                      <StatusBadge
+                        status={t.technicalStatus}
+                        classes={technicalStatusClass(t.technicalStatus)}
+                      />
+                    </td>
+                    <td className="p-4 text-sm text-gray-600 dark:text-gray-300">
+                      {t.validUntil ? formatDateTime(t.validUntil) : '—'}
+                    </td>
                     <td className="p-4">
                       <div className="flex items-center gap-2">
-                        <Link href={`/dashboard/tenants/${t.id}`} className="text-sm text-primary-600 hover:underline">Detalji</Link>
+                        <Link
+                          href={`/dashboard/tenants/${t.id}`}
+                          className="text-sm text-primary-600 hover:underline"
+                        >
+                          Detalji
+                        </Link>
                       </div>
                     </td>
                   </tr>
                 ))}
                 {(!data?.data || data.data.length === 0) && (
                   <tr>
-                    <td colSpan={8} className="px-4 py-12 text-center text-gray-500 dark:text-gray-400">
+                    <td
+                      colSpan={8}
+                      className="px-4 py-12 text-center text-gray-500 dark:text-gray-400"
+                    >
                       Nema pronađenih tenanta
                     </td>
                   </tr>

@@ -5,7 +5,7 @@ export class ApiError extends Error {
   constructor(
     message: string,
     public statusCode: number,
-    public response?: unknown,
+    public response?: unknown
   ) {
     super(message);
     this.name = 'ApiError';
@@ -36,11 +36,7 @@ export async function apiFetch(path: string, options: RequestInit = {}) {
 
   if (!response.ok) {
     const error = await response.json().catch(() => ({}));
-    throw new ApiError(
-      error.message || 'API request failed',
-      response.status,
-      error,
-    );
+    throw new ApiError(error.message || 'API request failed', response.status, error);
   }
 
   return response.json();

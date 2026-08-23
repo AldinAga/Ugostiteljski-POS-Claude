@@ -50,7 +50,14 @@ async function adminPasswordHash(): Promise<string> {
 // Drizzle SQL predicate parser (eq) — same approach as devices/catalog e2e specs
 // ---------------------------------------------------------------------------
 function isColumnChunk(c: any): boolean {
-  return !!c && typeof c === 'object' && typeof c.name === 'string' && !!c.table && !('value' in c) && !Array.isArray(c.queryChunks);
+  return (
+    !!c &&
+    typeof c === 'object' &&
+    typeof c.name === 'string' &&
+    !!c.table &&
+    !('value' in c) &&
+    !Array.isArray(c.queryChunks)
+  );
 }
 function isParamChunk(c: any): boolean {
   return !!c && typeof c === 'object' && c.constructor?.name === 'Param';
@@ -79,7 +86,8 @@ function collectConstraints(cond: any): Constraint[] {
     for (const chunk of node.queryChunks) {
       if (isColumnChunk(chunk)) col = jsColumnName(chunk);
       else if (isParamChunk(chunk)) values.push(chunk.value);
-      else if (chunk && typeof chunk.getSQL === 'function' && chunk.constructor?.name === 'SQL') walk(chunk);
+      else if (chunk && typeof chunk.getSQL === 'function' && chunk.constructor?.name === 'SQL')
+        walk(chunk);
     }
     if (col !== null) out.push({ col, values });
   }
@@ -103,7 +111,12 @@ function createStore() {
 
   const thenable = (rows: Row[]): any => {
     const p = Promise.resolve(rows);
-    return { then: p.then.bind(p), catch: p.catch.bind(p), finally: p.finally.bind(p), returning: () => Promise.resolve(rows) };
+    return {
+      then: p.then.bind(p),
+      catch: p.catch.bind(p),
+      finally: p.finally.bind(p),
+      returning: () => Promise.resolve(rows),
+    };
   };
 
   const selectResult = (table: any, cond: any): any => {
@@ -136,7 +149,8 @@ function createStore() {
           return rows;
         };
         return {
-          then: (onFulfilled?: any, onRejected?: any) => thenable(doInsert()).then(onFulfilled, onRejected),
+          then: (onFulfilled?: any, onRejected?: any) =>
+            thenable(doInsert()).then(onFulfilled, onRejected),
           returning: () => Promise.resolve(doInsert()),
         };
       },
@@ -166,7 +180,13 @@ function createStore() {
 // ---------------------------------------------------------------------------
 // HTTP helper (no supertest dependency)
 // ---------------------------------------------------------------------------
-function httpCall(app: INestApplication, method: string, path: string, body?: unknown, headers?: Record<string, string>): Promise<HTTPRes> {
+function httpCall(
+  app: INestApplication,
+  method: string,
+  path: string,
+  body?: unknown,
+  headers?: Record<string, string>
+): Promise<HTTPRes> {
   const server = app.getHttpServer();
   const addr = server.address();
   const port = typeof addr === 'object' && addr ? addr.port : 3000;
@@ -196,7 +216,7 @@ function httpCall(app: INestApplication, method: string, path: string, body?: un
           }
           resolve({ status: res.statusCode ?? 0, body: parsed });
         });
-      },
+      }
     );
     req.on('error', reject);
     if (payload !== undefined) req.write(payload);
@@ -266,19 +286,28 @@ describe('Central-admin MFA — e2e (real app + in-memory store)', () => {
   });
 
   it('logs in without MFA (baseline — MFA not yet set up)', async () => {
-    const res = await httpCall(app, 'POST', `${BASE}/login`, { email: ADMIN_EMAIL, password: ADMIN_PASSWORD });
+    const res = await httpCall(app, 'POST', `${BASE}/login`, {
+      email: ADMIN_EMAIL,
+      password: ADMIN_PASSWORD,
+    });
     expect(res.status).toBe(201);
     expect(typeof res.body.token).toBe('string');
     expect(res.body.mfaRequired).toBeFalsy();
   });
 
   it('rejects login with the wrong password regardless of MFA state', async () => {
-    const res = await httpCall(app, 'POST', `${BASE}/login`, { email: ADMIN_EMAIL, password: 'wrong-password' });
+    const res = await httpCall(app, 'POST', `${BASE}/login`, {
+      email: ADMIN_EMAIL,
+      password: 'wrong-password',
+    });
     expect(res.status).toBe(401);
   });
 
   it('setup does not enable MFA until confirm() is called with a valid code', async () => {
-    const loginRes = await httpCall(app, 'POST', `${BASE}/login`, { email: ADMIN_EMAIL, password: ADMIN_PASSWORD });
+    const loginRes = await httpCall(app, 'POST', `${BASE}/login`, {
+      email: ADMIN_EMAIL,
+      password: ADMIN_PASSWORD,
+    });
     const bearer = { Authorization: `Bearer ${loginRes.body.token}` };
 
     const setupRes = await httpCall(app, 'POST', `${BASE}/mfa/setup`, {}, bearer);
@@ -292,12 +321,23 @@ describe('Central-admin MFA — e2e (real app + in-memory store)', () => {
     expect(row.mfaSecret).not.toBe(setupRes.body.secret); // stored encrypted, not plaintext
 
     // A typo'd code during setup does not enable MFA and does not lock anyone out.
-    const badConfirm = await httpCall(app, 'POST', `${BASE}/mfa/confirm`, { code: '000000' }, bearer);
+    const badConfirm = await httpCall(
+      app,
+      'POST',
+      `${BASE}/mfa/confirm`,
+      { code: '000000' },
+      bearer
+    );
     expect(badConfirm.status).toBe(401);
-    expect(store._table(schema.centralAdminUsers).find((u: Row) => u.id === ADMIN_ID).mfaEnabled).toBe(false);
+    expect(
+      store._table(schema.centralAdminUsers).find((u: Row) => u.id === ADMIN_ID).mfaEnabled
+    ).toBe(false);
 
     // Normal login still works while MFA is still unconfirmed.
-    const stillNormalLogin = await httpCall(app, 'POST', `${BASE}/login`, { email: ADMIN_EMAIL, password: ADMIN_PASSWORD });
+    const stillNormalLogin = await httpCall(app, 'POST', `${BASE}/login`, {
+      email: ADMIN_EMAIL,
+      password: ADMIN_PASSWORD,
+    });
     expect(stillNormalLogin.body.mfaRequired).toBeFalsy();
 
     // Confirm with the right code enables it for real.
@@ -305,27 +345,47 @@ describe('Central-admin MFA — e2e (real app + in-memory store)', () => {
     const confirmRes = await httpCall(app, 'POST', `${BASE}/mfa/confirm`, { code }, bearer);
     expect(confirmRes.status).toBe(201);
     expect(confirmRes.body).toEqual({ enabled: true });
-    expect(store._table(schema.centralAdminUsers).find((u: Row) => u.id === ADMIN_ID).mfaEnabled).toBe(true);
+    expect(
+      store._table(schema.centralAdminUsers).find((u: Row) => u.id === ADMIN_ID).mfaEnabled
+    ).toBe(true);
   });
 
   it('once enabled, login returns a pending token (not a real access token) that only works against mfa/verify', async () => {
     // Enable MFA first.
-    const loginRes = await httpCall(app, 'POST', `${BASE}/login`, { email: ADMIN_EMAIL, password: ADMIN_PASSWORD });
+    const loginRes = await httpCall(app, 'POST', `${BASE}/login`, {
+      email: ADMIN_EMAIL,
+      password: ADMIN_PASSWORD,
+    });
     const bearer = { Authorization: `Bearer ${loginRes.body.token}` };
     const setupRes = await httpCall(app, 'POST', `${BASE}/mfa/setup`, {}, bearer);
     const secret = setupRes.body.secret;
-    await httpCall(app, 'POST', `${BASE}/mfa/confirm`, { code: authenticator.generate(secret) }, bearer);
+    await httpCall(
+      app,
+      'POST',
+      `${BASE}/mfa/confirm`,
+      { code: authenticator.generate(secret) },
+      bearer
+    );
 
-    const gatedLogin = await httpCall(app, 'POST', `${BASE}/login`, { email: ADMIN_EMAIL, password: ADMIN_PASSWORD });
+    const gatedLogin = await httpCall(app, 'POST', `${BASE}/login`, {
+      email: ADMIN_EMAIL,
+      password: ADMIN_PASSWORD,
+    });
     expect(gatedLogin.status).toBe(201);
     expect(gatedLogin.body.mfaRequired).toBe(true);
     expect(typeof gatedLogin.body.pendingToken).toBe('string');
     expect(gatedLogin.body.token).toBeUndefined();
 
     // The pending token cannot be used against a real guarded route.
-    const rejectedSetup = await httpCall(app, 'POST', `${BASE}/mfa/setup`, {}, {
-      Authorization: `Bearer ${gatedLogin.body.pendingToken}`,
-    });
+    const rejectedSetup = await httpCall(
+      app,
+      'POST',
+      `${BASE}/mfa/setup`,
+      {},
+      {
+        Authorization: `Bearer ${gatedLogin.body.pendingToken}`,
+      }
+    );
     expect(rejectedSetup.status).toBe(401);
 
     // A real access token cannot be used in place of a pending token either.
@@ -354,18 +414,33 @@ describe('Central-admin MFA — e2e (real app + in-memory store)', () => {
     // already-enabled account now requires the CURRENT code (see setupMfa's doc comment —
     // otherwise a leaked/stolen access token alone could silently replace the MFA secret),
     // so this also doubles as a check that the current code is still accepted post-verify.
-    const worksNow = await httpCall(app, 'POST', `${BASE}/mfa/setup`, { code: authenticator.generate(secret) }, {
-      Authorization: `Bearer ${verifyRes.body.token}`,
-    });
+    const worksNow = await httpCall(
+      app,
+      'POST',
+      `${BASE}/mfa/setup`,
+      { code: authenticator.generate(secret) },
+      {
+        Authorization: `Bearer ${verifyRes.body.token}`,
+      }
+    );
     expect(worksNow.status).toBe(201);
   });
 
   it('mfa/setup on an already-enabled account requires the current code and rejects a bearer token alone', async () => {
-    const loginRes = await httpCall(app, 'POST', `${BASE}/login`, { email: ADMIN_EMAIL, password: ADMIN_PASSWORD });
+    const loginRes = await httpCall(app, 'POST', `${BASE}/login`, {
+      email: ADMIN_EMAIL,
+      password: ADMIN_PASSWORD,
+    });
     const bearer = { Authorization: `Bearer ${loginRes.body.token}` };
     const setupRes = await httpCall(app, 'POST', `${BASE}/mfa/setup`, {}, bearer);
     const secret = setupRes.body.secret;
-    await httpCall(app, 'POST', `${BASE}/mfa/confirm`, { code: authenticator.generate(secret) }, bearer);
+    await httpCall(
+      app,
+      'POST',
+      `${BASE}/mfa/confirm`,
+      { code: authenticator.generate(secret) },
+      bearer
+    );
 
     // A fresh normal (non-MFA-gated) login no longer exists once MFA is enabled, but the
     // account's OWN already-issued token before enabling still authenticates fine — what
@@ -378,33 +453,69 @@ describe('Central-admin MFA — e2e (real app + in-memory store)', () => {
 
     // The rejected (no-code / wrong-code) attempts must not have overwritten the stored
     // secret — only a call with the correct current code rotates it.
-    const rowBeforeGoodCall = store._table(schema.centralAdminUsers).find((u: Row) => u.id === ADMIN_ID).mfaSecret;
-    const goodCode = await httpCall(app, 'POST', `${BASE}/mfa/setup`, { code: authenticator.generate(secret) }, bearer);
+    const rowBeforeGoodCall = store
+      ._table(schema.centralAdminUsers)
+      .find((u: Row) => u.id === ADMIN_ID).mfaSecret;
+    const goodCode = await httpCall(
+      app,
+      'POST',
+      `${BASE}/mfa/setup`,
+      { code: authenticator.generate(secret) },
+      bearer
+    );
     expect(goodCode.status).toBe(201);
-    const rowAfterGoodCall = store._table(schema.centralAdminUsers).find((u: Row) => u.id === ADMIN_ID).mfaSecret;
+    const rowAfterGoodCall = store
+      ._table(schema.centralAdminUsers)
+      .find((u: Row) => u.id === ADMIN_ID).mfaSecret;
     expect(rowAfterGoodCall).not.toBe(rowBeforeGoodCall);
   });
 
   it('disable requires the current TOTP code, not just a bearer token', async () => {
-    const loginRes = await httpCall(app, 'POST', `${BASE}/login`, { email: ADMIN_EMAIL, password: ADMIN_PASSWORD });
+    const loginRes = await httpCall(app, 'POST', `${BASE}/login`, {
+      email: ADMIN_EMAIL,
+      password: ADMIN_PASSWORD,
+    });
     const bearer = { Authorization: `Bearer ${loginRes.body.token}` };
     const setupRes = await httpCall(app, 'POST', `${BASE}/mfa/setup`, {}, bearer);
     const secret = setupRes.body.secret;
-    await httpCall(app, 'POST', `${BASE}/mfa/confirm`, { code: authenticator.generate(secret) }, bearer);
+    await httpCall(
+      app,
+      'POST',
+      `${BASE}/mfa/confirm`,
+      { code: authenticator.generate(secret) },
+      bearer
+    );
 
     // Get a fresh, real access token via the MFA flow, mirroring a real client.
-    const gatedLogin = await httpCall(app, 'POST', `${BASE}/login`, { email: ADMIN_EMAIL, password: ADMIN_PASSWORD });
+    const gatedLogin = await httpCall(app, 'POST', `${BASE}/login`, {
+      email: ADMIN_EMAIL,
+      password: ADMIN_PASSWORD,
+    });
     const verifyRes = await httpCall(app, 'POST', `${BASE}/mfa/verify`, {
       pendingToken: gatedLogin.body.pendingToken,
       code: authenticator.generate(secret),
     });
     const realBearer = { Authorization: `Bearer ${verifyRes.body.token}` };
 
-    const disableWrong = await httpCall(app, 'POST', `${BASE}/mfa/disable`, { code: '000000' }, realBearer);
+    const disableWrong = await httpCall(
+      app,
+      'POST',
+      `${BASE}/mfa/disable`,
+      { code: '000000' },
+      realBearer
+    );
     expect(disableWrong.status).toBe(401);
-    expect(store._table(schema.centralAdminUsers).find((u: Row) => u.id === ADMIN_ID).mfaEnabled).toBe(true);
+    expect(
+      store._table(schema.centralAdminUsers).find((u: Row) => u.id === ADMIN_ID).mfaEnabled
+    ).toBe(true);
 
-    const disableRight = await httpCall(app, 'POST', `${BASE}/mfa/disable`, { code: authenticator.generate(secret) }, realBearer);
+    const disableRight = await httpCall(
+      app,
+      'POST',
+      `${BASE}/mfa/disable`,
+      { code: authenticator.generate(secret) },
+      realBearer
+    );
     expect(disableRight.status).toBe(201);
     expect(disableRight.body).toEqual({ enabled: false });
 
@@ -412,17 +523,32 @@ describe('Central-admin MFA — e2e (real app + in-memory store)', () => {
     expect(row.mfaEnabled).toBe(false);
     expect(row.mfaSecret).toBeNull();
 
-    const backToNormal = await httpCall(app, 'POST', `${BASE}/login`, { email: ADMIN_EMAIL, password: ADMIN_PASSWORD });
+    const backToNormal = await httpCall(app, 'POST', `${BASE}/login`, {
+      email: ADMIN_EMAIL,
+      password: ADMIN_PASSWORD,
+    });
     expect(backToNormal.body.mfaRequired).toBeFalsy();
   });
 
   it('rate-limits POST /mfa/verify (the real brute-force target once password alone is not enough)', async () => {
-    const loginRes = await httpCall(app, 'POST', `${BASE}/login`, { email: ADMIN_EMAIL, password: ADMIN_PASSWORD });
+    const loginRes = await httpCall(app, 'POST', `${BASE}/login`, {
+      email: ADMIN_EMAIL,
+      password: ADMIN_PASSWORD,
+    });
     const bearer = { Authorization: `Bearer ${loginRes.body.token}` };
     const setupRes = await httpCall(app, 'POST', `${BASE}/mfa/setup`, {}, bearer);
-    await httpCall(app, 'POST', `${BASE}/mfa/confirm`, { code: authenticator.generate(setupRes.body.secret) }, bearer);
+    await httpCall(
+      app,
+      'POST',
+      `${BASE}/mfa/confirm`,
+      { code: authenticator.generate(setupRes.body.secret) },
+      bearer
+    );
 
-    const gatedLogin = await httpCall(app, 'POST', `${BASE}/login`, { email: ADMIN_EMAIL, password: ADMIN_PASSWORD });
+    const gatedLogin = await httpCall(app, 'POST', `${BASE}/login`, {
+      email: ADMIN_EMAIL,
+      password: ADMIN_PASSWORD,
+    });
     const pendingToken = gatedLogin.body.pendingToken;
 
     // This app instance is fresh for this test, so mfa/verify hasn't been
@@ -430,7 +556,10 @@ describe('Central-admin MFA — e2e (real app + in-memory store)', () => {
     // should allow exactly 5 attempts and reject the 6th with 429.
     const results: number[] = [];
     for (let i = 0; i < 6; i++) {
-      const res = await httpCall(app, 'POST', `${BASE}/mfa/verify`, { pendingToken, code: '000000' });
+      const res = await httpCall(app, 'POST', `${BASE}/mfa/verify`, {
+        pendingToken,
+        code: '000000',
+      });
       results.push(res.status);
     }
     expect(results.slice(0, 5).every((s) => s === 401)).toBe(true);

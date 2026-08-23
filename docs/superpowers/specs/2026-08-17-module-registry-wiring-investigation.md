@@ -8,8 +8,8 @@ Date: 2026-08-17
 
 - `packages/module-registry/src/registry.ts` — static `ALL_MODULES` catalogue of 17 modules
   (`identity, tenancy, devices, modules, subscription, catalog, orders, payments, cash,
-  receipts, production, inventory, procurement, fiscalization, analytics, notifications,
-  audit`), each with `dependencies`, `surfaces`, `central_control_allowed`,
+receipts, production, inventory, procurement, fiscalization, analytics, notifications,
+audit`), each with `dependencies`, `surfaces`, `central_control_allowed`,
   `tenant_toggle_allowed`, `location_override_allowed`.
 - `packages/module-registry/src/enabled.ts` — `isModuleEnabled` / `getModuleStatus`: resolves
   central-block -> tenant-toggle -> location-override -> recursive dependency check. Pure,
@@ -90,7 +90,7 @@ toggle store, no central override table, and no module state history/audit table
    `entitlement_public_keys.algorithm` even defaults to `'Ed25519'`. `entitlement-contracts`'s
    `verifyEntitlementSignature` / `SignatureAlgorithm` type only enumerate
    RS256/384/512/ES256/384/512 — no EdDSA. Swapping cloud-api's verification onto the shared
-   package's `verifyEntitlementSignature` would require adding EdDSA support to a *shared*
+   package's `verifyEntitlementSignature` would require adding EdDSA support to a _shared_
    package that `central-admin-web` also depends on — out of scope for a "minimal, safe"
    round since it risks that other consumer. **Decision: do not touch verification; keep
    `Ed25519Service` as the signing/verification mechanism.**
@@ -121,50 +121,52 @@ something real and honest — see scope below.
 **In scope:**
 
 a. `apps/cloud-api/entitlement-signer.service.ts` / `entitlement.service.ts`: replace the
-   locally duplicated `EntitlementPayload` interface with `@pos/entitlement-contracts`'s
-   `EntitlementSnapshot` type (aliased as `EntitlementPayload` to avoid a wider rename across
-   the 2 files that use it). No behavior change — this is a type-level de-duplication only;
-   signing/verification logic (Ed25519Service) is untouched.
+locally duplicated `EntitlementPayload` interface with `@pos/entitlement-contracts`'s
+`EntitlementSnapshot` type (aliased as `EntitlementPayload` to avoid a wider rename across
+the 2 files that use it). No behavior change — this is a type-level de-duplication only;
+signing/verification logic (Ed25519Service) is untouched.
 
 b. Add `"@pos/entitlement-contracts": "workspace:*"` and `"@pos/module-registry": "workspace:*"`
-   to `apps/cloud-api/package.json` dependencies.
+to `apps/cloud-api/package.json` dependencies.
 
 c. New `ModuleGuard` (`apps/cloud-api/src/common/guards/module.guard.ts`) + `@RequireModule(key)`
-   decorator (`apps/cloud-api/src/common/guards/module.decorator.ts`), registered globally in
-   `app.module.ts` between `SubscriptionSnapshotGuard` and `PermissionGuard`. Behavior:
-   - No-op (allow) when the route/controller has no `@RequireModule()` metadata — same pattern
-     as `PermissionGuard`.
-   - No-op when `@SkipAuth()` is set (reuses `SKIP_AUTH_KEY`, same allowlist pattern as
-     `SubscriptionSnapshotGuard`).
-   - Otherwise: reads `request.entitlementSnapshot` (attached by `SubscriptionSnapshotGuard`,
-     which always runs first in the chain) and, using `module-registry`'s `getModule` +
-     `getModuleDependencies`, walks the target module's full dependency chain and requires
-     every module in that chain to appear in the snapshot's `module_entitlements` with
-     `entitled: true` (or in `features[]` as a fallback, mirroring the existing
-     `DefaultModuleAccessResolver`/site-gateway resolver fallback). Throws 403 naming the
-     first missing module in the chain.
-   - This is honestly scoped to what's real today: plan-level entitlement + dependency graph.
-     It does **not** implement central-tenant-override, location-override, or device-capability
-     tiers — those need the missing DB tables and are explicitly out of scope. The guard's
-     JSDoc will say so.
-   - If `request.entitlementSnapshot` is missing (defensive — should not happen since
-     `SubscriptionSnapshotGuard` runs first and would have already thrown), fail closed (403).
+decorator (`apps/cloud-api/src/common/guards/module.decorator.ts`), registered globally in
+`app.module.ts` between `SubscriptionSnapshotGuard` and `PermissionGuard`. Behavior:
+
+- No-op (allow) when the route/controller has no `@RequireModule()` metadata — same pattern
+  as `PermissionGuard`.
+- No-op when `@SkipAuth()` is set (reuses `SKIP_AUTH_KEY`, same allowlist pattern as
+  `SubscriptionSnapshotGuard`).
+- Otherwise: reads `request.entitlementSnapshot` (attached by `SubscriptionSnapshotGuard`,
+  which always runs first in the chain) and, using `module-registry`'s `getModule` +
+  `getModuleDependencies`, walks the target module's full dependency chain and requires
+  every module in that chain to appear in the snapshot's `module_entitlements` with
+  `entitled: true` (or in `features[]` as a fallback, mirroring the existing
+  `DefaultModuleAccessResolver`/site-gateway resolver fallback). Throws 403 naming the
+  first missing module in the chain.
+- This is honestly scoped to what's real today: plan-level entitlement + dependency graph.
+  It does **not** implement central-tenant-override, location-override, or device-capability
+  tiers — those need the missing DB tables and are explicitly out of scope. The guard's
+  JSDoc will say so.
+- If `request.entitlementSnapshot` is missing (defensive — should not happen since
+  `SubscriptionSnapshotGuard` runs first and would have already thrown), fail closed (403).
 
 d. Apply `@RequireModule(...)` at controller level to the 8 cloud-api modules named in the
-   task, using the nearest module-registry key: `catalog`, `orders`, `payments`,
-   `production` (kds), `subscription`, `tenancy` (tenant), `identity` (auth). Inventory is
-   explicitly **excluded** per instructions (parallel agent working there) — its controller
-   is left undecorated, so `ModuleGuard` no-ops for it this round (flagged as follow-up).
+task, using the nearest module-registry key: `catalog`, `orders`, `payments`,
+`production` (kds), `subscription`, `tenancy` (tenant), `identity` (auth). Inventory is
+explicitly **excluded** per instructions (parallel agent working there) — its controller
+is left undecorated, so `ModuleGuard` no-ops for it this round (flagged as follow-up).
 
 e. Tests:
-   - Unit: `module.guard.spec.ts` — no-metadata passthrough, SkipAuth passthrough, allowed
-     when full dep chain entitled, denied naming the missing dependency, denied when target
-     module itself not entitled, fallback to `features[]` array.
-   - E2e: `module-gate-enforcement.e2e-spec.ts` in `apps/cloud-api/src/common/guards/`,
-     following the `rbac-enforcement.e2e-spec.ts` / `hard-lock.e2e-spec.ts` pattern (minimal
-     `Test.createTestingModule` bootstrap wiring `JwtAuthGuard` + a stub that attaches
-     `request.entitlementSnapshot` + `ModuleGuard` directly against a throwaway controller,
-     since the per-module e2e specs don't exercise the global `APP_GUARD` chain).
+
+- Unit: `module.guard.spec.ts` — no-metadata passthrough, SkipAuth passthrough, allowed
+  when full dep chain entitled, denied naming the missing dependency, denied when target
+  module itself not entitled, fallback to `features[]` array.
+- E2e: `module-gate-enforcement.e2e-spec.ts` in `apps/cloud-api/src/common/guards/`,
+  following the `rbac-enforcement.e2e-spec.ts` / `hard-lock.e2e-spec.ts` pattern (minimal
+  `Test.createTestingModule` bootstrap wiring `JwtAuthGuard` + a stub that attaches
+  `request.entitlementSnapshot` + `ModuleGuard` directly against a throwaway controller,
+  since the per-module e2e specs don't exercise the global `APP_GUARD` chain).
 
 **Explicitly out of scope for this round (flagged for a later, larger pass):**
 

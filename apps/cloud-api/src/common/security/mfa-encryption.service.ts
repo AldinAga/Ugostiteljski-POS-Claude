@@ -40,8 +40,7 @@ import * as crypto from 'node:crypto';
 @Injectable()
 export class MfaEncryptionService {
   private static readonly ALGORITHM = 'aes-256-gcm';
-  private static readonly DEV_FALLBACK_KEY_HEX =
-    '0'.repeat(63) + '1'; // 32 bytes of near-zero, dev-only, never used if env var is set
+  private static readonly DEV_FALLBACK_KEY_HEX = '0'.repeat(63) + '1'; // 32 bytes of near-zero, dev-only, never used if env var is set
 
   private readonly key: Buffer;
 
@@ -52,7 +51,7 @@ export class MfaEncryptionService {
       // TOTP secrets with it would be equivalent to not encrypting them at all.
       throw new Error(
         'CENTRAL_MFA_ENCRYPTION_KEY must be set in production (APP_ENV=production) — refusing to ' +
-          'start with the source-visible dev fallback key, which would defeat MFA secret encryption entirely.',
+          'start with the source-visible dev fallback key, which would defeat MFA secret encryption entirely.'
       );
     }
     const hex = process.env.CENTRAL_MFA_ENCRYPTION_KEY ?? MfaEncryptionService.DEV_FALLBACK_KEY_HEX;
@@ -60,7 +59,7 @@ export class MfaEncryptionService {
     if (buf.length !== 32) {
       // Fail closed rather than silently truncating/padding a misconfigured key.
       throw new Error(
-        'CENTRAL_MFA_ENCRYPTION_KEY must decode to exactly 32 bytes (64 hex chars, e.g. `openssl rand -hex 32`)',
+        'CENTRAL_MFA_ENCRYPTION_KEY must decode to exactly 32 bytes (64 hex chars, e.g. `openssl rand -hex 32`)'
       );
     }
     this.key = buf;
@@ -82,7 +81,7 @@ export class MfaEncryptionService {
     const decipher = crypto.createDecipheriv(
       MfaEncryptionService.ALGORITHM,
       this.key,
-      Buffer.from(ivHex, 'hex'),
+      Buffer.from(ivHex, 'hex')
     );
     decipher.setAuthTag(Buffer.from(tagHex, 'hex'));
     const plaintext = Buffer.concat([

@@ -1,34 +1,34 @@
-import { useEffect } from 'react'
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
-import { ErrorBoundary, OrderReadyToast } from '@/components'
-import { useAuthStore } from '@/stores'
-import { useOrderReadyNotifications } from '@/hooks'
-import { LoginPage, OrdersPage, PaymentPage } from '@/routes'
+import { useEffect } from 'react';
+import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { ErrorBoundary, OrderReadyToast } from '@/components';
+import { useAuthStore } from '@/stores';
+import { useOrderReadyNotifications } from '@/hooks';
+import { LoginPage, OrdersPage, PaymentPage } from '@/routes';
 
 function AuthGuard({ children }: { children: React.ReactNode }) {
-  const { isAuthenticated, isLoading } = useAuthStore()
+  const { isAuthenticated, isLoading } = useAuthStore();
 
   if (isLoading) {
-    return <div className="app-loading">Učitavanje…</div>
+    return <div className="app-loading">Učitavanje…</div>;
   }
 
   if (!isAuthenticated) {
-    return <Navigate to="/login" replace />
+    return <Navigate to="/login" replace />;
   }
 
-  return <>{children}</>
+  return <>{children}</>;
 }
 
 export function App() {
-  const checkAuth = useAuthStore((state) => state.checkAuth)
+  const checkAuth = useAuthStore((state) => state.checkAuth);
 
   useEffect(() => {
-    void checkAuth()
-  }, [checkAuth])
+    void checkAuth();
+  }, [checkAuth]);
 
   // KDS "order ready for pickup" toast (FAZA 3 §56) — connects/subscribes
   // only once authenticated (the hook itself no-ops otherwise).
-  useOrderReadyNotifications()
+  useOrderReadyNotifications();
 
   return (
     <ErrorBoundary>
@@ -64,5 +64,5 @@ export function App() {
         </Routes>
       </BrowserRouter>
     </ErrorBoundary>
-  )
+  );
 }

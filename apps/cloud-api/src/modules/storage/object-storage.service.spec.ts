@@ -54,14 +54,16 @@ describe('ObjectStorageService', () => {
     });
 
     it('uploadObject() throws ServiceUnavailableException rather than crashing', async () => {
-      await expect(service.uploadObject('k', Buffer.from('x'), 'text/plain')).rejects.toBeInstanceOf(
-        ServiceUnavailableException,
-      );
+      await expect(
+        service.uploadObject('k', Buffer.from('x'), 'text/plain')
+      ).rejects.toBeInstanceOf(ServiceUnavailableException);
       expect(sendMock).not.toHaveBeenCalled();
     });
 
     it('getSignedDownloadUrl() throws ServiceUnavailableException', async () => {
-      await expect(service.getSignedDownloadUrl('k')).rejects.toBeInstanceOf(ServiceUnavailableException);
+      await expect(service.getSignedDownloadUrl('k')).rejects.toBeInstanceOf(
+        ServiceUnavailableException
+      );
     });
 
     it('deleteObject() throws ServiceUnavailableException', async () => {
@@ -84,7 +86,11 @@ describe('ObjectStorageService', () => {
     it('uploadObject() sends a PutObjectCommand with the given bucket/key/body/contentType and returns the key/bucket/url', async () => {
       sendMock.mockResolvedValueOnce({});
 
-      const result = await service.uploadObject('logos/a.png', Buffer.from('binarydata'), 'image/png');
+      const result = await service.uploadObject(
+        'logos/a.png',
+        Buffer.from('binarydata'),
+        'image/png'
+      );
 
       expect(sendMock).toHaveBeenCalledTimes(1);
       const command = sendMock.mock.calls[0][0];
@@ -138,7 +144,7 @@ describe('ObjectStorageService', () => {
       sendMock.mockRejectedValueOnce(new Error('network unreachable'));
 
       await expect(service.uploadObject('k', Buffer.from('x'), 'image/png')).rejects.toThrow(
-        'network unreachable',
+        'network unreachable'
       );
     });
   });

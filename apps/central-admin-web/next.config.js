@@ -5,7 +5,13 @@ const nextConfig = {
   // traces only the deps actually used and emits .next/standalone/server.js.
   // https://nextjs.org/docs/pages/api-reference/next-config-js/output
   output: 'standalone',
-  transpilePackages: ['@pos/contracts', '@pos/entitlement-contracts', '@pos/api-client', '@pos/ui-web', '@pos/logging'],
+  transpilePackages: [
+    '@pos/contracts',
+    '@pos/entitlement-contracts',
+    '@pos/api-client',
+    '@pos/ui-web',
+    '@pos/logging',
+  ],
   eslint: {
     // `next build` runs its own bundled ESLint pass and, under this pnpm
     // workspace's strict node_modules isolation, fails to resolve

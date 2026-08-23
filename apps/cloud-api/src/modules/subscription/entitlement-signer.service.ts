@@ -45,7 +45,9 @@ export class EntitlementSignerService {
       return '[' + value.map((v) => this.canonicalize(v)).join(',') + ']';
     }
     const keys = Object.keys(value as Record<string, unknown>).sort();
-    const pairs = keys.map((k) => JSON.stringify(k) + ':' + this.canonicalize((value as Record<string, unknown>)[k]));
+    const pairs = keys.map(
+      (k) => JSON.stringify(k) + ':' + this.canonicalize((value as Record<string, unknown>)[k])
+    );
     return '{' + pairs.join(',') + '}';
   }
 
@@ -60,7 +62,13 @@ export class EntitlementSignerService {
     validUntil: Date,
     features: string[],
     moduleEntitlements: EntitlementPayload['module_entitlements'],
-    options: { revision: number; locationsLimit: number | null; usersLimit: number | null; privateKey: string; keyId: string },
+    options: {
+      revision: number;
+      locationsLimit: number | null;
+      usersLimit: number | null;
+      privateKey: string;
+      keyId: string;
+    }
   ): SignedEntitlementResult {
     const issuedAt = new Date();
     const payload: EntitlementPayload = {

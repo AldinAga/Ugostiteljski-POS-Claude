@@ -50,18 +50,24 @@ describe('CentralAuthService — MFA', () => {
 
     it('rejects an unknown email', async () => {
       db.select.mockReturnValueOnce(chain([]));
-      await expect(service.login('nobody@x.com', 'pw')).rejects.toBeInstanceOf(UnauthorizedException);
+      await expect(service.login('nobody@x.com', 'pw')).rejects.toBeInstanceOf(
+        UnauthorizedException
+      );
     });
 
     it('rejects an inactive account', async () => {
       db.select.mockReturnValueOnce(chain([{ ...baseUser, isActive: false }]));
-      await expect(service.login(baseUser.email, 'pw')).rejects.toBeInstanceOf(UnauthorizedException);
+      await expect(service.login(baseUser.email, 'pw')).rejects.toBeInstanceOf(
+        UnauthorizedException
+      );
     });
 
     it('rejects an incorrect password', async () => {
       db.select.mockReturnValueOnce(chain([{ ...baseUser }]));
       passwordHasher.verify.mockResolvedValueOnce(false);
-      await expect(service.login(baseUser.email, 'wrong')).rejects.toBeInstanceOf(UnauthorizedException);
+      await expect(service.login(baseUser.email, 'wrong')).rejects.toBeInstanceOf(
+        UnauthorizedException
+      );
     });
   });
 
@@ -70,11 +76,19 @@ describe('CentralAuthService — MFA', () => {
       db.select.mockReturnValueOnce(chain([{ ...baseUser, isActive: false }]));
       await expect(service.setupMfa('admin-1')).rejects.toBeInstanceOf(UnauthorizedException);
 
-      db.select.mockReturnValueOnce(chain([{ ...baseUser, isActive: false, mfaSecret: 'irrelevant' }]));
-      await expect(service.confirmMfa('admin-1', '123456')).rejects.toBeInstanceOf(BadRequestException);
+      db.select.mockReturnValueOnce(
+        chain([{ ...baseUser, isActive: false, mfaSecret: 'irrelevant' }])
+      );
+      await expect(service.confirmMfa('admin-1', '123456')).rejects.toBeInstanceOf(
+        BadRequestException
+      );
 
-      db.select.mockReturnValueOnce(chain([{ ...baseUser, isActive: false, mfaEnabled: true, mfaSecret: 'irrelevant' }]));
-      await expect(service.disableMfa('admin-1', '123456')).rejects.toBeInstanceOf(BadRequestException);
+      db.select.mockReturnValueOnce(
+        chain([{ ...baseUser, isActive: false, mfaEnabled: true, mfaSecret: 'irrelevant' }])
+      );
+      await expect(service.disableMfa('admin-1', '123456')).rejects.toBeInstanceOf(
+        BadRequestException
+      );
     });
 
     it('setupMfa generates and persists a pending secret without enabling MFA', async () => {
@@ -87,7 +101,7 @@ describe('CentralAuthService — MFA', () => {
       expect(result.secret).toMatch(/^[A-Z2-7]+=*$/);
       expect(result.otpauthUri).toMatch(/^otpauth:\/\/totp\//);
       expect(setSpy).toHaveBeenCalledWith(
-        expect.objectContaining({ mfaSecret: expect.any(String) }),
+        expect.objectContaining({ mfaSecret: expect.any(String) })
       );
       // The persisted value must be the ENCRYPTED secret, not the plaintext one.
       const persisted = setSpy.mock.calls[0][0].mfaSecret;
@@ -114,19 +128,25 @@ describe('CentralAuthService — MFA', () => {
       const encrypted = mfaEncryption.encrypt(secret);
       db.select.mockReturnValueOnce(chain([{ ...baseUser, mfaSecret: encrypted }]));
 
-      await expect(service.confirmMfa('admin-1', '000000')).rejects.toBeInstanceOf(UnauthorizedException);
+      await expect(service.confirmMfa('admin-1', '000000')).rejects.toBeInstanceOf(
+        UnauthorizedException
+      );
       expect(db.update).not.toHaveBeenCalled();
     });
 
     it('confirmMfa without a prior setupMfa call is rejected', async () => {
       db.select.mockReturnValueOnce(chain([{ ...baseUser, mfaSecret: null }]));
-      await expect(service.confirmMfa('admin-1', '123456')).rejects.toBeInstanceOf(BadRequestException);
+      await expect(service.confirmMfa('admin-1', '123456')).rejects.toBeInstanceOf(
+        BadRequestException
+      );
     });
 
     it('setupMfa on an account with MFA already enabled requires the CURRENT code and rejects without one', async () => {
       const existingSecret = totp.generateSecret();
       const encrypted = mfaEncryption.encrypt(existingSecret);
-      db.select.mockReturnValueOnce(chain([{ ...baseUser, mfaEnabled: true, mfaSecret: encrypted }]));
+      db.select.mockReturnValueOnce(
+        chain([{ ...baseUser, mfaEnabled: true, mfaSecret: encrypted }])
+      );
 
       await expect(service.setupMfa('admin-1')).rejects.toBeInstanceOf(UnauthorizedException);
       expect(db.update).not.toHaveBeenCalled();
@@ -135,16 +155,22 @@ describe('CentralAuthService — MFA', () => {
     it('setupMfa on an account with MFA already enabled rejects a WRONG current code without overwriting the secret', async () => {
       const existingSecret = totp.generateSecret();
       const encrypted = mfaEncryption.encrypt(existingSecret);
-      db.select.mockReturnValueOnce(chain([{ ...baseUser, mfaEnabled: true, mfaSecret: encrypted }]));
+      db.select.mockReturnValueOnce(
+        chain([{ ...baseUser, mfaEnabled: true, mfaSecret: encrypted }])
+      );
 
-      await expect(service.setupMfa('admin-1', '000000')).rejects.toBeInstanceOf(UnauthorizedException);
+      await expect(service.setupMfa('admin-1', '000000')).rejects.toBeInstanceOf(
+        UnauthorizedException
+      );
       expect(db.update).not.toHaveBeenCalled();
     });
 
     it('setupMfa on an account with MFA already enabled succeeds and rotates the secret given the CURRENT valid code', async () => {
       const existingSecret = totp.generateSecret();
       const encrypted = mfaEncryption.encrypt(existingSecret);
-      db.select.mockReturnValueOnce(chain([{ ...baseUser, mfaEnabled: true, mfaSecret: encrypted }]));
+      db.select.mockReturnValueOnce(
+        chain([{ ...baseUser, mfaEnabled: true, mfaSecret: encrypted }])
+      );
       const setSpy = jest.fn(() => chain(undefined));
       db.update.mockReturnValueOnce({ set: setSpy });
 
@@ -152,7 +178,9 @@ describe('CentralAuthService — MFA', () => {
       const result = await service.setupMfa('admin-1', currentCode);
 
       expect(result.secret).not.toBe(existingSecret);
-      expect(setSpy).toHaveBeenCalledWith(expect.objectContaining({ mfaSecret: expect.any(String) }));
+      expect(setSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ mfaSecret: expect.any(String) })
+      );
     });
 
     it('a full login now requires the MFA step, and the pending token cannot be used as a real access token', async () => {
@@ -187,25 +215,34 @@ describe('CentralAuthService — MFA', () => {
       const enabledUser = { ...baseUser, mfaEnabled: true, mfaSecret: encrypted };
       const pendingToken = jwtService.sign(
         { centralAdminId: 'admin-1', scope: 'central_admin_mfa_pending' },
-        { expiresIn: 300 },
+        { expiresIn: 300 }
       );
 
       db.select.mockReturnValueOnce(chain([enabledUser]));
-      await expect(service.verifyMfaLogin(pendingToken, '000000')).rejects.toBeInstanceOf(UnauthorizedException);
+      await expect(service.verifyMfaLogin(pendingToken, '000000')).rejects.toBeInstanceOf(
+        UnauthorizedException
+      );
     });
 
     it('verifyMfaLogin rejects a real access token used in place of a pending token', async () => {
-      const realToken = jwtService.sign({ centralAdminId: 'admin-1', scope: 'central_admin' }, { expiresIn: 3600 });
-      await expect(service.verifyMfaLogin(realToken, '123456')).rejects.toBeInstanceOf(UnauthorizedException);
+      const realToken = jwtService.sign(
+        { centralAdminId: 'admin-1', scope: 'central_admin' },
+        { expiresIn: 3600 }
+      );
+      await expect(service.verifyMfaLogin(realToken, '123456')).rejects.toBeInstanceOf(
+        UnauthorizedException
+      );
     });
 
     it('verifyMfaLogin rejects an expired pending token', async () => {
       const pendingToken = jwtService.sign(
         { centralAdminId: 'admin-1', scope: 'central_admin_mfa_pending' },
-        { expiresIn: '0s' },
+        { expiresIn: '0s' }
       );
       await new Promise((r) => setTimeout(r, 50));
-      await expect(service.verifyMfaLogin(pendingToken, '123456')).rejects.toBeInstanceOf(UnauthorizedException);
+      await expect(service.verifyMfaLogin(pendingToken, '123456')).rejects.toBeInstanceOf(
+        UnauthorizedException
+      );
     });
   });
 
@@ -213,16 +250,22 @@ describe('CentralAuthService — MFA', () => {
     it('requires a valid current TOTP code, not just the caller identity', async () => {
       const secret = totp.generateSecret();
       const encrypted = mfaEncryption.encrypt(secret);
-      db.select.mockReturnValueOnce(chain([{ ...baseUser, mfaEnabled: true, mfaSecret: encrypted }]));
+      db.select.mockReturnValueOnce(
+        chain([{ ...baseUser, mfaEnabled: true, mfaSecret: encrypted }])
+      );
 
-      await expect(service.disableMfa('admin-1', '000000')).rejects.toBeInstanceOf(UnauthorizedException);
+      await expect(service.disableMfa('admin-1', '000000')).rejects.toBeInstanceOf(
+        UnauthorizedException
+      );
       expect(db.update).not.toHaveBeenCalled();
     });
 
     it('disables MFA and clears the stored secret given a correct code', async () => {
       const secret = totp.generateSecret();
       const encrypted = mfaEncryption.encrypt(secret);
-      db.select.mockReturnValueOnce(chain([{ ...baseUser, mfaEnabled: true, mfaSecret: encrypted }]));
+      db.select.mockReturnValueOnce(
+        chain([{ ...baseUser, mfaEnabled: true, mfaSecret: encrypted }])
+      );
       const setSpy = jest.fn(() => chain(undefined));
       db.update.mockReturnValueOnce({ set: setSpy });
 
@@ -231,13 +274,15 @@ describe('CentralAuthService — MFA', () => {
 
       expect(result).toEqual({ enabled: false });
       expect(setSpy).toHaveBeenCalledWith(
-        expect.objectContaining({ mfaEnabled: false, mfaSecret: null }),
+        expect.objectContaining({ mfaEnabled: false, mfaSecret: null })
       );
     });
 
     it('rejects disabling MFA on an account that does not have it enabled', async () => {
       db.select.mockReturnValueOnce(chain([{ ...baseUser, mfaEnabled: false, mfaSecret: null }]));
-      await expect(service.disableMfa('admin-1', '123456')).rejects.toBeInstanceOf(BadRequestException);
+      await expect(service.disableMfa('admin-1', '123456')).rejects.toBeInstanceOf(
+        BadRequestException
+      );
     });
   });
 });

@@ -21,7 +21,9 @@ describe('EntitlementController — POST /entitlements/webhooks/subscription', (
   });
 
   it('accepts the webhook and delegates verification to SubscriptionWebhookSignatureService with the raw body + headers, BEFORE returning success', async () => {
-    const result = await controller.webhook(fakeRequest, 'valid-sig', '1700000000', { event: 'subscription.updated' });
+    const result = await controller.webhook(fakeRequest, 'valid-sig', '1700000000', {
+      event: 'subscription.updated',
+    });
 
     expect(webhookSignature.verify).toHaveBeenCalledWith(rawBody, 'valid-sig', '1700000000');
     expect(result).toEqual({ received: true });
@@ -33,7 +35,7 @@ describe('EntitlementController — POST /entitlements/webhooks/subscription', (
     });
 
     await expect(
-      controller.webhook(fakeRequest, 'bad-sig', '1700000000', { event: 'subscription.updated' }),
+      controller.webhook(fakeRequest, 'bad-sig', '1700000000', { event: 'subscription.updated' })
     ).rejects.toBeInstanceOf(UnauthorizedException);
   });
 
@@ -43,18 +45,20 @@ describe('EntitlementController — POST /entitlements/webhooks/subscription', (
     });
 
     await expect(
-      controller.webhook(fakeRequest, undefined, '1700000000', { event: 'subscription.updated' }),
+      controller.webhook(fakeRequest, undefined, '1700000000', { event: 'subscription.updated' })
     ).rejects.toBeInstanceOf(UnauthorizedException);
     expect(webhookSignature.verify).toHaveBeenCalledWith(rawBody, undefined, '1700000000');
   });
 
   it('rejects (propagates 401) when the timestamp is stale (replay protection)', async () => {
     webhookSignature.verify.mockImplementation(() => {
-      throw new UnauthorizedException('Webhook timestamp outside allowed tolerance (possible replay)');
+      throw new UnauthorizedException(
+        'Webhook timestamp outside allowed tolerance (possible replay)'
+      );
     });
 
     await expect(
-      controller.webhook(fakeRequest, 'valid-sig', '1000000000', { event: 'subscription.updated' }),
+      controller.webhook(fakeRequest, 'valid-sig', '1000000000', { event: 'subscription.updated' })
     ).rejects.toBeInstanceOf(UnauthorizedException);
   });
 
@@ -64,7 +68,7 @@ describe('EntitlementController — POST /entitlements/webhooks/subscription', (
     });
 
     await expect(
-      controller.webhook(fakeRequest, 'valid-sig', '1700000000', { event: 'subscription.updated' }),
+      controller.webhook(fakeRequest, 'valid-sig', '1700000000', { event: 'subscription.updated' })
     ).rejects.toBeInstanceOf(ServiceUnavailableException);
   });
 });

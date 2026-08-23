@@ -28,11 +28,7 @@ export {
 } from './registry';
 
 // Validation
-export {
-  ModuleValidationError,
-  validateModuleConfig,
-  assertNoCycles,
-} from './validation';
+export { ModuleValidationError, validateModuleConfig, assertNoCycles } from './validation';
 
 // Enablement
 export {

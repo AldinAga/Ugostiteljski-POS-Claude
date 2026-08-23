@@ -10,7 +10,7 @@ constraint as `infrastructure/load-testing/README.md`, which this document
 follows the tone/honesty convention of). Do not read this as "chaos testing
 implemented" in the infrastructure sense (toxiproxy, `tc netem`, pod-kill
 automation) — read it as "the system's specific, documented resilience
-*claims* are proven true against real code, real HTTP, and real SQLite,
+_claims_ are proven true against real code, real HTTP, and real SQLite,
 within a single-process sandbox," plus a concrete plan for the rest.
 
 **Scope discipline:** this document does not re-explain the offline-POS
@@ -32,19 +32,19 @@ Prior to this session, only one load test existed
 (`infrastructure/load-testing/pos-critical-path.js`), and it is explicitly
 **not** a chaos/fault-injection test — it's a happy-path k6 script against a
 fully-healthy cloud-api (see that script's own `README.md`, "Known gaps"
-section: *"No chaos/fault-injection testing... this script is a functional
-load test only"*). This document and its accompanying tests close that gap
+section: _"No chaos/fault-injection testing... this script is a functional
+load test only"_). This document and its accompanying tests close that gap
 for the three claims that are actually load-bearing:
 
 1. **"Site Gateway keeps working when cloud-api is unreachable."** The real
    HTTP routes `apps/pos-web` calls (`POST /orders`, `POST /orders/:id/
-   items`, `POST /orders/:id/send-to-kitchen`, `POST /orders/:id/payments`
+items`, `POST /orders/:id/send-to-kitchen`, `POST /orders/:id/payments`
    — see `apps/site-gateway/src/components/orders/order-routes.ts`) must
    accept requests and durably persist them to local SQLite with zero
    dependency on cloud-api ever being reachable.
 2. **"The outbox drains on reconnect, and redelivery is idempotent."**
    `OutboxWorker` (`apps/site-gateway/src/components/outbox-worker.ts`)
-   retries failed deliveries with backoff; when a delivery fails *partway*
+   retries failed deliveries with backoff; when a delivery fails _partway_
    (timeout mid-request, connection reset, 5xx) and is retried, the
    business effect on the receiving end must be applied **exactly once**,
    never zero, never twice — this is the entire point of the
@@ -87,7 +87,7 @@ file): a request that **times out** (server never responds, forcing
 **real `ECONNRESET`** (`req.socket.destroy()`), and a request that gets a
 **real HTTP 500**. The fake server implements the same
 `X-Idempotency-Key`-keyed dedup boundary cloud-api's real `SyncService`
-implements, and counts how many times it *applied the effect* versus how
+implements, and counts how many times it _applied the effect_ versus how
 many raw HTTP attempts it received per key. Three scenarios: timeout →
 reset → success (single event), 500 → success plus a forced stray
 redelivery afterward (proving a redelivery of an already-processed row is
@@ -123,8 +123,8 @@ real Postgres) already has thorough "ingesting the same client id twice
 results in exactly one real effect" tests for all four offline event types
 (`order.created.offline`, `order.item_added.offline`,
 `order.sent_to_kitchen.offline`, `order.payment_recorded.offline`). The new
-Gateway-side tests in §2.1/§2.2 are what's new: proof that the *retry
-engine that decides when and how to redeliver* behaves correctly against
+Gateway-side tests in §2.1/§2.2 are what's new: proof that the _retry
+engine that decides when and how to redeliver_ behaves correctly against
 real flaky HTTP, not just proof that the receiving side's dedup logic is
 correct in isolation.
 
@@ -141,7 +141,7 @@ correct in isolation.
   within one process, not across a real network boundary.
 - `apps/cloud-api`'s real `SyncService.ingestEvent` is not invoked by
   either new test — the fake server in §2.2 re-implements its dedup
-  *contract* (same header, same semantics) to test the Gateway's retry
+  _contract_ (same header, same semantics) to test the Gateway's retry
   behavior in isolation, deliberately, so this doesn't require a live
   Postgres. §2.3's pre-existing `sync.service.spec.ts` is the real
   `SyncService` code, but against a mocked `db`/services, not real
@@ -227,9 +227,9 @@ tc qdisc del dev eth0 root netem
 ```
 
 **Pass/fail bar:** (a) zero order-create/add-item/send/payment requests
-to the *Gateway itself* fail or hang during the outage window (this is
+to the _Gateway itself_ fail or hang during the outage window (this is
 what §2.1 proves in-process; the real-environment version proves it holds
-under *actual* dropped packets, not a closed port); (b) once the toxic/
+under _actual_ dropped packets, not a closed port); (b) once the toxic/
 netem rule is removed, `outbox_pending_count` reaches 0 within
 `(pending_rows × pollIntervalMs)` plus one backoff cycle; (c) a direct
 Postgres query confirms exactly one row per client-generated id for every
@@ -310,10 +310,13 @@ the outbox resumes draining automatically with no manual intervention
   `db`, real dispatch logic) referenced throughout §2.3.
 
 **Note on `docs/runbooks/incident-cloud-api-outage.md`'s currency:** that
-runbook's §2 ("What still works... NOT functional locally") describes
-add-item/send-to-kitchen/payment as still cloud-direct — that was true when
-it was written (offline-order-creation slice 1 only) but the spec doc has
-since shipped slices 2 and 3 (offline add-item/send-to-kitchen/cash-payment
-— see that spec's §8). That runbook was not updated as part of this chaos-
-testing work (out of scope for this document) and is now stale on that
-specific point; flagged here rather than silently left inconsistent.
+runbook's §2 ("What still works... NOT functional locally") previously
+described add-item/send-to-kitchen/payment as still cloud-direct — true
+only through offline-order-creation slice 1. It has since been updated (in
+a separate documentation pass, not as part of this chaos-testing work) to
+reflect slices 2 and 3 (offline add-item/send-to-kitchen/cash-payment —
+see that spec's §8/§10): order create, add-item, send-to-kitchen, and cash
+payment are now all local-first, and only card/terminal payments,
+cash-shift open/close, and first-time catalog/location resolution remain
+genuinely cloud-direct. `docs/runbooks/incident-gateway-offline.md` §2 was
+corrected the same way in the same pass.

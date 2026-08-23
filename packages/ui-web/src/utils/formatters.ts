@@ -15,15 +15,8 @@ const DEFAULT_CURRENCY = 'EUR';
 /**
  * Format a number as currency
  */
-export function formatCurrency(
-  amount: number,
-  options: CurrencyFormatOptions = {}
-): string {
-  const {
-    locale = DEFAULT_LOCALE,
-    currency = DEFAULT_CURRENCY,
-    showSymbol = true,
-  } = options;
+export function formatCurrency(amount: number, options: CurrencyFormatOptions = {}): string {
+  const { locale = DEFAULT_LOCALE, currency = DEFAULT_CURRENCY, showSymbol = true } = options;
 
   const formatter = new Intl.NumberFormat(locale, {
     style: showSymbol ? 'currency' : 'decimal',
@@ -55,10 +48,7 @@ export interface DateFormatOptions {
 /**
  * Format a date
  */
-export function formatDate(
-  date: Date | string | number,
-  options: DateFormatOptions = {}
-): string {
+export function formatDate(date: Date | string | number, options: DateFormatOptions = {}): string {
   const { locale = DEFAULT_LOCALE, format = 'medium' } = options;
   const dateObj = new Date(date);
 
@@ -89,10 +79,7 @@ export function formatDate(
 /**
  * Format time with optional seconds
  */
-export function formatTime(
-  date: Date | string | number,
-  showSeconds = false
-): string {
+export function formatTime(date: Date | string | number, showSeconds = false): string {
   const dateObj = new Date(date);
   const options: Intl.DateTimeFormatOptions = {
     hour: '2-digit',
@@ -113,10 +100,7 @@ export interface NumberFormatOptions {
 /**
  * Format a number with thousand separators
  */
-export function formatNumber(
-  value: number,
-  options: NumberFormatOptions = {}
-): string {
+export function formatNumber(value: number, options: NumberFormatOptions = {}): string {
   const { locale = DEFAULT_LOCALE, decimals = 0 } = options;
 
   return new Intl.NumberFormat(locale, {
@@ -128,20 +112,14 @@ export function formatNumber(
 /**
  * Format a percentage
  */
-export function formatPercent(
-  value: number,
-  decimals = 0
-): string {
+export function formatPercent(value: number, decimals = 0): string {
   return `${formatNumber(value, { decimals })}%`;
 }
 
 /**
  * Format quantity with optional unit
  */
-export function formatQuantity(
-  quantity: number,
-  unit?: string
-): string {
+export function formatQuantity(quantity: number, unit?: string): string {
   const formatted = formatNumber(quantity, { decimals: quantity % 1 === 0 ? 0 : 2 });
   return unit ? `${formatted} ${unit}` : formatted;
 }

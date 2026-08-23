@@ -123,7 +123,10 @@ export class AuthManager {
     const tokens = await this.storage.get();
     if (!tokens) return null;
 
-    if (tokens.accessTokenExpiresAt && new Date(tokens.accessTokenExpiresAt).getTime() > Date.now() + 5000) {
+    if (
+      tokens.accessTokenExpiresAt &&
+      new Date(tokens.accessTokenExpiresAt).getTime() > Date.now() + 5000
+    ) {
       return tokens;
     }
 

@@ -14,7 +14,7 @@ import type { InvoiceType, TransactionType, PaymentType, FiscalComplianceMode } 
 export function registerFiscalRoutes(
   gateway: FastifyInstance,
   fiscalService: FiscalizationService,
-  logger: Logger,
+  logger: Logger
 ): void {
   gateway.post('/fiscal/invoices', async (request, reply) => {
     const body = request.body as {
@@ -22,7 +22,13 @@ export function registerFiscalRoutes(
       locationId?: string;
       orderId?: string;
       totalAmountMinor?: number;
-      items?: Array<{ name: string; taxLabel: string; totalAmountMinor: number; unitPriceMinor: number; quantity: number }>;
+      items?: Array<{
+        name: string;
+        taxLabel: string;
+        totalAmountMinor: number;
+        unitPriceMinor: number;
+        quantity: number;
+      }>;
       payments?: Array<{ amountMinor: number; paymentType: PaymentType }>;
       transactionType?: TransactionType;
       invoiceType?: InvoiceType;
@@ -44,8 +50,13 @@ export function registerFiscalRoutes(
         .send({ error: 'orderId, totalAmountMinor, items[] and payments[] are required' });
     }
 
-    if ((body.transactionType === 'Refund' || body.invoiceType === 'Copy') && !body.referentDocumentNumber) {
-      return reply.status(400).send({ error: 'referentDocumentNumber is required for Refund/Copy' });
+    if (
+      (body.transactionType === 'Refund' || body.invoiceType === 'Copy') &&
+      !body.referentDocumentNumber
+    ) {
+      return reply
+        .status(400)
+        .send({ error: 'referentDocumentNumber is required for Refund/Copy' });
     }
 
     try {
@@ -121,7 +132,9 @@ export function registerFiscalRoutes(
       body.fiscalComplianceMode !== undefined &&
       !['required', 'optional', 'disabled'].includes(body.fiscalComplianceMode)
     ) {
-      return reply.status(400).send({ error: 'fiscalComplianceMode must be one of required|optional|disabled' });
+      return reply
+        .status(400)
+        .send({ error: 'fiscalComplianceMode must be one of required|optional|disabled' });
     }
 
     const profile = fiscalService.upsertProfile({

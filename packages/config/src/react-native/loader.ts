@@ -1,6 +1,6 @@
-import type { ReactNativeEnv } from "../env.js";
-import { Schemas } from "../env.js";
-import { validateConfig, ConfigValidationError } from "../validation.js";
+import type { ReactNativeEnv } from '../env.js';
+import { Schemas } from '../env.js';
+import { validateConfig, ConfigValidationError } from '../validation.js';
 
 // ─── React Native Config Types ────────────────────────────────────────────────
 
@@ -37,13 +37,13 @@ export function loadConfig(options?: ReactNativeConfigOptions): ReactNativeEnv {
   const env = options?.env ?? process.env;
   const input = convertEnvToRecord(env);
 
-  const result = validateConfig(Schemas["react-native"], input, {
+  const result = validateConfig(Schemas['react-native'], input, {
     failFast: options?.failFast ?? true,
-    platform: "react-native",
+    platform: 'react-native',
   });
 
   if (!result.success || !result.data) {
-    throw new ConfigValidationError(result.errors, "react-native");
+    throw new ConfigValidationError(result.errors, 'react-native');
   }
 
   _config = result.data;
@@ -55,7 +55,7 @@ export function loadConfig(options?: ReactNativeConfigOptions): ReactNativeEnv {
  */
 export function getConfig(): ReactNativeEnv {
   if (!_config) {
-    throw new Error("Config not loaded. Call loadConfig() first.");
+    throw new Error('Config not loaded. Call loadConfig() first.');
   }
   return _config;
 }
@@ -69,9 +69,7 @@ export function clearConfig(): void {
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
-function convertEnvToRecord(
-  env: Record<string, string | undefined>
-): Record<string, unknown> {
+function convertEnvToRecord(env: Record<string, string | undefined>): Record<string, unknown> {
   const record: Record<string, unknown> = {};
 
   for (const [key, value] of Object.entries(env)) {
@@ -86,21 +84,18 @@ function convertEnvToRecord(
 // ─── Type Guards ──────────────────────────────────────────────────────────────
 
 export function isProduction(config: ReactNativeEnv): boolean {
-  return config.APP_ENV === "production";
+  return config.APP_ENV === 'production';
 }
 
 export function isDevelopment(config: ReactNativeEnv): boolean {
-  return config.APP_ENV === "development";
+  return config.APP_ENV === 'development';
 }
 
 export function isReleaseBuild(config: ReactNativeEnv): boolean {
-  return config.MOBILE_BUILD_VARIANT === "release";
+  return config.MOBILE_BUILD_VARIANT === 'release';
 }
 
-export function isFeatureEnabled(
-  config: ReactNativeEnv,
-  flag: keyof ReactNativeEnv
-): boolean {
+export function isFeatureEnabled(config: ReactNativeEnv, flag: keyof ReactNativeEnv): boolean {
   const value = config[flag];
-  return typeof value === "boolean" && value === true;
+  return typeof value === 'boolean' && value === true;
 }

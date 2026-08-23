@@ -23,7 +23,9 @@ describe('MetricsMiddleware', () => {
     res.emit('finish');
 
     const text = await metricsService.getMetricsText();
-    expect(text).toMatch(/http_request_duration_seconds_count\{method="GET",route="\/orders\/:id",status_code="200"\} 1/);
+    expect(text).toMatch(
+      /http_request_duration_seconds_count\{method="GET",route="\/orders\/:id",status_code="200"\} 1/
+    );
   });
 
   it('falls back to "unmatched" when no route matched (e.g. a 404)', async () => {
@@ -38,6 +40,8 @@ describe('MetricsMiddleware', () => {
     res.emit('finish');
 
     const text = await metricsService.getMetricsText();
-    expect(text).toMatch(/http_request_duration_seconds_count\{method="GET",route="unmatched",status_code="404"\} 1/);
+    expect(text).toMatch(
+      /http_request_duration_seconds_count\{method="GET",route="unmatched",status_code="404"\} 1/
+    );
   });
 });

@@ -1,4 +1,10 @@
-import { Injectable, CanActivate, ExecutionContext, ForbiddenException, Inject } from '@nestjs/common';
+import {
+  Injectable,
+  CanActivate,
+  ExecutionContext,
+  ForbiddenException,
+  Inject,
+} from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { and, eq, inArray } from 'drizzle-orm';
 import { getModule } from '@pos/module-registry';
@@ -73,7 +79,7 @@ import { MODULE_KEY } from './module.decorator';
 export class ModuleGuard implements CanActivate {
   constructor(
     private readonly reflector: Reflector,
-    @Inject('DRIZZLE_DB') private readonly db: any,
+    @Inject('DRIZZLE_DB') private readonly db: any
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
@@ -112,7 +118,7 @@ export class ModuleGuard implements CanActivate {
         throw new ForbiddenException(
           key === requiredModule
             ? `Module '${requiredModule}' is not entitled for this tenant`
-            : `Module '${requiredModule}' requires dependency '${key}', which is not entitled for this tenant`,
+            : `Module '${requiredModule}' requires dependency '${key}', which is not entitled for this tenant`
         );
       }
     }
@@ -129,14 +135,23 @@ export class ModuleGuard implements CanActivate {
    * no tenant context skip straight through, same fail-open-on-missing-context
    * behavior as the rest of this codebase's optional tiers.
    */
-  private async checkOverrides(requiredModule: ModuleKey, chain: ModuleKey[], request: any): Promise<void> {
+  private async checkOverrides(
+    requiredModule: ModuleKey,
+    chain: ModuleKey[],
+    request: any
+  ): Promise<void> {
     const tenantId: string | undefined = request.tenantId;
     if (!tenantId) return;
 
     const tenantRows = await this.db
       .select()
       .from(schema.tenantModuleSettings)
-      .where(and(eq(schema.tenantModuleSettings.tenantId, tenantId), inArray(schema.tenantModuleSettings.moduleKey, chain)));
+      .where(
+        and(
+          eq(schema.tenantModuleSettings.tenantId, tenantId),
+          inArray(schema.tenantModuleSettings.moduleKey, chain)
+        )
+      );
 
     const locationId: string | undefined = request.locationId ?? request.headers?.['x-location-id'];
     let locationRows: any[] = [];
@@ -144,24 +159,36 @@ export class ModuleGuard implements CanActivate {
       locationRows = await this.db
         .select()
         .from(schema.locationModuleSettings)
-        .where(and(eq(schema.locationModuleSettings.locationId, locationId), inArray(schema.locationModuleSettings.moduleKey, chain)));
+        .where(
+          and(
+            eq(schema.locationModuleSettings.locationId, locationId),
+            inArray(schema.locationModuleSettings.moduleKey, chain)
+          )
+        );
     }
 
     for (const key of chain) {
-      const label = key === requiredModule ? `Module '${requiredModule}'` : `Module '${requiredModule}''s dependency '${key}'`;
+      const label =
+        key === requiredModule
+          ? `Module '${requiredModule}'`
+          : `Module '${requiredModule}''s dependency '${key}'`;
 
       // Tier 5: CENTRAL TENANT OVERRIDE. `enabled: false` blocks outright;
       // `enabled: true` (or no row) means "not centrally blocked" — see the
       // class-level doc comment for why central override can only take
       // access away, never grant it.
-      const centralRow = tenantRows.find((r: any) => r.moduleKey === key && r.setByActorType === 'central_admin');
+      const centralRow = tenantRows.find(
+        (r: any) => r.moduleKey === key && r.setByActorType === 'central_admin'
+      );
       if (centralRow && centralRow.enabled === false) {
         throw new ForbiddenException(`${label} is disabled for this tenant by central override`);
       }
 
       // Tier 7: LOCAL TENANT DISABLE. The tenant's own admin voluntarily
       // turned this module off.
-      const tenantRow = tenantRows.find((r: any) => r.moduleKey === key && r.setByActorType === 'tenant_admin');
+      const tenantRow = tenantRows.find(
+        (r: any) => r.moduleKey === key && r.setByActorType === 'tenant_admin'
+      );
       if (tenantRow && tenantRow.enabled === false) {
         throw new ForbiddenException(`${label} is disabled for this tenant`);
       }
@@ -202,8 +229,11 @@ export class ModuleGuard implements CanActivate {
   }
 
   private isModuleEntitled(
-    payload: { module_entitlements?: Array<{ moduleId: string; entitled: boolean }>; features?: string[] },
-    key: ModuleKey,
+    payload: {
+      module_entitlements?: Array<{ moduleId: string; entitled: boolean }>;
+      features?: string[];
+    },
+    key: ModuleKey
   ): boolean {
     const detailed = payload.module_entitlements?.find((m) => m.moduleId === key);
     if (detailed) return detailed.entitled;

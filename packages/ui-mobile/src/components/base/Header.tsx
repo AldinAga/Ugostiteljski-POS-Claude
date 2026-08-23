@@ -67,19 +67,13 @@ export const Header: React.FC<HeaderProps> = ({
 
         <View style={{ flex: 1, alignItems: 'center' }}>
           {title && (
-            <Text
-              style={[theme.typography.h5, { color: theme.colors.text }]}
-              numberOfLines={1}
-            >
+            <Text style={[theme.typography.h5, { color: theme.colors.text }]} numberOfLines={1}>
               {title}
             </Text>
           )}
           {subtitle && (
             <Text
-              style={[
-                theme.typography.caption,
-                { color: theme.colors.textSecondary },
-              ]}
+              style={[theme.typography.caption, { color: theme.colors.textSecondary }]}
               numberOfLines={1}
             >
               {subtitle}
@@ -87,9 +81,7 @@ export const Header: React.FC<HeaderProps> = ({
           )}
         </View>
 
-        <View style={{ width: 48, alignItems: 'flex-end' }}>
-          {rightComponent}
-        </View>
+        <View style={{ width: 48, alignItems: 'flex-end' }}>{rightComponent}</View>
       </View>
     </SafeAreaView>
   );

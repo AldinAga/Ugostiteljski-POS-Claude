@@ -7,3 +7,24 @@ build
 coverage
 *.tsbuildinfo
 pnpm-lock.yaml
+
+# Caches
+.cache
+.parcel-cache
+.nyc_output
+
+# Generated code — regenerated from source, not hand-edited
+**/generated/
+
+# Test-run artifacts (Playwright). Gitignored, but Prettier's glob still walks
+# them, which turned the formatting gate red after any local test run.
+test-results
+playwright-report
+blob-report
+.playwright
+
+# Vendored third-party tooling. This is a local portable Postgres + pgAdmin
+# install (extracted from apps/cloud-api/pg-portable.zip) that is gitignored
+# but still visible to Prettier's glob walk. It contains ~2.7k vendored
+# .js/.json/.md files that must never be reformatted by this repo.
+apps/cloud-api/.pgportable/

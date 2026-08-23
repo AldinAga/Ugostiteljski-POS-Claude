@@ -25,21 +25,25 @@
  * lands — no front-end release required.
  */
 
-export type WsAuthMode = 'query' | 'message'
+export type WsAuthMode = 'query' | 'message';
 
 export const WS_AUTH_MODE: WsAuthMode =
-  (import.meta.env.VITE_WS_AUTH_MODE as WsAuthMode | undefined) === 'message' ? 'message' : 'query'
+  (import.meta.env.VITE_WS_AUTH_MODE as WsAuthMode | undefined) === 'message' ? 'message' : 'query';
 
 /**
  * Builds the WebSocket handshake URL. In `message` mode the token is NOT appended, so it
  * never reaches a proxy access log.
  */
-export function buildWsUrl(baseUrl: string, token: string | null, mode: WsAuthMode = WS_AUTH_MODE): string {
-  if (!token || mode === 'message') return baseUrl
-  return `${baseUrl}${baseUrl.includes('?') ? '&' : '?'}token=${encodeURIComponent(token)}`
+export function buildWsUrl(
+  baseUrl: string,
+  token: string | null,
+  mode: WsAuthMode = WS_AUTH_MODE
+): string {
+  if (!token || mode === 'message') return baseUrl;
+  return `${baseUrl}${baseUrl.includes('?') ? '&' : '?'}token=${encodeURIComponent(token)}`;
 }
 
 /** The post-connect auth frame. Must be the FIRST frame sent on the socket. */
 export function buildAuthMessage(token: string): string {
-  return JSON.stringify({ type: 'auth', payload: { token } })
+  return JSON.stringify({ type: 'auth', payload: { token } });
 }

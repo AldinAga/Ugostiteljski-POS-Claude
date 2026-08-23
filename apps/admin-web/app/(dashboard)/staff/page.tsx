@@ -151,7 +151,11 @@ function StaffView() {
 
       <div className="mb-4">
         <label className="flex items-center gap-2 text-sm text-gray-600 dark:text-gray-300">
-          <input type="checkbox" checked={activeOnly} onChange={(e) => setActiveOnly(e.target.checked)} />
+          <input
+            type="checkbox"
+            checked={activeOnly}
+            onChange={(e) => setActiveOnly(e.target.checked)}
+          />
           Prikaži samo aktivne
         </label>
       </div>
@@ -237,7 +241,10 @@ function StaffView() {
           {!editing && (
             <>
               <div className="flex flex-col">
-                <label htmlFor="employeeCode" className="mb-1 text-xs text-gray-500 dark:text-gray-400">
+                <label
+                  htmlFor="employeeCode"
+                  className="mb-1 text-xs text-gray-500 dark:text-gray-400"
+                >
                   Šifra zaposlenika
                 </label>
                 <input
@@ -287,7 +294,9 @@ function StaffView() {
             {employeesQuery.error instanceof Error ? `: ${employeesQuery.error.message}` : '.'}
           </p>
         ) : employees.length === 0 ? (
-          <p className="p-6 text-center text-gray-500">Nema zaposlenika. Dodajte prvog zaposlenika.</p>
+          <p className="p-6 text-center text-gray-500">
+            Nema zaposlenika. Dodajte prvog zaposlenika.
+          </p>
         ) : (
           <table className="min-w-full text-left text-sm">
             <caption className="sr-only">Popis zaposlenika</caption>
@@ -316,21 +325,29 @@ function StaffView() {
             <tbody>
               {employees.map((employee) => (
                 <tr key={employee.id} className="border-b border-gray-100 dark:border-gray-700">
-                  <td className="px-4 py-3 font-medium text-gray-900 dark:text-white">{fullName(employee)}</td>
+                  <td className="px-4 py-3 font-medium text-gray-900 dark:text-white">
+                    {fullName(employee)}
+                  </td>
                   <td className="px-4 py-3">{employee.employeeCode ?? '—'}</td>
                   <td className="px-4 py-3">{employee.email ?? '—'}</td>
                   <td className="px-4 py-3">{employee.phone ?? '—'}</td>
                   <td className="px-4 py-3">{employee.isActive ? 'Aktivan' : 'Neaktivan'}</td>
                   <td className="px-4 py-3">
                     <div className="flex justify-end gap-3">
-                      <button type="button" className="text-primary-600 hover:underline" onClick={() => openEdit(employee)}>
+                      <button
+                        type="button"
+                        className="text-primary-600 hover:underline"
+                        onClick={() => openEdit(employee)}
+                      >
                         Uredi
                       </button>
                       {canManageRoles && (
                         <button
                           type="button"
                           className="text-primary-600 hover:underline"
-                          onClick={() => setRolesFor(rolesFor?.id === employee.id ? null : employee)}
+                          onClick={() =>
+                            setRolesFor(rolesFor?.id === employee.id ? null : employee)
+                          }
                           aria-expanded={rolesFor?.id === employee.id}
                         >
                           Uloge
@@ -352,7 +369,9 @@ function StaffView() {
         )}
       </div>
 
-      {canManageRoles && rolesFor && <EmployeeRolesPanel employee={rolesFor} onClose={() => setRolesFor(null)} />}
+      {canManageRoles && rolesFor && (
+        <EmployeeRolesPanel employee={rolesFor} onClose={() => setRolesFor(null)} />
+      )}
     </div>
   );
 }
@@ -389,10 +408,20 @@ function EmployeeRolesPanel({ employee, onClose }: { employee: Employee; onClose
   }
 
   return (
-    <section className="mt-6 rounded-lg bg-white p-6 shadow dark:bg-gray-800" aria-label={`Uloge — ${fullName(employee)}`}>
+    <section
+      className="mt-6 rounded-lg bg-white p-6 shadow dark:bg-gray-800"
+      aria-label={`Uloge — ${fullName(employee)}`}
+    >
       <div className="mb-4 flex items-center justify-between">
-        <h2 className="font-semibold text-gray-900 dark:text-white">Uloge — {fullName(employee)}</h2>
-        <button type="button" onClick={onClose} className="text-sm text-gray-500 hover:underline" aria-label="Zatvori uloge">
+        <h2 className="font-semibold text-gray-900 dark:text-white">
+          Uloge — {fullName(employee)}
+        </h2>
+        <button
+          type="button"
+          onClick={onClose}
+          className="text-sm text-gray-500 hover:underline"
+          aria-label="Zatvori uloge"
+        >
           Zatvori
         </button>
       </div>
@@ -427,7 +456,9 @@ function EmployeeRolesPanel({ employee, onClose }: { employee: Employee; onClose
                   type="button"
                   onClick={() => onToggle(role.id, isAssigned)}
                   className={`rounded border px-3 py-1.5 text-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 ${
-                    isAssigned ? 'border-red-300 text-red-600' : 'border-gray-300 text-primary-600 dark:border-gray-600'
+                    isAssigned
+                      ? 'border-red-300 text-red-600'
+                      : 'border-gray-300 text-primary-600 dark:border-gray-600'
                   }`}
                 >
                   {isAssigned ? 'Ukloni' : 'Dodijeli'}

@@ -23,7 +23,9 @@ vi.mock('@/api/client', () => ({
 }));
 
 vi.mock('next/link', () => ({
-  default: ({ href, children }: { href: string; children: ReactNode }) => <a href={href}>{children}</a>,
+  default: ({ href, children }: { href: string; children: ReactNode }) => (
+    <a href={href}>{children}</a>
+  ),
 }));
 
 import TenantsPage from '../page';
@@ -51,7 +53,7 @@ function renderPage() {
   return render(
     <QueryClientProvider client={client}>
       <TenantsPage />
-    </QueryClientProvider>,
+    </QueryClientProvider>
   );
 }
 
@@ -63,8 +65,9 @@ function lastParams() {
 describe('TenantsPage pagination', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mockListTenants.mockImplementation((_q: string | undefined, params: { page: number; pageSize: number }) =>
-      Promise.resolve(tenantPage(params.page, params.pageSize)),
+    mockListTenants.mockImplementation(
+      (_q: string | undefined, params: { page: number; pageSize: number }) =>
+        Promise.resolve(tenantPage(params.page, params.pageSize))
     );
   });
 

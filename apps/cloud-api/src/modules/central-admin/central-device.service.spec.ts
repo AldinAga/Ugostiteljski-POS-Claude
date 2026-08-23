@@ -53,7 +53,12 @@ describe('CentralDeviceService', () => {
     });
 
     it('maps a revoked device to REVOKED status and skips the location join when locationId is null', async () => {
-      const revoked = { ...deviceRow, locationId: null, status: 'revoked', revokedAt: new Date('2026-07-02T10:00:00Z') };
+      const revoked = {
+        ...deviceRow,
+        locationId: null,
+        status: 'revoked',
+        revokedAt: new Date('2026-07-02T10:00:00Z'),
+      };
       db.select
         .mockReturnValueOnce(chain([revoked]))
         .mockReturnValueOnce(chain([{ value: 1 }]))

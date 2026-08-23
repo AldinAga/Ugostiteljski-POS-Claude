@@ -50,7 +50,7 @@ export class CentralAuthService {
     private readonly jwtService: JwtService,
     private readonly passwordHasher: PasswordHasherService,
     private readonly mfaEncryption: MfaEncryptionService,
-    private readonly totp: CentralAuthTotpService,
+    private readonly totp: CentralAuthTotpService
   ) {}
 
   async login(email: string, password: string): Promise<CentralLoginResult> {
@@ -66,8 +66,11 @@ export class CentralAuthService {
 
     if (user.mfaEnabled) {
       const pendingToken = this.jwtService.sign(
-        { centralAdminId: user.id, scope: 'central_admin_mfa_pending' } satisfies CentralAdminMfaPendingTokenPayload,
-        { expiresIn: MFA_PENDING_TTL_SECONDS },
+        {
+          centralAdminId: user.id,
+          scope: 'central_admin_mfa_pending',
+        } satisfies CentralAdminMfaPendingTokenPayload,
+        { expiresIn: MFA_PENDING_TTL_SECONDS }
       );
       return { mfaRequired: true, pendingToken, expiresIn: MFA_PENDING_TTL_SECONDS };
     }
@@ -80,7 +83,10 @@ export class CentralAuthService {
    * real access token. Rejects tokens that aren't the pending-MFA scope, so
    * a real access token (or a tampered one) can't be replayed here either.
    */
-  async verifyMfaLogin(pendingToken: string, code: string): Promise<{ token: string; expiresIn: number }> {
+  async verifyMfaLogin(
+    pendingToken: string,
+    code: string
+  ): Promise<{ token: string; expiresIn: number }> {
     const decoded = this.verifyPendingToken(pendingToken);
     if (!decoded) {
       throw new UnauthorizedException('Invalid or expired MFA session');
@@ -114,7 +120,10 @@ export class CentralAuthService {
    * owner has no visible sign anything changed until their authenticator app
    * stops working. This mirrors disableMfa's existing code requirement.
    */
-  async setupMfa(centralAdminId: string, currentCode?: string): Promise<{ secret: string; otpauthUri: string }> {
+  async setupMfa(
+    centralAdminId: string,
+    currentCode?: string
+  ): Promise<{ secret: string; otpauthUri: string }> {
     const user = await this.findUserById(centralAdminId);
     if (!user) {
       throw new UnauthorizedException('Unknown central admin account');
@@ -122,7 +131,9 @@ export class CentralAuthService {
 
     if (user.mfaEnabled) {
       if (!currentCode || !user.mfaSecret) {
-        throw new UnauthorizedException('Current MFA code is required to replace an active MFA secret');
+        throw new UnauthorizedException(
+          'Current MFA code is required to replace an active MFA secret'
+        );
       }
       const existingSecret = this.mfaEncryption.decrypt(user.mfaSecret);
       if (!this.totp.verify(currentCode, existingSecret)) {
@@ -211,7 +222,7 @@ export class CentralAuthService {
     const expiresIn = Number(process.env.CENTRAL_JWT_TTL_SECONDS ?? DEFAULT_ACCESS_TTL_SECONDS);
     const token = this.jwtService.sign(
       { centralAdminId, scope: 'central_admin' } satisfies CentralAdminTokenPayload,
-      { expiresIn },
+      { expiresIn }
     );
     return { token, expiresIn };
   }

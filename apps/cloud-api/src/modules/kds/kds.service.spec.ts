@@ -83,9 +83,13 @@ function makeDb(overrides: Partial<any> = {}) {
         return chain;
       }),
     })),
-    insert: jest.fn(() => ({ values: jest.fn(() => ({ returning: jest.fn().mockResolvedValue([]) })) })),
+    insert: jest.fn(() => ({
+      values: jest.fn(() => ({ returning: jest.fn().mockResolvedValue([]) })),
+    })),
     update: jest.fn(() => ({
-      set: jest.fn(() => ({ where: jest.fn(() => ({ returning: jest.fn().mockResolvedValue([]) })) })),
+      set: jest.fn(() => ({
+        where: jest.fn(() => ({ returning: jest.fn().mockResolvedValue([]) })),
+      })),
     })),
     transaction: jest.fn(),
     query: {
@@ -116,10 +120,17 @@ describe('KdsService', () => {
     it('kreira stanicu uz validaciju lokacije', async () => {
       const row = makeStationRow();
       db = makeDb();
-      db.insert.mockReturnValue({ values: jest.fn(() => ({ returning: jest.fn().mockResolvedValue([row]) })) });
+      db.insert.mockReturnValue({
+        values: jest.fn(() => ({ returning: jest.fn().mockResolvedValue([row]) })),
+      });
       service = new KdsService(db);
 
-      const created = await service.createStation({ tenantId: 't1', locationId: 'loc-1', code: 'Kitchen', name: 'Kuhinja' });
+      const created = await service.createStation({
+        tenantId: 't1',
+        locationId: 'loc-1',
+        code: 'Kitchen',
+        name: 'Kuhinja',
+      });
       expect(created).toEqual(row);
       expect(db.query.locations.findFirst).toHaveBeenCalled();
     });
@@ -129,7 +140,7 @@ describe('KdsService', () => {
       db.query.locations.findFirst.mockResolvedValue(undefined);
       service = new KdsService(db);
       await expect(
-        service.createStation({ tenantId: 't1', locationId: 'loc-outside', code: 'X', name: 'X' }),
+        service.createStation({ tenantId: 't1', locationId: 'loc-outside', code: 'X', name: 'X' })
       ).rejects.toBeInstanceOf(BadRequestException);
     });
 
@@ -140,7 +151,12 @@ describe('KdsService', () => {
       });
       service = new KdsService(db);
       await expect(
-        service.createStation({ tenantId: 't1', locationId: 'loc-1', code: 'Kitchen', name: 'Kuhinja' }),
+        service.createStation({
+          tenantId: 't1',
+          locationId: 'loc-1',
+          code: 'Kitchen',
+          name: 'Kuhinja',
+        })
       ).rejects.toBeInstanceOf(ConflictException);
     });
   });
@@ -165,7 +181,9 @@ describe('KdsService', () => {
       const row = makeStationRow({ name: 'Nova kuhinja' });
       db = makeDb({ selectRows: (table: any) => (table === schema.kitchenStations ? [row] : []) });
       db.update.mockReturnValue({
-        set: jest.fn(() => ({ where: jest.fn(() => ({ returning: jest.fn().mockResolvedValue([row]) })) })),
+        set: jest.fn(() => ({
+          where: jest.fn(() => ({ returning: jest.fn().mockResolvedValue([row]) })),
+        })),
       });
       service = new KdsService(db);
 
@@ -176,7 +194,9 @@ describe('KdsService', () => {
     it('baca NotFoundException za nepoznatu stanicu', async () => {
       db = makeDb({ selectRows: () => [] });
       service = new KdsService(db);
-      await expect(service.updateStation('nema', { name: 'X' })).rejects.toBeInstanceOf(NotFoundException);
+      await expect(service.updateStation('nema', { name: 'X' })).rejects.toBeInstanceOf(
+        NotFoundException
+      );
     });
   });
 
@@ -185,9 +205,9 @@ describe('KdsService', () => {
       const row = makeStationRow({ locationId: 'other-loc' });
       db = makeDb({ selectRows: (table: any) => (table === schema.kitchenStations ? [row] : []) });
       service = new KdsService(db);
-      await expect(service.getBoard({ locationId: 'loc-1', stationId: 'station-1' })).rejects.toBeInstanceOf(
-        BadRequestException,
-      );
+      await expect(
+        service.getBoard({ locationId: 'loc-1', stationId: 'station-1' })
+      ).rejects.toBeInstanceOf(BadRequestException);
     });
 
     it('vraca samo narudžbe sa aktivnim stavkama na stanici (čita ProductionTicket/Item, ne order_items)', async () => {
@@ -234,7 +254,11 @@ describe('KdsService', () => {
       });
       service = new KdsService(db);
 
-      const board = await service.getBoard({ locationId: 'loc-1', stationId: 'station-1', tenantId: 't1' });
+      const board = await service.getBoard({
+        locationId: 'loc-1',
+        stationId: 'station-1',
+        tenantId: 't1',
+      });
       expect(board.station.code).toBe('Kitchen');
       expect(board.orders).toHaveLength(1);
       expect(board.orders[0].orderId).toBe('order-1');
@@ -249,13 +273,26 @@ describe('KdsService', () => {
       const station = makeStationRow();
       const order = makeOrderRow();
       const ticket = {
-        id: 'ticket-1', tenantId: 't1', locationId: 'loc-1', stationId: 'station-1',
-        sourceOrderId: 'order-1', sourceOrderNumber: 3, status: 'ready', sentAt: new Date(),
+        id: 'ticket-1',
+        tenantId: 't1',
+        locationId: 'loc-1',
+        stationId: 'station-1',
+        sourceOrderId: 'order-1',
+        sourceOrderNumber: 3,
+        status: 'ready',
+        sentAt: new Date(),
       };
       const readyItem = {
-        id: 'ti-1', productionTicketId: 'ticket-1', sourceOrderItemId: 'item-1',
-        nameSnapshot: 'Pasta', quantitySnapshot: 1, modifierSnapshot: [], courseSnapshot: 1,
-        displayOrderSnapshot: 1, status: 'ready', queuedAt: new Date(),
+        id: 'ti-1',
+        productionTicketId: 'ticket-1',
+        sourceOrderItemId: 'item-1',
+        nameSnapshot: 'Pasta',
+        quantitySnapshot: 1,
+        modifierSnapshot: [],
+        courseSnapshot: 1,
+        displayOrderSnapshot: 1,
+        status: 'ready',
+        queuedAt: new Date(),
       };
       db = makeDb({
         selectRows: (t: any) => {
@@ -268,7 +305,11 @@ describe('KdsService', () => {
       });
       service = new KdsService(db);
 
-      const board = await service.getBoard({ locationId: 'loc-1', stationId: 'station-1', tenantId: 't1' });
+      const board = await service.getBoard({
+        locationId: 'loc-1',
+        stationId: 'station-1',
+        tenantId: 't1',
+      });
       expect(board.orders).toHaveLength(0);
     });
   });
@@ -310,7 +351,9 @@ describe('KdsService', () => {
           }),
         })),
         update: jest.fn(() => ({
-          set: jest.fn(() => ({ where: jest.fn(() => ({ returning: jest.fn().mockResolvedValue([{ id: 'order-1' }]) })) })),
+          set: jest.fn(() => ({
+            where: jest.fn(() => ({ returning: jest.fn().mockResolvedValue([{ id: 'order-1' }]) })),
+          })),
         })),
         insert: jest.fn(() => ({ values: jest.fn().mockResolvedValue(undefined) })),
       };
@@ -337,9 +380,9 @@ describe('KdsService', () => {
       db = makeDb();
       db.transaction.mockImplementation(async (cb: any) => cb(tx));
       service = new KdsService(db);
-      await expect(service.bumpItem('item-1', { orderId: 'order-1', toStatus: 'preparing' })).rejects.toBeInstanceOf(
-        BadRequestException,
-      );
+      await expect(
+        service.bumpItem('item-1', { orderId: 'order-1', toStatus: 'preparing' })
+      ).rejects.toBeInstanceOf(BadRequestException);
     });
 
     it('odbija bump na zatvorenoj narudžbi', async () => {
@@ -347,9 +390,9 @@ describe('KdsService', () => {
       db = makeDb();
       db.transaction.mockImplementation(async (cb: any) => cb(tx));
       service = new KdsService(db);
-      await expect(service.bumpItem('item-1', { orderId: 'order-1', toStatus: 'ready' })).rejects.toBeInstanceOf(
-        BadRequestException,
-      );
+      await expect(
+        service.bumpItem('item-1', { orderId: 'order-1', toStatus: 'ready' })
+      ).rejects.toBeInstanceOf(BadRequestException);
     });
 
     it('baca ConflictException kada je narudžba zastarela (expectedRevision)', async () => {
@@ -358,7 +401,7 @@ describe('KdsService', () => {
       db.transaction.mockImplementation(async (cb: any) => cb(tx));
       service = new KdsService(db);
       await expect(
-        service.bumpItem('item-1', { orderId: 'order-1', toStatus: 'ready', expectedRevision: 4 }),
+        service.bumpItem('item-1', { orderId: 'order-1', toStatus: 'ready', expectedRevision: 4 })
       ).rejects.toBeInstanceOf(ConflictException);
     });
 
@@ -367,9 +410,9 @@ describe('KdsService', () => {
       db = makeDb();
       db.transaction.mockImplementation(async (cb: any) => cb(tx));
       service = new KdsService(db);
-      await expect(service.bumpItem('item-1', { orderId: 'order-1', toStatus: 'ready' }, 't1')).rejects.toBeInstanceOf(
-        NotFoundException,
-      );
+      await expect(
+        service.bumpItem('item-1', { orderId: 'order-1', toStatus: 'ready' }, 't1')
+      ).rejects.toBeInstanceOf(NotFoundException);
     });
 
     it('baca NotFoundException kada stavka ne postoji (nema ProductionTicketItem za nju)', async () => {
@@ -383,9 +426,9 @@ describe('KdsService', () => {
       db = makeDb();
       db.transaction.mockImplementation(async (cb: any) => cb(tx));
       service = new KdsService(db);
-      await expect(service.bumpItem('item-missing', { orderId: 'order-1', toStatus: 'ready' })).rejects.toBeInstanceOf(
-        NotFoundException,
-      );
+      await expect(
+        service.bumpItem('item-missing', { orderId: 'order-1', toStatus: 'ready' })
+      ).rejects.toBeInstanceOf(NotFoundException);
     });
 
     it('idempotentno: stavka već u ciljnom statusu → ništa se ne menja', async () => {
@@ -404,14 +447,16 @@ describe('KdsService', () => {
       const tx = makeTx('queued');
       // bumpRevision: update(...).set(...).where(...).returning() → prazno
       tx.update = jest.fn(() => ({
-        set: jest.fn(() => ({ where: jest.fn(() => ({ returning: jest.fn().mockResolvedValue([]) })) })),
+        set: jest.fn(() => ({
+          where: jest.fn(() => ({ returning: jest.fn().mockResolvedValue([]) })),
+        })),
       }));
       db = makeDb();
       db.transaction.mockImplementation(async (cb: any) => cb(tx));
       service = new KdsService(db);
 
       await expect(
-        service.bumpItem('item-1', { orderId: 'order-1', toStatus: 'ready', expectedRevision: 1 }),
+        service.bumpItem('item-1', { orderId: 'order-1', toStatus: 'ready', expectedRevision: 1 })
       ).rejects.toBeInstanceOf(ConflictException);
     });
   });
@@ -421,13 +466,26 @@ describe('KdsService', () => {
       const order = makeOrderRow();
       const sentAt = new Date(Date.now() - elapsedMinutesAgo * 60 * 1000);
       const ticket = {
-        id: 'ticket-1', tenantId: 't1', locationId: 'loc-1', stationId: 'station-1',
-        sourceOrderId: 'order-1', sourceOrderNumber: 3, status: 'queued', sentAt,
+        id: 'ticket-1',
+        tenantId: 't1',
+        locationId: 'loc-1',
+        stationId: 'station-1',
+        sourceOrderId: 'order-1',
+        sourceOrderNumber: 3,
+        status: 'queued',
+        sentAt,
       };
       const item = {
-        id: 'ti-1', productionTicketId: 'ticket-1', sourceOrderItemId: 'item-1',
-        nameSnapshot: 'Pica', quantitySnapshot: 1, modifierSnapshot: [], courseSnapshot: 1,
-        displayOrderSnapshot: 1, status: 'queued', queuedAt: sentAt,
+        id: 'ti-1',
+        productionTicketId: 'ticket-1',
+        sourceOrderItemId: 'item-1',
+        nameSnapshot: 'Pica',
+        quantitySnapshot: 1,
+        modifierSnapshot: [],
+        courseSnapshot: 1,
+        displayOrderSnapshot: 1,
+        status: 'queued',
+        queuedAt: sentAt,
       };
       return makeDb({
         selectRows: (t: any) => {
@@ -444,45 +502,78 @@ describe('KdsService', () => {
       const station = makeStationRow({ settings: {} });
       db = makeSlaBoard(station, 5); // 5 min < 10 min warning
       service = new KdsService(db);
-      let board = await service.getBoard({ locationId: 'loc-1', stationId: 'station-1', tenantId: 't1' });
+      let board = await service.getBoard({
+        locationId: 'loc-1',
+        stationId: 'station-1',
+        tenantId: 't1',
+      });
       expect(board.orders[0].items[0].slaState).toBe('ok');
       expect(board.station.slaWarningSeconds).toBe(600);
       expect(board.station.slaCriticalSeconds).toBe(900);
 
       db = makeSlaBoard(station, 11); // 11 min >= 10 min warning, < 15 min critical
       service = new KdsService(db);
-      board = await service.getBoard({ locationId: 'loc-1', stationId: 'station-1', tenantId: 't1' });
+      board = await service.getBoard({
+        locationId: 'loc-1',
+        stationId: 'station-1',
+        tenantId: 't1',
+      });
       expect(board.orders[0].items[0].slaState).toBe('warning');
       expect(board.orders[0].slaState).toBe('warning');
 
       db = makeSlaBoard(station, 16); // 16 min >= 15 min critical
       service = new KdsService(db);
-      board = await service.getBoard({ locationId: 'loc-1', stationId: 'station-1', tenantId: 't1' });
+      board = await service.getBoard({
+        locationId: 'loc-1',
+        stationId: 'station-1',
+        tenantId: 't1',
+      });
       expect(board.orders[0].items[0].slaState).toBe('critical');
       expect(board.orders[0].slaState).toBe('critical');
     });
 
     it('poštuje per-station override iz kitchenStations.settings', async () => {
-      const station = makeStationRow({ settings: { slaWarningSeconds: 60, slaCriticalSeconds: 120 } });
+      const station = makeStationRow({
+        settings: { slaWarningSeconds: 60, slaCriticalSeconds: 120 },
+      });
       db = makeSlaBoard(station, 3); // 180s >= 120s critical override
       service = new KdsService(db);
-      const board = await service.getBoard({ locationId: 'loc-1', stationId: 'station-1', tenantId: 't1' });
+      const board = await service.getBoard({
+        locationId: 'loc-1',
+        stationId: 'station-1',
+        tenantId: 't1',
+      });
       expect(board.station).toMatchObject({ slaWarningSeconds: 60, slaCriticalSeconds: 120 });
       expect(board.orders[0].items[0].slaState).toBe('critical');
     });
 
     it('boundary: elapsed tačno na pragu se već tretira kao dostignut (>=)', async () => {
-      const station = makeStationRow({ settings: { slaWarningSeconds: 100, slaCriticalSeconds: 200 } });
+      const station = makeStationRow({
+        settings: { slaWarningSeconds: 100, slaCriticalSeconds: 200 },
+      });
       const order = makeOrderRow();
       const sentAt = new Date(Date.now() - 100 * 1000); // exactly at warning threshold
       const ticket = {
-        id: 'ticket-1', tenantId: 't1', locationId: 'loc-1', stationId: 'station-1',
-        sourceOrderId: 'order-1', sourceOrderNumber: 3, status: 'queued', sentAt,
+        id: 'ticket-1',
+        tenantId: 't1',
+        locationId: 'loc-1',
+        stationId: 'station-1',
+        sourceOrderId: 'order-1',
+        sourceOrderNumber: 3,
+        status: 'queued',
+        sentAt,
       };
       const item = {
-        id: 'ti-1', productionTicketId: 'ticket-1', sourceOrderItemId: 'item-1',
-        nameSnapshot: 'Pica', quantitySnapshot: 1, modifierSnapshot: [], courseSnapshot: 1,
-        displayOrderSnapshot: 1, status: 'queued', queuedAt: sentAt,
+        id: 'ti-1',
+        productionTicketId: 'ticket-1',
+        sourceOrderItemId: 'item-1',
+        nameSnapshot: 'Pica',
+        quantitySnapshot: 1,
+        modifierSnapshot: [],
+        courseSnapshot: 1,
+        displayOrderSnapshot: 1,
+        status: 'queued',
+        queuedAt: sentAt,
       };
       db = makeDb({
         selectRows: (t: any) => {
@@ -494,23 +585,45 @@ describe('KdsService', () => {
         },
       });
       service = new KdsService(db);
-      const board = await service.getBoard({ locationId: 'loc-1', stationId: 'station-1', tenantId: 't1' });
+      const board = await service.getBoard({
+        locationId: 'loc-1',
+        stationId: 'station-1',
+        tenantId: 't1',
+      });
       expect(board.orders[0].items[0].slaState).toBe('warning');
     });
   });
 
   describe('kds.ticket_critical notification producer (Phase 6 §24)', () => {
-    function makeSlaBoardDb(station: Row, elapsedMinutesAgo: number, itemOverrides: Partial<any> = {}) {
+    function makeSlaBoardDb(
+      station: Row,
+      elapsedMinutesAgo: number,
+      itemOverrides: Partial<any> = {}
+    ) {
       const order = makeOrderRow();
       const sentAt = new Date(Date.now() - elapsedMinutesAgo * 60 * 1000);
       const ticket = {
-        id: 'ticket-1', tenantId: 't1', locationId: 'loc-1', stationId: 'station-1',
-        sourceOrderId: 'order-1', sourceOrderNumber: 3, status: 'queued', sentAt,
+        id: 'ticket-1',
+        tenantId: 't1',
+        locationId: 'loc-1',
+        stationId: 'station-1',
+        sourceOrderId: 'order-1',
+        sourceOrderNumber: 3,
+        status: 'queued',
+        sentAt,
       };
       const item = {
-        id: 'ti-1', productionTicketId: 'ticket-1', sourceOrderItemId: 'item-1',
-        nameSnapshot: 'Pica', quantitySnapshot: 1, modifierSnapshot: [], courseSnapshot: 1,
-        displayOrderSnapshot: 1, status: 'queued', queuedAt: sentAt, ...itemOverrides,
+        id: 'ti-1',
+        productionTicketId: 'ticket-1',
+        sourceOrderItemId: 'item-1',
+        nameSnapshot: 'Pica',
+        quantitySnapshot: 1,
+        modifierSnapshot: [],
+        courseSnapshot: 1,
+        displayOrderSnapshot: 1,
+        status: 'queued',
+        queuedAt: sentAt,
+        ...itemOverrides,
       };
       return makeDb({
         selectRows: (t: any) => {
@@ -529,7 +642,11 @@ describe('KdsService', () => {
       db = makeSlaBoardDb(station, 16); // >= 15min default critical threshold
       service = new KdsService(db, undefined, notifications as any);
 
-      const board = await service.getBoard({ locationId: 'loc-1', stationId: 'station-1', tenantId: 't1' });
+      const board = await service.getBoard({
+        locationId: 'loc-1',
+        stationId: 'station-1',
+        tenantId: 't1',
+      });
       expect(board.orders[0].items[0].slaState).toBe('critical');
 
       expect(notifications.raiseEvent).toHaveBeenCalledTimes(1);
@@ -539,8 +656,12 @@ describe('KdsService', () => {
           eventType: 'kds.ticket_critical',
           dedupKey: 'kds.ticket_critical:item-1',
           locationId: 'loc-1',
-          payload: expect.objectContaining({ orderId: 'order-1', itemId: 'item-1', stationCode: 'Kitchen' }),
-        }),
+          payload: expect.objectContaining({
+            orderId: 'order-1',
+            itemId: 'item-1',
+            stationCode: 'Kitchen',
+          }),
+        })
       );
     });
 
@@ -554,7 +675,7 @@ describe('KdsService', () => {
       expect(notifications.raiseEvent).not.toHaveBeenCalled();
     });
 
-    it('getBoard called repeatedly while an item stays critical keeps calling raiseEvent (relies on the notification engine\'s own cooldown/dedup, proven in notifications.service.spec.ts, to collapse repeats)', async () => {
+    it("getBoard called repeatedly while an item stays critical keeps calling raiseEvent (relies on the notification engine's own cooldown/dedup, proven in notifications.service.spec.ts, to collapse repeats)", async () => {
       const notifications = { raiseEvent: jest.fn().mockResolvedValue({}) };
       const station = makeStationRow({ settings: {} });
       db = makeSlaBoardDb(station, 20);
@@ -583,28 +704,43 @@ describe('KdsService', () => {
       const order = makeOrderRow();
       const staleQueuedAt = new Date(Date.now() - 20 * 60 * 1000); // 20min ago, well past critical
       const ticketItemRow: Row = {
-        id: 'ti-1', productionTicketId: 'ticket-1', sourceOrderItemId: 'item-1',
-        status: 'preparing', version: 1, queuedAt: staleQueuedAt,
+        id: 'ti-1',
+        productionTicketId: 'ticket-1',
+        sourceOrderItemId: 'item-1',
+        status: 'preparing',
+        version: 1,
+        queuedAt: staleQueuedAt,
       };
       const ticketRow: Row = {
-        id: 'ticket-1', sourceOrderId: 'order-1', stationId: 'station-1',
-        status: 'preparing', version: 1, firstStartedAt: new Date(), sentAt: staleQueuedAt,
+        id: 'ticket-1',
+        sourceOrderId: 'order-1',
+        stationId: 'station-1',
+        status: 'preparing',
+        version: 1,
+        firstStartedAt: new Date(),
+        sentAt: staleQueuedAt,
       };
       const station = makeStationRow({ settings: {} });
       const tx: any = {
         select: jest.fn(() => ({
           from: jest.fn((table: any) => {
             const rows =
-              table === schema.orders ? [order]
-              : table === schema.productionTicketItems ? [ticketItemRow]
-              : table === schema.productionTickets ? [ticketRow]
-              : table === schema.kitchenStations ? [station]
-              : [];
+              table === schema.orders
+                ? [order]
+                : table === schema.productionTicketItems
+                  ? [ticketItemRow]
+                  : table === schema.productionTickets
+                    ? [ticketRow]
+                    : table === schema.kitchenStations
+                      ? [station]
+                      : [];
             return { where: jest.fn(() => q(rows)), limit: jest.fn(() => q(rows)) };
           }),
         })),
         update: jest.fn(() => ({
-          set: jest.fn(() => ({ where: jest.fn(() => ({ returning: jest.fn().mockResolvedValue([{ id: 'order-1' }]) })) })),
+          set: jest.fn(() => ({
+            where: jest.fn(() => ({ returning: jest.fn().mockResolvedValue([{ id: 'order-1' }]) })),
+          })),
         })),
         insert: jest.fn(() => ({ values: jest.fn().mockResolvedValue(undefined) })),
       };
@@ -623,7 +759,7 @@ describe('KdsService', () => {
           eventType: 'kds.ticket_critical',
           dedupKey: 'kds.ticket_critical:item-1',
           recovered: true,
-        }),
+        })
       );
     });
 
@@ -632,28 +768,43 @@ describe('KdsService', () => {
       const order = makeOrderRow();
       const freshQueuedAt = new Date(); // just queued, nowhere near critical
       const ticketItemRow: Row = {
-        id: 'ti-1', productionTicketId: 'ticket-1', sourceOrderItemId: 'item-1',
-        status: 'preparing', version: 1, queuedAt: freshQueuedAt,
+        id: 'ti-1',
+        productionTicketId: 'ticket-1',
+        sourceOrderItemId: 'item-1',
+        status: 'preparing',
+        version: 1,
+        queuedAt: freshQueuedAt,
       };
       const ticketRow: Row = {
-        id: 'ticket-1', sourceOrderId: 'order-1', stationId: 'station-1',
-        status: 'preparing', version: 1, firstStartedAt: new Date(), sentAt: freshQueuedAt,
+        id: 'ticket-1',
+        sourceOrderId: 'order-1',
+        stationId: 'station-1',
+        status: 'preparing',
+        version: 1,
+        firstStartedAt: new Date(),
+        sentAt: freshQueuedAt,
       };
       const station = makeStationRow({ settings: {} });
       const tx: any = {
         select: jest.fn(() => ({
           from: jest.fn((table: any) => {
             const rows =
-              table === schema.orders ? [order]
-              : table === schema.productionTicketItems ? [ticketItemRow]
-              : table === schema.productionTickets ? [ticketRow]
-              : table === schema.kitchenStations ? [station]
-              : [];
+              table === schema.orders
+                ? [order]
+                : table === schema.productionTicketItems
+                  ? [ticketItemRow]
+                  : table === schema.productionTickets
+                    ? [ticketRow]
+                    : table === schema.kitchenStations
+                      ? [station]
+                      : [];
             return { where: jest.fn(() => q(rows)), limit: jest.fn(() => q(rows)) };
           }),
         })),
         update: jest.fn(() => ({
-          set: jest.fn(() => ({ where: jest.fn(() => ({ returning: jest.fn().mockResolvedValue([{ id: 'order-1' }]) })) })),
+          set: jest.fn(() => ({
+            where: jest.fn(() => ({ returning: jest.fn().mockResolvedValue([{ id: 'order-1' }]) })),
+          })),
         })),
         insert: jest.fn(() => ({ values: jest.fn().mockResolvedValue(undefined) })),
       };
@@ -671,8 +822,15 @@ describe('KdsService', () => {
   describe('getExpo', () => {
     function makeExpoRow(overrides: Partial<any> = {}) {
       return {
-        id: 'order-1', tenantId: 't1', locationId: 'loc-1', tableId: 'table-1', areaId: 'area-1',
-        orderNumber: 5, status: 'sent', type: 'dine_in', ...overrides,
+        id: 'order-1',
+        tenantId: 't1',
+        locationId: 'loc-1',
+        tableId: 'table-1',
+        areaId: 'area-1',
+        orderNumber: 5,
+        status: 'sent',
+        type: 'dine_in',
+        ...overrides,
       };
     }
 
@@ -680,8 +838,22 @@ describe('KdsService', () => {
       const order = makeExpoRow();
       const stationHot = makeStationRow({ id: 'st-hot', code: 'Hot', name: 'Hot Kitchen' });
       const stationCold = makeStationRow({ id: 'st-cold', code: 'Cold', name: 'Cold Kitchen' });
-      const ticketHot = { id: 'tk-hot', sourceOrderId: 'order-1', stationId: 'st-hot', status: 'ready', sentAt: new Date(), readyAt: new Date() };
-      const ticketCold = { id: 'tk-cold', sourceOrderId: 'order-1', stationId: 'st-cold', status: 'preparing', sentAt: new Date(), readyAt: null };
+      const ticketHot = {
+        id: 'tk-hot',
+        sourceOrderId: 'order-1',
+        stationId: 'st-hot',
+        status: 'ready',
+        sentAt: new Date(),
+        readyAt: new Date(),
+      };
+      const ticketCold = {
+        id: 'tk-cold',
+        sourceOrderId: 'order-1',
+        stationId: 'st-cold',
+        status: 'preparing',
+        sentAt: new Date(),
+        readyAt: null,
+      };
 
       db = makeDb({
         selectRows: (t: any) => {
@@ -709,8 +881,22 @@ describe('KdsService', () => {
       const order = makeExpoRow();
       const stationHot = makeStationRow({ id: 'st-hot', code: 'Hot', name: 'Hot Kitchen' });
       const stationCold = makeStationRow({ id: 'st-cold', code: 'Cold', name: 'Cold Kitchen' });
-      const ticketHot = { id: 'tk-hot', sourceOrderId: 'order-1', stationId: 'st-hot', status: 'ready', sentAt: new Date(), readyAt: new Date() };
-      const ticketCold = { id: 'tk-cold', sourceOrderId: 'order-1', stationId: 'st-cold', status: 'ready', sentAt: new Date(), readyAt: new Date() };
+      const ticketHot = {
+        id: 'tk-hot',
+        sourceOrderId: 'order-1',
+        stationId: 'st-hot',
+        status: 'ready',
+        sentAt: new Date(),
+        readyAt: new Date(),
+      };
+      const ticketCold = {
+        id: 'tk-cold',
+        sourceOrderId: 'order-1',
+        stationId: 'st-cold',
+        status: 'ready',
+        sentAt: new Date(),
+        readyAt: new Date(),
+      };
 
       db = makeDb({
         selectRows: (t: any) => {
@@ -746,22 +932,30 @@ describe('KdsService', () => {
   });
 
   describe('bumpItem — Expo order-ready notification', () => {
-    function makeOrderReadyTx(options: {
-      otherStationStatus: string;
-      currentItemStatus?: string;
-    }) {
+    function makeOrderReadyTx(options: { otherStationStatus: string; currentItemStatus?: string }) {
       const order = makeOrderRow({ tableId: 'table-1' });
       const ticketItemRow: Row = {
-        id: 'ti-1', productionTicketId: 'ticket-1', sourceOrderItemId: 'item-1',
-        status: options.currentItemStatus ?? 'preparing', version: 1,
+        id: 'ti-1',
+        productionTicketId: 'ticket-1',
+        sourceOrderItemId: 'item-1',
+        status: options.currentItemStatus ?? 'preparing',
+        version: 1,
       };
       const ticketRow: Row = {
-        id: 'ticket-1', sourceOrderId: 'order-1', stationId: 'station-1',
-        status: 'preparing', version: 1, firstStartedAt: new Date(), tableDisplayNameSnapshot: 'Sto 3',
+        id: 'ticket-1',
+        sourceOrderId: 'order-1',
+        stationId: 'station-1',
+        status: 'preparing',
+        version: 1,
+        firstStartedAt: new Date(),
+        tableDisplayNameSnapshot: 'Sto 3',
       };
       const otherTicketRow: Row = {
-        id: 'ticket-2', sourceOrderId: 'order-1', stationId: 'station-2',
-        status: options.otherStationStatus, version: 1,
+        id: 'ticket-2',
+        sourceOrderId: 'order-1',
+        stationId: 'station-2',
+        status: options.otherStationStatus,
+        version: 1,
       };
       const tx: any = {
         select: jest.fn(() => ({
@@ -778,7 +972,9 @@ describe('KdsService', () => {
           }),
         })),
         update: jest.fn(() => ({
-          set: jest.fn(() => ({ where: jest.fn(() => ({ returning: jest.fn().mockResolvedValue([{ id: 'order-1' }]) })) })),
+          set: jest.fn(() => ({
+            where: jest.fn(() => ({ returning: jest.fn().mockResolvedValue([{ id: 'order-1' }]) })),
+          })),
         })),
         insert: jest.fn(() => ({ values: jest.fn().mockResolvedValue(undefined) })),
       };
@@ -798,7 +994,7 @@ describe('KdsService', () => {
 
       expect(emitSpy).toHaveBeenCalledTimes(1);
       expect(emitSpy).toHaveBeenCalledWith(
-        expect.objectContaining({ orderId: 'order-1', tableDisplayName: 'Sto 3' }),
+        expect.objectContaining({ orderId: 'order-1', tableDisplayName: 'Sto 3' })
       );
     });
 
@@ -824,12 +1020,19 @@ describe('KdsService', () => {
     // ZAVISI od toga da readyAt bude eksplicitno obrisan).
     function makeRecallTx(itemStatus = 'ready', order: Row = makeOrderRow()) {
       const ticketItemRow: Row = {
-        id: 'ti-1', productionTicketId: 'ticket-1', sourceOrderItemId: 'item-1',
-        status: itemStatus, version: 1, recallCount: 0,
+        id: 'ti-1',
+        productionTicketId: 'ticket-1',
+        sourceOrderItemId: 'item-1',
+        status: itemStatus,
+        version: 1,
+        recallCount: 0,
       };
       const ticketRow: Row = {
-        id: 'ticket-1', sourceOrderId: 'order-1', stationId: 'station-1',
-        status: itemStatus === 'ready' ? 'ready' : 'preparing', version: 1,
+        id: 'ticket-1',
+        sourceOrderId: 'order-1',
+        stationId: 'station-1',
+        status: itemStatus === 'ready' ? 'ready' : 'preparing',
+        version: 1,
         readyAt: itemStatus === 'ready' ? new Date() : null,
         tableDisplayNameSnapshot: 'Sto 3',
       };
@@ -855,7 +1058,11 @@ describe('KdsService', () => {
         update: jest.fn((table: any) => ({
           set: jest.fn((fields: Record<string, unknown>) => {
             lastSet.set(table, fields);
-            return { where: jest.fn(() => ({ returning: jest.fn().mockResolvedValue([{ id: 'order-1' }]) })) };
+            return {
+              where: jest.fn(() => ({
+                returning: jest.fn().mockResolvedValue([{ id: 'order-1' }]),
+              })),
+            };
           }),
         })),
         insert: jest.fn(() => ({ values: jest.fn().mockResolvedValue(undefined) })),
@@ -869,11 +1076,19 @@ describe('KdsService', () => {
       db.transaction.mockImplementation(async (cb: any) => cb(tx));
       service = new KdsService(db);
 
-      const result = await service.recallItem('item-1', { orderId: 'order-1', reason: 'pogrešan bump', employeeId: 'emp-1' });
+      const result = await service.recallItem('item-1', {
+        orderId: 'order-1',
+        reason: 'pogrešan bump',
+        employeeId: 'emp-1',
+      });
 
       expect(db.transaction).toHaveBeenCalledTimes(1);
       const itemSet = tx.lastSet.get(schema.productionTicketItems);
-      expect(itemSet).toMatchObject({ status: 'preparing', readyAt: null, recallReason: 'pogrešan bump' });
+      expect(itemSet).toMatchObject({
+        status: 'preparing',
+        readyAt: null,
+        recallReason: 'pogrešan bump',
+      });
 
       const ticketSet = tx.lastSet.get(schema.productionTickets);
       // Jedina stavka ticket-a (ona koja se recall-uje) je opet 'preparing' →
@@ -892,7 +1107,9 @@ describe('KdsService', () => {
       db = makeDb();
       db.transaction.mockImplementation(async (cb: any) => cb(tx));
       service = new KdsService(db);
-      await expect(service.recallItem('item-1', { orderId: 'order-1' })).rejects.toBeInstanceOf(BadRequestException);
+      await expect(service.recallItem('item-1', { orderId: 'order-1' })).rejects.toBeInstanceOf(
+        BadRequestException
+      );
       expect(tx.update).not.toHaveBeenCalled();
     });
 
@@ -901,7 +1118,9 @@ describe('KdsService', () => {
       db = makeDb();
       db.transaction.mockImplementation(async (cb: any) => cb(tx));
       service = new KdsService(db);
-      await expect(service.recallItem('item-1', { orderId: 'order-1' })).rejects.toBeInstanceOf(BadRequestException);
+      await expect(service.recallItem('item-1', { orderId: 'order-1' })).rejects.toBeInstanceOf(
+        BadRequestException
+      );
     });
 
     it('ne dozvoljava recall narudžbe drugog tenanta (tenant scoping)', async () => {
@@ -909,7 +1128,9 @@ describe('KdsService', () => {
       db = makeDb();
       db.transaction.mockImplementation(async (cb: any) => cb(tx));
       service = new KdsService(db);
-      await expect(service.recallItem('item-1', { orderId: 'order-1' }, 't1')).rejects.toBeInstanceOf(NotFoundException);
+      await expect(
+        service.recallItem('item-1', { orderId: 'order-1' }, 't1')
+      ).rejects.toBeInstanceOf(NotFoundException);
     });
 
     it('baca NotFoundException kada stavka ne postoji', async () => {
@@ -923,7 +1144,9 @@ describe('KdsService', () => {
       db = makeDb();
       db.transaction.mockImplementation(async (cb: any) => cb(tx));
       service = new KdsService(db);
-      await expect(service.recallItem('item-missing', { orderId: 'order-1' })).rejects.toBeInstanceOf(NotFoundException);
+      await expect(
+        service.recallItem('item-missing', { orderId: 'order-1' })
+      ).rejects.toBeInstanceOf(NotFoundException);
     });
 
     it('re-arms the exactly-once order:ready detection: nakon recall-a, ticket nije više ready pa naredni bump na ready može ponovo da emituje order:ready', async () => {
@@ -949,7 +1172,10 @@ describe('KdsService', () => {
 
   describe('listItems', () => {
     function makeListDb(rows: Row[], overrides: Partial<any> = {}) {
-      db = makeDb({ selectRows: (table: any) => (table === schema.orderItems ? rows : []), ...overrides });
+      db = makeDb({
+        selectRows: (table: any) => (table === schema.orderItems ? rows : []),
+        ...overrides,
+      });
       service = new KdsService(db);
       return db;
     }
@@ -976,7 +1202,12 @@ describe('KdsService', () => {
     it('poziva select sa innerJoin i filtrom lokacije', async () => {
       makeListDb([makeItemRow({ status: 'preparing' })]);
 
-      await service.listItems({ locationId: 'loc-1', status: 'preparing', orderId: 'order-1', tenantId: 't1' });
+      await service.listItems({
+        locationId: 'loc-1',
+        status: 'preparing',
+        orderId: 'order-1',
+        tenantId: 't1',
+      });
       expect(db.select).toHaveBeenCalledTimes(1);
       const chain = lastChain();
       expect(chain.where).toHaveBeenCalled();

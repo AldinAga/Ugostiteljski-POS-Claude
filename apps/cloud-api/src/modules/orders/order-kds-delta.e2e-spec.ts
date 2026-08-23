@@ -46,7 +46,14 @@ const TICKET_ITEM_B = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 // kds.gateway.e2e-spec.ts (eq/and/isNull/inArray over queryChunks).
 // ---------------------------------------------------------------------------
 function isColumnChunk(c: any): boolean {
-  return !!c && typeof c === 'object' && typeof c.name === 'string' && !!c.table && !('value' in c) && !Array.isArray(c.queryChunks);
+  return (
+    !!c &&
+    typeof c === 'object' &&
+    typeof c.name === 'string' &&
+    !!c.table &&
+    !('value' in c) &&
+    !Array.isArray(c.queryChunks)
+  );
 }
 function isParamChunk(c: any): boolean {
   return !!c && typeof c === 'object' && c.constructor?.name === 'Param';
@@ -81,7 +88,8 @@ function collectConstraints(cond: any): Constraint[] {
         for (const v of chunk) values.push(isParamChunk(v) ? v.value : v);
       } else if (isColumnChunk(chunk)) col = jsColumnName(chunk);
       else if (isParamChunk(chunk)) values.push(chunk.value);
-      else if (chunk && typeof chunk.getSQL === 'function' && chunk.constructor?.name === 'SQL') walk(chunk);
+      else if (chunk && typeof chunk.getSQL === 'function' && chunk.constructor?.name === 'SQL')
+        walk(chunk);
       else if (isStringChunk(chunk)) {
         const text = chunk.value.join('');
         if (/is null/i.test(text)) op = 'isNull';
@@ -105,11 +113,17 @@ function createStore() {
   };
   const thenable = (rows: Row[]): any => {
     const p = Promise.resolve(rows);
-    return { then: p.then.bind(p), catch: p.catch.bind(p), finally: p.finally.bind(p), returning: () => Promise.resolve(rows) };
+    return {
+      then: p.then.bind(p),
+      catch: p.catch.bind(p),
+      finally: p.finally.bind(p),
+      returning: () => Promise.resolve(rows),
+    };
   };
   const applySet = (row: Row, fields: Record<string, any>): void => {
     for (const [k, v] of Object.entries(fields)) {
-      if (v && typeof v === 'object' && typeof (v as any).getSQL === 'function') row[k] = (Number(row[k]) || 0) + 1;
+      if (v && typeof v === 'object' && typeof (v as any).getSQL === 'function')
+        row[k] = (Number(row[k]) || 0) + 1;
       else row[k] = v;
     }
   };
@@ -165,45 +179,151 @@ function createStore() {
 function seedStore(store: any): void {
   const past = new Date(Date.now() - 60_000);
   store._seed(schema.kitchenStations, [
-    { id: STATION, tenantId: TENANT, locationId: LOCATION, code: 'Kitchen', name: 'Kuhinja', displayOrder: 1, settings: {}, isActive: true },
+    {
+      id: STATION,
+      tenantId: TENANT,
+      locationId: LOCATION,
+      code: 'Kitchen',
+      name: 'Kuhinja',
+      displayOrder: 1,
+      settings: {},
+      isActive: true,
+    },
   ]);
   store._seed(schema.orders, [
-    { id: ORDER, tenantId: TENANT, locationId: LOCATION, tableId: null, status: 'sent', type: 'dine_in', orderNumber: 1, guestCount: 2, revision: 1, openedAt: past, subtotalMinor: 0, taxMinor: 0, discountMinor: 0, tipMinor: 0, totalMinor: 0, paidMinor: 0 },
+    {
+      id: ORDER,
+      tenantId: TENANT,
+      locationId: LOCATION,
+      tableId: null,
+      status: 'sent',
+      type: 'dine_in',
+      orderNumber: 1,
+      guestCount: 2,
+      revision: 1,
+      openedAt: past,
+      subtotalMinor: 0,
+      taxMinor: 0,
+      discountMinor: 0,
+      tipMinor: 0,
+      totalMinor: 0,
+      paidMinor: 0,
+    },
   ]);
   store._seed(schema.orderItems, [
-    { id: ITEM_A, orderId: ORDER, productName: 'Pica', quantity: 1, unitPriceMinor: 500, taxRateBps: 0, discountMinor: 0, lineTotalMinor: 500, status: 'sent', kitchenStation: 'Kitchen', course: 1, displayOrder: 1, sentAt: past, createdAt: past },
-    { id: ITEM_B, orderId: ORDER, productName: 'Salata', quantity: 1, unitPriceMinor: 300, taxRateBps: 0, discountMinor: 0, lineTotalMinor: 300, status: 'sent', kitchenStation: 'Kitchen', course: 1, displayOrder: 2, sentAt: past, createdAt: past },
+    {
+      id: ITEM_A,
+      orderId: ORDER,
+      productName: 'Pica',
+      quantity: 1,
+      unitPriceMinor: 500,
+      taxRateBps: 0,
+      discountMinor: 0,
+      lineTotalMinor: 500,
+      status: 'sent',
+      kitchenStation: 'Kitchen',
+      course: 1,
+      displayOrder: 1,
+      sentAt: past,
+      createdAt: past,
+    },
+    {
+      id: ITEM_B,
+      orderId: ORDER,
+      productName: 'Salata',
+      quantity: 1,
+      unitPriceMinor: 300,
+      taxRateBps: 0,
+      discountMinor: 0,
+      lineTotalMinor: 300,
+      status: 'sent',
+      kitchenStation: 'Kitchen',
+      course: 1,
+      displayOrder: 2,
+      sentAt: past,
+      createdAt: past,
+    },
   ]);
   store._seed(schema.orderItemModifiers, []);
   store._seed(schema.orderStatusHistory, []);
   store._seed(schema.productionTickets, [
     {
-      id: TICKET, tenantId: TENANT, locationId: LOCATION, stationId: STATION,
-      sourceOrderId: ORDER, sourceOrderNumber: 1, sourceRoundId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
-      orderTypeSnapshot: 'dine_in', tableId: null, tableDisplayNameSnapshot: 'Sto 5',
-      operatorId: null, priority: 'normal', status: 'preparing',
-      sentAt: past, firstStartedAt: past, readyAt: null, completedAt: null,
-      version: 1, createdAt: past, updatedAt: past,
+      id: TICKET,
+      tenantId: TENANT,
+      locationId: LOCATION,
+      stationId: STATION,
+      sourceOrderId: ORDER,
+      sourceOrderNumber: 1,
+      sourceRoundId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+      orderTypeSnapshot: 'dine_in',
+      tableId: null,
+      tableDisplayNameSnapshot: 'Sto 5',
+      operatorId: null,
+      priority: 'normal',
+      status: 'preparing',
+      sentAt: past,
+      firstStartedAt: past,
+      readyAt: null,
+      completedAt: null,
+      version: 1,
+      createdAt: past,
+      updatedAt: past,
     },
   ]);
   store._seed(schema.productionTicketItems, [
     {
-      id: TICKET_ITEM_A, productionTicketId: TICKET, sourceOrderItemId: ITEM_A,
-      catalogItemId: null, nameSnapshot: 'Pica', variantNameSnapshot: null, quantitySnapshot: 1,
-      modifierSnapshot: [], noteSnapshot: null, seatNumberSnapshot: null,
-      courseSnapshot: 1, displayOrderSnapshot: 1, status: 'preparing',
-      queuedAt: past, startedAt: past, readyAt: null, completedAt: null, cancelledAt: null,
-      recalledAt: null, recallReason: null, recallCount: 0, cancelReason: null,
-      version: 1, createdAt: past, updatedAt: past,
+      id: TICKET_ITEM_A,
+      productionTicketId: TICKET,
+      sourceOrderItemId: ITEM_A,
+      catalogItemId: null,
+      nameSnapshot: 'Pica',
+      variantNameSnapshot: null,
+      quantitySnapshot: 1,
+      modifierSnapshot: [],
+      noteSnapshot: null,
+      seatNumberSnapshot: null,
+      courseSnapshot: 1,
+      displayOrderSnapshot: 1,
+      status: 'preparing',
+      queuedAt: past,
+      startedAt: past,
+      readyAt: null,
+      completedAt: null,
+      cancelledAt: null,
+      recalledAt: null,
+      recallReason: null,
+      recallCount: 0,
+      cancelReason: null,
+      version: 1,
+      createdAt: past,
+      updatedAt: past,
     },
     {
-      id: TICKET_ITEM_B, productionTicketId: TICKET, sourceOrderItemId: ITEM_B,
-      catalogItemId: null, nameSnapshot: 'Salata', variantNameSnapshot: null, quantitySnapshot: 1,
-      modifierSnapshot: [], noteSnapshot: null, seatNumberSnapshot: null,
-      courseSnapshot: 1, displayOrderSnapshot: 2, status: 'ready',
-      queuedAt: past, startedAt: past, readyAt: past, completedAt: null, cancelledAt: null,
-      recalledAt: null, recallReason: null, recallCount: 0, cancelReason: null,
-      version: 1, createdAt: past, updatedAt: past,
+      id: TICKET_ITEM_B,
+      productionTicketId: TICKET,
+      sourceOrderItemId: ITEM_B,
+      catalogItemId: null,
+      nameSnapshot: 'Salata',
+      variantNameSnapshot: null,
+      quantitySnapshot: 1,
+      modifierSnapshot: [],
+      noteSnapshot: null,
+      seatNumberSnapshot: null,
+      courseSnapshot: 1,
+      displayOrderSnapshot: 2,
+      status: 'ready',
+      queuedAt: past,
+      startedAt: past,
+      readyAt: past,
+      completedAt: null,
+      cancelledAt: null,
+      recalledAt: null,
+      recallReason: null,
+      recallCount: 0,
+      cancelReason: null,
+      version: 1,
+      createdAt: past,
+      updatedAt: past,
     },
   ]);
 }
@@ -211,7 +331,12 @@ function seedStore(store: any): void {
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
-function httpCall(app: INestApplication, method: string, path: string, body?: unknown): Promise<{ status: number; body: any }> {
+function httpCall(
+  app: INestApplication,
+  method: string,
+  path: string,
+  body?: unknown
+): Promise<{ status: number; body: any }> {
   const server = app.getHttpServer();
   const addr = server.address();
   const port = typeof addr === 'object' && addr ? addr.port : 3000;
@@ -240,7 +365,7 @@ function httpCall(app: INestApplication, method: string, path: string, body?: un
           }
           resolve({ status: res.statusCode ?? 0, body: parsed });
         });
-      },
+      }
     );
     req.on('error', reject);
     if (payload !== undefined) req.write(payload);
@@ -299,7 +424,12 @@ describe('Orders → KDS delta events — e2e (pravi app + in-memory baza)', () 
     app.useWebSocketAdapter(new WsAdapter(app));
     app.setGlobalPrefix('api/v1');
     app.useGlobalPipes(
-      new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true, transformOptions: { enableImplicitConversion: true } }),
+      new ValidationPipe({
+        whitelist: true,
+        forbidNonWhitelisted: true,
+        transform: true,
+        transformOptions: { enableImplicitConversion: true },
+      })
     );
     await app.init();
     await app.listen(0);
@@ -321,17 +451,28 @@ describe('Orders → KDS delta events — e2e (pravi app + in-memory baza)', () 
     await waitForOpen(ws);
     const messages = collectMessages(ws);
 
-    ws.send(JSON.stringify({ type: 'board:subscribe', payload: { locationId: LOCATION, stationId: STATION } }));
+    ws.send(
+      JSON.stringify({
+        type: 'board:subscribe',
+        payload: { locationId: LOCATION, stationId: STATION },
+      })
+    );
     await waitUntil(() => messages.length >= 1);
     expect(messages[0].type).toBe('board:sync');
-    expect((messages[0].payload as any).orders[0].items.map((i: Row) => i.id).sort()).toEqual([ITEM_A].sort());
+    expect((messages[0].payload as any).orders[0].items.map((i: Row) => i.id).sort()).toEqual(
+      [ITEM_A].sort()
+    );
     messages.length = 0;
 
-    const res = await httpCall(app, 'PATCH', `/api/v1/orders/${ORDER}/items/${ITEM_A}/void`, { reason: 'gost otkazao' });
+    const res = await httpCall(app, 'PATCH', `/api/v1/orders/${ORDER}/items/${ITEM_A}/void`, {
+      reason: 'gost otkazao',
+    });
     expect(res.status).toBe(200);
 
     // DB-level: ProductionTicketItem je cancelled (audit — ne obrisan).
-    const ticketItem = store._table(schema.productionTicketItems).find((i: Row) => i.id === TICKET_ITEM_A);
+    const ticketItem = store
+      ._table(schema.productionTicketItems)
+      .find((i: Row) => i.id === TICKET_ITEM_A);
     expect(ticketItem.status).toBe('cancelled');
     expect(ticketItem.cancelledAt).toBeInstanceOf(Date);
     expect(ticketItem.cancelReason).toBe('gost otkazao');
@@ -360,7 +501,12 @@ describe('Orders → KDS delta events — e2e (pravi app + in-memory baza)', () 
     await waitForOpen(ws);
     const messages = collectMessages(ws);
 
-    ws.send(JSON.stringify({ type: 'board:subscribe', payload: { locationId: LOCATION, stationId: STATION } }));
+    ws.send(
+      JSON.stringify({
+        type: 'board:subscribe',
+        payload: { locationId: LOCATION, stationId: STATION },
+      })
+    );
     await waitUntil(() => messages.length >= 1);
     messages.length = 0;
 
@@ -371,24 +517,57 @@ describe('Orders → KDS delta events — e2e (pravi app + in-memory baza)', () 
     const NEW_TICKET_ITEM = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
     const past = new Date(Date.now() - 30_000);
     store._table(schema.orderItems).push({
-      id: NEW_ITEM, orderId: ORDER, productName: 'Testo', quantity: 2, unitPriceMinor: 400,
-      taxRateBps: 0, discountMinor: 0, lineTotalMinor: 800, status: 'sent', kitchenStation: 'Kitchen',
-      course: 1, displayOrder: 3, sentAt: past, createdAt: past,
+      id: NEW_ITEM,
+      orderId: ORDER,
+      productName: 'Testo',
+      quantity: 2,
+      unitPriceMinor: 400,
+      taxRateBps: 0,
+      discountMinor: 0,
+      lineTotalMinor: 800,
+      status: 'sent',
+      kitchenStation: 'Kitchen',
+      course: 1,
+      displayOrder: 3,
+      sentAt: past,
+      createdAt: past,
     });
     store._table(schema.productionTicketItems).push({
-      id: NEW_TICKET_ITEM, productionTicketId: TICKET, sourceOrderItemId: NEW_ITEM,
-      catalogItemId: null, nameSnapshot: 'Testo', variantNameSnapshot: null, quantitySnapshot: 2,
-      modifierSnapshot: [], noteSnapshot: null, seatNumberSnapshot: null,
-      courseSnapshot: 1, displayOrderSnapshot: 3, status: 'preparing',
-      queuedAt: past, startedAt: past, readyAt: null, completedAt: null, cancelledAt: null,
-      recalledAt: null, recallReason: null, recallCount: 0, cancelReason: null,
-      version: 1, createdAt: past, updatedAt: past,
+      id: NEW_TICKET_ITEM,
+      productionTicketId: TICKET,
+      sourceOrderItemId: NEW_ITEM,
+      catalogItemId: null,
+      nameSnapshot: 'Testo',
+      variantNameSnapshot: null,
+      quantitySnapshot: 2,
+      modifierSnapshot: [],
+      noteSnapshot: null,
+      seatNumberSnapshot: null,
+      courseSnapshot: 1,
+      displayOrderSnapshot: 3,
+      status: 'preparing',
+      queuedAt: past,
+      startedAt: past,
+      readyAt: null,
+      completedAt: null,
+      cancelledAt: null,
+      recalledAt: null,
+      recallReason: null,
+      recallCount: 0,
+      cancelReason: null,
+      version: 1,
+      createdAt: past,
+      updatedAt: past,
     });
 
-    const res = await httpCall(app, 'PATCH', `/api/v1/orders/${ORDER}/items/${NEW_ITEM}/quantity`, { quantity: 7 });
+    const res = await httpCall(app, 'PATCH', `/api/v1/orders/${ORDER}/items/${NEW_ITEM}/quantity`, {
+      quantity: 7,
+    });
     expect(res.status).toBe(200);
 
-    const ticketItem = store._table(schema.productionTicketItems).find((i: Row) => i.id === NEW_TICKET_ITEM);
+    const ticketItem = store
+      ._table(schema.productionTicketItems)
+      .find((i: Row) => i.id === NEW_TICKET_ITEM);
     expect(ticketItem.quantitySnapshot).toBe(7);
 
     await waitUntil(() => messages.length >= 1);

@@ -40,7 +40,9 @@ export class TenancyGuard implements CanActivate {
       request.body?.tenantId;
 
     if (!tenantId) {
-      throw new ForbiddenException('Tenant context required (x-tenant-id header or tenantId query/body param)');
+      throw new ForbiddenException(
+        'Tenant context required (x-tenant-id header or tenantId query/body param)'
+      );
     }
 
     // Normalize to string

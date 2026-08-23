@@ -19,7 +19,7 @@ function wrapper({ children }: { children: ReactNode }) {
 describe('buildAnalyticsQuery', () => {
   it('builds a query string from provided params, omitting missing ones', () => {
     expect(buildAnalyticsQuery({ locationId: 'loc-1', from: '2026-08-01', to: '2026-08-07' })).toBe(
-      'locationId=loc-1&from=2026-08-01&to=2026-08-07',
+      'locationId=loc-1&from=2026-08-01&to=2026-08-07'
     );
     expect(buildAnalyticsQuery({})).toBe('');
   });
@@ -33,7 +33,7 @@ describe('buildAnalyticsExportUrl', () => {
       to: '2026-08-07',
     });
     expect(url).toBe(
-      'http://localhost:3000/api/v1/analytics/export/csv?report=by-item&locationId=loc-1&from=2026-08-01&to=2026-08-07',
+      'http://localhost:3000/api/v1/analytics/export/csv?report=by-item&locationId=loc-1&from=2026-08-01&to=2026-08-07'
     );
   });
 });
@@ -65,14 +65,18 @@ describe('useDailySalesReport', () => {
 
     const { result } = renderHook(
       () =>
-        useDailySalesReport('tenant-1', { locationId: 'loc-1', from: '2026-08-01', to: '2026-08-07' }),
-      { wrapper },
+        useDailySalesReport('tenant-1', {
+          locationId: 'loc-1',
+          from: '2026-08-01',
+          to: '2026-08-07',
+        }),
+      { wrapper }
     );
 
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
 
     expect(apiClient.get).toHaveBeenCalledWith(
-      '/analytics/sales/daily?locationId=loc-1&from=2026-08-01&to=2026-08-07',
+      '/analytics/sales/daily?locationId=loc-1&from=2026-08-01&to=2026-08-07'
     );
     expect(result.current.data).toEqual(envelope);
     expect(result.current.data?.rows).toHaveLength(1);
@@ -81,15 +85,19 @@ describe('useDailySalesReport', () => {
   it('does not fetch when tenantId is empty', () => {
     renderHook(
       () => useDailySalesReport('', { locationId: 'loc-1', from: '2026-08-01', to: '2026-08-07' }),
-      { wrapper },
+      { wrapper }
     );
     expect(apiClient.get).not.toHaveBeenCalled();
   });
 
   it('does not fetch when locationId is missing (required by the cloud-api contract)', () => {
-    renderHook(() => useDailySalesReport('tenant-1', { locationId: '', from: '2026-08-01', to: '2026-08-07' }), {
-      wrapper,
-    });
+    renderHook(
+      () =>
+        useDailySalesReport('tenant-1', { locationId: '', from: '2026-08-01', to: '2026-08-07' }),
+      {
+        wrapper,
+      }
+    );
     expect(apiClient.get).not.toHaveBeenCalled();
   });
 });

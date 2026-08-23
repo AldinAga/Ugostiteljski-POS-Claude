@@ -89,7 +89,10 @@ describe('auth-store', () => {
 
   describe('verifyMfa', () => {
     it('exchanges the pending token + code for a real session and clears MFA state', async () => {
-      useAuthStore.setState({ pendingMfaToken: 'pending-abc', pendingMfaEmail: 'admin@central.pos' });
+      useAuthStore.setState({
+        pendingMfaToken: 'pending-abc',
+        pendingMfaEmail: 'admin@central.pos',
+      });
       mockVerifyMfa.mockResolvedValue({ token: 'real-jwt-2', expiresIn: 3600 });
 
       await useAuthStore.getState().verifyMfa('123456');
@@ -115,7 +118,10 @@ describe('auth-store', () => {
 
   describe('cancelMfa', () => {
     it('clears pending MFA state without authenticating', () => {
-      useAuthStore.setState({ pendingMfaToken: 'pending-abc', pendingMfaEmail: 'admin@central.pos' });
+      useAuthStore.setState({
+        pendingMfaToken: 'pending-abc',
+        pendingMfaEmail: 'admin@central.pos',
+      });
 
       useAuthStore.getState().cancelMfa();
 

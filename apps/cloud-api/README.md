@@ -28,33 +28,36 @@ npm run start:dev
 
 ## Environment Variables
 
-| Variable          | Required | Default                 | Description                       |
-|-------------------|----------|-------------------------|-----------------------------------|
+| Variable          | Required | Default                 | Description                                       |
+| ----------------- | -------- | ----------------------- | ------------------------------------------------- |
 | `APP_ENV`         | no       | `development`           | `development` / `staging` / `production` / `test` |
-| `DATABASE_URL`    | yes      | —                       | PostgreSQL connection string     |
-| `REDIS_URL`       | no       | —                       | Redis URL (enables Redis)        |
-| `LOG_LEVEL`       | no       | `info`                  | `debug` / `info` / `warn` / `error` |
-| `PUBLIC_BASE_URL` | no       | `http://localhost:3000` | Public base URL (used in Swagger) |
-| `PORT`            | no       | `3000`                  | HTTP listen port                 |
-| `BUILD_VERSION`   | no       | `0.0.1`                 | Build version (build-info)       |
-| `BUILD_COMMIT`    | no       | `local`                 | Git commit (build-info)          |
-| `BUILD_TIMESTAMP` | no       | now                     | Build timestamp (build-info)     |
+| `DATABASE_URL`    | yes      | —                       | PostgreSQL connection string                      |
+| `REDIS_URL`       | no       | —                       | Redis URL (enables Redis)                         |
+| `LOG_LEVEL`       | no       | `info`                  | `debug` / `info` / `warn` / `error`               |
+| `PUBLIC_BASE_URL` | no       | `http://localhost:3000` | Public base URL (used in Swagger)                 |
+| `PORT`            | no       | `3000`                  | HTTP listen port                                  |
+| `BUILD_VERSION`   | no       | `0.0.1`                 | Build version (build-info)                        |
+| `BUILD_COMMIT`    | no       | `local`                 | Git commit (build-info)                           |
+| `BUILD_TIMESTAMP` | no       | now                     | Build timestamp (build-info)                      |
 
 ## Endpoints
 
 All routes prefixed with `/api/v1`.
 
 ### Health
+
 - `GET /api/v1/health/live` — liveness probe (process alive)
 - `GET /api/v1/health/ready` — readiness probe (dependency checks, incl. DB)
 - `GET /api/v1/health/build-info` — build version/commit/timestamp
 
 ### Auth (placeholder)
+
 - `POST /api/v1/auth/register`
 - `POST /api/v1/auth/login`
 - `GET /api/v1/auth/me`
 
 ### Docs
+
 - `GET /api/docs` — Swagger UI (disabled in production)
 
 ## Architecture

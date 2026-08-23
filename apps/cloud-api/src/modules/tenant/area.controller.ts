@@ -1,4 +1,15 @@
-import { Controller, Get, Post, Put, Delete, Param, Body, Query, HttpCode, HttpStatus } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  Post,
+  Put,
+  Delete,
+  Param,
+  Body,
+  Query,
+  HttpCode,
+  HttpStatus,
+} from '@nestjs/common';
 import { AreaService } from './area.service';
 import { ApiTags, ApiOperation, ApiResponse } from '@nestjs/swagger';
 import { CreateAreaDto, UpdateAreaDto } from './tenant.dto';
@@ -41,10 +52,7 @@ export class AreaController {
   @RequirePermission('settings.manage')
   @ApiOperation({ summary: 'Update area' })
   @ApiResponse({ status: 200, description: 'Area updated successfully' })
-  async update(
-    @Param('id') id: string,
-    @Body() data: UpdateAreaDto
-  ) {
+  async update(@Param('id') id: string, @Body() data: UpdateAreaDto) {
     return this.areaService.update(id, data);
   }
 

@@ -106,7 +106,7 @@ export class KdsGateway implements OnGatewayConnection, OnGatewayDisconnect, OnM
   constructor(
     private readonly authTokenService: AuthTokenService,
     private readonly kdsService: KdsService,
-    private readonly kdsEvents: KdsEventsService,
+    private readonly kdsEvents: KdsEventsService
   ) {}
 
   onModuleInit(): void {
@@ -140,7 +140,7 @@ export class KdsGateway implements OnGatewayConnection, OnGatewayDisconnect, OnM
           this.logger.warn('KDS WS closed: no auth frame within the auth timeout');
           this.pending.delete(client);
           client.close(1008, 'unauthorized');
-        }, this.authTimeoutMs),
+        }, this.authTimeoutMs)
       );
     }
 
@@ -195,7 +195,9 @@ export class KdsGateway implements OnGatewayConnection, OnGatewayDisconnect, OnM
 
       const payload = (msg.payload ?? {}) as { token?: unknown };
       const decoded =
-        typeof payload.token === 'string' ? this.authTokenService.verifyAccessToken(payload.token) : null;
+        typeof payload.token === 'string'
+          ? this.authTokenService.verifyAccessToken(payload.token)
+          : null;
       if (!decoded) {
         this.logger.warn('KDS WS closed: invalid token in auth frame');
         this.clearPending(client);
@@ -262,7 +264,11 @@ export class KdsGateway implements OnGatewayConnection, OnGatewayDisconnect, OnM
    * deltas, so a client that missed events while disconnected still recovers
    * to the authoritative state on its next snapshot (FAZA 3 §68-69).
    */
-  async broadcastBoardChanged(event: { tenantId: string; locationId: string; stationId: string }): Promise<void> {
+  async broadcastBoardChanged(event: {
+    tenantId: string;
+    locationId: string;
+    stationId: string;
+  }): Promise<void> {
     const targets = Array.from(this.clients.entries()).filter(([, state]) => {
       return (
         state.tenantId === event.tenantId &&

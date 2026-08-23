@@ -13,7 +13,7 @@ import { MetricsService } from '../metrics/metrics.service';
 export class CentralAuthGuard implements CanActivate {
   constructor(
     private readonly centralAuthService: CentralAuthService,
-    private readonly metricsService: MetricsService,
+    private readonly metricsService: MetricsService
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {

@@ -4,9 +4,7 @@
  */
 import type { ApiClient, RequestConfig } from '../client';
 
-export type PathBuilder =
-  | string
-  | ((id?: string) => string);
+export type PathBuilder = string | ((id?: string) => string);
 
 export function withPath(prefix: string, id?: string | number): string {
   const base = prefix.replace(/\/+$/, '');

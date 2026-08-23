@@ -58,7 +58,7 @@ describe('SubscriptionService — notification producer (Phase 6)', () => {
             previousStatus: 'active',
             status: 'suspended',
           }),
-        }),
+        })
       );
     });
 
@@ -89,7 +89,7 @@ describe('SubscriptionService — notification producer (Phase 6)', () => {
           eventType: 'subscription.suspended',
           dedupKey: `subscription.suspended:${SUB_ID}`,
           recovered: true,
-        }),
+        })
       );
     });
 
@@ -104,7 +104,7 @@ describe('SubscriptionService — notification producer (Phase 6)', () => {
   describe('checkExpiry', () => {
     it('fires subscription.suspended for every subscription it expires (each row is by construction an active -> suspended crossing)', async () => {
       db.select.mockReturnValueOnce(
-        chain([subscription({ id: 'sub-a' }), subscription({ id: 'sub-b', tenantId: 'tenant-2' })]),
+        chain([subscription({ id: 'sub-a' }), subscription({ id: 'sub-b', tenantId: 'tenant-2' })])
       );
       db.update.mockReturnValue(chain([]));
 
@@ -119,7 +119,11 @@ describe('SubscriptionService — notification producer (Phase 6)', () => {
       expect(calls[1]).toMatchObject({
         tenantId: 'tenant-2',
         recovered: false,
-        payload: expect.objectContaining({ previousStatus: 'active', status: 'suspended', reason: 'period_ended' }),
+        payload: expect.objectContaining({
+          previousStatus: 'active',
+          status: 'suspended',
+          reason: 'period_ended',
+        }),
       });
     });
 
@@ -145,7 +149,7 @@ describe('SubscriptionService — notification producer (Phase 6)', () => {
           eventType: 'subscription.entitlement_changed',
           dedupKey: `subscription.entitlement_changed:${SUB_ID}`,
           payload: expect.objectContaining({ previousPlanId: 'plan-1', planId: 'plan-2' }),
-        }),
+        })
       );
     });
 

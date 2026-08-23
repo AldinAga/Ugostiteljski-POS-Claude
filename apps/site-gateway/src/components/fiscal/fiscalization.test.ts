@@ -2,7 +2,11 @@ import Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { runMigrations } from '../../database/migrate.js';
 import { FiscalizationService, type IssueInput } from './fiscalization.service.js';
-import { FiscalProviderError, type FiscalizationProvider, type FiscalInvoiceRequest } from './types.js';
+import {
+  FiscalProviderError,
+  type FiscalizationProvider,
+  type FiscalInvoiceRequest,
+} from './types.js';
 import { HttpFiscalizationProvider } from './http-provider.js';
 
 function makeLogger() {
@@ -26,7 +30,13 @@ function baseIssueInput(overrides: Partial<IssueInput> = {}): IssueInput {
     orderId: 'order-1',
     totalAmountMinor: 10000,
     items: [
-      { name: 'Espresso', taxLabel: 'Đ', totalAmountMinor: 10000, unitPriceMinor: 5000, quantity: 2 },
+      {
+        name: 'Espresso',
+        taxLabel: 'Đ',
+        totalAmountMinor: 10000,
+        unitPriceMinor: 5000,
+        quantity: 2,
+      },
     ],
     payments: [{ amountMinor: 10000, paymentType: 'Cash' }],
     ...overrides,
@@ -41,7 +51,7 @@ describe('FiscalizationService', () => {
     db = makeDb();
     logger = makeLogger();
     db.prepare(
-      `INSERT INTO fiscal_profiles (id, provider, active) VALUES ('profile-1', 'mock', 1)`,
+      `INSERT INTO fiscal_profiles (id, provider, active) VALUES ('profile-1', 'mock', 1)`
     ).run();
   });
 
@@ -75,7 +85,9 @@ describe('FiscalizationService', () => {
       const document = await service.issue(baseIssueInput());
 
       const events = db
-        .prepare(`SELECT * FROM outbox WHERE aggregate_type = 'fiscal_document' AND aggregate_id = ?`)
+        .prepare(
+          `SELECT * FROM outbox WHERE aggregate_type = 'fiscal_document' AND aggregate_id = ?`
+        )
         .all(document.id) as Array<{ event_type: string }>;
       expect(events).toHaveLength(1);
       expect(events[0].event_type).toBe('fiscal.document.created');
@@ -103,7 +115,9 @@ describe('FiscalizationService', () => {
   describe('retryable vs terminal provider errors', () => {
     it('a retryable error leaves the document failed_retryable with backoff scheduled', async () => {
       const provider: FiscalizationProvider = {
-        issueInvoice: vi.fn().mockRejectedValue(new FiscalProviderError('PFR unreachable', true, 'NETWORK_ERROR')),
+        issueInvoice: vi
+          .fn()
+          .mockRejectedValue(new FiscalProviderError('PFR unreachable', true, 'NETWORK_ERROR')),
       };
       const service = new FiscalizationService(db, logger, { provider, baseBackoffMs: 1000 });
       const document = await service.issue(baseIssueInput());
@@ -115,7 +129,11 @@ describe('FiscalizationService', () => {
 
     it('a non-retryable (validation) error fails terminally on the first attempt', async () => {
       const provider: FiscalizationProvider = {
-        issueInvoice: vi.fn().mockRejectedValue(new FiscalProviderError('Invalid tax label', false, 'BAD_REQUEST', 400)),
+        issueInvoice: vi
+          .fn()
+          .mockRejectedValue(
+            new FiscalProviderError('Invalid tax label', false, 'BAD_REQUEST', 400)
+          ),
       };
       const service = new FiscalizationService(db, logger, { provider });
       const document = await service.issue(baseIssueInput());
@@ -155,7 +173,9 @@ describe('FiscalizationService', () => {
       expect(after.invoice_number).toBe('REAL-000123');
       expect(calls).toBe(2);
 
-      const totalDocuments = db.prepare('SELECT COUNT(*) as c FROM fiscal_documents').get() as { c: number };
+      const totalDocuments = db.prepare('SELECT COUNT(*) as c FROM fiscal_documents').get() as {
+        c: number;
+      };
       expect(totalDocuments.c).toBe(1);
 
       const attempts = db
@@ -166,9 +186,15 @@ describe('FiscalizationService', () => {
 
     it('stops retrying (but keeps the row for audit) once maxAttempts is reached', async () => {
       const provider: FiscalizationProvider = {
-        issueInvoice: vi.fn().mockRejectedValue(new FiscalProviderError('always down', true, 'NETWORK_ERROR')),
+        issueInvoice: vi
+          .fn()
+          .mockRejectedValue(new FiscalProviderError('always down', true, 'NETWORK_ERROR')),
       };
-      const service = new FiscalizationService(db, logger, { provider, maxAttempts: 2, baseBackoffMs: 0 });
+      const service = new FiscalizationService(db, logger, {
+        provider,
+        maxAttempts: 2,
+        baseBackoffMs: 0,
+      });
       const first = await service.issue(baseIssueInput());
       expect(first.status).toBe('failed_retryable');
 
@@ -205,10 +231,9 @@ describe('FiscalizationService', () => {
 
       // The raw DB row (as SQLite actually stored it) must never contain anything that looks
       // like the raw secret -- only the ref name. There is no column at all named `api_key`.
-      const rawRow = db.prepare('SELECT * FROM fiscal_profiles WHERE id = ?').get('profile-http') as Record<
-        string,
-        unknown
-      >;
+      const rawRow = db
+        .prepare('SELECT * FROM fiscal_profiles WHERE id = ?')
+        .get('profile-http') as Record<string, unknown>;
       expect(rawRow).not.toHaveProperty('api_key');
       expect(JSON.stringify(rawRow)).not.toContain(rawLookingSecret);
       expect(rawRow.api_key_ref).toBe('FISCAL_PROFILE_profile-http_API_KEY');
@@ -231,7 +256,9 @@ describe('FiscalizationService', () => {
             totalAmount: 100,
           }),
         });
-        const provider = new HttpFiscalizationProvider({ fetchFn: fetchFn as unknown as typeof fetch });
+        const provider = new HttpFiscalizationProvider({
+          fetchFn: fetchFn as unknown as typeof fetch,
+        });
 
         const profile = {
           id: 'p1',
@@ -266,7 +293,9 @@ describe('FiscalizationService', () => {
 
     it('HttpFiscalizationProvider fails clearly (non-retryable) when api_key_ref does not resolve to a set env var', async () => {
       const fetchFn = vi.fn();
-      const provider = new HttpFiscalizationProvider({ fetchFn: fetchFn as unknown as typeof fetch });
+      const provider = new HttpFiscalizationProvider({
+        fetchFn: fetchFn as unknown as typeof fetch,
+      });
       const profile = {
         id: 'p1',
         tenant_id: 't1',
@@ -290,7 +319,7 @@ describe('FiscalizationService', () => {
           transactionType: 'Sale',
           items: [{ name: 'x', labels: ['Đ'], totalAmount: 100, unitPrice: 100, quantity: 1 }],
           payment: [{ amount: 100, paymentType: 'Cash' }],
-        }),
+        })
       ).rejects.toMatchObject({ retryable: false, errorCode: 'PROFILE_INCOMPLETE' });
       expect(fetchFn).not.toHaveBeenCalled();
     });
@@ -375,17 +404,34 @@ describe('FiscalizationService', () => {
         totalAmountMinor: 24000,
         cashier: 'Marko',
         items: [
-          { name: 'Espresso', taxLabel: 'Đ', totalAmountMinor: 10000, unitPriceMinor: 5000, quantity: 2 },
-          { name: 'Rakija', taxLabel: 'A', totalAmountMinor: 14000, unitPriceMinor: 7000, quantity: 2 },
+          {
+            name: 'Espresso',
+            taxLabel: 'Đ',
+            totalAmountMinor: 10000,
+            unitPriceMinor: 5000,
+            quantity: 2,
+          },
+          {
+            name: 'Rakija',
+            taxLabel: 'A',
+            totalAmountMinor: 14000,
+            unitPriceMinor: 7000,
+            quantity: 2,
+          },
         ],
         payments: [{ amountMinor: 24000, paymentType: 'Card' }],
       });
 
     it('a retry AFTER a process restart submits the real items and the real payment type', async () => {
       const failing: FiscalizationProvider = {
-        issueInvoice: vi.fn().mockRejectedValue(new FiscalProviderError('timeout', true, 'NETWORK_ERROR')),
+        issueInvoice: vi
+          .fn()
+          .mockRejectedValue(new FiscalProviderError('timeout', true, 'NETWORK_ERROR')),
       };
-      const firstProcess = new FiscalizationService(db, logger, { provider: failing, baseBackoffMs: 0 });
+      const firstProcess = new FiscalizationService(db, logger, {
+        provider: failing,
+        baseBackoffMs: 0,
+      });
       const doc = await firstProcess.issue(multiItemCardInput());
       expect(doc.status).toBe('failed_retryable');
 
@@ -425,12 +471,15 @@ describe('FiscalizationService', () => {
 
     it('fails LOUDLY (never fabricates) when the persisted payload is missing, e.g. a pre-v10 row', async () => {
       const issueInvoice = vi.fn().mockResolvedValue(successResult);
-      const service = new FiscalizationService(db, logger, { provider: { issueInvoice }, baseBackoffMs: 0 });
+      const service = new FiscalizationService(db, logger, {
+        provider: { issueInvoice },
+        baseBackoffMs: 0,
+      });
 
       // A row as a pre-v10 database would have left it: pending, no request_payload.
       db.prepare(
         `INSERT INTO fiscal_documents (id, tenant_id, location_id, order_id, invoice_type, transaction_type, total_amount_minor, status, attempt_count)
-         VALUES ('legacyrow00000000000000000000000', '', '', 'order-legacy', 'Normal', 'Sale', 24000, 'pending', 0)`,
+         VALUES ('legacyrow00000000000000000000000', '', '', 'order-legacy', 'Normal', 'Sale', 24000, 'pending', 0)`
       ).run();
 
       await service.tick();
@@ -452,13 +501,20 @@ describe('FiscalizationService', () => {
     it('treats a corrupted request_payload the same way (fail terminal, submit nothing)', async () => {
       const issueInvoice = vi.fn().mockResolvedValue(successResult);
       const failing = new FiscalizationService(db, logger, {
-        provider: { issueInvoice: vi.fn().mockRejectedValue(new FiscalProviderError('timeout', true)) },
+        provider: {
+          issueInvoice: vi.fn().mockRejectedValue(new FiscalProviderError('timeout', true)),
+        },
         baseBackoffMs: 0,
       });
       const doc = await failing.issue(multiItemCardInput());
-      db.prepare(`UPDATE fiscal_documents SET request_payload = '{not json' WHERE id = ?`).run(doc.id);
+      db.prepare(`UPDATE fiscal_documents SET request_payload = '{not json' WHERE id = ?`).run(
+        doc.id
+      );
 
-      const service = new FiscalizationService(db, logger, { provider: { issueInvoice }, baseBackoffMs: 0 });
+      const service = new FiscalizationService(db, logger, {
+        provider: { issueInvoice },
+        baseBackoffMs: 0,
+      });
       await service.tick();
 
       const after = service.getById(doc.id)!;
@@ -471,10 +527,18 @@ describe('FiscalizationService', () => {
   describe('start/stop', () => {
     it('runs tick() on an interval while started and stops cleanly', async () => {
       vi.useFakeTimers();
-      const provider: FiscalizationProvider = { issueInvoice: vi.fn().mockResolvedValue({
-        invoiceNumber: 'X', verificationUrl: 'u', qrCodeBase64: 'q', signature: 's', taxItems: [],
-        invoiceImageBase64: null, sdcDateTime: new Date().toISOString(), totalAmount: 1,
-      }) };
+      const provider: FiscalizationProvider = {
+        issueInvoice: vi.fn().mockResolvedValue({
+          invoiceNumber: 'X',
+          verificationUrl: 'u',
+          qrCodeBase64: 'q',
+          signature: 's',
+          taxItems: [],
+          invoiceImageBase64: null,
+          sdcDateTime: new Date().toISOString(),
+          totalAmount: 1,
+        }),
+      };
       const service = new FiscalizationService(db, logger, { provider, pollIntervalMs: 100 });
 
       service.start();

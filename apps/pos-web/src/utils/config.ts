@@ -44,6 +44,6 @@ export const config = {
     default: import.meta.env.VITE_DEFAULT_THEME || 'dark',
     brand: import.meta.env.VITE_BRAND_NAME || 'default',
   },
-} as const
+} as const;
 
-export type Config = typeof config
+export type Config = typeof config;

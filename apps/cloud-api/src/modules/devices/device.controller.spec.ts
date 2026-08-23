@@ -16,7 +16,9 @@ import { DeviceController } from './device.controller';
 describe('DeviceController — tenant-scoping (IDOR fixes)', () => {
   function makeService() {
     return {
-      generatePairingCode: jest.fn().mockResolvedValue({ pairingCodeId: 'pc-1', code: 'ABCDEFGHJK' }),
+      generatePairingCode: jest
+        .fn()
+        .mockResolvedValue({ pairingCodeId: 'pc-1', code: 'ABCDEFGHJK' }),
       redeemPairingCode: jest.fn(),
       heartbeat: jest.fn(),
       revoke: jest.fn().mockResolvedValue({ id: 'dev-1', status: 'revoked' }),
@@ -32,11 +34,14 @@ describe('DeviceController — tenant-scoping (IDOR fixes)', () => {
       const controller = new DeviceController(deviceService as any);
       const request = { tenantId: 'tenant-a', employeeId: 'emp-1' };
 
-      await controller.generatePairingCode({ tenantId: 'tenant-a', deviceType: 'pos' } as any, request);
+      await controller.generatePairingCode(
+        { tenantId: 'tenant-a', deviceType: 'pos' } as any,
+        request
+      );
 
       expect(deviceService.generatePairingCode).toHaveBeenCalledWith(
         expect.objectContaining({ tenantId: 'tenant-a', deviceType: 'pos' }),
-        'emp-1',
+        'emp-1'
       );
     });
 
@@ -46,7 +51,10 @@ describe('DeviceController — tenant-scoping (IDOR fixes)', () => {
       const request = { tenantId: 'tenant-a', employeeId: 'emp-1' };
 
       // Attacker authorized in tenant-a tries to smuggle tenant-b into the body.
-      await controller.generatePairingCode({ tenantId: 'tenant-b', deviceType: 'pos' } as any, request);
+      await controller.generatePairingCode(
+        { tenantId: 'tenant-b', deviceType: 'pos' } as any,
+        request
+      );
 
       const [dataArg] = deviceService.generatePairingCode.mock.calls[0];
       expect(dataArg.tenantId).toBe('tenant-a');

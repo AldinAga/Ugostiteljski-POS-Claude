@@ -55,7 +55,13 @@ export const useAuthStore = create<AuthState>()(
             permissions: ['*'],
           };
           const mockToken = 'mock-central-jwt-' + Date.now();
-          set({ user: mockUser, token: mockToken, isAuthenticated: true, pendingMfaToken: null, pendingMfaEmail: null });
+          set({
+            user: mockUser,
+            token: mockToken,
+            isAuthenticated: true,
+            pendingMfaToken: null,
+            pendingMfaEmail: null,
+          });
           return { mfaRequired: false };
         }
 
@@ -70,7 +76,13 @@ export const useAuthStore = create<AuthState>()(
 
         const user = syntheticUser(email);
         centralApiClient.setToken(result.token);
-        set({ user, token: result.token, isAuthenticated: true, pendingMfaToken: null, pendingMfaEmail: null });
+        set({
+          user,
+          token: result.token,
+          isAuthenticated: true,
+          pendingMfaToken: null,
+          pendingMfaEmail: null,
+        });
         return { mfaRequired: false };
       },
 
@@ -93,7 +105,13 @@ export const useAuthStore = create<AuthState>()(
 
       logout: () => {
         centralApiClient.setToken(null);
-        set({ user: null, token: null, isAuthenticated: false, pendingMfaToken: null, pendingMfaEmail: null });
+        set({
+          user: null,
+          token: null,
+          isAuthenticated: false,
+          pendingMfaToken: null,
+          pendingMfaEmail: null,
+        });
       },
 
       setUser: (user: CentralAdminUser, token: string) => {

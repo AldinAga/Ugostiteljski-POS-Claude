@@ -42,7 +42,7 @@ export const navigation: readonly NavItem[] = [
 /** Pure, testable nav filter: an item survives only if the caller holds one of its keys. */
 export function visibleNavigation(
   permissions: readonly string[] | null | undefined,
-  items: readonly NavItem[] = navigation,
+  items: readonly NavItem[] = navigation
 ): NavItem[] {
   return items.filter((item) => hasAnyPermission(permissions, item.anyOf ?? []));
 }
@@ -64,9 +64,7 @@ export default function DashboardSidebar() {
           {!collapsed && (
             <Link href="/" className="flex items-center gap-2">
               <span className="text-2xl">🍽️</span>
-              <span className="font-bold text-lg text-gray-900 dark:text-white">
-                POS Admin
-              </span>
+              <span className="font-bold text-lg text-gray-900 dark:text-white">POS Admin</span>
             </Link>
           )}
           <button
@@ -74,11 +72,26 @@ export default function DashboardSidebar() {
             className="p-1.5 rounded-md hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors"
             aria-label={collapsed ? 'Proširi meni' : 'Svedi meni'}
           >
-            <svg className="w-5 h-5 text-gray-600 dark:text-gray-300" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <svg
+              className="w-5 h-5 text-gray-600 dark:text-gray-300"
+              fill="none"
+              stroke="currentColor"
+              viewBox="0 0 24 24"
+            >
               {collapsed ? (
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  strokeWidth={2}
+                  d="M9 5l7 7-7 7"
+                />
               ) : (
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" />
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  strokeWidth={2}
+                  d="M15 19l-7-7 7-7"
+                />
               )}
             </svg>
           </button>
@@ -89,7 +102,9 @@ export default function DashboardSidebar() {
           <ul className="space-y-1" role="list">
             {items.map((item) => {
               const isActive =
-                item.href === '/' ? pathname === '/' : pathname === item.href || pathname.startsWith(item.href + '/');
+                item.href === '/'
+                  ? pathname === '/'
+                  : pathname === item.href || pathname.startsWith(item.href + '/');
               return (
                 <li key={item.name}>
                   <Link
@@ -114,12 +129,8 @@ export default function DashboardSidebar() {
         <div className="p-4 border-t border-gray-200 dark:border-gray-700">
           {!collapsed && user && (
             <div className="mb-4">
-              <p className="font-medium text-gray-900 dark:text-white truncate">
-                {user.name}
-              </p>
-              <p className="text-xs text-gray-500 dark:text-gray-400 truncate">
-                {user.email}
-              </p>
+              <p className="font-medium text-gray-900 dark:text-white truncate">{user.name}</p>
+              <p className="text-xs text-gray-500 dark:text-gray-400 truncate">{user.email}</p>
             </div>
           )}
           <button
@@ -130,8 +141,18 @@ export default function DashboardSidebar() {
               collapsed ? 'justify-center' : ''
             }`}
           >
-            <svg className="w-5 h-5 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" />
+            <svg
+              className="w-5 h-5 flex-shrink-0"
+              fill="none"
+              stroke="currentColor"
+              viewBox="0 0 24 24"
+            >
+              <path
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                strokeWidth={2}
+                d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1"
+              />
             </svg>
             {!collapsed && <span>Odjava</span>}
           </button>

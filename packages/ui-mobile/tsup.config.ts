@@ -7,11 +7,7 @@ export default defineConfig({
   splitting: false,
   sourcemap: true,
   clean: true,
-  external: [
-    'react',
-    'react-native',
-    'react-native-safe-area-context',
-  ],
+  external: ['react', 'react-native', 'react-native-safe-area-context'],
   banner: {
     js: '"use client"',
   },

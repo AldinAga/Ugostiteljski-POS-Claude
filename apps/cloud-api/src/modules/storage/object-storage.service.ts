@@ -65,7 +65,7 @@ export class ObjectStorageService {
       this.client = null;
       this.logger.warn(
         'Object storage is not configured (OBJECT_STORAGE_* env vars unset) — ' +
-          'ObjectStorageService will reject calls with 503 until configured.',
+          'ObjectStorageService will reject calls with 503 until configured.'
       );
     }
   }
@@ -80,13 +80,17 @@ export class ObjectStorageService {
       throw new ServiceUnavailableException(
         'Object storage is not configured. Set OBJECT_STORAGE_ENDPOINT, ' +
           'OBJECT_STORAGE_REGION, OBJECT_STORAGE_BUCKET, ' +
-          'OBJECT_STORAGE_ACCESS_KEY_ID and OBJECT_STORAGE_SECRET_ACCESS_KEY.',
+          'OBJECT_STORAGE_ACCESS_KEY_ID and OBJECT_STORAGE_SECRET_ACCESS_KEY.'
       );
     }
     return { client: this.client, config: this.storageConfig };
   }
 
-  async uploadObject(key: string, buffer: Buffer, contentType: string): Promise<UploadObjectResult> {
+  async uploadObject(
+    key: string,
+    buffer: Buffer,
+    contentType: string
+  ): Promise<UploadObjectResult> {
     const { client, config } = this.assertConfigured();
 
     await client.send(
@@ -95,7 +99,7 @@ export class ObjectStorageService {
         Key: key,
         Body: buffer,
         ContentType: contentType,
-      }),
+      })
     );
 
     return {
@@ -123,7 +127,7 @@ export class ObjectStorageService {
       new DeleteObjectCommand({
         Bucket: config.bucket,
         Key: key,
-      }),
+      })
     );
   }
 }

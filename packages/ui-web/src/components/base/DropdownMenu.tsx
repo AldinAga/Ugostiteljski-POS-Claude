@@ -55,10 +55,7 @@ export function DropdownMenu({
   // Close on outside click
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
-      if (
-        containerRef.current &&
-        !containerRef.current.contains(event.target as Node)
-      ) {
+      if (containerRef.current && !containerRef.current.contains(event.target as Node)) {
         setIsOpen(false);
       }
     };
@@ -74,10 +71,7 @@ export function DropdownMenu({
   };
 
   return (
-    <div
-      ref={containerRef}
-      className={classNames('relative inline-block', className)}
-    >
+    <div ref={containerRef} className={classNames('relative inline-block', className)}>
       <div onClick={() => setIsOpen((prev) => !prev)}>{trigger}</div>
 
       {isOpen && (

@@ -170,11 +170,11 @@ Per Phase 0 §85, the full round trip (local write → SQLite commit → outbox 
 
 ### Mitigations
 
-| Concern | Mitigation |
-|---------|------------|
+| Concern                                                     | Mitigation                                                                                                                                                                                                                            |
+| ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Delayed propagation of Cloud-owned changes during an outage | Explicitly documented in the offline capability matrix; entitlement hard-lock and device-revoke delay is an accepted, bounded risk mitigated by local entitlement enforcement still applying based on the last-synced signed snapshot |
-| New entity missing an ownership assignment | Data Ownership Matrix (`local-cloud-ownership.md` §2) reviewed as part of adding any new synced entity type |
-| Two outbox implementations to maintain | Both follow the same conceptual pattern (durable local write + relay), documented together in `sync-protocol.md` and ADR-0009 to keep them conceptually aligned even though the storage engines differ (SQLite vs PostgreSQL) |
+| New entity missing an ownership assignment                  | Data Ownership Matrix (`local-cloud-ownership.md` §2) reviewed as part of adding any new synced entity type                                                                                                                           |
+| Two outbox implementations to maintain                      | Both follow the same conceptual pattern (durable local write + relay), documented together in `sync-protocol.md` and ADR-0009 to keep them conceptually aligned even though the storage engines differ (SQLite vs PostgreSQL)         |
 
 ## Migration / Reversal Plan
 

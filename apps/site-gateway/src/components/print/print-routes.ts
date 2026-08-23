@@ -11,7 +11,11 @@ import type { PrintQueueService } from './print-queue.service.js';
  *   GET    /printers                 list registered printers
  *   POST   /printers                 register/update a printer
  */
-export function registerPrintRoutes(gateway: FastifyInstance, printQueue: PrintQueueService, logger: Logger): void {
+export function registerPrintRoutes(
+  gateway: FastifyInstance,
+  printQueue: PrintQueueService,
+  logger: Logger
+): void {
   gateway.post('/print/jobs', async (request, reply) => {
     const body = request.body as {
       tenantId?: string;
@@ -74,8 +78,13 @@ export function registerPrintRoutes(gateway: FastifyInstance, printQueue: PrintQ
     }
 
     logger.info(
-      { originalJobId: id, reprintJobId: job.id, requestedBy: body?.requestedBy, reason: body?.reason },
-      'Reprint requested',
+      {
+        originalJobId: id,
+        reprintJobId: job.id,
+        requestedBy: body?.requestedBy,
+        reason: body?.reason,
+      },
+      'Reprint requested'
     );
 
     return reply.status(201).send({ job });
@@ -99,8 +108,13 @@ export function registerPrintRoutes(gateway: FastifyInstance, printQueue: PrintQ
     }
 
     logger.info(
-      { originalJobId: body.jobId, reprintJobId: job.id, requestedBy: body.requestedBy, reason: body.reason },
-      'Reprint requested',
+      {
+        originalJobId: body.jobId,
+        reprintJobId: job.id,
+        requestedBy: body.requestedBy,
+        reason: body.reason,
+      },
+      'Reprint requested'
     );
 
     return reply.status(201).send({ job });
@@ -124,7 +138,9 @@ export function registerPrintRoutes(gateway: FastifyInstance, printQueue: PrintQ
     };
 
     if (!body?.name || !body?.connectionType || !body?.connectionTarget) {
-      return reply.status(400).send({ error: 'name, connectionType and connectionTarget are required' });
+      return reply
+        .status(400)
+        .send({ error: 'name, connectionType and connectionTarget are required' });
     }
     if (body.connectionType !== 'network' && body.connectionType !== 'usb') {
       return reply.status(400).send({ error: "connectionType must be 'network' or 'usb'" });
@@ -144,7 +160,10 @@ export function registerPrintRoutes(gateway: FastifyInstance, printQueue: PrintQ
       active: body.active,
     });
 
-    logger.info({ printerId: printer.id, connectionType: printer.connection_type }, 'Printer registered');
+    logger.info(
+      { printerId: printer.id, connectionType: printer.connection_type },
+      'Printer registered'
+    );
 
     return reply.status(201).send({ printer });
   });

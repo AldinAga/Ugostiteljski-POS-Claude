@@ -10,15 +10,15 @@
  *
  * The auto-continue timer is asserted with Playwright's clock API — never a sleep.
  */
-import { test, expect, jsonBody } from '../fixtures/backend'
-import { EMPLOYEE_ID, LOCATION_ID, PRODUCT_ESPRESSO, TENANT_ID } from '../fixtures/seed'
-import { addProduct, loginAsCashier, pos, tapDigits } from '../support/pos'
+import { test, expect, jsonBody } from '../fixtures/backend';
+import { EMPLOYEE_ID, LOCATION_ID, PRODUCT_ESPRESSO, TENANT_ID } from '../fixtures/seed';
+import { addProduct, loginAsCashier, pos, tapDigits } from '../support/pos';
 
 /** PaymentPage's FISCAL_RESULT_AUTO_CONTINUE_MS is 8000 — overshoot it comfortably. */
-const PAST_AUTO_CONTINUE = 20_000
+const PAST_AUTO_CONTINUE = 20_000;
 
 /** 1 x Espreso = 12000 minor = "120,00 din."; the keypad takes MINOR units. */
-const TOTAL_MINOR_DIGITS = String(PRODUCT_ESPRESSO.basePriceMinor)
+const TOTAL_MINOR_DIGITS = String(PRODUCT_ESPRESSO.basePriceMinor);
 
 /**
  * Login -> one Espreso -> payment screen, with the fiscal-profile lookup settled.
@@ -29,61 +29,61 @@ const TOTAL_MINOR_DIGITS = String(PRODUCT_ESPRESSO.basePriceMinor)
  * than guessing with a timeout.
  */
 async function openPayment(page: import('@playwright/test').Page): Promise<void> {
-  await page.goto('/login')
-  await loginAsCashier(page)
-  await expect(pos.ordersHeading(page)).toBeVisible()
-  await addProduct(page, PRODUCT_ESPRESSO.name)
-  await expect(pos.cart(page)).toContainText(/Ukupno\s*120,00 din\./)
+  await page.goto('/login');
+  await loginAsCashier(page);
+  await expect(pos.ordersHeading(page)).toBeVisible();
+  await addProduct(page, PRODUCT_ESPRESSO.name);
+  await expect(pos.cart(page)).toContainText(/Ukupno\s*120,00 din\./);
 
-  const complianceLookup = page.waitForResponse((r) => r.url().includes('/fiscal/profiles'))
-  await pos.goToPayment(page).click()
-  await expect(pos.paymentHeading(page)).toBeVisible()
-  await complianceLookup
+  const complianceLookup = page.waitForResponse((r) => r.url().includes('/fiscal/profiles'));
+  await pos.goToPayment(page).click();
+  await expect(pos.paymentHeading(page)).toBeVisible();
+  await complianceLookup;
 }
 
 test.describe('Cash checkout', () => {
   test('keeps the pay button disabled until enough cash is tendered', async ({ page }) => {
-    await openPayment(page)
+    await openPayment(page);
 
-    await expect(pos.payCash(page)).toBeDisabled()
+    await expect(pos.payCash(page)).toBeDisabled();
 
     // 100,00 din. — short of the 120,00 din. due.
-    await tapDigits(page, '10000')
-    await expect(page.getByText('Primljeno (gotovina)')).toBeVisible()
-    await expect(pos.payCash(page)).toBeDisabled()
+    await tapDigits(page, '10000');
+    await expect(page.getByText('Primljeno (gotovina)')).toBeVisible();
+    await expect(pos.payCash(page)).toBeDisabled();
 
-    await tapDigits(page, '0') // -> 1.000,00 din.
-    await expect(pos.payCash(page)).toBeEnabled()
-  })
+    await tapDigits(page, '0'); // -> 1.000,00 din.
+    await expect(pos.payCash(page)).toBeEnabled();
+  });
 
   test('captures the payment, fiscalizes it and queues the receipt', async ({ page, backend }) => {
-    backend.scenario.fiscalComplianceMode = 'optional'
-    backend.scenario.fiscalIssuance = 'succeeded'
-    await openPayment(page)
+    backend.scenario.fiscalComplianceMode = 'optional';
+    backend.scenario.fiscalIssuance = 'succeeded';
+    await openPayment(page);
 
-    await tapDigits(page, TOTAL_MINOR_DIGITS)
-    await pos.payCash(page).click()
+    await tapDigits(page, TOTAL_MINOR_DIGITS);
+    await pos.payCash(page).click();
 
-    await expect(pos.fiscalBanner(page)).toContainText('Fiskalni račun izdat.')
-    await expect(pos.fiscalBanner(page)).toContainText('Broj računa: ABCD1234-ABCD1234-42.')
-    await expect(page.getByText('https://suf.purs.gov.rs/v/?vl=TEST')).toBeVisible()
-    await expect(page.getByText('🖶 Račun poslat na štampu')).toBeVisible()
-    await expect(pos.continueAfterFiscal(page)).toBeVisible()
+    await expect(pos.fiscalBanner(page)).toContainText('Fiskalni račun izdat.');
+    await expect(pos.fiscalBanner(page)).toContainText('Broj računa: ABCD1234-ABCD1234-42.');
+    await expect(page.getByText('https://suf.purs.gov.rs/v/?vl=TEST')).toBeVisible();
+    await expect(page.getByText('🖶 Račun poslat na štampu')).toBeVisible();
+    await expect(pos.continueAfterFiscal(page)).toBeVisible();
 
     // --- request contracts ---------------------------------------------------
     // The gateway's payment route derives nothing from a token; it takes the order from the
     // URL and rejects anything that is not cash. `id` is the durable payment identity.
-    const orderId = jsonBody(backend.matching('POST', '/orders')[0]).id
-    const [payment] = backend.matching('POST', `/orders/${orderId}/payments`)
+    const orderId = jsonBody(backend.matching('POST', '/orders')[0]).id;
+    const [payment] = backend.matching('POST', `/orders/${orderId}/payments`);
     expect(payment.body).toMatchObject({
       methodType: 'cash',
       amountMinor: PRODUCT_ESPRESSO.basePriceMinor,
       currency: 'RSD',
       employeeId: EMPLOYEE_ID,
-    })
-    expect(payment.body).not.toHaveProperty('tenantId')
+    });
+    expect(payment.body).not.toHaveProperty('tenantId');
 
-    const [invoice] = backend.matching('POST', '/fiscal/invoices')
+    const [invoice] = backend.matching('POST', '/fiscal/invoices');
     expect(invoice.body).toMatchObject({
       tenantId: TENANT_ID,
       locationId: LOCATION_ID,
@@ -100,181 +100,181 @@ test.describe('Cash checkout', () => {
       ],
       payments: [{ amountMinor: PRODUCT_ESPRESSO.basePriceMinor, paymentType: 'Cash' }],
       cashier: EMPLOYEE_ID,
-    })
-  })
+    });
+  });
 
   test('surfaces a capture failure and leaves the order payable', async ({ page }) => {
-    await openPayment(page)
-    await page.route('**/payments', (route) => route.abort('connectionrefused'))
+    await openPayment(page);
+    await page.route('**/payments', (route) => route.abort('connectionrefused'));
 
-    await tapDigits(page, TOTAL_MINOR_DIGITS)
-    await pos.payCash(page).click()
+    await tapDigits(page, TOTAL_MINOR_DIGITS);
+    await pos.payCash(page).click();
 
     await expect(pos.errorAlert(page)).toContainText(
-      'Nema veze sa serverom. Proverite internet konekciju.',
-    )
+      'Nema veze sa serverom. Proverite internet konekciju.'
+    );
     // No fiscal issuance may be attempted for a payment that never captured.
-    await expect(pos.fiscalBanner(page)).toHaveCount(0)
-    await expect(pos.payCash(page)).toBeEnabled()
-  })
+    await expect(pos.fiscalBanner(page)).toHaveCount(0);
+    await expect(pos.payCash(page)).toBeEnabled();
+  });
 
   test('reports a queued-print failure without touching the captured payment', async ({
     page,
     backend,
   }) => {
-    backend.scenario.printer = 'none'
-    await openPayment(page)
+    backend.scenario.printer = 'none';
+    await openPayment(page);
 
-    await tapDigits(page, TOTAL_MINOR_DIGITS)
-    await pos.payCash(page).click()
+    await tapDigits(page, TOTAL_MINOR_DIGITS);
+    await pos.payCash(page).click();
 
-    await expect(page.getByText('🖶 Štampanje računa trenutno nije dostupno')).toBeVisible()
+    await expect(page.getByText('🖶 Štampanje računa trenutno nije dostupno')).toBeVisible();
     // Payment + fiscalization are unaffected: the cashier can still continue normally.
-    await expect(pos.fiscalBanner(page)).toContainText('Fiskalni račun izdat.')
-    await expect(pos.continueAfterFiscal(page)).toBeVisible()
-  })
-})
+    await expect(pos.fiscalBanner(page)).toContainText('Fiskalni račun izdat.');
+    await expect(pos.continueAfterFiscal(page)).toBeVisible();
+  });
+});
 
 test.describe('Fiscal compliance mode: optional (fail open)', () => {
   test('a failed issuance shows a retry-later notice and auto-continues', async ({
     page,
     backend,
   }) => {
-    backend.scenario.fiscalComplianceMode = 'optional'
-    backend.scenario.fiscalIssuance = 'failed_terminal'
-    await page.clock.install()
-    await openPayment(page)
+    backend.scenario.fiscalComplianceMode = 'optional';
+    backend.scenario.fiscalIssuance = 'failed_terminal';
+    await page.clock.install();
+    await openPayment(page);
 
-    await tapDigits(page, TOTAL_MINOR_DIGITS)
-    await pos.payCash(page).click()
+    await tapDigits(page, TOTAL_MINOR_DIGITS);
+    await pos.payCash(page).click();
 
-    await expect(pos.fiscalBanner(page)).toHaveText('Fiskalni račun će biti izdat naknadno.')
+    await expect(pos.fiscalBanner(page)).toHaveText('Fiskalni račun će biti izdat naknadno.');
     // No blocking controls anywhere.
-    await expect(pos.retryFiscal(page)).toHaveCount(0)
-    await expect(pos.supervisorOverride(page)).toHaveCount(0)
-    await expect(pos.continueAfterFiscal(page)).toBeVisible()
+    await expect(pos.retryFiscal(page)).toHaveCount(0);
+    await expect(pos.supervisorOverride(page)).toHaveCount(0);
+    await expect(pos.continueAfterFiscal(page)).toBeVisible();
 
     // The 8s auto-continue timer really does fire and return the terminal to a fresh order.
-    await page.clock.fastForward(PAST_AUTO_CONTINUE)
-    await expect(pos.ordersHeading(page)).toBeVisible()
-    await expect(page).toHaveURL(/\/orders$/)
-    await expect(pos.cart(page)).toContainText('Korpa je prazna.')
-  })
-})
+    await page.clock.fastForward(PAST_AUTO_CONTINUE);
+    await expect(pos.ordersHeading(page)).toBeVisible();
+    await expect(page).toHaveURL(/\/orders$/);
+    await expect(pos.cart(page)).toContainText('Korpa je prazna.');
+  });
+});
 
 test.describe('Fiscal compliance mode: required (fail closed)', () => {
   test('a TERMINAL issuance failure blocks checkout and never auto-continues', async ({
     page,
     backend,
   }) => {
-    backend.scenario.fiscalComplianceMode = 'required'
-    backend.scenario.fiscalIssuance = 'failed_terminal'
-    await page.clock.install()
-    await openPayment(page)
+    backend.scenario.fiscalComplianceMode = 'required';
+    backend.scenario.fiscalIssuance = 'failed_terminal';
+    await page.clock.install();
+    await openPayment(page);
 
-    await tapDigits(page, TOTAL_MINOR_DIGITS)
-    await pos.payCash(page).click()
+    await tapDigits(page, TOTAL_MINOR_DIGITS);
+    await pos.payCash(page).click();
 
     await expect(pos.fiscalBanner(page)).toContainText(
-      'Fiskalizacija nije uspela, a fiskalni izlaz je OBAVEZAN za ovu lokaciju.',
-    )
+      'Fiskalizacija nije uspela, a fiskalni izlaz je OBAVEZAN za ovu lokaciju.'
+    );
     await expect(pos.fiscalBanner(page)).toContainText(
-      'Uplata je evidentirana, ali račun NIJE fiskalizovan',
-    )
+      'Uplata je evidentirana, ali račun NIJE fiskalizovan'
+    );
 
     // The soft dismiss is GONE; only an explicit retry or a supervisor override remain.
-    await expect(pos.continueAfterFiscal(page)).toHaveCount(0)
-    await expect(pos.retryFiscal(page)).toBeVisible()
-    await expect(pos.supervisorOverride(page)).toBeVisible()
+    await expect(pos.continueAfterFiscal(page)).toHaveCount(0);
+    await expect(pos.retryFiscal(page)).toBeVisible();
+    await expect(pos.supervisorOverride(page)).toBeVisible();
     // Escaping backwards is closed off too.
-    await expect(page.getByRole('button', { name: 'Nazad', exact: true })).toBeDisabled()
+    await expect(page.getByRole('button', { name: 'Nazad', exact: true })).toBeDisabled();
 
     // THE FAIL-CLOSED ASSERTION: well past the 8s auto-continue window, the terminal is
     // still parked on the unfiscalized sale.
-    await page.clock.fastForward(PAST_AUTO_CONTINUE)
-    await expect(page).toHaveURL(/\/payment$/)
-    await expect(pos.retryFiscal(page)).toBeVisible()
-  })
+    await page.clock.fastForward(PAST_AUTO_CONTINUE);
+    await expect(page).toHaveURL(/\/payment$/);
+    await expect(pos.retryFiscal(page)).toBeVisible();
+  });
 
   test('a gateway-unreachable failure also blocks (we cannot assume a background retry)', async ({
     page,
     backend,
   }) => {
-    backend.scenario.fiscalComplianceMode = 'required'
-    backend.scenario.fiscalIssuance = 'gateway-unreachable'
-    await page.clock.install()
-    await openPayment(page)
+    backend.scenario.fiscalComplianceMode = 'required';
+    backend.scenario.fiscalIssuance = 'gateway-unreachable';
+    await page.clock.install();
+    await openPayment(page);
 
-    await tapDigits(page, TOTAL_MINOR_DIGITS)
-    await pos.payCash(page).click()
+    await tapDigits(page, TOTAL_MINOR_DIGITS);
+    await pos.payCash(page).click();
 
     await expect(pos.fiscalBanner(page)).toContainText(
-      'Fiskalizacija trenutno nije dostupna, a fiskalni izlaz je OBAVEZAN za ovu lokaciju.',
-    )
-    await expect(pos.retryFiscal(page)).toBeVisible()
+      'Fiskalizacija trenutno nije dostupna, a fiskalni izlaz je OBAVEZAN za ovu lokaciju.'
+    );
+    await expect(pos.retryFiscal(page)).toBeVisible();
 
-    await page.clock.fastForward(PAST_AUTO_CONTINUE)
-    await expect(page).toHaveURL(/\/payment$/)
-  })
+    await page.clock.fastForward(PAST_AUTO_CONTINUE);
+    await expect(page).toHaveURL(/\/payment$/);
+  });
 
   test('a still-RETRYABLE failure does NOT block — the gateway worker may yet fiscalize it', async ({
     page,
     backend,
   }) => {
-    backend.scenario.fiscalComplianceMode = 'required'
-    backend.scenario.fiscalIssuance = 'failed_retryable'
-    await openPayment(page)
+    backend.scenario.fiscalComplianceMode = 'required';
+    backend.scenario.fiscalIssuance = 'failed_retryable';
+    await openPayment(page);
 
-    await tapDigits(page, TOTAL_MINOR_DIGITS)
-    await pos.payCash(page).click()
+    await tapDigits(page, TOTAL_MINOR_DIGITS);
+    await pos.payCash(page).click();
 
-    await expect(pos.fiscalBanner(page)).toHaveText('Fiskalni račun će biti izdat naknadno.')
-    await expect(pos.continueAfterFiscal(page)).toBeVisible()
-    await expect(pos.retryFiscal(page)).toHaveCount(0)
-  })
+    await expect(pos.fiscalBanner(page)).toHaveText('Fiskalni račun će biti izdat naknadno.');
+    await expect(pos.continueAfterFiscal(page)).toBeVisible();
+    await expect(pos.retryFiscal(page)).toHaveCount(0);
+  });
 
   test('the manual retry clears the block once fiscalization succeeds', async ({
     page,
     backend,
   }) => {
-    backend.scenario.fiscalComplianceMode = 'required'
-    backend.scenario.fiscalIssuance = 'failed_terminal'
-    await openPayment(page)
+    backend.scenario.fiscalComplianceMode = 'required';
+    backend.scenario.fiscalIssuance = 'failed_terminal';
+    await openPayment(page);
 
-    await tapDigits(page, TOTAL_MINOR_DIGITS)
-    await pos.payCash(page).click()
-    await expect(pos.retryFiscal(page)).toBeVisible()
+    await tapDigits(page, TOTAL_MINOR_DIGITS);
+    await pos.payCash(page).click();
+    await expect(pos.retryFiscal(page)).toBeVisible();
 
     // The gateway comes back; the cashier retries by hand.
-    backend.scenario.fiscalIssuance = 'succeeded'
-    await pos.retryFiscal(page).click()
+    backend.scenario.fiscalIssuance = 'succeeded';
+    await pos.retryFiscal(page).click();
 
-    await expect(pos.fiscalBanner(page)).toContainText('Fiskalni račun izdat.')
-    await expect(pos.retryFiscal(page)).toHaveCount(0)
-    await expect(pos.continueAfterFiscal(page)).toBeVisible()
+    await expect(pos.fiscalBanner(page)).toContainText('Fiskalni račun izdat.');
+    await expect(pos.retryFiscal(page)).toHaveCount(0);
+    await expect(pos.continueAfterFiscal(page)).toBeVisible();
     // Exactly one payment capture across both attempts — the retry is fiscal-only.
-    const orderId = jsonBody(backend.matching('POST', '/orders')[0]).id
-    expect(backend.countOf('POST', `/orders/${orderId}/payments`)).toBe(1)
-    expect(backend.countOf('POST', '/fiscal/invoices')).toBe(2)
-  })
+    const orderId = jsonBody(backend.matching('POST', '/orders')[0]).id;
+    expect(backend.countOf('POST', `/orders/${orderId}/payments`)).toBe(1);
+    expect(backend.countOf('POST', '/fiscal/invoices')).toBe(2);
+  });
 
   test('the supervisor override is the only way past an unfiscalized sale', async ({
     page,
     backend,
   }) => {
-    backend.scenario.fiscalComplianceMode = 'required'
-    backend.scenario.fiscalIssuance = 'failed_terminal'
-    await openPayment(page)
+    backend.scenario.fiscalComplianceMode = 'required';
+    backend.scenario.fiscalIssuance = 'failed_terminal';
+    await openPayment(page);
 
-    await tapDigits(page, TOTAL_MINOR_DIGITS)
-    await pos.payCash(page).click()
-    await expect(pos.supervisorOverride(page)).toBeVisible()
+    await tapDigits(page, TOTAL_MINOR_DIGITS);
+    await pos.payCash(page).click();
+    await expect(pos.supervisorOverride(page)).toBeVisible();
 
-    await pos.supervisorOverride(page).click()
+    await pos.supervisorOverride(page).click();
 
-    await expect(pos.ordersHeading(page)).toBeVisible()
-    await expect(pos.cart(page)).toContainText('Korpa je prazna.')
+    await expect(pos.ordersHeading(page)).toBeVisible();
+    await expect(pos.cart(page)).toContainText('Korpa je prazna.');
     // The sale stays captured-but-unfiscalized; nothing was re-posted on the way out.
-    expect(backend.countOf('POST', '/fiscal/invoices')).toBe(1)
-  })
-})
+    expect(backend.countOf('POST', '/fiscal/invoices')).toBe(1);
+  });
+});

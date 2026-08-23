@@ -45,7 +45,7 @@ export function clampPageSize(pageSize?: number): number {
  */
 export function buildListQuery(
   params: PaginationParams = {},
-  extra: Record<string, string | undefined> = {},
+  extra: Record<string, string | undefined> = {}
 ): string {
   const search = new URLSearchParams();
   search.set('page', String(clampPage(params.page)));

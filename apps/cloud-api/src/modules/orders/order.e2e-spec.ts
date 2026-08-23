@@ -294,8 +294,12 @@ function seedStore(store: any): void {
   store._seed(schema.locations, [{ id: LOCATION, tenantId: TENANT, code: 'LOC1' }]);
   store._seed(schema.areas, [{ id: AREA, locationId: LOCATION, name: 'Sala' }]);
   store._seed(schema.tables, [{ id: TABLE, areaId: AREA, number: 1, status: 'available' }]);
-  store._seed(schema.products, [{ id: PRODUCT, tenantId: TENANT, name: 'Pica', basePriceMinor: 850 }]);
-  store._seed(schema.productVariants, [{ id: VARIANT, productId: PRODUCT, name: 'Mala', priceDeltaMinor: 0 }]);
+  store._seed(schema.products, [
+    { id: PRODUCT, tenantId: TENANT, name: 'Pica', basePriceMinor: 850 },
+  ]);
+  store._seed(schema.productVariants, [
+    { id: VARIANT, productId: PRODUCT, name: 'Mala', priceDeltaMinor: 0 },
+  ]);
   store._seed(schema.orders, []);
   store._seed(schema.orderItems, []);
   store._seed(schema.orderItemModifiers, []);
@@ -305,7 +309,12 @@ function seedStore(store: any): void {
 // ---------------------------------------------------------------------------
 // HTTP helper (bez supertest zavisnosti)
 // ---------------------------------------------------------------------------
-function httpCall(app: INestApplication, method: string, path: string, body?: unknown): Promise<HTTPRes> {
+function httpCall(
+  app: INestApplication,
+  method: string,
+  path: string,
+  body?: unknown
+): Promise<HTTPRes> {
   const server = app.getHttpServer();
   const addr = server.address();
   const port = typeof addr === 'object' && addr ? addr.port : 3000;
@@ -334,7 +343,7 @@ function httpCall(app: INestApplication, method: string, path: string, body?: un
           }
           resolve({ status: res.statusCode ?? 0, body: parsed });
         });
-      },
+      }
     );
     req.on('error', reject);
     if (payload !== undefined) req.write(payload);
@@ -390,7 +399,7 @@ describe('Orders — e2e (pravi app + in-memory baza)', () => {
         forbidNonWhitelisted: true,
         transform: true,
         transformOptions: { enableImplicitConversion: true },
-      }),
+      })
     );
     await app.init();
     await app.listen(0);
@@ -499,7 +508,12 @@ describe('Orders — e2e (pravi app + in-memory baza)', () => {
     expect(res.status).toBe(201);
     expect(res.body.items).toHaveLength(1);
     const item = res.body.items[0];
-    expect(item).toMatchObject({ productName: 'Pica Margarita', quantity: 2, status: 'pending', course: 1 });
+    expect(item).toMatchObject({
+      productName: 'Pica Margarita',
+      quantity: 2,
+      status: 'pending',
+      course: 1,
+    });
     // subtotal = 1700, tax = 170, total = 1870
     expect(res.body.subtotalMinor).toBe(1700);
     expect(res.body.taxMinor).toBe(170);

@@ -1,18 +1,21 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const getMock = vi.fn()
-const postMock = vi.fn()
+const getMock = vi.fn();
+const postMock = vi.fn();
 
 vi.mock('@/api/gatewayClient', () => ({
   gatewayClient: {
     get: (...args: unknown[]) => getMock(...args),
     post: (...args: unknown[]) => postMock(...args),
   },
-}))
+}));
 
-const { printReceipt, buildReceiptPayloadBase64, getDefaultPrinterId, __resetPrinterCacheForTests } = await import(
-  './print'
-)
+const {
+  printReceipt,
+  buildReceiptPayloadBase64,
+  getDefaultPrinterId,
+  __resetPrinterCacheForTests,
+} = await import('./print');
 
 const printers = [
   {
@@ -35,44 +38,42 @@ const printers = [
     is_default: 1,
     active: 1,
   },
-]
+];
 
 describe('print service', () => {
   beforeEach(() => {
-    getMock.mockReset()
-    postMock.mockReset()
-    __resetPrinterCacheForTests()
-  })
+    getMock.mockReset();
+    postMock.mockReset();
+    __resetPrinterCacheForTests();
+  });
 
   describe('buildReceiptPayloadBase64', () => {
     it('encodes a valid base64 ESC/POS payload containing item names, total and timestamp', () => {
       const base64 = buildReceiptPayloadBase64({
         orderId: 'order-1',
-        items: [
-          { name: 'Espresso', quantity: 2, unitPriceMinor: 25000, lineTotalMinor: 50000 },
-        ],
+        items: [{ name: 'Espresso', quantity: 2, unitPriceMinor: 25000, lineTotalMinor: 50000 }],
         totalMinor: 50000,
         currency: 'RSD',
         tenderedMinor: 60000,
         changeMinor: 10000,
-      })
+      });
 
-      expect(typeof base64).toBe('string')
-      expect(base64.length).toBeGreaterThan(0)
+      expect(typeof base64).toBe('string');
+      expect(base64.length).toBeGreaterThan(0);
 
-      const decoded = Buffer.from(base64, 'base64')
+      const decoded = Buffer.from(base64, 'base64');
       // ESC @ (init) must be the first two bytes.
-      expect(decoded[0]).toBe(0x1b)
-      expect(decoded[1]).toBe(0x40)
+      expect(decoded[0]).toBe(0x1b);
+      expect(decoded[1]).toBe(0x40);
       // GS V 0 (full cut) must be the last three bytes.
-      expect(decoded.subarray(decoded.length - 3)).toEqual(Buffer.from([0x1d, 0x56, 0x00]))
+      expect(decoded.subarray(decoded.length - 3)).toEqual(Buffer.from([0x1d, 0x56, 0x00]));
 
-      const text = decoded.toString('latin1')
-      expect(text).toContain('RACUN')
-      expect(text).toContain('Espresso')
-      expect(text).toContain('UKUPNO')
-      expect(text).toContain('Kusur')
-    })
+      const text = decoded.toString('latin1');
+      expect(text).toContain('RACUN');
+      expect(text).toContain('Espresso');
+      expect(text).toContain('UKUPNO');
+      expect(text).toContain('Kusur');
+    });
 
     it('omits tendered/change lines when not provided (e.g. non-cash tender)', () => {
       const base64 = buildReceiptPayloadBase64({
@@ -80,32 +81,32 @@ describe('print service', () => {
         items: [{ name: 'Cola', quantity: 1, unitPriceMinor: 10000, lineTotalMinor: 10000 }],
         totalMinor: 10000,
         currency: 'RSD',
-      })
-      const text = Buffer.from(base64, 'base64').toString('latin1')
-      expect(text).not.toContain('Primljeno')
-      expect(text).not.toContain('Kusur')
-    })
-  })
+      });
+      const text = Buffer.from(base64, 'base64').toString('latin1');
+      expect(text).not.toContain('Primljeno');
+      expect(text).not.toContain('Kusur');
+    });
+  });
 
   describe('getDefaultPrinterId', () => {
     it('picks the active default printer for the given location', async () => {
-      getMock.mockResolvedValueOnce({ printers })
-      const printerId = await getDefaultPrinterId('loc-1')
-      expect(printerId).toBe('printer-front')
-      expect(getMock).toHaveBeenCalledWith('/printers')
-    })
+      getMock.mockResolvedValueOnce({ printers });
+      const printerId = await getDefaultPrinterId('loc-1');
+      expect(printerId).toBe('printer-front');
+      expect(getMock).toHaveBeenCalledWith('/printers');
+    });
 
     it('caches the lookup so a second call does not re-fetch', async () => {
-      getMock.mockResolvedValueOnce({ printers })
-      await getDefaultPrinterId('loc-1')
-      await getDefaultPrinterId('loc-1')
-      expect(getMock).toHaveBeenCalledTimes(1)
-    })
-  })
+      getMock.mockResolvedValueOnce({ printers });
+      await getDefaultPrinterId('loc-1');
+      await getDefaultPrinterId('loc-1');
+      expect(getMock).toHaveBeenCalledTimes(1);
+    });
+  });
 
   describe('printReceipt', () => {
     it('resolves the default printer and posts the job to /print/jobs', async () => {
-      getMock.mockResolvedValueOnce({ printers })
+      getMock.mockResolvedValueOnce({ printers });
       postMock.mockResolvedValueOnce({
         job: {
           id: 'job-1',
@@ -114,7 +115,7 @@ describe('print service', () => {
           document_id: 'order-1',
           printer_id: 'printer-front',
         },
-      })
+      });
 
       const job = await printReceipt({
         tenantId: 'tenant-1',
@@ -127,11 +128,11 @@ describe('print service', () => {
         changeMinor: 5000,
         cashier: 'employee-1',
         requestedBy: 'employee-1',
-      })
+      });
 
-      expect(postMock).toHaveBeenCalledTimes(1)
-      const [url, body] = postMock.mock.calls[0]
-      expect(url).toBe('/print/jobs')
+      expect(postMock).toHaveBeenCalledTimes(1);
+      const [url, body] = postMock.mock.calls[0];
+      expect(url).toBe('/print/jobs');
       expect(body).toMatchObject({
         tenantId: 'tenant-1',
         locationId: 'loc-1',
@@ -139,16 +140,16 @@ describe('print service', () => {
         documentId: 'order-1',
         printerId: 'printer-front',
         requestedBy: 'employee-1',
-      })
-      expect(typeof body.payload).toBe('string')
-      expect(body.payload.length).toBeGreaterThan(0)
+      });
+      expect(typeof body.payload).toBe('string');
+      expect(body.payload.length).toBeGreaterThan(0);
 
-      expect(job.id).toBe('job-1')
-      expect(job.status).toBe('queued')
-    })
+      expect(job.id).toBe('job-1');
+      expect(job.status).toBe('queued');
+    });
 
     it('throws when no active printer can be resolved for the location', async () => {
-      getMock.mockResolvedValueOnce({ printers: [] })
+      getMock.mockResolvedValueOnce({ printers: [] });
 
       await expect(
         printReceipt({
@@ -157,10 +158,10 @@ describe('print service', () => {
           items: [],
           totalMinor: 0,
           currency: 'RSD',
-        }),
-      ).rejects.toThrow('podrazumevanog štampača')
+        })
+      ).rejects.toThrow('podrazumevanog štampača');
 
-      expect(postMock).not.toHaveBeenCalled()
-    })
-  })
-})
+      expect(postMock).not.toHaveBeenCalled();
+    });
+  });
+});

@@ -44,7 +44,10 @@ export function parseTcpTarget(connectionTarget: string): TcpTarget {
 }
 
 /** A sender is anything that can deliver bytes to a printer. Real impl + test doubles both fit this. */
-export type PrinterSender = (connectionTarget: string, payload: Buffer) => Promise<PrinterSendResult>;
+export type PrinterSender = (
+  connectionTarget: string,
+  payload: Buffer
+) => Promise<PrinterSendResult>;
 
 export interface TcpPrinterAdapterOptions {
   timeoutMs?: number;

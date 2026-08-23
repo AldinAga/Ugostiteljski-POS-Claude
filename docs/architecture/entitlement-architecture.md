@@ -47,21 +47,21 @@
 
 ### Polja
 
-| Polje | Opis |
-|---|---|
-| `tenant_id` | Ciljna tenant organizacija |
-| `subscription_id` | Referenca na centralni subscription zapis |
-| `status` | `active`, `trial`, `suspended`, `expired` |
-| `valid_from` | Od kada važi (UTC) |
-| `valid_until` | Do kada važi (UTC) — hard lock boundary |
-| `issued_at` | Vreme izdavanja (za clock rollback detekciju) |
-| `revision` | Monoton inkrement za out-of-order zaštitu |
-| `features` | Niz module entitlements (module_key + enabled) |
-| `locations_limit` | Maksimalan broj lokacija (null = unlimited) |
-| `users_limit` | Maksimalan broj zaposlenih (null = unlimited) |
-| `nonce` | Zaštita od replay-a |
-| `key_id` | Identifikator javnog ključa za verifikaciju (key rotation) |
-| `signature` | Ed25519 potpis nad canonicalizovanim payload-om (bez signature polja) |
+| Polje             | Opis                                                                  |
+| ----------------- | --------------------------------------------------------------------- |
+| `tenant_id`       | Ciljna tenant organizacija                                            |
+| `subscription_id` | Referenca na centralni subscription zapis                             |
+| `status`          | `active`, `trial`, `suspended`, `expired`                             |
+| `valid_from`      | Od kada važi (UTC)                                                    |
+| `valid_until`     | Do kada važi (UTC) — hard lock boundary                               |
+| `issued_at`       | Vreme izdavanja (za clock rollback detekciju)                         |
+| `revision`        | Monoton inkrement za out-of-order zaštitu                             |
+| `features`        | Niz module entitlements (module_key + enabled)                        |
+| `locations_limit` | Maksimalan broj lokacija (null = unlimited)                           |
+| `users_limit`     | Maksimalan broj zaposlenih (null = unlimited)                         |
+| `nonce`           | Zaštita od replay-a                                                   |
+| `key_id`          | Identifikator javnog ključa za verifikaciju (key rotation)            |
+| `signature`       | Ed25519 potpis nad canonicalizovanim payload-om (bez signature polja) |
 
 ---
 
@@ -102,13 +102,13 @@ POS/KDS receive realtime state change
 
 ### 3.3 Verification Failure Modes
 
-| Greška | Ponašanje |
-|---|---|
-| Invalid signature | Odbaci, log, alert; ne menja stanje |
-| Tenant mismatch | Odbaci, log, alert |
-| Stale revision (≤ last_activated) | Odbaci (out-of-order protection) |
-| Expired (`valid_until` ≤ now) | Odbaci, aktivira hard lock |
-| Clock rollback detected | Označi `CLOCK_TAMPER_SUSPECTED`, zahteva online reverifikaciju |
+| Greška                            | Ponašanje                                                      |
+| --------------------------------- | -------------------------------------------------------------- |
+| Invalid signature                 | Odbaci, log, alert; ne menja stanje                            |
+| Tenant mismatch                   | Odbaci, log, alert                                             |
+| Stale revision (≤ last_activated) | Odbaci (out-of-order protection)                               |
+| Expired (`valid_until` ≤ now)     | Odbaci, aktivira hard lock                                     |
+| Clock rollback detected           | Označi `CLOCK_TAMPER_SUSPECTED`, zahteva online reverifikaciju |
 
 ---
 
@@ -139,6 +139,7 @@ POS/KDS receive realtime state change
 ### 5.2 Clock Rollback Protection (sekcija 43 Phase 0, 17.6 Master Spec)
 
 Gateway čuva:
+
 ```text
 last_trusted_central_time
 ```
@@ -166,14 +167,14 @@ interface GuardContext {
   moduleKey?: string;
   userId?: string;
   deviceId?: string;
-  action: string;  // npr. "orders.create", "payments.capture"
+  action: string; // npr. "orders.create", "payments.capture"
 }
 
 interface GuardResult {
   allowed: boolean;
-  reason?: string;           // kod za frontend (ENTITLEMENT_EXPIRED, MODULE_DISABLED, LOCATION_LIMIT_EXCEEDED)
+  reason?: string; // kod za frontend (ENTITLEMENT_EXPIRED, MODULE_DISABLED, LOCATION_LIMIT_EXCEEDED)
   entitlementSnapshot?: EntitlementSnapshot;
-  retryAfter?: number;       // sekunde do sledeće proverice
+  retryAfter?: number; // sekunde do sledeće proverice
 }
 ```
 
@@ -190,6 +191,7 @@ interface GuardResult {
 ### 6.3 Dozvoljene tehničke rute u locked stanju
 
 Samo ono što je neophodno za reaktivaciju i dijagnostiku:
+
 - login/identity provera
 - logout
 - subscription status prikaz
@@ -218,8 +220,8 @@ interface ResolveParams {
 
 interface ModuleAccessResult {
   enabled: boolean;
-  reason?: string;           // kod: MODULE_DISABLED_BY_CENTRAL, MODULE_DISABLED_BY_TENANT, LOCATION_LIMIT_EXCEEDED, USER_LIMIT_EXCEEDED
-  config?: Record<string, unknown>;  // module-specific config
+  reason?: string; // kod: MODULE_DISABLED_BY_CENTRAL, MODULE_DISABLED_BY_TENANT, LOCATION_LIMIT_EXCEEDED, USER_LIMIT_EXCEEDED
+  config?: Record<string, unknown>; // module-specific config
 }
 ```
 
@@ -245,24 +247,24 @@ interface SubscriptionEntitlementProvider {
 
 ### Implementacije
 
-| Implementacija | Koriscenje |
-|---|---|
-| `DevelopmentEntitlementProvider` | Development, bez centralnog sistema; uvek vraća validan entitlement sa dugom valid_until |
-| `CentralSystemEntitlementProvider` | Production; zove centralni sistem, cache-ira, obezbeđuje refresh |
+| Implementacija                     | Koriscenje                                                                               |
+| ---------------------------------- | ---------------------------------------------------------------------------------------- |
+| `DevelopmentEntitlementProvider`   | Development, bez centralnog sistema; uvek vraća validan entitlement sa dugom valid_until |
+| `CentralSystemEntitlementProvider` | Production; zove centralni sistem, cache-ira, obezbeđuje refresh                         |
 
 ---
 
 ## 9. Webhook Events iz Centralnog Sistema (sekcija 17.8 Master Spec)
 
-| Event | Payload | Akcija na strani Cloud/Gateway |
-|---|---|---|
-| `subscription.activated` | `{ tenant_id, subscription_id, entitlement }` | Cloud cache + sync outbox → Gateway inbox |
-| `subscription.updated` | `{ tenant_id, subscription_id, entitlement }` | Isto |
-| `subscription.expiring` | `{ tenant_id, days_remaining }` | Notification dispatch |
-| `subscription.expired` | `{ tenant_id }` | Sync outbox → Gateway inbox (entitlement sa status=expired) |
-| `subscription.suspended` | `{ tenant_id, reason }` | Isto |
-| `subscription.reactivated` | `{ tenant_id, subscription_id, entitlement }` | Isto |
-| `entitlement.rotated` | `{ tenant_id, new_key_id, new_public_key }` | Gateway trust store update |
+| Event                      | Payload                                       | Akcija na strani Cloud/Gateway                              |
+| -------------------------- | --------------------------------------------- | ----------------------------------------------------------- |
+| `subscription.activated`   | `{ tenant_id, subscription_id, entitlement }` | Cloud cache + sync outbox → Gateway inbox                   |
+| `subscription.updated`     | `{ tenant_id, subscription_id, entitlement }` | Isto                                                        |
+| `subscription.expiring`    | `{ tenant_id, days_remaining }`               | Notification dispatch                                       |
+| `subscription.expired`     | `{ tenant_id }`                               | Sync outbox → Gateway inbox (entitlement sa status=expired) |
+| `subscription.suspended`   | `{ tenant_id, reason }`                       | Isto                                                        |
+| `subscription.reactivated` | `{ tenant_id, subscription_id, entitlement }` | Isto                                                        |
+| `entitlement.rotated`      | `{ tenant_id, new_key_id, new_public_key }`   | Gateway trust store update                                  |
 
 Webhook mora imati: potpis, timestamp, replay zaštitu, idempotency ID.
 
@@ -270,14 +272,14 @@ Webhook mora imati: potpis, timestamp, replay zaštitu, idempotency ID.
 
 ## 10. Notification Pragovi (sekcija 17.7 Master Spec)
 
-| Prag | Kanal |
-|---|---|
-| 14 dana pre isteka | in-app banner, push, e-mail |
-| 7 dana | in-app banner, push, e-mail |
-| 3 dana | in-app banner, push, e-mail |
-| 1 dan | in-app banner, push, e-mail |
-| dan isteka | in-app banner, push, e-mail |
-| odmah po isteku | in-app banner, push, e-mail (hard lock aktivan) |
+| Prag               | Kanal                                           |
+| ------------------ | ----------------------------------------------- |
+| 14 dana pre isteka | in-app banner, push, e-mail                     |
+| 7 dana             | in-app banner, push, e-mail                     |
+| 3 dana             | in-app banner, push, e-mail                     |
+| 1 dan              | in-app banner, push, e-mail                     |
+| dan isteka         | in-app banner, push, e-mail                     |
+| odmah po isteku    | in-app banner, push, e-mail (hard lock aktivan) |
 
 Administratori mogu utišati ponavljajuću UI poruku samo do sledećeg praga, ne i ukloniti činjenicu isteka.
 

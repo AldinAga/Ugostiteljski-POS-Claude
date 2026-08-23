@@ -9,7 +9,16 @@ import { fleetStatusClass } from '@/lib/status-styles';
 import { cn } from '@/lib/utils';
 
 function StatusBadge({ status, classes }: { status: string; classes?: string }) {
-  return <span className={cn('inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium', classes)}>{status}</span>;
+  return (
+    <span
+      className={cn(
+        'inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium',
+        classes
+      )}
+    >
+      {status}
+    </span>
+  );
 }
 
 const TYPE_ICONS: Record<string, string> = {
@@ -28,21 +37,24 @@ export default function DevicesPage() {
 
   const types = ['GATEWAY', 'POS', 'KDS', 'OWNER_MOBILE'] as const;
 
-  const filtered = data?.data?.filter((d) => {
-    const matchesSearch =
-      d.displayName.toLowerCase().includes(search.toLowerCase()) ||
-      d.tenantName?.toLowerCase().includes(search.toLowerCase()) ||
-      d.locationName?.toLowerCase().includes(search.toLowerCase());
-    const matchesType = !typeFilter || d.type === typeFilter;
-    return matchesSearch && matchesType;
-  }) ?? [];
+  const filtered =
+    data?.data?.filter((d) => {
+      const matchesSearch =
+        d.displayName.toLowerCase().includes(search.toLowerCase()) ||
+        d.tenantName?.toLowerCase().includes(search.toLowerCase()) ||
+        d.locationName?.toLowerCase().includes(search.toLowerCase());
+      const matchesType = !typeFilter || d.type === typeFilter;
+      return matchesSearch && matchesType;
+    }) ?? [];
 
   return (
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-gray-900 dark:text-white">Uređaji</h1>
-          <p className="text-gray-500 dark:text-gray-400">Pregled svih registrovanih uređaja i njihovog stanja</p>
+          <p className="text-gray-500 dark:text-gray-400">
+            Pregled svih registrovanih uređaja i njihovog stanja
+          </p>
         </div>
         <div className="flex gap-2 flex-wrap">
           <input
@@ -59,7 +71,9 @@ export default function DevicesPage() {
           >
             <option value="">Svi tipovi</option>
             {types.map((t) => (
-              <option key={t} value={t}>{t}</option>
+              <option key={t} value={t}>
+                {t}
+              </option>
             ))}
           </select>
         </div>
@@ -90,13 +104,17 @@ export default function DevicesPage() {
                   <tr key={d.id} className="hover:bg-gray-50 dark:hover:bg-gray-700/50">
                     <td className="p-4 flex items-center gap-2">
                       <span className="text-lg">{TYPE_ICONS[d.type] ?? '❓'}</span>
-                      <span className="font-medium text-gray-900 dark:text-white">{d.displayName}</span>
+                      <span className="font-medium text-gray-900 dark:text-white">
+                        {d.displayName}
+                      </span>
                     </td>
                     <td className="p-4 text-sm text-gray-600 dark:text-gray-300">{d.type}</td>
                     <td className="p-4 text-sm text-gray-600 dark:text-gray-300">
                       {d.tenantName} {d.locationName && `· ${d.locationName}`}
                     </td>
-                    <td className="p-4 text-sm text-gray-600 dark:text-gray-300">{d.appVersion ?? '—'}</td>
+                    <td className="p-4 text-sm text-gray-600 dark:text-gray-300">
+                      {d.appVersion ?? '—'}
+                    </td>
                     <td className="p-4 text-sm font-mono text-gray-500 dark:text-gray-400">
                       {d.entitlementRevision ? `#${d.entitlementRevision}` : '—'}
                     </td>
@@ -120,7 +138,10 @@ export default function DevicesPage() {
                 ))}
                 {filtered.length === 0 && (
                   <tr>
-                    <td colSpan={8} className="px-4 py-12 text-center text-gray-500 dark:text-gray-400">
+                    <td
+                      colSpan={8}
+                      className="px-4 py-12 text-center text-gray-500 dark:text-gray-400"
+                    >
                       Nema pronađenih uređaja
                     </td>
                   </tr>

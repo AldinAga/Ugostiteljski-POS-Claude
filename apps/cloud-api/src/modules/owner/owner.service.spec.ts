@@ -78,7 +78,14 @@ describe('OwnerService', () => {
     it('mapira lokacije tenant-a u RestaurantListItem oblik, sa realnim tablesCount/todayRevenue', async () => {
       locationService.findByTenant.mockResolvedValue([makeLocation()]);
       analyticsService.dailySales.mockResolvedValue([
-        { businessDate: '2026-08-17', orderCount: 3, grossRevenueMinor: 450000, taxMinor: 0, discountMinor: 0, tipMinor: 0 },
+        {
+          businessDate: '2026-08-17',
+          orderCount: 3,
+          grossRevenueMinor: 450000,
+          taxMinor: 0,
+          discountMinor: 0,
+          tipMinor: 0,
+        },
       ]);
       const db = makeDb((table: any) =>
         table === schema.tables
@@ -86,7 +93,7 @@ describe('OwnerService', () => {
               { locationId: 'loc-1', status: 'occupied', cnt: 2 },
               { locationId: 'loc-1', status: 'available', cnt: 10 },
             ]
-          : [],
+          : []
       );
       const service = new OwnerService(db, locationService, analyticsService);
 
@@ -146,7 +153,7 @@ describe('OwnerService', () => {
     it('vraća detalje lokacije uz telefon iz legal entity-ja, kad pripada pozivaocevom tenant-u', async () => {
       locationService.findById.mockResolvedValue(makeLocation());
       const db = makeDb((table: any) =>
-        table === schema.legalEntities ? [{ contactPhone: '+381 11 234 5678' }] : [],
+        table === schema.legalEntities ? [{ contactPhone: '+381 11 234 5678' }] : []
       );
       const service = new OwnerService(db, locationService, analyticsService);
 
@@ -159,14 +166,22 @@ describe('OwnerService', () => {
 
     it('baca 404 kada lokacija ne postoji', async () => {
       locationService.findById.mockResolvedValue(undefined);
-      const service = new OwnerService(makeDb(() => []), locationService, analyticsService);
+      const service = new OwnerService(
+        makeDb(() => []),
+        locationService,
+        analyticsService
+      );
 
       await expect(service.getRestaurant('tenant-1', 'missing')).rejects.toThrow(NotFoundException);
     });
 
     it('baca 404 (ne otkriva postojanje) kada lokacija pripada DRUGOM tenant-u', async () => {
       locationService.findById.mockResolvedValue(makeLocation({ tenantId: 'other-tenant' }));
-      const service = new OwnerService(makeDb(() => []), locationService, analyticsService);
+      const service = new OwnerService(
+        makeDb(() => []),
+        locationService,
+        analyticsService
+      );
 
       await expect(service.getRestaurant('tenant-1', 'loc-1')).rejects.toThrow(NotFoundException);
     });
@@ -176,9 +191,20 @@ describe('OwnerService', () => {
     it('sumira grossRevenueMinor/orderCount za današnji poslovni dan i konvertuje u RSD', async () => {
       locationService.findById.mockResolvedValue(makeLocation());
       analyticsService.dailySales.mockResolvedValue([
-        { businessDate: '2026-08-17', orderCount: 5, grossRevenueMinor: 1234500, taxMinor: 0, discountMinor: 0, tipMinor: 0 },
+        {
+          businessDate: '2026-08-17',
+          orderCount: 5,
+          grossRevenueMinor: 1234500,
+          taxMinor: 0,
+          discountMinor: 0,
+          tipMinor: 0,
+        },
       ]);
-      const service = new OwnerService(makeDb(() => []), locationService, analyticsService);
+      const service = new OwnerService(
+        makeDb(() => []),
+        locationService,
+        analyticsService
+      );
 
       const result = await service.getTodayRevenue('tenant-1', 'loc-1');
 
@@ -187,7 +213,11 @@ describe('OwnerService', () => {
 
     it('tenant-izolacija: 404 kad lokacija ne pripada pozivaocu', async () => {
       locationService.findById.mockResolvedValue(makeLocation({ tenantId: 'other-tenant' }));
-      const service = new OwnerService(makeDb(() => []), locationService, analyticsService);
+      const service = new OwnerService(
+        makeDb(() => []),
+        locationService,
+        analyticsService
+      );
 
       await expect(service.getTodayRevenue('tenant-1', 'loc-1')).rejects.toThrow(NotFoundException);
     });
@@ -197,7 +227,11 @@ describe('OwnerService', () => {
     it('averageRating i ratingChange su uvek 0 / "0%" (nema reviews feature-a)', async () => {
       locationService.findById.mockResolvedValue(makeLocation());
       analyticsService.dailySales.mockResolvedValue([]);
-      const service = new OwnerService(makeDb(() => []), locationService, analyticsService);
+      const service = new OwnerService(
+        makeDb(() => []),
+        locationService,
+        analyticsService
+      );
 
       const stats = await service.getDashboardStatsForRestaurant('tenant-1', 'loc-1');
 
@@ -220,11 +254,33 @@ describe('OwnerService', () => {
       analyticsService.dailySales.mockImplementation(() => {
         call += 1;
         if (call === 1) {
-          return Promise.resolve([{ businessDate: 'today', orderCount: 10, grossRevenueMinor: 20000, taxMinor: 0, discountMinor: 0, tipMinor: 0 }]);
+          return Promise.resolve([
+            {
+              businessDate: 'today',
+              orderCount: 10,
+              grossRevenueMinor: 20000,
+              taxMinor: 0,
+              discountMinor: 0,
+              tipMinor: 0,
+            },
+          ]);
         }
-        return Promise.resolve([{ businessDate: 'yesterday', orderCount: 5, grossRevenueMinor: 10000, taxMinor: 0, discountMinor: 0, tipMinor: 0 }]);
+        return Promise.resolve([
+          {
+            businessDate: 'yesterday',
+            orderCount: 5,
+            grossRevenueMinor: 10000,
+            taxMinor: 0,
+            discountMinor: 0,
+            tipMinor: 0,
+          },
+        ]);
       });
-      const service = new OwnerService(makeDb(() => []), locationService, analyticsService);
+      const service = new OwnerService(
+        makeDb(() => []),
+        locationService,
+        analyticsService
+      );
 
       const stats = await service.getDashboardStatsForRestaurant('tenant-1', 'loc-1');
 
@@ -240,12 +296,23 @@ describe('OwnerService', () => {
       const db = makeDb((table: any) => {
         if (table === schema.payments) {
           return [
-            { id: 'p1', amountMinor: 500000, capturedAt: new Date('2026-08-17T10:00:00.000Z'), locationId: 'loc-1' },
+            {
+              id: 'p1',
+              amountMinor: 500000,
+              capturedAt: new Date('2026-08-17T10:00:00.000Z'),
+              locationId: 'loc-1',
+            },
           ];
         }
         if (table === schema.orders) {
           return [
-            { id: 'o1', orderNumber: 42, totalMinor: 600000, openedAt: new Date('2026-08-17T09:00:00.000Z'), locationId: 'loc-1' },
+            {
+              id: 'o1',
+              orderNumber: 42,
+              totalMinor: 600000,
+              openedAt: new Date('2026-08-17T09:00:00.000Z'),
+              locationId: 'loc-1',
+            },
           ];
         }
         return [];
@@ -273,11 +340,33 @@ describe('OwnerService', () => {
       ]);
       analyticsService.dailySales.mockImplementation(({ locationId }: any) => {
         if (locationId === 'loc-1') {
-          return Promise.resolve([{ businessDate: '2026-08-17', orderCount: 2, grossRevenueMinor: 10000, taxMinor: 0, discountMinor: 0, tipMinor: 0 }]);
+          return Promise.resolve([
+            {
+              businessDate: '2026-08-17',
+              orderCount: 2,
+              grossRevenueMinor: 10000,
+              taxMinor: 0,
+              discountMinor: 0,
+              tipMinor: 0,
+            },
+          ]);
         }
-        return Promise.resolve([{ businessDate: '2026-08-17', orderCount: 3, grossRevenueMinor: 5000, taxMinor: 0, discountMinor: 0, tipMinor: 0 }]);
+        return Promise.resolve([
+          {
+            businessDate: '2026-08-17',
+            orderCount: 3,
+            grossRevenueMinor: 5000,
+            taxMinor: 0,
+            discountMinor: 0,
+            tipMinor: 0,
+          },
+        ]);
       });
-      const service = new OwnerService(makeDb(() => []), locationService, analyticsService);
+      const service = new OwnerService(
+        makeDb(() => []),
+        locationService,
+        analyticsService
+      );
 
       const series = await service.getRevenueSeries('tenant-1', {});
 
@@ -286,10 +375,14 @@ describe('OwnerService', () => {
 
     it('koristi samo tu lokaciju kad je restaurantId prosleđen, i tenant-izoluje', async () => {
       locationService.findById.mockResolvedValue(makeLocation({ tenantId: 'other-tenant' }));
-      const service = new OwnerService(makeDb(() => []), locationService, analyticsService);
+      const service = new OwnerService(
+        makeDb(() => []),
+        locationService,
+        analyticsService
+      );
 
       await expect(service.getRevenueSeries('tenant-1', { restaurantId: 'loc-1' })).rejects.toThrow(
-        NotFoundException,
+        NotFoundException
       );
     });
   });

@@ -52,11 +52,7 @@ import type {
 } from '@/types';
 
 // Base generic hooks
-export function useApiQuery<T>(
-  key: string[],
-  endpoint: string,
-  options?: { enabled?: boolean }
-) {
+export function useApiQuery<T>(key: string[], endpoint: string, options?: { enabled?: boolean }) {
   return useQuery({
     queryKey: key,
     queryFn: () => apiClient.get<T>(endpoint),
@@ -102,7 +98,7 @@ export function useUnitsOfMeasure(tenantId: string, options?: { enabled?: boolea
   return useApiQuery<UnitOfMeasure[]>(
     ['inventory', 'units-of-measure', tenantId],
     `/inventory/units-of-measure?tenantId=${encodeURIComponent(tenantId)}`,
-    options,
+    options
   );
 }
 
@@ -118,7 +114,15 @@ export function useCreateUnitOfMeasure() {
 export function useUpdateUnitOfMeasure() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, tenantId, data }: { id: string; tenantId?: string; data: UpdateUnitOfMeasureDto }) => {
+    mutationFn: ({
+      id,
+      tenantId,
+      data,
+    }: {
+      id: string;
+      tenantId?: string;
+      data: UpdateUnitOfMeasureDto;
+    }) => {
       const qs = tenantId ? `?tenantId=${encodeURIComponent(tenantId)}` : '';
       // PATCH, not PUT — InventoryController declares @Patch('units-of-measure/:id').
       return apiClient.patch<UnitOfMeasure>(`/inventory/units-of-measure/${id}${qs}`, data);
@@ -143,14 +147,15 @@ export function useWarehouses(tenantId: string, options?: { enabled?: boolean })
   return useApiQuery<Warehouse[]>(
     ['inventory', 'warehouses', tenantId],
     `/inventory/warehouses?tenantId=${encodeURIComponent(tenantId)}`,
-    options,
+    options
   );
 }
 
 export function useCreateWarehouse() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (data: CreateWarehouseDto) => apiClient.post<Warehouse>('/inventory/warehouses', data),
+    mutationFn: (data: CreateWarehouseDto) =>
+      apiClient.post<Warehouse>('/inventory/warehouses', data),
     onSuccess: () => invalidateInventory(queryClient),
   });
 }
@@ -158,7 +163,15 @@ export function useCreateWarehouse() {
 export function useUpdateWarehouse() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, tenantId, data }: { id: string; tenantId?: string; data: UpdateWarehouseDto }) => {
+    mutationFn: ({
+      id,
+      tenantId,
+      data,
+    }: {
+      id: string;
+      tenantId?: string;
+      data: UpdateWarehouseDto;
+    }) => {
       const qs = tenantId ? `?tenantId=${encodeURIComponent(tenantId)}` : '';
       // PATCH, not PUT — InventoryController declares @Patch('warehouses/:id').
       return apiClient.patch<Warehouse>(`/inventory/warehouses/${id}${qs}`, data);
@@ -172,7 +185,7 @@ export function useSuppliers(tenantId: string, options?: { enabled?: boolean }) 
   return useApiQuery<Supplier[]>(
     ['inventory', 'suppliers', tenantId],
     `/inventory/suppliers?tenantId=${encodeURIComponent(tenantId)}`,
-    options,
+    options
   );
 }
 
@@ -187,7 +200,15 @@ export function useCreateSupplier() {
 export function useUpdateSupplier() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, tenantId, data }: { id: string; tenantId?: string; data: UpdateSupplierDto }) => {
+    mutationFn: ({
+      id,
+      tenantId,
+      data,
+    }: {
+      id: string;
+      tenantId?: string;
+      data: UpdateSupplierDto;
+    }) => {
       const qs = tenantId ? `?tenantId=${encodeURIComponent(tenantId)}` : '';
       // PATCH, not PUT — InventoryController declares @Patch('suppliers/:id').
       return apiClient.patch<Supplier>(`/inventory/suppliers/${id}${qs}`, data);
@@ -205,27 +226,26 @@ export interface InventoryProductListResponse {
 export function useInventoryProducts(
   tenantId: string,
   params?: { category?: string; activeOnly?: boolean; page?: number; limit?: number },
-  options?: { enabled?: boolean },
+  options?: { enabled?: boolean }
 ) {
   const searchParams = new URLSearchParams({ tenantId });
   if (params?.category) searchParams.append('category', params.category);
-  if (params?.activeOnly !== undefined) searchParams.append('activeOnly', String(params.activeOnly));
+  if (params?.activeOnly !== undefined)
+    searchParams.append('activeOnly', String(params.activeOnly));
   if (params?.page) searchParams.append('page', String(params.page));
   if (params?.limit) searchParams.append('limit', String(params.limit));
 
   return useApiQuery<InventoryProductListResponse>(
     ['inventory', 'products', tenantId, JSON.stringify(params ?? {})],
     `/inventory/products?${searchParams.toString()}`,
-    options,
+    options
   );
 }
 
 export function useInventoryProduct(id: string, options?: { enabled?: boolean }) {
-  return useApiQuery<InventoryProduct>(
-    ['inventory', 'product', id],
-    `/inventory/products/${id}`,
-    { enabled: (options?.enabled ?? true) && Boolean(id) },
-  );
+  return useApiQuery<InventoryProduct>(['inventory', 'product', id], `/inventory/products/${id}`, {
+    enabled: (options?.enabled ?? true) && Boolean(id),
+  });
 }
 
 export function useCreateInventoryProduct() {
@@ -240,7 +260,15 @@ export function useCreateInventoryProduct() {
 export function useUpdateInventoryProduct() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, tenantId, data }: { id: string; tenantId?: string; data: UpdateInventoryProductDto }) => {
+    mutationFn: ({
+      id,
+      tenantId,
+      data,
+    }: {
+      id: string;
+      tenantId?: string;
+      data: UpdateInventoryProductDto;
+    }) => {
       const qs = tenantId ? `?tenantId=${encodeURIComponent(tenantId)}` : '';
       // PATCH, not PUT — InventoryController declares @Patch('products/:id').
       return apiClient.patch<InventoryProduct>(`/inventory/products/${id}${qs}`, data);
@@ -263,10 +291,14 @@ export function useSetOpeningBalance() {
       inventoryProductId,
       tenantId,
       data,
-    }: { inventoryProductId: string; tenantId: string; data: SetOpeningBalanceDto }) =>
+    }: {
+      inventoryProductId: string;
+      tenantId: string;
+      data: SetOpeningBalanceDto;
+    }) =>
       apiClient.post<InventoryLevel>(
         `/inventory/products/${inventoryProductId}/opening-balance?tenantId=${encodeURIComponent(tenantId)}`,
-        data,
+        data
       ),
     onSuccess: () => invalidateInventory(queryClient),
   });
@@ -304,10 +336,18 @@ export function useRecordTransfer() {
 export function useUpsertProductIngredients() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ productId, tenantId, data }: { productId: string; tenantId: string; data: UpsertProductIngredientsDto }) =>
+    mutationFn: ({
+      productId,
+      tenantId,
+      data,
+    }: {
+      productId: string;
+      tenantId: string;
+      data: UpsertProductIngredientsDto;
+    }) =>
       apiClient.put(
         `/inventory/products/${productId}/ingredients?tenantId=${encodeURIComponent(tenantId)}`,
-        data,
+        data
       ),
     onSuccess: () => invalidateInventory(queryClient),
   });
@@ -316,10 +356,11 @@ export function useUpsertProductIngredients() {
 export function useInventoryMovements(
   tenantId: string,
   params?: { inventoryProductId?: string; warehouseId?: string; type?: string },
-  options?: { enabled?: boolean },
+  options?: { enabled?: boolean }
 ) {
   const searchParams = new URLSearchParams({ tenantId });
-  if (params?.inventoryProductId) searchParams.append('inventoryProductId', params.inventoryProductId);
+  if (params?.inventoryProductId)
+    searchParams.append('inventoryProductId', params.inventoryProductId);
   if (params?.warehouseId) searchParams.append('warehouseId', params.warehouseId);
   if (params?.type) searchParams.append('type', params.type);
 
@@ -332,14 +373,14 @@ export function useInventoryMovements(
   return useApiQuery<InventoryMovement[]>(
     ['inventory', 'movements', tenantId, JSON.stringify(params ?? {})],
     `/inventory/movements?${searchParams.toString()}`,
-    options,
+    options
   );
 }
 
 export function usePurchaseOrders(
   tenantId: string,
   params?: { status?: string; supplierId?: string },
-  options?: { enabled?: boolean },
+  options?: { enabled?: boolean }
 ) {
   const searchParams = new URLSearchParams({ tenantId });
   if (params?.status) searchParams.append('status', params.status);
@@ -348,7 +389,7 @@ export function usePurchaseOrders(
   return useApiQuery<PurchaseOrder[]>(
     ['inventory', 'purchase-orders', tenantId, JSON.stringify(params ?? {})],
     `/inventory/purchase-orders?${searchParams.toString()}`,
-    options,
+    options
   );
 }
 
@@ -356,7 +397,7 @@ export function usePurchaseOrder(id: string, options?: { enabled?: boolean }) {
   return useApiQuery<PurchaseOrder>(
     ['inventory', 'purchase-order', id],
     `/inventory/purchase-orders/${id}`,
-    { enabled: (options?.enabled ?? true) && Boolean(id) },
+    { enabled: (options?.enabled ?? true) && Boolean(id) }
   );
 }
 
@@ -389,7 +430,7 @@ export function useSubmitPurchaseOrder() {
     mutationFn: ({ id, tenantId }: { id: string; tenantId: string }) =>
       apiClient.patch<PurchaseOrder>(
         `/inventory/purchase-orders/${id}/submit?tenantId=${encodeURIComponent(tenantId)}`,
-        {},
+        {}
       ),
     onSuccess: () => invalidateInventory(queryClient),
   });
@@ -398,10 +439,18 @@ export function useSubmitPurchaseOrder() {
 export function useReceivePurchaseOrder() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, tenantId, data }: { id: string; tenantId: string; data: ReceivePurchaseOrderDto }) =>
+    mutationFn: ({
+      id,
+      tenantId,
+      data,
+    }: {
+      id: string;
+      tenantId: string;
+      data: ReceivePurchaseOrderDto;
+    }) =>
       apiClient.patch<PurchaseOrder>(
         `/inventory/purchase-orders/${id}/receive?tenantId=${encodeURIComponent(tenantId)}`,
-        data,
+        data
       ),
     onSuccess: () => invalidateInventory(queryClient),
   });
@@ -413,7 +462,7 @@ export function useCancelPurchaseOrder() {
     mutationFn: ({ id, tenantId }: { id: string; tenantId: string }) =>
       apiClient.patch<PurchaseOrder>(
         `/inventory/purchase-orders/${id}/cancel?tenantId=${encodeURIComponent(tenantId)}`,
-        {},
+        {}
       ),
     onSuccess: () => invalidateInventory(queryClient),
   });
@@ -422,7 +471,7 @@ export function useCancelPurchaseOrder() {
 export function useStockReceipts(
   tenantId: string,
   params?: { status?: string },
-  options?: { enabled?: boolean },
+  options?: { enabled?: boolean }
 ) {
   const searchParams = new URLSearchParams({ tenantId });
   if (params?.status) searchParams.append('status', params.status);
@@ -430,7 +479,7 @@ export function useStockReceipts(
   return useApiQuery<StockReceipt[]>(
     ['inventory', 'stock-receipts', tenantId, JSON.stringify(params ?? {})],
     `/inventory/stock-receipts?${searchParams.toString()}`,
-    options,
+    options
   );
 }
 
@@ -450,7 +499,7 @@ export function usePostStockReceipt() {
     mutationFn: ({ id, tenantId }: { id: string; tenantId: string }) =>
       apiClient.patch<StockReceipt>(
         `/inventory/stock-receipts/${id}/post?tenantId=${encodeURIComponent(tenantId)}`,
-        {},
+        {}
       ),
     onSuccess: () => invalidateInventory(queryClient),
   });
@@ -459,7 +508,7 @@ export function usePostStockReceipt() {
 export function useStockCounts(
   tenantId: string,
   params?: { warehouseId?: string; status?: string },
-  options?: { enabled?: boolean },
+  options?: { enabled?: boolean }
 ) {
   const searchParams = new URLSearchParams({ tenantId });
   if (params?.warehouseId) searchParams.append('warehouseId', params.warehouseId);
@@ -468,7 +517,7 @@ export function useStockCounts(
   return useApiQuery<StockCount[]>(
     ['inventory', 'stock-counts', tenantId, JSON.stringify(params ?? {})],
     `/inventory/stock-counts?${searchParams.toString()}`,
-    options,
+    options
   );
 }
 
@@ -486,10 +535,18 @@ export function useCreateStockCount() {
 export function useSetStockCountLine() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, tenantId, data }: { id: string; tenantId: string; data: SetStockCountLineDto }) =>
+    mutationFn: ({
+      id,
+      tenantId,
+      data,
+    }: {
+      id: string;
+      tenantId: string;
+      data: SetStockCountLineDto;
+    }) =>
       apiClient.patch<StockCountLine>(
         `/inventory/stock-counts/${id}/set-line?tenantId=${encodeURIComponent(tenantId)}`,
-        data,
+        data
       ),
     onSuccess: () => invalidateInventory(queryClient),
   });
@@ -502,7 +559,7 @@ export function useCompleteStockCount() {
     mutationFn: ({ id, tenantId }: { id: string; tenantId: string }) =>
       apiClient.patch<StockCount>(
         `/inventory/stock-counts/${id}/complete?tenantId=${encodeURIComponent(tenantId)}`,
-        {},
+        {}
       ),
     onSuccess: () => invalidateInventory(queryClient),
   });
@@ -515,20 +572,24 @@ export function usePostStockCount() {
     mutationFn: ({ id, tenantId }: { id: string; tenantId: string }) =>
       apiClient.patch<StockCount>(
         `/inventory/stock-counts/${id}/post?tenantId=${encodeURIComponent(tenantId)}`,
-        {},
+        {}
       ),
     onSuccess: () => invalidateInventory(queryClient),
   });
 }
 
-export function useReorderReport(tenantId: string, warehouseId?: string, options?: { enabled?: boolean }) {
+export function useReorderReport(
+  tenantId: string,
+  warehouseId?: string,
+  options?: { enabled?: boolean }
+) {
   const searchParams = new URLSearchParams({ tenantId });
   if (warehouseId) searchParams.append('warehouseId', warehouseId);
 
   return useApiQuery<ReorderReportItem[]>(
     ['inventory', 'reorder-report', tenantId, warehouseId ?? ''],
     `/inventory/reorder-report?${searchParams.toString()}`,
-    options,
+    options
   );
 }
 
@@ -539,7 +600,7 @@ export function useReorderReport(tenantId: string, warehouseId?: string, options
 export function useLocations(
   tenantId: string,
   params?: { activeOnly?: boolean },
-  options?: { enabled?: boolean },
+  options?: { enabled?: boolean }
 ) {
   const searchParams = new URLSearchParams({ tenantId });
   // LocationController.findAll only narrows to active rows when the query
@@ -549,7 +610,7 @@ export function useLocations(
   return useApiQuery<Location[]>(
     ['locations', tenantId, params?.activeOnly ? 'active' : 'all'],
     `/locations?${searchParams.toString()}`,
-    { enabled: (options?.enabled ?? true) && Boolean(tenantId) },
+    { enabled: (options?.enabled ?? true) && Boolean(tenantId) }
   );
 }
 
@@ -591,7 +652,7 @@ export function useLegalEntities(tenantId: string, options?: { enabled?: boolean
   return useApiQuery<LegalEntity[]>(
     ['legal-entities', tenantId],
     `/legal-entities?${new URLSearchParams({ tenantId }).toString()}`,
-    { enabled: (options?.enabled ?? true) && Boolean(tenantId) },
+    { enabled: (options?.enabled ?? true) && Boolean(tenantId) }
   );
 }
 
@@ -613,7 +674,7 @@ export function useEmployees(params?: { activeOnly?: boolean }, options?: { enab
   return useApiQuery<Employee[]>(
     ['employees', params?.activeOnly ? 'active' : 'all'],
     `/employees${qs}`,
-    options,
+    options
   );
 }
 
@@ -647,7 +708,7 @@ export function useEmployeeRoles(employeeId: string, options?: { enabled?: boole
   return useApiQuery<EmployeeRole[]>(
     ['employees', 'roles', employeeId],
     `/employees/${employeeId}/roles`,
-    { enabled: (options?.enabled ?? true) && Boolean(employeeId) },
+    { enabled: (options?.enabled ?? true) && Boolean(employeeId) }
   );
 }
 
@@ -705,8 +766,13 @@ export function useUpdateTenant() {
  */
 export function useSetTenantModuleEnabled() {
   return useMutation({
-    mutationFn: ({ moduleKey, data }: { moduleKey: string; data: SetTenantModuleLocalDisableDto }) =>
-      apiClient.patch<TenantModuleSetting>(`/modules/${encodeURIComponent(moduleKey)}`, data),
+    mutationFn: ({
+      moduleKey,
+      data,
+    }: {
+      moduleKey: string;
+      data: SetTenantModuleLocalDisableDto;
+    }) => apiClient.patch<TenantModuleSetting>(`/modules/${encodeURIComponent(moduleKey)}`, data),
   });
 }
 
@@ -726,46 +792,46 @@ export function buildAnalyticsQuery(params: Partial<AnalyticsReportParams>): str
 export function useDailySalesReport(
   tenantId: string,
   params: AnalyticsReportParams,
-  options?: { enabled?: boolean },
+  options?: { enabled?: boolean }
 ) {
   const qs = buildAnalyticsQuery(params);
   return useApiQuery<AnalyticsReportEnvelope<DailySalesReportRow>>(
     ['analytics', 'sales-daily', tenantId, JSON.stringify(params)],
     `/analytics/sales/daily?${qs}`,
-    { enabled: (options?.enabled ?? true) && Boolean(tenantId) && Boolean(params.locationId) },
+    { enabled: (options?.enabled ?? true) && Boolean(tenantId) && Boolean(params.locationId) }
   );
 }
 
 export function useItemSalesReport(
   tenantId: string,
   params: AnalyticsReportParams,
-  options?: { enabled?: boolean },
+  options?: { enabled?: boolean }
 ) {
   const qs = buildAnalyticsQuery(params);
   return useApiQuery<AnalyticsReportEnvelope<ItemSalesReportRow>>(
     ['analytics', 'sales-by-item', tenantId, JSON.stringify(params)],
     `/analytics/sales/by-item?${qs}`,
-    { enabled: (options?.enabled ?? true) && Boolean(tenantId) && Boolean(params.locationId) },
+    { enabled: (options?.enabled ?? true) && Boolean(tenantId) && Boolean(params.locationId) }
   );
 }
 
 export function useEmployeeSalesReport(
   tenantId: string,
   params: AnalyticsReportParams,
-  options?: { enabled?: boolean },
+  options?: { enabled?: boolean }
 ) {
   const qs = buildAnalyticsQuery(params);
   return useApiQuery<AnalyticsReportEnvelope<EmployeeSalesReportRow>>(
     ['analytics', 'sales-by-employee', tenantId, JSON.stringify(params)],
     `/analytics/sales/by-employee?${qs}`,
-    { enabled: (options?.enabled ?? true) && Boolean(tenantId) && Boolean(params.locationId) },
+    { enabled: (options?.enabled ?? true) && Boolean(tenantId) && Boolean(params.locationId) }
   );
 }
 
 export function buildAnalyticsExportUrl(
   baseUrl: string,
   report: AnalyticsReportType,
-  params?: AnalyticsReportParams,
+  params?: AnalyticsReportParams
 ): string {
   const searchParams = new URLSearchParams();
   searchParams.append('report', report);

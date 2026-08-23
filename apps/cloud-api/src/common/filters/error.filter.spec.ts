@@ -35,17 +35,33 @@ describe('ErrorFilter', () => {
 
     expect(status).toHaveBeenCalledWith(HttpStatus.NOT_FOUND);
     expect(json).toHaveBeenCalledWith(
-      expect.objectContaining({ statusCode: 404, message: 'Order not found', correlationId: 'corr-1', path: '/api/v1/orders' }),
+      expect.objectContaining({
+        statusCode: 404,
+        message: 'Order not found',
+        correlationId: 'corr-1',
+        path: '/api/v1/orders',
+      })
     );
   });
 
   it('preserves a ValidationPipe-style array message and its `error` field', () => {
     const { host, json } = makeHost();
 
-    filter.catch(new BadRequestException({ statusCode: 400, message: ['name must be a string'], error: 'Bad Request' }), host);
+    filter.catch(
+      new BadRequestException({
+        statusCode: 400,
+        message: ['name must be a string'],
+        error: 'Bad Request',
+      }),
+      host
+    );
 
     expect(json).toHaveBeenCalledWith(
-      expect.objectContaining({ statusCode: 400, message: ['name must be a string'], error: 'Bad Request' }),
+      expect.objectContaining({
+        statusCode: 400,
+        message: ['name must be a string'],
+        error: 'Bad Request',
+      })
     );
   });
 
@@ -54,12 +70,16 @@ describe('ErrorFilter', () => {
 
     filter.catch(new HttpException('Teapot', 418), host);
 
-    expect(json).toHaveBeenCalledWith(expect.objectContaining({ statusCode: 418, message: 'Teapot' }));
+    expect(json).toHaveBeenCalledWith(
+      expect.objectContaining({ statusCode: 418, message: 'Teapot' })
+    );
   });
 
   it('does NOT echo a raw database error message to the client', () => {
     const { host, status, json } = makeHost();
-    const dbError = new Error('duplicate key value violates unique constraint "idempotency_keys_tenant_key_idx"');
+    const dbError = new Error(
+      'duplicate key value violates unique constraint "idempotency_keys_tenant_key_idx"'
+    );
     dbError.name = 'PostgresError';
 
     filter.catch(dbError, host);
@@ -96,7 +116,11 @@ describe('ErrorFilter', () => {
     filter.catch('something odd', host);
 
     expect(json).toHaveBeenCalledWith(
-      expect.objectContaining({ statusCode: 500, message: 'Internal server error', error: 'Internal Server Error' }),
+      expect.objectContaining({
+        statusCode: 500,
+        message: 'Internal server error',
+        error: 'Internal Server Error',
+      })
     );
     expect(logSpy).toHaveBeenCalled();
   });

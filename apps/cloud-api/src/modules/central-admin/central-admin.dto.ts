@@ -15,7 +15,14 @@ import {
 } from 'class-validator';
 
 const TECHNICAL_STATUS_VALUES = ['ACTIVE', 'MAINTENANCE', 'LOCKED', 'DECOMMISSIONED'] as const;
-const SUBSCRIPTION_STATUS_VALUES = ['TRIAL', 'ACTIVE', 'PAST_DUE', 'SUSPENDED', 'EXPIRED', 'CANCELLED'] as const;
+const SUBSCRIPTION_STATUS_VALUES = [
+  'TRIAL',
+  'ACTIVE',
+  'PAST_DUE',
+  'SUSPENDED',
+  'EXPIRED',
+  'CANCELLED',
+] as const;
 const BILLING_MODE_VALUES = ['MANUAL', 'PROVIDER'] as const;
 
 /**
@@ -86,7 +93,10 @@ export class CreateCentralPlanDto {
   @Min(0)
   priceMonthlyCents!: number;
 
-  @ApiPropertyOptional({ type: [String], description: 'Module keys from @pos/module-registry entitled by this plan' })
+  @ApiPropertyOptional({
+    type: [String],
+    description: 'Module keys from @pos/module-registry entitled by this plan',
+  })
   @IsOptional()
   @IsArray()
   @ArrayUnique()
@@ -140,7 +150,11 @@ export class CreateCentralSubscriptionDto {
   @IsUUID()
   planId!: string;
 
-  @ApiPropertyOptional({ enum: BILLING_MODE_VALUES, description: 'Not yet backed by a column on `subscriptions` — accepted and validated, but not persisted. See report.' })
+  @ApiPropertyOptional({
+    enum: BILLING_MODE_VALUES,
+    description:
+      'Not yet backed by a column on `subscriptions` — accepted and validated, but not persisted. See report.',
+  })
   @IsOptional()
   @IsIn(BILLING_MODE_VALUES as unknown as string[])
   billingMode?: (typeof BILLING_MODE_VALUES)[number];
@@ -153,7 +167,9 @@ export class UpdateCentralSubscriptionPlanDto {
 }
 
 export class SetTenantModuleOverrideDto {
-  @ApiProperty({ description: 'Force the module on (within plan entitlement) or off for this tenant' })
+  @ApiProperty({
+    description: 'Force the module on (within plan entitlement) or off for this tenant',
+  })
   @IsBoolean()
   enabled!: boolean;
 

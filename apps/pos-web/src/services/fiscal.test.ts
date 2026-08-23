@@ -1,22 +1,22 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const postMock = vi.fn()
-const getMock = vi.fn()
+const postMock = vi.fn();
+const getMock = vi.fn();
 
 vi.mock('@/api/gatewayClient', () => ({
   gatewayClient: {
     post: (...args: unknown[]) => postMock(...args),
     get: (...args: unknown[]) => getMock(...args),
   },
-}))
+}));
 
-const { issueFiscalInvoice, getFiscalComplianceMode } = await import('./fiscal')
+const { issueFiscalInvoice, getFiscalComplianceMode } = await import('./fiscal');
 
 describe('issueFiscalInvoice', () => {
   beforeEach(() => {
-    postMock.mockReset()
-    getMock.mockReset()
-  })
+    postMock.mockReset();
+    getMock.mockReset();
+  });
 
   it('posts the payload to /fiscal/invoices with money kept in minor units (no client-side division)', async () => {
     postMock.mockResolvedValueOnce({
@@ -43,7 +43,7 @@ describe('issueFiscalInvoice', () => {
         created_at: '2026-08-17T10:00:00.000Z',
         completed_at: '2026-08-17T10:00:01.000Z',
       },
-    })
+    });
 
     const input = {
       tenantId: 'tenant-1',
@@ -60,21 +60,21 @@ describe('issueFiscalInvoice', () => {
         },
       ],
       payments: [{ amountMinor: 25000, paymentType: 'Cash' as const }],
-    }
+    };
 
-    const document = await issueFiscalInvoice(input)
+    const document = await issueFiscalInvoice(input);
 
-    expect(postMock).toHaveBeenCalledWith('/fiscal/invoices', input)
+    expect(postMock).toHaveBeenCalledWith('/fiscal/invoices', input);
     // Regression guard: make sure nothing divides minor units by 100 before sending.
-    expect(postMock.mock.calls[0][1].totalAmountMinor).toBe(25000)
-    expect(postMock.mock.calls[0][1].items[0].totalAmountMinor).toBe(25000)
-    expect(postMock.mock.calls[0][1].payments[0].amountMinor).toBe(25000)
+    expect(postMock.mock.calls[0][1].totalAmountMinor).toBe(25000);
+    expect(postMock.mock.calls[0][1].items[0].totalAmountMinor).toBe(25000);
+    expect(postMock.mock.calls[0][1].payments[0].amountMinor).toBe(25000);
 
-    expect(document.id).toBe('doc-1')
-    expect(document.status).toBe('succeeded')
-    expect(document.invoice_number).toBe('INV-1')
-    expect(document.verification_url).toBe('https://suf.purs.gov.rs/v/?vl=abc')
-  })
+    expect(document.id).toBe('doc-1');
+    expect(document.status).toBe('succeeded');
+    expect(document.invoice_number).toBe('INV-1');
+    expect(document.verification_url).toBe('https://suf.purs.gov.rs/v/?vl=abc');
+  });
 
   it('returns the document even when the gateway responds 202 (pending, will retry)', async () => {
     postMock.mockResolvedValueOnce({
@@ -101,28 +101,34 @@ describe('issueFiscalInvoice', () => {
         created_at: '2026-08-17T10:00:00.000Z',
         completed_at: null,
       },
-    })
+    });
 
     const document = await issueFiscalInvoice({
       orderId: 'order-2',
       totalAmountMinor: 10000,
       items: [
-        { name: 'Cola', taxLabel: 'Đ', totalAmountMinor: 10000, unitPriceMinor: 10000, quantity: 1 },
+        {
+          name: 'Cola',
+          taxLabel: 'Đ',
+          totalAmountMinor: 10000,
+          unitPriceMinor: 10000,
+          quantity: 1,
+        },
       ],
       payments: [{ amountMinor: 10000, paymentType: 'Cash' }],
-    })
+    });
 
-    expect(document.status).toBe('pending')
-    expect(document.invoice_number).toBeNull()
-  })
-})
+    expect(document.status).toBe('pending');
+    expect(document.invoice_number).toBeNull();
+  });
+});
 
 describe('getFiscalComplianceMode', () => {
   beforeEach(() => {
-    getMock.mockReset()
-  })
+    getMock.mockReset();
+  });
 
-  it('returns the active profile\'s fiscal_compliance_mode', async () => {
+  it("returns the active profile's fiscal_compliance_mode", async () => {
     getMock.mockResolvedValueOnce({
       profiles: [
         {
@@ -141,27 +147,29 @@ describe('getFiscalComplianceMode', () => {
           updated_at: '',
         },
       ],
-    })
+    });
 
-    const mode = await getFiscalComplianceMode('t1', 'l1')
+    const mode = await getFiscalComplianceMode('t1', 'l1');
 
-    expect(mode).toBe('required')
-    expect(getMock).toHaveBeenCalledWith('/fiscal/profiles', { params: { tenantId: 't1', locationId: 'l1' } })
-  })
+    expect(mode).toBe('required');
+    expect(getMock).toHaveBeenCalledWith('/fiscal/profiles', {
+      params: { tenantId: 't1', locationId: 'l1' },
+    });
+  });
 
   it('defaults to "optional" when no profile is configured', async () => {
-    getMock.mockResolvedValueOnce({ profiles: [] })
+    getMock.mockResolvedValueOnce({ profiles: [] });
 
-    const mode = await getFiscalComplianceMode('t1', 'l1')
+    const mode = await getFiscalComplianceMode('t1', 'l1');
 
-    expect(mode).toBe('optional')
-  })
+    expect(mode).toBe('optional');
+  });
 
   it('defaults to "optional" when the lookup itself fails (must never block checkout)', async () => {
-    getMock.mockRejectedValueOnce(new Error('network error'))
+    getMock.mockRejectedValueOnce(new Error('network error'));
 
-    const mode = await getFiscalComplianceMode('t1', 'l1')
+    const mode = await getFiscalComplianceMode('t1', 'l1');
 
-    expect(mode).toBe('optional')
-  })
-})
+    expect(mode).toBe('optional');
+  });
+});

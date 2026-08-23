@@ -1,4 +1,13 @@
-import { Body, Controller, Get, HttpCode, HttpStatus, Post, Req, UnauthorizedException } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Post,
+  Req,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import { ApiTags, ApiOperation } from '@nestjs/swagger';
 import { SkipTenancy } from '../../common/guards';
@@ -17,7 +26,7 @@ export class AuthController {
   constructor(
     private readonly employeeService: EmployeeService,
     private readonly authTokenService: AuthTokenService,
-    private readonly rbacService: RbacService,
+    private readonly rbacService: RbacService
   ) {}
 
   @Post('register')
@@ -39,11 +48,18 @@ export class AuthController {
   // than the global default: 5 attempts / 60s per tracker.
   @Throttle({ default: { limit: 5, ttl: 60_000 } })
   async login(@Body() body: LoginDto) {
-    const employee = await this.employeeService.verifyPassword(body.tenantId, body.email, body.password);
+    const employee = await this.employeeService.verifyPassword(
+      body.tenantId,
+      body.email,
+      body.password
+    );
     if (!employee) {
       throw new UnauthorizedException('Invalid email or password');
     }
-    const { token, expiresIn } = this.authTokenService.issueAccessToken(employee.id, employee.tenantId);
+    const { token, expiresIn } = this.authTokenService.issueAccessToken(
+      employee.id,
+      employee.tenantId
+    );
     return {
       accessToken: token,
       expiresIn,
@@ -60,7 +76,10 @@ export class AuthController {
   @ApiOperation({ summary: 'Current authenticated employee + effective permissions' })
   async me(@Req() request: any) {
     const employee = await this.employeeService.findById(request.employeeId, request.tenantId);
-    const permissions = await this.rbacService.getEffectivePermissions(request.tenantId, request.employeeId);
+    const permissions = await this.rbacService.getEffectivePermissions(
+      request.tenantId,
+      request.employeeId
+    );
     return {
       id: employee.id,
       firstName: employee.firstName,

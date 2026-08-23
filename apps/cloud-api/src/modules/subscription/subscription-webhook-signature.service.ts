@@ -1,4 +1,9 @@
-import { Injectable, Logger, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
+import {
+  Injectable,
+  Logger,
+  ServiceUnavailableException,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import * as crypto from 'node:crypto';
 
@@ -48,7 +53,7 @@ export class SubscriptionWebhookSignatureService {
     if (!this.webhookConfig) {
       this.logger.warn(
         'Subscription webhook signing secret is not configured (SUBSCRIPTION_WEBHOOK_SECRET unset) — ' +
-          'SubscriptionWebhookSignatureService will reject all inbound webhooks with 503 until configured.',
+          'SubscriptionWebhookSignatureService will reject all inbound webhooks with 503 until configured.'
       );
     }
   }
@@ -70,10 +75,14 @@ export class SubscriptionWebhookSignatureService {
    * Never logs the secret, the computed signature, or the caller-supplied
    * signature/timestamp — even on failure.
    */
-  verify(rawBody: Buffer | undefined, signatureHeader: string | undefined, timestampHeader: string | undefined): void {
+  verify(
+    rawBody: Buffer | undefined,
+    signatureHeader: string | undefined,
+    timestampHeader: string | undefined
+  ): void {
     if (!this.webhookConfig) {
       throw new ServiceUnavailableException(
-        'Subscription webhook receiver is not configured. Set SUBSCRIPTION_WEBHOOK_SECRET.',
+        'Subscription webhook receiver is not configured. Set SUBSCRIPTION_WEBHOOK_SECRET.'
       );
     }
 
@@ -91,7 +100,9 @@ export class SubscriptionWebhookSignatureService {
 
     const nowSeconds = Math.floor(Date.now() / 1000);
     if (Math.abs(nowSeconds - timestamp) > this.webhookConfig.toleranceSeconds) {
-      throw new UnauthorizedException('Webhook timestamp outside allowed tolerance (possible replay)');
+      throw new UnauthorizedException(
+        'Webhook timestamp outside allowed tolerance (possible replay)'
+      );
     }
 
     // Concatenate as raw bytes, not `${timestamp}.${body.toString('utf8')}` — round-tripping
@@ -99,7 +110,10 @@ export class SubscriptionWebhookSignatureService {
     // before re-encoding, silently hashing different bytes than the sender actually signed.
     const body = rawBody ?? Buffer.alloc(0);
     const signedPayload = Buffer.concat([Buffer.from(`${timestampHeader}.`, 'utf8'), body]);
-    const expectedHex = crypto.createHmac('sha256', this.webhookConfig.secret).update(signedPayload).digest('hex');
+    const expectedHex = crypto
+      .createHmac('sha256', this.webhookConfig.secret)
+      .update(signedPayload)
+      .digest('hex');
 
     if (!this.timingSafeEqualHex(expectedHex, signatureHeader)) {
       throw new UnauthorizedException('Invalid webhook signature');

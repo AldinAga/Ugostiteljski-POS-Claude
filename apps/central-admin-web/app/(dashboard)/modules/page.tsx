@@ -5,9 +5,18 @@ import { cn } from '@/lib/utils';
 
 const CATEGORY_LABELS: Record<string, { label: string; color: string }> = {
   core: { label: 'Core', color: 'bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-200' },
-  commercial: { label: 'Komercijalni', color: 'bg-blue-100 text-blue-800 dark:bg-blue-900/40 dark:text-blue-300' },
-  compliance: { label: 'Compliance', color: 'bg-red-100 text-red-800 dark:bg-red-900/40 dark:text-red-300' },
-  integration: { label: 'Integracije', color: 'bg-purple-100 text-purple-800 dark:bg-purple-900/40 dark:text-purple-300' },
+  commercial: {
+    label: 'Komercijalni',
+    color: 'bg-blue-100 text-blue-800 dark:bg-blue-900/40 dark:text-blue-300',
+  },
+  compliance: {
+    label: 'Compliance',
+    color: 'bg-red-100 text-red-800 dark:bg-red-900/40 dark:text-red-300',
+  },
+  integration: {
+    label: 'Integracije',
+    color: 'bg-purple-100 text-purple-800 dark:bg-purple-900/40 dark:text-purple-300',
+  },
 };
 
 export default function ModulesPage() {
@@ -17,7 +26,9 @@ export default function ModulesPage() {
     <div className="space-y-6">
       <div>
         <h1 className="text-2xl font-bold text-gray-900 dark:text-white">Katalog modula</h1>
-        <p className="text-gray-500 dark:text-gray-400">Definicija dostupnih modula i njihovih zavisnosti</p>
+        <p className="text-gray-500 dark:text-gray-400">
+          Definicija dostupnih modula i njihovih zavisnosti
+        </p>
       </div>
 
       {isLoading ? (
@@ -43,22 +54,46 @@ export default function ModulesPage() {
                   <tr key={m.key} className="hover:bg-gray-50 dark:hover:bg-gray-700/50">
                     <td className="p-4 font-mono text-sm text-gray-900 dark:text-white">{m.key}</td>
                     <td className="p-4">
-                      <span className={cn('px-2 py-1 text-xs rounded-full', CATEGORY_LABELS[m.category]?.color)}>
+                      <span
+                        className={cn(
+                          'px-2 py-1 text-xs rounded-full',
+                          CATEGORY_LABELS[m.category]?.color
+                        )}
+                      >
                         {CATEGORY_LABELS[m.category]?.label ?? m.category}
                       </span>
                     </td>
                     <td className="p-4">
-                      <span className={cn('px-2 py-1 text-xs rounded-full', m.isCore ? 'bg-purple-100 text-purple-800' : 'bg-green-100 text-green-800')}>
+                      <span
+                        className={cn(
+                          'px-2 py-1 text-xs rounded-full',
+                          m.isCore ? 'bg-purple-100 text-purple-800' : 'bg-green-100 text-green-800'
+                        )}
+                      >
                         {m.isCore ? 'Core (sistemski)' : 'Komercijalni'}
                       </span>
                     </td>
                     <td className="p-4">
-                      <span className={cn('px-2 py-1 text-xs rounded-full', m.locationOverrideAllowed ? 'bg-green-100 text-green-800' : 'bg-gray-100 text-gray-700')}>
+                      <span
+                        className={cn(
+                          'px-2 py-1 text-xs rounded-full',
+                          m.locationOverrideAllowed
+                            ? 'bg-green-100 text-green-800'
+                            : 'bg-gray-100 text-gray-700'
+                        )}
+                      >
                         {m.locationOverrideAllowed ? 'Dozvoljen' : 'Zabranjen'}
                       </span>
                     </td>
                     <td className="p-4">
-                      <span className={cn('px-2 py-1 text-xs rounded-full', m.commercialToggleAllowed ? 'bg-green-100 text-green-800' : 'bg-gray-100 text-gray-700')}>
+                      <span
+                        className={cn(
+                          'px-2 py-1 text-xs rounded-full',
+                          m.commercialToggleAllowed
+                            ? 'bg-green-100 text-green-800'
+                            : 'bg-gray-100 text-gray-700'
+                        )}
+                      >
                         {m.commercialToggleAllowed ? 'Dozvoljen' : 'Zabranjen'}
                       </span>
                     </td>
@@ -69,7 +104,10 @@ export default function ModulesPage() {
                 ))}
                 {(!data?.data || data.data.length === 0) && (
                   <tr>
-                    <td colSpan={6} className="px-4 py-12 text-center text-gray-500 dark:text-gray-400">
+                    <td
+                      colSpan={6}
+                      className="px-4 py-12 text-center text-gray-500 dark:text-gray-400"
+                    >
                       Nema definiranih modula
                     </td>
                   </tr>

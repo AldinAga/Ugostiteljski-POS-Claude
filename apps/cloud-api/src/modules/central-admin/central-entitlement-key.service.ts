@@ -45,7 +45,7 @@ export class CentralEntitlementKeyService {
   constructor(
     @Inject('DRIZZLE_DB') private readonly db: any,
     private readonly ed25519: Ed25519Service,
-    private readonly config: ConfigService,
+    private readonly config: ConfigService
   ) {}
 
   async list(): Promise<EntitlementKeyView[]> {
@@ -106,7 +106,7 @@ export class CentralEntitlementKeyService {
       throw new ConflictException(
         `Cannot retire key_id "${keyId}": it is the currently-configured signing key ` +
           '(ENTITLEMENT_KEY_ID). Rotate to a new key and update the cloud-api deploy config ' +
-          'to sign with the new key before retiring this one.',
+          'to sign with the new key before retiring this one.'
       );
     }
 
@@ -138,7 +138,9 @@ export class CentralEntitlementKeyService {
    */
   private generateKeyId(): string {
     const random = crypto.getRandomValues(new Uint8Array(4));
-    const hex = Array.from(random).map((b) => b.toString(16).padStart(2, '0')).join('');
+    const hex = Array.from(random)
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
     return `entk_${Date.now()}_${hex}`;
   }
 

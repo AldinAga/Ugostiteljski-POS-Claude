@@ -39,7 +39,11 @@ class ThrottleTestController {
   }
 }
 
-function httpCall(app: INestApplication, method: string, path: string): Promise<{ status: number; body: any }> {
+function httpCall(
+  app: INestApplication,
+  method: string,
+  path: string
+): Promise<{ status: number; body: any }> {
   const server = app.getHttpServer();
   const addr = server.address();
   const port = typeof addr === 'object' && addr ? addr.port : 3000;

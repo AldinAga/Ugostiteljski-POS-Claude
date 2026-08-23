@@ -94,17 +94,17 @@ This is implemented today via `apps/cloud-api/src/common/middleware/correlation-
 
 At minimum, the following are exposed in Prometheus-compatible format and visualized in Grafana:
 
-| Metric | Why it matters |
-|---|---|
-| API latency/error rate | Core service health |
-| DB latency | Query performance, connection pool health |
-| Outbox depth | Are events being relayed promptly (ADR-0009) |
-| Sync lag | Time from `occurred_at` to `acked_at` (sync-protocol.md §7) |
-| Realtime connections | WebSocket/SSE connection counts (ADR-0012) |
-| Print queue | Local print job backlog (Phase 0 §50) |
-| Fiscal pending | Outstanding fiscal requests awaiting confirmation |
-| Entitlement revision | Whether Gateways are current on entitlement state (entitlement-architecture.md) |
-| Device heartbeat | Device liveness (`last_seen_at`, ADR-0019) |
+| Metric                 | Why it matters                                                                  |
+| ---------------------- | ------------------------------------------------------------------------------- |
+| API latency/error rate | Core service health                                                             |
+| DB latency             | Query performance, connection pool health                                       |
+| Outbox depth           | Are events being relayed promptly (ADR-0009)                                    |
+| Sync lag               | Time from `occurred_at` to `acked_at` (sync-protocol.md §7)                     |
+| Realtime connections   | WebSocket/SSE connection counts (ADR-0012)                                      |
+| Print queue            | Local print job backlog (Phase 0 §50)                                           |
+| Fiscal pending         | Outstanding fiscal requests awaiting confirmation                               |
+| Entitlement revision   | Whether Gateways are current on entitlement state (entitlement-architecture.md) |
+| Device heartbeat       | Device liveness (`last_seen_at`, ADR-0019)                                      |
 
 ### Tracing
 
@@ -151,11 +151,11 @@ OpenTelemetry spans wrap the same logical operations the correlation ID tracks, 
 
 ### Mitigations
 
-| Concern | Mitigation |
-|---------|------------|
-| Missed correlation ID propagation | Shared middleware/interceptor pattern (`correlation-id.middleware.ts`) applied consistently across services rather than per-call-site discipline |
-| Secret leakage in logs | Redaction/allowlisting at the log-serialization layer, not per-call-site discipline |
-| Operational surface of the observability stack itself | Deployed via the same managed-service-first approach as ADR-0014 (e.g. managed Prometheus/Grafana where the eventual cloud provider offers it) |
+| Concern                                               | Mitigation                                                                                                                                       |
+| ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Missed correlation ID propagation                     | Shared middleware/interceptor pattern (`correlation-id.middleware.ts`) applied consistently across services rather than per-call-site discipline |
+| Secret leakage in logs                                | Redaction/allowlisting at the log-serialization layer, not per-call-site discipline                                                              |
+| Operational surface of the observability stack itself | Deployed via the same managed-service-first approach as ADR-0014 (e.g. managed Prometheus/Grafana where the eventual cloud provider offers it)   |
 
 ## Migration / Reversal Plan
 

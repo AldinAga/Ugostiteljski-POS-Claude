@@ -56,15 +56,15 @@ flowchart LR
 
 ### 2.3 Odluke
 
-| Odluka | Baseline |
-|---|---|
-| Cloud provider | neutralan, zaključati ADR-om |
-| Container | Da |
-| Kubernetes | Ne na početku; kasnije samo ako postoji stvarna potreba |
-| Cloud DB | Managed PostgreSQL |
-| Queue | Redis (BullMQ) — nije source-of-truth |
-| Object storage | S3-compatible |
-| Environments | local, test, staging, production (opcionalno pilot) |
+| Odluka         | Baseline                                                |
+| -------------- | ------------------------------------------------------- |
+| Cloud provider | neutralan, zaključati ADR-om                            |
+| Container      | Da                                                      |
+| Kubernetes     | Ne na početku; kasnije samo ako postoji stvarna potreba |
+| Cloud DB       | Managed PostgreSQL                                      |
+| Queue          | Redis (BullMQ) — nije source-of-truth                   |
+| Object storage | S3-compatible                                           |
+| Environments   | local, test, staging, production (opcionalno pilot)     |
 
 ### 2.4 Kubernetes odluka (ADR-0014 dopuna)
 

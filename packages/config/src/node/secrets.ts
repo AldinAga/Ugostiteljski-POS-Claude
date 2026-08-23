@@ -1,4 +1,4 @@
-import type { NodeEnv } from "../env.js";
+import type { NodeEnv } from '../env.js';
 
 // ─── Secret Source Interface ──────────────────────────────────────────────────
 
@@ -136,7 +136,7 @@ export async function injectSecrets(
   options?: SecretInjectionOptions
 ): Promise<void> {
   const secrets = await source.getMany(keys);
-  const prefix = options?.prefix ?? "";
+  const prefix = options?.prefix ?? '';
   const override = options?.override ?? false;
 
   for (const [key, value] of Object.entries(secrets)) {
@@ -171,7 +171,7 @@ export async function loadConfigWithSecrets(
   }
 
   // Then load config with the merged env
-  const { loadConfig } = await import("./loader.js");
+  const { loadConfig } = await import('./loader.js');
   return loadConfig({
     env: envCopy,
     failFast: options?.failFast,

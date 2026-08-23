@@ -75,12 +75,14 @@ src/
 ### Microservices
 
 **Pros:**
+
 - Independent scaling per service
 - Technology diversity possible
 - Clear ownership boundaries
 - Failure isolation
 
 **Cons:**
+
 - Operational complexity from day one
 - Distributed system challenges (eventual consistency, network failures)
 - Higher infrastructure costs
@@ -92,11 +94,13 @@ src/
 ### Layered Monolith
 
 **Pros:**
+
 - Simple to implement initially
 - Familiar to most developers
 - No architectural constraints
 
 **Cons:**
+
 - Tends toward spaghetti code over time
 - No clear domain boundaries
 - Difficult to test in isolation
@@ -147,6 +151,7 @@ If a module needs to scale independently or be developed by a separate team:
 **Cost estimate**: 2-4 weeks per module extraction
 
 **Trigger conditions**:
+
 - Module handles >10,000 requests/second
 - Separate team owns the module
 - Different scaling or availability requirements

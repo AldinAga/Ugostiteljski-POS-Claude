@@ -48,7 +48,9 @@ export default function LocationsPage() {
   const [error, setError] = useState<string | null>(null);
 
   const locationsQuery = useLocations(tenantId, { activeOnly }, { enabled: Boolean(tenantId) });
-  const legalEntitiesQuery = useLegalEntities(tenantId, { enabled: Boolean(tenantId) && canManage });
+  const legalEntitiesQuery = useLegalEntities(tenantId, {
+    enabled: Boolean(tenantId) && canManage,
+  });
   const createLocation = useCreateLocation();
   const updateLocation = useUpdateLocation();
   const deactivateLocation = useDeactivateLocation();
@@ -162,7 +164,11 @@ export default function LocationsPage() {
 
       <div className="mb-4">
         <label className="flex items-center gap-2 text-sm text-gray-600 dark:text-gray-300">
-          <input type="checkbox" checked={activeOnly} onChange={(e) => setActiveOnly(e.target.checked)} />
+          <input
+            type="checkbox"
+            checked={activeOnly}
+            onChange={(e) => setActiveOnly(e.target.checked)}
+          />
           Prikaži samo aktivne
         </label>
       </div>
@@ -223,7 +229,10 @@ export default function LocationsPage() {
 
           {!editing && (
             <div className="flex flex-col">
-              <label htmlFor="legalEntityId" className="mb-1 text-xs text-gray-500 dark:text-gray-400">
+              <label
+                htmlFor="legalEntityId"
+                className="mb-1 text-xs text-gray-500 dark:text-gray-400"
+              >
                 Pravni subjekt
               </label>
               <select
@@ -242,13 +251,17 @@ export default function LocationsPage() {
                 ))}
               </select>
               {legalEntitiesQuery.isError && (
-                <span className="mt-1 text-xs text-red-600">Nije moguće učitati pravne subjekte.</span>
-              )}
-              {!legalEntitiesQuery.isLoading && !legalEntitiesQuery.isError && legalEntities.length === 0 && (
-                <span className="mt-1 text-xs text-gray-500">
-                  Nema pravnih subjekata — lokaciju nije moguće kreirati bez njega.
+                <span className="mt-1 text-xs text-red-600">
+                  Nije moguće učitati pravne subjekte.
                 </span>
               )}
+              {!legalEntitiesQuery.isLoading &&
+                !legalEntitiesQuery.isError &&
+                legalEntities.length === 0 && (
+                  <span className="mt-1 text-xs text-gray-500">
+                    Nema pravnih subjekata — lokaciju nije moguće kreirati bez njega.
+                  </span>
+                )}
             </div>
           )}
 
@@ -379,10 +392,13 @@ export default function LocationsPage() {
             <tbody>
               {locations.map((location) => (
                 <tr key={location.id} className="border-b border-gray-100 dark:border-gray-700">
-                  <td className="px-4 py-3 font-medium text-gray-900 dark:text-white">{location.name}</td>
+                  <td className="px-4 py-3 font-medium text-gray-900 dark:text-white">
+                    {location.name}
+                  </td>
                   <td className="px-4 py-3">{location.code}</td>
                   <td className="px-4 py-3">
-                    {LOCATION_TYPES.find((option) => option.value === location.type)?.label ?? location.type}
+                    {LOCATION_TYPES.find((option) => option.value === location.type)?.label ??
+                      location.type}
                   </td>
                   <td className="px-4 py-3">{addressLine(location.address)}</td>
                   <td className="px-4 py-3">{location.currency}</td>

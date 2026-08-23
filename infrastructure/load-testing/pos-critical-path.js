@@ -78,8 +78,8 @@ const rateLimited429Rate = new Rate('rate_limited_429_rate');
 export const options = {
   stages: [
     { duration: '30s', target: 20 }, // ramp up
-    { duration: '1m', target: 20 },  // hold
-    { duration: '20s', target: 0 },  // ramp down
+    { duration: '1m', target: 20 }, // hold
+    { duration: '20s', target: 0 }, // ramp down
   ],
   thresholds: {
     // p95 latency budget. cloud-api has no documented SLO yet (no slo-architect
@@ -117,7 +117,9 @@ function idempotencyKey(prefix) {
 // ─── setup() — runs once, not per-VU: PIN login pool + location/product resolution ──
 export function setup() {
   if (!TENANT_ID) {
-    fail('TENANT_ID env var is required (real tenant UUID — see the header comment for how to look it up after seeding).');
+    fail(
+      'TENANT_ID env var is required (real tenant UUID — see the header comment for how to look it up after seeding).'
+    );
   }
 
   // 1. Log in each configured employee ONCE (well under the 5/60s verify-pin
@@ -127,7 +129,7 @@ export function setup() {
     const res = http.post(
       `${BASE_URL}/employees/verify-pin`,
       JSON.stringify({ tenantId: TENANT_ID, employeeCode, pin: EMPLOYEE_PIN }),
-      { headers: { 'Content-Type': 'application/json' } },
+      { headers: { 'Content-Type': 'application/json' } }
     );
     const ok = check(res, {
       [`setup: verify-pin ${employeeCode} succeeded`]: (r) => r.status === 200 || r.status === 201,
@@ -136,7 +138,7 @@ export function setup() {
       fail(
         `setup(): verify-pin failed for ${employeeCode} (status=${res.status}, body=${res.body}). ` +
           'Check TENANT_ID is the real UUID for the seeded demo tenant, and that the seeded ' +
-          'employee codes/PIN in apps/cloud-api/src/database/seed.ts have not changed.',
+          'employee codes/PIN in apps/cloud-api/src/database/seed.ts have not changed.'
       );
     }
     const body = res.json();
@@ -156,7 +158,9 @@ export function setup() {
     const locations = res.json();
     const list = Array.isArray(locations) ? locations : locations.data;
     if (!list || list.length === 0) {
-      fail('setup(): no locations found for TENANT_ID — seed the DB first (pnpm --filter @pos/cloud-api db:seed).');
+      fail(
+        'setup(): no locations found for TENANT_ID — seed the DB first (pnpm --filter @pos/cloud-api db:seed).'
+      );
     }
     locationId = list[0].id;
   }
@@ -170,14 +174,19 @@ export function setup() {
     check(res, { 'setup: product-by-id lookup succeeded': (r) => r.status === 200 });
     product = res.json();
   } else {
-    const res = http.get(`${BASE_URL}/catalog/products?tenantId=${TENANT_ID}&activeOnly=true&limit=1`, {
-      headers: authHeaders(sessions[0].accessToken),
-    });
+    const res = http.get(
+      `${BASE_URL}/catalog/products?tenantId=${TENANT_ID}&activeOnly=true&limit=1`,
+      {
+        headers: authHeaders(sessions[0].accessToken),
+      }
+    );
     check(res, { 'setup: products lookup succeeded': (r) => r.status === 200 });
     const body = res.json();
     const list = body.data || [];
     if (list.length === 0) {
-      fail('setup(): no products found for TENANT_ID — seed the DB first (pnpm --filter @pos/cloud-api db:seed).');
+      fail(
+        'setup(): no products found for TENANT_ID — seed the DB first (pnpm --filter @pos/cloud-api db:seed).'
+      );
     }
     product = list[0];
   }
@@ -205,7 +214,7 @@ export default function (data) {
       type: 'dine_in',
       guestCount: 2,
     }),
-    { headers: { ...headers, 'Idempotency-Key': idempotencyKey('order-create') } },
+    { headers: { ...headers, 'Idempotency-Key': idempotencyKey('order-create') } }
   );
   orderCreateDuration.add(createRes.timings.duration);
   const createOk = check(createRes, {
@@ -237,7 +246,7 @@ export default function (data) {
       unitPriceMinor: data.product.priceMinor,
       employeeId: session.employeeId,
     }),
-    { headers },
+    { headers }
   );
   check(addItemRes, { 'add item: 201 or 429': (r) => r.status === 201 || r.status === 429 });
   rateLimited429Rate.add(addItemRes.status === 429);
@@ -251,7 +260,7 @@ export default function (data) {
   const sendRes = http.post(
     `${BASE_URL}/orders/${orderId}/send-to-kitchen`,
     JSON.stringify({ employeeId: session.employeeId }),
-    { headers: { ...headers, 'Idempotency-Key': idempotencyKey('order-send') } },
+    { headers: { ...headers, 'Idempotency-Key': idempotencyKey('order-send') } }
   );
   check(sendRes, { 'send to kitchen: 200 or 429': (r) => r.status === 200 || r.status === 429 });
   rateLimited429Rate.add(sendRes.status === 429);
@@ -275,9 +284,11 @@ export default function (data) {
       methodType: 'cash',
       amountMinor: totalMinor,
     }),
-    { headers: { ...headers, 'Idempotency-Key': idempotencyKey('payment-capture') } },
+    { headers: { ...headers, 'Idempotency-Key': idempotencyKey('payment-capture') } }
   );
-  const payOk = check(payRes, { 'payment capture: 201 or 429': (r) => r.status === 201 || r.status === 429 });
+  const payOk = check(payRes, {
+    'payment capture: 201 or 429': (r) => r.status === 201 || r.status === 429,
+  });
   rateLimited429Rate.add(payRes.status === 429);
   if (payRes.status !== 429) {
     paymentCaptureFailRate.add(!payOk || payRes.status !== 201);

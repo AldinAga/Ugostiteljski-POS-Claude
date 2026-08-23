@@ -68,8 +68,12 @@ function ReportsView() {
   const hasLocation = Boolean(effectiveLocationId);
   const params = { locationId: effectiveLocationId, from, to };
 
-  const dailyQuery = useDailySalesReport(tenantId, params, { enabled: enabled && hasLocation && tab === 'daily' });
-  const itemQuery = useItemSalesReport(tenantId, params, { enabled: enabled && hasLocation && tab === 'by-item' });
+  const dailyQuery = useDailySalesReport(tenantId, params, {
+    enabled: enabled && hasLocation && tab === 'daily',
+  });
+  const itemQuery = useItemSalesReport(tenantId, params, {
+    enabled: enabled && hasLocation && tab === 'by-item',
+  });
   const employeeQuery = useEmployeeSalesReport(tenantId, params, {
     enabled: enabled && hasLocation && tab === 'by-employee',
   });
@@ -163,7 +167,9 @@ function ReportsView() {
             type="button"
             onClick={() => setTab(key)}
             className={`rounded-lg px-3 py-2 text-sm ${
-              tab === key ? 'bg-primary-600 text-white' : 'bg-white text-gray-700 shadow dark:bg-gray-800 dark:text-gray-200'
+              tab === key
+                ? 'bg-primary-600 text-white'
+                : 'bg-white text-gray-700 shadow dark:bg-gray-800 dark:text-gray-200'
             }`}
           >
             {label}
@@ -215,7 +221,10 @@ function ReportsView() {
                 </thead>
                 <tbody>
                   {dailyRows.map((row) => (
-                    <tr key={row.businessDate} className="border-b border-gray-100 dark:border-gray-700">
+                    <tr
+                      key={row.businessDate}
+                      className="border-b border-gray-100 dark:border-gray-700"
+                    >
                       <td className="px-4 py-3">{row.businessDate}</td>
                       <td className="px-4 py-3">{row.orderCount}</td>
                       <td className="px-4 py-3">{formatMinor(row.grossRevenueMinor)}</td>
@@ -247,7 +256,9 @@ function ReportsView() {
             </PermissionGate>
           </div>
           {itemQuery.data?.marginNote && (
-            <p className="mb-3 text-xs text-gray-400 dark:text-gray-500">{itemQuery.data.marginNote}</p>
+            <p className="mb-3 text-xs text-gray-400 dark:text-gray-500">
+              {itemQuery.data.marginNote}
+            </p>
           )}
           {!hasLocation ? null : itemQuery.isLoading ? (
             <p className="py-6 text-center text-gray-500">Učitavanje…</p>
@@ -267,8 +278,13 @@ function ReportsView() {
                 </thead>
                 <tbody>
                   {itemRows.map((row, index) => (
-                    <tr key={row.productId ?? `unknown-${index}`} className="border-b border-gray-100 dark:border-gray-700">
-                      <td className="px-4 py-3 font-medium text-gray-900 dark:text-white">{row.productName}</td>
+                    <tr
+                      key={row.productId ?? `unknown-${index}`}
+                      className="border-b border-gray-100 dark:border-gray-700"
+                    >
+                      <td className="px-4 py-3 font-medium text-gray-900 dark:text-white">
+                        {row.productName}
+                      </td>
                       <td className="px-4 py-3">{row.quantitySold}</td>
                       <td className="px-4 py-3">{formatMinor(row.revenueMinor)}</td>
                     </tr>
@@ -313,8 +329,13 @@ function ReportsView() {
                 </thead>
                 <tbody>
                   {employeeRows.map((row, index) => (
-                    <tr key={row.employeeId ?? `unknown-${index}`} className="border-b border-gray-100 dark:border-gray-700">
-                      <td className="px-4 py-3 font-medium text-gray-900 dark:text-white">{row.employeeName ?? '—'}</td>
+                    <tr
+                      key={row.employeeId ?? `unknown-${index}`}
+                      className="border-b border-gray-100 dark:border-gray-700"
+                    >
+                      <td className="px-4 py-3 font-medium text-gray-900 dark:text-white">
+                        {row.employeeName ?? '—'}
+                      </td>
                       <td className="px-4 py-3">{row.transactionCount}</td>
                       <td className="px-4 py-3">{formatMinor(row.totalCapturedMinor)}</td>
                     </tr>

@@ -1,12 +1,7 @@
 /** Phase 7 Central Admin domain types (control-plane, not restaurant ops). */
 
 export type SubscriptionStatus =
-  | 'TRIAL'
-  | 'ACTIVE'
-  | 'PAST_DUE'
-  | 'SUSPENDED'
-  | 'EXPIRED'
-  | 'CANCELLED';
+  'TRIAL' | 'ACTIVE' | 'PAST_DUE' | 'SUSPENDED' | 'EXPIRED' | 'CANCELLED';
 
 export type TechnicalStatus = 'ACTIVE' | 'MAINTENANCE' | 'LOCKED' | 'DECOMMISSIONED';
 

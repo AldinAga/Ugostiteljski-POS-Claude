@@ -15,7 +15,7 @@ function ensureCtx(): AudioContext | null {
       if (!Ctor) return null;
       audioCtx = new Ctor();
     }
-    if (audioCtx.state === "suspended") {
+    if (audioCtx.state === 'suspended') {
       void audioCtx.resume();
     }
     return audioCtx;
@@ -52,7 +52,7 @@ function beep(ctx: AudioContext, frequency: number, delay: number, duration: num
   const gain = ctx.createGain();
   const start = ctx.currentTime + delay;
 
-  osc.type = "sine";
+  osc.type = 'sine';
   osc.frequency.setValueAtTime(frequency, start);
 
   // Envelope: brzi attack, sporiji release da ne "puca".

@@ -20,7 +20,9 @@ function makeDb(): Database.Database {
 }
 
 /** In-memory fake of the fs surface SnapshotWorker needs, so tests never touch real disk. */
-function makeFakeFsOps(initialFiles: string[] = []): SnapshotFsOps & { files: string[]; mkdirCalls: string[] } {
+function makeFakeFsOps(
+  initialFiles: string[] = []
+): SnapshotFsOps & { files: string[]; mkdirCalls: string[] } {
   const files = [...initialFiles];
   const mkdirCalls: string[] = [];
   return {
@@ -63,7 +65,7 @@ describe('SnapshotWorker', () => {
       logger,
       { snapshotDir: '/data/snapshots', filePrefix: 'gw-snap' },
       backupFn,
-      fsOps,
+      fsOps
     );
 
     await worker.snapshotOnce();
@@ -83,7 +85,7 @@ describe('SnapshotWorker', () => {
       logger,
       { snapshotDir: '/data/snapshots', filePrefix: 'gw-snap' },
       backupFn,
-      fsOps,
+      fsOps
     );
 
     await worker.snapshotOnce();
@@ -115,7 +117,7 @@ describe('SnapshotWorker', () => {
       logger,
       { snapshotDir: '/data/snapshots', filePrefix: 'gw-snap', retentionCount: 3 },
       backupFn,
-      fsOps,
+      fsOps
     );
 
     // The new snapshot's backupFn is a no-op fake, so simulate the resulting file landing on
@@ -146,7 +148,7 @@ describe('SnapshotWorker', () => {
       logger,
       { snapshotDir: '/data/snapshots', filePrefix: 'gw-snap', retentionCount: 5 },
       backupFn,
-      fsOps,
+      fsOps
     );
 
     await worker.snapshotOnce();
@@ -163,13 +165,13 @@ describe('SnapshotWorker', () => {
       logger,
       { snapshotDir: '/data/snapshots', filePrefix: 'gw-snap' },
       backupFn,
-      fsOps,
+      fsOps
     );
 
     await expect(worker.snapshotOnce()).resolves.toBeUndefined();
     expect(logger.error).toHaveBeenCalledWith(
       expect.objectContaining({ err: expect.any(Error) }),
-      expect.stringContaining('Snapshot cycle failed'),
+      expect.stringContaining('Snapshot cycle failed')
     );
   });
 
@@ -183,7 +185,7 @@ describe('SnapshotWorker', () => {
       logger,
       { snapshotDir: '/data/snapshots', filePrefix: 'gw-snap' },
       backupFn,
-      fsOps,
+      fsOps
     );
 
     await expect(worker.snapshotOnce()).resolves.toBeUndefined();
@@ -215,7 +217,7 @@ describe('SnapshotWorker', () => {
       logger,
       { snapshotDir: '/data/snapshots', filePrefix: 'gw-snap', retentionCount: 2 },
       backupFn,
-      fsOps,
+      fsOps
     );
 
     await expect(worker.snapshotOnce()).resolves.toBeUndefined();
@@ -236,14 +238,14 @@ describe('SnapshotWorker', () => {
         logger,
         { snapshotDir: '/data/snapshots', intervalMs: 1000 },
         backupFn,
-        fsOps,
+        fsOps
       );
 
       worker.start();
       worker.start(); // idempotent, should not double-schedule
       expect(logger.info).toHaveBeenCalledWith(
         expect.objectContaining({ snapshotDir: '/data/snapshots' }),
-        'Snapshot worker started',
+        'Snapshot worker started'
       );
 
       worker.stop();

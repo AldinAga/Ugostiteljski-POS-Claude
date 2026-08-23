@@ -33,7 +33,7 @@ Provider-neutral requirements:
 Cloud provider zaključati ADR-om.
 ```
 
-The last line is explicit: the cloud provider itself is to be "locked in" (`zaključati`) by a *future* ADR — meaning at the time of this Phase 0 remediation, provider selection is not yet a made decision, only a requirement that one be made and documented later.
+The last line is explicit: the cloud provider itself is to be "locked in" (`zaključati`) by a _future_ ADR — meaning at the time of this Phase 0 remediation, provider selection is not yet a made decision, only a requirement that one be made and documented later.
 
 Phase 0 §75 ("Kubernetes odluka") separately settles the orchestration question for V1:
 
@@ -51,23 +51,23 @@ This is a firm decision (not proposed): no Kubernetes at the outset unless genui
 
 Regardless of which specific cloud vendor is eventually selected, the Cloud API/Worker deployment must provide:
 
-| Requirement | Purpose |
-|---|---|
-| Container runtime | Deploy `cloud-api`/`cloud-worker` as containers, portable across providers |
-| Managed PostgreSQL | Primary datastore (ADR-0003); avoid operating PostgreSQL HA/backup by hand |
-| Redis | BullMQ background jobs (ADR-0013), token blocklists (ADR-0010) |
-| Object storage | S3-compatible storage for tenant assets, exports, diagnostic bundles (Phase 0 §76) |
-| TLS | All external traffic encrypted in transit |
-| Secrets management | No secrets in source control or plain env files in production (Phase 0 §59) |
-| Load balancer | Distributes traffic across API/Worker instances |
-| Monitoring | Feeds the observability baseline (ADR-0015) |
-| Automated backup | Required for the database migration policy's backup/restore guarantees (ADR-0016) |
+| Requirement        | Purpose                                                                            |
+| ------------------ | ---------------------------------------------------------------------------------- |
+| Container runtime  | Deploy `cloud-api`/`cloud-worker` as containers, portable across providers         |
+| Managed PostgreSQL | Primary datastore (ADR-0003); avoid operating PostgreSQL HA/backup by hand         |
+| Redis              | BullMQ background jobs (ADR-0013), token blocklists (ADR-0010)                     |
+| Object storage     | S3-compatible storage for tenant assets, exports, diagnostic bundles (Phase 0 §76) |
+| TLS                | All external traffic encrypted in transit                                          |
+| Secrets management | No secrets in source control or plain env files in production (Phase 0 §59)        |
+| Load balancer      | Distributes traffic across API/Worker instances                                    |
+| Monitoring         | Feeds the observability baseline (ADR-0015)                                        |
+| Automated backup   | Required for the database migration policy's backup/restore guarantees (ADR-0016)  |
 
 ### Accepted: no Kubernetes for V1
 
 - Cloud-side deployment does not require a Kubernetes control plane at V1 scale; a simpler container runtime (e.g. a managed container service) satisfies the requirements above without the operational overhead of running/upgrading a cluster.
 - The Site Gateway, which runs on-premise in each restaurant (ADR-0004), **never** runs Kubernetes, in any version. This is a permanent constraint, not a V1-only one — a restaurant-premise device fleet is not an environment where cluster orchestration support burden is acceptable.
-- This decision can be revisited for the *cloud* side if genuine scaling/operational needs emerge (see Migration/Reversal Plan); the Gateway constraint does not expire.
+- This decision can be revisited for the _cloud_ side if genuine scaling/operational needs emerge (see Migration/Reversal Plan); the Gateway constraint does not expire.
 
 ### Proposed: cloud provider selection
 
@@ -114,10 +114,10 @@ No specific provider (AWS, Azure, GCP, or other) is selected as of this ADR. Per
 
 ### Mitigations
 
-| Concern | Mitigation |
-|---------|------------|
+| Concern                                    | Mitigation                                                                                                                                                  |
+| ------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Open provider decision blocking infra work | Provider-neutral requirements list above is concrete enough to begin infra-as-code design in parallel; only vendor-specific resource names/APIs are blocked |
-| Future migration cost if provider changes | Container runtime + managed-service categories (not vendor-specific APIs) keep switching cost bounded |
+| Future migration cost if provider changes  | Container runtime + managed-service categories (not vendor-specific APIs) keep switching cost bounded                                                       |
 
 ## Migration / Reversal Plan
 

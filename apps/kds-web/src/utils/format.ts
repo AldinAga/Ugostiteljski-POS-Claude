@@ -4,11 +4,11 @@
 export function formatTime(isoString: string): string {
   const date = new Date(isoString);
   if (Number.isNaN(date.getTime())) {
-    return "--:--";
+    return '--:--';
   }
-  return date.toLocaleTimeString("hr-HR", {
-    hour: "2-digit",
-    minute: "2-digit",
+  return date.toLocaleTimeString('hr-HR', {
+    hour: '2-digit',
+    minute: '2-digit',
   });
 }
 
@@ -16,7 +16,7 @@ export function formatTime(isoString: string): string {
 export function formatElapsed(isoString: string): string {
   const start = new Date(isoString).getTime();
   if (Number.isNaN(start)) {
-    return "-";
+    return '-';
   }
   const elapsedMs = Date.now() - start;
   const minutes = Math.max(0, Math.floor(elapsedMs / 60000));
@@ -25,7 +25,7 @@ export function formatElapsed(isoString: string): string {
 
 /** Format a number with thousands separators */
 export function formatNumber(value: number): string {
-  return value.toLocaleString("hr-HR");
+  return value.toLocaleString('hr-HR');
 }
 
 /** Format elapsed seconds as MM:SS (protekle vremena na board-u). */
@@ -33,7 +33,7 @@ export function formatElapsedClock(seconds: number): string {
   const total = Math.max(0, Math.floor(seconds));
   const m = Math.floor(total / 60);
   const s = total % 60;
-  return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 }
 
 /** Ensure a value is within a range */

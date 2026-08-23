@@ -1,4 +1,16 @@
-import { Controller, Get, Post, Put, Delete, Param, Body, Query, Req, HttpCode, HttpStatus } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  Post,
+  Put,
+  Delete,
+  Param,
+  Body,
+  Query,
+  Req,
+  HttpCode,
+  HttpStatus,
+} from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import { EmployeeService } from './employee.service';
 import { AuthTokenService } from './auth-token.service';
@@ -20,7 +32,7 @@ import { RequirePermission } from '../../common/guards/permissions.decorator';
 export class EmployeeController {
   constructor(
     private readonly employeeService: EmployeeService,
-    private readonly authTokenService: AuthTokenService,
+    private readonly authTokenService: AuthTokenService
   ) {}
 
   @Post()
@@ -33,7 +45,7 @@ export class EmployeeController {
 
   @Get()
   @RequirePermission('tenancy.users.manage')
-  @ApiOperation({ summary: 'List employees for the caller\'s tenant' })
+  @ApiOperation({ summary: "List employees for the caller's tenant" })
   async findAll(@Req() request: any, @Query('activeOnly') activeOnly?: string) {
     return this.employeeService.findByTenant(request.tenantId, activeOnly === 'true');
   }
@@ -41,7 +53,10 @@ export class EmployeeController {
   @Get(':id')
   @RequirePermission('tenancy.users.manage')
   @ApiOperation({ summary: 'Get employee by ID' })
-  @ApiResponse({ status: 404, description: 'Employee not found (or does not belong to the caller\'s tenant)' })
+  @ApiResponse({
+    status: 404,
+    description: "Employee not found (or does not belong to the caller's tenant)",
+  })
   async findById(@Param('id') id: string, @Req() request: any) {
     return this.employeeService.findById(id, request.tenantId);
   }
@@ -93,11 +108,18 @@ export class EmployeeController {
   // strict limit as the password login endpoints: 5 attempts / 60s.
   @Throttle({ default: { limit: 5, ttl: 60_000 } })
   async verifyPin(@Body() body: VerifyPinDto) {
-    const employee = await this.employeeService.verifyPin(body.tenantId, body.employeeCode, body.pin);
+    const employee = await this.employeeService.verifyPin(
+      body.tenantId,
+      body.employeeCode,
+      body.pin
+    );
     if (!employee) {
       return { verified: false };
     }
-    const { token, expiresIn } = this.authTokenService.issueAccessToken(employee.id, employee.tenantId);
+    const { token, expiresIn } = this.authTokenService.issueAccessToken(
+      employee.id,
+      employee.tenantId
+    );
     return { verified: true, employeeId: employee.id, accessToken: token, expiresIn };
   }
 }

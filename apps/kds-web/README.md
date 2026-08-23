@@ -81,10 +81,10 @@ See `.env.example` for all available variables. Key ones:
 
 ## Scripts
 
-| Script          | Description                    |
-| --------------- | ------------------------------ |
-| `npm run dev`   | Start development server       |
-| `npm run build` | Type check + production build  |
-| `npm run preview` | Preview production build     |
-| `npm run typecheck` | Run TypeScript type check  |
-| `npm run lint`  | Run ESLint                     |
+| Script              | Description                   |
+| ------------------- | ----------------------------- |
+| `npm run dev`       | Start development server      |
+| `npm run build`     | Type check + production build |
+| `npm run preview`   | Preview production build      |
+| `npm run typecheck` | Run TypeScript type check     |
+| `npm run lint`      | Run ESLint                    |

@@ -37,7 +37,7 @@ export const formatDate = (
 ): string => {
   const dateObj = date instanceof Date ? date : new Date(date);
   if (isNaN(dateObj.getTime())) return '';
-  
+
   return new Intl.DateTimeFormat(locale, {
     day: '2-digit',
     month: '2-digit',
@@ -46,13 +46,10 @@ export const formatDate = (
   }).format(dateObj);
 };
 
-export const formatDateTime = (
-  date: Date | string | number,
-  locale: string = 'hr-HR'
-): string => {
+export const formatDateTime = (date: Date | string | number, locale: string = 'hr-HR'): string => {
   const dateObj = date instanceof Date ? date : new Date(date);
   if (isNaN(dateObj.getTime())) return '';
-  
+
   return new Intl.DateTimeFormat(locale, {
     day: '2-digit',
     month: '2-digit',
@@ -68,18 +65,18 @@ export const formatRelativeTime = (
 ): string => {
   const dateObj = date instanceof Date ? date : new Date(date);
   if (isNaN(dateObj.getTime())) return '';
-  
+
   const now = new Date();
   const diffMs = now.getTime() - dateObj.getTime();
   const diffMins = Math.floor(diffMs / 60000);
   const diffHours = Math.floor(diffMs / 3600000);
   const diffDays = Math.floor(diffMs / 86400000);
-  
+
   if (diffMins < 1) return 'upravo sada';
   if (diffMins < 60) return `prije ${diffMins} min`;
   if (diffHours < 24) return `prije ${diffHours} h`;
   if (diffDays < 7) return `prije ${diffDays} dana`;
-  
+
   return formatDate(dateObj, undefined, locale);
 };
 
@@ -94,10 +91,7 @@ export const formatNumber = (
   return new Intl.NumberFormat(locale, options).format(value);
 };
 
-export const formatPercent = (
-  value: number,
-  locale: string = 'hr-HR'
-): string => {
+export const formatPercent = (value: number, locale: string = 'hr-HR'): string => {
   return new Intl.NumberFormat(locale, {
     style: 'percent',
     minimumFractionDigits: 1,
@@ -105,10 +99,7 @@ export const formatPercent = (
   }).format(value / 100);
 };
 
-export const formatQuantity = (
-  value: number,
-  locale: string = 'hr-HR'
-): string => {
+export const formatQuantity = (value: number, locale: string = 'hr-HR'): string => {
   return new Intl.NumberFormat(locale, {
     minimumFractionDigits: 0,
     maximumFractionDigits: 3,

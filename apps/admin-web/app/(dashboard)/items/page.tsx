@@ -30,7 +30,7 @@ export default function ItemsPage() {
   const productsQuery = useInventoryProducts(
     tenantId,
     { category: category || undefined, limit: 100 },
-    { enabled: Boolean(tenantId) },
+    { enabled: Boolean(tenantId) }
   );
   const unitsQuery = useUnitsOfMeasure(tenantId, { enabled: Boolean(tenantId) });
   const createProduct = useCreateInventoryProduct();
@@ -107,9 +107,23 @@ export default function ItemsPage() {
       </div>
 
       {showForm && (canCreate || (editing && canUpdate)) && (
-        <form onSubmit={onSubmit} className="mb-6 grid gap-3 rounded-lg bg-white p-6 shadow dark:bg-gray-800 md:grid-cols-2">
-          <input name="name" defaultValue={editing?.name} required placeholder="Naziv" className="rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900" />
-          <select name="unitOfMeasureId" defaultValue={editing?.unitOfMeasureId} required className="rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900">
+        <form
+          onSubmit={onSubmit}
+          className="mb-6 grid gap-3 rounded-lg bg-white p-6 shadow dark:bg-gray-800 md:grid-cols-2"
+        >
+          <input
+            name="name"
+            defaultValue={editing?.name}
+            required
+            placeholder="Naziv"
+            className="rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900"
+          />
+          <select
+            name="unitOfMeasureId"
+            defaultValue={editing?.unitOfMeasureId}
+            required
+            className="rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900"
+          >
             <option value="">Jedinica mjere</option>
             {units.map((unit) => (
               <option key={unit.id} value={unit.id}>
@@ -117,20 +131,64 @@ export default function ItemsPage() {
               </option>
             ))}
           </select>
-          <input name="sku" defaultValue={editing?.sku ?? ''} placeholder="SKU" className="rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900" />
-          <input name="barcode" defaultValue={editing?.barcode ?? ''} placeholder="Barkod" className="rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900" />
-          <input name="category" defaultValue={editing?.category ?? ''} placeholder="Kategorija" className="rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900" />
-          <input name="reorderLevel" type="number" step="0.01" defaultValue={editing?.reorderLevel ?? ''} placeholder="Minimalna zaliha" className="rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900" />
-          <input name="purchasePrice" type="number" step="0.01" defaultValue={editing ? formatMinor(editing.purchasePriceMinor) : ''} placeholder="Nabavna cijena" className="rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900" />
-          <input name="defaultCost" type="number" step="0.01" defaultValue={editing ? formatMinor(editing.defaultCostMinor) : ''} placeholder="Zadani trošak" className="rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900" />
-          <textarea name="description" defaultValue={editing?.description ?? ''} placeholder="Opis" className="rounded border px-3 py-2 md:col-span-2 dark:border-gray-600 dark:bg-gray-900" />
+          <input
+            name="sku"
+            defaultValue={editing?.sku ?? ''}
+            placeholder="SKU"
+            className="rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900"
+          />
+          <input
+            name="barcode"
+            defaultValue={editing?.barcode ?? ''}
+            placeholder="Barkod"
+            className="rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900"
+          />
+          <input
+            name="category"
+            defaultValue={editing?.category ?? ''}
+            placeholder="Kategorija"
+            className="rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900"
+          />
+          <input
+            name="reorderLevel"
+            type="number"
+            step="0.01"
+            defaultValue={editing?.reorderLevel ?? ''}
+            placeholder="Minimalna zaliha"
+            className="rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900"
+          />
+          <input
+            name="purchasePrice"
+            type="number"
+            step="0.01"
+            defaultValue={editing ? formatMinor(editing.purchasePriceMinor) : ''}
+            placeholder="Nabavna cijena"
+            className="rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900"
+          />
+          <input
+            name="defaultCost"
+            type="number"
+            step="0.01"
+            defaultValue={editing ? formatMinor(editing.defaultCostMinor) : ''}
+            placeholder="Zadani trošak"
+            className="rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900"
+          />
+          <textarea
+            name="description"
+            defaultValue={editing?.description ?? ''}
+            placeholder="Opis"
+            className="rounded border px-3 py-2 md:col-span-2 dark:border-gray-600 dark:bg-gray-900"
+          />
           <label className="flex items-center gap-2 text-sm">
             <input name="isPerishable" type="checkbox" defaultChecked={editing?.isPerishable} />
             Pokvarljivo
           </label>
           {error && <p className="text-sm text-red-600 md:col-span-2">{error}</p>}
           <div className="md:col-span-2">
-            <button type="submit" className="rounded-lg bg-primary-600 px-4 py-2 text-sm font-medium text-white">
+            <button
+              type="submit"
+              className="rounded-lg bg-primary-600 px-4 py-2 text-sm font-medium text-white"
+            >
               {editing ? 'Spremi izmjene' : 'Kreiraj artikl'}
             </button>
           </div>
@@ -161,10 +219,16 @@ export default function ItemsPage() {
             <tbody>
               {products.map((product) => (
                 <tr key={product.id} className="border-b border-gray-100 dark:border-gray-700">
-                  <td className="px-4 py-3 font-medium text-gray-900 dark:text-white">{product.name}</td>
+                  <td className="px-4 py-3 font-medium text-gray-900 dark:text-white">
+                    {product.name}
+                  </td>
                   <td className="px-4 py-3">{product.sku ?? '—'}</td>
                   <td className="px-4 py-3">{product.category ?? '—'}</td>
-                  <td className="px-4 py-3">{unitById[product.unitOfMeasureId]?.abbreviation ?? product.unitOfMeasure?.abbreviation ?? '—'}</td>
+                  <td className="px-4 py-3">
+                    {unitById[product.unitOfMeasureId]?.abbreviation ??
+                      product.unitOfMeasure?.abbreviation ??
+                      '—'}
+                  </td>
                   <td className="px-4 py-3">{formatMinor(product.purchasePriceMinor)}</td>
                   <td className="px-4 py-3">{product.reorderLevel ?? '—'}</td>
                   <td className="px-4 py-3">{product.isActive ? 'Aktivan' : 'Neaktivan'}</td>

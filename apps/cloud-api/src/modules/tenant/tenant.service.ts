@@ -9,7 +9,7 @@ import { ObjectStorageService } from '../storage/object-storage.service';
 export class TenantService {
   constructor(
     @Inject('DRIZZLE_DB') private db: any,
-    private readonly objectStorage: ObjectStorageService,
+    private readonly objectStorage: ObjectStorageService
   ) {}
 
   async create(data: { name: string; slug: string; branding?: Record<string, unknown> }) {
@@ -48,13 +48,17 @@ export class TenantService {
   }
 
   async findAll() {
-    return this.db
-      .select()
-      .from(schema.tenants)
-      .orderBy(desc(schema.tenants.createdAt));
+    return this.db.select().from(schema.tenants).orderBy(desc(schema.tenants.createdAt));
   }
 
-  async update(id: string, data: Partial<{ name: string; branding: Record<string, unknown>; status: 'active' | 'suspended' }>) {
+  async update(
+    id: string,
+    data: Partial<{
+      name: string;
+      branding: Record<string, unknown>;
+      status: 'active' | 'suspended';
+    }>
+  ) {
     const [tenant] = await this.db
       .update(schema.tenants)
       .set({ ...data, updatedAt: new Date() })
@@ -79,7 +83,7 @@ export class TenantService {
    */
   async uploadBrandingLogo(
     id: string,
-    file: { buffer: Buffer; mimetype: string; originalname: string },
+    file: { buffer: Buffer; mimetype: string; originalname: string }
   ) {
     const tenant = await this.findById(id);
     if (!tenant) {

@@ -3,9 +3,18 @@ import { and, count, desc, eq, inArray, isNull, type SQL } from 'drizzle-orm';
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import * as schema from '../../database/schema';
 import { DRIZZLE_DB } from '../../database/database.module';
-import { NotificationRuleEngineService, DEFAULT_RULE_CATALOG, type BusinessEvent } from './notification-rule-engine.service';
+import {
+  NotificationRuleEngineService,
+  DEFAULT_RULE_CATALOG,
+  type BusinessEvent,
+} from './notification-rule-engine.service';
 import { NotificationDispatchService } from './notification-dispatch.service';
-import type { UpdateNotificationRuleDto, SetNotificationPreferenceDto, RegisterPushTokenDto, ListNotificationsQueryDto } from './notifications.dto';
+import type {
+  UpdateNotificationRuleDto,
+  SetNotificationPreferenceDto,
+  RegisterPushTokenDto,
+  ListNotificationsQueryDto,
+} from './notifications.dto';
 
 const SEVERITY_ORDER = ['info', 'warning', 'high', 'critical'] as const;
 
@@ -19,7 +28,7 @@ export class NotificationsService {
   constructor(
     @Inject(DRIZZLE_DB) private readonly db: NodePgDatabase<typeof schema>,
     private readonly ruleEngine: NotificationRuleEngineService,
-    private readonly dispatch: NotificationDispatchService,
+    private readonly dispatch: NotificationDispatchService
   ) {}
 
   // -------------------------------------------------------------------------
@@ -49,14 +58,19 @@ export class NotificationsService {
    * and then filter/sort it in application memory, so both response time and
    * heap use grew without bound as a tenant aged.
    */
-  private feedPredicates(tenantId: string, employeeId: string, query: ListNotificationsQueryDto): SQL[] {
+  private feedPredicates(
+    tenantId: string,
+    employeeId: string,
+    query: ListNotificationsQueryDto
+  ): SQL[] {
     const predicates: SQL[] = [
       eq(schema.notificationDeliveries.tenantId, tenantId),
       eq(schema.notificationDeliveries.employeeId, employeeId),
       eq(schema.notificationDeliveries.channel, 'in_app'),
     ];
     if (query.status) predicates.push(eq(schema.notificationEvents.status, query.status));
-    if (query.locationId) predicates.push(eq(schema.notificationEvents.locationId, query.locationId));
+    if (query.locationId)
+      predicates.push(eq(schema.notificationEvents.locationId, query.locationId));
     if (query.minSeverity) {
       // Severity is an enum, not an ordered numeric column — express
       // ">= minSeverity" as membership in the ranked tail so it stays in SQL.
@@ -66,11 +80,18 @@ export class NotificationsService {
     return predicates;
   }
 
-  async countForEmployee(tenantId: string, employeeId: string, query: ListNotificationsQueryDto): Promise<number> {
+  async countForEmployee(
+    tenantId: string,
+    employeeId: string,
+    query: ListNotificationsQueryDto
+  ): Promise<number> {
     const [row] = await this.db
       .select({ value: count() })
       .from(schema.notificationDeliveries)
-      .innerJoin(schema.notificationEvents, eq(schema.notificationDeliveries.notificationEventId, schema.notificationEvents.id))
+      .innerJoin(
+        schema.notificationEvents,
+        eq(schema.notificationDeliveries.notificationEventId, schema.notificationEvents.id)
+      )
       .where(and(...this.feedPredicates(tenantId, employeeId, query)));
     return Number(row?.value ?? 0);
   }
@@ -87,29 +108,31 @@ export class NotificationsService {
         event: schema.notificationEvents,
       })
       .from(schema.notificationDeliveries)
-      .innerJoin(schema.notificationEvents, eq(schema.notificationDeliveries.notificationEventId, schema.notificationEvents.id))
+      .innerJoin(
+        schema.notificationEvents,
+        eq(schema.notificationDeliveries.notificationEventId, schema.notificationEvents.id)
+      )
       .where(and(...this.feedPredicates(tenantId, employeeId, query)))
       .orderBy(desc(schema.notificationEvents.lastDetectedAt))
       .limit(pageSize)
       .offset((page - 1) * pageSize);
 
-    return deliveries
-      .map((d) => ({
-        deliveryId: d.deliveryId,
-        deliveryStatus: d.deliveryStatus,
-        deliveredAt: d.deliveredAt,
-        id: d.event.id,
-        eventType: d.event.eventType,
-        severity: d.event.severity,
-        status: d.event.status,
-        title: d.event.title,
-        body: d.event.body,
-        payload: d.event.payload,
-        firstDetectedAt: d.event.firstDetectedAt,
-        lastDetectedAt: d.event.lastDetectedAt,
-        recoveredAt: d.event.recoveredAt,
-        occurrenceCount: d.event.occurrenceCount,
-      }));
+    return deliveries.map((d) => ({
+      deliveryId: d.deliveryId,
+      deliveryStatus: d.deliveryStatus,
+      deliveredAt: d.deliveredAt,
+      id: d.event.id,
+      eventType: d.event.eventType,
+      severity: d.event.severity,
+      status: d.event.status,
+      title: d.event.title,
+      body: d.event.body,
+      payload: d.event.payload,
+      firstDetectedAt: d.event.firstDetectedAt,
+      lastDetectedAt: d.event.lastDetectedAt,
+      recoveredAt: d.event.recoveredAt,
+      occurrenceCount: d.event.occurrenceCount,
+    }));
   }
 
   private clampPage(page?: number): number {
@@ -130,8 +153,8 @@ export class NotificationsService {
         and(
           eq(schema.notificationDeliveries.id, deliveryId),
           eq(schema.notificationDeliveries.tenantId, tenantId),
-          eq(schema.notificationDeliveries.employeeId, employeeId),
-        ),
+          eq(schema.notificationDeliveries.employeeId, employeeId)
+        )
       )
       .returning();
     if (!row) throw new NotFoundException('Notification delivery not found');
@@ -148,18 +171,28 @@ export class NotificationsService {
     for (const template of DEFAULT_RULE_CATALOG) {
       await this.ruleEngine.ensureRule(tenantId, template.eventType);
     }
-    return this.db.select().from(schema.notificationRules).where(eq(schema.notificationRules.tenantId, tenantId));
+    return this.db
+      .select()
+      .from(schema.notificationRules)
+      .where(eq(schema.notificationRules.tenantId, tenantId));
   }
 
   async updateRule(tenantId: string, ruleId: string, data: UpdateNotificationRuleDto) {
     const [existing] = await this.db
       .select()
       .from(schema.notificationRules)
-      .where(and(eq(schema.notificationRules.id, ruleId), eq(schema.notificationRules.tenantId, tenantId)));
+      .where(
+        and(
+          eq(schema.notificationRules.id, ruleId),
+          eq(schema.notificationRules.tenantId, tenantId)
+        )
+      );
     if (!existing) throw new NotFoundException('Notification rule not found');
 
     if (existing.isLocked && data.enabled === false) {
-      throw new BadRequestException('This rule is locked (critical/compliance) and cannot be disabled.');
+      throw new BadRequestException(
+        'This rule is locked (critical/compliance) and cannot be disabled.'
+      );
     }
 
     const [row] = await this.db
@@ -178,7 +211,12 @@ export class NotificationsService {
     return this.db
       .select()
       .from(schema.notificationPreferences)
-      .where(and(eq(schema.notificationPreferences.tenantId, tenantId), eq(schema.notificationPreferences.employeeId, employeeId)));
+      .where(
+        and(
+          eq(schema.notificationPreferences.tenantId, tenantId),
+          eq(schema.notificationPreferences.employeeId, employeeId)
+        )
+      );
   }
 
   async setPreference(tenantId: string, employeeId: string, dto: SetNotificationPreferenceDto) {
@@ -200,7 +238,11 @@ export class NotificationsService {
           schema.notificationPreferences.eventType,
           schema.notificationPreferences.channel,
         ],
-        set: { enabled: dto.enabled, minSeverity: dto.minSeverity ?? 'info', updatedAt: new Date() },
+        set: {
+          enabled: dto.enabled,
+          minSeverity: dto.minSeverity ?? 'info',
+          updatedAt: new Date(),
+        },
       })
       .returning();
     return row;
@@ -224,7 +266,14 @@ export class NotificationsService {
       })
       .onConflictDoUpdate({
         target: [schema.pushTokens.tenantId, schema.pushTokens.token],
-        set: { employeeId, platform: dto.platform, deviceId: dto.deviceId, lastSeenAt: new Date(), revokedAt: null, updatedAt: new Date() },
+        set: {
+          employeeId,
+          platform: dto.platform,
+          deviceId: dto.deviceId,
+          lastSeenAt: new Date(),
+          revokedAt: null,
+          updatedAt: new Date(),
+        },
       })
       .returning();
     return row;
@@ -234,7 +283,13 @@ export class NotificationsService {
     const [row] = await this.db
       .update(schema.pushTokens)
       .set({ revokedAt: new Date() })
-      .where(and(eq(schema.pushTokens.id, tokenId), eq(schema.pushTokens.tenantId, tenantId), eq(schema.pushTokens.employeeId, employeeId)))
+      .where(
+        and(
+          eq(schema.pushTokens.id, tokenId),
+          eq(schema.pushTokens.tenantId, tenantId),
+          eq(schema.pushTokens.employeeId, employeeId)
+        )
+      )
       .returning();
     if (!row) throw new NotFoundException('Push token not found');
     return row;
@@ -244,6 +299,12 @@ export class NotificationsService {
     return this.db
       .select()
       .from(schema.pushTokens)
-      .where(and(eq(schema.pushTokens.tenantId, tenantId), eq(schema.pushTokens.employeeId, employeeId), isNull(schema.pushTokens.revokedAt)));
+      .where(
+        and(
+          eq(schema.pushTokens.tenantId, tenantId),
+          eq(schema.pushTokens.employeeId, employeeId),
+          isNull(schema.pushTokens.revokedAt)
+        )
+      );
   }
 }

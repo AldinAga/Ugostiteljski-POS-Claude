@@ -1,10 +1,5 @@
 import { getApiUrl, useMockApi } from '@/lib/env';
-import {
-  buildListQuery,
-  clampPage,
-  clampPageSize,
-  type PaginationParams,
-} from '@/lib/pagination';
+import { buildListQuery, clampPage, clampPageSize, type PaginationParams } from '@/lib/pagination';
 import {
   getModuleOverridesForTenant,
   MOCK_AUDIT,
@@ -145,8 +140,14 @@ class CentralApiClient {
    * access token. This endpoint is itself rate-limited server-side (it's the
    * actual brute-force target once email+password alone isn't enough).
    */
-  async verifyMfa(pendingToken: string, code: string): Promise<{ token: string; expiresIn: number }> {
-    return this.post<{ token: string; expiresIn: number }>('/auth/mfa/verify', { pendingToken, code });
+  async verifyMfa(
+    pendingToken: string,
+    code: string
+  ): Promise<{ token: string; expiresIn: number }> {
+    return this.post<{ token: string; expiresIn: number }>('/auth/mfa/verify', {
+      pendingToken,
+      code,
+    });
   }
 
   // ── Domain helpers (mock-aware) ──────────────────────────────────────────
@@ -231,7 +232,13 @@ class CentralApiClient {
     if (useMockApi()) {
       await delay();
       const now = new Date().toISOString();
-      const created: Plan = { ...plan, id: `plan_${Date.now()}`, version: 1, createdAt: now, updatedAt: now };
+      const created: Plan = {
+        ...plan,
+        id: `plan_${Date.now()}`,
+        version: 1,
+        createdAt: now,
+        updatedAt: now,
+      };
       MOCK_PLANS.push(created);
       return created;
     }
@@ -336,21 +343,26 @@ class CentralApiClient {
   }
 
   /** GET /central/entitlements — CentralPaginationQueryDto: `page`, `pageSize`. */
-  async listEntitlements(params: PaginationParams = {}): Promise<PaginatedResponse<EntitlementRevisionSummary>> {
+  async listEntitlements(
+    params: PaginationParams = {}
+  ): Promise<PaginatedResponse<EntitlementRevisionSummary>> {
     if (useMockApi()) {
       await delay();
       return paginate(MOCK_ENTITLEMENTS, params);
     }
-    return this.get<PaginatedResponse<EntitlementRevisionSummary>>(`/entitlements${buildListQuery(params)}`);
+    return this.get<PaginatedResponse<EntitlementRevisionSummary>>(
+      `/entitlements${buildListQuery(params)}`
+    );
   }
 
   /** GET /central/devices — ListCentralDevicesDto: `page`, `pageSize`, `tenantId`. */
-  async listDevices(tenantId?: string, params: PaginationParams = {}): Promise<PaginatedResponse<Device>> {
+  async listDevices(
+    tenantId?: string,
+    params: PaginationParams = {}
+  ): Promise<PaginatedResponse<Device>> {
     if (useMockApi()) {
       await delay();
-      const items = tenantId
-        ? MOCK_DEVICES.filter((d) => d.tenantId === tenantId)
-        : MOCK_DEVICES;
+      const items = tenantId ? MOCK_DEVICES.filter((d) => d.tenantId === tenantId) : MOCK_DEVICES;
       return paginate(items, params);
     }
     return this.get<PaginatedResponse<Device>>(`/devices${buildListQuery(params, { tenantId })}`);
@@ -386,9 +398,7 @@ class CentralApiClient {
   async listAudit(tenantId?: string): Promise<PaginatedResponse<AuditEvent>> {
     if (useMockApi()) {
       await delay();
-      const items = tenantId
-        ? MOCK_AUDIT.filter((a) => a.tenantId === tenantId)
-        : MOCK_AUDIT;
+      const items = tenantId ? MOCK_AUDIT.filter((a) => a.tenantId === tenantId) : MOCK_AUDIT;
       return paginate(items);
     }
     const qs = tenantId ? `?tenantId=${encodeURIComponent(tenantId)}` : '';

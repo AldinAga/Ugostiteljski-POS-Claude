@@ -1,6 +1,6 @@
-import { create } from "zustand";
-import { persist } from "zustand/middleware";
-import { DEFAULT_SETTINGS, STORAGE_KEYS } from "@/utils/constants";
+import { create } from 'zustand';
+import { persist } from 'zustand/middleware';
+import { DEFAULT_SETTINGS, STORAGE_KEYS } from '@/utils/constants';
 
 export interface KDSSettings {
   /** Uključi automatski fullscreen na ulazak u stanicu. */

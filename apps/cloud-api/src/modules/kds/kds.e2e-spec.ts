@@ -68,7 +68,12 @@ function isStringChunk(c: any): boolean {
 }
 function isColumnChunk(c: any): boolean {
   return (
-    !!c && typeof c === 'object' && typeof c.name === 'string' && !!c.table && !('value' in c) && !Array.isArray(c.queryChunks)
+    !!c &&
+    typeof c === 'object' &&
+    typeof c.name === 'string' &&
+    !!c.table &&
+    !('value' in c) &&
+    !Array.isArray(c.queryChunks)
   );
 }
 function isParamChunk(c: any): boolean {
@@ -259,36 +264,125 @@ function seedStore(store: any): void {
     { id: OTHER_LOCATION, tenantId: TENANT, code: 'LOC2' },
   ]);
   store._seed(schema.areas, [{ id: AREA, locationId: LOCATION, name: 'Sala' }]);
-  store._seed(schema.tables, [{ id: TABLE, areaId: AREA, number: 1, name: 'Sto 3', status: 'occupied' }]);
+  store._seed(schema.tables, [
+    { id: TABLE, areaId: AREA, number: 1, name: 'Sto 3', status: 'occupied' },
+  ]);
   store._seed(schema.kitchenStations, [
-    { id: STATION, tenantId: TENANT, locationId: LOCATION, code: 'Kitchen', name: 'Kuhinja', displayOrder: 1, settings: {}, isActive: true },
-    { id: STATION_OTHER_LOC, tenantId: TENANT, locationId: OTHER_LOCATION, code: 'Grill', name: 'Roštilj', displayOrder: 2, settings: {}, isActive: true },
+    {
+      id: STATION,
+      tenantId: TENANT,
+      locationId: LOCATION,
+      code: 'Kitchen',
+      name: 'Kuhinja',
+      displayOrder: 1,
+      settings: {},
+      isActive: true,
+    },
+    {
+      id: STATION_OTHER_LOC,
+      tenantId: TENANT,
+      locationId: OTHER_LOCATION,
+      code: 'Grill',
+      name: 'Roštilj',
+      displayOrder: 2,
+      settings: {},
+      isActive: true,
+    },
   ]);
   store._seed(schema.orders, [
     {
-      id: ORDER_SENT, tenantId: TENANT, locationId: LOCATION, tableId: TABLE, areaId: AREA,
-      status: 'sent', type: 'dine_in', orderNumber: 1, guestCount: 4, revision: 3, openedAt: past,
+      id: ORDER_SENT,
+      tenantId: TENANT,
+      locationId: LOCATION,
+      tableId: TABLE,
+      areaId: AREA,
+      status: 'sent',
+      type: 'dine_in',
+      orderNumber: 1,
+      guestCount: 4,
+      revision: 3,
+      openedAt: past,
     },
     {
-      id: ORDER_IN_PROGRESS, tenantId: TENANT, locationId: LOCATION,
-      status: 'in_progress', type: 'dine_in', orderNumber: 2, guestCount: 2, revision: 1, openedAt: past,
+      id: ORDER_IN_PROGRESS,
+      tenantId: TENANT,
+      locationId: LOCATION,
+      status: 'in_progress',
+      type: 'dine_in',
+      orderNumber: 2,
+      guestCount: 2,
+      revision: 1,
+      openedAt: past,
     },
     {
-      id: ORDER_CLOSED, tenantId: TENANT, locationId: LOCATION,
-      status: 'closed', type: 'dine_in', orderNumber: 3, guestCount: 1, revision: 1, openedAt: past,
+      id: ORDER_CLOSED,
+      tenantId: TENANT,
+      locationId: LOCATION,
+      status: 'closed',
+      type: 'dine_in',
+      orderNumber: 3,
+      guestCount: 1,
+      revision: 1,
+      openedAt: past,
     },
     {
-      id: ORDER_OTHER_TENANT, tenantId: OTHER_TENANT, locationId: LOCATION,
-      status: 'sent', type: 'dine_in', orderNumber: 4, guestCount: 1, revision: 1, openedAt: past,
+      id: ORDER_OTHER_TENANT,
+      tenantId: OTHER_TENANT,
+      locationId: LOCATION,
+      status: 'sent',
+      type: 'dine_in',
+      orderNumber: 4,
+      guestCount: 1,
+      revision: 1,
+      openedAt: past,
     },
   ]);
   store._seed(schema.orderItems, [
-    { id: ITEM_SENT, orderId: ORDER_SENT, productName: 'Pica Margarita', quantity: 1, status: 'sent', kitchenStation: 'Kitchen', course: 1, displayOrder: 1, sentAt: past, createdAt: past },
-    { id: ITEM_PREPARING, orderId: ORDER_SENT, productName: 'Pica Kaprićoza', quantity: 1, status: 'preparing', kitchenStation: 'Kitchen', course: 2, displayOrder: 2, sentAt: past, createdAt: past },
-    { id: ITEM_READY, orderId: ORDER_SENT, productName: 'Pasta', quantity: 1, status: 'ready', kitchenStation: 'Kitchen', course: 1, displayOrder: 3, sentAt: past, createdAt: past },
+    {
+      id: ITEM_SENT,
+      orderId: ORDER_SENT,
+      productName: 'Pica Margarita',
+      quantity: 1,
+      status: 'sent',
+      kitchenStation: 'Kitchen',
+      course: 1,
+      displayOrder: 1,
+      sentAt: past,
+      createdAt: past,
+    },
+    {
+      id: ITEM_PREPARING,
+      orderId: ORDER_SENT,
+      productName: 'Pica Kaprićoza',
+      quantity: 1,
+      status: 'preparing',
+      kitchenStation: 'Kitchen',
+      course: 2,
+      displayOrder: 2,
+      sentAt: past,
+      createdAt: past,
+    },
+    {
+      id: ITEM_READY,
+      orderId: ORDER_SENT,
+      productName: 'Pasta',
+      quantity: 1,
+      status: 'ready',
+      kitchenStation: 'Kitchen',
+      course: 1,
+      displayOrder: 3,
+      sentAt: past,
+      createdAt: past,
+    },
   ]);
   store._seed(schema.orderItemModifiers, [
-    { id: MODIFIER, orderItemId: ITEM_SENT, name: 'Extra kačkavalj', priceDeltaMinor: 15000, quantity: 1 },
+    {
+      id: MODIFIER,
+      orderItemId: ITEM_SENT,
+      name: 'Extra kačkavalj',
+      priceDeltaMinor: 15000,
+      quantity: 1,
+    },
   ]);
   store._seed(schema.orderStatusHistory, []);
 
@@ -299,38 +393,97 @@ function seedStore(store: any): void {
   // ('sent' → interno 'queued', 'preparing'/'ready' isto ime).
   store._seed(schema.productionTickets, [
     {
-      id: TICKET_SENT, tenantId: TENANT, locationId: LOCATION, stationId: STATION,
-      sourceOrderId: ORDER_SENT, sourceOrderNumber: 1, sourceRoundId: '18181818-1818-4188-8818-181818181818',
-      orderTypeSnapshot: 'dine_in', tableId: TABLE, tableDisplayNameSnapshot: 'Sto 3',
-      operatorId: null, priority: 'normal', status: 'preparing',
-      sentAt: past, firstStartedAt: past, readyAt: null, completedAt: null,
-      version: 1, createdAt: past, updatedAt: past,
+      id: TICKET_SENT,
+      tenantId: TENANT,
+      locationId: LOCATION,
+      stationId: STATION,
+      sourceOrderId: ORDER_SENT,
+      sourceOrderNumber: 1,
+      sourceRoundId: '18181818-1818-4188-8818-181818181818',
+      orderTypeSnapshot: 'dine_in',
+      tableId: TABLE,
+      tableDisplayNameSnapshot: 'Sto 3',
+      operatorId: null,
+      priority: 'normal',
+      status: 'preparing',
+      sentAt: past,
+      firstStartedAt: past,
+      readyAt: null,
+      completedAt: null,
+      version: 1,
+      createdAt: past,
+      updatedAt: past,
     },
   ]);
   store._seed(schema.productionTicketItems, [
     {
-      id: TICKET_ITEM_SENT, productionTicketId: TICKET_SENT, sourceOrderItemId: ITEM_SENT,
-      catalogItemId: null, nameSnapshot: 'Pica Margarita', variantNameSnapshot: null, quantitySnapshot: 1,
-      modifierSnapshot: [{ name: 'Extra kačkavalj', priceDeltaMinor: 15000, quantity: 1 }], noteSnapshot: null,
-      seatNumberSnapshot: null, courseSnapshot: 1, displayOrderSnapshot: 1, status: 'queued',
-      queuedAt: past, startedAt: null, readyAt: null, completedAt: null, cancelledAt: null,
-      version: 1, createdAt: past, updatedAt: past,
+      id: TICKET_ITEM_SENT,
+      productionTicketId: TICKET_SENT,
+      sourceOrderItemId: ITEM_SENT,
+      catalogItemId: null,
+      nameSnapshot: 'Pica Margarita',
+      variantNameSnapshot: null,
+      quantitySnapshot: 1,
+      modifierSnapshot: [{ name: 'Extra kačkavalj', priceDeltaMinor: 15000, quantity: 1 }],
+      noteSnapshot: null,
+      seatNumberSnapshot: null,
+      courseSnapshot: 1,
+      displayOrderSnapshot: 1,
+      status: 'queued',
+      queuedAt: past,
+      startedAt: null,
+      readyAt: null,
+      completedAt: null,
+      cancelledAt: null,
+      version: 1,
+      createdAt: past,
+      updatedAt: past,
     },
     {
-      id: TICKET_ITEM_PREPARING, productionTicketId: TICKET_SENT, sourceOrderItemId: ITEM_PREPARING,
-      catalogItemId: null, nameSnapshot: 'Pica Kaprićoza', variantNameSnapshot: null, quantitySnapshot: 1,
-      modifierSnapshot: [], noteSnapshot: null,
-      seatNumberSnapshot: null, courseSnapshot: 2, displayOrderSnapshot: 2, status: 'preparing',
-      queuedAt: past, startedAt: past, readyAt: null, completedAt: null, cancelledAt: null,
-      version: 1, createdAt: past, updatedAt: past,
+      id: TICKET_ITEM_PREPARING,
+      productionTicketId: TICKET_SENT,
+      sourceOrderItemId: ITEM_PREPARING,
+      catalogItemId: null,
+      nameSnapshot: 'Pica Kaprićoza',
+      variantNameSnapshot: null,
+      quantitySnapshot: 1,
+      modifierSnapshot: [],
+      noteSnapshot: null,
+      seatNumberSnapshot: null,
+      courseSnapshot: 2,
+      displayOrderSnapshot: 2,
+      status: 'preparing',
+      queuedAt: past,
+      startedAt: past,
+      readyAt: null,
+      completedAt: null,
+      cancelledAt: null,
+      version: 1,
+      createdAt: past,
+      updatedAt: past,
     },
     {
-      id: TICKET_ITEM_READY, productionTicketId: TICKET_SENT, sourceOrderItemId: ITEM_READY,
-      catalogItemId: null, nameSnapshot: 'Pasta', variantNameSnapshot: null, quantitySnapshot: 1,
-      modifierSnapshot: [], noteSnapshot: null,
-      seatNumberSnapshot: null, courseSnapshot: 1, displayOrderSnapshot: 3, status: 'ready',
-      queuedAt: past, startedAt: past, readyAt: past, completedAt: null, cancelledAt: null,
-      version: 1, createdAt: past, updatedAt: past,
+      id: TICKET_ITEM_READY,
+      productionTicketId: TICKET_SENT,
+      sourceOrderItemId: ITEM_READY,
+      catalogItemId: null,
+      nameSnapshot: 'Pasta',
+      variantNameSnapshot: null,
+      quantitySnapshot: 1,
+      modifierSnapshot: [],
+      noteSnapshot: null,
+      seatNumberSnapshot: null,
+      courseSnapshot: 1,
+      displayOrderSnapshot: 3,
+      status: 'ready',
+      queuedAt: past,
+      startedAt: past,
+      readyAt: past,
+      completedAt: null,
+      cancelledAt: null,
+      version: 1,
+      createdAt: past,
+      updatedAt: past,
     },
   ]);
 }
@@ -338,7 +491,13 @@ function seedStore(store: any): void {
 // ---------------------------------------------------------------------------
 // HTTP helper (bez supertest zavisnosti)
 // ---------------------------------------------------------------------------
-function httpCall(app: INestApplication, method: string, path: string, body?: unknown, headers: Record<string, string> = {}): Promise<HTTPRes> {
+function httpCall(
+  app: INestApplication,
+  method: string,
+  path: string,
+  body?: unknown,
+  headers: Record<string, string> = {}
+): Promise<HTTPRes> {
   const server = app.getHttpServer();
   const addr = server.address();
   const port = typeof addr === 'object' && addr ? addr.port : 3000;
@@ -368,7 +527,7 @@ function httpCall(app: INestApplication, method: string, path: string, body?: un
           }
           resolve({ status: res.statusCode ?? 0, body: parsed });
         });
-      },
+      }
     );
     req.on('error', reject);
     if (payload !== undefined) req.write(payload);
@@ -412,7 +571,7 @@ describe('KDS — e2e (pravi app + in-memory baza)', () => {
         forbidNonWhitelisted: true,
         transform: true,
         transformOptions: { enableImplicitConversion: true },
-      }),
+      })
     );
     await app.init();
     await app.listen(0);
@@ -430,7 +589,12 @@ describe('KDS — e2e (pravi app + in-memory baza)', () => {
     expect(res.status).toBe(200);
     expect(Array.isArray(res.body)).toBe(true);
     expect(res.body).toHaveLength(1);
-    expect(res.body[0]).toMatchObject({ id: STATION, code: 'Kitchen', name: 'Kuhinja', isActive: true });
+    expect(res.body[0]).toMatchObject({
+      id: STATION,
+      code: 'Kitchen',
+      name: 'Kuhinja',
+      isActive: true,
+    });
   });
 
   it('GET /kds/stations — validacija: nedostaje locationId → 400', async () => {
@@ -440,11 +604,17 @@ describe('KDS — e2e (pravi app + in-memory baza)', () => {
   });
 
   it('POST /kds/stations — kreira stanicu sa podrazumevanim vrednostima', async () => {
-    const res = await httpCall(app, 'POST', `${BASE}/stations`, {
-      locationId: LOCATION,
-      code: 'Sushi',
-      name: 'Sushi bar',
-    }, { 'x-tenant-id': TENANT });
+    const res = await httpCall(
+      app,
+      'POST',
+      `${BASE}/stations`,
+      {
+        locationId: LOCATION,
+        code: 'Sushi',
+        name: 'Sushi bar',
+      },
+      { 'x-tenant-id': TENANT }
+    );
     expect(res.status).toBe(201);
     expect(res.body).toMatchObject({
       locationId: LOCATION,
@@ -470,7 +640,10 @@ describe('KDS — e2e (pravi app + in-memory baza)', () => {
   });
 
   it('POST /kds/stations — validacija tela: nedostaje code → 400', async () => {
-    const res = await httpCall(app, 'POST', `${BASE}/stations`, { locationId: LOCATION, name: 'X' });
+    const res = await httpCall(app, 'POST', `${BASE}/stations`, {
+      locationId: LOCATION,
+      name: 'X',
+    });
     expect(res.status).toBe(400);
   });
 
@@ -481,7 +654,11 @@ describe('KDS — e2e (pravi app + in-memory baza)', () => {
       isActive: false,
     });
     expect(res.status).toBe(200);
-    expect(res.body).toMatchObject({ id: STATION_OTHER_LOC, name: 'Glavni roštilj', isActive: false });
+    expect(res.body).toMatchObject({
+      id: STATION_OTHER_LOC,
+      name: 'Glavni roštilj',
+      isActive: false,
+    });
   });
 
   it('PATCH /kds/stations/:id — nepoznata stanica → 404', async () => {
@@ -494,12 +671,21 @@ describe('KDS — e2e (pravi app + in-memory baza)', () => {
   // Board
   // -------------------------------------------------------------------------
   it('GET /kds/board — vraća aktivne narudžbe sa stavkama na stanici (čita ProductionTicket/Item, ne order_items)', async () => {
-    const res = await httpCall(app, 'GET', `${BASE}/board?locationId=${LOCATION}&stationId=${STATION}`);
+    const res = await httpCall(
+      app,
+      'GET',
+      `${BASE}/board?locationId=${LOCATION}&stationId=${STATION}`
+    );
     expect(res.status).toBe(200);
     expect(res.body.station).toMatchObject({ id: STATION, code: 'Kitchen', name: 'Kuhinja' });
     expect(res.body.orders).toHaveLength(1);
     const o = res.body.orders[0];
-    expect(o).toMatchObject({ orderId: ORDER_SENT, tableName: 'Sto 3', areaName: 'Sala', status: 'sent' });
+    expect(o).toMatchObject({
+      orderId: ORDER_SENT,
+      tableName: 'Sto 3',
+      areaName: 'Sala',
+      status: 'sent',
+    });
     expect(typeof o.elapsedSeconds).toBe('number');
     expect(o.elapsedSeconds).toBeGreaterThanOrEqual(0);
 
@@ -508,8 +694,15 @@ describe('KDS — e2e (pravi app + in-memory baza)', () => {
     // (isto ponašanje kao staro order_items.status filtriranje).
     expect(o.items).toHaveLength(2);
     const sentItem = o.items.find((i: Row) => i.id === ITEM_SENT);
-    expect(sentItem).toMatchObject({ productName: 'Pica Margarita', status: 'sent', kitchenStation: 'Kitchen' });
-    expect(sentItem.modifiers[0]).toMatchObject({ name: 'Extra kačkavalj', priceDeltaMinor: 15000 });
+    expect(sentItem).toMatchObject({
+      productName: 'Pica Margarita',
+      status: 'sent',
+      kitchenStation: 'Kitchen',
+    });
+    expect(sentItem.modifiers[0]).toMatchObject({
+      name: 'Extra kačkavalj',
+      priceDeltaMinor: 15000,
+    });
     expect(typeof sentItem.elapsedSeconds).toBe('number');
     const preparingItem = o.items.find((i: Row) => i.id === ITEM_PREPARING);
     expect(preparingItem).toMatchObject({ productName: 'Pica Kaprićoza', status: 'preparing' });
@@ -517,7 +710,11 @@ describe('KDS — e2e (pravi app + in-memory baza)', () => {
   });
 
   it('GET /kds/board — stanica koja ne pripada lokaciji → 400', async () => {
-    const res = await httpCall(app, 'GET', `${BASE}/board?locationId=${LOCATION}&stationId=${STATION_OTHER_LOC}`);
+    const res = await httpCall(
+      app,
+      'GET',
+      `${BASE}/board?locationId=${LOCATION}&stationId=${STATION_OTHER_LOC}`
+    );
     expect(res.status).toBe(400);
     expect(res.body.statusCode).toBe(400);
   });
@@ -535,7 +732,9 @@ describe('KDS — e2e (pravi app + in-memory baza)', () => {
     expect(res.status).toBe(200);
     expect(Array.isArray(res.body)).toBe(true);
     expect(res.body.length).toBeGreaterThanOrEqual(3);
-    expect(res.body.map((i: Row) => i.id).sort()).toEqual([ITEM_READY, ITEM_SENT, ITEM_PREPARING].sort());
+    expect(res.body.map((i: Row) => i.id).sort()).toEqual(
+      [ITEM_READY, ITEM_SENT, ITEM_PREPARING].sort()
+    );
   });
 
   it('GET /kds/items — filtrira po statusu', async () => {
@@ -553,11 +752,17 @@ describe('KDS — e2e (pravi app + in-memory baza)', () => {
   it('PATCH /kds/items/:id/bump — sent → ready, beleži istoriju i povećava reviziju', async () => {
     // Kloniramo `before` jer store vraća referencu na živi red (mutira se nakon bump-a).
     const before = { ...store._table(schema.orders).find((o: Row) => o.id === ORDER_SENT)! };
-    const res = await httpCall(app, 'PATCH', `${BASE}/items/${ITEM_SENT}/bump`, {
-      orderId: ORDER_SENT,
-      toStatus: 'ready',
-      employeeId: EMPLOYEE,
-    }, { 'x-tenant-id': TENANT });
+    const res = await httpCall(
+      app,
+      'PATCH',
+      `${BASE}/items/${ITEM_SENT}/bump`,
+      {
+        orderId: ORDER_SENT,
+        toStatus: 'ready',
+        employeeId: EMPLOYEE,
+      },
+      { 'x-tenant-id': TENANT }
+    );
     expect(res.status).toBe(200);
     expect(res.body.id).toBe(ORDER_SENT);
 
@@ -568,7 +773,9 @@ describe('KDS — e2e (pravi app + in-memory baza)', () => {
 
     // KDS-facing izvor istine: ProductionTicketItem stvarno promenio status
     // (ne samo order_items) — ovo je suština ove migracije.
-    const ticketItem = store._table(schema.productionTicketItems).find((i: Row) => i.id === TICKET_ITEM_SENT);
+    const ticketItem = store
+      ._table(schema.productionTicketItems)
+      .find((i: Row) => i.id === TICKET_ITEM_SENT);
     expect(ticketItem.status).toBe('ready');
     expect(ticketItem.readyAt).toBeInstanceOf(Date);
 
@@ -582,20 +789,32 @@ describe('KDS — e2e (pravi app + in-memory baza)', () => {
 
   it('PATCH /kds/items/:id/bump — idempotentno: već ready → 200 bez izmene revizije', async () => {
     const before = store._table(schema.orders).find((o: Row) => o.id === ORDER_SENT);
-    const res = await httpCall(app, 'PATCH', `${BASE}/items/${ITEM_READY}/bump`, {
-      orderId: ORDER_SENT,
-      toStatus: 'ready',
-    }, { 'x-tenant-id': TENANT });
+    const res = await httpCall(
+      app,
+      'PATCH',
+      `${BASE}/items/${ITEM_READY}/bump`,
+      {
+        orderId: ORDER_SENT,
+        toStatus: 'ready',
+      },
+      { 'x-tenant-id': TENANT }
+    );
     expect(res.status).toBe(200);
     const after = store._table(schema.orders).find((o: Row) => o.id === ORDER_SENT);
     expect(after.revision).toBe(before.revision);
   });
 
   it('PATCH /kds/items/:id/bump — nedozvoljen prelazak (ready → preparing) → 400', async () => {
-    const res = await httpCall(app, 'PATCH', `${BASE}/items/${ITEM_READY}/bump`, {
-      orderId: ORDER_SENT,
-      toStatus: 'preparing',
-    }, { 'x-tenant-id': TENANT });
+    const res = await httpCall(
+      app,
+      'PATCH',
+      `${BASE}/items/${ITEM_READY}/bump`,
+      {
+        orderId: ORDER_SENT,
+        toStatus: 'preparing',
+      },
+      { 'x-tenant-id': TENANT }
+    );
     expect(res.status).toBe(400);
     expect(res.body.statusCode).toBe(400);
   });
@@ -604,13 +823,21 @@ describe('KDS — e2e (pravi app + in-memory baza)', () => {
     // U prethodnim testovima je ITEM_SENT već bump-ovan na 'ready', a
     // ITEM_READY je seed-ovan kao 'ready'. Bump-ujemo i poslednju
     // ('preparing') stavku ticket-a → sve tri stavke su sada ready.
-    const res = await httpCall(app, 'PATCH', `${BASE}/items/${ITEM_PREPARING}/bump`, {
-      orderId: ORDER_SENT,
-      toStatus: 'ready',
-    }, { 'x-tenant-id': TENANT });
+    const res = await httpCall(
+      app,
+      'PATCH',
+      `${BASE}/items/${ITEM_PREPARING}/bump`,
+      {
+        orderId: ORDER_SENT,
+        toStatus: 'ready',
+      },
+      { 'x-tenant-id': TENANT }
+    );
     expect(res.status).toBe(200);
 
-    const ticketItem = store._table(schema.productionTicketItems).find((i: Row) => i.id === TICKET_ITEM_PREPARING);
+    const ticketItem = store
+      ._table(schema.productionTicketItems)
+      .find((i: Row) => i.id === TICKET_ITEM_PREPARING);
     expect(ticketItem.status).toBe('ready');
 
     const ticket = store._table(schema.productionTickets).find((t: Row) => t.id === TICKET_SENT);
@@ -630,7 +857,11 @@ describe('KDS — e2e (pravi app + in-memory baza)', () => {
     // readyItems. ITEM_READY je seed-ovan sa readyAt ~5min pre početka CELOG
     // test fajla (namerno "davno gotovo" fixture za druge testove), pa mu
     // se ne garantuje da je unutar prozora u ovom trenutku — ne provera se.
-    const res = await httpCall(app, 'GET', `${BASE}/board?locationId=${LOCATION}&stationId=${STATION}`);
+    const res = await httpCall(
+      app,
+      'GET',
+      `${BASE}/board?locationId=${LOCATION}&stationId=${STATION}`
+    );
     expect(res.status).toBe(200);
     expect(res.body.orders).toHaveLength(1);
     const o = res.body.orders[0];
@@ -648,9 +879,15 @@ describe('KDS — e2e (pravi app + in-memory baza)', () => {
     // nekom drugom itemu bi zahtevalo dodatni seed. Umesto toga, provera
     // "nije ready" se testira jedinično u kds.service.spec.ts (potpunije,
     // bez potrebe da se ovde ponovo kroji seed) — ovde samo provera 404.
-    const res = await httpCall(app, 'PATCH', `${BASE}/items/${UNKNOWN}/recall`, {
-      orderId: ORDER_SENT,
-    }, { 'x-tenant-id': TENANT });
+    const res = await httpCall(
+      app,
+      'PATCH',
+      `${BASE}/items/${UNKNOWN}/recall`,
+      {
+        orderId: ORDER_SENT,
+      },
+      { 'x-tenant-id': TENANT }
+    );
     expect(res.status).toBe(404);
   });
 
@@ -659,14 +896,22 @@ describe('KDS — e2e (pravi app + in-memory baza)', () => {
     // referencu na živi red koji se mutira in-place, pa bez kopije
     // `before`/`after` bi bili isti objekat.
     const before = { ...store._table(schema.orders).find((o: Row) => o.id === ORDER_SENT)! };
-    const res = await httpCall(app, 'PATCH', `${BASE}/items/${ITEM_SENT}/recall`, {
-      orderId: ORDER_SENT,
-      employeeId: EMPLOYEE,
-      reason: 'pogrešan bump',
-    }, { 'x-tenant-id': TENANT });
+    const res = await httpCall(
+      app,
+      'PATCH',
+      `${BASE}/items/${ITEM_SENT}/recall`,
+      {
+        orderId: ORDER_SENT,
+        employeeId: EMPLOYEE,
+        reason: 'pogrešan bump',
+      },
+      { 'x-tenant-id': TENANT }
+    );
     expect(res.status).toBe(200);
 
-    const ticketItem = store._table(schema.productionTicketItems).find((i: Row) => i.id === TICKET_ITEM_SENT);
+    const ticketItem = store
+      ._table(schema.productionTicketItems)
+      .find((i: Row) => i.id === TICKET_ITEM_SENT);
     expect(ticketItem.status).toBe('preparing');
     expect(ticketItem.readyAt).toBeNull();
     expect(ticketItem.recalledAt).toBeInstanceOf(Date);
@@ -689,21 +934,37 @@ describe('KDS — e2e (pravi app + in-memory baza)', () => {
     expect(after.revision).toBe(before.revision + 1);
 
     const history = store._table(schema.orderStatusHistory);
-    const recall = history.find((h: Row) => h.orderId === ORDER_SENT && h.note?.includes('KDS recall'));
-    expect(recall).toMatchObject({ fromStatus: 'ready', toStatus: 'preparing', employeeId: EMPLOYEE });
+    const recall = history.find(
+      (h: Row) => h.orderId === ORDER_SENT && h.note?.includes('KDS recall')
+    );
+    expect(recall).toMatchObject({
+      fromStatus: 'ready',
+      toStatus: 'preparing',
+      employeeId: EMPLOYEE,
+    });
 
     // Board-level: item je opet u `items` (aktivan), ne više u `readyItems`.
-    const board = await httpCall(app, 'GET', `${BASE}/board?locationId=${LOCATION}&stationId=${STATION}`);
+    const board = await httpCall(
+      app,
+      'GET',
+      `${BASE}/board?locationId=${LOCATION}&stationId=${STATION}`
+    );
     const orderRow = board.body.orders[0];
     expect(orderRow.items.map((i: Row) => i.id)).toContain(ITEM_SENT);
     expect(orderRow.readyItems.map((i: Row) => i.id)).not.toContain(ITEM_SENT);
   });
 
   it('PATCH /kds/items/:id/recall — re-bump nakon recall-a na ready radi normalno (exactly-once detekcija je re-arm-ovana, ne zaglavljena)', async () => {
-    const res = await httpCall(app, 'PATCH', `${BASE}/items/${ITEM_SENT}/bump`, {
-      orderId: ORDER_SENT,
-      toStatus: 'ready',
-    }, { 'x-tenant-id': TENANT });
+    const res = await httpCall(
+      app,
+      'PATCH',
+      `${BASE}/items/${ITEM_SENT}/bump`,
+      {
+        orderId: ORDER_SENT,
+        toStatus: 'ready',
+      },
+      { 'x-tenant-id': TENANT }
+    );
     expect(res.status).toBe(200);
 
     const ticket = store._table(schema.productionTickets).find((t: Row) => t.id === TICKET_SENT);
@@ -712,69 +973,117 @@ describe('KDS — e2e (pravi app + in-memory baza)', () => {
   });
 
   it('PATCH /kds/items/:id/recall — nedozvoljeno na zatvorenoj narudžbi → 400', async () => {
-    const res = await httpCall(app, 'PATCH', `${BASE}/items/${ITEM_SENT}/recall`, {
-      orderId: ORDER_CLOSED,
-    }, { 'x-tenant-id': TENANT });
+    const res = await httpCall(
+      app,
+      'PATCH',
+      `${BASE}/items/${ITEM_SENT}/recall`,
+      {
+        orderId: ORDER_CLOSED,
+      },
+      { 'x-tenant-id': TENANT }
+    );
     expect(res.status).toBe(400);
   });
 
   it('PATCH /kds/items/:id/recall — narudžba drugog tenanta → 404 (tenant scoping)', async () => {
-    const res = await httpCall(app, 'PATCH', `${BASE}/items/${ITEM_SENT}/recall`, {
-      orderId: ORDER_OTHER_TENANT,
-    }, { 'x-tenant-id': TENANT });
+    const res = await httpCall(
+      app,
+      'PATCH',
+      `${BASE}/items/${ITEM_SENT}/recall`,
+      {
+        orderId: ORDER_OTHER_TENANT,
+      },
+      { 'x-tenant-id': TENANT }
+    );
     expect(res.status).toBe(404);
   });
 
   it('PATCH /kds/items/:id/bump — zatvorena narudžba → 400', async () => {
-    const res = await httpCall(app, 'PATCH', `${BASE}/items/${ITEM_SENT}/bump`, {
-      orderId: ORDER_CLOSED,
-      toStatus: 'ready',
-    }, { 'x-tenant-id': TENANT });
+    const res = await httpCall(
+      app,
+      'PATCH',
+      `${BASE}/items/${ITEM_SENT}/bump`,
+      {
+        orderId: ORDER_CLOSED,
+        toStatus: 'ready',
+      },
+      { 'x-tenant-id': TENANT }
+    );
     expect(res.status).toBe(400);
     expect(res.body.statusCode).toBe(400);
   });
 
   it('PATCH /kds/items/:id/bump — zastarela revizija (expectedRevision) → 409', async () => {
-    const res = await httpCall(app, 'PATCH', `${BASE}/items/${ITEM_SENT}/bump`, {
-      orderId: ORDER_SENT,
-      toStatus: 'preparing',
-      expectedRevision: 1, // stvarna revizija je već veća
-    }, { 'x-tenant-id': TENANT });
+    const res = await httpCall(
+      app,
+      'PATCH',
+      `${BASE}/items/${ITEM_SENT}/bump`,
+      {
+        orderId: ORDER_SENT,
+        toStatus: 'preparing',
+        expectedRevision: 1, // stvarna revizija je već veća
+      },
+      { 'x-tenant-id': TENANT }
+    );
     expect(res.status).toBe(409);
     expect(res.body.statusCode).toBe(409);
   });
 
   it('PATCH /kds/items/:id/bump — narudžba drugog tenanta → 404 (tenant scoping)', async () => {
-    const res = await httpCall(app, 'PATCH', `${BASE}/items/${ITEM_SENT}/bump`, {
-      orderId: ORDER_OTHER_TENANT,
-      toStatus: 'ready',
-    }, { 'x-tenant-id': TENANT });
+    const res = await httpCall(
+      app,
+      'PATCH',
+      `${BASE}/items/${ITEM_SENT}/bump`,
+      {
+        orderId: ORDER_OTHER_TENANT,
+        toStatus: 'ready',
+      },
+      { 'x-tenant-id': TENANT }
+    );
     expect(res.status).toBe(404);
     expect(res.body.statusCode).toBe(404);
   });
 
   it('PATCH /kds/items/:id/bump — nepoznata stavka → 404', async () => {
-    const res = await httpCall(app, 'PATCH', `${BASE}/items/${UNKNOWN}/bump`, {
-      orderId: ORDER_SENT,
-      toStatus: 'ready',
-    }, { 'x-tenant-id': TENANT });
+    const res = await httpCall(
+      app,
+      'PATCH',
+      `${BASE}/items/${UNKNOWN}/bump`,
+      {
+        orderId: ORDER_SENT,
+        toStatus: 'ready',
+      },
+      { 'x-tenant-id': TENANT }
+    );
     expect(res.status).toBe(404);
     expect(res.body.statusCode).toBe(404);
   });
 
   it('PATCH /kds/items/:id/bump — validacija tela: nevalidan toStatus → 400', async () => {
-    const res = await httpCall(app, 'PATCH', `${BASE}/items/${ITEM_SENT}/bump`, {
-      orderId: ORDER_SENT,
-      toStatus: 'done',
-    }, { 'x-tenant-id': TENANT });
+    const res = await httpCall(
+      app,
+      'PATCH',
+      `${BASE}/items/${ITEM_SENT}/bump`,
+      {
+        orderId: ORDER_SENT,
+        toStatus: 'done',
+      },
+      { 'x-tenant-id': TENANT }
+    );
     expect(res.status).toBe(400);
   });
 
   it('PATCH /kds/items/:id/bump — validacija tela: nevalidan UUID orderId → 400', async () => {
-    const res = await httpCall(app, 'PATCH', `${BASE}/items/${ITEM_SENT}/bump`, {
-      orderId: 'nije-uuid',
-      toStatus: 'ready',
-    }, { 'x-tenant-id': TENANT });
+    const res = await httpCall(
+      app,
+      'PATCH',
+      `${BASE}/items/${ITEM_SENT}/bump`,
+      {
+        orderId: 'nije-uuid',
+        toStatus: 'ready',
+      },
+      { 'x-tenant-id': TENANT }
+    );
     expect(res.status).toBe(400);
   });
 
@@ -789,7 +1098,9 @@ describe('KDS — e2e (pravi app + in-memory baza)', () => {
   it('GET /kds/expo — ORDER_SENT je allReady:true jer je jedina njegova stanica (STATION) sada READY (posle prethodnih bump-ova)', async () => {
     // Prethodni bump testovi su doveli TICKET_SENT (jedini ticket za ORDER_SENT)
     // do statusa 'ready' — pa je Expo overall state za ovu narudžbu takođe READY.
-    const res = await httpCall(app, 'GET', `${BASE}/expo?locationId=${LOCATION}`, undefined, { 'x-tenant-id': TENANT });
+    const res = await httpCall(app, 'GET', `${BASE}/expo?locationId=${LOCATION}`, undefined, {
+      'x-tenant-id': TENANT,
+    });
     expect(res.status).toBe(200);
     const order = res.body.orders.find((o: Row) => o.orderId === ORDER_SENT);
     expect(order).toBeDefined();
@@ -807,33 +1118,80 @@ describe('KDS — e2e (pravi app + in-memory baza)', () => {
     const past = new Date(Date.now() - 60_000);
 
     store._table(schema.orders).push({
-      id: MULTI_ORDER, tenantId: TENANT, locationId: LOCATION,
-      status: 'sent', type: 'dine_in', orderNumber: 9, guestCount: 2, revision: 1, openedAt: past,
+      id: MULTI_ORDER,
+      tenantId: TENANT,
+      locationId: LOCATION,
+      status: 'sent',
+      type: 'dine_in',
+      orderNumber: 9,
+      guestCount: 2,
+      revision: 1,
+      openedAt: past,
     });
     store._table(schema.kitchenStations).push({
-      id: MULTI_STATION_COLD, tenantId: TENANT, locationId: LOCATION, code: 'Cold', name: 'Hladna kuhinja',
-      displayOrder: 3, settings: {}, isActive: true,
+      id: MULTI_STATION_COLD,
+      tenantId: TENANT,
+      locationId: LOCATION,
+      code: 'Cold',
+      name: 'Hladna kuhinja',
+      displayOrder: 3,
+      settings: {},
+      isActive: true,
     });
     store._table(schema.productionTickets).push(
       {
-        id: MULTI_TICKET_HOT, tenantId: TENANT, locationId: LOCATION, stationId: STATION,
-        sourceOrderId: MULTI_ORDER, sourceOrderNumber: 9, sourceRoundId: '24242424-2424-4244-8424-242424242424',
-        orderTypeSnapshot: 'dine_in', tableId: null, tableDisplayNameSnapshot: null,
-        operatorId: null, priority: 'normal', status: 'ready',
-        sentAt: past, firstStartedAt: past, readyAt: past, completedAt: null,
-        version: 1, createdAt: past, updatedAt: past,
+        id: MULTI_TICKET_HOT,
+        tenantId: TENANT,
+        locationId: LOCATION,
+        stationId: STATION,
+        sourceOrderId: MULTI_ORDER,
+        sourceOrderNumber: 9,
+        sourceRoundId: '24242424-2424-4244-8424-242424242424',
+        orderTypeSnapshot: 'dine_in',
+        tableId: null,
+        tableDisplayNameSnapshot: null,
+        operatorId: null,
+        priority: 'normal',
+        status: 'ready',
+        sentAt: past,
+        firstStartedAt: past,
+        readyAt: past,
+        completedAt: null,
+        version: 1,
+        createdAt: past,
+        updatedAt: past,
       },
       {
-        id: MULTI_TICKET_COLD, tenantId: TENANT, locationId: LOCATION, stationId: MULTI_STATION_COLD,
-        sourceOrderId: MULTI_ORDER, sourceOrderNumber: 9, sourceRoundId: '25252525-2525-4255-8525-252525252525',
-        orderTypeSnapshot: 'dine_in', tableId: null, tableDisplayNameSnapshot: null,
-        operatorId: null, priority: 'normal', status: 'preparing',
-        sentAt: past, firstStartedAt: past, readyAt: null, completedAt: null,
-        version: 1, createdAt: past, updatedAt: past,
-      },
+        id: MULTI_TICKET_COLD,
+        tenantId: TENANT,
+        locationId: LOCATION,
+        stationId: MULTI_STATION_COLD,
+        sourceOrderId: MULTI_ORDER,
+        sourceOrderNumber: 9,
+        sourceRoundId: '25252525-2525-4255-8525-252525252525',
+        orderTypeSnapshot: 'dine_in',
+        tableId: null,
+        tableDisplayNameSnapshot: null,
+        operatorId: null,
+        priority: 'normal',
+        status: 'preparing',
+        sentAt: past,
+        firstStartedAt: past,
+        readyAt: null,
+        completedAt: null,
+        version: 1,
+        createdAt: past,
+        updatedAt: past,
+      }
     );
 
-    const res = await httpCall(app, 'GET', `${BASE}/expo?locationId=${LOCATION}&orderId=${MULTI_ORDER}`, undefined, { 'x-tenant-id': TENANT });
+    const res = await httpCall(
+      app,
+      'GET',
+      `${BASE}/expo?locationId=${LOCATION}&orderId=${MULTI_ORDER}`,
+      undefined,
+      { 'x-tenant-id': TENANT }
+    );
     expect(res.status).toBe(200);
     expect(res.body.orders).toHaveLength(1);
     const order = res.body.orders[0];

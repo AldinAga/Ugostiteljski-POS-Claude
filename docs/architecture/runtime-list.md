@@ -7,16 +7,16 @@
 
 ## 1. Pregled svih runtime procesa
 
-| Runtime | Lokacija | Opis | Daemon/Service |
-|---|---|---|---|
-| **Site Gateway** | Lokal (Windows/Linux service) | Lokalni autoritet za POS/KDS/print/fiscal/sync | Da — OS service |
-| **Cloud API** | Cloud (container) | REST + OpenAPI, tenant context, sync inbox | Da — container |
-| **Cloud Worker** | Cloud (container, zaseban) | Background jobs, outbox shipping, reconciliation | Da — container |
-| **Admin Web** | Cloud (Next.js, SSR/SSG) | Backoffice za vlasnike/administratore | Da — container / static |
-| **Owner Mobile** | Uređaj vlasnika (React Native/Expo) | Upravljačka/analitička aplikacija | Ne — user app |
-| **POS Web** | Lokal (PWA na kiju) | Touchscreen POS za šank/konobare | Ne — PWA (može standalone) |
-| **KDS Web** | Lokal (PWA na kiju u kuhinji) | Kitchen Display System | Ne — PWA (može standalone) |
-| **Central Admin Web** | Cloud (Next.js, Phase 7) | Interni admin panel, zasebna auth | Da — container |
+| Runtime               | Lokacija                            | Opis                                             | Daemon/Service             |
+| --------------------- | ----------------------------------- | ------------------------------------------------ | -------------------------- |
+| **Site Gateway**      | Lokal (Windows/Linux service)       | Lokalni autoritet za POS/KDS/print/fiscal/sync   | Da — OS service            |
+| **Cloud API**         | Cloud (container)                   | REST + OpenAPI, tenant context, sync inbox       | Da — container             |
+| **Cloud Worker**      | Cloud (container, zaseban)          | Background jobs, outbox shipping, reconciliation | Da — container             |
+| **Admin Web**         | Cloud (Next.js, SSR/SSG)            | Backoffice za vlasnike/administratore            | Da — container / static    |
+| **Owner Mobile**      | Uređaj vlasnika (React Native/Expo) | Upravljačka/analitička aplikacija                | Ne — user app              |
+| **POS Web**           | Lokal (PWA na kiju)                 | Touchscreen POS za šank/konobare                 | Ne — PWA (može standalone) |
+| **KDS Web**           | Lokal (PWA na kiju u kuhinji)       | Kitchen Display System                           | Ne — PWA (može standalone) |
+| **Central Admin Web** | Cloud (Next.js, Phase 7)            | Interni admin panel, zasebna auth                | Da — container             |
 
 ---
 
@@ -26,24 +26,24 @@ Site Gateway je **jedan proces** (OS service) koji hostuje više logičkih kompo
 
 ### 2.1 Logičke komponente unutar Gateway procesa
 
-| Komponenta | Odgovornost | Dependencies |
-|---|---|---|
-| **Local REST API** | POS/KDS API endpoint-i | SQLite, WebSocket |
-| **WebSocket Server** | Realtime POS ↔ KDS, device heartbeat | SQLite (device registry) |
-| **SQLite WAL DB** | Lokalna transakcionalna baza | — |
-| **Outbox Writer** | Upis outbox događaja u istu transakciju | SQLite |
-| **Sync Worker (outbound)** | Čita lokalni outbox → šalje Cloud API | SQLite outbox, Cloud API (TLS, per-device cred) |
-| **Sync Worker (inbound)** | Prima cloud inbox revizije → primenjuje lokalno | SQLite, inbox validacija |
-| **Print Queue Manager** | Persistentna print queue, retry, status | Printer adapteri |
-| **Printer Adapter Registry** | ESC/POS, USB, mreža, vendor-specific | Print queue, printer discovery |
-| **Local Fiscal Adapter** | L-PFR adapter kada je odobreno | L-PFR hardware/bezbednosni element |
-| **Entitlement Verifier** | Signature verify, tenant verify, revision verify, valid_until verify | Javni ključ (trust store), cached entitlement |
-| **SubscriptionGuard (Local)** | Blokira poslovne endpoint-e kada entitlement nije validan | Entitlement Verifier |
-| **ModuleAccessResolver (Local)** | Rešava module access na osnovu policy + entitlement | Policy iz inbox sync |
-| **Device Registry (Local)** | Cache device identity, pairing state, revoked flag | Cloud sync inbox |
-| **Local Audit Writer** | Append-only audit log u SQLite | SQLite |
-| **Diagnostics / Health** | `/live`, `/ready`, `/build-info`, health ekran | Svi pod-moduli |
-| **Update Integration Hook** | Primena staged update, protocol version check | — |
+| Komponenta                       | Odgovornost                                                          | Dependencies                                    |
+| -------------------------------- | -------------------------------------------------------------------- | ----------------------------------------------- |
+| **Local REST API**               | POS/KDS API endpoint-i                                               | SQLite, WebSocket                               |
+| **WebSocket Server**             | Realtime POS ↔ KDS, device heartbeat                                 | SQLite (device registry)                        |
+| **SQLite WAL DB**                | Lokalna transakcionalna baza                                         | —                                               |
+| **Outbox Writer**                | Upis outbox događaja u istu transakciju                              | SQLite                                          |
+| **Sync Worker (outbound)**       | Čita lokalni outbox → šalje Cloud API                                | SQLite outbox, Cloud API (TLS, per-device cred) |
+| **Sync Worker (inbound)**        | Prima cloud inbox revizije → primenjuje lokalno                      | SQLite, inbox validacija                        |
+| **Print Queue Manager**          | Persistentna print queue, retry, status                              | Printer adapteri                                |
+| **Printer Adapter Registry**     | ESC/POS, USB, mreža, vendor-specific                                 | Print queue, printer discovery                  |
+| **Local Fiscal Adapter**         | L-PFR adapter kada je odobreno                                       | L-PFR hardware/bezbednosni element              |
+| **Entitlement Verifier**         | Signature verify, tenant verify, revision verify, valid_until verify | Javni ključ (trust store), cached entitlement   |
+| **SubscriptionGuard (Local)**    | Blokira poslovne endpoint-e kada entitlement nije validan            | Entitlement Verifier                            |
+| **ModuleAccessResolver (Local)** | Rešava module access na osnovu policy + entitlement                  | Policy iz inbox sync                            |
+| **Device Registry (Local)**      | Cache device identity, pairing state, revoked flag                   | Cloud sync inbox                                |
+| **Local Audit Writer**           | Append-only audit log u SQLite                                       | SQLite                                          |
+| **Diagnostics / Health**         | `/live`, `/ready`, `/build-info`, health ekran                       | Svi pod-moduli                                  |
+| **Update Integration Hook**      | Primena staged update, protocol version check                        | —                                               |
 
 ### 2.2 Gateway proces lifecycle
 
@@ -72,29 +72,30 @@ Shutdown (graceful)
 
 ## 3. Cloud API — procesi
 
-| Komponenta | Opis |
-|---|---|
-| **REST Router** | `/api/v1/...` sa tenant context, RBAC, SubscriptionGuard |
-| **WebSocket / SSE** | Realtime za Web Admin, Owner Mobile (client-safe contract) |
-| **Sync Inbox Handler** | Prima Gateway outbox → deduplikacija → PostgreSQL commit |
-| **Entitlement Distributor** | Vrati cached signed entitlement + javni ključ Gateway-u |
-| **Webhook Receiver** | Central subscription webhooks → Cloud sync outbox → Gateway inbox |
-| **OpenAPI Generator** | Generiše spec na build-u |
-| **Health Endpoints** | `/live`, `/ready`, `/build-info` |
+| Komponenta                  | Opis                                                              |
+| --------------------------- | ----------------------------------------------------------------- |
+| **REST Router**             | `/api/v1/...` sa tenant context, RBAC, SubscriptionGuard          |
+| **WebSocket / SSE**         | Realtime za Web Admin, Owner Mobile (client-safe contract)        |
+| **Sync Inbox Handler**      | Prima Gateway outbox → deduplikacija → PostgreSQL commit          |
+| **Entitlement Distributor** | Vrati cached signed entitlement + javni ključ Gateway-u           |
+| **Webhook Receiver**        | Central subscription webhooks → Cloud sync outbox → Gateway inbox |
+| **OpenAPI Generator**       | Generiše spec na build-u                                          |
+| **Health Endpoints**        | `/live`, `/ready`, `/build-info`                                  |
 
 ---
 
 ## 4. Cloud Worker — procesi
 
-| Job / Queue | Opis | Retry / Dead Letter |
-|---|---|---|
-| **Sync Outbox Shipper** | Cloud outbox → Gateway inbox (entitlement, module policy, device revoke, config) | Exponential backoff, max attempts → DLQ + alert |
-| **Notification Dispatcher** | Push / e-mail / SMS через adaptere | Idempotent, retry |
-| **Reconciliation Jobs** | Fiscal reconciliation, payment reconciliation, stock reconciliation | Scheduled, manual trigger |
-| **Analytics Aggregator** | (Kasnije) Periodične agregacije za reporting | Scheduled |
-| **Entitlement Refresher** | Poziva centralni sistem za novi entitlement snapshot | On webhook / scheduled |
+| Job / Queue                 | Opis                                                                             | Retry / Dead Letter                             |
+| --------------------------- | -------------------------------------------------------------------------------- | ----------------------------------------------- |
+| **Sync Outbox Shipper**     | Cloud outbox → Gateway inbox (entitlement, module policy, device revoke, config) | Exponential backoff, max attempts → DLQ + alert |
+| **Notification Dispatcher** | Push / e-mail / SMS через adaptere                                               | Idempotent, retry                               |
+| **Reconciliation Jobs**     | Fiscal reconciliation, payment reconciliation, stock reconciliation              | Scheduled, manual trigger                       |
+| **Analytics Aggregator**    | (Kasnije) Periodične agregacije za reporting                                     | Scheduled                                       |
+| **Entitlement Refresher**   | Poziva centralni sistem za novi entitlement snapshot                             | On webhook / scheduled                          |
 
 Job metadata (sekcija 49 Phase 0):
+
 ```text
 job_id
 attempt
@@ -103,69 +104,70 @@ backoff
 last_error
 correlation_id
 ```
+
 Posle maksimuma: `FAILED / DEAD LETTER` uz alert i replay proceduru.
 
 ---
 
 ## 5. POS Web (PWA) — procesi
 
-| Komponenta | Opis |
-|---|---|
-| **UI Runtime** | React + Vite PWA, kiosk mode |
-| **API Client** | Generisan iz OpenAPI, zeigt na Gateway REST |
-| **WebSocket Client** | Realtime deltas od Gateway-a |
-| **Offline Cache** | Service Worker za static assets; IndexedDB **nije** authoritative baza |
+| Komponenta                   | Opis                                                                   |
+| ---------------------------- | ---------------------------------------------------------------------- |
+| **UI Runtime**               | React + Vite PWA, kiosk mode                                           |
+| **API Client**               | Generisan iz OpenAPI, zeigt na Gateway REST                            |
+| **WebSocket Client**         | Realtime deltas od Gateway-a                                           |
+| **Offline Cache**            | Service Worker za static assets; IndexedDB **nije** authoritative baza |
 | **Module/Entitlement Shell** | Prikazuje dostupne module na osnovu lokalnog stanja (Gateway realtime) |
-| **Error Boundary** | UI error handling, offline indicator |
+| **Error Boundary**           | UI error handling, offline indicator                                   |
 
 ---
 
 ## 6. KDS Web (PWA) — procesi
 
-| Komponenta | Opis |
-|---|---|
-| **UI Runtime** | React + Vite PWA, fullscreen kiosk |
-| **WebSocket Client** | Realtime production tickets od Gateway-a |
+| Komponenta               | Opis                                         |
+| ------------------------ | -------------------------------------------- |
+| **UI Runtime**           | React + Vite PWA, fullscreen kiosk           |
+| **WebSocket Client**     | Realtime production tickets od Gateway-a     |
 | **Ticket State Machine** | Accepted → Preparing → Ready → Served/Bumped |
-| **SLA Timer** | Vreme čekanja, boje upozorenja |
-| **Offline Indicator** | Status veze sa Gateway-om |
-| **Sound/Alert** | Novi ticket zvučni signal (opciono) |
+| **SLA Timer**            | Vreme čekanja, boje upozorenja               |
+| **Offline Indicator**    | Status veze sa Gateway-om                    |
+| **Sound/Alert**          | Novi ticket zvučni signal (opciono)          |
 
 ---
 
 ## 7. Admin Web (Next.js) — procesi
 
-| Komponenta | Opis |
-|---|---|
-| **SSR/SSG Pages** | Dashboard, katalog, inventar, nabavka, reports, settings |
-| **API Client** | Generisan iz OpenAPI, zeigt na Cloud API |
-| **WebSocket Client** | Realtime za dashboard (Owner Mobile dela isti contract) |
-| **Auth** | Human identity, short-lived access token, rotating refresh, MFA za admine |
+| Komponenta           | Opis                                                                      |
+| -------------------- | ------------------------------------------------------------------------- |
+| **SSR/SSG Pages**    | Dashboard, katalog, inventar, nabavka, reports, settings                  |
+| **API Client**       | Generisan iz OpenAPI, zeigt na Cloud API                                  |
+| **WebSocket Client** | Realtime za dashboard (Owner Mobile dela isti contract)                   |
+| **Auth**             | Human identity, short-lived access token, rotating refresh, MFA za admine |
 
 ---
 
 ## 8. Owner Mobile (React Native/Expo) — procesi
 
-| Komponenta | Opis |
-|---|---|
-| **App Runtime** | React Native + Expo |
-| **Secure Storage** | Tokeni, entitlement cache (ne secrets) |
-| **Push Notifications** | Expo push / FCM / APNs |
-| **Deep Linking** | Notifikacija → specifičan ekran |
-| **API Client** | Cloud API (REST + WS) |
-| **Offline Cache** | Poslednji poznati dashboard podaci |
-| **Entitlement Refresh** | Poziva Cloud API za refresh |
+| Komponenta              | Opis                                   |
+| ----------------------- | -------------------------------------- |
+| **App Runtime**         | React Native + Expo                    |
+| **Secure Storage**      | Tokeni, entitlement cache (ne secrets) |
+| **Push Notifications**  | Expo push / FCM / APNs                 |
+| **Deep Linking**        | Notifikacija → specifičan ekran        |
+| **API Client**          | Cloud API (REST + WS)                  |
+| **Offline Cache**       | Poslednji poznati dashboard podaci     |
+| **Entitlement Refresh** | Poziva Cloud API za refresh            |
 
 ---
 
 ## 9. Central Admin Web (Phase 7) — procesi
 
-| Komponenta | Opis |
-|---|---|
-| **Separate Auth** | Zasebna auth granica od restoranske administracije |
-| **Fleet Health** | Gateway/device/location health agregat |
-| **Remote Control** | Config push, device revoke, update rollout |
-| **Support Diagnostics** | Bezbedan export support bundle-a |
+| Komponenta              | Opis                                               |
+| ----------------------- | -------------------------------------------------- |
+| **Separate Auth**       | Zasebna auth granica od restoranske administracije |
+| **Fleet Health**        | Gateway/device/location health agregat             |
+| **Remote Control**      | Config push, device revoke, update rollout         |
+| **Support Diagnostics** | Bezbedan export support bundle-a                   |
 
 ---
 
@@ -204,14 +206,14 @@ flowchart TB
 
 ## 11. Health / Observability po runtime-u
 
-| Runtime | `/live` | `/ready` | `/build-info` | Ključne metrike |
-|---|---|---|---|---|
-| Site Gateway | Da | Da (SQLite, WS, print queue) | Da | SQLite status, cloud connection, last sync, entitlement state, POS/KDS connections, printer queue, fiscal provider, disk space, clock health |
-| Cloud API | Da | Da (PG, Redis) | Da | API latency/error, DB latency, outbox depth, sync lag, realtime connections |
-| Cloud Worker | Da | Da (PG, Redis) | Da | Job queue depth, retry rate, dead letter count |
-| Admin Web | Da | Da | Da | Page load, WebSocket conn |
-| Owner Mobile | N/A | N/A | Da (build metadata) | Crash-free rate, push delivery |
-| POS/KDS | N/A (PWA) | N/A | Da | Gateway connection, frame time |
+| Runtime      | `/live`   | `/ready`                     | `/build-info`       | Ključne metrike                                                                                                                              |
+| ------------ | --------- | ---------------------------- | ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| Site Gateway | Da        | Da (SQLite, WS, print queue) | Da                  | SQLite status, cloud connection, last sync, entitlement state, POS/KDS connections, printer queue, fiscal provider, disk space, clock health |
+| Cloud API    | Da        | Da (PG, Redis)               | Da                  | API latency/error, DB latency, outbox depth, sync lag, realtime connections                                                                  |
+| Cloud Worker | Da        | Da (PG, Redis)               | Da                  | Job queue depth, retry rate, dead letter count                                                                                               |
+| Admin Web    | Da        | Da                           | Da                  | Page load, WebSocket conn                                                                                                                    |
+| Owner Mobile | N/A       | N/A                          | Da (build metadata) | Crash-free rate, push delivery                                                                                                               |
+| POS/KDS      | N/A (PWA) | N/A                          | Da                  | Gateway connection, frame time                                                                                                               |
 
 ---
 

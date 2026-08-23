@@ -111,7 +111,10 @@ export class CreateWarehouseDto {
   @IsNotEmpty()
   code!: string;
 
-  @ApiPropertyOptional({ enum: ['storage', 'kitchen', 'bar', 'kiosk', 'transfer', 'other'], default: 'storage' })
+  @ApiPropertyOptional({
+    enum: ['storage', 'kitchen', 'bar', 'kiosk', 'transfer', 'other'],
+    default: 'storage',
+  })
   @IsOptional()
   @IsString()
   type?: string;
@@ -438,7 +441,9 @@ export class RecordAdjustmentDto {
   @IsUUID()
   warehouseId!: string;
 
-  @ApiProperty({ description: 'Signed quantity: positive = adjustment_in, negative = adjustment_out' })
+  @ApiProperty({
+    description: 'Signed quantity: positive = adjustment_in, negative = adjustment_out',
+  })
   @IsNumber()
   quantity!: number;
 

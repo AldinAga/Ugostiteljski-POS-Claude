@@ -1,4 +1,10 @@
-import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  Inject,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import * as schema from '../../database/schema';
 import { asc, eq } from 'drizzle-orm';
 import { ALL_MODULES } from '@pos/module-registry';
@@ -33,7 +39,10 @@ export class CentralPlanService {
   constructor(@Inject('DRIZZLE_DB') private readonly db: any) {}
 
   async list() {
-    const rows = await this.db.select().from(schema.plans).orderBy(asc(schema.plans.priceMonthlyCents));
+    const rows = await this.db
+      .select()
+      .from(schema.plans)
+      .orderBy(asc(schema.plans.priceMonthlyCents));
     return rows.map((row: any) => this.toView(row));
   }
 
@@ -70,7 +79,11 @@ export class CentralPlanService {
     if (data.isActive !== undefined) patch.isActive = data.isActive;
     if (data.features !== undefined) patch.features = this.validateFeatures(data.features);
 
-    const [plan] = await this.db.update(schema.plans).set(patch).where(eq(schema.plans.id, id)).returning();
+    const [plan] = await this.db
+      .update(schema.plans)
+      .set(patch)
+      .where(eq(schema.plans.id, id))
+      .returning();
     return this.toView(plan);
   }
 
@@ -92,7 +105,7 @@ export class CentralPlanService {
     } catch (error: any) {
       if (this.isForeignKeyViolation(error)) {
         throw new ConflictException(
-          `Plan ${id} is still assigned to one or more subscriptions and cannot be deleted. Move those tenants to another plan first.`,
+          `Plan ${id} is still assigned to one or more subscriptions and cannot be deleted. Move those tenants to another plan first.`
         );
       }
       throw error;
@@ -102,7 +115,9 @@ export class CentralPlanService {
   /** Drizzle re-throws the underlying node-postgres error, but unwrap `cause` too in case it is wrapped. */
   private isForeignKeyViolation(err: any): boolean {
     if (!err || typeof err !== 'object') return false;
-    return err.code === PG_FOREIGN_KEY_VIOLATION || (err.cause as any)?.code === PG_FOREIGN_KEY_VIOLATION;
+    return (
+      err.code === PG_FOREIGN_KEY_VIOLATION || (err.cause as any)?.code === PG_FOREIGN_KEY_VIOLATION
+    );
   }
 
   /** Returns the raw DB row (features normalized to an array), for callers that need real feature keys — e.g. entitlement issuance. */
@@ -115,7 +130,9 @@ export class CentralPlanService {
     const normalized = features ?? [];
     // `hasOwnProperty`, not `in`: `in` walks the prototype chain, so '__proto__'/'toString'/
     // 'constructor' would pass as real module keys and end up persisted in plans.features.
-    const unknown = normalized.filter((key) => !Object.prototype.hasOwnProperty.call(ALL_MODULES, key));
+    const unknown = normalized.filter(
+      (key) => !Object.prototype.hasOwnProperty.call(ALL_MODULES, key)
+    );
     if (unknown.length > 0) {
       throw new BadRequestException(`Unknown module key(s) in features: ${unknown.join(', ')}`);
     }
@@ -130,7 +147,11 @@ export class CentralPlanService {
   }
 
   private async findOrThrow(id: string) {
-    const [plan] = await this.db.select().from(schema.plans).where(eq(schema.plans.id, id)).limit(1);
+    const [plan] = await this.db
+      .select()
+      .from(schema.plans)
+      .where(eq(schema.plans.id, id))
+      .limit(1);
     if (!plan) {
       throw new NotFoundException(`Plan ${id} not found`);
     }

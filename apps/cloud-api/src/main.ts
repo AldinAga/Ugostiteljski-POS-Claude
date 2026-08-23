@@ -47,7 +47,9 @@ async function bootstrap() {
     credentials: true,
   });
   if (appEnv === 'production' && corsOrigins.length === 0) {
-    logger.warn('CORS_ORIGINS is not set in production — no origins are allowed. Set CORS_ORIGINS explicitly.');
+    logger.warn(
+      'CORS_ORIGINS is not set in production — no origins are allowed. Set CORS_ORIGINS explicitly.'
+    );
   }
 
   // Global validation pipe
@@ -59,7 +61,7 @@ async function bootstrap() {
       transformOptions: {
         enableImplicitConversion: true,
       },
-    }),
+    })
   );
 
   // Swagger/OpenAPI setup (only in non-production)

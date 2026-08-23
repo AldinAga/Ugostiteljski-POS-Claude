@@ -3,12 +3,12 @@ export const lightColors = {
   primary: '#2563EB',
   primaryDark: '#1D4ED8',
   primaryLight: '#93C5FD',
-  
+
   // Secondary colors
   secondary: '#7C3AED',
   secondaryDark: '#6D28D9',
   secondaryLight: '#C4B5FD',
-  
+
   // Status colors
   success: '#059669',
   successLight: '#A7F3D0',
@@ -18,7 +18,7 @@ export const lightColors = {
   errorLight: '#FECACA',
   info: '#2563EB',
   infoLight: '#DBEAFE',
-  
+
   // Neutrals
   black: '#000000',
   white: '#FFFFFF',
@@ -32,7 +32,7 @@ export const lightColors = {
   gray700: '#374151',
   gray800: '#1F2937',
   gray900: '#111827',
-  
+
   // Semantic colors
   background: '#FFFFFF',
   surface: '#F9FAFB',
@@ -42,13 +42,13 @@ export const lightColors = {
   textSecondary: '#6B7280',
   textDisabled: '#9CA3AF',
   placeholder: '#9CA3AF',
-  
+
   // Input states
   inputBackground: '#FFFFFF',
   inputBorder: '#D1D5DB',
   inputFocus: '#2563EB',
   inputError: '#DC2626',
-  
+
   // Overlay
   overlay: 'rgba(0, 0, 0, 0.5)',
 };
@@ -58,12 +58,12 @@ export const darkColors = {
   primary: '#60A5FA',
   primaryDark: '#3B82F6',
   primaryLight: '#2563EB',
-  
+
   // Secondary colors
   secondary: '#A78BFA',
   secondaryDark: '#8B5CF6',
   secondaryLight: '#7C3AED',
-  
+
   // Status colors
   success: '#34D399',
   successLight: '#065F46',
@@ -73,7 +73,7 @@ export const darkColors = {
   errorLight: '#991B1B',
   info: '#60A5FA',
   infoLight: '#1E3A8A',
-  
+
   // Neutrals
   black: '#000000',
   white: '#FFFFFF',
@@ -87,7 +87,7 @@ export const darkColors = {
   gray700: '#E5E7EB',
   gray800: '#F3F4F6',
   gray900: '#F9FAFB',
-  
+
   // Semantic colors
   background: '#111827',
   surface: '#1F2937',
@@ -97,13 +97,13 @@ export const darkColors = {
   textSecondary: '#9CA3AF',
   textDisabled: '#6B7280',
   placeholder: '#6B7280',
-  
+
   // Input states
   inputBackground: '#1F2937',
   inputBorder: '#4B5563',
   inputFocus: '#60A5FA',
   inputError: '#F87171',
-  
+
   // Overlay
   overlay: 'rgba(0, 0, 0, 0.7)',
 };

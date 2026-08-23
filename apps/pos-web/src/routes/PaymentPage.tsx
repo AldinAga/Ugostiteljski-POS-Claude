@@ -1,70 +1,78 @@
-import { useEffect, useRef, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
-import { NumericKeypad, TouchButton } from '@/components'
-import { gatewayClient } from '@/api/gatewayClient'
-import { config } from '@/utils/config'
-import { extractErrorMessage } from '@/utils/errors'
-import { newIdempotencyKey } from '@/utils/idempotency'
-import { formatMinor } from '@/utils/money'
-import { useAuthStore, useCartStore } from '@/stores'
-import { issueFiscalInvoice, getFiscalComplianceMode, type FiscalComplianceMode } from '@/services/fiscal'
-import { resolveFiscalUiOutcome, resolveFiscalUiOutcomeForError } from '@/services/fiscalComplianceUi'
-import { printReceipt } from '@/services/print'
+import { useEffect, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { NumericKeypad, TouchButton } from '@/components';
+import { gatewayClient } from '@/api/gatewayClient';
+import { config } from '@/utils/config';
+import { extractErrorMessage } from '@/utils/errors';
+import { newIdempotencyKey } from '@/utils/idempotency';
+import { formatMinor } from '@/utils/money';
+import { useAuthStore, useCartStore } from '@/stores';
+import {
+  issueFiscalInvoice,
+  getFiscalComplianceMode,
+  type FiscalComplianceMode,
+} from '@/services/fiscal';
+import {
+  resolveFiscalUiOutcome,
+  resolveFiscalUiOutcomeForError,
+} from '@/services/fiscalComplianceUi';
+import { printReceipt } from '@/services/print';
 
-const MAX_CASH_DIGITS = 9 // caps entry well above any realistic bill total
-const FISCAL_RESULT_AUTO_CONTINUE_MS = 8000 // auto-advance so a busy cashier is never stuck here
+const MAX_CASH_DIGITS = 9; // caps entry well above any realistic bill total
+const FISCAL_RESULT_AUTO_CONTINUE_MS = 8000; // auto-advance so a busy cashier is never stuck here
 
 interface FiscalResultBanner {
-  variant: 'success' | 'warning' | 'error'
-  message: string
-  invoiceNumber?: string | null
-  verificationUrl?: string | null
+  variant: 'success' | 'warning' | 'error';
+  message: string;
+  invoiceNumber?: string | null;
+  verificationUrl?: string | null;
 }
 
 export function PaymentPage() {
-  const navigate = useNavigate()
-  const { user } = useAuthStore()
-  const { orderId, locationId, items, totalMinor, currency, reset } = useCartStore()
+  const navigate = useNavigate();
+  const { user } = useAuthStore();
+  const { orderId, locationId, items, totalMinor, currency, reset } = useCartStore();
 
-  const [digits, setDigits] = useState('')
-  const [isSubmitting, setIsSubmitting] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const [fiscalResult, setFiscalResult] = useState<FiscalResultBanner | null>(null)
-  const [printStatus, setPrintStatus] = useState<'queued' | 'unavailable' | null>(null)
+  const [digits, setDigits] = useState('');
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [fiscalResult, setFiscalResult] = useState<FiscalResultBanner | null>(null);
+  const [printStatus, setPrintStatus] = useState<'queued' | 'unavailable' | null>(null);
   // True only when fiscal_compliance_mode = 'required' at this location AND fiscal issuance
   // has genuinely (terminally) failed. Payment already succeeded and stays captured — Payment
   // and Fiscalization remain separate aggregate states — but the UI must make this an
   // unmistakable compliance problem requiring an explicit manual retry or supervisor action,
   // never an auto-dismissing banner. See docs/superpowers/specs/2026-08-17-fiscalization-
   // design.md and Phase 5 spec §6/16/86/113/147-148 (fiscal_compliance_mode).
-  const [fiscalBlocked, setFiscalBlocked] = useState(false)
-  const [isRetryingFiscal, setIsRetryingFiscal] = useState(false)
-  const complianceModeRef = useRef<FiscalComplianceMode>('optional')
-  const autoContinueTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const [fiscalBlocked, setFiscalBlocked] = useState(false);
+  const [isRetryingFiscal, setIsRetryingFiscal] = useState(false);
+  const complianceModeRef = useRef<FiscalComplianceMode>('optional');
+  const autoContinueTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     return () => {
-      if (autoContinueTimer.current) clearTimeout(autoContinueTimer.current)
-    }
-  }, [])
+      if (autoContinueTimer.current) clearTimeout(autoContinueTimer.current);
+    };
+  }, []);
 
   // Fetch the location's fiscal compliance mode up front so a payment-time fiscal failure can
   // be judged correctly. Defaults to 'optional' (today's behavior, unchanged) if the lookup
   // itself fails or no profile is configured — this fetch must never block the payment flow.
   useEffect(() => {
-    if (!locationId) return
-    let cancelled = false
+    if (!locationId) return;
+    let cancelled = false;
     getFiscalComplianceMode(config.tenant.defaultTenantId, locationId).then((mode) => {
-      if (!cancelled) complianceModeRef.current = mode
-    })
+      if (!cancelled) complianceModeRef.current = mode;
+    });
     return () => {
-      cancelled = true
-    }
-  }, [locationId])
+      cancelled = true;
+    };
+  }, [locationId]);
 
-  const tenderedMinor = digits === '' ? 0 : Number(digits)
-  const changeMinor = tenderedMinor - totalMinor
-  const canPay = !isSubmitting && orderId && locationId && tenderedMinor >= totalMinor && totalMinor > 0
+  const tenderedMinor = digits === '' ? 0 : Number(digits);
+  const changeMinor = tenderedMinor - totalMinor;
+  const canPay =
+    !isSubmitting && orderId && locationId && tenderedMinor >= totalMinor && totalMinor > 0;
 
   if (!orderId || !locationId) {
     return (
@@ -74,13 +82,13 @@ export function PaymentPage() {
           Nazad na narudžbu
         </TouchButton>
       </div>
-    )
+    );
   }
 
   function handleContinue() {
-    if (autoContinueTimer.current) clearTimeout(autoContinueTimer.current)
-    reset()
-    navigate('/orders', { replace: true })
+    if (autoContinueTimer.current) clearTimeout(autoContinueTimer.current);
+    reset();
+    navigate('/orders', { replace: true });
   }
 
   /**
@@ -89,9 +97,13 @@ export function PaymentPage() {
    * and issuance genuinely/terminally failed or the call itself blew up), in which case the
    * caller must NOT start the auto-continue timer.
    */
-  async function attemptFiscalIssuance(orderIdArg: string, locationIdArg: string, cashierId: string): Promise<boolean> {
-    const mode = complianceModeRef.current
-    let outcome
+  async function attemptFiscalIssuance(
+    orderIdArg: string,
+    locationIdArg: string,
+    cashierId: string
+  ): Promise<boolean> {
+    const mode = complianceModeRef.current;
+    let outcome;
     try {
       const document = await issueFiscalInvoice({
         tenantId: config.tenant.defaultTenantId,
@@ -111,45 +123,46 @@ export function PaymentPage() {
         })),
         payments: [{ amountMinor: totalMinor, paymentType: 'Cash' }],
         cashier: cashierId,
-      })
-      outcome = resolveFiscalUiOutcome(mode, document)
+      });
+      outcome = resolveFiscalUiOutcome(mode, document);
     } catch {
-      outcome = resolveFiscalUiOutcomeForError(mode)
+      outcome = resolveFiscalUiOutcomeForError(mode);
     }
 
     setFiscalResult({
-      variant: outcome.kind === 'success' ? 'success' : outcome.kind === 'blocked' ? 'error' : 'warning',
+      variant:
+        outcome.kind === 'success' ? 'success' : outcome.kind === 'blocked' ? 'error' : 'warning',
       message: outcome.message,
       invoiceNumber: outcome.kind === 'success' ? outcome.invoiceNumber : undefined,
       verificationUrl: outcome.kind === 'success' ? outcome.verificationUrl : undefined,
-    })
-    setFiscalBlocked(outcome.blocked)
-    return outcome.blocked
+    });
+    setFiscalBlocked(outcome.blocked);
+    return outcome.blocked;
   }
 
   async function handleRetryFiscal() {
-    if (!user || !orderId || !locationId || isRetryingFiscal) return
-    setIsRetryingFiscal(true)
+    if (!user || !orderId || !locationId || isRetryingFiscal) return;
+    setIsRetryingFiscal(true);
     try {
-      const blocked = await attemptFiscalIssuance(orderId, locationId, user.id)
+      const blocked = await attemptFiscalIssuance(orderId, locationId, user.id);
       if (!blocked) {
-        autoContinueTimer.current = setTimeout(handleContinue, FISCAL_RESULT_AUTO_CONTINUE_MS)
+        autoContinueTimer.current = setTimeout(handleContinue, FISCAL_RESULT_AUTO_CONTINUE_MS);
       }
     } finally {
-      setIsRetryingFiscal(false)
+      setIsRetryingFiscal(false);
     }
   }
 
   async function handlePay() {
-    if (!canPay || !user || !orderId || !locationId) return
+    if (!canPay || !user || !orderId || !locationId) return;
     // Disable immediately (isSubmitting flips synchronously before the
     // network call resolves) so a double-tap can never fire two capture
     // requests — the Idempotency-Key header covers the network-retry case,
     // this covers the UI-level double-click case.
-    setIsSubmitting(true)
-    setError(null)
-    setPrintStatus(null)
-    setFiscalBlocked(false)
+    setIsSubmitting(true);
+    setError(null);
+    setPrintStatus(null);
+    setFiscalBlocked(false);
     try {
       // Cash payment capture goes through the Site Gateway (offline slice 3 — see
       // docs/superpowers/specs/2026-08-18-offline-order-creation.md "Offline payment capture"),
@@ -167,11 +180,11 @@ export function PaymentPage() {
         amountMinor: totalMinor,
         currency,
         employeeId: user.id,
-      })
+      });
     } catch (err) {
-      setError(extractErrorMessage(err, 'Naplata nije uspela. Pokušajte ponovo.'))
-      setIsSubmitting(false)
-      return
+      setError(extractErrorMessage(err, 'Naplata nije uspela. Pokušajte ponovo.'));
+      setIsSubmitting(false);
+      return;
     }
 
     // Payment is already captured at this point — everything below is
@@ -181,7 +194,7 @@ export function PaymentPage() {
     // used to fire immediately after payment just long enough to show the
     // cashier the invoice number (or a clear "will retry later" notice)
     // before moving on to the next order.
-    const blocked = await attemptFiscalIssuance(orderId, locationId, user.id)
+    const blocked = await attemptFiscalIssuance(orderId, locationId, user.id);
 
     // Printing is a third independent best-effort side effect, in its own try/catch —
     // it must never block or roll back the payment (already captured above) or interact
@@ -205,16 +218,16 @@ export function PaymentPage() {
         changeMinor: Math.max(changeMinor, 0),
         cashier: user.id,
         requestedBy: user.id,
-      })
-      setPrintStatus('queued')
+      });
+      setPrintStatus('queued');
     } catch {
-      setPrintStatus('unavailable')
+      setPrintStatus('unavailable');
     }
 
     // A REQUIRED-mode terminal fiscal failure must not silently auto-continue — the cashier
     // has to take an explicit action (manual retry or supervisor override) instead.
     if (!blocked) {
-      autoContinueTimer.current = setTimeout(handleContinue, FISCAL_RESULT_AUTO_CONTINUE_MS)
+      autoContinueTimer.current = setTimeout(handleContinue, FISCAL_RESULT_AUTO_CONTINUE_MS);
     }
   }
 
@@ -285,7 +298,9 @@ export function PaymentPage() {
                 onClick={handleRetryFiscal}
                 disabled={isRetryingFiscal}
               >
-                {isRetryingFiscal ? 'Ponovni pokušaj fiskalizacije…' : 'Pokušaj ponovo (fiskalizacija)'}
+                {isRetryingFiscal
+                  ? 'Ponovni pokušaj fiskalizacije…'
+                  : 'Pokušaj ponovo (fiskalizacija)'}
               </TouchButton>
               <TouchButton variant="secondary" size="lg" fullWidth onClick={handleContinue}>
                 Nastavi bez fiskalizacije (supervizor)
@@ -301,7 +316,9 @@ export function PaymentPage() {
         <>
           <NumericKeypad
             disabled={isSubmitting}
-            onDigit={(digit) => setDigits((prev) => (prev.length < MAX_CASH_DIGITS ? prev + digit : prev))}
+            onDigit={(digit) =>
+              setDigits((prev) => (prev.length < MAX_CASH_DIGITS ? prev + digit : prev))
+            }
             onBackspace={() => setDigits((prev) => prev.slice(0, -1))}
             onClear={() => setDigits('')}
           />
@@ -319,5 +336,5 @@ export function PaymentPage() {
         </>
       )}
     </div>
-  )
+  );
 }

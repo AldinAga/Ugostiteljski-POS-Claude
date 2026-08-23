@@ -195,15 +195,15 @@ flowchart TB
 
 Svaka spoljna integracija ima adapter. Vendor SDK ne ide direktno kroz business domain.
 
-| Integracija | Gde živi adapter | Pristup | Napomena |
-|---|---|---|---|
+| Integracija                             | Gde živi adapter                                          | Pristup                                    | Napomena                                                                       |
+| --------------------------------------- | --------------------------------------------------------- | ------------------------------------------ | ------------------------------------------------------------------------------ |
 | Fiscalization Provider (Poreska uprava) | Site Gateway lokalni fiscal adapter / L-PFR kada odobreno | zakonski tok prema zvaničnoj specifikaciji | Ne tretirati kao PDF/ESC-POS template; fiskalni model odobravanja se radi rano |
-| Payment Provider | Cloud API adapter (ili lokalni kada hardver zahteva) | eksplicitan timeout, idempotentan | Ne čuva kartične podatke u POS-u |
-| Notification Provider (push/e-mail/SMS) | Cloud Worker adapter | retryable, rate-limited | Koristi event-contracts |
-| Billing Provider | centralni subscription sistem (spolja) | van okvira POS sistema | Cijena pretplate nije odgovornost ugostiteljskog sistema |
-| Central Subscription Platform | zaseban proizvod | signed entitlement + webhooks | POS sistem samo prima i sprovodi entitlement |
-| Thermal Printer (ESC/POS, USB, mreža) | Site Gateway printer adapter | persistent print queue | Browser print nije jedini mehanizam |
-| L-PFR / bezbednosni element | Site Gateway lokalni adapter | zakonski sertifikati | Ne sme se nekontrolisano kopirati u cloud backup |
+| Payment Provider                        | Cloud API adapter (ili lokalni kada hardver zahteva)      | eksplicitan timeout, idempotentan          | Ne čuva kartične podatke u POS-u                                               |
+| Notification Provider (push/e-mail/SMS) | Cloud Worker adapter                                      | retryable, rate-limited                    | Koristi event-contracts                                                        |
+| Billing Provider                        | centralni subscription sistem (spolja)                    | van okvira POS sistema                     | Cijena pretplate nije odgovornost ugostiteljskog sistema                       |
+| Central Subscription Platform           | zaseban proizvod                                          | signed entitlement + webhooks              | POS sistem samo prima i sprovodi entitlement                                   |
+| Thermal Printer (ESC/POS, USB, mreža)   | Site Gateway printer adapter                              | persistent print queue                     | Browser print nije jedini mehanizam                                            |
+| L-PFR / bezbednosni element             | Site Gateway lokalni adapter                              | zakonski sertifikati                       | Ne sme se nekontrolisano kopirati u cloud backup                               |
 
 ---
 

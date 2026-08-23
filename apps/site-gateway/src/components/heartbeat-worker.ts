@@ -58,7 +58,7 @@ export class HeartbeatWorker {
     this.running = true;
     this.logger.info(
       { endpoint: this.cfg.endpointUrl, intervalMs: this.cfg.intervalMs },
-      'Heartbeat worker started',
+      'Heartbeat worker started'
     );
 
     this.intervalId = setInterval(() => {
@@ -116,7 +116,7 @@ export class HeartbeatWorker {
       // Never throw: a missed heartbeat must not take down the gateway process.
       this.logger.warn(
         { err: error, endpoint: this.cfg.endpointUrl },
-        'Failed to deliver heartbeat; will retry next interval',
+        'Failed to deliver heartbeat; will retry next interval'
       );
     }
   }

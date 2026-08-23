@@ -24,7 +24,7 @@ import type {
 export function registerOrderRoutes(
   gateway: FastifyInstance,
   localOrderService: LocalOrderService,
-  logger: Logger,
+  logger: Logger
 ): void {
   gateway.post('/orders', async (request, reply) => {
     const body = request.body as {
@@ -138,7 +138,9 @@ export function registerOrderRoutes(
     const body = request.body as { employeeId?: string } | undefined;
 
     try {
-      const result = localOrderService.sendToKitchen(localOrderId, { employeeId: body?.employeeId });
+      const result = localOrderService.sendToKitchen(localOrderId, {
+        employeeId: body?.employeeId,
+      });
 
       if (!result) {
         return reply.status(404).send({ error: 'Order not found' });
@@ -197,7 +199,9 @@ export function registerOrderRoutes(
         return reply.status(404).send({ error: 'Order not found' });
       }
 
-      return reply.status(201).send(toPaymentResponse(localOrderService, result.order, result.payment));
+      return reply
+        .status(201)
+        .send(toPaymentResponse(localOrderService, result.order, result.payment));
     } catch (error) {
       logger.error({ err: error }, 'Failed to record local payment');
       return reply.status(500).send({ error: 'Failed to record payment' });
@@ -217,7 +221,7 @@ export function registerOrderRoutes(
 function toOrderResponse(
   localOrderService: LocalOrderService,
   order: LocalOrderRow,
-  items: LocalOrderItemRow[],
+  items: LocalOrderItemRow[]
 ) {
   const anySent = items.some((item) => item.status === 'sent');
   const totalMinor = items.reduce((sum, item) => sum + item.line_total_minor, 0);
@@ -255,7 +259,7 @@ function toOrderResponse(
 function toPaymentResponse(
   localOrderService: LocalOrderService,
   order: LocalOrderRow,
-  payment: LocalPaymentRow,
+  payment: LocalPaymentRow
 ) {
   return {
     id: payment.id,

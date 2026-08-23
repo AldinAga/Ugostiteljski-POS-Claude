@@ -55,12 +55,14 @@ Monorepo za potpuni POS (Point of Sale) sistem namenjen ugostiteljskim objektima
 ### Preduslovi
 
 1. **Node.js 20.x LTS**
+
    ```bash
    # Proveri verziju
    node --version  # treba biti v20.x.x
    ```
 
 2. **pnpm 9.x**
+
    ```bash
    # Instaliraj pnpm
    npm install -g pnpm@9

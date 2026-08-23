@@ -44,7 +44,7 @@ import { add, subtract, multiply, divide, distribute } from '@pos/money';
 
 const subtotal = add(price1, price2);
 const discount = multiply(subtotal, 0.9); // 10% off
-const tax = multiply(subtotal, 0.2);      // 20% VAT
+const tax = multiply(subtotal, 0.2); // 20% VAT
 const grandTotal = add(subtotal, tax);
 
 // Split a bill into equal parts (handles remainders exactly)
@@ -59,9 +59,9 @@ Explicit rounding modes for financial precision:
 import { round, roundToMinor } from '@pos/money';
 
 // Available modes: 'up' | 'down' | 'nearest' | 'toward_zero' | 'away_from_zero'
-const rounded = round(10.555, 'EUR', 'nearest');      // 10.56 EUR
-const roundedUp = round(10.551, 'EUR', 'up');         // 10.56 EUR
-const roundedDown = round(10.559, 'EUR', 'down');     // 10.55 EUR
+const rounded = round(10.555, 'EUR', 'nearest'); // 10.56 EUR
+const roundedUp = round(10.551, 'EUR', 'up'); // 10.56 EUR
+const roundedDown = round(10.559, 'EUR', 'down'); // 10.55 EUR
 
 // Round a raw decimal to minor units
 const minor = roundToMinor(10.555, 'USD'); // 1056
@@ -85,12 +85,12 @@ min(a, b);
 ```typescript
 import { format, formatReceipt, formatAccounting } from '@pos/money';
 
-format(fromMajor(19.99, 'EUR'));            // "19,99 €"
-format(fromMinor(-500, 'USD'));             // "-$5.00"
+format(fromMajor(19.99, 'EUR')); // "19,99 €"
+format(fromMinor(-500, 'USD')); // "-$5.00"
 format(fromMajor(1500, 'RSD'), { code: true }); // "1.500,00 din. RSD"
 
-formatReceipt(total);        // Receipt-style compact format
-formatAccounting(total);     // Negative in parentheses: (19,99 €)
+formatReceipt(total); // Receipt-style compact format
+formatAccounting(total); // Negative in parentheses: (19,99 €)
 ```
 
 ### Distributing Payments
@@ -110,6 +110,7 @@ const shares = allocate(total, [2, 1]);
 ### Why Integer Money?
 
 Floating-point cannot represent decimals exactly:
+
 - `0.1 + 0.2 === 0.3` is `false` in JavaScript
 - Financial systems must be exact
 - We store amounts as integers in the smallest unit (minor units)
@@ -117,6 +118,7 @@ Floating-point cannot represent decimals exactly:
 ### Rounding
 
 Rounding is **explicit** and currency-aware:
+
 - Default arithmetic uses nearest rounding via `Math.round`
 - Financial operations should specify the rounding mode explicitly
 - All rounding happens at the minor-unit boundary

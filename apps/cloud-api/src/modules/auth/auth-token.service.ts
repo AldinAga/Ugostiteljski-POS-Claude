@@ -14,10 +14,9 @@ export class AuthTokenService {
 
   issueAccessToken(employeeId: string, tenantId: string): { token: string; expiresIn: number } {
     const expiresIn = Number(process.env.JWT_ACCESS_TTL_SECONDS ?? DEFAULT_ACCESS_TTL_SECONDS);
-    const token = this.jwtService.sign(
-      { employeeId, tenantId } satisfies AccessTokenPayload,
-      { expiresIn },
-    );
+    const token = this.jwtService.sign({ employeeId, tenantId } satisfies AccessTokenPayload, {
+      expiresIn,
+    });
     return { token, expiresIn };
   }
 

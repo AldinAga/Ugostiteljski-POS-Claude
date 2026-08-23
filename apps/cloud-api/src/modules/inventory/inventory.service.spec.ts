@@ -66,7 +66,9 @@ describe('InventoryService', () => {
   let mockNotifications: { raiseEvent: jest.Mock };
 
   beforeEach(async () => {
-    mockNotifications = { raiseEvent: jest.fn().mockResolvedValue({ evaluation: {}, deliveries: [] }) };
+    mockNotifications = {
+      raiseEvent: jest.fn().mockResolvedValue({ evaluation: {}, deliveries: [] }),
+    };
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -122,9 +124,7 @@ describe('InventoryService', () => {
 
       // The base unit lookup (`ensureUom`) is a plain select that resolves
       // via the shared query-chain result rather than `.returning()`.
-      mockDb.__queryResult = [
-        { id: 'base-uom-1', tenantId: 'tenant-123', isBaseUnit: true },
-      ];
+      mockDb.__queryResult = [{ id: 'base-uom-1', tenantId: 'tenant-123', isBaseUnit: true }];
       mockDb.returning.mockResolvedValueOnce([{ id: 'test-uom-2', ...createData }]);
       await service['createUnitOfMeasure'](createData);
 
@@ -220,11 +220,7 @@ describe('InventoryService', () => {
       };
 
       mockDb.returning.mockResolvedValueOnce([{ id: 'product-123', ...updateData.data }]);
-      await service['updateInventoryProduct'](
-        updateData.id,
-        updateData.tenantId,
-        updateData.data
-      );
+      await service['updateInventoryProduct'](updateData.id, updateData.tenantId, updateData.data);
 
       expect(mockDb.update).toHaveBeenCalledWith(schema.inventoryProducts);
       expect(mockDb.set).toHaveBeenCalledWith({
@@ -481,13 +477,21 @@ describe('InventoryService', () => {
     }
 
     beforeEach(() => {
-      mockDb.__queryResult = [{ id: PRODUCT, tenantId: TENANT, defaultCostMinor: 4990, reorderLevel: '10' }];
+      mockDb.__queryResult = [
+        { id: PRODUCT, tenantId: TENANT, defaultCostMinor: 4990, reorderLevel: '10' },
+      ];
     });
 
     it('fires inventory.low_stock exactly on the crossing, not on repeated calls that stay below the threshold, then fires a recovered:true event when it rises back above', async () => {
       // 15 -> 7: crosses below reorderLevel(10) => fires low_stock.
       queueAdjustmentReturns(7);
-      await service['recordAdjustment']({ tenantId: TENANT, inventoryProductId: PRODUCT, warehouseId: WAREHOUSE, quantityDelta: -8, reason: 'test' });
+      await service['recordAdjustment']({
+        tenantId: TENANT,
+        inventoryProductId: PRODUCT,
+        warehouseId: WAREHOUSE,
+        quantityDelta: -8,
+        reason: 'test',
+      });
 
       expect(mockNotifications.raiseEvent).toHaveBeenCalledTimes(1);
       expect(mockNotifications.raiseEvent).toHaveBeenCalledWith(
@@ -496,27 +500,44 @@ describe('InventoryService', () => {
           eventType: 'inventory.low_stock',
           dedupKey: `inventory.low_stock:${PRODUCT}:${WAREHOUSE}`,
           recovered: false,
-          payload: expect.objectContaining({ inventoryProductId: PRODUCT, warehouseId: WAREHOUSE, quantityOnHand: 7, reorderLevel: 10 }),
-        }),
+          payload: expect.objectContaining({
+            inventoryProductId: PRODUCT,
+            warehouseId: WAREHOUSE,
+            quantityOnHand: 7,
+            reorderLevel: 10,
+          }),
+        })
       );
       mockNotifications.raiseEvent.mockClear();
 
       // 7 -> 6: still below reorderLevel(10) — no new crossing, must NOT re-fire.
       queueAdjustmentReturns(6);
-      await service['recordAdjustment']({ tenantId: TENANT, inventoryProductId: PRODUCT, warehouseId: WAREHOUSE, quantityDelta: -1, reason: 'test' });
+      await service['recordAdjustment']({
+        tenantId: TENANT,
+        inventoryProductId: PRODUCT,
+        warehouseId: WAREHOUSE,
+        quantityDelta: -1,
+        reason: 'test',
+      });
       expect(mockNotifications.raiseEvent).not.toHaveBeenCalled();
 
       // 6 -> 11: crosses back above reorderLevel(10) — must fire a recovered:true
       // event using the SAME dedupKey as the original alert.
       queueAdjustmentReturns(11);
-      await service['recordAdjustment']({ tenantId: TENANT, inventoryProductId: PRODUCT, warehouseId: WAREHOUSE, quantityDelta: 5, reason: 'test' });
+      await service['recordAdjustment']({
+        tenantId: TENANT,
+        inventoryProductId: PRODUCT,
+        warehouseId: WAREHOUSE,
+        quantityDelta: 5,
+        reason: 'test',
+      });
       expect(mockNotifications.raiseEvent).toHaveBeenCalledTimes(1);
       expect(mockNotifications.raiseEvent).toHaveBeenCalledWith(
         expect.objectContaining({
           eventType: 'inventory.low_stock',
           dedupKey: `inventory.low_stock:${PRODUCT}:${WAREHOUSE}`,
           recovered: true,
-        }),
+        })
       );
     });
 
@@ -524,16 +545,24 @@ describe('InventoryService', () => {
       // 5 -> -3 in one wastage write crosses low_stock (already active, no-op),
       // out_of_stock, AND negative_stock together.
       queueAdjustmentReturns(-3);
-      await service['recordAdjustment']({ tenantId: TENANT, inventoryProductId: PRODUCT, warehouseId: WAREHOUSE, quantityDelta: -8, reason: 'test' });
+      await service['recordAdjustment']({
+        tenantId: TENANT,
+        inventoryProductId: PRODUCT,
+        warehouseId: WAREHOUSE,
+        quantityDelta: -8,
+        reason: 'test',
+      });
 
       const eventTypes = mockNotifications.raiseEvent.mock.calls.map((c: any[]) => c[0].eventType);
       expect(eventTypes).toEqual(
-        expect.arrayContaining(['inventory.out_of_stock', 'inventory.negative_stock']),
+        expect.arrayContaining(['inventory.out_of_stock', 'inventory.negative_stock'])
       );
       // 5 was already < reorderLevel(10), so low_stock was already active — must NOT re-fire.
       expect(eventTypes).not.toContain('inventory.low_stock');
 
-      const negEvent = mockNotifications.raiseEvent.mock.calls.find((c: any[]) => c[0].eventType === 'inventory.negative_stock')[0];
+      const negEvent = mockNotifications.raiseEvent.mock.calls.find(
+        (c: any[]) => c[0].eventType === 'inventory.negative_stock'
+      )[0];
       expect(negEvent.dedupKey).toBe(`inventory.negative_stock:${PRODUCT}:${WAREHOUSE}`);
       expect(negEvent.recovered).toBe(false);
     });
@@ -542,11 +571,20 @@ describe('InventoryService', () => {
       // -3 -> 0: negative_stock recovers (q < 0 no longer true), out_of_stock
       // stays active (q <= 0 is still true at exactly 0).
       queueAdjustmentReturns(0);
-      await service['recordAdjustment']({ tenantId: TENANT, inventoryProductId: PRODUCT, warehouseId: WAREHOUSE, quantityDelta: 3, reason: 'test' });
+      await service['recordAdjustment']({
+        tenantId: TENANT,
+        inventoryProductId: PRODUCT,
+        warehouseId: WAREHOUSE,
+        quantityDelta: 3,
+        reason: 'test',
+      });
 
       const calls = mockNotifications.raiseEvent.mock.calls.map((c: any[]) => c[0]);
       const negative = calls.find((e: any) => e.eventType === 'inventory.negative_stock');
-      expect(negative).toMatchObject({ recovered: true, dedupKey: `inventory.negative_stock:${PRODUCT}:${WAREHOUSE}` });
+      expect(negative).toMatchObject({
+        recovered: true,
+        dedupKey: `inventory.negative_stock:${PRODUCT}:${WAREHOUSE}`,
+      });
       expect(calls.some((e: any) => e.eventType === 'inventory.out_of_stock')).toBe(false);
     });
 
@@ -554,7 +592,13 @@ describe('InventoryService', () => {
       mockNotifications.raiseEvent.mockRejectedValueOnce(new Error('queue down'));
       queueAdjustmentReturns(7); // crosses low_stock, so raiseEvent WILL be invoked and reject
       await expect(
-        service['recordAdjustment']({ tenantId: TENANT, inventoryProductId: PRODUCT, warehouseId: WAREHOUSE, quantityDelta: -8, reason: 'test' }),
+        service['recordAdjustment']({
+          tenantId: TENANT,
+          inventoryProductId: PRODUCT,
+          warehouseId: WAREHOUSE,
+          quantityDelta: -8,
+          reason: 'test',
+        })
       ).resolves.toBeDefined();
     });
   });
@@ -595,7 +639,7 @@ describe('InventoryService', () => {
               supplierId: 'supplier-123',
               warehouseId: WAREHOUSE,
             }),
-          }),
+          })
         );
       });
 
@@ -631,12 +675,27 @@ describe('InventoryService', () => {
 
       it('fires procurement.partial_receipt (and does NOT recover po_awaiting_receipt) when the order is only partially received', async () => {
         primeReceive([
-          { id: 'line-1', inventoryProductId: null, quantity: '10', receivedQuantity: '4', unitCostMinor: 100 },
-          { id: 'line-2', inventoryProductId: null, quantity: '5', receivedQuantity: '5', unitCostMinor: 100 },
+          {
+            id: 'line-1',
+            inventoryProductId: null,
+            quantity: '10',
+            receivedQuantity: '4',
+            unitCostMinor: 100,
+          },
+          {
+            id: 'line-2',
+            inventoryProductId: null,
+            quantity: '5',
+            receivedQuantity: '5',
+            unitCostMinor: 100,
+          },
         ]);
         mockDb.returning.mockResolvedValue([{ ...ORDER_ROW, status: 'partially_received' }]);
 
-        await service['receivePurchaseOrder'](PO, TENANT, { warehouseId: WAREHOUSE, receivedByLine: { 'line-1': 4 } });
+        await service['receivePurchaseOrder'](PO, TENANT, {
+          warehouseId: WAREHOUSE,
+          receivedByLine: { 'line-1': 4 },
+        });
 
         const calls = mockNotifications.raiseEvent.mock.calls.map((c: any[]) => c[0]);
         expect(calls).toHaveLength(1);
@@ -647,17 +706,36 @@ describe('InventoryService', () => {
           locationId: LOCATION,
         });
         expect(calls[0].recovered).toBeUndefined();
-        expect(calls[0].payload).toMatchObject({ purchaseOrderId: PO, lineCount: 2, receivedLineCount: 1 });
+        expect(calls[0].payload).toMatchObject({
+          purchaseOrderId: PO,
+          lineCount: 2,
+          receivedLineCount: 1,
+        });
       });
 
       it('fires procurement.receipt_completed AND recovers both po_awaiting_receipt and partial_receipt on the SAME dedupKeys when fully received', async () => {
         primeReceive([
-          { id: 'line-1', inventoryProductId: null, quantity: '10', receivedQuantity: '10', unitCostMinor: 100 },
-          { id: 'line-2', inventoryProductId: null, quantity: '5', receivedQuantity: '5', unitCostMinor: 100 },
+          {
+            id: 'line-1',
+            inventoryProductId: null,
+            quantity: '10',
+            receivedQuantity: '10',
+            unitCostMinor: 100,
+          },
+          {
+            id: 'line-2',
+            inventoryProductId: null,
+            quantity: '5',
+            receivedQuantity: '5',
+            unitCostMinor: 100,
+          },
         ]);
         mockDb.returning.mockResolvedValue([{ ...ORDER_ROW, status: 'received' }]);
 
-        await service['receivePurchaseOrder'](PO, TENANT, { warehouseId: WAREHOUSE, receivedByLine: { 'line-1': 6 } });
+        await service['receivePurchaseOrder'](PO, TENANT, {
+          warehouseId: WAREHOUSE,
+          receivedByLine: { 'line-1': 6 },
+        });
 
         const calls = mockNotifications.raiseEvent.mock.calls.map((c: any[]) => c[0]);
         expect(calls.map((e: any) => e.eventType)).toEqual([
@@ -674,17 +752,34 @@ describe('InventoryService', () => {
 
         // Recoveries MUST reuse the dedupKeys the original alerts were raised
         // under, otherwise §28 can't pair them back.
-        expect(calls[1]).toMatchObject({ dedupKey: `procurement.po_awaiting_receipt:${PO}`, recovered: true });
-        expect(calls[2]).toMatchObject({ dedupKey: `procurement.partial_receipt:${PO}`, recovered: true });
+        expect(calls[1]).toMatchObject({
+          dedupKey: `procurement.po_awaiting_receipt:${PO}`,
+          recovered: true,
+        });
+        expect(calls[2]).toMatchObject({
+          dedupKey: `procurement.partial_receipt:${PO}`,
+          recovered: true,
+        });
       });
 
       it('does not let a notification-pipeline failure break the receipt that already committed', async () => {
-        primeReceive([{ id: 'line-1', inventoryProductId: null, quantity: '10', receivedQuantity: '4', unitCostMinor: 100 }]);
+        primeReceive([
+          {
+            id: 'line-1',
+            inventoryProductId: null,
+            quantity: '10',
+            receivedQuantity: '4',
+            unitCostMinor: 100,
+          },
+        ]);
         mockDb.returning.mockResolvedValue([{ ...ORDER_ROW, status: 'partially_received' }]);
         mockNotifications.raiseEvent.mockRejectedValueOnce(new Error('queue down'));
 
         await expect(
-          service['receivePurchaseOrder'](PO, TENANT, { warehouseId: WAREHOUSE, receivedByLine: { 'line-1': 4 } }),
+          service['receivePurchaseOrder'](PO, TENANT, {
+            warehouseId: WAREHOUSE,
+            receivedByLine: { 'line-1': 4 },
+          })
         ).resolves.toBeDefined();
       });
     });
@@ -738,13 +833,23 @@ describe('InventoryService', () => {
   });
 
   describe('postStockCount', () => {
-    it('should apply each counted line\'s variance as a quantity_on_hand delta and record a count_correction movement', async () => {
+    it("should apply each counted line's variance as a quantity_on_hand delta and record a count_correction movement", async () => {
       mockDb.returning.mockResolvedValueOnce([
         { id: 'count-1', tenantId: 'tenant-123', warehouseId: 'warehouse-123', status: 'posted' },
       ]);
       mockDb.__queryResult = [
-        { id: 'line-1', inventoryProductId: 'product-123', systemQuantity: '10', countedQuantity: '7' },
-        { id: 'line-2', inventoryProductId: 'product-456', systemQuantity: '5', countedQuantity: '5' },
+        {
+          id: 'line-1',
+          inventoryProductId: 'product-123',
+          systemQuantity: '10',
+          countedQuantity: '7',
+        },
+        {
+          id: 'line-2',
+          inventoryProductId: 'product-456',
+          systemQuantity: '5',
+          countedQuantity: '5',
+        },
       ];
 
       await service['postStockCount']('count-1', 'tenant-123');

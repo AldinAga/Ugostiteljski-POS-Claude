@@ -14,7 +14,12 @@ function isStringChunk(c: any): boolean {
 }
 function isColumnChunk(c: any): boolean {
   return (
-    !!c && typeof c === 'object' && typeof c.name === 'string' && !!c.table && !('value' in c) && !Array.isArray(c.queryChunks)
+    !!c &&
+    typeof c === 'object' &&
+    typeof c.name === 'string' &&
+    !!c.table &&
+    !('value' in c) &&
+    !Array.isArray(c.queryChunks)
   );
 }
 function isParamChunk(c: any): boolean {
@@ -88,7 +93,11 @@ function matchRow(row: Row, c: Constraint): boolean {
  * reports which table each belongs to, so the join can be evaluated as
  * `baseRow[aCol] === joinedRow[bCol]`.
  */
-function extractJoinColumnPair(cond: any, tableA: any, tableB: any): { aCol: string; bCol: string } | null {
+function extractJoinColumnPair(
+  cond: any,
+  tableA: any,
+  tableB: any
+): { aCol: string; bCol: string } | null {
   const columns: Array<{ table: any; name: string }> = [];
   walk(cond);
   if (columns.length !== 2) return null;
@@ -177,9 +186,7 @@ export function createNotificationsTestStore() {
 
   const isAggregateCount = (v: any): boolean => {
     if (!isSqlExpr(v)) return false;
-    const text = v.queryChunks
-      .map((c: any) => (isStringChunk(c) ? c.value.join('') : ''))
-      .join('');
+    const text = v.queryChunks.map((c: any) => (isStringChunk(c) ? c.value.join('') : '')).join('');
     return /\bcount\s*\(/i.test(text);
   };
 
@@ -248,12 +255,16 @@ export function createNotificationsTestStore() {
           if (!cols) return jr ? { ...jr, ...r } : r;
           const out: Row = {};
           for (const [alias, ref] of Object.entries(cols)) {
-            if (isAggregateCount(ref)) out[alias] = null; // filled in by finish()
+            if (isAggregateCount(ref))
+              out[alias] = null; // filled in by finish()
             else if (ref === table) out[alias] = r;
             else if (jr && ref === joined) out[alias] = jr;
             else {
               const name = jsColumnName(ref);
-              const fromJoined = jr && Object.prototype.hasOwnProperty.call(jr, name) && (!Object.prototype.hasOwnProperty.call(r, name) || ref?.table !== table);
+              const fromJoined =
+                jr &&
+                Object.prototype.hasOwnProperty.call(jr, name) &&
+                (!Object.prototype.hasOwnProperty.call(r, name) || ref?.table !== table);
               out[alias] = ref?.table === table ? r[name] : fromJoined ? jr![name] : r[name];
             }
           }
@@ -294,12 +305,20 @@ export function createNotificationsTestStore() {
         // specs can prove that a paginated query actually bounds its result
         // set rather than fetching everything and slicing in memory.
         const finish = (rows: Row[]) => {
-          const countAliases = cols ? Object.entries(cols).filter(([, ref]) => isAggregateCount(ref)).map(([a]) => a) : [];
+          const countAliases = cols
+            ? Object.entries(cols)
+                .filter(([, ref]) => isAggregateCount(ref))
+                .map(([a]) => a)
+            : [];
           if (countAliases.length > 0) {
             const row: Row = {};
             for (const alias of countAliases) row[alias] = rows.length;
             const cp = Promise.resolve([row]);
-            const cq: any = { then: cp.then.bind(cp), catch: cp.catch.bind(cp), finally: cp.finally.bind(cp) };
+            const cq: any = {
+              then: cp.then.bind(cp),
+              catch: cp.catch.bind(cp),
+              finally: cp.finally.bind(cp),
+            };
             cq.orderBy = () => cq;
             cq.limit = () => cq;
             cq.offset = () => cq;
@@ -310,7 +329,10 @@ export function createNotificationsTestStore() {
           let offsetValue = 0;
           let limitValue: number | null = null;
           const recompute = () => {
-            windowed = rows.slice(offsetValue, limitValue === null ? undefined : offsetValue + limitValue);
+            windowed = rows.slice(
+              offsetValue,
+              limitValue === null ? undefined : offsetValue + limitValue
+            );
           };
           const q: any = {
             then: (...args: any[]) => Promise.resolve(windowed).then(...args),

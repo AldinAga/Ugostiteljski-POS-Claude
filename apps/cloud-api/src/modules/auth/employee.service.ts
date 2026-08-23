@@ -8,10 +8,20 @@ import { PasswordHasherService } from '../../common/security/password-hasher.ser
 export class EmployeeService {
   constructor(
     @Inject('DRIZZLE_DB') private db: any,
-    private readonly passwordHasher: PasswordHasherService,
+    private readonly passwordHasher: PasswordHasherService
   ) {}
 
-  async create(data: { tenantId: string; locationId?: string; email?: string; firstName: string; lastName: string; phone?: string; employeeCode: string; pin: string; userId?: string }) {
+  async create(data: {
+    tenantId: string;
+    locationId?: string;
+    email?: string;
+    firstName: string;
+    lastName: string;
+    phone?: string;
+    employeeCode: string;
+    pin: string;
+    userId?: string;
+  }) {
     const pinHash = await this.passwordHasher.hash(data.pin);
 
     const [employee] = await this.db
@@ -46,7 +56,11 @@ export class EmployeeService {
   async findById(id: string, tenantId?: string) {
     const predicates = [eq(schema.employees.id, id)];
     if (tenantId) predicates.push(eq(schema.employees.tenantId, tenantId));
-    const [employee] = await this.db.select().from(schema.employees).where(and(...predicates)).limit(1);
+    const [employee] = await this.db
+      .select()
+      .from(schema.employees)
+      .where(and(...predicates))
+      .limit(1);
     if (!employee) throw new NotFoundException('Employee not found');
     return employee;
   }
@@ -60,19 +74,39 @@ export class EmployeeService {
     const where = activeOnly
       ? and(eq(schema.employees.tenantId, tenantId), eq(schema.employees.isActive, true))
       : eq(schema.employees.tenantId, tenantId);
-    return this.db.select().from(schema.employees).where(where).orderBy(desc(schema.employees.createdAt));
+    return this.db
+      .select()
+      .from(schema.employees)
+      .where(where)
+      .orderBy(desc(schema.employees.createdAt));
   }
 
   async findByCode(tenantId: string, employeeCode: string) {
     const [employee] = await this.db
       .select()
       .from(schema.employees)
-      .where(and(eq(schema.employees.tenantId, tenantId), eq(schema.employees.employeeCode, employeeCode)))
+      .where(
+        and(
+          eq(schema.employees.tenantId, tenantId),
+          eq(schema.employees.employeeCode, employeeCode)
+        )
+      )
       .limit(1);
     return employee;
   }
 
-  async update(id: string, data: Partial<{ email: string; firstName: string; lastName: string; phone: string; isActive: boolean; locationId: string }>, tenantId?: string) {
+  async update(
+    id: string,
+    data: Partial<{
+      email: string;
+      firstName: string;
+      lastName: string;
+      phone: string;
+      isActive: boolean;
+      locationId: string;
+    }>,
+    tenantId?: string
+  ) {
     const predicates = [eq(schema.employees.id, id)];
     if (tenantId) predicates.push(eq(schema.employees.tenantId, tenantId));
     const [employee] = await this.db
@@ -97,24 +131,38 @@ export class EmployeeService {
 
   async assignRole(employeeId: string, roleId: string, tenantId?: string) {
     await this.ensureEmployee(employeeId, tenantId);
-    await this.db.insert(schema.employeeRoles).values({
-      employeeId,
-      roleId,
-      assignedAt: new Date(),
-    }).onConflictDoNothing({ target: [schema.employeeRoles.employeeId, schema.employeeRoles.roleId] });
+    await this.db
+      .insert(schema.employeeRoles)
+      .values({
+        employeeId,
+        roleId,
+        assignedAt: new Date(),
+      })
+      .onConflictDoNothing({
+        target: [schema.employeeRoles.employeeId, schema.employeeRoles.roleId],
+      });
   }
 
   async revokeRole(employeeId: string, roleId: string, tenantId?: string) {
     await this.ensureEmployee(employeeId, tenantId);
     await this.db
       .delete(schema.employeeRoles)
-      .where(and(eq(schema.employeeRoles.employeeId, employeeId), eq(schema.employeeRoles.roleId, roleId)));
+      .where(
+        and(
+          eq(schema.employeeRoles.employeeId, employeeId),
+          eq(schema.employeeRoles.roleId, roleId)
+        )
+      );
   }
 
   async getRoles(employeeId: string, tenantId?: string) {
     await this.ensureEmployee(employeeId, tenantId);
     const rows = await this.db
-      .select({ roleId: schema.employeeRoles.roleId, roleName: schema.roles.name, isSystem: schema.roles.isSystem })
+      .select({
+        roleId: schema.employeeRoles.roleId,
+        roleName: schema.roles.name,
+        isSystem: schema.roles.isSystem,
+      })
       .from(schema.employeeRoles)
       .innerJoin(schema.roles, eq(schema.employeeRoles.roleId, schema.roles.id))
       .where(eq(schema.employeeRoles.employeeId, employeeId));
@@ -130,13 +178,21 @@ export class EmployeeService {
     return employee;
   }
 
-  async verifyPassword(tenantId: string, email: string, password: string): Promise<schema.Employee | null> {
+  async verifyPassword(
+    tenantId: string,
+    email: string,
+    password: string
+  ): Promise<schema.Employee | null> {
     const employee = await this.findByEmail(tenantId, email);
     if (!employee || !employee.isActive || !employee.passwordHash) return null;
     return (await this.passwordHasher.verify(password, employee.passwordHash)) ? employee : null;
   }
 
-  async verifyPin(tenantId: string, employeeCode: string, pin: string): Promise<schema.Employee | null> {
+  async verifyPin(
+    tenantId: string,
+    employeeCode: string,
+    pin: string
+  ): Promise<schema.Employee | null> {
     const employee = await this.findByCode(tenantId, employeeCode);
     if (!employee || !employee.isActive) return null;
     if (!employee.pinHash) return null;

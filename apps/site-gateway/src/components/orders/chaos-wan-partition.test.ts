@@ -86,7 +86,7 @@ describe('CHAOS: cloud-api unreachable / WAN partition simulation', () => {
         tenantId: 'tenant-chaos-1',
         requestTimeoutMs: 2000,
       },
-      fetch, // real global fetch, not a mock
+      fetch // real global fetch, not a mock
     );
   });
 
@@ -167,7 +167,9 @@ describe('CHAOS: cloud-api unreachable / WAN partition simulation', () => {
     expect(itemRow).toBeTruthy();
     expect(itemRow.status).toBe('sent');
 
-    const paymentRow = db.prepare('SELECT * FROM local_payments WHERE id = ?').get(paymentId) as any;
+    const paymentRow = db
+      .prepare('SELECT * FROM local_payments WHERE id = ?')
+      .get(paymentId) as any;
     expect(paymentRow).toBeTruthy();
     expect(paymentRow.amount_minor).toBe(50000);
 
@@ -190,8 +192,15 @@ describe('CHAOS: cloud-api unreachable / WAN partition simulation', () => {
     await outboxWorker.pollOnce();
 
     const afterAttempt = db
-      .prepare('SELECT id, processed_at, retry_count, last_error FROM outbox ORDER BY created_at ASC')
-      .all() as Array<{ id: string; processed_at: string | null; retry_count: number; last_error: string | null }>;
+      .prepare(
+        'SELECT id, processed_at, retry_count, last_error FROM outbox ORDER BY created_at ASC'
+      )
+      .all() as Array<{
+      id: string;
+      processed_at: string | null;
+      retry_count: number;
+      last_error: string | null;
+    }>;
 
     expect(afterAttempt).toHaveLength(4);
     for (const row of afterAttempt) {

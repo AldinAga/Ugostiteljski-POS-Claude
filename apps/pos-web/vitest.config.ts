@@ -1,6 +1,6 @@
-import { configDefaults, defineConfig } from 'vitest/config'
-import react from '@vitejs/plugin-react'
-import path from 'path'
+import { configDefaults, defineConfig } from 'vitest/config';
+import react from '@vitejs/plugin-react';
+import path from 'path';
 
 export default defineConfig({
   plugins: [react()],
@@ -18,4 +18,4 @@ export default defineConfig({
     // `playwright test` (`pnpm test:browser`) — Vitest would collect them and fail.
     exclude: [...configDefaults.exclude, 'e2e/**'],
   },
-})
+});

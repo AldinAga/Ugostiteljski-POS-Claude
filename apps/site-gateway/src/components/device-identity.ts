@@ -36,7 +36,7 @@ export class DeviceManager {
       siteId: row.site_id,
       name: row.name,
       createdAt: row.created_at,
-      updatedAt: row.updated_at
+      updatedAt: row.updated_at,
     };
 
     return this.cachedIdentity;
@@ -50,10 +50,14 @@ export class DeviceManager {
 
     const id = uuidv4();
 
-    this.db.prepare(`
+    this.db
+      .prepare(
+        `
       INSERT INTO device (id, site_id, name)
       VALUES (?, ?, ?)
-    `).run(id, siteId, name || null);
+    `
+      )
+      .run(id, siteId, name || null);
 
     this.logger.info({ deviceId: id, siteId }, 'Device registered');
 
@@ -62,7 +66,7 @@ export class DeviceManager {
       siteId,
       name,
       createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString()
+      updatedAt: new Date().toISOString(),
     };
 
     return this.cachedIdentity;
@@ -74,9 +78,13 @@ export class DeviceManager {
       throw new Error('Device not registered');
     }
 
-    this.db.prepare(`
+    this.db
+      .prepare(
+        `
       UPDATE device SET name = ?, updated_at = datetime('now')
-    `).run(name);
+    `
+      )
+      .run(name);
 
     this.cachedIdentity = { ...this.cachedIdentity!, name, updatedAt: new Date().toISOString() };
   }

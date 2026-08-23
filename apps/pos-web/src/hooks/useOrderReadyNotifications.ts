@@ -1,18 +1,18 @@
-import { useEffect, useRef } from 'react'
-import { useAuthStore } from '@/stores'
-import { useCartStore } from '@/stores/cart'
-import { useNotificationStore } from '@/stores/notifications'
-import { config } from '@/utils/config'
-import { buildAuthMessage, buildWsUrl } from '@/utils/wsAuth'
+import { useEffect, useRef } from 'react';
+import { useAuthStore } from '@/stores';
+import { useCartStore } from '@/stores/cart';
+import { useNotificationStore } from '@/stores/notifications';
+import { config } from '@/utils/config';
+import { buildAuthMessage, buildWsUrl } from '@/utils/wsAuth';
 
-const RECONNECT_INTERVAL_MS = 5000
+const RECONNECT_INTERVAL_MS = 5000;
 
 interface OrderReadyPayload {
-  orderId: string
-  orderNumber: number | string
-  locationId: string
-  tableId: string | null
-  tableDisplayName: string | null
+  orderId: string;
+  orderNumber: number | string;
+  locationId: string;
+  tableId: string | null;
+  tableDisplayName: string | null;
 }
 
 /**
@@ -31,79 +31,79 @@ interface OrderReadyPayload {
  * should fold into it — for now it is intentionally standalone.
  */
 export function useOrderReadyNotifications(): void {
-  const isAuthenticated = useAuthStore((s) => s.isAuthenticated)
-  const resolveLocationId = useCartStore((s) => s.resolveLocationId)
-  const addToast = useNotificationStore((s) => s.addToast)
+  const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
+  const resolveLocationId = useCartStore((s) => s.resolveLocationId);
+  const addToast = useNotificationStore((s) => s.addToast);
 
-  const wsRef = useRef<WebSocket | null>(null)
-  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const stoppedRef = useRef(false)
+  const wsRef = useRef<WebSocket | null>(null);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const stoppedRef = useRef(false);
 
   useEffect(() => {
-    if (!isAuthenticated || !config.ws.url) return
+    if (!isAuthenticated || !config.ws.url) return;
 
-    stoppedRef.current = false
+    stoppedRef.current = false;
 
     async function connect() {
-      if (stoppedRef.current) return
+      if (stoppedRef.current) return;
 
-      let locationId: string
+      let locationId: string;
       try {
-        locationId = await resolveLocationId()
+        locationId = await resolveLocationId();
       } catch {
         // No location resolved yet — retry later rather than giving up.
-        timerRef.current = setTimeout(connect, RECONNECT_INTERVAL_MS)
-        return
+        timerRef.current = setTimeout(connect, RECONNECT_INTERVAL_MS);
+        return;
       }
-      if (stoppedRef.current) return
+      if (stoppedRef.current) return;
 
       // Token handling lives in utils/wsAuth so pos-web and kds-web stay in lockstep — see
       // that file for why the token is still on the URL by default and what cloud-api's
       // KdsGateway must change before VITE_WS_AUTH_MODE=message can be turned on.
-      const token = localStorage.getItem('auth_token')
-      const ws = new WebSocket(buildWsUrl(config.ws.url, token))
-      wsRef.current = ws
+      const token = localStorage.getItem('auth_token');
+      const ws = new WebSocket(buildWsUrl(config.ws.url, token));
+      wsRef.current = ws;
 
       ws.onopen = () => {
         // Auth frame first, before any subscription.
-        if (token) ws.send(buildAuthMessage(token))
-        ws.send(JSON.stringify({ type: 'order-ready:subscribe', payload: { locationId } }))
-      }
+        if (token) ws.send(buildAuthMessage(token));
+        ws.send(JSON.stringify({ type: 'order-ready:subscribe', payload: { locationId } }));
+      };
 
       ws.onmessage = (event) => {
         try {
-          const msg = JSON.parse(event.data as string) as { type?: string; payload?: unknown }
-          if (msg.type !== 'order:ready') return
-          const payload = (msg.payload ?? {}) as Partial<OrderReadyPayload>
-          const where = payload.tableDisplayName ? `${payload.tableDisplayName} — ` : ''
-          addToast(`${where}Porudžbina #${payload.orderNumber ?? ''} spremna za preuzimanje`)
+          const msg = JSON.parse(event.data as string) as { type?: string; payload?: unknown };
+          if (msg.type !== 'order:ready') return;
+          const payload = (msg.payload ?? {}) as Partial<OrderReadyPayload>;
+          const where = payload.tableDisplayName ? `${payload.tableDisplayName} — ` : '';
+          addToast(`${where}Porudžbina #${payload.orderNumber ?? ''} spremna za preuzimanje`);
         } catch {
           /* malformed message — ignore */
         }
-      }
+      };
 
       ws.onclose = () => {
-        wsRef.current = null
+        wsRef.current = null;
         if (!stoppedRef.current) {
-          timerRef.current = setTimeout(connect, RECONNECT_INTERVAL_MS)
+          timerRef.current = setTimeout(connect, RECONNECT_INTERVAL_MS);
         }
-      }
+      };
 
       ws.onerror = () => {
-        ws.close()
-      }
+        ws.close();
+      };
     }
 
-    void connect()
+    void connect();
 
     return () => {
-      stoppedRef.current = true
+      stoppedRef.current = true;
       if (timerRef.current) {
-        clearTimeout(timerRef.current)
-        timerRef.current = null
+        clearTimeout(timerRef.current);
+        timerRef.current = null;
       }
-      wsRef.current?.close()
-      wsRef.current = null
-    }
-  }, [isAuthenticated, resolveLocationId, addToast])
+      wsRef.current?.close();
+      wsRef.current = null;
+    };
+  }, [isAuthenticated, resolveLocationId, addToast]);
 }

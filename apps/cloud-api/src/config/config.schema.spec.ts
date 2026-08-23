@@ -33,7 +33,7 @@ describe('parseConfig — CORS origin parsing', () => {
     const config = parseConfig(
       baseEnv({
         CORS_ORIGINS: 'https://admin.example.com,https://pos.example.com,https://kds.example.com',
-      }),
+      })
     );
     expect(config.corsOrigins).toEqual([
       'https://admin.example.com',
@@ -44,7 +44,7 @@ describe('parseConfig — CORS origin parsing', () => {
 
   it('trims whitespace around comma-separated origins', () => {
     const config = parseConfig(
-      baseEnv({ CORS_ORIGINS: ' https://admin.example.com , https://pos.example.com ' }),
+      baseEnv({ CORS_ORIGINS: ' https://admin.example.com , https://pos.example.com ' })
     );
     expect(config.corsOrigins).toEqual(['https://admin.example.com', 'https://pos.example.com']);
   });

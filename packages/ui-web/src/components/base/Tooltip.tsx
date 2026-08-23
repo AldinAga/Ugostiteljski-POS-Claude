@@ -1,11 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { classNames } from '../../utils/classNames';
 
-export type TooltipPlacement =
-  | 'top'
-  | 'bottom'
-  | 'left'
-  | 'right';
+export type TooltipPlacement = 'top' | 'bottom' | 'left' | 'right';
 
 export interface TooltipProps {
   content: React.ReactNode;
@@ -76,10 +72,7 @@ export function Tooltip({
       {visible && (
         <div
           role="tooltip"
-          className={classNames(
-            'pointer-events-none absolute z-50',
-            placementStyles[placement]
-          )}
+          className={classNames('pointer-events-none absolute z-50', placementStyles[placement])}
         >
           <div className="relative whitespace-nowrap rounded-md bg-[var(--color-text)] px-2 py-1 text-xs text-[var(--color-background)] shadow-lg">
             {content}

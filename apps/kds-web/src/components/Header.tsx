@@ -1,7 +1,7 @@
-import { Link, useNavigate } from "react-router-dom";
-import { useAuth } from "./AuthProvider";
-import { useKDSStore } from "@/stores/kdsStore";
-import styles from "./Header.module.css";
+import { Link, useNavigate } from 'react-router-dom';
+import { useAuth } from './AuthProvider';
+import { useKDSStore } from '@/stores/kdsStore';
+import styles from './Header.module.css';
 
 export function Header() {
   const { logout } = useAuth();
@@ -11,7 +11,7 @@ export function Header() {
 
   const handleLogout = async (): Promise<void> => {
     await logout();
-    navigate("/login");
+    navigate('/login');
   };
 
   return (
@@ -20,18 +20,12 @@ export function Header() {
         <Link to="/dashboard" className={styles.logo}>
           KDS
         </Link>
-        <span className={styles.stationName}>
-          {stationName ? stationName : "Kitchen Display"}
-        </span>
+        <span className={styles.stationName}>{stationName ? stationName : 'Kitchen Display'}</span>
       </div>
 
       <div className={styles.center}>
-        <span
-          className={`${styles.conn} ${
-            isConnected ? styles.connOn : styles.connOff
-          }`}
-        >
-          {isConnected ? "Uživo" : "Oflajn"}
+        <span className={`${styles.conn} ${isConnected ? styles.connOn : styles.connOff}`}>
+          {isConnected ? 'Uživo' : 'Oflajn'}
         </span>
       </div>
 

@@ -30,7 +30,11 @@ export class ApiClientError extends Error {
     this.correlationId = options?.correlationId;
   }
 
-  static fromResponse(body: ApiErrorBody, statusCode: number, correlationId?: string): ApiClientError {
+  static fromResponse(
+    body: ApiErrorBody,
+    statusCode: number,
+    correlationId?: string
+  ): ApiClientError {
     return new ApiClientError(body.message ?? 'API request failed', {
       statusCode,
       code: body.code,

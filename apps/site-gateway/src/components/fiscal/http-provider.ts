@@ -37,7 +37,7 @@ export class HttpFiscalizationProvider implements FiscalizationProvider {
 
   async issueInvoice(
     profile: FiscalProfileRow,
-    request: FiscalInvoiceRequest,
+    request: FiscalInvoiceRequest
   ): Promise<FiscalInvoiceResult> {
     // The real API key is never stored in the business DB (Phase 5 spec §49-51) --
     // fiscal_profiles.api_key_ref only holds the NAME of an environment variable; the raw
@@ -48,7 +48,7 @@ export class HttpFiscalizationProvider implements FiscalizationProvider {
       throw new FiscalProviderError(
         'Fiscal profile is missing base_url, or api_key_ref does not resolve to a set environment variable, for the http provider',
         false,
-        'PROFILE_INCOMPLETE',
+        'PROFILE_INCOMPLETE'
       );
     }
 
@@ -91,14 +91,20 @@ export class HttpFiscalizationProvider implements FiscalizationProvider {
     } catch (error) {
       // Network failure / timeout / connection refused (e.g. ESIR agent not running) --
       // always safe to retry with the same requestId.
-      const message = error instanceof Error ? error.message : 'Unknown fiscal provider network error';
+      const message =
+        error instanceof Error ? error.message : 'Unknown fiscal provider network error';
       throw new FiscalProviderError(message, true, 'NETWORK_ERROR');
     } finally {
       clearTimeout(timeout);
     }
 
     if (response.status === 204) {
-      throw new FiscalProviderError('PFR returned 204 No Content for invoice issuance', true, 'EMPTY_RESPONSE', 204);
+      throw new FiscalProviderError(
+        'PFR returned 204 No Content for invoice issuance',
+        true,
+        'EMPTY_RESPONSE',
+        204
+      );
     }
 
     let payload: any;
@@ -109,7 +115,7 @@ export class HttpFiscalizationProvider implements FiscalizationProvider {
         'PFR response was not valid JSON',
         response.status >= 500,
         'INVALID_RESPONSE_BODY',
-        response.status,
+        response.status
       );
     }
 
@@ -118,8 +124,15 @@ export class HttpFiscalizationProvider implements FiscalizationProvider {
       // 5xx (element/backend failure) is retryable.
       const retryable = response.status >= 500;
       const message =
-        typeof payload?.messages === 'string' ? payload.messages : `PFR returned HTTP ${response.status}`;
-      throw new FiscalProviderError(message, retryable, payload?.errorCode ?? String(response.status), response.status);
+        typeof payload?.messages === 'string'
+          ? payload.messages
+          : `PFR returned HTTP ${response.status}`;
+      throw new FiscalProviderError(
+        message,
+        retryable,
+        payload?.errorCode ?? String(response.status),
+        response.status
+      );
     }
 
     const taxItems: FiscalTaxItem[] = Array.isArray(payload.taxItems)

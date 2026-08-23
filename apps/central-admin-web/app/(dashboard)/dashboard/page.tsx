@@ -1,20 +1,51 @@
 'use client';
 
-import { useHealthSummary, useTenants, useEntitlements, useDevices, useNotifications, useSupportTickets } from '@/hooks/useApi';
+import {
+  useHealthSummary,
+  useTenants,
+  useEntitlements,
+  useDevices,
+  useNotifications,
+  useSupportTickets,
+} from '@/hooks/useApi';
 import { formatDateTime, formatRelative } from '@/lib/format';
 import { fleetStatusClass } from '@/lib/status-styles';
 import { cn } from '@/lib/utils';
 
 const STATUS_BADGES = {
-  ACTIVE: { label: 'Aktivno', class: 'bg-green-100 text-green-800 dark:bg-green-900/40 dark:text-green-300' },
-  TRIAL: { label: 'Probno', class: 'bg-blue-100 text-blue-800 dark:bg-blue-900/40 dark:text-blue-300' },
-  PAST_DUE: { label: 'Dospeje', class: 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300' },
-  SUSPENDED: { label: 'Suspendirano', class: 'bg-orange-100 text-orange-800 dark:bg-orange-900/40 dark:text-orange-300' },
-  EXPIRED: { label: 'Isteklo', class: 'bg-red-100 text-red-800 dark:bg-red-900/40 dark:text-red-300' },
-  CANCELLED: { label: 'Otkazano', class: 'bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-300' },
+  ACTIVE: {
+    label: 'Aktivno',
+    class: 'bg-green-100 text-green-800 dark:bg-green-900/40 dark:text-green-300',
+  },
+  TRIAL: {
+    label: 'Probno',
+    class: 'bg-blue-100 text-blue-800 dark:bg-blue-900/40 dark:text-blue-300',
+  },
+  PAST_DUE: {
+    label: 'Dospeje',
+    class: 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300',
+  },
+  SUSPENDED: {
+    label: 'Suspendirano',
+    class: 'bg-orange-100 text-orange-800 dark:bg-orange-900/40 dark:text-orange-300',
+  },
+  EXPIRED: {
+    label: 'Isteklo',
+    class: 'bg-red-100 text-red-800 dark:bg-red-900/40 dark:text-red-300',
+  },
+  CANCELLED: {
+    label: 'Otkazano',
+    class: 'bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-300',
+  },
 } as const;
 
-function StatCard({ title, value, trend, icon, color = 'primary' }: {
+function StatCard({
+  title,
+  value,
+  trend,
+  icon,
+  color = 'primary',
+}: {
   title: string;
   value: string | number;
   trend?: string;
@@ -34,9 +65,7 @@ function StatCard({ title, value, trend, icon, color = 'primary' }: {
         <div>
           <p className="text-sm text-gray-500 dark:text-gray-400 mb-1">{title}</p>
           <p className="text-2xl font-bold text-gray-900 dark:text-white">{value}</p>
-          {trend && (
-            <p className="text-xs text-green-600 dark:text-green-400 mt-1">{trend}</p>
-          )}
+          {trend && <p className="text-xs text-green-600 dark:text-green-400 mt-1">{trend}</p>}
         </div>
         <div className={cn('w-12 h-12 rounded-lg flex items-center justify-center', colors[color])}>
           <span className="text-xl">{icon}</span>
@@ -47,8 +76,17 @@ function StatCard({ title, value, trend, icon, color = 'primary' }: {
 }
 
 function StatusBadge({ status }: { status: string }) {
-  const cfg = STATUS_BADGES[status as keyof typeof STATUS_BADGES] || { label: status, class: 'bg-gray-100 text-gray-700' };
-  return <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${cfg.class}`}>{cfg.label}</span>;
+  const cfg = STATUS_BADGES[status as keyof typeof STATUS_BADGES] || {
+    label: status,
+    class: 'bg-gray-100 text-gray-700',
+  };
+  return (
+    <span
+      className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${cfg.class}`}
+    >
+      {cfg.label}
+    </span>
+  );
 }
 
 export default function DashboardPage() {
@@ -67,9 +105,13 @@ export default function DashboardPage() {
     );
   }
 
-  const expiringSubs = tenants?.data?.filter(t => t.subscriptionStatus === 'PAST_DUE' || t.subscriptionStatus === 'TRIAL').length ?? 0;
-  const onlineGateways = devices?.data?.filter(d => d.type === 'GATEWAY' && d.status === 'ONLINE').length ?? 0;
-  const totalGateways = devices?.data?.filter(d => d.type === 'GATEWAY').length ?? 0;
+  const expiringSubs =
+    tenants?.data?.filter(
+      (t) => t.subscriptionStatus === 'PAST_DUE' || t.subscriptionStatus === 'TRIAL'
+    ).length ?? 0;
+  const onlineGateways =
+    devices?.data?.filter((d) => d.type === 'GATEWAY' && d.status === 'ONLINE').length ?? 0;
+  const totalGateways = devices?.data?.filter((d) => d.type === 'GATEWAY').length ?? 0;
   const offlineGateways = totalGateways - onlineGateways;
 
   return (
@@ -105,7 +147,11 @@ export default function DashboardPage() {
         <StatCard
           title="Upozorenja flote"
           value={health?.criticalFleetWarnings ?? 0}
-          trend={health?.entitlementSyncFailures ? `${health.entitlementSyncFailures} sync grešaka` : 'OK'}
+          trend={
+            health?.entitlementSyncFailures
+              ? `${health.entitlementSyncFailures} sync grešaka`
+              : 'OK'
+          }
           icon="⚠️"
           color={health && health.criticalFleetWarnings > 0 ? 'red' : 'green'}
         />
@@ -116,8 +162,12 @@ export default function DashboardPage() {
         {/* Recent tenants */}
         <div className="bg-white dark:bg-gray-800 rounded-lg shadow">
           <div className="p-4 border-b border-gray-200 dark:border-gray-700 flex items-center justify-between">
-            <h2 className="text-lg font-semibold text-gray-900 dark:text-white">Nedavno dodani tenanti</h2>
-            <a href="/dashboard/tenants" className="text-sm text-primary-600 hover:underline">Svi →</a>
+            <h2 className="text-lg font-semibold text-gray-900 dark:text-white">
+              Nedavno dodani tenanti
+            </h2>
+            <a href="/dashboard/tenants" className="text-sm text-primary-600 hover:underline">
+              Svi →
+            </a>
           </div>
           <div className="overflow-x-auto">
             <table className="w-full">
@@ -137,8 +187,12 @@ export default function DashboardPage() {
                       <p className="text-xs text-gray-500 dark:text-gray-400">{t.slug}</p>
                     </td>
                     <td className="p-4 text-sm text-gray-600 dark:text-gray-300">{t.planName}</td>
-                    <td className="p-4"><StatusBadge status={t.subscriptionStatus} /></td>
-                    <td className="p-4 text-sm text-gray-600 dark:text-gray-300">{t.validUntil ? formatDateTime(t.validUntil) : '—'}</td>
+                    <td className="p-4">
+                      <StatusBadge status={t.subscriptionStatus} />
+                    </td>
+                    <td className="p-4 text-sm text-gray-600 dark:text-gray-300">
+                      {t.validUntil ? formatDateTime(t.validUntil) : '—'}
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -149,16 +203,24 @@ export default function DashboardPage() {
         {/* Active alerts */}
         <div className="bg-white dark:bg-gray-800 rounded-lg shadow">
           <div className="p-4 border-b border-gray-200 dark:border-gray-700 flex items-center justify-between">
-            <h2 className="text-lg font-semibold text-gray-900 dark:text-white">Aktivna upozorenja</h2>
-            <a href="/dashboard/health" className="text-sm text-primary-600 hover:underline">Detalji →</a>
+            <h2 className="text-lg font-semibold text-gray-900 dark:text-white">
+              Aktivna upozorenja
+            </h2>
+            <a href="/dashboard/health" className="text-sm text-primary-600 hover:underline">
+              Detalji →
+            </a>
           </div>
           <div className="p-4 space-y-3">
             {health && health.criticalFleetWarnings > 0 && (
               <div className="flex items-start gap-3 p-3 bg-red-50 dark:bg-red-900/20 rounded-lg">
                 <span className="text-xl">⚠️</span>
                 <div>
-                  <p className="font-medium text-red-800 dark:text-red-200">Kritična upozorenja flote</p>
-                  <p className="text-sm text-red-700 dark:text-red-300">{health.criticalFleetWarnings} uređaja zahtijeva pažnju</p>
+                  <p className="font-medium text-red-800 dark:text-red-200">
+                    Kritična upozorenja flote
+                  </p>
+                  <p className="text-sm text-red-700 dark:text-red-300">
+                    {health.criticalFleetWarnings} uređaja zahtijeva pažnju
+                  </p>
                 </div>
               </div>
             )}
@@ -166,8 +228,12 @@ export default function DashboardPage() {
               <div className="flex items-start gap-3 p-3 bg-amber-50 dark:bg-amber-900/20 rounded-lg">
                 <span className="text-xl">🔄</span>
                 <div>
-                  <p className="font-medium text-amber-800 dark:text-amber-200">Entitlement sinkronizacija</p>
-                  <p className="text-sm text-amber-700 dark:text-amber-300">{health.entitlementSyncFailures} tenant-a ne ACK-ira snapshot</p>
+                  <p className="font-medium text-amber-800 dark:text-amber-200">
+                    Entitlement sinkronizacija
+                  </p>
+                  <p className="text-sm text-amber-700 dark:text-amber-300">
+                    {health.entitlementSyncFailures} tenant-a ne ACK-ira snapshot
+                  </p>
                 </div>
               </div>
             )}
@@ -175,12 +241,21 @@ export default function DashboardPage() {
               <div className="flex items-start gap-3 p-3 bg-blue-50 dark:bg-blue-900/20 rounded-lg">
                 <span className="text-xl">🎧</span>
                 <div>
-                  <p className="font-medium text-blue-800 dark:text-blue-200">Otvorena support tiketa</p>
-                  <p className="text-sm text-blue-700 dark:text-blue-300">{tickets.data.filter(t => t.status === 'open' || t.status === 'in_progress').length} aktivnih</p>
+                  <p className="font-medium text-blue-800 dark:text-blue-200">
+                    Otvorena support tiketa
+                  </p>
+                  <p className="text-sm text-blue-700 dark:text-blue-300">
+                    {
+                      tickets.data.filter((t) => t.status === 'open' || t.status === 'in_progress')
+                        .length
+                    }{' '}
+                    aktivnih
+                  </p>
                 </div>
               </div>
             )}
-            {(!health || (health.criticalFleetWarnings === 0 && health.entitlementSyncFailures === 0)) &&
+            {(!health ||
+              (health.criticalFleetWarnings === 0 && health.entitlementSyncFailures === 0)) &&
               (!tickets || !tickets.data || tickets.data.length === 0) && (
                 <div className="text-center py-8 text-gray-500 dark:text-gray-400">
                   <span className="text-3xl">✅</span>
@@ -194,8 +269,12 @@ export default function DashboardPage() {
       {/* Fleet snapshot */}
       <div className="bg-white dark:bg-gray-800 rounded-lg shadow">
         <div className="p-4 border-b border-gray-200 dark:border-gray-700 flex items-center justify-between">
-          <h2 className="text-lg font-semibold text-gray-900 dark:text-white">Brzi pregled flote</h2>
-          <a href="/dashboard/devices" className="text-sm text-primary-600 hover:underline">Svi uređaji →</a>
+          <h2 className="text-lg font-semibold text-gray-900 dark:text-white">
+            Brzi pregled flote
+          </h2>
+          <a href="/dashboard/devices" className="text-sm text-primary-600 hover:underline">
+            Svi uređaji →
+          </a>
         </div>
         <div className="overflow-x-auto">
           <table className="w-full">
@@ -212,14 +291,23 @@ export default function DashboardPage() {
             <tbody className="divide-y divide-gray-200 dark:divide-gray-700">
               {devices?.data?.slice(0, 10).map((d) => (
                 <tr key={d.id} className="hover:bg-gray-50 dark:hover:bg-gray-700/50">
-                  <td className="p-4 font-mono text-sm text-gray-900 dark:text-white">{d.displayName}</td>
+                  <td className="p-4 font-mono text-sm text-gray-900 dark:text-white">
+                    {d.displayName}
+                  </td>
                   <td className="p-4 text-sm text-gray-600 dark:text-gray-300">
                     {d.tenantName} {d.locationName && `· ${d.locationName}`}
                   </td>
                   <td className="p-4 text-sm text-gray-600 dark:text-gray-300">{d.type}</td>
-                  <td className="p-4 text-sm text-gray-600 dark:text-gray-300">{d.appVersion ?? '—'}</td>
+                  <td className="p-4 text-sm text-gray-600 dark:text-gray-300">
+                    {d.appVersion ?? '—'}
+                  </td>
                   <td className="p-4">
-                    <span className={cn('inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium', fleetStatusClass(d.status))}>
+                    <span
+                      className={cn(
+                        'inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium',
+                        fleetStatusClass(d.status)
+                      )}
+                    >
                       {d.status}
                     </span>
                   </td>

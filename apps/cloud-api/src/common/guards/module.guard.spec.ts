@@ -4,7 +4,10 @@ import { ModuleGuard } from './module.guard';
 import { MODULE_KEY } from './module.decorator';
 import { SKIP_AUTH_KEY } from './jwt-auth.decorator';
 
-function makeContext(request: any, metadata: Record<string, unknown>): { context: ExecutionContext; reflector: Reflector } {
+function makeContext(
+  request: any,
+  metadata: Record<string, unknown>
+): { context: ExecutionContext; reflector: Reflector } {
   const reflector = new Reflector();
   jest.spyOn(reflector, 'getAllAndOverride').mockImplementation((key: string) => metadata[key]);
 
@@ -55,7 +58,7 @@ describe('ModuleGuard', () => {
   it('allows through when @SkipAuth() is set, even without a snapshot', async () => {
     const { context, reflector } = makeContext(
       {},
-      { [MODULE_KEY]: 'catalog', [SKIP_AUTH_KEY]: true },
+      { [MODULE_KEY]: 'catalog', [SKIP_AUTH_KEY]: true }
     );
     const guard = new ModuleGuard(reflector, NO_OP_DB);
     await expect(guard.canActivate(context)).resolves.toBe(true);
@@ -142,18 +145,28 @@ describe('ModuleGuard', () => {
 
     it('blocks a plan-entitled module that a central admin has forced off (central-tenant-override)', async () => {
       const db = makeDb({
-        tenantModuleSettings: [{ moduleKey: 'tenancy', setByActorType: 'central_admin', enabled: false }],
+        tenantModuleSettings: [
+          { moduleKey: 'tenancy', setByActorType: 'central_admin', enabled: false },
+        ],
       });
-      const { context, reflector } = makeContext(entitledTenancyRequest(), { [MODULE_KEY]: 'tenancy' });
+      const { context, reflector } = makeContext(entitledTenancyRequest(), {
+        [MODULE_KEY]: 'tenancy',
+      });
       const guard = new ModuleGuard(reflector, db);
-      await expect(guard.canActivate(context)).rejects.toThrow(/disabled for this tenant by central override/);
+      await expect(guard.canActivate(context)).rejects.toThrow(
+        /disabled for this tenant by central override/
+      );
     });
 
     it('blocks a plan-entitled module the tenant admin voluntarily disabled (local-tenant-disable)', async () => {
       const db = makeDb({
-        tenantModuleSettings: [{ moduleKey: 'tenancy', setByActorType: 'tenant_admin', enabled: false }],
+        tenantModuleSettings: [
+          { moduleKey: 'tenancy', setByActorType: 'tenant_admin', enabled: false },
+        ],
       });
-      const { context, reflector } = makeContext(entitledTenancyRequest(), { [MODULE_KEY]: 'tenancy' });
+      const { context, reflector } = makeContext(entitledTenancyRequest(), {
+        [MODULE_KEY]: 'tenancy',
+      });
       const guard = new ModuleGuard(reflector, db);
       await expect(guard.canActivate(context)).rejects.toThrow(/is disabled for this tenant/);
     });
@@ -164,13 +177,19 @@ describe('ModuleGuard', () => {
       // simulates that pre-filtered result set for the blocked location.
       const db = makeDb({
         tenantModuleSettings: [],
-        locationModuleSettings: [{ moduleKey: 'tenancy', locationId: 'loc-no-kitchen', enabled: false }],
+        locationModuleSettings: [
+          { moduleKey: 'tenancy', locationId: 'loc-no-kitchen', enabled: false },
+        ],
       });
 
       const blockedRequest = entitledTenancyRequest({ locationId: 'loc-no-kitchen' });
-      const { context: blockedCtx, reflector: blockedReflector } = makeContext(blockedRequest, { [MODULE_KEY]: 'tenancy' });
+      const { context: blockedCtx, reflector: blockedReflector } = makeContext(blockedRequest, {
+        [MODULE_KEY]: 'tenancy',
+      });
       const guardBlocked = new ModuleGuard(blockedReflector, db);
-      await expect(guardBlocked.canActivate(blockedCtx)).rejects.toThrow(/disabled for this location/);
+      await expect(guardBlocked.canActivate(blockedCtx)).rejects.toThrow(
+        /disabled for this location/
+      );
     });
 
     it('allows through at a different location than the one that was location-disabled', async () => {
@@ -179,7 +198,9 @@ describe('ModuleGuard', () => {
       const db = makeDb({ tenantModuleSettings: [], locationModuleSettings: [] });
 
       const allowedRequest = entitledTenancyRequest({ locationId: 'loc-with-kitchen' });
-      const { context: allowedCtx, reflector: allowedReflector } = makeContext(allowedRequest, { [MODULE_KEY]: 'tenancy' });
+      const { context: allowedCtx, reflector: allowedReflector } = makeContext(allowedRequest, {
+        [MODULE_KEY]: 'tenancy',
+      });
       const guardAllowed = new ModuleGuard(allowedReflector, db);
       await expect(guardAllowed.canActivate(allowedCtx)).resolves.toBe(true);
     });
@@ -191,14 +212,20 @@ describe('ModuleGuard', () => {
           { moduleKey: 'tenancy', setByActorType: 'tenant_admin', enabled: true },
         ],
       });
-      const { context, reflector } = makeContext(entitledTenancyRequest(), { [MODULE_KEY]: 'tenancy' });
+      const { context, reflector } = makeContext(entitledTenancyRequest(), {
+        [MODULE_KEY]: 'tenancy',
+      });
       const guard = new ModuleGuard(reflector, db);
-      await expect(guard.canActivate(context)).rejects.toThrow(/disabled for this tenant by central override/);
+      await expect(guard.canActivate(context)).rejects.toThrow(
+        /disabled for this tenant by central override/
+      );
     });
 
     it('allows through when no override/disable rows exist for the tenant', async () => {
       const db = makeDb({ tenantModuleSettings: [], locationModuleSettings: [] });
-      const { context, reflector } = makeContext(entitledTenancyRequest(), { [MODULE_KEY]: 'tenancy' });
+      const { context, reflector } = makeContext(entitledTenancyRequest(), {
+        [MODULE_KEY]: 'tenancy',
+      });
       const guard = new ModuleGuard(reflector, db);
       await expect(guard.canActivate(context)).resolves.toBe(true);
     });

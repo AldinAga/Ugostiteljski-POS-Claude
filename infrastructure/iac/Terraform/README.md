@@ -5,14 +5,14 @@ container runtime on managed compute (ECS / containers / VM + Docker).
 
 ## Stack provisioned
 
-| Concern        | Resource                                  |
-| -------------- | ----------------------------------------- |
-| Networking     | VPC, subnets, security groups             |
-| Load balancer  | Application LB + target groups + routing  |
-| PostgreSQL 16  | Aurora PostgreSQL (managed, encrypted)    |
-| Redis 7        | ElastiCache (managed, encrypted, authed)  |
-| Object storage | S3 buckets (app data + backups, versioned)|
-| Secrets        | SSM Parameter Store (SecureString)        |
+| Concern        | Resource                                   |
+| -------------- | ------------------------------------------ |
+| Networking     | VPC, subnets, security groups              |
+| Load balancer  | Application LB + target groups + routing   |
+| PostgreSQL 16  | Aurora PostgreSQL (managed, encrypted)     |
+| Redis 7        | ElastiCache (managed, encrypted, authed)   |
+| Object storage | S3 buckets (app data + backups, versioned) |
+| Secrets        | SSM Parameter Store (SecureString)         |
 
 ## Layout
 

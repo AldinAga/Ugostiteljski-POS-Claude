@@ -124,10 +124,7 @@ export class AuditService {
       .select()
       .from(schema.auditLogs)
       .where(
-        and(
-          eq(schema.auditLogs.actorType, actorType as any),
-          eq(schema.auditLogs.actorId, actorId)
-        )
+        and(eq(schema.auditLogs.actorType, actorType as any), eq(schema.auditLogs.actorId, actorId))
       )
       .orderBy(desc(schema.auditLogs.createdAt))
       .limit(limit);

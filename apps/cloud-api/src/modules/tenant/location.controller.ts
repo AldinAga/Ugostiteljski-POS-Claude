@@ -1,4 +1,15 @@
-import { Controller, Get, Post, Put, Delete, Param, Body, Query, HttpCode, HttpStatus } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  Post,
+  Put,
+  Delete,
+  Param,
+  Body,
+  Query,
+  HttpCode,
+  HttpStatus,
+} from '@nestjs/common';
 import { LocationService } from './location.service';
 import { ApiTags, ApiOperation, ApiResponse } from '@nestjs/swagger';
 import { CreateLocationDto, UpdateLocationDto } from './tenant.dto';
@@ -40,10 +51,7 @@ export class LocationController {
   @RequirePermission('settings.manage')
   @ApiOperation({ summary: 'Update location' })
   @ApiResponse({ status: 200, description: 'Location updated successfully' })
-  async update(
-    @Param('id') id: string,
-    @Body() data: UpdateLocationDto
-  ) {
+  async update(@Param('id') id: string, @Body() data: UpdateLocationDto) {
     return this.locationService.update(id, data);
   }
 

@@ -222,29 +222,29 @@ ON receive (HTTP POST /sync/inbox from Cloud):
     - revision > last_cloud_revision (out-of-order check)
     - valid_until (za entitlement)
     - schema_version supported
-  
+
   IF validation fails:
     RETURN 4xx (ne ACK, cloud retry)
-  
+
   BEGIN TRANSACTION (SQLite)
     INSERT INTO gateway_inbox (revision, event_type, tenant_id, location_id, payload, received_at)
     APPLY_PAYLOAD(event_type, payload)  -- atomic local apply
     UPDATE sync_state SET last_cloud_revision = revision
   COMMIT
-  
+
   RETURN 200 ACK
 ```
 
 ### 3.6 Specifični payload tipovi
 
-| event_type | payload | Napomena |
-|---|---|---|
+| event_type            | payload                                                          | Napomena                                          |
+| --------------------- | ---------------------------------------------------------------- | ------------------------------------------------- |
 | `entitlement_updated` | Signed entitlement snapshot (vidi `entitlement-architecture.md`) | Kriptografski potpisan, revision unutar payload-a |
-| `module_policy` | `{ module_key, enabled, config }` | ModuleAccessResolver policy |
-| `device_revoked` | `{ device_id, reason }` | Gateway markira device kao revoked |
-| `config_update` | `{ config_key, value, revision }` | Feature flags, safe config |
-| `catalog_update` | `{ products: [...], prices: [...], recipes: [...] }` | Delta ili full snapshot (po revision) |
-| `price_list_update` | `{ price_list_id, items: [...] }` | |
+| `module_policy`       | `{ module_key, enabled, config }`                                | ModuleAccessResolver policy                       |
+| `device_revoked`      | `{ device_id, reason }`                                          | Gateway markira device kao revoked                |
+| `config_update`       | `{ config_key, value, revision }`                                | Feature flags, safe config                        |
+| `catalog_update`      | `{ products: [...], prices: [...], recipes: [...] }`             | Delta ili full snapshot (po revision)             |
+| `price_list_update`   | `{ price_list_id, items: [...] }`                                |                                                   |
 
 ---
 

@@ -17,43 +17,43 @@
 
 ## 2. Data Ownership Matrix
 
-| Domena / Entitet | Authoritative Owner | Sync pravilo | Napomena |
-|---|---|---|---|
-| **Orders / Order Items** | **Gateway (Location)** | Gateway → Cloud (append-only) | Lokalni POS radi offline; cloud ne sme prepisivati order stanje |
-| **Order Status History** | **Gateway** | Gateway → Cloud | Lifecycle statusi |
-| **Production Tickets / KDS State** | **Gateway (Location)** | Gateway → Cloud (read-only projekcija) | Realtime je delta transport; cloud vidi projekciju |
-| **Payments / Cash Movements** | **Gateway (Location)** | Gateway → Cloud (append-only) | Idempotentnost kritična; cloud ne kreira payment |
-| **Cash Sessions** | **Gateway (Location)** | Gateway → Cloud | Otvaranje/zatvaranje smene lokalno |
-| **Discounts / Voids / Refunds** | **Gateway (Location)** | Gateway → Cloud | Sa audit razlogom |
-| **Stock Movements (Ledger)** | **Gateway (Location)** | Gateway → Cloud (append-only) | Stock ledger je lokalni; cloud agregira |
-| **Stock Reservations** | **Gateway (Location)** | Gateway → Cloud (eventual) | Lokalna rezervacija pri slanju u pripremu |
-| **Stock Balances** | **Gateway (Location)** | Gateway → Cloud (snapshot / projekcija) | Cache/projekcija, ne source-of-truth |
-| **Stocktakes / Inventory Corrections** | **Gateway (Location)** | Gateway → Cloud | Inventura je lokalna operacija |
-| **Waste Records / Transfers** | **Gateway (Location)** | Gateway → Cloud | |
-| **Procurement (PO / Goods Receipt)** | **Gateway (Location)** | Gateway → Cloud | Prijem robe povećava lager lokalno |
-| **Fiscal Documents / Attempts** | **Gateway (Location)** | Gateway → Cloud | Fiskalizacija je lokalna kada je odobreno rešenje; cloud vidi rezultat |
-| **Fiscal Profiles** | **Cloud (Central)** | Cloud → Gateway (revision sync) | Konfiguracija profila ide centralno |
-| **Internal Receipts / Print Jobs** | **Gateway (Location)** | Gateway → Cloud (audit / reporting) | Print queue je isključivo lokalna |
-| **Recipes / Normativi** | **Cloud (Central)** | Cloud → Gateway (revision sync) | Verzionisane recepture; istorijska kalkulacija se čuva |
-| **Products / Categories / Modifiers** | **Cloud (Central)** | Cloud → Gateway (revision sync) | Katalog se menja centralno; lokalni snapshot |
-| **Price Lists / Tax Profiles** | **Cloud (Central)** | Cloud → Gateway (revision sync) | Cena na stavci se snapshotuje |
-| **Units / Unit Conversions** | **Cloud (Central)** | Cloud → Gateway (revision sync) | |
-| **Warehouses** | **Cloud (Central)** | Cloud → Gateway (revision sync) | |
-| **Suppliers / Supplier Items** | **Cloud (Central)** | Cloud → Gateway (revision sync) | |
-| **Tenants / Legal Entities / Locations** | **Cloud (Central)** | Cloud → Gateway (revision sync) | Root tenancy |
-| **Users / Employees / Roles / Permissions** | **Cloud (Central)** | Cloud → Gateway (revision sync) | RBAC konfiguracija centralno |
-| **Devices** | **Cloud (Central)** | Cloud → Gateway (revision sync) | Device registry: Cloud vodi registar, Gateway ima lokalni cache |
-| **Device Identity / Pairing** | **Cloud (Central)** | Cloud → Gateway (revision sync) | Pairing kod se validira u cloud-u, identity se発行lokalno |
-| **Module Registry** | **Cloud (Central)** | Cloud → Gateway (revision sync) | Modul ključevi su contract |
-| **Entitlement Snapshots** | **Central Subscription Platform** | Cloud → Gateway (signed entitlement) | Cloud cache-ira, Gateway verifikuje potpis |
-| **Subscription Status / Billing** | **Central Subscription Platform** | Central → Cloud (webhooks) | POS sistem ne vodi billing |
-| **Module Access Resolution** | **Gateway (Local evaluation)** | Cloud → Gateway (policy rev) | ModuleAccessResolver radi lokalno sa policy-jem |
-| **SubscriptionGuard** | **Gateway + Cloud** | Cloud → Gateway (entitlement rev) | Guard radi na oba mesta |
-| **Audit Logs** | **Gateway (Local) + Cloud (Central)** | Gateway → Cloud (append) | Lokalni audit ide u cloud; cloud ima centralni audit |
-| **Notifications** | **Cloud (Central)** | Cloud → Gateway (kada relevantno) | Push/e-mail ide iz cloud-a; lokalni alerti radi u gateway-u |
-| **Analytics / Reports** | **Cloud (Central)** | Cloud ← Gateway (aggregated) | Cloud računa analitiku; ne prepisuje transakcije |
-| **Configuration / Feature Flags** | **Cloud (Central)** | Cloud → Gateway (revision sync) | |
-| **Integration Configs** | **Cloud (Central)** | Cloud → Gateway (revision sync) | |
+| Domena / Entitet                            | Authoritative Owner                   | Sync pravilo                            | Napomena                                                               |
+| ------------------------------------------- | ------------------------------------- | --------------------------------------- | ---------------------------------------------------------------------- |
+| **Orders / Order Items**                    | **Gateway (Location)**                | Gateway → Cloud (append-only)           | Lokalni POS radi offline; cloud ne sme prepisivati order stanje        |
+| **Order Status History**                    | **Gateway**                           | Gateway → Cloud                         | Lifecycle statusi                                                      |
+| **Production Tickets / KDS State**          | **Gateway (Location)**                | Gateway → Cloud (read-only projekcija)  | Realtime je delta transport; cloud vidi projekciju                     |
+| **Payments / Cash Movements**               | **Gateway (Location)**                | Gateway → Cloud (append-only)           | Idempotentnost kritična; cloud ne kreira payment                       |
+| **Cash Sessions**                           | **Gateway (Location)**                | Gateway → Cloud                         | Otvaranje/zatvaranje smene lokalno                                     |
+| **Discounts / Voids / Refunds**             | **Gateway (Location)**                | Gateway → Cloud                         | Sa audit razlogom                                                      |
+| **Stock Movements (Ledger)**                | **Gateway (Location)**                | Gateway → Cloud (append-only)           | Stock ledger je lokalni; cloud agregira                                |
+| **Stock Reservations**                      | **Gateway (Location)**                | Gateway → Cloud (eventual)              | Lokalna rezervacija pri slanju u pripremu                              |
+| **Stock Balances**                          | **Gateway (Location)**                | Gateway → Cloud (snapshot / projekcija) | Cache/projekcija, ne source-of-truth                                   |
+| **Stocktakes / Inventory Corrections**      | **Gateway (Location)**                | Gateway → Cloud                         | Inventura je lokalna operacija                                         |
+| **Waste Records / Transfers**               | **Gateway (Location)**                | Gateway → Cloud                         |                                                                        |
+| **Procurement (PO / Goods Receipt)**        | **Gateway (Location)**                | Gateway → Cloud                         | Prijem robe povećava lager lokalno                                     |
+| **Fiscal Documents / Attempts**             | **Gateway (Location)**                | Gateway → Cloud                         | Fiskalizacija je lokalna kada je odobreno rešenje; cloud vidi rezultat |
+| **Fiscal Profiles**                         | **Cloud (Central)**                   | Cloud → Gateway (revision sync)         | Konfiguracija profila ide centralno                                    |
+| **Internal Receipts / Print Jobs**          | **Gateway (Location)**                | Gateway → Cloud (audit / reporting)     | Print queue je isključivo lokalna                                      |
+| **Recipes / Normativi**                     | **Cloud (Central)**                   | Cloud → Gateway (revision sync)         | Verzionisane recepture; istorijska kalkulacija se čuva                 |
+| **Products / Categories / Modifiers**       | **Cloud (Central)**                   | Cloud → Gateway (revision sync)         | Katalog se menja centralno; lokalni snapshot                           |
+| **Price Lists / Tax Profiles**              | **Cloud (Central)**                   | Cloud → Gateway (revision sync)         | Cena na stavci se snapshotuje                                          |
+| **Units / Unit Conversions**                | **Cloud (Central)**                   | Cloud → Gateway (revision sync)         |                                                                        |
+| **Warehouses**                              | **Cloud (Central)**                   | Cloud → Gateway (revision sync)         |                                                                        |
+| **Suppliers / Supplier Items**              | **Cloud (Central)**                   | Cloud → Gateway (revision sync)         |                                                                        |
+| **Tenants / Legal Entities / Locations**    | **Cloud (Central)**                   | Cloud → Gateway (revision sync)         | Root tenancy                                                           |
+| **Users / Employees / Roles / Permissions** | **Cloud (Central)**                   | Cloud → Gateway (revision sync)         | RBAC konfiguracija centralno                                           |
+| **Devices**                                 | **Cloud (Central)**                   | Cloud → Gateway (revision sync)         | Device registry: Cloud vodi registar, Gateway ima lokalni cache        |
+| **Device Identity / Pairing**               | **Cloud (Central)**                   | Cloud → Gateway (revision sync)         | Pairing kod se validira u cloud-u, identity se発行lokalno              |
+| **Module Registry**                         | **Cloud (Central)**                   | Cloud → Gateway (revision sync)         | Modul ključevi su contract                                             |
+| **Entitlement Snapshots**                   | **Central Subscription Platform**     | Cloud → Gateway (signed entitlement)    | Cloud cache-ira, Gateway verifikuje potpis                             |
+| **Subscription Status / Billing**           | **Central Subscription Platform**     | Central → Cloud (webhooks)              | POS sistem ne vodi billing                                             |
+| **Module Access Resolution**                | **Gateway (Local evaluation)**        | Cloud → Gateway (policy rev)            | ModuleAccessResolver radi lokalno sa policy-jem                        |
+| **SubscriptionGuard**                       | **Gateway + Cloud**                   | Cloud → Gateway (entitlement rev)       | Guard radi na oba mesta                                                |
+| **Audit Logs**                              | **Gateway (Local) + Cloud (Central)** | Gateway → Cloud (append)                | Lokalni audit ide u cloud; cloud ima centralni audit                   |
+| **Notifications**                           | **Cloud (Central)**                   | Cloud → Gateway (kada relevantno)       | Push/e-mail ide iz cloud-a; lokalni alerti radi u gateway-u            |
+| **Analytics / Reports**                     | **Cloud (Central)**                   | Cloud ← Gateway (aggregated)            | Cloud računa analitiku; ne prepisuje transakcije                       |
+| **Configuration / Feature Flags**           | **Cloud (Central)**                   | Cloud → Gateway (revision sync)         |                                                                        |
+| **Integration Configs**                     | **Cloud (Central)**                   | Cloud → Gateway (revision sync)         |                                                                        |
 
 ---
 

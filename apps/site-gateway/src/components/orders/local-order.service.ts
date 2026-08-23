@@ -157,7 +157,7 @@ export class LocalOrderService {
     if (existing) {
       this.logger.info(
         { orderId: id },
-        'Local order already exists for this id (idempotent create); returning existing row',
+        'Local order already exists for this id (idempotent create); returning existing row'
       );
       return existing;
     }
@@ -188,7 +188,7 @@ export class LocalOrderService {
           `INSERT INTO local_orders (
              id, tenant_id, location_id, table_id, area_id, employee_id, type,
              guest_count, currency, note, business_date, local_sequence
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         )
         .run(
           id,
@@ -202,13 +202,13 @@ export class LocalOrderService {
           currency,
           input.note ?? null,
           businessDate,
-          localSequence,
+          localSequence
         );
 
       this.db
         .prepare(
           `INSERT INTO outbox (id, aggregate_type, aggregate_id, event_type, payload)
-           VALUES (?, 'order', ?, 'order.created.offline', ?)`,
+           VALUES (?, 'order', ?, 'order.created.offline', ?)`
         )
         .run(randomUUID(), id, JSON.stringify(outboxPayload));
     });
@@ -219,15 +219,14 @@ export class LocalOrderService {
     if (!created) throw new Error('Failed to read back local order after create');
     this.logger.info(
       { orderId: id, localSequence, locationId: input.locationId },
-      'Order created locally (pending cloud sync)',
+      'Order created locally (pending cloud sync)'
     );
     return created;
   }
 
   getById(id: string): LocalOrderRow | null {
     const row = this.db.prepare('SELECT * FROM local_orders WHERE id = ?').get(id) as
-      | LocalOrderRow
-      | undefined;
+      LocalOrderRow | undefined;
     return row ?? null;
   }
 
@@ -241,7 +240,7 @@ export class LocalOrderService {
       .prepare(
         `SELECT processed_at FROM outbox
          WHERE aggregate_type = 'order' AND aggregate_id = ?
-         ORDER BY created_at DESC LIMIT 1`,
+         ORDER BY created_at DESC LIMIT 1`
       )
       .get(id) as { processed_at: string | null } | undefined;
     return !!row?.processed_at;
@@ -270,7 +269,7 @@ export class LocalOrderService {
     if (existingItem) {
       this.logger.info(
         { orderId, itemId: id },
-        'Local order item already exists for this id (idempotent add); returning existing state',
+        'Local order item already exists for this id (idempotent add); returning existing state'
       );
       return { order, items: this.getItems(orderId) };
     }
@@ -293,7 +292,7 @@ export class LocalOrderService {
           `INSERT INTO local_order_items (
              id, local_order_id, product_id, product_name, quantity, unit_price_minor,
              line_total_minor, status, kitchen_station, employee_id
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`,
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`
         )
         .run(
           id,
@@ -304,17 +303,19 @@ export class LocalOrderService {
           input.unitPriceMinor,
           lineTotalMinor,
           input.kitchenStation ?? null,
-          input.employeeId ?? null,
+          input.employeeId ?? null
         );
 
       this.db
         .prepare(
           `INSERT INTO outbox (id, aggregate_type, aggregate_id, event_type, payload)
-           VALUES (?, 'order', ?, 'order.item_added.offline', ?)`,
+           VALUES (?, 'order', ?, 'order.item_added.offline', ?)`
         )
         .run(randomUUID(), orderId, JSON.stringify(outboxPayload));
 
-      this.db.prepare(`UPDATE local_orders SET updated_at = datetime('now') WHERE id = ?`).run(orderId);
+      this.db
+        .prepare(`UPDATE local_orders SET updated_at = datetime('now') WHERE id = ?`)
+        .run(orderId);
     });
 
     runInTransaction();
@@ -335,7 +336,10 @@ export class LocalOrderService {
    *
    * Returns `null` if `orderId` does not refer to a known local order (404 at the route).
    */
-  sendToKitchen(orderId: string, input: SendLocalOrderToKitchenInput = {}): LocalOrderWithItems | null {
+  sendToKitchen(
+    orderId: string,
+    input: SendLocalOrderToKitchenInput = {}
+  ): LocalOrderWithItems | null {
     const order = this.getById(orderId);
     if (!order) return null;
 
@@ -355,7 +359,7 @@ export class LocalOrderService {
     const runInTransaction = this.db.transaction(() => {
       const updateStmt = this.db.prepare(
         `UPDATE local_order_items SET status = 'sent', updated_at = datetime('now')
-         WHERE id = ? AND local_order_id = ?`,
+         WHERE id = ? AND local_order_id = ?`
       );
       for (const itemId of itemIds) {
         updateStmt.run(itemId, orderId);
@@ -364,18 +368,20 @@ export class LocalOrderService {
       this.db
         .prepare(
           `INSERT INTO outbox (id, aggregate_type, aggregate_id, event_type, payload)
-           VALUES (?, 'order', ?, 'order.sent_to_kitchen.offline', ?)`,
+           VALUES (?, 'order', ?, 'order.sent_to_kitchen.offline', ?)`
         )
         .run(randomUUID(), orderId, JSON.stringify(outboxPayload));
 
-      this.db.prepare(`UPDATE local_orders SET updated_at = datetime('now') WHERE id = ?`).run(orderId);
+      this.db
+        .prepare(`UPDATE local_orders SET updated_at = datetime('now') WHERE id = ?`)
+        .run(orderId);
     });
 
     runInTransaction();
 
     this.logger.info(
       { orderId, itemCount: itemIds.length },
-      'Items sent to kitchen locally (pending cloud sync)',
+      'Items sent to kitchen locally (pending cloud sync)'
     );
     return { order: this.getById(orderId)!, items: this.getItems(orderId) };
   }
@@ -407,7 +413,7 @@ export class LocalOrderService {
     if (existingPayment) {
       this.logger.info(
         { orderId, paymentId: id },
-        'Local payment already exists for this id (idempotent record); returning existing state',
+        'Local payment already exists for this id (idempotent record); returning existing state'
       );
       return { order, payment: existingPayment };
     }
@@ -436,7 +442,7 @@ export class LocalOrderService {
           `INSERT INTO local_payments (
              id, local_order_id, tenant_id, location_id, method_type, amount_minor,
              tip_minor, currency, reference, employee_id, cash_session_id
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         )
         .run(
           id,
@@ -449,17 +455,19 @@ export class LocalOrderService {
           currency,
           input.reference ?? null,
           input.employeeId ?? null,
-          input.cashSessionId ?? null,
+          input.cashSessionId ?? null
         );
 
       this.db
         .prepare(
           `INSERT INTO outbox (id, aggregate_type, aggregate_id, event_type, payload)
-           VALUES (?, 'order', ?, 'order.payment_recorded.offline', ?)`,
+           VALUES (?, 'order', ?, 'order.payment_recorded.offline', ?)`
         )
         .run(randomUUID(), orderId, JSON.stringify(outboxPayload));
 
-      this.db.prepare(`UPDATE local_orders SET updated_at = datetime('now') WHERE id = ?`).run(orderId);
+      this.db
+        .prepare(`UPDATE local_orders SET updated_at = datetime('now') WHERE id = ?`)
+        .run(orderId);
     });
 
     runInTransaction();
@@ -468,7 +476,7 @@ export class LocalOrderService {
     if (!payment) throw new Error('Failed to read back local payment after record');
     this.logger.info(
       { orderId, paymentId: id, amountMinor: input.amountMinor },
-      'Payment recorded locally (pending cloud sync)',
+      'Payment recorded locally (pending cloud sync)'
     );
     return { order: this.getById(orderId)!, payment };
   }
@@ -481,8 +489,7 @@ export class LocalOrderService {
 
   getPaymentById(id: string): LocalPaymentRow | null {
     const row = this.db.prepare('SELECT * FROM local_payments WHERE id = ?').get(id) as
-      | LocalPaymentRow
-      | undefined;
+      LocalPaymentRow | undefined;
     return row ?? null;
   }
 
@@ -494,8 +501,7 @@ export class LocalOrderService {
 
   getItemById(id: string): LocalOrderItemRow | null {
     const row = this.db.prepare('SELECT * FROM local_order_items WHERE id = ?').get(id) as
-      | LocalOrderItemRow
-      | undefined;
+      LocalOrderItemRow | undefined;
     return row ?? null;
   }
 
@@ -503,7 +509,7 @@ export class LocalOrderService {
     const row = this.db
       .prepare(
         `SELECT COALESCE(MAX(local_sequence), 0) AS max FROM local_orders
-         WHERE location_id = ? AND business_date = ?`,
+         WHERE location_id = ? AND business_date = ?`
       )
       .get(locationId, businessDate) as { max: number };
     return row.max + 1;

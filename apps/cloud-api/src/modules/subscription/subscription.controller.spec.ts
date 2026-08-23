@@ -19,13 +19,18 @@ describe('SubscriptionController (tenant isolation)', () => {
   describe('getCurrent (GET /subscriptions/tenant/:tenantId)', () => {
     it("rejects a path tenantId that does not match the caller's own request.tenantId", async () => {
       const request = { tenantId: 'tenant-A' };
-      await expect(controller.getCurrent('tenant-B', request)).rejects.toBeInstanceOf(ForbiddenException);
+      await expect(controller.getCurrent('tenant-B', request)).rejects.toBeInstanceOf(
+        ForbiddenException
+      );
       expect(subscriptionService.getCurrentForTenant).not.toHaveBeenCalled();
     });
 
     it("resolves via request.tenantId (the authenticated caller's own tenant), not the path param", async () => {
       const request = { tenantId: 'tenant-A' };
-      subscriptionService.getCurrentForTenant.mockResolvedValueOnce({ id: 'sub-1', tenantId: 'tenant-A' });
+      subscriptionService.getCurrentForTenant.mockResolvedValueOnce({
+        id: 'sub-1',
+        tenantId: 'tenant-A',
+      });
 
       const result = await controller.getCurrent('tenant-A', request);
 
@@ -35,7 +40,7 @@ describe('SubscriptionController (tenant isolation)', () => {
   });
 
   describe('findById (GET /subscriptions/:id)', () => {
-    it("404s (not 403) when the subscription belongs to a DIFFERENT tenant, to avoid confirming it exists", async () => {
+    it('404s (not 403) when the subscription belongs to a DIFFERENT tenant, to avoid confirming it exists', async () => {
       const request = { tenantId: 'tenant-A' };
       subscriptionService.findById.mockResolvedValueOnce({ id: 'sub-1', tenantId: 'tenant-OTHER' });
 

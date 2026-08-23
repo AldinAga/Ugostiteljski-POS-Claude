@@ -65,7 +65,7 @@ function makeTx(overrides: Partial<any> = {}) {
     insert: jest.fn((table: any) =>
       table === schema.orderStatusHistory || table === schema.orderItemModifiers
         ? makeInsertVoid()
-        : makeInsertReturning([orderRow]),
+        : makeInsertReturning([orderRow])
     ),
     update: jest.fn(() => ({
       set: jest.fn(() => ({
@@ -76,17 +76,15 @@ function makeTx(overrides: Partial<any> = {}) {
       })),
     })),
     select: makeSelect((table: any) =>
-      table === schema.orders
-        ? [orderRow]
-        : table === schema.orderItems
-          ? []
-          : [],
+      table === schema.orders ? [orderRow] : table === schema.orderItems ? [] : []
     ),
     query: {
       products: { findFirst: jest.fn() },
       productVariants: { findFirst: jest.fn() },
       locations: { findFirst: jest.fn().mockResolvedValue({ id: 'loc-1', tenantId: 't1' }) },
-      tables: { findFirst: jest.fn().mockResolvedValue({ id: 'table-1', area: { locationId: 'loc-1' } }) },
+      tables: {
+        findFirst: jest.fn().mockResolvedValue({ id: 'table-1', area: { locationId: 'loc-1' } }),
+      },
     },
     orderRow,
     ...overrides,
@@ -161,12 +159,16 @@ describe('OrderService', () => {
       tx.insert = jest.fn((table: any) =>
         table === schema.orders
           ? makeInsertReturning([{ ...tx.orderRow, status: 'open', orderNumber: 1 }])
-          : makeInsertVoid(),
+          : makeInsertVoid()
       );
       db = makeDb(tx);
       service = new OrderService(db);
 
-      const order = await service.create({ tenantId: 't1', locationId: 'loc-1', tableId: 'table-1' });
+      const order = await service.create({
+        tenantId: 't1',
+        locationId: 'loc-1',
+        tableId: 'table-1',
+      });
 
       expect(db.transaction).toHaveBeenCalledTimes(1);
       expect(order.status).toBe('open');
@@ -181,17 +183,20 @@ describe('OrderService', () => {
       db = makeDb(tx);
       service = new OrderService(db);
       await expect(
-        service.create({ tenantId: 't1', locationId: 'loc-outside' }),
+        service.create({ tenantId: 't1', locationId: 'loc-outside' })
       ).rejects.toBeInstanceOf(BadRequestException);
     });
 
     it('odbija sto koji ne pripada lokaciji', async () => {
       const tx = makeTx();
-      tx.query.tables.findFirst.mockResolvedValue({ id: 'table-9', area: { locationId: 'other-loc' } });
+      tx.query.tables.findFirst.mockResolvedValue({
+        id: 'table-9',
+        area: { locationId: 'other-loc' },
+      });
       db = makeDb(tx);
       service = new OrderService(db);
       await expect(
-        service.create({ tenantId: 't1', locationId: 'loc-1', tableId: 'table-9' }),
+        service.create({ tenantId: 't1', locationId: 'loc-1', tableId: 'table-9' })
       ).rejects.toBeInstanceOf(BadRequestException);
     });
 
@@ -200,7 +205,7 @@ describe('OrderService', () => {
       tx.insert = jest.fn((table: any) =>
         table === schema.orders
           ? makeInsertReturning([{ ...tx.orderRow, status: 'open', orderNumber: 1 }])
-          : makeInsertVoid(),
+          : makeInsertVoid()
       );
       db = makeDb(tx);
       let calls = 0;
@@ -221,7 +226,7 @@ describe('OrderService', () => {
     it('radi unutar transakcije, dodaje stavku i prebrojava total', async () => {
       const tx = makeTx();
       tx.insert = jest.fn((table: any) =>
-        table === schema.orderItemModifiers ? makeInsertVoid() : makeInsertReturning([]),
+        table === schema.orderItemModifiers ? makeInsertVoid() : makeInsertReturning([])
       );
       db = makeDb(tx);
       service = new OrderService(db);
@@ -243,7 +248,12 @@ describe('OrderService', () => {
       service = new OrderService(db);
 
       await expect(
-        service.addItem('order-1', { productId: 'p-outside', productName: 'X', quantity: 1, unitPriceMinor: 100 }),
+        service.addItem('order-1', {
+          productId: 'p-outside',
+          productName: 'X',
+          quantity: 1,
+          unitPriceMinor: 100,
+        })
       ).rejects.toBeInstanceOf(BadRequestException);
     });
 
@@ -255,7 +265,12 @@ describe('OrderService', () => {
       service = new OrderService(db);
 
       await expect(
-        service.addItem('order-1', { productName: 'X', quantity: 1, unitPriceMinor: 100 }, undefined, 6),
+        service.addItem(
+          'order-1',
+          { productName: 'X', quantity: 1, unitPriceMinor: 100 },
+          undefined,
+          6
+        )
       ).rejects.toBeInstanceOf(ConflictException);
     });
 
@@ -263,7 +278,11 @@ describe('OrderService', () => {
       const tx = makeTx();
       tx.orderRow.status = 'closed'; // simulates the order having moved on since the first delivery
       tx.select = makeSelect((table: any) =>
-        table === schema.orders ? [tx.orderRow] : table === schema.orderItems ? [{ id: 'client-item-1' }] : [],
+        table === schema.orders
+          ? [tx.orderRow]
+          : table === schema.orderItems
+            ? [{ id: 'client-item-1' }]
+            : []
       );
       db = makeDb(tx);
       service = new OrderService(db);
@@ -293,9 +312,9 @@ describe('OrderService', () => {
       db = makeDb(tx);
       service = new OrderService(db);
 
-      await expect(service.changeStatus('order-1', 'sent', undefined, undefined, 4)).rejects.toBeInstanceOf(
-        ConflictException,
-      );
+      await expect(
+        service.changeStatus('order-1', 'sent', undefined, undefined, 4)
+      ).rejects.toBeInstanceOf(ConflictException);
     });
 
     it('omogućava dozvoljen prelaz i beleži istoriju', async () => {
@@ -365,9 +384,17 @@ describe('OrderService', () => {
 
     it('salje pending stavke i prebacuje open → sent uz istoriju', async () => {
       const tx = makeTx();
-      const pending = [{ id: 'item-1', orderId: 'order-1', status: 'pending', displayOrder: 1, createdAt: new Date() }];
+      const pending = [
+        {
+          id: 'item-1',
+          orderId: 'order-1',
+          status: 'pending',
+          displayOrder: 1,
+          createdAt: new Date(),
+        },
+      ];
       tx.select = makeSelect((table: any) =>
-        table === schema.orders ? [tx.orderRow] : table === schema.orderItems ? pending : [],
+        table === schema.orders ? [tx.orderRow] : table === schema.orderItems ? pending : []
       );
       db = makeDb(tx);
       service = new OrderService(db);
@@ -383,7 +410,9 @@ describe('OrderService', () => {
       tx.orderRow.status = 'closed';
       db = makeDb(tx);
       service = new OrderService(db);
-      await expect(service.sendItemsToKitchen('order-1', undefined)).rejects.toBeInstanceOf(BadRequestException);
+      await expect(service.sendItemsToKitchen('order-1', undefined)).rejects.toBeInstanceOf(
+        BadRequestException
+      );
     });
 
     it('does not create duplicate production tickets on a redelivery of the same explicit itemIds (Phase 2 offline slice 2 idempotency)', async () => {
@@ -395,7 +424,7 @@ describe('OrderService', () => {
         { id: 'item-2', orderId: 'order-1', status: 'sent', kitchenStation: 'bar' },
       ];
       tx.select = makeSelect((table: any) =>
-        table === schema.orders ? [tx.orderRow] : table === schema.orderItems ? alreadySent : [],
+        table === schema.orders ? [tx.orderRow] : table === schema.orderItems ? alreadySent : []
       );
       db = makeDb(tx);
       service = new OrderService(db);
@@ -424,7 +453,11 @@ describe('OrderService', () => {
       const tx = makeTx();
       tx.update = jest.fn((table: any) =>
         table === schema.orderItems
-          ? { set: jest.fn(() => ({ where: jest.fn(() => ({ returning: jest.fn().mockResolvedValue([]) })) })) }
+          ? {
+              set: jest.fn(() => ({
+                where: jest.fn(() => ({ returning: jest.fn().mockResolvedValue([]) })),
+              })),
+            }
           : {
               set: jest.fn(() => ({
                 where: jest.fn(() => ({
@@ -432,11 +465,13 @@ describe('OrderService', () => {
                   then: (r: any) => r(undefined),
                 })),
               })),
-            },
+            }
       );
       db = makeDb(tx);
       service = new OrderService(db);
-      await expect(service.voidItem('order-1', 'missing')).rejects.toBeInstanceOf(NotFoundException);
+      await expect(service.voidItem('order-1', 'missing')).rejects.toBeInstanceOf(
+        NotFoundException
+      );
     });
 
     it('odbija ponistavanje kada je narudzba ponistena (voided)', async () => {
@@ -444,7 +479,9 @@ describe('OrderService', () => {
       tx.orderRow.status = 'voided';
       db = makeDb(tx);
       service = new OrderService(db);
-      await expect(service.voidItem('order-1', 'item-1')).rejects.toBeInstanceOf(BadRequestException);
+      await expect(service.voidItem('order-1', 'item-1')).rejects.toBeInstanceOf(
+        BadRequestException
+      );
     });
 
     // ---------------------------------------------------------------------
@@ -453,37 +490,54 @@ describe('OrderService', () => {
     // tabeli tako da test provjeri STVARNE vrednosti (cancelledAt/cancelReason/
     // derived ticket status), ne samo da je update pozvan.
     // ---------------------------------------------------------------------
-    function makeVoidDeltaTx(options: {
-      ticketItemStatus?: string;
-      siblingStatus?: string;
-      ticketStatus?: string;
-    } = {}) {
+    function makeVoidDeltaTx(
+      options: {
+        ticketItemStatus?: string;
+        siblingStatus?: string;
+        ticketStatus?: string;
+      } = {}
+    ) {
       const base = makeTx();
       const ticketItemRow: Row = {
-        id: 'ti-1', productionTicketId: 'ticket-1', sourceOrderItemId: 'item-1',
-        status: options.ticketItemStatus ?? 'preparing', version: 1,
+        id: 'ti-1',
+        productionTicketId: 'ticket-1',
+        sourceOrderItemId: 'item-1',
+        status: options.ticketItemStatus ?? 'preparing',
+        version: 1,
       };
       const siblingRow: Row = {
-        id: 'ti-2', productionTicketId: 'ticket-1', sourceOrderItemId: 'item-2',
-        status: options.siblingStatus ?? 'ready', version: 1,
+        id: 'ti-2',
+        productionTicketId: 'ticket-1',
+        sourceOrderItemId: 'item-2',
+        status: options.siblingStatus ?? 'ready',
+        version: 1,
       };
       const ticketRow: Row = {
-        id: 'ticket-1', sourceOrderId: 'order-1', stationId: 'station-1',
-        status: options.ticketStatus ?? 'preparing', version: 1, tableDisplayNameSnapshot: 'Sto 3',
+        id: 'ticket-1',
+        sourceOrderId: 'order-1',
+        stationId: 'station-1',
+        status: options.ticketStatus ?? 'preparing',
+        version: 1,
+        tableDisplayNameSnapshot: 'Sto 3',
       };
       let ticketItemsQueryCount = 0;
       const lastSet = new Map<any, Record<string, unknown>>();
       base.lastSet = lastSet;
       base.select = jest.fn(() => ({
         from: jest.fn((table: any) => {
-          if (table === schema.orders) return { where: jest.fn(() => q([base.orderRow])), limit: jest.fn(() => q([base.orderRow])) };
+          if (table === schema.orders)
+            return {
+              where: jest.fn(() => q([base.orderRow])),
+              limit: jest.fn(() => q([base.orderRow])),
+            };
           if (table === schema.productionTicketItems) {
             ticketItemsQueryCount += 1;
             // 1st call: "find this order item's ticket item(s)" (source_order_item_id filter,
             // just the one row) — 2nd+ call: "load ticket siblings" (production_ticket_id filter,
             // the whole ticket). The generic mock can't apply real predicates, so this call-count
             // split stands in for it, mirroring how kds.service.spec.ts's makeTx does the same.
-            const rows = ticketItemsQueryCount === 1 ? [ticketItemRow] : [ticketItemRow, siblingRow];
+            const rows =
+              ticketItemsQueryCount === 1 ? [ticketItemRow] : [ticketItemRow, siblingRow];
             return { where: jest.fn(() => q(rows)) };
           }
           if (table === schema.productionTickets) {
@@ -521,7 +575,11 @@ describe('OrderService', () => {
       const ticketSet = tx.lastSet.get(schema.productionTickets);
       expect(ticketSet).toMatchObject({ status: 'preparing' });
 
-      expect(boardSpy).toHaveBeenCalledWith({ tenantId: 't1', locationId: 'loc-1', stationId: 'station-1' });
+      expect(boardSpy).toHaveBeenCalledWith({
+        tenantId: 't1',
+        locationId: 'loc-1',
+        stationId: 'station-1',
+      });
       expect(readySpy).not.toHaveBeenCalled();
     });
 
@@ -541,7 +599,7 @@ describe('OrderService', () => {
 
       expect(boardSpy).toHaveBeenCalled();
       expect(readySpy).toHaveBeenCalledWith(
-        expect.objectContaining({ orderId: 'order-1', tableDisplayName: 'Sto 3' }),
+        expect.objectContaining({ orderId: 'order-1', tableDisplayName: 'Sto 3' })
       );
     });
 
@@ -561,30 +619,51 @@ describe('OrderService', () => {
     function makeQuantityTx() {
       const base = makeTx();
       const orderItemRow: Row = {
-        id: 'item-1', orderId: 'order-1', quantity: 2, unitPriceMinor: 500,
-        taxRateBps: 1000, discountMinor: 0, status: 'preparing',
+        id: 'item-1',
+        orderId: 'order-1',
+        quantity: 2,
+        unitPriceMinor: 500,
+        taxRateBps: 1000,
+        discountMinor: 0,
+        status: 'preparing',
       };
       const ticketItemRow: Row = {
-        id: 'ti-1', productionTicketId: 'ticket-1', sourceOrderItemId: 'item-1',
-        status: 'preparing', quantitySnapshot: 2, version: 1,
+        id: 'ti-1',
+        productionTicketId: 'ticket-1',
+        sourceOrderItemId: 'item-1',
+        status: 'preparing',
+        quantitySnapshot: 2,
+        version: 1,
       };
       const ticketRow: Row = { id: 'ticket-1', stationId: 'station-1' };
       const lastSet = new Map<any, Record<string, unknown>>();
       base.lastSet = lastSet;
       base.select = jest.fn(() => ({
         from: jest.fn((table: any) => {
-          if (table === schema.orders) return { where: jest.fn(() => q([base.orderRow])), limit: jest.fn(() => q([base.orderRow])) };
-          if (table === schema.orderItems) return { where: jest.fn(() => q([orderItemRow])), limit: jest.fn(() => q([orderItemRow])) };
+          if (table === schema.orders)
+            return {
+              where: jest.fn(() => q([base.orderRow])),
+              limit: jest.fn(() => q([base.orderRow])),
+            };
+          if (table === schema.orderItems)
+            return {
+              where: jest.fn(() => q([orderItemRow])),
+              limit: jest.fn(() => q([orderItemRow])),
+            };
           if (table === schema.orderItemModifiers) return { where: jest.fn(() => q([])) };
-          if (table === schema.productionTicketItems) return { where: jest.fn(() => q([ticketItemRow])) };
-          if (table === schema.productionTickets) return { where: jest.fn(() => q([ticketRow])), limit: jest.fn(() => q([ticketRow])) };
+          if (table === schema.productionTicketItems)
+            return { where: jest.fn(() => q([ticketItemRow])) };
+          if (table === schema.productionTickets)
+            return { where: jest.fn(() => q([ticketRow])), limit: jest.fn(() => q([ticketRow])) };
           return { where: jest.fn(() => q([])) };
         }),
       }));
       base.update = jest.fn((table: any) => ({
         set: jest.fn((fields: Record<string, unknown>) => {
           lastSet.set(table, fields);
-          return { where: jest.fn(() => ({ returning: jest.fn().mockResolvedValue([{ id: 'item-1' }]) })) };
+          return {
+            where: jest.fn(() => ({ returning: jest.fn().mockResolvedValue([{ id: 'item-1' }]) })),
+          };
         }),
       }));
       return base;
@@ -593,9 +672,15 @@ describe('OrderService', () => {
     it('odbija nevalidnu (≤0 ili neceo broj) količinu', async () => {
       db = makeDb();
       service = new OrderService(db);
-      await expect(service.updateItemQuantity('order-1', 'item-1', 0)).rejects.toBeInstanceOf(BadRequestException);
-      await expect(service.updateItemQuantity('order-1', 'item-1', -2)).rejects.toBeInstanceOf(BadRequestException);
-      await expect(service.updateItemQuantity('order-1', 'item-1', 1.5)).rejects.toBeInstanceOf(BadRequestException);
+      await expect(service.updateItemQuantity('order-1', 'item-1', 0)).rejects.toBeInstanceOf(
+        BadRequestException
+      );
+      await expect(service.updateItemQuantity('order-1', 'item-1', -2)).rejects.toBeInstanceOf(
+        BadRequestException
+      );
+      await expect(service.updateItemQuantity('order-1', 'item-1', 1.5)).rejects.toBeInstanceOf(
+        BadRequestException
+      );
     });
 
     it('baca NotFoundException kada stavka ne postoji', async () => {
@@ -608,7 +693,9 @@ describe('OrderService', () => {
       }));
       db = makeDb(tx);
       service = new OrderService(db);
-      await expect(service.updateItemQuantity('order-1', 'missing', 3)).rejects.toBeInstanceOf(NotFoundException);
+      await expect(service.updateItemQuantity('order-1', 'missing', 3)).rejects.toBeInstanceOf(
+        NotFoundException
+      );
     });
 
     it('menja količinu i cenu stavke; ako je već poslata u kuhinju, upisuje quantitySnapshot na ProductionTicketItem i emituje board-changed', async () => {
@@ -626,19 +713,36 @@ describe('OrderService', () => {
       const ticketItemSet = tx.lastSet.get(schema.productionTicketItems);
       expect(ticketItemSet).toMatchObject({ quantitySnapshot: 5 });
 
-      expect(boardSpy).toHaveBeenCalledWith({ tenantId: 't1', locationId: 'loc-1', stationId: 'station-1' });
+      expect(boardSpy).toHaveBeenCalledWith({
+        tenantId: 't1',
+        locationId: 'loc-1',
+        stationId: 'station-1',
+      });
     });
 
     it('ne dira KDS ticket i ne emituje ništa kad stavka nikad nije poslata u kuhinju', async () => {
       const tx = makeTx();
       const orderItemRow: Row = {
-        id: 'item-1', orderId: 'order-1', quantity: 2, unitPriceMinor: 500,
-        taxRateBps: 1000, discountMinor: 0, status: 'pending',
+        id: 'item-1',
+        orderId: 'order-1',
+        quantity: 2,
+        unitPriceMinor: 500,
+        taxRateBps: 1000,
+        discountMinor: 0,
+        status: 'pending',
       };
       tx.select = jest.fn(() => ({
         from: jest.fn((table: any) => {
-          if (table === schema.orders) return { where: jest.fn(() => q([tx.orderRow])), limit: jest.fn(() => q([tx.orderRow])) };
-          if (table === schema.orderItems) return { where: jest.fn(() => q([orderItemRow])), limit: jest.fn(() => q([orderItemRow])) };
+          if (table === schema.orders)
+            return {
+              where: jest.fn(() => q([tx.orderRow])),
+              limit: jest.fn(() => q([tx.orderRow])),
+            };
+          if (table === schema.orderItems)
+            return {
+              where: jest.fn(() => q([orderItemRow])),
+              limit: jest.fn(() => q([orderItemRow])),
+            };
           return { where: jest.fn(() => q([])) }; // productionTicketItems → [] (never dispatched)
         }),
       }));
@@ -688,7 +792,9 @@ describe('OrderService', () => {
     it('odbija nepoznat status', async () => {
       db = makeDb();
       service = new OrderService(db);
-      await expect(service.changeStatus('order-1', 'bogus')).rejects.toBeInstanceOf(BadRequestException);
+      await expect(service.changeStatus('order-1', 'bogus')).rejects.toBeInstanceOf(
+        BadRequestException
+      );
     });
 
     it('odbija nedozvoljen prelaz (open → served)', async () => {
@@ -696,7 +802,9 @@ describe('OrderService', () => {
       tx.orderRow.status = 'open';
       db = makeDb(tx);
       service = new OrderService(db);
-      await expect(service.changeStatus('order-1', 'served')).rejects.toBeInstanceOf(BadRequestException);
+      await expect(service.changeStatus('order-1', 'served')).rejects.toBeInstanceOf(
+        BadRequestException
+      );
     });
 
     it('istovetni status ne radi nista (no-op)', async () => {
@@ -728,7 +836,7 @@ describe('OrderService', () => {
       db = makeDb(tx);
       service = new OrderService(db);
       await expect(
-        service.addItem('order-1', { productName: 'X', quantity: 0, unitPriceMinor: 100 }),
+        service.addItem('order-1', { productName: 'X', quantity: 0, unitPriceMinor: 100 })
       ).rejects.toBeInstanceOf(BadRequestException);
     });
 
@@ -737,7 +845,7 @@ describe('OrderService', () => {
       db = makeDb(tx);
       service = new OrderService(db);
       await expect(
-        service.addItem('order-1', { productName: 'X', quantity: 1, unitPriceMinor: -5 }),
+        service.addItem('order-1', { productName: 'X', quantity: 1, unitPriceMinor: -5 })
       ).rejects.toBeInstanceOf(BadRequestException);
     });
 
@@ -746,18 +854,32 @@ describe('OrderService', () => {
       db = makeDb(tx);
       service = new OrderService(db);
       await expect(
-        service.addItem('order-1', { productName: 'X', quantity: 2, unitPriceMinor: 100, discountMinor: 300 }),
+        service.addItem('order-1', {
+          productName: 'X',
+          quantity: 2,
+          unitPriceMinor: 100,
+          discountMinor: 300,
+        })
       ).rejects.toBeInstanceOf(BadRequestException);
     });
 
     it('odbija varijantu koja ne pripada proizvodu', async () => {
       const tx = makeTx();
       tx.query.products.findFirst.mockResolvedValue({ id: 'p1', tenantId: 't1' });
-      tx.query.productVariants.findFirst.mockResolvedValue({ id: 'v1', productId: 'other-product' });
+      tx.query.productVariants.findFirst.mockResolvedValue({
+        id: 'v1',
+        productId: 'other-product',
+      });
       db = makeDb(tx);
       service = new OrderService(db);
       await expect(
-        service.addItem('order-1', { productId: 'p1', variantId: 'v1', productName: 'X', quantity: 1, unitPriceMinor: 100 }),
+        service.addItem('order-1', {
+          productId: 'p1',
+          variantId: 'v1',
+          productName: 'X',
+          quantity: 1,
+          unitPriceMinor: 100,
+        })
       ).rejects.toBeInstanceOf(BadRequestException);
     });
 
@@ -780,7 +902,7 @@ describe('OrderService', () => {
     it('primenjuje podrazumevane vrednosti pri kreiranju', async () => {
       const tx = makeTx();
       tx.insert = jest.fn((table: any) =>
-        table === schema.orders ? makeInsertReturning([tx.orderRow]) : makeInsertVoid(),
+        table === schema.orders ? makeInsertReturning([tx.orderRow]) : makeInsertVoid()
       );
       db = makeDb(tx);
       service = new OrderService(db);

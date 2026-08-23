@@ -1,13 +1,13 @@
-import { useEffect, useMemo, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
-import { TouchButton, QuantityModal } from '@/components'
-import { useAuthStore, useCatalogStore, useCartStore } from '@/stores'
-import type { Product } from '@/stores'
-import { formatMinor } from '@/utils/money'
+import { useEffect, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { TouchButton, QuantityModal } from '@/components';
+import { useAuthStore, useCatalogStore, useCartStore } from '@/stores';
+import type { Product } from '@/stores';
+import { formatMinor } from '@/utils/money';
 
 export function OrdersPage() {
-  const navigate = useNavigate()
-  const { user, logout } = useAuthStore()
+  const navigate = useNavigate();
+  const { user, logout } = useAuthStore();
   const {
     categories,
     products,
@@ -15,7 +15,7 @@ export function OrdersPage() {
     error: catalogError,
     loaded,
     fetchCatalog,
-  } = useCatalogStore()
+  } = useCatalogStore();
   const {
     items,
     totalMinor,
@@ -28,45 +28,45 @@ export function OrdersPage() {
     removeItem,
     sendToKitchen,
     clearError,
-  } = useCartStore()
+  } = useCartStore();
 
-  const [selectedCategoryId, setSelectedCategoryId] = useState<string | null>(null)
-  const [pendingProduct, setPendingProduct] = useState<Product | null>(null)
+  const [selectedCategoryId, setSelectedCategoryId] = useState<string | null>(null);
+  const [pendingProduct, setPendingProduct] = useState<Product | null>(null);
 
   useEffect(() => {
     if (!loaded && !catalogLoading) {
-      void fetchCatalog()
+      void fetchCatalog();
     }
-  }, [loaded, catalogLoading, fetchCatalog])
+  }, [loaded, catalogLoading, fetchCatalog]);
 
   useEffect(() => {
     if (!selectedCategoryId && categories.length > 0) {
-      setSelectedCategoryId(categories[0].id)
+      setSelectedCategoryId(categories[0].id);
     }
-  }, [categories, selectedCategoryId])
+  }, [categories, selectedCategoryId]);
 
   const visibleProducts = useMemo(
     () => products.filter((p) => (selectedCategoryId ? p.categoryId === selectedCategoryId : true)),
-    [products, selectedCategoryId],
-  )
+    [products, selectedCategoryId]
+  );
 
-  const pendingCount = items.filter((i) => i.status === 'pending').length
-  const hasSendableItems = pendingCount > 0
-  const canPay = items.length > 0 && orderStatus !== 'idle'
+  const pendingCount = items.filter((i) => i.status === 'pending').length;
+  const hasSendableItems = pendingCount > 0;
+  const canPay = items.length > 0 && orderStatus !== 'idle';
 
   async function handleConfirmQuantity(quantity: number) {
-    if (!pendingProduct || !user) return
-    await addProduct(pendingProduct, quantity, user.id)
-    setPendingProduct(null)
+    if (!pendingProduct || !user) return;
+    await addProduct(pendingProduct, quantity, user.id);
+    setPendingProduct(null);
   }
 
   async function handleSend() {
-    if (!user) return
-    await sendToKitchen(user.id)
+    if (!user) return;
+    await sendToKitchen(user.id);
   }
 
   function handleGoToPayment() {
-    navigate('/payment')
+    navigate('/payment');
   }
 
   return (
@@ -149,11 +149,17 @@ export function OrdersPage() {
                   <span className="cart-item-name">
                     {item.quantity}× {item.productName}
                   </span>
-                  <span className="cart-item-price">{formatMinor(item.lineTotalMinor, currency)}</span>
+                  <span className="cart-item-price">
+                    {formatMinor(item.lineTotalMinor, currency)}
+                  </span>
                 </div>
                 <div className="cart-item-meta">
                   <span className={`cart-item-status cart-item-status--${item.status}`}>
-                    {item.status === 'pending' ? 'Novo' : item.status === 'sent' ? 'Poslato' : item.status}
+                    {item.status === 'pending'
+                      ? 'Novo'
+                      : item.status === 'sent'
+                        ? 'Poslato'
+                        : item.status}
                   </span>
                   {item.status === 'pending' && (
                     <TouchButton
@@ -183,7 +189,9 @@ export function OrdersPage() {
               disabled={!hasSendableItems || isSending}
               onClick={handleSend}
             >
-              {isSending ? 'Slanje…' : `Pošalji u kuhinju${pendingCount ? ` (${pendingCount})` : ''}`}
+              {isSending
+                ? 'Slanje…'
+                : `Pošalji u kuhinju${pendingCount ? ` (${pendingCount})` : ''}`}
             </TouchButton>
             <TouchButton
               variant="success"
@@ -207,5 +215,5 @@ export function OrdersPage() {
         />
       )}
     </div>
-  )
+  );
 }

@@ -31,7 +31,7 @@ routes, all `@SkipAuth()` `@SkipTenancy()` (no token/tenant header needed):
 - `GET /api/v1/health/ready` — runs a live `SELECT 1` against Postgres
   (`this.pool.query('SELECT 1')`, see the controller) and returns
   `{ status: 'ok' | 'degraded', checks: { database: 'ok' | 'error' |
-  'not_configured' } }`. This is the one that actually distinguishes "the
+'not_configured' } }`. This is the one that actually distinguishes "the
   process is up but can't reach its database" from a real outage. Wire this
   into the load balancer's readiness probe if it isn't already (per
   `docs/architecture/deployment-topology.md` §8).
@@ -59,7 +59,7 @@ routes, all `@SkipAuth()` `@SkipTenancy()` (no token/tenant header needed):
   distinct from the DB-down case `/health/ready` already isolates.
 - `infrastructure/monitoring/prometheus/alerts.yml` already has generic
   rules that would fire during this incident: `ServiceDown` (`up{system=
-  "ugpos"} == 0`), `HighRequestLatency` (p95 > 1s for 5m over
+"ugpos"} == 0`), `HighRequestLatency` (p95 > 1s for 5m over
   `http_request_duration_seconds_bucket`), `HighErrorRate` (5xx ratio > 5%
   for 5m), `PostgresConnectionsExhausted`, `HealthCheckFailing`
   (`ugpos_health_status == 0`). **Caveat, be honest about it:** these rules
@@ -82,7 +82,7 @@ From the fleet side, `GET /central/health/summary`
 (`apps/cloud-api/src/modules/central-admin/central-health.service.ts`,
 central-admin auth required) reports `onlineGateways`/`offlineGateways`
 derived from `devices.last_seen_at` — but if cloud-api itself is down, this
-endpoint is unreachable too, so it cannot be the *first* signal during a
+endpoint is unreachable too, so it cannot be the _first_ signal during a
 full cloud outage (it's the tool for the gateway-offline scenario in
 `incident-gateway-offline.md`, not this one). During a full cloud outage,
 external uptime monitoring hitting `/api/v1/health/live` from outside the
@@ -108,7 +108,7 @@ real gaps** — see that spec's §8/§9/§10 for the full, current, honest list.
 **Still functional locally, cloud down or not:**
 
 - **Opening a new order / seating a table.** `apps/pos-web/src/stores/
-  cart.ts`'s `ensureOrder()` calls `gatewayClient.post('/orders', ...)` —
+cart.ts`'s `ensureOrder()` calls `gatewayClient.post('/orders', ...)` —
   Site Gateway (`localhost:3100` on the restaurant LAN), not cloud-api. This
   writes to the Gateway's local SQLite (`local_orders` table) and queues an
   `order.created.offline` outbox event. The order exists and is usable
@@ -125,7 +125,7 @@ real gaps** — see that spec's §8/§9/§10 for the full, current, honest list.
   previous version of this section flagged, and it's closed as of slice 2.
 - **Cash payment capture (slice 3, cash only).** `PaymentPage.tsx`'s
   `handlePay()` now calls `gatewayClient.post('/orders/:orderId/payments',
-  ...)`, not `apiClient`. `POST /orders/:localOrderId/payments`
+...)`, not `apiClient`. `POST /orders/:localOrderId/payments`
   (`order-routes.ts`) writes a `local_payments` row + outbox event locally
   and **rejects any `methodType` other than `'cash'` with 400** — this is
   the enforcement point, not a suggestion. Fiscal fail-closed behavior
@@ -271,7 +271,7 @@ during normal operation.
   create, add-item/send-to-kitchen, cash payment), including its explicit
   §8/§9/§10 "Deferred" sections for what's still not covered.
 - `apps/pos-web/src/stores/cart.ts` and `apps/pos-web/src/routes/
-  PaymentPage.tsx` — which calls go to `gatewayClient` (local) vs.
+PaymentPage.tsx` — which calls go to `gatewayClient` (local) vs.
   `apiClient` (cloud) today.
 - `apps/site-gateway/src/components/outbox-worker.ts` — automatic drain on
   reconnect.

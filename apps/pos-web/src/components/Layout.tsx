@@ -1,9 +1,9 @@
-import { ReactNode } from 'react'
+import { ReactNode } from 'react';
 
 interface LayoutProps {
-  children: ReactNode
-  sidebar?: ReactNode
-  header?: ReactNode
+  children: ReactNode;
+  sidebar?: ReactNode;
+  header?: ReactNode;
 }
 
 export function Layout({ children, sidebar, header }: LayoutProps) {
@@ -15,5 +15,5 @@ export function Layout({ children, sidebar, header }: LayoutProps) {
         <main className="layout-main">{children}</main>
       </div>
     </div>
-  )
+  );
 }

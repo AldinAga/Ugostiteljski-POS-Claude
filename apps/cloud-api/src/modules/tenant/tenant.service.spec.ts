@@ -15,7 +15,8 @@ function chain(result: any): any {
     values: () => obj,
     set: () => obj,
     returning: () => Promise.resolve(result),
-    then: (resolve: (v: any) => any, reject?: (e: any) => any) => Promise.resolve(result).then(resolve, reject),
+    then: (resolve: (v: any) => any, reject?: (e: any) => any) =>
+      Promise.resolve(result).then(resolve, reject),
   };
   return obj;
 }
@@ -48,7 +49,9 @@ describe('TenantService.uploadBrandingLogo', () => {
   it('throws NotFoundException when the tenant does not exist', async () => {
     db.select.mockReturnValueOnce(chain([]));
 
-    await expect(service.uploadBrandingLogo('missing', file)).rejects.toBeInstanceOf(NotFoundException);
+    await expect(service.uploadBrandingLogo('missing', file)).rejects.toBeInstanceOf(
+      NotFoundException
+    );
     expect(objectStorage.uploadObject).not.toHaveBeenCalled();
   });
 
@@ -60,7 +63,9 @@ describe('TenantService.uploadBrandingLogo', () => {
       url: 'https://s3.example.com/test-bucket/tenants/tenant-1/branding/logo-abc.png',
     });
 
-    const setSpy = jest.fn(() => chain([{ ...tenantRow, branding: { primaryColor: '#123456', logoKey: 'k', logoUrl: 'u' } }]));
+    const setSpy = jest.fn(() =>
+      chain([{ ...tenantRow, branding: { primaryColor: '#123456', logoKey: 'k', logoUrl: 'u' } }])
+    );
     db.update.mockReturnValueOnce({ set: setSpy });
 
     const result = await service.uploadBrandingLogo('tenant-1', file);
@@ -79,7 +84,7 @@ describe('TenantService.uploadBrandingLogo', () => {
           logoKey: 'tenants/tenant-1/branding/logo-abc.png',
           logoUrl: 'https://s3.example.com/test-bucket/tenants/tenant-1/branding/logo-abc.png',
         }),
-      }),
+      })
     );
     expect(result).toBeDefined();
   });
@@ -88,7 +93,9 @@ describe('TenantService.uploadBrandingLogo', () => {
     db.select.mockReturnValueOnce(chain([tenantRow]));
     objectStorage.uploadObject.mockRejectedValueOnce(new Error('Object storage is not configured'));
 
-    await expect(service.uploadBrandingLogo('tenant-1', file)).rejects.toThrow('Object storage is not configured');
+    await expect(service.uploadBrandingLogo('tenant-1', file)).rejects.toThrow(
+      'Object storage is not configured'
+    );
     expect(db.update).not.toHaveBeenCalled();
   });
 });

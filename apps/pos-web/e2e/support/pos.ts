@@ -13,13 +13,13 @@
  * below therefore passes `exact: true`; anchored regexes are used only where the label
  * embeds live state (a typed PIN, a pending count, a quantity).
  */
-import type { Page } from '@playwright/test'
-import { EMPLOYEE_CODE, EMPLOYEE_PIN } from '../fixtures/seed'
+import type { Page } from '@playwright/test';
+import { EMPLOYEE_CODE, EMPLOYEE_PIN } from '../fixtures/seed';
 
 /** Taps digits on the on-screen NumericKeypad (the POS has no physical keyboard). */
 export async function tapDigits(page: Page, digits: string): Promise<void> {
   for (const digit of digits) {
-    await page.getByRole('button', { name: digit, exact: true }).click()
+    await page.getByRole('button', { name: digit, exact: true }).click();
   }
 }
 
@@ -27,31 +27,31 @@ export async function tapDigits(page: Page, digits: string): Promise<void> {
 export async function loginAsCashier(
   page: Page,
   code: string = EMPLOYEE_CODE,
-  pin: string = EMPLOYEE_PIN,
+  pin: string = EMPLOYEE_PIN
 ): Promise<void> {
-  await page.getByRole('button', { name: /Šifra zaposlenog/ }).click()
-  await tapDigits(page, code)
-  await page.getByRole('button', { name: /^PIN/ }).click()
-  await tapDigits(page, pin)
-  await page.getByRole('button', { name: 'Prijava' }).click()
+  await page.getByRole('button', { name: /Šifra zaposlenog/ }).click();
+  await tapDigits(page, code);
+  await page.getByRole('button', { name: /^PIN/ }).click();
+  await tapDigits(page, pin);
+  await page.getByRole('button', { name: 'Prijava' }).click();
 }
 
 /** Opens the quantity modal for a product tile and confirms it. */
 export async function addProduct(
   page: Page,
   productName: string,
-  quantity?: string,
+  quantity?: string
 ): Promise<void> {
-  await page.getByRole('button', { name: new RegExp(productName) }).click()
-  const modal = page.getByRole('dialog')
+  await page.getByRole('button', { name: new RegExp(productName) }).click();
+  const modal = page.getByRole('dialog');
   if (quantity) {
     // The modal renders its own NumericKeypad; scope to it so the digit keys behind
     // the overlay are never the ones clicked.
     for (const digit of quantity) {
-      await modal.getByRole('button', { name: digit, exact: true }).click()
+      await modal.getByRole('button', { name: digit, exact: true }).click();
     }
   }
-  await modal.getByRole('button', { name: /^Dodaj \(/ }).click()
+  await modal.getByRole('button', { name: /^Dodaj \(/ }).click();
 }
 
 export const pos = {
@@ -83,4 +83,4 @@ export const pos = {
   errorAlert: (page: Page) => page.getByRole('alert'),
   /** The fiscal outcome banner (role="status"). */
   fiscalBanner: (page: Page) => page.getByRole('status'),
-}
+};

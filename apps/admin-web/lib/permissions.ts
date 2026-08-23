@@ -58,7 +58,7 @@ export type PermissionKey = (typeof PERMISSIONS)[keyof typeof PERMISSIONS];
  */
 export function hasPermission(
   permissions: readonly string[] | null | undefined,
-  required: string,
+  required: string
 ): boolean {
   if (!permissions || permissions.length === 0) return false;
   return permissions.includes('*') || permissions.includes(required);
@@ -67,7 +67,7 @@ export function hasPermission(
 /** True when the caller holds at least one of `required` (empty list => open). */
 export function hasAnyPermission(
   permissions: readonly string[] | null | undefined,
-  required: readonly string[],
+  required: readonly string[]
 ): boolean {
   if (required.length === 0) return true;
   return required.some((key) => hasPermission(permissions, key));

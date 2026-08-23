@@ -21,7 +21,10 @@ export class CentralEntitlementKeyController {
   constructor(private readonly keyService: CentralEntitlementKeyService) {}
 
   @Get()
-  @ApiOperation({ summary: 'List all entitlement public keys (trust store), newest first. Never includes private key material.' })
+  @ApiOperation({
+    summary:
+      'List all entitlement public keys (trust store), newest first. Never includes private key material.',
+  })
   @ApiResponse({ status: 200, description: 'Key list' })
   async list() {
     return this.keyService.list();
@@ -34,7 +37,10 @@ export class CentralEntitlementKeyController {
       'entry, and return the private half ONCE. The private key is never stored server-side ' +
       '— capture this response now, it cannot be retrieved again.',
   })
-  @ApiResponse({ status: 201, description: 'New key generated; response includes the one-time private key' })
+  @ApiResponse({
+    status: 201,
+    description: 'New key generated; response includes the one-time private key',
+  })
   async rotate() {
     return this.keyService.rotate();
   }

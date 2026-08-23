@@ -47,9 +47,7 @@ const getToastColors = (theme: any, variant: ToastVariant) => {
 
 let toastIdCounter = 0;
 
-export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({
-  children,
-}) => {
+export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { theme } = useTheme();
   const [toast, setToast] = useState<ToastData | null>(null);
   const translateY = useRef(new Animated.Value(-100)).current;
@@ -115,10 +113,7 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({
     }
   }, [toast, translateY, opacity]);
 
-  const value = useMemo(
-    () => ({ showToast, hideToast }),
-    [showToast, hideToast]
-  );
+  const value = useMemo(() => ({ showToast, hideToast }), [showToast, hideToast]);
 
   return (
     <ToastContext.Provider value={value}>
@@ -159,10 +154,7 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({
               </Text>
             )}
             <Text
-              style={[
-                theme.typography.body2,
-                { color: getToastColors(theme, toast.variant).fg },
-              ]}
+              style={[theme.typography.body2, { color: getToastColors(theme, toast.variant).fg }]}
             >
               {toast.message}
             </Text>

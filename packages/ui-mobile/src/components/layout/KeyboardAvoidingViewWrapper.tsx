@@ -34,13 +34,9 @@ export const KeyboardAvoidingViewWrapper: React.FC<KeyboardAvoidingViewWrapperPr
 
   return (
     <KeyboardAvoidingView
-      behavior={enabled ? (behavior || defaultBehavior) : undefined}
+      behavior={enabled ? behavior || defaultBehavior : undefined}
       keyboardVerticalOffset={keyboardVerticalOffset}
-      style={[
-        styles.container,
-        { backgroundColor: theme.colors.background },
-        style,
-      ]}
+      style={[styles.container, { backgroundColor: theme.colors.background }, style]}
     >
       {children}
     </KeyboardAvoidingView>

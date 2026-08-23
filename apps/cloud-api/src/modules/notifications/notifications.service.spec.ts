@@ -9,7 +9,10 @@ import {
 import { NotificationDispatchService } from './notification-dispatch.service';
 import { NotificationsService } from './notifications.service';
 import { NoopNotificationQueueProvider } from './providers/noop-queue.provider';
-import type { NotificationQueueJob, NotificationQueueProvider } from './providers/queue-provider.interface';
+import type {
+  NotificationQueueJob,
+  NotificationQueueProvider,
+} from './providers/queue-provider.interface';
 
 const TENANT = 'tenant-1';
 const EMPLOYEE_A = 'emp-a';
@@ -18,7 +21,7 @@ const EMPLOYEE_B = 'emp-b';
 function seedEmployees(store: any, ids: string[]) {
   store._seed(
     schema.employees,
-    ids.map((id) => ({ id, tenantId: TENANT, isActive: true })),
+    ids.map((id) => ({ id, tenantId: TENANT, isActive: true }))
   );
 }
 
@@ -82,7 +85,11 @@ describe('NotificationRuleEngineService', () => {
 
     const rules = store._table(schema.notificationRules);
     expect(rules).toHaveLength(1);
-    expect(rules[0]).toMatchObject({ ruleKey: 'inventory.low_stock', tenantId: TENANT, enabled: true });
+    expect(rules[0]).toMatchObject({
+      ruleKey: 'inventory.low_stock',
+      tenantId: TENANT,
+      enabled: true,
+    });
   });
 
   it('returns suppressed=true with no rule when the event type has no catalog entry and none was configured', async () => {
@@ -141,22 +148,41 @@ describe('NotificationRuleEngineService', () => {
 
   it('deduplicates repeated firings within the cooldown window (§28) — bumps occurrence_count, does not re-dispatch', async () => {
     const dedupKey = 'kds.station_offline:station-1';
-    const first = await engine.evaluateEvent({ tenantId: TENANT, eventType: 'kds.station_offline', dedupKey, title: 'Kitchen offline' });
+    const first = await engine.evaluateEvent({
+      tenantId: TENANT,
+      eventType: 'kds.station_offline',
+      dedupKey,
+      title: 'Kitchen offline',
+    });
     expect(first.isNewOccurrence).toBe(true);
 
-    const second = await engine.evaluateEvent({ tenantId: TENANT, eventType: 'kds.station_offline', dedupKey, title: 'Kitchen offline' });
+    const second = await engine.evaluateEvent({
+      tenantId: TENANT,
+      eventType: 'kds.station_offline',
+      dedupKey,
+      title: 'Kitchen offline',
+    });
     expect(second.suppressed).toBe(true);
     expect(second.reason).toBe('cooldown active');
 
-    const [eventRow] = store._table(schema.notificationEvents).filter((r: any) => r.dedupKey === dedupKey);
+    const [eventRow] = store
+      ._table(schema.notificationEvents)
+      .filter((r: any) => r.dedupKey === dedupKey);
     expect(eventRow.occurrenceCount).toBe(2);
     expect(eventRow.status).toBe('active');
   });
 
   it('occurrence_count is incremented atomically in SQL, so a concurrent firing cannot be lost (cooldown path)', async () => {
     const dedupKey = 'kds.station_offline:atomic-1';
-    await engine.evaluateEvent({ tenantId: TENANT, eventType: 'kds.station_offline', dedupKey, title: 'Offline' });
-    const [row] = store._table(schema.notificationEvents).filter((r: any) => r.dedupKey === dedupKey);
+    await engine.evaluateEvent({
+      tenantId: TENANT,
+      eventType: 'kds.station_offline',
+      dedupKey,
+      title: 'Offline',
+    });
+    const [row] = store
+      ._table(schema.notificationEvents)
+      .filter((r: any) => r.dedupKey === dedupKey);
     expect(row.occurrenceCount).toBe(1);
 
     // Simulate a concurrent firing landing AFTER this call read its snapshot
@@ -171,7 +197,12 @@ describe('NotificationRuleEngineService', () => {
       return realUpdate(table);
     };
 
-    const second = await engine.evaluateEvent({ tenantId: TENANT, eventType: 'kds.station_offline', dedupKey, title: 'Offline' });
+    const second = await engine.evaluateEvent({
+      tenantId: TENANT,
+      eventType: 'kds.station_offline',
+      dedupKey,
+      title: 'Offline',
+    });
     expect(second.reason).toBe('cooldown active');
 
     // 1 (initial) + 1 (concurrent firing) + 1 (this firing) = 3.
@@ -182,8 +213,15 @@ describe('NotificationRuleEngineService', () => {
 
   it('occurrence_count is incremented atomically on the re-fire (post-cooldown) path too', async () => {
     const dedupKey = 'kds.station_offline:atomic-2';
-    await engine.evaluateEvent({ tenantId: TENANT, eventType: 'kds.station_offline', dedupKey, title: 'Offline' });
-    const [row] = store._table(schema.notificationEvents).filter((r: any) => r.dedupKey === dedupKey);
+    await engine.evaluateEvent({
+      tenantId: TENANT,
+      eventType: 'kds.station_offline',
+      dedupKey,
+      title: 'Offline',
+    });
+    const [row] = store
+      ._table(schema.notificationEvents)
+      .filter((r: any) => r.dedupKey === dedupKey);
     row.lastDetectedAt = new Date(Date.now() - 2 * 3600 * 1000); // past the 900s cooldown
 
     const realUpdate = store.update.bind(store);
@@ -196,34 +234,70 @@ describe('NotificationRuleEngineService', () => {
       return realUpdate(table);
     };
 
-    const result = await engine.evaluateEvent({ tenantId: TENANT, eventType: 'kds.station_offline', dedupKey, title: 'Still offline' });
+    const result = await engine.evaluateEvent({
+      tenantId: TENANT,
+      eventType: 'kds.station_offline',
+      dedupKey,
+      title: 'Still offline',
+    });
     expect(result.suppressed).toBe(false);
     expect(row.occurrenceCount).toBe(3);
   });
 
   it('re-fires after the cooldown elapses while still active (does not suppress)', async () => {
     const dedupKey = 'kds.station_offline:station-2';
-    await engine.evaluateEvent({ tenantId: TENANT, eventType: 'kds.station_offline', dedupKey, title: 'Kitchen offline' });
-    const [eventRow] = store._table(schema.notificationEvents).filter((r: any) => r.dedupKey === dedupKey);
+    await engine.evaluateEvent({
+      tenantId: TENANT,
+      eventType: 'kds.station_offline',
+      dedupKey,
+      title: 'Kitchen offline',
+    });
+    const [eventRow] = store
+      ._table(schema.notificationEvents)
+      .filter((r: any) => r.dedupKey === dedupKey);
     eventRow.lastDetectedAt = new Date(Date.now() - 2 * 3600 * 1000); // far in the past, past the 900s cooldown
 
-    const result = await engine.evaluateEvent({ tenantId: TENANT, eventType: 'kds.station_offline', dedupKey, title: 'Kitchen still offline' });
+    const result = await engine.evaluateEvent({
+      tenantId: TENANT,
+      eventType: 'kds.station_offline',
+      dedupKey,
+      title: 'Kitchen still offline',
+    });
     expect(result.suppressed).toBe(false);
     expect(result.isNewOccurrence).toBe(false);
   });
 
   it('recovery: flips an ACTIVE event to RECOVERED and is a no-op if nothing is active', async () => {
     const dedupKey = 'kds.station_offline:station-3';
-    await engine.evaluateEvent({ tenantId: TENANT, eventType: 'kds.station_offline', dedupKey, title: 'Offline' });
+    await engine.evaluateEvent({
+      tenantId: TENANT,
+      eventType: 'kds.station_offline',
+      dedupKey,
+      title: 'Offline',
+    });
 
-    const recovered = await engine.evaluateEvent({ tenantId: TENANT, eventType: 'kds.station_offline', dedupKey, title: 'Online', recovered: true });
+    const recovered = await engine.evaluateEvent({
+      tenantId: TENANT,
+      eventType: 'kds.station_offline',
+      dedupKey,
+      title: 'Online',
+      recovered: true,
+    });
     expect(recovered.suppressed).toBe(false);
     expect(recovered.isRecovery).toBe(true);
-    const [eventRow] = store._table(schema.notificationEvents).filter((r: any) => r.dedupKey === dedupKey);
+    const [eventRow] = store
+      ._table(schema.notificationEvents)
+      .filter((r: any) => r.dedupKey === dedupKey);
     expect(eventRow.status).toBe('recovered');
     expect(eventRow.recoveredAt).toBeTruthy();
 
-    const noop = await engine.evaluateEvent({ tenantId: TENANT, eventType: 'kds.station_offline', dedupKey, title: 'Online', recovered: true });
+    const noop = await engine.evaluateEvent({
+      tenantId: TENANT,
+      eventType: 'kds.station_offline',
+      dedupKey,
+      title: 'Online',
+      recovered: true,
+    });
     expect(noop.suppressed).toBe(true);
     expect(noop.reason).toBe('nothing active to recover');
   });
@@ -236,7 +310,7 @@ describe('NotificationRuleEngineService', () => {
         'fiscalization.error',
         'subscription.expired',
         'subscription.suspended',
-      ]),
+      ])
     );
   });
 });
@@ -245,7 +319,8 @@ describe('NotificationDispatchService', () => {
   let store: any;
   let engine: NotificationRuleEngineService;
 
-  const buildDispatch = (queueProvider: NotificationQueueProvider) => new NotificationDispatchService(store, queueProvider);
+  const buildDispatch = (queueProvider: NotificationQueueProvider) =>
+    new NotificationDispatchService(store, queueProvider);
 
   beforeEach(() => {
     store = createNotificationsTestStore();
@@ -263,8 +338,13 @@ describe('NotificationDispatchService', () => {
     });
 
     const outcomes = await dispatch.dispatch(
-      { tenantId: TENANT, eventType: 'subscription.entitlement_changed', dedupKey: 'x', title: 'x' },
-      evaluation,
+      {
+        tenantId: TENANT,
+        eventType: 'subscription.entitlement_changed',
+        dedupKey: 'x',
+        title: 'x',
+      },
+      evaluation
     );
     expect(outcomes).toHaveLength(2); // 2 seeded employees x 1 channel
     expect(outcomes.every((o) => o.channel === 'in_app' && o.status === 'delivered')).toBe(true);
@@ -296,8 +376,13 @@ describe('NotificationDispatchService', () => {
       title: 'x',
     });
     const outcomes = await dispatch.dispatch(
-      { tenantId: TENANT, eventType: 'subscription.entitlement_changed', dedupKey: 'y', title: 'x' },
-      evaluation,
+      {
+        tenantId: TENANT,
+        eventType: 'subscription.entitlement_changed',
+        dedupKey: 'y',
+        title: 'x',
+      },
+      evaluation
     );
 
     expect(outcomes).toHaveLength(1);
@@ -307,8 +392,24 @@ describe('NotificationDispatchService', () => {
   it('locked rules bypass preference opt-out entirely (§26)', async () => {
     const dispatch = buildDispatch(new NoopNotificationQueueProvider());
     store._seed(schema.notificationPreferences, [
-      { id: 'pref-2', tenantId: TENANT, employeeId: EMPLOYEE_A, eventType: '*', channel: 'in_app', enabled: false, minSeverity: 'info' },
-      { id: 'pref-3', tenantId: TENANT, employeeId: EMPLOYEE_B, eventType: '*', channel: 'in_app', enabled: false, minSeverity: 'info' },
+      {
+        id: 'pref-2',
+        tenantId: TENANT,
+        employeeId: EMPLOYEE_A,
+        eventType: '*',
+        channel: 'in_app',
+        enabled: false,
+        minSeverity: 'info',
+      },
+      {
+        id: 'pref-3',
+        tenantId: TENANT,
+        employeeId: EMPLOYEE_B,
+        eventType: '*',
+        channel: 'in_app',
+        enabled: false,
+        minSeverity: 'info',
+      },
     ]);
 
     const evaluation = await engine.evaluateEvent({
@@ -319,7 +420,7 @@ describe('NotificationDispatchService', () => {
     });
     const outcomes = await dispatch.dispatch(
       { tenantId: TENANT, eventType: 'fiscalization.error', dedupKey: 'z', title: 'Fiscal error' },
-      evaluation,
+      evaluation
     );
     // Both employees still get in_app despite opting out, because the rule is locked.
     expect(outcomes.filter((o) => o.channel === 'in_app')).toHaveLength(2);
@@ -335,8 +436,14 @@ describe('NotificationDispatchService', () => {
       recipientEmployeeIds: [EMPLOYEE_A],
     });
     const outcomes = await dispatch.dispatch(
-      { tenantId: TENANT, eventType: 'kds.ticket_late', dedupKey: 't9', title: 'x', recipientEmployeeIds: [EMPLOYEE_A] },
-      evaluation,
+      {
+        tenantId: TENANT,
+        eventType: 'kds.ticket_late',
+        dedupKey: 't9',
+        title: 'x',
+        recipientEmployeeIds: [EMPLOYEE_A],
+      },
+      evaluation
     );
     const pushOutcome = outcomes.find((o) => o.channel === 'push');
     expect(pushOutcome?.status).toBe('failed');
@@ -346,7 +453,14 @@ describe('NotificationDispatchService', () => {
   it('push with a registered token but no queue configured fails with a clear "queue not configured" reason', async () => {
     const dispatch = buildDispatch(new NoopNotificationQueueProvider());
     store._seed(schema.pushTokens, [
-      { id: 'tok-1', tenantId: TENANT, employeeId: EMPLOYEE_A, token: 'abc', platform: 'android', revokedAt: null },
+      {
+        id: 'tok-1',
+        tenantId: TENANT,
+        employeeId: EMPLOYEE_A,
+        token: 'abc',
+        platform: 'android',
+        revokedAt: null,
+      },
     ]);
     const evaluation = await engine.evaluateEvent({
       tenantId: TENANT,
@@ -356,8 +470,14 @@ describe('NotificationDispatchService', () => {
       recipientEmployeeIds: [EMPLOYEE_A],
     });
     const outcomes = await dispatch.dispatch(
-      { tenantId: TENANT, eventType: 'kds.ticket_late', dedupKey: 't10', title: 'x', recipientEmployeeIds: [EMPLOYEE_A] },
-      evaluation,
+      {
+        tenantId: TENANT,
+        eventType: 'kds.ticket_late',
+        dedupKey: 't10',
+        title: 'x',
+        recipientEmployeeIds: [EMPLOYEE_A],
+      },
+      evaluation
     );
     const pushOutcome = outcomes.find((o) => o.channel === 'push');
     expect(pushOutcome?.status).toBe('failed');
@@ -367,12 +487,22 @@ describe('NotificationDispatchService', () => {
   it('push with a token and a configured queue provider queues successfully', async () => {
     const fakeProvider: NotificationQueueProvider = {
       isConfigured: () => true,
-      enqueue: jest.fn(async (job: NotificationQueueJob) => ({ queued: true, jobId: `job-${job.notificationDeliveryId}` })),
+      enqueue: jest.fn(async (job: NotificationQueueJob) => ({
+        queued: true,
+        jobId: `job-${job.notificationDeliveryId}`,
+      })),
       close: async () => {},
     };
     const dispatch = buildDispatch(fakeProvider);
     store._seed(schema.pushTokens, [
-      { id: 'tok-2', tenantId: TENANT, employeeId: EMPLOYEE_A, token: 'xyz', platform: 'ios', revokedAt: null },
+      {
+        id: 'tok-2',
+        tenantId: TENANT,
+        employeeId: EMPLOYEE_A,
+        token: 'xyz',
+        platform: 'ios',
+        revokedAt: null,
+      },
     ]);
     const evaluation = await engine.evaluateEvent({
       tenantId: TENANT,
@@ -382,8 +512,14 @@ describe('NotificationDispatchService', () => {
       recipientEmployeeIds: [EMPLOYEE_A],
     });
     const outcomes = await dispatch.dispatch(
-      { tenantId: TENANT, eventType: 'kds.ticket_late', dedupKey: 't11', title: 'x', recipientEmployeeIds: [EMPLOYEE_A] },
-      evaluation,
+      {
+        tenantId: TENANT,
+        eventType: 'kds.ticket_late',
+        dedupKey: 't11',
+        title: 'x',
+        recipientEmployeeIds: [EMPLOYEE_A],
+      },
+      evaluation
     );
     const pushOutcome = outcomes.find((o) => o.channel === 'push');
     expect(pushOutcome?.status).toBe('queued');
@@ -404,8 +540,14 @@ describe('NotificationDispatchService', () => {
       recipientEmployeeIds: [EMPLOYEE_A],
     });
     const outcomes = await dispatch.dispatch(
-      { tenantId: TENANT, eventType: 'sales.revenue_below_threshold', dedupKey: 'd1', title: 'x', recipientEmployeeIds: [EMPLOYEE_A] },
-      evaluation,
+      {
+        tenantId: TENANT,
+        eventType: 'sales.revenue_below_threshold',
+        dedupKey: 'd1',
+        title: 'x',
+        recipientEmployeeIds: [EMPLOYEE_A],
+      },
+      evaluation
     );
     expect(outcomes).toHaveLength(1);
     expect(outcomes[0]).toMatchObject({ channel: 'email', status: 'failed' });
@@ -480,16 +622,24 @@ describe('NotificationsService.listForEmployee (pagination + SQL-side filtering)
   });
 
   it('pushes the status filter into SQL — the page is filled with matching rows, not filtered after the fact', async () => {
-    const rows = await service.listForEmployee(TENANT, EMPLOYEE_A, { status: 'recovered', pageSize: 10 });
+    const rows = await service.listForEmployee(TENANT, EMPLOYEE_A, {
+      status: 'recovered',
+      pageSize: 10,
+    });
     expect(rows).toHaveLength(10);
     expect(rows.every((r) => r.status === 'recovered')).toBe(true);
 
     const total = await service.countForEmployee(TENANT, EMPLOYEE_A, { status: 'recovered' });
-    expect(total).toBe(store._table(schema.notificationEvents).filter((e: any) => e.status === 'recovered').length);
+    expect(total).toBe(
+      store._table(schema.notificationEvents).filter((e: any) => e.status === 'recovered').length
+    );
   });
 
   it('pushes the locationId filter into SQL', async () => {
-    const rows = await service.listForEmployee(TENANT, EMPLOYEE_A, { locationId: LOCATION_B, pageSize: 200 });
+    const rows = await service.listForEmployee(TENANT, EMPLOYEE_A, {
+      locationId: LOCATION_B,
+      pageSize: 200,
+    });
     expect(rows.length).toBeGreaterThan(0);
     const total = await service.countForEmployee(TENANT, EMPLOYEE_A, { locationId: LOCATION_B });
     expect(total).toBe(EVENT_COUNT / 2);
@@ -500,11 +650,16 @@ describe('NotificationsService.listForEmployee (pagination + SQL-side filtering)
     // Only the 'critical' rows (every 4th) rank at or above 'warning'.
     expect(total).toBe(EVENT_COUNT / 4);
 
-    const rows = await service.listForEmployee(TENANT, EMPLOYEE_A, { minSeverity: 'warning', pageSize: 200 });
+    const rows = await service.listForEmployee(TENANT, EMPLOYEE_A, {
+      minSeverity: 'warning',
+      pageSize: 200,
+    });
     expect(rows.every((r) => r.severity === 'critical')).toBe(true);
 
     // 'info' is the floor — every row qualifies.
-    expect(await service.countForEmployee(TENANT, EMPLOYEE_A, { minSeverity: 'info' })).toBe(EVENT_COUNT);
+    expect(await service.countForEmployee(TENANT, EMPLOYEE_A, { minSeverity: 'info' })).toBe(
+      EVENT_COUNT
+    );
   });
 
   it('countForEmployee reports the full matching total, independent of the page', async () => {
@@ -514,7 +669,7 @@ describe('NotificationsService.listForEmployee (pagination + SQL-side filtering)
     expect(total).toBe(EVENT_COUNT);
   });
 
-  it('never returns another employee\'s deliveries', async () => {
+  it("never returns another employee's deliveries", async () => {
     const rows = await service.listForEmployee(TENANT, EMPLOYEE_B, { pageSize: 200 });
     expect(rows).toHaveLength(0);
   });

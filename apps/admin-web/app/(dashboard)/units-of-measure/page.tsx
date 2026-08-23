@@ -102,7 +102,10 @@ export default function UnitsOfMeasurePage() {
       {error && <p className="mb-4 text-sm text-red-600">{error}</p>}
 
       {canManage && showForm && (
-        <form onSubmit={onSubmit} className="mb-6 grid gap-3 rounded-lg bg-white p-6 shadow dark:bg-gray-800 md:grid-cols-2">
+        <form
+          onSubmit={onSubmit}
+          className="mb-6 grid gap-3 rounded-lg bg-white p-6 shadow dark:bg-gray-800 md:grid-cols-2"
+        >
           <input
             name="code"
             defaultValue={editing?.code ?? ''}
@@ -147,7 +150,10 @@ export default function UnitsOfMeasurePage() {
             className="rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900"
           />
           <div className="md:col-span-2">
-            <button type="submit" className="rounded-lg bg-primary-600 px-4 py-2 text-sm font-medium text-white">
+            <button
+              type="submit"
+              className="rounded-lg bg-primary-600 px-4 py-2 text-sm font-medium text-white"
+            >
               {editing ? 'Spremi izmjene' : 'Kreiraj jedinicu mjere'}
             </button>
           </div>
@@ -175,7 +181,9 @@ export default function UnitsOfMeasurePage() {
             <tbody>
               {units.map((unit) => (
                 <tr key={unit.id} className="border-b border-gray-100 dark:border-gray-700">
-                  <td className="px-4 py-3 font-medium text-gray-900 dark:text-white">{unit.code}</td>
+                  <td className="px-4 py-3 font-medium text-gray-900 dark:text-white">
+                    {unit.code}
+                  </td>
                   <td className="px-4 py-3">{unit.name}</td>
                   <td className="px-4 py-3">{unit.abbreviation}</td>
                   <td className="px-4 py-3">{unit.type ?? '—'}</td>

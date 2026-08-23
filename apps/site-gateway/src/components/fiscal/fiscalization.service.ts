@@ -186,7 +186,7 @@ export class FiscalizationService {
       if (existing) {
         this.logger.info(
           { documentId: existing.id, orderId: input.orderId },
-          'Fiscal document already exists for order (idempotent issue); returning existing document',
+          'Fiscal document already exists for order (idempotent issue); returning existing document'
         );
         return existing;
       }
@@ -208,7 +208,7 @@ export class FiscalizationService {
           `INSERT INTO fiscal_documents (
              id, tenant_id, location_id, order_id, invoice_type, transaction_type,
              total_amount_minor, referent_document_number, request_payload, status, attempt_count
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 0)`,
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 0)`
         )
         .run(
           id,
@@ -219,7 +219,7 @@ export class FiscalizationService {
           transactionType,
           input.totalAmountMinor,
           input.referentDocumentNumber ?? null,
-          requestPayloadJson,
+          requestPayloadJson
         );
     } catch {
       const winner = this.findOriginal(tenantId, locationId, input.orderId, transactionType);
@@ -255,13 +255,13 @@ export class FiscalizationService {
     tenantId: string,
     locationId: string,
     orderId: string,
-    transactionType: TransactionType,
+    transactionType: TransactionType
   ): FiscalDocumentRow | null {
     const row = this.db
       .prepare(
         `SELECT * FROM fiscal_documents
          WHERE tenant_id = ? AND location_id = ? AND order_id = ? AND transaction_type = ?
-           AND invoice_type != 'Copy'`,
+           AND invoice_type != 'Copy'`
       )
       .get(tenantId, locationId, orderId, transactionType) as FiscalDocumentRow | undefined;
     return row ?? null;
@@ -269,14 +269,15 @@ export class FiscalizationService {
 
   getById(id: string): FiscalDocumentRow | null {
     const row = this.db.prepare('SELECT * FROM fiscal_documents WHERE id = ?').get(id) as
-      | FiscalDocumentRow
-      | undefined;
+      FiscalDocumentRow | undefined;
     return row ?? null;
   }
 
   getActiveProfile(tenantId: string, locationId: string): FiscalProfileRow | null {
     const row = this.db
-      .prepare(`SELECT * FROM fiscal_profiles WHERE tenant_id = ? AND location_id = ? AND active = 1 LIMIT 1`)
+      .prepare(
+        `SELECT * FROM fiscal_profiles WHERE tenant_id = ? AND location_id = ? AND active = 1 LIMIT 1`
+      )
       .get(tenantId, locationId) as FiscalProfileRow | undefined;
     return row ?? null;
   }
@@ -296,7 +297,7 @@ export class FiscalizationService {
            provider = excluded.provider, base_url = excluded.base_url, api_key_ref = excluded.api_key_ref,
            pfr_type = excluded.pfr_type, business_name = excluded.business_name, tin = excluded.tin,
            active = excluded.active, fiscal_compliance_mode = excluded.fiscal_compliance_mode,
-           updated_at = datetime('now')`,
+           updated_at = datetime('now')`
       )
       .run(
         profile.id,
@@ -309,23 +310,29 @@ export class FiscalizationService {
         profile.business_name,
         profile.tin,
         profile.active,
-        profile.fiscal_compliance_mode ?? 'optional',
+        profile.fiscal_compliance_mode ?? 'optional'
       );
     // Evict the memoised provider instance: base_url / api_key_ref / provider may all have
     // changed, and a stale instance would keep talking to the old backend (or keep issuing
     // MOCK- invoices after a switch to real fiscalization) until the process restarted.
     this.providerCache.delete(profile.id);
-    const row = this.db.prepare('SELECT * FROM fiscal_profiles WHERE id = ?').get(profile.id) as FiscalProfileRow;
+    const row = this.db
+      .prepare('SELECT * FROM fiscal_profiles WHERE id = ?')
+      .get(profile.id) as FiscalProfileRow;
     return row;
   }
 
   listProfiles(tenantId?: string, locationId?: string): FiscalProfileRow[] {
     if (tenantId && locationId) {
       return this.db
-        .prepare(`SELECT * FROM fiscal_profiles WHERE tenant_id = ? AND location_id = ? ORDER BY created_at ASC`)
+        .prepare(
+          `SELECT * FROM fiscal_profiles WHERE tenant_id = ? AND location_id = ? ORDER BY created_at ASC`
+        )
         .all(tenantId, locationId) as FiscalProfileRow[];
     }
-    return this.db.prepare(`SELECT * FROM fiscal_profiles ORDER BY created_at ASC`).all() as FiscalProfileRow[];
+    return this.db
+      .prepare(`SELECT * FROM fiscal_profiles ORDER BY created_at ASC`)
+      .all() as FiscalProfileRow[];
   }
 
   /**
@@ -344,7 +351,9 @@ export class FiscalizationService {
     const cached = this.providerCache.get(profile.id);
     if (cached && cached.kind === profile.provider) return cached.provider;
     const provider =
-      profile.provider === 'http' ? new HttpFiscalizationProvider() : new MockFiscalizationProvider();
+      profile.provider === 'http'
+        ? new HttpFiscalizationProvider()
+        : new MockFiscalizationProvider();
     this.providerCache.set(profile.id, { kind: profile.provider, provider });
     return provider;
   }
@@ -361,7 +370,7 @@ export class FiscalizationService {
            WHERE status = 'pending'
               OR (status = 'failed_retryable' AND (next_attempt_at IS NULL OR next_attempt_at <= ?))
            ORDER BY created_at ASC
-           LIMIT ?`,
+           LIMIT ?`
         )
         .all(nowIso, this.batchSize) as FiscalDocumentRow[];
 
@@ -383,7 +392,13 @@ export class FiscalizationService {
     const attemptCount = doc.attempt_count + 1;
 
     if (!profile) {
-      this.recordAttempt(doc.id, attemptCount, doc.request_payload ?? '{}', null, 'FISCAL_PROFILE_NOT_CONFIGURED');
+      this.recordAttempt(
+        doc.id,
+        attemptCount,
+        doc.request_payload ?? '{}',
+        null,
+        'FISCAL_PROFILE_NOT_CONFIGURED'
+      );
       this.fail(doc.id, attemptCount, 'FISCAL_PROFILE_NOT_CONFIGURED', false);
       return;
     }
@@ -397,12 +412,12 @@ export class FiscalizationService {
         attemptCount,
         doc.request_payload ?? '{}',
         null,
-        'FISCAL_REQUEST_PAYLOAD_UNAVAILABLE',
+        'FISCAL_REQUEST_PAYLOAD_UNAVAILABLE'
       );
       this.fail(doc.id, attemptCount, 'FISCAL_REQUEST_PAYLOAD_UNAVAILABLE', false);
       this.logger.error(
         { documentId: doc.id, orderId: doc.order_id },
-        'Fiscal document has no persisted request payload (pre-v10 row or corrupted JSON); manual intervention required — refusing to submit a fabricated invoice to the PFR',
+        'Fiscal document has no persisted request payload (pre-v10 row or corrupted JSON); manual intervention required — refusing to submit a fabricated invoice to the PFR'
       );
       return;
     }
@@ -419,7 +434,10 @@ export class FiscalizationService {
       const err =
         error instanceof FiscalProviderError
           ? error
-          : new FiscalProviderError(error instanceof Error ? error.message : 'Unknown fiscal error', true);
+          : new FiscalProviderError(
+              error instanceof Error ? error.message : 'Unknown fiscal error',
+              true
+            );
       this.recordAttempt(doc.id, attemptCount, requestJson, err.httpStatus ?? null, err.message);
       this.fail(doc.id, attemptCount, err.message, err.retryable);
     }
@@ -451,7 +469,10 @@ export class FiscalizationService {
         unitPrice: minorToDecimal(item.unitPriceMinor),
         quantity: item.quantity,
       })),
-      payment: input.payments.map((p) => ({ amount: minorToDecimal(p.amountMinor), paymentType: p.paymentType })),
+      payment: input.payments.map((p) => ({
+        amount: minorToDecimal(p.amountMinor),
+        paymentType: p.paymentType,
+      })),
     };
   }
 
@@ -460,19 +481,19 @@ export class FiscalizationService {
     attemptCount: number,
     requestPayload: string,
     httpStatus: number | null,
-    errorMessage: string | null,
+    errorMessage: string | null
   ): void {
     this.db
       .prepare(
         `INSERT INTO fiscal_attempts (id, fiscal_document_id, attempt_count, request_payload, http_status, error_message, completed_at)
-         VALUES (?, ?, ?, ?, ?, ?, datetime('now'))`,
+         VALUES (?, ?, ?, ?, ?, ?, datetime('now'))`
       )
       .run(randomUUID(), documentId, attemptCount, requestPayload, httpStatus, errorMessage);
   }
 
   private succeed(
     documentId: string,
-    result: Awaited<ReturnType<FiscalizationProvider['issueInvoice']>>,
+    result: Awaited<ReturnType<FiscalizationProvider['issueInvoice']>>
   ): void {
     this.db
       .prepare(
@@ -481,7 +502,7 @@ export class FiscalizationService {
            signature = ?, tax_items = ?, invoice_image_base64 = ?, sdc_date_time = ?,
            attempt_count = attempt_count + 1, last_error = NULL, next_attempt_at = NULL,
            completed_at = datetime('now')
-         WHERE id = ?`,
+         WHERE id = ?`
       )
       .run(
         result.invoiceNumber,
@@ -491,31 +512,45 @@ export class FiscalizationService {
         JSON.stringify(result.taxItems),
         result.invoiceImageBase64,
         result.sdcDateTime,
-        documentId,
+        documentId
       );
     this.logger.info({ documentId, invoiceNumber: result.invoiceNumber }, 'Fiscal document issued');
   }
 
-  private fail(documentId: string, attemptCount: number, errorMessage: string, retryable: boolean): void {
+  private fail(
+    documentId: string,
+    attemptCount: number,
+    errorMessage: string,
+    retryable: boolean
+  ): void {
     const terminal = !retryable || attemptCount >= this.maxAttempts;
     if (terminal) {
       this.db
         .prepare(
-          `UPDATE fiscal_documents SET status = 'failed_terminal', attempt_count = ?, last_error = ?, next_attempt_at = NULL WHERE id = ?`,
+          `UPDATE fiscal_documents SET status = 'failed_terminal', attempt_count = ?, last_error = ?, next_attempt_at = NULL WHERE id = ?`
         )
         .run(attemptCount, errorMessage, documentId);
-      this.logger.error({ documentId, attemptCount, error: errorMessage }, 'Fiscal document failed terminally');
+      this.logger.error(
+        { documentId, attemptCount, error: errorMessage },
+        'Fiscal document failed terminally'
+      );
       return;
     }
 
-    const backoffMs = Math.min(this.baseBackoffMs * Math.pow(2, attemptCount - 1), this.maxBackoffMs);
+    const backoffMs = Math.min(
+      this.baseBackoffMs * Math.pow(2, attemptCount - 1),
+      this.maxBackoffMs
+    );
     const nextAttemptAt = new Date(Date.now() + backoffMs).toISOString();
     this.db
       .prepare(
-        `UPDATE fiscal_documents SET status = 'failed_retryable', attempt_count = ?, last_error = ?, next_attempt_at = ? WHERE id = ?`,
+        `UPDATE fiscal_documents SET status = 'failed_retryable', attempt_count = ?, last_error = ?, next_attempt_at = ? WHERE id = ?`
       )
       .run(attemptCount, errorMessage, nextAttemptAt, documentId);
-    this.logger.warn({ documentId, attemptCount, error: errorMessage, nextAttemptAt }, 'Fiscal document failed, will retry');
+    this.logger.warn(
+      { documentId, attemptCount, error: errorMessage, nextAttemptAt },
+      'Fiscal document failed, will retry'
+    );
   }
 
   /** Reports a succeeded fiscal document to cloud-api via the existing outbox sync path. */
@@ -525,7 +560,7 @@ export class FiscalizationService {
     this.db
       .prepare(
         `INSERT INTO outbox (id, aggregate_type, aggregate_id, event_type, payload)
-         VALUES (?, 'fiscal_document', ?, 'fiscal.document.created', ?)`,
+         VALUES (?, 'fiscal_document', ?, 'fiscal.document.created', ?)`
       )
       .run(randomUUID(), fresh.id, JSON.stringify(fresh));
   }

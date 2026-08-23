@@ -14,12 +14,7 @@
  */
 
 import { getModule } from './registry';
-import {
-  ModuleConfig,
-  ModuleKey,
-  ModuleStatus,
-  ModuleStatusInfo,
-} from './types';
+import { ModuleConfig, ModuleKey, ModuleStatus, ModuleStatusInfo } from './types';
 
 /**
  * Per-tenant module toggles. Missing keys default to "enabled" unless a module
@@ -67,24 +62,15 @@ export function moduleToggleState(
     return { status: 'disabled', reason: 'disabled centrally' };
   }
 
-  if (
-    module.tenant_toggle_allowed &&
-    ctx.tenant.disabled?.has(module.key)
-  ) {
+  if (module.tenant_toggle_allowed && ctx.tenant.disabled?.has(module.key)) {
     return { status: 'disabled', reason: 'disabled by tenant' };
   }
 
-  if (
-    module.location_override_allowed &&
-    ctx.location.disabled?.has(module.key)
-  ) {
+  if (module.location_override_allowed && ctx.location.disabled?.has(module.key)) {
     return { status: 'disabled', reason: 'disabled at location' };
   }
 
-  if (
-    !module.central_control_allowed &&
-    ctx.tenant.enabled?.has(module.key)
-  ) {
+  if (!module.central_control_allowed && ctx.tenant.enabled?.has(module.key)) {
     return { status: 'disabled', reason: 'module cannot be tenant-enabled' };
   }
 
@@ -94,10 +80,7 @@ export function moduleToggleState(
 /**
  * Returns detailed status for a module within a tenant + location context.
  */
-export function getModuleStatus(
-  key: ModuleKey,
-  ctx: ModuleEnablementContext
-): ModuleStatusInfo {
+export function getModuleStatus(key: ModuleKey, ctx: ModuleEnablementContext): ModuleStatusInfo {
   const module = getModule(key);
 
   if (!module) {
@@ -122,9 +105,7 @@ export function getModuleStatus(
   }
 
   // Every dependency must be enabled for this module to run.
-  const failedDep = module.dependencies.find(
-    (dep) => !isModuleEnabled(dep, ctx)
-  );
+  const failedDep = module.dependencies.find((dep) => !isModuleEnabled(dep, ctx));
   if (failedDep) {
     return {
       key,
@@ -149,9 +130,6 @@ export function getModuleStatus(
  *
  * Unknown keys resolve to `false`.
  */
-export function isModuleEnabled(
-  key: ModuleKey,
-  ctx: ModuleEnablementContext
-): boolean {
+export function isModuleEnabled(key: ModuleKey, ctx: ModuleEnablementContext): boolean {
   return getModuleStatus(key, ctx).enabled;
 }

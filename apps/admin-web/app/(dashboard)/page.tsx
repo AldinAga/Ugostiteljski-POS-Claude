@@ -41,12 +41,13 @@ export default function DashboardPage() {
   // AnalyticsRangeDto.locationId is a required UUID, so the dashboard reports
   // on one location at a time — defaulting to the first one available.
   const effectiveLocationId = locationId || activeLocations[0]?.id || locations[0]?.id || '';
-  const currency = locations.find((location) => location.id === effectiveLocationId)?.currency ?? 'RSD';
+  const currency =
+    locations.find((location) => location.id === effectiveLocationId)?.currency ?? 'RSD';
 
   const salesQuery = useDailySalesReport(
     tenantId,
     { locationId: effectiveLocationId, from: range.from, to: range.to },
-    { enabled: canViewReports && Boolean(tenantId) && Boolean(effectiveLocationId) },
+    { enabled: canViewReports && Boolean(tenantId) && Boolean(effectiveLocationId) }
   );
 
   // GET /employees is behind tenancy.users.manage — don't even issue the
@@ -72,14 +73,21 @@ export default function DashboardPage() {
       </h1>
 
       {permissionsError && (
-        <p role="alert" className="mb-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-800 dark:bg-amber-900/30 dark:text-amber-200">
-          Ovlaštenja nije bilo moguće učitati ({permissionsError}). Dio sučelja je sakriven dok se ne osvježe.
+        <p
+          role="alert"
+          className="mb-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-800 dark:bg-amber-900/30 dark:text-amber-200"
+        >
+          Ovlaštenja nije bilo moguće učitati ({permissionsError}). Dio sučelja je sakriven dok se
+          ne osvježe.
         </p>
       )}
 
       {canViewReports && locations.length > 1 && (
         <div className="mb-6 flex flex-col">
-          <label htmlFor="dashboard-location" className="mb-1 text-xs text-gray-500 dark:text-gray-400">
+          <label
+            htmlFor="dashboard-location"
+            className="mb-1 text-xs text-gray-500 dark:text-gray-400"
+          >
             Lokacija
           </label>
           <select
@@ -133,9 +141,14 @@ export default function DashboardPage() {
         />
       </div>
 
-      <section className="rounded-lg bg-white p-6 shadow dark:bg-gray-800" aria-label="Prodaja zadnjih 7 dana">
+      <section
+        className="rounded-lg bg-white p-6 shadow dark:bg-gray-800"
+        aria-label="Prodaja zadnjih 7 dana"
+      >
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-lg font-semibold text-gray-900 dark:text-white">Prodaja zadnjih 7 dana</h2>
+          <h2 className="text-lg font-semibold text-gray-900 dark:text-white">
+            Prodaja zadnjih 7 dana
+          </h2>
           {canViewReports && (
             <Link href="/reports" className="text-sm text-primary-600 hover:underline">
               Svi izvještaji
@@ -186,7 +199,10 @@ export default function DashboardPage() {
               </thead>
               <tbody>
                 {rows.map((row) => (
-                  <tr key={row.businessDate} className="border-b border-gray-100 dark:border-gray-700">
+                  <tr
+                    key={row.businessDate}
+                    className="border-b border-gray-100 dark:border-gray-700"
+                  >
                     <td className="px-4 py-3">{row.businessDate}</td>
                     <td className="px-4 py-3">{row.orderCount}</td>
                     <td className="px-4 py-3">{formatMoney(row.grossRevenueMinor, currency)}</td>

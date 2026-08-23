@@ -20,7 +20,9 @@ export class RestaurantsController {
 
   @Get()
   @RequirePermission('owner.restaurants.view')
-  @ApiOperation({ summary: 'Lista lokacija (restorana) tenant-a pozivaoca, sa paginacijom/filterima' })
+  @ApiOperation({
+    summary: 'Lista lokacija (restorana) tenant-a pozivaoca, sa paginacijom/filterima',
+  })
   @ApiResponse({ status: 200, description: 'Paginirana lista restorana' })
   async list(@Query() query: RestaurantListQueryDto, @Req() request: any) {
     return this.ownerService.listRestaurants(request.tenantId, query);
@@ -30,7 +32,10 @@ export class RestaurantsController {
   @RequirePermission('owner.restaurants.view')
   @ApiOperation({ summary: 'Detalji lokacije (restorana), tenant-scoped' })
   @ApiResponse({ status: 200, description: 'Detalji restorana' })
-  @ApiResponse({ status: 404, description: 'Restoran nije pronađen (ili ne pripada pozivaocevom tenant-u)' })
+  @ApiResponse({
+    status: 404,
+    description: 'Restoran nije pronađen (ili ne pripada pozivaocevom tenant-u)',
+  })
   async getById(@Param('id') id: string, @Req() request: any) {
     return this.ownerService.getRestaurant(request.tenantId, id);
   }

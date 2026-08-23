@@ -24,13 +24,7 @@ export type Size = 'xs' | 'sm' | 'md' | 'lg' | 'xl';
  * Color variants
  */
 export type ColorVariant =
-  | 'primary'
-  | 'secondary'
-  | 'success'
-  | 'danger'
-  | 'warning'
-  | 'info'
-  | 'neutral';
+  'primary' | 'secondary' | 'success' | 'danger' | 'warning' | 'info' | 'neutral';
 
 /**
  * Button-specific types

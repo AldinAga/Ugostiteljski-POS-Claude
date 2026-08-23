@@ -24,7 +24,9 @@ export default function NotificationsPage() {
     <div className="space-y-6">
       <div>
         <h1 className="text-2xl font-bold text-gray-900 dark:text-white">Obavijesti</h1>
-        <p className="text-gray-500 dark:text-gray-400">Pregled poslanih i zakazanih obavijesti (email, in-app, webhook)</p>
+        <p className="text-gray-500 dark:text-gray-400">
+          Pregled poslanih i zakazanih obavijesti (email, in-app, webhook)
+        </p>
       </div>
 
       {isLoading ? (
@@ -49,25 +51,43 @@ export default function NotificationsPage() {
               <tbody className="divide-y divide-gray-200 dark:divide-gray-700">
                 {data?.data?.map((n) => (
                   <tr key={n.id} className="hover:bg-gray-50 dark:hover:bg-gray-700/50">
-                    <td className="p-4 text-sm font-mono text-gray-600 dark:text-gray-300">{n.type}</td>
+                    <td className="p-4 text-sm font-mono text-gray-600 dark:text-gray-300">
+                      {n.type}
+                    </td>
                     <td className="p-4 flex items-center gap-2">
                       <span>{CHANNEL_ICONS[n.channel]}</span>
                       <span className="text-sm text-gray-600 dark:text-gray-300">{n.channel}</span>
                     </td>
-                    <td className="p-4 text-sm text-gray-600 dark:text-gray-300">{n.tenantName ?? 'Sistemska'}</td>
-                    <td className="p-4 text-sm text-gray-900 dark:text-white max-w-xs truncate">{n.subject}</td>
+                    <td className="p-4 text-sm text-gray-600 dark:text-gray-300">
+                      {n.tenantName ?? 'Sistemska'}
+                    </td>
+                    <td className="p-4 text-sm text-gray-900 dark:text-white max-w-xs truncate">
+                      {n.subject}
+                    </td>
                     <td className="p-4">
-                      <span className={cn('inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium', STATUS_CLASSES[n.status])}>
+                      <span
+                        className={cn(
+                          'inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium',
+                          STATUS_CLASSES[n.status]
+                        )}
+                      >
                         {n.status}
                       </span>
                     </td>
-                    <td className="p-4 text-sm text-gray-500 dark:text-gray-400">{n.scheduledAt ? formatDateTime(n.scheduledAt) : '—'}</td>
-                    <td className="p-4 text-sm text-gray-500 dark:text-gray-400">{n.sentAt ? formatRelative(n.sentAt) : '—'}</td>
+                    <td className="p-4 text-sm text-gray-500 dark:text-gray-400">
+                      {n.scheduledAt ? formatDateTime(n.scheduledAt) : '—'}
+                    </td>
+                    <td className="p-4 text-sm text-gray-500 dark:text-gray-400">
+                      {n.sentAt ? formatRelative(n.sentAt) : '—'}
+                    </td>
                   </tr>
                 ))}
                 {(!data?.data || data.data.length === 0) && (
                   <tr>
-                    <td colSpan={7} className="px-4 py-12 text-center text-gray-500 dark:text-gray-400">
+                    <td
+                      colSpan={7}
+                      className="px-4 py-12 text-center text-gray-500 dark:text-gray-400"
+                    >
                       Nema obavijesti
                     </td>
                   </tr>

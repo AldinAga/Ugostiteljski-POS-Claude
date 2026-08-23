@@ -5,7 +5,7 @@ session. **Not executed** — no live cloud-api/Postgres instance is
 available in the environment this was authored in (no Docker daemon
 either, so `docker compose up` isn't possible here — see
 `docs/runbooks/production-deployment.md` for this project's honesty-first
-convention on what "written" vs. "verified" means). What *was* checked:
+convention on what "written" vs. "verified" means). What _was_ checked:
 the script parses as valid ES-module JavaScript (`node --check`, run
 against a copy with a `.mjs` extension since k6 scripts use `import`
 syntax) and a careful manual read-through against the real controller/DTO
@@ -29,7 +29,7 @@ The realistic "ring in a sale" critical path, end to end, against a real
 6. **Capture payment (cash)** — `POST /payments`
 
 This is the cloud-direct path (what `apps/pos-web` calls today for
-everything except order *creation*, which has an offline-first alternative
+everything except order _creation_, which has an offline-first alternative
 as of this session — see
 `docs/superpowers/specs/2026-08-18-offline-order-creation.md`). This
 script deliberately targets cloud-api directly, not a Site Gateway, because
@@ -87,14 +87,14 @@ k6 run \
 
 Optional overrides (defaults shown):
 
-| Var | Default | Notes |
-|---|---|---|
-| `BASE_URL` | `http://localhost:3000/api/v1` | Must include the `/api/v1` prefix (`app.setGlobalPrefix('api/v1')` in `apps/cloud-api/src/main.ts`). |
-| `TENANT_ID` | *(none — required)* | Real UUID, see above. |
-| `EMPLOYEE_CODES` | `EMP002,EMP003` | Comma-separated. These are the seeded cashier/waiter (they have `orders.*`/`payments.create` permissions per `seed.ts`'s `roleSpecs`; the seeded owner `EMP001` does not, by design of the seed data's RBAC setup, so it's deliberately excluded from the default). |
-| `EMPLOYEE_PIN` | `1234` | Matches `seed.ts`'s `hashPin('1234')` for every seeded employee. |
-| `LOCATION_ID` | *(resolved automatically)* | Pin to a specific location if you have more than the one seeded by default. |
-| `PRODUCT_ID` | *(resolved automatically)* | Pin to a specific product if desired. |
+| Var              | Default                        | Notes                                                                                                                                                                                                                                                               |
+| ---------------- | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `BASE_URL`       | `http://localhost:3000/api/v1` | Must include the `/api/v1` prefix (`app.setGlobalPrefix('api/v1')` in `apps/cloud-api/src/main.ts`).                                                                                                                                                                |
+| `TENANT_ID`      | _(none — required)_            | Real UUID, see above.                                                                                                                                                                                                                                               |
+| `EMPLOYEE_CODES` | `EMP002,EMP003`                | Comma-separated. These are the seeded cashier/waiter (they have `orders.*`/`payments.create` permissions per `seed.ts`'s `roleSpecs`; the seeded owner `EMP001` does not, by design of the seed data's RBAC setup, so it's deliberately excluded from the default). |
+| `EMPLOYEE_PIN`   | `1234`                         | Matches `seed.ts`'s `hashPin('1234')` for every seeded employee.                                                                                                                                                                                                    |
+| `LOCATION_ID`    | _(resolved automatically)_     | Pin to a specific location if you have more than the one seeded by default.                                                                                                                                                                                         |
+| `PRODUCT_ID`     | _(resolved automatically)_     | Pin to a specific product if desired.                                                                                                                                                                                                                               |
 
 ## Ramp profile
 
@@ -170,7 +170,7 @@ This script is designed around both limits:
 
 - **No offline/Site Gateway path.** As noted above, there is no
   local-first add-item/send/payment flow yet to load-test against a
-  Gateway — only order *creation* has that today.
+  Gateway — only order _creation_ has that today.
 - **No sustained/soak test.** The ramp profile above is a short
   correctness-under-load check (under 2 minutes total), not a multi-hour
   soak for memory leaks / connection-pool exhaustion / slow degradation.

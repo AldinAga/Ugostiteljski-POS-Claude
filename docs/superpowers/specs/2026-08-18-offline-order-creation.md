@@ -61,14 +61,14 @@ knows in full.
 
 - The **durable identity** is a client-generated UUID, created by pos-web
   (`newIdempotencyKey()`, called once per order-create tap) and sent as `id` in the `POST
-  /orders` body to the Gateway.
+/orders` body to the Gateway.
 - This same UUID is used as the primary key of the local `local_orders` row, the
   `aggregate_id` of the outbox event, AND — critically — reused verbatim as the real
   `orders.id` in cloud-api once synced (`OrderService.create({ id: clientOrderId, ... })`).
   **No id-mapping table is needed** — local id and cloud id are the same value from the moment
   of creation.
 - A separate, purely cosmetic **`local_sequence`** (INTEGER, scoped to `location_id +
-  business_date`, computed as `MAX(local_sequence)+1` within the Gateway's SQLite) gives staff
+business_date`, computed as `MAX(local_sequence)+1` within the Gateway's SQLite) gives staff
   a human-readable local reference ("order #3 today") before the order has synced. It is
   **never** written to cloud-api and is never conflated with the real `order_number`.
 - The real, fiscally-meaningful `order_number` is still assigned exactly once, by
@@ -117,10 +117,11 @@ it's derived on read by joining `outbox` on `(aggregate_type='order', aggregate_
 existing `PrintQueueService`/`FiscalizationService` instantiation.
 
 `LocalOrderService.createOrder()`:
+
 1. If `id` already exists in `local_orders`, return the existing row (idempotent — a retried
    POST is a no-op, not a duplicate order).
 2. Otherwise, in one `better-sqlite3` transaction: `INSERT INTO local_orders`, then `INSERT
-   INTO outbox (aggregate_type='order', event_type='order.created.offline', payload=...)`.
+INTO outbox (aggregate_type='order', event_type='order.created.offline', payload=...)`.
 
 This is the exact shape of `FiscalizationService.issue()` and `PrintQueueService`'s enqueue
 path — same idempotent-insert-then-outbox-row pattern, same "never block the caller on
@@ -165,7 +166,7 @@ creates a real order, not two") and in `order.service.ts` itself.
 - `apps/site-gateway/src/components/orders/local-order.service.ts` (new)
 - `apps/site-gateway/src/components/orders/local-order.service.test.ts` (new)
 - `apps/site-gateway/src/components/orders/order-routes.ts` (new — `POST /orders`, `GET
-  /orders/:id/local`)
+/orders/:id/local`)
 - `apps/site-gateway/src/main.ts` (wire `LocalOrderService` + `registerOrderRoutes`)
 - `apps/cloud-api/src/modules/orders/order.service.ts` (`create()` gains optional `id`,
   idempotent)
@@ -180,9 +181,9 @@ creates a real order, not two") and in `order.service.ts` itself.
 This closes a small, honest fraction of the offline-POS gap. Explicitly **not** built here:
 
 - ~~**Offline add-item / send-to-kitchen.**~~ **DONE (slice 2).** `POST
-  /orders/:localOrderId/items` and `POST /orders/:localOrderId/send-to-kitchen` on the Site
+/orders/:localOrderId/items` and `POST /orders/:localOrderId/send-to-kitchen` on the Site
   Gateway now write to a new `local_order_items` table plus an outbox row (`order.item_added.
-  offline`, `order.sent_to_kitchen.offline`) in the same transaction as `local_orders`/
+offline`, `order.sent_to_kitchen.offline`) in the same transaction as `local_orders`/
   `order.created.offline` did in slice 1. `apps/pos-web/src/stores/cart.ts`'s `addProduct` and
   `sendToKitchen` now call `gatewayClient` instead of `apiClient`, matching `ensureOrder`.
   Cloud-side, `SyncService` dispatches both new event types to the existing
@@ -222,7 +223,7 @@ This closes a small, honest fraction of the offline-POS gap. Explicitly **not** 
 - **Real order_number surfaced back to the POS before sync.** The Gateway's `POST /orders`
   response synthesizes `revision: 1, status: 'open', totalMinor: 0`, not a real order_number —
   `cart.ts` doesn't currently need it (it only needs `orderId`/`revision` to keep working), but
-  any future UI that wants to *display* the fiscal order number will need to wait for sync or
+  any future UI that wants to _display_ the fiscal order number will need to wait for sync or
   poll `GET /orders/:id/local`'s `synced` flag.
 
 ## 9. Follow-up slices (not scheduled here)
@@ -273,6 +274,7 @@ cloud-direct cash payment
 ```
 
 **Site Gateway (`apps/site-gateway`):**
+
 - `src/database/schema.sql`: new `local_payments` table (schema version bumped 8 → 9 in
   `migrate.ts` — no `applyAlterSteps` entry needed, since it's a brand-new table picked up by
   the existing `CREATE TABLE IF NOT EXISTS` pass, same as `local_order_items` at v7→v8).
@@ -293,6 +295,7 @@ cloud-direct cash payment
   left to callers.
 
 **Cloud-api (`apps/cloud-api`):**
+
 - `src/modules/payments/payment.service.ts`: `PaymentService.capturePayment()` gains an
   optional `id` field, following `OrderService.create`'s exact pattern — if `id` is supplied and
   a payment with that id already exists, return it unchanged instead of inserting a second one
@@ -314,8 +317,9 @@ cloud-direct cash payment
   changed.
 
 **pos-web (`apps/pos-web`):**
+
 - `src/routes/PaymentPage.tsx`: `handlePay()` now calls `gatewayClient.post('/orders/${orderId}/
-  payments', ...)` instead of `apiClient.post('/payments', ...)`, passing a client-generated
+payments', ...)` instead of `apiClient.post('/payments', ...)`, passing a client-generated
   `id` (via `newIdempotencyKey()`) as the durable payment identity — same pattern as
   `cart.ts`'s `ensureOrder`/`addProduct`/`sendToKitchen`. Everything downstream of the payment
   capture call — fiscal issuance (`attemptFiscalIssuance`, unchanged, already gateway-routed)
@@ -331,6 +335,7 @@ cloud-direct cash payment
   of the cloud does not touch that separation.
 
 **Tests:**
+
 - `apps/site-gateway/src/components/orders/local-order.service.test.ts`: `recordPayment`
   describe block — happy path (writes `local_payments` + outbox row transactionally),
   idempotent redelivery (same payment id twice → one row, one outbox event, first write wins),
@@ -348,6 +353,7 @@ cloud-direct cash payment
   `id` still falls back to the pre-existing cloud-direct random-id behavior.
 
 **Still not covered by slice 3:**
+
 - Card/terminal payments offline — by design, see the scope note above; this is a permanent
   limitation, not a TODO.
 - Offline cash-shift open/close (`cashSessionId` can be passed through if the caller has one

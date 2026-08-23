@@ -85,10 +85,13 @@ export class OwnerService {
   constructor(
     @Inject('DRIZZLE_DB') private readonly db: any,
     private readonly locationService: LocationService,
-    private readonly analyticsService: AnalyticsService,
+    private readonly analyticsService: AnalyticsService
   ) {}
 
-  async listRestaurants(tenantId: string, query: RestaurantListQuery): Promise<PaginatedRestaurants> {
+  async listRestaurants(
+    tenantId: string,
+    query: RestaurantListQuery
+  ): Promise<PaginatedRestaurants> {
     const allLocations = await this.locationService.findByTenant(tenantId);
 
     let filtered = allLocations;
@@ -99,8 +102,9 @@ export class OwnerService {
       const q = query.search.toLowerCase();
       filtered = filtered.filter(
         (l: any) =>
-          String(l.name ?? '').toLowerCase().includes(q) ||
-          this.formatAddress(l.address).toLowerCase().includes(q),
+          String(l.name ?? '')
+            .toLowerCase()
+            .includes(q) || this.formatAddress(l.address).toLowerCase().includes(q)
       );
     }
 
@@ -142,7 +146,10 @@ export class OwnerService {
     };
   }
 
-  async getDashboardStatsForRestaurant(tenantId: string, locationId: string): Promise<DashboardStatsView> {
+  async getDashboardStatsForRestaurant(
+    tenantId: string,
+    locationId: string
+  ): Promise<DashboardStatsView> {
     const location = await this.locationService.findById(locationId);
     if (!location || location.tenantId !== tenantId) {
       throw new NotFoundException(`Restaurant ${locationId} not found`);
@@ -150,13 +157,21 @@ export class OwnerService {
     return this.computeDashboardStats(tenantId, [locationId]);
   }
 
-  async getTodayRevenue(tenantId: string, locationId: string): Promise<{ revenue: number; ordersCount: number }> {
+  async getTodayRevenue(
+    tenantId: string,
+    locationId: string
+  ): Promise<{ revenue: number; ordersCount: number }> {
     const location = await this.locationService.findById(locationId);
     if (!location || location.tenantId !== tenantId) {
       throw new NotFoundException(`Restaurant ${locationId} not found`);
     }
     const today = this.todayBusinessDate();
-    const rows = await this.analyticsService.dailySales({ locationId, tenantId, from: today, to: today });
+    const rows = await this.analyticsService.dailySales({
+      locationId,
+      tenantId,
+      from: today,
+      to: today,
+    });
     const revenueMinor = rows.reduce((s, r) => s + r.grossRevenueMinor, 0);
     const ordersCount = rows.reduce((s, r) => s + r.orderCount, 0);
     return { revenue: this.minorToMajor(revenueMinor), ordersCount };
@@ -177,7 +192,7 @@ export class OwnerService {
 
   async getRevenueSeries(
     tenantId: string,
-    query: RevenueSeriesQuery,
+    query: RevenueSeriesQuery
   ): Promise<Array<{ date: string; revenue: number; orders: number }>> {
     let locationIds: string[];
     if (query.restaurantId) {
@@ -194,8 +209,8 @@ export class OwnerService {
 
     const perLocationRows = await Promise.all(
       locationIds.map((locationId) =>
-        this.analyticsService.dailySales({ locationId, tenantId, from: query.from, to: query.to }),
-      ),
+        this.analyticsService.dailySales({ locationId, tenantId, from: query.from, to: query.to })
+      )
     );
 
     const byDate = new Map<string, LocationDateAgg>();
@@ -210,7 +225,11 @@ export class OwnerService {
 
     return Array.from(byDate.entries())
       .sort(([a], [b]) => a.localeCompare(b))
-      .map(([date, v]) => ({ date, revenue: this.minorToMajor(v.revenueMinor), orders: v.orderCount }));
+      .map(([date, v]) => ({
+        date,
+        revenue: this.minorToMajor(v.revenueMinor),
+        orders: v.orderCount,
+      }));
   }
 
   // ---------------------------------------------------------------------
@@ -218,7 +237,10 @@ export class OwnerService {
   // /restaurants/:id/dashboard-stats
   // ---------------------------------------------------------------------
 
-  private async computeDashboardStats(tenantId: string, locationIds: string[]): Promise<DashboardStatsView> {
+  private async computeDashboardStats(
+    tenantId: string,
+    locationIds: string[]
+  ): Promise<DashboardStatsView> {
     const today = this.todayBusinessDate();
     const yesterday = this.addDays(today, -1);
 
@@ -268,17 +290,22 @@ export class OwnerService {
   private async revenueByLocationForDate(
     tenantId: string,
     locationIds: string[],
-    date: string,
+    date: string
   ): Promise<Map<string, LocationDateAgg>> {
     const result = new Map<string, LocationDateAgg>();
     if (locationIds.length === 0) return result;
     await Promise.all(
       locationIds.map(async (locationId) => {
-        const rows = await this.analyticsService.dailySales({ locationId, tenantId, from: date, to: date });
+        const rows = await this.analyticsService.dailySales({
+          locationId,
+          tenantId,
+          from: date,
+          to: date,
+        });
         const revenueMinor = rows.reduce((s, r) => s + r.grossRevenueMinor, 0);
         const orderCount = rows.reduce((s, r) => s + r.orderCount, 0);
         result.set(locationId, { revenueMinor, orderCount });
-      }),
+      })
     );
     return result;
   }
@@ -313,7 +340,10 @@ export class OwnerService {
     return result;
   }
 
-  private async toRestaurantListItems(tenantId: string, locations: any[]): Promise<RestaurantListItemView[]> {
+  private async toRestaurantListItems(
+    tenantId: string,
+    locations: any[]
+  ): Promise<RestaurantListItemView[]> {
     if (locations.length === 0) return [];
     const locationIds = locations.map((l: any) => l.id);
     const today = this.todayBusinessDate();
@@ -347,7 +377,12 @@ export class OwnerService {
           locationId: schema.payments.locationId,
         })
         .from(schema.payments)
-        .where(and(inArray(schema.payments.locationId, locationIds), eq(schema.payments.status, 'captured' as any)))
+        .where(
+          and(
+            inArray(schema.payments.locationId, locationIds),
+            eq(schema.payments.status, 'captured' as any)
+          )
+        )
         .orderBy(desc(schema.payments.capturedAt))
         .limit(limit),
       this.db
@@ -421,8 +456,9 @@ export class OwnerService {
   private formatAddress(address: unknown): string {
     if (!address || typeof address !== 'object') return '';
     const a = address as Record<string, unknown>;
-    const parts = [a.street, a.city]
-      .filter((p): p is string => typeof p === 'string' && p.length > 0);
+    const parts = [a.street, a.city].filter(
+      (p): p is string => typeof p === 'string' && p.length > 0
+    );
     return parts.join(', ');
   }
 

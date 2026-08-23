@@ -1,12 +1,5 @@
 import React from 'react';
-import {
-  View,
-  Text,
-  ViewStyle,
-  StyleProp,
-  StyleSheet,
-  Pressable,
-} from 'react-native';
+import { View, Text, ViewStyle, StyleProp, StyleSheet, Pressable } from 'react-native';
 import { useTheme } from '../../theme';
 import { Theme } from '../../theme/theme';
 
@@ -86,9 +79,7 @@ export const Card: React.FC<CardProps> = ({
           ]}
         >
           {title && (
-            <Text style={[theme.typography.h5, { color: theme.colors.text }]}>
-              {title}
-            </Text>
+            <Text style={[theme.typography.h5, { color: theme.colors.text }]}>{title}</Text>
           )}
           {subtitle && (
             <Text
@@ -105,7 +96,7 @@ export const Card: React.FC<CardProps> = ({
       <View
         style={[
           { padding: getPadding(theme, padding) },
-          (title || subtitle) ? { paddingTop: theme.spacing.sm } : undefined,
+          title || subtitle ? { paddingTop: theme.spacing.sm } : undefined,
           contentStyle,
         ]}
       >

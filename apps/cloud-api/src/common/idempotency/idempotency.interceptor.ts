@@ -1,4 +1,10 @@
-import { CallHandler, ExecutionContext, Injectable, NestInterceptor, BadRequestException } from '@nestjs/common';
+import {
+  CallHandler,
+  ExecutionContext,
+  Injectable,
+  NestInterceptor,
+  BadRequestException,
+} from '@nestjs/common';
 import { HTTP_CODE_METADATA } from '@nestjs/common/constants';
 import { Reflector } from '@nestjs/core';
 import { Observable, from, of } from 'rxjs';
@@ -12,14 +18,17 @@ export class IdempotencyInterceptor implements NestInterceptor {
   constructor(
     private readonly reflector: Reflector,
     private readonly idempotencyService: IdempotencyService,
-    private readonly metricsService: MetricsService,
+    private readonly metricsService: MetricsService
   ) {}
 
   intercept(context: ExecutionContext, next: CallHandler): Observable<any> {
     const isIdempotent = this.reflector.get<boolean>(IDEMPOTENT_KEY, context.getHandler());
     if (!isIdempotent) return next.handle();
 
-    const commandType = this.reflector.get<string>(IDEMPOTENT_COMMAND_TYPE_KEY, context.getHandler());
+    const commandType = this.reflector.get<string>(
+      IDEMPOTENT_COMMAND_TYPE_KEY,
+      context.getHandler()
+    );
     const request = context.switchToHttp().getRequest();
     const idempotencyKey = request.headers['idempotency-key'];
     if (!idempotencyKey) {
@@ -29,7 +38,9 @@ export class IdempotencyInterceptor implements NestInterceptor {
     const tenantId = request.tenantId;
     const requestHash = this.idempotencyService.hashRequestBody(request.body);
 
-    return from(this.idempotencyService.checkAndReserve(tenantId, idempotencyKey, commandType, requestHash)).pipe(
+    return from(
+      this.idempotencyService.checkAndReserve(tenantId, idempotencyKey, commandType, requestHash)
+    ).pipe(
       switchMap((result) => {
         if (result.cached) {
           // Client retried a request with the same Idempotency-Key —
@@ -47,11 +58,16 @@ export class IdempotencyInterceptor implements NestInterceptor {
           // response.
           switchMap((responseBody) =>
             from(
-              this.idempotencyService.storeResponse(tenantId, idempotencyKey, this.resolveStatus(context), responseBody),
-            ).pipe(switchMap(() => of(responseBody))),
-          ),
+              this.idempotencyService.storeResponse(
+                tenantId,
+                idempotencyKey,
+                this.resolveStatus(context),
+                responseBody
+              )
+            ).pipe(switchMap(() => of(responseBody)))
+          )
         );
-      }),
+      })
     );
   }
 

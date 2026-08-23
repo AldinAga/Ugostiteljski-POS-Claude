@@ -1,11 +1,13 @@
-import { AxiosError } from 'axios'
+import { AxiosError } from 'axios';
 
 interface ApiErrorBody {
-  message?: string | string[]
+  message?: string | string[];
 }
 
 function isAxiosError(error: unknown): error is AxiosError<ApiErrorBody> {
-  return !!error && typeof error === 'object' && 'isAxiosError' in (error as Record<string, unknown>)
+  return (
+    !!error && typeof error === 'object' && 'isAxiosError' in (error as Record<string, unknown>)
+  );
 }
 
 /**
@@ -16,20 +18,20 @@ function isAxiosError(error: unknown): error is AxiosError<ApiErrorBody> {
  */
 export function extractErrorMessage(error: unknown, fallback = 'Došlo je do greške'): string {
   if (isAxiosError(error)) {
-    const data = error.response?.data
+    const data = error.response?.data;
     if (data?.message) {
-      return Array.isArray(data.message) ? data.message.join(', ') : data.message
+      return Array.isArray(data.message) ? data.message.join(', ') : data.message;
     }
     if (error.code === 'ECONNABORTED') {
-      return 'Isteklo je vreme čekanja na odgovor servera. Proverite mrežu i pokušajte ponovo.'
+      return 'Isteklo je vreme čekanja na odgovor servera. Proverite mrežu i pokušajte ponovo.';
     }
     if (!error.response) {
-      return 'Nema veze sa serverom. Proverite internet konekciju.'
+      return 'Nema veze sa serverom. Proverite internet konekciju.';
     }
-    return `Greška servera (${error.response.status})`
+    return `Greška servera (${error.response.status})`;
   }
   if (error instanceof Error && error.message) {
-    return error.message
+    return error.message;
   }
-  return fallback
+  return fallback;
 }

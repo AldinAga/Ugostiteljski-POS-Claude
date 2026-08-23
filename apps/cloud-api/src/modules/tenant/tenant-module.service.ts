@@ -17,7 +17,11 @@ import * as schema from '../../database/schema';
 export class TenantModuleService {
   constructor(@Inject('DRIZZLE_DB') private readonly db: any) {}
 
-  async setLocalDisable(tenantId: string, moduleKey: ModuleKey, data: { enabled: boolean; setBy: string; reason?: string }) {
+  async setLocalDisable(
+    tenantId: string,
+    moduleKey: ModuleKey,
+    data: { enabled: boolean; setBy: string; reason?: string }
+  ) {
     const now = new Date();
     const [row] = await this.db
       .insert(schema.tenantModuleSettings)
@@ -34,8 +38,18 @@ export class TenantModuleService {
         updatedAt: now,
       })
       .onConflictDoUpdate({
-        target: [schema.tenantModuleSettings.tenantId, schema.tenantModuleSettings.moduleKey, schema.tenantModuleSettings.setByActorType],
-        set: { enabled: data.enabled, setBy: data.setBy, setAt: now, reason: data.reason ?? null, updatedAt: now },
+        target: [
+          schema.tenantModuleSettings.tenantId,
+          schema.tenantModuleSettings.moduleKey,
+          schema.tenantModuleSettings.setByActorType,
+        ],
+        set: {
+          enabled: data.enabled,
+          setBy: data.setBy,
+          setAt: now,
+          reason: data.reason ?? null,
+          updatedAt: now,
+        },
       })
       .returning();
     return row;

@@ -3,7 +3,11 @@ import { ConfigModule, ConfigService } from '@nestjs/config';
 import { NotificationsController } from './notifications.controller';
 import { NotificationsService } from './notifications.service';
 import { NotificationRuleEngineService } from './notification-rule-engine.service';
-import { NotificationDispatchService, NOTIFICATION_QUEUE_PROVIDER, createNotificationQueueProvider } from './notification-dispatch.service';
+import {
+  NotificationDispatchService,
+  NOTIFICATION_QUEUE_PROVIDER,
+  createNotificationQueueProvider,
+} from './notification-dispatch.service';
 
 @Module({
   imports: [ConfigModule],

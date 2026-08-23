@@ -116,11 +116,11 @@ This ADR will be superseded or amended once the RLS spike concludes with a concr
 
 ### Mitigations
 
-| Concern | Mitigation |
-|---------|------------|
+| Concern                                | Mitigation                                                                                |
+| -------------------------------------- | ----------------------------------------------------------------------------------------- |
 | Missed `tenant_id` filter in a service | Phase 1 §43 mandatory cross-tenant isolation test suite; code review checklist per module |
-| No DB-level backstop | RLS spike (Phase 0 §36) — this ADR to be revisited once decided |
-| Guard bypass misuse | `@SkipTenancy()` usage restricted to explicitly tenant-agnostic routes, reviewed in PR |
+| No DB-level backstop                   | RLS spike (Phase 0 §36) — this ADR to be revisited once decided                           |
+| Guard bypass misuse                    | `@SkipTenancy()` usage restricted to explicitly tenant-agnostic routes, reviewed in PR    |
 
 ## Migration / Reversal Plan
 

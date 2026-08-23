@@ -1,6 +1,6 @@
-import type { BrowserEnv } from "../env.js";
-import { Schemas } from "../env.js";
-import { validateConfig, ConfigValidationError } from "../validation.js";
+import type { BrowserEnv } from '../env.js';
+import { Schemas } from '../env.js';
+import { validateConfig, ConfigValidationError } from '../validation.js';
 
 // ─── Browser Config Types ─────────────────────────────────────────────────────
 
@@ -34,11 +34,11 @@ export function loadConfig(options?: BrowserConfigOptions): BrowserEnv {
 
   const result = validateConfig(Schemas.browser, input, {
     failFast: options?.failFast ?? true,
-    platform: "browser",
+    platform: 'browser',
   });
 
   if (!result.success || !result.data) {
-    throw new ConfigValidationError(result.errors, "browser");
+    throw new ConfigValidationError(result.errors, 'browser');
   }
 
   _config = result.data;
@@ -50,7 +50,7 @@ export function loadConfig(options?: BrowserConfigOptions): BrowserEnv {
  */
 export function getConfig(): BrowserEnv {
   if (!_config) {
-    throw new Error("Config not loaded. Call loadConfig() first.");
+    throw new Error('Config not loaded. Call loadConfig() first.');
   }
   return _config;
 }
@@ -68,17 +68,17 @@ function collectBrowserEnv(): Record<string, unknown> {
   const env: Record<string, unknown> = {};
 
   // From window.__POS_CONFIG__ (injected at build time or by server)
-  if (typeof window !== "undefined" && window.__POS_CONFIG__) {
+  if (typeof window !== 'undefined' && window.__POS_CONFIG__) {
     Object.assign(env, window.__POS_CONFIG__);
   }
 
   // From Vite import.meta.env (build-time injection)
   // @ts-expect-error - Vite specific
-  if (typeof import.meta !== "undefined" && import.meta.env) {
+  if (typeof import.meta !== 'undefined' && import.meta.env) {
     // @ts-expect-error - Vite specific
     const metaEnv = import.meta.env as Record<string, unknown>;
     for (const [key, value] of Object.entries(metaEnv)) {
-      if (key.startsWith("VITE_") || key.startsWith("POS_")) {
+      if (key.startsWith('VITE_') || key.startsWith('POS_')) {
         env[key] = value;
       }
     }
@@ -90,14 +90,14 @@ function collectBrowserEnv(): Record<string, unknown> {
 // ─── Type Guards ──────────────────────────────────────────────────────────────
 
 export function isProduction(config: BrowserEnv): boolean {
-  return config.APP_ENV === "production";
+  return config.APP_ENV === 'production';
 }
 
 export function isDevelopment(config: BrowserEnv): boolean {
-  return config.APP_ENV === "development";
+  return config.APP_ENV === 'development';
 }
 
 export function isFeatureEnabled(config: BrowserEnv, flag: keyof BrowserEnv): boolean {
   const value = config[flag];
-  return typeof value === "boolean" && value === true;
+  return typeof value === 'boolean' && value === true;
 }

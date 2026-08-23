@@ -9,12 +9,14 @@ export const outbox = sqliteTable('outbox', {
   aggregateId: text('aggregate_id').notNull(),
   eventType: text('event_type').notNull(),
   payload: text('payload').notNull(),
-  createdAt: text('created_at').notNull().$defaultFn(() => new Date().toISOString()),
+  createdAt: text('created_at')
+    .notNull()
+    .$defaultFn(() => new Date().toISOString()),
   processedAt: text('processed_at'),
   retryCount: integer('retry_count').notNull().default(0),
   lastError: text('last_error'),
   nextAttemptAt: text('next_attempt_at'),
-  lastAttemptAt: text('last_attempt_at')
+  lastAttemptAt: text('last_attempt_at'),
 });
 
 export const inbox = sqliteTable('inbox', {
@@ -23,29 +25,39 @@ export const inbox = sqliteTable('inbox', {
   source: text('source').notNull(),
   payload: text('payload').notNull(),
   revision: integer('revision'),
-  receivedAt: text('received_at').notNull().$defaultFn(() => new Date().toISOString()),
+  receivedAt: text('received_at')
+    .notNull()
+    .$defaultFn(() => new Date().toISOString()),
   processedAt: text('processed_at'),
   retryCount: integer('retry_count').notNull().default(0),
-  lastError: text('last_error')
+  lastError: text('last_error'),
 });
 
 export const device = sqliteTable('device', {
   id: text('id').primaryKey(),
   siteId: text('site_id').notNull(),
   name: text('name'),
-  createdAt: text('created_at').notNull().$defaultFn(() => new Date().toISOString()),
-  updatedAt: text('updated_at').notNull().$defaultFn(() => new Date().toISOString())
+  createdAt: text('created_at')
+    .notNull()
+    .$defaultFn(() => new Date().toISOString()),
+  updatedAt: text('updated_at')
+    .notNull()
+    .$defaultFn(() => new Date().toISOString()),
 });
 
 export const localConfig = sqliteTable('local_config', {
   key: text('key').primaryKey(),
   value: text('value').notNull(),
-  updatedAt: text('updated_at').notNull().$defaultFn(() => new Date().toISOString())
+  updatedAt: text('updated_at')
+    .notNull()
+    .$defaultFn(() => new Date().toISOString()),
 });
 
 export const schemaVersion = sqliteTable('schema_version', {
   version: integer('version').primaryKey(),
-  appliedAt: text('applied_at').notNull().$defaultFn(() => new Date().toISOString())
+  appliedAt: text('applied_at')
+    .notNull()
+    .$defaultFn(() => new Date().toISOString()),
 });
 
 export const printers = sqliteTable('printers', {
@@ -57,8 +69,12 @@ export const printers = sqliteTable('printers', {
   paperWidth: integer('paper_width').notNull().default(80),
   isDefault: integer('is_default').notNull().default(0),
   active: integer('active').notNull().default(1),
-  createdAt: text('created_at').notNull().$defaultFn(() => new Date().toISOString()),
-  updatedAt: text('updated_at').notNull().$defaultFn(() => new Date().toISOString())
+  createdAt: text('created_at')
+    .notNull()
+    .$defaultFn(() => new Date().toISOString()),
+  updatedAt: text('updated_at')
+    .notNull()
+    .$defaultFn(() => new Date().toISOString()),
 });
 
 export const printJobs = sqliteTable('print_jobs', {
@@ -72,7 +88,9 @@ export const printJobs = sqliteTable('print_jobs', {
   payloadHash: text('payload_hash').notNull(),
   status: text('status').notNull().default('queued'),
   attemptCount: integer('attempt_count').notNull().default(0),
-  createdAt: text('created_at').notNull().$defaultFn(() => new Date().toISOString()),
+  createdAt: text('created_at')
+    .notNull()
+    .$defaultFn(() => new Date().toISOString()),
   startedAt: text('started_at'),
   printedAt: text('printed_at'),
   nextAttemptAt: text('next_attempt_at'),
@@ -92,7 +110,9 @@ export const entitlementCache = sqliteTable('entitlement_cache', {
   issuedAt: text('issued_at').notNull(),
   expiresAt: text('expires_at').notNull(),
   revokedAt: text('revoked_at'),
-  fetchedAt: text('fetched_at').notNull().$defaultFn(() => new Date().toISOString()),
+  fetchedAt: text('fetched_at')
+    .notNull()
+    .$defaultFn(() => new Date().toISOString()),
   lastRefreshError: text('last_refresh_error'),
   // Composite PK (tenant_id, snapshot_hash) is enforced in schema.sql
 });

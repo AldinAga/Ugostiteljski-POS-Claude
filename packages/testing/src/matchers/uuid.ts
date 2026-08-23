@@ -8,16 +8,14 @@ import { isValidUuidV7 } from '@pos/contracts';
  * UUID-looking string.
  */
 
-const UUID_V4_REGEX =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const UUID_V4_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 /**
  * Asserts `received` is a structurally valid UUID (v4 or v7).
  */
 export const toBeUuid = (received: unknown) => {
   const pass =
-    typeof received === 'string' &&
-    (isValidUuidV7(received) || UUID_V4_REGEX.test(received));
+    typeof received === 'string' && (isValidUuidV7(received) || UUID_V4_REGEX.test(received));
 
   return {
     pass,

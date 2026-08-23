@@ -91,32 +91,248 @@ interface RuleTemplate {
  * the notification-rules API (locked rules cannot be disabled — §26).
  */
 export const DEFAULT_RULE_CATALOG: RuleTemplate[] = [
-  { ruleKey: 'sales.revenue_above_threshold', eventType: 'sales.revenue_above_threshold', category: 'sales', name: 'Promet prešao prag', severity: 'info', channels: ['in_app'], cooldownSeconds: 3600 },
-  { ruleKey: 'sales.revenue_below_threshold', eventType: 'sales.revenue_below_threshold', category: 'sales', name: 'Promet značajno ispod praga', severity: 'warning', channels: ['in_app', 'push'], cooldownSeconds: 3600 },
-  { ruleKey: 'inventory.low_stock', eventType: 'inventory.low_stock', category: 'inventory', name: 'Artikl ispod minimuma', severity: 'warning', channels: ['in_app', 'push'], cooldownSeconds: 1800 },
-  { ruleKey: 'inventory.out_of_stock', eventType: 'inventory.out_of_stock', category: 'inventory', name: 'Artikl na nuli', severity: 'high', channels: ['in_app', 'push'], cooldownSeconds: 1800 },
-  { ruleKey: 'inventory.negative_stock', eventType: 'inventory.negative_stock', category: 'inventory', name: 'Negativno stanje', severity: 'high', channels: ['in_app', 'push'], cooldownSeconds: 900 },
-  { ruleKey: 'procurement.po_awaiting_receipt', eventType: 'procurement.po_awaiting_receipt', category: 'procurement', name: 'PO čeka prijem', severity: 'info', channels: ['in_app'], cooldownSeconds: 86400 },
-  { ruleKey: 'procurement.partial_receipt', eventType: 'procurement.partial_receipt', category: 'procurement', name: 'Delimičan prijem robe', severity: 'info', channels: ['in_app'], cooldownSeconds: 3600 },
-  { ruleKey: 'procurement.receipt_completed', eventType: 'procurement.receipt_completed', category: 'procurement', name: 'Prijem robe završen', severity: 'info', channels: ['in_app'], cooldownSeconds: 0 },
-  { ruleKey: 'kds.ticket_late', eventType: 'kds.ticket_late', category: 'kds', name: 'Ticket kasni', severity: 'warning', channels: ['in_app', 'push'], cooldownSeconds: 600 },
-  { ruleKey: 'kds.ticket_critical', eventType: 'kds.ticket_critical', category: 'kds', name: 'Kritičan ticket', severity: 'high', channels: ['in_app', 'push'], cooldownSeconds: 300 },
-  { ruleKey: 'kds.station_offline', eventType: 'kds.station_offline', category: 'kds', name: 'Stanica offline', severity: 'high', channels: ['in_app', 'push'], cooldownSeconds: 900 },
-  { ruleKey: 'cash.difference_above_limit', eventType: 'cash.difference_above_limit', category: 'cash', name: 'Razlika u kasi iznad limita', severity: 'high', channels: ['in_app', 'push'], cooldownSeconds: 0 },
-  { ruleKey: 'cash.shift_not_closed', eventType: 'cash.shift_not_closed', category: 'cash', name: 'Smena nije zatvorena na vreme', severity: 'warning', channels: ['in_app', 'push'], cooldownSeconds: 1800 },
-  { ruleKey: 'fiscalization.provider_offline', eventType: 'fiscalization.provider_offline', category: 'fiscalization', name: 'Fiskalni provider offline', severity: 'critical', channels: ['in_app', 'push'], cooldownSeconds: 600, isLocked: true },
-  { ruleKey: 'fiscalization.pfr_unavailable', eventType: 'fiscalization.pfr_unavailable', category: 'fiscalization', name: 'PFR nedostupan', severity: 'critical', channels: ['in_app', 'push'], cooldownSeconds: 600, isLocked: true },
-  { ruleKey: 'fiscalization.reconciliation_required', eventType: 'fiscalization.reconciliation_required', category: 'fiscalization', name: 'Potrebna rekonsilijacija', severity: 'high', channels: ['in_app', 'push'], cooldownSeconds: 1800, isLocked: true },
-  { ruleKey: 'fiscalization.error', eventType: 'fiscalization.error', category: 'fiscalization', name: 'Greška fiskalizacije', severity: 'critical', channels: ['in_app', 'push'], cooldownSeconds: 300, isLocked: true },
-  { ruleKey: 'fiscalization.certificate_expiring', eventType: 'fiscalization.certificate_expiring', category: 'fiscalization', name: 'Sertifikat uskoro ističe', severity: 'high', channels: ['in_app', 'push'], cooldownSeconds: 86400, isLocked: true },
-  { ruleKey: 'infrastructure.site_gateway_offline', eventType: 'infrastructure.site_gateway_offline', category: 'infrastructure', name: 'Site Gateway offline', severity: 'high', channels: ['in_app', 'push'], cooldownSeconds: 900 },
-  { ruleKey: 'infrastructure.pos_device_offline', eventType: 'infrastructure.pos_device_offline', category: 'infrastructure', name: 'POS uređaj offline', severity: 'warning', channels: ['in_app'], cooldownSeconds: 900 },
-  { ruleKey: 'infrastructure.kds_device_offline', eventType: 'infrastructure.kds_device_offline', category: 'infrastructure', name: 'KDS uređaj offline', severity: 'warning', channels: ['in_app'], cooldownSeconds: 900 },
-  { ruleKey: 'infrastructure.printer_offline', eventType: 'infrastructure.printer_offline', category: 'infrastructure', name: 'Štampač offline', severity: 'warning', channels: ['in_app'], cooldownSeconds: 1800 },
-  { ruleKey: 'subscription.expiring', eventType: 'subscription.expiring', category: 'subscription', name: 'Pretplata uskoro ističe', severity: 'warning', channels: ['in_app', 'push'], cooldownSeconds: 0, isLocked: true },
-  { ruleKey: 'subscription.expired', eventType: 'subscription.expired', category: 'subscription', name: 'Pretplata istekla', severity: 'critical', channels: ['in_app', 'push'], cooldownSeconds: 0, isLocked: true },
-  { ruleKey: 'subscription.suspended', eventType: 'subscription.suspended', category: 'subscription', name: 'Pretplata suspendovana', severity: 'critical', channels: ['in_app', 'push'], cooldownSeconds: 0, isLocked: true },
-  { ruleKey: 'subscription.entitlement_changed', eventType: 'subscription.entitlement_changed', category: 'subscription', name: 'Entitlement promenjen', severity: 'info', channels: ['in_app'], cooldownSeconds: 0 },
+  {
+    ruleKey: 'sales.revenue_above_threshold',
+    eventType: 'sales.revenue_above_threshold',
+    category: 'sales',
+    name: 'Promet prešao prag',
+    severity: 'info',
+    channels: ['in_app'],
+    cooldownSeconds: 3600,
+  },
+  {
+    ruleKey: 'sales.revenue_below_threshold',
+    eventType: 'sales.revenue_below_threshold',
+    category: 'sales',
+    name: 'Promet značajno ispod praga',
+    severity: 'warning',
+    channels: ['in_app', 'push'],
+    cooldownSeconds: 3600,
+  },
+  {
+    ruleKey: 'inventory.low_stock',
+    eventType: 'inventory.low_stock',
+    category: 'inventory',
+    name: 'Artikl ispod minimuma',
+    severity: 'warning',
+    channels: ['in_app', 'push'],
+    cooldownSeconds: 1800,
+  },
+  {
+    ruleKey: 'inventory.out_of_stock',
+    eventType: 'inventory.out_of_stock',
+    category: 'inventory',
+    name: 'Artikl na nuli',
+    severity: 'high',
+    channels: ['in_app', 'push'],
+    cooldownSeconds: 1800,
+  },
+  {
+    ruleKey: 'inventory.negative_stock',
+    eventType: 'inventory.negative_stock',
+    category: 'inventory',
+    name: 'Negativno stanje',
+    severity: 'high',
+    channels: ['in_app', 'push'],
+    cooldownSeconds: 900,
+  },
+  {
+    ruleKey: 'procurement.po_awaiting_receipt',
+    eventType: 'procurement.po_awaiting_receipt',
+    category: 'procurement',
+    name: 'PO čeka prijem',
+    severity: 'info',
+    channels: ['in_app'],
+    cooldownSeconds: 86400,
+  },
+  {
+    ruleKey: 'procurement.partial_receipt',
+    eventType: 'procurement.partial_receipt',
+    category: 'procurement',
+    name: 'Delimičan prijem robe',
+    severity: 'info',
+    channels: ['in_app'],
+    cooldownSeconds: 3600,
+  },
+  {
+    ruleKey: 'procurement.receipt_completed',
+    eventType: 'procurement.receipt_completed',
+    category: 'procurement',
+    name: 'Prijem robe završen',
+    severity: 'info',
+    channels: ['in_app'],
+    cooldownSeconds: 0,
+  },
+  {
+    ruleKey: 'kds.ticket_late',
+    eventType: 'kds.ticket_late',
+    category: 'kds',
+    name: 'Ticket kasni',
+    severity: 'warning',
+    channels: ['in_app', 'push'],
+    cooldownSeconds: 600,
+  },
+  {
+    ruleKey: 'kds.ticket_critical',
+    eventType: 'kds.ticket_critical',
+    category: 'kds',
+    name: 'Kritičan ticket',
+    severity: 'high',
+    channels: ['in_app', 'push'],
+    cooldownSeconds: 300,
+  },
+  {
+    ruleKey: 'kds.station_offline',
+    eventType: 'kds.station_offline',
+    category: 'kds',
+    name: 'Stanica offline',
+    severity: 'high',
+    channels: ['in_app', 'push'],
+    cooldownSeconds: 900,
+  },
+  {
+    ruleKey: 'cash.difference_above_limit',
+    eventType: 'cash.difference_above_limit',
+    category: 'cash',
+    name: 'Razlika u kasi iznad limita',
+    severity: 'high',
+    channels: ['in_app', 'push'],
+    cooldownSeconds: 0,
+  },
+  {
+    ruleKey: 'cash.shift_not_closed',
+    eventType: 'cash.shift_not_closed',
+    category: 'cash',
+    name: 'Smena nije zatvorena na vreme',
+    severity: 'warning',
+    channels: ['in_app', 'push'],
+    cooldownSeconds: 1800,
+  },
+  {
+    ruleKey: 'fiscalization.provider_offline',
+    eventType: 'fiscalization.provider_offline',
+    category: 'fiscalization',
+    name: 'Fiskalni provider offline',
+    severity: 'critical',
+    channels: ['in_app', 'push'],
+    cooldownSeconds: 600,
+    isLocked: true,
+  },
+  {
+    ruleKey: 'fiscalization.pfr_unavailable',
+    eventType: 'fiscalization.pfr_unavailable',
+    category: 'fiscalization',
+    name: 'PFR nedostupan',
+    severity: 'critical',
+    channels: ['in_app', 'push'],
+    cooldownSeconds: 600,
+    isLocked: true,
+  },
+  {
+    ruleKey: 'fiscalization.reconciliation_required',
+    eventType: 'fiscalization.reconciliation_required',
+    category: 'fiscalization',
+    name: 'Potrebna rekonsilijacija',
+    severity: 'high',
+    channels: ['in_app', 'push'],
+    cooldownSeconds: 1800,
+    isLocked: true,
+  },
+  {
+    ruleKey: 'fiscalization.error',
+    eventType: 'fiscalization.error',
+    category: 'fiscalization',
+    name: 'Greška fiskalizacije',
+    severity: 'critical',
+    channels: ['in_app', 'push'],
+    cooldownSeconds: 300,
+    isLocked: true,
+  },
+  {
+    ruleKey: 'fiscalization.certificate_expiring',
+    eventType: 'fiscalization.certificate_expiring',
+    category: 'fiscalization',
+    name: 'Sertifikat uskoro ističe',
+    severity: 'high',
+    channels: ['in_app', 'push'],
+    cooldownSeconds: 86400,
+    isLocked: true,
+  },
+  {
+    ruleKey: 'infrastructure.site_gateway_offline',
+    eventType: 'infrastructure.site_gateway_offline',
+    category: 'infrastructure',
+    name: 'Site Gateway offline',
+    severity: 'high',
+    channels: ['in_app', 'push'],
+    cooldownSeconds: 900,
+  },
+  {
+    ruleKey: 'infrastructure.pos_device_offline',
+    eventType: 'infrastructure.pos_device_offline',
+    category: 'infrastructure',
+    name: 'POS uređaj offline',
+    severity: 'warning',
+    channels: ['in_app'],
+    cooldownSeconds: 900,
+  },
+  {
+    ruleKey: 'infrastructure.kds_device_offline',
+    eventType: 'infrastructure.kds_device_offline',
+    category: 'infrastructure',
+    name: 'KDS uređaj offline',
+    severity: 'warning',
+    channels: ['in_app'],
+    cooldownSeconds: 900,
+  },
+  {
+    ruleKey: 'infrastructure.printer_offline',
+    eventType: 'infrastructure.printer_offline',
+    category: 'infrastructure',
+    name: 'Štampač offline',
+    severity: 'warning',
+    channels: ['in_app'],
+    cooldownSeconds: 1800,
+  },
+  {
+    ruleKey: 'subscription.expiring',
+    eventType: 'subscription.expiring',
+    category: 'subscription',
+    name: 'Pretplata uskoro ističe',
+    severity: 'warning',
+    channels: ['in_app', 'push'],
+    cooldownSeconds: 0,
+    isLocked: true,
+  },
+  {
+    ruleKey: 'subscription.expired',
+    eventType: 'subscription.expired',
+    category: 'subscription',
+    name: 'Pretplata istekla',
+    severity: 'critical',
+    channels: ['in_app', 'push'],
+    cooldownSeconds: 0,
+    isLocked: true,
+  },
+  {
+    ruleKey: 'subscription.suspended',
+    eventType: 'subscription.suspended',
+    category: 'subscription',
+    name: 'Pretplata suspendovana',
+    severity: 'critical',
+    channels: ['in_app', 'push'],
+    cooldownSeconds: 0,
+    isLocked: true,
+  },
+  {
+    ruleKey: 'subscription.entitlement_changed',
+    eventType: 'subscription.entitlement_changed',
+    category: 'subscription',
+    name: 'Entitlement promenjen',
+    severity: 'info',
+    channels: ['in_app'],
+    cooldownSeconds: 0,
+  },
 ];
 
 function getField(payload: Record<string, unknown>, field: string): unknown {
@@ -126,7 +342,10 @@ function getField(payload: Record<string, unknown>, field: string): unknown {
   }, payload);
 }
 
-export function evaluateCondition(condition: RuleCondition, payload: Record<string, unknown>): boolean {
+export function evaluateCondition(
+  condition: RuleCondition,
+  payload: Record<string, unknown>
+): boolean {
   const actual = getField(payload, condition.field);
   if (actual === undefined) return false;
   switch (condition.op) {
@@ -175,7 +394,12 @@ export class NotificationRuleEngineService {
     const [existing] = await this.db
       .select()
       .from(schema.notificationRules)
-      .where(and(eq(schema.notificationRules.tenantId, tenantId), eq(schema.notificationRules.eventType, eventType)));
+      .where(
+        and(
+          eq(schema.notificationRules.tenantId, tenantId),
+          eq(schema.notificationRules.eventType, eventType)
+        )
+      );
     if (existing) return existing;
 
     const template = DEFAULT_RULE_CATALOG.find((t) => t.eventType === eventType);
@@ -197,7 +421,9 @@ export class NotificationRuleEngineService {
         cooldownSeconds: template.cooldownSeconds,
         isLocked: template.isLocked ?? false,
       })
-      .onConflictDoNothing({ target: [schema.notificationRules.tenantId, schema.notificationRules.ruleKey] })
+      .onConflictDoNothing({
+        target: [schema.notificationRules.tenantId, schema.notificationRules.ruleKey],
+      })
       .returning();
 
     if (created) return created;
@@ -206,7 +432,12 @@ export class NotificationRuleEngineService {
     const [row] = await this.db
       .select()
       .from(schema.notificationRules)
-      .where(and(eq(schema.notificationRules.tenantId, tenantId), eq(schema.notificationRules.eventType, eventType)));
+      .where(
+        and(
+          eq(schema.notificationRules.tenantId, tenantId),
+          eq(schema.notificationRules.eventType, eventType)
+        )
+      );
     return row;
   }
 
@@ -220,33 +451,74 @@ export class NotificationRuleEngineService {
   async evaluateEvent(event: BusinessEvent): Promise<RuleEvaluationResult> {
     const rule = await this.ensureRule(event.tenantId, event.eventType);
     if (!rule) {
-      return { matched: false, suppressed: true, reason: 'no rule configured for event type', isNewOccurrence: false, isRecovery: false };
+      return {
+        matched: false,
+        suppressed: true,
+        reason: 'no rule configured for event type',
+        isNewOccurrence: false,
+        isRecovery: false,
+      };
     }
     if (!rule.enabled) {
-      return { matched: true, suppressed: true, reason: 'rule disabled', ruleId: rule.id, isNewOccurrence: false, isRecovery: false };
+      return {
+        matched: true,
+        suppressed: true,
+        reason: 'rule disabled',
+        ruleId: rule.id,
+        isNewOccurrence: false,
+        isRecovery: false,
+      };
     }
 
     const payload = event.payload ?? {};
     if (!event.recovered && !matchesConditions(rule.conditions, payload)) {
-      return { matched: true, suppressed: true, reason: 'conditions not met', ruleId: rule.id, isNewOccurrence: false, isRecovery: false };
+      return {
+        matched: true,
+        suppressed: true,
+        reason: 'conditions not met',
+        ruleId: rule.id,
+        isNewOccurrence: false,
+        isRecovery: false,
+      };
     }
 
     const now = new Date();
     const [existing] = await this.db
       .select()
       .from(schema.notificationEvents)
-      .where(and(eq(schema.notificationEvents.tenantId, event.tenantId), eq(schema.notificationEvents.dedupKey, event.dedupKey)));
+      .where(
+        and(
+          eq(schema.notificationEvents.tenantId, event.tenantId),
+          eq(schema.notificationEvents.dedupKey, event.dedupKey)
+        )
+      );
 
     const severity = (rule.severity as NotificationSeverity) ?? 'warning';
-    const channels = (Array.isArray(rule.channels) ? rule.channels : ['in_app']) as NotificationChannel[];
+    const channels = (
+      Array.isArray(rule.channels) ? rule.channels : ['in_app']
+    ) as NotificationChannel[];
 
     if (event.recovered) {
       if (!existing || existing.status === 'recovered') {
-        return { matched: true, suppressed: true, reason: 'nothing active to recover', ruleId: rule.id, isNewOccurrence: false, isRecovery: false };
+        return {
+          matched: true,
+          suppressed: true,
+          reason: 'nothing active to recover',
+          ruleId: rule.id,
+          isNewOccurrence: false,
+          isRecovery: false,
+        };
       }
       const [updated] = await this.db
         .update(schema.notificationEvents)
-        .set({ status: 'recovered', recoveredAt: now, lastDetectedAt: now, title: event.title, body: event.body, updatedAt: now })
+        .set({
+          status: 'recovered',
+          recoveredAt: now,
+          lastDetectedAt: now,
+          title: event.title,
+          body: event.body,
+          updatedAt: now,
+        })
         .where(eq(schema.notificationEvents.id, existing.id))
         .returning();
       return {

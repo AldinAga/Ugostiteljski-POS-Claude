@@ -60,8 +60,20 @@ describe('AnalyticsService', () => {
       const db = makeDb((table: any) => {
         if (table === schema.orders) {
           return [
-            { businessDate: '2026-08-10', orderCount: 3, taxMinor: 300, discountMinor: 50, tipMinor: 100 },
-            { businessDate: '2026-08-11', orderCount: 2, taxMinor: 200, discountMinor: 0, tipMinor: 0 },
+            {
+              businessDate: '2026-08-10',
+              orderCount: 3,
+              taxMinor: 300,
+              discountMinor: 50,
+              tipMinor: 100,
+            },
+            {
+              businessDate: '2026-08-11',
+              orderCount: 2,
+              taxMinor: 200,
+              discountMinor: 0,
+              tipMinor: 0,
+            },
           ];
         }
         if (table === schema.payments) {
@@ -75,8 +87,22 @@ describe('AnalyticsService', () => {
       const rows = await service.dailySales({ locationId: 'loc-1' });
 
       expect(rows).toEqual([
-        { businessDate: '2026-08-10', orderCount: 3, grossRevenueMinor: 5000, taxMinor: 300, discountMinor: 50, tipMinor: 100 },
-        { businessDate: '2026-08-11', orderCount: 2, grossRevenueMinor: 0, taxMinor: 200, discountMinor: 0, tipMinor: 0 },
+        {
+          businessDate: '2026-08-10',
+          orderCount: 3,
+          grossRevenueMinor: 5000,
+          taxMinor: 300,
+          discountMinor: 50,
+          tipMinor: 100,
+        },
+        {
+          businessDate: '2026-08-11',
+          orderCount: 2,
+          grossRevenueMinor: 0,
+          taxMinor: 200,
+          discountMinor: 0,
+          tipMinor: 0,
+        },
       ]);
     });
 
@@ -133,7 +159,7 @@ describe('AnalyticsService', () => {
               { productId: 'p1', productName: 'Pizza', quantitySold: 5, revenueMinor: 5000 },
               { productId: 'p2', productName: 'Cola', quantitySold: 10, revenueMinor: 2000 },
             ]
-          : [],
+          : []
       );
       const service = new AnalyticsService(db);
 
@@ -149,7 +175,7 @@ describe('AnalyticsService', () => {
       // parametra) da isključi poništene stavke — proveri da string šablon
       // sadrži tu literalnu isključivost.
       const hasVoidedLiteral = (sql as unknown as jest.Mock).mock.calls.some((args: any[]) =>
-        args[0]?.some?.((chunk: string) => chunk.includes("<> 'voided'")),
+        args[0]?.some?.((chunk: string) => chunk.includes("<> 'voided'"))
       );
       expect(hasVoidedLiteral).toBe(true);
     });
@@ -160,10 +186,22 @@ describe('AnalyticsService', () => {
       const db = makeDb((table: any) =>
         table === schema.payments
           ? [
-              { employeeId: 'e1', firstName: 'Jelena', lastName: 'Jovanović', transactionCount: 4, totalCapturedMinor: 8000 },
-              { employeeId: 'e2', firstName: null, lastName: null, transactionCount: 10, totalCapturedMinor: 20000 },
+              {
+                employeeId: 'e1',
+                firstName: 'Jelena',
+                lastName: 'Jovanović',
+                transactionCount: 4,
+                totalCapturedMinor: 8000,
+              },
+              {
+                employeeId: 'e2',
+                firstName: null,
+                lastName: null,
+                transactionCount: 10,
+                totalCapturedMinor: 20000,
+              },
             ]
-          : [],
+          : []
       );
       const service = new AnalyticsService(db);
 
@@ -171,7 +209,12 @@ describe('AnalyticsService', () => {
 
       expect(rows).toEqual([
         { employeeId: 'e2', employeeName: null, transactionCount: 10, totalCapturedMinor: 20000 },
-        { employeeId: 'e1', employeeName: 'Jelena Jovanović', transactionCount: 4, totalCapturedMinor: 8000 },
+        {
+          employeeId: 'e1',
+          employeeName: 'Jelena Jovanović',
+          transactionCount: 4,
+          totalCapturedMinor: 8000,
+        },
       ]);
       expect(eq).toHaveBeenCalledWith(schema.payments.status, 'captured');
     });
@@ -181,10 +224,18 @@ describe('AnalyticsService', () => {
     it('generiše CSV za dnevni izveštaj sa zaglavljem i escape-ovanjem', async () => {
       const db = makeDb((table: any) =>
         table === schema.orders
-          ? [{ businessDate: '2026-08-10', orderCount: 1, taxMinor: 10, discountMinor: 0, tipMinor: 0 }]
+          ? [
+              {
+                businessDate: '2026-08-10',
+                orderCount: 1,
+                taxMinor: 10,
+                discountMinor: 0,
+                tipMinor: 0,
+              },
+            ]
           : table === schema.payments
             ? [{ businessDate: '2026-08-10', grossRevenueMinor: 100 }]
-            : [],
+            : []
       );
       const service = new AnalyticsService(db);
 
@@ -192,15 +243,24 @@ describe('AnalyticsService', () => {
 
       expect(filename).toBe('sales-daily-loc-1.csv');
       const lines = csv.trim().split('\r\n');
-      expect(lines[0]).toBe('businessDate,orderCount,grossRevenueMinor,taxMinor,discountMinor,tipMinor');
+      expect(lines[0]).toBe(
+        'businessDate,orderCount,grossRevenueMinor,taxMinor,discountMinor,tipMinor'
+      );
       expect(lines[1]).toBe('2026-08-10,1,100,10,0,0');
     });
 
     it('escape-uje vrednosti sa zarezom/navodnicima u CSV-u (by-item izveštaj)', async () => {
       const db = makeDb((table: any) =>
         table === schema.orderItems
-          ? [{ productId: 'p1', productName: 'Pizza, "Special"', quantitySold: 2, revenueMinor: 1000 }]
-          : [],
+          ? [
+              {
+                productId: 'p1',
+                productName: 'Pizza, "Special"',
+                quantitySold: 2,
+                revenueMinor: 1000,
+              },
+            ]
+          : []
       );
       const service = new AnalyticsService(db);
 

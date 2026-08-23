@@ -14,12 +14,19 @@ export class AnalyticsController {
 
   @Get('sales/daily')
   @RequirePermission('analytics.reports.view')
-  @ApiOperation({ summary: 'Prodaja po poslovnom danu (order count, promet, porez, popust, napojnica)' })
+  @ApiOperation({
+    summary: 'Prodaja po poslovnom danu (order count, promet, porez, popust, napojnica)',
+  })
   @ApiResponse({ status: 200, description: 'Dnevni izveštaj prodaje' })
   async salesDaily(@Query() query: AnalyticsRangeDto, @Req() request: any) {
     const filters = this.buildFilters(query, request);
     const rows = await this.analyticsService.dailySales(filters);
-    return { locationId: filters.locationId, from: filters.from ?? null, to: filters.to ?? null, rows };
+    return {
+      locationId: filters.locationId,
+      from: filters.from ?? null,
+      to: filters.to ?? null,
+      rows,
+    };
   }
 
   @Get('sales/by-item')
@@ -37,7 +44,8 @@ export class AnalyticsController {
       // Nema pouzdanog 1:1 mapiranja prodati-proizvod -> trošak po lokaciji
       // (recept je opcion, trošak je vezan za magacin), pa margina nije
       // uključena da se ne bi prikazivali izmišljeni brojevi.
-      marginNote: 'Gross margin nije uključena: cena koštanja (inventory_levels.averageCostMinor) nije pouzdano i jednoznačno povezana sa prodatim katalog proizvodom po lokaciji.',
+      marginNote:
+        'Gross margin nije uključena: cena koštanja (inventory_levels.averageCostMinor) nije pouzdano i jednoznačno povezana sa prodatim katalog proizvodom po lokaciji.',
     };
   }
 
@@ -48,7 +56,12 @@ export class AnalyticsController {
   async salesByEmployee(@Query() query: AnalyticsRangeDto, @Req() request: any) {
     const filters = this.buildFilters(query, request);
     const rows = await this.analyticsService.salesByEmployee(filters);
-    return { locationId: filters.locationId, from: filters.from ?? null, to: filters.to ?? null, rows };
+    return {
+      locationId: filters.locationId,
+      from: filters.from ?? null,
+      to: filters.to ?? null,
+      rows,
+    };
   }
 
   @Get('export/csv')

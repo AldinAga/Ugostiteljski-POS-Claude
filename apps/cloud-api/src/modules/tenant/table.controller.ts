@@ -1,4 +1,15 @@
-import { Controller, Get, Post, Put, Delete, Param, Body, Query, HttpCode, HttpStatus } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  Post,
+  Put,
+  Delete,
+  Param,
+  Body,
+  Query,
+  HttpCode,
+  HttpStatus,
+} from '@nestjs/common';
 import { TableService } from './table.service';
 import { ApiTags, ApiOperation, ApiResponse } from '@nestjs/swagger';
 import { CreateTableDto, UpdateTableDto, UpdateTableStatusDto } from './tenant.dto';
@@ -47,10 +58,7 @@ export class TableController {
   @RequirePermission('settings.manage')
   @ApiOperation({ summary: 'Update table' })
   @ApiResponse({ status: 200, description: 'Table updated successfully' })
-  async update(
-    @Param('id') id: string,
-    @Body() data: UpdateTableDto
-  ) {
+  async update(@Param('id') id: string, @Body() data: UpdateTableDto) {
     return this.tableService.update(id, data);
   }
 

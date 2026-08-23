@@ -33,7 +33,7 @@ export class CentralSubscriptionService {
     @Inject('DRIZZLE_DB') private readonly db: any,
     private readonly subscriptionService: SubscriptionService,
     private readonly planService: CentralPlanService,
-    private readonly entitlementService: EntitlementService,
+    private readonly entitlementService: EntitlementService
   ) {}
 
   async list(params: { page?: number; pageSize?: number } = {}) {
@@ -145,7 +145,7 @@ export class CentralSubscriptionService {
           subscription,
           plan,
           moduleEntitlements,
-          { revision },
+          { revision }
         );
       } catch (error: any) {
         if (!this.isUniqueViolation(error)) throw error;
@@ -181,8 +181,16 @@ export class CentralSubscriptionService {
   }
 
   private async toView(subscription: any) {
-    const [tenant] = await this.db.select().from(schema.tenants).where(eq(schema.tenants.id, subscription.tenantId)).limit(1);
-    const [plan] = await this.db.select().from(schema.plans).where(eq(schema.plans.id, subscription.planId)).limit(1);
+    const [tenant] = await this.db
+      .select()
+      .from(schema.tenants)
+      .where(eq(schema.tenants.id, subscription.tenantId))
+      .limit(1);
+    const [plan] = await this.db
+      .select()
+      .from(schema.plans)
+      .where(eq(schema.plans.id, subscription.planId))
+      .limit(1);
 
     return {
       id: subscription.id,

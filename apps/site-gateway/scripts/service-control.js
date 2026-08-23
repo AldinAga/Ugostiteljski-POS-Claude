@@ -11,14 +11,14 @@ if (!action || !['start', 'stop'].includes(action)) {
 
 const svc = new Service({
   name: serviceName,
-  script: path.join(__dirname, '..', 'dist', 'main.js')
+  script: path.join(__dirname, '..', 'dist', 'main.js'),
 });
 
-svc.on(action, function() {
+svc.on(action, function () {
   console.log(`${serviceName} ${action}ed`);
 });
 
-svc.on('error', function(err) {
+svc.on('error', function (err) {
   console.error(`Failed to ${action} ${serviceName}:`, err);
 });
 

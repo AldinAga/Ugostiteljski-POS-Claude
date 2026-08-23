@@ -73,7 +73,12 @@ export function Numpad({
       >
         {key === 'Back' ? (
           <svg className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 14l2-2m0 0l2-2m-2 2l-2-2M12 14l-2 2m0 0l-2 2m2-2l2 2" />
+            <path
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              strokeWidth={2}
+              d="M12 14l2-2m0 0l2-2m-2 2l-2-2M12 14l-2 2m0 0l-2 2m2-2l2 2"
+            />
           </svg>
         ) : key === 'Enter' ? (
           <svg className="h-7 w-7" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -95,9 +100,7 @@ export function Numpad({
   if (layout === 'calculator') {
     rows = calculatorLayout.filter((row) =>
       row.every((key) =>
-        (key === '.' && !showDecimal) || (key === 'Enter' && !showEnter)
-          ? false
-          : true
+        (key === '.' && !showDecimal) || (key === 'Enter' && !showEnter) ? false : true
       )
     );
   } else {
@@ -116,12 +119,7 @@ export function Numpad({
   }
 
   return (
-    <div
-      className={classNames(
-        'grid grid-cols-3 gap-2 p-2',
-        className
-      )}
-    >
+    <div className={classNames('grid grid-cols-3 gap-2 p-2', className)}>
       {rows.flat().map((key, idx) => {
         return (
           <React.Fragment key={idx}>

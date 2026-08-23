@@ -24,8 +24,8 @@ actual first test of this procedure, and expect to correct it.
   been provisioned yet).
 - `docs/runbooks/production-deployment.md` §1.2/§1.3 is the source of truth
   for what metrics actually exist (`GET /api/v1/metrics` on cloud-api,
-  `GET /metrics` on each Site Gateway) — this document only adds *how to
-  read them during a staged rollout*, not new metrics.
+  `GET /metrics` on each Site Gateway) — this document only adds _how to
+  read them during a staged rollout_, not new metrics.
 - `.github/workflows/release.yml` builds, signs, and SBOMs the images this
   runbook rolls out. That workflow does not deploy anything — this runbook
   is the human decision procedure for what happens to a released image
@@ -39,12 +39,12 @@ This is a multi-tenant platform with **two structurally different
 deployable units**, and "canary" means something different for each. Do
 not conflate them:
 
-| | `cloud-api` / `cloud-worker` | `site-gateway` |
-|---|---|---|
-| Deployment topology | One shared fleet, all tenants (`deployment-topology.md` §2.2: cloud-api is a "replicable modular monolith") | One instance **per restaurant location**, running on that restaurant's own LAN hardware |
-| Data store | One shared PostgreSQL database, tenant-isolated by `tenant_id` column + `TenancyGuard` (ADR-0011) — **not** a separate DB per tenant | One local SQLite file per location (`apps/site-gateway`) |
-| What "canary" can mean | Route a subset of **requests** (by tenant) to a canary replica pool while everyone else stays on stable | Deploy the new build to one **physical location** first, literally the unit of deployment |
-| Natural canary unit | A designated pilot tenant (or small tenant %), not a whole environment | A designated pilot restaurant |
+|                        | `cloud-api` / `cloud-worker`                                                                                                         | `site-gateway`                                                                            |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------- |
+| Deployment topology    | One shared fleet, all tenants (`deployment-topology.md` §2.2: cloud-api is a "replicable modular monolith")                          | One instance **per restaurant location**, running on that restaurant's own LAN hardware   |
+| Data store             | One shared PostgreSQL database, tenant-isolated by `tenant_id` column + `TenancyGuard` (ADR-0011) — **not** a separate DB per tenant | One local SQLite file per location (`apps/site-gateway`)                                  |
+| What "canary" can mean | Route a subset of **requests** (by tenant) to a canary replica pool while everyone else stays on stable                              | Deploy the new build to one **physical location** first, literally the unit of deployment |
+| Natural canary unit    | A designated pilot tenant (or small tenant %), not a whole environment                                                               | A designated pilot restaurant                                                             |
 
 Both procedures share the same shape (pick a small blast radius → watch
 real metrics → promote or roll back), but the mechanics differ because one
@@ -71,12 +71,12 @@ from `appConfig.tenant.defaultTenantId` on every request today).
 
 **Security note, so this isn't misread as a new trust boundary:** routing
 on `x-tenant-id` at the proxy layer is a **traffic-split decision only** —
-it decides which *code version* answers the request, not which *tenant's
-data* the request can see. `TenancyGuard` (ADR-0011) still runs inside
+it decides which _code version_ answers the request, not which _tenant's
+data_ the request can see. `TenancyGuard` (ADR-0011) still runs inside
 whichever cloud-api replica answers and still enforces the real
 authorization/tenant-scoping decision independent of which pool the proxy
 picked. A spoofed or mismatched header at the proxy layer can, at worst,
-send a request to the wrong *version* of cloud-api (an availability/testing
+send a request to the wrong _version_ of cloud-api (an availability/testing
 concern, which is the whole point of canarying carefully) — it cannot grant
 access to another tenant's data, because that enforcement happens
 downstream of routing, inside the app, per-request, regardless of which
@@ -196,17 +196,19 @@ if the pilot tenant simply hasn't been busy.
 ### 1.5 Promote or roll back
 
 **Promote** (canary looks healthy):
+
 1. Widen the canary tenant list gradually — one pilot tenant → a handful of
    consenting tenants → a percentage-based split (§1.3) → 100%.
 2. At 100%, retag `cloud-api-stable` to the new image and remove the
    `cloud-api-canary` pool / delete the `@canary_tenant` Caddyfile block —
-   the new version *is* stable now, don't leave a permanent second pool
+   the new version _is_ stable now, don't leave a permanent second pool
    running unnecessarily.
 3. Update the recorded "last known good" build-info (see
    `incident-bad-release-rollback.md` §1.1) so a future rollback has a
    correct target.
 
 **Roll back** (canary shows a real regression):
+
 1. Remove the `@canary_tenant` block (or the percentage split) from the
    Caddyfile — every request, including the pilot tenant's, now goes back
    to `cloud-api-stable` immediately. This is faster than a full redeploy
@@ -239,13 +241,13 @@ if the pilot tenant simply hasn't been busy.
 - **`x-tenant-id` is client-supplied,** not derived from the JWT. Today's
   pos-web sets it from local config (`appConfig.tenant.defaultTenantId`),
   and `TenancyGuard` accepts it as one of several resolution sources. This
-  is fine for canary *routing* (§1.1's security note explains why) but
+  is fine for canary _routing_ (§1.1's security note explains why) but
   means the Caddyfile matcher is matching on a value the client chose to
   send, not a cryptographically verified claim — do not repurpose this
   matcher for anything security-sensitive.
 - **No load balancer/orchestrator config exists in this repo to actually
   run two pools of the same service** — `infrastructure/docker/
-  docker-compose.yml` runs exactly one `cloud-api` container. Standing up
+docker-compose.yml` runs exactly one `cloud-api` container. Standing up
   `cloud-api-stable` and `cloud-api-canary` as two named services (same
   image family, different tags) pointed at by the Caddyfile above is a
   real, small Compose change but has not been written or tested in this
@@ -326,7 +328,7 @@ section is about doing that deliberately and in order, rather than
    handful more (5-10%) → the rest. Re-check `/metrics` and
    `/central/health/summary` after each wave before starting the next.
 5. **Roll back a single location** by redeploying its previous
-   `site-gateway` image/build — this is strictly *simpler* than the
+   `site-gateway` image/build — this is strictly _simpler_ than the
    cloud-api case, because rolling back one location's Gateway has zero
    effect on any other location; there's no shared-fleet blast radius to
    reason about, and no traffic-routing config to revert (there was never

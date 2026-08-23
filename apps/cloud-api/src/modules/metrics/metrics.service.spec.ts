@@ -27,7 +27,9 @@ describe('MetricsService', () => {
     const text = await service.getMetricsText();
 
     expect(text).toContain('http_request_duration_seconds');
-    expect(text).toMatch(/http_request_duration_seconds_count\{method="GET",route="\/orders\/:id",status_code="200"\} 1/);
+    expect(text).toMatch(
+      /http_request_duration_seconds_count\{method="GET",route="\/orders\/:id",status_code="200"\} 1/
+    );
   });
 
   it('records an idempotency-key replay hit', async () => {

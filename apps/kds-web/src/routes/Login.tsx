@@ -1,11 +1,11 @@
-import { useState } from "react";
-import { Navigate, useNavigate } from "react-router-dom";
-import { useAuth } from "@/components/AuthProvider";
-import { authApi } from "@/api/endpoints";
+import { useState } from 'react';
+import { Navigate, useNavigate } from 'react-router-dom';
+import { useAuth } from '@/components/AuthProvider';
+import { authApi } from '@/api/endpoints';
 
 export function Login() {
-  const [username, setUsername] = useState("");
-  const [password, setPassword] = useState("");
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const { login, isAuthenticated } = useAuth();
@@ -24,7 +24,7 @@ export function Login() {
     setError(null);
 
     if (!username || !password) {
-      setError("Molimo unesite korisničko ime i lozinku");
+      setError('Molimo unesite korisničko ime i lozinku');
       return;
     }
 
@@ -35,9 +35,9 @@ export function Login() {
       const res = await authApi.login(username, password);
       const token = res.token ?? `mock-token-${Date.now()}`;
       await login(token);
-      navigate("/dashboard");
+      navigate('/dashboard');
     } catch {
-      setError("Prijava nije uspjela. Provjerite podatke i pokušajte ponovno.");
+      setError('Prijava nije uspjela. Provjerite podatke i pokušajte ponovno.');
     } finally {
       setIsSubmitting(false);
     }
@@ -46,42 +46,42 @@ export function Login() {
   return (
     <div
       style={{
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        height: "100vh",
-        background: "var(--color-bg-primary)",
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        height: '100vh',
+        background: 'var(--color-bg-primary)',
       }}
     >
       <form
         onSubmit={handleSubmit}
         style={{
-          display: "flex",
-          flexDirection: "column",
-          gap: "var(--spacing-lg)",
-          padding: "var(--spacing-2xl)",
-          background: "var(--color-bg-secondary)",
-          borderRadius: "1.5rem",
-          minWidth: "400px",
-          maxWidth: "90vw",
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 'var(--spacing-lg)',
+          padding: 'var(--spacing-2xl)',
+          background: 'var(--color-bg-secondary)',
+          borderRadius: '1.5rem',
+          minWidth: '400px',
+          maxWidth: '90vw',
         }}
       >
         <h1
           style={{
-            fontSize: "var(--font-size-3xl)",
-            textAlign: "center",
+            fontSize: 'var(--font-size-3xl)',
+            textAlign: 'center',
             margin: 0,
-            color: "var(--color-in-progress)",
+            color: 'var(--color-in-progress)',
           }}
         >
           KDS
         </h1>
         <h2
           style={{
-            fontSize: "var(--font-size-lg)",
-            textAlign: "center",
+            fontSize: 'var(--font-size-lg)',
+            textAlign: 'center',
             margin: 0,
-            color: "var(--color-text-secondary)",
+            color: 'var(--color-text-secondary)',
           }}
         >
           Kitchen Display System
@@ -94,13 +94,13 @@ export function Login() {
           placeholder="Korisničko ime"
           autoComplete="username"
           style={{
-            padding: "var(--spacing-md)",
-            fontSize: "var(--font-size-lg)",
-            background: "var(--color-bg-primary)",
-            border: "2px solid var(--color-bg-highlight)",
-            borderRadius: "0.75rem",
-            color: "var(--color-text-primary)",
-            outline: "none",
+            padding: 'var(--spacing-md)',
+            fontSize: 'var(--font-size-lg)',
+            background: 'var(--color-bg-primary)',
+            border: '2px solid var(--color-bg-highlight)',
+            borderRadius: '0.75rem',
+            color: 'var(--color-text-primary)',
+            outline: 'none',
           }}
         />
 
@@ -111,13 +111,13 @@ export function Login() {
           placeholder="Lozinka"
           autoComplete="current-password"
           style={{
-            padding: "var(--spacing-md)",
-            fontSize: "var(--font-size-lg)",
-            background: "var(--color-bg-primary)",
-            border: "2px solid var(--color-bg-highlight)",
-            borderRadius: "0.75rem",
-            color: "var(--color-text-primary)",
-            outline: "none",
+            padding: 'var(--spacing-md)',
+            fontSize: 'var(--font-size-lg)',
+            background: 'var(--color-bg-primary)',
+            border: '2px solid var(--color-bg-highlight)',
+            borderRadius: '0.75rem',
+            color: 'var(--color-text-primary)',
+            outline: 'none',
           }}
         />
 
@@ -125,12 +125,12 @@ export function Login() {
           <p
             style={{
               margin: 0,
-              padding: "var(--spacing-sm)",
-              background: "rgba(244, 67, 54, 0.2)",
-              color: "var(--color-urgent)",
-              borderRadius: "0.5rem",
-              fontSize: "var(--font-size-md)",
-              textAlign: "center",
+              padding: 'var(--spacing-sm)',
+              background: 'rgba(244, 67, 54, 0.2)',
+              color: 'var(--color-urgent)',
+              borderRadius: '0.5rem',
+              fontSize: 'var(--font-size-md)',
+              textAlign: 'center',
             }}
           >
             {error}
@@ -140,20 +140,20 @@ export function Login() {
         <button
           type="submit"
           style={{
-            padding: "var(--spacing-lg)",
-            fontSize: "var(--font-size-xl)",
+            padding: 'var(--spacing-lg)',
+            fontSize: 'var(--font-size-xl)',
             fontWeight: 600,
-            background: "var(--color-in-progress)",
-            color: "white",
-            border: "none",
-            borderRadius: "0.75rem",
-            cursor: "pointer",
-            minHeight: "var(--touch-target-min)",
+            background: 'var(--color-in-progress)',
+            color: 'white',
+            border: 'none',
+            borderRadius: '0.75rem',
+            cursor: 'pointer',
+            minHeight: 'var(--touch-target-min)',
             opacity: isSubmitting ? 0.7 : 1,
           }}
           disabled={isSubmitting}
         >
-          {isSubmitting ? "Prijava…" : "Prijava"}
+          {isSubmitting ? 'Prijava…' : 'Prijava'}
         </button>
       </form>
     </div>

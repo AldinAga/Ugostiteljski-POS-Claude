@@ -17,13 +17,7 @@ export interface UpdateTenantDto {
 }
 
 export type LocationType =
-  | 'restaurant'
-  | 'cafe'
-  | 'bar'
-  | 'bakery'
-  | 'food_truck'
-  | 'catering'
-  | 'other';
+  'restaurant' | 'cafe' | 'bar' | 'bakery' | 'food_truck' | 'catering' | 'other';
 
 // Mirrors `schema.locations` as returned by GET /locations?tenantId=...
 export interface Location {

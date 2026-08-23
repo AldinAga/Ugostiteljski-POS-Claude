@@ -101,9 +101,7 @@ export function ThemeProvider({
   // Resolve system preference
   const [resolvedMode, setResolvedMode] = useState<'light' | 'dark'>(() => {
     if (mode === 'system') {
-      return window.matchMedia('(prefers-color-scheme: dark)').matches
-        ? 'dark'
-        : 'light';
+      return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
     }
     return mode;
   });
@@ -158,10 +156,7 @@ export function ThemeProvider({
 
   return (
     <ThemeContext.Provider value={value}>
-      <div
-        data-theme={resolvedMode}
-        className={resolvedMode === 'dark' ? 'dark' : ''}
-      >
+      <div data-theme={resolvedMode} className={resolvedMode === 'dark' ? 'dark' : ''}>
         {children}
       </div>
     </ThemeContext.Provider>

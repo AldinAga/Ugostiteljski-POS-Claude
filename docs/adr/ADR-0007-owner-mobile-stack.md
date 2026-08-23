@@ -39,19 +39,19 @@ We will use **React Native** with **Expo** for the Owner Mobile App.
 
 ### Technology Stack
 
-| Component | Choice | Version |
-|-----------|--------|---------|
-| Framework | React Native | Latest (0.76+) |
-| Toolchain | Expo SDK | 52+ |
-| Language | TypeScript | 5+ |
-| Navigation | Expo Router | 4+ |
-| State Management | Zustand | 4+ |
-| UI Components | Custom + React Native Paper | 5+ |
-| HTTP Client | Axios | 1+ |
-| Push Notifications | Expo Notifications | - |
-| Local Storage | AsyncStorage + MMKV | - |
-| Charts | react-native-gifted-charts | - |
-| Testing | Jest + Detox | - |
+| Component          | Choice                      | Version        |
+| ------------------ | --------------------------- | -------------- |
+| Framework          | React Native                | Latest (0.76+) |
+| Toolchain          | Expo SDK                    | 52+            |
+| Language           | TypeScript                  | 5+             |
+| Navigation         | Expo Router                 | 4+             |
+| State Management   | Zustand                     | 4+             |
+| UI Components      | Custom + React Native Paper | 5+             |
+| HTTP Client        | Axios                       | 1+             |
+| Push Notifications | Expo Notifications          | -              |
+| Local Storage      | AsyncStorage + MMKV         | -              |
+| Charts             | react-native-gifted-charts  | -              |
+| Testing            | Jest + Detox                | -              |
 
 ### Project Structure
 
@@ -92,7 +92,8 @@ apps/owner-app/
 
 ### Expo Router Setup
 
-**app/_layout.tsx** (root layout):
+**app/\_layout.tsx** (root layout):
+
 ```typescript
 import { Stack } from 'expo-router';
 import { AuthProvider } from '../contexts/AuthContext';
@@ -187,7 +188,7 @@ export const useDashboardStore = create<DashboardState>()(
             sales: response.sales,
             orders: response.orders,
             lastSync: new Date().toISOString(),
-            syncPending: false
+            syncPending: false,
           });
         } catch (error) {
           // Use cached data, mark as pending sync
@@ -201,7 +202,7 @@ export const useDashboardStore = create<DashboardState>()(
       partialize: (state) => ({
         sales: state.sales,
         orders: state.orders,
-        lastSync: state.lastSync
+        lastSync: state.lastSync,
       }),
     }
   )
@@ -213,11 +214,13 @@ export const useDashboardStore = create<DashboardState>()(
 ### Native iOS (Swift) + Native Android (Kotlin)
 
 **Pros:**
+
 - Best native performance
 - Full platform capabilities
 - Native UI paradigms
 
 **Cons:**
+
 - Two separate codebases
 - Longer development time
 - Higher maintenance cost
@@ -228,12 +231,14 @@ export const useDashboardStore = create<DashboardState>()(
 ### Flutter
 
 **Pros:**
+
 - Single codebase for iOS + Android
 - Good performance
 - Rich widget set
 - Growing ecosystem
 
 **Cons:**
+
 - Different paradigm (widgets, not components)
 - Team not familiar with Dart
 - Smaller React Native ecosystem
@@ -244,11 +249,13 @@ export const useDashboardStore = create<DashboardState>()(
 ### React Native CLI
 
 **Pros:**
+
 - Full native module access
 - No Expo limitations
 - Custom native code
 
 **Cons:**
+
 - More complex setup
 - Xcode/Android Studio required
 - More maintenance overhead
@@ -259,11 +266,13 @@ export const useDashboardStore = create<DashboardState>()(
 ### Ionic / Capacitor
 
 **Pros:**
+
 - Web technologies
 - PWA capability
 - Simple deployment
 
 **Cons:**
+
 - Not truly native
 - Performance issues with complex UI
 - Native features require plugins
@@ -274,11 +283,13 @@ export const useDashboardStore = create<DashboardState>()(
 ### MAUI / Xamarin
 
 **Pros:**
+
 - Microsoft ecosystem
 - C# for both platforms
 - Native performance
 
 **Cons:**
+
 - Smaller community
 - Less flexible
 - Team not familiar
@@ -307,13 +318,13 @@ export const useDashboardStore = create<DashboardState>()(
 
 ### Performance Targets
 
-| Metric | Target |
-|--------|--------|
-| Cold start | <2s |
+| Metric            | Target |
+| ----------------- | ------ |
+| Cold start        | <2s    |
 | Screen transition | <300ms |
-| List scroll | 60fps |
-| APK size | <30MB |
-| Memory usage | <150MB |
+| List scroll       | 60fps  |
+| APK size          | <30MB  |
+| Memory usage      | <150MB |
 
 ## Migration / Reversal Plan
 
@@ -327,6 +338,7 @@ If Expo limitations block required features:
 4. Submit to stores manually
 
 **Trigger conditions**:
+
 - Need for custom native modules not available in Expo
 - Complex background processing
 - Advanced hardware access
@@ -341,6 +353,7 @@ If performance or native feel is insufficient:
 4. Deploy to stores
 
 **Trigger conditions**:
+
 - Major performance issues
 - Team preference changes
 - Need for advanced animations
@@ -354,6 +367,7 @@ If app store presence is not required:
 3. Add to home screen
 
 **Trigger conditions**:
+
 - App store guidelines change
 - Customer preference for web
 - Lower development cost priority

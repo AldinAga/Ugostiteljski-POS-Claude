@@ -194,9 +194,7 @@ export const ALL_MODULES: Record<ModuleKey, ModuleConfig> = {
  * Ordered list of every module key. Order mirrors declaration order and is
  * useful for deterministic iteration in tests and UI.
  */
-export const MODULE_KEYS: readonly ModuleKey[] = Object.keys(
-  ALL_MODULES
-) as ModuleKey[];
+export const MODULE_KEYS: readonly ModuleKey[] = Object.keys(ALL_MODULES) as ModuleKey[];
 
 /**
  * Looks up a module definition by key.

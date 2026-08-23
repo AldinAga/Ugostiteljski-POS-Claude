@@ -30,19 +30,23 @@ export default function AuditPage() {
   const { data, isLoading } = useAudit();
   const { data: tenantsData } = useTenants();
 
-  const filtered = data?.data?.filter((a) =>
-    a.action.toLowerCase().includes(search.toLowerCase()) ||
-    a.actorName?.toLowerCase().includes(search.toLowerCase()) ||
-    a.tenantName?.toLowerCase().includes(search.toLowerCase()) ||
-    a.entityType.toLowerCase().includes(search.toLowerCase())
-  ) ?? [];
+  const filtered =
+    data?.data?.filter(
+      (a) =>
+        a.action.toLowerCase().includes(search.toLowerCase()) ||
+        a.actorName?.toLowerCase().includes(search.toLowerCase()) ||
+        a.tenantName?.toLowerCase().includes(search.toLowerCase()) ||
+        a.entityType.toLowerCase().includes(search.toLowerCase())
+    ) ?? [];
 
   return (
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-gray-900 dark:text-white">Audit Log</h1>
-          <p className="text-gray-500 dark:text-gray-400">Pregled svih administrativnih akcija u centralnom sustavu</p>
+          <p className="text-gray-500 dark:text-gray-400">
+            Pregled svih administrativnih akcija u centralnom sustavu
+          </p>
         </div>
         <input
           type="search"
@@ -75,21 +79,41 @@ export default function AuditPage() {
               <tbody className="divide-y divide-gray-200 dark:divide-gray-700">
                 {filtered.map((a) => (
                   <tr key={a.id} className="hover:bg-gray-50 dark:hover:bg-gray-700/50">
-                    <td className="p-4 text-sm text-gray-500 dark:text-gray-400 whitespace-nowrap">{formatRelative(a.createdAt)}</td>
-                    <td className="p-4">
-                      <span className="font-mono text-sm text-gray-900 dark:text-white">{a.action}</span>
-                      <p className="text-xs text-gray-500 dark:text-gray-400">{ACTION_LABELS[a.action] ?? a.action}</p>
+                    <td className="p-4 text-sm text-gray-500 dark:text-gray-400 whitespace-nowrap">
+                      {formatRelative(a.createdAt)}
                     </td>
-                    <td className="p-4 text-sm text-gray-600 dark:text-gray-300">{a.actorName ?? a.actorId} <span className="text-xs text-gray-400">({a.actorType})</span></td>
-                    <td className="p-4 text-sm text-gray-600 dark:text-gray-300">{a.tenantName ?? '—'}</td>
-                    <td className="p-4 text-sm text-gray-600 dark:text-gray-300 font-mono">{a.entityType}:{a.entityId}</td>
-                    <td className="p-4 text-sm text-gray-500 dark:text-gray-400 max-w-xs truncate">{a.reason ?? '—'}</td>
-                    <td className="p-4 text-sm font-mono text-gray-500 dark:text-gray-400">{a.ip ?? '—'}</td>
+                    <td className="p-4">
+                      <span className="font-mono text-sm text-gray-900 dark:text-white">
+                        {a.action}
+                      </span>
+                      <p className="text-xs text-gray-500 dark:text-gray-400">
+                        {ACTION_LABELS[a.action] ?? a.action}
+                      </p>
+                    </td>
+                    <td className="p-4 text-sm text-gray-600 dark:text-gray-300">
+                      {a.actorName ?? a.actorId}{' '}
+                      <span className="text-xs text-gray-400">({a.actorType})</span>
+                    </td>
+                    <td className="p-4 text-sm text-gray-600 dark:text-gray-300">
+                      {a.tenantName ?? '—'}
+                    </td>
+                    <td className="p-4 text-sm text-gray-600 dark:text-gray-300 font-mono">
+                      {a.entityType}:{a.entityId}
+                    </td>
+                    <td className="p-4 text-sm text-gray-500 dark:text-gray-400 max-w-xs truncate">
+                      {a.reason ?? '—'}
+                    </td>
+                    <td className="p-4 text-sm font-mono text-gray-500 dark:text-gray-400">
+                      {a.ip ?? '—'}
+                    </td>
                   </tr>
                 ))}
                 {filtered.length === 0 && (
                   <tr>
-                    <td colSpan={7} className="px-4 py-12 text-center text-gray-500 dark:text-gray-400">
+                    <td
+                      colSpan={7}
+                      className="px-4 py-12 text-center text-gray-500 dark:text-gray-400"
+                    >
                       Nema audit zapisa
                     </td>
                   </tr>

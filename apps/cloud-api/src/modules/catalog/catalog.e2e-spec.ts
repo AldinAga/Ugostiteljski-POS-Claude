@@ -130,7 +130,7 @@ function createStore() {
   const assertUniqueTenantCode = (table: any, payload: Row): void => {
     if (payload.tenantId === undefined || payload.code === undefined) return;
     const clash = (data.get(table) ?? []).find(
-      (r) => r.tenantId === payload.tenantId && r.code === payload.code,
+      (r) => r.tenantId === payload.tenantId && r.code === payload.code
     );
     if (clash) {
       const e = new Error(`duplicate key value violates unique constraint "${table}"`);
@@ -185,10 +185,10 @@ function createStore() {
   const withRelations = (product: Row | undefined): Row | undefined => {
     if (!product) return product;
     const variants = (data.get(schema.productVariants) ?? []).filter(
-      (v) => v.productId === product.id,
+      (v) => v.productId === product.id
     );
     const links = (data.get(schema.productModifierGroups) ?? []).filter(
-      (l) => l.productId === product.id,
+      (l) => l.productId === product.id
     );
     const groups = data.get(schema.modifierGroups) ?? [];
     const modifiers = data.get(schema.modifiers) ?? [];
@@ -233,7 +233,7 @@ function createStore() {
               (opts?.target ?? []).every((col: any) => {
                 const key = jsColumnName(col);
                 return existing[key] === r[key];
-              }),
+              })
             );
             if (conflict) {
               Object.assign(conflict, set);
@@ -244,9 +244,10 @@ function createStore() {
           }
           // Na upsert uvek vraća pobednički red (postojeći ili novi).
           const target = (opts?.target ?? []).map((col: any) => jsColumnName(col));
-          const winner = list.find((x) =>
-            target.length ? target.every((k: string) => x[k] === rows[0]?.[k]) : true,
-          ) ?? rows[0];
+          const winner =
+            list.find((x) =>
+              target.length ? target.every((k: string) => x[k] === rows[0]?.[k]) : true
+            ) ?? rows[0];
           return winner ? [winner] : rows;
         };
 
@@ -258,7 +259,8 @@ function createStore() {
         // `.onConflictDoUpdate().returning()` (upsert). Ako se await-uje bez
         // `returning`, izvrši običan insert.
         return {
-          then: (onFulfilled?: any, onRejected?: any) => thenable(doInsert()).then(onFulfilled, onRejected),
+          then: (onFulfilled?: any, onRejected?: any) =>
+            thenable(doInsert()).then(onFulfilled, onRejected),
           catch: (onRejected?: any) => thenable(doInsert()).catch(onRejected),
           finally: (onFinally?: any) => thenable(doInsert()).finally(onFinally),
           returning: () => Promise.resolve(doInsert()),
@@ -311,7 +313,9 @@ function createStore() {
           const cond = where(schema.modifierGroups, { and, eq });
           const group = matching(schema.modifierGroups, cond)[0];
           if (group && withRel?.modifiers) {
-            const modifiers = (data.get(schema.modifiers) ?? []).filter((m) => m.groupId === group.id);
+            const modifiers = (data.get(schema.modifiers) ?? []).filter(
+              (m) => m.groupId === group.id
+            );
             return { ...group, modifiers };
           }
           return group;
@@ -338,7 +342,12 @@ function createStore() {
 // ---------------------------------------------------------------------------
 // HTTP helper (bez supertest zavisnosti)
 // ---------------------------------------------------------------------------
-function httpCall(app: INestApplication, method: string, path: string, body?: unknown): Promise<HTTPRes> {
+function httpCall(
+  app: INestApplication,
+  method: string,
+  path: string,
+  body?: unknown
+): Promise<HTTPRes> {
   const server = app.getHttpServer();
   const addr = server.address();
   const port = typeof addr === 'object' && addr ? addr.port : 3000;
@@ -367,7 +376,7 @@ function httpCall(app: INestApplication, method: string, path: string, body?: un
           }
           resolve({ status: res.statusCode ?? 0, body: parsed });
         });
-      },
+      }
     );
     req.on('error', reject);
     if (payload !== undefined) req.write(payload);
@@ -415,7 +424,7 @@ describe('Catalog — e2e (pravi app + in-memory baza)', () => {
         forbidNonWhitelisted: true,
         transform: true,
         transformOptions: { enableImplicitConversion: true },
-      }),
+      })
     );
     await app.init();
     await app.listen(0);
@@ -488,7 +497,12 @@ describe('Catalog — e2e (pravi app + in-memory baza)', () => {
         displayOrder: 1,
       });
       expect(res.status).toBe(201);
-      expect(res.body).toMatchObject({ tenantId: TENANT, code: 'DRINKS', name: 'Piće', isActive: true });
+      expect(res.body).toMatchObject({
+        tenantId: TENANT,
+        code: 'DRINKS',
+        name: 'Piće',
+        isActive: true,
+      });
       categoryId = res.body.id;
     });
 
@@ -579,7 +593,10 @@ describe('Catalog — e2e (pravi app + in-memory baza)', () => {
     it('GET /products — paginirana lista', async () => {
       const res = await httpCall(app, 'GET', `${BASE}/products?tenantId=${TENANT}&page=1&limit=20`);
       expect(res.status).toBe(200);
-      expect(res.body).toMatchObject({ data: [expect.objectContaining({ id: productId })], meta: { page: 1, limit: 20, total: 1 } });
+      expect(res.body).toMatchObject({
+        data: [expect.objectContaining({ id: productId })],
+        meta: { page: 1, limit: 20, total: 1 },
+      });
     });
 
     it('GET /products/:id — vraća proizvod sa varijantama i grupama', async () => {
@@ -652,7 +669,9 @@ describe('Catalog — e2e (pravi app + in-memory baza)', () => {
     });
 
     it('POST /products/:id/variants — nepostojeći proizvod → 404', async () => {
-      const res = await httpCall(app, 'POST', `${BASE}/products/${UNKNOWN}/variants`, { name: 'X' });
+      const res = await httpCall(app, 'POST', `${BASE}/products/${UNKNOWN}/variants`, {
+        name: 'X',
+      });
       expect(res.status).toBe(404);
     });
   });
@@ -689,7 +708,11 @@ describe('Catalog — e2e (pravi app + in-memory baza)', () => {
     });
 
     it('POST /products/:id/modifier-groups/:groupId — dodeljuje grupu proizvodu', async () => {
-      const res = await httpCall(app, 'POST', `${BASE}/products/${productId}/modifier-groups/${groupId}?displayOrder=1`);
+      const res = await httpCall(
+        app,
+        'POST',
+        `${BASE}/products/${productId}/modifier-groups/${groupId}?displayOrder=1`
+      );
       expect(res.status).toBe(201);
       expect(res.body).toMatchObject({ productId, groupId, displayOrder: 1 });
     });
@@ -704,7 +727,11 @@ describe('Catalog — e2e (pravi app + in-memory baza)', () => {
     });
 
     it('POST /products/:id/modifier-groups/:groupId — nepostojeća grupa → 404', async () => {
-      const res = await httpCall(app, 'POST', `${BASE}/products/${productId}/modifier-groups/${UNKNOWN}`);
+      const res = await httpCall(
+        app,
+        'POST',
+        `${BASE}/products/${productId}/modifier-groups/${UNKNOWN}`
+      );
       expect(res.status).toBe(404);
     });
   });
@@ -719,9 +746,16 @@ describe('Catalog — e2e (pravi app + in-memory baza)', () => {
         items: [{ productId, priceMinor: 1200 }],
       });
       expect(res.status).toBe(201);
-      expect(res.body).toMatchObject({ tenantId: TENANT, code: 'MAIN', scope: 'location', isActive: true });
+      expect(res.body).toMatchObject({
+        tenantId: TENANT,
+        code: 'MAIN',
+        scope: 'location',
+        isActive: true,
+      });
 
-      const items = store._table(schema.priceListItems).filter((i: Row) => i.priceListId === res.body.id);
+      const items = store
+        ._table(schema.priceListItems)
+        .filter((i: Row) => i.priceListId === res.body.id);
       expect(items).toHaveLength(1);
       expect(items[0]).toMatchObject({ productId, priceMinor: 1200 });
     });

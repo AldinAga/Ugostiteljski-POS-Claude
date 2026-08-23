@@ -6,7 +6,11 @@ import { CentralAuthGuard } from '../central-auth/central-auth.guard';
 import { CentralTenantService } from './central-tenant.service';
 import { CentralSubscriptionService } from './central-subscription.service';
 import { CentralModuleService } from './central-module.service';
-import { UpdateTenantStatusDto, SetTenantModuleOverrideDto, ListCentralTenantsDto } from './central-admin.dto';
+import {
+  UpdateTenantStatusDto,
+  SetTenantModuleOverrideDto,
+  ListCentralTenantsDto,
+} from './central-admin.dto';
 import { FRONTEND_SUBSCRIPTION_STATUS_TO_DB } from './central-admin.mappers';
 
 /**
@@ -24,7 +28,7 @@ export class CentralTenantController {
   constructor(
     private readonly tenantService: CentralTenantService,
     private readonly subscriptionService: CentralSubscriptionService,
-    private readonly moduleService: CentralModuleService,
+    private readonly moduleService: CentralModuleService
   ) {}
 
   @Get()
@@ -61,7 +65,7 @@ export class CentralTenantController {
     @Param('tenantId') tenantId: string,
     @Param('moduleKey') moduleKey: string,
     @Body() patch: SetTenantModuleOverrideDto,
-    @Req() request: any,
+    @Req() request: any
   ) {
     // `moduleKey` is validated against @pos/module-registry inside setCentralOverride
     // (mirrors CentralPlanService.validateFeatures) — no unchecked `as any` cast here.

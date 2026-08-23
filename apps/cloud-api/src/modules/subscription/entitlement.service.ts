@@ -29,7 +29,7 @@ export class EntitlementService {
     @Inject('DRIZZLE_DB') private db: any,
     private readonly ed25519: Ed25519Service,
     private readonly signer: EntitlementSignerService,
-    private readonly config: ConfigService,
+    private readonly config: ConfigService
   ) {}
 
   /**
@@ -40,7 +40,13 @@ export class EntitlementService {
     subscription: schema.Subscription,
     plan: schema.Plan,
     moduleEntitlements: EntitlementPayload['module_entitlements'],
-    options: { revision: number; validFrom?: Date; validUntil?: Date; locationsLimit?: number | null; usersLimit?: number | null },
+    options: {
+      revision: number;
+      validFrom?: Date;
+      validUntil?: Date;
+      locationsLimit?: number | null;
+      usersLimit?: number | null;
+    }
   ): Promise<StoredSnapshot> {
     const privateKey = this.config.get<string>('entitlement.privateKey');
     const keyId = this.config.get<string>('entitlement.keyId');
@@ -53,14 +59,21 @@ export class EntitlementService {
     }
 
     const validFrom = options.validFrom ?? subscription.currentPeriodStart ?? new Date();
-    const validUntil = options.validUntil ?? subscription.currentPeriodEnd ?? new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
+    const validUntil =
+      options.validUntil ??
+      subscription.currentPeriodEnd ??
+      new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
 
     const features = moduleEntitlements.filter((m) => m.entitled).map((m) => m.moduleId);
 
     const signed: SignedEntitlementResult = this.signer.sign(
       tenantId,
       subscription.id,
-      subscription.status === 'active' ? 'active' : subscription.status === 'suspended' ? 'suspended' : 'expired',
+      subscription.status === 'active'
+        ? 'active'
+        : subscription.status === 'suspended'
+          ? 'suspended'
+          : 'expired',
       validFrom,
       validUntil,
       features,
@@ -71,7 +84,7 @@ export class EntitlementService {
         usersLimit: options.usersLimit ?? null,
         privateKey,
         keyId,
-      },
+      }
     );
 
     const [record] = await this.db
@@ -105,14 +118,22 @@ export class EntitlementService {
    * Verify a signed snapshot's signature against the active public keys,
    * plus expiry and revocation checks.
    */
-  async verifySnapshot(snapshot: { payload: EntitlementPayload; signature: string }): Promise<VerifyResult> {
+  async verifySnapshot(snapshot: {
+    payload: EntitlementPayload;
+    signature: string;
+  }): Promise<VerifyResult> {
     const { payload, signature } = snapshot;
 
     // Look up the public key by key_id
     const [keyRecord] = await this.db
       .select()
       .from(schema.entitlementPublicKeys)
-      .where(and(eq(schema.entitlementPublicKeys.keyId, payload.key_id), eq(schema.entitlementPublicKeys.isActive, true)))
+      .where(
+        and(
+          eq(schema.entitlementPublicKeys.keyId, payload.key_id),
+          eq(schema.entitlementPublicKeys.isActive, true)
+        )
+      )
       .limit(1);
 
     if (!keyRecord) {
@@ -164,8 +185,8 @@ export class EntitlementService {
         and(
           eq(schema.entitlementSnapshots.tenantId, tenantId),
           isNull(schema.entitlementSnapshots.revokedAt),
-          gt(schema.entitlementSnapshots.expiresAt, new Date()),
-        ),
+          gt(schema.entitlementSnapshots.expiresAt, new Date())
+        )
       )
       .orderBy(desc(schema.entitlementSnapshots.issuedAt))
       .limit(1);
@@ -200,13 +221,19 @@ export class EntitlementService {
    * on the same cadence it already refreshes entitlements — see
    * EntitlementController.listTrustKeys().
    */
-  async listActivePublicKeys(): Promise<Array<{ keyId: string; publicKey: string; algorithm: string }>> {
+  async listActivePublicKeys(): Promise<
+    Array<{ keyId: string; publicKey: string; algorithm: string }>
+  > {
     const rows = await this.db
       .select()
       .from(schema.entitlementPublicKeys)
       .where(eq(schema.entitlementPublicKeys.isActive, true));
 
-    return rows.map((row: any) => ({ keyId: row.keyId, publicKey: row.publicKey, algorithm: row.algorithm }));
+    return rows.map((row: any) => ({
+      keyId: row.keyId,
+      publicKey: row.publicKey,
+      algorithm: row.algorithm,
+    }));
   }
 
   /**

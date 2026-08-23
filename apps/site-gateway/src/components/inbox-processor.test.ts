@@ -74,13 +74,25 @@ describe('InboxProcessor', () => {
 
     it('ignores a redelivery of the same event id — no in-memory cache needed, the PK does the work', () => {
       const processor = new InboxProcessor(db, logger);
-      const first = processor.enqueue({ id: 'evt-1', messageType: 'unknown.type', source: 'cloud', payload: { a: 1 } });
-      const second = processor.enqueue({ id: 'evt-1', messageType: 'unknown.type', source: 'cloud', payload: { a: 2 } });
+      const first = processor.enqueue({
+        id: 'evt-1',
+        messageType: 'unknown.type',
+        source: 'cloud',
+        payload: { a: 1 },
+      });
+      const second = processor.enqueue({
+        id: 'evt-1',
+        messageType: 'unknown.type',
+        source: 'cloud',
+        payload: { a: 2 },
+      });
 
       expect(first).toBe(true);
       expect(second).toBe(false);
 
-      const count = db.prepare('SELECT COUNT(*) as c FROM inbox WHERE id = ?').get('evt-1') as { c: number };
+      const count = db.prepare('SELECT COUNT(*) as c FROM inbox WHERE id = ?').get('evt-1') as {
+        c: number;
+      };
       expect(count.c).toBe(1);
       // First payload wins (INSERT OR IGNORE), confirming no silent overwrite either.
       expect(JSON.parse(getRow(db, 'evt-1').payload)).toEqual({ a: 1 });
@@ -94,7 +106,12 @@ describe('InboxProcessor', () => {
       // in-memory state with `first`, yet still rejects the duplicate because the
       // dedup boundary is the SQLite PK, not a Set in the process.
       const second = new InboxProcessor(db, logger);
-      const insertedAgain = second.enqueue({ id: 'evt-1', messageType: 'unknown.type', source: 'cloud', payload: {} });
+      const insertedAgain = second.enqueue({
+        id: 'evt-1',
+        messageType: 'unknown.type',
+        source: 'cloud',
+        payload: {},
+      });
       expect(insertedAgain).toBe(false);
     });
   });
@@ -102,7 +119,12 @@ describe('InboxProcessor', () => {
   describe('generic message processing', () => {
     it('marks an unhandled message type processed (acknowledged) without throwing', async () => {
       const processor = new InboxProcessor(db, logger);
-      processor.enqueue({ id: 'evt-1', messageType: 'some.future.type', source: 'cloud', payload: {} });
+      processor.enqueue({
+        id: 'evt-1',
+        messageType: 'some.future.type',
+        source: 'cloud',
+        payload: {},
+      });
 
       await processor.pollOnce();
 
@@ -112,7 +134,12 @@ describe('InboxProcessor', () => {
 
     it('never marks a message processed twice (conditional UPDATE)', async () => {
       const processor = new InboxProcessor(db, logger);
-      processor.enqueue({ id: 'evt-1', messageType: 'some.future.type', source: 'cloud', payload: {} });
+      processor.enqueue({
+        id: 'evt-1',
+        messageType: 'some.future.type',
+        source: 'cloud',
+        payload: {},
+      });
 
       await processor.pollOnce();
       const processedAtFirst = getRow(db, 'evt-1').processed_at;
@@ -123,7 +150,9 @@ describe('InboxProcessor', () => {
   });
 
   describe('entitlement revision handling (out-of-order / stale protection)', () => {
-    function makeFakeEntitlementCache(initialRevision = 0): EntitlementCacheLike & { stored: SignedEntitlement[] } {
+    function makeFakeEntitlementCache(
+      initialRevision = 0
+    ): EntitlementCacheLike & { stored: SignedEntitlement[] } {
       let lastActivated = initialRevision;
       const stored: SignedEntitlement[] = [];
       return {
@@ -160,12 +189,24 @@ describe('InboxProcessor', () => {
       const processor = new InboxProcessor(db, logger, { entitlementCache: cache });
 
       // Revision 10 arrives and is applied first.
-      processor.enqueue({ id: 'evt-10', messageType: 'entitlement.revision', source: 'cloud', payload: makeSignedEntitlement(10), revision: 10 });
+      processor.enqueue({
+        id: 'evt-10',
+        messageType: 'entitlement.revision',
+        source: 'cloud',
+        payload: makeSignedEntitlement(10),
+        revision: 10,
+      });
       await processor.pollOnce();
       expect(cache.getLastActivatedRevision()).toBe(10);
 
       // Revision 9 arrives late (out of order) — must NOT be applied over revision 10.
-      processor.enqueue({ id: 'evt-9', messageType: 'entitlement.revision', source: 'cloud', payload: makeSignedEntitlement(9), revision: 9 });
+      processor.enqueue({
+        id: 'evt-9',
+        messageType: 'entitlement.revision',
+        source: 'cloud',
+        payload: makeSignedEntitlement(9),
+        revision: 9,
+      });
       await processor.pollOnce();
 
       expect(cache.stored.map((s) => s.payload.revision)).toEqual([10]); // rev 9 never stored
@@ -181,7 +222,13 @@ describe('InboxProcessor', () => {
         getLastActivatedRevision: () => 0,
       };
       const processor = new InboxProcessor(db, logger, { entitlementCache: cache });
-      processor.enqueue({ id: 'evt-bad-sig', messageType: 'entitlement.revision', source: 'cloud', payload: makeSignedEntitlement(5), revision: 5 });
+      processor.enqueue({
+        id: 'evt-bad-sig',
+        messageType: 'entitlement.revision',
+        source: 'cloud',
+        payload: makeSignedEntitlement(5),
+        revision: 5,
+      });
 
       await processor.pollOnce();
 
@@ -202,7 +249,13 @@ describe('InboxProcessor', () => {
         getLastActivatedRevision: () => 0,
       };
       const processor = new InboxProcessor(db, logger, { entitlementCache: cache });
-      processor.enqueue({ id: 'evt-1', messageType: 'entitlement.revision', source: 'cloud', payload: makeSignedEntitlement(1), revision: 1 });
+      processor.enqueue({
+        id: 'evt-1',
+        messageType: 'entitlement.revision',
+        source: 'cloud',
+        payload: makeSignedEntitlement(1),
+        revision: 1,
+      });
 
       await processor.pollOnce();
 

@@ -16,13 +16,14 @@ Prior investigation this session confirmed Device Registry is completely absent 
 (`modules/auth/auth-token.service.ts`, `common/guards/jwt-auth.guard.ts`,
 `common/guards/permissions.decorator.ts` + `permission.guard.ts`). Device identity is a
 **separate identity class** from human identity (Phase 0 §30) and must not be conflated with
-employee JWTs, but this round deliberately reuses the same *infrastructure patterns*
+employee JWTs, but this round deliberately reuses the same _infrastructure patterns_
 (`@RequirePermission`, `@SkipAuth`, Argon2/SHA-256 hashing conventions, Drizzle schema/module
 shape) rather than inventing new ones.
 
 ## 2. Scope for this round
 
 Implemented now:
+
 1. `devices` table — persistent device identity records.
 2. `device_pairing_codes` table — short-lived, single-use pairing codes.
 3. Three endpoints:
@@ -35,10 +36,11 @@ Implemented now:
      admin UI to show device status and cost nothing extra to add.
 
 Explicitly deferred (not built this round):
+
 - **Device-to-device JWT auth for ongoing API calls** — i.e. a `DeviceAuthGuard` analogous to
   `JwtAuthGuard` that verifies the credential issued at redeem time on every subsequent
   request from a Site Gateway/POS/KDS. The credential is issued and stored (hashed) now, but
-  nothing currently *verifies* it on a protected route. This is explicitly called out in
+  nothing currently _verifies_ it on a protected route. This is explicitly called out in
   Phase 0 §34 as its own concern ("Gateway ↔ Cloud auth": per-device credential, rotation,
   revoke, possibly mTLS) and is a bigger, separate piece.
 - Heartbeat / `last_seen_at` updates from a running device, fleet health dashboards.
@@ -63,48 +65,69 @@ Two new tables, matching existing `schema/index.ts` conventions exactly (uuid PK
 
 ```ts
 export const deviceTypeEnum = pgEnum('device_type', [
-  'pos', 'kds', 'site_gateway', 'backoffice_terminal', 'print_agent', 'owner_mobile',
+  'pos',
+  'kds',
+  'site_gateway',
+  'backoffice_terminal',
+  'print_agent',
+  'owner_mobile',
 ]);
 export const deviceStatusEnum = pgEnum('device_status', ['active', 'revoked']);
 
-export const devices = pgTable('devices', {
-  id: uuid('id').primaryKey().defaultRandom(),
-  tenantId: uuid('tenant_id').notNull().references(() => tenants.id, { onDelete: 'cascade' }),
-  locationId: uuid('location_id').references(() => locations.id, { onDelete: 'set null' }),
-  deviceType: deviceTypeEnum('device_type').notNull(),
-  name: varchar('name', { length: 150 }).notNull(),
-  platform: varchar('platform', { length: 100 }),
-  appVersion: varchar('app_version', { length: 50 }),
-  stationId: varchar('station_id', { length: 100 }),
-  credentialHash: varchar('credential_hash', { length: 128 }).notNull(),
-  status: deviceStatusEnum('status').notNull().default('active'),
-  lastSeenAt: timestamp('last_seen_at', { withTimezone: true }),
-  registeredAt: timestamp('registered_at', { withTimezone: true }).notNull().defaultNow(),
-  revokedAt: timestamp('revoked_at', { withTimezone: true }),
-  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
-  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
-}, (table) => ({
-  tenantIdx: index('devices_tenant_idx').on(table.tenantId),
-  locationIdx: index('devices_location_idx').on(table.locationId),
-  statusIdx: index('devices_status_idx').on(table.tenantId, table.status),
-}));
+export const devices = pgTable(
+  'devices',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    tenantId: uuid('tenant_id')
+      .notNull()
+      .references(() => tenants.id, { onDelete: 'cascade' }),
+    locationId: uuid('location_id').references(() => locations.id, { onDelete: 'set null' }),
+    deviceType: deviceTypeEnum('device_type').notNull(),
+    name: varchar('name', { length: 150 }).notNull(),
+    platform: varchar('platform', { length: 100 }),
+    appVersion: varchar('app_version', { length: 50 }),
+    stationId: varchar('station_id', { length: 100 }),
+    credentialHash: varchar('credential_hash', { length: 128 }).notNull(),
+    status: deviceStatusEnum('status').notNull().default('active'),
+    lastSeenAt: timestamp('last_seen_at', { withTimezone: true }),
+    registeredAt: timestamp('registered_at', { withTimezone: true }).notNull().defaultNow(),
+    revokedAt: timestamp('revoked_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    tenantIdx: index('devices_tenant_idx').on(table.tenantId),
+    locationIdx: index('devices_location_idx').on(table.locationId),
+    statusIdx: index('devices_status_idx').on(table.tenantId, table.status),
+  })
+);
 
-export const devicePairingCodes = pgTable('device_pairing_codes', {
-  id: uuid('id').primaryKey().defaultRandom(),
-  tenantId: uuid('tenant_id').notNull().references(() => tenants.id, { onDelete: 'cascade' }),
-  locationId: uuid('location_id').references(() => locations.id, { onDelete: 'set null' }),
-  deviceType: deviceTypeEnum('device_type').notNull(),
-  codeHash: varchar('code_hash', { length: 64 }).notNull(),
-  createdByEmployeeId: uuid('created_by_employee_id').references(() => employees.id, { onDelete: 'set null' }),
-  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
-  redeemedAt: timestamp('redeemed_at', { withTimezone: true }),
-  redeemedDeviceId: uuid('redeemed_device_id').references(() => devices.id, { onDelete: 'set null' }),
-  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
-}, (table) => ({
-  tenantIdx: index('device_pairing_codes_tenant_idx').on(table.tenantId),
-  codeHashIdx: uniqueIndex('device_pairing_codes_code_hash_idx').on(table.codeHash),
-  expiresIdx: index('device_pairing_codes_expires_idx').on(table.expiresAt),
-}));
+export const devicePairingCodes = pgTable(
+  'device_pairing_codes',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    tenantId: uuid('tenant_id')
+      .notNull()
+      .references(() => tenants.id, { onDelete: 'cascade' }),
+    locationId: uuid('location_id').references(() => locations.id, { onDelete: 'set null' }),
+    deviceType: deviceTypeEnum('device_type').notNull(),
+    codeHash: varchar('code_hash', { length: 64 }).notNull(),
+    createdByEmployeeId: uuid('created_by_employee_id').references(() => employees.id, {
+      onDelete: 'set null',
+    }),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    redeemedAt: timestamp('redeemed_at', { withTimezone: true }),
+    redeemedDeviceId: uuid('redeemed_device_id').references(() => devices.id, {
+      onDelete: 'set null',
+    }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    tenantIdx: index('device_pairing_codes_tenant_idx').on(table.tenantId),
+    codeHashIdx: uniqueIndex('device_pairing_codes_code_hash_idx').on(table.codeHash),
+    expiresIdx: index('device_pairing_codes_expires_idx').on(table.expiresAt),
+  })
+);
 ```
 
 **Hashing choice:** the pairing code and the device credential are both hashed with
@@ -121,6 +144,7 @@ and already-established pattern here, matching idempotency keys and entitlement 
 ## 4. Endpoints
 
 ### `POST /devices/pairing-codes` — generate
+
 - Guard: `@RequirePermission('settings.manage')` (same decorator/guard chain as
   `LocationController`).
 - Body: `{ tenantId: uuid, locationId?: uuid, deviceType: DeviceType }`.
@@ -132,6 +156,7 @@ and already-established pattern here, matching idempotency keys and entitlement 
 - Returns the **plaintext code once**: `{ pairingCodeId, code, expiresAt }`.
 
 ### `POST /devices/pairing-codes/redeem` — redeem
+
 - Guard: `@SkipAuth()` — the whole point of pairing is that the device has no identity yet.
   Protected purely by: code must hash-match a row, `redeemedAt IS NULL`, `expiresAt > now()`.
 - Body: `{ code: string, name: string, platform?: string, appVersion?: string, stationId?: string }`.
@@ -148,11 +173,13 @@ and already-established pattern here, matching idempotency keys and entitlement 
   400 messages over uniform generic errors.
 
 ### `POST /devices/:id/revoke` — revoke
+
 - Guard: `@RequirePermission('settings.manage')`.
 - Sets `status: 'revoked'`, `revokedAt: now()`. Idempotent (revoking an already-revoked device
   is a no-op 200, not an error) — consistent with `LocationService.delete`'s soft-delete style.
 
 ### `GET /devices`, `GET /devices/:id` (bonus)
+
 - No special guard beyond the global chain (matches `LocationController.findAll`/`findById`,
   which are also unguarded reads). Never expose `credentialHash`.
 

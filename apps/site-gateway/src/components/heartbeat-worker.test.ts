@@ -23,12 +23,17 @@ describe('HeartbeatWorker', () => {
   });
 
   it('POSTs the device credential to the configured endpoint on tickOnce()', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ deviceId: 'dev-1' }), { status: 200 }));
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(new Response(JSON.stringify({ deviceId: 'dev-1' }), { status: 200 }));
 
     const worker = new HeartbeatWorker(
       logger,
-      { endpointUrl: 'https://cloud.example/devices/dev-1/heartbeat', credential: 'the-secret-credential' },
-      fetchMock as any,
+      {
+        endpointUrl: 'https://cloud.example/devices/dev-1/heartbeat',
+        credential: 'the-secret-credential',
+      },
+      fetchMock as any
     );
 
     await worker.tickOnce();
@@ -45,8 +50,12 @@ describe('HeartbeatWorker', () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response('{}', { status: 200 }));
     const worker = new HeartbeatWorker(
       logger,
-      { endpointUrl: 'https://cloud.example/devices/dev-1/heartbeat', credential: 'cred', intervalMs: 5000 },
-      fetchMock as any,
+      {
+        endpointUrl: 'https://cloud.example/devices/dev-1/heartbeat',
+        credential: 'cred',
+        intervalMs: 5000,
+      },
+      fetchMock as any
     );
 
     worker.start();
@@ -68,7 +77,7 @@ describe('HeartbeatWorker', () => {
     const worker = new HeartbeatWorker(
       logger,
       { endpointUrl: 'https://cloud.example/devices/dev-1/heartbeat', credential: 'cred' },
-      fetchMock as any,
+      fetchMock as any
     );
 
     await expect(worker.tickOnce()).resolves.toBeUndefined();
@@ -81,7 +90,7 @@ describe('HeartbeatWorker', () => {
     const worker = new HeartbeatWorker(
       logger,
       { endpointUrl: 'https://cloud.example/devices/dev-1/heartbeat', credential: 'wrong-cred' },
-      fetchMock as any,
+      fetchMock as any
     );
 
     await expect(worker.tickOnce()).resolves.toBeUndefined();
@@ -96,8 +105,12 @@ describe('HeartbeatWorker', () => {
 
     const worker = new HeartbeatWorker(
       logger,
-      { endpointUrl: 'https://cloud.example/devices/dev-1/heartbeat', credential: 'cred', intervalMs: 1000 },
-      fetchMock as any,
+      {
+        endpointUrl: 'https://cloud.example/devices/dev-1/heartbeat',
+        credential: 'cred',
+        intervalMs: 1000,
+      },
+      fetchMock as any
     );
 
     worker.start();
@@ -117,13 +130,13 @@ describe('HeartbeatWorker', () => {
       () =>
         new Promise<Response>((resolve) => {
           resolveFetch = resolve;
-        }),
+        })
     );
 
     const worker = new HeartbeatWorker(
       logger,
       { endpointUrl: 'https://cloud.example/devices/dev-1/heartbeat', credential: 'cred' },
-      fetchMock as any,
+      fetchMock as any
     );
 
     const firstTick = worker.tickOnce();
@@ -139,8 +152,12 @@ describe('HeartbeatWorker', () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response('{}', { status: 200 }));
     const worker = new HeartbeatWorker(
       logger,
-      { endpointUrl: 'https://cloud.example/devices/dev-1/heartbeat', credential: 'cred', intervalMs: 1000 },
-      fetchMock as any,
+      {
+        endpointUrl: 'https://cloud.example/devices/dev-1/heartbeat',
+        credential: 'cred',
+        intervalMs: 1000,
+      },
+      fetchMock as any
     );
 
     worker.start();

@@ -157,11 +157,11 @@ Per Phase 0 §30, a POS operator PIN is a local unlock mechanism layered on top 
 
 ### Mitigations
 
-| Concern | Mitigation |
-|---------|------------|
-| Delayed revocation while offline | Documented, accepted trade-off of offline-first design (`local-cloud-ownership.md` §6); revocation still applies at next sync, and local entitlement/module checks provide additional layered defense |
-| Operational overhead of per-device credentials | Automated via the pairing flow rather than manual distribution |
-| Pairing code security | Short TTL, single-use, rate-limited (Phase 0 §33) |
+| Concern                                        | Mitigation                                                                                                                                                                                            |
+| ---------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Delayed revocation while offline               | Documented, accepted trade-off of offline-first design (`local-cloud-ownership.md` §6); revocation still applies at next sync, and local entitlement/module checks provide additional layered defense |
+| Operational overhead of per-device credentials | Automated via the pairing flow rather than manual distribution                                                                                                                                        |
+| Pairing code security                          | Short TTL, single-use, rate-limited (Phase 0 §33)                                                                                                                                                     |
 
 ## Migration / Reversal Plan
 

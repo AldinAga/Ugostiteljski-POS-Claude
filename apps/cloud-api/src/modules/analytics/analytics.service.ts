@@ -175,21 +175,41 @@ export class AnalyticsService {
         transactionCount: Number(row.transactionCount ?? 0),
         totalCapturedMinor: Number(row.totalCapturedMinor ?? 0),
       }))
-      .sort((a: SalesByEmployeeRow, b: SalesByEmployeeRow) => b.totalCapturedMinor - a.totalCapturedMinor);
+      .sort(
+        (a: SalesByEmployeeRow, b: SalesByEmployeeRow) =>
+          b.totalCapturedMinor - a.totalCapturedMinor
+      );
   }
 
   // -----------------------------------------------------------------------
   // CSV export
   // -----------------------------------------------------------------------
 
-  async toCsv(report: 'daily' | 'by-item' | 'by-employee', filters: AnalyticsRangeFilters): Promise<{ filename: string; csv: string }> {
+  async toCsv(
+    report: 'daily' | 'by-item' | 'by-employee',
+    filters: AnalyticsRangeFilters
+  ): Promise<{ filename: string; csv: string }> {
     if (report === 'daily') {
       const rows = await this.dailySales(filters);
       return {
         filename: `sales-daily-${filters.locationId}.csv`,
         csv: this.buildCsv(
-          ['businessDate', 'orderCount', 'grossRevenueMinor', 'taxMinor', 'discountMinor', 'tipMinor'],
-          rows.map((r) => [r.businessDate, r.orderCount, r.grossRevenueMinor, r.taxMinor, r.discountMinor, r.tipMinor]),
+          [
+            'businessDate',
+            'orderCount',
+            'grossRevenueMinor',
+            'taxMinor',
+            'discountMinor',
+            'tipMinor',
+          ],
+          rows.map((r) => [
+            r.businessDate,
+            r.orderCount,
+            r.grossRevenueMinor,
+            r.taxMinor,
+            r.discountMinor,
+            r.tipMinor,
+          ])
         ),
       };
     }
@@ -200,7 +220,7 @@ export class AnalyticsService {
         filename: `sales-by-item-${filters.locationId}.csv`,
         csv: this.buildCsv(
           ['productId', 'productName', 'quantitySold', 'revenueMinor'],
-          rows.map((r) => [r.productId ?? '', r.productName, r.quantitySold, r.revenueMinor]),
+          rows.map((r) => [r.productId ?? '', r.productName, r.quantitySold, r.revenueMinor])
         ),
       };
     }
@@ -210,7 +230,12 @@ export class AnalyticsService {
       filename: `sales-by-employee-${filters.locationId}.csv`,
       csv: this.buildCsv(
         ['employeeId', 'employeeName', 'transactionCount', 'totalCapturedMinor'],
-        rows.map((r) => [r.employeeId ?? '', r.employeeName ?? '', r.transactionCount, r.totalCapturedMinor]),
+        rows.map((r) => [
+          r.employeeId ?? '',
+          r.employeeName ?? '',
+          r.transactionCount,
+          r.totalCapturedMinor,
+        ])
       ),
     };
   }

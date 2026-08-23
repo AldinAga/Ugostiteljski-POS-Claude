@@ -77,7 +77,7 @@ as a hard contractual number when talking to a restaurant owner.
 
 **What `OFFLINE` actually means, precisely:** the Gateway at that location
 has not successfully called `POST /devices/:id/heartbeat` in over 3
-minutes. It does **not** by itself tell you *why* — a genuinely crashed
+minutes. It does **not** by itself tell you _why_ — a genuinely crashed
 Gateway process, a restaurant-side ISP/power outage, a firewall change that
 broke the outbound TLS connection, or (less likely, since heartbeat is a
 separate lightweight call) a Gateway that's alive locally but whose WAN
@@ -94,26 +94,34 @@ local network, "my Gateway can't reach the cloud" looks the same whether
 the cause is a cloud outage or a local WAN/ISP problem. Specifically, while
 this location's Gateway is unreachable from the cloud side:
 
-- **Still works locally:** opening new orders/seating tables (writes to the
-  Gateway's local SQLite, `local_orders` table, per
-  `docs/superpowers/specs/2026-08-18-offline-order-creation.md`), printing,
-  local fiscal adapter where configured, POS↔KDS realtime via the Gateway's
-  own WebSocket.
-- **Does NOT work locally:** adding items to an order, sending to kitchen,
-  capturing payment, opening/closing a cash shift — these all call
-  cloud-api directly and are blocked for the duration, regardless of
-  whether the *specific* cause is this Gateway's WAN link or a wider cloud
-  outage.
+- **Still works locally (slices 1-3 of the offline-order-creation spec):**
+  opening new orders/seating tables, adding items to an order, sending to
+  kitchen, and capturing a **cash** payment — all write to the Gateway's
+  local SQLite (`local_orders`, `local_order_items`, `local_payments`) and
+  an outbox row, per
+  `docs/superpowers/specs/2026-08-18-offline-order-creation.md` §1/§8/§10.
+  Also: printing, local fiscal adapter where configured, POS↔KDS realtime
+  via the Gateway's own WebSocket.
+- **Does NOT work locally:** card/terminal payments (permanently
+  cloud-direct — a card payment needs a live connection to the terminal/
+  gateway, see spec §10), opening/closing a cash shift, and a device's
+  first-ever catalog/location lookup if it hasn't cached one already —
+  these are blocked for the duration, regardless of whether the _specific_
+  cause is this Gateway's WAN link or a wider cloud outage. Also still
+  cloud-direct: voiding/editing an item before it's sent, and multi-device
+  visibility of an order created locally on another device at the same
+  site (see spec §8/§9 for the full deferred list).
 
 **The correct sentence for support to say to the restaurant:** "We can see
 your Gateway hasn't checked in with us for [N minutes] — can you confirm
 the internet connection at the restaurant is up, and that the Gateway
-service/PC is running? Staff can still open tables and take orders on
-paper/verbally, but the system can't ring in items or take payment until
-the connection is back — nothing is lost, it'll all sync automatically the
-moment it reconnects." Do not say "everything still works" (it doesn't,
-per the deferred list above) and do not say "your data might be lost"
-(it isn't — see §3).
+service/PC is running? Staff can keep opening tables, ringing in orders,
+sending them to the kitchen, and taking cash payment — the system only
+can't take card payments or open/close a cash shift until the connection
+is back. Nothing is lost, it'll all sync automatically the moment it
+reconnects." Do not say "everything still works" (card payments and cash
+shifts don't, per the deferred list above) and do not say "your data might
+be lost" (it isn't — see §3).
 
 ---
 
@@ -149,7 +157,7 @@ reports the gateway is back, via:
 
 ### 3.2 Manual — what does NOT resolve itself
 
-- **Diagnosing *why* the gateway went offline** is inherently manual —
+- **Diagnosing _why_ the gateway went offline** is inherently manual —
   the heartbeat gap alone doesn't distinguish "restaurant's ISP is down"
   from "Gateway process crashed" from "restaurant unplugged the machine."
   This requires either a phone call to the restaurant or, if remote access
@@ -170,7 +178,7 @@ reports the gateway is back, via:
 - **Data genuinely lost to a local disk failure co-occurring with the WAN
   outage** — a heartbeat gap by itself never implies data loss (the outbox
   pattern exists precisely to survive a WAN-down window intact); but if the
-  *underlying* cause turns out to be a failed Gateway disk rather than a
+  _underlying_ cause turns out to be a failed Gateway disk rather than a
   network problem, hand off to
   `docs/runbooks/local-recovery-procedure.md`, which is the honest
   treatment of that genuinely-different failure mode (and where recovery is
@@ -180,13 +188,13 @@ reports the gateway is back, via:
 
 ## 4. Quick reference
 
-| Signal | Where | Meaning |
-|---|---|---|
-| `GET /central/health/summary` → `offlineGateways` | Fleet-wide count | At least one gateway hasn't heartbeat in >3min; does not identify which |
-| `GET /central/devices?tenantId=` | Per-tenant/per-device list | Identifies the specific location + `lastSeenAt` |
-| `POST /devices/:id/heartbeat` | Gateway → cloud-api | The mechanism being missed; ~45s interval, 3min offline threshold |
-| Gateway `GET /metrics` → `outbox_pending_count` | Direct to the Gateway (VPN/local network) | Confirms backlog size/drain progress; not centrally aggregated |
-| `POST /devices/:id/revoke` | Admin action | Manual only — never automatic from an offline signal |
+| Signal                                            | Where                                     | Meaning                                                                 |
+| ------------------------------------------------- | ----------------------------------------- | ----------------------------------------------------------------------- |
+| `GET /central/health/summary` → `offlineGateways` | Fleet-wide count                          | At least one gateway hasn't heartbeat in >3min; does not identify which |
+| `GET /central/devices?tenantId=`                  | Per-tenant/per-device list                | Identifies the specific location + `lastSeenAt`                         |
+| `POST /devices/:id/heartbeat`                     | Gateway → cloud-api                       | The mechanism being missed; ~45s interval, 3min offline threshold       |
+| Gateway `GET /metrics` → `outbox_pending_count`   | Direct to the Gateway (VPN/local network) | Confirms backlog size/drain progress; not centrally aggregated          |
+| `POST /devices/:id/revoke`                        | Admin action                              | Manual only — never automatic from an offline signal                    |
 
 ---
 
@@ -196,9 +204,9 @@ reports the gateway is back, via:
   `central-health.controller.ts` — `/central/health/summary`.
 - `apps/cloud-api/src/modules/central-admin/central-device.service.ts` /
   `central-device.controller.ts` — `/central/devices`, `DEVICE_ONLINE_
-  THRESHOLD_MS`.
+THRESHOLD_MS`.
 - `apps/cloud-api/src/modules/devices/device.controller.ts` — `POST
-  /devices/:id/heartbeat`, `POST /devices/:id/revoke`.
+/devices/:id/heartbeat`, `POST /devices/:id/revoke`.
 - `apps/site-gateway/src/components/outbox-worker.ts` — automatic drain
   mechanism.
 - `apps/site-gateway/src/components/metrics.service.ts` — per-gateway

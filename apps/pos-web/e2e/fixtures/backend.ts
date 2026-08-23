@@ -49,50 +49,36 @@
  * and every request goes to the real services. Scenario-driven tests that inject
  * failures are tagged `@mocked` and can be excluded with `--grep-invert @mocked`.
  */
-import { test as base, expect } from '@playwright/test'
-import type { Page, Route } from '@playwright/test'
-import {
-  CLOUD_API_PREFIX,
-  INTERCEPTED_ORIGINS,
-  USE_REAL_BACKEND,
-} from './endpoints'
-import {
-  CATEGORIES,
-  EMPLOYEE_ID,
-  LOCATION_ID,
-  PRINTER_ID,
-  PRODUCTS,
-  TENANT_ID,
-} from './seed'
+import { test as base, expect } from '@playwright/test';
+import type { Page, Route } from '@playwright/test';
+import { CLOUD_API_PREFIX, INTERCEPTED_ORIGINS, USE_REAL_BACKEND } from './endpoints';
+import { CATEGORIES, EMPLOYEE_ID, LOCATION_ID, PRINTER_ID, PRODUCTS, TENANT_ID } from './seed';
 
 // ---------------------------------------------------------------------------
 // Scenario knobs
 // ---------------------------------------------------------------------------
 
 /** Mirrors FiscalComplianceMode in src/services/fiscal.ts. */
-export type FiscalComplianceMode = 'required' | 'optional' | 'disabled'
+export type FiscalComplianceMode = 'required' | 'optional' | 'disabled';
 
 /** Mirrors FiscalDocumentStatus in src/services/fiscal.ts, plus a call-level failure. */
 export type FiscalIssuance =
-  | 'succeeded'
-  | 'failed_retryable'
-  | 'failed_terminal'
-  | 'gateway-unreachable'
+  'succeeded' | 'failed_retryable' | 'failed_terminal' | 'gateway-unreachable';
 
 export interface BackendScenario {
   /** POST /employees/verify-pin outcome. */
-  pin: 'accepted' | 'rejected'
+  pin: 'accepted' | 'rejected';
   /** GET /fiscal/profiles -> active profile's fiscal_compliance_mode. */
-  fiscalComplianceMode: FiscalComplianceMode
+  fiscalComplianceMode: FiscalComplianceMode;
   /** POST /fiscal/invoices outcome. */
-  fiscalIssuance: FiscalIssuance
+  fiscalIssuance: FiscalIssuance;
   /** GET /printers — 'none' makes printReceipt() throw, exercising the print-unavailable line. */
-  printer: 'available' | 'none'
+  printer: 'available' | 'none';
   /**
    * Artificial latency on POST /orders only. Used to hold the first order-creation
    * request open long enough for a second concurrent caller to race it.
    */
-  createOrderDelayMs: number
+  createOrderDelayMs: number;
 }
 
 const DEFAULT_SCENARIO: BackendScenario = {
@@ -101,14 +87,14 @@ const DEFAULT_SCENARIO: BackendScenario = {
   fiscalIssuance: 'succeeded',
   printer: 'available',
   createOrderDelayMs: 0,
-}
+};
 
 export interface RecordedRequest {
-  method: string
+  method: string;
   /** Pathname only, with the cloud-api `/api/v1` prefix stripped. */
-  path: string
-  url: string
-  body: unknown
+  path: string;
+  url: string;
+  body: unknown;
 }
 
 /**
@@ -119,23 +105,23 @@ export interface RecordedRequest {
 export function jsonBody(request: RecordedRequest | undefined): Record<string, unknown> {
   if (!request || typeof request.body !== 'object' || request.body === null) {
     throw new Error(
-      `No JSON object body recorded for ${request?.method ?? '<missing request>'} ${request?.path ?? ''}`,
-    )
+      `No JSON object body recorded for ${request?.method ?? '<missing request>'} ${request?.path ?? ''}`
+    );
   }
-  return request.body as Record<string, unknown>
+  return request.body as Record<string, unknown>;
 }
 
 export interface Backend {
   /** Mutate BEFORE the action under test; handlers read it at request time. */
-  scenario: BackendScenario
+  scenario: BackendScenario;
   /** Every intercepted request, in arrival order. */
-  readonly requests: RecordedRequest[]
+  readonly requests: RecordedRequest[];
   /** How many times `method path` was received. `path` is matched exactly. */
-  countOf(method: string, path: string): number
+  countOf(method: string, path: string): number;
   /** All recorded requests matching `method` + `path`. */
-  matching(method: string, path: string): RecordedRequest[]
+  matching(method: string, path: string): RecordedRequest[];
   /** True when interception is off (E2E_REAL_BACKEND=1). */
-  readonly isMocked: boolean
+  readonly isMocked: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -153,7 +139,7 @@ const CORS_HEADERS: Record<string, string> = {
   'access-control-allow-headers':
     'content-type,authorization,x-tenant-id,idempotency-key,x-idempotency-key',
   'access-control-max-age': '600',
-}
+};
 
 async function json(route: Route, status: number, body: unknown): Promise<void> {
   await route.fulfill({
@@ -161,16 +147,16 @@ async function json(route: Route, status: number, body: unknown): Promise<void> 
     contentType: 'application/json',
     headers: CORS_HEADERS,
     body: JSON.stringify(body),
-  })
+  });
 }
 
 function parseBody(route: Route): unknown {
-  const raw = route.request().postData()
-  if (!raw) return null
+  const raw = route.request().postData();
+  if (!raw) return null;
   try {
-    return JSON.parse(raw)
+    return JSON.parse(raw);
   } catch {
-    return raw
+    return raw;
   }
 }
 
@@ -181,24 +167,24 @@ function parseBody(route: Route): unknown {
 // ---------------------------------------------------------------------------
 
 interface ServerItem {
-  id: string
-  productId: string | null
-  productName: string
-  quantity: number
-  unitPriceMinor: number
-  lineTotalMinor: number
-  status: 'pending' | 'sent' | 'voided'
+  id: string;
+  productId: string | null;
+  productName: string;
+  quantity: number;
+  unitPriceMinor: number;
+  lineTotalMinor: number;
+  status: 'pending' | 'sent' | 'voided';
 }
 
 interface ServerOrder {
-  id: string
-  currency: string
-  localSequence: number
-  items: ServerItem[]
+  id: string;
+  currency: string;
+  localSequence: number;
+  items: ServerItem[];
 }
 
 function orderResponse(order: ServerOrder) {
-  const live = order.items.filter((i) => i.status !== 'voided')
+  const live = order.items.filter((i) => i.status !== 'voided');
   return {
     id: order.id,
     // The gateway derives revision from item count rather than an optimistic-lock
@@ -218,11 +204,11 @@ function orderResponse(order: ServerOrder) {
     })),
     localSequence: order.localSequence,
     synced: false,
-  }
+  };
 }
 
 function fiscalDocument(orderId: string, scenario: BackendScenario) {
-  const succeeded = scenario.fiscalIssuance === 'succeeded'
+  const succeeded = scenario.fiscalIssuance === 'succeeded';
   // Contract: apps/pos-web/src/services/fiscal.ts::FiscalDocument (snake_case — this is
   // the gateway's SQLite row shape, surfaced verbatim, NOT a camelCase cloud-api DTO).
   return {
@@ -247,50 +233,50 @@ function fiscalDocument(orderId: string, scenario: BackendScenario) {
     next_attempt_at: null,
     created_at: '2026-08-22T10:00:00.000Z',
     completed_at: succeeded ? '2026-08-22T10:00:00.000Z' : null,
-  }
+  };
 }
 
-const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
+const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 // ---------------------------------------------------------------------------
 // The router
 // ---------------------------------------------------------------------------
 
 async function installBackend(page: Page, backend: Backend, scenario: BackendScenario) {
-  let order: ServerOrder | null = null
-  let itemSeq = 0
-  let orderSeq = 0
+  let order: ServerOrder | null = null;
+  let itemSeq = 0;
+  let orderSeq = 0;
 
   await page.route(
     (url) => (INTERCEPTED_ORIGINS as readonly string[]).includes(url.origin),
     async (route) => {
-      const request = route.request()
-      const method = request.method()
-      const url = new URL(request.url())
-      const isCloudApi = url.pathname.startsWith(CLOUD_API_PREFIX)
-      const path = isCloudApi ? url.pathname.slice(CLOUD_API_PREFIX.length) : url.pathname
+      const request = route.request();
+      const method = request.method();
+      const url = new URL(request.url());
+      const isCloudApi = url.pathname.startsWith(CLOUD_API_PREFIX);
+      const path = isCloudApi ? url.pathname.slice(CLOUD_API_PREFIX.length) : url.pathname;
 
       if (method === 'OPTIONS') {
-        await route.fulfill({ status: 204, headers: CORS_HEADERS, body: '' })
-        return
+        await route.fulfill({ status: 204, headers: CORS_HEADERS, body: '' });
+        return;
       }
 
-      backend.requests.push({ method, path, url: request.url(), body: parseBody(route) })
+      backend.requests.push({ method, path, url: request.url(), body: parseBody(route) });
 
       // ---- cloud-api ------------------------------------------------------
       // Contract: apps/cloud-api/src/modules/auth/employee.controller.ts::verifyPin
       if (method === 'POST' && path === '/employees/verify-pin') {
         if (scenario.pin === 'rejected') {
-          await json(route, 200, { verified: false })
-          return
+          await json(route, 200, { verified: false });
+          return;
         }
         await json(route, 200, {
           verified: true,
           employeeId: EMPLOYEE_ID,
           accessToken: 'e2e.access.token',
           expiresIn: 3600,
-        })
-        return
+        });
+        return;
       }
 
       // Contract: apps/cloud-api/src/modules/tenant/location.controller.ts::findAll
@@ -298,15 +284,15 @@ async function installBackend(page: Page, backend: Backend, scenario: BackendSce
       if (method === 'GET' && path === '/locations') {
         await json(route, 200, [
           { id: LOCATION_ID, tenantId: TENANT_ID, name: 'Glavna lokacija', isActive: true },
-        ])
-        return
+        ]);
+        return;
       }
 
       // Contract: apps/cloud-api/src/modules/catalog/catalog.controller.ts::listCategories
       // -> bare array.
       if (method === 'GET' && path === '/catalog/categories') {
-        await json(route, 200, CATEGORIES)
-        return
+        await json(route, 200, CATEGORIES);
+        return;
       }
 
       // Contract: apps/cloud-api/src/modules/catalog/catalog.controller.ts::listProducts
@@ -317,8 +303,8 @@ async function installBackend(page: Page, backend: Backend, scenario: BackendSce
         await json(route, 200, {
           data: PRODUCTS,
           meta: { page: 1, limit: 500, total: PRODUCTS.length },
-        })
-        return
+        });
+        return;
       }
 
       // Contract: apps/cloud-api/src/modules/orders/order.controller.ts::voidItem.
@@ -326,15 +312,15 @@ async function installBackend(page: Page, backend: Backend, scenario: BackendSce
       // gateway. cloud-api takes tenantId from the request context (TenancyGuard), never
       // from the body — pos-web correctly sends only reason/employeeId/expectedRevision.
       const voidMatch =
-        method === 'PATCH' ? /^\/orders\/[^/]+\/items\/([^/]+)\/void$/.exec(path) : null
+        method === 'PATCH' ? /^\/orders\/[^/]+\/items\/([^/]+)\/void$/.exec(path) : null;
       if (voidMatch) {
-        const itemId = voidMatch[1]
+        const itemId = voidMatch[1];
         if (order) {
-          const item = order.items.find((i) => i.id === itemId)
-          if (item) item.status = 'voided'
+          const item = order.items.find((i) => i.id === itemId);
+          if (item) item.status = 'voided';
         }
-        await json(route, 200, order ? orderResponse(order) : { error: 'no order' })
-        return
+        await json(route, 200, order ? orderResponse(order) : { error: 'no order' });
+        return;
       }
 
       // ---- site-gateway ---------------------------------------------------
@@ -343,9 +329,9 @@ async function installBackend(page: Page, backend: Backend, scenario: BackendSce
       // to derive them from) — unlike cloud-api's POST /orders, which ignores a body
       // tenantId and uses request.tenantId. pos-web posts orders to the gateway.
       if (method === 'POST' && path === '/orders') {
-        if (scenario.createOrderDelayMs > 0) await delay(scenario.createOrderDelayMs)
-        const body = parseBody(route) as { id?: string; currency?: string } | null
-        orderSeq += 1
+        if (scenario.createOrderDelayMs > 0) await delay(scenario.createOrderDelayMs);
+        const body = parseBody(route) as { id?: string; currency?: string } | null;
+        orderSeq += 1;
         // Honour the client-generated `id` — it IS the durable order identity and the
         // gateway's idempotency key.
         order = {
@@ -353,7 +339,7 @@ async function installBackend(page: Page, backend: Backend, scenario: BackendSce
           currency: body?.currency ?? 'RSD',
           localSequence: orderSeq,
           items: [],
-        }
+        };
         await json(route, 201, {
           id: order.id,
           revision: 1,
@@ -363,26 +349,26 @@ async function installBackend(page: Page, backend: Backend, scenario: BackendSce
           items: [],
           localSequence: order.localSequence,
           synced: false,
-        })
-        return
+        });
+        return;
       }
 
       // Contract: order-routes.ts (POST /orders/:localOrderId/items) -> 201 toOrderResponse
       if (method === 'POST' && /^\/orders\/[^/]+\/items$/.test(path)) {
         const body = parseBody(route) as {
-          id?: string
-          productId?: string
-          productName?: string
-          quantity?: number
-          unitPriceMinor?: number
-        } | null
+          id?: string;
+          productId?: string;
+          productName?: string;
+          quantity?: number;
+          unitPriceMinor?: number;
+        } | null;
         if (!order) {
-          await json(route, 404, { error: 'Order not found' })
-          return
+          await json(route, 404, { error: 'Order not found' });
+          return;
         }
-        itemSeq += 1
-        const quantity = body?.quantity ?? 1
-        const unitPriceMinor = body?.unitPriceMinor ?? 0
+        itemSeq += 1;
+        const quantity = body?.quantity ?? 1;
+        const unitPriceMinor = body?.unitPriceMinor ?? 0;
         order.items.push({
           id: body?.id ?? `item-${itemSeq}`,
           productId: body?.productId ?? null,
@@ -391,33 +377,33 @@ async function installBackend(page: Page, backend: Backend, scenario: BackendSce
           unitPriceMinor,
           lineTotalMinor: quantity * unitPriceMinor,
           status: 'pending',
-        })
-        await json(route, 201, orderResponse(order))
-        return
+        });
+        await json(route, 201, orderResponse(order));
+        return;
       }
 
       // Contract: order-routes.ts (POST /orders/:localOrderId/send-to-kitchen) -> 200
       if (method === 'POST' && /^\/orders\/[^/]+\/send-to-kitchen$/.test(path)) {
         if (!order) {
-          await json(route, 404, { error: 'Order not found' })
-          return
+          await json(route, 404, { error: 'Order not found' });
+          return;
         }
         for (const item of order.items) {
-          if (item.status === 'pending') item.status = 'sent'
+          if (item.status === 'pending') item.status = 'sent';
         }
-        await json(route, 200, orderResponse(order))
-        return
+        await json(route, 200, orderResponse(order));
+        return;
       }
 
       // Contract: order-routes.ts (POST /orders/:localOrderId/payments) -> 201
       // toPaymentResponse. status is always 'captured'; offline capture is CASH ONLY.
       if (method === 'POST' && /^\/orders\/[^/]+\/payments$/.test(path)) {
         const body = parseBody(route) as {
-          id?: string
-          amountMinor?: number
-          currency?: string
-          employeeId?: string
-        } | null
+          id?: string;
+          amountMinor?: number;
+          currency?: string;
+          employeeId?: string;
+        } | null;
         await json(route, 201, {
           id: body?.id ?? 'payment-1',
           orderId: order?.id ?? path.split('/')[2],
@@ -431,8 +417,8 @@ async function installBackend(page: Page, backend: Backend, scenario: BackendSce
           cashSessionId: null,
           createdAt: '2026-08-22T10:00:00.000Z',
           synced: false,
-        })
-        return
+        });
+        return;
       }
 
       // Contract: apps/site-gateway/src/components/fiscal/fiscal-routes.ts
@@ -456,8 +442,8 @@ async function installBackend(page: Page, backend: Backend, scenario: BackendSce
               updated_at: '2026-08-22T10:00:00.000Z',
             },
           ],
-        })
-        return
+        });
+        return;
       }
 
       // Contract: fiscal-routes.ts POST /fiscal/invoices -> { document }.
@@ -466,12 +452,12 @@ async function installBackend(page: Page, backend: Backend, scenario: BackendSce
         if (scenario.fiscalIssuance === 'gateway-unreachable') {
           // A genuine transport failure — issueFiscalInvoice() throws and PaymentPage
           // falls into resolveFiscalUiOutcomeForError().
-          await route.abort('connectionrefused')
-          return
+          await route.abort('connectionrefused');
+          return;
         }
-        const document = fiscalDocument(order?.id ?? 'unknown', scenario)
-        await json(route, scenario.fiscalIssuance === 'succeeded' ? 201 : 202, { document })
-        return
+        const document = fiscalDocument(order?.id ?? 'unknown', scenario);
+        await json(route, scenario.fiscalIssuance === 'succeeded' ? 201 : 202, { document });
+        return;
       }
 
       // Contract: apps/site-gateway/src/components/print/print-routes.ts
@@ -492,8 +478,8 @@ async function installBackend(page: Page, backend: Backend, scenario: BackendSce
                     active: 1,
                   },
                 ],
-        })
-        return
+        });
+        return;
       }
 
       if (method === 'POST' && path === '/print/jobs') {
@@ -505,16 +491,16 @@ async function installBackend(page: Page, backend: Backend, scenario: BackendSce
             document_id: order?.id ?? 'unknown',
             printer_id: PRINTER_ID,
           },
-        })
-        return
+        });
+        return;
       }
 
       // Anything not explicitly modelled fails loudly rather than silently 200-ing.
       await json(route, 501, {
         error: `e2e backend fixture has no handler for ${method} ${path}`,
-      })
-    },
-  )
+      });
+    }
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -530,8 +516,8 @@ export const test = base.extend<{ backend: Backend }>({
   // suite, not of how an individual test happens to spell its arguments.
   backend: [
     async ({ page }, use) => {
-      const scenario: BackendScenario = { ...DEFAULT_SCENARIO }
-      const requests: RecordedRequest[] = []
+      const scenario: BackendScenario = { ...DEFAULT_SCENARIO };
+      const requests: RecordedRequest[] = [];
 
       const backend: Backend = {
         scenario,
@@ -539,18 +525,17 @@ export const test = base.extend<{ backend: Backend }>({
         isMocked: !USE_REAL_BACKEND,
         countOf: (method, path) =>
           requests.filter((r) => r.method === method && r.path === path).length,
-        matching: (method, path) =>
-          requests.filter((r) => r.method === method && r.path === path),
-      }
+        matching: (method, path) => requests.filter((r) => r.method === method && r.path === path),
+      };
 
       if (!USE_REAL_BACKEND) {
-        await installBackend(page, backend, scenario)
+        await installBackend(page, backend, scenario);
       }
 
-      await use(backend)
+      await use(backend);
     },
     { auto: true },
   ],
-})
+});
 
-export { expect }
+export { expect };

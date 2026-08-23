@@ -41,7 +41,10 @@ export class CentralTenantService {
       .limit(pageSize)
       .offset(offset);
 
-    const [totalRow] = await this.db.select({ value: count() }).from(schema.tenants).where(predicate);
+    const [totalRow] = await this.db
+      .select({ value: count() })
+      .from(schema.tenants)
+      .where(predicate);
     const total = Number(totalRow?.value ?? 0);
 
     const data = await Promise.all(rows.map((row: any) => this.toView(row)));
@@ -81,7 +84,11 @@ export class CentralTenantService {
   }
 
   private async findTenantOrThrow(id: string) {
-    const [tenant] = await this.db.select().from(schema.tenants).where(eq(schema.tenants.id, id)).limit(1);
+    const [tenant] = await this.db
+      .select()
+      .from(schema.tenants)
+      .where(eq(schema.tenants.id, id))
+      .limit(1);
     if (!tenant) {
       throw new NotFoundException(`Tenant ${id} not found`);
     }
@@ -92,7 +99,9 @@ export class CentralTenantService {
     const [legalEntity] = await this.db
       .select()
       .from(schema.legalEntities)
-      .where(and(eq(schema.legalEntities.tenantId, tenant.id), eq(schema.legalEntities.isDefault, true)))
+      .where(
+        and(eq(schema.legalEntities.tenantId, tenant.id), eq(schema.legalEntities.isDefault, true))
+      )
       .limit(1);
 
     const [subscription] = await this.db
@@ -104,7 +113,11 @@ export class CentralTenantService {
 
     let plan: any = null;
     if (subscription?.planId) {
-      const planRows = await this.db.select().from(schema.plans).where(eq(schema.plans.id, subscription.planId)).limit(1);
+      const planRows = await this.db
+        .select()
+        .from(schema.plans)
+        .where(eq(schema.plans.id, subscription.planId))
+        .limit(1);
       plan = planRows[0] ?? null;
     }
 

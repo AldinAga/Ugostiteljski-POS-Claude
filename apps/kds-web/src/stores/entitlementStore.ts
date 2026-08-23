@@ -1,6 +1,6 @@
-import { create } from "zustand";
+import { create } from 'zustand';
 
-export type ModuleId = "kds" | "pos" | "inventory" | "reports" | "settings";
+export type ModuleId = 'kds' | 'pos' | 'inventory' | 'reports' | 'settings';
 
 export interface Entitlement {
   moduleId: ModuleId;
@@ -20,8 +20,7 @@ export const useEntitlementStore = create<EntitlementState>()((set, get) => ({
   entitlements: [],
   isLoaded: false,
 
-  setEntitlements: (entitlements: Entitlement[]) =>
-    set({ entitlements, isLoaded: true }),
+  setEntitlements: (entitlements: Entitlement[]) => set({ entitlements, isLoaded: true }),
 
   hasModule: (moduleId: ModuleId) => {
     const entitlement = get().entitlements.find((e) => e.moduleId === moduleId);

@@ -72,7 +72,9 @@ describe('RoleService — tenant scoping (IDOR fix)', () => {
     it('baca NotFoundException kad update ne pogodi nijedan red (cross-tenant)', async () => {
       const db = makeDb(role, { updateRows: [] });
       const service = new RoleService(db as any);
-      await expect(service.update('role-1', { name: 'X' }, 't2')).rejects.toBeInstanceOf(NotFoundException);
+      await expect(service.update('role-1', { name: 'X' }, 't2')).rejects.toBeInstanceOf(
+        NotFoundException
+      );
     });
   });
 
@@ -101,19 +103,25 @@ describe('RoleService — tenant scoping (IDOR fix)', () => {
     it('assignPermission radi kad uloga pripada tenantu', async () => {
       const db = makeDb(role);
       const service = new RoleService(db as any);
-      await expect(service.assignPermission('role-1', 'orders.create', 't1')).resolves.toBeUndefined();
+      await expect(
+        service.assignPermission('role-1', 'orders.create', 't1')
+      ).resolves.toBeUndefined();
     });
 
     it('assignPermission baca NotFoundException za tuđi tenant', async () => {
       const db = makeDb(null);
       const service = new RoleService(db as any);
-      await expect(service.assignPermission('role-1', 'orders.create', 't2')).rejects.toBeInstanceOf(NotFoundException);
+      await expect(
+        service.assignPermission('role-1', 'orders.create', 't2')
+      ).rejects.toBeInstanceOf(NotFoundException);
     });
 
     it('revokePermission baca NotFoundException za tuđi tenant', async () => {
       const db = makeDb(null);
       const service = new RoleService(db as any);
-      await expect(service.revokePermission('role-1', 'orders.create', 't2')).rejects.toBeInstanceOf(NotFoundException);
+      await expect(
+        service.revokePermission('role-1', 'orders.create', 't2')
+      ).rejects.toBeInstanceOf(NotFoundException);
     });
   });
 });

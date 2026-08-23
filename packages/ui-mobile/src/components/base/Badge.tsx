@@ -2,7 +2,8 @@ import React from 'react';
 import { View, Text, ViewStyle, StyleProp, StyleSheet } from 'react-native';
 import { useTheme } from '../../theme';
 
-export type BadgeVariant = 'primary' | 'secondary' | 'success' | 'warning' | 'error' | 'info' | 'neutral';
+export type BadgeVariant =
+  'primary' | 'secondary' | 'success' | 'warning' | 'error' | 'info' | 'neutral';
 export type BadgeSize = 'sm' | 'md' | 'lg';
 
 interface BadgeProps {

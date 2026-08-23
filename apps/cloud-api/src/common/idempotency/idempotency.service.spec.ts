@@ -50,7 +50,12 @@ describe('IdempotencyService', () => {
 
     expect(result.cached).toBeNull();
     expect(insert.values).toHaveBeenCalledWith(
-      expect.objectContaining({ tenantId: 't1', idempotencyKey: 'key-1', commandType: 'order.create', requestHash: 'hash-a' }),
+      expect.objectContaining({
+        tenantId: 't1',
+        idempotencyKey: 'key-1',
+        commandType: 'order.create',
+        requestHash: 'hash-a',
+      })
     );
     // The reservation must be atomic — a bare INSERT would let two concurrent
     // requests race and blow the second one up on the unique index.
@@ -65,7 +70,16 @@ describe('IdempotencyService', () => {
     db.insert.mockReturnValueOnce(makeInsert([]));
     // Read-back of the winner's reservation, still in flight (no response yet).
     db.select.mockReturnValueOnce(
-      makeSelectLimit([{ id: 'ik-1', tenantId: 't1', idempotencyKey: 'key-1', requestHash: 'hash-a', responseStatus: null, responseBody: null }]),
+      makeSelectLimit([
+        {
+          id: 'ik-1',
+          tenantId: 't1',
+          idempotencyKey: 'key-1',
+          requestHash: 'hash-a',
+          responseStatus: null,
+          responseBody: null,
+        },
+      ])
     );
 
     const result = await service.checkAndReserve('t1', 'key-1', 'order.create', 'hash-a');
@@ -74,11 +88,20 @@ describe('IdempotencyService', () => {
     expect(db.select).toHaveBeenCalledTimes(2);
   });
 
-  it('a concurrent duplicate whose winner already completed gets the winner\'s cached response', async () => {
+  it("a concurrent duplicate whose winner already completed gets the winner's cached response", async () => {
     db.select.mockReturnValueOnce(makeSelectLimit([]));
     db.insert.mockReturnValueOnce(makeInsert([]));
     db.select.mockReturnValueOnce(
-      makeSelectLimit([{ id: 'ik-1', tenantId: 't1', idempotencyKey: 'key-1', requestHash: 'hash-a', responseStatus: 201, responseBody: { id: 'order-1' } }]),
+      makeSelectLimit([
+        {
+          id: 'ik-1',
+          tenantId: 't1',
+          idempotencyKey: 'key-1',
+          requestHash: 'hash-a',
+          responseStatus: 201,
+          responseBody: { id: 'order-1' },
+        },
+      ])
     );
 
     const result = await service.checkAndReserve('t1', 'key-1', 'order.create', 'hash-a');
@@ -90,17 +113,30 @@ describe('IdempotencyService', () => {
     db.select.mockReturnValueOnce(makeSelectLimit([]));
     db.insert.mockReturnValueOnce(makeInsert([]));
     db.select.mockReturnValueOnce(
-      makeSelectLimit([{ id: 'ik-1', tenantId: 't1', idempotencyKey: 'key-1', requestHash: 'hash-a', responseStatus: null, responseBody: null }]),
+      makeSelectLimit([
+        {
+          id: 'ik-1',
+          tenantId: 't1',
+          idempotencyKey: 'key-1',
+          requestHash: 'hash-a',
+          responseStatus: null,
+          responseBody: null,
+        },
+      ])
     );
 
-    await expect(service.checkAndReserve('t1', 'key-1', 'order.create', 'hash-b')).rejects.toBeInstanceOf(ConflictException);
+    await expect(
+      service.checkAndReserve('t1', 'key-1', 'order.create', 'hash-b')
+    ).rejects.toBeInstanceOf(ConflictException);
   });
 
   it('two concurrent checkAndReserve calls against one shared row both settle — exactly one reserves', async () => {
     // A single shared "table" both calls race over, with the unique index
     // enforced the way Postgres would.
     const table: Row[] = [];
-    db.select.mockImplementation(() => makeSelectLimit(table.filter((r) => r.idempotencyKey === 'key-1')));
+    db.select.mockImplementation(() =>
+      makeSelectLimit(table.filter((r) => r.idempotencyKey === 'key-1'))
+    );
     db.insert.mockImplementation(() => {
       const api: any = {
         values: (payload: Row) => {
@@ -130,7 +166,16 @@ describe('IdempotencyService', () => {
 
   it('returns the cached response on a repeat request with the same hash', async () => {
     db.select.mockReturnValueOnce(
-      makeSelectLimit([{ id: 'ik-1', tenantId: 't1', idempotencyKey: 'key-1', requestHash: 'hash-a', responseStatus: 201, responseBody: { id: 'order-1' } }]),
+      makeSelectLimit([
+        {
+          id: 'ik-1',
+          tenantId: 't1',
+          idempotencyKey: 'key-1',
+          requestHash: 'hash-a',
+          responseStatus: 201,
+          responseBody: { id: 'order-1' },
+        },
+      ])
     );
 
     const result = await service.checkAndReserve('t1', 'key-1', 'order.create', 'hash-a');
@@ -141,7 +186,16 @@ describe('IdempotencyService', () => {
 
   it('returns cached: null when the key is reserved but not yet completed', async () => {
     db.select.mockReturnValueOnce(
-      makeSelectLimit([{ id: 'ik-1', tenantId: 't1', idempotencyKey: 'key-1', requestHash: 'hash-a', responseStatus: null, responseBody: null }]),
+      makeSelectLimit([
+        {
+          id: 'ik-1',
+          tenantId: 't1',
+          idempotencyKey: 'key-1',
+          requestHash: 'hash-a',
+          responseStatus: null,
+          responseBody: null,
+        },
+      ])
     );
 
     const result = await service.checkAndReserve('t1', 'key-1', 'order.create', 'hash-a');
@@ -151,10 +205,21 @@ describe('IdempotencyService', () => {
 
   it('throws a conflict when the same key is reused with a different request hash', async () => {
     db.select.mockReturnValueOnce(
-      makeSelectLimit([{ id: 'ik-1', tenantId: 't1', idempotencyKey: 'key-1', requestHash: 'hash-a', responseStatus: 201, responseBody: {} }]),
+      makeSelectLimit([
+        {
+          id: 'ik-1',
+          tenantId: 't1',
+          idempotencyKey: 'key-1',
+          requestHash: 'hash-a',
+          responseStatus: 201,
+          responseBody: {},
+        },
+      ])
     );
 
-    await expect(service.checkAndReserve('t1', 'key-1', 'order.create', 'hash-b')).rejects.toBeInstanceOf(ConflictException);
+    await expect(
+      service.checkAndReserve('t1', 'key-1', 'order.create', 'hash-b')
+    ).rejects.toBeInstanceOf(ConflictException);
   });
 
   it('storeResponse updates the row with status and body', async () => {
@@ -163,7 +228,10 @@ describe('IdempotencyService', () => {
 
     await service.storeResponse('t1', 'key-1', 200, { id: 'order-1' });
 
-    expect(update.set).toHaveBeenCalledWith({ responseStatus: 200, responseBody: { id: 'order-1' } });
+    expect(update.set).toHaveBeenCalledWith({
+      responseStatus: 200,
+      responseBody: { id: 'order-1' },
+    });
   });
 
   it('hashRequestBody produces a stable sha256 hex digest', () => {

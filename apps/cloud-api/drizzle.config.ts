@@ -5,7 +5,8 @@ export default defineConfig({
   out: './src/database/migrations',
   dialect: 'postgresql',
   dbCredentials: {
-    url: process.env.DATABASE_URL || 'postgresql://postgres:postgres@localhost:5432/ugostiteljski_pos',
+    url:
+      process.env.DATABASE_URL || 'postgresql://postgres:postgres@localhost:5432/ugostiteljski_pos',
   },
   verbose: true,
   strict: true,

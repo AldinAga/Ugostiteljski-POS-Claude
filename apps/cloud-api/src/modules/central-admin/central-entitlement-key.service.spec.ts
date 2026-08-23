@@ -118,7 +118,14 @@ describe('CentralEntitlementKeyService', () => {
     it('deactivates a non-current key and sets rotatedAt', async () => {
       config.get.mockReturnValue('dev-key-1');
       db.select.mockReturnValueOnce(chain([{ id: 'k2', keyId: 'entk_1_bbbb', isActive: true }]));
-      const updatedRow = { id: 'k2', keyId: 'entk_1_bbbb', algorithm: 'Ed25519', isActive: false, rotatedAt: new Date('2026-08-17'), createdAt: new Date('2026-01-01') };
+      const updatedRow = {
+        id: 'k2',
+        keyId: 'entk_1_bbbb',
+        algorithm: 'Ed25519',
+        isActive: false,
+        rotatedAt: new Date('2026-08-17'),
+        createdAt: new Date('2026-01-01'),
+      };
       db.update.mockReturnValueOnce({ set: () => chain([updatedRow]) });
 
       const result = await service.retire('entk_1_bbbb');

@@ -1,6 +1,6 @@
-import type { NodeEnv } from "../env.js";
-import { Schemas } from "../env.js";
-import { validateConfig, ConfigValidationError } from "../validation.js";
+import type { NodeEnv } from '../env.js';
+import { Schemas } from '../env.js';
+import { validateConfig, ConfigValidationError } from '../validation.js';
 
 // ─── Node.js Config Loader ────────────────────────────────────────────────────
 
@@ -29,11 +29,11 @@ export function loadConfig(options?: NodeConfigOptions): NodeEnv {
 
   const result = validateConfig(Schemas.node, input, {
     failFast,
-    platform: "node",
+    platform: 'node',
   });
 
   if (!result.success || !result.data) {
-    throw new ConfigValidationError(result.errors, "node");
+    throw new ConfigValidationError(result.errors, 'node');
   }
 
   _config = result.data;
@@ -47,7 +47,7 @@ export function loadConfig(options?: NodeConfigOptions): NodeEnv {
 export function getConfig(): NodeEnv {
   if (!_config) {
     throw new Error(
-      "Config not loaded. Call loadConfig() first, or use loadConfig() to get the config."
+      'Config not loaded. Call loadConfig() first, or use loadConfig() to get the config.'
     );
   }
   return _config;
@@ -70,9 +70,7 @@ export function reloadConfig(options?: NodeConfigOptions): NodeEnv {
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
-function convertEnvToRecord(
-  env: Record<string, string | undefined>
-): Record<string, unknown> {
+function convertEnvToRecord(env: Record<string, string | undefined>): Record<string, unknown> {
   const record: Record<string, unknown> = {};
 
   for (const [key, value] of Object.entries(env)) {
@@ -87,18 +85,18 @@ function convertEnvToRecord(
 // ─── Type Guards ──────────────────────────────────────────────────────────────
 
 export function isProduction(config: NodeEnv): boolean {
-  return config.APP_ENV === "production";
+  return config.APP_ENV === 'production';
 }
 
 export function isStaging(config: NodeEnv): boolean {
-  return config.APP_ENV === "staging";
+  return config.APP_ENV === 'staging';
 }
 
 export function isDevelopment(config: NodeEnv): boolean {
-  return config.APP_ENV === "development";
+  return config.APP_ENV === 'development';
 }
 
 export function isFeatureEnabled(config: NodeEnv, flag: keyof NodeEnv): boolean {
   const value = config[flag];
-  return typeof value === "boolean" && value === true;
+  return typeof value === 'boolean' && value === true;
 }

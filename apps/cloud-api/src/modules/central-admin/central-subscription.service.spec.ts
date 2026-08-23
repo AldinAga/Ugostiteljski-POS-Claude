@@ -37,7 +37,12 @@ describe('CentralSubscriptionService', () => {
     };
     planService = { findRawById: jest.fn() };
     entitlementService = { issueSnapshot: jest.fn() };
-    service = new CentralSubscriptionService(db, subscriptionService, planService, entitlementService);
+    service = new CentralSubscriptionService(
+      db,
+      subscriptionService,
+      planService,
+      entitlementService
+    );
   });
 
   /** Queues the two `select`s `toView()` always issues: tenant, then plan. */
@@ -53,13 +58,21 @@ describe('CentralSubscriptionService', () => {
       db.select.mockReturnValueOnce(chain([{ value: 2 }])); // existing snapshot count for tenant
       queueToViewSelects();
 
-      const result = await service.create({ tenantId: 'tenant-1', planId: 'plan-1', billingMode: 'MANUAL' });
+      const result = await service.create({
+        tenantId: 'tenant-1',
+        planId: 'plan-1',
+        billingMode: 'MANUAL',
+      });
 
-      expect(subscriptionService.create).toHaveBeenCalledWith({ tenantId: 'tenant-1', planId: 'plan-1' });
+      expect(subscriptionService.create).toHaveBeenCalledWith({
+        tenantId: 'tenant-1',
+        planId: 'plan-1',
+      });
       expect(planService.findRawById).toHaveBeenCalledWith('plan-1');
 
       expect(entitlementService.issueSnapshot).toHaveBeenCalledTimes(1);
-      const [tenantIdArg, subArg, planArg, moduleEntitlementsArg, optionsArg] = entitlementService.issueSnapshot.mock.calls[0];
+      const [tenantIdArg, subArg, planArg, moduleEntitlementsArg, optionsArg] =
+        entitlementService.issueSnapshot.mock.calls[0];
       expect(tenantIdArg).toBe('tenant-1');
       expect(subArg).toBe(subscription);
       expect(planArg).toBe(plan);
@@ -71,7 +84,14 @@ describe('CentralSubscriptionService', () => {
       expect(moduleEntitlementsArg).toContainEqual({ moduleId: 'catalog', entitled: true });
       expect(moduleEntitlementsArg).toContainEqual({ moduleId: 'payments', entitled: false });
 
-      expect(result).toMatchObject({ id: 'sub-1', tenantId: 'tenant-1', tenantName: 'Tenant One', planId: 'plan-1', planName: 'Pro', status: 'ACTIVE' });
+      expect(result).toMatchObject({
+        id: 'sub-1',
+        tenantId: 'tenant-1',
+        tenantName: 'Tenant One',
+        planId: 'plan-1',
+        planName: 'Pro',
+        status: 'ACTIVE',
+      });
     });
 
     it('starts the revision at 1 when the tenant has no prior snapshots', async () => {
@@ -90,13 +110,19 @@ describe('CentralSubscriptionService', () => {
   describe('updatePlan', () => {
     it('throws NotFoundException when the subscription does not exist', async () => {
       subscriptionService.findById.mockResolvedValueOnce(undefined);
-      await expect(service.updatePlan('missing', 'plan-2')).rejects.toBeInstanceOf(NotFoundException);
+      await expect(service.updatePlan('missing', 'plan-2')).rejects.toBeInstanceOf(
+        NotFoundException
+      );
       expect(entitlementService.issueSnapshot).not.toHaveBeenCalled();
     });
 
     it('re-issues a snapshot against the NEW plan after changing plans', async () => {
       subscriptionService.findById.mockResolvedValueOnce(subscription);
-      const newPlan = { id: 'plan-2', name: 'Enterprise', features: ['orders', 'catalog', 'inventory'] };
+      const newPlan = {
+        id: 'plan-2',
+        name: 'Enterprise',
+        features: ['orders', 'catalog', 'inventory'],
+      };
       const updated = { ...subscription, planId: 'plan-2' };
       subscriptionService.updatePlan.mockResolvedValueOnce(updated);
       planService.findRawById.mockResolvedValueOnce(newPlan);
@@ -116,7 +142,10 @@ describe('CentralSubscriptionService', () => {
   describe('cancel', () => {
     it('flips cancelAtPeriodEnd WITHOUT re-issuing an entitlement snapshot (status/entitlements unchanged until period end)', async () => {
       subscriptionService.findById.mockResolvedValueOnce(subscription);
-      subscriptionService.cancelAtPeriodEnd.mockResolvedValueOnce({ ...subscription, cancelAtPeriodEnd: true });
+      subscriptionService.cancelAtPeriodEnd.mockResolvedValueOnce({
+        ...subscription,
+        cancelAtPeriodEnd: true,
+      });
       queueToViewSelects();
 
       const result = await service.cancel('sub-1');
@@ -191,7 +220,11 @@ describe('CentralSubscriptionService', () => {
       queueToViewSelects();
 
       entitlementService.issueSnapshot
-        .mockRejectedValueOnce(Object.assign(new Error('duplicate key value violates unique constraint'), { code: '23505' }))
+        .mockRejectedValueOnce(
+          Object.assign(new Error('duplicate key value violates unique constraint'), {
+            code: '23505',
+          })
+        )
         .mockResolvedValueOnce({ id: 'snap-1' });
 
       await service.setStatus('sub-1', 'active');
@@ -211,7 +244,9 @@ describe('CentralSubscriptionService', () => {
       queueToViewSelects();
 
       entitlementService.issueSnapshot
-        .mockRejectedValueOnce(Object.assign(new Error('Failed query'), { cause: { code: '23505' } }))
+        .mockRejectedValueOnce(
+          Object.assign(new Error('Failed query'), { cause: { code: '23505' } })
+        )
         .mockResolvedValueOnce({ id: 'snap-1' });
 
       await service.setStatus('sub-1', 'active');
@@ -227,7 +262,9 @@ describe('CentralSubscriptionService', () => {
       for (let i = 0; i < 10; i++) queueMaxRevision(1);
 
       entitlementService.issueSnapshot.mockRejectedValue(
-        Object.assign(new Error('duplicate key value violates unique constraint'), { code: '23505' }),
+        Object.assign(new Error('duplicate key value violates unique constraint'), {
+          code: '23505',
+        })
       );
 
       await expect(service.setStatus('sub-1', 'active')).rejects.toThrow('duplicate key');
@@ -240,9 +277,13 @@ describe('CentralSubscriptionService', () => {
       planService.findRawById.mockResolvedValueOnce(plan);
       queueMaxRevision(1);
 
-      entitlementService.issueSnapshot.mockRejectedValueOnce(new Error('Entitlement signing key not configured'));
+      entitlementService.issueSnapshot.mockRejectedValueOnce(
+        new Error('Entitlement signing key not configured')
+      );
 
-      await expect(service.setStatus('sub-1', 'active')).rejects.toThrow('Entitlement signing key not configured');
+      await expect(service.setStatus('sub-1', 'active')).rejects.toThrow(
+        'Entitlement signing key not configured'
+      );
       expect(entitlementService.issueSnapshot).toHaveBeenCalledTimes(1);
     });
   });

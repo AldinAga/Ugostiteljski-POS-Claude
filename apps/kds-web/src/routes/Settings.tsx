@@ -1,6 +1,6 @@
-import { useSettingsStore } from "@/stores/settingsStore";
-import { useFullscreen } from "@/hooks/useFullscreen";
-import styles from "./Settings.module.css";
+import { useSettingsStore } from '@/stores/settingsStore';
+import { useFullscreen } from '@/hooks/useFullscreen';
+import styles from './Settings.module.css';
 
 function Toggle({
   label,
@@ -14,7 +14,7 @@ function Toggle({
   return (
     <button
       type="button"
-      className={`${styles.toggle} ${checked ? styles.toggleOn : ""}`}
+      className={`${styles.toggle} ${checked ? styles.toggleOn : ''}`}
       onClick={() => onChange(!checked)}
       aria-pressed={checked}
       role="switch"
@@ -28,13 +28,7 @@ function Toggle({
   );
 }
 
-function SettingCard({
-  title,
-  children,
-}: {
-  title: string;
-  children: React.ReactNode;
-}) {
+function SettingCard({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <div className={styles.card}>
       <h2 className={styles.cardTitle}>{title}</h2>
@@ -75,7 +69,7 @@ export function Settings() {
           className={styles.fullscreenBtn}
           onClick={() => void toggleFullscreen()}
         >
-          {isFullscreen ? "Izađi iz fullscreen-a" : "Uključi fullscreen"}
+          {isFullscreen ? 'Izađi iz fullscreen-a' : 'Uključi fullscreen'}
         </button>
       </SettingCard>
 
@@ -118,16 +112,12 @@ export function Settings() {
           className={styles.textInput}
         />
         <p className={styles.hint}>
-          Potreban za /kds/board i /kds/stations. Može se postaviti i preko{" "}
+          Potreban za /kds/board i /kds/stations. Može se postaviti i preko{' '}
           <code>VITE_KDS_LOCATION_ID</code>.
         </p>
       </SettingCard>
 
-      <button
-        type="button"
-        className={styles.resetBtn}
-        onClick={() => settings.reset()}
-      >
+      <button type="button" className={styles.resetBtn} onClick={() => settings.reset()}>
         Vrati na podrazumijevane
       </button>
     </div>

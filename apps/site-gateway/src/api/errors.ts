@@ -38,8 +38,8 @@ export function setupErrorHandling(gateway: FastifyInstance): void {
         error: {
           message: error.message,
           code: error.code,
-          correlationId
-        }
+          correlationId,
+        },
       });
     }
 
@@ -50,8 +50,8 @@ export function setupErrorHandling(gateway: FastifyInstance): void {
           message: 'Validation error',
           code: 'VALIDATION_ERROR',
           details: error.validation,
-          correlationId
-        }
+          correlationId,
+        },
       });
     }
 
@@ -62,8 +62,8 @@ export function setupErrorHandling(gateway: FastifyInstance): void {
       error: {
         message: 'Internal Server Error',
         code: 'INTERNAL_ERROR',
-        correlationId
-      }
+        correlationId,
+      },
     });
   });
 }

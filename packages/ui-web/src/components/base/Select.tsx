@@ -41,10 +41,7 @@ export function Select({
   // Close dropdown on outside click
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
-      if (
-        containerRef.current &&
-        !containerRef.current.contains(event.target as Node)
-      ) {
+      if (containerRef.current && !containerRef.current.contains(event.target as Node)) {
         setIsOpen(false);
       }
     };
@@ -62,10 +59,7 @@ export function Select({
   return (
     <div className={classNames('w-full', className)} ref={containerRef}>
       {label && (
-        <label
-          htmlFor={id}
-          className="mb-1 block text-sm font-medium text-[var(--color-text)]"
-        >
+        <label htmlFor={id} className="mb-1 block text-sm font-medium text-[var(--color-text)]">
           {label}
         </label>
       )}
@@ -79,18 +73,12 @@ export function Select({
             'focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)]',
             'disabled:opacity-50 disabled:cursor-not-allowed',
             'min-h-[44px]',
-            error
-              ? 'border-[var(--color-danger)]'
-              : 'border-[var(--color-border)]',
+            error ? 'border-[var(--color-danger)]' : 'border-[var(--color-border)]',
             isOpen && 'ring-2 ring-[var(--color-primary)]',
-            selectedOption
-              ? 'text-[var(--color-text)]'
-              : 'text-[var(--color-text-secondary)]'
+            selectedOption ? 'text-[var(--color-text)]' : 'text-[var(--color-text-secondary)]'
           )}
         >
-          <span>
-            {selectedOption ? selectedOption.label : placeholder}
-          </span>
+          <span>{selectedOption ? selectedOption.label : placeholder}</span>
           <svg
             className={classNames(
               'h-4 w-4 transition-transform text-[var(--color-text-secondary)]',
@@ -100,12 +88,7 @@ export function Select({
             viewBox="0 0 24 24"
             stroke="currentColor"
           >
-            <path
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              strokeWidth={2}
-              d="M19 9l-7 7-7-7"
-            />
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
           </svg>
         </button>
 
@@ -127,12 +110,7 @@ export function Select({
                 >
                   <span>{option.label}</span>
                   {option.value === value && (
-                    <svg
-                      className="h-4 w-4"
-                      fill="none"
-                      viewBox="0 0 24 24"
-                      stroke="currentColor"
-                    >
+                    <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                       <path
                         strokeLinecap="round"
                         strokeLinejoin="round"
@@ -147,9 +125,7 @@ export function Select({
           </ul>
         )}
       </div>
-      {error && (
-        <p className="mt-1 text-xs text-[var(--color-danger)]">{error}</p>
-      )}
+      {error && <p className="mt-1 text-xs text-[var(--color-danger)]">{error}</p>}
     </div>
   );
 }

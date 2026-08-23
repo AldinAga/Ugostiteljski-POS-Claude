@@ -147,9 +147,9 @@ describe('useAuthStore', () => {
   it('rejects on wrong credentials and does not store a fake session', async () => {
     postMock.mockRejectedValueOnce(new Error('Invalid email or password'));
 
-    await expect(
-      useAuthStore.getState().login('ana@pos.local', 'wrong-password')
-    ).rejects.toThrow('Invalid email or password');
+    await expect(useAuthStore.getState().login('ana@pos.local', 'wrong-password')).rejects.toThrow(
+      'Invalid email or password'
+    );
 
     const state = useAuthStore.getState();
     expect(state.isAuthenticated).toBe(false);

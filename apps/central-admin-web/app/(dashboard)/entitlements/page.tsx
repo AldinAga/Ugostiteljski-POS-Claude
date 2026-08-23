@@ -9,7 +9,16 @@ import { subscriptionStatusClass } from '@/lib/status-styles';
 import { cn } from '@/lib/utils';
 
 function StatusBadge({ status, classes }: { status: string; classes?: string }) {
-  return <span className={cn('inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium', classes)}>{status}</span>;
+  return (
+    <span
+      className={cn(
+        'inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium',
+        classes
+      )}
+    >
+      {status}
+    </span>
+  );
 }
 
 const ACK_CLASSES: Record<string, string> = {
@@ -34,7 +43,9 @@ export default function EntitlementsPage() {
     <div className="space-y-6">
       <div>
         <h1 className="text-2xl font-bold text-gray-900 dark:text-white">Entitlement Revizije</h1>
-        <p className="text-gray-500 dark:text-gray-400">Pregled potpisanih entitlement snapshot-a i ACK statusa</p>
+        <p className="text-gray-500 dark:text-gray-400">
+          Pregled potpisanih entitlement snapshot-a i ACK statusa
+        </p>
       </div>
 
       {entLoading ? (
@@ -64,17 +75,37 @@ export default function EntitlementsPage() {
                     <td className="p-4 font-medium text-gray-900 dark:text-white">
                       {tenantMap.get(e.tenantId) ?? e.tenantName ?? e.tenantId}
                     </td>
-                    <td className="p-4 font-mono text-sm text-gray-600 dark:text-gray-300">#{e.revision}</td>
-                    <td className="p-4">
-                      <StatusBadge status={e.status} classes={subscriptionStatusClass(e.status as any)} />
+                    <td className="p-4 font-mono text-sm text-gray-600 dark:text-gray-300">
+                      #{e.revision}
                     </td>
-                    <td className="p-4 text-sm text-gray-600 dark:text-gray-300">{formatDateTime(e.validFrom)}</td>
-                    <td className="p-4 text-sm text-gray-600 dark:text-gray-300">{formatDateTime(e.validUntil)}</td>
-                    <td className="p-4 text-sm text-gray-600 dark:text-gray-300">{formatDateTime(e.issuedAt)}</td>
-                    <td className="p-4 text-sm font-mono text-gray-500 dark:text-gray-400">{e.keyId}</td>
-                    <td className="p-4 text-sm text-gray-600 dark:text-gray-300">{e.moduleCount}</td>
                     <td className="p-4">
-                      <span className={cn('inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium', ACK_CLASSES[e.ackStatus])}>
+                      <StatusBadge
+                        status={e.status}
+                        classes={subscriptionStatusClass(e.status as any)}
+                      />
+                    </td>
+                    <td className="p-4 text-sm text-gray-600 dark:text-gray-300">
+                      {formatDateTime(e.validFrom)}
+                    </td>
+                    <td className="p-4 text-sm text-gray-600 dark:text-gray-300">
+                      {formatDateTime(e.validUntil)}
+                    </td>
+                    <td className="p-4 text-sm text-gray-600 dark:text-gray-300">
+                      {formatDateTime(e.issuedAt)}
+                    </td>
+                    <td className="p-4 text-sm font-mono text-gray-500 dark:text-gray-400">
+                      {e.keyId}
+                    </td>
+                    <td className="p-4 text-sm text-gray-600 dark:text-gray-300">
+                      {e.moduleCount}
+                    </td>
+                    <td className="p-4">
+                      <span
+                        className={cn(
+                          'inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium',
+                          ACK_CLASSES[e.ackStatus]
+                        )}
+                      >
                         {e.ackStatus}
                       </span>
                     </td>
@@ -82,7 +113,10 @@ export default function EntitlementsPage() {
                 ))}
                 {(!entitlements?.data || entitlements.data.length === 0) && (
                   <tr>
-                    <td colSpan={9} className="px-4 py-12 text-center text-gray-500 dark:text-gray-400">
+                    <td
+                      colSpan={9}
+                      className="px-4 py-12 text-center text-gray-500 dark:text-gray-400"
+                    >
                       Nema entitlement revizija
                     </td>
                   </tr>

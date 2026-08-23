@@ -62,12 +62,14 @@ repo/
 ### Tooling Choices
 
 **pnpm workspaces**:
+
 - Efficient dependency storage (content-addressable store)
 - Strict dependency resolution (no phantom dependencies)
 - Fast installations with hard links
 - Native workspace support
 
 **Turborepo**:
+
 - Smart task orchestration with caching
 - Parallel execution of independent tasks
 - Remote caching for CI
@@ -76,6 +78,7 @@ repo/
 ### Key Configuration
 
 **pnpm-workspace.yaml**:
+
 ```yaml
 packages:
   - 'apps/*'
@@ -84,6 +87,7 @@ packages:
 ```
 
 **turbo.json** (key tasks):
+
 ```json
 {
   "pipeline": {
@@ -111,6 +115,7 @@ packages:
 ### Polyrepo (Multiple Repositories)
 
 **Pros:**
+
 - Clear ownership boundaries
 - Independent versioning
 - Smaller clone size
@@ -118,6 +123,7 @@ packages:
 - Access control per repository
 
 **Cons:**
+
 - Code sharing friction (npm packages, versioning)
 - Coordinated changes across repos are difficult
 - Duplication of tooling and configuration
@@ -129,12 +135,14 @@ packages:
 ### Nx Monorepo
 
 **Pros:**
+
 - Powerful dependency graph visualization
 - Affected projects detection
 - Strong Angular ecosystem support
 - Built-in generators and executors
 
 **Cons:**
+
 - Heavier learning curve
 - More opinionated (generators, project structure)
 - Larger installation size
@@ -145,11 +153,13 @@ packages:
 ### Lerna
 
 **Pros:**
+
 - Mature monorepo tool
 - Good npm publishing support
 - Version management features
 
 **Cons:**
+
 - Slower than pnpm + Turborepo
 - Npm/yarn based (less efficient)
 - Lerna Nx integration adds complexity
@@ -176,12 +186,12 @@ packages:
 
 ### Risks and Mitigations
 
-| Risk | Mitigation |
-|------|------------|
-| Repository becomes too large | Turborepo remote caching, pnpm efficiency |
-| CI takes too long | Incremental builds, parallel execution, affected projects only |
-| Circular dependencies between packages | Dependency analysis in CI, architecture fitness functions |
-| Slow local development | pnpm's hard links, Turborepo caching |
+| Risk                                   | Mitigation                                                     |
+| -------------------------------------- | -------------------------------------------------------------- |
+| Repository becomes too large           | Turborepo remote caching, pnpm efficiency                      |
+| CI takes too long                      | Incremental builds, parallel execution, affected projects only |
+| Circular dependencies between packages | Dependency analysis in CI, architecture fitness functions      |
+| Slow local development                 | pnpm's hard links, Turborepo caching                           |
 
 ## Migration / Reversal Plan
 
@@ -197,6 +207,7 @@ If monorepo becomes problematic:
 6. Remove from monorepo
 
 **Trigger conditions**:
+
 - Repository size >5GB
 - Build times >30 minutes even with caching
 - Separate team with different release cadence
@@ -211,6 +222,7 @@ If Turborepo becomes insufficient:
 3. Gradually adopt Nx generators
 
 **Trigger conditions**:
+
 - Need for affected projects detection (only run tests on changed code)
 - Want dependency graph visualization
 - Need for custom generators

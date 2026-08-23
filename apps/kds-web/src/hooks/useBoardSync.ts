@@ -1,18 +1,18 @@
-import { useCallback, useEffect, useRef } from "react";
-import { useKDSStore } from "@/stores/kdsStore";
-import { useSettingsStore } from "@/stores/settingsStore";
-import { useWebSocket } from "@/hooks/useWebSocket";
-import { useInterval } from "@/hooks/useInterval";
-import { boardApi } from "@/api/endpoints";
-import { WS_MESSAGE_TYPES } from "@/utils/constants";
-import { logger } from "@/utils/logger";
-import { playNewOrderSound, playAlertSound } from "@/utils/sound";
-import { BoardResponse } from "@/types/kds";
+import { useCallback, useEffect, useRef } from 'react';
+import { useKDSStore } from '@/stores/kdsStore';
+import { useSettingsStore } from '@/stores/settingsStore';
+import { useWebSocket } from '@/hooks/useWebSocket';
+import { useInterval } from '@/hooks/useInterval';
+import { boardApi } from '@/api/endpoints';
+import { WS_MESSAGE_TYPES } from '@/utils/constants';
+import { logger } from '@/utils/logger';
+import { playNewOrderSound, playAlertSound } from '@/utils/sound';
+import { BoardResponse } from '@/types/kds';
 
 // Real KdsGateway endpoint — shares cloud-api's HTTP port (see
 // apps/cloud-api/src/main.ts: app.useWebSocketAdapter(new WsAdapter(app)))
 // at path /ws/kds, instead of the old nonexistent standalone :3001/ws.
-const WS_URL = import.meta.env.VITE_WS_URL || "ws://localhost:3000/ws/kds";
+const WS_URL = import.meta.env.VITE_WS_URL || 'ws://localhost:3000/ws/kds';
 
 /** Polling cadence used while the WebSocket is down (fallback safety net kicks in fast). */
 const FALLBACK_POLL_INTERVAL_MS = 3000;
@@ -57,8 +57,8 @@ export function useBoardSync(): void {
       const board = await boardApi.get(lid, sid);
       setBoardRef.current(board);
     } catch (err) {
-      logger.warn("Učitavanje board-a nije uspjelo", err);
-      setErrorRef.current("Nije moguće učitati narudžbe. Pokušavamo ponovno…");
+      logger.warn('Učitavanje board-a nije uspjelo', err);
+      setErrorRef.current('Nije moguće učitati narudžbe. Pokušavamo ponovno…');
     }
   }, []);
 
@@ -84,7 +84,11 @@ export function useBoardSync(): void {
   }, [active, wsConnected, stationId, locationId, subscribeToStation, send]);
 
   // Polling: slow safety net while WS is up, fast fallback while it's down.
-  const pollInterval = !active ? null : wsConnected ? autoRefreshInterval : FALLBACK_POLL_INTERVAL_MS;
+  const pollInterval = !active
+    ? null
+    : wsConnected
+      ? autoRefreshInterval
+      : FALLBACK_POLL_INTERVAL_MS;
   useInterval(() => {
     if (active) void fetchBoard();
   }, pollInterval);
@@ -126,11 +130,11 @@ export function useBoardSync(): void {
       }
     };
 
-    window.addEventListener("kds:ws-message", onWsMessage);
-    window.addEventListener("kds:board-changed", onBoardChanged);
+    window.addEventListener('kds:ws-message', onWsMessage);
+    window.addEventListener('kds:board-changed', onBoardChanged);
     return () => {
-      window.removeEventListener("kds:ws-message", onWsMessage);
-      window.removeEventListener("kds:board-changed", onBoardChanged);
+      window.removeEventListener('kds:ws-message', onWsMessage);
+      window.removeEventListener('kds:board-changed', onBoardChanged);
       if (refetchTimer) clearTimeout(refetchTimer);
     };
   }, [fetchBoard]);

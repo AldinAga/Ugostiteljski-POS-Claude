@@ -105,9 +105,7 @@ function formatNumber(
   }
 
   const sign = amount < 0 ? '-' : '';
-  const result = fracPart
-    ? `${intFormatted}${currency.decimalSeparator}${fracPart}`
-    : intFormatted;
+  const result = fracPart ? `${intFormatted}${currency.decimalSeparator}${fracPart}` : intFormatted;
 
   return `${sign}${result}`;
 }

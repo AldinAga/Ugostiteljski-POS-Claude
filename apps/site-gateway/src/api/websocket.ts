@@ -25,7 +25,7 @@ export function setupWebSocket(
 
       const client: WebSocketClient = {
         socket,
-        subscriptions: new Set()
+        subscriptions: new Set(),
       };
       clients.set(socket, client);
 
@@ -35,10 +35,12 @@ export function setupWebSocket(
           handleWebSocketMessage(client, message, logger, devicePairing);
         } catch (error) {
           logger.error({ err: error }, 'Failed to parse WebSocket message');
-          socket.send(JSON.stringify({
-            type: 'error',
-            error: 'Invalid message format'
-          }));
+          socket.send(
+            JSON.stringify({
+              type: 'error',
+              error: 'Invalid message format',
+            })
+          );
         }
       });
 
@@ -53,10 +55,12 @@ export function setupWebSocket(
       });
 
       // Send connection acknowledgment
-      socket.send(JSON.stringify({
-        type: 'connected',
-        correlationId
-      }));
+      socket.send(
+        JSON.stringify({
+          type: 'connected',
+          correlationId,
+        })
+      );
     });
   });
 }
@@ -74,10 +78,12 @@ function handleWebSocketMessage(
       if (payload?.channel) {
         client.subscriptions.add(payload.channel);
         logger.debug({ channel: payload.channel }, 'Client subscribed to channel');
-        client.socket.send(JSON.stringify({
-          type: 'subscribed',
-          channel: payload.channel
-        }));
+        client.socket.send(
+          JSON.stringify({
+            type: 'subscribed',
+            channel: payload.channel,
+          })
+        );
       }
       break;
 
@@ -85,10 +91,12 @@ function handleWebSocketMessage(
       if (payload?.channel) {
         client.subscriptions.delete(payload.channel);
         logger.debug({ channel: payload.channel }, 'Client unsubscribed from channel');
-        client.socket.send(JSON.stringify({
-          type: 'unsubscribed',
-          channel: payload.channel
-        }));
+        client.socket.send(
+          JSON.stringify({
+            type: 'unsubscribed',
+            channel: payload.channel,
+          })
+        );
       }
       break;
 
@@ -103,25 +111,31 @@ function handleWebSocketMessage(
             const deviceType = payload?.deviceType ?? 'pos';
             const name = payload?.name;
             const code = await devicePairing.generatePairingCode(deviceType, name);
-            client.socket.send(JSON.stringify({
-              type: 'pairing:generated',
-              code: code.code,
-              expiresAt: code.expiresAt,
-              deviceType: code.deviceType
-            }));
+            client.socket.send(
+              JSON.stringify({
+                type: 'pairing:generated',
+                code: code.code,
+                expiresAt: code.expiresAt,
+                deviceType: code.deviceType,
+              })
+            );
           } catch (error) {
             logger.error({ err: error }, 'Failed to generate pairing code');
-            client.socket.send(JSON.stringify({
-              type: 'error',
-              error: 'Failed to generate pairing code'
-            }));
+            client.socket.send(
+              JSON.stringify({
+                type: 'error',
+                error: 'Failed to generate pairing code',
+              })
+            );
           }
         })();
       } else {
-        client.socket.send(JSON.stringify({
-          type: 'error',
-          error: 'Pairing service not available'
-        }));
+        client.socket.send(
+          JSON.stringify({
+            type: 'error',
+            error: 'Pairing service not available',
+          })
+        );
       }
       break;
 
@@ -132,46 +146,58 @@ function handleWebSocketMessage(
             const code = payload?.code;
             const name = payload?.name;
             if (!code) {
-              client.socket.send(JSON.stringify({
-                type: 'error',
-                error: 'Pairing code required'
-              }));
+              client.socket.send(
+                JSON.stringify({
+                  type: 'error',
+                  error: 'Pairing code required',
+                })
+              );
               return;
             }
             const result = await devicePairing.verifyPairingCode(code, name);
             if (!result.success) {
-              client.socket.send(JSON.stringify({
-                type: 'pairing:failed',
-                error: result.error
-              }));
+              client.socket.send(
+                JSON.stringify({
+                  type: 'pairing:failed',
+                  error: result.error,
+                })
+              );
             } else {
-              client.socket.send(JSON.stringify({
-                type: 'pairing:verified',
-                device: result.device
-              }));
+              client.socket.send(
+                JSON.stringify({
+                  type: 'pairing:verified',
+                  device: result.device,
+                })
+              );
             }
           } catch (error) {
             logger.error({ err: error }, 'Failed to verify pairing code');
-            client.socket.send(JSON.stringify({
-              type: 'error',
-              error: 'Failed to verify pairing code'
-            }));
+            client.socket.send(
+              JSON.stringify({
+                type: 'error',
+                error: 'Failed to verify pairing code',
+              })
+            );
           }
         })();
       } else {
-        client.socket.send(JSON.stringify({
-          type: 'error',
-          error: 'Pairing service not available'
-        }));
+        client.socket.send(
+          JSON.stringify({
+            type: 'error',
+            error: 'Pairing service not available',
+          })
+        );
       }
       break;
 
     default:
       logger.warn({ type }, 'Unknown WebSocket message type');
-      client.socket.send(JSON.stringify({
-        type: 'error',
-        error: `Unknown message type: ${type}`
-      }));
+      client.socket.send(
+        JSON.stringify({
+          type: 'error',
+          error: `Unknown message type: ${type}`,
+        })
+      );
   }
 }
 
@@ -181,7 +207,7 @@ export function broadcast(channel: string, message: any): void {
     type: 'broadcast',
     channel,
     data: message,
-    timestamp: new Date().toISOString()
+    timestamp: new Date().toISOString(),
   });
 
   for (const client of clients.values()) {
@@ -192,6 +218,9 @@ export function broadcast(channel: string, message: any): void {
 }
 
 // Broadcast pairing events
-export function broadcastPairingEvent(event: 'generated' | 'verified' | 'removed', data: any): void {
+export function broadcastPairingEvent(
+  event: 'generated' | 'verified' | 'removed',
+  data: any
+): void {
   broadcast(`pairing:${event}`, data);
 }

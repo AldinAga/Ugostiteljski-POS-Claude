@@ -1,4 +1,15 @@
-import { Controller, Get, Post, Put, Delete, Param, Body, Req, HttpCode, HttpStatus } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  Post,
+  Put,
+  Delete,
+  Param,
+  Body,
+  Req,
+  HttpCode,
+  HttpStatus,
+} from '@nestjs/common';
 import { RoleService } from './role.service';
 import { ApiTags, ApiOperation, ApiResponse } from '@nestjs/swagger';
 import { AssignPermissionDto, CreateRoleDto, UpdateRoleDto } from './auth.dto';
@@ -26,7 +37,7 @@ export class RoleController {
 
   @Get()
   @RequirePermission('tenancy.roles.manage')
-  @ApiOperation({ summary: 'List roles for the caller\'s tenant' })
+  @ApiOperation({ summary: "List roles for the caller's tenant" })
   async findAll(@Req() request: any) {
     return this.roleService.findByTenant(request.tenantId);
   }
@@ -34,7 +45,10 @@ export class RoleController {
   @Get(':id')
   @RequirePermission('tenancy.roles.manage')
   @ApiOperation({ summary: 'Get role by ID' })
-  @ApiResponse({ status: 404, description: 'Role not found (or does not belong to the caller\'s tenant)' })
+  @ApiResponse({
+    status: 404,
+    description: "Role not found (or does not belong to the caller's tenant)",
+  })
   async findById(@Param('id') id: string, @Req() request: any) {
     return this.roleService.findById(id, request.tenantId);
   }
@@ -57,7 +71,11 @@ export class RoleController {
   @Post(':id/permissions')
   @RequirePermission('tenancy.roles.manage')
   @ApiOperation({ summary: 'Assign a permission to a role' })
-  async assignPermission(@Param('id') id: string, @Body() body: AssignPermissionDto, @Req() request: any) {
+  async assignPermission(
+    @Param('id') id: string,
+    @Body() body: AssignPermissionDto,
+    @Req() request: any
+  ) {
     await this.roleService.assignPermission(id, body.permissionKey, request.tenantId);
     return { assigned: true };
   }
@@ -65,7 +83,11 @@ export class RoleController {
   @Delete(':id/permissions/:permissionKey')
   @RequirePermission('tenancy.roles.manage')
   @ApiOperation({ summary: 'Revoke a permission from a role' })
-  async revokePermission(@Param('id') id: string, @Param('permissionKey') permissionKey: string, @Req() request: any) {
+  async revokePermission(
+    @Param('id') id: string,
+    @Param('permissionKey') permissionKey: string,
+    @Req() request: any
+  ) {
     await this.roleService.revokePermission(id, permissionKey, request.tenantId);
     return { revoked: true };
   }

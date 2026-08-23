@@ -78,9 +78,7 @@ export function Badge({
         className
       )}
     >
-      {dot && (
-        <span className={classNames('h-1.5 w-1.5 rounded-full', dotColor[color])} />
-      )}
+      {dot && <span className={classNames('h-1.5 w-1.5 rounded-full', dotColor[color])} />}
       {children}
     </span>
   );

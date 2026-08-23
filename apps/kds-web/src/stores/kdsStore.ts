@@ -1,7 +1,7 @@
-import { create } from "zustand";
-import { BoardOrder, BoardResponse, BumpTarget } from "@/types/kds";
-import { boardApi } from "@/api/endpoints";
-import { logger } from "@/utils/logger";
+import { create } from 'zustand';
+import { BoardOrder, BoardResponse, BumpTarget } from '@/types/kds';
+import { boardApi } from '@/api/endpoints';
+import { logger } from '@/utils/logger';
 
 interface KDSState {
   /** ID trenutne kuhinjske stanice. */
@@ -96,8 +96,8 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
     const { orders } = board;
     // Sortiraj narudžbe: starije prvo (najduže čekanje), urgent prvi.
     const sorted = [...orders].sort((a, b) => {
-      const aUrgent = a.type === "urgent" ? 0 : 1;
-      const bUrgent = b.type === "urgent" ? 0 : 1;
+      const aUrgent = a.type === 'urgent' ? 0 : 1;
+      const bUrgent = b.type === 'urgent' ? 0 : 1;
       if (aUrgent !== bUrgent) return aUrgent - bUrgent;
       return (a.elapsedSeconds ?? 0) - (b.elapsedSeconds ?? 0);
     });
@@ -125,7 +125,7 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
     // Zvuk/alarm samo za stvarne promjene nakon inicijalnog učitavanja.
     if ((incoming.length > 0 || removedCount > 0) && prev.lastUpdatedAt !== null) {
       window.dispatchEvent(
-        new CustomEvent("kds:board-changed", {
+        new CustomEvent('kds:board-changed', {
           detail: { incoming, removedCount },
         })
       );
@@ -151,9 +151,7 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
         o.orderId === orderId
           ? {
               ...o,
-              items: o.items.map((i) =>
-                i.id === itemId ? { ...i, status: toStatus } : i
-              ),
+              items: o.items.map((i) => (i.id === itemId ? { ...i, status: toStatus } : i)),
             }
           : o
       ),
@@ -162,16 +160,14 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
     try {
       await boardApi.bump(itemId, { orderId, toStatus });
     } catch (err) {
-      logger.error("Bump stavke nije uspio", { itemId, toStatus, err });
+      logger.error('Bump stavke nije uspio', { itemId, toStatus, err });
       // Poništi optimističku promjenu.
       set((s) => ({
         orders: s.orders.map((o) =>
           o.orderId === orderId
             ? {
                 ...o,
-                items: o.items.map((i) =>
-                  i.id === itemId ? { ...i, status: fromStatus } : i
-                ),
+                items: o.items.map((i) => (i.id === itemId ? { ...i, status: fromStatus } : i)),
               }
             : o
         ),
@@ -196,7 +192,7 @@ export const useKDSStore = create<KDSState>()((set, get) => ({
       // hand-roll that move here would duplicate getBoard's derivation logic
       // on the client for a case (recall) that isn't on the hot path.
     } catch (err) {
-      logger.error("Recall stavke nije uspio", { itemId, orderId, err });
+      logger.error('Recall stavke nije uspio', { itemId, orderId, err });
     } finally {
       set((s) => ({ bumpingIds: s.bumpingIds.filter((id) => id !== itemId) }));
     }

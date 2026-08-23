@@ -1,9 +1,5 @@
-import { defineConfig, devices } from '@playwright/test'
-import {
-  CLOUD_API_BASE_URL,
-  E2E_TENANT_ID,
-  GATEWAY_BASE_URL,
-} from './e2e/fixtures/endpoints'
+import { defineConfig, devices } from '@playwright/test';
+import { CLOUD_API_BASE_URL, E2E_TENANT_ID, GATEWAY_BASE_URL } from './e2e/fixtures/endpoints';
 
 /**
  * Browser test configuration for pos-web.
@@ -14,9 +10,9 @@ import {
  * for exactly what that fakes and why (no Postgres / no cloud-api in this environment).
  */
 
-const HOST = process.env.E2E_HOST ?? '127.0.0.1'
-const PORT = Number(process.env.E2E_PORT ?? 3000)
-const BASE_URL = process.env.E2E_BASE_URL ?? `http://${HOST}:${PORT}`
+const HOST = process.env.E2E_HOST ?? '127.0.0.1';
+const PORT = Number(process.env.E2E_PORT ?? 3000);
+const BASE_URL = process.env.E2E_BASE_URL ?? `http://${HOST}:${PORT}`;
 
 export default defineConfig({
   testDir: './e2e/tests',
@@ -74,4 +70,4 @@ export default defineConfig({
       VITE_WS_URL: '',
     },
   },
-})
+});

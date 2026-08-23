@@ -2,8 +2,7 @@ import React from 'react';
 import { classNames } from '../../utils/classNames';
 import type { InputVariant } from '../../types';
 
-export interface InputProps
-  extends React.InputHTMLAttributes<HTMLInputElement> {
+export interface InputProps extends React.InputHTMLAttributes<HTMLInputElement> {
   variant?: InputVariant;
   label?: string;
   error?: string;
@@ -76,9 +75,7 @@ export function Input({
       {error ? (
         <p className="mt-1 text-xs text-[var(--color-danger)]">{error}</p>
       ) : helperText ? (
-        <p className="mt-1 text-xs text-[var(--color-text-secondary)]">
-          {helperText}
-        </p>
+        <p className="mt-1 text-xs text-[var(--color-text-secondary)]">{helperText}</p>
       ) : null}
     </div>
   );

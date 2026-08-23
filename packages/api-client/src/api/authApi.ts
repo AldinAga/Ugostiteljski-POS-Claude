@@ -32,26 +32,22 @@ export function createAuthApi(client: ApiClient) {
     /**
      * Authenticate user and return tokens.
      */
-    login: (input: LoginInput) =>
-      client.post<AuthTokens>('/auth/login', input),
+    login: (input: LoginInput) => client.post<AuthTokens>('/auth/login', input),
 
     /**
      * Register a new user (if enabled by the backend).
      */
-    register: (input: RegisterInput) =>
-      client.post<AuthTokens>('/auth/register', input),
+    register: (input: RegisterInput) => client.post<AuthTokens>('/auth/register', input),
 
     /**
      * Refresh access token using a valid refresh token.
      */
-    refresh: (input: RefreshInput) =>
-      client.post<AuthTokens>('/auth/refresh', input),
+    refresh: (input: RefreshInput) => client.post<AuthTokens>('/auth/refresh', input),
 
     /**
      * Logout (invalidate refresh token on server).
      */
-    logout: (refreshToken?: string) =>
-      client.post<void>('/auth/logout', { refreshToken }),
+    logout: (refreshToken?: string) => client.post<void>('/auth/logout', { refreshToken }),
 
     /**
      * Get current user profile.
@@ -79,26 +75,20 @@ export function createAuthApi(client: ApiClient) {
     /**
      * Verify email with a token.
      */
-    verifyEmail: (token: string) =>
-      client.post<void>('/auth/email/verify', { token }),
+    verifyEmail: (token: string) => client.post<void>('/auth/email/verify', { token }),
 
     /**
      * Resend email verification.
      */
-    resendVerificationEmail: () =>
-      client.post<void>('/auth/email/resend-verification', {}),
+    resendVerificationEmail: () => client.post<void>('/auth/email/resend-verification', {}),
 
     /**
      * Enable / disable 2FA for the user.
      */
-    getTwoFactorStatus: () =>
-      client.get<{ enabled: boolean; secret?: string }>('/auth/2fa'),
-    enableTwoFactor: () =>
-      client.post<{ secret: string; qrCode: string }>('/auth/2fa/enable', {}),
-    disableTwoFactor: (code: string) =>
-      client.post<void>('/auth/2fa/disable', { code }),
-    verifyTwoFactor: (code: string) =>
-      client.post<void>('/auth/2fa/verify', { code }),
+    getTwoFactorStatus: () => client.get<{ enabled: boolean; secret?: string }>('/auth/2fa'),
+    enableTwoFactor: () => client.post<{ secret: string; qrCode: string }>('/auth/2fa/enable', {}),
+    disableTwoFactor: (code: string) => client.post<void>('/auth/2fa/disable', { code }),
+    verifyTwoFactor: (code: string) => client.post<void>('/auth/2fa/verify', { code }),
   };
 }
 

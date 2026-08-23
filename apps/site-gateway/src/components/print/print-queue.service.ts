@@ -16,7 +16,8 @@ import type { Logger } from '../../core/logger.js';
 import type { PrinterSender } from './printer-adapter.js';
 import { TcpPrinterAdapter } from './printer-adapter.js';
 
-export type PrintJobStatus = 'queued' | 'printing' | 'printed' | 'failed_retryable' | 'failed_terminal';
+export type PrintJobStatus =
+  'queued' | 'printing' | 'printed' | 'failed_retryable' | 'failed_terminal';
 
 export interface PrintJobRow {
   id: string;
@@ -159,7 +160,7 @@ export class PrintQueueService {
     if (existing) {
       this.logger.info(
         { jobId: existing.id, documentType: input.documentType, documentId: input.documentId },
-        'Print job already exists for document (idempotent enqueue); returning existing job',
+        'Print job already exists for document (idempotent enqueue); returning existing job'
       );
       return existing;
     }
@@ -173,7 +174,7 @@ export class PrintQueueService {
           `INSERT INTO print_jobs (
              id, tenant_id, location_id, document_type, document_id, printer_id,
              payload, payload_hash, status, attempt_count, is_reprint, requested_by
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'queued', 0, 0, ?)`,
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'queued', 0, 0, ?)`
         )
         .run(
           id,
@@ -184,7 +185,7 @@ export class PrintQueueService {
           input.printerId,
           input.payload,
           payloadHash,
-          input.requestedBy ?? null,
+          input.requestedBy ?? null
         );
     } catch {
       // Race: a concurrent request inserted the original job between our lookup and insert.
@@ -198,7 +199,7 @@ export class PrintQueueService {
     if (!created) throw new Error('Failed to read back enqueued print job');
     this.logger.info(
       { jobId: id, documentType: input.documentType, documentId: input.documentId },
-      'Print job enqueued',
+      'Print job enqueued'
     );
     return created;
   }
@@ -207,12 +208,12 @@ export class PrintQueueService {
     tenantId: string,
     locationId: string,
     documentType: string,
-    documentId: string,
+    documentId: string
   ): PrintJobRow | null {
     const row = this.db
       .prepare(
         `SELECT * FROM print_jobs
-         WHERE tenant_id = ? AND location_id = ? AND document_type = ? AND document_id = ? AND is_reprint = 0`,
+         WHERE tenant_id = ? AND location_id = ? AND document_type = ? AND document_id = ? AND is_reprint = 0`
       )
       .get(tenantId, locationId, documentType, documentId) as PrintJobRow | undefined;
     return row ?? null;
@@ -232,7 +233,7 @@ export class PrintQueueService {
         `INSERT INTO print_jobs (
            id, tenant_id, location_id, document_type, document_id, printer_id,
            payload, payload_hash, status, attempt_count, is_reprint, requested_by, last_error
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'queued', 0, 1, ?, ?)`,
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'queued', 0, 1, ?, ?)`
       )
       .run(
         id,
@@ -244,19 +245,20 @@ export class PrintQueueService {
         original.payload,
         original.payload_hash,
         input.requestedBy ?? null,
-        input.reason ? `REPRINT reason: ${input.reason}` : null,
+        input.reason ? `REPRINT reason: ${input.reason}` : null
       );
 
     this.logger.info(
       { jobId: id, originalJobId, requestedBy: input.requestedBy, reason: input.reason },
-      'Reprint job created (explicit user action, audited)',
+      'Reprint job created (explicit user action, audited)'
     );
 
     return this.getById(id);
   }
 
   getById(id: string): PrintJobRow | null {
-    const row = this.db.prepare('SELECT * FROM print_jobs WHERE id = ?').get(id) as PrintJobRow | undefined;
+    const row = this.db.prepare('SELECT * FROM print_jobs WHERE id = ?').get(id) as
+      PrintJobRow | undefined;
     return row ?? null;
   }
 
@@ -265,7 +267,8 @@ export class PrintQueueService {
   }
 
   getPrinter(id: string): PrinterRow | null {
-    const row = this.db.prepare('SELECT * FROM printers WHERE id = ?').get(id) as PrinterRow | undefined;
+    const row = this.db.prepare('SELECT * FROM printers WHERE id = ?').get(id) as
+      PrinterRow | undefined;
     return row ?? null;
   }
 
@@ -283,7 +286,7 @@ export class PrintQueueService {
            paper_width = excluded.paper_width,
            is_default = excluded.is_default,
            active = excluded.active,
-           updated_at = datetime('now')`,
+           updated_at = datetime('now')`
       )
       .run(
         id,
@@ -293,7 +296,7 @@ export class PrintQueueService {
         input.connectionTarget,
         input.paperWidth,
         input.isDefault ? 1 : 0,
-        input.active === false ? 0 : 1,
+        input.active === false ? 0 : 1
       );
     const printer = this.getPrinter(id);
     if (!printer) throw new Error('Failed to read back registered printer');
@@ -318,7 +321,7 @@ export class PrintQueueService {
            WHERE status = 'queued'
               OR (status = 'failed_retryable' AND (next_attempt_at IS NULL OR next_attempt_at <= ?))
            ORDER BY created_at ASC
-           LIMIT ?`,
+           LIMIT ?`
         )
         .all(nowIso, this.batchSize) as PrintJobRow[];
 
@@ -338,7 +341,7 @@ export class PrintQueueService {
 
     this.db
       .prepare(
-        `UPDATE print_jobs SET status = 'printing', started_at = datetime('now'), attempt_count = ? WHERE id = ?`,
+        `UPDATE print_jobs SET status = 'printing', started_at = datetime('now'), attempt_count = ? WHERE id = ?`
       )
       .run(attemptCount, job.id);
 
@@ -350,7 +353,12 @@ export class PrintQueueService {
     if (printer.connection_type !== 'network') {
       // USB is a documented future extension point (needs a native driver binding) — fail
       // clearly and terminally rather than pretending to support it or crashing the process.
-      this.fail(job.id, attemptCount, `UNSUPPORTED_CONNECTION_TYPE:${printer.connection_type}`, false);
+      this.fail(
+        job.id,
+        attemptCount,
+        `UNSUPPORTED_CONNECTION_TYPE:${printer.connection_type}`,
+        false
+      );
       return;
     }
 
@@ -367,7 +375,7 @@ export class PrintQueueService {
       if (result.success) {
         this.db
           .prepare(
-            `UPDATE print_jobs SET status = 'printed', printed_at = datetime('now'), last_error = NULL, next_attempt_at = NULL WHERE id = ?`,
+            `UPDATE print_jobs SET status = 'printed', printed_at = datetime('now'), last_error = NULL, next_attempt_at = NULL WHERE id = ?`
           )
           .run(job.id);
         this.logger.info({ jobId: job.id, printerId: printer.id }, 'Print job delivered');
@@ -385,11 +393,18 @@ export class PrintQueueService {
     }
   }
 
-  private fail(jobId: string, attemptCount: number, errorMessage: string, retryable: boolean): void {
+  private fail(
+    jobId: string,
+    attemptCount: number,
+    errorMessage: string,
+    retryable: boolean
+  ): void {
     const terminal = !retryable || attemptCount >= this.maxAttempts;
     if (terminal) {
       this.db
-        .prepare(`UPDATE print_jobs SET status = 'failed_terminal', last_error = ?, next_attempt_at = NULL WHERE id = ?`)
+        .prepare(
+          `UPDATE print_jobs SET status = 'failed_terminal', last_error = ?, next_attempt_at = NULL WHERE id = ?`
+        )
         .run(errorMessage, jobId);
       this.logger.warn({ jobId, attemptCount, error: errorMessage }, 'Print job failed terminally');
       return;
@@ -398,8 +413,13 @@ export class PrintQueueService {
     const backoffMs = this.computeBackoffMs(attemptCount);
     const nextAttemptAt = new Date(Date.now() + backoffMs).toISOString();
     this.db
-      .prepare(`UPDATE print_jobs SET status = 'failed_retryable', last_error = ?, next_attempt_at = ? WHERE id = ?`)
+      .prepare(
+        `UPDATE print_jobs SET status = 'failed_retryable', last_error = ?, next_attempt_at = ? WHERE id = ?`
+      )
       .run(errorMessage, nextAttemptAt, jobId);
-    this.logger.warn({ jobId, attemptCount, error: errorMessage, nextAttemptAt }, 'Print job failed, will retry');
+    this.logger.warn(
+      { jobId, attemptCount, error: errorMessage, nextAttemptAt },
+      'Print job failed, will retry'
+    );
   }
 }

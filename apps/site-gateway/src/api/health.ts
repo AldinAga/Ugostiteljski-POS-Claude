@@ -23,7 +23,7 @@ let buildInfo: BuildInfo | null = null;
 function getBuildInfo(): BuildInfo {
   if (!buildInfo) {
     const packageJson = JSON.parse(
-      readFileSync(join(__dirname, '..', '..', 'package.json'), 'utf-8'),
+      readFileSync(join(__dirname, '..', '..', 'package.json'), 'utf-8')
     );
 
     buildInfo = {
@@ -42,7 +42,7 @@ export function registerHealthRoutes(
   gateway: FastifyInstance,
   config: Config,
   hardLockManager: HardLockManager,
-  devicePairing: DevicePairingService,
+  devicePairing: DevicePairingService
 ): void {
   gateway.get('/live', async (_request, reply) => {
     reply.send({ status: 'alive', timestamp: new Date().toISOString() });

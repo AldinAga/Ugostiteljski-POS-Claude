@@ -75,7 +75,7 @@ relying on this rule firing — see the caveat in
 `docs/runbooks/incident-cloud-api-outage.md` §1.2 for the fuller list of
 alert rules that assume exporters/label conventions not yet wired up in
 this repo) and `HighRequestLatency` (p95 > 1s for 5m). Both are the right
-*shape* of alert for a bad release — an error-rate or latency regression
+_shape_ of alert for a bad release — an error-rate or latency regression
 correlated with a deploy — but confirm the exact metric names match reality
 before trusting them to page anyone; do not assume `alerts.yml` is fully
 production-validated just because the file exists.
@@ -139,8 +139,8 @@ read that section before rolling back a release that shipped a migration,
 rather than duplicating that guidance here. The short version repeated
 only as a pointer, not a replacement: migrations should already have been
 additive/backward-compatible per that section's discipline, which is what
-makes rolling the *application* code back to the previous version safe
-even though the *schema* stays at the new version — reversing the schema
+makes rolling the _application_ code back to the previous version safe
+even though the _schema_ stays at the new version — reversing the schema
 itself (running a down-migration) is a separate, much riskier decision not
 covered by a simple image-tag rollback, and should not be attempted as a
 first response.

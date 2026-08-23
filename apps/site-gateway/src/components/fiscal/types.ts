@@ -70,7 +70,7 @@ export class FiscalProviderError extends Error {
     message: string,
     public readonly retryable: boolean,
     public readonly errorCode?: string,
-    public readonly httpStatus?: number,
+    public readonly httpStatus?: number
   ) {
     super(message);
     this.name = 'FiscalProviderError';
@@ -110,5 +110,8 @@ export interface FiscalProfileRow {
 }
 
 export interface FiscalizationProvider {
-  issueInvoice(profile: FiscalProfileRow, request: FiscalInvoiceRequest): Promise<FiscalInvoiceResult>;
+  issueInvoice(
+    profile: FiscalProfileRow,
+    request: FiscalInvoiceRequest
+  ): Promise<FiscalInvoiceResult>;
 }

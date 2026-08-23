@@ -59,7 +59,12 @@ export function Pagination({
 
   const pages = showPageNumbers ? getPageNumbers(currentPage, totalPages, siblingCount) : [];
 
-  const renderButton = (page: number, label: React.ReactNode, disabled: boolean, active?: boolean) => (
+  const renderButton = (
+    page: number,
+    label: React.ReactNode,
+    disabled: boolean,
+    active?: boolean
+  ) => (
     <button
       key={typeof label === 'number' ? label : `nav-${label}`}
       type="button"
@@ -96,10 +101,7 @@ export function Pagination({
               <span className="font-medium text-[var(--color-text)]">
                 {(currentPage - 1) * pageSize + 1}-{Math.min(currentPage * pageSize, totalItems)}
               </span>{' '}
-              of{' '}
-              <span className="font-medium text-[var(--color-text)]">
-                {totalItems}
-              </span>
+              of <span className="font-medium text-[var(--color-text)]">{totalItems}</span>
             </>
           )}
         </div>
@@ -111,7 +113,12 @@ export function Pagination({
         {renderButton(
           currentPage - 1,
           <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" />
+            <path
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              strokeWidth={2}
+              d="M15 19l-7-7 7-7"
+            />
           </svg>,
           currentPage === 1
         )}
@@ -127,12 +134,7 @@ export function Pagination({
               </span>
             );
           }
-          return renderButton(
-            page,
-            page,
-            false,
-            page === currentPage
-          );
+          return renderButton(page, page, false, page === currentPage);
         })}
 
         {renderButton(

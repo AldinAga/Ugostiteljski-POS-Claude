@@ -1,4 +1,4 @@
-import { useNotificationStore } from '@/stores/notifications'
+import { useNotificationStore } from '@/stores/notifications';
 
 /**
  * Small non-blocking banner for "order ready for pickup" notifications (FAZA
@@ -6,22 +6,18 @@ import { useNotificationStore } from '@/stores/notifications'
  * useOrderReadyNotifications' WS subscription.
  */
 export function OrderReadyToast() {
-  const toasts = useNotificationStore((s) => s.toasts)
-  const removeToast = useNotificationStore((s) => s.removeToast)
+  const toasts = useNotificationStore((s) => s.toasts);
+  const removeToast = useNotificationStore((s) => s.removeToast);
 
-  if (toasts.length === 0) return null
+  if (toasts.length === 0) return null;
 
   return (
     <div className="order-ready-toasts" role="status" aria-live="polite">
       {toasts.map((toast) => (
-        <div
-          key={toast.id}
-          className="order-ready-toast"
-          onClick={() => removeToast(toast.id)}
-        >
+        <div key={toast.id} className="order-ready-toast" onClick={() => removeToast(toast.id)}>
           {toast.message}
         </div>
       ))}
     </div>
-  )
+  );
 }

@@ -63,15 +63,8 @@ export const Modal: React.FC<ModalProps> = ({
   const { theme } = useTheme();
 
   return (
-    <RNModal
-      visible={visible}
-      transparent
-      animationType="fade"
-      onRequestClose={onClose}
-    >
-      <SafeAreaView
-        style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}
-      >
+    <RNModal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
+      <SafeAreaView style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}>
         <Pressable
           style={{
             ...StyleSheet.absoluteFillObject,
@@ -109,9 +102,7 @@ export const Modal: React.FC<ModalProps> = ({
               }}
             >
               {title ? (
-                <Text style={[theme.typography.h4, { color: theme.colors.text }]}>
-                  {title}
-                </Text>
+                <Text style={[theme.typography.h4, { color: theme.colors.text }]}>{title}</Text>
               ) : (
                 <View />
               )}
@@ -128,17 +119,12 @@ export const Modal: React.FC<ModalProps> = ({
                     justifyContent: 'center',
                   }}
                 >
-                  <Text style={{ color: theme.colors.textSecondary, fontSize: 16 }}>
-                    ✕
-                  </Text>
+                  <Text style={{ color: theme.colors.textSecondary, fontSize: 16 }}>✕</Text>
                 </Pressable>
               )}
             </View>
           )}
-          <ScrollView
-            contentContainerStyle={{ flexGrow: 1 }}
-            showsVerticalScrollIndicator={false}
-          >
+          <ScrollView contentContainerStyle={{ flexGrow: 1 }} showsVerticalScrollIndicator={false}>
             {children}
           </ScrollView>
           {(footer || footerActions) && (

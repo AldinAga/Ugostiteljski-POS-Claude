@@ -59,7 +59,7 @@ Rationale:
   container drill is not in that category.
 - **Monthly is the wrong default for this business context.** A live POS
   system handling real restaurant transactions has an effectively-zero
-  acceptable RPO gap for *discovering* a broken backup chain (as opposed
+  acceptable RPO gap for _discovering_ a broken backup chain (as opposed
   to zero RPO for the backups themselves, which is a separate, harder
   problem PITR addresses per §7.1). Weekly is the cheapest cadence that
   keeps that discovery window inside "the same week," which is the
@@ -78,8 +78,8 @@ failure," which this procedure already assumes (see §5).
   `docs/architecture/deployment-topology.md` §7.1).
 - Access to spin up a throwaway Postgres instance. Two supported options:
   - **Docker** (`docker run --rm -d --name pos-restore-drill -e
-    POSTGRES_PASSWORD=drill -e POSTGRES_DB=pos_restore_drill -p
-    55432:5432 postgres:16-alpine`) — fastest for local/CI use. Matches
+POSTGRES_PASSWORD=drill -e POSTGRES_DB=pos_restore_drill -p
+55432:5432 postgres:16-alpine`) — fastest for local/CI use. Matches
     the `postgres:16-alpine` version CI already uses for the `migrations`
     job in `.github/workflows/ci.yml`, so schema compatibility is
     apples-to-apples.

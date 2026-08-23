@@ -18,13 +18,15 @@ describe('TenantController — POST :id/branding/logo', () => {
   };
 
   it('rejects when no file is uploaded', async () => {
-    await expect(controller.uploadLogo('tenant-1', undefined)).rejects.toBeInstanceOf(BadRequestException);
+    await expect(controller.uploadLogo('tenant-1', undefined)).rejects.toBeInstanceOf(
+      BadRequestException
+    );
     expect(tenantService.uploadBrandingLogo).not.toHaveBeenCalled();
   });
 
   it('rejects an unsupported mime type (e.g. application/pdf) without calling the service', async () => {
     await expect(
-      controller.uploadLogo('tenant-1', { ...pngFile, mimetype: 'application/pdf' }),
+      controller.uploadLogo('tenant-1', { ...pngFile, mimetype: 'application/pdf' })
     ).rejects.toBeInstanceOf(BadRequestException);
     expect(tenantService.uploadBrandingLogo).not.toHaveBeenCalled();
   });
@@ -39,11 +41,14 @@ describe('TenantController — POST :id/branding/logo', () => {
     expect(result).toBe(updatedTenant);
   });
 
-  it.each(['image/jpeg', 'image/webp', 'image/svg+xml'])('accepts %s as a valid logo mime type', async (mimetype) => {
-    tenantService.uploadBrandingLogo.mockResolvedValueOnce({ id: 'tenant-1' });
+  it.each(['image/jpeg', 'image/webp', 'image/svg+xml'])(
+    'accepts %s as a valid logo mime type',
+    async (mimetype) => {
+      tenantService.uploadBrandingLogo.mockResolvedValueOnce({ id: 'tenant-1' });
 
-    await controller.uploadLogo('tenant-1', { ...pngFile, mimetype });
+      await controller.uploadLogo('tenant-1', { ...pngFile, mimetype });
 
-    expect(tenantService.uploadBrandingLogo).toHaveBeenCalled();
-  });
+      expect(tenantService.uploadBrandingLogo).toHaveBeenCalled();
+    }
+  );
 });

@@ -72,13 +72,9 @@ export const Alert: React.FC<AlertProps> = ({
       )}
       <View style={styles.content}>
         {title && (
-          <Text style={[theme.typography.body1, { color, fontWeight: '600' }]}>
-            {title}
-          </Text>
+          <Text style={[theme.typography.body1, { color, fontWeight: '600' }]}>{title}</Text>
         )}
-        <Text style={[theme.typography.body2, { color: theme.colors.text }]}>
-          {message}
-        </Text>
+        <Text style={[theme.typography.body2, { color: theme.colors.text }]}>{message}</Text>
         {actionLabel && (
           <Pressable onPress={onAction} style={{ marginTop: theme.spacing.sm }}>
             <Text style={[theme.typography.body2, { color, fontWeight: '600' }]}>

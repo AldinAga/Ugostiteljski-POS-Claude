@@ -29,33 +29,59 @@ export class CentralHealthService {
       activeGatewaysRow,
       onlineGatewaysRow,
     ] = await Promise.all([
-      this.db.select({ value: count() }).from(schema.tenants).where(eq(schema.tenants.status, 'active')),
-      this.db.select({ value: count() }).from(schema.subscriptions).where(eq(schema.subscriptions.status, 'trialing')),
+      this.db
+        .select({ value: count() })
+        .from(schema.tenants)
+        .where(eq(schema.tenants.status, 'active')),
+      this.db
+        .select({ value: count() })
+        .from(schema.subscriptions)
+        .where(eq(schema.subscriptions.status, 'trialing')),
       this.db
         .select({ value: count() })
         .from(schema.subscriptions)
         .where(
           and(
             gte(schema.subscriptions.currentPeriodEnd, new Date()),
-            lte(schema.subscriptions.currentPeriodEnd, new Date(Date.now() + EXPIRING_SOON_WINDOW_DAYS * 24 * 60 * 60 * 1000)),
-          ),
+            lte(
+              schema.subscriptions.currentPeriodEnd,
+              new Date(Date.now() + EXPIRING_SOON_WINDOW_DAYS * 24 * 60 * 60 * 1000)
+            )
+          )
         ),
       // The DB `subscription_status` enum has no distinct "expired" value (see
       // central-admin.mappers.ts) — expiry is modelled as `canceled`, the same DB
       // value the frontend's CANCELLED status also maps from. This count is therefore
       // "canceled" in the DB sense, an honest but imperfect proxy for "expired".
-      this.db.select({ value: count() }).from(schema.subscriptions).where(eq(schema.subscriptions.status, 'canceled')),
-      this.db.select({ value: count() }).from(schema.subscriptions).where(eq(schema.subscriptions.status, 'suspended')),
-      this.db.select({ value: count() }).from(schema.locations).where(eq(schema.locations.isActive, true)),
-      this.db.select({ value: count() }).from(schema.devices).where(eq(schema.devices.deviceType, 'pos')),
-      this.db.select({ value: count() }).from(schema.devices).where(eq(schema.devices.deviceType, 'kds')),
+      this.db
+        .select({ value: count() })
+        .from(schema.subscriptions)
+        .where(eq(schema.subscriptions.status, 'canceled')),
+      this.db
+        .select({ value: count() })
+        .from(schema.subscriptions)
+        .where(eq(schema.subscriptions.status, 'suspended')),
+      this.db
+        .select({ value: count() })
+        .from(schema.locations)
+        .where(eq(schema.locations.isActive, true)),
+      this.db
+        .select({ value: count() })
+        .from(schema.devices)
+        .where(eq(schema.devices.deviceType, 'pos')),
+      this.db
+        .select({ value: count() })
+        .from(schema.devices)
+        .where(eq(schema.devices.deviceType, 'kds')),
       // Total active (non-revoked) gateways — online/offline is a split of this count,
       // derived below from a fresh-heartbeat sub-count rather than a separate query,
       // so the two numbers are always internally consistent.
       this.db
         .select({ value: count() })
         .from(schema.devices)
-        .where(and(eq(schema.devices.deviceType, 'site_gateway'), eq(schema.devices.status, 'active'))),
+        .where(
+          and(eq(schema.devices.deviceType, 'site_gateway'), eq(schema.devices.status, 'active'))
+        ),
       // `devices.last_seen_at` is now refreshed by `POST /devices/:id/heartbeat`
       // (DeviceService.heartbeat) in addition to pairing-code redemption, so a device
       // seen within DEVICE_ONLINE_THRESHOLD_MS is a real "online" signal.
@@ -66,8 +92,8 @@ export class CentralHealthService {
           and(
             eq(schema.devices.deviceType, 'site_gateway'),
             eq(schema.devices.status, 'active'),
-            gte(schema.devices.lastSeenAt, new Date(Date.now() - DEVICE_ONLINE_THRESHOLD_MS)),
-          ),
+            gte(schema.devices.lastSeenAt, new Date(Date.now() - DEVICE_ONLINE_THRESHOLD_MS))
+          )
         ),
     ]);
 

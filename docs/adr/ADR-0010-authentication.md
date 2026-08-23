@@ -19,24 +19,28 @@ Accepted
 The Ugostiteljski POS system has three distinct authentication subjects, each with different requirements:
 
 ### 1. Human Users
+
 - **Restaurant staff**: Waiters, kitchen staff, managers
 - **Restaurant owners**: Manage business, view reports
 - **Support/admin**: Platform operators, system administrators
 - **Requirements**: Username/password, MFA, session management, role-based access
 
 ### 2. Device Clients (POS, KDS, Site Gateway)
+
 - **POS terminals**: Take orders, process payments
 - **KDS displays**: Show kitchen orders
 - **Site Gateways**: Sync data with cloud
 - **Requirements**: Long-lived credentials, automatic token refresh, offline capability, device registration
 
 ### 3. Service-to-Service
+
 - **Internal modules**: Module communication within Cloud API
 - **External integrations**: Payment providers, accounting, delivery platforms
 - **Background jobs**: Sync workers, notification services
 - **Requirements**: Machine-to-machine, short-lived tokens, scopes, audit trail
 
 ### Security Requirements
+
 - **Croatian market**: GDPR compliance, data protection
 - **PCI DSS**: Payment data handling
 - **Audit trail**: All authentication events logged
@@ -86,29 +90,32 @@ We will implement a **multi-layered authentication strategy** using **JWT tokens
 ```
 
 **Tokens**:
+
 - **Access Token**: JWT, 15 min expiry, RS256
 - **Refresh Token**: Opaque, 30 days, stored in Keycloak
 - **ID Token**: JWT, user info (name, roles, tenant)
 
 **Cookie Configuration**:
+
 ```typescript
 // Secure cookies for browser clients
 res.cookie('access_token', token, {
   httpOnly: true,
-  secure: true,           // HTTPS only
-  sameSite: 'lax',        // CSRF protection
-  maxAge: 15 * 60 * 1000  // 15 minutes
+  secure: true, // HTTPS only
+  sameSite: 'lax', // CSRF protection
+  maxAge: 15 * 60 * 1000, // 15 minutes
 });
 
 res.cookie('refresh_token', refreshToken, {
   httpOnly: true,
   secure: true,
   sameSite: 'lax',
-  maxAge: 30 * 24 * 60 * 60 * 1000  // 30 days
+  maxAge: 30 * 24 * 60 * 60 * 1000, // 30 days
 });
 ```
 
 **Role-Based Access Control (RBAC)**:
+
 ```typescript
 // Roles: platform_admin, tenant_admin, manager, waiter, kitchen_staff
 @Roles('manager', 'tenant_admin')
@@ -152,6 +159,7 @@ export class ReportsController {}
 ```
 
 **Device Registration**:
+
 ```typescript
 @Post('devices/register')
 @UseGuards(DeviceRegistrationGuard)  // Validates site pairing code
@@ -167,6 +175,7 @@ async registerDevice(
 ```
 
 **Token Usage**:
+
 - **Access Token**: JWT, 1 hour expiry (longer for offline operation)
 - **Refresh**: Client credentials grant (no refresh token needed)
 - **Offline**: Token cached locally, refreshed when online
@@ -175,11 +184,13 @@ async registerDevice(
 ### 3. Service-to-Service Authentication (mTLS + Client Credentials)
 
 **Internal Services** (modules within Cloud API):
+
 - Shared secret via environment variables
 - Short-lived JWT (5 min) signed by shared key
 - Passed via `X-Service-Token` header
 
 **External Integrations**:
+
 - Client credentials flow (like devices)
 - Dedicated clients per integration
 - Scopes: `payments:read`, `orders:write`, `webhooks:send`
@@ -191,7 +202,7 @@ const serviceToken = jwt.sign(
     sub: 'inventory-service',
     iss: 'cloud-api',
     aud: 'order-service',
-    scopes: ['orders:read', 'inventory:write']
+    scopes: ['orders:read', 'inventory:write'],
   },
   SERVICE_JWT_SECRET,
   { expiresIn: '5m', algorithm: 'HS256' }
@@ -215,7 +226,7 @@ export class JwtValidationService {
     return jwt.verify(token, publicKey, {
       algorithms: ['RS256'],
       audience: 'ugostiteljskipos-api',
-      issuer: 'https://auth.ugostiteljskipos.hr'
+      issuer: 'https://auth.ugostiteljskipos.hr',
     });
   }
 }
@@ -227,17 +238,18 @@ Every token must include tenant context:
 
 ```typescript
 interface TokenPayload {
-  sub: string;              // User ID or Client ID
-  tenant_id: string;        // Required for all except platform_admin
-  site_id?: string;         // For device tokens
-  roles: string[];          // Realm roles
-  scopes: string[];         // Client scopes
-  session_id?: string;      // For human sessions
-  device_id?: string;       // For device tokens
+  sub: string; // User ID or Client ID
+  tenant_id: string; // Required for all except platform_admin
+  site_id?: string; // For device tokens
+  roles: string[]; // Realm roles
+  scopes: string[]; // Client scopes
+  session_id?: string; // For human sessions
+  device_id?: string; // For device tokens
 }
 ```
 
 **Tenant Guard**:
+
 ```typescript
 @Injectable()
 export class TenantGuard implements CanActivate {
@@ -266,11 +278,13 @@ export class TenantGuard implements CanActivate {
 ### Refresh and Revocation
 
 **Token Refresh**:
+
 - Human: Refresh token rotation (new refresh token on each use)
 - Device: Re-authenticate with client credentials
 - Service: Re-sign with shared secret
 
 **Revocation**:
+
 - Keycloak: Disable user, revoke sessions, delete client
 - Blocklist: Redis-based blocklist for immediate revocation
 - Check blocklist on each validated token
@@ -298,11 +312,12 @@ For POS/KDS devices operating offline:
 const tokenCache = {
   accessToken: string,
   expiresAt: number,
-  refreshPromise: Promise<string> | null
+  refreshPromise: Promise<string> | null,
 };
 
 async function getValidToken(): Promise<string> {
-  if (Date.now() < tokenCache.expiresAt - 60000) { // 1 min buffer
+  if (Date.now() < tokenCache.expiresAt - 60000) {
+    // 1 min buffer
     return tokenCache.accessToken;
   }
 
@@ -344,11 +359,13 @@ interface AuthAuditEvent {
 ### Session-Based (Server-Side Sessions)
 
 **Pros:**
+
 - Simple revocation
 - No token size limits
 - Built-in CSRF protection (with cookies)
 
 **Cons:**
+
 - Requires sticky sessions or shared session store
 - Not suitable for offline devices
 - Harder to scale horizontally
@@ -358,11 +375,13 @@ interface AuthAuditEvent {
 ### API Keys Only
 
 **Pros:**
+
 - Simple to implement
 - No token expiration complexity
 - Easy for integrations
 
 **Cons:**
+
 - No built-in expiration
 - Harder to rotate
 - No user context
@@ -373,11 +392,13 @@ interface AuthAuditEvent {
 ### mTLS Everywhere
 
 **Pros:**
+
 - Strongest identity verification
 - Built-in encryption
 - Certificate-based revocation
 
 **Cons:**
+
 - Certificate management overhead
 - Not supported in all environments (browsers, some mobile)
 - Complex for device provisioning
@@ -387,11 +408,13 @@ interface AuthAuditEvent {
 ### PASETO (Platform-Agnostic Security Tokens)
 
 **Pros:**
+
 - No algorithm confusion attacks
 - Simpler than JWT
 - Versioned protocols
 
 **Cons:**
+
 - Less ecosystem support
 - Keycloak/standard libraries use JWT
 - Migration effort
@@ -418,12 +441,12 @@ interface AuthAuditEvent {
 
 ### Mitigations
 
-| Concern | Mitigation |
-|---------|------------|
-| Complexity | Centralized auth module, shared libraries |
-| Token size | Minimal claims, reference tokens for large data |
-| Clock skew | NTP on all servers, 60s leeway |
-| Key rotation | Automatic JWKS refresh, cache with TTL |
+| Concern      | Mitigation                                      |
+| ------------ | ----------------------------------------------- |
+| Complexity   | Centralized auth module, shared libraries       |
+| Token size   | Minimal claims, reference tokens for large data |
+| Clock skew   | NTP on all servers, 60s leeway                  |
+| Key rotation | Automatic JWKS refresh, cache with TTL          |
 
 ## Migration / Reversal Plan
 
@@ -438,6 +461,7 @@ If Keycloak becomes unsuitable:
 5. Decommission Keycloak
 
 **Trigger conditions**:
+
 - Keycloak operational burden too high
 - Cost optimization
 - Feature requirements
@@ -452,6 +476,7 @@ If JWT complexity becomes problematic for web:
 4. Shared user context
 
 **Trigger conditions**:
+
 - CSRF concerns
 - Need for instant revocation
 - Team preference
@@ -465,6 +490,7 @@ For stronger human authentication:
 3. Support passkeys
 
 **Trigger conditions**:
+
 - Regulatory requirements
 - Phishing resistance needed
 - User experience improvement

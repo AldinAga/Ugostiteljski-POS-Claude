@@ -1,5 +1,5 @@
-import { create } from "zustand";
-import { persist } from "zustand/middleware";
+import { create } from 'zustand';
+import { persist } from 'zustand/middleware';
 
 interface AuthState {
   token: string | null;
@@ -15,7 +15,7 @@ export const useAuthStore = create<AuthState>()(
       clearToken: () => set({ token: null }),
     }),
     {
-      name: import.meta.env.VITE_AUTH_TOKEN_KEY || "kds_auth_token",
+      name: import.meta.env.VITE_AUTH_TOKEN_KEY || 'kds_auth_token',
     }
   )
 );

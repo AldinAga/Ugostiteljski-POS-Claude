@@ -209,7 +209,12 @@ function createStore() {
 
   const applySet = (row: Row, fields: Record<string, any>): void => {
     for (const [k, v] of Object.entries(fields)) {
-      if (v && typeof v === 'object' && typeof (v as any).getSQL === 'function' && Array.isArray((v as any).queryChunks)) {
+      if (
+        v &&
+        typeof v === 'object' &&
+        typeof (v as any).getSQL === 'function' &&
+        Array.isArray((v as any).queryChunks)
+      ) {
         row[k] = evalSqlExpr(row, v);
       } else {
         row[k] = v;
@@ -229,7 +234,12 @@ function createStore() {
     return rows.map((r) => {
       const out: Row = {};
       for (const [k, v] of Object.entries(projection)) {
-        if (v && typeof v === 'object' && typeof (v as any).getSQL === 'function' && Array.isArray((v as any).queryChunks)) {
+        if (
+          v &&
+          typeof v === 'object' &&
+          typeof (v as any).getSQL === 'function' &&
+          Array.isArray((v as any).queryChunks)
+        ) {
           const text = sqlText(v);
           if (/\bcount\s*\(/i.test(text)) out[k] = rows.length;
           else if (/MAX\s*\(/i.test(text)) {
@@ -331,22 +341,50 @@ function seedStore(store: any): void {
   store._seed(schema.tables, [{ id: TABLE, areaId: AREA, number: 1, status: 'occupied' }]);
   store._seed(schema.orders, [
     {
-      id: ORDER_A, tenantId: TENANT, locationId: LOCATION, tableId: TABLE,
-      status: 'open', type: 'dine_in', orderNumber: 1, currency: 'RSD',
-      subtotalMinor: 5000, taxMinor: 0, discountMinor: 0, tipMinor: 0,
-      totalMinor: 5000, paidMinor: 0,
+      id: ORDER_A,
+      tenantId: TENANT,
+      locationId: LOCATION,
+      tableId: TABLE,
+      status: 'open',
+      type: 'dine_in',
+      orderNumber: 1,
+      currency: 'RSD',
+      subtotalMinor: 5000,
+      taxMinor: 0,
+      discountMinor: 0,
+      tipMinor: 0,
+      totalMinor: 5000,
+      paidMinor: 0,
     },
     {
-      id: ORDER_B, tenantId: TENANT, locationId: LOCATION,
-      status: 'open', type: 'dine_in', orderNumber: 2, currency: 'RSD',
-      subtotalMinor: 3000, taxMinor: 0, discountMinor: 0, tipMinor: 0,
-      totalMinor: 3000, paidMinor: 0,
+      id: ORDER_B,
+      tenantId: TENANT,
+      locationId: LOCATION,
+      status: 'open',
+      type: 'dine_in',
+      orderNumber: 2,
+      currency: 'RSD',
+      subtotalMinor: 3000,
+      taxMinor: 0,
+      discountMinor: 0,
+      tipMinor: 0,
+      totalMinor: 3000,
+      paidMinor: 0,
     },
     {
-      id: ORDER_C, tenantId: TENANT, locationId: LOCATION,
-      status: 'open', type: 'dine_in', orderNumber: 3, currency: 'RSD',
-      subtotalMinor: 4000, taxMinor: 0, discountMinor: 0, tipMinor: 0,
-      totalMinor: 4000, paidMinor: 0,
+      id: ORDER_C,
+      tenantId: TENANT,
+      locationId: LOCATION,
+      status: 'open',
+      type: 'dine_in',
+      orderNumber: 3,
+      currency: 'RSD',
+      subtotalMinor: 4000,
+      taxMinor: 0,
+      discountMinor: 0,
+      tipMinor: 0,
+      totalMinor: 4000,
+      paidMinor: 0,
     },
   ]);
   store._seed(schema.orderItems, []);
@@ -361,7 +399,12 @@ function seedStore(store: any): void {
 // ---------------------------------------------------------------------------
 // HTTP helper (bez supertest zavisnosti)
 // ---------------------------------------------------------------------------
-function httpCall(app: INestApplication, method: string, path: string, body?: unknown): Promise<HTTPRes> {
+function httpCall(
+  app: INestApplication,
+  method: string,
+  path: string,
+  body?: unknown
+): Promise<HTTPRes> {
   const server = app.getHttpServer();
   const addr = server.address();
   const port = typeof addr === 'object' && addr ? addr.port : 3000;
@@ -390,7 +433,7 @@ function httpCall(app: INestApplication, method: string, path: string, body?: un
           }
           resolve({ status: res.statusCode ?? 0, body: parsed });
         });
-      },
+      }
     );
     req.on('error', reject);
     if (payload !== undefined) req.write(payload);
@@ -405,8 +448,8 @@ describe('Payments — e2e (pravi app + in-memory baza)', () => {
   let app: INestApplication;
   let store: any;
 
-  let methodId: string;   // kreiran kroz POST /payments/methods
-  let sessionId: string;  // kreiran kroz POST /payments/cash-sessions
+  let methodId: string; // kreiran kroz POST /payments/methods
+  let sessionId: string; // kreiran kroz POST /payments/cash-sessions
   let cardPaymentId: string;
 
   const BASE = '/api/v1/payments';
@@ -440,7 +483,7 @@ describe('Payments — e2e (pravi app + in-memory baza)', () => {
         forbidNonWhitelisted: true,
         transform: true,
         transformOptions: { enableImplicitConversion: true },
-      }),
+      })
     );
     await app.init();
     await app.listen(0);
@@ -676,7 +719,11 @@ describe('Payments — e2e (pravi app + in-memory baza)', () => {
 
     const movements = store._table(schema.cashMovements);
     expect(movements).toHaveLength(1);
-    expect(movements[0]).toMatchObject({ cashSessionId: sessionId, type: 'open_float', amountMinor: 1000 });
+    expect(movements[0]).toMatchObject({
+      cashSessionId: sessionId,
+      type: 'open_float',
+      amountMinor: 1000,
+    });
   });
 
   it('POST /payments — gotovinska uplata vezana za kasu kreira sale kretanje', async () => {

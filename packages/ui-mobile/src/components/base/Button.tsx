@@ -52,32 +52,24 @@ const getButtonStyles = (
 
   const variantStyles: Record<ButtonVariant, ViewStyle> = {
     primary: {
-      backgroundColor: disabled
-        ? theme.colors.primaryLight
-        : theme.colors.primary,
+      backgroundColor: disabled ? theme.colors.primaryLight : theme.colors.primary,
       borderWidth: 0,
     },
     secondary: {
-      backgroundColor: disabled
-        ? theme.colors.secondaryLight
-        : theme.colors.secondary,
+      backgroundColor: disabled ? theme.colors.secondaryLight : theme.colors.secondary,
       borderWidth: 0,
     },
     outline: {
       backgroundColor: 'transparent',
       borderWidth: 2,
-      borderColor: disabled
-        ? theme.colors.textDisabled
-        : theme.colors.primary,
+      borderColor: disabled ? theme.colors.textDisabled : theme.colors.primary,
     },
     ghost: {
       backgroundColor: 'transparent',
       borderWidth: 0,
     },
     danger: {
-      backgroundColor: disabled
-        ? theme.colors.errorLight
-        : theme.colors.error,
+      backgroundColor: disabled ? theme.colors.errorLight : theme.colors.error,
       borderWidth: 0,
     },
   };
@@ -94,11 +86,7 @@ const getButtonStyles = (
   };
 };
 
-const getTextColor = (
-  theme: Theme,
-  variant: ButtonVariant,
-  disabled: boolean
-): string => {
+const getTextColor = (theme: Theme, variant: ButtonVariant, disabled: boolean): string => {
   if (variant === 'outline') {
     return disabled ? theme.colors.textDisabled : theme.colors.primary;
   }

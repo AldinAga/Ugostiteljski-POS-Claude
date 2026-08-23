@@ -7,18 +7,29 @@ import { technicalStatusClass, fleetStatusClass } from '@/lib/status-styles';
 import { cn } from '@/lib/utils';
 
 function StatusBadge({ status, classes }: { status: string; classes?: string }) {
-  return <span className={cn('inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium', classes)}>{status}</span>;
+  return (
+    <span
+      className={cn(
+        'inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium',
+        classes
+      )}
+    >
+      {status}
+    </span>
+  );
 }
 
 export default function LocationsPage() {
   const [search, setSearch] = useState('');
   const { data, isLoading } = useLocations();
 
-  const filtered = data?.data?.filter((l) =>
-    l.displayName.toLowerCase().includes(search.toLowerCase()) ||
-    l.tenantName?.toLowerCase().includes(search.toLowerCase()) ||
-    l.city?.toLowerCase().includes(search.toLowerCase())
-  ) ?? [];
+  const filtered =
+    data?.data?.filter(
+      (l) =>
+        l.displayName.toLowerCase().includes(search.toLowerCase()) ||
+        l.tenantName?.toLowerCase().includes(search.toLowerCase()) ||
+        l.city?.toLowerCase().includes(search.toLowerCase())
+    ) ?? [];
 
   return (
     <div className="space-y-6">
@@ -57,23 +68,36 @@ export default function LocationsPage() {
               <tbody className="divide-y divide-gray-200 dark:divide-gray-700">
                 {filtered.map((l) => (
                   <tr key={l.id} className="hover:bg-gray-50 dark:hover:bg-gray-700/50">
-                    <td className="p-4 font-medium text-gray-900 dark:text-white">{l.displayName}</td>
+                    <td className="p-4 font-medium text-gray-900 dark:text-white">
+                      {l.displayName}
+                    </td>
                     <td className="p-4 text-sm text-gray-600 dark:text-gray-300">{l.tenantName}</td>
                     <td className="p-4 text-sm text-gray-600 dark:text-gray-300">{l.city}</td>
                     <td className="p-4">
-                      <StatusBadge status={l.technicalStatus} classes={technicalStatusClass(l.technicalStatus)} />
+                      <StatusBadge
+                        status={l.technicalStatus}
+                        classes={technicalStatusClass(l.technicalStatus)}
+                      />
                     </td>
                     <td className="p-4">
                       {l.gatewayStatus && (
-                        <StatusBadge status={l.gatewayStatus} classes={fleetStatusClass(l.gatewayStatus)} />
+                        <StatusBadge
+                          status={l.gatewayStatus}
+                          classes={fleetStatusClass(l.gatewayStatus)}
+                        />
                       )}
                     </td>
-                    <td className="p-4 text-sm text-gray-600 dark:text-gray-300">{formatDateTime(l.createdAt)}</td>
+                    <td className="p-4 text-sm text-gray-600 dark:text-gray-300">
+                      {formatDateTime(l.createdAt)}
+                    </td>
                   </tr>
                 ))}
                 {filtered.length === 0 && (
                   <tr>
-                    <td colSpan={6} className="px-4 py-12 text-center text-gray-500 dark:text-gray-400">
+                    <td
+                      colSpan={6}
+                      className="px-4 py-12 text-center text-gray-500 dark:text-gray-400"
+                    >
                       Nema pronađenih lokacija
                     </td>
                   </tr>

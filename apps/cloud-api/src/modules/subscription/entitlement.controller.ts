@@ -1,4 +1,14 @@
-import { Controller, Get, Post, Param, Body, Headers, Req, HttpCode, HttpStatus } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  Post,
+  Param,
+  Body,
+  Headers,
+  Req,
+  HttpCode,
+  HttpStatus,
+} from '@nestjs/common';
 import type { RawBodyRequest } from '@nestjs/common';
 import type { Request } from 'express';
 import { EntitlementService } from './entitlement.service';
@@ -12,11 +22,13 @@ import { SkipAuth } from '../../common/guards/jwt-auth.decorator';
 export class EntitlementController {
   constructor(
     private readonly entitlementService: EntitlementService,
-    private readonly webhookSignature: SubscriptionWebhookSignatureService,
+    private readonly webhookSignature: SubscriptionWebhookSignatureService
   ) {}
 
   @Get('current/:tenantId')
-  @ApiOperation({ summary: 'Get the active signed entitlement snapshot for a tenant (called by Site Gateway)' })
+  @ApiOperation({
+    summary: 'Get the active signed entitlement snapshot for a tenant (called by Site Gateway)',
+  })
   @ApiResponse({ status: 200, description: 'Signed entitlement snapshot' })
   @ApiResponse({ status: 404, description: 'No active entitlement' })
   @SkipAuth()
@@ -78,13 +90,16 @@ export class EntitlementController {
   })
   @ApiResponse({ status: 200, description: 'Webhook received and signature verified' })
   @ApiResponse({ status: 401, description: 'Missing/invalid signature or stale timestamp' })
-  @ApiResponse({ status: 503, description: 'Webhook receiver not configured (SUBSCRIPTION_WEBHOOK_SECRET unset)' })
+  @ApiResponse({
+    status: 503,
+    description: 'Webhook receiver not configured (SUBSCRIPTION_WEBHOOK_SECRET unset)',
+  })
   @SkipAuth()
   async webhook(
     @Req() req: RawBodyRequest<Request>,
     @Headers('x-webhook-signature') signature: string | undefined,
     @Headers('x-webhook-timestamp') timestamp: string | undefined,
-    @Body() _body: Record<string, unknown>,
+    @Body() _body: Record<string, unknown>
   ) {
     // Signature is verified BEFORE any state mutation below (there is none
     // yet — see the TODO). An invalid/missing signature or stale timestamp

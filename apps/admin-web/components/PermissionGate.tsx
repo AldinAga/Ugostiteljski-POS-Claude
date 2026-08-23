@@ -69,10 +69,13 @@ export function PermissionRequired({
     <div role="alert" className="rounded-lg bg-white p-6 shadow dark:bg-gray-800">
       <h2 className="mb-2 text-lg font-semibold text-gray-900 dark:text-white">Nemate pristup</h2>
       <p className="text-sm text-gray-500 dark:text-gray-400">
-        Za ovu stranicu potrebno je ovlaštenje <code>{permission}</code>. Obratite se administratoru.
+        Za ovu stranicu potrebno je ovlaštenje <code>{permission}</code>. Obratite se
+        administratoru.
       </p>
       {permissionsError && (
-        <p className="mt-2 text-sm text-red-600">Ovlaštenja nije bilo moguće učitati: {permissionsError}</p>
+        <p className="mt-2 text-sm text-red-600">
+          Ovlaštenja nije bilo moguće učitati: {permissionsError}
+        </p>
       )}
     </div>
   );

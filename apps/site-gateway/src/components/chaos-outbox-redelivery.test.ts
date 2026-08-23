@@ -64,17 +64,22 @@ function makeDb(): Database.Database {
 function insertOutboxRow(
   db: Database.Database,
   id: string,
-  overrides: Partial<{ aggregateType: string; aggregateId: string; eventType: string; payload: Record<string, unknown> }> = {},
+  overrides: Partial<{
+    aggregateType: string;
+    aggregateId: string;
+    eventType: string;
+    payload: Record<string, unknown>;
+  }> = {}
 ) {
   db.prepare(
     `INSERT INTO outbox (id, aggregate_type, aggregate_id, event_type, payload)
-     VALUES (?, ?, ?, ?, ?)`,
+     VALUES (?, ?, ?, ?, ?)`
   ).run(
     id,
     overrides.aggregateType ?? 'order',
     overrides.aggregateId ?? id,
     overrides.eventType ?? 'order.created.offline',
-    JSON.stringify(overrides.payload ?? { clientOrderId: id }),
+    JSON.stringify(overrides.payload ?? { clientOrderId: id })
   );
 }
 
@@ -136,7 +141,9 @@ describe('CHAOS: outbox drain / redelivery correctness under a real flaky HTTP e
           req.socket.destroy();
           return;
         case '500':
-          res.writeHead(500, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: 'boom' }));
+          res
+            .writeHead(500, { 'Content-Type': 'application/json' })
+            .end(JSON.stringify({ error: 'boom' }));
           return;
         case 'ok':
         default:
@@ -144,7 +151,10 @@ describe('CHAOS: outbox drain / redelivery correctness under a real flaky HTTP e
             appliedCount.set(idempotencyKey, (appliedCount.get(idempotencyKey) ?? 0) + 1);
           }
           res.writeHead(200, { 'Content-Type': 'application/json' }).end(
-            JSON.stringify({ status: alreadyApplied ? 'duplicate' : 'accepted', eventId: idempotencyKey }),
+            JSON.stringify({
+              status: alreadyApplied ? 'duplicate' : 'accepted',
+              eventId: idempotencyKey,
+            })
           );
           return;
       }
@@ -174,7 +184,7 @@ describe('CHAOS: outbox drain / redelivery correctness under a real flaky HTTP e
       db,
       makeLogger(),
       { syncEndpointUrl: baseUrl, retryBaseMs: 1, requestTimeoutMs: 300 },
-      fetch,
+      fetch
     );
 
     // Attempt 1: real timeout (server never responds within requestTimeoutMs).
@@ -184,14 +194,18 @@ describe('CHAOS: outbox drain / redelivery correctness under a real flaky HTTP e
     expect(row.retry_count).toBe(1);
 
     // Attempt 2: real connection reset.
-    db.prepare("UPDATE outbox SET next_attempt_at = datetime('now', '-1 second') WHERE id = ?").run(eventId);
+    db.prepare("UPDATE outbox SET next_attempt_at = datetime('now', '-1 second') WHERE id = ?").run(
+      eventId
+    );
     await worker.pollOnce();
     row = db.prepare('SELECT * FROM outbox WHERE id = ?').get(eventId) as any;
     expect(row.processed_at).toBeNull();
     expect(row.retry_count).toBe(2);
 
     // Attempt 3: real success.
-    db.prepare("UPDATE outbox SET next_attempt_at = datetime('now', '-1 second') WHERE id = ?").run(eventId);
+    db.prepare("UPDATE outbox SET next_attempt_at = datetime('now', '-1 second') WHERE id = ?").run(
+      eventId
+    );
     await worker.pollOnce();
     row = db.prepare('SELECT * FROM outbox WHERE id = ?').get(eventId) as any;
     expect(row.processed_at).not.toBeNull();
@@ -211,22 +225,30 @@ describe('CHAOS: outbox drain / redelivery correctness under a real flaky HTTP e
       db,
       makeLogger(),
       { syncEndpointUrl: baseUrl, retryBaseMs: 1, requestTimeoutMs: 300 },
-      fetch,
+      fetch
     );
 
     await worker.pollOnce(); // 500
-    expect((db.prepare('SELECT * FROM outbox WHERE id = ?').get(eventId) as any).processed_at).toBeNull();
+    expect(
+      (db.prepare('SELECT * FROM outbox WHERE id = ?').get(eventId) as any).processed_at
+    ).toBeNull();
 
-    db.prepare("UPDATE outbox SET next_attempt_at = datetime('now', '-1 second') WHERE id = ?").run(eventId);
+    db.prepare("UPDATE outbox SET next_attempt_at = datetime('now', '-1 second') WHERE id = ?").run(
+      eventId
+    );
     await worker.pollOnce(); // 200
-    expect((db.prepare('SELECT * FROM outbox WHERE id = ?').get(eventId) as any).processed_at).not.toBeNull();
+    expect(
+      (db.prepare('SELECT * FROM outbox WHERE id = ?').get(eventId) as any).processed_at
+    ).not.toBeNull();
 
     expect(appliedCount.get(eventId)).toBe(1);
 
     // Force a redelivery of an already-processed row directly against the fake server (simulates
     // e.g. a manual replay or a race where two Gateway processes briefly overlapped) -- the fake
     // server's own dedup logic (mirroring cloud-api's) must still not double-apply.
-    db.prepare('UPDATE outbox SET processed_at = NULL, next_attempt_at = NULL WHERE id = ?').run(eventId);
+    db.prepare('UPDATE outbox SET processed_at = NULL, next_attempt_at = NULL WHERE id = ?').run(
+      eventId
+    );
     await worker.pollOnce();
     expect(appliedCount.get(eventId)).toBe(1); // still exactly one real effect
     expect(requestCount.get(eventId)).toBe(3); // three real requests total, one real effect
@@ -244,21 +266,31 @@ describe('CHAOS: outbox drain / redelivery correctness under a real flaky HTTP e
       db,
       makeLogger(),
       { syncEndpointUrl: baseUrl, retryBaseMs: 1, requestTimeoutMs: 300 },
-      fetch,
+      fetch
     );
 
     await worker.pollOnce(); // A: reset, B: 500 -- both still pending
     for (const id of [eventA, eventB]) {
-      db.prepare("UPDATE outbox SET next_attempt_at = datetime('now', '-1 second') WHERE id = ?").run(id);
+      db.prepare(
+        "UPDATE outbox SET next_attempt_at = datetime('now', '-1 second') WHERE id = ?"
+      ).run(id);
     }
 
     await worker.pollOnce(); // A: ok (delivered), B: 500 -- still pending
-    expect((db.prepare('SELECT * FROM outbox WHERE id = ?').get(eventA) as any).processed_at).not.toBeNull();
-    expect((db.prepare('SELECT * FROM outbox WHERE id = ?').get(eventB) as any).processed_at).toBeNull();
+    expect(
+      (db.prepare('SELECT * FROM outbox WHERE id = ?').get(eventA) as any).processed_at
+    ).not.toBeNull();
+    expect(
+      (db.prepare('SELECT * FROM outbox WHERE id = ?').get(eventB) as any).processed_at
+    ).toBeNull();
 
-    db.prepare("UPDATE outbox SET next_attempt_at = datetime('now', '-1 second') WHERE id = ?").run(eventB);
+    db.prepare("UPDATE outbox SET next_attempt_at = datetime('now', '-1 second') WHERE id = ?").run(
+      eventB
+    );
     await worker.pollOnce(); // B: ok
-    expect((db.prepare('SELECT * FROM outbox WHERE id = ?').get(eventB) as any).processed_at).not.toBeNull();
+    expect(
+      (db.prepare('SELECT * FROM outbox WHERE id = ?').get(eventB) as any).processed_at
+    ).not.toBeNull();
 
     expect(appliedCount.get(eventA)).toBe(1);
     expect(appliedCount.get(eventB)).toBe(1);

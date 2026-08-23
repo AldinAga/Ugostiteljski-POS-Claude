@@ -22,10 +22,16 @@ describe('CentralModuleService', () => {
           onConflictDoUpdate: () => ({
             returning: async () => {
               const existingIdx = tenantModuleSettingsRows.findIndex(
-                (r) => r.tenantId === values.tenantId && r.moduleKey === values.moduleKey && r.setByActorType === values.setByActorType,
+                (r) =>
+                  r.tenantId === values.tenantId &&
+                  r.moduleKey === values.moduleKey &&
+                  r.setByActorType === values.setByActorType
               );
               if (existingIdx >= 0) {
-                tenantModuleSettingsRows[existingIdx] = { ...tenantModuleSettingsRows[existingIdx], ...values };
+                tenantModuleSettingsRows[existingIdx] = {
+                  ...tenantModuleSettingsRows[existingIdx],
+                  ...values,
+                };
                 return [tenantModuleSettingsRows[existingIdx]];
               }
               tenantModuleSettingsRows.push(values);
@@ -65,7 +71,9 @@ describe('CentralModuleService', () => {
   describe('getTenantModuleOverrides', () => {
     it('throws NotFoundException when the tenant has no active entitlement snapshot', async () => {
       entitlementService.getActiveSnapshotForTenant.mockResolvedValueOnce(null);
-      await expect(service.getTenantModuleOverrides('tenant-1')).rejects.toBeInstanceOf(NotFoundException);
+      await expect(service.getTenantModuleOverrides('tenant-1')).rejects.toBeInstanceOf(
+        NotFoundException
+      );
     });
 
     it('maps the snapshot module_entitlements against the full catalog; tenantOverride/reason are null when no central override row exists', async () => {
@@ -221,17 +229,20 @@ describe('CentralModuleService', () => {
       'rejects the unknown module key %p with a BadRequestException and writes no row',
       async (moduleKey) => {
         await expect(
-          service.setCentralOverride('tenant-1', moduleKey, { enabled: false, setBy: 'central-admin-9' }),
+          service.setCentralOverride('tenant-1', moduleKey, {
+            enabled: false,
+            setBy: 'central-admin-9',
+          })
         ).rejects.toBeInstanceOf(BadRequestException);
 
         expect(tenantModuleSettingsRows).toHaveLength(0);
-      },
+      }
     );
 
     it('accepts every real key in the module registry', async () => {
       for (const key of Object.keys(ALL_MODULES)) {
         await expect(
-          service.setCentralOverride('tenant-1', key, { enabled: true, setBy: 'central-admin-9' }),
+          service.setCentralOverride('tenant-1', key, { enabled: true, setBy: 'central-admin-9' })
         ).resolves.toBeDefined();
       }
       expect(tenantModuleSettingsRows).toHaveLength(Object.keys(ALL_MODULES).length);

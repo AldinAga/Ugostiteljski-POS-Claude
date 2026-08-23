@@ -20,7 +20,9 @@ describe('SubscriptionWebhookSignatureService', () => {
       const nowSeconds = String(Math.floor(Date.now() / 1000));
       const signature = sign('irrelevant-because-unconfigured', nowSeconds, BODY);
 
-      expect(() => service.verify(Buffer.from(BODY), signature, nowSeconds)).toThrow(ServiceUnavailableException);
+      expect(() => service.verify(Buffer.from(BODY), signature, nowSeconds)).toThrow(
+        ServiceUnavailableException
+      );
       expect(service.isConfigured()).toBe(false);
     });
   });
@@ -29,7 +31,9 @@ describe('SubscriptionWebhookSignatureService', () => {
     let service: SubscriptionWebhookSignatureService;
 
     beforeEach(() => {
-      service = new SubscriptionWebhookSignatureService(fakeConfigService({ secret: SECRET, toleranceSeconds: 300 }));
+      service = new SubscriptionWebhookSignatureService(
+        fakeConfigService({ secret: SECRET, toleranceSeconds: 300 })
+      );
     });
 
     it('accepts a valid signature computed over the exact raw body and timestamp', () => {
@@ -43,47 +47,64 @@ describe('SubscriptionWebhookSignatureService', () => {
       const nowSeconds = String(Math.floor(Date.now() / 1000));
       const signature = sign('wrong-secret', nowSeconds, BODY);
 
-      expect(() => service.verify(Buffer.from(BODY), signature, nowSeconds)).toThrow(UnauthorizedException);
+      expect(() => service.verify(Buffer.from(BODY), signature, nowSeconds)).toThrow(
+        UnauthorizedException
+      );
     });
 
     it('rejects a signature computed over a tampered body (payload was mutated in transit)', () => {
       const nowSeconds = String(Math.floor(Date.now() / 1000));
       const signature = sign(SECRET, nowSeconds, BODY);
-      const tamperedBody = JSON.stringify({ event: 'subscription.updated', tenantId: 'tenant-EVIL' });
+      const tamperedBody = JSON.stringify({
+        event: 'subscription.updated',
+        tenantId: 'tenant-EVIL',
+      });
 
-      expect(() => service.verify(Buffer.from(tamperedBody), signature, nowSeconds)).toThrow(UnauthorizedException);
+      expect(() => service.verify(Buffer.from(tamperedBody), signature, nowSeconds)).toThrow(
+        UnauthorizedException
+      );
     });
 
     it('rejects a request with no signature header at all', () => {
       const nowSeconds = String(Math.floor(Date.now() / 1000));
 
-      expect(() => service.verify(Buffer.from(BODY), undefined, nowSeconds)).toThrow(UnauthorizedException);
+      expect(() => service.verify(Buffer.from(BODY), undefined, nowSeconds)).toThrow(
+        UnauthorizedException
+      );
     });
 
     it('rejects a request with no timestamp header at all', () => {
       const signature = sign(SECRET, '1234567890', BODY);
 
-      expect(() => service.verify(Buffer.from(BODY), signature, undefined)).toThrow(UnauthorizedException);
+      expect(() => service.verify(Buffer.from(BODY), signature, undefined)).toThrow(
+        UnauthorizedException
+      );
     });
 
     it('rejects a non-numeric timestamp header', () => {
       const signature = sign(SECRET, 'not-a-number', BODY);
 
-      expect(() => service.verify(Buffer.from(BODY), signature, 'not-a-number')).toThrow(UnauthorizedException);
+      expect(() => service.verify(Buffer.from(BODY), signature, 'not-a-number')).toThrow(
+        UnauthorizedException
+      );
     });
 
     it('rejects a stale timestamp outside the tolerance window (replay of an old, otherwise-valid signature)', () => {
       const staleTimestamp = String(Math.floor(Date.now() / 1000) - 3600); // 1 hour old, tolerance is 300s
       const signature = sign(SECRET, staleTimestamp, BODY);
 
-      expect(() => service.verify(Buffer.from(BODY), signature, staleTimestamp)).toThrow(UnauthorizedException);
+      expect(() => service.verify(Buffer.from(BODY), signature, staleTimestamp)).toThrow(
+        UnauthorizedException
+      );
     });
 
     it('rejects a timestamp too far in the future (clock-skew abuse), not just too old', () => {
       const futureTimestamp = String(Math.floor(Date.now() / 1000) + 3600);
       const signature = sign(SECRET, futureTimestamp, BODY);
 
-      expect(() => service.verify(Buffer.from(BODY), signature, futureTimestamp)).toThrow(UnauthorizedException);
+      expect(() => service.verify(Buffer.from(BODY), signature, futureTimestamp)).toThrow(
+        UnauthorizedException
+      );
     });
 
     it('accepts a timestamp right at the edge of the tolerance window', () => {

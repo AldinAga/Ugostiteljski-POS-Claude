@@ -37,15 +37,15 @@ docker compose -f monitoring/docker-compose.monitoring.yml up -d
 
 ## Ports (default)
 
-| Service        | Port |
-| -------------- | ---- |
-| PostgreSQL     | 5432 |
-| Redis          | 6379 |
-| Adminer        | 8080 |
-| Redis Insight  | 5540 |
-| Prometheus     | 9090 |
-| Grafana        | 3002 |
-| MinIO (if used)| 9000 |
+| Service         | Port |
+| --------------- | ---- |
+| PostgreSQL      | 5432 |
+| Redis           | 6379 |
+| Adminer         | 8080 |
+| Redis Insight   | 5540 |
+| Prometheus      | 9090 |
+| Grafana         | 3002 |
+| MinIO (if used) | 9000 |
 
 ## Operati
 

@@ -50,16 +50,16 @@ describe('buildListQuery', () => {
   it('clamps out-of-range values instead of putting a 400-triggering value on the wire', () => {
     expect(buildListQuery({ page: 0, pageSize: 5_000 })).toBe(`?page=1&pageSize=${MAX_PAGE_SIZE}`);
     expect(buildListQuery({ page: Number.NaN, pageSize: Number.NaN })).toBe(
-      `?page=1&pageSize=${DEFAULT_PAGE_SIZE}`,
+      `?page=1&pageSize=${DEFAULT_PAGE_SIZE}`
     );
   });
 
   it('appends extra filters and drops empty ones', () => {
     expect(buildListQuery({ page: 2, pageSize: 25 }, { q: 'kafi ć' })).toBe(
-      '?page=2&pageSize=25&q=kafi+%C4%87',
+      '?page=2&pageSize=25&q=kafi+%C4%87'
     );
     expect(buildListQuery({ page: 1, pageSize: 25 }, { tenantId: undefined, q: '' })).toBe(
-      '?page=1&pageSize=25',
+      '?page=1&pageSize=25'
     );
   });
 });

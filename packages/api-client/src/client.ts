@@ -119,7 +119,10 @@ export function createApiClient(input: ApiClientConfig): ApiClient {
     if (!tokens) return { accessToken: '', refreshToken: '' };
 
     // If the access token is still valid, use it as-is.
-    if (tokens.accessTokenExpiresAt && new Date(tokens.accessTokenExpiresAt).getTime() > Date.now() + 5000) {
+    if (
+      tokens.accessTokenExpiresAt &&
+      new Date(tokens.accessTokenExpiresAt).getTime() > Date.now() + 5000
+    ) {
       return tokens;
     }
 
@@ -217,12 +220,19 @@ export function createApiClient(input: ApiClientConfig): ApiClient {
   }
 
   /** Parse the error body from a non-OK response. */
-  async function errorFromResponse(response: Response, request: ResolvedRequest): Promise<ApiClientError> {
+  async function errorFromResponse(
+    response: Response,
+    request: ResolvedRequest
+  ): Promise<ApiClientError> {
     let code: string | undefined;
     let message: string | undefined;
     let details: unknown;
     try {
-      const body = (await response.json()) as { code?: string; message?: string; details?: unknown };
+      const body = (await response.json()) as {
+        code?: string;
+        message?: string;
+        details?: unknown;
+      };
       code = body.code;
       message = body.message;
       details = body.details;
@@ -230,7 +240,12 @@ export function createApiClient(input: ApiClientConfig): ApiClient {
       // Ignore non-JSON error bodies.
     }
 
-    const opts = { statusCode: response.status, code, details, correlationId: request.correlationId };
+    const opts = {
+      statusCode: response.status,
+      code,
+      details,
+      correlationId: request.correlationId,
+    };
     switch (response.status) {
       case 401:
         return new UnauthorizedError(message ?? 'Unauthorized', request.correlationId);
@@ -268,8 +283,7 @@ export function createApiClient(input: ApiClientConfig): ApiClient {
           response = await rawFetch(request);
         }
       } catch (err) {
-        const refreshError =
-          err instanceof Error ? err : new Error('Unknown token refresh error');
+        const refreshError = err instanceof Error ? err : new Error('Unknown token refresh error');
         if (cfg.onTokenRefreshFailed) {
           cfg.onTokenRefreshFailed(refreshError);
         }

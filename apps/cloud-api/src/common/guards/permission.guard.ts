@@ -1,4 +1,10 @@
-import { Injectable, CanActivate, ExecutionContext, ForbiddenException, Inject } from '@nestjs/common';
+import {
+  Injectable,
+  CanActivate,
+  ExecutionContext,
+  ForbiddenException,
+  Inject,
+} from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { RbacService } from '../../modules/auth/rbac.service';
 import { PERMISSION_KEY } from './permissions.decorator';
@@ -16,7 +22,7 @@ import { PERMISSION_KEY } from './permissions.decorator';
 export class PermissionGuard implements CanActivate {
   constructor(
     private readonly reflector: Reflector,
-    @Inject(RbacService) private readonly rbacService: RbacService,
+    @Inject(RbacService) private readonly rbacService: RbacService
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
@@ -35,7 +41,9 @@ export class PermissionGuard implements CanActivate {
     const employeeId = request.employeeId ?? request.employee?.id;
 
     if (!tenantId || !employeeId) {
-      throw new ForbiddenException('Authentication and tenant context required for permission check');
+      throw new ForbiddenException(
+        'Authentication and tenant context required for permission check'
+      );
     }
 
     const allowed = await this.rbacService.canAccess(tenantId, employeeId, requiredPermission);

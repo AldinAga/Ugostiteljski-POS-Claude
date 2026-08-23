@@ -21,6 +21,10 @@ export class CentralDeviceController {
 
   @Get()
   async list(@Query() query: ListCentralDevicesDto) {
-    return this.deviceService.list({ tenantId: query.tenantId, page: query.page, pageSize: query.pageSize });
+    return this.deviceService.list({
+      tenantId: query.tenantId,
+      page: query.page,
+      pageSize: query.pageSize,
+    });
   }
 }

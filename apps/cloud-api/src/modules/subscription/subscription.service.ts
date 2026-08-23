@@ -14,10 +14,17 @@ export class SubscriptionService {
     // tests that don't care about notifications; Nest DI always supplies the
     // real singleton via SubscriptionModule's NotificationsModule import.
     // Every call site guards with `this.notifications?.`.
-    private readonly notifications?: NotificationsService,
+    private readonly notifications?: NotificationsService
   ) {}
 
-  async create(data: { tenantId: string; planId: string; status?: string; currentPeriodStart?: Date; currentPeriodEnd?: Date; trialEnd?: Date }) {
+  async create(data: {
+    tenantId: string;
+    planId: string;
+    status?: string;
+    currentPeriodStart?: Date;
+    currentPeriodEnd?: Date;
+    trialEnd?: Date;
+  }) {
     const [subscription] = await this.db
       .insert(schema.subscriptions)
       .values({
@@ -37,7 +44,11 @@ export class SubscriptionService {
   }
 
   async findById(id: string) {
-    const [subscription] = await this.db.select().from(schema.subscriptions).where(eq(schema.subscriptions.id, id)).limit(1);
+    const [subscription] = await this.db
+      .select()
+      .from(schema.subscriptions)
+      .where(eq(schema.subscriptions.id, id))
+      .limit(1);
     return subscription;
   }
 
@@ -122,8 +133,8 @@ export class SubscriptionService {
       .where(
         and(
           eq(schema.subscriptions.status, 'active' as any),
-          lte(schema.subscriptions.currentPeriodEnd, new Date()),
-        ),
+          lte(schema.subscriptions.currentPeriodEnd, new Date())
+        )
       );
 
     for (const sub of expired) {
@@ -163,7 +174,7 @@ export class SubscriptionService {
     tenantId: string,
     previousStatus: string | undefined,
     newStatus: string,
-    extraPayload: Record<string, unknown> = {},
+    extraPayload: Record<string, unknown> = {}
   ) {
     const wasSuspended = previousStatus === 'suspended';
     const isSuspended = newStatus === 'suspended';

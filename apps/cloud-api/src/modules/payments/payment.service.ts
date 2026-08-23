@@ -1,4 +1,10 @@
-import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
 import { Inject } from '@nestjs/common';
 import * as schema from '../../database/schema';
 import { and, count, desc, eq, sql } from 'drizzle-orm';
@@ -17,7 +23,7 @@ export class PaymentService {
     // that don't care about notifications; Nest DI always supplies the real
     // singleton via PaymentsModule's NotificationsModule import. The single
     // call site guards with `this.notifications?.`.
-    private readonly notifications?: NotificationsService,
+    private readonly notifications?: NotificationsService
   ) {}
 
   async createMethod(data: {
@@ -33,26 +39,34 @@ export class PaymentService {
     const existing = await this.db
       .select()
       .from(schema.paymentMethods)
-      .where(and(eq(schema.paymentMethods.tenantId, data.tenantId), eq(schema.paymentMethods.code, data.code)))
+      .where(
+        and(
+          eq(schema.paymentMethods.tenantId, data.tenantId),
+          eq(schema.paymentMethods.code, data.code)
+        )
+      )
       .limit(1);
     if (existing.length) {
       throw new BadRequestException(`Način plaćanja sa kodom '${data.code}' već postoji`);
     }
 
     const now = new Date();
-    const [method] = await this.db.insert(schema.paymentMethods).values({
-      id: crypto.randomUUID(),
-      tenantId: data.tenantId,
-      code: data.code,
-      name: data.name,
-      type: (data.type ?? 'cash') as any,
-      isActive: true,
-      requiresReference: data.requiresReference ?? false,
-      displayOrder: data.displayOrder ?? 0,
-      settings: data.settings ?? {},
-      createdAt: now,
-      updatedAt: now,
-    }).returning();
+    const [method] = await this.db
+      .insert(schema.paymentMethods)
+      .values({
+        id: crypto.randomUUID(),
+        tenantId: data.tenantId,
+        code: data.code,
+        name: data.name,
+        type: (data.type ?? 'cash') as any,
+        isActive: true,
+        requiresReference: data.requiresReference ?? false,
+        displayOrder: data.displayOrder ?? 0,
+        settings: data.settings ?? {},
+        createdAt: now,
+        updatedAt: now,
+      })
+      .returning();
     return method;
   }
 
@@ -60,7 +74,11 @@ export class PaymentService {
     const where = activeOnly
       ? and(eq(schema.paymentMethods.tenantId, tenantId), eq(schema.paymentMethods.isActive, true))
       : eq(schema.paymentMethods.tenantId, tenantId);
-    return this.db.select().from(schema.paymentMethods).where(where).orderBy(schema.paymentMethods.displayOrder);
+    return this.db
+      .select()
+      .from(schema.paymentMethods)
+      .where(where)
+      .orderBy(schema.paymentMethods.displayOrder);
   }
 
   async capturePayment(data: {
@@ -87,7 +105,11 @@ export class PaymentService {
     allocations?: Array<{ orderItemId?: string; amountMinor: number }>;
   }) {
     if (data.id) {
-      const [existing] = await this.db.select().from(schema.payments).where(eq(schema.payments.id, data.id)).limit(1);
+      const [existing] = await this.db
+        .select()
+        .from(schema.payments)
+        .where(eq(schema.payments.id, data.id))
+        .limit(1);
       if (existing) {
         // Idempotency short-circuit: a redelivered/retried capture with the same
         // client id must resolve to exactly one payment — but ONLY if that
@@ -98,12 +120,15 @@ export class PaymentService {
         // idempotency path. A same-id collision against a different tenant/order
         // is a real conflict, not a safe no-op.
         if (existing.tenantId !== data.tenantId || existing.orderId !== data.orderId) {
-          throw new ConflictException('Plaćanje sa ovim ID-jem već postoji za drugog tenanta ili drugu narudžbu');
+          throw new ConflictException(
+            'Plaćanje sa ovim ID-jem već postoji za drugog tenanta ili drugu narudžbu'
+          );
         }
         return this.findPayment(existing.id, data.tenantId);
       }
     }
-    if (data.amountMinor <= 0) throw new BadRequestException('Iznos plaćanja mora biti veći od nule');
+    if (data.amountMinor <= 0)
+      throw new BadRequestException('Iznos plaćanja mora biti veći od nule');
     // Reference integrity: lokacija mora da pripada tenantu (sprečava kreiranje
     // plaćanja za lokaciju drugog tenanta).
     await this.assertLocationBelongsToTenant(this.db, data.locationId, data.tenantId);
@@ -111,34 +136,39 @@ export class PaymentService {
     const now = new Date();
 
     const paymentId = await this.db.transaction(async (tx: any) => {
-      const [payment] = await tx.insert(schema.payments).values({
-        id: data.id ?? crypto.randomUUID(),
-        tenantId: data.tenantId,
-        locationId: data.locationId,
-        orderId: data.orderId,
-        paymentMethodId: data.paymentMethodId,
-        methodType: (data.methodType ?? 'cash') as any,
-        status: 'captured',
-        amountMinor: data.amountMinor,
-        tipMinor: data.tipMinor ?? 0,
-        currency: data.currency ?? order.currency ?? 'RSD',
-        reference: data.reference,
-        employeeId: data.employeeId,
-        cashSessionId: data.cashSessionId,
-        capturedAt: now,
-        createdAt: now,
-        updatedAt: now,
-      }).returning();
+      const [payment] = await tx
+        .insert(schema.payments)
+        .values({
+          id: data.id ?? crypto.randomUUID(),
+          tenantId: data.tenantId,
+          locationId: data.locationId,
+          orderId: data.orderId,
+          paymentMethodId: data.paymentMethodId,
+          methodType: (data.methodType ?? 'cash') as any,
+          status: 'captured',
+          amountMinor: data.amountMinor,
+          tipMinor: data.tipMinor ?? 0,
+          currency: data.currency ?? order.currency ?? 'RSD',
+          reference: data.reference,
+          employeeId: data.employeeId,
+          cashSessionId: data.cashSessionId,
+          capturedAt: now,
+          createdAt: now,
+          updatedAt: now,
+        })
+        .returning();
 
       if (data.allocations?.length) {
-        await tx.insert(schema.paymentAllocations).values(data.allocations.map((allocation) => ({
-          id: crypto.randomUUID(),
-          paymentId: payment.id,
-          orderId: data.orderId,
-          orderItemId: allocation.orderItemId,
-          amountMinor: allocation.amountMinor,
-          createdAt: now,
-        })));
+        await tx.insert(schema.paymentAllocations).values(
+          data.allocations.map((allocation) => ({
+            id: crypto.randomUUID(),
+            paymentId: payment.id,
+            orderId: data.orderId,
+            orderItemId: allocation.orderItemId,
+            amountMinor: allocation.amountMinor,
+            createdAt: now,
+          }))
+        );
       } else {
         await tx.insert(schema.paymentAllocations).values({
           id: crypto.randomUUID(),
@@ -150,14 +180,17 @@ export class PaymentService {
       }
 
       if (data.cashSessionId && (data.methodType ?? 'cash') === 'cash') {
-        await this.createCashMovement({
-          cashSessionId: data.cashSessionId,
-          type: 'sale',
-          amountMinor: data.amountMinor,
-          paymentId: payment.id,
-          employeeId: data.employeeId,
-          note: 'Gotovinska uplata za narudžbu',
-        }, tx);
+        await this.createCashMovement(
+          {
+            cashSessionId: data.cashSessionId,
+            type: 'sale',
+            amountMinor: data.amountMinor,
+            paymentId: payment.id,
+            employeeId: data.employeeId,
+            note: 'Gotovinska uplata za narudžbu',
+          },
+          tx
+        );
       }
 
       await this.applyPaidToOrder(data.orderId, data.amountMinor, data.tipMinor ?? 0, tx);
@@ -178,22 +211,35 @@ export class PaymentService {
   async findPayment(id: string, tenantId?: string) {
     const predicates = [eq(schema.payments.id, id)];
     if (tenantId) predicates.push(eq(schema.payments.tenantId, tenantId));
-    const [payment] = await this.db.select().from(schema.payments).where(and(...predicates)).limit(1);
+    const [payment] = await this.db
+      .select()
+      .from(schema.payments)
+      .where(and(...predicates))
+      .limit(1);
     if (!payment) throw new NotFoundException('Plaćanje nije pronađeno');
-    const allocations = await this.db.select().from(schema.paymentAllocations).where(eq(schema.paymentAllocations.paymentId, id));
+    const allocations = await this.db
+      .select()
+      .from(schema.paymentAllocations)
+      .where(eq(schema.paymentAllocations.paymentId, id));
     return { ...payment, allocations };
   }
 
-  async listPayments(
-    filters: { locationId: string; orderId?: string; status?: string; page?: number; pageSize?: number },
-  ) {
+  async listPayments(filters: {
+    locationId: string;
+    orderId?: string;
+    status?: string;
+    page?: number;
+    pageSize?: number;
+  }) {
     const predicates = [eq(schema.payments.locationId, filters.locationId)];
     if (filters.orderId) predicates.push(eq(schema.payments.orderId, filters.orderId));
     if (filters.status) predicates.push(eq(schema.payments.status, filters.status as any));
 
     const page = this.clampPage(filters.page);
     const pageSize = this.clampPageSize(filters.pageSize);
-    return this.db.select().from(schema.payments)
+    return this.db
+      .select()
+      .from(schema.payments)
       .where(and(...predicates))
       .orderBy(desc(schema.payments.createdAt))
       .limit(pageSize)
@@ -204,7 +250,10 @@ export class PaymentService {
     const predicates = [eq(schema.payments.locationId, filters.locationId)];
     if (filters.orderId) predicates.push(eq(schema.payments.orderId, filters.orderId));
     if (filters.status) predicates.push(eq(schema.payments.status, filters.status as any));
-    const [row] = await this.db.select({ value: count() }).from(schema.payments).where(and(...predicates));
+    const [row] = await this.db
+      .select({ value: count() })
+      .from(schema.payments)
+      .where(and(...predicates));
     return Number(row?.value ?? 0);
   }
 
@@ -224,41 +273,55 @@ export class PaymentService {
       // se `openCashSession` poziva direktno iz servisa sa netačnim podacima).
       await this.assertLocationBelongsToTenant(tx, data.locationId, data.tenantId);
 
-      const [session] = await tx.insert(schema.cashSessions).values({
-        id: crypto.randomUUID(),
-        tenantId: data.tenantId,
-        locationId: data.locationId,
-        employeeId: data.employeeId,
-        status: 'open',
-        openingFloatMinor: data.openingFloatMinor ?? 0,
-        currency: data.currency ?? 'RSD',
-        openedAt: now,
-        note: data.note,
-        createdAt: now,
-        updatedAt: now,
-      }).returning();
+      const [session] = await tx
+        .insert(schema.cashSessions)
+        .values({
+          id: crypto.randomUUID(),
+          tenantId: data.tenantId,
+          locationId: data.locationId,
+          employeeId: data.employeeId,
+          status: 'open',
+          openingFloatMinor: data.openingFloatMinor ?? 0,
+          currency: data.currency ?? 'RSD',
+          openedAt: now,
+          note: data.note,
+          createdAt: now,
+          updatedAt: now,
+        })
+        .returning();
 
       if ((data.openingFloatMinor ?? 0) > 0) {
-        await this.createCashMovement({
-          cashSessionId: session.id,
-          type: 'open_float',
-          amountMinor: data.openingFloatMinor ?? 0,
-          employeeId: data.employeeId,
-          note: 'Početno stanje kase',
-          tenantId: data.tenantId,
-        }, tx);
+        await this.createCashMovement(
+          {
+            cashSessionId: session.id,
+            type: 'open_float',
+            amountMinor: data.openingFloatMinor ?? 0,
+            employeeId: data.employeeId,
+            note: 'Početno stanje kase',
+            tenantId: data.tenantId,
+          },
+          tx
+        );
       }
       return session;
     });
   }
 
-  async listCashSessions(filters: { locationId: string; tenantId?: string; status?: string; page?: number; pageSize?: number }) {
+  async listCashSessions(filters: {
+    locationId: string;
+    tenantId?: string;
+    status?: string;
+    page?: number;
+    pageSize?: number;
+  }) {
     const predicates = [eq(schema.cashSessions.locationId, filters.locationId)];
     if (filters.tenantId) predicates.push(eq(schema.cashSessions.tenantId, filters.tenantId));
     if (filters.status) predicates.push(eq(schema.cashSessions.status, filters.status as any));
     const p = this.clampPage(filters.page);
     const size = this.clampPageSize(filters.pageSize);
-    return this.db.select().from(schema.cashSessions)
+    return this.db
+      .select()
+      .from(schema.cashSessions)
       .where(and(...predicates))
       .orderBy(desc(schema.cashSessions.openedAt))
       .limit(size)
@@ -269,11 +332,18 @@ export class PaymentService {
     const predicates = [eq(schema.cashSessions.locationId, filters.locationId)];
     if (filters.tenantId) predicates.push(eq(schema.cashSessions.tenantId, filters.tenantId));
     if (filters.status) predicates.push(eq(schema.cashSessions.status, filters.status as any));
-    const [row] = await this.db.select({ value: count() }).from(schema.cashSessions).where(and(...predicates));
+    const [row] = await this.db
+      .select({ value: count() })
+      .from(schema.cashSessions)
+      .where(and(...predicates));
     return Number(row?.value ?? 0);
   }
 
-  async closeCashSession(id: string, data: { closingCountMinor: number; employeeId?: string; note?: string }, tenantId?: string) {
+  async closeCashSession(
+    id: string,
+    data: { closingCountMinor: number; employeeId?: string; note?: string },
+    tenantId?: string
+  ) {
     const session = await this.ensureCashSession(id, this.db, tenantId);
     if (session.status !== 'open') throw new BadRequestException('Kasa nije otvorena');
 
@@ -290,17 +360,26 @@ export class PaymentService {
       tenantId,
     });
 
-    const [closed] = await this.db.update(schema.cashSessions).set({
-      status: 'closed',
-      closingCountMinor: data.closingCountMinor,
-      expectedCashMinor,
-      varianceMinor,
-      closedAt: now,
-      note: data.note ?? session.note,
-      updatedAt: now,
-    }).where(eq(schema.cashSessions.id, id)).returning();
+    const [closed] = await this.db
+      .update(schema.cashSessions)
+      .set({
+        status: 'closed',
+        closingCountMinor: data.closingCountMinor,
+        expectedCashMinor,
+        varianceMinor,
+        closedAt: now,
+        note: data.note ?? session.note,
+        updatedAt: now,
+      })
+      .where(eq(schema.cashSessions.id, id))
+      .returning();
 
-    await this.raiseCashDifferenceEvent(closed ?? session, varianceMinor, expectedCashMinor, data.closingCountMinor);
+    await this.raiseCashDifferenceEvent(
+      closed ?? session,
+      varianceMinor,
+      expectedCashMinor,
+      data.closingCountMinor
+    );
 
     return closed;
   }
@@ -340,7 +419,7 @@ export class PaymentService {
     session: { id: string; tenantId?: string | null; locationId?: string | null },
     varianceMinor: number,
     expectedCashMinor: number,
-    closingCountMinor: number,
+    closingCountMinor: number
   ) {
     if (!this.notifications) return;
     if (varianceMinor === 0) return;
@@ -363,48 +442,65 @@ export class PaymentService {
         },
       });
     } catch (err: any) {
-      this.logger.warn(`Failed to raise cash.difference_above_limit for session ${session.id}: ${err?.message}`);
+      this.logger.warn(
+        `Failed to raise cash.difference_above_limit for session ${session.id}: ${err?.message}`
+      );
     }
   }
 
   async reconcileCashSession(id: string, tenantId?: string) {
     const session = await this.ensureCashSession(id, this.db, tenantId);
-    if (session.status !== 'closed') throw new BadRequestException('Kasa mora biti zatvorena pre usaglašavanja');
-    const [reconciled] = await this.db.update(schema.cashSessions)
+    if (session.status !== 'closed')
+      throw new BadRequestException('Kasa mora biti zatvorena pre usaglašavanja');
+    const [reconciled] = await this.db
+      .update(schema.cashSessions)
       .set({ status: 'reconciled', updatedAt: new Date() })
       .where(eq(schema.cashSessions.id, id))
       .returning();
     return reconciled;
   }
 
-  async createCashMovement(data: {
-    cashSessionId: string;
-    type: string;
-    amountMinor: number;
-    paymentId?: string;
-    employeeId?: string;
-    note?: string;
-    tenantId?: string;
-  }, db: any = this.db) {
+  async createCashMovement(
+    data: {
+      cashSessionId: string;
+      type: string;
+      amountMinor: number;
+      paymentId?: string;
+      employeeId?: string;
+      note?: string;
+      tenantId?: string;
+    },
+    db: any = this.db
+  ) {
     await this.ensureCashSession(data.cashSessionId, db, data.tenantId);
-    const [movement] = await db.insert(schema.cashMovements).values({
-      id: crypto.randomUUID(),
-      cashSessionId: data.cashSessionId,
-      type: data.type as any,
-      amountMinor: data.amountMinor,
-      paymentId: data.paymentId,
-      employeeId: data.employeeId,
-      note: data.note,
-      createdAt: new Date(),
-    }).returning();
+    const [movement] = await db
+      .insert(schema.cashMovements)
+      .values({
+        id: crypto.randomUUID(),
+        cashSessionId: data.cashSessionId,
+        type: data.type as any,
+        amountMinor: data.amountMinor,
+        paymentId: data.paymentId,
+        employeeId: data.employeeId,
+        note: data.note,
+        createdAt: new Date(),
+      })
+      .returning();
     return movement;
   }
 
-  async listCashMovements(cashSessionId: string, page?: number, pageSize?: number, tenantId?: string) {
+  async listCashMovements(
+    cashSessionId: string,
+    page?: number,
+    pageSize?: number,
+    tenantId?: string
+  ) {
     await this.ensureCashSession(cashSessionId, this.db, tenantId);
     const p = this.clampPage(page);
     const size = this.clampPageSize(pageSize);
-    return this.db.select().from(schema.cashMovements)
+    return this.db
+      .select()
+      .from(schema.cashMovements)
       .where(eq(schema.cashMovements.cashSessionId, cashSessionId))
       .orderBy(desc(schema.cashMovements.createdAt))
       .limit(size)
@@ -413,7 +509,8 @@ export class PaymentService {
 
   async countCashMovements(cashSessionId: string, tenantId?: string) {
     await this.ensureCashSession(cashSessionId, this.db, tenantId);
-    const [row] = await this.db.select({ value: count() })
+    const [row] = await this.db
+      .select({ value: count() })
       .from(schema.cashMovements)
       .where(eq(schema.cashMovements.cashSessionId, cashSessionId));
     return Number(row?.value ?? 0);
@@ -443,10 +540,16 @@ export class PaymentService {
     if (!data.orderId && !data.orderItemId) {
       throw new BadRequestException('Popust mora biti vezan za narudžbu ili stavku');
     }
-    if (data.amountMinor !== undefined && (!Number.isInteger(data.amountMinor) || data.amountMinor < 0)) {
+    if (
+      data.amountMinor !== undefined &&
+      (!Number.isInteger(data.amountMinor) || data.amountMinor < 0)
+    ) {
       throw new BadRequestException('Fiksni popust mora biti nenegativan ceo broj');
     }
-    if (data.percentBps !== undefined && (!Number.isInteger(data.percentBps) || data.percentBps < 0 || data.percentBps > 10_000)) {
+    if (
+      data.percentBps !== undefined &&
+      (!Number.isInteger(data.percentBps) || data.percentBps < 0 || data.percentBps > 10_000)
+    ) {
       throw new BadRequestException('Procentualni popust mora biti između 0 i 10000 bps');
     }
 
@@ -464,20 +567,23 @@ export class PaymentService {
     // between the two would otherwise leave a `discounts` row recorded with
     // no corresponding effect on the order's totals (or vice versa).
     return this.db.transaction(async (tx: any) => {
-      const [discount] = await tx.insert(schema.discounts).values({
-        id: crypto.randomUUID(),
-        tenantId: data.tenantId,
-        orderId: data.orderId,
-        orderItemId: data.orderItemId,
-        code: data.code,
-        name: data.name,
-        percentBps: data.percentBps,
-        amountMinor: data.amountMinor,
-        appliedMinor,
-        employeeId: data.employeeId,
-        reason: data.reason,
-        createdAt: new Date(),
-      }).returning();
+      const [discount] = await tx
+        .insert(schema.discounts)
+        .values({
+          id: crypto.randomUUID(),
+          tenantId: data.tenantId,
+          orderId: data.orderId,
+          orderItemId: data.orderItemId,
+          code: data.code,
+          name: data.name,
+          percentBps: data.percentBps,
+          amountMinor: data.amountMinor,
+          appliedMinor,
+          employeeId: data.employeeId,
+          reason: data.reason,
+          createdAt: new Date(),
+        })
+        .returning();
 
       if (data.orderId && appliedMinor > 0) {
         await tx
@@ -503,7 +609,8 @@ export class PaymentService {
   // Ensures a location reference points at a row owned by the given tenant.
   private async assertLocationBelongsToTenant(db: any, locationId: string, tenantId: string) {
     const location = await db.query.locations.findFirst({
-      where: (fields: any, { and, eq }: any) => and(eq(fields.id, locationId), eq(fields.tenantId, tenantId)),
+      where: (fields: any, { and, eq }: any) =>
+        and(eq(fields.id, locationId), eq(fields.tenantId, tenantId)),
     });
     if (!location) throw new BadRequestException('Location does not belong to this tenant');
   }
@@ -518,12 +625,21 @@ export class PaymentService {
   private async ensureCashSession(id: string, db: any = this.db, tenantId?: string) {
     const predicates = [eq(schema.cashSessions.id, id)];
     if (tenantId) predicates.push(eq(schema.cashSessions.tenantId, tenantId));
-    const [session] = await db.select().from(schema.cashSessions).where(and(...predicates)).limit(1);
+    const [session] = await db
+      .select()
+      .from(schema.cashSessions)
+      .where(and(...predicates))
+      .limit(1);
     if (!session) throw new NotFoundException('Kasa nije pronađena');
     return session;
   }
 
-  private async applyPaidToOrder(orderId: string, amountMinor: number, tipMinor: number, db: any = this.db) {
+  private async applyPaidToOrder(
+    orderId: string,
+    amountMinor: number,
+    tipMinor: number,
+    db: any = this.db
+  ) {
     const order = await this.ensureOrder(orderId, db);
     // Atomic increment (mirrors applyDiscount's sql`col + literal` pattern):
     // a plain "read order.paidMinor, then write order.paidMinor + amountMinor"
@@ -541,7 +657,10 @@ export class PaymentService {
       set.status = 'closed';
       set.closedAt = new Date();
       if (order.tableId) {
-        await db.update(schema.tables).set({ status: 'available', updatedAt: new Date() }).where(eq(schema.tables.id, order.tableId));
+        await db
+          .update(schema.tables)
+          .set({ status: 'available', updatedAt: new Date() })
+          .where(eq(schema.tables.id, order.tableId));
       }
     }
     await db.update(schema.orders).set(set).where(eq(schema.orders.id, orderId));

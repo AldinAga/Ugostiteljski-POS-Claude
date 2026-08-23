@@ -14,7 +14,12 @@ describe('CentralPlanService', () => {
   describe('create', () => {
     it('rejects an unknown module key in features', async () => {
       await expect(
-        service.create({ code: 'pro', name: 'Pro', priceMonthlyCents: 5000, features: ['orders', 'not-a-real-module'] }),
+        service.create({
+          code: 'pro',
+          name: 'Pro',
+          priceMonthlyCents: 5000,
+          features: ['orders', 'not-a-real-module'],
+        })
       ).rejects.toBeInstanceOf(BadRequestException);
       expect(db.insert).not.toHaveBeenCalled();
     });
@@ -27,10 +32,10 @@ describe('CentralPlanService', () => {
       'rejects the Object.prototype member %p as a feature key',
       async (key) => {
         await expect(
-          service.create({ code: 'pro', name: 'Pro', priceMonthlyCents: 5000, features: [key] }),
+          service.create({ code: 'pro', name: 'Pro', priceMonthlyCents: 5000, features: [key] })
         ).rejects.toBeInstanceOf(BadRequestException);
         expect(db.insert).not.toHaveBeenCalled();
-      },
+      }
     );
 
     it('accepts real module-registry keys and maps the response to the frontend Plan shape', async () => {
@@ -46,7 +51,12 @@ describe('CentralPlanService', () => {
       };
       db.insert.mockReturnValueOnce({ values: () => chain([row]) });
 
-      const result = await service.create({ code: 'pro', name: 'Pro', priceMonthlyCents: 5000, features: ['orders', 'catalog'] });
+      const result = await service.create({
+        code: 'pro',
+        name: 'Pro',
+        priceMonthlyCents: 5000,
+        features: ['orders', 'catalog'],
+      });
 
       expect(result).toMatchObject({
         id: 'plan-1',
@@ -58,11 +68,25 @@ describe('CentralPlanService', () => {
         isActive: true,
         version: 1,
       });
-      expect(result.limits).toEqual({ maxLocations: null, maxPosDevices: null, maxKdsDevices: null, maxOwnerMobileUsers: null });
+      expect(result.limits).toEqual({
+        maxLocations: null,
+        maxPosDevices: null,
+        maxKdsDevices: null,
+        maxOwnerMobileUsers: null,
+      });
     });
 
     it('defaults to an empty features array when none is given', async () => {
-      const row = { id: 'plan-2', code: 'free', name: 'Free', priceMonthlyCents: 0, features: [], isActive: true, createdAt: new Date(), updatedAt: new Date() };
+      const row = {
+        id: 'plan-2',
+        code: 'free',
+        name: 'Free',
+        priceMonthlyCents: 0,
+        features: [],
+        isActive: true,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      };
       db.insert.mockReturnValueOnce({ values: () => chain([row]) });
 
       const result = await service.create({ code: 'free', name: 'Free', priceMonthlyCents: 0 });
@@ -73,17 +97,41 @@ describe('CentralPlanService', () => {
   describe('update', () => {
     it('throws NotFoundException for an unknown plan id', async () => {
       db.select.mockReturnValueOnce(chain([]));
-      await expect(service.update('missing', { name: 'X' })).rejects.toBeInstanceOf(NotFoundException);
+      await expect(service.update('missing', { name: 'X' })).rejects.toBeInstanceOf(
+        NotFoundException
+      );
     });
 
     it('re-validates features on update', async () => {
       db.select.mockReturnValueOnce(chain([{ id: 'plan-1' }]));
-      await expect(service.update('plan-1', { features: ['bogus-module'] })).rejects.toBeInstanceOf(BadRequestException);
+      await expect(service.update('plan-1', { features: ['bogus-module'] })).rejects.toBeInstanceOf(
+        BadRequestException
+      );
     });
 
     it('merges only the provided fields', async () => {
-      db.select.mockReturnValueOnce(chain([{ id: 'plan-1', code: 'pro', name: 'Pro', priceMonthlyCents: 5000, features: [], isActive: true }]));
-      const updatedRow = { id: 'plan-1', code: 'pro', name: 'Pro Plus', priceMonthlyCents: 5000, features: [], isActive: true, createdAt: new Date(), updatedAt: new Date() };
+      db.select.mockReturnValueOnce(
+        chain([
+          {
+            id: 'plan-1',
+            code: 'pro',
+            name: 'Pro',
+            priceMonthlyCents: 5000,
+            features: [],
+            isActive: true,
+          },
+        ])
+      );
+      const updatedRow = {
+        id: 'plan-1',
+        code: 'pro',
+        name: 'Pro Plus',
+        priceMonthlyCents: 5000,
+        features: [],
+        isActive: true,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      };
       db.update.mockReturnValueOnce({ set: () => chain([updatedRow]) });
 
       const result = await service.update('plan-1', { name: 'Pro Plus' });
@@ -113,9 +161,12 @@ describe('CentralPlanService', () => {
     it('translates the FK-restrict violation from an in-use plan into a 409 Conflict, not a 500', async () => {
       db.select.mockReturnValueOnce(chain([{ id: 'plan-1' }]));
       db.delete.mockImplementationOnce(() => {
-        throw Object.assign(new Error('update or delete on table "plans" violates foreign key constraint'), {
-          code: '23503',
-        });
+        throw Object.assign(
+          new Error('update or delete on table "plans" violates foreign key constraint'),
+          {
+            code: '23503',
+          }
+        );
       });
 
       const error = await service.delete('plan-1').catch((e) => e);

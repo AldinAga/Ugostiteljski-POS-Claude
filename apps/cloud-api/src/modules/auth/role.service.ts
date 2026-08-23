@@ -6,7 +6,13 @@ import { eq, and, desc } from 'drizzle-orm';
 export class RoleService {
   constructor(@Inject('DRIZZLE_DB') private db: any) {}
 
-  async create(data: { tenantId: string; name: string; description?: string; isSystem?: boolean; permissions?: Record<string, unknown> }) {
+  async create(data: {
+    tenantId: string;
+    name: string;
+    description?: string;
+    isSystem?: boolean;
+    permissions?: Record<string, unknown>;
+  }) {
     const [role] = await this.db
       .insert(schema.roles)
       .values({
@@ -33,16 +39,28 @@ export class RoleService {
   async findById(id: string, tenantId?: string) {
     const predicates = [eq(schema.roles.id, id)];
     if (tenantId) predicates.push(eq(schema.roles.tenantId, tenantId));
-    const [role] = await this.db.select().from(schema.roles).where(and(...predicates)).limit(1);
+    const [role] = await this.db
+      .select()
+      .from(schema.roles)
+      .where(and(...predicates))
+      .limit(1);
     if (!role) throw new NotFoundException('Role not found');
     return role;
   }
 
   async findByTenant(tenantId: string) {
-    return this.db.select().from(schema.roles).where(eq(schema.roles.tenantId, tenantId)).orderBy(desc(schema.roles.createdAt));
+    return this.db
+      .select()
+      .from(schema.roles)
+      .where(eq(schema.roles.tenantId, tenantId))
+      .orderBy(desc(schema.roles.createdAt));
   }
 
-  async update(id: string, data: Partial<{ name: string; description: string; permissions: Record<string, unknown> }>, tenantId?: string) {
+  async update(
+    id: string,
+    data: Partial<{ name: string; description: string; permissions: Record<string, unknown> }>,
+    tenantId?: string
+  ) {
     const predicates = [eq(schema.roles.id, id)];
     if (tenantId) predicates.push(eq(schema.roles.tenantId, tenantId));
     const [role] = await this.db
@@ -64,17 +82,27 @@ export class RoleService {
 
   async assignPermission(roleId: string, permissionKey: string, tenantId?: string) {
     await this.findById(roleId, tenantId);
-    await this.db.insert(schema.rolePermissions).values({
-      roleId,
-      permissionKey,
-      grantedAt: new Date(),
-    }).onConflictDoNothing({ target: [schema.rolePermissions.roleId, schema.rolePermissions.permissionKey] });
+    await this.db
+      .insert(schema.rolePermissions)
+      .values({
+        roleId,
+        permissionKey,
+        grantedAt: new Date(),
+      })
+      .onConflictDoNothing({
+        target: [schema.rolePermissions.roleId, schema.rolePermissions.permissionKey],
+      });
   }
 
   async revokePermission(roleId: string, permissionKey: string, tenantId?: string) {
     await this.findById(roleId, tenantId);
     await this.db
       .delete(schema.rolePermissions)
-      .where(and(eq(schema.rolePermissions.roleId, roleId), eq(schema.rolePermissions.permissionKey, permissionKey)));
+      .where(
+        and(
+          eq(schema.rolePermissions.roleId, roleId),
+          eq(schema.rolePermissions.permissionKey, permissionKey)
+        )
+      );
   }
 }

@@ -13,4 +13,5 @@ export const PERMISSION_KEY = 'required-permission';
  * createOrder() { ... }
  * ```
  */
-export const RequirePermission = (permissionKey: string) => SetMetadata(PERMISSION_KEY, permissionKey);
+export const RequirePermission = (permissionKey: string) =>
+  SetMetadata(PERMISSION_KEY, permissionKey);

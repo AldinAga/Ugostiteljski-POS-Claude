@@ -5,8 +5,10 @@ import * as schema from '../../database/schema';
 type Row = Record<string, any>;
 
 function makeInsertReturning(rows: Row[]) {
-  const values: jest.Mock<{ returning: jest.Mock }, [any]> =
-    jest.fn<{ returning: jest.Mock }, [any]>(() => ({ returning: jest.fn().mockResolvedValue(rows) }));
+  const values: jest.Mock<{ returning: jest.Mock }, [any]> = jest.fn<
+    { returning: jest.Mock },
+    [any]
+  >(() => ({ returning: jest.fn().mockResolvedValue(rows) }));
   return { values };
 }
 function makeInsertVoid() {
@@ -20,10 +22,12 @@ function makeSelectWhere(rows: Row[]) {
   return { from: () => ({ where: () => Promise.resolve(rows) }) };
 }
 function makeUpdateReturning(rows: Row[]) {
-  const set: jest.Mock<{ where: () => { returning: jest.Mock } }, [any]> =
-    jest.fn<{ where: () => { returning: jest.Mock } }, [any]>(() => ({
-      where: () => ({ returning: jest.fn().mockResolvedValue(rows) }),
-    }));
+  const set: jest.Mock<{ where: () => { returning: jest.Mock } }, [any]> = jest.fn<
+    { where: () => { returning: jest.Mock } },
+    [any]
+  >(() => ({
+    where: () => ({ returning: jest.fn().mockResolvedValue(rows) }),
+  }));
   return { set };
 }
 
@@ -75,7 +79,7 @@ describe('PaymentService', () => {
   describe('capturePayment', () => {
     it('odbija iznos manji ili jednak nuli', async () => {
       await expect(
-        service.capturePayment({ tenantId: 't1', locationId: 'l1', orderId: 'o1', amountMinor: 0 }),
+        service.capturePayment({ tenantId: 't1', locationId: 'l1', orderId: 'o1', amountMinor: 0 })
       ).rejects.toBeInstanceOf(BadRequestException);
     });
 
@@ -94,7 +98,9 @@ describe('PaymentService', () => {
         from: () => ({ where: () => ({ limit: () => Promise.resolve([order]) }) }),
       });
       db.select.mockReturnValueOnce({
-        from: () => ({ where: () => ({ limit: () => Promise.resolve([{ ...payment, paidMinor: 2000 }]) }) }),
+        from: () => ({
+          where: () => ({ limit: () => Promise.resolve([{ ...payment, paidMinor: 2000 }]) }),
+        }),
       });
       db.select.mockReturnValueOnce({
         from: () => ({ where: () => Promise.resolve([]) }),
@@ -104,7 +110,11 @@ describe('PaymentService', () => {
       // methodType 'card' → nema cash movement; applyPaidToOrder koristi default update mock
 
       const result = await service.capturePayment({
-        tenantId: 't1', locationId: 'l1', orderId: 'order-1', amountMinor: 2000, methodType: 'card',
+        tenantId: 't1',
+        locationId: 'l1',
+        orderId: 'order-1',
+        amountMinor: 2000,
+        methodType: 'card',
       });
       expect(result.paidMinor).toBe(2000);
     });
@@ -140,7 +150,11 @@ describe('PaymentService', () => {
       const rows = [{ id: 'p1' }];
       // 1) listPayments: where→orderBy→limit→offset
       db.select.mockReturnValueOnce({
-        from: () => ({ where: () => ({ orderBy: () => ({ limit: () => ({ offset: () => Promise.resolve(rows) }) }) }) }),
+        from: () => ({
+          where: () => ({
+            orderBy: () => ({ limit: () => ({ offset: () => Promise.resolve(rows) }) }),
+          }),
+        }),
       });
       // 2) countPayments: where vraća red sa total
       db.select.mockReturnValueOnce({
@@ -153,7 +167,11 @@ describe('PaymentService', () => {
 
     it('clamp-uje pageSize preko maksimuma na 200', async () => {
       db.select.mockReturnValueOnce({
-        from: () => ({ where: () => ({ orderBy: () => ({ limit: () => ({ offset: () => Promise.resolve([]) }) }) }) }),
+        from: () => ({
+          where: () => ({
+            orderBy: () => ({ limit: () => ({ offset: () => Promise.resolve([]) }) }),
+          }),
+        }),
       });
       const result = await service.listPayments({ locationId: 'l1', pageSize: 9999 });
       expect(result).toEqual([]);
@@ -170,7 +188,11 @@ describe('PaymentService', () => {
     it('negativan ili neceo page clamp-uje na 1 (offset 0)', async () => {
       const rows = [{ id: 'p1' }];
       db.select.mockReturnValueOnce({
-        from: () => ({ where: () => ({ orderBy: () => ({ limit: () => ({ offset: jest.fn().mockResolvedValue(rows) }) }) }) }),
+        from: () => ({
+          where: () => ({
+            orderBy: () => ({ limit: () => ({ offset: jest.fn().mockResolvedValue(rows) }) }),
+          }),
+        }),
       });
       const result = await service.listPayments({ locationId: 'l1', page: -3.9 });
       expect(result).toEqual(rows);
@@ -181,7 +203,12 @@ describe('PaymentService', () => {
     it('baca NotFoundException kada narudžba ne postoji', async () => {
       db.select.mockReturnValueOnce(makeSelectLimit([]));
       await expect(
-        service.capturePayment({ tenantId: 't1', locationId: 'l1', orderId: 'nope', amountMinor: 500 }),
+        service.capturePayment({
+          tenantId: 't1',
+          locationId: 'l1',
+          orderId: 'nope',
+          amountMinor: 500,
+        })
       ).rejects.toThrow('Narudžba nije pronađena');
     });
 
@@ -198,14 +225,25 @@ describe('PaymentService', () => {
       db.insert.mockReturnValueOnce(allocInsert); // paymentAllocations (array)
 
       await service.capturePayment({
-        tenantId: 't1', locationId: 'l1', orderId: 'order-1', amountMinor: 500, methodType: 'card',
-        allocations: [{ orderItemId: 'item-1', amountMinor: 300 }, { orderItemId: 'item-2', amountMinor: 200 }],
+        tenantId: 't1',
+        locationId: 'l1',
+        orderId: 'order-1',
+        amountMinor: 500,
+        methodType: 'card',
+        allocations: [
+          { orderItemId: 'item-1', amountMinor: 300 },
+          { orderItemId: 'item-2', amountMinor: 200 },
+        ],
       });
 
       const [allocArgs] = allocInsert.values.mock.calls[0];
       expect(Array.isArray(allocArgs)).toBe(true);
       expect(allocArgs).toHaveLength(2);
-      expect(allocArgs[0]).toMatchObject({ orderItemId: 'item-1', amountMinor: 300, paymentId: 'pay-alloc' });
+      expect(allocArgs[0]).toMatchObject({
+        orderItemId: 'item-1',
+        amountMinor: 300,
+        paymentId: 'pay-alloc',
+      });
     });
 
     it('kada je uplata dovoljna, zatvara narudžbu i oslobađa sto', async () => {
@@ -224,7 +262,11 @@ describe('PaymentService', () => {
       db.update.mockReturnValueOnce(orderUpdate); // orders → closed
 
       await service.capturePayment({
-        tenantId: 't1', locationId: 'l1', orderId: 'order-1', amountMinor: 1000, methodType: 'card',
+        tenantId: 't1',
+        locationId: 'l1',
+        orderId: 'order-1',
+        amountMinor: 1000,
+        methodType: 'card',
       });
 
       expect(tableUpdate.set.mock.calls[0][0]).toMatchObject({ status: 'available' });
@@ -240,7 +282,14 @@ describe('PaymentService', () => {
     });
 
     it('ne zatvara narudžbu kada je vec zatvorena', async () => {
-      const order = { ...orderRow, totalMinor: 1000, paidMinor: 1000, status: 'closed', closedAt: new Date(), tableId: 'table-1' };
+      const order = {
+        ...orderRow,
+        totalMinor: 1000,
+        paidMinor: 1000,
+        status: 'closed',
+        closedAt: new Date(),
+        tableId: 'table-1',
+      };
       const payment = { ...orderRow, id: 'pay-more', amountMinor: 100 };
       // select: 1) ensureOrder, 2) applyPaidToOrder ensureOrder, 3) findPayment, 4) findPayment allocations
       db.select.mockReturnValueOnce(makeSelectLimit([order]));
@@ -253,7 +302,11 @@ describe('PaymentService', () => {
       db.update.mockReturnValueOnce(orderUpdate);
 
       await service.capturePayment({
-        tenantId: 't1', locationId: 'l1', orderId: 'order-1', amountMinor: 100, methodType: 'card',
+        tenantId: 't1',
+        locationId: 'l1',
+        orderId: 'order-1',
+        amountMinor: 100,
+        methodType: 'card',
       });
 
       // Nema zatvaranja stola niti postavljanja statusa 'closed' za vec zatvorenu narudžbu.
@@ -278,11 +331,20 @@ describe('PaymentService', () => {
       db.insert.mockReturnValueOnce(movInsert); // cashMovements
 
       await service.capturePayment({
-        tenantId: 't1', locationId: 'l1', orderId: 'order-1', amountMinor: 500,
-        methodType: 'cash', cashSessionId: 'cs-1',
+        tenantId: 't1',
+        locationId: 'l1',
+        orderId: 'order-1',
+        amountMinor: 500,
+        methodType: 'cash',
+        cashSessionId: 'cs-1',
       });
 
-      expect(movInsert.values.mock.calls[0][0]).toMatchObject({ type: 'sale', cashSessionId: 'cs-1', amountMinor: 500, paymentId: 'pay-cash' });
+      expect(movInsert.values.mock.calls[0][0]).toMatchObject({
+        type: 'sale',
+        cashSessionId: 'cs-1',
+        amountMinor: 500,
+        paymentId: 'pay-cash',
+      });
     });
 
     it('negotovinska uplata sa cashSessionId NE kreira kretanje u kasi', async () => {
@@ -297,8 +359,12 @@ describe('PaymentService', () => {
       db.insert.mockReturnValueOnce(makeInsertVoid()); // paymentAllocations
 
       await service.capturePayment({
-        tenantId: 't1', locationId: 'l1', orderId: 'order-1', amountMinor: 500,
-        methodType: 'card', cashSessionId: 'cs-1',
+        tenantId: 't1',
+        locationId: 'l1',
+        orderId: 'order-1',
+        amountMinor: 500,
+        methodType: 'card',
+        cashSessionId: 'cs-1',
       });
 
       expect(db.insert).toHaveBeenCalledTimes(2); // samo payments + paymentAllocations
@@ -309,7 +375,7 @@ describe('PaymentService', () => {
     it('baca BadRequest za dupli (tenantId, code)', async () => {
       db.select.mockReturnValueOnce(makeSelectLimit([{ id: 'm1', tenantId: 't1', code: 'CASH' }]));
       await expect(
-        service.createMethod({ tenantId: 't1', code: 'CASH', name: 'Gotovina' }),
+        service.createMethod({ tenantId: 't1', code: 'CASH', name: 'Gotovina' })
       ).rejects.toBeInstanceOf(BadRequestException);
     });
 
@@ -323,29 +389,40 @@ describe('PaymentService', () => {
 
       expect(result).toBe(method);
       const values = insert.values.mock.calls[0][0];
-      expect(values).toMatchObject({ type: 'cash', isActive: true, requiresReference: false, displayOrder: 0, settings: {} });
+      expect(values).toMatchObject({
+        type: 'cash',
+        isActive: true,
+        requiresReference: false,
+        displayOrder: 0,
+        settings: {},
+      });
       expect(values.id).toBeDefined();
     });
   });
 
   describe('applyDiscount', () => {
     it('baca BadRequest kada nema orderId ni orderItemId', async () => {
-      await expect(service.applyDiscount({ tenantId: 't1', name: 'Popust' }))
-        .rejects.toBeInstanceOf(BadRequestException);
+      await expect(
+        service.applyDiscount({ tenantId: 't1', name: 'Popust' })
+      ).rejects.toBeInstanceOf(BadRequestException);
     });
 
     it('odbija neceo ili negativan fiksni iznos', async () => {
-      await expect(service.applyDiscount({ tenantId: 't1', orderId: 'o1', name: 'x', amountMinor: 10.5 }))
-        .rejects.toBeInstanceOf(BadRequestException);
-      await expect(service.applyDiscount({ tenantId: 't1', orderId: 'o1', name: 'x', amountMinor: -1 }))
-        .rejects.toBeInstanceOf(BadRequestException);
+      await expect(
+        service.applyDiscount({ tenantId: 't1', orderId: 'o1', name: 'x', amountMinor: 10.5 })
+      ).rejects.toBeInstanceOf(BadRequestException);
+      await expect(
+        service.applyDiscount({ tenantId: 't1', orderId: 'o1', name: 'x', amountMinor: -1 })
+      ).rejects.toBeInstanceOf(BadRequestException);
     });
 
     it('odbija percentBps izvan opsega 0-10000', async () => {
-      await expect(service.applyDiscount({ tenantId: 't1', orderId: 'o1', name: 'x', percentBps: 10001 }))
-        .rejects.toBeInstanceOf(BadRequestException);
-      await expect(service.applyDiscount({ tenantId: 't1', orderId: 'o1', name: 'x', percentBps: -1 }))
-        .rejects.toBeInstanceOf(BadRequestException);
+      await expect(
+        service.applyDiscount({ tenantId: 't1', orderId: 'o1', name: 'x', percentBps: 10001 })
+      ).rejects.toBeInstanceOf(BadRequestException);
+      await expect(
+        service.applyDiscount({ tenantId: 't1', orderId: 'o1', name: 'x', percentBps: -1 })
+      ).rejects.toBeInstanceOf(BadRequestException);
     });
 
     it('racuna procentualni popust od subtotalMinor i clamp-uje na preostali iznos', async () => {
@@ -355,7 +432,12 @@ describe('PaymentService', () => {
       const discount = { id: 'd1', appliedMinor: 200 };
       db.insert.mockReturnValueOnce(makeInsertReturning([discount]));
 
-      const result = await service.applyDiscount({ tenantId: 't1', orderId: 'o1', name: 'Popust', percentBps: 1000 });
+      const result = await service.applyDiscount({
+        tenantId: 't1',
+        orderId: 'o1',
+        name: 'Popust',
+        percentBps: 1000,
+      });
 
       expect(result.appliedMinor).toBe(200);
       expect(db.update).toHaveBeenCalledTimes(1);
@@ -365,7 +447,12 @@ describe('PaymentService', () => {
       const discount = { id: 'd1', appliedMinor: 500 };
       db.insert.mockReturnValueOnce(makeInsertReturning([discount]));
 
-      const result = await service.applyDiscount({ tenantId: 't1', orderItemId: 'item-1', name: 'Popust', amountMinor: 500 });
+      const result = await service.applyDiscount({
+        tenantId: 't1',
+        orderItemId: 'item-1',
+        name: 'Popust',
+        amountMinor: 500,
+      });
 
       expect(result.appliedMinor).toBe(500);
       expect(db.select).not.toHaveBeenCalled();
@@ -383,10 +470,18 @@ describe('PaymentService', () => {
       const movInsert = makeInsertReturning([movement]);
       db.insert.mockReturnValueOnce(movInsert); // cashMovements
 
-      const result = await service.openCashSession({ tenantId: 't1', locationId: 'l1', openingFloatMinor: 1000 });
+      const result = await service.openCashSession({
+        tenantId: 't1',
+        locationId: 'l1',
+        openingFloatMinor: 1000,
+      });
 
       expect(result).toBe(session);
-      expect(movInsert.values.mock.calls[0][0]).toMatchObject({ type: 'open_float', amountMinor: 1000, cashSessionId: 'cs-1' });
+      expect(movInsert.values.mock.calls[0][0]).toMatchObject({
+        type: 'open_float',
+        amountMinor: 1000,
+        cashSessionId: 'cs-1',
+      });
     });
 
     it('bez floata ne kreira kretanje', async () => {
@@ -404,7 +499,7 @@ describe('PaymentService', () => {
       db.query.locations.findFirst.mockResolvedValueOnce(null);
 
       await expect(
-        service.openCashSession({ tenantId: 't1', locationId: 'l1' }),
+        service.openCashSession({ tenantId: 't1', locationId: 'l1' })
       ).rejects.toBeInstanceOf(BadRequestException);
     });
 
@@ -422,25 +517,33 @@ describe('PaymentService', () => {
   describe('closeCashSession / reconcileCashSession', () => {
     it('baca BadRequest kada kasa nije otvorena', async () => {
       db.select.mockReturnValueOnce(makeSelectLimit([{ id: 'cs-1', status: 'closed' }]));
-      await expect(service.closeCashSession('cs-1', { closingCountMinor: 1000 }))
-        .rejects.toBeInstanceOf(BadRequestException);
+      await expect(
+        service.closeCashSession('cs-1', { closingCountMinor: 1000 })
+      ).rejects.toBeInstanceOf(BadRequestException);
     });
 
     it('racuna expectedCash (oduzima refund/pay_out) i variance', async () => {
       const session = { id: 'cs-1', status: 'open', openingFloatMinor: 1000 };
       // select: 1) ensureCashSession, 2) expectedCash, 3) createCashMovement ensureCashSession
       db.select.mockReturnValueOnce(makeSelectLimit([session]));
-      db.select.mockReturnValueOnce(makeSelectWhere([
-        { type: 'open_float', amountMinor: 1000 },
-        { type: 'sale', amountMinor: 500 },
-        { type: 'refund', amountMinor: 200 },
-        { type: 'pay_out', amountMinor: 100 },
-      ]));
+      db.select.mockReturnValueOnce(
+        makeSelectWhere([
+          { type: 'open_float', amountMinor: 1000 },
+          { type: 'sale', amountMinor: 500 },
+          { type: 'refund', amountMinor: 200 },
+          { type: 'pay_out', amountMinor: 100 },
+        ])
+      );
       db.select.mockReturnValueOnce(makeSelectLimit([session]));
       const movement = { id: 'mv-1', type: 'close_count' };
       db.insert.mockReturnValueOnce(makeInsertReturning([movement]));
       // expected = 1000 + 500 - 200 - 100 = 1200
-      const closed = { id: 'cs-1', status: 'closed', expectedCashMinor: 1200, varianceMinor: 1000 - 1200 };
+      const closed = {
+        id: 'cs-1',
+        status: 'closed',
+        expectedCashMinor: 1200,
+        varianceMinor: 1000 - 1200,
+      };
       db.update.mockReturnValueOnce(makeUpdateReturning([closed]));
 
       const result = await service.closeCashSession('cs-1', { closingCountMinor: 1000 });
@@ -452,7 +555,9 @@ describe('PaymentService', () => {
 
     it('reconcile zahteva zatvorenu kasu', async () => {
       db.select.mockReturnValueOnce(makeSelectLimit([{ id: 'cs-1', status: 'open' }]));
-      await expect(service.reconcileCashSession('cs-1')).rejects.toBeInstanceOf(BadRequestException);
+      await expect(service.reconcileCashSession('cs-1')).rejects.toBeInstanceOf(
+        BadRequestException
+      );
     });
 
     it('reconcile zatvorene kase postavlja status reconciled', async () => {
@@ -484,19 +589,26 @@ describe('PaymentService', () => {
       // Sa tenantId filterom u WHERE-u, baza ne vraća red koji pripada drugom tenantu.
       db.select.mockReturnValueOnce(makeSelectLimit([]));
       await expect(
-        service.closeCashSession('cs-1', { closingCountMinor: 1000 }, 't2'),
+        service.closeCashSession('cs-1', { closingCountMinor: 1000 }, 't2')
       ).rejects.toBeInstanceOf(NotFoundException);
     });
 
     it('reconcileCashSession baca NotFoundException kada kasa pripada drugom tenantu', async () => {
       db.select.mockReturnValueOnce(makeSelectLimit([]));
-      await expect(service.reconcileCashSession('cs-1', 't2')).rejects.toBeInstanceOf(NotFoundException);
+      await expect(service.reconcileCashSession('cs-1', 't2')).rejects.toBeInstanceOf(
+        NotFoundException
+      );
     });
 
     it('createCashMovement baca NotFoundException kada kasa pripada drugom tenantu', async () => {
       db.select.mockReturnValueOnce(makeSelectLimit([]));
       await expect(
-        service.createCashMovement({ cashSessionId: 'cs-1', type: 'pay_in', amountMinor: 100, tenantId: 't2' }),
+        service.createCashMovement({
+          cashSessionId: 'cs-1',
+          type: 'pay_in',
+          amountMinor: 100,
+          tenantId: 't2',
+        })
       ).rejects.toBeInstanceOf(NotFoundException);
     });
 
@@ -505,31 +617,46 @@ describe('PaymentService', () => {
       db.select.mockReturnValueOnce(makeSelectLimit([session]));
       const movement = { id: 'mv-1', type: 'pay_in', amountMinor: 100 };
       db.insert.mockReturnValueOnce(makeInsertReturning([movement]));
-      const result = await service.createCashMovement({ cashSessionId: 'cs-1', type: 'pay_in', amountMinor: 100, tenantId: 't1' });
+      const result = await service.createCashMovement({
+        cashSessionId: 'cs-1',
+        type: 'pay_in',
+        amountMinor: 100,
+        tenantId: 't1',
+      });
       expect(result).toBe(movement);
     });
 
     it('listCashMovements baca NotFoundException kada kasa pripada drugom tenantu', async () => {
       db.select.mockReturnValueOnce(makeSelectLimit([]));
-      await expect(service.listCashMovements('cs-1', undefined, undefined, 't2')).rejects.toBeInstanceOf(NotFoundException);
+      await expect(
+        service.listCashMovements('cs-1', undefined, undefined, 't2')
+      ).rejects.toBeInstanceOf(NotFoundException);
     });
 
     it('countCashMovements baca NotFoundException kada kasa pripada drugom tenantu', async () => {
       db.select.mockReturnValueOnce(makeSelectLimit([]));
-      await expect(service.countCashMovements('cs-1', 't2')).rejects.toBeInstanceOf(NotFoundException);
+      await expect(service.countCashMovements('cs-1', 't2')).rejects.toBeInstanceOf(
+        NotFoundException
+      );
     });
 
     it('listCashMovements/countCashMovements rade kada tenantId odgovara vlasniku kase', async () => {
       const session = { id: 'cs-1', status: 'open' };
       db.select.mockReturnValueOnce(makeSelectLimit([session])); // ensureCashSession
       db.select.mockReturnValueOnce({
-        from: () => ({ where: () => ({ orderBy: () => ({ limit: () => ({ offset: () => Promise.resolve([{ id: 'mv-1' }]) }) }) }) }),
+        from: () => ({
+          where: () => ({
+            orderBy: () => ({ limit: () => ({ offset: () => Promise.resolve([{ id: 'mv-1' }]) }) }),
+          }),
+        }),
       });
       const list = await service.listCashMovements('cs-1', undefined, undefined, 't1');
       expect(list).toEqual([{ id: 'mv-1' }]);
 
       db.select.mockReturnValueOnce(makeSelectLimit([session])); // ensureCashSession
-      db.select.mockReturnValueOnce({ from: () => ({ where: () => Promise.resolve([{ value: 3 }]) }) });
+      db.select.mockReturnValueOnce({
+        from: () => ({ where: () => Promise.resolve([{ value: 3 }]) }),
+      });
       const total = await service.countCashMovements('cs-1', 't1');
       expect(total).toBe(3);
     });
@@ -577,7 +704,9 @@ function jsColumnName(col: any): string {
 }
 /** Is `v` a drizzle `sql\`...\`` builder object (as opposed to a plain literal value)? */
 function isSqlExpr(v: any): boolean {
-  return !!v && typeof v === 'object' && typeof v.getSQL === 'function' && Array.isArray(v.queryChunks);
+  return (
+    !!v && typeof v === 'object' && typeof v.getSQL === 'function' && Array.isArray(v.queryChunks)
+  );
 }
 /**
  * A raw `sql\`...\`` tagged-template chunk representing an interpolated literal (as opposed to
@@ -616,10 +745,10 @@ function evalSqlIncrement(row: Row, expr: any): number {
   for (const chunk of expr.queryChunks) {
     if (isColumnChunk(chunk)) {
       const val = Number(row[jsColumnName(chunk)] ?? 0);
-      acc = acc === null ? val : (pendingOp === '-' ? acc - val : acc + val);
+      acc = acc === null ? val : pendingOp === '-' ? acc - val : acc + val;
     } else if (isRawLiteralChunk(chunk)) {
       const val = Number(rawLiteralValue(chunk));
-      acc = acc === null ? val : (pendingOp === '-' ? acc - val : acc + val);
+      acc = acc === null ? val : pendingOp === '-' ? acc - val : acc + val;
     } else if (chunk && Array.isArray(chunk.value)) {
       const text = chunk.value.join('');
       if (text.includes('-')) pendingOp = '-';
@@ -715,7 +844,11 @@ function createTransactionalStore() {
         where: (cond: any) => {
           const rows = matching(table, cond);
           const p = Promise.resolve(rows);
-          const q: any = { then: p.then.bind(p), catch: p.catch.bind(p), finally: p.finally.bind(p) };
+          const q: any = {
+            then: p.then.bind(p),
+            catch: p.catch.bind(p),
+            finally: p.finally.bind(p),
+          };
           q.limit = (n: number) => Promise.resolve(rows.slice(0, n));
           return q;
         },
@@ -746,7 +879,10 @@ function createTransactionalStore() {
     transaction: async (cb: (tx: any) => any) => {
       const snapshot = new Map<any, Row[]>();
       for (const [table, rows] of data.entries()) {
-        snapshot.set(table, rows.map((r) => ({ ...r })));
+        snapshot.set(
+          table,
+          rows.map((r) => ({ ...r }))
+        );
       }
       try {
         return await cb(store);
@@ -798,7 +934,7 @@ describe('PaymentService.capturePayment transactionality', () => {
     const service = new PaymentService(store);
 
     await expect(
-      service.capturePayment({ tenantId: 't1', locationId: 'l1', orderId, amountMinor: 1000 }),
+      service.capturePayment({ tenantId: 't1', locationId: 'l1', orderId, amountMinor: 1000 })
     ).rejects.toThrow('simulated failure updating order');
 
     // The payment (and its allocation) must NOT be left orphaned in the DB —
@@ -875,7 +1011,11 @@ describe('PaymentService.capturePayment idempotency (offline sync)', () => {
     const service = new PaymentService(store);
 
     const result = await service.capturePayment({
-      tenantId: 't1', locationId: 'l1', orderId, methodType: 'cash', amountMinor: 1000,
+      tenantId: 't1',
+      locationId: 'l1',
+      orderId,
+      methodType: 'cash',
+      amountMinor: 1000,
     });
 
     expect(result.id).toBeTruthy();
@@ -894,15 +1034,23 @@ describe('PaymentService.capturePayment idempotency (offline sync)', () => {
     const service = new PaymentService(store);
 
     await service.capturePayment({
-      id: 'client-payment-1', tenantId: 't1', locationId: 'l1', orderId: 'order-1',
-      methodType: 'cash', amountMinor: 1000,
+      id: 'client-payment-1',
+      tenantId: 't1',
+      locationId: 'l1',
+      orderId: 'order-1',
+      methodType: 'cash',
+      amountMinor: 1000,
     });
 
     await expect(
       service.capturePayment({
-        id: 'client-payment-1', tenantId: 't2', locationId: 'l1', orderId: 'order-1',
-        methodType: 'cash', amountMinor: 1000,
-      }),
+        id: 'client-payment-1',
+        tenantId: 't2',
+        locationId: 'l1',
+        orderId: 'order-1',
+        methodType: 'cash',
+        amountMinor: 1000,
+      })
     ).rejects.toBeInstanceOf(ConflictException);
 
     // I dalje postoji tačno jedno plaćanje — nije "prihvaćen" tuđi id kao da je isti.
@@ -913,21 +1061,36 @@ describe('PaymentService.capturePayment idempotency (offline sync)', () => {
     const store = createTransactionalStore();
     seedOrder(store, 'order-1');
     store._table(schema.orders).push({
-      id: 'order-2', tenantId: 't1', locationId: 'l1', status: 'open', currency: 'RSD',
-      totalMinor: 5000, paidMinor: 0, tipMinor: 0, tableId: null,
+      id: 'order-2',
+      tenantId: 't1',
+      locationId: 'l1',
+      status: 'open',
+      currency: 'RSD',
+      totalMinor: 5000,
+      paidMinor: 0,
+      tipMinor: 0,
+      tableId: null,
     });
     const service = new PaymentService(store);
 
     await service.capturePayment({
-      id: 'client-payment-1', tenantId: 't1', locationId: 'l1', orderId: 'order-1',
-      methodType: 'cash', amountMinor: 1000,
+      id: 'client-payment-1',
+      tenantId: 't1',
+      locationId: 'l1',
+      orderId: 'order-1',
+      methodType: 'cash',
+      amountMinor: 1000,
     });
 
     await expect(
       service.capturePayment({
-        id: 'client-payment-1', tenantId: 't1', locationId: 'l1', orderId: 'order-2',
-        methodType: 'cash', amountMinor: 1000,
-      }),
+        id: 'client-payment-1',
+        tenantId: 't1',
+        locationId: 'l1',
+        orderId: 'order-2',
+        methodType: 'cash',
+        amountMinor: 1000,
+      })
     ).rejects.toBeInstanceOf(ConflictException);
 
     expect(store._table(schema.payments)).toHaveLength(1);
@@ -949,8 +1112,20 @@ describe('PaymentService.capturePayment idempotency (offline sync)', () => {
     // i oba poziva prolaze kroz identičan "increment" put (bez close-order grane koja bi zamaskirala bug).
     const service = new PaymentService(store);
 
-    await service.capturePayment({ tenantId: 't1', locationId: 'l1', orderId: 'order-1', methodType: 'cash', amountMinor: 1500 });
-    await service.capturePayment({ tenantId: 't1', locationId: 'l1', orderId: 'order-1', methodType: 'cash', amountMinor: 2000 });
+    await service.capturePayment({
+      tenantId: 't1',
+      locationId: 'l1',
+      orderId: 'order-1',
+      methodType: 'cash',
+      amountMinor: 1500,
+    });
+    await service.capturePayment({
+      tenantId: 't1',
+      locationId: 'l1',
+      orderId: 'order-1',
+      methodType: 'cash',
+      amountMinor: 2000,
+    });
 
     const [order] = store._table(schema.orders);
     expect(order.paidMinor).toBe(3500);
@@ -979,7 +1154,13 @@ describe('PaymentService.closeCashSession — cash notification producer (Phase 
   let notifications: { raiseEvent: jest.Mock };
   let service: PaymentService;
 
-  const SESSION = { id: 'cs-1', status: 'open', openingFloatMinor: 1000, tenantId: 't1', locationId: 'loc-1' };
+  const SESSION = {
+    id: 'cs-1',
+    status: 'open',
+    openingFloatMinor: 1000,
+    tenantId: 't1',
+    locationId: 'loc-1',
+  };
 
   /** Queues the three selects closeCashSession issues, the movement insert, and the update. */
   function primeClose(cashMovements: Row[], closedRow: Row) {
@@ -1004,8 +1185,11 @@ describe('PaymentService.closeCashSession — cash notification producer (Phase 
   it('raises cash.difference_above_limit with the real variance and the {eventType}:{entityId} dedupKey when the count does not match', async () => {
     // expected = 1000 (open_float) + 500 (sale) = 1500; counted 1200 => variance -300
     primeClose(
-      [{ type: 'open_float', amountMinor: 1000 }, { type: 'sale', amountMinor: 500 }],
-      { ...SESSION, status: 'closed', expectedCashMinor: 1500, varianceMinor: -300 },
+      [
+        { type: 'open_float', amountMinor: 1000 },
+        { type: 'sale', amountMinor: 500 },
+      ],
+      { ...SESSION, status: 'closed', expectedCashMinor: 1500, varianceMinor: -300 }
     );
 
     await service.closeCashSession('cs-1', { closingCountMinor: 1200 }, 't1');
@@ -1024,14 +1208,17 @@ describe('PaymentService.closeCashSession — cash notification producer (Phase 
           expectedCashMinor: 1500,
           closingCountMinor: 1200,
         }),
-      }),
+      })
     );
   });
 
   it('raises nothing when the count matches exactly (variance 0 is definitionally not a difference)', async () => {
     primeClose(
-      [{ type: 'open_float', amountMinor: 1000 }, { type: 'sale', amountMinor: 500 }],
-      { ...SESSION, status: 'closed', expectedCashMinor: 1500, varianceMinor: 0 },
+      [
+        { type: 'open_float', amountMinor: 1000 },
+        { type: 'sale', amountMinor: 500 },
+      ],
+      { ...SESSION, status: 'closed', expectedCashMinor: 1500, varianceMinor: 0 }
     );
 
     await service.closeCashSession('cs-1', { closingCountMinor: 1500 }, 't1');
@@ -1040,10 +1227,12 @@ describe('PaymentService.closeCashSession — cash notification producer (Phase 
   });
 
   it('raises a positive-variance (overage) event too, not just shortages', async () => {
-    primeClose(
-      [{ type: 'open_float', amountMinor: 1000 }],
-      { ...SESSION, status: 'closed', expectedCashMinor: 1000, varianceMinor: 250 },
-    );
+    primeClose([{ type: 'open_float', amountMinor: 1000 }], {
+      ...SESSION,
+      status: 'closed',
+      expectedCashMinor: 1000,
+      varianceMinor: 250,
+    });
 
     await service.closeCashSession('cs-1', { closingCountMinor: 1250 }, 't1');
 
@@ -1054,22 +1243,30 @@ describe('PaymentService.closeCashSession — cash notification producer (Phase 
   });
 
   it('does not let a notification-pipeline failure break the close that already committed', async () => {
-    primeClose(
-      [{ type: 'open_float', amountMinor: 1000 }],
-      { ...SESSION, status: 'closed', expectedCashMinor: 1000, varianceMinor: -300 },
-    );
+    primeClose([{ type: 'open_float', amountMinor: 1000 }], {
+      ...SESSION,
+      status: 'closed',
+      expectedCashMinor: 1000,
+      varianceMinor: -300,
+    });
     notifications.raiseEvent.mockRejectedValueOnce(new Error('queue down'));
 
-    await expect(service.closeCashSession('cs-1', { closingCountMinor: 700 }, 't1')).resolves.toBeDefined();
+    await expect(
+      service.closeCashSession('cs-1', { closingCountMinor: 700 }, 't1')
+    ).resolves.toBeDefined();
   });
 
   it('is a silent no-op when no NotificationsService is injected (raw `new PaymentService(db)`)', async () => {
     const bare = new PaymentService(db);
-    primeClose(
-      [{ type: 'open_float', amountMinor: 1000 }],
-      { ...SESSION, status: 'closed', expectedCashMinor: 1000, varianceMinor: -300 },
-    );
+    primeClose([{ type: 'open_float', amountMinor: 1000 }], {
+      ...SESSION,
+      status: 'closed',
+      expectedCashMinor: 1000,
+      varianceMinor: -300,
+    });
 
-    await expect(bare.closeCashSession('cs-1', { closingCountMinor: 700 }, 't1')).resolves.toBeDefined();
+    await expect(
+      bare.closeCashSession('cs-1', { closingCountMinor: 700 }, 't1')
+    ).resolves.toBeDefined();
   });
 });

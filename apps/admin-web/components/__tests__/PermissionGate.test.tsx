@@ -44,7 +44,7 @@ describe('PermissionGate', () => {
     render(
       <PermissionGate permission={PERMISSIONS.TENANCY_USERS_MANAGE}>
         <button type="button">Novi zaposlenik</button>
-      </PermissionGate>,
+      </PermissionGate>
     );
     expect(screen.getByRole('button', { name: 'Novi zaposlenik' })).toBeTruthy();
   });
@@ -54,7 +54,7 @@ describe('PermissionGate', () => {
     render(
       <PermissionGate permission={PERMISSIONS.TENANCY_USERS_MANAGE}>
         <button type="button">Novi zaposlenik</button>
-      </PermissionGate>,
+      </PermissionGate>
     );
     expect(screen.queryByRole('button', { name: 'Novi zaposlenik' })).toBeNull();
   });
@@ -63,7 +63,7 @@ describe('PermissionGate', () => {
     render(
       <PermissionGate permission={PERMISSIONS.TENANCY_USERS_MANAGE}>
         <button type="button">Novi zaposlenik</button>
-      </PermissionGate>,
+      </PermissionGate>
     );
     expect(screen.queryByRole('button', { name: 'Novi zaposlenik' })).toBeNull();
   });
@@ -73,7 +73,7 @@ describe('PermissionGate', () => {
     render(
       <PermissionGate anyOf={[PERMISSIONS.SETTINGS_MANAGE, PERMISSIONS.TENANCY_MODULES_MANAGE]}>
         <span>postavke</span>
-      </PermissionGate>,
+      </PermissionGate>
     );
     expect(screen.getByText('postavke')).toBeTruthy();
   });
@@ -81,9 +81,12 @@ describe('PermissionGate', () => {
   it('renders the fallback instead of the children when denied', () => {
     signInWith([]);
     render(
-      <PermissionGate permission={PERMISSIONS.SETTINGS_MANAGE} fallback={<span>nema pristupa</span>}>
+      <PermissionGate
+        permission={PERMISSIONS.SETTINGS_MANAGE}
+        fallback={<span>nema pristupa</span>}
+      >
         <span>uredi</span>
-      </PermissionGate>,
+      </PermissionGate>
     );
     expect(screen.getByText('nema pristupa')).toBeTruthy();
     expect(screen.queryByText('uredi')).toBeNull();
@@ -96,7 +99,7 @@ describe('PermissionRequired', () => {
     render(
       <PermissionRequired permission={PERMISSIONS.TENANCY_USERS_MANAGE}>
         <p>tablica zaposlenika</p>
-      </PermissionRequired>,
+      </PermissionRequired>
     );
     expect(screen.getByText('tablica zaposlenika')).toBeTruthy();
   });
@@ -106,7 +109,7 @@ describe('PermissionRequired', () => {
     render(
       <PermissionRequired permission={PERMISSIONS.TENANCY_USERS_MANAGE}>
         <p>tablica zaposlenika</p>
-      </PermissionRequired>,
+      </PermissionRequired>
     );
     expect(screen.queryByText('tablica zaposlenika')).toBeNull();
     const alert = screen.getByRole('alert');
@@ -124,7 +127,7 @@ describe('PermissionRequired', () => {
     render(
       <PermissionRequired permission={PERMISSIONS.TENANCY_USERS_MANAGE}>
         <p>tablica zaposlenika</p>
-      </PermissionRequired>,
+      </PermissionRequired>
     );
     expect(screen.queryByText('tablica zaposlenika')).toBeNull();
     expect(screen.getByRole('status')).toBeTruthy();
@@ -146,8 +149,12 @@ describe('visibleNavigation', () => {
   });
 
   it('shows Postavke when the caller holds either of its keys', () => {
-    expect(visibleNavigation([PERMISSIONS.SETTINGS_MANAGE]).map((i) => i.name)).toContain('Postavke');
-    expect(visibleNavigation([PERMISSIONS.TENANCY_MODULES_MANAGE]).map((i) => i.name)).toContain('Postavke');
+    expect(visibleNavigation([PERMISSIONS.SETTINGS_MANAGE]).map((i) => i.name)).toContain(
+      'Postavke'
+    );
+    expect(visibleNavigation([PERMISSIONS.TENANCY_MODULES_MANAGE]).map((i) => i.name)).toContain(
+      'Postavke'
+    );
   });
 
   it('always shows routes whose cloud-api GET carries no @RequirePermission', () => {

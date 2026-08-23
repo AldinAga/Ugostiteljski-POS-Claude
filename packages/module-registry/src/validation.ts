@@ -22,9 +22,7 @@ export class ModuleValidationError extends Error {
   readonly moduleKey: string;
 
   constructor(moduleKey: string, errors: readonly string[]) {
-    super(
-      `Invalid module config for "${moduleKey}":\n  - ${errors.join('\n  - ')}`
-    );
+    super(`Invalid module config for "${moduleKey}":\n  - ${errors.join('\n  - ')}`);
     this.name = 'ModuleValidationError';
     this.moduleKey = moduleKey;
     this.errors = errors;

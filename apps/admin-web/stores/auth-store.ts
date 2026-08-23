@@ -92,7 +92,13 @@ export const useAuthStore = create<AuthState>()(
         if (!tenantId) {
           const message =
             'Aplikacija nije podešena: nedostaje NEXT_PUBLIC_DEFAULT_TENANT_ID. Obratite se administratoru.';
-          set({ isLoading: false, error: message, isAuthenticated: false, user: null, token: null });
+          set({
+            isLoading: false,
+            error: message,
+            isAuthenticated: false,
+            user: null,
+            token: null,
+          });
           throw new Error(message);
         }
 
@@ -131,8 +137,15 @@ export const useAuthStore = create<AuthState>()(
           // no permissions, so every gated control stays hidden.
           await get().fetchMe();
         } catch (err) {
-          const message = err instanceof Error ? err.message : 'Prijava nije uspela. Pokušajte ponovo.';
-          set({ isLoading: false, error: message, isAuthenticated: false, user: null, token: null });
+          const message =
+            err instanceof Error ? err.message : 'Prijava nije uspela. Pokušajte ponovo.';
+          set({
+            isLoading: false,
+            error: message,
+            isAuthenticated: false,
+            user: null,
+            token: null,
+          });
           throw err instanceof Error ? err : new Error(message);
         }
       },
@@ -183,7 +196,13 @@ export const useAuthStore = create<AuthState>()(
 
       setUser: (user: User, token: string) => {
         apiClient.setToken(token);
-        set({ user, token, isAuthenticated: true, permissionsLoaded: true, permissionsError: null });
+        set({
+          user,
+          token,
+          isAuthenticated: true,
+          permissionsLoaded: true,
+          permissionsError: null,
+        });
       },
 
       hasPermission: (permission: string) => hasPermission(get().user?.permissions, permission),

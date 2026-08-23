@@ -1,7 +1,11 @@
 import { CentralTenantService } from './central-tenant.service';
 import { BadRequestException, NotFoundException, ValidationPipe } from '@nestjs/common';
 import { chain } from './test-helpers';
-import { CentralPaginationQueryDto, ListCentralDevicesDto, ListCentralTenantsDto } from './central-admin.dto';
+import {
+  CentralPaginationQueryDto,
+  ListCentralDevicesDto,
+  ListCentralTenantsDto,
+} from './central-admin.dto';
 
 describe('CentralTenantService', () => {
   let db: any;
@@ -30,8 +34,22 @@ describe('CentralTenantService', () => {
     it('maps a full tenant view: legal entity, current subscription/plan, and location/device counts', async () => {
       db.select
         .mockReturnValueOnce(chain([tenantRow])) // findTenantOrThrow
-        .mockReturnValueOnce(chain([{ name: 'Konoba Mare d.o.o.', taxId: 'TX123', registrationNumber: 'REG1', contactEmail: 'a@b.com', contactPhone: '123' }])) // legal entity
-        .mockReturnValueOnce(chain([{ planId: 'plan-1', status: 'trialing', currentPeriodEnd: new Date('2026-03-01') }])) // subscription
+        .mockReturnValueOnce(
+          chain([
+            {
+              name: 'Konoba Mare d.o.o.',
+              taxId: 'TX123',
+              registrationNumber: 'REG1',
+              contactEmail: 'a@b.com',
+              contactPhone: '123',
+            },
+          ])
+        ) // legal entity
+        .mockReturnValueOnce(
+          chain([
+            { planId: 'plan-1', status: 'trialing', currentPeriodEnd: new Date('2026-03-01') },
+          ])
+        ) // subscription
         .mockReturnValueOnce(chain([{ name: 'Pro' }])) // plan
         .mockReturnValueOnce(chain([{ value: 3 }])) // location count
         .mockReturnValueOnce(chain([{ value: 5 }])); // device count
@@ -72,7 +90,9 @@ describe('CentralTenantService', () => {
   describe('updateTechnicalStatus', () => {
     it('throws NotFoundException for an unknown tenant', async () => {
       db.select.mockReturnValueOnce(chain([]));
-      await expect(service.updateTechnicalStatus('missing', 'ACTIVE')).rejects.toBeInstanceOf(NotFoundException);
+      await expect(service.updateTechnicalStatus('missing', 'ACTIVE')).rejects.toBeInstanceOf(
+        NotFoundException
+      );
     });
 
     it('maps LOCKED and MAINTENANCE onto the same "suspended" db value (schema has no third state)', async () => {
@@ -91,7 +111,9 @@ describe('CentralTenantService', () => {
 
     it('rejects an unrecognized technicalStatus value', async () => {
       db.select.mockReturnValueOnce(chain([tenantRow]));
-      await expect(service.updateTechnicalStatus('tenant-1', 'BOGUS')).rejects.toBeInstanceOf(BadRequestException);
+      await expect(service.updateTechnicalStatus('tenant-1', 'BOGUS')).rejects.toBeInstanceOf(
+        BadRequestException
+      );
     });
   });
 
@@ -146,17 +168,25 @@ describe('central-admin pagination query DTOs', () => {
     it.each(['abc', '', '1.5', '1e', 'Infinity', 'NaN'])(
       'rejects ?page=%p instead of letting it become NaN',
       async (page) => {
-        await expect(pipe.transform({ page }, metadata())).rejects.toBeInstanceOf(BadRequestException);
-      },
+        await expect(pipe.transform({ page }, metadata())).rejects.toBeInstanceOf(
+          BadRequestException
+        );
+      }
     );
 
     it.each(['abc', '0', '-5', '201'])('rejects ?pageSize=%p', async (pageSize) => {
-      await expect(pipe.transform({ pageSize }, metadata())).rejects.toBeInstanceOf(BadRequestException);
+      await expect(pipe.transform({ pageSize }, metadata())).rejects.toBeInstanceOf(
+        BadRequestException
+      );
     });
 
     it('rejects a page below 1', async () => {
-      await expect(pipe.transform({ page: '0' }, metadata())).rejects.toBeInstanceOf(BadRequestException);
-      await expect(pipe.transform({ page: '-3' }, metadata())).rejects.toBeInstanceOf(BadRequestException);
+      await expect(pipe.transform({ page: '0' }, metadata())).rejects.toBeInstanceOf(
+        BadRequestException
+      );
+      await expect(pipe.transform({ page: '-3' }, metadata())).rejects.toBeInstanceOf(
+        BadRequestException
+      );
     });
 
     it('coerces valid numeric strings to real numbers', async () => {
@@ -177,7 +207,7 @@ describe('central-admin pagination query DTOs', () => {
   it('still accepts the tenant list `q` search param', async () => {
     const result: any = await pipe.transform(
       { q: 'konoba', page: '1' },
-      { type: 'query', metatype: ListCentralTenantsDto },
+      { type: 'query', metatype: ListCentralTenantsDto }
     );
     expect(result.q).toBe('konoba');
     expect(result.page).toBe(1);
@@ -186,7 +216,7 @@ describe('central-admin pagination query DTOs', () => {
   it('still accepts the device list `tenantId` filter param', async () => {
     const result: any = await pipe.transform(
       { tenantId: 'tenant-1', pageSize: '10' },
-      { type: 'query', metatype: ListCentralDevicesDto },
+      { type: 'query', metatype: ListCentralDevicesDto }
     );
     expect(result.tenantId).toBe('tenant-1');
     expect(result.pageSize).toBe(10);
@@ -199,7 +229,7 @@ describe('central-admin pagination query DTOs', () => {
   it('a validated page/pageSize flows into the service as real numbers (never NaN offsets)', async () => {
     const query: any = await pipe.transform(
       { page: '3', pageSize: '10' },
-      { type: 'query', metatype: ListCentralTenantsDto },
+      { type: 'query', metatype: ListCentralTenantsDto }
     );
 
     const limit = jest.fn(() => ({ offset: jest.fn(() => chain([])) }));

@@ -19,10 +19,7 @@ interface ThemeProviderProps {
   initialMode?: ThemeMode;
 }
 
-export const ThemeProvider: React.FC<ThemeProviderProps> = ({
-  children,
-  initialMode,
-}) => {
+export const ThemeProvider: React.FC<ThemeProviderProps> = ({ children, initialMode }) => {
   const systemColorScheme = useColorScheme();
   const [mode, setMode] = React.useState<ThemeMode>(
     initialMode || (systemColorScheme === 'dark' ? 'dark' : 'light')
@@ -49,11 +46,7 @@ export const ThemeProvider: React.FC<ThemeProviderProps> = ({
     [theme, mode, toggleTheme]
   );
 
-  return (
-    <ThemeContext.Provider value={value}>
-      {children}
-    </ThemeContext.Provider>
-  );
+  return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;
 };
 
 export const useTheme = (): ThemeContextValue => {

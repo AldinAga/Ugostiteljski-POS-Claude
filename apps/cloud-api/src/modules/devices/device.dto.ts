@@ -2,7 +2,12 @@ import { IsIn, IsNotEmpty, IsOptional, IsString, IsUUID } from 'class-validator'
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 export const DEVICE_TYPES = [
-  'pos', 'kds', 'site_gateway', 'backoffice_terminal', 'print_agent', 'owner_mobile',
+  'pos',
+  'kds',
+  'site_gateway',
+  'backoffice_terminal',
+  'print_agent',
+  'owner_mobile',
 ] as const;
 export type DeviceType = (typeof DEVICE_TYPES)[number];
 
@@ -22,7 +27,9 @@ export class GeneratePairingCodeDto {
 }
 
 export class DeviceHeartbeatDto {
-  @ApiProperty({ description: 'Plaintext device credential issued once at pairing-code redemption' })
+  @ApiProperty({
+    description: 'Plaintext device credential issued once at pairing-code redemption',
+  })
   @IsString()
   @IsNotEmpty()
   credential!: string;

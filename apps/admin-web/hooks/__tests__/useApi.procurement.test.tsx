@@ -47,7 +47,7 @@ describe('purchase order state transitions', () => {
 
     expect(apiClient.patch).toHaveBeenCalledWith(
       '/inventory/purchase-orders/po-1/submit?tenantId=tenant-1',
-      {},
+      {}
     );
     expect(apiClient.post).not.toHaveBeenCalled();
     expect(apiClient.put).not.toHaveBeenCalled();
@@ -62,7 +62,7 @@ describe('purchase order state transitions', () => {
 
     expect(apiClient.patch).toHaveBeenCalledWith(
       '/inventory/purchase-orders/po-1/receive?tenantId=tenant-1',
-      data,
+      data
     );
     expect(apiClient.post).not.toHaveBeenCalled();
   });
@@ -75,7 +75,7 @@ describe('purchase order state transitions', () => {
 
     expect(apiClient.patch).toHaveBeenCalledWith(
       '/inventory/purchase-orders/po-1/cancel?tenantId=tenant-1',
-      {},
+      {}
     );
     expect(apiClient.post).not.toHaveBeenCalled();
   });
@@ -96,7 +96,7 @@ describe('stock receipt and stock count transitions', () => {
 
     expect(apiClient.patch).toHaveBeenCalledWith(
       '/inventory/stock-receipts/sr-1/post?tenantId=tenant-1',
-      {},
+      {}
     );
     expect(apiClient.post).not.toHaveBeenCalled();
   });
@@ -111,7 +111,7 @@ describe('stock receipt and stock count transitions', () => {
 
     expect(apiClient.patch).toHaveBeenCalledWith(
       '/inventory/stock-counts/sc-1/set-line?tenantId=tenant-1',
-      data,
+      data
     );
   });
 
@@ -123,7 +123,7 @@ describe('stock receipt and stock count transitions', () => {
 
     expect(apiClient.patch).toHaveBeenCalledWith(
       '/inventory/stock-counts/sc-1/complete?tenantId=tenant-1',
-      {},
+      {}
     );
   });
 
@@ -135,7 +135,7 @@ describe('stock receipt and stock count transitions', () => {
 
     expect(apiClient.patch).toHaveBeenCalledWith(
       '/inventory/stock-counts/sc-1/post?tenantId=tenant-1',
-      {},
+      {}
     );
   });
 });
@@ -144,10 +144,18 @@ describe('stock receipt and stock count transitions', () => {
 // client used PUT, which is not registered at all on those paths.
 describe('master data updates use PATCH, not PUT', () => {
   const cases = [
-    ['useUpdateUnitOfMeasure', useUpdateUnitOfMeasure, '/inventory/units-of-measure/x-1?tenantId=tenant-1'],
+    [
+      'useUpdateUnitOfMeasure',
+      useUpdateUnitOfMeasure,
+      '/inventory/units-of-measure/x-1?tenantId=tenant-1',
+    ],
     ['useUpdateWarehouse', useUpdateWarehouse, '/inventory/warehouses/x-1?tenantId=tenant-1'],
     ['useUpdateSupplier', useUpdateSupplier, '/inventory/suppliers/x-1?tenantId=tenant-1'],
-    ['useUpdateInventoryProduct', useUpdateInventoryProduct, '/inventory/products/x-1?tenantId=tenant-1'],
+    [
+      'useUpdateInventoryProduct',
+      useUpdateInventoryProduct,
+      '/inventory/products/x-1?tenantId=tenant-1',
+    ],
   ] as const;
 
   it.each(cases)('%s issues PATCH to %s', async (_name, useHook, expectedUrl) => {

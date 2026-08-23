@@ -61,8 +61,16 @@ export class MetricsService {
     });
   }
 
-  observeHttpRequest(method: string, route: string, statusCode: number, durationSeconds: number): void {
-    this.httpRequestDuration.observe({ method, route, status_code: String(statusCode) }, durationSeconds);
+  observeHttpRequest(
+    method: string,
+    route: string,
+    statusCode: number,
+    durationSeconds: number
+  ): void {
+    this.httpRequestDuration.observe(
+      { method, route, status_code: String(statusCode) },
+      durationSeconds
+    );
   }
 
   recordIdempotencyReplay(commandType: string | undefined): void {

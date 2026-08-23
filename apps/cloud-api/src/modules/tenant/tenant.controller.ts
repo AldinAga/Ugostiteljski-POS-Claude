@@ -67,10 +67,7 @@ export class TenantController {
   @RequirePermission('settings.manage')
   @ApiOperation({ summary: 'Update tenant' })
   @ApiResponse({ status: 200, description: 'Tenant updated successfully' })
-  async update(
-    @Param('id') id: string,
-    @Body() data: UpdateTenantDto
-  ) {
+  async update(@Param('id') id: string, @Body() data: UpdateTenantDto) {
     return this.tenantService.update(id, data);
   }
 
@@ -94,19 +91,22 @@ export class TenantController {
     },
   })
   @ApiOperation({ summary: "Upload a tenant's branding logo to object storage" })
-  @ApiResponse({ status: 200, description: 'Logo uploaded; tenant.branding updated with the new key/URL' })
+  @ApiResponse({
+    status: 200,
+    description: 'Logo uploaded; tenant.branding updated with the new key/URL',
+  })
   @ApiResponse({ status: 400, description: 'Missing file, wrong content type, or file too large' })
   @ApiResponse({ status: 503, description: 'Object storage is not configured' })
   async uploadLogo(
     @Param('id') id: string,
-    @UploadedFile() file?: { buffer: Buffer; mimetype: string; originalname: string; size: number },
+    @UploadedFile() file?: { buffer: Buffer; mimetype: string; originalname: string; size: number }
   ) {
     if (!file) {
       throw new BadRequestException('No file uploaded (expected multipart field "file")');
     }
     if (!ALLOWED_LOGO_MIME_TYPES.has(file.mimetype)) {
       throw new BadRequestException(
-        `Unsupported content type "${file.mimetype}". Allowed: ${[...ALLOWED_LOGO_MIME_TYPES].join(', ')}`,
+        `Unsupported content type "${file.mimetype}". Allowed: ${[...ALLOWED_LOGO_MIME_TYPES].join(', ')}`
       );
     }
 

@@ -41,9 +41,7 @@ export function CartItem({
       <div className="flex-1 min-w-0">
         <div className="flex items-start justify-between gap-2">
           <div className="flex-1 min-w-0">
-            <p className="font-medium text-[var(--color-text)] truncate">
-              {item.product.name}
-            </p>
+            <p className="font-medium text-[var(--color-text)] truncate">{item.product.name}</p>
             <p className="text-sm text-[var(--color-primary)] font-medium">
               {formatCurrency(item.unitPrice)}
             </p>
@@ -55,7 +53,12 @@ export function CartItem({
             aria-label="Remove item"
           >
             <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+              <path
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                strokeWidth={2}
+                d="M6 18L18 6M6 6l12 12"
+              />
             </svg>
           </button>
         </div>
@@ -117,7 +120,12 @@ export function CartItem({
             aria-label="Increase quantity"
           >
             <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
+              <path
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                strokeWidth={2}
+                d="M12 4v16m8-8H4"
+              />
             </svg>
           </button>
         </div>

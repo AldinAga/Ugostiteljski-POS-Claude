@@ -48,18 +48,18 @@ Every event has the following structure:
 
 ```typescript
 interface EventEnvelope<T> {
-  event_id: EventId;          // UUIDv7
-  event_type: string;         // 'entity.action'
-  schema_version: string;     // Event schema version
-  tenant_id: TenantId;        // Tenant owner
-  location_id: LocationId;    // Location (nullable)
-  aggregate_id: AggregateId;  // Source aggregate
-  aggregate_type: string;     // 'order', 'payment', etc.
-  occurred_at: string;        // ISO 8601 UTC
+  event_id: EventId; // UUIDv7
+  event_type: string; // 'entity.action'
+  schema_version: string; // Event schema version
+  tenant_id: TenantId; // Tenant owner
+  location_id: LocationId; // Location (nullable)
+  aggregate_id: AggregateId; // Source aggregate
+  aggregate_type: string; // 'order', 'payment', etc.
+  occurred_at: string; // ISO 8601 UTC
   correlation_id: CorrelationId; // Tracing
-  causation_id: EventId;      // Event chain
-  payload: T;                 // Event-specific data
-  metadata?: EventMetadata;   // Optional context
+  causation_id: EventId; // Event chain
+  payload: T; // Event-specific data
+  metadata?: EventMetadata; // Optional context
 }
 ```
 
@@ -71,17 +71,17 @@ Event types follow the pattern `entity.action`:
 import { ORDER_EVENTS, PAYMENT_EVENTS, SHIFT_EVENTS } from '@pos/event-contracts';
 
 // Order events
-ORDER_EVENTS.CREATED      // 'order.created'
-ORDER_EVENTS.ITEM_ADDED   // 'order.item_added'
-ORDER_EVENTS.COMPLETED    // 'order.completed'
+ORDER_EVENTS.CREATED; // 'order.created'
+ORDER_EVENTS.ITEM_ADDED; // 'order.item_added'
+ORDER_EVENTS.COMPLETED; // 'order.completed'
 
 // Payment events
-PAYMENT_EVENTS.COMPLETED  // 'payment.completed'
-PAYMENT_EVENTS.FAILED     // 'payment.failed'
+PAYMENT_EVENTS.COMPLETED; // 'payment.completed'
+PAYMENT_EVENTS.FAILED; // 'payment.failed'
 
 // Shift events
-SHIFT_EVENTS.STARTED      // 'shift.started'
-SHIFT_EVENTS.ENDED        // 'shift.ended'
+SHIFT_EVENTS.STARTED; // 'shift.started'
+SHIFT_EVENTS.ENDED; // 'shift.ended'
 ```
 
 ### Event Handlers
@@ -117,6 +117,7 @@ function handleEvent(event: unknown) {
 ### Why Event Sourcing?
 
 Events provide:
+
 - Complete audit trail
 - Temporal queries (what happened at time X?)
 - Event replay for debugging/recovery
@@ -134,6 +135,7 @@ Events provide:
 - **Causation ID**: Links an event to the specific event that caused it
 
 Example: Order created → Payment initiated → Payment completed
+
 - All share the same correlation_id
 - Payment.completed has causation_id = Payment.initiated.event_id
 

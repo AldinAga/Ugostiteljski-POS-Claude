@@ -13,7 +13,12 @@ describe('CatalogService', () => {
   let service: CatalogService;
 
   const productRow: Row = { id: 'prod-1', tenantId: 't1', name: 'Pizza', basePriceMinor: 1000 };
-  const defaultVariantRow: Row = { id: 'v-default', productId: 'prod-1', name: 'Standard', isDefault: true };
+  const defaultVariantRow: Row = {
+    id: 'v-default',
+    productId: 'prod-1',
+    name: 'Standard',
+    isDefault: true,
+  };
 
   function makeDb(overrides: Partial<any> = {}) {
     const base: any = {
@@ -56,20 +61,30 @@ describe('CatalogService', () => {
 
     it('baca NotFoundException kad proizvod ne postoji', async () => {
       db.query.products.findFirst.mockResolvedValue(undefined);
-      await expect(service.addVariant('nema', { name: 'X' })).rejects.toBeInstanceOf(NotFoundException);
+      await expect(service.addVariant('nema', { name: 'X' })).rejects.toBeInstanceOf(
+        NotFoundException
+      );
     });
 
     it('baca NotFoundException kad proizvod ne pripada datom tenant-u (cross-tenant)', async () => {
       // Simulira scoped lookup koji ne pronalazi proizvod za tudji tenant.
       db.query.products.findFirst.mockResolvedValue(undefined);
-      await expect(service.addVariant('prod-1', { name: 'X' }, 't2')).rejects.toBeInstanceOf(NotFoundException);
+      await expect(service.addVariant('prod-1', { name: 'X' }, 't2')).rejects.toBeInstanceOf(
+        NotFoundException
+      );
     });
 
     it('dodaje varijantu za ispravan tenant kada proizvod pripada tom tenant-u', async () => {
       db.query.products.findFirst.mockResolvedValue(productRow); // vlasnik = t1
       const tx = makeTx();
       tx.query.productVariants.findFirst.mockResolvedValue(defaultVariantRow);
-      const variant = { id: 'v-1', productId: 'prod-1', name: 'Mala', priceDeltaMinor: 0, isDefault: false };
+      const variant = {
+        id: 'v-1',
+        productId: 'prod-1',
+        name: 'Mala',
+        priceDeltaMinor: 0,
+        isDefault: false,
+      };
       tx.insert.mockReturnValueOnce(makeInsertReturning([variant]));
       db.transaction.mockImplementation(async (cb: any) => cb(tx));
 
@@ -82,7 +97,13 @@ describe('CatalogService', () => {
       db.query.products.findFirst.mockResolvedValue(productRow);
       const tx = makeTx();
       tx.query.productVariants.findFirst.mockResolvedValue(defaultVariantRow);
-      const variant = { id: 'v-1', productId: 'prod-1', name: 'Mala', priceDeltaMinor: 0, isDefault: false };
+      const variant = {
+        id: 'v-1',
+        productId: 'prod-1',
+        name: 'Mala',
+        priceDeltaMinor: 0,
+        isDefault: false,
+      };
       tx.insert.mockReturnValueOnce(makeInsertReturning([variant]));
       db.transaction.mockImplementation(async (cb: any) => cb(tx));
 
@@ -101,7 +122,13 @@ describe('CatalogService', () => {
       db.query.products.findFirst.mockResolvedValue(productRow);
       const tx = makeTx();
       tx.query.productVariants.findFirst.mockResolvedValue(defaultVariantRow);
-      const variant = { id: 'v-1', productId: 'prod-1', name: 'Mala', priceDeltaMinor: 0, isDefault: false };
+      const variant = {
+        id: 'v-1',
+        productId: 'prod-1',
+        name: 'Mala',
+        priceDeltaMinor: 0,
+        isDefault: false,
+      };
       tx.insert.mockReturnValueOnce(makeInsertReturning([variant]));
       db.transaction.mockImplementation(async (cb: any) => cb(tx));
 
@@ -115,7 +142,13 @@ describe('CatalogService', () => {
       db.query.products.findFirst.mockResolvedValue(productRow);
       const tx = makeTx();
       tx.query.productVariants.findFirst.mockResolvedValue(undefined); // nema default-a
-      const promoted = { id: 'v-1', productId: 'prod-1', name: 'Mala', priceDeltaMinor: 0, isDefault: true };
+      const promoted = {
+        id: 'v-1',
+        productId: 'prod-1',
+        name: 'Mala',
+        priceDeltaMinor: 0,
+        isDefault: true,
+      };
       tx.insert.mockReturnValueOnce(makeInsertReturning([promoted]));
       db.transaction.mockImplementation(async (cb: any) => cb(tx));
 
@@ -125,7 +158,13 @@ describe('CatalogService', () => {
 
     it('resetuje postojeci default pre nego sto novi postane default', async () => {
       db.query.products.findFirst.mockResolvedValue(productRow);
-      const variant = { id: 'v-2', productId: 'prod-1', name: 'Velika', priceDeltaMinor: 200, isDefault: true };
+      const variant = {
+        id: 'v-2',
+        productId: 'prod-1',
+        name: 'Velika',
+        priceDeltaMinor: 200,
+        isDefault: true,
+      };
       const tx = makeTx({
         update: jest.fn(() => ({
           set: jest.fn(() => ({ where: jest.fn().mockResolvedValue(undefined) })),
@@ -149,10 +188,12 @@ describe('CatalogService', () => {
       db.transaction.mockImplementation(async (cb: any) => {
         const tx = makeTx();
         tx.query.productVariants.findFirst.mockImplementation(async () =>
-          hasDefault ? defaultVariantRow : undefined,
+          hasDefault ? defaultVariantRow : undefined
         );
         tx.insert.mockReturnValue(
-          makeInsertReturning([{ id: 'v-x', productId: 'prod-1', name: 'V', isDefault: !hasDefault }]),
+          makeInsertReturning([
+            { id: 'v-x', productId: 'prod-1', name: 'V', isDefault: !hasDefault },
+          ])
         );
         const result = await cb(tx);
         if (result.isDefault) hasDefault = true;
@@ -172,16 +213,18 @@ describe('CatalogService', () => {
       db.update.mockReturnValueOnce({
         set: () => ({ where: () => ({ returning: jest.fn().mockResolvedValue([]) }) }),
       });
-      await expect(service.updateProduct('nema', { name: 'X' })).rejects.toBeInstanceOf(NotFoundException);
+      await expect(service.updateProduct('nema', { name: 'X' })).rejects.toBeInstanceOf(
+        NotFoundException
+      );
     });
 
     it('baca NotFoundException kad proizvod ne pripada datom tenant-u (cross-tenant IDOR)', async () => {
       // Scoped lookup (ensureProduct(id, tenantId)) ne pronalazi proizvod za tudji tenant —
       // UPDATE se nikad ne izvrsava za tudji red.
       db.query.products.findFirst.mockResolvedValue(undefined);
-      await expect(
-        service.updateProduct('prod-1', { name: 'Hack' }, 't2'),
-      ).rejects.toBeInstanceOf(NotFoundException);
+      await expect(service.updateProduct('prod-1', { name: 'Hack' }, 't2')).rejects.toBeInstanceOf(
+        NotFoundException
+      );
       expect(db.update).not.toHaveBeenCalled();
     });
 
@@ -189,7 +232,7 @@ describe('CatalogService', () => {
       db.query.products.findFirst.mockResolvedValue(productRow); // vlasnik = t1
       db.query.categories.findFirst.mockResolvedValue(undefined); // kategorija nije iz t1
       await expect(
-        service.updateProduct('prod-1', { categoryId: 'cat-outside' }),
+        service.updateProduct('prod-1', { categoryId: 'cat-outside' })
       ).rejects.toBeInstanceOf(BadRequestException);
     });
   });
@@ -197,18 +240,24 @@ describe('CatalogService', () => {
   describe('assignModifierGroup', () => {
     it('baca NotFoundException kad proizvod ne postoji', async () => {
       db.query.products.findFirst.mockResolvedValue(undefined);
-      await expect(service.assignModifierGroup('nema', 'g1')).rejects.toBeInstanceOf(NotFoundException);
+      await expect(service.assignModifierGroup('nema', 'g1')).rejects.toBeInstanceOf(
+        NotFoundException
+      );
     });
 
     it('baca NotFoundException kad proizvod ne pripada datom tenant-u (cross-tenant IDOR)', async () => {
       db.query.products.findFirst.mockResolvedValue(undefined);
-      await expect(service.assignModifierGroup('prod-1', 'g1', 0, 't2')).rejects.toBeInstanceOf(NotFoundException);
+      await expect(service.assignModifierGroup('prod-1', 'g1', 0, 't2')).rejects.toBeInstanceOf(
+        NotFoundException
+      );
     });
 
     it('baca NotFoundException kad grupa ne postoji', async () => {
       db.query.products.findFirst.mockResolvedValue(productRow);
       db.query.modifierGroups.findFirst.mockResolvedValue(undefined);
-      await expect(service.assignModifierGroup('prod-1', 'g1')).rejects.toBeInstanceOf(NotFoundException);
+      await expect(service.assignModifierGroup('prod-1', 'g1')).rejects.toBeInstanceOf(
+        NotFoundException
+      );
     });
 
     it('baca NotFoundException kad grupa pripada drugom tenant-u (cross-tenant IDOR)', async () => {
@@ -216,7 +265,7 @@ describe('CatalogService', () => {
       db.query.products.findFirst.mockResolvedValue(productRow); // vlasnik = t1
       db.query.modifierGroups.findFirst.mockResolvedValue(undefined);
       await expect(
-        service.assignModifierGroup('prod-1', 'g-from-t2', 0, 't1'),
+        service.assignModifierGroup('prod-1', 'g-from-t2', 0, 't1')
       ).rejects.toBeInstanceOf(NotFoundException);
     });
   });
@@ -225,7 +274,12 @@ describe('CatalogService', () => {
     it('odbija kategoriju drugog tenant-a pri kreiranju', async () => {
       db.query.categories.findFirst.mockResolvedValue(undefined);
       await expect(
-        service.createProduct({ tenantId: 't1', name: 'Pizza', basePriceMinor: 1000, categoryId: 'cat-outside' }),
+        service.createProduct({
+          tenantId: 't1',
+          name: 'Pizza',
+          basePriceMinor: 1000,
+          categoryId: 'cat-outside',
+        })
       ).rejects.toBeInstanceOf(BadRequestException);
     });
 
@@ -233,7 +287,12 @@ describe('CatalogService', () => {
       db.query.categories.findFirst.mockResolvedValue({ id: 'cat-1', tenantId: 't1' });
       const product = { id: 'p-1', tenantId: 't1', name: 'Pizza', categoryId: 'cat-1' };
       db.insert.mockReturnValueOnce(makeInsertReturning([product]));
-      const result = await service.createProduct({ tenantId: 't1', name: 'Pizza', basePriceMinor: 1000, categoryId: 'cat-1' });
+      const result = await service.createProduct({
+        tenantId: 't1',
+        name: 'Pizza',
+        basePriceMinor: 1000,
+        categoryId: 'cat-1',
+      });
       expect(result.categoryId).toBe('cat-1');
     });
   });
@@ -244,7 +303,7 @@ describe('CatalogService', () => {
         values: jest.fn(() => ({ returning: jest.fn().mockRejectedValue({ code: '23505' }) })),
       });
       await expect(
-        service.createTaxProfile({ tenantId: 't1', code: 'VAT20', name: 'VAT' }),
+        service.createTaxProfile({ tenantId: 't1', code: 'VAT20', name: 'VAT' })
       ).rejects.toBeInstanceOf(ConflictException);
     });
 
@@ -253,7 +312,7 @@ describe('CatalogService', () => {
         values: jest.fn(() => ({ returning: jest.fn().mockRejectedValue({ code: '23505' }) })),
       });
       await expect(
-        service.createCategory({ tenantId: 't1', code: 'DRINKS', name: 'Drinks' }),
+        service.createCategory({ tenantId: 't1', code: 'DRINKS', name: 'Drinks' })
       ).rejects.toBeInstanceOf(ConflictException);
     });
   });
@@ -271,7 +330,11 @@ describe('CatalogService', () => {
       };
       db.transaction.mockImplementation(async (cb: any) => cb(tx));
 
-      const result = await service.createModifierGroup({ tenantId: 't1', code: 'SIZE', name: 'Size' });
+      const result = await service.createModifierGroup({
+        tenantId: 't1',
+        code: 'SIZE',
+        name: 'Size',
+      });
       expect(db.transaction).toHaveBeenCalled();
       expect(result.id).toBe('g-1');
     });
@@ -289,7 +352,7 @@ describe('CatalogService', () => {
         throw { code: '23505' };
       });
       await expect(
-        service.createModifierGroup({ tenantId: 't1', code: 'SIZE', name: 'Size' }),
+        service.createModifierGroup({ tenantId: 't1', code: 'SIZE', name: 'Size' })
       ).rejects.toBeInstanceOf(ConflictException);
     });
   });
@@ -300,18 +363,24 @@ describe('CatalogService', () => {
       // Price-list insert chains .values().onConflictDoUpdate().returning().
       const insertList = jest.fn(() => ({
         values: jest.fn(() => ({
-          onConflictDoUpdate: jest.fn(() => ({ returning: jest.fn().mockResolvedValue([priceList]) })),
+          onConflictDoUpdate: jest.fn(() => ({
+            returning: jest.fn().mockResolvedValue([priceList]),
+          })),
         })),
       }));
       const insertItems = jest.fn(() => makeInsertReturning([{ id: 'pli-1' }]));
       const tx: any = {
-        insert: jest.fn((table: any) => (table === schema.priceLists ? insertList() : insertItems())),
+        insert: jest.fn((table: any) =>
+          table === schema.priceLists ? insertList() : insertItems()
+        ),
         delete: jest.fn().mockReturnValue({ where: jest.fn() }),
       };
       db.transaction.mockImplementation(async (cb: any) => cb(tx));
 
       const result = await service.upsertPriceList({
-        tenantId: 't1', code: 'MAIN', name: 'Main',
+        tenantId: 't1',
+        code: 'MAIN',
+        name: 'Main',
         items: [{ productId: 'p-1', priceMinor: 500 }],
       });
       expect(db.transaction).toHaveBeenCalled();
@@ -351,8 +420,14 @@ describe('CatalogService', () => {
   describe('createTaxProfile', () => {
     it('kreiara tax profile sa podrazumevanim vrednostima', async () => {
       const profile: Row = {
-        id: 'tp-1', tenantId: 't1', code: 'VAT20', name: 'VAT',
-        rateBps: 0, rateType: 'standard', isDefault: false, isActive: true,
+        id: 'tp-1',
+        tenantId: 't1',
+        code: 'VAT20',
+        name: 'VAT',
+        rateBps: 0,
+        rateType: 'standard',
+        isDefault: false,
+        isActive: true,
       };
       db.insert.mockReturnValueOnce(makeInsertReturning([profile]));
 
@@ -386,12 +461,20 @@ describe('CatalogService', () => {
   describe('createCategory', () => {
     it('kreiara kategoriju sa podrazumevanim vrednostima', async () => {
       const category: Row = {
-        id: 'c-1', tenantId: 't1', code: 'DRINKS', name: 'Drinks',
-        displayOrder: 0, isActive: true,
+        id: 'c-1',
+        tenantId: 't1',
+        code: 'DRINKS',
+        name: 'Drinks',
+        displayOrder: 0,
+        isActive: true,
       };
       db.insert.mockReturnValueOnce(makeInsertReturning([category]));
 
-      const result = await service.createCategory({ tenantId: 't1', code: 'DRINKS', name: 'Drinks' });
+      const result = await service.createCategory({
+        tenantId: 't1',
+        code: 'DRINKS',
+        name: 'Drinks',
+      });
       expect(result).toEqual(category);
       expect(db.insert).toHaveBeenCalledWith(schema.categories);
       expect(result.displayOrder).toBe(0);
@@ -428,7 +511,9 @@ describe('CatalogService', () => {
 
     it('getProductByTenant baca NotFoundException kad proizvod nije iz tog tenant-a', async () => {
       db.query.products.findFirst.mockResolvedValue(undefined);
-      await expect(service.getProductByTenant('prod-1', 't2')).rejects.toBeInstanceOf(NotFoundException);
+      await expect(service.getProductByTenant('prod-1', 't2')).rejects.toBeInstanceOf(
+        NotFoundException
+      );
     });
 
     it('getProductByTenant vraca proizvod kada odgovara tenant-u', async () => {
@@ -443,7 +528,7 @@ describe('CatalogService', () => {
       db.query.products.findFirst.mockResolvedValue(productRow); // vlasnik = t1
       db.query.taxProfiles.findFirst.mockResolvedValue(undefined); // tax profil nije iz t1
       await expect(
-        service.updateProduct('prod-1', { taxProfileId: 'tp-outside' }),
+        service.updateProduct('prod-1', { taxProfileId: 'tp-outside' })
       ).rejects.toBeInstanceOf(BadRequestException);
     });
 
@@ -456,7 +541,10 @@ describe('CatalogService', () => {
         })),
       });
 
-      const result = await service.updateProduct('prod-1', { name: 'Pizza Nova', basePriceMinor: 1200 });
+      const result = await service.updateProduct('prod-1', {
+        name: 'Pizza Nova',
+        basePriceMinor: 1200,
+      });
       expect(result).toBe(updated);
       expect(db.update).toHaveBeenCalledWith(schema.products);
     });
@@ -479,18 +567,35 @@ describe('CatalogService', () => {
     it('odbija tax profile drugog tenant-a pri kreiranju', async () => {
       db.query.taxProfiles.findFirst.mockResolvedValue(undefined);
       await expect(
-        service.createProduct({ tenantId: 't1', name: 'Pizza', basePriceMinor: 1000, taxProfileId: 'tp-outside' }),
+        service.createProduct({
+          tenantId: 't1',
+          name: 'Pizza',
+          basePriceMinor: 1000,
+          taxProfileId: 'tp-outside',
+        })
       ).rejects.toBeInstanceOf(BadRequestException);
     });
 
     it('kreiara proizvod kada su reference iz istog tenant-a', async () => {
       db.query.categories.findFirst.mockResolvedValue({ id: 'cat-1', tenantId: 't1' });
       db.query.taxProfiles.findFirst.mockResolvedValue({ id: 'tp-1', tenantId: 't1' });
-      const product: Row = { id: 'p-1', tenantId: 't1', name: 'Pizza', categoryId: 'cat-1', taxProfileId: 'tp-1', currency: 'RSD', status: 'active' };
+      const product: Row = {
+        id: 'p-1',
+        tenantId: 't1',
+        name: 'Pizza',
+        categoryId: 'cat-1',
+        taxProfileId: 'tp-1',
+        currency: 'RSD',
+        status: 'active',
+      };
       db.insert.mockReturnValueOnce(makeInsertReturning([product]));
 
       const result = await service.createProduct({
-        tenantId: 't1', name: 'Pizza', basePriceMinor: 1000, categoryId: 'cat-1', taxProfileId: 'tp-1',
+        tenantId: 't1',
+        name: 'Pizza',
+        basePriceMinor: 1000,
+        categoryId: 'cat-1',
+        taxProfileId: 'tp-1',
       });
       expect(result.categoryId).toBe('cat-1');
       expect(result.taxProfileId).toBe('tp-1');
@@ -533,7 +638,7 @@ describe('CatalogService', () => {
       const group: Row = { id: 'g-1', tenantId: 't1', code: 'SIZE', name: 'Size' };
       const tx: any = {
         insert: jest.fn((table: any) =>
-          table === schema.modifierGroups ? makeInsertReturning([group]) : makeInsertReturning([]),
+          table === schema.modifierGroups ? makeInsertReturning([group]) : makeInsertReturning([])
         ),
         query: {
           modifierGroups: {
@@ -544,7 +649,9 @@ describe('CatalogService', () => {
       db.transaction.mockImplementation(async (cb: any) => cb(tx));
 
       const result = await service.createModifierGroup({
-        tenantId: 't1', code: 'SIZE', name: 'Size',
+        tenantId: 't1',
+        code: 'SIZE',
+        name: 'Size',
         modifiers: [{ name: 'M', priceDeltaMinor: 100 }],
       });
       expect(result.id).toBe('g-1');

@@ -1,66 +1,66 @@
-import { create } from 'zustand'
-import { apiClient } from '@/api/client'
-import { gatewayClient } from '@/api/gatewayClient'
-import { config } from '@/utils/config'
-import { extractErrorMessage } from '@/utils/errors'
-import { newIdempotencyKey } from '@/utils/idempotency'
-import type { Product } from './catalog'
+import { create } from 'zustand';
+import { apiClient } from '@/api/client';
+import { gatewayClient } from '@/api/gatewayClient';
+import { config } from '@/utils/config';
+import { extractErrorMessage } from '@/utils/errors';
+import { newIdempotencyKey } from '@/utils/idempotency';
+import type { Product } from './catalog';
 
 export interface CartItem {
-  id: string
-  productId: string | null
-  productName: string
-  quantity: number
-  unitPriceMinor: number
-  lineTotalMinor: number
-  status: string
+  id: string;
+  productId: string | null;
+  productName: string;
+  quantity: number;
+  unitPriceMinor: number;
+  lineTotalMinor: number;
+  status: string;
 }
 
 interface Location {
-  id: string
+  id: string;
 }
 
 interface OrderResponse {
-  id: string
-  revision: number
-  status: string
-  currency: string
-  totalMinor: number
+  id: string;
+  revision: number;
+  status: string;
+  currency: string;
+  totalMinor: number;
   items?: Array<{
-    id: string
-    productId: string | null
-    productName: string
-    quantity: number
-    unitPriceMinor: number
-    lineTotalMinor: number
-    status: string
-  }>
+    id: string;
+    productId: string | null;
+    productName: string;
+    quantity: number;
+    unitPriceMinor: number;
+    lineTotalMinor: number;
+    status: string;
+  }>;
 }
 
-type OrderStatus = 'idle' | 'open' | 'sent'
+type OrderStatus = 'idle' | 'open' | 'sent';
 
 interface CartState {
-  locationId: string | null
-  orderId: string | null
-  revision: number | null
-  status: OrderStatus
-  items: CartItem[]
-  totalMinor: number
-  currency: string
+  locationId: string | null;
+  orderId: string | null;
+  revision: number | null;
+  status: OrderStatus;
+  items: CartItem[];
+  totalMinor: number;
+  currency: string;
 
-  isResolvingLocation: boolean
-  isCreatingOrder: boolean
-  isAddingItem: boolean
-  isSending: boolean
-  error: string | null
+  isResolvingLocation: boolean;
+  isCreatingOrder: boolean;
+  isAddingItem: boolean;
+  isSending: boolean;
+  error: string | null;
 
-  resolveLocationId: () => Promise<string>
-  ensureOrder: (employeeId: string) => Promise<{ orderId: string; revision: number }>
-  addProduct: (product: Product, quantity: number, employeeId: string) => Promise<void>
-  removeItem: (itemId: string, employeeId: string) => Promise<void>
-  sendToKitchen: (employeeId: string) => Promise<void>
-  reset: () => void
-  clearError: () => void
+  resolveLocationId: () => Promise<string>;
+  ensureOrder: (employeeId: string) => Promise<{ orderId: string; revision: number }>;
+  addProduct: (product: Product, quantity: number, employeeId: string) => Promise<void>;
+  removeItem: (itemId: string, employeeId: string) => Promise<void>;
+  sendToKitchen: (employeeId: string) => Promise<void>;
+  reset: () => void;
+  clearError: () => void;
 }
 
 function mapOrder(order: OrderResponse) {
@@ -81,7 +81,7 @@ function mapOrder(order: OrderResponse) {
         lineTotalMinor: item.lineTotalMinor,
         status: item.status,
       })),
-  }
+  };
 }
 
 /**
@@ -90,7 +90,7 @@ function mapOrder(order: OrderResponse) {
  * trigger a re-render, and it must be readable/writable synchronously inside ensureOrder
  * (a `set()` would not be visible to a caller that already passed the check).
  */
-let inFlightOrderCreation: Promise<{ orderId: string; revision: number }> | null = null
+let inFlightOrderCreation: Promise<{ orderId: string; revision: number }> | null = null;
 
 export const useCartStore = create<CartState>((set, get) => ({
   locationId: null,
@@ -108,33 +108,33 @@ export const useCartStore = create<CartState>((set, get) => ({
   error: null,
 
   resolveLocationId: async () => {
-    const cached = get().locationId
-    if (cached) return cached
+    const cached = get().locationId;
+    if (cached) return cached;
 
-    const tenantId = config.tenant.defaultTenantId
-    set({ isResolvingLocation: true, error: null })
+    const tenantId = config.tenant.defaultTenantId;
+    set({ isResolvingLocation: true, error: null });
     try {
       const locations = await apiClient.get<Location[]>('/locations', {
         params: { tenantId, activeOnly: 'true' },
-      })
-      const first = locations[0]
+      });
+      const first = locations[0];
       if (!first) {
-        throw new Error('Nema aktivne lokacije za ovaj tenant. Obratite se administratoru.')
+        throw new Error('Nema aktivne lokacije za ovaj tenant. Obratite se administratoru.');
       }
-      set({ locationId: first.id, isResolvingLocation: false })
-      return first.id
+      set({ locationId: first.id, isResolvingLocation: false });
+      return first.id;
     } catch (err) {
-      const message = extractErrorMessage(err, 'Neuspešno učitavanje lokacije.')
-      set({ isResolvingLocation: false, error: message })
-      throw err instanceof Error ? err : new Error(message)
+      const message = extractErrorMessage(err, 'Neuspešno učitavanje lokacije.');
+      set({ isResolvingLocation: false, error: message });
+      throw err instanceof Error ? err : new Error(message);
     }
   },
 
   ensureOrder: async (employeeId: string) => {
-    const existing = get().orderId
-    const existingRevision = get().revision
+    const existing = get().orderId;
+    const existingRevision = get().revision;
     if (existing && existingRevision !== null) {
-      return { orderId: existing, revision: existingRevision }
+      return { orderId: existing, revision: existingRevision };
     }
 
     // Check-then-act guard. Without it, two concurrent callers (a rapid double-tap on "Add
@@ -144,65 +144,65 @@ export const useCartStore = create<CartState>((set, get) => ({
     // orders are created for one table, producing a split/duplicate bill. Concurrent callers
     // must await the SAME in-flight creation instead of starting a second one.
     if (inFlightOrderCreation) {
-      return inFlightOrderCreation
+      return inFlightOrderCreation;
     }
 
     const createOrder = async (): Promise<{ orderId: string; revision: number }> => {
-      set({ isCreatingOrder: true, error: null })
+      set({ isCreatingOrder: true, error: null });
       try {
-      const locationId = await get().resolveLocationId()
-      const tenantId = config.tenant.defaultTenantId
-      // Order CREATE goes through the Site Gateway's local-first endpoint, not cloud-api
-      // directly: the gateway writes the order to local SQLite plus an outbox row in one
-      // transaction, so a table can be opened even while WAN is down. `id` is a
-      // client-generated UUID that becomes both the order's durable identity and the
-      // idempotency key for this write (a retried POST with the same id is a no-op on the
-      // gateway) — see docs/superpowers/specs/2026-08-18-offline-order-creation.md.
-      // addProduct/sendToKitchen below now also go through the gateway (slice 2 of that doc);
-      // payment / cash-shifts / catalog cache still go straight to cloud-api and therefore
-      // still require WAN — see that doc's "Deferred" section.
-      const order = await gatewayClient.post<OrderResponse>('/orders', {
-        id: newIdempotencyKey(),
-        tenantId,
-        locationId,
-        employeeId,
-        type: 'dine_in',
-        currency: 'RSD',
-      })
-      const mapped = mapOrder(order)
-      set({
-        orderId: mapped.orderId,
-        revision: mapped.revision,
-        status: mapped.status,
-        items: mapped.items,
-        totalMinor: mapped.totalMinor,
-        currency: mapped.currency,
-        isCreatingOrder: false,
-      })
-      return { orderId: mapped.orderId, revision: mapped.revision }
+        const locationId = await get().resolveLocationId();
+        const tenantId = config.tenant.defaultTenantId;
+        // Order CREATE goes through the Site Gateway's local-first endpoint, not cloud-api
+        // directly: the gateway writes the order to local SQLite plus an outbox row in one
+        // transaction, so a table can be opened even while WAN is down. `id` is a
+        // client-generated UUID that becomes both the order's durable identity and the
+        // idempotency key for this write (a retried POST with the same id is a no-op on the
+        // gateway) — see docs/superpowers/specs/2026-08-18-offline-order-creation.md.
+        // addProduct/sendToKitchen below now also go through the gateway (slice 2 of that doc);
+        // payment / cash-shifts / catalog cache still go straight to cloud-api and therefore
+        // still require WAN — see that doc's "Deferred" section.
+        const order = await gatewayClient.post<OrderResponse>('/orders', {
+          id: newIdempotencyKey(),
+          tenantId,
+          locationId,
+          employeeId,
+          type: 'dine_in',
+          currency: 'RSD',
+        });
+        const mapped = mapOrder(order);
+        set({
+          orderId: mapped.orderId,
+          revision: mapped.revision,
+          status: mapped.status,
+          items: mapped.items,
+          totalMinor: mapped.totalMinor,
+          currency: mapped.currency,
+          isCreatingOrder: false,
+        });
+        return { orderId: mapped.orderId, revision: mapped.revision };
       } catch (err) {
-        const message = extractErrorMessage(err, 'Neuspešno kreiranje narudžbe.')
-        set({ isCreatingOrder: false, error: message })
-        throw err instanceof Error ? err : new Error(message)
+        const message = extractErrorMessage(err, 'Neuspešno kreiranje narudžbe.');
+        set({ isCreatingOrder: false, error: message });
+        throw err instanceof Error ? err : new Error(message);
       }
-    }
+    };
 
-    const creation = createOrder()
-    inFlightOrderCreation = creation
+    const creation = createOrder();
+    inFlightOrderCreation = creation;
     try {
-      return await creation
+      return await creation;
     } finally {
       // Cleared on success AND failure: a failed creation must be retryable.
       if (inFlightOrderCreation === creation) {
-        inFlightOrderCreation = null
+        inFlightOrderCreation = null;
       }
     }
   },
 
   addProduct: async (product: Product, quantity: number, employeeId: string) => {
-    set({ isAddingItem: true, error: null })
+    set({ isAddingItem: true, error: null });
     try {
-      const { orderId } = await get().ensureOrder(employeeId)
+      const { orderId } = await get().ensureOrder(employeeId);
       // Add-item goes through the Site Gateway too (offline slice 2, see
       // docs/superpowers/specs/2026-08-18-offline-order-creation.md): the gateway is either
       // reachable (normal case, WAN up — it proxies the effect through to cloud-api via the
@@ -216,8 +216,8 @@ export const useCartStore = create<CartState>((set, get) => ({
         quantity,
         unitPriceMinor: product.basePriceMinor,
         employeeId,
-      })
-      const mapped = mapOrder(order)
+      });
+      const mapped = mapOrder(order);
       set({
         revision: mapped.revision,
         status: mapped.status,
@@ -225,26 +225,29 @@ export const useCartStore = create<CartState>((set, get) => ({
         totalMinor: mapped.totalMinor,
         currency: mapped.currency,
         isAddingItem: false,
-      })
+      });
     } catch (err) {
       set({
         isAddingItem: false,
         error: extractErrorMessage(err, 'Neuspešno dodavanje artikla u narudžbu.'),
-      })
+      });
     }
   },
 
   removeItem: async (itemId: string, employeeId: string) => {
-    const { orderId, revision } = get()
-    if (!orderId || revision === null) return
-    set({ isAddingItem: true, error: null })
+    const { orderId, revision } = get();
+    if (!orderId || revision === null) return;
+    set({ isAddingItem: true, error: null });
     try {
-      const order = await apiClient.patch<OrderResponse>(`/orders/${orderId}/items/${itemId}/void`, {
-        reason: 'Uklonjeno pre slanja u kuhinju',
-        employeeId,
-        expectedRevision: revision,
-      })
-      const mapped = mapOrder(order)
+      const order = await apiClient.patch<OrderResponse>(
+        `/orders/${orderId}/items/${itemId}/void`,
+        {
+          reason: 'Uklonjeno pre slanja u kuhinju',
+          employeeId,
+          expectedRevision: revision,
+        }
+      );
+      const mapped = mapOrder(order);
       set({
         revision: mapped.revision,
         status: mapped.status,
@@ -252,36 +255,36 @@ export const useCartStore = create<CartState>((set, get) => ({
         totalMinor: mapped.totalMinor,
         currency: mapped.currency,
         isAddingItem: false,
-      })
+      });
     } catch (err) {
       set({
         isAddingItem: false,
         error: extractErrorMessage(err, 'Neuspešno uklanjanje artikla.'),
-      })
+      });
     }
   },
 
   sendToKitchen: async (employeeId: string) => {
-    const { orderId, revision, items } = get()
+    const { orderId, revision, items } = get();
     if (!orderId || revision === null) {
-      set({ error: 'Narudžba nema stavki za slanje.' })
-      return
+      set({ error: 'Narudžba nema stavki za slanje.' });
+      return;
     }
-    const pending = items.filter((item) => item.status === 'pending')
+    const pending = items.filter((item) => item.status === 'pending');
     if (pending.length === 0) {
-      set({ error: 'Nema novih stavki za slanje u kuhinju.' })
-      return
+      set({ error: 'Nema novih stavki za slanje u kuhinju.' });
+      return;
     }
 
-    set({ isSending: true, error: null })
+    set({ isSending: true, error: null });
     try {
       // Send-to-kitchen also goes through the Site Gateway (offline slice 2) — see addProduct's
       // comment above. The gateway's local send-to-kitchen is itself idempotent (a repeat call
       // with nothing pending is a no-op), so no Idempotency-Key header is needed here.
       const order = await gatewayClient.post<OrderResponse>(`/orders/${orderId}/send-to-kitchen`, {
         employeeId,
-      })
-      const mapped = mapOrder(order)
+      });
+      const mapped = mapOrder(order);
       set({
         revision: mapped.revision,
         status: mapped.status,
@@ -289,18 +292,18 @@ export const useCartStore = create<CartState>((set, get) => ({
         totalMinor: mapped.totalMinor,
         currency: mapped.currency,
         isSending: false,
-      })
+      });
     } catch (err) {
       set({
         isSending: false,
         error: extractErrorMessage(err, 'Neuspešno slanje narudžbe u kuhinju.'),
-      })
+      });
     }
   },
 
   reset: () => {
     // Drop any in-flight creation: after a reset its result belongs to the previous table.
-    inFlightOrderCreation = null
+    inFlightOrderCreation = null;
     set({
       orderId: null,
       revision: null,
@@ -308,8 +311,8 @@ export const useCartStore = create<CartState>((set, get) => ({
       items: [],
       totalMinor: 0,
       error: null,
-    })
+    });
   },
 
   clearError: () => set({ error: null }),
-}))
+}));

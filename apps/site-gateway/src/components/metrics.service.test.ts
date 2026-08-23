@@ -13,27 +13,37 @@ function makeDb(): Database.Database {
 
 function insertOutboxRow(
   db: Database.Database,
-  overrides: Partial<{ id: string; processedAt: string | null; createdAt: string; retryCount: number }> = {},
+  overrides: Partial<{
+    id: string;
+    processedAt: string | null;
+    createdAt: string;
+    retryCount: number;
+  }> = {}
 ) {
   const id = overrides.id ?? `evt-${Math.random().toString(36).slice(2)}`;
   db.prepare(
     `INSERT INTO outbox (id, aggregate_type, aggregate_id, event_type, payload, created_at, processed_at, retry_count)
-     VALUES (?, 'test_aggregate', 'agg-1', 'test.created', '{}', ?, ?, ?)`,
-  ).run(id, overrides.createdAt ?? new Date().toISOString(), overrides.processedAt ?? null, overrides.retryCount ?? 0);
+     VALUES (?, 'test_aggregate', 'agg-1', 'test.created', '{}', ?, ?, ?)`
+  ).run(
+    id,
+    overrides.createdAt ?? new Date().toISOString(),
+    overrides.processedAt ?? null,
+    overrides.retryCount ?? 0
+  );
   return id;
 }
 
 function insertPrintJob(db: Database.Database, status: string, idSuffix: string) {
   db.prepare(
     `INSERT INTO print_jobs (id, document_type, document_id, printer_id, payload, payload_hash, status)
-     VALUES (?, 'internal_receipt', ?, 'printer-1', 'cGF5bG9hZA==', 'hash', ?)`,
+     VALUES (?, 'internal_receipt', ?, 'printer-1', 'cGF5bG9hZA==', 'hash', ?)`
   ).run(`job-${idSuffix}`, `doc-${idSuffix}`, status);
 }
 
 function insertFiscalDocument(db: Database.Database, status: string, idSuffix: string) {
   db.prepare(
     `INSERT INTO fiscal_documents (id, order_id, invoice_type, transaction_type, total_amount_minor, status)
-     VALUES (?, ?, 'Normal', 'Sale', 1000, ?)`,
+     VALUES (?, ?, 'Normal', 'Sale', 1000, ?)`
   ).run(`doc-${idSuffix}`, `order-${idSuffix}`, status);
 }
 
@@ -113,7 +123,11 @@ describe('MetricsService', () => {
     it('excludes rows that were retried many times but eventually DELIVERED', () => {
       // Failed 5 times, then succeeded on the 6th attempt: processed_at is set but
       // retry_count stays 5 forever. It must NOT be reported as failed.
-      insertOutboxRow(db, { id: 'delivered-after-retries', retryCount: 5, processedAt: new Date().toISOString() });
+      insertOutboxRow(db, {
+        id: 'delivered-after-retries',
+        retryCount: 5,
+        processedAt: new Date().toISOString(),
+      });
       // Still stuck: pending AND over the threshold -- this one IS failed.
       insertOutboxRow(db, { id: 'stuck', retryCount: 5, processedAt: null });
       // Pending but still under the threshold -- not failed yet.
@@ -159,7 +173,7 @@ describe('MetricsService', () => {
       // created_at comes from the column DEFAULT (datetime('now')) -- the real production path.
       db.prepare(
         `INSERT INTO outbox (id, aggregate_type, aggregate_id, event_type, payload)
-         VALUES ('tz-row', 'test_aggregate', 'agg-1', 'test.created', '{}')`,
+         VALUES ('tz-row', 'test_aggregate', 'agg-1', 'test.created', '{}')`
       ).run();
 
       for (const tz of ['Asia/Tokyo', 'America/New_York', 'UTC']) {
@@ -175,7 +189,7 @@ describe('MetricsService', () => {
     it('reports a genuinely stale UTC-stored row with the correct age', () => {
       db.prepare(
         `INSERT INTO outbox (id, aggregate_type, aggregate_id, event_type, payload, created_at)
-         VALUES ('stale-row', 'test_aggregate', 'agg-1', 'test.created', '{}', datetime('now', '-2 hours'))`,
+         VALUES ('stale-row', 'test_aggregate', 'agg-1', 'test.created', '{}', datetime('now', '-2 hours'))`
       ).run();
 
       for (const tz of ['Asia/Tokyo', 'America/New_York']) {

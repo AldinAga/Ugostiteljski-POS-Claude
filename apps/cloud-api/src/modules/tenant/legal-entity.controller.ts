@@ -1,4 +1,15 @@
-import { Controller, Get, Post, Put, Delete, Param, Body, Query, HttpCode, HttpStatus } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  Post,
+  Put,
+  Delete,
+  Param,
+  Body,
+  Query,
+  HttpCode,
+  HttpStatus,
+} from '@nestjs/common';
 import { LegalEntityService } from './legal-entity.service';
 import { ApiTags, ApiOperation, ApiResponse } from '@nestjs/swagger';
 import { CreateLegalEntityDto, UpdateLegalEntityDto } from './tenant.dto';
@@ -46,10 +57,7 @@ export class LegalEntityController {
   @Put(':id')
   @ApiOperation({ summary: 'Update legal entity' })
   @ApiResponse({ status: 200, description: 'Legal entity updated successfully' })
-  async update(
-    @Param('id') id: string,
-    @Body() data: UpdateLegalEntityDto
-  ) {
+  async update(@Param('id') id: string, @Body() data: UpdateLegalEntityDto) {
     return this.legalEntityService.update(id, data);
   }
 

@@ -1,13 +1,4 @@
-import {
-  Body,
-  Controller,
-  Get,
-  Headers,
-  Param,
-  Patch,
-  Post,
-  Query,
-} from '@nestjs/common';
+import { Body, Controller, Get, Headers, Param, Patch, Post, Query } from '@nestjs/common';
 import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { RequirePermission } from '../../common/guards/permissions.decorator';
 import { RequireModule } from '../../common/guards/module.decorator';
@@ -42,7 +33,11 @@ export class KdsController {
   @ApiOperation({ summary: 'Lista kuhinjskih stanica za lokaciju' })
   @ApiResponse({ status: 200, description: 'Lista stanica' })
   listStations(@Query() query: ListStationsQueryDto, @Headers('x-tenant-id') tenantId?: string) {
-    return this.kdsService.listStations(query.locationId, this.tenantIdOf(tenantId), query.includeInactive);
+    return this.kdsService.listStations(
+      query.locationId,
+      this.tenantIdOf(tenantId),
+      query.includeInactive
+    );
   }
 
   @Post('stations')
@@ -57,7 +52,11 @@ export class KdsController {
   @RequirePermission('kds.manage_station')
   @ApiOperation({ summary: 'Ažuriraj kuhinjsku stanicu' })
   @ApiResponse({ status: 200, description: 'Stanica je ažurirana' })
-  updateStation(@Param('id') id: string, @Body() body: UpdateKitchenStationDto, @Headers('x-tenant-id') tenantId?: string) {
+  updateStation(
+    @Param('id') id: string,
+    @Body() body: UpdateKitchenStationDto,
+    @Headers('x-tenant-id') tenantId?: string
+  ) {
     return this.kdsService.updateStation(id, body, this.tenantIdOf(tenantId));
   }
 
@@ -79,7 +78,10 @@ export class KdsController {
 
   @Get('expo')
   @ApiOperation({ summary: 'Expo — agregirano stanje svih stanica po narudžbini (FAZA 3 §52-56)' })
-  @ApiResponse({ status: 200, description: 'Lista narudžbi sa per-station statusom i overall allReady' })
+  @ApiResponse({
+    status: 200,
+    description: 'Lista narudžbi sa per-station statusom i overall allReady',
+  })
   getExpo(@Query() query: ExpoQueryDto, @Headers('x-tenant-id') tenantId?: string) {
     return this.kdsService.getExpo({
       locationId: query.locationId,
@@ -100,15 +102,25 @@ export class KdsController {
   @RequirePermission('kds.bump_ticket')
   @ApiOperation({ summary: 'Bump stavke (sent → preparing → ready)' })
   @ApiResponse({ status: 200, description: 'Stavka je bump-ovana' })
-  bumpItem(@Param('itemId') itemId: string, @Body() body: BumpItemDto, @Headers('x-tenant-id') tenantId?: string) {
+  bumpItem(
+    @Param('itemId') itemId: string,
+    @Body() body: BumpItemDto,
+    @Headers('x-tenant-id') tenantId?: string
+  ) {
     return this.kdsService.bumpItem(itemId, body, this.tenantIdOf(tenantId));
   }
 
   @Patch('items/:itemId/recall')
   @RequirePermission('kds.recall_ticket')
-  @ApiOperation({ summary: 'Recall stavke (ready → preparing) — poništi pogrešan bump (FAZA 3 §27)' })
+  @ApiOperation({
+    summary: 'Recall stavke (ready → preparing) — poništi pogrešan bump (FAZA 3 §27)',
+  })
   @ApiResponse({ status: 200, description: 'Stavka je recall-ovana' })
-  recallItem(@Param('itemId') itemId: string, @Body() body: RecallItemDto, @Headers('x-tenant-id') tenantId?: string) {
+  recallItem(
+    @Param('itemId') itemId: string,
+    @Body() body: RecallItemDto,
+    @Headers('x-tenant-id') tenantId?: string
+  ) {
     return this.kdsService.recallItem(itemId, body, this.tenantIdOf(tenantId));
   }
 }

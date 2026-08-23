@@ -34,17 +34,27 @@ describe('entitlement key rotation -> distribution -> verification', () => {
         return chain(undefined);
       },
     });
-    const keyService = new CentralEntitlementKeyService(insertDb, ed25519, { get: jest.fn().mockReturnValue('dev-key-1') } as any);
+    const keyService = new CentralEntitlementKeyService(insertDb, ed25519, {
+      get: jest.fn().mockReturnValue('dev-key-1'),
+    } as any);
     const rotated = await keyService.rotate();
-    expect(insertedRow).toMatchObject({ keyId: rotated.keyId, publicKey: rotated.publicKey, isActive: true });
+    expect(insertedRow).toMatchObject({
+      keyId: rotated.keyId,
+      publicKey: rotated.publicKey,
+      isActive: true,
+    });
 
     // 2. Distribution: EntitlementService surfaces exactly the row rotate() wrote (simulated
     // via a fresh db mock configured with that same row, standing in for a real DB round-trip).
     const readDb = { select: jest.fn().mockReturnValueOnce(chain([insertedRow])) };
-    const entitlementService = new EntitlementService(readDb, ed25519, signer, { get: jest.fn() } as any);
+    const entitlementService = new EntitlementService(readDb, ed25519, signer, {
+      get: jest.fn(),
+    } as any);
     const activeKeys = await entitlementService.listActivePublicKeys();
 
-    expect(activeKeys).toEqual([{ keyId: rotated.keyId, publicKey: rotated.publicKey, algorithm: 'Ed25519' }]);
+    expect(activeKeys).toEqual([
+      { keyId: rotated.keyId, publicKey: rotated.publicKey, algorithm: 'Ed25519' },
+    ]);
     // The private key never appears anywhere in the distributed payload.
     expect(JSON.stringify(activeKeys)).not.toContain(rotated.privateKey);
 
@@ -52,7 +62,11 @@ describe('entitlement key rotation -> distribution -> verification', () => {
     // (as EntitlementSignerService.sign does when issuing a real entitlement snapshot),
     // then verify using ONLY the distributed public key — mirroring Site Gateway's
     // EntitlementCacheService.verifySignature (same canonicalize + Ed25519 verify shape).
-    const canonicalPayload = signer.canonicalize({ tenant_id: 't1', key_id: rotated.keyId, revision: 1 });
+    const canonicalPayload = signer.canonicalize({
+      tenant_id: 't1',
+      key_id: rotated.keyId,
+      revision: 1,
+    });
     const signature = ed25519.sign(rotated.privateKey, canonicalPayload);
 
     const distributedKey = activeKeys.find((k) => k.keyId === rotated.keyId)!;

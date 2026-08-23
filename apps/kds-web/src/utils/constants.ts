@@ -2,29 +2,28 @@
 
 /** Order status values - shared across POS and KDS */
 export const ORDER_STATUS = {
-  PENDING: "pending",
-  IN_PROGRESS: "in-progress",
-  READY: "ready",
-  CANCELLED: "cancelled",
-  SERVED: "served",
+  PENDING: 'pending',
+  IN_PROGRESS: 'in-progress',
+  READY: 'ready',
+  CANCELLED: 'cancelled',
+  SERVED: 'served',
 } as const;
 
 export type OrderStatus = (typeof ORDER_STATUS)[keyof typeof ORDER_STATUS];
 
 /** Priority levels */
 export const ORDER_PRIORITY = {
-  NORMAL: "normal",
-  URGENT: "urgent",
+  NORMAL: 'normal',
+  URGENT: 'urgent',
 } as const;
 
-export type OrderPriority =
-  (typeof ORDER_PRIORITY)[keyof typeof ORDER_PRIORITY];
+export type OrderPriority = (typeof ORDER_PRIORITY)[keyof typeof ORDER_PRIORITY];
 
 /** KDS stavke statusi - stanje na board-u (bump-uju se naprijed) */
 export const KDS_ITEM_STATUS = {
-  SENT: "sent",
-  PREPARING: "preparing",
-  READY: "ready",
+  SENT: 'sent',
+  PREPARING: 'preparing',
+  READY: 'ready',
 } as const;
 
 export type KDSItemStatus = (typeof KDS_ITEM_STATUS)[keyof typeof KDS_ITEM_STATUS];
@@ -39,31 +38,30 @@ export type KDSItemStatus = (typeof KDS_ITEM_STATUS)[keyof typeof KDS_ITEM_STATU
  * currently only ever sends full BOARD_SYNC snapshots.
  */
 export const WS_MESSAGE_TYPES = {
-  ORDERS_SYNC: "orders:sync",
-  ORDER_UPDATED: "order:updated",
-  ORDER_REMOVED: "order:removed",
-  BOARD_SYNC: "board:sync",
-  STATION_STATUS: "station:status",
+  ORDERS_SYNC: 'orders:sync',
+  ORDER_UPDATED: 'order:updated',
+  ORDER_REMOVED: 'order:removed',
+  BOARD_SYNC: 'board:sync',
+  STATION_STATUS: 'station:status',
   /** Client -> server: subscribe to a station's board (sends an immediate BOARD_SYNC back). */
-  BOARD_SUBSCRIBE: "board:subscribe",
+  BOARD_SUBSCRIBE: 'board:subscribe',
   /** Client -> server: ask for a fresh full snapshot without changing the subscription. */
-  BOARD_SNAPSHOT_REQUEST: "board:snapshot:request",
+  BOARD_SNAPSHOT_REQUEST: 'board:snapshot:request',
 } as const;
 
 /** Local storage keys */
 export const STORAGE_KEYS = {
-  AUTH_TOKEN: import.meta.env.VITE_AUTH_TOKEN_KEY || "kds_auth_token",
-  KDS_SETTINGS: "kds_settings",
+  AUTH_TOKEN: import.meta.env.VITE_AUTH_TOKEN_KEY || 'kds_auth_token',
+  KDS_SETTINGS: 'kds_settings',
 } as const;
 
 /** Default settings */
 export const DEFAULT_SETTINGS = {
   fullscreen: true,
-  soundEnabled: import.meta.env.VITE_KDS_SOUND_ENABLED === "true",
-  autoRefreshInterval:
-    Number(import.meta.env.VITE_KDS_AUTO_REFRESH_INTERVAL) || 5000,
+  soundEnabled: import.meta.env.VITE_KDS_SOUND_ENABLED === 'true',
+  autoRefreshInterval: Number(import.meta.env.VITE_KDS_AUTO_REFRESH_INTERVAL) || 5000,
   highContrast: true,
   largeFonts: true,
   /** ID lokacije kojoj KDS pripada (potreban za API pozive). */
-  locationId: import.meta.env.VITE_KDS_LOCATION_ID || "",
+  locationId: import.meta.env.VITE_KDS_LOCATION_ID || '',
 } as const;

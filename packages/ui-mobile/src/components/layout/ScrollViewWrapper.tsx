@@ -37,9 +37,7 @@ export const ScrollViewWrapper: React.FC<ScrollViewWrapperProps> = ({
       style={[styles.container, { backgroundColor: theme.colors.background }, style]}
       contentContainerStyle={[styles.content, contentContainerStyle]}
       keyboardShouldPersistTaps="handled"
-      keyboardDismissMode={
-        shouldDismissKeyboardOnScroll ? 'on-drag' : 'none'
-      }
+      keyboardDismissMode={shouldDismissKeyboardOnScroll ? 'on-drag' : 'none'}
       showsVerticalScrollIndicator={false}
       refreshControl={
         enableRefresh ? (

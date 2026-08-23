@@ -7,7 +7,15 @@ import { eq, and, asc } from 'drizzle-orm';
 export class TableService {
   constructor(@Inject('DRIZZLE_DB') private db: any) {}
 
-  async create(data: { areaId: string; number: number; name?: string; capacity?: number; status?: string; position?: Record<string, unknown>; settings?: Record<string, unknown> }) {
+  async create(data: {
+    areaId: string;
+    number: number;
+    name?: string;
+    capacity?: number;
+    status?: string;
+    position?: Record<string, unknown>;
+    settings?: Record<string, unknown>;
+  }) {
     const area = await this.db.query.areas.findFirst({
       where: (fields: any, { eq }: any) => eq(fields.id, data.areaId),
     });
@@ -48,18 +56,20 @@ export class TableService {
     const where = activeOnly
       ? and(eq(schema.tables.areaId, areaId), eq(schema.tables.isActive, true))
       : eq(schema.tables.areaId, areaId);
-    return this.db
-      .select()
-      .from(schema.tables)
-      .where(where)
-      .orderBy(asc(schema.tables.number));
+    return this.db.select().from(schema.tables).where(where).orderBy(asc(schema.tables.number));
   }
 
   async findByStatus(areaId: string, status: string) {
     return this.db
       .select()
       .from(schema.tables)
-      .where(and(eq(schema.tables.areaId, areaId), eq(schema.tables.status, status as any), eq(schema.tables.isActive, true)))
+      .where(
+        and(
+          eq(schema.tables.areaId, areaId),
+          eq(schema.tables.status, status as any),
+          eq(schema.tables.isActive, true)
+        )
+      )
       .orderBy(asc(schema.tables.number));
   }
 
@@ -72,7 +82,17 @@ export class TableService {
     return table;
   }
 
-  async update(id: string, data: Partial<{ number: number; name: string; capacity: number; position: Record<string, unknown>; settings: Record<string, unknown>; isActive: boolean }>) {
+  async update(
+    id: string,
+    data: Partial<{
+      number: number;
+      name: string;
+      capacity: number;
+      position: Record<string, unknown>;
+      settings: Record<string, unknown>;
+      isActive: boolean;
+    }>
+  ) {
     const [table] = await this.db
       .update(schema.tables)
       .set({ ...data, updatedAt: new Date() })

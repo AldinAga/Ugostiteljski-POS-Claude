@@ -125,11 +125,11 @@ The same versioned-migration-in-Git discipline applies to the Site Gateway's loc
 
 ### Mitigations
 
-| Concern | Mitigation |
-|---------|------------|
-| EXPAND/MIGRATE/CONTRACT overhead | Only required for genuinely backward-incompatible changes; additive changes (new nullable column, new table) can go through in one step |
-| Checklist skipped under pressure | Critical migrations gated in code review / deployment checklist, not left to individual discretion |
-| Gateway migration blast radius | Gateway migrations tested in the local developer bootstrap (Phase 0 §71) and deterministic seed data (Phase 0 §72) environments before any release rollout |
+| Concern                          | Mitigation                                                                                                                                                 |
+| -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| EXPAND/MIGRATE/CONTRACT overhead | Only required for genuinely backward-incompatible changes; additive changes (new nullable column, new table) can go through in one step                    |
+| Checklist skipped under pressure | Critical migrations gated in code review / deployment checklist, not left to individual discretion                                                         |
+| Gateway migration blast radius   | Gateway migrations tested in the local developer bootstrap (Phase 0 §71) and deterministic seed data (Phase 0 §72) environments before any release rollout |
 
 ## Migration / Reversal Plan
 

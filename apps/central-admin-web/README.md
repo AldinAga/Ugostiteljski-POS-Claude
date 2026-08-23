@@ -5,6 +5,7 @@ Central administration platform for Ugostiteljski POS system.
 ## Purpose
 
 This application provides:
+
 - Tenant management
 - Subscription management
 - Entitlement signing

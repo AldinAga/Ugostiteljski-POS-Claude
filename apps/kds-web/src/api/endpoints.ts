@@ -1,10 +1,5 @@
-import { api } from "./client";
-import {
-  BoardResponse,
-  BumpRequest,
-  KDSStation,
-  RecallRequest,
-} from "@/types/kds";
+import { api } from './client';
+import { BoardResponse, BumpRequest, KDSStation, RecallRequest } from '@/types/kds';
 
 export interface AuthResponse {
   token: string;
@@ -17,9 +12,9 @@ export interface AuthResponse {
 
 export const authApi = {
   login: (username: string, password: string) =>
-    api.post<AuthResponse>("/auth/login", { username, password }),
+    api.post<AuthResponse>('/auth/login', { username, password }),
 
-  logout: () => api.post<void>("/auth/logout"),
+  logout: () => api.post<void>('/auth/logout'),
 };
 
 /**
@@ -29,7 +24,7 @@ export const authApi = {
 export const stationApi = {
   /** Lista kuhinjskih stanica za lokaciju (aktivne). */
   getAll: (locationId: string, includeInactive = false) =>
-    api.get<KDSStation[]>("/kds/stations", {
+    api.get<KDSStation[]>('/kds/stations', {
       params: { locationId, includeInactive },
     }),
 
@@ -43,7 +38,7 @@ export const stationApi = {
 export const boardApi = {
   /** Board za stanicu - aktivne narudžbe sa stavkama dodijeljenim stanici. */
   get: (locationId: string, stationId: string, businessDate?: string) =>
-    api.get<BoardResponse>("/kds/board", {
+    api.get<BoardResponse>('/kds/board', {
       params: {
         locationId,
         stationId,
@@ -61,5 +56,5 @@ export const boardApi = {
 };
 
 export const entitlementApi = {
-  getEntitlements: () => api.get<unknown[]>("/entitlements"),
+  getEntitlements: () => api.get<unknown[]>('/entitlements'),
 };

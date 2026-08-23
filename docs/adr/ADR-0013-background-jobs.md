@@ -72,13 +72,13 @@ We use the **PostgreSQL outbox + separate `cloud-worker` runtime + Redis/BullMQ*
 
 Every background job tracks:
 
-| Field | Purpose |
-|---|---|
-| `job_id` | Stable identifier for the job instance |
-| `attempt` | Current attempt number |
-| `max_attempts` | Ceiling before dead-lettering |
-| `backoff` | Retry delay strategy (exponential, per BullMQ defaults) |
-| `last_error` | Most recent failure reason, for diagnosis |
+| Field            | Purpose                                                                                |
+| ---------------- | -------------------------------------------------------------------------------------- |
+| `job_id`         | Stable identifier for the job instance                                                 |
+| `attempt`        | Current attempt number                                                                 |
+| `max_attempts`   | Ceiling before dead-lettering                                                          |
+| `backoff`        | Retry delay strategy (exponential, per BullMQ defaults)                                |
+| `last_error`     | Most recent failure reason, for diagnosis                                              |
 | `correlation_id` | Ties the job back to the originating request/event chain (ADR: see Observability, §53) |
 
 On exhausting `max_attempts`, a job moves to `FAILED / DEAD LETTER` state, which must trigger an alert and support a manual or automated replay procedure — jobs are never silently dropped.
@@ -126,11 +126,11 @@ On exhausting `max_attempts`, a job moves to `FAILED / DEAD LETTER` state, which
 
 ### Mitigations
 
-| Concern | Mitigation |
-|---------|------------|
-| Choosing the wrong pattern for new work | Document the rule of thumb: financial/durable facts → outbox; retryable delivery/scheduling → BullMQ |
-| Redis availability risk | Redis failure degrades retryable background work, not financial data integrity (which lives in PostgreSQL regardless) |
-| Dead-lettered jobs going unnoticed | Alerting wired to `FAILED / DEAD LETTER` state, plus the `job_pending`/queue-depth observability metrics (see ADR-0015) |
+| Concern                                 | Mitigation                                                                                                              |
+| --------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| Choosing the wrong pattern for new work | Document the rule of thumb: financial/durable facts → outbox; retryable delivery/scheduling → BullMQ                    |
+| Redis availability risk                 | Redis failure degrades retryable background work, not financial data integrity (which lives in PostgreSQL regardless)   |
+| Dead-lettered jobs going unnoticed      | Alerting wired to `FAILED / DEAD LETTER` state, plus the `job_pending`/queue-depth observability metrics (see ADR-0015) |
 
 ## Migration / Reversal Plan
 

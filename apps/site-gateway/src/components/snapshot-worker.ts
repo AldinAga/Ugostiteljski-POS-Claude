@@ -93,7 +93,7 @@ export class SnapshotWorker {
     logger: Logger,
     config: SnapshotWorkerConfig,
     backupFn: BackupFn = defaultBackupFn,
-    fsOps: SnapshotFsOps = defaultFsOps,
+    fsOps: SnapshotFsOps = defaultFsOps
   ) {
     this.db = db;
     this.logger = logger;
@@ -113,7 +113,7 @@ export class SnapshotWorker {
     this.running = true;
     this.logger.info(
       { snapshotDir: this.cfg.snapshotDir, intervalMs: this.cfg.intervalMs },
-      'Snapshot worker started',
+      'Snapshot worker started'
     );
 
     this.intervalId = setInterval(() => {

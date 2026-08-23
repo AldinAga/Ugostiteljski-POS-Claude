@@ -17,7 +17,13 @@
  * what TenancyGuard+JwtAuthGuard would have already done by the time the
  * controller runs in production.
  */
-import { INestApplication, MiddlewareConsumer, Module, NestModule, ValidationPipe } from '@nestjs/common';
+import {
+  INestApplication,
+  MiddlewareConsumer,
+  Module,
+  NestModule,
+  ValidationPipe,
+} from '@nestjs/common';
 import { APP_FILTER } from '@nestjs/core';
 import { Test } from '@nestjs/testing';
 import * as http from 'http';
@@ -25,7 +31,10 @@ import * as schema from '../../database/schema';
 import { NotificationsController } from './notifications.controller';
 import { NotificationsService } from './notifications.service';
 import { NotificationRuleEngineService } from './notification-rule-engine.service';
-import { NotificationDispatchService, NOTIFICATION_QUEUE_PROVIDER } from './notification-dispatch.service';
+import {
+  NotificationDispatchService,
+  NOTIFICATION_QUEUE_PROVIDER,
+} from './notification-dispatch.service';
 import { NoopNotificationQueueProvider } from './providers/noop-queue.provider';
 import { DatabaseModule, DRIZZLE_DB, DATABASE_CONNECTION } from '../../database/database.module';
 import { ErrorFilter } from '../../common/filters/error.filter';
@@ -39,7 +48,13 @@ const OTHER_TENANT = '22222222-2222-4222-8222-222222222222';
 const EMPLOYEE = '77777777-7777-4777-8777-777777777777';
 const OTHER_EMPLOYEE = '88888888-8888-4888-8888-888888888888';
 
-function httpCall(app: INestApplication, method: string, path: string, body?: unknown, headers: Record<string, string> = {}): Promise<HTTPRes> {
+function httpCall(
+  app: INestApplication,
+  method: string,
+  path: string,
+  body?: unknown,
+  headers: Record<string, string> = {}
+): Promise<HTTPRes> {
   const server = app.getHttpServer();
   const addr = server.address();
   const port = typeof addr === 'object' && addr ? addr.port : 3000;
@@ -69,7 +84,7 @@ function httpCall(app: INestApplication, method: string, path: string, body?: un
           }
           resolve({ status: res.statusCode ?? 0, body: parsed });
         });
-      },
+      }
     );
     req.on('error', reject);
     if (payload !== undefined) req.write(payload);
@@ -130,7 +145,7 @@ describe('Notifications — e2e (pravi app + in-memory baza)', () => {
         forbidNonWhitelisted: true,
         transform: true,
         transformOptions: { enableImplicitConversion: true },
-      }),
+      })
     );
     await app.init();
     await app.listen(0);
@@ -148,24 +163,50 @@ describe('Notifications — e2e (pravi app + in-memory baza)', () => {
     expect(Array.isArray(res.body)).toBe(true);
     expect(res.body.length).toBeGreaterThan(10);
     expect(res.body.some((r: Row) => r.ruleKey === 'inventory.low_stock')).toBe(true);
-    expect(res.body.some((r: Row) => r.ruleKey === 'fiscalization.provider_offline' && r.isLocked === true)).toBe(true);
+    expect(
+      res.body.some(
+        (r: Row) => r.ruleKey === 'fiscalization.provider_offline' && r.isLocked === true
+      )
+    ).toBe(true);
   });
 
   it('PATCH /notification-rules/:id — disables a non-locked rule', async () => {
-    const rule = store._table(schema.notificationRules).find((r: Row) => r.ruleKey === 'kds.ticket_late');
-    const res = await httpCall(app, 'PATCH', `${BASE}/notification-rules/${rule.id}`, { enabled: false }, AUTH);
+    const rule = store
+      ._table(schema.notificationRules)
+      .find((r: Row) => r.ruleKey === 'kds.ticket_late');
+    const res = await httpCall(
+      app,
+      'PATCH',
+      `${BASE}/notification-rules/${rule.id}`,
+      { enabled: false },
+      AUTH
+    );
     expect(res.status).toBe(200);
     expect(res.body.enabled).toBe(false);
   });
 
   it('PATCH /notification-rules/:id — refuses to disable a locked (critical/compliance) rule → 400', async () => {
-    const rule = store._table(schema.notificationRules).find((r: Row) => r.ruleKey === 'fiscalization.provider_offline');
-    const res = await httpCall(app, 'PATCH', `${BASE}/notification-rules/${rule.id}`, { enabled: false }, AUTH);
+    const rule = store
+      ._table(schema.notificationRules)
+      .find((r: Row) => r.ruleKey === 'fiscalization.provider_offline');
+    const res = await httpCall(
+      app,
+      'PATCH',
+      `${BASE}/notification-rules/${rule.id}`,
+      { enabled: false },
+      AUTH
+    );
     expect(res.status).toBe(400);
   });
 
   it('PATCH /notification-rules/:id — unknown rule id → 404', async () => {
-    const res = await httpCall(app, 'PATCH', `${BASE}/notification-rules/00000000-0000-4000-8000-000000000000`, { enabled: false }, AUTH);
+    const res = await httpCall(
+      app,
+      'PATCH',
+      `${BASE}/notification-rules/00000000-0000-4000-8000-000000000000`,
+      { enabled: false },
+      AUTH
+    );
     expect(res.status).toBe(404);
   });
 
@@ -175,26 +216,51 @@ describe('Notifications — e2e (pravi app + in-memory baza)', () => {
       'POST',
       `${BASE}/notification-preferences`,
       { eventType: 'inventory.low_stock', channel: 'push', enabled: false },
-      AUTH,
+      AUTH
     );
     expect(res.status).toBe(201);
-    expect(res.body).toMatchObject({ eventType: 'inventory.low_stock', channel: 'push', enabled: false });
+    expect(res.body).toMatchObject({
+      eventType: 'inventory.low_stock',
+      channel: 'push',
+      enabled: false,
+    });
   });
 
   it('GET /notification-preferences — lists what was just set', async () => {
     const res = await httpCall(app, 'GET', `${BASE}/notification-preferences`, undefined, AUTH);
     expect(res.status).toBe(200);
-    expect(res.body.some((p: Row) => p.eventType === 'inventory.low_stock' && p.channel === 'push' && p.enabled === false)).toBe(true);
+    expect(
+      res.body.some(
+        (p: Row) =>
+          p.eventType === 'inventory.low_stock' && p.channel === 'push' && p.enabled === false
+      )
+    ).toBe(true);
   });
 
   it('POST /notifications/push-tokens — registers a device token', async () => {
-    const res = await httpCall(app, 'POST', `${BASE}/notifications/push-tokens`, { token: 'expo-token-abc', platform: 'android' }, AUTH);
+    const res = await httpCall(
+      app,
+      'POST',
+      `${BASE}/notifications/push-tokens`,
+      { token: 'expo-token-abc', platform: 'android' },
+      AUTH
+    );
     expect(res.status).toBe(201);
-    expect(res.body).toMatchObject({ token: 'expo-token-abc', platform: 'android', employeeId: EMPLOYEE });
+    expect(res.body).toMatchObject({
+      token: 'expo-token-abc',
+      platform: 'android',
+      employeeId: EMPLOYEE,
+    });
   });
 
   it('POST /notifications/push-tokens — validation: unknown platform → 400', async () => {
-    const res = await httpCall(app, 'POST', `${BASE}/notifications/push-tokens`, { token: 'x', platform: 'blackberry' }, AUTH);
+    const res = await httpCall(
+      app,
+      'POST',
+      `${BASE}/notifications/push-tokens`,
+      { token: 'x', platform: 'blackberry' },
+      AUTH
+    );
     expect(res.status).toBe(400);
   });
 
@@ -214,7 +280,9 @@ describe('Notifications — e2e (pravi app + in-memory baza)', () => {
     // Paginated envelope (same shape as the payments/orders list endpoints).
     expect(res.body).toMatchObject({ page: 1, pageSize: 50 });
     expect(Array.isArray(res.body.items)).toBe(true);
-    const match = res.body.items.find((n: Row) => n.eventType === 'subscription.entitlement_changed');
+    const match = res.body.items.find(
+      (n: Row) => n.eventType === 'subscription.entitlement_changed'
+    );
     expect(match).toBeDefined();
     expect(match.deliveryStatus).toBe('delivered');
     expect(match.status).toBe('active');
@@ -223,7 +291,13 @@ describe('Notifications — e2e (pravi app + in-memory baza)', () => {
   it('PATCH /notifications/:deliveryId/ack — acknowledges a delivery belonging to the caller', async () => {
     const listRes = await httpCall(app, 'GET', `${BASE}/notifications`, undefined, AUTH);
     const delivery = listRes.body.items[0];
-    const res = await httpCall(app, 'PATCH', `${BASE}/notifications/${delivery.deliveryId}/ack`, undefined, AUTH);
+    const res = await httpCall(
+      app,
+      'PATCH',
+      `${BASE}/notifications/${delivery.deliveryId}/ack`,
+      undefined,
+      AUTH
+    );
     expect(res.status).toBe(200);
     expect(res.body.status).toBe('delivered');
   });
@@ -231,10 +305,16 @@ describe('Notifications — e2e (pravi app + in-memory baza)', () => {
   it('PATCH /notifications/:deliveryId/ack — a delivery belonging to another tenant is not visible → 404', async () => {
     const listRes = await httpCall(app, 'GET', `${BASE}/notifications`, undefined, AUTH);
     const delivery = listRes.body.items[0];
-    const res = await httpCall(app, 'PATCH', `${BASE}/notifications/${delivery.deliveryId}/ack`, undefined, {
-      'x-tenant-id': OTHER_TENANT,
-      'x-employee-id': EMPLOYEE,
-    });
+    const res = await httpCall(
+      app,
+      'PATCH',
+      `${BASE}/notifications/${delivery.deliveryId}/ack`,
+      undefined,
+      {
+        'x-tenant-id': OTHER_TENANT,
+        'x-employee-id': EMPLOYEE,
+      }
+    );
     expect(res.status).toBe(404);
   });
 
@@ -256,9 +336,19 @@ describe('Notifications — e2e (pravi app + in-memory baza)', () => {
       recipientEmployeeIds: [EMPLOYEE],
     });
 
-    const res = await httpCall(app, 'GET', `${BASE}/notifications?status=recovered`, undefined, AUTH);
+    const res = await httpCall(
+      app,
+      'GET',
+      `${BASE}/notifications?status=recovered`,
+      undefined,
+      AUTH
+    );
     expect(res.status).toBe(200);
-    expect(res.body.items.some((n: Row) => n.eventType === 'kds.station_offline' && n.status === 'recovered')).toBe(true);
+    expect(
+      res.body.items.some(
+        (n: Row) => n.eventType === 'kds.station_offline' && n.status === 'recovered'
+      )
+    ).toBe(true);
     // The status filter is now a SQL predicate, not a post-fetch JS filter —
     // so nothing ACTIVE may come back, and `total` must reflect the filter.
     expect(res.body.items.every((n: Row) => n.status === 'recovered')).toBe(true);
@@ -280,7 +370,13 @@ describe('Notifications — e2e (pravi app + in-memory baza)', () => {
     const all = await httpCall(app, 'GET', `${BASE}/notifications`, undefined, AUTH);
     expect(all.body.total).toBeGreaterThanOrEqual(5);
 
-    const firstPage = await httpCall(app, 'GET', `${BASE}/notifications?page=1&pageSize=2`, undefined, AUTH);
+    const firstPage = await httpCall(
+      app,
+      'GET',
+      `${BASE}/notifications?page=1&pageSize=2`,
+      undefined,
+      AUTH
+    );
     expect(firstPage.status).toBe(200);
     expect(firstPage.body.items).toHaveLength(2);
     expect(firstPage.body.pageSize).toBe(2);
@@ -288,7 +384,13 @@ describe('Notifications — e2e (pravi app + in-memory baza)', () => {
     expect(firstPage.body.total).toBe(all.body.total);
     expect(firstPage.body.pageCount).toBe(Math.ceil(all.body.total / 2));
 
-    const secondPage = await httpCall(app, 'GET', `${BASE}/notifications?page=2&pageSize=2`, undefined, AUTH);
+    const secondPage = await httpCall(
+      app,
+      'GET',
+      `${BASE}/notifications?page=2&pageSize=2`,
+      undefined,
+      AUTH
+    );
     expect(secondPage.body.items).toHaveLength(2);
     const firstIds = firstPage.body.items.map((n: Row) => n.deliveryId);
     expect(secondPage.body.items.some((n: Row) => firstIds.includes(n.deliveryId))).toBe(false);

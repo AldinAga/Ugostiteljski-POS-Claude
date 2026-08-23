@@ -45,7 +45,12 @@ class HardLockTestController {
   }
 }
 
-function httpCall(app: INestApplication, method: string, path: string, headers: Record<string, string> = {}): Promise<{ status: number; body: any }> {
+function httpCall(
+  app: INestApplication,
+  method: string,
+  path: string,
+  headers: Record<string, string> = {}
+): Promise<{ status: number; body: any }> {
   const server = app.getHttpServer();
   const addr = server.address();
   const port = typeof addr === 'object' && addr ? addr.port : 3000;
@@ -85,12 +90,18 @@ describe('SubscriptionSnapshotGuard — hard-lock (e2e proof)', () => {
       controllers: [HardLockTestController],
       providers: [
         Reflector,
-        { provide: JwtService, useValue: new JwtService({ secret: 'test-secret-do-not-use-in-prod' }) },
+        {
+          provide: JwtService,
+          useValue: new JwtService({ secret: 'test-secret-do-not-use-in-prod' }),
+        },
         AuthTokenService,
         MetricsService,
         {
           provide: EntitlementService,
-          useValue: { getActiveSnapshotForTenant: getActiveSnapshotMock, verifySnapshot: verifySnapshotMock },
+          useValue: {
+            getActiveSnapshotForTenant: getActiveSnapshotMock,
+            verifySnapshot: verifySnapshotMock,
+          },
         },
         { provide: APP_GUARD, useClass: JwtAuthGuard },
         { provide: APP_GUARD, useClass: SubscriptionSnapshotGuard },

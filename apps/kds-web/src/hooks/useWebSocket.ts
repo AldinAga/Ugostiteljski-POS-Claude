@@ -1,8 +1,8 @@
-import { useEffect, useRef, useCallback } from "react";
-import { useKDSStore } from "@/stores/kdsStore";
-import { useAuthStore } from "@/stores/authStore";
-import { logger } from "@/utils/logger";
-import { buildAuthMessage, buildWsUrl } from "@/utils/wsAuth";
+import { useEffect, useRef, useCallback } from 'react';
+import { useKDSStore } from '@/stores/kdsStore';
+import { useAuthStore } from '@/stores/authStore';
+import { logger } from '@/utils/logger';
+import { buildAuthMessage, buildWsUrl } from '@/utils/wsAuth';
 
 interface UseWebSocketOptions {
   url: string;
@@ -62,7 +62,7 @@ export function useWebSocket(options: UseWebSocketOptions) {
       ws.onopen = () => {
         // Auth frame first, before onOpen re-sends board:subscribe.
         if (token) ws.send(buildAuthMessage(token));
-        logger.info("WS povezan");
+        logger.info('WS povezan');
         setConnected(true);
         setWsConnected(true);
         reconnectAttemptsRef.current = 0;
@@ -75,16 +75,14 @@ export function useWebSocket(options: UseWebSocketOptions) {
             type: string;
             payload: unknown;
           };
-          window.dispatchEvent(
-            new CustomEvent("kds:ws-message", { detail: message })
-          );
+          window.dispatchEvent(new CustomEvent('kds:ws-message', { detail: message }));
         } catch (err) {
-          console.error("[KDS WS] Failed to parse message:", err);
+          console.error('[KDS WS] Failed to parse message:', err);
         }
       };
 
       ws.onclose = () => {
-        console.log("[KDS WS] Disconnected");
+        console.log('[KDS WS] Disconnected');
         setConnected(false);
         setWsConnected(false);
 
@@ -103,13 +101,13 @@ export function useWebSocket(options: UseWebSocketOptions) {
       };
 
       ws.onerror = (error) => {
-        console.error("[KDS WS] Error:", error);
+        console.error('[KDS WS] Error:', error);
         ws.close();
       };
 
       wsRef.current = ws;
     } catch (err) {
-      console.error("[KDS WS] Connection failed:", err);
+      console.error('[KDS WS] Connection failed:', err);
     }
   }, [url, reconnectInterval, maxReconnectAttempts, setConnected, setWsConnected]);
 

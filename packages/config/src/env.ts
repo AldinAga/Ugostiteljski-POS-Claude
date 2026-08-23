@@ -1,19 +1,19 @@
-import { z } from "zod";
+import { z } from 'zod';
 
 // ─── App Environment ──────────────────────────────────────────────────────────
 
-const AppEnv = z.enum(["development", "staging", "production"]);
+const AppEnv = z.enum(['development', 'staging', 'production']);
 export type AppEnv = z.infer<typeof AppEnv>;
 
-const LogLevel = z.enum(["debug", "info", "warn", "error"]);
+const LogLevel = z.enum(['debug', 'info', 'warn', 'error']);
 export type LogLevel = z.infer<typeof LogLevel>;
 
 // ─── App Config Schema ────────────────────────────────────────────────────────
 
 export const AppConfigSchema = z.object({
-  APP_ENV: AppEnv.default("development"),
-  LOG_LEVEL: LogLevel.default("info"),
-  SERVICE_NAME: z.string().default("pos-system"),
+  APP_ENV: AppEnv.default('development'),
+  LOG_LEVEL: LogLevel.default('info'),
+  SERVICE_NAME: z.string().default('pos-system'),
   SERVICE_VERSION: z.string().optional(),
 });
 export type AppConfig = z.infer<typeof AppConfigSchema>;
@@ -32,7 +32,7 @@ export type DatabaseConfig = z.infer<typeof DatabaseConfigSchema>;
 
 export const RedisConfigSchema = z.object({
   REDIS_URL: z.string().url(),
-  REDIS_KEY_PREFIX: z.string().default("pos:"),
+  REDIS_KEY_PREFIX: z.string().default('pos:'),
   REDIS_MAX_RETRIES: z.coerce.number().min(0).default(3),
 });
 export type RedisConfig = z.infer<typeof RedisConfigSchema>;
@@ -43,7 +43,7 @@ export const ApiConfigSchema = z.object({
   API_BASE_URL: z.string().url(),
   API_TIMEOUT_MS: z.coerce.number().min(1000).default(30000),
   API_RETRY_ATTEMPTS: z.coerce.number().min(0).default(3),
-  CORS_ORIGIN: z.string().default("*"),
+  CORS_ORIGIN: z.string().default('*'),
 });
 export type ApiConfig = z.infer<typeof ApiConfigSchema>;
 
@@ -51,9 +51,9 @@ export type ApiConfig = z.infer<typeof ApiConfigSchema>;
 
 export const AuthConfigSchema = z.object({
   JWT_SECRET: z.string().min(16),
-  JWT_EXPIRES_IN: z.string().default("24h"),
-  REFRESH_TOKEN_EXPIRES_IN: z.string().default("7d"),
-  AUTH_ISSUER: z.string().default("pos-system"),
+  JWT_EXPIRES_IN: z.string().default('24h'),
+  REFRESH_TOKEN_EXPIRES_IN: z.string().default('7d'),
+  AUTH_ISSUER: z.string().default('pos-system'),
   SESSION_TIMEOUT_MS: z.coerce.number().min(60000).default(28800000), // 8h
 });
 export type AuthConfig = z.infer<typeof AuthConfigSchema>;
@@ -98,7 +98,7 @@ export const ReactNativeEnvSchema = z
   .merge(ApiConfigSchema)
   .merge(FeatureFlagsSchema)
   .extend({
-    MOBILE_BUILD_VARIANT: z.enum(["debug", "release"]).default("debug"),
+    MOBILE_BUILD_VARIANT: z.enum(['debug', 'release']).default('debug'),
   });
 export type ReactNativeEnv = z.infer<typeof ReactNativeEnvSchema>;
 
@@ -107,7 +107,7 @@ export type ReactNativeEnv = z.infer<typeof ReactNativeEnvSchema>;
 export const Schemas = {
   node: NodeEnvSchema,
   browser: BrowserEnvSchema,
-  "react-native": ReactNativeEnvSchema,
+  'react-native': ReactNativeEnvSchema,
 } as const;
 
 export type Platform = keyof typeof Schemas;

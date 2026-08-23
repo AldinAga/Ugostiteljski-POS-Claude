@@ -23,12 +23,7 @@ export function defineBaseConfig(overrides: UserConfig = {}): UserConfig {
       environment: 'node',
       setupFiles: [setupFile],
       include: ['src/**/*.{test,spec}.{ts,tsx}'],
-      exclude: [
-        '**/node_modules/**',
-        '**/dist/**',
-        '**/e2e/**',
-        '**/*.e2e.{ts,tsx}',
-      ],
+      exclude: ['**/node_modules/**', '**/dist/**', '**/e2e/**', '**/*.e2e.{ts,tsx}'],
       coverage: coverageConfig,
       // Integration helpers (databases, websockets) need real scheduling.
       testTimeout: 30_000,

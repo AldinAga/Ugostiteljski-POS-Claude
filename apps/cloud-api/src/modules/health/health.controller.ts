@@ -16,7 +16,7 @@ export class HealthController implements OnModuleInit {
 
   constructor(
     private readonly configService: ConfigService,
-    private readonly metrics: MetricsService,
+    private readonly metrics: MetricsService
   ) {}
 
   onModuleInit() {

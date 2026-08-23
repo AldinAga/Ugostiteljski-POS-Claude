@@ -37,19 +37,19 @@ We will use **React** with **Vite** as a **Progressive Web App (PWA)** for both 
 
 ### Technology Stack
 
-| Component | Choice | Version |
-|-----------|--------|---------|
-| Framework | React | 18+ |
-| Build tool | Vite | 5+ |
-| Language | TypeScript | 5+ |
-| State management | Zustand | 4+ |
-| Routing | React Router | 6+ |
-| UI Components | Custom + Headless UI | - |
-| Styling | Tailwind CSS | 3+ |
-| PWA | Vite PWA plugin | - |
-| i18n | react-i18next | 14+ |
-| Testing | Vitest + React Testing Library | - |
-| E2E Testing | Playwright | - |
+| Component        | Choice                         | Version |
+| ---------------- | ------------------------------ | ------- |
+| Framework        | React                          | 18+     |
+| Build tool       | Vite                           | 5+      |
+| Language         | TypeScript                     | 5+      |
+| State management | Zustand                        | 4+      |
+| Routing          | React Router                   | 6+      |
+| UI Components    | Custom + Headless UI           | -       |
+| Styling          | Tailwind CSS                   | 3+      |
+| PWA              | Vite PWA plugin                | -       |
+| i18n             | react-i18next                  | 14+     |
+| Testing          | Vitest + React Testing Library | -       |
+| E2E Testing      | Playwright                     | -       |
 
 ### Project Structure
 
@@ -100,6 +100,7 @@ apps/kds-pwa/
 ### PWA Configuration
 
 **vite.config.ts**:
+
 ```typescript
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
@@ -123,14 +124,14 @@ export default defineConfig({
           {
             src: 'icons/icon-192.png',
             sizes: '192x192',
-            type: 'image/png'
+            type: 'image/png',
           },
           {
             src: 'icons/icon-512.png',
             sizes: '512x512',
-            type: 'image/png'
-          }
-        ]
+            type: 'image/png',
+          },
+        ],
       },
       workbox: {
         globPatterns: ['**/*.{js,css,html,ico,png,svg}'],
@@ -142,15 +143,15 @@ export default defineConfig({
               cacheName: 'api-cache',
               expiration: {
                 maxEntries: 100,
-                maxAgeSeconds: 60 * 60 * 24 // 1 day
+                maxAgeSeconds: 60 * 60 * 24, // 1 day
               },
-              networkTimeoutSeconds: 10
-            }
-          }
-        ]
-      }
-    })
-  ]
+              networkTimeoutSeconds: 10,
+            },
+          },
+        ],
+      },
+    }),
+  ],
 });
 ```
 
@@ -164,6 +165,7 @@ export default defineConfig({
 4. **Menu data**: Background sync on connectivity change
 
 **Data Flow**:
+
 ```
 User Action → Local Store (Zustand) → IndexedDB Queue → Sync Service
                                          ↓
@@ -202,8 +204,8 @@ export const useOrderStore = create<OrderState>()(
               id: crypto.randomUUID(),
               items: [{ ...item, quantity }],
               status: 'draft',
-              createdAt: new Date().toISOString()
-            }
+              createdAt: new Date().toISOString(),
+            },
           });
           return;
         }
@@ -211,8 +213,8 @@ export const useOrderStore = create<OrderState>()(
         set({
           currentOrder: {
             ...currentOrder,
-            items: [...currentOrder.items, { ...item, quantity }]
-          }
+            items: [...currentOrder.items, { ...item, quantity }],
+          },
         });
       },
 
@@ -223,8 +225,8 @@ export const useOrderStore = create<OrderState>()(
         set({
           currentOrder: {
             ...currentOrder,
-            items: currentOrder.items.filter(i => i.id !== itemId)
-          }
+            items: currentOrder.items.filter((i) => i.id !== itemId),
+          },
         });
       },
 
@@ -235,11 +237,11 @@ export const useOrderStore = create<OrderState>()(
         // Queue for offline sync
         await queueOrder(currentOrder);
         set({ currentOrder: null });
-      }
+      },
     }),
     {
       name: 'pos-orders',
-      partialize: (state) => ({ orders: state.orders })
+      partialize: (state) => ({ orders: state.orders }),
     }
   )
 );
@@ -250,11 +252,13 @@ export const useOrderStore = create<OrderState>()(
 ### React Native
 
 **Pros:**
+
 - Native performance
 - Better hardware access
 - App store distribution
 
 **Cons:**
+
 - Not cross-platform (needs iOS + Android + web separately)
 - No web PWA capability
 - Harder to iterate quickly
@@ -265,11 +269,13 @@ export const useOrderStore = create<OrderState>()(
 ### Vue.js
 
 **Pros:**
+
 - Simpler for small teams
 - Good TypeScript support
 - Smaller bundle size
 
 **Cons:**
+
 - Less familiar to frontend team
 - Smaller ecosystem than React
 - Fewer job market options for hiring
@@ -279,11 +285,13 @@ export const useOrderStore = create<OrderState>()(
 ### Svelte / SvelteKit
 
 **Pros:**
+
 - Smaller bundles, faster runtime
 - Simpler syntax
 - Good for performance-critical apps
 
 **Cons:**
+
 - Smaller ecosystem
 - Less mature tooling
 - Fewer learning resources
@@ -294,11 +302,13 @@ export const useOrderStore = create<OrderState>()(
 ### Next.js
 
 **Pros:**
+
 - Full-stack capabilities
 - SSR/SSG support
 - Large ecosystem
 
 **Cons:**
+
 - Overkill for SPA with PWA
 - SSR not needed for offline-first
 - Larger bundle size
@@ -309,11 +319,13 @@ export const useOrderStore = create<OrderState>()(
 ### Electron
 
 **Pros:**
+
 - Desktop app distribution
 - Full Node.js capabilities
 - Hardware access
 
 **Cons:**
+
 - Large bundle size (>100MB)
 - Not web-based
 - No PWA capabilities
@@ -343,13 +355,13 @@ export const useOrderStore = create<OrderState>()(
 
 ### Performance Targets
 
-| Metric | Target |
-|--------|--------|
-| First Contentful Paint | <1.5s |
-| Time to Interactive | <3s |
-| Lighthouse Score | >90 |
-| Bundle size (gzipped) | <200KB |
-| Offline operation | Full functionality |
+| Metric                 | Target             |
+| ---------------------- | ------------------ |
+| First Contentful Paint | <1.5s              |
+| Time to Interactive    | <3s                |
+| Lighthouse Score       | >90                |
+| Bundle size (gzipped)  | <200KB             |
+| Offline operation      | Full functionality |
 
 ## Migration / Reversal Plan
 
@@ -362,6 +374,7 @@ If PWA limitations become blocking:
 3. Deploy to iOS App Store / Google Play
 
 **Trigger conditions**:
+
 - Need for advanced push notifications
 - Require native hardware features (Bluetooth, NFC)
 - Customer demand for app store presence
@@ -375,6 +388,7 @@ If SSR becomes necessary:
 3. Use Next.js PWA plugin
 
 **Trigger conditions**:
+
 - Need for server-side rendering (SEO)
 - Full-stack requirements
 - More complex routing needs
@@ -388,6 +402,7 @@ If team changes preference:
 3. Maintain PWA configuration
 
 **Trigger conditions**:
+
 - Team expertise shifts
 - Better library availability
 

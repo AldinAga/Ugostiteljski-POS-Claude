@@ -26,12 +26,15 @@ export class TenantModuleController {
 
   @Patch(':moduleKey')
   @RequirePermission('tenancy.modules.manage')
-  @ApiOperation({ summary: "Voluntarily disable (or re-enable) a module for this tenant, within what the plan and any central override allow" })
+  @ApiOperation({
+    summary:
+      'Voluntarily disable (or re-enable) a module for this tenant, within what the plan and any central override allow',
+  })
   @ApiResponse({ status: 200, description: 'Updated local-tenant-disable row' })
   async setLocalDisable(
     @Param('moduleKey') moduleKey: string,
     @Body() patch: SetTenantModuleLocalDisableDto,
-    @Req() request: any,
+    @Req() request: any
   ) {
     return this.tenantModuleService.setLocalDisable(request.tenantId, moduleKey as any, {
       enabled: patch.enabled,

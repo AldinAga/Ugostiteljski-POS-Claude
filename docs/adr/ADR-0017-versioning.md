@@ -45,7 +45,7 @@ protocol_max
 radi sigurnog staged update-a.
 ```
 
-The distinction matters because a component's SemVer version communicates *feature/compatibility intent to humans and package tooling*, while `protocol_min`/`protocol_max` is a *runtime-checkable contract* that lets two live processes (e.g. an older Gateway and a newer Cloud API) determine, before exchanging any real data, whether they can safely talk to each other at all — a concern SemVer alone doesn't solve for staged/rolling deployments where components are never perfectly in sync.
+The distinction matters because a component's SemVer version communicates _feature/compatibility intent to humans and package tooling_, while `protocol_min`/`protocol_max` is a _runtime-checkable contract_ that lets two live processes (e.g. an older Gateway and a newer Cloud API) determine, before exchanging any real data, whether they can safely talk to each other at all — a concern SemVer alone doesn't solve for staged/rolling deployments where components are never perfectly in sync.
 
 ## Decision
 
@@ -110,11 +110,11 @@ SemVer alone cannot express "this specific wire format is still accepted" indepe
 
 ### Mitigations
 
-| Concern | Mitigation |
-|---------|------------|
-| Compatibility matrix going stale | Tied to release process — updated as part of each `cloud-api`/`site-gateway` release checklist |
-| Two versioning axes to track | Clear separation of concerns documented here: SemVer = human/tooling-facing release intent, protocol range = runtime wire-compatibility gate |
-| Protocol negotiation implementation surface | Built into the existing sync connection handshake (`docs/architecture/sync-protocol.md`) rather than as a separate mechanism |
+| Concern                                     | Mitigation                                                                                                                                   |
+| ------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| Compatibility matrix going stale            | Tied to release process — updated as part of each `cloud-api`/`site-gateway` release checklist                                               |
+| Two versioning axes to track                | Clear separation of concerns documented here: SemVer = human/tooling-facing release intent, protocol range = runtime wire-compatibility gate |
+| Protocol negotiation implementation surface | Built into the existing sync connection handshake (`docs/architecture/sync-protocol.md`) rather than as a separate mechanism                 |
 
 ## Migration / Reversal Plan
 

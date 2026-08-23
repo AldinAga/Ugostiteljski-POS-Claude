@@ -6,7 +6,18 @@ import { eq, and, desc } from 'drizzle-orm';
 export class LocationService {
   constructor(@Inject('DRIZZLE_DB') private db: any) {}
 
-  async create(data: { tenantId: string; legalEntityId: string; name: string; code: string; type?: string; address?: Record<string, unknown>; timezone?: string; currency?: string; language?: string; settings?: Record<string, unknown> }) {
+  async create(data: {
+    tenantId: string;
+    legalEntityId: string;
+    name: string;
+    code: string;
+    type?: string;
+    address?: Record<string, unknown>;
+    timezone?: string;
+    currency?: string;
+    language?: string;
+    settings?: Record<string, unknown>;
+  }) {
     const [location] = await this.db
       .insert(schema.locations)
       .values({
@@ -58,7 +69,20 @@ export class LocationService {
     return location;
   }
 
-  async update(id: string, data: Partial<{ name: string; code: string; type: string; address: Record<string, unknown>; timezone: string; currency: string; language: string; settings: Record<string, unknown>; isActive: boolean }>) {
+  async update(
+    id: string,
+    data: Partial<{
+      name: string;
+      code: string;
+      type: string;
+      address: Record<string, unknown>;
+      timezone: string;
+      currency: string;
+      language: string;
+      settings: Record<string, unknown>;
+      isActive: boolean;
+    }>
+  ) {
     const [location] = await this.db
       .update(schema.locations)
       .set({ ...data, updatedAt: new Date() })

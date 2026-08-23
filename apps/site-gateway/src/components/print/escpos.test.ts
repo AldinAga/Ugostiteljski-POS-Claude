@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { CMD, ESC, GS, alignCommand, buildReceipt, cutCommand, encodeText, renderInternalReceipt } from './escpos.js';
+import {
+  CMD,
+  ESC,
+  GS,
+  alignCommand,
+  buildReceipt,
+  cutCommand,
+  encodeText,
+  renderInternalReceipt,
+} from './escpos.js';
 
 describe('ESC/POS command bytes', () => {
   it('INIT is ESC @ (0x1B 0x40)', () => {
@@ -139,7 +148,7 @@ describe('buildReceipt', () => {
   it('omits the cut sequence entirely when cut is "none"', () => {
     const result = buildReceipt({ lines: [{ text: 'Q' }], cut: 'none' });
     expect(result).toEqual(
-      Buffer.concat([Buffer.from([0x1b, 0x40]), Buffer.from('Q', 'latin1'), Buffer.from([0x0a])]),
+      Buffer.concat([Buffer.from([0x1b, 0x40]), Buffer.from('Q', 'latin1'), Buffer.from([0x0a])])
     );
   });
 });

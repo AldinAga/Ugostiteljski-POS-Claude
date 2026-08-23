@@ -45,7 +45,7 @@ The two are kept in sync by the same code paths that used to just flip a column:
 
 - **`OrderService.sendItemsToKitchen`** (`apps/cloud-api/src/modules/orders/order.service.ts`)
   still sets `order_items.status = 'sent'` / `sentAt` (POS visibility, unchanged) — and now
-  *also* calls a new private helper, `createProductionTickets`, which snapshots the routing and
+  _also_ calls a new private helper, `createProductionTickets`, which snapshots the routing and
   creates one `ProductionTicket` + N `ProductionTicketItem` rows per round per station.
 - **`KdsService.bumpItem`** (`apps/cloud-api/src/modules/kds/kds.service.ts`) now transitions
   `ProductionTicketItem.status` (the real KDS state) and **mirrors** the same transition onto
@@ -103,7 +103,7 @@ generate`-only artifact used for future diffing, not needed by `drizzle-kit migr
 Later in this same session `drizzle-kit generate` started working again (used successfully for
 migration `0011`), so this was re-checked: running `npx drizzle-kit generate` against the current
 schema reports "No schema changes, nothing to migrate" — confirming `drizzle-kit` diffs the
-current `schema/index.ts` against whichever numbered snapshot is *most recent on disk*
+current `schema/index.ts` against whichever numbered snapshot is _most recent on disk_
 (`0013_snapshot.json`), not by sequentially replaying every prior snapshot in the chain. The two
 missing intermediate snapshots (`0001`, `0010`) are therefore confirmed harmless, not just
 presumed low-risk — they cannot desync a future `drizzle-kit generate` diff, and
@@ -151,7 +151,7 @@ ready:     { }
 `READY → RECALLED/REOPENED → PREPARING`) but are **not reachable in this slice** — no code path
 transitions an item to `completed` or `cancelled` yet (see Deferred).
 
-`ProductionTicket.status` is *derived*, never set directly (§20), by
+`ProductionTicket.status` is _derived_, never set directly (§20), by
 `KdsService.deriveTicketStatus`:
 
 ```
@@ -197,7 +197,7 @@ unchanged. `kds.gateway.ts`'s WebSocket protocol (`board:subscribe` / `board:syn
 reuse of `KdsService.getBoard` for both the REST endpoint and the WS snapshot/broadcast are
 unchanged. **No `apps/kds-web` source file needed to change** for this slice.
 
-Board *filtering* semantics: only tickets with status in
+Board _filtering_ semantics: only tickets with status in
 `{queued, preparing, partially_ready, ready}` are queried, then only items with status in
 `{queued, preparing}` are actually shown (same as the old `BOARD_ITEM_STATUSES` — a `ready` item
 drops off the board, matching pre-existing behavior; this slice does not add an Expo screen to
@@ -326,7 +326,7 @@ Recall (`READY → PREPARING`) breaks that premise, on purpose: an item genuinel
 
 - **Recall is a separate method (`KdsService.recallItem`), never a new entry in
   `KDS_ITEM_TRANSITIONS`.** `bumpItem`'s proof only ever talked about that map; recall living
-  outside it means the proof's premise is still true *for `bumpItem`'s own transition table* —
+  outside it means the proof's premise is still true _for `bumpItem`'s own transition table_ —
   `bumpItem` alone still can't move an item off `ready`. Recall is a deliberate, explicit,
   separately-authorized escape hatch (its own permission, `kds.recall_ticket`), not a hole in the
   forward state machine.
@@ -342,7 +342,7 @@ Recall (`READY → PREPARING`) breaks that premise, on purpose: an item genuinel
   `order:ready` because "we already told the waiter once") — retracting a push notification a
   waiter may have already acted on is a can of worms this slice doesn't open. The chosen
   behavior means: at most one `order:ready` per readiness episode, never zero, never a stale
-  duplicate for the *same* episode. `kds.service.spec.ts`'s `recallItem` describe block and its
+  duplicate for the _same_ episode. `kds.service.spec.ts`'s `recallItem` describe block and its
   "re-arms the exactly-once order:ready detection" test, plus `kds.e2e-spec.ts`'s
   recall→re-bump-to-ready sequence, both assert this directly.
 - **Recall's target status is `preparing`, not `queued`.** FAZA 3 §27's own worked example is
@@ -355,7 +355,7 @@ Recall (`READY → PREPARING`) breaks that premise, on purpose: an item genuinel
   list per order: items that are `ready` AND became so within the last `RECALL_WINDOW_SECONDS`
   (300s) — a short, separate "just finished, still recallable" lane, never merged into `items`.
   Outside that window the item is still recallable via the API (the window only gates the board
-  *display*, `recallItem` itself has no time limit), it just isn't surfaced in this particular UI
+  _display_, `recallItem` itself has no time limit), it just isn't surfaced in this particular UI
   affordance anymore — a cook would need the (still-deferred) Expo screen for that, same as today.
 
 ### 11.2 Cancel/change delta events — what actually reaches the ticket

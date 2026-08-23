@@ -42,17 +42,17 @@ biggest way to over-promise recovery to a restaurant owner**:
 
 ## 2. The honest recoverability breakdown
 
-| What | Where it lives | Recoverable how | Automatic? |
-|---|---|---|---|
-| Device identity / pairing config | `device-identity.ts`, re-issued by cloud-api at re-pairing | Re-run the pairing flow against cloud-api | Yes — requires a human to physically re-pair the device (scan/enter a new pairing code), but no data is lost by doing so |
-| Entitlement / subscription snapshot | `entitlement-cache.ts`, cached locally but sourced from cloud-api | Re-fetched automatically on next successful `entitlementCache.refresh()` after reconnect/re-pair | Yes |
-| **Already-synced business data** (orders/payments/etc. that made it into `cloud-api`'s Postgres via the outbox before the disk failed) | Cloud (Postgres), authoritative copy | Nothing to recover locally — cloud-api is already the source of truth for this data going forward | Yes, because it was never only local |
-| **The last local snapshot** (`components/snapshot-worker.ts` output) | `SNAPSHOT_DIR` — ideally a *different* disk/volume than the live DB (operator's deployment choice, not enforced by the worker) | Restore the newest `.db` file under `SNAPSHOT_DIR` as the new `site-gateway.db`, if that directory itself survived the failure | Only if `SNAPSHOT_DIR` was configured on separate physical storage from the failed disk — see §4 below |
-| **Outbox rows not yet delivered to the cloud** (`outbox` table, `processed_at IS NULL`) at the moment of failure | Local SQLite only, by design (that is the entire point of the outbox pattern — it exists to survive a WAN outage, not a local disk failure) | **NOT automatically recoverable if both the live DB and the most recent local snapshot are lost/unreadable.** See §3. | **No** |
-| Anything written *after* the last successful snapshot but *before* the failure | Local SQLite only | Same as above — genuinely gone if the disk is gone and there's no newer snapshot | **No** |
+| What                                                                                                                                   | Where it lives                                                                                                                              | Recoverable how                                                                                                                | Automatic?                                                                                                               |
+| -------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------ |
+| Device identity / pairing config                                                                                                       | `device-identity.ts`, re-issued by cloud-api at re-pairing                                                                                  | Re-run the pairing flow against cloud-api                                                                                      | Yes — requires a human to physically re-pair the device (scan/enter a new pairing code), but no data is lost by doing so |
+| Entitlement / subscription snapshot                                                                                                    | `entitlement-cache.ts`, cached locally but sourced from cloud-api                                                                           | Re-fetched automatically on next successful `entitlementCache.refresh()` after reconnect/re-pair                               | Yes                                                                                                                      |
+| **Already-synced business data** (orders/payments/etc. that made it into `cloud-api`'s Postgres via the outbox before the disk failed) | Cloud (Postgres), authoritative copy                                                                                                        | Nothing to recover locally — cloud-api is already the source of truth for this data going forward                              | Yes, because it was never only local                                                                                     |
+| **The last local snapshot** (`components/snapshot-worker.ts` output)                                                                   | `SNAPSHOT_DIR` — ideally a _different_ disk/volume than the live DB (operator's deployment choice, not enforced by the worker)              | Restore the newest `.db` file under `SNAPSHOT_DIR` as the new `site-gateway.db`, if that directory itself survived the failure | Only if `SNAPSHOT_DIR` was configured on separate physical storage from the failed disk — see §4 below                   |
+| **Outbox rows not yet delivered to the cloud** (`outbox` table, `processed_at IS NULL`) at the moment of failure                       | Local SQLite only, by design (that is the entire point of the outbox pattern — it exists to survive a WAN outage, not a local disk failure) | **NOT automatically recoverable if both the live DB and the most recent local snapshot are lost/unreadable.** See §3.          | **No**                                                                                                                   |
+| Anything written _after_ the last successful snapshot but _before_ the failure                                                         | Local SQLite only                                                                                                                           | Same as above — genuinely gone if the disk is gone and there's no newer snapshot                                               | **No**                                                                                                                   |
 
-**The one sentence that matters:** the periodic snapshot (§4) bounds *how
-much* unsynced local data can be lost to "whatever was written since the
+**The one sentence that matters:** the periodic snapshot (§4) bounds _how
+much_ unsynced local data can be lost to "whatever was written since the
 last snapshot," it does not make local data loss impossible. If a Gateway's
 disk fails between snapshots, and there is no other copy, the transactions
 in the outbox that had not yet reached the cloud at that moment are lost —
@@ -81,7 +81,7 @@ control and process**, not a magic restore button:
    (`outbox-worker.ts`) drains continuously whenever the WAN is up
    (default `SYNC_POLL_INTERVAL_MS` = 1s). The realistic window of
    at-risk unsynced data during normal operation is therefore small — the
-   real exposure window is a **simultaneous** WAN outage *and* disk
+   real exposure window is a **simultaneous** WAN outage _and_ disk
    failure (the location is offline from the cloud, so the outbox is
    backing up locally, and the disk holding that backlog dies before
    connectivity returns). If a location is known to have unreliable WAN,
@@ -150,7 +150,7 @@ See `apps/site-gateway/src/components/snapshot-worker.ts` and
 - `SNAPSHOT_RETENTION_COUNT` (default 14) — how many recent snapshots are
   kept; oldest pruned first. This bounds disk usage, not the recovery
   window — the recovery window is bounded by `SNAPSHOT_INTERVAL_MS` (how
-  fresh the *newest* snapshot is), not by how many old ones are retained.
+  fresh the _newest_ snapshot is), not by how many old ones are retained.
 
 ## 5. Restoring from a snapshot
 
@@ -164,7 +164,7 @@ See `apps/site-gateway/src/components/snapshot-worker.ts` and
    of using `db.backup()` instead of copying the WAL/SHM files
    separately), so no `-wal`/`-shm` files need to accompany it.
 4. Start the Gateway process. `runMigrations()`
-   (`apps/site-gateway/src/database/migrate.js`) runs its normal
+   (`apps/site-gateway/src/database/migrate.ts`) runs its normal
    idempotent migration check on startup, same as any other boot — a
    snapshot taken by an older build of the Gateway will be brought up to
    the current schema automatically, the same as a normal restart.

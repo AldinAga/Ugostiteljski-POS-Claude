@@ -42,7 +42,11 @@ describe('GET /metrics', () => {
     const response = await app.inject({ method: 'GET', url: '/metrics' });
     const lines = response.body.split('\n');
 
-    const helpIdx = lines.findIndex((l) => l === '# HELP outbox_pending_count outbox_pending_count' || l.startsWith('# HELP outbox_pending_count'));
+    const helpIdx = lines.findIndex(
+      (l) =>
+        l === '# HELP outbox_pending_count outbox_pending_count' ||
+        l.startsWith('# HELP outbox_pending_count')
+    );
     const typeIdx = lines.findIndex((l) => l.startsWith('# TYPE outbox_pending_count'));
     const valueIdx = lines.findIndex((l) => l.startsWith('outbox_pending_count '));
 

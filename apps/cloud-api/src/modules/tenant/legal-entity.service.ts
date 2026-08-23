@@ -6,13 +6,28 @@ import { eq, and, desc } from 'drizzle-orm';
 export class LegalEntityService {
   constructor(@Inject('DRIZZLE_DB') private db: any) {}
 
-  async create(data: { tenantId: string; name: string; type?: string; taxId?: string; registrationNumber?: string; address?: Record<string, unknown>; contactEmail?: string; contactPhone?: string; isDefault?: boolean }) {
+  async create(data: {
+    tenantId: string;
+    name: string;
+    type?: string;
+    taxId?: string;
+    registrationNumber?: string;
+    address?: Record<string, unknown>;
+    contactEmail?: string;
+    contactPhone?: string;
+    isDefault?: boolean;
+  }) {
     // If isDefault is true, unset any existing default for this tenant
     if (data.isDefault) {
       await this.db
         .update(schema.legalEntities)
         .set({ isDefault: false, updatedAt: new Date() })
-        .where(and(eq(schema.legalEntities.tenantId, data.tenantId), eq(schema.legalEntities.isDefault, true)));
+        .where(
+          and(
+            eq(schema.legalEntities.tenantId, data.tenantId),
+            eq(schema.legalEntities.isDefault, true)
+          )
+        );
     }
 
     const [entity] = await this.db
@@ -56,19 +71,38 @@ export class LegalEntityService {
     const [entity] = await this.db
       .select()
       .from(schema.legalEntities)
-      .where(and(eq(schema.legalEntities.tenantId, tenantId), eq(schema.legalEntities.isDefault, true)))
+      .where(
+        and(eq(schema.legalEntities.tenantId, tenantId), eq(schema.legalEntities.isDefault, true))
+      )
       .limit(1);
     return entity;
   }
 
-  async update(id: string, data: Partial<{ name: string; type: string; taxId: string; registrationNumber: string; address: Record<string, unknown>; contactEmail: string; contactPhone: string; isDefault: boolean }>) {
+  async update(
+    id: string,
+    data: Partial<{
+      name: string;
+      type: string;
+      taxId: string;
+      registrationNumber: string;
+      address: Record<string, unknown>;
+      contactEmail: string;
+      contactPhone: string;
+      isDefault: boolean;
+    }>
+  ) {
     if (data.isDefault) {
       const existing = await this.findById(id);
       if (existing) {
         await this.db
           .update(schema.legalEntities)
           .set({ isDefault: false, updatedAt: new Date() })
-          .where(and(eq(schema.legalEntities.tenantId, existing.tenantId), eq(schema.legalEntities.isDefault, true)));
+          .where(
+            and(
+              eq(schema.legalEntities.tenantId, existing.tenantId),
+              eq(schema.legalEntities.isDefault, true)
+            )
+          );
       }
     }
 
@@ -92,8 +126,6 @@ export class LegalEntityService {
       throw new Error('Cannot delete legal entity: locations are still associated with it');
     }
 
-    await this.db
-      .delete(schema.legalEntities)
-      .where(eq(schema.legalEntities.id, id));
+    await this.db.delete(schema.legalEntities).where(eq(schema.legalEntities.id, id));
   }
 }

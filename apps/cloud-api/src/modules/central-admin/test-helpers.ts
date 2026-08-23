@@ -15,7 +15,8 @@ export function chain(result: any): any {
     values: () => obj,
     set: () => obj,
     returning: () => Promise.resolve(result),
-    then: (resolve: (v: any) => any, reject?: (e: any) => any) => Promise.resolve(result).then(resolve, reject),
+    then: (resolve: (v: any) => any, reject?: (e: any) => any) =>
+      Promise.resolve(result).then(resolve, reject),
   };
   return obj;
 }
