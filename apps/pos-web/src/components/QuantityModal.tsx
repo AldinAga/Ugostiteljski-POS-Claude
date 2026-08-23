@@ -1,10 +1,10 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { NumericKeypad } from './NumericKeypad'
 import { TouchButton } from './TouchButton'
 
 interface QuantityModalProps {
   productName: string
-  onConfirm: (quantity: number) => void
+  onConfirm: (quantity: number) => void | Promise<void>
   onCancel: () => void
   isSubmitting?: boolean
 }
@@ -14,6 +14,25 @@ const MAX_QUANTITY_DIGITS = 3 // caps entry at 999
 export function QuantityModal({ productName, onConfirm, onCancel, isSubmitting }: QuantityModalProps) {
   const [digits, setDigits] = useState('')
   const quantity = digits === '' ? 1 : Math.max(1, Number(digits))
+
+  /**
+   * Re-entrancy latch for the confirm button. `disabled={isSubmitting}` is only a visual /
+   * loading affordance: it travels through a React state round-trip, so on a rapid double-tap
+   * the second click event is dispatched before the re-render that applies `disabled` has
+   * committed — and both taps reach `onConfirm`. A ref is set synchronously inside the
+   * handler, so it wins that race and the second tap becomes a no-op.
+   */
+  const confirming = useRef(false)
+
+  function handleConfirm() {
+    if (confirming.current) return
+    confirming.current = true
+    // Release only once the caller's work settles; releasing synchronously would let the
+    // second tap of the same double-tap through again.
+    void Promise.resolve(onConfirm(quantity)).finally(() => {
+      confirming.current = false
+    })
+  }
 
   return (
     <div className="modal-overlay" role="dialog" aria-modal="true">
@@ -38,7 +57,7 @@ export function QuantityModal({ productName, onConfirm, onCancel, isSubmitting }
           <TouchButton
             variant="primary"
             size="lg"
-            onClick={() => onConfirm(quantity)}
+            onClick={handleConfirm}
             disabled={isSubmitting}
           >
             {isSubmitting ? 'Dodavanje…' : `Dodaj (${quantity})`}

@@ -14,7 +14,8 @@
 #   contract     -> schema / contract tests
 #   migrations   -> drizzle-kit migration validation against a fresh DB
 #   build        -> turbo build of all packages
-#   integration  -> end-to-end / integration tests
+#   integration  -> service-level end-to-end / integration tests (real Postgres + Redis)
+#   browser      -> pos-web Playwright suite in real Chromium (no DB; see its comment)
 #   security     -> dependency & secret scanning
 #   ci-gate      -> requires all of the above
 
@@ -465,18 +466,104 @@ jobs:
       - name: Enable pnpm store
         run: pnpm config set store-dir ~/.pnpm-store && pnpm install --frozen-lockfile --prefer-offline
 
-      - name: Install Playwright browsers
-        run: pnpm --filter @pos/pos-web exec playwright install --with-deps chromium
-
+      # NOTE: pos-web's browser (Playwright) suite is deliberately NOT run here — it has its
+      # own `browser` job below, and its own script name (`test:browser`, not `test:e2e`), so
+      # that a browser-test failure is never mistaken for a service-level integration failure.
+      # `pnpm test:e2e` here covers the service-level suites (cloud-api) against real Postgres
+      # and Redis, which is exactly what this job's `services:` block exists for.
       - name: Run integration / e2e tests
         run: pnpm test:e2e
 
-      - name: Upload Playwright report
+  #############################################################################
+  # browser - pos-web Playwright suite (real Chromium, real Vite dev server)
+  #
+  # Kept as its OWN job, separate from `unit` and from `integration`, on purpose:
+  #   * a red X here means "the POS UI broke in a browser", which is a different
+  #     diagnosis (and usually a different owner) from a failing unit test or a
+  #     failing service-level integration test;
+  #   * it needs no Postgres and no Redis — see apps/pos-web/e2e/fixtures/backend.ts
+  #     for exactly what is faked and why — so it must not sit behind those services;
+  #   * its trace/report artifact is uploaded under its own name, so a failure is
+  #     debuggable without digging through the integration job's output.
+  #############################################################################
+  browser:
+    name: Browser tests (pos-web / Playwright)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    needs: [setup]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+
+      - name: Setup Node.js ${{ env.NODE_VERSION }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Restore pnpm cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.pnpm-store
+          key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: |
+            pnpm-store-${{ runner.os }}-
+
+      - name: Enable pnpm store
+        run: pnpm config set store-dir ~/.pnpm-store && pnpm install --frozen-lockfile --prefer-offline
+
+      # The suite runs the real Vite DEV server, so pos-web itself needs no build — but the
+      # workspace packages it imports (@pos/money, @pos/ui-web, ...) resolve to their `dist/`,
+      # which does not exist in a clean checkout. `@pos/pos-web^...` selects exactly pos-web's
+      # dependencies, without rebuilding pos-web itself (the `build` job already covers that).
+      - name: Build workspace dependencies of pos-web
+        run: pnpm --filter "@pos/pos-web^..." build
+
+      # Type errors in e2e/ are invisible otherwise: apps/pos-web/tsconfig.json only includes
+      # "src", and Playwright transpiles specs with esbuild without type-checking them.
+      - name: Typecheck the browser suite
+        run: pnpm --filter @pos/pos-web test:browser:typecheck
+
+      # Cache the browser binaries against the resolved Playwright version so a green run
+      # does not re-download ~150MB of Chromium every time.
+      - name: Resolve Playwright version
+        id: pw
+        run: |
+          VERSION=$(pnpm --filter @pos/pos-web exec playwright --version | grep -oE '[0-9]+\.[0-9]+\.[0-9]+')
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Playwright browsers
+        id: pw-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.pw.outputs.version }}
+
+      - name: Install Chromium (+ OS deps)
+        if: steps.pw-cache.outputs.cache-hit != 'true'
+        run: pnpm --filter @pos/pos-web exec playwright install --with-deps chromium
+
+      # System libraries are not part of the cached binary directory, so they still have to be
+      # installed on a cache hit.
+      - name: Install Chromium OS deps (cache hit)
+        if: steps.pw-cache.outputs.cache-hit == 'true'
+        run: pnpm --filter @pos/pos-web exec playwright install-deps chromium
+
+      - name: Run browser tests
+        run: pnpm --filter @pos/pos-web test:browser
+
+      - name: Upload Playwright report (HTML + traces)
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: playwright-report-${{ github.sha }}
-          path: apps/pos-web/playwright-report/
+          name: pos-web-browser-report-${{ github.sha }}
+          path: |
+            apps/pos-web/playwright-report/
+            apps/pos-web/test-results/
           retention-days: 14
           if-no-files-found: ignore
 
@@ -546,6 +633,7 @@ jobs:
       - migrations
       - build
       - integration
+      - browser
       - security
     if: always()
     steps:
@@ -561,6 +649,7 @@ jobs:
             "${{ needs.migrations.result }}"
             "${{ needs.build.result }}"
             "${{ needs.integration.result }}"
+            "${{ needs.browser.result }}"
             "${{ needs.security.result }}"
           )
           for result in "${JOBS[@]}"; do

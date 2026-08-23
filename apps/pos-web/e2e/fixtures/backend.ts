@@ -1,0 +1,556 @@
+/**
+ * ============================================================================
+ * WHAT IS FAKED HERE, AND WHY — read this before trusting any test in ./e2e
+ * ============================================================================
+ *
+ * This fixture intercepts, via Playwright `page.route()`, every HTTP call pos-web
+ * makes to:
+ *
+ *   1. cloud-api      (apps/cloud-api)      — our own service
+ *   2. site-gateway   (apps/site-gateway)   — our own service
+ *
+ * That is a DELIBERATE VIOLATION of the usual rule "mock external services only,
+ * never mock your own app". It is not a stylistic choice and it is not hidden:
+ *
+ *   THIS ENVIRONMENT HAS NO POSTGRES, NO RUNNING cloud-api, AND NO DOCKER DAEMON.
+ *   The pos-web Vite dev server is the only thing that can actually be started.
+ *
+ * Without interception there would be zero browser coverage of the POS at all.
+ * With it, we get real Chromium, the real bundle, the real React render tree, the
+ * real router, the real zustand stores, the real axios clients, and the real
+ * Serbian UI strings — everything except the server processes.
+ *
+ * ---------------------------------------------------------------------------
+ * WHAT THESE TESTS THEREFORE DO PROVE
+ * ---------------------------------------------------------------------------
+ *   - The app boots and renders in a real browser (nothing had ever checked this).
+ *   - Routing + AuthGuard + session persistence in real localStorage.
+ *   - The real Serbian copy on screen, at the real DOM/ARIA level.
+ *   - Client-side state machines: cart totals, item statuses, button enable/disable.
+ *   - The exact request SHAPES pos-web emits (asserted against the real controllers).
+ *   - Client-side fail-closed / de-duplication logic, which lives in pos-web.
+ *
+ * ---------------------------------------------------------------------------
+ * WHAT THEY CANNOT PROVE
+ * ---------------------------------------------------------------------------
+ *   - That cloud-api or site-gateway actually accept these requests.
+ *   - Auth/permission guards, tenancy isolation, DB constraints, migrations.
+ *   - Server-side idempotency, the outbox worker, or real fiscalization.
+ *   - Any contract DRIFT: if a real controller changes, these mocks keep passing.
+ *     The response shapes below are hand-verified against the real code (each one
+ *     carries a `Contract:` comment naming its source file) — they must be
+ *     re-verified whenever those controllers change.
+ *
+ * ---------------------------------------------------------------------------
+ * RUNNING AGAINST A REAL BACKEND
+ * ---------------------------------------------------------------------------
+ * Set `E2E_REAL_BACKEND=1` (plus E2E_API_BASE_URL / E2E_GATEWAY_BASE_URL /
+ * E2E_TENANT_ID — see fixtures/endpoints.ts). The fixture then installs NO routes
+ * and every request goes to the real services. Scenario-driven tests that inject
+ * failures are tagged `@mocked` and can be excluded with `--grep-invert @mocked`.
+ */
+import { test as base, expect } from '@playwright/test'
+import type { Page, Route } from '@playwright/test'
+import {
+  CLOUD_API_PREFIX,
+  INTERCEPTED_ORIGINS,
+  USE_REAL_BACKEND,
+} from './endpoints'
+import {
+  CATEGORIES,
+  EMPLOYEE_ID,
+  LOCATION_ID,
+  PRINTER_ID,
+  PRODUCTS,
+  TENANT_ID,
+} from './seed'
+
+// ---------------------------------------------------------------------------
+// Scenario knobs
+// ---------------------------------------------------------------------------
+
+/** Mirrors FiscalComplianceMode in src/services/fiscal.ts. */
+export type FiscalComplianceMode = 'required' | 'optional' | 'disabled'
+
+/** Mirrors FiscalDocumentStatus in src/services/fiscal.ts, plus a call-level failure. */
+export type FiscalIssuance =
+  | 'succeeded'
+  | 'failed_retryable'
+  | 'failed_terminal'
+  | 'gateway-unreachable'
+
+export interface BackendScenario {
+  /** POST /employees/verify-pin outcome. */
+  pin: 'accepted' | 'rejected'
+  /** GET /fiscal/profiles -> active profile's fiscal_compliance_mode. */
+  fiscalComplianceMode: FiscalComplianceMode
+  /** POST /fiscal/invoices outcome. */
+  fiscalIssuance: FiscalIssuance
+  /** GET /printers — 'none' makes printReceipt() throw, exercising the print-unavailable line. */
+  printer: 'available' | 'none'
+  /**
+   * Artificial latency on POST /orders only. Used to hold the first order-creation
+   * request open long enough for a second concurrent caller to race it.
+   */
+  createOrderDelayMs: number
+}
+
+const DEFAULT_SCENARIO: BackendScenario = {
+  pin: 'accepted',
+  fiscalComplianceMode: 'optional',
+  fiscalIssuance: 'succeeded',
+  printer: 'available',
+  createOrderDelayMs: 0,
+}
+
+export interface RecordedRequest {
+  method: string
+  /** Pathname only, with the cloud-api `/api/v1` prefix stripped. */
+  path: string
+  url: string
+  body: unknown
+}
+
+/**
+ * Narrows a recorded request's parsed JSON body to an object so contract assertions can
+ * index into it. Throws (rather than casting silently) when the body was not JSON — a test
+ * asserting on a body that never arrived should fail loudly, not read `undefined`.
+ */
+export function jsonBody(request: RecordedRequest | undefined): Record<string, unknown> {
+  if (!request || typeof request.body !== 'object' || request.body === null) {
+    throw new Error(
+      `No JSON object body recorded for ${request?.method ?? '<missing request>'} ${request?.path ?? ''}`,
+    )
+  }
+  return request.body as Record<string, unknown>
+}
+
+export interface Backend {
+  /** Mutate BEFORE the action under test; handlers read it at request time. */
+  scenario: BackendScenario
+  /** Every intercepted request, in arrival order. */
+  readonly requests: RecordedRequest[]
+  /** How many times `method path` was received. `path` is matched exactly. */
+  countOf(method: string, path: string): number
+  /** All recorded requests matching `method` + `path`. */
+  matching(method: string, path: string): RecordedRequest[]
+  /** True when interception is off (E2E_REAL_BACKEND=1). */
+  readonly isMocked: boolean
+}
+
+// ---------------------------------------------------------------------------
+// Response helpers
+// ---------------------------------------------------------------------------
+
+/**
+ * Cross-origin XHR from the page to the API/gateway origins is still subject to the
+ * browser's CORS check even when Playwright fulfills the request, so every fulfilled
+ * response carries permissive CORS headers and preflights are answered.
+ */
+const CORS_HEADERS: Record<string, string> = {
+  'access-control-allow-origin': '*',
+  'access-control-allow-methods': 'GET,POST,PUT,PATCH,DELETE,OPTIONS',
+  'access-control-allow-headers':
+    'content-type,authorization,x-tenant-id,idempotency-key,x-idempotency-key',
+  'access-control-max-age': '600',
+}
+
+async function json(route: Route, status: number, body: unknown): Promise<void> {
+  await route.fulfill({
+    status,
+    contentType: 'application/json',
+    headers: CORS_HEADERS,
+    body: JSON.stringify(body),
+  })
+}
+
+function parseBody(route: Route): unknown {
+  const raw = route.request().postData()
+  if (!raw) return null
+  try {
+    return JSON.parse(raw)
+  } catch {
+    return raw
+  }
+}
+
+// ---------------------------------------------------------------------------
+// In-memory order model — mirrors site-gateway's LocalOrderService closely enough
+// for pos-web's cart store, including its synthesized revision/status rules.
+// Contract: apps/site-gateway/src/components/orders/order-routes.ts::toOrderResponse
+// ---------------------------------------------------------------------------
+
+interface ServerItem {
+  id: string
+  productId: string | null
+  productName: string
+  quantity: number
+  unitPriceMinor: number
+  lineTotalMinor: number
+  status: 'pending' | 'sent' | 'voided'
+}
+
+interface ServerOrder {
+  id: string
+  currency: string
+  localSequence: number
+  items: ServerItem[]
+}
+
+function orderResponse(order: ServerOrder) {
+  const live = order.items.filter((i) => i.status !== 'voided')
+  return {
+    id: order.id,
+    // The gateway derives revision from item count rather than an optimistic-lock
+    // counter (single local writer) — mirrored exactly so cart.ts sees real values.
+    revision: 1 + live.length,
+    status: live.some((i) => i.status === 'sent') ? 'sent' : 'open',
+    currency: order.currency,
+    totalMinor: live.reduce((sum, i) => sum + i.lineTotalMinor, 0),
+    items: order.items.map((i) => ({
+      id: i.id,
+      productId: i.productId,
+      productName: i.productName,
+      quantity: i.quantity,
+      unitPriceMinor: i.unitPriceMinor,
+      lineTotalMinor: i.lineTotalMinor,
+      status: i.status,
+    })),
+    localSequence: order.localSequence,
+    synced: false,
+  }
+}
+
+function fiscalDocument(orderId: string, scenario: BackendScenario) {
+  const succeeded = scenario.fiscalIssuance === 'succeeded'
+  // Contract: apps/pos-web/src/services/fiscal.ts::FiscalDocument (snake_case — this is
+  // the gateway's SQLite row shape, surfaced verbatim, NOT a camelCase cloud-api DTO).
+  return {
+    id: 'ffffffff-ffff-4fff-8fff-ffffffffff01',
+    tenant_id: TENANT_ID,
+    location_id: LOCATION_ID,
+    order_id: orderId,
+    invoice_type: 'Normal',
+    transaction_type: 'Sale',
+    total_amount_minor: 0,
+    invoice_number: succeeded ? 'ABCD1234-ABCD1234-42' : null,
+    verification_url: succeeded ? 'https://suf.purs.gov.rs/v/?vl=TEST' : null,
+    qr_code_base64: null,
+    signature: null,
+    tax_items: null,
+    invoice_image_base64: null,
+    sdc_date_time: succeeded ? '2026-08-22T10:00:00.000Z' : null,
+    referent_document_number: null,
+    status: succeeded ? 'succeeded' : scenario.fiscalIssuance,
+    attempt_count: 1,
+    last_error: succeeded ? null : 'E2E injected fiscal failure',
+    next_attempt_at: null,
+    created_at: '2026-08-22T10:00:00.000Z',
+    completed_at: succeeded ? '2026-08-22T10:00:00.000Z' : null,
+  }
+}
+
+const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
+
+// ---------------------------------------------------------------------------
+// The router
+// ---------------------------------------------------------------------------
+
+async function installBackend(page: Page, backend: Backend, scenario: BackendScenario) {
+  let order: ServerOrder | null = null
+  let itemSeq = 0
+  let orderSeq = 0
+
+  await page.route(
+    (url) => (INTERCEPTED_ORIGINS as readonly string[]).includes(url.origin),
+    async (route) => {
+      const request = route.request()
+      const method = request.method()
+      const url = new URL(request.url())
+      const isCloudApi = url.pathname.startsWith(CLOUD_API_PREFIX)
+      const path = isCloudApi ? url.pathname.slice(CLOUD_API_PREFIX.length) : url.pathname
+
+      if (method === 'OPTIONS') {
+        await route.fulfill({ status: 204, headers: CORS_HEADERS, body: '' })
+        return
+      }
+
+      backend.requests.push({ method, path, url: request.url(), body: parseBody(route) })
+
+      // ---- cloud-api ------------------------------------------------------
+      // Contract: apps/cloud-api/src/modules/auth/employee.controller.ts::verifyPin
+      if (method === 'POST' && path === '/employees/verify-pin') {
+        if (scenario.pin === 'rejected') {
+          await json(route, 200, { verified: false })
+          return
+        }
+        await json(route, 200, {
+          verified: true,
+          employeeId: EMPLOYEE_ID,
+          accessToken: 'e2e.access.token',
+          expiresIn: 3600,
+        })
+        return
+      }
+
+      // Contract: apps/cloud-api/src/modules/tenant/location.controller.ts::findAll
+      // -> locationService.findByTenant(...) returns a bare array, NOT a paged envelope.
+      if (method === 'GET' && path === '/locations') {
+        await json(route, 200, [
+          { id: LOCATION_ID, tenantId: TENANT_ID, name: 'Glavna lokacija', isActive: true },
+        ])
+        return
+      }
+
+      // Contract: apps/cloud-api/src/modules/catalog/catalog.controller.ts::listCategories
+      // -> bare array.
+      if (method === 'GET' && path === '/catalog/categories') {
+        await json(route, 200, CATEGORIES)
+        return
+      }
+
+      // Contract: apps/cloud-api/src/modules/catalog/catalog.controller.ts::listProducts
+      // -> { data, meta: { page, limit, total } }. NOTE this is the products envelope;
+      // GET /notifications uses a DIFFERENT one ({ items, total, page, pageSize, pageCount },
+      // see notifications.controller.ts) — pos-web never calls that endpoint.
+      if (method === 'GET' && path === '/catalog/products') {
+        await json(route, 200, {
+          data: PRODUCTS,
+          meta: { page: 1, limit: 500, total: PRODUCTS.length },
+        })
+        return
+      }
+
+      // Contract: apps/cloud-api/src/modules/orders/order.controller.ts::voidItem.
+      // cart.ts::removeItem is the one order call that still goes to cloud-api, not the
+      // gateway. cloud-api takes tenantId from the request context (TenancyGuard), never
+      // from the body — pos-web correctly sends only reason/employeeId/expectedRevision.
+      const voidMatch =
+        method === 'PATCH' ? /^\/orders\/[^/]+\/items\/([^/]+)\/void$/.exec(path) : null
+      if (voidMatch) {
+        const itemId = voidMatch[1]
+        if (order) {
+          const item = order.items.find((i) => i.id === itemId)
+          if (item) item.status = 'voided'
+        }
+        await json(route, 200, order ? orderResponse(order) : { error: 'no order' })
+        return
+      }
+
+      // ---- site-gateway ---------------------------------------------------
+      // Contract: apps/site-gateway/src/components/orders/order-routes.ts (POST /orders).
+      // The GATEWAY still requires tenantId+locationId in the body (it has no auth context
+      // to derive them from) — unlike cloud-api's POST /orders, which ignores a body
+      // tenantId and uses request.tenantId. pos-web posts orders to the gateway.
+      if (method === 'POST' && path === '/orders') {
+        if (scenario.createOrderDelayMs > 0) await delay(scenario.createOrderDelayMs)
+        const body = parseBody(route) as { id?: string; currency?: string } | null
+        orderSeq += 1
+        // Honour the client-generated `id` — it IS the durable order identity and the
+        // gateway's idempotency key.
+        order = {
+          id: body?.id ?? `order-${orderSeq}`,
+          currency: body?.currency ?? 'RSD',
+          localSequence: orderSeq,
+          items: [],
+        }
+        await json(route, 201, {
+          id: order.id,
+          revision: 1,
+          status: 'open',
+          currency: order.currency,
+          totalMinor: 0,
+          items: [],
+          localSequence: order.localSequence,
+          synced: false,
+        })
+        return
+      }
+
+      // Contract: order-routes.ts (POST /orders/:localOrderId/items) -> 201 toOrderResponse
+      if (method === 'POST' && /^\/orders\/[^/]+\/items$/.test(path)) {
+        const body = parseBody(route) as {
+          id?: string
+          productId?: string
+          productName?: string
+          quantity?: number
+          unitPriceMinor?: number
+        } | null
+        if (!order) {
+          await json(route, 404, { error: 'Order not found' })
+          return
+        }
+        itemSeq += 1
+        const quantity = body?.quantity ?? 1
+        const unitPriceMinor = body?.unitPriceMinor ?? 0
+        order.items.push({
+          id: body?.id ?? `item-${itemSeq}`,
+          productId: body?.productId ?? null,
+          productName: body?.productName ?? 'Nepoznato',
+          quantity,
+          unitPriceMinor,
+          lineTotalMinor: quantity * unitPriceMinor,
+          status: 'pending',
+        })
+        await json(route, 201, orderResponse(order))
+        return
+      }
+
+      // Contract: order-routes.ts (POST /orders/:localOrderId/send-to-kitchen) -> 200
+      if (method === 'POST' && /^\/orders\/[^/]+\/send-to-kitchen$/.test(path)) {
+        if (!order) {
+          await json(route, 404, { error: 'Order not found' })
+          return
+        }
+        for (const item of order.items) {
+          if (item.status === 'pending') item.status = 'sent'
+        }
+        await json(route, 200, orderResponse(order))
+        return
+      }
+
+      // Contract: order-routes.ts (POST /orders/:localOrderId/payments) -> 201
+      // toPaymentResponse. status is always 'captured'; offline capture is CASH ONLY.
+      if (method === 'POST' && /^\/orders\/[^/]+\/payments$/.test(path)) {
+        const body = parseBody(route) as {
+          id?: string
+          amountMinor?: number
+          currency?: string
+          employeeId?: string
+        } | null
+        await json(route, 201, {
+          id: body?.id ?? 'payment-1',
+          orderId: order?.id ?? path.split('/')[2],
+          methodType: 'cash',
+          status: 'captured',
+          amountMinor: body?.amountMinor ?? 0,
+          tipMinor: 0,
+          currency: body?.currency ?? 'RSD',
+          reference: null,
+          employeeId: body?.employeeId ?? EMPLOYEE_ID,
+          cashSessionId: null,
+          createdAt: '2026-08-22T10:00:00.000Z',
+          synced: false,
+        })
+        return
+      }
+
+      // Contract: apps/site-gateway/src/components/fiscal/fiscal-routes.ts
+      // GET /fiscal/profiles -> { profiles: [...] } (snake_case rows).
+      if (method === 'GET' && path === '/fiscal/profiles') {
+        await json(route, 200, {
+          profiles: [
+            {
+              id: '77777777-7777-4777-8777-777777777777',
+              tenant_id: TENANT_ID,
+              location_id: LOCATION_ID,
+              provider: 'e2e',
+              base_url: null,
+              api_key_ref: null,
+              pfr_type: 'vpfr',
+              business_name: 'E2E Kafana',
+              tin: '100000000',
+              active: 1,
+              fiscal_compliance_mode: scenario.fiscalComplianceMode,
+              created_at: '2026-08-22T10:00:00.000Z',
+              updated_at: '2026-08-22T10:00:00.000Z',
+            },
+          ],
+        })
+        return
+      }
+
+      // Contract: fiscal-routes.ts POST /fiscal/invoices -> { document }.
+      // 201 = already succeeded, 202 = accepted and will be retried in the background.
+      if (method === 'POST' && path === '/fiscal/invoices') {
+        if (scenario.fiscalIssuance === 'gateway-unreachable') {
+          // A genuine transport failure — issueFiscalInvoice() throws and PaymentPage
+          // falls into resolveFiscalUiOutcomeForError().
+          await route.abort('connectionrefused')
+          return
+        }
+        const document = fiscalDocument(order?.id ?? 'unknown', scenario)
+        await json(route, scenario.fiscalIssuance === 'succeeded' ? 201 : 202, { document })
+        return
+      }
+
+      // Contract: apps/site-gateway/src/components/print/print-routes.ts
+      if (method === 'GET' && path === '/printers') {
+        await json(route, 200, {
+          printers:
+            scenario.printer === 'none'
+              ? []
+              : [
+                  {
+                    id: PRINTER_ID,
+                    name: 'Kasa 1',
+                    location_id: LOCATION_ID,
+                    connection_type: 'network',
+                    connection_target: '127.0.0.1:9100',
+                    paper_width: 80,
+                    is_default: 1,
+                    active: 1,
+                  },
+                ],
+        })
+        return
+      }
+
+      if (method === 'POST' && path === '/print/jobs') {
+        await json(route, 201, {
+          job: {
+            id: '88888888-8888-4888-8888-888888888888',
+            status: 'queued',
+            document_type: 'receipt',
+            document_id: order?.id ?? 'unknown',
+            printer_id: PRINTER_ID,
+          },
+        })
+        return
+      }
+
+      // Anything not explicitly modelled fails loudly rather than silently 200-ing.
+      await json(route, 501, {
+        error: `e2e backend fixture has no handler for ${method} ${path}`,
+      })
+    },
+  )
+}
+
+// ---------------------------------------------------------------------------
+// Fixture
+// ---------------------------------------------------------------------------
+
+export const test = base.extend<{ backend: Backend }>({
+  // `auto: true` is load-bearing, not decoration. Without it the fixture is only
+  // constructed for tests that name `backend` in their destructured arguments, so a test
+  // written as `({ page })` would install NO routes and quietly talk to the real network —
+  // which in this environment means every call fails and the test asserts against an
+  // error banner it never intended to produce. Interception must be a property of the
+  // suite, not of how an individual test happens to spell its arguments.
+  backend: [
+    async ({ page }, use) => {
+      const scenario: BackendScenario = { ...DEFAULT_SCENARIO }
+      const requests: RecordedRequest[] = []
+
+      const backend: Backend = {
+        scenario,
+        requests,
+        isMocked: !USE_REAL_BACKEND,
+        countOf: (method, path) =>
+          requests.filter((r) => r.method === method && r.path === path).length,
+        matching: (method, path) =>
+          requests.filter((r) => r.method === method && r.path === path),
+      }
+
+      if (!USE_REAL_BACKEND) {
+        await installBackend(page, backend, scenario)
+      }
+
+      await use(backend)
+    },
+    { auto: true },
+  ],
+})
+
+export { expect }

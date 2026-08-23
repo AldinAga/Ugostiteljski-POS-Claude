@@ -1,0 +1,25 @@
+{
+  // The app's own tsconfig.json only `include`s "src", so nothing in e2e/ (or
+  // playwright.config.ts) is covered by `pnpm typecheck`. Playwright transpiles specs with
+  // esbuild and never type-checks them, which means a type error here would otherwise ship
+  // silently. This project exists purely so `pnpm test:browser:typecheck` can catch that.
+  //
+  // Deliberately NOT merged into the app tsconfig: the browser suite needs Node types and
+  // must not become a dependency of the app's build.
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "types": ["node"],
+    "strict": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "isolatedModules": true,
+    "resolveJsonModule": true,
+    "allowImportingTsExtensions": true
+  },
+  "include": ["**/*.ts", "../playwright.config.ts"]
+}

@@ -1,5 +1,11 @@
 dist
 node_modules
+
+# Playwright browser-test output (see playwright.config.ts / e2e/)
+playwright-report
+test-results
+blob-report
+.playwright
 .env
 .env.local
 .env.*.local

@@ -12,6 +12,10 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
+    "test:browser": "playwright test",
+    "test:browser:ui": "playwright test --ui",
+    "test:browser:report": "playwright show-report",
+    "test:browser:typecheck": "tsc -p e2e/tsconfig.json --noEmit",
     "clean": "rm -rf dist node_modules"
   },
   "dependencies": {
@@ -29,6 +33,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^9.6.0",
+    "@playwright/test": "^1.62.1",
     "@types/react": "^18.3.3",
     "@types/react-dom": "^18.3.0",
     "@vitejs/plugin-react": "^4.3.1",
@@ -37,8 +42,8 @@
     "eslint-plugin-react-refresh": "^0.4.9",
     "globals": "^15.8.0",
     "jsdom": "^24.1.1",
-    "typescript-eslint": "^7.15.0",
     "typescript": "^5.5.3",
+    "typescript-eslint": "^7.15.0",
     "vite": "^5.4.0",
     "vite-plugin-pwa": "^0.20.1",
     "vitest": "^1.6.0"
