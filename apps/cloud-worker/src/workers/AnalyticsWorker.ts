@@ -6,10 +6,7 @@ import type { JobMetadata } from '../types/jobs.js';
  * Analytics aggregation operation.
  */
 export type AnalyticsOperation =
-  | 'daily-sales'
-  | 'top-products'
-  | 'sales-overview'
-  | 'category-sales';
+  'daily-sales' | 'top-products' | 'sales-overview' | 'category-sales';
 
 export interface AnalyticsPayload {
   operation: AnalyticsOperation;

@@ -1,5 +1,7 @@
 import type { Logger } from 'pino';
 import type { DeliveryStore } from './delivery.store.js';
+import type { ReceiptScheduler } from './receipt-scheduler.js';
+import type { DeliveryTicket } from './receipt-types.js';
 import type { PushMessage, PushOutcome, PushProvider } from './types.js';
 
 /**
@@ -15,6 +17,10 @@ export interface PushDeliveryResult {
   /** Tokens revoked during this attempt (push_tokens.revoked_at set). */
   revokedTokens: string[];
   providerMessageId?: string;
+  /** (ticket id, token) pairs persisted for the delayed receipts pass. */
+  tickets?: DeliveryTicket[];
+  /** True when a delayed receipts poll was successfully enqueued. */
+  receiptCheckScheduled?: boolean;
   error?: string;
 }
 
@@ -71,17 +77,37 @@ export class PermanentPushError extends Error {
  *   - anything transient           -> row left at 'queued', job retried;
  *                                     on the final attempt -> 'failed'
  *   - row already sent/delivered   -> 'skipped', nothing re-sent (retry safety)
+ *
+ * `sent` is as far as a SEND can honestly go: an Expo ticket with status 'ok'
+ * means Expo accepted the message, not that a device received it. Moving on to
+ * `delivered` is the job of the delayed receipts pass
+ * (./receipt-reconciliation.service.ts); this service hands it what it needs by
+ * persisting the (ticket id, token) pairs and enqueueing the first poll.
  */
 export class PushDeliveryService {
   constructor(
     private readonly provider: PushProvider,
     private readonly store: DeliveryStore,
     private readonly logger: Logger,
+    /**
+     * Optional: when absent no receipts poll is scheduled and deliveries stop
+     * at 'sent'. Production wiring (buildWorkerRegistry) always supplies one;
+     * it is optional so the send path stays constructible without a queue.
+     */
+    private readonly receiptScheduler?: ReceiptScheduler | undefined,
+    private readonly receiptOptions: { firstDelayMs: number; maxChecks: number } = {
+      firstDelayMs: 15 * 60 * 1000,
+      maxChecks: 12,
+    }
   ) {}
 
   async deliver(request: PushDeliveryRequest): Promise<PushDeliveryResult> {
     const { deliveryId, tenantId, employeeId } = request;
-    const log = this.logger.child({ delivery_id: deliveryId, tenant_id: tenantId, provider: this.provider.name });
+    const log = this.logger.child({
+      delivery_id: deliveryId,
+      tenant_id: tenantId,
+      provider: this.provider.name,
+    });
 
     // --- Idempotency -------------------------------------------------------
     // A BullMQ retry (or a duplicated job) must not double-send.
@@ -90,7 +116,7 @@ export class PushDeliveryService {
       // The row is the only place a result can be recorded. Without it there
       // is nothing to reconcile, so completing the job would be a lie.
       throw new PermanentPushError(
-        `notification_deliveries row ${deliveryId} does not exist; nothing to reconcile.`,
+        `notification_deliveries row ${deliveryId} does not exist; nothing to reconcile.`
       );
     }
     if (currentStatus === 'sent' || currentStatus === 'delivered') {
@@ -148,15 +174,62 @@ export class PushDeliveryService {
     if (accepted.length > 0) {
       const providerMessageId = accepted[0]?.providerMessageId;
       await this.store.markSent(deliveryId, providerMessageId);
+
+      // --- Hand off to the receipts pass ------------------------------------
+      // Every accepted token yields its own ticket; provider_message_id only
+      // holds the first, and carries no ticket -> token association, so the
+      // full set is persisted separately.
+      const tickets: DeliveryTicket[] = accepted
+        .filter(
+          (o): o is PushOutcome & { providerMessageId: string } =>
+            typeof o.providerMessageId === 'string' && o.providerMessageId.length > 0
+        )
+        .map((o) => ({ ticketId: o.providerMessageId, token: o.token }));
+
+      let receiptCheckScheduled = false;
+      if (tickets.length > 0) {
+        try {
+          await this.store.saveProviderTickets(deliveryId, tickets);
+          if (this.receiptScheduler) {
+            await this.receiptScheduler.schedule(
+              { deliveryId, tenantId, check: 1, maxChecks: this.receiptOptions.maxChecks },
+              this.receiptOptions.firstDelayMs
+            );
+            receiptCheckScheduled = true;
+          }
+        } catch (error) {
+          // The send genuinely succeeded and the row genuinely says 'sent'.
+          // Failing to arrange the follow-up poll must not turn that into a
+          // failure or a retry (which would re-send). It only costs us the
+          // ability to ever reach 'delivered' for this row — logged loudly.
+          log.error(
+            { error },
+            'Push sent, but the receipts pass could not be scheduled; this delivery will stay at sent'
+          );
+        }
+      } else {
+        log.warn(
+          'Push accepted but the provider returned no ticket ids; delivery cannot progress past sent'
+        );
+      }
+
       log.info(
-        { accepted: accepted.length, total: outcomes.length, revoked: revokedTokens.length },
-        'Push delivery reconciled to sent',
+        {
+          accepted: accepted.length,
+          total: outcomes.length,
+          revoked: revokedTokens.length,
+          tickets: tickets.length,
+          receipt_check_scheduled: receiptCheckScheduled,
+        },
+        'Push delivery reconciled to sent'
       );
       return {
         deliveryId,
         status: 'sent',
         acceptedTokens: accepted.length,
         revokedTokens,
+        tickets,
+        receiptCheckScheduled,
         ...(providerMessageId ? { providerMessageId } : {}),
       };
     }
@@ -168,7 +241,10 @@ export class PushDeliveryService {
     if (hasTransient && !isFinalAttempt) {
       // Leave the row at 'queued' — it is genuinely still queued, another
       // attempt is scheduled. Do NOT write 'failed' yet, that would be a lie.
-      log.warn({ attempt: request.attempt, max_attempts: request.maxAttempts, summary }, 'Push delivery transiently failed; will retry');
+      log.warn(
+        { attempt: request.attempt, max_attempts: request.maxAttempts, summary },
+        'Push delivery transiently failed; will retry'
+      );
       throw new TransientPushError(`Push delivery transiently failed: ${summary}`);
     }
 

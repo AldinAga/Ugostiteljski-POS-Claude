@@ -184,10 +184,7 @@ export function getDeadLetterQueue(): Queue {
 /**
  * Move a failed job to the dead letter queue
  */
-async function moveToDeadLetterQueue<T>(
-  job: Job<JobData<T>>,
-  error: Error
-): Promise<void> {
+async function moveToDeadLetterQueue<T>(job: Job<JobData<T>>, error: Error): Promise<void> {
   try {
     const dlq = getDeadLetterQueue();
 

@@ -141,12 +141,8 @@
           "name": "areas_location_id_locations_id_fk",
           "tableFrom": "areas",
           "tableTo": "locations",
-          "columnsFrom": [
-            "location_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["location_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -349,12 +345,8 @@
           "name": "audit_logs_tenant_id_tenants_id_fk",
           "tableFrom": "audit_logs",
           "tableTo": "tenants",
-          "columnsFrom": [
-            "tenant_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["tenant_id"],
+          "columnsTo": ["id"],
           "onDelete": "set null",
           "onUpdate": "no action"
         },
@@ -362,12 +354,8 @@
           "name": "audit_logs_location_id_locations_id_fk",
           "tableFrom": "audit_logs",
           "tableTo": "locations",
-          "columnsFrom": [
-            "location_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["location_id"],
+          "columnsTo": ["id"],
           "onDelete": "set null",
           "onUpdate": "no action"
         }
@@ -459,12 +447,8 @@
           "name": "cash_movements_cash_session_id_cash_sessions_id_fk",
           "tableFrom": "cash_movements",
           "tableTo": "cash_sessions",
-          "columnsFrom": [
-            "cash_session_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["cash_session_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -472,12 +456,8 @@
           "name": "cash_movements_payment_id_payments_id_fk",
           "tableFrom": "cash_movements",
           "tableTo": "payments",
-          "columnsFrom": [
-            "payment_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["payment_id"],
+          "columnsTo": ["id"],
           "onDelete": "set null",
           "onUpdate": "no action"
         },
@@ -485,12 +465,8 @@
           "name": "cash_movements_employee_id_employees_id_fk",
           "tableFrom": "cash_movements",
           "tableTo": "employees",
-          "columnsFrom": [
-            "employee_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["employee_id"],
+          "columnsTo": ["id"],
           "onDelete": "set null",
           "onUpdate": "no action"
         }
@@ -644,12 +620,8 @@
           "name": "cash_sessions_tenant_id_tenants_id_fk",
           "tableFrom": "cash_sessions",
           "tableTo": "tenants",
-          "columnsFrom": [
-            "tenant_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["tenant_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -657,12 +629,8 @@
           "name": "cash_sessions_location_id_locations_id_fk",
           "tableFrom": "cash_sessions",
           "tableTo": "locations",
-          "columnsFrom": [
-            "location_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["location_id"],
+          "columnsTo": ["id"],
           "onDelete": "restrict",
           "onUpdate": "no action"
         },
@@ -670,12 +638,8 @@
           "name": "cash_sessions_employee_id_employees_id_fk",
           "tableFrom": "cash_sessions",
           "tableTo": "employees",
-          "columnsFrom": [
-            "employee_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["employee_id"],
+          "columnsTo": ["id"],
           "onDelete": "set null",
           "onUpdate": "no action"
         }
@@ -823,12 +787,8 @@
           "name": "categories_tenant_id_tenants_id_fk",
           "tableFrom": "categories",
           "tableTo": "tenants",
-          "columnsFrom": [
-            "tenant_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["tenant_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -931,9 +891,7 @@
         "central_admin_users_email_unique": {
           "name": "central_admin_users_email_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "email"
-          ]
+          "columns": ["email"]
         }
       }
     },
@@ -1057,12 +1015,8 @@
           "name": "device_pairing_codes_tenant_id_tenants_id_fk",
           "tableFrom": "device_pairing_codes",
           "tableTo": "tenants",
-          "columnsFrom": [
-            "tenant_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["tenant_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -1070,12 +1024,8 @@
           "name": "device_pairing_codes_location_id_locations_id_fk",
           "tableFrom": "device_pairing_codes",
           "tableTo": "locations",
-          "columnsFrom": [
-            "location_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["location_id"],
+          "columnsTo": ["id"],
           "onDelete": "set null",
           "onUpdate": "no action"
         },
@@ -1083,12 +1033,8 @@
           "name": "device_pairing_codes_created_by_employee_id_employees_id_fk",
           "tableFrom": "device_pairing_codes",
           "tableTo": "employees",
-          "columnsFrom": [
-            "created_by_employee_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["created_by_employee_id"],
+          "columnsTo": ["id"],
           "onDelete": "set null",
           "onUpdate": "no action"
         },
@@ -1096,12 +1042,8 @@
           "name": "device_pairing_codes_redeemed_device_id_devices_id_fk",
           "tableFrom": "device_pairing_codes",
           "tableTo": "devices",
-          "columnsFrom": [
-            "redeemed_device_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["redeemed_device_id"],
+          "columnsTo": ["id"],
           "onDelete": "set null",
           "onUpdate": "no action"
         }
@@ -1269,12 +1211,8 @@
           "name": "devices_tenant_id_tenants_id_fk",
           "tableFrom": "devices",
           "tableTo": "tenants",
-          "columnsFrom": [
-            "tenant_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["tenant_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -1282,12 +1220,8 @@
           "name": "devices_location_id_locations_id_fk",
           "tableFrom": "devices",
           "tableTo": "locations",
-          "columnsFrom": [
-            "location_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["location_id"],
+          "columnsTo": ["id"],
           "onDelete": "set null",
           "onUpdate": "no action"
         }
@@ -1412,12 +1346,8 @@
           "name": "discounts_tenant_id_tenants_id_fk",
           "tableFrom": "discounts",
           "tableTo": "tenants",
-          "columnsFrom": [
-            "tenant_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["tenant_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -1425,12 +1355,8 @@
           "name": "discounts_order_id_orders_id_fk",
           "tableFrom": "discounts",
           "tableTo": "orders",
-          "columnsFrom": [
-            "order_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["order_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -1438,12 +1364,8 @@
           "name": "discounts_order_item_id_order_items_id_fk",
           "tableFrom": "discounts",
           "tableTo": "order_items",
-          "columnsFrom": [
-            "order_item_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["order_item_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -1451,12 +1373,8 @@
           "name": "discounts_employee_id_employees_id_fk",
           "tableFrom": "discounts",
           "tableTo": "employees",
-          "columnsFrom": [
-            "employee_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["employee_id"],
+          "columnsTo": ["id"],
           "onDelete": "set null",
           "onUpdate": "no action"
         }
@@ -1531,12 +1449,8 @@
           "name": "employee_roles_employee_id_employees_id_fk",
           "tableFrom": "employee_roles",
           "tableTo": "employees",
-          "columnsFrom": [
-            "employee_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["employee_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -1544,12 +1458,8 @@
           "name": "employee_roles_role_id_roles_id_fk",
           "tableFrom": "employee_roles",
           "tableTo": "roles",
-          "columnsFrom": [
-            "role_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["role_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -1720,12 +1630,8 @@
           "name": "employees_tenant_id_tenants_id_fk",
           "tableFrom": "employees",
           "tableTo": "tenants",
-          "columnsFrom": [
-            "tenant_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["tenant_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -1733,12 +1639,8 @@
           "name": "employees_location_id_locations_id_fk",
           "tableFrom": "employees",
           "tableTo": "locations",
-          "columnsFrom": [
-            "location_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["location_id"],
+          "columnsTo": ["id"],
           "onDelete": "set null",
           "onUpdate": "no action"
         }
@@ -1820,9 +1722,7 @@
         "entitlement_public_keys_key_id_unique": {
           "name": "entitlement_public_keys_key_id_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "key_id"
-          ]
+          "columns": ["key_id"]
         }
       }
     },
@@ -1936,12 +1836,8 @@
           "name": "entitlement_snapshots_tenant_id_tenants_id_fk",
           "tableFrom": "entitlement_snapshots",
           "tableTo": "tenants",
-          "columnsFrom": [
-            "tenant_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["tenant_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -1949,12 +1845,8 @@
           "name": "entitlement_snapshots_subscription_id_subscriptions_id_fk",
           "tableFrom": "entitlement_snapshots",
           "tableTo": "subscriptions",
-          "columnsFrom": [
-            "subscription_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["subscription_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -1964,9 +1856,7 @@
         "entitlement_snapshots_snapshot_hash_unique": {
           "name": "entitlement_snapshots_snapshot_hash_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "snapshot_hash"
-          ]
+          "columns": ["snapshot_hash"]
         }
       }
     },
@@ -2053,12 +1943,8 @@
           "name": "idempotency_keys_tenant_id_tenants_id_fk",
           "tableFrom": "idempotency_keys",
           "tableTo": "tenants",
-          "columnsFrom": [
-            "tenant_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["tenant_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -2208,12 +2094,8 @@
           "name": "inventory_levels_tenant_id_tenants_id_fk",
           "tableFrom": "inventory_levels",
           "tableTo": "tenants",
-          "columnsFrom": [
-            "tenant_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["tenant_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -2221,12 +2103,8 @@
           "name": "inventory_levels_warehouse_id_warehouses_id_fk",
           "tableFrom": "inventory_levels",
           "tableTo": "warehouses",
-          "columnsFrom": [
-            "warehouse_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["warehouse_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -2234,12 +2112,8 @@
           "name": "inventory_levels_inventory_product_id_inventory_products_id_fk",
           "tableFrom": "inventory_levels",
           "tableTo": "inventory_products",
-          "columnsFrom": [
-            "inventory_product_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["inventory_product_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -2453,12 +2327,8 @@
           "name": "inventory_movements_tenant_id_tenants_id_fk",
           "tableFrom": "inventory_movements",
           "tableTo": "tenants",
-          "columnsFrom": [
-            "tenant_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["tenant_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -2466,12 +2336,8 @@
           "name": "inventory_movements_inventory_product_id_inventory_products_id_fk",
           "tableFrom": "inventory_movements",
           "tableTo": "inventory_products",
-          "columnsFrom": [
-            "inventory_product_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["inventory_product_id"],
+          "columnsTo": ["id"],
           "onDelete": "restrict",
           "onUpdate": "no action"
         },
@@ -2479,12 +2345,8 @@
           "name": "inventory_movements_warehouse_id_warehouses_id_fk",
           "tableFrom": "inventory_movements",
           "tableTo": "warehouses",
-          "columnsFrom": [
-            "warehouse_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["warehouse_id"],
+          "columnsTo": ["id"],
           "onDelete": "restrict",
           "onUpdate": "no action"
         },
@@ -2492,12 +2354,8 @@
           "name": "inventory_movements_employee_id_employees_id_fk",
           "tableFrom": "inventory_movements",
           "tableTo": "employees",
-          "columnsFrom": [
-            "employee_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["employee_id"],
+          "columnsTo": ["id"],
           "onDelete": "set null",
           "onUpdate": "no action"
         }
@@ -2720,12 +2578,8 @@
           "name": "inventory_products_tenant_id_tenants_id_fk",
           "tableFrom": "inventory_products",
           "tableTo": "tenants",
-          "columnsFrom": [
-            "tenant_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["tenant_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -2733,12 +2587,8 @@
           "name": "inventory_products_product_id_products_id_fk",
           "tableFrom": "inventory_products",
           "tableTo": "products",
-          "columnsFrom": [
-            "product_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["product_id"],
+          "columnsTo": ["id"],
           "onDelete": "set null",
           "onUpdate": "no action"
         },
@@ -2746,12 +2596,8 @@
           "name": "inventory_products_unit_of_measure_id_units_of_measure_id_fk",
           "tableFrom": "inventory_products",
           "tableTo": "units_of_measure",
-          "columnsFrom": [
-            "unit_of_measure_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["unit_of_measure_id"],
+          "columnsTo": ["id"],
           "onDelete": "restrict",
           "onUpdate": "no action"
         }
@@ -2909,12 +2755,8 @@
           "name": "kitchen_stations_tenant_id_tenants_id_fk",
           "tableFrom": "kitchen_stations",
           "tableTo": "tenants",
-          "columnsFrom": [
-            "tenant_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["tenant_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -2922,12 +2764,8 @@
           "name": "kitchen_stations_location_id_locations_id_fk",
           "tableFrom": "kitchen_stations",
           "tableTo": "locations",
-          "columnsFrom": [
-            "location_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["location_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -3062,12 +2900,8 @@
           "name": "legal_entities_tenant_id_tenants_id_fk",
           "tableFrom": "legal_entities",
           "tableTo": "tenants",
-          "columnsFrom": [
-            "tenant_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["tenant_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -3203,12 +3037,8 @@
           "name": "location_module_settings_tenant_id_tenants_id_fk",
           "tableFrom": "location_module_settings",
           "tableTo": "tenants",
-          "columnsFrom": [
-            "tenant_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["tenant_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -3216,12 +3046,8 @@
           "name": "location_module_settings_location_id_locations_id_fk",
           "tableFrom": "location_module_settings",
           "tableTo": "locations",
-          "columnsFrom": [
-            "location_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["location_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -3408,12 +3234,8 @@
           "name": "locations_tenant_id_tenants_id_fk",
           "tableFrom": "locations",
           "tableTo": "tenants",
-          "columnsFrom": [
-            "tenant_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["tenant_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -3421,12 +3243,8 @@
           "name": "locations_legal_entity_id_legal_entities_id_fk",
           "tableFrom": "locations",
           "tableTo": "legal_entities",
-          "columnsFrom": [
-            "legal_entity_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["legal_entity_id"],
+          "columnsTo": ["id"],
           "onDelete": "restrict",
           "onUpdate": "no action"
         }
@@ -3556,12 +3374,8 @@
           "name": "modifier_groups_tenant_id_tenants_id_fk",
           "tableFrom": "modifier_groups",
           "tableTo": "tenants",
-          "columnsFrom": [
-            "tenant_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["tenant_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -3657,12 +3471,8 @@
           "name": "modifiers_group_id_modifier_groups_id_fk",
           "tableFrom": "modifiers",
           "tableTo": "modifier_groups",
-          "columnsFrom": [
-            "group_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["group_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -3817,12 +3627,8 @@
           "name": "notification_deliveries_tenant_id_tenants_id_fk",
           "tableFrom": "notification_deliveries",
           "tableTo": "tenants",
-          "columnsFrom": [
-            "tenant_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["tenant_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -3830,12 +3636,8 @@
           "name": "notification_deliveries_notification_event_id_notification_events_id_fk",
           "tableFrom": "notification_deliveries",
           "tableTo": "notification_events",
-          "columnsFrom": [
-            "notification_event_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["notification_event_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -3843,12 +3645,8 @@
           "name": "notification_deliveries_employee_id_employees_id_fk",
           "tableFrom": "notification_deliveries",
           "tableTo": "employees",
-          "columnsFrom": [
-            "employee_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["employee_id"],
+          "columnsTo": ["id"],
           "onDelete": "set null",
           "onUpdate": "no action"
         }
@@ -4044,12 +3842,8 @@
           "name": "notification_events_tenant_id_tenants_id_fk",
           "tableFrom": "notification_events",
           "tableTo": "tenants",
-          "columnsFrom": [
-            "tenant_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["tenant_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -4057,12 +3851,8 @@
           "name": "notification_events_rule_id_notification_rules_id_fk",
           "tableFrom": "notification_events",
           "tableTo": "notification_rules",
-          "columnsFrom": [
-            "rule_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["rule_id"],
+          "columnsTo": ["id"],
           "onDelete": "set null",
           "onUpdate": "no action"
         },
@@ -4070,12 +3860,8 @@
           "name": "notification_events_location_id_locations_id_fk",
           "tableFrom": "notification_events",
           "tableTo": "locations",
-          "columnsFrom": [
-            "location_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["location_id"],
+          "columnsTo": ["id"],
           "onDelete": "set null",
           "onUpdate": "no action"
         }
@@ -4196,12 +3982,8 @@
           "name": "notification_preferences_tenant_id_tenants_id_fk",
           "tableFrom": "notification_preferences",
           "tableTo": "tenants",
-          "columnsFrom": [
-            "tenant_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["tenant_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -4209,12 +3991,8 @@
           "name": "notification_preferences_employee_id_employees_id_fk",
           "tableFrom": "notification_preferences",
           "tableTo": "employees",
-          "columnsFrom": [
-            "employee_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["employee_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -4376,12 +4154,8 @@
           "name": "notification_rules_tenant_id_tenants_id_fk",
           "tableFrom": "notification_rules",
           "tableTo": "tenants",
-          "columnsFrom": [
-            "tenant_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["tenant_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -4468,12 +4242,8 @@
           "name": "order_item_modifiers_order_item_id_order_items_id_fk",
           "tableFrom": "order_item_modifiers",
           "tableTo": "order_items",
-          "columnsFrom": [
-            "order_item_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["order_item_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -4481,12 +4251,8 @@
           "name": "order_item_modifiers_modifier_id_modifiers_id_fk",
           "tableFrom": "order_item_modifiers",
           "tableTo": "modifiers",
-          "columnsFrom": [
-            "modifier_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["modifier_id"],
+          "columnsTo": ["id"],
           "onDelete": "set null",
           "onUpdate": "no action"
         },
@@ -4494,12 +4260,8 @@
           "name": "order_item_modifiers_group_id_modifier_groups_id_fk",
           "tableFrom": "order_item_modifiers",
           "tableTo": "modifier_groups",
-          "columnsFrom": [
-            "group_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["group_id"],
+          "columnsTo": ["id"],
           "onDelete": "set null",
           "onUpdate": "no action"
         }
@@ -4740,12 +4502,8 @@
           "name": "order_items_order_id_orders_id_fk",
           "tableFrom": "order_items",
           "tableTo": "orders",
-          "columnsFrom": [
-            "order_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["order_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -4753,12 +4511,8 @@
           "name": "order_items_product_id_products_id_fk",
           "tableFrom": "order_items",
           "tableTo": "products",
-          "columnsFrom": [
-            "product_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["product_id"],
+          "columnsTo": ["id"],
           "onDelete": "set null",
           "onUpdate": "no action"
         },
@@ -4766,12 +4520,8 @@
           "name": "order_items_variant_id_product_variants_id_fk",
           "tableFrom": "order_items",
           "tableTo": "product_variants",
-          "columnsFrom": [
-            "variant_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["variant_id"],
+          "columnsTo": ["id"],
           "onDelete": "set null",
           "onUpdate": "no action"
         }
@@ -4858,12 +4608,8 @@
           "name": "order_status_history_order_id_orders_id_fk",
           "tableFrom": "order_status_history",
           "tableTo": "orders",
-          "columnsFrom": [
-            "order_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["order_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -4871,12 +4617,8 @@
           "name": "order_status_history_employee_id_employees_id_fk",
           "tableFrom": "order_status_history",
           "tableTo": "employees",
-          "columnsFrom": [
-            "employee_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["employee_id"],
+          "columnsTo": ["id"],
           "onDelete": "set null",
           "onUpdate": "no action"
         }
@@ -5202,12 +4944,8 @@
           "name": "orders_tenant_id_tenants_id_fk",
           "tableFrom": "orders",
           "tableTo": "tenants",
-          "columnsFrom": [
-            "tenant_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["tenant_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -5215,12 +4953,8 @@
           "name": "orders_location_id_locations_id_fk",
           "tableFrom": "orders",
           "tableTo": "locations",
-          "columnsFrom": [
-            "location_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["location_id"],
+          "columnsTo": ["id"],
           "onDelete": "restrict",
           "onUpdate": "no action"
         },
@@ -5228,12 +4962,8 @@
           "name": "orders_table_id_tables_id_fk",
           "tableFrom": "orders",
           "tableTo": "tables",
-          "columnsFrom": [
-            "table_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["table_id"],
+          "columnsTo": ["id"],
           "onDelete": "set null",
           "onUpdate": "no action"
         },
@@ -5241,12 +4971,8 @@
           "name": "orders_area_id_areas_id_fk",
           "tableFrom": "orders",
           "tableTo": "areas",
-          "columnsFrom": [
-            "area_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["area_id"],
+          "columnsTo": ["id"],
           "onDelete": "set null",
           "onUpdate": "no action"
         },
@@ -5254,12 +4980,8 @@
           "name": "orders_employee_id_employees_id_fk",
           "tableFrom": "orders",
           "tableTo": "employees",
-          "columnsFrom": [
-            "employee_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["employee_id"],
+          "columnsTo": ["id"],
           "onDelete": "set null",
           "onUpdate": "no action"
         }
@@ -5347,12 +5069,8 @@
           "name": "payment_allocations_payment_id_payments_id_fk",
           "tableFrom": "payment_allocations",
           "tableTo": "payments",
-          "columnsFrom": [
-            "payment_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["payment_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -5360,12 +5078,8 @@
           "name": "payment_allocations_order_id_orders_id_fk",
           "tableFrom": "payment_allocations",
           "tableTo": "orders",
-          "columnsFrom": [
-            "order_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["order_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -5373,12 +5087,8 @@
           "name": "payment_allocations_order_item_id_order_items_id_fk",
           "tableFrom": "payment_allocations",
           "tableTo": "order_items",
-          "columnsFrom": [
-            "order_item_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["order_item_id"],
+          "columnsTo": ["id"],
           "onDelete": "set null",
           "onUpdate": "no action"
         }
@@ -5494,12 +5204,8 @@
           "name": "payment_methods_tenant_id_tenants_id_fk",
           "tableFrom": "payment_methods",
           "tableTo": "tenants",
-          "columnsFrom": [
-            "tenant_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["tenant_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -5703,12 +5409,8 @@
           "name": "payments_tenant_id_tenants_id_fk",
           "tableFrom": "payments",
           "tableTo": "tenants",
-          "columnsFrom": [
-            "tenant_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["tenant_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -5716,12 +5418,8 @@
           "name": "payments_location_id_locations_id_fk",
           "tableFrom": "payments",
           "tableTo": "locations",
-          "columnsFrom": [
-            "location_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["location_id"],
+          "columnsTo": ["id"],
           "onDelete": "restrict",
           "onUpdate": "no action"
         },
@@ -5729,12 +5427,8 @@
           "name": "payments_order_id_orders_id_fk",
           "tableFrom": "payments",
           "tableTo": "orders",
-          "columnsFrom": [
-            "order_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["order_id"],
+          "columnsTo": ["id"],
           "onDelete": "restrict",
           "onUpdate": "no action"
         },
@@ -5742,12 +5436,8 @@
           "name": "payments_payment_method_id_payment_methods_id_fk",
           "tableFrom": "payments",
           "tableTo": "payment_methods",
-          "columnsFrom": [
-            "payment_method_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["payment_method_id"],
+          "columnsTo": ["id"],
           "onDelete": "set null",
           "onUpdate": "no action"
         },
@@ -5755,12 +5445,8 @@
           "name": "payments_employee_id_employees_id_fk",
           "tableFrom": "payments",
           "tableTo": "employees",
-          "columnsFrom": [
-            "employee_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["employee_id"],
+          "columnsTo": ["id"],
           "onDelete": "set null",
           "onUpdate": "no action"
         }
@@ -5828,9 +5514,7 @@
         "permissions_key_unique": {
           "name": "permissions_key_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "key"
-          ]
+          "columns": ["key"]
         }
       }
     },
@@ -5916,9 +5600,7 @@
         "plans_code_unique": {
           "name": "plans_code_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "code"
-          ]
+          "columns": ["code"]
         }
       }
     },
@@ -6021,12 +5703,8 @@
           "name": "price_list_items_price_list_id_price_lists_id_fk",
           "tableFrom": "price_list_items",
           "tableTo": "price_lists",
-          "columnsFrom": [
-            "price_list_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["price_list_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -6034,12 +5712,8 @@
           "name": "price_list_items_product_id_products_id_fk",
           "tableFrom": "price_list_items",
           "tableTo": "products",
-          "columnsFrom": [
-            "product_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["product_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -6047,12 +5721,8 @@
           "name": "price_list_items_variant_id_product_variants_id_fk",
           "tableFrom": "price_list_items",
           "tableTo": "product_variants",
-          "columnsFrom": [
-            "variant_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["variant_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -6187,12 +5857,8 @@
           "name": "price_lists_tenant_id_tenants_id_fk",
           "tableFrom": "price_lists",
           "tableTo": "tenants",
-          "columnsFrom": [
-            "tenant_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["tenant_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -6200,12 +5866,8 @@
           "name": "price_lists_location_id_locations_id_fk",
           "tableFrom": "price_lists",
           "tableTo": "locations",
-          "columnsFrom": [
-            "location_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["location_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -6341,12 +6003,8 @@
           "name": "product_ingredients_tenant_id_tenants_id_fk",
           "tableFrom": "product_ingredients",
           "tableTo": "tenants",
-          "columnsFrom": [
-            "tenant_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["tenant_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -6354,12 +6012,8 @@
           "name": "product_ingredients_product_id_products_id_fk",
           "tableFrom": "product_ingredients",
           "tableTo": "products",
-          "columnsFrom": [
-            "product_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["product_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -6367,12 +6021,8 @@
           "name": "product_ingredients_inventory_product_id_inventory_products_id_fk",
           "tableFrom": "product_ingredients",
           "tableTo": "inventory_products",
-          "columnsFrom": [
-            "inventory_product_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["inventory_product_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -6380,12 +6030,8 @@
           "name": "product_ingredients_unit_of_measure_id_units_of_measure_id_fk",
           "tableFrom": "product_ingredients",
           "tableTo": "units_of_measure",
-          "columnsFrom": [
-            "unit_of_measure_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["unit_of_measure_id"],
+          "columnsTo": ["id"],
           "onDelete": "set null",
           "onUpdate": "no action"
         }
@@ -6445,12 +6091,8 @@
           "name": "product_modifier_groups_product_id_products_id_fk",
           "tableFrom": "product_modifier_groups",
           "tableTo": "products",
-          "columnsFrom": [
-            "product_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["product_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -6458,12 +6100,8 @@
           "name": "product_modifier_groups_group_id_modifier_groups_id_fk",
           "tableFrom": "product_modifier_groups",
           "tableTo": "modifier_groups",
-          "columnsFrom": [
-            "group_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["group_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -6565,12 +6203,8 @@
           "name": "product_variants_product_id_products_id_fk",
           "tableFrom": "product_variants",
           "tableTo": "products",
-          "columnsFrom": [
-            "product_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["product_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -6803,12 +6437,8 @@
           "name": "production_ticket_items_production_ticket_id_production_tickets_id_fk",
           "tableFrom": "production_ticket_items",
           "tableTo": "production_tickets",
-          "columnsFrom": [
-            "production_ticket_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["production_ticket_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -6816,12 +6446,8 @@
           "name": "production_ticket_items_source_order_item_id_order_items_id_fk",
           "tableFrom": "production_ticket_items",
           "tableTo": "order_items",
-          "columnsFrom": [
-            "source_order_item_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["source_order_item_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -7048,12 +6674,8 @@
           "name": "production_tickets_tenant_id_tenants_id_fk",
           "tableFrom": "production_tickets",
           "tableTo": "tenants",
-          "columnsFrom": [
-            "tenant_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["tenant_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -7061,12 +6683,8 @@
           "name": "production_tickets_location_id_locations_id_fk",
           "tableFrom": "production_tickets",
           "tableTo": "locations",
-          "columnsFrom": [
-            "location_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["location_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -7074,12 +6692,8 @@
           "name": "production_tickets_station_id_kitchen_stations_id_fk",
           "tableFrom": "production_tickets",
           "tableTo": "kitchen_stations",
-          "columnsFrom": [
-            "station_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["station_id"],
+          "columnsTo": ["id"],
           "onDelete": "restrict",
           "onUpdate": "no action"
         },
@@ -7087,12 +6701,8 @@
           "name": "production_tickets_source_order_id_orders_id_fk",
           "tableFrom": "production_tickets",
           "tableTo": "orders",
-          "columnsFrom": [
-            "source_order_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["source_order_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -7100,12 +6710,8 @@
           "name": "production_tickets_table_id_tables_id_fk",
           "tableFrom": "production_tickets",
           "tableTo": "tables",
-          "columnsFrom": [
-            "table_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["table_id"],
+          "columnsTo": ["id"],
           "onDelete": "set null",
           "onUpdate": "no action"
         },
@@ -7113,12 +6719,8 @@
           "name": "production_tickets_operator_id_employees_id_fk",
           "tableFrom": "production_tickets",
           "tableTo": "employees",
-          "columnsFrom": [
-            "operator_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["operator_id"],
+          "columnsTo": ["id"],
           "onDelete": "set null",
           "onUpdate": "no action"
         }
@@ -7370,12 +6972,8 @@
           "name": "products_tenant_id_tenants_id_fk",
           "tableFrom": "products",
           "tableTo": "tenants",
-          "columnsFrom": [
-            "tenant_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["tenant_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -7383,12 +6981,8 @@
           "name": "products_category_id_categories_id_fk",
           "tableFrom": "products",
           "tableTo": "categories",
-          "columnsFrom": [
-            "category_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["category_id"],
+          "columnsTo": ["id"],
           "onDelete": "set null",
           "onUpdate": "no action"
         },
@@ -7396,12 +6990,8 @@
           "name": "products_tax_profile_id_tax_profiles_id_fk",
           "tableFrom": "products",
           "tableTo": "tax_profiles",
-          "columnsFrom": [
-            "tax_profile_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["tax_profile_id"],
+          "columnsTo": ["id"],
           "onDelete": "set null",
           "onUpdate": "no action"
         }
@@ -7538,12 +7128,8 @@
           "name": "purchase_order_lines_purchase_order_id_purchase_orders_id_fk",
           "tableFrom": "purchase_order_lines",
           "tableTo": "purchase_orders",
-          "columnsFrom": [
-            "purchase_order_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["purchase_order_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -7551,12 +7137,8 @@
           "name": "purchase_order_lines_inventory_product_id_inventory_products_id_fk",
           "tableFrom": "purchase_order_lines",
           "tableTo": "inventory_products",
-          "columnsFrom": [
-            "inventory_product_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["inventory_product_id"],
+          "columnsTo": ["id"],
           "onDelete": "set null",
           "onUpdate": "no action"
         }
@@ -7806,12 +7388,8 @@
           "name": "purchase_orders_tenant_id_tenants_id_fk",
           "tableFrom": "purchase_orders",
           "tableTo": "tenants",
-          "columnsFrom": [
-            "tenant_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["tenant_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -7819,12 +7397,8 @@
           "name": "purchase_orders_location_id_locations_id_fk",
           "tableFrom": "purchase_orders",
           "tableTo": "locations",
-          "columnsFrom": [
-            "location_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["location_id"],
+          "columnsTo": ["id"],
           "onDelete": "set null",
           "onUpdate": "no action"
         },
@@ -7832,12 +7406,8 @@
           "name": "purchase_orders_supplier_id_suppliers_id_fk",
           "tableFrom": "purchase_orders",
           "tableTo": "suppliers",
-          "columnsFrom": [
-            "supplier_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["supplier_id"],
+          "columnsTo": ["id"],
           "onDelete": "set null",
           "onUpdate": "no action"
         },
@@ -7845,12 +7415,8 @@
           "name": "purchase_orders_warehouse_id_warehouses_id_fk",
           "tableFrom": "purchase_orders",
           "tableTo": "warehouses",
-          "columnsFrom": [
-            "warehouse_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["warehouse_id"],
+          "columnsTo": ["id"],
           "onDelete": "set null",
           "onUpdate": "no action"
         },
@@ -7858,12 +7424,8 @@
           "name": "purchase_orders_ordered_by_employee_id_employees_id_fk",
           "tableFrom": "purchase_orders",
           "tableTo": "employees",
-          "columnsFrom": [
-            "ordered_by_employee_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["ordered_by_employee_id"],
+          "columnsTo": ["id"],
           "onDelete": "set null",
           "onUpdate": "no action"
         },
@@ -7871,12 +7433,8 @@
           "name": "purchase_orders_received_by_employee_id_employees_id_fk",
           "tableFrom": "purchase_orders",
           "tableTo": "employees",
-          "columnsFrom": [
-            "received_by_employee_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["received_by_employee_id"],
+          "columnsTo": ["id"],
           "onDelete": "set null",
           "onUpdate": "no action"
         }
@@ -7997,12 +7555,8 @@
           "name": "push_tokens_tenant_id_tenants_id_fk",
           "tableFrom": "push_tokens",
           "tableTo": "tenants",
-          "columnsFrom": [
-            "tenant_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["tenant_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -8010,12 +7564,8 @@
           "name": "push_tokens_employee_id_employees_id_fk",
           "tableFrom": "push_tokens",
           "tableTo": "employees",
-          "columnsFrom": [
-            "employee_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["employee_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -8090,12 +7640,8 @@
           "name": "role_permissions_role_id_roles_id_fk",
           "tableFrom": "role_permissions",
           "tableTo": "roles",
-          "columnsFrom": [
-            "role_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["role_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -8204,12 +7750,8 @@
           "name": "roles_tenant_id_tenants_id_fk",
           "tableFrom": "roles",
           "tableTo": "tenants",
-          "columnsFrom": [
-            "tenant_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["tenant_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -8338,12 +7880,8 @@
           "name": "stock_count_lines_stock_count_id_stock_counts_id_fk",
           "tableFrom": "stock_count_lines",
           "tableTo": "stock_counts",
-          "columnsFrom": [
-            "stock_count_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["stock_count_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -8351,12 +7889,8 @@
           "name": "stock_count_lines_inventory_product_id_inventory_products_id_fk",
           "tableFrom": "stock_count_lines",
           "tableTo": "inventory_products",
-          "columnsFrom": [
-            "inventory_product_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["inventory_product_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -8504,12 +8038,8 @@
           "name": "stock_counts_tenant_id_tenants_id_fk",
           "tableFrom": "stock_counts",
           "tableTo": "tenants",
-          "columnsFrom": [
-            "tenant_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["tenant_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -8517,12 +8047,8 @@
           "name": "stock_counts_warehouse_id_warehouses_id_fk",
           "tableFrom": "stock_counts",
           "tableTo": "warehouses",
-          "columnsFrom": [
-            "warehouse_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["warehouse_id"],
+          "columnsTo": ["id"],
           "onDelete": "restrict",
           "onUpdate": "no action"
         },
@@ -8530,12 +8056,8 @@
           "name": "stock_counts_counted_by_employee_id_employees_id_fk",
           "tableFrom": "stock_counts",
           "tableTo": "employees",
-          "columnsFrom": [
-            "counted_by_employee_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["counted_by_employee_id"],
+          "columnsTo": ["id"],
           "onDelete": "set null",
           "onUpdate": "no action"
         }
@@ -8649,12 +8171,8 @@
           "name": "stock_receipt_lines_stock_receipt_id_stock_receipts_id_fk",
           "tableFrom": "stock_receipt_lines",
           "tableTo": "stock_receipts",
-          "columnsFrom": [
-            "stock_receipt_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["stock_receipt_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -8662,12 +8180,8 @@
           "name": "stock_receipt_lines_inventory_product_id_inventory_products_id_fk",
           "tableFrom": "stock_receipt_lines",
           "tableTo": "inventory_products",
-          "columnsFrom": [
-            "inventory_product_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["inventory_product_id"],
+          "columnsTo": ["id"],
           "onDelete": "set null",
           "onUpdate": "no action"
         },
@@ -8675,12 +8189,8 @@
           "name": "stock_receipt_lines_purchase_order_line_id_purchase_order_lines_id_fk",
           "tableFrom": "stock_receipt_lines",
           "tableTo": "purchase_order_lines",
-          "columnsFrom": [
-            "purchase_order_line_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["purchase_order_line_id"],
+          "columnsTo": ["id"],
           "onDelete": "set null",
           "onUpdate": "no action"
         }
@@ -8884,12 +8394,8 @@
           "name": "stock_receipts_tenant_id_tenants_id_fk",
           "tableFrom": "stock_receipts",
           "tableTo": "tenants",
-          "columnsFrom": [
-            "tenant_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["tenant_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -8897,12 +8403,8 @@
           "name": "stock_receipts_purchase_order_id_purchase_orders_id_fk",
           "tableFrom": "stock_receipts",
           "tableTo": "purchase_orders",
-          "columnsFrom": [
-            "purchase_order_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["purchase_order_id"],
+          "columnsTo": ["id"],
           "onDelete": "set null",
           "onUpdate": "no action"
         },
@@ -8910,12 +8412,8 @@
           "name": "stock_receipts_supplier_id_suppliers_id_fk",
           "tableFrom": "stock_receipts",
           "tableTo": "suppliers",
-          "columnsFrom": [
-            "supplier_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["supplier_id"],
+          "columnsTo": ["id"],
           "onDelete": "set null",
           "onUpdate": "no action"
         },
@@ -8923,12 +8421,8 @@
           "name": "stock_receipts_warehouse_id_warehouses_id_fk",
           "tableFrom": "stock_receipts",
           "tableTo": "warehouses",
-          "columnsFrom": [
-            "warehouse_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["warehouse_id"],
+          "columnsTo": ["id"],
           "onDelete": "restrict",
           "onUpdate": "no action"
         },
@@ -8936,12 +8430,8 @@
           "name": "stock_receipts_received_by_employee_id_employees_id_fk",
           "tableFrom": "stock_receipts",
           "tableTo": "employees",
-          "columnsFrom": [
-            "received_by_employee_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["received_by_employee_id"],
+          "columnsTo": ["id"],
           "onDelete": "set null",
           "onUpdate": "no action"
         }
@@ -9057,12 +8547,8 @@
           "name": "subscriptions_tenant_id_tenants_id_fk",
           "tableFrom": "subscriptions",
           "tableTo": "tenants",
-          "columnsFrom": [
-            "tenant_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["tenant_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -9070,12 +8556,8 @@
           "name": "subscriptions_plan_id_plans_id_fk",
           "tableFrom": "subscriptions",
           "tableTo": "plans",
-          "columnsFrom": [
-            "plan_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["plan_id"],
+          "columnsTo": ["id"],
           "onDelete": "restrict",
           "onUpdate": "no action"
         }
@@ -9248,12 +8730,8 @@
           "name": "suppliers_tenant_id_tenants_id_fk",
           "tableFrom": "suppliers",
           "tableTo": "tenants",
-          "columnsFrom": [
-            "tenant_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["tenant_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -9356,12 +8834,8 @@
           "name": "sync_inbox_events_tenant_id_tenants_id_fk",
           "tableFrom": "sync_inbox_events",
           "tableTo": "tenants",
-          "columnsFrom": [
-            "tenant_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["tenant_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -9534,12 +9008,8 @@
           "name": "tables_area_id_areas_id_fk",
           "tableFrom": "tables",
           "tableTo": "areas",
-          "columnsFrom": [
-            "area_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["area_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -9663,12 +9133,8 @@
           "name": "tax_profiles_tenant_id_tenants_id_fk",
           "tableFrom": "tax_profiles",
           "tableTo": "tenants",
-          "columnsFrom": [
-            "tenant_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["tenant_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -9795,12 +9261,8 @@
           "name": "tenant_module_settings_tenant_id_tenants_id_fk",
           "tableFrom": "tenant_module_settings",
           "tableTo": "tenants",
-          "columnsFrom": [
-            "tenant_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["tenant_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -9899,9 +9361,7 @@
         "tenants_slug_unique": {
           "name": "tenants_slug_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "slug"
-          ]
+          "columns": ["slug"]
         }
       }
     },
@@ -10032,12 +9492,8 @@
           "name": "units_of_measure_tenant_id_tenants_id_fk",
           "tableFrom": "units_of_measure",
           "tableTo": "tenants",
-          "columnsFrom": [
-            "tenant_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["tenant_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -10196,12 +9652,8 @@
           "name": "warehouses_tenant_id_tenants_id_fk",
           "tableFrom": "warehouses",
           "tableTo": "tenants",
-          "columnsFrom": [
-            "tenant_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["tenant_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -10209,12 +9661,8 @@
           "name": "warehouses_location_id_locations_id_fk",
           "tableFrom": "warehouses",
           "tableTo": "locations",
-          "columnsFrom": [
-            "location_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["location_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -10227,26 +9675,12 @@
     "public.actor_type": {
       "name": "actor_type",
       "schema": "public",
-      "values": [
-        "user",
-        "employee",
-        "system",
-        "device",
-        "integration"
-      ]
+      "values": ["user", "employee", "system", "device", "integration"]
     },
     "public.area_type": {
       "name": "area_type",
       "schema": "public",
-      "values": [
-        "dining_room",
-        "terrace",
-        "bar",
-        "private_room",
-        "kitchen",
-        "storage",
-        "other"
-      ]
+      "values": ["dining_room", "terrace", "bar", "private_room", "kitchen", "storage", "other"]
     },
     "public.cash_movement_type": {
       "name": "cash_movement_type",
@@ -10265,39 +9699,22 @@
     "public.cash_session_status": {
       "name": "cash_session_status",
       "schema": "public",
-      "values": [
-        "open",
-        "closed",
-        "reconciled"
-      ]
+      "values": ["open", "closed", "reconciled"]
     },
     "public.central_admin_role": {
       "name": "central_admin_role",
       "schema": "public",
-      "values": [
-        "super_admin",
-        "support"
-      ]
+      "values": ["super_admin", "support"]
     },
     "public.device_status": {
       "name": "device_status",
       "schema": "public",
-      "values": [
-        "active",
-        "revoked"
-      ]
+      "values": ["active", "revoked"]
     },
     "public.device_type": {
       "name": "device_type",
       "schema": "public",
-      "values": [
-        "pos",
-        "kds",
-        "site_gateway",
-        "backoffice_terminal",
-        "print_agent",
-        "owner_mobile"
-      ]
+      "values": ["pos", "kds", "site_gateway", "backoffice_terminal", "print_agent", "owner_mobile"]
     },
     "public.inventory_movement_type": {
       "name": "inventory_movement_type",
@@ -10320,85 +9737,42 @@
     "public.legal_entity_type": {
       "name": "legal_entity_type",
       "schema": "public",
-      "values": [
-        "llc",
-        "corporation",
-        "sole_proprietorship",
-        "partnership",
-        "other"
-      ]
+      "values": ["llc", "corporation", "sole_proprietorship", "partnership", "other"]
     },
     "public.location_type": {
       "name": "location_type",
       "schema": "public",
-      "values": [
-        "restaurant",
-        "cafe",
-        "bar",
-        "bakery",
-        "food_truck",
-        "catering",
-        "other"
-      ]
+      "values": ["restaurant", "cafe", "bar", "bakery", "food_truck", "catering", "other"]
     },
     "public.module_setting_actor_type": {
       "name": "module_setting_actor_type",
       "schema": "public",
-      "values": [
-        "central_admin",
-        "tenant_admin"
-      ]
+      "values": ["central_admin", "tenant_admin"]
     },
     "public.notification_channel": {
       "name": "notification_channel",
       "schema": "public",
-      "values": [
-        "in_app",
-        "push",
-        "email"
-      ]
+      "values": ["in_app", "push", "email"]
     },
     "public.notification_delivery_status": {
       "name": "notification_delivery_status",
       "schema": "public",
-      "values": [
-        "queued",
-        "sent",
-        "delivered",
-        "failed",
-        "expired"
-      ]
+      "values": ["queued", "sent", "delivered", "failed", "expired"]
     },
     "public.notification_event_status": {
       "name": "notification_event_status",
       "schema": "public",
-      "values": [
-        "active",
-        "recovered"
-      ]
+      "values": ["active", "recovered"]
     },
     "public.notification_severity": {
       "name": "notification_severity",
       "schema": "public",
-      "values": [
-        "info",
-        "warning",
-        "high",
-        "critical"
-      ]
+      "values": ["info", "warning", "high", "critical"]
     },
     "public.order_item_status": {
       "name": "order_item_status",
       "schema": "public",
-      "values": [
-        "pending",
-        "sent",
-        "preparing",
-        "ready",
-        "served",
-        "voided",
-        "cancelled"
-      ]
+      "values": ["pending", "sent", "preparing", "ready", "served", "voided", "cancelled"]
     },
     "public.order_status": {
       "name": "order_status",
@@ -10418,24 +9792,12 @@
     "public.order_type": {
       "name": "order_type",
       "schema": "public",
-      "values": [
-        "dine_in",
-        "takeaway",
-        "delivery",
-        "counter"
-      ]
+      "values": ["dine_in", "takeaway", "delivery", "counter"]
     },
     "public.payment_method_type": {
       "name": "payment_method_type",
       "schema": "public",
-      "values": [
-        "cash",
-        "card",
-        "voucher",
-        "bank_transfer",
-        "online",
-        "other"
-      ]
+      "values": ["cash", "card", "voucher", "bank_transfer", "online", "other"]
     },
     "public.payment_status": {
       "name": "payment_status",
@@ -10453,160 +9815,77 @@
     "public.plan_code": {
       "name": "plan_code",
       "schema": "public",
-      "values": [
-        "free",
-        "starter",
-        "pro",
-        "enterprise"
-      ]
+      "values": ["free", "starter", "pro", "enterprise"]
     },
     "public.price_list_scope": {
       "name": "price_list_scope",
       "schema": "public",
-      "values": [
-        "location",
-        "channel",
-        "global"
-      ]
+      "values": ["location", "channel", "global"]
     },
     "public.product_status": {
       "name": "product_status",
       "schema": "public",
-      "values": [
-        "active",
-        "inactive",
-        "archived"
-      ]
+      "values": ["active", "inactive", "archived"]
     },
     "public.production_ticket_item_status": {
       "name": "production_ticket_item_status",
       "schema": "public",
-      "values": [
-        "queued",
-        "preparing",
-        "ready",
-        "completed",
-        "cancelled"
-      ]
+      "values": ["queued", "preparing", "ready", "completed", "cancelled"]
     },
     "public.production_ticket_status": {
       "name": "production_ticket_status",
       "schema": "public",
-      "values": [
-        "queued",
-        "preparing",
-        "partially_ready",
-        "ready",
-        "completed",
-        "cancelled"
-      ]
+      "values": ["queued", "preparing", "partially_ready", "ready", "completed", "cancelled"]
     },
     "public.purchase_order_status": {
       "name": "purchase_order_status",
       "schema": "public",
-      "values": [
-        "draft",
-        "submitted",
-        "confirmed",
-        "partially_received",
-        "received",
-        "cancelled"
-      ]
+      "values": ["draft", "submitted", "confirmed", "partially_received", "received", "cancelled"]
     },
     "public.push_platform": {
       "name": "push_platform",
       "schema": "public",
-      "values": [
-        "android",
-        "ios",
-        "web"
-      ]
+      "values": ["android", "ios", "web"]
     },
     "public.stock_count_status": {
       "name": "stock_count_status",
       "schema": "public",
-      "values": [
-        "draft",
-        "in_progress",
-        "completed",
-        "posted",
-        "cancelled"
-      ]
+      "values": ["draft", "in_progress", "completed", "posted", "cancelled"]
     },
     "public.stock_receipt_status": {
       "name": "stock_receipt_status",
       "schema": "public",
-      "values": [
-        "draft",
-        "received",
-        "posted",
-        "cancelled"
-      ]
+      "values": ["draft", "received", "posted", "cancelled"]
     },
     "public.subscription_status": {
       "name": "subscription_status",
       "schema": "public",
-      "values": [
-        "active",
-        "past_due",
-        "canceled",
-        "suspended",
-        "trialing"
-      ]
+      "values": ["active", "past_due", "canceled", "suspended", "trialing"]
     },
     "public.table_status": {
       "name": "table_status",
       "schema": "public",
-      "values": [
-        "available",
-        "occupied",
-        "reserved",
-        "cleaning",
-        "maintenance",
-        "closed"
-      ]
+      "values": ["available", "occupied", "reserved", "cleaning", "maintenance", "closed"]
     },
     "public.tax_rate_type": {
       "name": "tax_rate_type",
       "schema": "public",
-      "values": [
-        "standard",
-        "reduced",
-        "zero",
-        "exempt"
-      ]
+      "values": ["standard", "reduced", "zero", "exempt"]
     },
     "public.tenant_status": {
       "name": "tenant_status",
       "schema": "public",
-      "values": [
-        "active",
-        "suspended",
-        "deleted"
-      ]
+      "values": ["active", "suspended", "deleted"]
     },
     "public.unit_type": {
       "name": "unit_type",
       "schema": "public",
-      "values": [
-        "weight",
-        "volume",
-        "count",
-        "length",
-        "other"
-      ]
+      "values": ["weight", "volume", "count", "length", "other"]
     },
     "public.warehouse_type": {
       "name": "warehouse_type",
       "schema": "public",
-      "values": [
-        "storage",
-        "kitchen",
-        "bar",
-        "kiosk",
-        "transfer",
-        "other"
-      ]
+      "values": ["storage", "kitchen", "bar", "kiosk", "transfer", "other"]
     }
   },
   "schemas": {},

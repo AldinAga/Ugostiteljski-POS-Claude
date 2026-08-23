@@ -37,11 +37,7 @@ export interface PushMessage {
  * - `permanent_failure`  malformed message, bad credentials, provider not
  *                        configured. The caller MUST NOT retry.
  */
-export type PushOutcomeStatus =
-  | 'ok'
-  | 'invalid_token'
-  | 'transient_failure'
-  | 'permanent_failure';
+export type PushOutcomeStatus = 'ok' | 'invalid_token' | 'transient_failure' | 'permanent_failure';
 
 export interface PushOutcome {
   token: string;

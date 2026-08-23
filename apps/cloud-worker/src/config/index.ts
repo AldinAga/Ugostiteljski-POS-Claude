@@ -44,6 +44,18 @@ const envSchema = z.object({
   EXPO_ACCESS_TOKEN: z.string().optional(),
   PUSH_REQUEST_TIMEOUT_MS: z.coerce.number().default(15000),
 
+  // --- Push RECEIPTS (what makes notification_deliveries.status='delivered'
+  // reachable). An Expo ticket with status 'ok' only means Expo ACCEPTED the
+  // message; the real per-device outcome is published later on a second
+  // endpoint. Expo's docs say receipts are retained for ~24h and recommend
+  // waiting ~15 minutes before the first poll, which is where these defaults
+  // come from: first poll at 15min, then hourly, 12 polls max (~11h) — safely
+  // inside the retention window.
+  EXPO_PUSH_RECEIPTS_API_URL: z.string().default('https://exp.host/--/api/v2/push/getReceipts'),
+  PUSH_RECEIPT_FIRST_DELAY_MS: z.coerce.number().default(15 * 60 * 1000),
+  PUSH_RECEIPT_RECHECK_DELAY_MS: z.coerce.number().default(60 * 60 * 1000),
+  PUSH_RECEIPT_MAX_CHECKS: z.coerce.number().default(12),
+
   // Worker Configuration
   WORKER_CONCURRENCY: z.coerce.number().default(5),
   WORKER_MAX_ATTEMPTS: z.coerce.number().default(3),
@@ -153,6 +165,10 @@ export const pushConfig = {
   expoApiUrl: env.EXPO_PUSH_API_URL,
   expoAccessToken: env.EXPO_ACCESS_TOKEN,
   timeoutMs: env.PUSH_REQUEST_TIMEOUT_MS,
+  expoReceiptsApiUrl: env.EXPO_PUSH_RECEIPTS_API_URL,
+  receiptFirstDelayMs: env.PUSH_RECEIPT_FIRST_DELAY_MS,
+  receiptRecheckDelayMs: env.PUSH_RECEIPT_RECHECK_DELAY_MS,
+  receiptMaxChecks: env.PUSH_RECEIPT_MAX_CHECKS,
 };
 
 /**
@@ -163,6 +179,10 @@ export const QUEUE_NAMES = {
   SYNC: 'sync',
   ENTITLEMENT_REFRESH: 'entitlement-refresh',
   NOTIFICATION: 'notification',
+  // Separate queue, not a second job type on `notification`: createWorker binds
+  // ONE processor to a whole queue, so a receipts job landing on `notification`
+  // would be handed to NotificationWorker and rejected.
+  NOTIFICATION_RECEIPTS: 'notification-receipts',
   ANALYTICS: 'analytics',
   DEAD_LETTER: 'dead-letter',
 } as const;
@@ -179,6 +199,7 @@ export const JOB_TYPES = {
   NOTIFICATION_SEND: 'notification:send',
   NOTIFICATION_EMAIL: 'notification:email',
   NOTIFICATION_PUSH: 'notification:push',
+  NOTIFICATION_RECEIPT_CHECK: 'notification:receipt-check',
   ANALYTICS_AGGREGATE: 'analytics:aggregate',
   ANALYTICS_DAILY_SALES: 'analytics:daily-sales',
   ANALYTICS_TOP_PRODUCTS: 'analytics:top-products',

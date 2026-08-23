@@ -1,7 +1,7 @@
 import { UnrecoverableError } from 'bullmq';
 import type { Logger } from 'pino';
 import { JobProcessor } from '../queue/processor.js';
-import { JOB_TYPES, QUEUE_NAMES } from '../config/index.js';
+import { JOB_TYPES, QUEUE_NAMES, pushConfig } from '../config/index.js';
 import { logger as rootLogger } from '../config/logger.js';
 import { getDb } from '../db/index.js';
 import {
@@ -12,6 +12,7 @@ import {
   type DeliveryStore,
   type PushDeliveryResult,
   type PushProvider,
+  type ReceiptScheduler,
 } from '../notifications/index.js';
 import type { JobMetadata } from '../types/jobs.js';
 
@@ -55,6 +56,10 @@ export interface NotificationResult {
   accepted_tokens: number;
   revoked_tokens: number;
   provider_message_id?: string;
+  /** How many provider tickets were persisted for the delayed receipts pass. */
+  tickets?: number;
+  /** True when the delayed receipts poll was enqueued (i.e. `delivered` is reachable). */
+  receipt_check_scheduled?: boolean;
   sent_at: string;
 }
 
@@ -78,15 +83,30 @@ export class NotificationWorker extends JobProcessor<NotificationPayload, Notifi
   private readonly log: Logger;
   private readonly provider: PushProvider;
   private readonly store: DeliveryStore | null;
+  /**
+   * Absent by default ON PURPOSE: constructing a BullMQ Queue here would open
+   * a Redis connection just to build the worker (and break unit construction).
+   * buildWorkerRegistry() supplies the real one; without it deliveries are
+   * still sent and reconciled to `sent`, they just never reach `delivered`.
+   */
+  private readonly receiptScheduler: ReceiptScheduler | undefined;
 
   /**
    * Dependencies are injectable so the job logic is unit-testable without
    * Redis, Postgres or network access. Defaults wire the real ones.
    */
-  constructor(options: { provider?: PushProvider; store?: DeliveryStore | null; logger?: Logger } = {}) {
+  constructor(
+    options: {
+      provider?: PushProvider;
+      store?: DeliveryStore | null;
+      logger?: Logger;
+      receiptScheduler?: ReceiptScheduler;
+    } = {}
+  ) {
     super();
     this.log = options.logger ?? rootLogger.child({ worker: 'NotificationWorker' });
     this.provider = options.provider ?? createPushProvider();
+    this.receiptScheduler = options.receiptScheduler;
     if (options.store !== undefined) {
       this.store = options.store;
     } else {
@@ -100,14 +120,14 @@ export class NotificationWorker extends JobProcessor<NotificationPayload, Notifi
       // cloud-api never enqueues these; if one shows up it is a contract
       // break, not something a retry can fix.
       throw new UnrecoverableError(
-        `Channel '${payload.channel}' is not deliverable by cloud-worker; only 'push' is queued (in_app is written directly by cloud-api, email is a reserved adapter).`,
+        `Channel '${payload.channel}' is not deliverable by cloud-worker; only 'push' is queued (in_app is written directly by cloud-api, email is a reserved adapter).`
       );
     }
 
     const deliveryId = payload.transport?.notificationDeliveryId ?? metadata.job_id;
     if (!deliveryId) {
       throw new UnrecoverableError(
-        'Push job carries no notificationDeliveryId; there is no delivery row to reconcile.',
+        'Push job carries no notificationDeliveryId; there is no delivery row to reconcile.'
       );
     }
 
@@ -116,13 +136,22 @@ export class NotificationWorker extends JobProcessor<NotificationPayload, Notifi
       // not record it, so the delivery would stay 'queued' forever and a
       // retry would re-send. Refuse loudly instead of half-working.
       throw new Error(
-        'DATABASE_URL is not configured for cloud-worker; push deliveries cannot be reconciled. Job left for retry.',
+        'DATABASE_URL is not configured for cloud-worker; push deliveries cannot be reconciled. Job left for retry.'
       );
     }
 
     const { title, body, data } = splitVariables(payload.variables);
 
-    const service = new PushDeliveryService(this.provider, this.store, this.log);
+    const service = new PushDeliveryService(
+      this.provider,
+      this.store,
+      this.log,
+      this.receiptScheduler,
+      {
+        firstDelayMs: pushConfig.receiptFirstDelayMs,
+        maxChecks: pushConfig.receiptMaxChecks,
+      }
+    );
 
     try {
       const result = await service.deliver({
@@ -143,6 +172,8 @@ export class NotificationWorker extends JobProcessor<NotificationPayload, Notifi
         accepted_tokens: result.acceptedTokens,
         revoked_tokens: result.revokedTokens.length,
         ...(result.providerMessageId ? { provider_message_id: result.providerMessageId } : {}),
+        tickets: result.tickets?.length ?? 0,
+        receipt_check_scheduled: result.receiptCheckScheduled ?? false,
         sent_at: new Date().toISOString(),
       };
     } catch (error) {

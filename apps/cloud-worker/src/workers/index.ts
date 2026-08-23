@@ -6,12 +6,16 @@ import { OutboxPublisherWorker } from './OutboxPublisherWorker.js';
 import { SyncWorker } from './SyncWorker.js';
 import { EntitlementRefreshWorker } from './EntitlementRefreshWorker.js';
 import { NotificationWorker } from './NotificationWorker.js';
+import { NotificationReceiptWorker } from './NotificationReceiptWorker.js';
 import { AnalyticsWorker } from './AnalyticsWorker.js';
+import { BullMqReceiptScheduler, type ReceiptCheckPayload } from '../notifications/index.js';
+import type { JobData } from '../types/jobs.js';
 
 export * from './OutboxPublisherWorker.js';
 export * from './SyncWorker.js';
 export * from './EntitlementRefreshWorker.js';
 export * from './NotificationWorker.js';
+export * from './NotificationReceiptWorker.js';
 export * from './AnalyticsWorker.js';
 
 /**
@@ -37,14 +41,27 @@ export function buildWorkerRegistry(): WorkerRegistry {
   const syncQueue = createQueue(QUEUE_NAMES.SYNC);
   const entitlementQueue = createQueue(QUEUE_NAMES.ENTITLEMENT_REFRESH);
   const notificationQueue = createQueue(QUEUE_NAMES.NOTIFICATION);
+  // Delayed push-receipt polls. Its own queue because createWorker binds one
+  // processor per queue; see QUEUE_NAMES.NOTIFICATION_RECEIPTS.
+  const notificationReceiptsQueue = createQueue<JobData<ReceiptCheckPayload>>(
+    QUEUE_NAMES.NOTIFICATION_RECEIPTS
+  );
   const analyticsQueue = createQueue(QUEUE_NAMES.ANALYTICS);
 
-  const queues = [outboxQueue, syncQueue, entitlementQueue, notificationQueue, analyticsQueue];
+  const queues = [
+    outboxQueue,
+    syncQueue,
+    entitlementQueue,
+    notificationQueue,
+    notificationReceiptsQueue,
+    analyticsQueue,
+  ];
   const byName: Record<string, Queue> = {
     [QUEUE_NAMES.OUTBOX_PUBLISHER]: outboxQueue,
     [QUEUE_NAMES.SYNC]: syncQueue,
     [QUEUE_NAMES.ENTITLEMENT_REFRESH]: entitlementQueue,
     [QUEUE_NAMES.NOTIFICATION]: notificationQueue,
+    [QUEUE_NAMES.NOTIFICATION_RECEIPTS]: notificationReceiptsQueue,
     [QUEUE_NAMES.ANALYTICS]: analyticsQueue,
   };
 
@@ -55,13 +72,28 @@ export function buildWorkerRegistry(): WorkerRegistry {
     QUEUE_NAMES.ENTITLEMENT_REFRESH,
     new EntitlementRefreshWorker()
   );
+  // The scheduler is what makes notification_deliveries.status='delivered'
+  // reachable: a successful send enqueues a DELAYED job on this queue, and the
+  // receipts worker re-enqueues another one while receipts are still pending.
+  const receiptScheduler = new BullMqReceiptScheduler(notificationReceiptsQueue);
   const notificationWorker = createWorker(
     QUEUE_NAMES.NOTIFICATION,
-    new NotificationWorker()
+    new NotificationWorker({ receiptScheduler })
+  );
+  const notificationReceiptWorker = createWorker(
+    QUEUE_NAMES.NOTIFICATION_RECEIPTS,
+    new NotificationReceiptWorker({ scheduler: receiptScheduler })
   );
   const analyticsWorker = createWorker(QUEUE_NAMES.ANALYTICS, new AnalyticsWorker());
 
-  const workers = [outboxWorker, syncWorker, entitlementWorker, notificationWorker, analyticsWorker];
+  const workers = [
+    outboxWorker,
+    syncWorker,
+    entitlementWorker,
+    notificationWorker,
+    notificationReceiptWorker,
+    analyticsWorker,
+  ];
 
   return { queues, workers, byName, deadLetterQueue };
 }

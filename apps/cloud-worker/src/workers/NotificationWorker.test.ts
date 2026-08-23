@@ -1,7 +1,10 @@
 import { UnrecoverableError } from 'bullmq';
 import { describe, expect, it } from 'vitest';
 import { NotificationWorker, type NotificationPayload } from './NotificationWorker.js';
-import { NoopPushProvider, PUSH_NOT_CONFIGURED_ERROR } from '../notifications/noop-push.provider.js';
+import {
+  NoopPushProvider,
+  PUSH_NOT_CONFIGURED_ERROR,
+} from '../notifications/noop-push.provider.js';
 import {
   FakeDeliveryStore,
   ScriptedPushProvider,
@@ -26,7 +29,12 @@ function producerPayload(overrides: Partial<NotificationPayload> = {}): Notifica
     recipient_id: EMPLOYEE,
     tenant_id: TENANT,
     template_id: EVENT,
-    variables: { title: 'Low stock', body: 'Kava < 2kg', eventType: 'inventory.low_stock', severity: 'warning' },
+    variables: {
+      title: 'Low stock',
+      body: 'Kava < 2kg',
+      eventType: 'inventory.low_stock',
+      severity: 'warning',
+    },
     transport: {
       tokens: [{ token: TOKEN, platform: 'android' }],
       notificationDeliveryId: DELIVERY,
@@ -58,7 +66,10 @@ function seededStore(tokens = [{ id: 'tok-1', token: TOKEN, platform: 'android' 
 describe('NotificationWorker push delivery', () => {
   it('consumes the producer job and reconciles the delivery from queued to sent', async () => {
     const store = seededStore();
-    const provider = new ScriptedPushProvider(() => ({ status: 'ok', providerMessageId: 'ticket-1' }));
+    const provider = new ScriptedPushProvider(() => ({
+      status: 'ok',
+      providerMessageId: 'ticket-1',
+    }));
     const worker = new NotificationWorker({ provider, store, logger: silentLogger });
 
     expect(store.deliveries.get(DELIVERY)?.status).toBe('queued');
@@ -93,7 +104,7 @@ describe('NotificationWorker push delivery', () => {
     const worker = new NotificationWorker({ provider, store, logger: silentLogger });
 
     await expect(worker.process(producerPayload(), metadata())).rejects.toBeInstanceOf(
-      UnrecoverableError,
+      UnrecoverableError
     );
 
     const row = store.deliveries.get(DELIVERY);
@@ -107,12 +118,13 @@ describe('NotificationWorker push delivery', () => {
     const store = seededStore();
     const provider = new ScriptedPushProvider(() => ({
       status: 'invalid_token',
-      error: 'Expo push error (DeviceNotRegistered): "ExponentPushToken[..]" is not a registered push notification recipient',
+      error:
+        'Expo push error (DeviceNotRegistered): "ExponentPushToken[..]" is not a registered push notification recipient',
     }));
     const worker = new NotificationWorker({ provider, store, logger: silentLogger });
 
     await expect(worker.process(producerPayload(), metadata())).rejects.toBeInstanceOf(
-      UnrecoverableError,
+      UnrecoverableError
     );
 
     expect(store.revoked.has(`${TENANT}:${TOKEN}`)).toBe(true);
@@ -129,7 +141,7 @@ describe('NotificationWorker push delivery', () => {
     const provider = new ScriptedPushProvider((m) =>
       m.token.includes('dead')
         ? { status: 'invalid_token', error: 'DeviceNotRegistered' }
-        : { status: 'ok', providerMessageId: 'ticket-live' },
+        : { status: 'ok', providerMessageId: 'ticket-live' }
     );
     const worker = new NotificationWorker({ provider, store, logger: silentLogger });
 
@@ -170,7 +182,7 @@ describe('NotificationWorker push delivery', () => {
     const worker = new NotificationWorker({ provider, store, logger: silentLogger });
 
     await expect(worker.process(producerPayload(), metadata(3, 3))).rejects.toBeInstanceOf(
-      UnrecoverableError,
+      UnrecoverableError
     );
 
     const row = store.deliveries.get(DELIVERY);
@@ -189,7 +201,7 @@ describe('NotificationWorker push delivery', () => {
 
     // First attempt of three, yet still unrecoverable: no retry budget burned.
     await expect(worker.process(producerPayload(), metadata(1, 3))).rejects.toBeInstanceOf(
-      UnrecoverableError,
+      UnrecoverableError
     );
     expect(store.deliveries.get(DELIVERY)?.status).toBe('failed');
     expect(store.deliveries.get(DELIVERY)?.error).toContain('MessageTooBig');
@@ -201,7 +213,7 @@ describe('NotificationWorker push delivery', () => {
     const worker = new NotificationWorker({ provider, store, logger: silentLogger });
 
     await expect(worker.process(producerPayload(), metadata())).rejects.toBeInstanceOf(
-      UnrecoverableError,
+      UnrecoverableError
     );
     expect(provider.sent).toHaveLength(0);
     expect(store.deliveries.get(DELIVERY)?.status).toBe('failed');
@@ -238,7 +250,7 @@ describe('NotificationWorker push delivery', () => {
     const worker = new NotificationWorker({ provider, store, logger: silentLogger });
 
     await expect(
-      worker.process(producerPayload({ channel: 'email' }), metadata()),
+      worker.process(producerPayload({ channel: 'email' }), metadata())
     ).rejects.toBeInstanceOf(UnrecoverableError);
     expect(provider.sent).toHaveLength(0);
   });

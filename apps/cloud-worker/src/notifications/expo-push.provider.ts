@@ -24,12 +24,14 @@ import type { PushMessage, PushOutcome, PushProvider } from './types.js';
  *  - a request-level failure returns `{ errors: [...] }` and/or a non-2xx.
  *
  * NOTE ON RECEIPTS: an `ok` ticket means Expo accepted the message, not that
- * the device received it. Expo exposes a second endpoint
- * (/push/getReceipts) that reports `DeviceNotRegistered` discovered later.
- * That is a separate reconciliation pass (queued -> delivered/failed) and is
- * deliberately NOT implemented here; this provider reconciles up to `sent`,
- * which is exactly what the notification_delivery_status enum distinguishes
- * ('sent' vs 'delivered').
+ * the device received it, so this provider reconciles only up to `sent` —
+ * exactly what notification_delivery_status distinguishes ('sent' vs
+ * 'delivered'). The second endpoint (/push/getReceipts) is a separate,
+ * DELAYED pass and lives in ./expo-receipts.provider.ts +
+ * ./receipt-reconciliation.service.ts; it is what moves a row on to
+ * `delivered` (or to `failed`, revoking the token, on a late
+ * `DeviceNotRegistered`). The (ticket id, token) pairs it needs are handed
+ * over by PushDeliveryService via notification_deliveries.provider_tickets.
  */
 
 /** Expo `details.error` codes that mean "this token is dead, stop using it". */
@@ -185,9 +187,7 @@ export class ExpoPushProvider implements PushProvider {
     }
 
     const code = ticket.details?.error;
-    const reason = `Expo push error${code ? ` (${code})` : ''}: ${
-      ticket.message ?? 'no message'
-    }`;
+    const reason = `Expo push error${code ? ` (${code})` : ''}: ${ticket.message ?? 'no message'}`;
 
     if (code && EXPO_INVALID_TOKEN_ERRORS.has(code)) {
       return { token: message.token, status: 'invalid_token', error: reason };

@@ -1,10 +1,6 @@
 import type { Queue, Worker } from 'bullmq';
 import { databaseConfig, env, pushConfig } from '../config/index.js';
-import type {
-  WorkerHealthStatus,
-  QueueMetrics,
-  ProcessingStats,
-} from '../types/jobs.js';
+import type { WorkerHealthStatus, QueueMetrics, ProcessingStats } from '../types/jobs.js';
 
 /**
  * Compute health status for a single worker.
@@ -62,7 +58,7 @@ export async function getProcessingStats(queue: Queue): Promise<ProcessingStats>
   let avgProcessingTimeMs = 0;
   if (recent.length > 0) {
     const durations = recent
-      .map((j) => j.finishedOn && j.timestamp ? j.finishedOn - j.timestamp : 0)
+      .map((j) => (j.finishedOn && j.timestamp ? j.finishedOn - j.timestamp : 0))
       .filter((d) => d > 0);
     if (durations.length > 0) {
       avgProcessingTimeMs = durations.reduce((a, b) => a + b, 0) / durations.length;
@@ -116,10 +112,14 @@ export async function getHealthSnapshot(
   const pushConfigured = pushConfig.provider !== 'noop';
   const notes: string[] = [];
   if (!databaseConfig.enabled) {
-    notes.push('DATABASE_URL is unset: push deliveries cannot be reconciled and will be retried, never marked sent.');
+    notes.push(
+      'DATABASE_URL is unset: push deliveries cannot be reconciled and will be retried, never marked sent.'
+    );
   }
   if (!pushConfigured) {
-    notes.push('PUSH_PROVIDER=noop: push notifications are NOT sent; deliveries are recorded as failed.');
+    notes.push(
+      'PUSH_PROVIDER=noop: push notifications are NOT sent; deliveries are recorded as failed.'
+    );
   }
 
   return {
@@ -170,9 +170,11 @@ export function startHealthServer(
       res.end(JSON.stringify({ error: 'not found' }));
     } catch (error) {
       res.statusCode = 500;
-      res.end(JSON.stringify({
-        error: error instanceof Error ? error.message : 'unknown error',
-      }));
+      res.end(
+        JSON.stringify({
+          error: error instanceof Error ? error.message : 'unknown error',
+        })
+      );
     }
   });
 

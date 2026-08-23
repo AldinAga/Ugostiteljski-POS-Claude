@@ -47,7 +47,11 @@ describe('ExpoPushProvider', () => {
 
     const [outcome] = await provider.send([MESSAGE]);
 
-    expect(outcome).toEqual({ token: MESSAGE.token, status: 'ok', providerMessageId: 'ticket-abc' });
+    expect(outcome).toEqual({
+      token: MESSAGE.token,
+      status: 'ok',
+      providerMessageId: 'ticket-abc',
+    });
     expect(calls).toHaveLength(1);
     expect(calls[0]?.url).toBe('https://exp.host/--/api/v2/push/send');
     const body = JSON.parse(String(calls[0]?.init.body));
@@ -92,7 +96,10 @@ describe('ExpoPushProvider', () => {
       },
     });
 
-    const outcomes = await provider.send([MESSAGE, { ...MESSAGE, token: 'ExponentPushToken[def]' }]);
+    const outcomes = await provider.send([
+      MESSAGE,
+      { ...MESSAGE, token: 'ExponentPushToken[def]' },
+    ]);
 
     expect(outcomes[0]?.status).toBe('transient_failure');
     expect(outcomes[1]?.status).toBe('permanent_failure');
@@ -121,7 +128,10 @@ describe('ExpoPushProvider', () => {
   it('never claims success when Expo returns fewer tickets than messages', async () => {
     const { provider } = providerReturning({ json: { data: [{ status: 'ok', id: 't1' }] } });
 
-    const outcomes = await provider.send([MESSAGE, { ...MESSAGE, token: 'ExponentPushToken[def]' }]);
+    const outcomes = await provider.send([
+      MESSAGE,
+      { ...MESSAGE, token: 'ExponentPushToken[def]' },
+    ]);
 
     expect(outcomes[0]?.status).toBe('ok');
     expect(outcomes[1]?.status).toBe('transient_failure');
@@ -157,7 +167,11 @@ describe('ExpoPushProvider', () => {
         expect((init as RequestInit).headers as Record<string, string>).toMatchObject({
           authorization: 'Bearer secret',
         });
-        return { ok: true, status: 200, json: async () => ({ data: [{ status: 'ok', id: 't' }] }) } as unknown as Response;
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ data: [{ status: 'ok', id: 't' }] }),
+        } as unknown as Response;
       }) as unknown as typeof fetch,
     });
     expect((await authed.send([MESSAGE]))[0]?.status).toBe('ok');

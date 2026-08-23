@@ -47,8 +47,7 @@ export class EntitlementRefreshWorker extends JobProcessor<
     payload: EntitlementRefreshPayload,
     _metadata: JobMetadata
   ): Promise<EntitlementRefreshResult> {
-    const locationsProcessed =
-      payload.location_ids?.length ?? 0;
+    const locationsProcessed = payload.location_ids?.length ?? 0;
     const entitlementsUpdated = await this.refreshFn(payload);
 
     return {
