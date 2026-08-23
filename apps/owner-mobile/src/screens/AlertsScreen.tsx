@@ -15,6 +15,7 @@ import { EmptyState, ErrorState, InlineErrorBanner, LoadingState } from '../comp
 import { FilterChips, ChipOption } from '../components/FilterChips';
 import { useResource } from '../hooks/useResource';
 import { useLocations } from '../hooks/useLocations';
+import { usePersistedState } from '../hooks/usePersistedState';
 import {
   notificationsApi,
   NotificationFeedItem,
@@ -58,9 +59,22 @@ const SEVERITY_OPTIONS: Array<ChipOption<SeverityFilter>> = [
  */
 export function AlertsScreen() {
   const { theme } = useTheme();
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
-  const [severityFilter, setSeverityFilter] = useState<SeverityFilter>('all');
-  const [locationFilter, setLocationFilter] = useState<string>('all');
+  // Persisted across restarts: an owner who always looks at one location and
+  // only cares about active criticals should not re-pick that every cold start.
+  const [statusFilter, setStatusFilter] = usePersistedState<StatusFilter>(
+    'alerts.status',
+    'all',
+    STATUS_OPTIONS.map((o) => o.value)
+  );
+  const [severityFilter, setSeverityFilter] = usePersistedState<SeverityFilter>(
+    'alerts.severity',
+    'all',
+    SEVERITY_OPTIONS.map((o) => o.value)
+  );
+  // No `allowed` list here: the valid location ids are only known once the
+  // location list loads, and a stored id that no longer exists simply yields an
+  // empty feed rather than a broken screen.
+  const [locationFilter, setLocationFilter] = usePersistedState<string>('alerts.location', 'all');
   const [acknowledging, setAcknowledging] = useState<string | null>(null);
   const [ackError, setAckError] = useState<string | null>(null);
   const [ackedIds, setAckedIds] = useState<string[]>([]);
@@ -103,24 +117,21 @@ export function AlertsScreen() {
     [locations.data]
   );
 
-  const onAcknowledge = useCallback(
-    async (item: NotificationFeedItem) => {
-      setAcknowledging(item.deliveryId);
-      setAckError(null);
-      try {
-        await notificationsApi.acknowledge(item.deliveryId);
-        // Optimistic local mark — the feed is re-sorted server-side on the next
-        // refresh, and re-fetching the whole list for one ack would fight the
-        // user's scroll position.
-        setAckedIds((prev) => (prev.includes(item.deliveryId) ? prev : [...prev, item.deliveryId]));
-      } catch {
-        setAckError('Potvrda obavestenja nije uspela. Pokusajte ponovo.');
-      } finally {
-        setAcknowledging(null);
-      }
-    },
-    []
-  );
+  const onAcknowledge = useCallback(async (item: NotificationFeedItem) => {
+    setAcknowledging(item.deliveryId);
+    setAckError(null);
+    try {
+      await notificationsApi.acknowledge(item.deliveryId);
+      // Optimistic local mark — the feed is re-sorted server-side on the next
+      // refresh, and re-fetching the whole list for one ack would fight the
+      // user's scroll position.
+      setAckedIds((prev) => (prev.includes(item.deliveryId) ? prev : [...prev, item.deliveryId]));
+    } catch {
+      setAckError('Potvrda obavestenja nije uspela. Pokusajte ponovo.');
+    } finally {
+      setAcknowledging(null);
+    }
+  }, []);
 
   const severityColor = (severity: NotificationSeverity) => {
     switch (severity) {
@@ -228,8 +239,12 @@ export function AlertsScreen() {
                   </Text>
                 </View>
                 {isRecovered ? (
-                  <View style={[styles.severityBadge, { backgroundColor: theme.colors.success + '20' }]}>
-                    <Text style={[styles.severityText, { color: theme.colors.success }]}>Reseno</Text>
+                  <View
+                    style={[styles.severityBadge, { backgroundColor: theme.colors.success + '20' }]}
+                  >
+                    <Text style={[styles.severityText, { color: theme.colors.success }]}>
+                      Reseno
+                    </Text>
                   </View>
                 ) : null}
                 {repeats ? (
@@ -244,7 +259,9 @@ export function AlertsScreen() {
 
               <Text style={[styles.title, { color: theme.colors.text }]}>{item.title}</Text>
               {item.body ? (
-                <Text style={[styles.body, { color: theme.colors.textSecondary }]}>{item.body}</Text>
+                <Text style={[styles.body, { color: theme.colors.textSecondary }]}>
+                  {item.body}
+                </Text>
               ) : null}
 
               <Text style={[styles.meta, { color: theme.colors.textSecondary }]}>

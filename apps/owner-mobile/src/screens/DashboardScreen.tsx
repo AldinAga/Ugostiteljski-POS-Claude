@@ -148,9 +148,13 @@ export function DashboardScreen() {
 
   if (loading && !stats) {
     return (
-      <View style={[styles.container, styles.centered, { backgroundColor: theme.colors.background }]}>
+      <View
+        style={[styles.container, styles.centered, { backgroundColor: theme.colors.background }]}
+      >
         <ActivityIndicator size="large" color={theme.colors.primary} />
-        <Text style={[styles.loadingText, { color: theme.colors.textSecondary }]}>Ucitavanje...</Text>
+        <Text style={[styles.loadingText, { color: theme.colors.textSecondary }]}>
+          Ucitavanje...
+        </Text>
       </View>
     );
   }
@@ -171,7 +175,9 @@ export function DashboardScreen() {
       >
         <View style={styles.header}>
           <View style={styles.welcome}>
-            <Text style={[styles.welcomeText, { color: theme.colors.textSecondary }]}>Dobrodosli,</Text>
+            <Text style={[styles.welcomeText, { color: theme.colors.textSecondary }]}>
+              Dobrodosli,
+            </Text>
             <Text style={[styles.nameText, { color: theme.colors.text }]}>
               {user?.firstName || 'Vlasnik'}
             </Text>
@@ -196,13 +202,17 @@ export function DashboardScreen() {
               accessibilityLabel="Pokusaj ponovo"
               accessibilityHint="Ponovo ucitava podatke kontrolne table"
             >
-              <Text style={[styles.retryText, { color: theme.colors.primary }]}>Pokusaj ponovo</Text>
+              <Text style={[styles.retryText, { color: theme.colors.primary }]}>
+                Pokusaj ponovo
+              </Text>
             </TouchableOpacity>
           </Card>
         ) : null}
 
         <View style={styles.section}>
-          <Text style={[styles.sectionTitle, { color: theme.colors.text }]}>Pregled poslovanja</Text>
+          <Text style={[styles.sectionTitle, { color: theme.colors.text }]}>
+            Pregled poslovanja
+          </Text>
           <View style={styles.statsGrid}>
             {statCards.map((stat, index) => (
               <StatCard
@@ -222,21 +232,28 @@ export function DashboardScreen() {
             {quickActions.map((action) => (
               <TouchableOpacity
                 key={action.label}
-                style={[styles.actionCard, { backgroundColor: theme.colors.surface, borderColor: theme.colors.border }]}
+                style={[
+                  styles.actionCard,
+                  { backgroundColor: theme.colors.surface, borderColor: theme.colors.border },
+                ]}
                 onPress={action.onPress}
                 accessibilityRole="button"
                 accessibilityLabel={action.label}
                 accessibilityHint={action.hint}
               >
                 <Ionicons name={action.icon} size={26} color={action.color} />
-                <Text style={[styles.actionLabel, { color: theme.colors.text }]}>{action.label}</Text>
+                <Text style={[styles.actionLabel, { color: theme.colors.text }]}>
+                  {action.label}
+                </Text>
               </TouchableOpacity>
             ))}
           </View>
         </View>
 
         <View style={styles.section}>
-          <Text style={[styles.sectionTitle, { color: theme.colors.text }]}>Poslednje aktivnosti</Text>
+          <Text style={[styles.sectionTitle, { color: theme.colors.text }]}>
+            Poslednje aktivnosti
+          </Text>
           {activity.length === 0 ? (
             <Card>
               <Text style={[styles.emptyState, { color: theme.colors.textSecondary }]}>
@@ -246,7 +263,9 @@ export function DashboardScreen() {
           ) : (
             activity.map((item) => (
               <Card key={item.id} style={styles.activityCard}>
-                <Text style={[styles.activityTitle, { color: theme.colors.text }]}>{item.title}</Text>
+                <Text style={[styles.activityTitle, { color: theme.colors.text }]}>
+                  {item.title}
+                </Text>
                 <Text style={[styles.activityDesc, { color: theme.colors.textSecondary }]}>
                   {item.description}
                 </Text>

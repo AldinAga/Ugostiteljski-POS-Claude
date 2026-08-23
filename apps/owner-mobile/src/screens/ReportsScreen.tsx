@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useMemo } from 'react';
 import { View, Text, StyleSheet, FlatList, RefreshControl } from 'react-native';
 import { useTheme } from '../stores/ThemeContext';
 import { DataFreshnessBar } from '../components/DataFreshnessBar';
@@ -7,6 +7,7 @@ import { FilterChips, ChipOption } from '../components/FilterChips';
 import { StatCard } from '../components/StatCard';
 import { useResource } from '../hooks/useResource';
 import { useLocations } from '../hooks/useLocations';
+import { usePersistedState } from '../hooks/usePersistedState';
 import {
   analyticsApi,
   DailySalesRow,
@@ -48,9 +49,20 @@ type AnyRow = DailySalesRow | SalesByItemRow | SalesByEmployeeRow;
  */
 export function ReportsScreen() {
   const { theme } = useTheme();
-  const [tab, setTab] = useState<ReportTab>('daily');
-  const [rangeKey, setRangeKey] = useState<RangePresetKey>('7d');
-  const [locationId, setLocationId] = useState<string>('');
+  // Persisted across restarts (see usePersistedState). The empty-string
+  // default for locationId is meaningful: it means "fall back to the first
+  // location once the list loads".
+  const [tab, setTab] = usePersistedState<ReportTab>(
+    'reports.tab',
+    'daily',
+    REPORT_TABS.map((t) => t.key)
+  );
+  const [rangeKey, setRangeKey] = usePersistedState<RangePresetKey>(
+    'reports.range',
+    '7d',
+    RANGE_PRESETS.map((p) => p.key)
+  );
+  const [locationId, setLocationId] = usePersistedState<string>('reports.location', '');
 
   const locations = useLocations();
 
@@ -201,7 +213,10 @@ export function ReportsScreen() {
               const row = item as DailySalesRow;
               return (
                 <View
-                  style={[styles.row, { backgroundColor: theme.colors.surface, borderColor: theme.colors.border }]}
+                  style={[
+                    styles.row,
+                    { backgroundColor: theme.colors.surface, borderColor: theme.colors.border },
+                  ]}
                   accessible
                   accessibilityLabel={`${row.businessDate}: promet ${formatMinor(row.grossRevenueMinor)}, ${row.orderCount} racuna.`}
                 >
@@ -226,7 +241,10 @@ export function ReportsScreen() {
               const share = revenueShare(row.revenueMinor, itemRevenueTotal);
               return (
                 <View
-                  style={[styles.row, { backgroundColor: theme.colors.surface, borderColor: theme.colors.border }]}
+                  style={[
+                    styles.row,
+                    { backgroundColor: theme.colors.surface, borderColor: theme.colors.border },
+                  ]}
                   accessible
                   accessibilityLabel={`${row.productName}: ${formatQuantity(row.quantitySold)} komada, promet ${formatMinor(row.revenueMinor)}, ucesce ${formatShare(share)}.`}
                 >
@@ -249,7 +267,10 @@ export function ReportsScreen() {
             const share = revenueShare(row.totalCapturedMinor, employeeRevenueTotal);
             return (
               <View
-                style={[styles.row, { backgroundColor: theme.colors.surface, borderColor: theme.colors.border }]}
+                style={[
+                  styles.row,
+                  { backgroundColor: theme.colors.surface, borderColor: theme.colors.border },
+                ]}
                 accessible
                 accessibilityLabel={`${row.employeeName}: ${row.transactionCount} transakcija, naplaceno ${formatMinor(row.totalCapturedMinor)}, ucesce ${formatShare(share)}.`}
               >

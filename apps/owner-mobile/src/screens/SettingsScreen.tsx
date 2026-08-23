@@ -1,13 +1,5 @@
 import React, { useState } from 'react';
-import {
-  View,
-  Text,
-  StyleSheet,
-  TouchableOpacity,
-  ScrollView,
-  Switch,
-  Alert,
-} from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, ScrollView, Switch, Alert } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useTheme } from '../stores/ThemeContext';
@@ -30,7 +22,9 @@ export function SettingsScreen() {
   };
 
   const showComingSoon = (feature: string) => {
-    Alert.alert(feature, 'Ova funkcionalnost je u razvoju i bice dostupna u buducim iteracijama.', [{ text: 'OK' }]);
+    Alert.alert(feature, 'Ova funkcionalnost je u razvoju i bice dostupna u buducim iteracijama.', [
+      { text: 'OK' },
+    ]);
   };
 
   return (
@@ -38,11 +32,18 @@ export function SettingsScreen() {
       <ScrollView contentContainerStyle={styles.scrollContent}>
         <View style={styles.section}>
           <Text style={[styles.sectionTitle, { color: theme.colors.textSecondary }]}>Izgled</Text>
-          <View style={[styles.card, { backgroundColor: theme.colors.surface, borderColor: theme.colors.border }]}>
+          <View
+            style={[
+              styles.card,
+              { backgroundColor: theme.colors.surface, borderColor: theme.colors.border },
+            ]}
+          >
             <View style={styles.settingRow}>
               <View style={styles.settingInfo}>
                 <Text style={[styles.settingLabel, { color: theme.colors.text }]}>Tamna tema</Text>
-                <Text style={[styles.settingDescription, { color: theme.colors.textSecondary }]}>Promeni izgled aplikacije</Text>
+                <Text style={[styles.settingDescription, { color: theme.colors.textSecondary }]}>
+                  Promeni izgled aplikacije
+                </Text>
               </View>
               <Switch
                 value={isDark}
@@ -58,12 +59,23 @@ export function SettingsScreen() {
         </View>
 
         <View style={styles.section}>
-          <Text style={[styles.sectionTitle, { color: theme.colors.textSecondary }]}>Obavestenja</Text>
-          <View style={[styles.card, { backgroundColor: theme.colors.surface, borderColor: theme.colors.border }]}>
+          <Text style={[styles.sectionTitle, { color: theme.colors.textSecondary }]}>
+            Obavestenja
+          </Text>
+          <View
+            style={[
+              styles.card,
+              { backgroundColor: theme.colors.surface, borderColor: theme.colors.border },
+            ]}
+          >
             <View style={styles.settingRow}>
               <View style={styles.settingInfo}>
-                <Text style={[styles.settingLabel, { color: theme.colors.text }]}>Push obavestenja</Text>
-                <Text style={[styles.settingDescription, { color: theme.colors.textSecondary }]}>Obavestenja o narudzbinama i upozorenjima</Text>
+                <Text style={[styles.settingLabel, { color: theme.colors.text }]}>
+                  Push obavestenja
+                </Text>
+                <Text style={[styles.settingDescription, { color: theme.colors.textSecondary }]}>
+                  Obavestenja o narudzbinama i upozorenjima
+                </Text>
               </View>
               <Switch
                 value={notificationsEnabled}
@@ -79,12 +91,23 @@ export function SettingsScreen() {
         </View>
 
         <View style={styles.section}>
-          <Text style={[styles.sectionTitle, { color: theme.colors.textSecondary }]}>Bezbednost</Text>
-          <View style={[styles.card, { backgroundColor: theme.colors.surface, borderColor: theme.colors.border }]}>
+          <Text style={[styles.sectionTitle, { color: theme.colors.textSecondary }]}>
+            Bezbednost
+          </Text>
+          <View
+            style={[
+              styles.card,
+              { backgroundColor: theme.colors.surface, borderColor: theme.colors.border },
+            ]}
+          >
             <View style={styles.settingRow}>
               <View style={styles.settingInfo}>
-                <Text style={[styles.settingLabel, { color: theme.colors.text }]}>Biometrijska prijava</Text>
-                <Text style={[styles.settingDescription, { color: theme.colors.textSecondary }]}>Prijava pomocu otiska ili Face ID</Text>
+                <Text style={[styles.settingLabel, { color: theme.colors.text }]}>
+                  Biometrijska prijava
+                </Text>
+                <Text style={[styles.settingDescription, { color: theme.colors.textSecondary }]}>
+                  Prijava pomocu otiska ili Face ID
+                </Text>
               </View>
               <Switch
                 value={biometricsEnabled}
@@ -101,15 +124,23 @@ export function SettingsScreen() {
 
         <View style={styles.section}>
           <Text style={[styles.sectionTitle, { color: theme.colors.textSecondary }]}>Jezik</Text>
-          <View style={[styles.card, { backgroundColor: theme.colors.surface, borderColor: theme.colors.border }]}>
+          <View
+            style={[
+              styles.card,
+              { backgroundColor: theme.colors.surface, borderColor: theme.colors.border },
+            ]}
+          >
             <TouchableOpacity
               style={styles.settingRow}
               onPress={() => showComingSoon('Jezik')}
               accessibilityRole="button"
               accessibilityLabel="Jezik aplikacije"
-              accessibilityHint="Izbor jezika jos nije dostupan">
+              accessibilityHint="Izbor jezika jos nije dostupan"
+            >
               <View style={styles.settingInfo}>
-                <Text style={[styles.settingLabel, { color: theme.colors.text }]}>Jezik aplikacije</Text>
+                <Text style={[styles.settingLabel, { color: theme.colors.text }]}>
+                  Jezik aplikacije
+                </Text>
                 <Text style={[styles.settingDescription, { color: theme.colors.textSecondary }]}>
                   {language === 'sr' ? 'Srpski' : 'English'}
                 </Text>
@@ -121,7 +152,12 @@ export function SettingsScreen() {
 
         <View style={styles.section}>
           <Text style={[styles.sectionTitle, { color: theme.colors.textSecondary }]}>Nalog</Text>
-          <View style={[styles.card, { backgroundColor: theme.colors.surface, borderColor: theme.colors.border }]}>
+          <View
+            style={[
+              styles.card,
+              { backgroundColor: theme.colors.surface, borderColor: theme.colors.border },
+            ]}
+          >
             <TouchableOpacity
               style={styles.settingRow}
               onPress={() => navigation.navigate('Profile')}
@@ -141,8 +177,15 @@ export function SettingsScreen() {
         </View>
 
         <View style={styles.section}>
-          <Text style={[styles.sectionTitle, { color: theme.colors.textSecondary }]}>O aplikaciji</Text>
-          <View style={[styles.card, { backgroundColor: theme.colors.surface, borderColor: theme.colors.border }]}>
+          <Text style={[styles.sectionTitle, { color: theme.colors.textSecondary }]}>
+            O aplikaciji
+          </Text>
+          <View
+            style={[
+              styles.card,
+              { backgroundColor: theme.colors.surface, borderColor: theme.colors.border },
+            ]}
+          >
             {/*
               Read-only informational row: there is nothing to open, so it is
               plain text rather than a tappable row that would lead nowhere.

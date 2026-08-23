@@ -58,9 +58,10 @@ export const inventoryApi = {
  * because "did we actually send tenantId?" is precisely the failure mode that
  * makes this endpoint silently return nothing.
  */
-export function withTenant(
-  params?: { warehouseId?: string; tenantId?: string }
-): Record<string, unknown> {
+export function withTenant(params?: {
+  warehouseId?: string;
+  tenantId?: string;
+}): Record<string, unknown> {
   const tenantId = params?.tenantId || config.tenant.defaultTenantId;
   const result: Record<string, unknown> = { tenantId };
   if (params?.warehouseId) result.warehouseId = params.warehouseId;

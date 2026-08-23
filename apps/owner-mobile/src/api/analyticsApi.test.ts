@@ -63,7 +63,16 @@ describe('analyticsApi endpoints', () => {
   });
 
   it('unwraps the { rows } envelope shape the controller returns', async () => {
-    const rows = [{ businessDate: '2026-08-22', orderCount: 3, grossRevenueMinor: 1000, taxMinor: 0, discountMinor: 0, tipMinor: 0 }];
+    const rows = [
+      {
+        businessDate: '2026-08-22',
+        orderCount: 3,
+        grossRevenueMinor: 1000,
+        taxMinor: 0,
+        discountMinor: 0,
+        tipMinor: 0,
+      },
+    ];
     get.mockResolvedValue({ locationId: RANGE.locationId, from: null, to: null, rows });
     const response = await analyticsApi.salesDaily(RANGE);
     expect(response.rows).toEqual(rows);
@@ -107,8 +116,22 @@ describe('presetRange', () => {
 
 describe('totalDailySales', () => {
   const rows: DailySalesRow[] = [
-    { businessDate: '2026-08-21', orderCount: 2, grossRevenueMinor: 30000, taxMinor: 5000, discountMinor: 1000, tipMinor: 500 },
-    { businessDate: '2026-08-22', orderCount: 3, grossRevenueMinor: 45000, taxMinor: 7500, discountMinor: 0, tipMinor: 250 },
+    {
+      businessDate: '2026-08-21',
+      orderCount: 2,
+      grossRevenueMinor: 30000,
+      taxMinor: 5000,
+      discountMinor: 1000,
+      tipMinor: 500,
+    },
+    {
+      businessDate: '2026-08-22',
+      orderCount: 3,
+      grossRevenueMinor: 45000,
+      taxMinor: 7500,
+      discountMinor: 0,
+      tipMinor: 250,
+    },
   ];
 
   it('sums every minor-unit column', () => {
@@ -132,7 +155,14 @@ describe('totalDailySales', () => {
 
   it('does not divide by zero when there are rows but no orders', () => {
     const empty: DailySalesRow[] = [
-      { businessDate: '2026-08-22', orderCount: 0, grossRevenueMinor: 0, taxMinor: 0, discountMinor: 0, tipMinor: 0 },
+      {
+        businessDate: '2026-08-22',
+        orderCount: 0,
+        grossRevenueMinor: 0,
+        taxMinor: 0,
+        discountMinor: 0,
+        tipMinor: 0,
+      },
     ];
     expect(totalDailySales(empty).averageOrderMinor).toBe(0);
   });

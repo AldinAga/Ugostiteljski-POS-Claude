@@ -48,9 +48,7 @@ export function LoginScreen() {
       // A misconfigured build (no tenant ID baked in) is an operator problem,
       // not a wrong password — don't disguise it as bad credentials.
       setError(
-        err instanceof TenantNotConfiguredError
-          ? err.message
-          : 'Pogresan email ili lozinka'
+        err instanceof TenantNotConfiguredError ? err.message : 'Pogresan email ili lozinka'
       );
     } finally {
       setIsLoading(false);
@@ -68,7 +66,9 @@ export function LoginScreen() {
       <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
         <View style={styles.logoContainer}>
           <Text style={[styles.logoText, { color: theme.colors.primary }]}>Ugostiteljski POS</Text>
-          <Text style={[styles.subtitle, { color: theme.colors.textSecondary }]}>Prijava vlasnika</Text>
+          <Text style={[styles.subtitle, { color: theme.colors.textSecondary }]}>
+            Prijava vlasnika
+          </Text>
         </View>
 
         <View style={styles.formContainer}>
@@ -154,7 +154,9 @@ export function LoginScreen() {
         </View>
 
         <View style={styles.versionContainer}>
-          <Text style={[styles.versionText, { color: theme.colors.textSecondary }]}>Verzija 0.1.0</Text>
+          <Text style={[styles.versionText, { color: theme.colors.textSecondary }]}>
+            Verzija 0.1.0
+          </Text>
         </View>
       </ScrollView>
     </KeyboardAvoidingView>

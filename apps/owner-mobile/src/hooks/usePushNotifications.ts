@@ -29,7 +29,11 @@ interface UsePushNotificationsResult {
   permissionStatus: string | null;
   requestPermission: () => Promise<boolean>;
   registerForPushNotifications: () => Promise<string | null>;
-  sendLocalNotification: (title: string, body: string, data?: Record<string, unknown>) => Promise<void>;
+  sendLocalNotification: (
+    title: string,
+    body: string,
+    data?: Record<string, unknown>
+  ) => Promise<void>;
   sendTokenToServer: () => Promise<void>;
 }
 
@@ -53,7 +57,7 @@ export function usePushNotifications(): UsePushNotificationsResult {
       const existingStatus = await Notifications.getPermissionsAsync();
       const finalStatus = getPermissionStatus(existingStatus);
 
-      if (!((existingStatus as any).granted)) {
+      if (!(existingStatus as any).granted) {
         const requested = await Notifications.requestPermissionsAsync();
         const granted = (requested as any).granted;
         setPermissionStatus(granted ? 'granted' : 'denied');

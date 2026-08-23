@@ -1,10 +1,11 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useMemo } from 'react';
 import { View, Text, StyleSheet, FlatList, RefreshControl } from 'react-native';
 import { useTheme } from '../stores/ThemeContext';
 import { DataFreshnessBar } from '../components/DataFreshnessBar';
 import { EmptyState, ErrorState, LoadingState } from '../components/ScreenState';
 import { FilterChips, ChipOption } from '../components/FilterChips';
 import { useResource } from '../hooks/useResource';
+import { usePersistedState } from '../hooks/usePersistedState';
 import {
   inventoryApi,
   NormalizedReorderRow,
@@ -34,7 +35,8 @@ import { formatQuantity } from '../utils';
  */
 export function InventoryScreen() {
   const { theme } = useTheme();
-  const [warehouseId, setWarehouseId] = useState<string>('all');
+  // Persisted across restarts (see usePersistedState).
+  const [warehouseId, setWarehouseId] = usePersistedState<string>('inventory.warehouse', 'all');
 
   const loadWarehouses = useCallback(() => inventoryApi.warehouses(), []);
   const warehouses = useResource<Warehouse[]>({
@@ -142,7 +144,10 @@ export function InventoryScreen() {
           const color = urgencyColor(item.urgency);
           return (
             <View
-              style={[styles.card, { backgroundColor: theme.colors.surface, borderColor: theme.colors.border }]}
+              style={[
+                styles.card,
+                { backgroundColor: theme.colors.surface, borderColor: theme.colors.border },
+              ]}
               accessible
               accessibilityLabel={`${item.name}. ${urgencyLabel(item.urgency)}. Na stanju ${formatQuantity(item.onHand)}, minimum ${formatQuantity(item.reorderLevel)}, naruciti ${formatQuantity(item.reorderQuantity)}.`}
             >
@@ -163,9 +168,7 @@ export function InventoryScreen() {
 
               <View style={[styles.metrics, { borderTopColor: theme.colors.border }]}>
                 <View style={styles.metric}>
-                  <Text style={[styles.metricValue, { color }]}>
-                    {formatQuantity(item.onHand)}
-                  </Text>
+                  <Text style={[styles.metricValue, { color }]}>{formatQuantity(item.onHand)}</Text>
                   <Text style={[styles.metricLabel, { color: theme.colors.textSecondary }]}>
                     Na stanju
                   </Text>

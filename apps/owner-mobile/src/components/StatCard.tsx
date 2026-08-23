@@ -13,11 +13,18 @@ export function StatCard({ label, value, change, positive = true }: StatCardProp
   const { theme } = useTheme();
 
   return (
-    <View style={[styles.container, { backgroundColor: theme.colors.surface, borderColor: theme.colors.border }]}>
+    <View
+      style={[
+        styles.container,
+        { backgroundColor: theme.colors.surface, borderColor: theme.colors.border },
+      ]}
+    >
       <Text style={[styles.label, { color: theme.colors.textSecondary }]}>{label}</Text>
       <Text style={[styles.value, { color: theme.colors.text }]}>{value}</Text>
       {change ? (
-        <Text style={[styles.change, { color: positive ? theme.colors.success : theme.colors.error }]}>
+        <Text
+          style={[styles.change, { color: positive ? theme.colors.success : theme.colors.error }]}
+        >
           {change}
         </Text>
       ) : null}

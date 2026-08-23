@@ -45,10 +45,7 @@ export function ErrorState({ message, onRetry, retryLabel = 'Pokusaj ponovo' }: 
       accessibilityLiveRegion="polite"
     >
       <Ionicons name="alert-circle-outline" size={56} color={theme.colors.error} />
-      <Text
-        style={[styles.title, { color: theme.colors.text }]}
-        accessibilityRole="header"
-      >
+      <Text style={[styles.title, { color: theme.colors.text }]} accessibilityRole="header">
         Greska pri ucitavanju
       </Text>
       <Text style={[styles.message, { color: theme.colors.textSecondary }]}>{message}</Text>
@@ -91,7 +88,10 @@ export function InlineErrorBanner({ message, onRetry }: ErrorStateProps) {
   const { theme } = useTheme();
   return (
     <View
-      style={[styles.banner, { backgroundColor: theme.colors.error + '1A', borderColor: theme.colors.error + '55' }]}
+      style={[
+        styles.banner,
+        { backgroundColor: theme.colors.error + '1A', borderColor: theme.colors.error + '55' },
+      ]}
       accessibilityLiveRegion="polite"
     >
       <Text style={[styles.bannerText, { color: theme.colors.error }]}>{message}</Text>

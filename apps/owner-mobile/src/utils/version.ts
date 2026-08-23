@@ -31,9 +31,7 @@ export function appVersionLabel(): string {
 
 function buildNumberOf(): string | null {
   const expoConfig = Constants.expoConfig as
-    | { ios?: { buildNumber?: string }; android?: { versionCode?: number } }
-    | null
-    | undefined;
+    { ios?: { buildNumber?: string }; android?: { versionCode?: number } } | null | undefined;
   if (!expoConfig) return null;
 
   const iosBuild = expoConfig.ios?.buildNumber;

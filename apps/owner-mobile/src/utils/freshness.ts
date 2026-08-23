@@ -28,9 +28,23 @@ export const DEFAULT_STALE_AFTER_MS = 5 * 60 * 1000;
  * True when a failure is a transport failure (no HTTP response came back)
  * rather than a server-side rejection.
  *
- * This app has no NetInfo dependency, so connectivity is inferred from the
- * shape of the axios error rather than observed from a native listener: an
+ * KNOWN LIMITATION (verified, not assumed): connectivity is INFERRED from the
+ * shape of the axios error rather than OBSERVED from a native listener — an
  * axios error carries `response` only when the server actually answered.
+ * @react-native-community/netinfo is the right tool and remains the intended
+ * fix, but it cannot be added in this environment: it is absent from both
+ * pnpm-lock.yaml and the pnpm store, and `pnpm add @react-native-community/netinfo
+ * --offline` fails with ERR_PNPM_NO_OFFLINE_META. (expo-file-system, by
+ * contrast, WAS installable offline and now backs the durable snapshot cache —
+ * see ./durableStore.ts.)
+ *
+ * What this costs: a server that is up but unreachable via a captive portal
+ * can answer with an HTTP page, which reads as "online, server error" rather
+ * than offline; and we only learn about connectivity when a request is
+ * attempted, never proactively. When NetInfo can be installed, feed its
+ * observed state in alongside this function rather than replacing it — the
+ * error-shape check is still the right signal for "this particular request
+ * never reached the server".
  */
 export function isOfflineError(error: unknown): boolean {
   if (!error || typeof error !== 'object') return false;
@@ -45,9 +59,7 @@ export function isOfflineError(error: unknown): boolean {
   if (err.response) return false;
 
   const code = typeof err.code === 'string' ? err.code : '';
-  if (
-    ['ERR_NETWORK', 'ECONNABORTED', 'ETIMEDOUT', 'ENOTFOUND', 'ECONNREFUSED'].includes(code)
-  ) {
+  if (['ERR_NETWORK', 'ECONNABORTED', 'ETIMEDOUT', 'ENOTFOUND', 'ECONNREFUSED'].includes(code)) {
     return true;
   }
 

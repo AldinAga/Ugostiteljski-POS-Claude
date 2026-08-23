@@ -129,10 +129,14 @@ describe('cloud-api route contract', () => {
 
   it('renders money from minor units rather than dividing by 100 inline', () => {
     // Phase 6 §37: analytics money fields are integer minor units.
-    const screens = files.filter((f) => /screens[\\/](Reports|Inventory|Alerts)Screen/.test(f.path));
+    const screens = files.filter((f) =>
+      /screens[\\/](Reports|Inventory|Alerts)Screen/.test(f.path)
+    );
     expect(screens.length).toBe(3);
     for (const screen of screens) {
-      expect(screen.code, `${screen.path} should not divide money inline`).not.toMatch(/Minor\s*\/\s*100/);
+      expect(screen.code, `${screen.path} should not divide money inline`).not.toMatch(
+        /Minor\s*\/\s*100/
+      );
     }
     expect(allCode()).toContain('formatMinor');
   });

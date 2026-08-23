@@ -82,7 +82,9 @@ export function RestaurantsScreen() {
 
   if (loading && restaurants.length === 0) {
     return (
-      <View style={[styles.container, styles.centered, { backgroundColor: theme.colors.background }]}>
+      <View
+        style={[styles.container, styles.centered, { backgroundColor: theme.colors.background }]}
+      >
         <ActivityIndicator size="large" color={theme.colors.primary} />
       </View>
     );
@@ -140,19 +142,29 @@ export function RestaurantsScreen() {
         }
         renderItem={({ item }) => (
           <TouchableOpacity
-            style={[styles.card, { backgroundColor: theme.colors.surface, borderColor: theme.colors.border }]}
+            style={[
+              styles.card,
+              { backgroundColor: theme.colors.surface, borderColor: theme.colors.border },
+            ]}
             activeOpacity={0.7}
             accessibilityRole="button"
             accessibilityLabel={`${item.name}. ${getStatusText(item.status)}. ${item.tablesCount} stolova. Danasnji promet ${formatCurrency(item.todayRevenue)}.`}
           >
             <View style={styles.cardHeader}>
               <View style={styles.restaurantInfo}>
-                <Text style={[styles.restaurantName, { color: theme.colors.text }]}>{item.name}</Text>
+                <Text style={[styles.restaurantName, { color: theme.colors.text }]}>
+                  {item.name}
+                </Text>
                 <Text style={[styles.restaurantAddress, { color: theme.colors.textSecondary }]}>
                   {item.address}
                 </Text>
               </View>
-              <View style={[styles.statusBadge, { backgroundColor: getStatusColor(item.status) + '20' }]}>
+              <View
+                style={[
+                  styles.statusBadge,
+                  { backgroundColor: getStatusColor(item.status) + '20' },
+                ]}
+              >
                 <Text style={[styles.statusText, { color: getStatusColor(item.status) }]}>
                   {getStatusText(item.status)}
                 </Text>
@@ -160,8 +172,12 @@ export function RestaurantsScreen() {
             </View>
             <View style={[styles.cardStats, { borderTopColor: theme.colors.border }]}>
               <View style={styles.statItem}>
-                <Text style={[styles.statValue, { color: theme.colors.text }]}>{item.tablesCount}</Text>
-                <Text style={[styles.statLabel, { color: theme.colors.textSecondary }]}>Stolova</Text>
+                <Text style={[styles.statValue, { color: theme.colors.text }]}>
+                  {item.tablesCount}
+                </Text>
+                <Text style={[styles.statLabel, { color: theme.colors.textSecondary }]}>
+                  Stolova
+                </Text>
               </View>
               <View style={[styles.statDivider, { backgroundColor: theme.colors.border }]} />
               <View style={styles.statItem}>

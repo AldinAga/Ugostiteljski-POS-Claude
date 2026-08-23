@@ -91,9 +91,7 @@ export function useResource<T>({
           setError(null);
         } else {
           setError(
-            wasOffline
-              ? 'Nema internet konekcije i nema sacuvanih podataka.'
-              : errorRef.current
+            wasOffline ? 'Nema internet konekcije i nema sacuvanih podataka.' : errorRef.current
           );
         }
       } finally {

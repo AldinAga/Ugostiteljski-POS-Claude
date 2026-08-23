@@ -23,17 +23,20 @@ export function ThemeProvider({ children }: ThemeProviderProps) {
   const theme = isDark ? THEME_CONFIG.dark : THEME_CONFIG.light;
 
   const toggleTheme = useCallback(() => {
-    setIsDark(prev => !prev);
+    setIsDark((prev) => !prev);
   }, []);
 
-  const setTheme = useCallback(async (dark: boolean) => {
-    setIsDark(dark);
-    try {
-      await setItem(STORAGE_KEYS.THEME, dark ? 'dark' : 'light');
-    } catch (error) {
-      console.error('Error saving theme preference:', error);
-    }
-  }, [setItem]);
+  const setTheme = useCallback(
+    async (dark: boolean) => {
+      setIsDark(dark);
+      try {
+        await setItem(STORAGE_KEYS.THEME, dark ? 'dark' : 'light');
+      } catch (error) {
+        console.error('Error saving theme preference:', error);
+      }
+    },
+    [setItem]
+  );
 
   // Initialize theme from storage
   React.useEffect(() => {

@@ -53,9 +53,7 @@ export interface LoginResponse {
 
 export class TenantNotConfiguredError extends Error {
   constructor() {
-    super(
-      'Aplikacija nije podešena: nedostaje tenant ID. Obratite se administratoru.'
-    );
+    super('Aplikacija nije podešena: nedostaje tenant ID. Obratite se administratoru.');
     this.name = 'TenantNotConfiguredError';
   }
 }

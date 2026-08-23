@@ -12,6 +12,8 @@ import { ThemeProvider, useTheme } from './stores/ThemeContext';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { DeepLinkHandler } from './components/DeepLinkHandler';
 import { THEME_CONFIG } from './constants';
+import { hydrateSnapshots } from './utils/snapshotCache';
+import { hydratePreferences } from './utils/preferences';
 
 // Prevent splash screen from auto-hiding
 SplashScreen.preventAutoHideAsync();
@@ -23,9 +25,12 @@ function AppContent() {
   useEffect(() => {
     async function prepare() {
       try {
-        // Pre-load fonts, make API requests, etc.
-        // For skeleton, we just simulate loading
-        await new Promise(resolve => setTimeout(resolve, 500));
+        // Restore the durable offline snapshot cache and the saved filter
+        // selections BEFORE the navigator mounts (§39). Doing it here, behind
+        // the existing splash gate, means no screen ever renders against an
+        // empty cache that is about to become non-empty, and no filter flashes
+        // its default before the stored value arrives. Neither call rejects.
+        await Promise.all([hydrateSnapshots(), hydratePreferences()]);
       } catch (e) {
         console.warn('Error during app preparation:', e);
       } finally {

@@ -29,9 +29,7 @@ export const config = {
     // (apps/cloud-api/src/main.ts -> app.setGlobalPrefix('api/v1')). The old
     // default here omitted the prefix, so every request 404'd.
     baseUrl:
-      process.env.EXPO_PUBLIC_API_URL ||
-      fromExtra('apiUrl') ||
-      'http://localhost:3000/api/v1',
+      process.env.EXPO_PUBLIC_API_URL || fromExtra('apiUrl') || 'http://localhost:3000/api/v1',
     timeout: Number(process.env.EXPO_PUBLIC_API_TIMEOUT) || 30000,
   },
   tenant: {
@@ -44,8 +42,7 @@ export const config = {
      * Empty string means "not configured" — login fails fast with an operator
      * message instead of sending an invalid body the API would 400 anyway.
      */
-    defaultTenantId:
-      process.env.EXPO_PUBLIC_DEFAULT_TENANT_ID || fromExtra('defaultTenantId'),
+    defaultTenantId: process.env.EXPO_PUBLIC_DEFAULT_TENANT_ID || fromExtra('defaultTenantId'),
   },
 } as const;
 

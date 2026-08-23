@@ -1,5 +1,12 @@
 import React from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, KeyboardAvoidingView, Platform } from 'react-native';
+import {
+  View,
+  Text,
+  StyleSheet,
+  TouchableOpacity,
+  KeyboardAvoidingView,
+  Platform,
+} from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useTheme } from '../stores/ThemeContext';
@@ -38,15 +45,17 @@ export function ForgotPasswordScreen() {
         </Text>
 
         <Text style={[styles.description, { color: theme.colors.textSecondary }]}>
-          Samostalno resetovanje lozinke trenutno nije podržano. Za novu lozinku
-          obratite se administratoru vašeg naloga.
+          Samostalno resetovanje lozinke trenutno nije podržano. Za novu lozinku obratite se
+          administratoru vašeg naloga.
         </Text>
 
         <TouchableOpacity
           style={[styles.backButton, { borderColor: theme.colors.border }]}
           onPress={() => navigation.navigate('Login')}
         >
-          <Text style={[styles.backButtonText, { color: theme.colors.text }]}>Nazad na prijavu</Text>
+          <Text style={[styles.backButtonText, { color: theme.colors.text }]}>
+            Nazad na prijavu
+          </Text>
         </TouchableOpacity>
       </View>
     </KeyboardAvoidingView>

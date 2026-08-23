@@ -1,12 +1,5 @@
 import React from 'react';
-import {
-  View,
-  Text,
-  StyleSheet,
-  TouchableOpacity,
-  ScrollView,
-  Alert,
-} from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, ScrollView, Alert } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '../stores/ThemeContext';
 import { useAuth } from '../stores/AuthContext';
@@ -21,26 +14,44 @@ export function ProfileScreen() {
   };
 
   const handleLogout = () => {
-    Alert.alert(
-      'Odjava',
-      'Da li ste sigurni da zelite da se odjavite?',
-      [
-        { text: 'Odustani', style: 'cancel' },
-        { text: 'Odjavi se', style: 'destructive', onPress: logout },
-      ]
-    );
+    Alert.alert('Odjava', 'Da li ste sigurni da zelite da se odjavite?', [
+      { text: 'Odustani', style: 'cancel' },
+      { text: 'Odjavi se', style: 'destructive', onPress: logout },
+    ]);
   };
 
   const showComingSoon = (feature: string) => {
-    Alert.alert(feature, 'Ova funkcionalnost je u razvoju i bice dostupna u buducim iteracijama.', [{ text: 'OK' }]);
+    Alert.alert(feature, 'Ova funkcionalnost je u razvoju i bice dostupna u buducim iteracijama.', [
+      { text: 'OK' },
+    ]);
   };
 
   const menuItems = [
-    { icon: 'person-circle-outline', label: 'Licni podaci', onPress: () => showComingSoon('Licni podaci') },
-    { icon: 'notifications-outline', label: 'Obavestenja', onPress: () => showComingSoon('Obavestenja') },
-    { icon: 'help-circle-outline', label: 'Pomoc i podrska', onPress: () => showComingSoon('Pomoc i podrska') },
-    { icon: 'document-text-outline', label: 'Uslovi koriscenja', onPress: () => showComingSoon('Uslovi koriscenja') },
-    { icon: 'shield-checkmark-outline', label: 'Privatnost i bezbednost', onPress: () => showComingSoon('Privatnost') },
+    {
+      icon: 'person-circle-outline',
+      label: 'Licni podaci',
+      onPress: () => showComingSoon('Licni podaci'),
+    },
+    {
+      icon: 'notifications-outline',
+      label: 'Obavestenja',
+      onPress: () => showComingSoon('Obavestenja'),
+    },
+    {
+      icon: 'help-circle-outline',
+      label: 'Pomoc i podrska',
+      onPress: () => showComingSoon('Pomoc i podrska'),
+    },
+    {
+      icon: 'document-text-outline',
+      label: 'Uslovi koriscenja',
+      onPress: () => showComingSoon('Uslovi koriscenja'),
+    },
+    {
+      icon: 'shield-checkmark-outline',
+      label: 'Privatnost i bezbednost',
+      onPress: () => showComingSoon('Privatnost'),
+    },
   ];
 
   return (
@@ -61,12 +72,23 @@ export function ProfileScreen() {
           </Text>
         </View>
 
-        <View style={[styles.menuCard, { backgroundColor: theme.colors.surface, borderColor: theme.colors.border }]}>
+        <View
+          style={[
+            styles.menuCard,
+            { backgroundColor: theme.colors.surface, borderColor: theme.colors.border },
+          ]}
+        >
           {menuItems.map((item, index) => (
             <React.Fragment key={item.label}>
-              {index > 0 && <View style={[styles.separator, { backgroundColor: theme.colors.border }]} />}
+              {index > 0 && (
+                <View style={[styles.separator, { backgroundColor: theme.colors.border }]} />
+              )}
               <TouchableOpacity style={styles.menuItem} onPress={item.onPress}>
-                <Ionicons name={item.icon as keyof typeof Ionicons.glyphMap} size={22} color={theme.colors.primary} />
+                <Ionicons
+                  name={item.icon as keyof typeof Ionicons.glyphMap}
+                  size={22}
+                  color={theme.colors.primary}
+                />
                 <Text style={[styles.menuLabel, { color: theme.colors.text }]}>{item.label}</Text>
                 <Ionicons name="chevron-forward" size={20} color={theme.colors.textSecondary} />
               </TouchableOpacity>
