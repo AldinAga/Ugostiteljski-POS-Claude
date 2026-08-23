@@ -5,6 +5,7 @@ import {
   QueryKey,
 } from '@tanstack/react-query';
 import { centralApiClient } from '@/api/client';
+import { clampPage, clampPageSize, type PaginationParams } from '@/lib/pagination';
 import type {
   AuditEvent,
   Device,
@@ -36,14 +37,27 @@ export function useHealthSummary() {
   });
 }
 
-export function useTenants(q?: string) {
+/**
+ * Pagination-aware list hooks.
+ *
+ * `page`/`pageSize` are part of the query key, so changing the page is a real
+ * refetch of a different key rather than a `refetch()` of page 1. They are
+ * clamped here (and again in the client) to the bounds cloud-api's
+ * `CentralPaginationQueryDto` enforces — `@IsInt @Min(1)` on page,
+ * `@IsInt @Min(1) @Max(200)` on pageSize — so the UI cannot drive a 400.
+ * `placeholderData` keeps the previous page's rows on screen during the
+ * transition instead of flashing the empty state.
+ */
+function paginationKey(params: PaginationParams = {}): [number, number] {
+  return [clampPage(params.page), clampPageSize(params.pageSize)];
+}
+
+export function useTenants(q?: string, params: PaginationParams = {}) {
+  const [page, pageSize] = paginationKey(params);
   return useQuery<PaginatedResponse<Tenant>>({
-    queryKey: ['tenants', 'list', q ?? ''],
-    queryFn: async () => {
-      const result = await centralApiClient.listTenants(q);
-      // Mock returns PaginatedResponse, real API returns PaginatedResponse
-      return result;
-    },
+    queryKey: ['tenants', 'list', q ?? '', page, pageSize],
+    queryFn: () => centralApiClient.listTenants(q, { page, pageSize }),
+    placeholderData: (previous) => previous,
     staleTime: STALE_TIME,
   });
 }
@@ -73,10 +87,12 @@ export function usePlans() {
   });
 }
 
-export function useSubscriptions() {
+export function useSubscriptions(params: PaginationParams = {}) {
+  const [page, pageSize] = paginationKey(params);
   return useQuery<PaginatedResponse<Subscription>>({
-    queryKey: ['subscriptions', 'list'],
-    queryFn: () => centralApiClient.listSubscriptions(),
+    queryKey: ['subscriptions', 'list', page, pageSize],
+    queryFn: () => centralApiClient.listSubscriptions({ page, pageSize }),
+    placeholderData: (previous) => previous,
     staleTime: STALE_TIME,
   });
 }
@@ -98,18 +114,22 @@ export function useTenantModules(tenantId: string) {
   });
 }
 
-export function useEntitlements() {
+export function useEntitlements(params: PaginationParams = {}) {
+  const [page, pageSize] = paginationKey(params);
   return useQuery<PaginatedResponse<EntitlementRevisionSummary>>({
-    queryKey: ['entitlements', 'list'],
-    queryFn: () => centralApiClient.listEntitlements(),
+    queryKey: ['entitlements', 'list', page, pageSize],
+    queryFn: () => centralApiClient.listEntitlements({ page, pageSize }),
+    placeholderData: (previous) => previous,
     staleTime: STALE_TIME,
   });
 }
 
-export function useDevices(tenantId?: string) {
+export function useDevices(tenantId?: string, params: PaginationParams = {}) {
+  const [page, pageSize] = paginationKey(params);
   return useQuery<PaginatedResponse<Device>>({
-    queryKey: ['devices', 'list', tenantId ?? ''],
-    queryFn: () => centralApiClient.listDevices(tenantId),
+    queryKey: ['devices', 'list', tenantId ?? '', page, pageSize],
+    queryFn: () => centralApiClient.listDevices(tenantId, { page, pageSize }),
+    placeholderData: (previous) => previous,
     staleTime: STALE_TIME,
   });
 }

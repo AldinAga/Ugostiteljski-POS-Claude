@@ -2,6 +2,8 @@
 
 import { useTenants } from '@/hooks/useApi';
 import { useState } from 'react';
+import { Pagination } from '@/components/Pagination';
+import { LIST_PAGE_SIZE } from '@/lib/pagination';
 import { formatDateTime } from '@/lib/format';
 import { subscriptionStatusClass, technicalStatusClass } from '@/lib/status-styles';
 import { cn } from '@/lib/utils';
@@ -13,7 +15,19 @@ function StatusBadge({ status, classes }: { status: string; classes?: string }) 
 
 export default function TenantsPage() {
   const [search, setSearch] = useState('');
-  const { data, isLoading, refetch } = useTenants(search || undefined);
+  const [page, setPage] = useState(1);
+  const { data, isLoading, isFetching, refetch } = useTenants(search || undefined, {
+    page,
+    pageSize: LIST_PAGE_SIZE,
+  });
+
+  // A new search term produces a different result set, so the old page number
+  // is meaningless — go back to page 1 instead of asking for, say, page 4 of a
+  // one-page result.
+  function applySearch(term: string) {
+    setSearch(term);
+    setPage(1);
+  }
 
   return (
     <div className="space-y-6">
@@ -27,7 +41,7 @@ export default function TenantsPage() {
             type="search"
             placeholder="Pretraži tenante..."
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            onChange={(e) => applySearch(e.target.value)}
             onKeyDown={(e) => e.key === 'Enter' && refetch()}
             className="w-64 px-4 py-2 bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-600 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-500"
           />
@@ -95,28 +109,15 @@ export default function TenantsPage() {
             </table>
           </div>
 
-          {data && data.totalPages > 1 && (
-            <div className="p-4 border-t border-gray-200 dark:border-gray-700 flex items-center justify-between">
-              <p className="text-sm text-gray-500 dark:text-gray-400">
-                Stranica {data.page} od {data.totalPages} — Ukupno: {data.total}
-              </p>
-              <div className="flex gap-2">
-                <button
-                  disabled={data.page === 1}
-                  onClick={() => refetch()}
-                  className="px-3 py-1.5 text-sm border border-gray-300 dark:border-gray-600 rounded disabled:opacity-50"
-                >
-                  Prethodna
-                </button>
-                <button
-                  disabled={data.page === data.totalPages}
-                  onClick={() => refetch()}
-                  className="px-3 py-1.5 text-sm border border-gray-300 dark:border-gray-600 rounded disabled:opacity-50"
-                >
-                  Sljedeća
-                </button>
-              </div>
-            </div>
+          {data && (
+            <Pagination
+              label="Tenanti"
+              page={data.page}
+              totalPages={data.totalPages}
+              total={data.total}
+              isFetching={isFetching}
+              onPageChange={setPage}
+            />
           )}
         </div>
       )}

@@ -1,5 +1,11 @@
 import { getApiUrl, useMockApi } from '@/lib/env';
 import {
+  buildListQuery,
+  clampPage,
+  clampPageSize,
+  type PaginationParams,
+} from '@/lib/pagination';
+import {
   getModuleOverridesForTenant,
   MOCK_AUDIT,
   MOCK_DEVICES,
@@ -35,7 +41,14 @@ function delay(ms = 200): Promise<void> {
   return new Promise((r) => setTimeout(r, ms));
 }
 
-function paginate<T>(items: T[], page = 1, pageSize = 50): PaginatedResponse<T> {
+/**
+ * Mock-mode counterpart of the server-side slice. Clamps exactly like
+ * `CentralPaginationQueryDto` + the services do, so mock and real mode agree on
+ * page/pageSize/totalPages and the UI behaves identically against either.
+ */
+function paginate<T>(items: T[], params: PaginationParams = {}): PaginatedResponse<T> {
+  const page = clampPage(params.page);
+  const pageSize = clampPageSize(params.pageSize);
   const start = (page - 1) * pageSize;
   const data = items.slice(start, start + pageSize);
   return {
@@ -151,7 +164,8 @@ class CentralApiClient {
     return this.get<HealthSummary>('/health/summary');
   }
 
-  async listTenants(q?: string): Promise<PaginatedResponse<Tenant>> {
+  /** GET /central/tenants — ListCentralTenantsDto: `page`, `pageSize`, `q`. */
+  async listTenants(q?: string, params: PaginationParams = {}): Promise<PaginatedResponse<Tenant>> {
     if (useMockApi()) {
       await delay();
       let items = MOCK_TENANTS;
@@ -164,10 +178,9 @@ class CentralApiClient {
             t.legalName.toLowerCase().includes(s)
         );
       }
-      return paginate(items);
+      return paginate(items, params);
     }
-    const qs = q ? `?q=${encodeURIComponent(q)}` : '';
-    return this.get<PaginatedResponse<Tenant>>(`/tenants${qs}`);
+    return this.get<PaginatedResponse<Tenant>>(`/tenants${buildListQuery(params, { q })}`);
   }
 
   async getTenant(id: string): Promise<Tenant | undefined> {
@@ -246,12 +259,13 @@ class CentralApiClient {
     return this.delete<void>(`/plans/${id}`);
   }
 
-  async listSubscriptions(): Promise<PaginatedResponse<Subscription>> {
+  /** GET /central/subscriptions — CentralPaginationQueryDto: `page`, `pageSize`. */
+  async listSubscriptions(params: PaginationParams = {}): Promise<PaginatedResponse<Subscription>> {
     if (useMockApi()) {
       await delay();
-      return paginate(MOCK_SUBSCRIPTIONS);
+      return paginate(MOCK_SUBSCRIPTIONS, params);
     }
-    return this.get<PaginatedResponse<Subscription>>('/subscriptions');
+    return this.get<PaginatedResponse<Subscription>>(`/subscriptions${buildListQuery(params)}`);
   }
 
   /** Real route + payload shape unconfirmed. */
@@ -321,24 +335,25 @@ class CentralApiClient {
     return this.get<ModuleOverrideView[]>(`/tenants/${tenantId}/modules`);
   }
 
-  async listEntitlements(): Promise<PaginatedResponse<EntitlementRevisionSummary>> {
+  /** GET /central/entitlements — CentralPaginationQueryDto: `page`, `pageSize`. */
+  async listEntitlements(params: PaginationParams = {}): Promise<PaginatedResponse<EntitlementRevisionSummary>> {
     if (useMockApi()) {
       await delay();
-      return paginate(MOCK_ENTITLEMENTS);
+      return paginate(MOCK_ENTITLEMENTS, params);
     }
-    return this.get<PaginatedResponse<EntitlementRevisionSummary>>('/entitlements');
+    return this.get<PaginatedResponse<EntitlementRevisionSummary>>(`/entitlements${buildListQuery(params)}`);
   }
 
-  async listDevices(tenantId?: string): Promise<PaginatedResponse<Device>> {
+  /** GET /central/devices — ListCentralDevicesDto: `page`, `pageSize`, `tenantId`. */
+  async listDevices(tenantId?: string, params: PaginationParams = {}): Promise<PaginatedResponse<Device>> {
     if (useMockApi()) {
       await delay();
       const items = tenantId
         ? MOCK_DEVICES.filter((d) => d.tenantId === tenantId)
         : MOCK_DEVICES;
-      return paginate(items);
+      return paginate(items, params);
     }
-    const qs = tenantId ? `?tenantId=${encodeURIComponent(tenantId)}` : '';
-    return this.get<PaginatedResponse<Device>>(`/devices${qs}`);
+    return this.get<PaginatedResponse<Device>>(`/devices${buildListQuery(params, { tenantId })}`);
   }
 
   async listNotifications(): Promise<PaginatedResponse<NotificationItem>> {

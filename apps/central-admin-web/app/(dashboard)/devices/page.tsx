@@ -2,6 +2,8 @@
 
 import { useDevices } from '@/hooks/useApi';
 import { useState } from 'react';
+import { Pagination } from '@/components/Pagination';
+import { LIST_PAGE_SIZE } from '@/lib/pagination';
 import { formatRelative } from '@/lib/format';
 import { fleetStatusClass } from '@/lib/status-styles';
 import { cn } from '@/lib/utils';
@@ -21,7 +23,8 @@ const TYPE_ICONS: Record<string, string> = {
 export default function DevicesPage() {
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState<string>('');
-  const { data, isLoading } = useDevices();
+  const [page, setPage] = useState(1);
+  const { data, isLoading, isFetching } = useDevices(undefined, { page, pageSize: LIST_PAGE_SIZE });
 
   const types = ['GATEWAY', 'POS', 'KDS', 'OWNER_MOBILE'] as const;
 
@@ -125,6 +128,17 @@ export default function DevicesPage() {
               </tbody>
             </table>
           </div>
+
+          {data && (
+            <Pagination
+              label="Uređaji"
+              page={data.page}
+              totalPages={data.totalPages}
+              total={data.total}
+              isFetching={isFetching}
+              onPageChange={setPage}
+            />
+          )}
         </div>
       )}
     </div>

@@ -2,6 +2,8 @@
 
 import { useSubscriptions } from '@/hooks/useApi';
 import { useState } from 'react';
+import { Pagination } from '@/components/Pagination';
+import { LIST_PAGE_SIZE } from '@/lib/pagination';
 import { formatDateTime } from '@/lib/format';
 import { subscriptionStatusClass } from '@/lib/status-styles';
 import { cn } from '@/lib/utils';
@@ -12,7 +14,8 @@ function StatusBadge({ status, classes }: { status: string; classes?: string }) 
 
 export default function SubscriptionsPage() {
   const [search, setSearch] = useState('');
-  const { data, isLoading } = useSubscriptions();
+  const [page, setPage] = useState(1);
+  const { data, isLoading, isFetching } = useSubscriptions({ page, pageSize: LIST_PAGE_SIZE });
 
   const filtered = data?.data?.filter((s) =>
     s.tenantName?.toLowerCase().includes(search.toLowerCase()) ||
@@ -84,6 +87,17 @@ export default function SubscriptionsPage() {
               </tbody>
             </table>
           </div>
+
+          {data && (
+            <Pagination
+              label="Pretplate"
+              page={data.page}
+              totalPages={data.totalPages}
+              total={data.total}
+              isFetching={isFetching}
+              onPageChange={setPage}
+            />
+          )}
         </div>
       )}
     </div>

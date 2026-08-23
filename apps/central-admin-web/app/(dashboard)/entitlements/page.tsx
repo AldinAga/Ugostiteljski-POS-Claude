@@ -1,6 +1,9 @@
 'use client';
 
 import { useEntitlements, useTenants } from '@/hooks/useApi';
+import { useState } from 'react';
+import { Pagination } from '@/components/Pagination';
+import { LIST_PAGE_SIZE } from '@/lib/pagination';
 import { formatDateTime } from '@/lib/format';
 import { subscriptionStatusClass } from '@/lib/status-styles';
 import { cn } from '@/lib/utils';
@@ -17,7 +20,12 @@ const ACK_CLASSES: Record<string, string> = {
 };
 
 export default function EntitlementsPage() {
-  const { data: entitlements, isLoading: entLoading } = useEntitlements();
+  const [page, setPage] = useState(1);
+  const {
+    data: entitlements,
+    isLoading: entLoading,
+    isFetching: entFetching,
+  } = useEntitlements({ page, pageSize: LIST_PAGE_SIZE });
   const { data: tenantsData } = useTenants();
 
   const tenantMap = new Map(tenantsData?.data?.map((t) => [t.id, t.displayName]) ?? []);
@@ -82,6 +90,17 @@ export default function EntitlementsPage() {
               </tbody>
             </table>
           </div>
+
+          {entitlements && (
+            <Pagination
+              label="Entitlement revizije"
+              page={entitlements.page}
+              totalPages={entitlements.totalPages}
+              total={entitlements.total}
+              isFetching={entFetching}
+              onPageChange={setPage}
+            />
+          )}
         </div>
       )}
     </div>

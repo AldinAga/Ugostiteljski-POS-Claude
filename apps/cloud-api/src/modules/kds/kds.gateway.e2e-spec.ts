@@ -9,6 +9,10 @@
  *
  * Covers:
  *  - handshake auth: no/invalid token -> connection is closed (1008);
+ *  - `message`-mode auth frame: `{ type: 'auth', payload: { token } }` (the
+ *    exact frame apps/{pos,kds}-web/src/utils/wsAuth.ts sends) authenticates a
+ *    tokenless upgrade; an invalid token or no frame at all closes 1008, and
+ *    frames sent before authentication are ignored;
  *  - board:subscribe -> immediate board:sync snapshot (reuses
  *    KdsService.getBoard, the same method GET /kds/board uses);
  *  - a REST bump broadcasts a fresh board:sync to the subscribed client;
@@ -303,6 +307,10 @@ describe('KDS Gateway — WebSocket e2e (pravi app + in-memory baza)', () => {
   let wsBase: string;
 
   beforeAll(async () => {
+    // Keep the unauthenticated-socket grace period short so the timeout test
+    // (and the legacy "no token at all" test) don't sit for the 5s default.
+    process.env.KDS_WS_AUTH_TIMEOUT_MS = '400';
+
     store = createStore();
     seedStore(store);
 
@@ -334,9 +342,12 @@ describe('KDS Gateway — WebSocket e2e (pravi app + in-memory baza)', () => {
 
   afterAll(async () => {
     await app.close();
+    delete process.env.KDS_WS_AUTH_TIMEOUT_MS;
   });
 
-  it('rejeituje handshake bez tokena (1008) — nema anonimnog pristupa KDS board-u', async () => {
+  it('zatvara konekciju bez tokena (1008) — nema anonimnog pristupa KDS board-u', async () => {
+    // `message`-mode upgrade sa tokenom koji nikad ne stigne: socket se drži
+    // neautentifikovan do isteka auth timeout-a, pa se zatvara sa 1008.
     const ws = new WebSocket(wsBase);
     const closeCode = await waitForClose(ws);
     expect(closeCode).toBe(1008);
@@ -346,6 +357,86 @@ describe('KDS Gateway — WebSocket e2e (pravi app + in-memory baza)', () => {
     const ws = new WebSocket(`${wsBase}?token=not-a-real-jwt`);
     const closeCode = await waitForClose(ws);
     expect(closeCode).toBe(1008);
+  });
+
+  // -------------------------------------------------------------------------
+  // `message` mode — token u prvom frame-u umesto u URL-u (wsAuth.ts migracija)
+  // -------------------------------------------------------------------------
+
+  it('auth frame sa validnim tokenom autentifikuje socket bez tokena u URL-u', async () => {
+    const { token } = tokenService.issueAccessToken(EMPLOYEE_A, TENANT_A);
+    const ws = new WebSocket(wsBase); // NEMA ?token= — kredencijal ne ide u access log
+    await waitForOpen(ws);
+    const messages = collectMessages(ws);
+
+    // Tačan oblik frame-a koji apps/{pos,kds}-web/src/utils/wsAuth.ts već šalje.
+    ws.send(JSON.stringify({ type: 'auth', payload: { token } }));
+    ws.send(JSON.stringify({ type: 'board:subscribe', payload: { locationId: LOCATION_A, stationId: STATION_A } }));
+
+    await waitUntil(() => messages.length >= 1);
+    expect(messages[0].type).toBe('board:sync');
+    expect((messages[0].payload as any).station).toMatchObject({ id: STATION_A });
+
+    // Socket ostaje otvoren i posle auth timeout-a — timer je poništen.
+    await new Promise((r) => setTimeout(r, 600));
+    expect(ws.readyState).toBe(WebSocket.OPEN);
+
+    ws.close();
+  });
+
+  it('auth frame sa nevalidnim tokenom zatvara konekciju (1008)', async () => {
+    const ws = new WebSocket(wsBase);
+    await waitForOpen(ws);
+    const closed = waitForClose(ws);
+
+    ws.send(JSON.stringify({ type: 'auth', payload: { token: 'not-a-real-jwt' } }));
+
+    expect(await closed).toBe(1008);
+  });
+
+  it('bez auth frame-a konekcija se zatvara po isteku timeout-a (1008)', async () => {
+    const ws = new WebSocket(wsBase);
+    await waitForOpen(ws);
+    const startedAt = Date.now();
+
+    const closeCode = await waitForClose(ws);
+
+    expect(closeCode).toBe(1008);
+    // Upgrade JESTE prihvaćen — socket je živeo do timeout-a, nije oboren odmah.
+    expect(Date.now() - startedAt).toBeGreaterThanOrEqual(300);
+  });
+
+  it('poruke pre autentifikacije se ignorišu — board:subscribe ne daje snapshot', async () => {
+    const ws = new WebSocket(wsBase);
+    await waitForOpen(ws);
+    const messages = collectMessages(ws);
+
+    ws.send(JSON.stringify({ type: 'board:subscribe', payload: { locationId: LOCATION_A, stationId: STATION_A } }));
+    ws.send(JSON.stringify({ type: 'board:snapshot:request' }));
+    ws.send(JSON.stringify({ type: 'order-ready:subscribe', payload: { locationId: LOCATION_A } }));
+
+    // Ništa se ne šalje neautentifikovanom socket-u, i on i dalje ističe sa 1008.
+    const closeCode = await waitForClose(ws);
+    expect(messages).toHaveLength(0);
+    expect(closeCode).toBe(1008);
+  });
+
+  it('query-param put i dalje radi nepromenjeno, uz auth frame koji front-end šalje u OBA moda', async () => {
+    const { token } = tokenService.issueAccessToken(EMPLOYEE_A, TENANT_A);
+    const ws = new WebSocket(`${wsBase}?token=${token}`);
+    await waitForOpen(ws);
+    const messages = collectMessages(ws);
+
+    // U `query` modu front-end i dalje šalje auth frame — mora biti no-op,
+    // a ne razlog za zatvaranje već autentifikovanog socket-a.
+    ws.send(JSON.stringify({ type: 'auth', payload: { token } }));
+    ws.send(JSON.stringify({ type: 'board:subscribe', payload: { locationId: LOCATION_A, stationId: STATION_A } }));
+
+    await waitUntil(() => messages.length >= 1);
+    expect(messages[0].type).toBe('board:sync');
+    expect(ws.readyState).toBe(WebSocket.OPEN);
+
+    ws.close();
   });
 
   it('board:subscribe → odmah šalje board:sync snapshot (isti kod kao GET /kds/board)', async () => {

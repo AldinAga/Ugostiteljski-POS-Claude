@@ -8,6 +8,27 @@ import { KdsEventsService, KdsOrderReadyEvent } from './kds-events.service';
 
 const OPEN_STATE = 1;
 
+/**
+ * How long an upgraded-but-not-yet-authenticated socket is held before it is
+ * closed with 1008.
+ *
+ * 5 seconds: both front-ends send the `auth` frame synchronously from their
+ * WebSocket `onopen` handler (see apps/{pos,kds}-web/src/utils/wsAuth.ts —
+ * `buildAuthMessage`), so the honest case costs one RTT plus a tick of main-
+ * thread scheduling — tens of milliseconds on a healthy link, and still well
+ * under a second on a bad mobile connection or a tab that was just restored
+ * from background. 5s is roughly a 10x margin on that, while keeping the
+ * window in which an anonymous socket can occupy a connection slot to a few
+ * seconds. Overridable with `KDS_WS_AUTH_TIMEOUT_MS` (used by the e2e spec to
+ * keep the timeout test fast).
+ */
+const DEFAULT_AUTH_TIMEOUT_MS = 5_000;
+
+function resolveAuthTimeoutMs(): number {
+  const raw = Number(process.env.KDS_WS_AUTH_TIMEOUT_MS);
+  return Number.isFinite(raw) && raw > 0 ? raw : DEFAULT_AUTH_TIMEOUT_MS;
+}
+
 interface ClientState {
   tenantId: string;
   employeeId: string;
@@ -44,10 +65,29 @@ interface ClientState {
  *   client -> server: { type: 'order-ready:subscribe', payload: { locationId } }
  *   server -> client: { type: 'order:ready', payload: { orderId, orderNumber, tableId, tableDisplayName, locationId } }
  *
- * Auth: handshake-time JWT required as `?token=` query param (the same
- * access token used for REST calls). Connections without a valid token are
- * closed immediately (policy violation, code 1008) — no anonymous access to
- * a tenant's KDS board. Every board lookup after that is additionally scoped
+ * Auth: TWO modes, both live simultaneously.
+ *
+ *   1. `query` (legacy, still the front-ends' default): handshake-time JWT as
+ *      `?token=` on the upgrade URL. Verified in handleConnection exactly as
+ *      before — a present-but-invalid token is still rejected immediately with
+ *      1008, and a valid one is authenticated before the first frame.
+ *   2. `message` (the migration target): the upgrade carries NO token, so the
+ *      credential never lands in a proxy/load-balancer access log. The socket
+ *      is accepted but held UNAUTHENTICATED: until it sends
+ *      `{ type: 'auth', payload: { token } }` (the exact frame
+ *      apps/{pos,kds}-web/src/utils/wsAuth.ts already emits today) every other
+ *      message type is ignored, no state is kept, and nothing is ever sent to
+ *      it. An invalid token closes 1008 immediately; no auth frame within
+ *      DEFAULT_AUTH_TIMEOUT_MS closes 1008 too.
+ *
+ * The front-ends send the `auth` frame in BOTH modes, so an `auth` frame on an
+ * already-authenticated (query-mode) socket is a deliberate no-op. Once both
+ * front-ends flip `VITE_WS_AUTH_MODE=message`, mode 1 can be deleted.
+ *
+ * Either way there is no anonymous access to a tenant's KDS board: an
+ * unauthenticated socket can neither subscribe nor receive broadcasts (it is
+ * not in `clients`, which is what every broadcast iterates).
+ * Every board lookup after that is additionally scoped
  * by the token's tenantId (never a client-supplied value), so a client can
  * never subscribe to, or receive broadcasts for, another tenant's station —
  * KdsService.getBoard() itself 404s if the station doesn't belong to that
@@ -57,7 +97,11 @@ interface ClientState {
 @WebSocketGateway({ path: '/ws/kds' })
 export class KdsGateway implements OnGatewayConnection, OnGatewayDisconnect, OnModuleInit {
   private readonly logger = new Logger(KdsGateway.name);
+  /** Authenticated connections only — the set every broadcast iterates. */
   private readonly clients = new Map<WebSocket, ClientState>();
+  /** Upgraded but not yet authenticated: socket -> its 1008 timeout handle. */
+  private readonly pending = new Map<WebSocket, ReturnType<typeof setTimeout>>();
+  private readonly authTimeoutMs = resolveAuthTimeoutMs();
 
   constructor(
     private readonly authTokenService: AuthTokenService,
@@ -76,14 +120,30 @@ export class KdsGateway implements OnGatewayConnection, OnGatewayDisconnect, OnM
 
   handleConnection(client: WebSocket, request: IncomingMessage): void {
     const token = this.extractToken(request);
-    const decoded = token ? this.authTokenService.verifyAccessToken(token) : null;
-    if (!decoded) {
-      this.logger.warn('KDS WS handshake rejected: missing or invalid token');
-      client.close(1008, 'unauthorized');
-      return;
+
+    if (token) {
+      // Legacy `query` mode — unchanged: a token on the URL is verified at
+      // handshake time and a bad one is rejected right here, before any frame.
+      const decoded = this.authTokenService.verifyAccessToken(token);
+      if (!decoded) {
+        this.logger.warn('KDS WS handshake rejected: invalid token');
+        client.close(1008, 'unauthorized');
+        return;
+      }
+      this.clients.set(client, { tenantId: decoded.tenantId, employeeId: decoded.employeeId });
+    } else {
+      // `message` mode — no credential on the URL. Hold the socket
+      // unauthenticated until the `auth` frame arrives, or close it 1008.
+      this.pending.set(
+        client,
+        setTimeout(() => {
+          this.logger.warn('KDS WS closed: no auth frame within the auth timeout');
+          this.pending.delete(client);
+          client.close(1008, 'unauthorized');
+        }, this.authTimeoutMs),
+      );
     }
 
-    this.clients.set(client, { tenantId: decoded.tenantId, employeeId: decoded.employeeId });
     client.on('message', (raw: Buffer | string) => {
       void this.onMessage(client, raw);
     });
@@ -91,6 +151,13 @@ export class KdsGateway implements OnGatewayConnection, OnGatewayDisconnect, OnM
 
   handleDisconnect(client: WebSocket): void {
     this.clients.delete(client);
+    this.clearPending(client);
+  }
+
+  private clearPending(client: WebSocket): void {
+    const timer = this.pending.get(client);
+    if (timer) clearTimeout(timer);
+    this.pending.delete(client);
   }
 
   /** Number of currently-tracked connections (used by tests/health checks). */
@@ -110,15 +177,40 @@ export class KdsGateway implements OnGatewayConnection, OnGatewayDisconnect, OnM
   }
 
   private async onMessage(client: WebSocket, raw: Buffer | string): Promise<void> {
-    const state = this.clients.get(client);
-    if (!state) return;
-
     let msg: { type?: string; payload?: unknown };
     try {
       msg = JSON.parse(raw.toString());
     } catch {
       return;
     }
+
+    const state = this.clients.get(client);
+
+    if (!state) {
+      // Unauthenticated socket: the ONLY frame it can act on is `auth`.
+      // Everything else is dropped silently — no subscription is recorded, no
+      // snapshot is sent, and the auth timeout keeps running.
+      if (!this.pending.has(client)) return;
+      if (msg.type !== 'auth') return;
+
+      const payload = (msg.payload ?? {}) as { token?: unknown };
+      const decoded =
+        typeof payload.token === 'string' ? this.authTokenService.verifyAccessToken(payload.token) : null;
+      if (!decoded) {
+        this.logger.warn('KDS WS closed: invalid token in auth frame');
+        this.clearPending(client);
+        client.close(1008, 'unauthorized');
+        return;
+      }
+
+      this.clearPending(client);
+      this.clients.set(client, { tenantId: decoded.tenantId, employeeId: decoded.employeeId });
+      return;
+    }
+
+    // Already authenticated. Both front-ends send the `auth` frame in `query`
+    // mode too, so it is an intentional no-op rather than an error.
+    if (msg.type === 'auth') return;
 
     if (msg.type === 'board:subscribe') {
       const payload = (msg.payload ?? {}) as { locationId?: unknown; stationId?: unknown };
