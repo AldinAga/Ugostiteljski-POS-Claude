@@ -212,6 +212,11 @@ function createStore() {
       return q;
     };
     q.orderBy = () => q;
+    // `.for('update')` (SELECT … FOR UPDATE, see OrderService.sendItemsToKitchen).
+    // This store runs every "transaction" on one shared object with no
+    // concurrency, so there is nothing to block on — the real locking semantics
+    // are exercised in order-send-to-kitchen-concurrency.e2e-spec.ts.
+    q.for = () => q;
     return q;
   };
 

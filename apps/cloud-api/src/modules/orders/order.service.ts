@@ -316,6 +316,16 @@ export class OrderService {
    * `ProductionTicketItem` redovima čiji su prikazni podaci snapshot-ovani
    * u tom trenutku — kasnija promena kataloga/rutiranja ne menja već
    * poslati ticket (vidi docs/superpowers/specs/2026-08-18-production-ticket-model.md).
+   *
+   * CONCURRENCY / IDEMPOTENCY (see the inline comment on the `SELECT … FOR
+   * UPDATE` below): safe to re-apply **and** safe to apply concurrently. Two
+   * overlapping calls for the same items serialize on the order_items row
+   * locks, so exactly one of them observes the items as 'pending' and creates
+   * production tickets; the other observes them as already 'sent' and creates
+   * none. This matters because SyncService applies the business effect BEFORE
+   * its inbox dedup insert and the Gateway's outbox worker retries, so a
+   * genuinely concurrent redelivery of the same `order.sent_to_kitchen.offline`
+   * event is a real scenario — not a theoretical one.
    */
   async sendItemsToKitchen(orderId: string, itemIds: string[] | undefined, employeeId?: string, expectedRevision?: number, tenantId?: string) {
     return this.db.transaction(async (tx: any) => {
@@ -327,11 +337,18 @@ export class OrderService {
       const now = new Date();
 
       // undefined → šalje sve pending; prazan niz → ništa.
+      // `.for('update')` here as well as on the guard select below: the row set this
+      // branch resolves is exactly the row set it is about to send, so it must be the
+      // locked one. Postgres re-evaluates `status = 'pending'` after acquiring each lock
+      // (EvalPlanQual), so a concurrent sender that already flipped these rows to 'sent'
+      // leaves us with an empty target list rather than a stale "pending" snapshot.
       const targetIds = itemIds === undefined
         ? (await tx
             .select()
             .from(schema.orderItems)
-            .where(and(eq(schema.orderItems.orderId, orderId), eq(schema.orderItems.status, 'pending'))))
+            .where(and(eq(schema.orderItems.orderId, orderId), eq(schema.orderItems.status, 'pending')))
+            .orderBy(schema.orderItems.id)
+            .for('update'))
           .map((i: any) => i.id)
         : itemIds;
 
@@ -344,10 +361,28 @@ export class OrderService {
       // set the same status again (harmless) but createProductionTickets would insert a
       // *second* ticket for the same round (not harmless). Also correct for the ordinary
       // cloud-direct caller: retrying the same POST /send-to-kitchen twice no longer double-tickets.
+      //
+      // `.for('update')` makes that guard hold under CONCURRENT delivery too, not just
+      // sequential retries. Without the row lock, under Postgres' default READ COMMITTED
+      // both transactions read status 'pending' at the same instant, both compute a
+      // non-empty `newlySentIds`, and both call createProductionTickets — duplicate kitchen
+      // tickets for one round. The UPDATEs below serialize but neither transaction aborts,
+      // so nothing surfaces the problem. `FOR UPDATE` makes the second transaction block on
+      // the first one's locks and then re-read the *committed* rows (READ COMMITTED
+      // re-checks the latest row version after locking), so it sees 'sent' and creates
+      // nothing. Note the `(source_round_id, station_id)` unique index on production_tickets
+      // does NOT cover this case — `sourceRoundId` is a freshly generated UUID per call, so
+      // two concurrent calls produce two different round ids and both inserts succeed. The
+      // lock is the guarantee; the index only guards a retry *within* one round.
+      //
+      // `.orderBy(id)` on both locking selects gives a deterministic lock acquisition order,
+      // so two overlapping calls with differently-ordered/overlapping id sets can't deadlock.
       const currentRows: Array<{ id: string; status: string }> = await tx
         .select({ id: schema.orderItems.id, status: schema.orderItems.status })
         .from(schema.orderItems)
-        .where(inArray(schema.orderItems.id, targetIds));
+        .where(inArray(schema.orderItems.id, targetIds))
+        .orderBy(schema.orderItems.id)
+        .for('update');
       const newlySentIds = currentRows.filter((row) => row.status === 'pending').map((row) => row.id);
 
       for (const id of targetIds) {

@@ -14,13 +14,18 @@ function makeInsertVoid() {
 }
 
 // Thenable + chainable query result: awaiting it resolves to `rows`, and it
-// also supports .limit()/.orderBy()/.offset() chains used by drizzle builders.
+// also supports .limit()/.orderBy()/.offset()/.for() chains used by drizzle
+// builders (`.for('update')` = SELECT … FOR UPDATE, see
+// OrderService.sendItemsToKitchen — a no-op here, since a single-threaded mock
+// has nothing to lock against; the real locking behaviour is covered by
+// order-send-to-kitchen-concurrency.e2e-spec.ts).
 function q(rows: Row[]) {
   const promise = Promise.resolve(rows);
   const result: any = {
     limit: jest.fn(() => q(rows)),
     offset: jest.fn(() => q(rows)),
     orderBy: jest.fn(() => q(rows)),
+    for: jest.fn(() => q(rows)),
     then: promise.then.bind(promise),
     catch: promise.catch.bind(promise),
   };
