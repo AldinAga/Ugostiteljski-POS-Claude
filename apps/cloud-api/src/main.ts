@@ -3,11 +3,13 @@
 // first required by anything else, including AppModule below).
 import './tracing';
 
+import helmet from 'helmet';
 import { NestFactory } from '@nestjs/core';
 import { ValidationPipe, Logger } from '@nestjs/common';
 import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
 import { WsAdapter } from '@nestjs/platform-ws';
 import type { NestExpressApplication } from '@nestjs/platform-express';
+import type { Request, Response, NextFunction } from 'express';
 import { AppModule } from './app.module';
 import { ConfigService } from '@nestjs/config';
 
@@ -32,6 +34,91 @@ async function bootstrap() {
   // WebSocket gateways (e.g. KdsGateway, path /ws/kds) share this same HTTP
   // server/port rather than opening a separate port.
   app.useWebSocketAdapter(new WsAdapter(app));
+
+  // ─── Security headers ────────────────────────────────────────────────────
+  // This is a JSON API, not a browser app, so the useful subset of helmet is
+  // much narrower than a web-app configuration and most of the defaults are
+  // switched OFF here on purpose. Registered before the routes (including
+  // Swagger below) so it covers every response, error responses included.
+  //
+  // Note this does NOT cover the KdsGateway WebSocket at /ws/kds: Express
+  // middleware never runs for an HTTP `upgrade`. Header hardening is not the
+  // mitigation for the token-in-query-string issue there.
+  //
+  // ENABLED, and why each one earns its place on an API:
+  //   • X-Content-Type-Options: nosniff — the one unambiguously valuable
+  //     header here. Stops a browser content-sniffing a JSON response body
+  //     (which contains attacker-influenced strings) into HTML or a script and
+  //     executing it. Cheap, no downside.
+  //   • X-Frame-Options: DENY + frame-ancestors 'none' — nothing this API
+  //     returns should ever be framed, and /api/docs in particular must not be.
+  //   • Referrer-Policy: no-referrer — API URLs carry tenant/resource ids in
+  //     the path; do not leak them to third parties.
+  //   • A minimal CSP of default-src/base-uri/form-action/frame-ancestors
+  //     'none'. This is NOT a web-app CSP: there is no document to protect,
+  //     so script-src/style-src/img-src would be noise. What it does buy is
+  //     defence-in-depth for the one case where a browser DOES render an API
+  //     response as a document (an error page, or a nosniff bypass) — nothing
+  //     loads, nothing submits, no <base> hijack.
+  //   • X-Permitted-Cross-Domain-Policies + X-DNS-Prefetch-Control +
+  //     hidePoweredBy (drops the X-Powered-By: Express version banner) come
+  //     from helmet's defaults and cost nothing.
+  //
+  // DELIBERATELY DISABLED:
+  //   • hsts — TLS is terminated outside this container; the app listens on
+  //     plain HTTP. RFC 6797 §7.2 makes browsers IGNORE Strict-Transport-
+  //     Security received over a non-secure transport, so emitting it here
+  //     would be inert theatre in the normal case. In the abnormal case it is
+  //     a foot-gun: nothing is deployed yet and terminals browse the LAN by IP
+  //     or .local name, and an HSTS pin (worse, with includeSubDomains)
+  //     persists in the browser profile for max-age and can lock operators out
+  //     of sibling plain-HTTP services with no clickthrough. Set HSTS on
+  //     whatever terminates TLS, not here.
+  //   • crossOriginEmbedderPolicy / crossOriginOpenerPolicy /
+  //     originAgentCluster — these govern a top-level browsing context. A JSON
+  //     response has none, so they are inert; COEP would additionally break
+  //     the Swagger UI. Off.
+  //   • crossOriginResourcePolicy is forced to 'cross-origin' rather than
+  //     helmet's 'same-origin' default. pos-web, kds-web, admin-web and
+  //     central-admin-web are all served from different origins than this API
+  //     (see their VITE_/NEXT_PUBLIC_ API base URLs), and CORS — configured
+  //     just below from an explicit allowlist — is the control that actually
+  //     gates who may read these responses.
+  const swaggerEnabled = appEnv !== 'production';
+  app.use(
+    helmet({
+      // Swagger UI (non-production only) bootstraps itself with inline script
+      // and inline style, so a default-src 'none' policy would leave /api/docs
+      // a blank page. Production has Swagger disabled and gets the CSP.
+      contentSecurityPolicy: swaggerEnabled
+        ? false
+        : {
+            useDefaults: false,
+            directives: {
+              'default-src': ["'none'"],
+              'base-uri': ["'none'"],
+              'form-action': ["'none'"],
+              'frame-ancestors': ["'none'"],
+            },
+          },
+      hsts: false,
+      crossOriginEmbedderPolicy: false,
+      crossOriginOpenerPolicy: false,
+      originAgentCluster: false,
+      crossOriginResourcePolicy: { policy: 'cross-origin' },
+      frameguard: { action: 'deny' },
+      referrerPolicy: { policy: 'no-referrer' },
+    })
+  );
+  // helmet's CSP is skipped above while Swagger is mounted, so clickjacking
+  // protection for /api/docs would be down to X-Frame-Options alone; add
+  // frame-ancestors back explicitly so CSP3 browsers are covered too.
+  if (swaggerEnabled) {
+    app.use((_req: Request, res: Response, next: NextFunction) => {
+      res.setHeader('Content-Security-Policy', "frame-ancestors 'none'");
+      next();
+    });
+  }
 
   // Global prefix
   app.setGlobalPrefix('api/v1');

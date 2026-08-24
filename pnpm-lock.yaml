@@ -287,6 +287,9 @@ importers:
       drizzle-orm:
         specifier: ^0.33.0
         version: 0.33.0(@opentelemetry/api@1.9.1)(@types/better-sqlite3@7.6.13)(@types/pg@8.21.0)(@types/react@18.3.3)(better-sqlite3@13.0.3)(pg@8.23.0)(react@18.3.1)
+      helmet:
+        specifier: ^7.2.0
+        version: 7.2.0
       ioredis:
         specifier: ^5.4.1
         version: 5.11.1
