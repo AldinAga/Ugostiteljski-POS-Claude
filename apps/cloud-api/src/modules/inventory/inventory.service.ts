@@ -108,10 +108,10 @@ export class InventoryService {
       .orderBy(asc(schema.unitsOfMeasure.name));
   }
 
-  async getUnitOfMeasure(id: string, tenantId?: string) {
+  async getUnitOfMeasure(id: string, tenantId: string) {
     const where = and(
       eq(schema.unitsOfMeasure.id, id),
-      tenantId ? eq(schema.unitsOfMeasure.tenantId, tenantId) : undefined
+      eq(schema.unitsOfMeasure.tenantId, tenantId)
     );
     const [row] = await this.db.select().from(schema.unitsOfMeasure).where(where);
     if (!row) {
@@ -199,11 +199,8 @@ export class InventoryService {
       .orderBy(asc(schema.warehouses.name));
   }
 
-  async getWarehouse(id: string, tenantId?: string) {
-    const where = and(
-      eq(schema.warehouses.id, id),
-      tenantId ? eq(schema.warehouses.tenantId, tenantId) : undefined
-    );
+  async getWarehouse(id: string, tenantId: string) {
+    const where = and(eq(schema.warehouses.id, id), eq(schema.warehouses.tenantId, tenantId));
     const [row] = await this.db.select().from(schema.warehouses).where(where);
     if (!row) {
       throw new NotFoundException('Warehouse not found');
@@ -280,11 +277,8 @@ export class InventoryService {
       .orderBy(asc(schema.suppliers.name));
   }
 
-  async getSupplier(id: string, tenantId?: string) {
-    const where = and(
-      eq(schema.suppliers.id, id),
-      tenantId ? eq(schema.suppliers.tenantId, tenantId) : undefined
-    );
+  async getSupplier(id: string, tenantId: string) {
+    const where = and(eq(schema.suppliers.id, id), eq(schema.suppliers.tenantId, tenantId));
     const [row] = await this.db.select().from(schema.suppliers).where(where);
     if (!row) {
       throw new NotFoundException('Supplier not found');
@@ -402,10 +396,10 @@ export class InventoryService {
     return { data: rows, meta: { page: params?.page ?? 1, limit: params?.limit ?? 10, total } };
   }
 
-  async getInventoryProduct(id: string, tenantId?: string) {
+  async getInventoryProduct(id: string, tenantId: string) {
     const where = and(
       eq(schema.inventoryProducts.id, id),
-      tenantId ? eq(schema.inventoryProducts.tenantId, tenantId) : undefined
+      eq(schema.inventoryProducts.tenantId, tenantId)
     );
     const [row] = await this.db.select().from(schema.inventoryProducts).where(where);
     if (!row) {
@@ -504,9 +498,12 @@ export class InventoryService {
     return row;
   }
 
-  async getInventoryLevel(inventoryProductId: string, warehouseId?: string) {
+  async getInventoryLevel(inventoryProductId: string, tenantId: string, warehouseId?: string) {
+    // inventoryLevels carries its own tenantId — always constrain on it, so a
+    // caller holding a foreign inventoryProductId still reads nothing.
     const where = and(
       eq(schema.inventoryLevels.inventoryProductId, inventoryProductId),
+      eq(schema.inventoryLevels.tenantId, tenantId),
       warehouseId ? eq(schema.inventoryLevels.warehouseId, warehouseId) : undefined
     );
     const [row] = await this.db.select().from(schema.inventoryLevels).where(where);
@@ -944,6 +941,37 @@ export class InventoryService {
     productId: string;
     ingredients: Array<{ ingredientId: string; quantity: number }>;
   }) {
+    const tenantId = data.tenantId;
+
+    // productIngredients' unique index — and therefore this upsert's conflict
+    // target — is (productId, inventoryProductId) with NO tenant column in it.
+    // Without the two checks below, a caller could name ANOTHER tenant's
+    // productId + inventoryProductId and have onConflictDoUpdate silently
+    // rewrite that tenant's recipe quantity. Both ends of every pair must be
+    // proven to belong to the caller's tenant BEFORE the first write.
+    const [product] = await this.db
+      .select()
+      .from(schema.products)
+      .where(and(eq(schema.products.id, data.productId), eq(schema.products.tenantId, tenantId)));
+    if (!product) {
+      throw new NotFoundException('Product not found');
+    }
+
+    for (const ingredient of data.ingredients) {
+      const [inventoryProduct] = await this.db
+        .select()
+        .from(schema.inventoryProducts)
+        .where(
+          and(
+            eq(schema.inventoryProducts.id, ingredient.ingredientId),
+            eq(schema.inventoryProducts.tenantId, tenantId)
+          )
+        );
+      if (!inventoryProduct) {
+        throw new NotFoundException('Inventory product not found');
+      }
+    }
+
     for (const ingredient of data.ingredients) {
       await this.db
         .insert(schema.productIngredients)
@@ -1017,10 +1045,10 @@ export class InventoryService {
     return order;
   }
 
-  async getPurchaseOrder(id: string, tenantId?: string) {
+  async getPurchaseOrder(id: string, tenantId: string) {
     const where = and(
       eq(schema.purchaseOrders.id, id),
-      tenantId ? eq(schema.purchaseOrders.tenantId, tenantId) : undefined
+      eq(schema.purchaseOrders.tenantId, tenantId)
     );
     const [order] = await this.db.select().from(schema.purchaseOrders).where(where);
     if (!order) {
@@ -1468,11 +1496,8 @@ export class InventoryService {
     return row;
   }
 
-  async getStockCount(id: string, tenantId?: string) {
-    const where = and(
-      eq(schema.stockCounts.id, id),
-      tenantId ? eq(schema.stockCounts.tenantId, tenantId) : undefined
-    );
+  async getStockCount(id: string, tenantId: string) {
+    const where = and(eq(schema.stockCounts.id, id), eq(schema.stockCounts.tenantId, tenantId));
     const [row] = await this.db.select().from(schema.stockCounts).where(where);
     if (!row) {
       throw new NotFoundException('Stock count not found');

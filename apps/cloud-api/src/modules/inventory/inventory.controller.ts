@@ -8,12 +8,26 @@ import {
   Param,
   Body,
   Query,
-  BadRequestException,
+  Req,
 } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse, ApiQuery } from '@nestjs/swagger';
 import { RequirePermission } from '../../common/guards/permissions.decorator';
 import { InventoryService } from './inventory.service';
 
+/**
+ * `/inventory` — sve rute su tenant-scoped preko normalnog
+ * JwtAuthGuard/TenancyGuard/PermissionGuard lanca. `request.tenantId` dolazi iz
+ * autentifikovanog konteksta (JWT / x-tenant-id koji JwtAuthGuard unakrsno
+ * proverava), NIKAD iz query/body parametra.
+ *
+ * CRITICAL: ranije je svaki handler ovde uzimao tenant iz `@Query('tenantId')`
+ * ili `body.tenantId`. TenancyGuard rešava `request.tenantId` iz header-a PRE
+ * query-ja, pa je napadač sa validnim sopstvenim `x-tenant-id` header-om (guard
+ * prolazi) mogao poslati `?tenantId=<tudji tenant>` i pročitati/izmeniti tudje
+ * zalihe, nabavne cene i uslove dobavljača. Query/body `tenantId` se sada
+ * IGNORIŠE — nije "validiran", nego zamenjen autentifikovanom vrednošću, isto
+ * kao u orders/payments/devices/catalog/employees modulima.
+ */
 @ApiTags('inventory')
 @Controller('inventory')
 export class InventoryController {
@@ -30,7 +44,6 @@ export class InventoryController {
   createUnitOfMeasure(
     @Body()
     data: {
-      tenantId: string;
       code: string;
       name: string;
       abbreviation: string;
@@ -38,41 +51,51 @@ export class InventoryController {
       baseUnitId?: string;
       conversionFactorToBase?: number;
       isBaseUnit?: boolean;
-    }
+    },
+    @Req() request: any
   ) {
-    return this.inventoryService.createUnitOfMeasure(data);
+    return this.inventoryService.createUnitOfMeasure({ ...data, tenantId: request.tenantId });
   }
 
   @Get('units-of-measure')
-  @ApiQuery({ name: 'tenantId', required: true })
   @ApiQuery({ name: 'activeOnly', required: false, type: Boolean })
   @ApiQuery({ name: 'page', required: false, type: Number })
   @ApiQuery({ name: 'limit', required: false, type: Number })
   @ApiOperation({ summary: 'List units of measure' })
   @ApiResponse({ status: 200, description: 'List of units of measure' })
   listUnitsOfMeasure(
-    @Query('tenantId') tenantId: string,
+    @Req() request: any,
     @Query('activeOnly') activeOnly?: boolean,
     @Query('page') page?: number,
     @Query('limit') limit?: number
   ) {
-    return this.inventoryService.listUnitsOfMeasure(tenantId, activeOnly ? activeOnly : undefined);
+    return this.inventoryService.listUnitsOfMeasure(
+      request.tenantId,
+      activeOnly ? activeOnly : undefined
+    );
   }
 
   @Get('units-of-measure/:id')
   @ApiOperation({ summary: 'Get a unit of measure by ID' })
   @ApiResponse({ status: 200, description: 'Unit of measure found' })
-  getUnitOfMeasure(@Param('id') id: string, @Query('tenantId') tenantId?: string) {
-    return this.inventoryService.getUnitOfMeasure(id, tenantId);
+  @ApiResponse({
+    status: 404,
+    description: 'Unit of measure not found (or does not belong to the caller tenant)',
+  })
+  getUnitOfMeasure(@Param('id') id: string, @Req() request: any) {
+    return this.inventoryService.getUnitOfMeasure(id, request.tenantId);
   }
 
   @Patch('units-of-measure/:id')
   @RequirePermission('inventory.settings.manage')
   @ApiOperation({ summary: 'Update a unit of measure' })
   @ApiResponse({ status: 200, description: 'Unit of measure updated successfully' })
+  @ApiResponse({
+    status: 404,
+    description: 'Unit of measure not found (or does not belong to the caller tenant)',
+  })
   updateUnitOfMeasure(
     @Param('id') id: string,
-    @Query('tenantId') tenantId: string,
     @Body()
     data: {
       name?: string;
@@ -80,17 +103,22 @@ export class InventoryController {
       conversionFactorToBase?: number;
       isBaseUnit?: boolean;
       isActive?: boolean;
-    }
+    },
+    @Req() request: any
   ) {
-    return this.inventoryService.updateUnitOfMeasure(id, tenantId, data);
+    return this.inventoryService.updateUnitOfMeasure(id, request.tenantId, data);
   }
 
   @Delete('units-of-measure/:id')
   @RequirePermission('inventory.settings.manage')
   @ApiOperation({ summary: 'Delete a unit of measure' })
   @ApiResponse({ status: 200, description: 'Unit of measure deleted successfully' })
-  deleteUnitOfMeasure(@Param('id') id: string, @Query('tenantId') tenantId: string) {
-    return this.inventoryService.deleteUnitOfMeasure(id, tenantId);
+  @ApiResponse({
+    status: 404,
+    description: 'Unit of measure not found (or does not belong to the caller tenant)',
+  })
+  deleteUnitOfMeasure(@Param('id') id: string, @Req() request: any) {
+    return this.inventoryService.deleteUnitOfMeasure(id, request.tenantId);
   }
 
   // ============================================
@@ -104,54 +132,66 @@ export class InventoryController {
   createWarehouse(
     @Body()
     data: {
-      tenantId: string;
       name: string;
       code: string;
       locationId?: string;
       isActive?: boolean;
-    }
+    },
+    @Req() request: any
   ) {
-    return this.inventoryService.createWarehouse(data);
+    return this.inventoryService.createWarehouse({ ...data, tenantId: request.tenantId });
   }
 
   @Get('warehouses')
   @ApiOperation({ summary: 'List warehouses' })
   @ApiResponse({ status: 200, description: 'List of warehouses' })
-  listWarehouses(@Query('tenantId') tenantId: string) {
-    return this.inventoryService.listWarehouses(tenantId);
+  listWarehouses(@Req() request: any) {
+    return this.inventoryService.listWarehouses(request.tenantId);
   }
 
   @Get('warehouses/:id')
   @ApiOperation({ summary: 'Get a warehouse by ID' })
   @ApiResponse({ status: 200, description: 'Warehouse found' })
-  getWarehouse(@Param('id') id: string, @Query('tenantId') tenantId?: string) {
-    return this.inventoryService.getWarehouse(id, tenantId);
+  @ApiResponse({
+    status: 404,
+    description: 'Warehouse not found (or does not belong to the caller tenant)',
+  })
+  getWarehouse(@Param('id') id: string, @Req() request: any) {
+    return this.inventoryService.getWarehouse(id, request.tenantId);
   }
 
   @Patch('warehouses/:id')
   @RequirePermission('inventory.settings.manage')
   @ApiOperation({ summary: 'Update a warehouse' })
   @ApiResponse({ status: 200, description: 'Warehouse updated successfully' })
+  @ApiResponse({
+    status: 404,
+    description: 'Warehouse not found (or does not belong to the caller tenant)',
+  })
   updateWarehouse(
     @Param('id') id: string,
-    @Query('tenantId') tenantId: string,
     @Body()
     data: {
       name?: string;
       code?: string;
       locationId?: string;
       isActive?: boolean;
-    }
+    },
+    @Req() request: any
   ) {
-    return this.inventoryService.updateWarehouse(id, tenantId, data);
+    return this.inventoryService.updateWarehouse(id, request.tenantId, data);
   }
 
   @Delete('warehouses/:id')
   @RequirePermission('inventory.settings.manage')
   @ApiOperation({ summary: 'Delete a warehouse' })
   @ApiResponse({ status: 200, description: 'Warehouse deleted successfully' })
-  deleteWarehouse(@Param('id') id: string, @Query('tenantId') tenantId: string) {
-    return this.inventoryService.deleteWarehouse(id, tenantId);
+  @ApiResponse({
+    status: 404,
+    description: 'Warehouse not found (or does not belong to the caller tenant)',
+  })
+  deleteWarehouse(@Param('id') id: string, @Req() request: any) {
+    return this.inventoryService.deleteWarehouse(id, request.tenantId);
   }
 
   // ============================================
@@ -165,38 +205,45 @@ export class InventoryController {
   createSupplier(
     @Body()
     data: {
-      tenantId: string;
       name: string;
       code: string;
       contactEmail?: string;
       phone?: string;
       address?: string;
-    }
+    },
+    @Req() request: any
   ) {
-    return this.inventoryService.createSupplier(data);
+    return this.inventoryService.createSupplier({ ...data, tenantId: request.tenantId });
   }
 
   @Get('suppliers')
   @ApiOperation({ summary: 'List suppliers' })
   @ApiResponse({ status: 200, description: 'List of suppliers' })
-  listSuppliers(@Query('tenantId') tenantId: string) {
-    return this.inventoryService.listSuppliers(tenantId);
+  listSuppliers(@Req() request: any) {
+    return this.inventoryService.listSuppliers(request.tenantId);
   }
 
   @Get('suppliers/:id')
   @ApiOperation({ summary: 'Get a supplier by ID' })
   @ApiResponse({ status: 200, description: 'Supplier found' })
-  getSupplier(@Param('id') id: string, @Query('tenantId') tenantId?: string) {
-    return this.inventoryService.getSupplier(id, tenantId);
+  @ApiResponse({
+    status: 404,
+    description: 'Supplier not found (or does not belong to the caller tenant)',
+  })
+  getSupplier(@Param('id') id: string, @Req() request: any) {
+    return this.inventoryService.getSupplier(id, request.tenantId);
   }
 
   @Patch('suppliers/:id')
   @RequirePermission('procurement.supplier.update')
   @ApiOperation({ summary: 'Update a supplier' })
   @ApiResponse({ status: 200, description: 'Supplier updated successfully' })
+  @ApiResponse({
+    status: 404,
+    description: 'Supplier not found (or does not belong to the caller tenant)',
+  })
   updateSupplier(
     @Param('id') id: string,
-    @Query('tenantId') tenantId: string,
     @Body()
     data: {
       name?: string;
@@ -204,17 +251,22 @@ export class InventoryController {
       contactEmail?: string;
       phone?: string;
       address?: string;
-    }
+    },
+    @Req() request: any
   ) {
-    return this.inventoryService.updateSupplier(id, tenantId, data);
+    return this.inventoryService.updateSupplier(id, request.tenantId, data);
   }
 
   @Delete('suppliers/:id')
   @RequirePermission('procurement.supplier.update')
   @ApiOperation({ summary: 'Delete a supplier' })
   @ApiResponse({ status: 200, description: 'Supplier deleted successfully' })
-  deleteSupplier(@Param('id') id: string, @Query('tenantId') tenantId: string) {
-    return this.inventoryService.deleteSupplier(id, tenantId);
+  @ApiResponse({
+    status: 404,
+    description: 'Supplier not found (or does not belong to the caller tenant)',
+  })
+  deleteSupplier(@Param('id') id: string, @Req() request: any) {
+    return this.inventoryService.deleteSupplier(id, request.tenantId);
   }
 
   // ============================================
@@ -228,7 +280,6 @@ export class InventoryController {
   createInventoryProduct(
     @Body()
     data: {
-      tenantId: string;
       name: string;
       sku?: string;
       barcode?: string;
@@ -241,13 +292,13 @@ export class InventoryController {
       isActive?: boolean;
       isPerishable?: boolean;
       isTracked?: boolean;
-    }
+    },
+    @Req() request: any
   ) {
-    return this.inventoryService.createInventoryProduct(data);
+    return this.inventoryService.createInventoryProduct({ ...data, tenantId: request.tenantId });
   }
 
   @Get('products')
-  @ApiQuery({ name: 'tenantId', required: true })
   @ApiQuery({ name: 'category', required: false, type: String })
   @ApiQuery({ name: 'activeOnly', required: false, type: Boolean })
   @ApiQuery({ name: 'page', required: false, type: Number })
@@ -255,13 +306,13 @@ export class InventoryController {
   @ApiOperation({ summary: 'List inventory products' })
   @ApiResponse({ status: 200, description: 'List of inventory products' })
   listInventoryProducts(
-    @Query('tenantId') tenantId: string,
+    @Req() request: any,
     @Query('category') category?: string,
     @Query('activeOnly') activeOnly?: boolean,
     @Query('page') page?: number,
     @Query('limit') limit?: number
   ) {
-    return this.inventoryService.listInventoryProducts(tenantId, {
+    return this.inventoryService.listInventoryProducts(request.tenantId, {
       category,
       activeOnly,
       page,
@@ -272,17 +323,24 @@ export class InventoryController {
   @Get('products/:id')
   @ApiOperation({ summary: 'Get an inventory product by ID' })
   @ApiResponse({ status: 200, description: 'Inventory product found' })
-  getInventoryProduct(@Param('id') id: string, @Query('tenantId') tenantId?: string) {
-    return this.inventoryService.getInventoryProduct(id, tenantId);
+  @ApiResponse({
+    status: 404,
+    description: 'Inventory product not found (or does not belong to the caller tenant)',
+  })
+  getInventoryProduct(@Param('id') id: string, @Req() request: any) {
+    return this.inventoryService.getInventoryProduct(id, request.tenantId);
   }
 
   @Patch('products/:id')
   @RequirePermission('inventory.item.update')
   @ApiOperation({ summary: 'Update an inventory product' })
   @ApiResponse({ status: 200, description: 'Inventory product updated successfully' })
+  @ApiResponse({
+    status: 404,
+    description: 'Inventory product not found (or does not belong to the caller tenant)',
+  })
   updateInventoryProduct(
     @Param('id') id: string,
-    @Query('tenantId') tenantId: string,
     @Body()
     data: {
       name?: string;
@@ -297,17 +355,22 @@ export class InventoryController {
       isActive?: boolean;
       isPerishable?: boolean;
       isTracked?: boolean;
-    }
+    },
+    @Req() request: any
   ) {
-    return this.inventoryService.updateInventoryProduct(id, tenantId, data);
+    return this.inventoryService.updateInventoryProduct(id, request.tenantId, data);
   }
 
   @Delete('products/:id')
   @RequirePermission('inventory.item.deactivate')
   @ApiOperation({ summary: 'Delete an inventory product' })
   @ApiResponse({ status: 200, description: 'Inventory product deleted successfully' })
-  deleteInventoryProduct(@Param('id') id: string, @Query('tenantId') tenantId: string) {
-    return this.inventoryService.deleteInventoryProduct(id, tenantId);
+  @ApiResponse({
+    status: 404,
+    description: 'Inventory product not found (or does not belong to the caller tenant)',
+  })
+  deleteInventoryProduct(@Param('id') id: string, @Req() request: any) {
+    return this.inventoryService.deleteInventoryProduct(id, request.tenantId);
   }
 
   // ============================================
@@ -318,17 +381,21 @@ export class InventoryController {
   @RequirePermission('inventory.opening_balance.create')
   @ApiOperation({ summary: 'Set opening balance for a product' })
   @ApiResponse({ status: 200, description: 'Opening balance set successfully' })
+  @ApiResponse({
+    status: 404,
+    description: 'Inventory product not found (or does not belong to the caller tenant)',
+  })
   setOpeningBalance(
     @Param('id') id: string,
-    @Query('tenantId') tenantId: string,
     @Body()
     data: {
       warehouseId: string;
       quantityOnHand: number;
       costMinor?: number;
-    }
+    },
+    @Req() request: any
   ) {
-    return this.inventoryService.setOpeningBalance(id, tenantId, data);
+    return this.inventoryService.setOpeningBalance(id, request.tenantId, data);
   }
 
   // ============================================
@@ -342,14 +409,14 @@ export class InventoryController {
   recordAdjustment(
     @Body()
     data: {
-      tenantId: string;
       inventoryProductId: string;
       warehouseId: string;
       quantityDelta: number;
       reason: string;
-    }
+    },
+    @Req() request: any
   ) {
-    return this.inventoryService.recordAdjustment(data);
+    return this.inventoryService.recordAdjustment({ ...data, tenantId: request.tenantId });
   }
 
   @Post('movements/wastage')
@@ -359,14 +426,14 @@ export class InventoryController {
   recordWastage(
     @Body()
     data: {
-      tenantId: string;
       inventoryProductId: string;
       warehouseId: string;
       quantityWasted: number;
       reason: string;
-    }
+    },
+    @Req() request: any
   ) {
-    return this.inventoryService.recordWastage(data);
+    return this.inventoryService.recordWastage({ ...data, tenantId: request.tenantId });
   }
 
   @Post('movements/transfer')
@@ -376,14 +443,14 @@ export class InventoryController {
   recordTransfer(
     @Body()
     data: {
-      tenantId: string;
       inventoryProductId: string;
       quantity: number;
       fromWarehouseId: string;
       toWarehouseId: string;
-    }
+    },
+    @Req() request: any
   ) {
-    return this.inventoryService.recordTransfer(data);
+    return this.inventoryService.recordTransfer({ ...data, tenantId: request.tenantId });
   }
 
   @Post('movements')
@@ -393,12 +460,12 @@ export class InventoryController {
   @ApiOperation({ summary: 'List inventory movements' })
   @ApiResponse({ status: 200, description: 'List of inventory movements' })
   listInventoryMovements(
-    @Query('tenantId') tenantId: string,
+    @Req() request: any,
     @Query('inventoryProductId') inventoryProductId?: string,
     @Query('warehouseId') warehouseId?: string,
     @Query('type') type?: string
   ) {
-    return this.inventoryService.inventoryMovements(tenantId, {
+    return this.inventoryService.inventoryMovements(request.tenantId, {
       inventoryProductId,
       warehouseId,
       type,
@@ -413,16 +480,20 @@ export class InventoryController {
   @RequirePermission('inventory.item.update')
   @ApiOperation({ summary: 'Upsert product ingredients' })
   @ApiResponse({ status: 200, description: 'Product ingredients updated successfully' })
+  @ApiResponse({
+    status: 404,
+    description: 'Product or ingredient not found (or does not belong to the caller tenant)',
+  })
   upsertProductIngredients(
     @Param('id') id: string,
-    @Query('tenantId') tenantId: string,
     @Body()
     data: {
       ingredients: Array<{ ingredientId: string; quantity: number }>;
-    }
+    },
+    @Req() request: any
   ) {
     return this.inventoryService.upsertProductIngredients({
-      tenantId,
+      tenantId: request.tenantId,
       productId: id,
       ingredients: data.ingredients,
     });
@@ -439,7 +510,6 @@ export class InventoryController {
   createPurchaseOrder(
     @Body()
     data: {
-      tenantId: string;
       supplierId?: string;
       warehouseId?: string;
       expectedDeliveryDate?: Date;
@@ -449,9 +519,10 @@ export class InventoryController {
         quantity: number;
         unitCostMinor: number;
       }>;
-    }
+    },
+    @Req() request: any
   ) {
-    return this.inventoryService.createPurchaseOrder(data);
+    return this.inventoryService.createPurchaseOrder({ ...data, tenantId: request.tenantId });
   }
 
   @Get('purchase-orders')
@@ -460,27 +531,34 @@ export class InventoryController {
   @ApiOperation({ summary: 'List purchase orders' })
   @ApiResponse({ status: 200, description: 'List of purchase orders' })
   listPurchaseOrders(
-    @Query('tenantId') tenantId: string,
+    @Req() request: any,
     @Query('status') status?: string,
     @Query('supplierId') supplierId?: string
   ) {
-    return this.inventoryService.listPurchaseOrders(tenantId, { status, supplierId });
+    return this.inventoryService.listPurchaseOrders(request.tenantId, { status, supplierId });
   }
 
   @Get('purchase-orders/:id')
   @ApiOperation({ summary: 'Get a purchase order by ID' })
   @ApiResponse({ status: 200, description: 'Purchase order found' })
-  getPurchaseOrder(@Param('id') id: string, @Query('tenantId') tenantId?: string) {
-    return this.inventoryService.getPurchaseOrder(id, tenantId);
+  @ApiResponse({
+    status: 404,
+    description: 'Purchase order not found (or does not belong to the caller tenant)',
+  })
+  getPurchaseOrder(@Param('id') id: string, @Req() request: any) {
+    return this.inventoryService.getPurchaseOrder(id, request.tenantId);
   }
 
   @Patch('purchase-orders/:id')
   @RequirePermission('procurement.po.update_draft')
   @ApiOperation({ summary: 'Update a purchase order' })
   @ApiResponse({ status: 200, description: 'Purchase order updated successfully' })
+  @ApiResponse({
+    status: 404,
+    description: 'Purchase order not found (or does not belong to the caller tenant)',
+  })
   updatePurchaseOrder(
     @Param('id') id: string,
-    @Query('tenantId') tenantId: string,
     @Body()
     data: {
       supplierId?: string;
@@ -488,49 +566,66 @@ export class InventoryController {
       expectedDeliveryDate?: Date;
       note?: string;
       status?: string;
-    }
+    },
+    @Req() request: any
   ) {
-    return this.inventoryService.updatePurchaseOrder(id, tenantId, data);
+    return this.inventoryService.updatePurchaseOrder(id, request.tenantId, data);
   }
 
   @Delete('purchase-orders/:id')
   @RequirePermission('procurement.po.cancel')
   @ApiOperation({ summary: 'Delete a purchase order' })
   @ApiResponse({ status: 200, description: 'Purchase order deleted successfully' })
-  deletePurchaseOrder(@Param('id') id: string, @Query('tenantId') tenantId: string) {
-    return this.inventoryService.deletePurchaseOrder(id, tenantId);
+  @ApiResponse({
+    status: 404,
+    description: 'Purchase order not found (or does not belong to the caller tenant)',
+  })
+  deletePurchaseOrder(@Param('id') id: string, @Req() request: any) {
+    return this.inventoryService.deletePurchaseOrder(id, request.tenantId);
   }
 
   @Patch('purchase-orders/:id/submit')
   @RequirePermission('procurement.po.submit')
   @ApiOperation({ summary: 'Submit a purchase order' })
   @ApiResponse({ status: 200, description: 'Purchase order submitted successfully' })
-  submitPurchaseOrder(@Param('id') id: string, @Query('tenantId') tenantId: string) {
-    return this.inventoryService.submitPurchaseOrder(id, tenantId);
+  @ApiResponse({
+    status: 404,
+    description: 'Purchase order not found (or does not belong to the caller tenant)',
+  })
+  submitPurchaseOrder(@Param('id') id: string, @Req() request: any) {
+    return this.inventoryService.submitPurchaseOrder(id, request.tenantId);
   }
 
   @Patch('purchase-orders/:id/receive')
   @RequirePermission('procurement.goods_receipt.post')
   @ApiOperation({ summary: 'Receive goods from a purchase order' })
   @ApiResponse({ status: 200, description: 'Goods received successfully' })
+  @ApiResponse({
+    status: 404,
+    description: 'Purchase order not found (or does not belong to the caller tenant)',
+  })
   receivePurchaseOrder(
     @Param('id') id: string,
-    @Query('tenantId') tenantId: string,
     @Body()
     data: {
       warehouseId: string;
       receivedByLine: Record<string, number>;
-    }
+    },
+    @Req() request: any
   ) {
-    return this.inventoryService.receivePurchaseOrder(id, tenantId, data);
+    return this.inventoryService.receivePurchaseOrder(id, request.tenantId, data);
   }
 
   @Patch('purchase-orders/:id/cancel')
   @RequirePermission('procurement.po.cancel')
   @ApiOperation({ summary: 'Cancel a purchase order' })
   @ApiResponse({ status: 200, description: 'Purchase order cancelled successfully' })
-  cancelPurchaseOrder(@Param('id') id: string, @Query('tenantId') tenantId: string) {
-    return this.inventoryService.cancelPurchaseOrder(id, tenantId);
+  @ApiResponse({
+    status: 404,
+    description: 'Purchase order not found (or does not belong to the caller tenant)',
+  })
+  cancelPurchaseOrder(@Param('id') id: string, @Req() request: any) {
+    return this.inventoryService.cancelPurchaseOrder(id, request.tenantId);
   }
 
   // ============================================
@@ -544,32 +639,35 @@ export class InventoryController {
   createStockReceipt(
     @Body()
     data: {
-      tenantId: string;
       warehouseId: string;
       purchaseOrderId?: string;
       supplierId?: string;
       status?: string;
       totalMinor: number;
-    }
+    },
+    @Req() request: any
   ) {
-    return this.inventoryService.createStockReceipt(data);
+    return this.inventoryService.createStockReceipt({ ...data, tenantId: request.tenantId });
   }
 
   @Patch('stock-receipts/:id/post')
   @RequirePermission('procurement.goods_receipt.post')
   @ApiOperation({ summary: 'Post a stock receipt' })
   @ApiResponse({ status: 200, description: 'Stock receipt posted successfully' })
-  postStockReceipt(@Param('id') id: string, @Query('tenantId') tenantId: string) {
-    return this.inventoryService.postStockReceipt(id, tenantId);
+  @ApiResponse({
+    status: 404,
+    description: 'Stock receipt not found (or does not belong to the caller tenant)',
+  })
+  postStockReceipt(@Param('id') id: string, @Req() request: any) {
+    return this.inventoryService.postStockReceipt(id, request.tenantId);
   }
 
   @Get('stock-receipts')
   @ApiQuery({ name: 'status', required: false, type: String })
-  @ApiQuery({ name: 'tenantId', required: false, type: String })
   @ApiOperation({ summary: 'List stock receipts' })
   @ApiResponse({ status: 200, description: 'List of stock receipts' })
-  listStockReceipts(@Query('tenantId') tenantId?: string, @Query('status') status?: string) {
-    return this.inventoryService.listStockReceipts(tenantId ?? '', { status });
+  listStockReceipts(@Req() request: any, @Query('status') status?: string) {
+    return this.inventoryService.listStockReceipts(request.tenantId, { status });
   }
 
   // ============================================
@@ -580,15 +678,22 @@ export class InventoryController {
   @RequirePermission('inventory.adjustment.create')
   @ApiOperation({ summary: 'Create a stock count' })
   @ApiResponse({ status: 201, description: 'Stock count created successfully' })
-  createStockCount(@Body() data: { tenantId: string; warehouseId: string; note?: string }) {
-    return this.inventoryService.createStockCount(data);
+  createStockCount(
+    @Body() data: { warehouseId: string; note?: string },
+    @Req() request: any
+  ) {
+    return this.inventoryService.createStockCount({ ...data, tenantId: request.tenantId });
   }
 
   @Get('stock-counts/:id')
   @ApiOperation({ summary: 'Get a stock count by ID' })
   @ApiResponse({ status: 200, description: 'Stock count found' })
-  getStockCount(@Param('id') id: string, @Query('tenantId') tenantId?: string) {
-    return this.inventoryService.getStockCount(id, tenantId);
+  @ApiResponse({
+    status: 404,
+    description: 'Stock count not found (or does not belong to the caller tenant)',
+  })
+  getStockCount(@Param('id') id: string, @Req() request: any) {
+    return this.inventoryService.getStockCount(id, request.tenantId);
   }
 
   @Get('stock-counts')
@@ -597,32 +702,35 @@ export class InventoryController {
   @ApiOperation({ summary: 'List stock counts' })
   @ApiResponse({ status: 200, description: 'List of stock counts' })
   listStockCounts(
-    @Query('tenantId') tenantId: string,
+    @Req() request: any,
     @Query('warehouseId') warehouseId?: string,
     @Query('status') status?: string
   ) {
-    return this.inventoryService.listStockCounts(tenantId, { warehouseId, status });
+    return this.inventoryService.listStockCounts(request.tenantId, { warehouseId, status });
   }
 
   @Patch('stock-counts/:id/set-line')
   @RequirePermission('inventory.adjustment.create')
-  @ApiQuery({ name: 'tenantId', required: true })
   @ApiOperation({ summary: 'Set a stock count line' })
   @ApiResponse({ status: 200, description: 'Stock count line set successfully' })
+  @ApiResponse({
+    status: 404,
+    description: 'Stock count not found (or does not belong to the caller tenant)',
+  })
   setStockCountLine(
     @Param('id') stockCountId: string,
-    @Query('tenantId') tenantId: string,
     @Body()
     data: {
       inventoryProductId: string;
       countedQuantity: number;
       systemQuantity?: number;
-    }
+    },
+    @Req() request: any
   ) {
     return this.inventoryService.setStockCountLine(
       stockCountId,
       crypto.randomUUID(),
-      tenantId,
+      request.tenantId,
       data
     );
   }
@@ -631,16 +739,24 @@ export class InventoryController {
   @RequirePermission('inventory.adjustment.create')
   @ApiOperation({ summary: 'Complete a stock count' })
   @ApiResponse({ status: 200, description: 'Stock count completed successfully' })
-  completeStockCount(@Param('id') id: string, @Query('tenantId') tenantId: string) {
-    return this.inventoryService.completeStockCount(id, tenantId);
+  @ApiResponse({
+    status: 404,
+    description: 'Stock count not found (or does not belong to the caller tenant)',
+  })
+  completeStockCount(@Param('id') id: string, @Req() request: any) {
+    return this.inventoryService.completeStockCount(id, request.tenantId);
   }
 
   @Patch('stock-counts/:id/post')
   @RequirePermission('inventory.adjustment.create')
   @ApiOperation({ summary: 'Post a stock count' })
   @ApiResponse({ status: 200, description: 'Stock count posted successfully' })
-  postStockCount(@Param('id') id: string, @Query('tenantId') tenantId: string) {
-    return this.inventoryService.postStockCount(id, tenantId);
+  @ApiResponse({
+    status: 404,
+    description: 'Stock count not found (or does not belong to the caller tenant)',
+  })
+  postStockCount(@Param('id') id: string, @Req() request: any) {
+    return this.inventoryService.postStockCount(id, request.tenantId);
   }
 
   // ============================================
@@ -648,14 +764,10 @@ export class InventoryController {
   // ============================================
 
   @Get('reorder-report')
-  @ApiQuery({ name: 'tenantId', required: true })
   @ApiQuery({ name: 'warehouseId', required: false, type: String })
   @ApiOperation({ summary: 'Get reorder report' })
   @ApiResponse({ status: 200, description: 'Reorder report retrieved successfully' })
-  getReorderReport(
-    @Query('tenantId') tenantId: string,
-    @Query('warehouseId') warehouseId?: string
-  ) {
-    return this.inventoryService.getReorderReport(tenantId, warehouseId);
+  getReorderReport(@Req() request: any, @Query('warehouseId') warehouseId?: string) {
+    return this.inventoryService.getReorderReport(request.tenantId, warehouseId);
   }
 }

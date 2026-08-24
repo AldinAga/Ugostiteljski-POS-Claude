@@ -1465,6 +1465,19 @@ export const productionTicketItems = pgTable(
     recallReason: varchar('recall_reason', { length: 255 }),
     recallCount: integer('recall_count').notNull().default(0),
     cancelReason: varchar('cancel_reason', { length: 255 }),
+    // SLA alert crossing marker (Phase 6 §24 producer, KdsService). NULL means
+    // "no SLA alert is currently outstanding for this item"; a non-NULL level
+    // ('critical') means the alert for that level has ALREADY been raised for
+    // the current episode. KdsService.getBoard claims the crossing with a
+    // single conditional UPDATE (`... WHERE id IN (...) AND sla_alert_level IS
+    // NULL RETURNING *`), so N concurrent KDS screens polling the same board
+    // produce exactly ONE fan-out per crossing instead of one per poll — and
+    // notification_events.occurrence_count therefore counts real crossings,
+    // not board reads. Cleared back to NULL when the item leaves the critical
+    // state (bump to 'ready', or a recall that re-arms the item), which is what
+    // makes a genuinely NEW crossing able to fire again.
+    slaAlertLevel: varchar('sla_alert_level', { length: 20 }),
+    slaAlertedAt: timestamp('sla_alerted_at', { withTimezone: true }),
     version: integer('version').notNull().default(1),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),

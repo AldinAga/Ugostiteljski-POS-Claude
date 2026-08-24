@@ -6,7 +6,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { Inject } from '@nestjs/common';
-import { eq, and, asc, inArray, sql } from 'drizzle-orm';
+import { eq, and, asc, inArray, isNull, sql } from 'drizzle-orm';
 import * as schema from '../../database/schema';
 import { KdsEventsService } from './kds-events.service';
 import { deriveTicketStatus as deriveTicketStatusShared } from './production-ticket-status.util';
@@ -350,12 +350,19 @@ export class KdsService {
     // slaState against wall-clock time (bumpItem only reacts to explicit
     // kitchen actions, so it can never *discover* a ticket that's stuck and
     // never gets bumped — see raiseTicketCriticalAlert's doc comment for the
-    // full split of responsibility with bumpItem's recovery side). Collected
-    // here and awaited once at the end so a slow/failed notification write
-    // can never affect ordering of the board rows above it, and a single
-    // Promise.all keeps this a bounded, deterministic addition to the read
-    // path rather than N sequential awaits inside the render loop.
-    const criticalAlertPromises: Promise<void>[] = [];
+    // full split of responsibility with bumpItem's recovery side).
+    //
+    // What is collected here is a CANDIDATE list, not a list of alerts to
+    // send: an item qualifies only if it is critical right now AND its
+    // persisted `slaAlertLevel` marker (already loaded on the row above — no
+    // extra SELECT) says no alert is outstanding for it. Everything after the
+    // render loop is skipped entirely when that list is empty, which is the
+    // steady state for a board being polled every two seconds. See
+    // claimAndRaiseCriticalCrossings for the claim itself.
+    const criticalCandidates: {
+      ticketItemId: string;
+      params: Parameters<KdsService['raiseTicketCriticalAlert']>[0];
+    }[] = [];
     for (const [orderId, orderTickets] of ticketsByOrder) {
       const o: any = ordersById.get(orderId);
       const table: any = o.tableId ? tablesById.get(o.tableId) : null;
@@ -388,9 +395,10 @@ export class KdsService {
               priceDeltaMinor: m.priceDeltaMinor,
             })),
           });
-          if (slaState === 'critical' && params.tenantId) {
-            criticalAlertPromises.push(
-              this.raiseTicketCriticalAlert({
+          if (slaState === 'critical' && params.tenantId && !item.slaAlertLevel) {
+            criticalCandidates.push({
+              ticketItemId: item.id as string,
+              params: {
                 tenantId: params.tenantId,
                 locationId: station.locationId as string,
                 itemId: item.sourceOrderItemId as string,
@@ -399,8 +407,8 @@ export class KdsService {
                 productName: item.nameSnapshot as string,
                 stationCode: station.code as string,
                 elapsedSeconds,
-              })
-            );
+              },
+            });
           }
         }
         // Recall lane (FAZA 3 §27) — same shape as `items` plus `readyAt` so
@@ -454,9 +462,10 @@ export class KdsService {
     }
     rows.sort((a, b) => new Date(a.openedAt).getTime() - new Date(b.openedAt).getTime());
 
-    // Best-effort — raiseTicketCriticalAlert already swallows its own
-    // errors, but Promise.all is defensive against a future change there.
-    await Promise.all(criticalAlertPromises).catch(() => {});
+    // Best-effort — claimAndRaiseCriticalCrossings swallows its own errors,
+    // but the catch is defensive against a future change there. A board read
+    // must never fail because the alerting pipeline did.
+    await this.claimAndRaiseCriticalCrossings(criticalCandidates).catch(() => {});
 
     return {
       station: {
@@ -1017,22 +1026,105 @@ export class KdsService {
   }
 
   /**
-   * Notification-engine producer for `kds.ticket_critical` (Phase 6 §24,
-   * catalog entry in DEFAULT_RULE_CATALOG). Called from `getBoard()` — see
-   * that method's comment for why the crossing can only be *discovered*
-   * there (it's a pure function of elapsed wall-clock time, not of any
-   * kitchen action, so a stuck ticket that nobody ever bumps has to be
-   * found by a read path, not an action path).
+   * Turns getBoard's CANDIDATE list (items that are critical right now and
+   * whose in-memory `slaAlertLevel` was NULL when the board was read) into at
+   * most one notification fan-out per genuine crossing.
    *
-   * Deliberately does NOT try to detect "first time crossing into critical"
-   * itself — every call while an item is critical just calls raiseEvent()
-   * again. That is safe and correct because the notification engine's own
-   * cooldown/dedup (§28, `kds.ticket_critical`'s cooldownSeconds: 300 in the
-   * catalog) already collapses repeated firings into the same active
-   * notification_events row (bumping occurrence_count), so a busy board
-   * being polled every few seconds does not spam deliveries — see
-   * notification-rule-engine.service.ts's cooldown test for the proven
-   * behavior this relies on.
+   * **Why this exists / what it replaced.** The previous version called
+   * `raiseTicketCriticalAlert` unconditionally for every critical item on
+   * every board read, and leaned on the notification engine's 300s cooldown
+   * to "collapse repeats". That claim did not survive contact with the code:
+   * the cooldown branch still runs `ensureRule` (a SELECT), still UPDATEs
+   * `notification_events` to bump `occurrence_count`, and once the cooldown
+   * lapses it dispatches to every active employee × channel. With 5 KDS
+   * screens polling every 2s (plus the WS gateway's own `getBoard` calls in
+   * `broadcastBoardChanged`/`sendSnapshot`), that is unbounded write traffic
+   * produced by READS — and it made `occurrence_count`, which owner-mobile
+   * shows as the "Nx ponovljeno" badge, count board polls instead of real
+   * occurrences.
+   *
+   * **The claim.** A single conditional UPDATE over the candidate ids with
+   * `sla_alert_level IS NULL` in the WHERE, returning the rows it actually
+   * changed. Postgres serialises the concurrent UPDATEs on those rows, so if
+   * five screens read the same board in the same instant, exactly ONE of them
+   * gets the row back and therefore exactly one dispatches. No advisory lock,
+   * no transaction, no extra SELECT — the marker column IS the crossing
+   * record.
+   *
+   * **Yes, this writes from a read path — deliberately, and only on a
+   * crossing.** The candidate list is empty on every poll where nothing new
+   * has crossed (the marker is already set, so the JS pre-filter in getBoard
+   * drops the item), and this method returns before touching the database in
+   * that case. So the steady state of a polled board is zero writes and zero
+   * notification calls; a write happens once, at the moment the crossing is
+   * first observed. That is the minimum possible: a crossing is by definition
+   * a state change, and the only way any process can tell poll #1 from poll
+   * #500 is if that change is persisted somewhere. It is persisted on the
+   * ticket item because that is the thing whose SLA state changed.
+   *
+   * **Why not a scheduled sweep instead.** There is no scheduler in
+   * cloud-api — `@nestjs/schedule` is not a dependency, there is no `@Cron`
+   * anywhere in `src/`, and `SubscriptionService.checkExpiry` (the usual
+   * reference for "we already do this") is in fact called by nothing except
+   * its own unit test. cloud-worker has BullMQ, but wiring a repeatable job
+   * from there into KdsService means changes across app boundaries. Adding a
+   * sweep here would produce another never-invoked method and silently kill
+   * SLA alerting. Detection therefore stays where it can actually happen, and
+   * the idempotency is what got fixed.
+   */
+  private async claimAndRaiseCriticalCrossings(
+    candidates: {
+      ticketItemId: string;
+      params: Parameters<KdsService['raiseTicketCriticalAlert']>[0];
+    }[]
+  ): Promise<void> {
+    // No notification pipeline (raw `new KdsService(db)` unit tests) → do not
+    // burn the crossing marker on an alert that can never be delivered.
+    if (!this.notifications || !candidates.length) return;
+
+    let claimedIds: Set<string>;
+    try {
+      const claimed = await this.db
+        .update(schema.productionTicketItems)
+        .set({ slaAlertLevel: 'critical', slaAlertedAt: new Date() })
+        .where(
+          and(
+            inArray(
+              schema.productionTicketItems.id,
+              candidates.map((c) => c.ticketItemId)
+            ),
+            isNull(schema.productionTicketItems.slaAlertLevel)
+          )
+        )
+        .returning();
+      claimedIds = new Set((claimed ?? []).map((r: any) => r.id));
+    } catch (err: any) {
+      this.logger.warn(`Failed to claim kds.ticket_critical crossings: ${err?.message}`);
+      return;
+    }
+
+    // Awaited together (rather than N sequential awaits inside the render
+    // loop) so a slow notification write cannot serialise the read path; the
+    // list is bounded by the number of items that crossed on THIS read, which
+    // is normally zero and at worst the board's item count once.
+    await Promise.all(
+      candidates
+        .filter((c) => claimedIds.has(c.ticketItemId))
+        .map((c) => this.raiseTicketCriticalAlert(c.params))
+    );
+  }
+
+  /**
+   * Notification-engine producer for `kds.ticket_critical` (Phase 6 §24,
+   * catalog entry in DEFAULT_RULE_CATALOG). Reached only via
+   * `claimAndRaiseCriticalCrossings`, i.e. only for an item whose
+   * `sla_alert_level` marker this process just won the race to set — so one
+   * call here means one real crossing into the critical SLA state, and
+   * `notification_events.occurrence_count` counts crossings.
+   *
+   * The engine's own cooldown/dedup (§28) still applies on top and is still
+   * useful — it is what pairs a later `recovered: true` firing back to this
+   * alert — but correctness of "don't spam" no longer depends on it.
    */
   private async raiseTicketCriticalAlert(params: {
     tenantId: string;

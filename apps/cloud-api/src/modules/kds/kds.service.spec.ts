@@ -623,8 +623,21 @@ describe('KdsService', () => {
         displayOrderSnapshot: 1,
         status: 'queued',
         queuedAt: sentAt,
+        // NULL = no SLA alert outstanding for this item (see migration 0017).
+        slaAlertLevel: null as string | null,
+        slaAlertedAt: null as Date | null,
         ...itemOverrides,
       };
+      // The crossing is claimed with a conditional UPDATE
+      // (`... WHERE id IN (...) AND sla_alert_level IS NULL RETURNING *`), so the
+      // store must model that: the row comes back only while the marker is still
+      // NULL, and setting it is what makes a second poll a no-op.
+      const claim = jest.fn(() => {
+        if (item.slaAlertLevel) return [];
+        item.slaAlertLevel = 'critical';
+        item.slaAlertedAt = new Date();
+        return [{ ...item }];
+      });
       return makeDb({
         selectRows: (t: any) => {
           if (t === schema.kitchenStations) return [station];
@@ -633,6 +646,11 @@ describe('KdsService', () => {
           if (t === schema.productionTicketItems) return [item];
           return [];
         },
+        update: jest.fn(() => ({
+          set: jest.fn(() => ({
+            where: jest.fn(() => ({ returning: jest.fn(async () => claim()) })),
+          })),
+        })),
       });
     }
 
@@ -675,7 +693,14 @@ describe('KdsService', () => {
       expect(notifications.raiseEvent).not.toHaveBeenCalled();
     });
 
-    it("getBoard called repeatedly while an item stays critical keeps calling raiseEvent (relies on the notification engine's own cooldown/dedup, proven in notifications.service.spec.ts, to collapse repeats)", async () => {
+    it('getBoard raises ONCE per crossing no matter how often the board is polled (the persisted marker, not the engine cooldown, is what stops the repeat)', async () => {
+      // This used to assert the opposite — that every poll called raiseEvent and the
+      // notification engine's cooldown absorbed the repeats. That was the bug: getBoard
+      // is polled every couple of seconds by each KDS screen and again by every WS board
+      // broadcast, so the "absorbed" repeats still cost a rule lookup and a
+      // notification_events UPDATE per poll, per critical item, per screen — and made
+      // occurrence_count count polls rather than occurrences, which is the number shown
+      // to users as the "Nx ponovljeno" badge.
       const notifications = { raiseEvent: jest.fn().mockResolvedValue({}) };
       const station = makeStationRow({ settings: {} });
       db = makeSlaBoardDb(station, 20);
@@ -683,10 +708,10 @@ describe('KdsService', () => {
 
       await service.getBoard({ locationId: 'loc-1', stationId: 'station-1', tenantId: 't1' });
       await service.getBoard({ locationId: 'loc-1', stationId: 'station-1', tenantId: 't1' });
+      await service.getBoard({ locationId: 'loc-1', stationId: 'station-1', tenantId: 't1' });
 
-      expect(notifications.raiseEvent).toHaveBeenCalledTimes(2);
+      expect(notifications.raiseEvent).toHaveBeenCalledTimes(1);
       expect(notifications.raiseEvent.mock.calls[0][0].dedupKey).toBe('kds.ticket_critical:item-1');
-      expect(notifications.raiseEvent.mock.calls[1][0].dedupKey).toBe('kds.ticket_critical:item-1');
     });
 
     it('getBoard does not call raiseEvent when tenantId is omitted (cannot raise a tenant-scoped alert without one)', async () => {

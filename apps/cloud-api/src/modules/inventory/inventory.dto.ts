@@ -20,9 +20,15 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 // ---------------------------------------------------------------------------
 
 export class CreateUnitOfMeasureDto {
-  @ApiProperty()
-  @IsUUID()
-  tenantId!: string;
+  // tenantId is set by the controller from authenticated context (request.tenantId),
+  // NOT accepted from the request body — see the class comment on
+  // InventoryController. Dropped from the DTO rather than kept-and-ignored so
+  // that main.ts's global ValidationPipe (whitelist + forbidNonWhitelisted)
+  // turns a body that still carries `tenantId` into a hard 400 instead of a
+  // silently discarded field. Same treatment as CreateOrderDto.
+  // @ApiProperty()
+  // @IsUUID()
+  // tenantId!: string;
 
   @ApiProperty()
   @IsString()
@@ -92,9 +98,15 @@ export class UpdateUnitOfMeasureDto {
 // ---------------------------------------------------------------------------
 
 export class CreateWarehouseDto {
-  @ApiProperty()
-  @IsUUID()
-  tenantId!: string;
+  // tenantId is set by the controller from authenticated context (request.tenantId),
+  // NOT accepted from the request body — see the class comment on
+  // InventoryController. Dropped from the DTO rather than kept-and-ignored so
+  // that main.ts's global ValidationPipe (whitelist + forbidNonWhitelisted)
+  // turns a body that still carries `tenantId` into a hard 400 instead of a
+  // silently discarded field. Same treatment as CreateOrderDto.
+  // @ApiProperty()
+  // @IsUUID()
+  // tenantId!: string;
 
   @ApiPropertyOptional()
   @IsOptional()
@@ -152,9 +164,15 @@ export class UpdateWarehouseDto {
 // ---------------------------------------------------------------------------
 
 export class CreateSupplierDto {
-  @ApiProperty()
-  @IsUUID()
-  tenantId!: string;
+  // tenantId is set by the controller from authenticated context (request.tenantId),
+  // NOT accepted from the request body — see the class comment on
+  // InventoryController. Dropped from the DTO rather than kept-and-ignored so
+  // that main.ts's global ValidationPipe (whitelist + forbidNonWhitelisted)
+  // turns a body that still carries `tenantId` into a hard 400 instead of a
+  // silently discarded field. Same treatment as CreateOrderDto.
+  // @ApiProperty()
+  // @IsUUID()
+  // tenantId!: string;
 
   @ApiProperty()
   @IsString()
@@ -266,9 +284,15 @@ export class UpdateSupplierDto {
 // ---------------------------------------------------------------------------
 
 export class CreateInventoryProductDto {
-  @ApiProperty()
-  @IsUUID()
-  tenantId!: string;
+  // tenantId is set by the controller from authenticated context (request.tenantId),
+  // NOT accepted from the request body — see the class comment on
+  // InventoryController. Dropped from the DTO rather than kept-and-ignored so
+  // that main.ts's global ValidationPipe (whitelist + forbidNonWhitelisted)
+  // turns a body that still carries `tenantId` into a hard 400 instead of a
+  // silently discarded field. Same treatment as CreateOrderDto.
+  // @ApiProperty()
+  // @IsUUID()
+  // tenantId!: string;
 
   @ApiPropertyOptional({ description: 'Optional link to a sold catalog product' })
   @IsOptional()
@@ -547,9 +571,15 @@ export class PurchaseOrderLineDto {
 }
 
 export class CreatePurchaseOrderDto {
-  @ApiProperty()
-  @IsUUID()
-  tenantId!: string;
+  // tenantId is set by the controller from authenticated context (request.tenantId),
+  // NOT accepted from the request body — see the class comment on
+  // InventoryController. Dropped from the DTO rather than kept-and-ignored so
+  // that main.ts's global ValidationPipe (whitelist + forbidNonWhitelisted)
+  // turns a body that still carries `tenantId` into a hard 400 instead of a
+  // silently discarded field. Same treatment as CreateOrderDto.
+  // @ApiProperty()
+  // @IsUUID()
+  // tenantId!: string;
 
   @ApiPropertyOptional()
   @IsOptional()
@@ -663,9 +693,15 @@ export class StockReceiptLineDto {
 }
 
 export class CreateStockReceiptDto {
-  @ApiProperty()
-  @IsUUID()
-  tenantId!: string;
+  // tenantId is set by the controller from authenticated context (request.tenantId),
+  // NOT accepted from the request body — see the class comment on
+  // InventoryController. Dropped from the DTO rather than kept-and-ignored so
+  // that main.ts's global ValidationPipe (whitelist + forbidNonWhitelisted)
+  // turns a body that still carries `tenantId` into a hard 400 instead of a
+  // silently discarded field. Same treatment as CreateOrderDto.
+  // @ApiProperty()
+  // @IsUUID()
+  // tenantId!: string;
 
   @ApiPropertyOptional()
   @IsOptional()
@@ -708,9 +744,15 @@ export class CreateStockReceiptDto {
 // ---------------------------------------------------------------------------
 
 export class CreateStockCountDto {
-  @ApiProperty()
-  @IsUUID()
-  tenantId!: string;
+  // tenantId is set by the controller from authenticated context (request.tenantId),
+  // NOT accepted from the request body — see the class comment on
+  // InventoryController. Dropped from the DTO rather than kept-and-ignored so
+  // that main.ts's global ValidationPipe (whitelist + forbidNonWhitelisted)
+  // turns a body that still carries `tenantId` into a hard 400 instead of a
+  // silently discarded field. Same treatment as CreateOrderDto.
+  // @ApiProperty()
+  // @IsUUID()
+  // tenantId!: string;
 
   @ApiProperty()
   @IsUUID()
@@ -772,9 +814,15 @@ export class ProductIngredientDto {
 }
 
 export class UpsertProductIngredientsDto {
-  @ApiProperty()
-  @IsUUID()
-  tenantId!: string;
+  // tenantId is set by the controller from authenticated context (request.tenantId),
+  // NOT accepted from the request body — see the class comment on
+  // InventoryController. Dropped from the DTO rather than kept-and-ignored so
+  // that main.ts's global ValidationPipe (whitelist + forbidNonWhitelisted)
+  // turns a body that still carries `tenantId` into a hard 400 instead of a
+  // silently discarded field. Same treatment as CreateOrderDto.
+  // @ApiProperty()
+  // @IsUUID()
+  // tenantId!: string;
 
   @ApiProperty()
   @IsUUID()

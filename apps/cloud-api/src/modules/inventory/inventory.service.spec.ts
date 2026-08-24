@@ -792,6 +792,9 @@ describe('InventoryService', () => {
         productId: 'product-123',
         ingredients: [{ ingredientId: 'ingredient-456', quantity: 250 }],
       };
+      // The product is now resolved tenant-scoped before any write, so the recipe of
+      // another tenant's product cannot be rewritten by guessing its id.
+      mockDb.__queryResult = [{ id: 'product-123', tenantId: 'tenant-123' }];
 
       const result = await service['upsertProductIngredients'](upsertData);
 
