@@ -1,0 +1,94 @@
+##############################################################################
+# Ugostiteljski POS - Alertmanager Configuration
+#
+#  ####################################################################
+#  #  NO ALERT SENT FROM THIS CONFIG REACHES A HUMAN. READ THIS FIRST. #
+#  ####################################################################
+#
+# Every receiver below is a deliberate PLACEHOLDER. This file exists so that
+# Prometheus has a real Alertmanager to push to (prometheus.yml `alerting:`)
+# and so that alert routing, grouping and inhibition are configured and
+# reviewable - NOT because notifications are wired up. They are not.
+#
+# There is no Slack workspace, no SMTP relay and no PagerDuty account attached
+# to this repository, so inventing a `slack_api_url` or an `email_configs`
+# block here would produce exactly the failure mode this config is meant to
+# avoid: a green-looking alerting pipeline that silently drops every page.
+#
+# TO MAKE THIS REAL, before relying on any alert in production:
+#   1. Pick a destination (Slack / PagerDuty / Opsgenie / email / a webhook
+#      bridge) and add its receiver config below, replacing the placeholder
+#      `webhook_configs` in `critical-placeholder` and `warning-placeholder`.
+#   2. Put the credential in an environment variable or a Docker secret and
+#      reference it - do not commit a webhook URL or API key to this file.
+#   3. Fire a test alert end to end (`amtool alert add`, or stop a scraped
+#      service and wait out ServiceDown's `for: 1m`) and confirm a human
+#      actually receives it. Until that has been done once, treat this
+#      pipeline as unverified.
+#
+# The placeholder receivers point at http://127.0.0.1:9094/ inside the
+# Alertmanager container, where nothing is listening. That is on purpose: the
+# delivery attempt FAILS and is recorded in Alertmanager's own
+# `alertmanager_notifications_failed_total` metric and in its logs, rather than
+# being silently discarded the way a `null` receiver with no config would be.
+# A misconfigured alerting pipeline should be loud, not quiet.
+##############################################################################
+
+global:
+  # How long to wait for a resolved notification before declaring an alert
+  # resolved if the source stops sending updates. Must be larger than the
+  # Prometheus `evaluation_interval` (15s in prometheus.yml) by a wide margin.
+  resolve_timeout: 5m
+
+route:
+  # Collapse alerts that share these labels into a single notification.
+  group_by: ["alertname", "job", "service"]
+  # Wait this long to batch the first notification for a new group.
+  group_wait: 30s
+  # Wait this long before notifying about new alerts added to an existing group.
+  group_interval: 5m
+  # Re-send a still-firing alert at most this often.
+  repeat_interval: 4h
+
+  # Default destination for anything that does not match a child route.
+  receiver: warning-placeholder
+
+  routes:
+    # `severity: critical` is set by ServiceDown and HealthCheckFailing in
+    # prometheus/alerts.yml. These get their own route so a real pager can be
+    # attached here without touching the warning path.
+    - matchers:
+        - severity = "critical"
+      receiver: critical-placeholder
+      group_wait: 10s
+      repeat_interval: 1h
+
+    - matchers:
+        - severity = "warning"
+      receiver: warning-placeholder
+
+inhibit_rules:
+  # If a whole service is down, do not also page about its latency, error rate
+  # or failing health check - those are symptoms of the same outage.
+  - source_matchers:
+      - alertname = "ServiceDown"
+    target_matchers:
+      - severity =~ "warning|critical"
+    equal: ["job"]
+
+receivers:
+  # ─── PLACEHOLDER ─────────────────────────────────────────────────────────
+  # Replace `webhook_configs` with a real destination. See the header.
+  - name: critical-placeholder
+    webhook_configs:
+      - url: "http://127.0.0.1:9094/placeholder-critical"
+        # Keep this true: a failed delivery must be visible in
+        # alertmanager_notifications_failed_total, not swallowed.
+        send_resolved: true
+
+  # ─── PLACEHOLDER ─────────────────────────────────────────────────────────
+  # Replace `webhook_configs` with a real destination. See the header.
+  - name: warning-placeholder
+    webhook_configs:
+      - url: "http://127.0.0.1:9094/placeholder-warning"
+        send_resolved: true

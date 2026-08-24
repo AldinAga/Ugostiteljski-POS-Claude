@@ -290,17 +290,67 @@ jobs:
       - name: Enable pnpm store
         run: pnpm config set store-dir ~/.pnpm-store && pnpm install --frozen-lockfile --prefer-offline
 
-      - name: Validate API contract schemas
+      # The package names below are the REAL ones, verified against
+      # packages/contracts/package.json ("@pos/contracts") and
+      # packages/event-contracts/package.json ("@pos/event-contracts"). Both
+      # declare "test": "vitest run".
+      #
+      # This step used to be a `cmd 2>/dev/null || cmd 2>/dev/null || echo ...`
+      # chain. `@ugostiteljski-pos/contracts` and `@ugostiteljski-pos/event-contracts`
+      # do not exist, so every chain ended on `echo` and exited 0 — the gate was
+      # green regardless of whether the contract tests passed, failed, or existed.
+      # Do not reintroduce `|| true`, `|| echo`, `2>/dev/null` or
+      # `continue-on-error` here: this job's only job is to go red.
+      #
+      # CURRENT STATE: neither package contains a single *.test.ts / *.spec.ts
+      # file, so `vitest run` exits 1 with "No test files found". That is the
+      # honest result — the contract gate has never had anything to validate.
+      # The assertion below turns that into a readable error instead of a
+      # cryptic Vitest exit. Do NOT "fix" it with --passWithNoTests.
+      # `pnpm --filter <name>` prints "No projects matched the filters" and EXITS 0
+      # when the name matches nothing (verified locally against `@pos/cloud-api`).
+      # A stale filter is therefore silently green even without a `|| echo`, so
+      # pin the expected names against the real package.json files.
+      - name: Assert contract package names and test scripts
         run: |
-          pnpm --filter @pos/contracts test 2>/dev/null || \
-          pnpm --filter @ugostiteljski-pos/contracts test 2>/dev/null || \
-          echo "::warning::No contract test script found; verify @pos/contracts tests exist"
+          node -e '
+            const fs = require("fs");
+            const expected = {
+              "packages/contracts": "@pos/contracts",
+              "packages/event-contracts": "@pos/event-contracts",
+            };
+            let bad = false;
+            for (const dir of Object.keys(expected)) {
+              const want = expected[dir];
+              const pkg = JSON.parse(fs.readFileSync(dir + "/package.json", "utf8"));
+              if (pkg.name !== want) {
+                console.log("::error file=" + dir + "/package.json::expected package name " + want + " but found " + pkg.name + " - the pnpm --filter in this job is stale and would silently pass.");
+                bad = true;
+              }
+              if (!pkg.scripts || !pkg.scripts.test) {
+                console.log("::error file=" + dir + "/package.json::" + want + " has no \"test\" script.");
+                bad = true;
+              }
+            }
+            process.exit(bad ? 1 : 0);
+          '
 
-      - name: Validate event contracts
+      - name: Assert contract test files exist
         run: |
-          pnpm --filter @pos/event-contracts test 2>/dev/null || \
-          pnpm --filter @ugostiteljski-pos/event-contracts test 2>/dev/null || \
-          echo "::warning::No event-contracts test script found"
+          missing=0
+          for pkg in packages/contracts packages/event-contracts; do
+            if ! find "$pkg/src" \( -name '*.test.ts' -o -name '*.spec.ts' \) | grep -q .; then
+              echo "::error file=$pkg/package.json::$pkg declares a \"test\" script but contains no *.test.ts / *.spec.ts files - this contract gate has nothing to validate. Write contract tests or delete the job; do not make it pass with --passWithNoTests."
+              missing=1
+            fi
+          done
+          exit "$missing"
+
+      - name: Validate API contract schemas (@pos/contracts)
+        run: pnpm --filter @pos/contracts test
+
+      - name: Validate event contracts (@pos/event-contracts)
+        run: pnpm --filter @pos/event-contracts test
 
   #############################################################################
   # migrations - validate migrations apply cleanly on a fresh database
@@ -348,16 +398,52 @@ jobs:
       - name: Enable pnpm store
         run: pnpm config set store-dir ~/.pnpm-store && pnpm install --frozen-lockfile --prefer-offline
 
-      - name: Validate migrations (down then up)
+      # `pnpm --filter <name>` EXITS 0 when the name matches no package (verified
+      # locally: `pnpm --filter @pos/cloud-api exec ...` prints "No projects matched
+      # the filters" and returns 0). That is exactly how the old filter typo stayed
+      # green, so pin the expected name against the real package.json.
+      - name: Assert the cloud-api package name and db:migrate script resolve
+        run: |
+          node -e '
+            const pkg = require("./apps/cloud-api/package.json");
+            let bad = false;
+            if (pkg.name !== "@ugostiteljski-pos/cloud-api") {
+              console.log("::error file=apps/cloud-api/package.json::expected package name @ugostiteljski-pos/cloud-api but found " + pkg.name + " - the pnpm --filter in this job is stale and would silently pass.");
+              bad = true;
+            }
+            if (!pkg.scripts || !pkg.scripts["db:migrate"]) {
+              console.log("::error file=apps/cloud-api/package.json::cloud-api has no \"db:migrate\" script.");
+              bad = true;
+            }
+            process.exit(bad ? 1 : 0);
+          '
+
+      # `drizzle-kit migrate` is forward-only; there is no down step.
+      - name: Apply full migration history to a fresh database
         env:
           DATABASE_URL: postgresql://${{ env.POSTGRES_USER }}:${{ env.POSTGRES_PASSWORD }}@localhost:5432/${{ env.POSTGRES_DB }}
-        run: |
-          # Apply the full migration history to a fresh DB to prove they are
-          # additive and forward-compatible.
-          pnpm --filter @pos/cloud-api db:migrate 2>/dev/null || \
-          pnpm --filter @ugostiteljski-pos/cloud-api db:migrate 2>/dev/null || \
-          pnpm run migrate --filter @ugostiteljski-pos/site-gateway 2>/dev/null || \
-          echo "::warning::No migration script found for cloud-api / site-gateway"
+        # Apply the full migration history to a fresh DB to prove the migrations
+        # are additive and forward-compatible.
+        #
+        # `@ugostiteljski-pos/cloud-api` is the real package name
+        # (apps/cloud-api/package.json); `db:migrate` is `drizzle-kit migrate`,
+        # driven by apps/cloud-api/drizzle.config.ts, which reads DATABASE_URL
+        # and applies apps/cloud-api/src/database/migrations/*.sql.
+        #
+        # This step used to be a `|| ... || echo` chain whose FIRST entry named
+        # the non-existent `@pos/cloud-api`, so it always fell through to `echo`
+        # and exited 0 — migrations were never actually applied in CI.
+        #
+        # The old site-gateway fallback is deliberately NOT kept: it was wrong
+        # three times over. `pnpm run migrate --filter <pkg>` puts the filter
+        # after the script name so pnpm passes it to the script, not to itself;
+        # apps/site-gateway is SQLite (better-sqlite3), so it has no business
+        # being validated against this job's Postgres service; and
+        # apps/site-gateway/src/database/migrate.ts only *exports*
+        # runMigrations() with no top-level call, so `tsx src/database/migrate.ts`
+        # exits 0 having migrated nothing. If site-gateway schema validation is
+        # wanted, it needs its own job and a real CLI entrypoint in that file.
+        run: pnpm --filter @ugostiteljski-pos/cloud-api db:migrate
 
   #############################################################################
   # build - compile all packages
@@ -607,6 +693,13 @@ jobs:
         run: pnpm audit
 
       # OSV scanner for advisory coverage beyond the npm registry.
+      #
+      # ADVISORY ONLY — `continue-on-error: true` means a finding here can never
+      # fail this job or the ci-gate. That is intentional (OSV surfaces advisories
+      # with no npm-registry equivalent and is noisy about unfixable transitives),
+      # but it does mean OSV output must be read by a human; it is not a gate.
+      # The gating security checks in this job are `pnpm audit --prod`,
+      # `pnpm audit`, and gitleaks, none of which swallow their exit codes.
       - name: Scan with OSV-Scanner
         uses: google/osv-scanner-action@v1.0.6
         continue-on-error: true

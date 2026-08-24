@@ -6,8 +6,16 @@ groups:
   # ── Service availability ────────────────────────────────────────────────
   - name: availability
     rules:
+      # `up == 0`, NOT `up{system="ugpos"} == 0`. `system: ugpos` is an
+      # external_label (prometheus.yml `global.external_labels`), and external
+      # labels are only attached to samples leaving Prometheus (remote write,
+      # federation, alerts pushed to Alertmanager) - they are not part of the
+      # locally stored `up` series that rule evaluation queries. The old
+      # selector matched zero series, so this critical alert could never fire.
+      # Every target in this Prometheus is a ugpos target, so an unqualified
+      # `up` is the correct scope.
       - alert: ServiceDown
-        expr: up{system="ugpos"} == 0
+        expr: up == 0
         for: 1m
         labels:
           severity: critical
