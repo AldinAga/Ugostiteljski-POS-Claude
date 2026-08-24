@@ -224,10 +224,19 @@ export class LocalOrderService {
     return created;
   }
 
-  getById(id: string): LocalOrderRow | null {
+  /**
+   * `opts.tenantId` scopes the lookup. Callers reached from an HTTP route MUST pass the
+   * authenticated device's tenant: an unscoped read returned any order in the database by id,
+   * which leaked another business's order contents to anyone who could guess or observe a UUID.
+   * The internal callers below (create read-back) legitimately omit it -- they already know the
+   * row they just wrote.
+   */
+  getById(id: string, opts?: { tenantId?: string }): LocalOrderRow | null {
     const row = this.db.prepare('SELECT * FROM local_orders WHERE id = ?').get(id) as
       LocalOrderRow | undefined;
-    return row ?? null;
+    if (!row) return null;
+    if (opts?.tenantId !== undefined && row.tenant_id !== opts.tenantId) return null;
+    return row;
   }
 
   /**

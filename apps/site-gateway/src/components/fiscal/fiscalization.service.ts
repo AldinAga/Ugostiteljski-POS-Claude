@@ -310,7 +310,9 @@ export class FiscalizationService {
         profile.business_name,
         profile.tin,
         profile.active,
-        profile.fiscal_compliance_mode ?? 'optional'
+        // Fail closed (schema v11): an omitted mode means "not configured", and the not-
+        // configured state must be the BLOCKING one for a legally-mandated receipt.
+        profile.fiscal_compliance_mode ?? 'required'
       );
     // Evict the memoised provider instance: base_url / api_key_ref / provider may all have
     // changed, and a stale instance would keep talking to the old backend (or keep issuing

@@ -45,6 +45,13 @@ const ConfigSchema = Type.Object({
   // (cloud-api DeviceService.redeemPairingCode); required to authenticate heartbeat
   // calls since the Gateway has no tenant JWT. Unset until the device is paired.
   DEVICE_CREDENTIAL: Type.Optional(Type.String()),
+
+  // INBOUND auth (core/device-auth.ts). Operator/bootstrap token, presented as
+  // `X-Gateway-Admin-Token`, that authorises POST /api/pairing/generate when there is no
+  // already-paired device to authorise it -- i.e. the first terminal at a fresh site. It is NOT
+  // a general API key: it opens exactly that one route. Unset means the admin path is
+  // unavailable (fail closed), which is loudly warned about at startup.
+  GATEWAY_ADMIN_TOKEN: Type.Optional(Type.String()),
   HEARTBEAT_INTERVAL_MS: Type.Optional(Type.Number({ default: 45000 })),
   HEARTBEAT_REQUEST_TIMEOUT_MS: Type.Optional(Type.Number({ default: 10000 })),
 

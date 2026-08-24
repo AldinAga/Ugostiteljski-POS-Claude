@@ -1,5 +1,7 @@
 import type { FastifyInstance } from 'fastify';
+import { Type } from '@sinclair/typebox';
 import type { Logger } from '../../core/logger.js';
+import { resolveTenantScope } from '../../core/device-auth.js';
 import type {
   LocalOrderRow,
   LocalOrderItemRow,
@@ -20,13 +22,42 @@ import type {
  *   POST /orders/:localOrderId/payments   record a cash payment locally (local_payments + outbox, one tx)
  *   GET  /orders/:id/local                 local order + sync status (debugging/POS-local use only --
  *                                          NOT a substitute for cloud-api's authoritative GET /orders/:id)
+ *
+ * TENANCY: `tenantId` comes from the authenticated device (core/device-auth.ts) and NOTHING
+ * else. It used to be read straight out of the request body with a truthiness check, so an
+ * unauthenticated caller on the LAN chose which tenant's books an order and a cash payment
+ * landed in. A body `tenantId` that disagrees with the device is now a 403, not a hint.
  */
 export function registerOrderRoutes(
   gateway: FastifyInstance,
   localOrderService: LocalOrderService,
   logger: Logger
 ): void {
-  gateway.post('/orders', async (request, reply) => {
+  gateway.post(
+    '/orders',
+    {
+      schema: {
+        body: Type.Object(
+          {
+            id: Type.Optional(Type.String({ minLength: 1, maxLength: 64 })),
+            // Accepted only so a disagreement can be REJECTED (403) rather than silently
+            // ignored -- the value written is always the authenticated device's tenant.
+            tenantId: Type.Optional(Type.String({ minLength: 1, maxLength: 64 })),
+            locationId: Type.Optional(Type.String({ minLength: 1, maxLength: 64 })),
+            tableId: Type.Optional(Type.String({ maxLength: 64 })),
+            areaId: Type.Optional(Type.String({ maxLength: 64 })),
+            employeeId: Type.Optional(Type.String({ maxLength: 64 })),
+            type: Type.Optional(Type.String({ maxLength: 32 })),
+            guestCount: Type.Optional(Type.Integer({ minimum: 0, maximum: 1000 })),
+            currency: Type.Optional(Type.String({ minLength: 3, maxLength: 3 })),
+            note: Type.Optional(Type.String({ maxLength: 1000 })),
+            businessDate: Type.Optional(Type.String({ maxLength: 10 })),
+          },
+          { additionalProperties: false }
+        ),
+      },
+    },
+    async (request, reply) => {
     const body = request.body as {
       id?: string;
       tenantId?: string;
@@ -41,15 +72,17 @@ export function registerOrderRoutes(
       businessDate?: string;
     };
 
-    if (!body?.tenantId || !body?.locationId) {
-      return reply.status(400).send({ error: 'tenantId and locationId are required' });
+    const scope = resolveTenantScope(request, reply, body);
+    if (!scope) return reply;
+    if (!scope.locationId) {
+      return reply.status(400).send({ error: 'locationId is required' });
     }
 
     try {
       const order = localOrderService.createOrder({
         id: body.id,
-        tenantId: body.tenantId,
-        locationId: body.locationId,
+        tenantId: scope.tenantId,
+        locationId: scope.locationId,
         tableId: body.tableId,
         areaId: body.areaId,
         employeeId: body.employeeId,
@@ -78,37 +111,70 @@ export function registerOrderRoutes(
       logger.error({ err: error }, 'Failed to create local order');
       return reply.status(500).send({ error: 'Failed to create order' });
     }
-  });
-
-  gateway.get('/orders/:id/local', async (request, reply) => {
-    const { id } = request.params as { id: string };
-    const order = localOrderService.getById(id);
-    if (!order) {
-      return reply.status(404).send({ error: 'Order not found' });
     }
-    return reply.send({ order, synced: localOrderService.isSynced(id) });
-  });
+  );
 
-  gateway.post('/orders/:localOrderId/items', async (request, reply) => {
+  // Tenant-scoped: this used to return ANY order by id, so a caller who could guess/observe a
+  // UUID read another business's order contents. A cross-tenant id now 404s (not 403) so the
+  // route is not an existence oracle either.
+  gateway.get(
+    '/orders/:id/local',
+    {
+      schema: {
+        params: Type.Object(
+          { id: Type.String({ minLength: 1, maxLength: 64 }) },
+          { additionalProperties: false }
+        ),
+      },
+    },
+    async (request, reply) => {
+      const { id } = request.params as { id: string };
+      const order = localOrderService.getById(id, { tenantId: request.tenantId });
+      if (!order) {
+        return reply.status(404).send({ error: 'Order not found' });
+      }
+      return reply.send({ order, synced: localOrderService.isSynced(id) });
+    }
+  );
+
+  gateway.post(
+    '/orders/:localOrderId/items',
+    {
+      schema: {
+        params: Type.Object(
+          { localOrderId: Type.String({ minLength: 1, maxLength: 64 }) },
+          { additionalProperties: false }
+        ),
+        body: Type.Object(
+          {
+            id: Type.Optional(Type.String({ minLength: 1, maxLength: 64 })),
+            productId: Type.Optional(Type.String({ maxLength: 64 })),
+            productName: Type.String({ minLength: 1, maxLength: 200 }),
+            quantity: Type.Integer({ minimum: 1, maximum: 10000 }),
+            unitPriceMinor: Type.Integer({ minimum: 0 }),
+            kitchenStation: Type.Optional(Type.String({ maxLength: 64 })),
+            employeeId: Type.Optional(Type.String({ maxLength: 64 })),
+          },
+          { additionalProperties: false }
+        ),
+      },
+    },
+    async (request, reply) => {
     const { localOrderId } = request.params as { localOrderId: string };
     const body = request.body as {
       id?: string;
       productId?: string;
-      productName?: string;
-      quantity?: number;
-      unitPriceMinor?: number;
+      productName: string;
+      quantity: number;
+      unitPriceMinor: number;
       kitchenStation?: string;
       employeeId?: string;
     };
 
-    if (!body?.productName) {
-      return reply.status(400).send({ error: 'productName is required' });
-    }
-    if (!Number.isInteger(body.quantity) || (body.quantity as number) <= 0) {
-      return reply.status(400).send({ error: 'quantity must be a positive integer' });
-    }
-    if (!Number.isInteger(body.unitPriceMinor) || (body.unitPriceMinor as number) < 0) {
-      return reply.status(400).send({ error: 'unitPriceMinor must be a non-negative integer' });
+    // Ownership is checked before the write: an order belonging to another tenant is
+    // indistinguishable from one that does not exist.
+    if (!localOrderService.getById(localOrderId, { tenantId: request.tenantId })) {
+      return reply.status(404).send({ error: 'Order not found' });
     }
 
     try {
@@ -131,11 +197,32 @@ export function registerOrderRoutes(
       logger.error({ err: error }, 'Failed to add item to local order');
       return reply.status(500).send({ error: 'Failed to add item to order' });
     }
-  });
+    }
+  );
 
-  gateway.post('/orders/:localOrderId/send-to-kitchen', async (request, reply) => {
+  gateway.post(
+    '/orders/:localOrderId/send-to-kitchen',
+    {
+      schema: {
+        params: Type.Object(
+          { localOrderId: Type.String({ minLength: 1, maxLength: 64 }) },
+          { additionalProperties: false }
+        ),
+        body: Type.Optional(
+          Type.Object(
+            { employeeId: Type.Optional(Type.String({ maxLength: 64 })) },
+            { additionalProperties: false }
+          )
+        ),
+      },
+    },
+    async (request, reply) => {
     const { localOrderId } = request.params as { localOrderId: string };
     const body = request.body as { employeeId?: string } | undefined;
+
+    if (!localOrderService.getById(localOrderId, { tenantId: request.tenantId })) {
+      return reply.status(404).send({ error: 'Order not found' });
+    }
 
     try {
       const result = localOrderService.sendToKitchen(localOrderId, {
@@ -151,9 +238,33 @@ export function registerOrderRoutes(
       logger.error({ err: error }, 'Failed to send local order to kitchen');
       return reply.status(500).send({ error: 'Failed to send order to kitchen' });
     }
-  });
+    }
+  );
 
-  gateway.post('/orders/:localOrderId/payments', async (request, reply) => {
+  gateway.post(
+    '/orders/:localOrderId/payments',
+    {
+      schema: {
+        params: Type.Object(
+          { localOrderId: Type.String({ minLength: 1, maxLength: 64 }) },
+          { additionalProperties: false }
+        ),
+        body: Type.Object(
+          {
+            id: Type.Optional(Type.String({ minLength: 1, maxLength: 64 })),
+            methodType: Type.Optional(Type.String({ maxLength: 32 })),
+            amountMinor: Type.Integer({ minimum: 1 }),
+            tipMinor: Type.Optional(Type.Integer({ minimum: 0 })),
+            currency: Type.Optional(Type.String({ minLength: 3, maxLength: 3 })),
+            reference: Type.Optional(Type.String({ maxLength: 200 })),
+            employeeId: Type.Optional(Type.String({ maxLength: 64 })),
+            cashSessionId: Type.Optional(Type.String({ maxLength: 64 })),
+          },
+          { additionalProperties: false }
+        ),
+      },
+    },
+    async (request, reply) => {
     const { localOrderId } = request.params as { localOrderId: string };
     const body = request.body as {
       id?: string;
@@ -166,12 +277,6 @@ export function registerOrderRoutes(
       cashSessionId?: string;
     };
 
-    if (!Number.isInteger(body?.amountMinor) || (body.amountMinor as number) <= 0) {
-      return reply.status(400).send({ error: 'amountMinor must be a positive integer' });
-    }
-    if (body.tipMinor !== undefined && (!Number.isInteger(body.tipMinor) || body.tipMinor < 0)) {
-      return reply.status(400).send({ error: 'tipMinor must be a non-negative integer' });
-    }
     // Offline recording is CASH ONLY -- card/terminal payments genuinely require a live
     // connection to a card terminal / payment gateway, which the whole point of this route is
     // to work without. Reject rather than silently accepting and pretending it captured a card
@@ -181,6 +286,10 @@ export function registerOrderRoutes(
       return reply
         .status(400)
         .send({ error: `Offline payment recording only supports 'cash' (got '${methodType}')` });
+    }
+
+    if (!localOrderService.getById(localOrderId, { tenantId: request.tenantId })) {
+      return reply.status(404).send({ error: 'Order not found' });
     }
 
     try {
@@ -206,7 +315,8 @@ export function registerOrderRoutes(
       logger.error({ err: error }, 'Failed to record local payment');
       return reply.status(500).send({ error: 'Failed to record payment' });
     }
-  });
+    }
+  );
 }
 
 /**

@@ -6,6 +6,12 @@ import { runMigrations } from '../../database/migrate.js';
 import { LocalOrderService } from './local-order.service.js';
 import { registerOrderRoutes } from './order-routes.js';
 import { OutboxWorker } from '../outbox-worker.js';
+import {
+  DeviceAuthService,
+  registerDeviceAuth,
+  generateDeviceCredential,
+  sha256Hex,
+} from '../../core/device-auth.js';
 
 /**
  * CHAOS TEST 1 of 2 — "cloud-api unreachable / WAN partition simulation".
@@ -61,18 +67,34 @@ function makeDb(): Database.Database {
  * not a simulated one. */
 const UNREACHABLE_CLOUD_URL = 'http://127.0.0.1:65533/api/v1/sync/events';
 
+const DEVICE_ID = 'dev-chaos-pos-1';
+const TENANT_ID = 'tenant-chaos-1';
+const LOCATION_ID = 'loc-chaos-1';
+
 describe('CHAOS: cloud-api unreachable / WAN partition simulation', () => {
   let db: Database.Database;
   let app: FastifyInstance;
   let localOrderService: LocalOrderService;
   let outboxWorker: OutboxWorker;
+  let credential: string;
+  /** Every request now carries the pairing-issued device credential (core/device-auth.ts). */
+  let authHeaders: Record<string, string>;
 
   beforeEach(() => {
     db = makeDb();
     const logger = makeLogger();
     localOrderService = new LocalOrderService(db, logger);
 
+    // A really-paired device, exactly as DevicePairingService.verifyPairingCode writes it.
+    credential = generateDeviceCredential();
+    db.prepare(
+      `INSERT INTO device (id, site_id, name, credential_hash, tenant_id, location_id, status)
+       VALUES (?, 'site-chaos', 'POS 1', ?, ?, ?, 'active')`
+    ).run(DEVICE_ID, sha256Hex(credential), TENANT_ID, LOCATION_ID);
+    authHeaders = { 'x-device-id': DEVICE_ID, 'x-device-credential': credential };
+
     app = Fastify();
+    registerDeviceAuth(app, new DeviceAuthService(db, logger), logger);
     registerOrderRoutes(app, localOrderService, logger);
 
     // Point the real OutboxWorker at a real, verifiably-unreachable endpoint -- no mocked
@@ -83,7 +105,7 @@ describe('CHAOS: cloud-api unreachable / WAN partition simulation', () => {
       {
         syncEndpointUrl: UNREACHABLE_CLOUD_URL,
         gatewayId: 'chaos-test-gateway',
-        tenantId: 'tenant-chaos-1',
+        tenantId: TENANT_ID,
         requestTimeoutMs: 2000,
       },
       fetch // real global fetch, not a mock
@@ -104,10 +126,11 @@ describe('CHAOS: cloud-api unreachable / WAN partition simulation', () => {
     const createRes = await app.inject({
       method: 'POST',
       url: '/orders',
+      headers: authHeaders,
       payload: {
         id: orderId,
-        tenantId: 'tenant-chaos-1',
-        locationId: 'loc-chaos-1',
+        tenantId: TENANT_ID,
+        locationId: LOCATION_ID,
         employeeId: 'emp-1',
         type: 'dine_in',
         currency: 'RSD',
@@ -123,6 +146,7 @@ describe('CHAOS: cloud-api unreachable / WAN partition simulation', () => {
     const addItemRes = await app.inject({
       method: 'POST',
       url: `/orders/${orderId}/items`,
+      headers: authHeaders,
       payload: {
         id: itemId,
         productId: 'prod-espresso',
@@ -140,6 +164,7 @@ describe('CHAOS: cloud-api unreachable / WAN partition simulation', () => {
     const sendRes = await app.inject({
       method: 'POST',
       url: `/orders/${orderId}/send-to-kitchen`,
+      headers: authHeaders,
       payload: { employeeId: 'emp-1' },
     });
     expect(sendRes.statusCode).toBe(200);
@@ -149,6 +174,7 @@ describe('CHAOS: cloud-api unreachable / WAN partition simulation', () => {
     const payRes = await app.inject({
       method: 'POST',
       url: `/orders/${orderId}/payments`,
+      headers: authHeaders,
       payload: {
         id: paymentId,
         methodType: 'cash',
@@ -211,7 +237,11 @@ describe('CHAOS: cloud-api unreachable / WAN partition simulation', () => {
 
     // The local order is still fully usable/readable via the Gateway's own local-read route,
     // completely independent of whether cloud-api ever comes back.
-    const localReadRes = await app.inject({ method: 'GET', url: `/orders/${orderId}/local` });
+    const localReadRes = await app.inject({
+      method: 'GET',
+      url: `/orders/${orderId}/local`,
+      headers: authHeaders,
+    });
     expect(localReadRes.statusCode).toBe(200);
     expect(localReadRes.json().synced).toBe(false);
   });
@@ -221,12 +251,14 @@ describe('CHAOS: cloud-api unreachable / WAN partition simulation', () => {
     await app.inject({
       method: 'POST',
       url: '/orders',
-      payload: { id: orderId, tenantId: 'tenant-chaos-1', locationId: 'loc-chaos-1' },
+      headers: authHeaders,
+      payload: { id: orderId, tenantId: TENANT_ID, locationId: LOCATION_ID },
     });
 
     const res = await app.inject({
       method: 'POST',
       url: `/orders/${orderId}/payments`,
+      headers: authHeaders,
       payload: { methodType: 'card', amountMinor: 1000 },
     });
 

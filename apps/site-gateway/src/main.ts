@@ -14,6 +14,8 @@ import { InboxProcessor } from './components/inbox-processor.js';
 import { EntitlementCacheService } from './components/entitlement-cache.js';
 import { HardLockManager } from './components/hard-lock.js';
 import { DevicePairingService } from './components/device-pairing.js';
+import { DeviceAuthService, registerDeviceAuth } from './core/device-auth.js';
+import { PairingAttemptLimiter } from './core/pairing-rate-limit.js';
 import { ModuleAccessResolver } from './components/module-access-resolver.js';
 import { PrintQueueService } from './components/print/print-queue.service.js';
 import { registerPrintRoutes } from './components/print/print-routes.js';
@@ -62,6 +64,14 @@ async function bootstrap() {
 
   const gateway = createGateway(config, logger);
 
+  // INBOUND device authentication -- default-deny, registered FIRST so an unauthenticated
+  // request never reaches the hard-lock evaluation, a route handler, or the database.
+  // See core/device-auth.ts for the exemption list and the no-transitional-mode decision, and
+  // docs/architecture/deployment-topology.md §5.1 ("LAN nije trusted") for the requirement.
+  const deviceAuth = new DeviceAuthService(db, logger);
+  const pairingLimiter = new PairingAttemptLimiter();
+  registerDeviceAuth(gateway, deviceAuth, logger, { adminToken: config.GATEWAY_ADMIN_TOKEN });
+
   // Hard-lock middleware (before business routes; health/pairing exempt inside)
   gateway.addHook('onRequest', async (request, reply) => {
     await hardLockManager.hardLockMiddleware(request as any, reply as any);
@@ -85,7 +95,8 @@ async function bootstrap() {
     entitlementCache,
     hardLockManager,
     devicePairing,
-    moduleAccess
+    moduleAccess,
+    { pairingLimiter }
   );
 
   registerPrintRoutes(gateway, printQueue, logger);

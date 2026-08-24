@@ -2,11 +2,26 @@ import Fastify from 'fastify';
 import type { FastifyError, FastifyInstance } from 'fastify';
 import type { Config } from '../config/index.js';
 
+/**
+ * Validator options shared by the real gateway and by route tests, so a schema behaves
+ * identically in both.
+ *
+ * `removeAdditional: false` overrides Fastify's default, which SILENTLY STRIPS properties not
+ * named in the schema. Stripping is safe but mute: a client that sends `tenant_id` instead of
+ * `tenantId`, or that tries to smuggle a field a handler used to trust, gets a 200 and no
+ * signal. Combined with `additionalProperties: false` on every body schema, an unexpected
+ * field is now a 400 -- the request is rejected before the handler, and before any write.
+ */
+export const GATEWAY_AJV_OPTIONS = {
+  removeAdditional: false,
+} as const;
+
 export function createGateway(config: Config, logger: any): FastifyInstance {
   const gateway = Fastify({
     logger: false, // We use our own logger
     genReqId: () => crypto.randomUUID(),
     requestIdHeader: 'x-request-id',
+    ajv: { customOptions: { ...GATEWAY_AJV_OPTIONS } },
   });
 
   // Add correlation ID middleware

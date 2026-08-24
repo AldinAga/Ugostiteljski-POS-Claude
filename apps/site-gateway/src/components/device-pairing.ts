@@ -2,6 +2,7 @@ import { randomBytes } from 'crypto';
 import type Database from 'better-sqlite3';
 import type { Config } from '../config/index.js';
 import type { Logger } from '../core/logger.js';
+import { generateDeviceCredential, sha256Hex } from '../core/device-auth.js';
 
 export interface DevicePairingCode {
   code: string;
@@ -14,6 +15,9 @@ export interface PairedDevice {
   id: string;
   siteId: string;
   name: string | null;
+  tenantId: string | null;
+  locationId: string | null;
+  status: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -21,7 +25,38 @@ export interface PairedDevice {
 export interface DevicePairingResult {
   success: boolean;
   device?: PairedDevice;
+  /**
+   * The plaintext device credential, returned EXACTLY ONCE, only on a successful redemption.
+   * Only its SHA-256 digest is persisted; it is never logged and cannot be re-read afterwards.
+   * The terminal must store it and send it as `X-Device-Credential` on every later request.
+   */
+  credential?: string;
   error?: string;
+}
+
+interface DeviceRow {
+  id: string;
+  site_id: string;
+  name: string | null;
+  tenant_id: string | null;
+  location_id: string | null;
+  status: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+/** Row -> API shape. `credential_hash` is deliberately never projected out of this module. */
+function toPairedDevice(row: DeviceRow): PairedDevice {
+  return {
+    id: row.id,
+    siteId: row.site_id,
+    name: row.name,
+    tenantId: row.tenant_id ?? null,
+    locationId: row.location_id ?? null,
+    status: row.status ?? 'active',
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
 }
 
 /**
@@ -96,12 +131,20 @@ export class DevicePairingService {
     const name =
       deviceName ?? pairingCode.name ?? `${pairingCode.deviceType}-${deviceId.slice(0, 6)}`;
 
+    // Mint the inbound credential HERE and nowhere else -- this is the only moment the
+    // plaintext exists. Only its digest is stored (see core/device-auth.ts). Before this
+    // change the gateway paired devices and then had nothing to authenticate them with, which
+    // is exactly why every inbound route was open.
+    const credential = generateDeviceCredential();
+    const tenantId = this.config.TENANT_ID ?? null;
+    const locationId = this.config.LOCATION_ID ?? null;
+
     this.db
       .prepare(
-        `INSERT INTO device (id, site_id, name, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?)`
+        `INSERT INTO device (id, site_id, name, credential_hash, tenant_id, location_id, status, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, 'active', ?, ?)`
       )
-      .run(deviceId, this.siteId, name, now, now);
+      .run(deviceId, this.siteId, name, sha256Hex(credential), tenantId, locationId, now, now);
 
     this.pendingCodes.delete(code);
     this.deletePersistedCode(code);
@@ -110,42 +153,53 @@ export class DevicePairingService {
       id: deviceId,
       siteId: this.siteId,
       name,
+      tenantId,
+      locationId,
+      status: 'active',
       createdAt: now,
       updatedAt: now,
     };
 
-    this.logger.info(
-      { deviceId, deviceType: pairingCode.deviceType },
-      'Device paired successfully'
-    );
-    return { success: true, device: pairedDevice };
+    // deviceId and deviceType only -- never the credential or its digest.
+    this.logger.info({ deviceId, deviceType: pairingCode.deviceType }, 'Device paired successfully');
+    if (!tenantId) {
+      this.logger.error(
+        { deviceId },
+        'Device paired while TENANT_ID is unset: it will NOT be able to authenticate. Set TENANT_ID on the gateway host and re-pair.'
+      );
+    }
+    return { success: true, device: pairedDevice, credential };
   }
 
   async getPairedDevices(): Promise<PairedDevice[]> {
     const rows = this.db
-      .prepare(`SELECT * FROM device WHERE site_id = ? ORDER BY created_at ASC`)
-      .all(this.siteId) as Array<{
-      id: string;
-      site_id: string;
-      name: string | null;
-      created_at: string;
-      updated_at: string;
-    }>;
+      .prepare(
+        `SELECT * FROM device WHERE site_id = ? AND (status IS NULL OR status != 'revoked')
+         ORDER BY created_at ASC`
+      )
+      .all(this.siteId) as DeviceRow[];
 
-    return rows.map((row) => ({
-      id: row.id,
-      siteId: row.site_id,
-      name: row.name,
-      createdAt: row.created_at,
-      updatedAt: row.updated_at,
-    }));
+    return rows.map(toPairedDevice);
   }
 
+  /**
+   * Revokes a device instead of DELETEing its row. A deleted row loses the audit trail of what
+   * was paired at this site, and (more importantly) the auth path must be able to distinguish
+   * "revoked" from "unknown" for logging while still returning the same uniform 401 on the wire.
+   * The credential digest is cleared as well, so the terminal's copy is dead immediately even
+   * if the row were ever un-revoked by hand.
+   */
   async removeDevice(deviceId: string): Promise<boolean> {
-    const result = this.db.prepare(`DELETE FROM device WHERE id = ?`).run(deviceId);
+    const result = this.db
+      .prepare(
+        `UPDATE device SET status = 'revoked', revoked_at = datetime('now'),
+           credential_hash = NULL, updated_at = datetime('now')
+         WHERE id = ? AND (status IS NULL OR status != 'revoked')`
+      )
+      .run(deviceId);
     const success = (result.changes ?? 0) > 0;
     if (success) {
-      this.logger.info({ deviceId }, 'Device removed');
+      this.logger.info({ deviceId }, 'Device revoked (unpaired)');
     }
     return success;
   }
@@ -153,7 +207,10 @@ export class DevicePairingService {
   async updateDevice(deviceId: string, name: string): Promise<PairedDevice | null> {
     const now = new Date().toISOString();
     const result = this.db
-      .prepare(`UPDATE device SET name = ?, updated_at = ? WHERE id = ?`)
+      .prepare(
+        `UPDATE device SET name = ?, updated_at = ?
+         WHERE id = ? AND (status IS NULL OR status != 'revoked')`
+      )
       .run(name, now, deviceId);
 
     if ((result.changes ?? 0) === 0) {
@@ -161,24 +218,12 @@ export class DevicePairingService {
     }
 
     const row = this.db.prepare(`SELECT * FROM device WHERE id = ?`).get(deviceId) as
-      | {
-          id: string;
-          site_id: string;
-          name: string | null;
-          created_at: string;
-          updated_at: string;
-        }
+      | DeviceRow
       | undefined;
 
     if (!row) return null;
 
-    return {
-      id: row.id,
-      siteId: row.site_id,
-      name: row.name,
-      createdAt: row.created_at,
-      updatedAt: row.updated_at,
-    };
+    return toPairedDevice(row);
   }
 
   getSiteId(): string {

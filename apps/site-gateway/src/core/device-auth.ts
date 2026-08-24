@@ -1,0 +1,333 @@
+/**
+ * INBOUND device authentication for the Site Gateway.
+ *
+ * WHY THIS EXISTS
+ * ---------------
+ * The Gateway is the box physically sitting in the restaurant, on the same LAN as guest
+ * Wi-Fi, bound to 0.0.0.0:3100. Until this module existed, EVERY route was reachable by
+ * anyone who knew the IP: mint a pairing code, unpair a terminal, rewrite gateway config,
+ * create orders and cash payments under any tenant id they typed into the body, issue fiscal
+ * invoices, and re-point a location's fiscal provider at 'mock' so the gateway printed fake
+ * MOCK- invoice numbers.
+ *
+ * docs/architecture/deployment-topology.md §5.1 states the requirement verbatim:
+ *   "LAN nije trusted" / "Gost na Wi-Fi mreži ne sme moći koristiti Gateway API samo zato što
+ *   zna IP adresu" / "POS/KDS moraju imati device/session authorization."
+ *
+ * MECHANISM (deliberately identical to cloud-api's SyncDeviceAuthGuard)
+ * --------------------------------------------------------------------
+ * `X-Device-ID` + `X-Device-Credential`. The credential is a high-entropy random secret minted
+ * exactly once at pairing-code redemption (DevicePairingService.verifyPairingCode) and stored
+ * only as a SHA-256 hex digest in `device.credential_hash`. Comparison is
+ * `crypto.timingSafeEqual` over the digests. Unknown device / revoked device / wrong credential
+ * all produce ONE uniform 401 so the endpoint is not a device-id enumeration oracle. The
+ * plaintext credential (and its digest) is never logged, on success or on failure.
+ *
+ * No parallel secret scheme is introduced -- this is the same credential shape the gateway
+ * itself already presents OUTBOUND to cloud-api (`config.DEVICE_CREDENTIAL`, used by
+ * HeartbeatWorker and OutboxWorker). The gap was only ever that the gateway issued credentials
+ * and then never checked them on the way in.
+ *
+ * DEFAULT-DENY
+ * ------------
+ * Enforcement is a single root `onRequest` hook, so a route is protected by DEFAULT and a new
+ * route added tomorrow is protected without anyone remembering to opt in. Exemption is an
+ * explicit, enumerated allowlist (see EXEMPT_ROUTES) -- the opposite of a per-route
+ * `preHandler`, which fails open on the route someone forgets.
+ *
+ * NO TRANSITIONAL / WARN-ONLY MODE
+ * --------------------------------
+ * Same call as cloud-api's /sync/events work, for a stronger reason. A time-boxed "log but
+ * allow" mode is a bypass in production for as long as the box lasts, on the least trusted
+ * network in the system. And there is no population of clients it could protect: no terminal
+ * has ever been issued a gateway credential, because the redeem route never minted one. Every
+ * deployed POS/KDS has to re-pair to obtain a credential regardless of what this hook does, and
+ * re-pairing is a ~60-second, fully offline operator action per terminal. A transitional mode
+ * would therefore buy nothing and cost the whole fix.
+ */
+
+import * as crypto from 'node:crypto';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import type Database from 'better-sqlite3';
+import type { Logger } from './logger.js';
+
+export const DEVICE_ID_HEADER = 'x-device-id';
+export const DEVICE_CREDENTIAL_HEADER = 'x-device-credential';
+/** Operator/bootstrap token for the pairing-mint route -- see registerDeviceAuth. */
+export const ADMIN_TOKEN_HEADER = 'x-gateway-admin-token';
+
+export interface AuthenticatedDevice {
+  id: string;
+  siteId: string;
+  name: string | null;
+  tenantId: string;
+  locationId: string | null;
+}
+
+declare module 'fastify' {
+  interface FastifyRequest {
+    /** Set by the device-auth hook. Undefined only on exempt routes. */
+    device?: AuthenticatedDevice;
+    /** Authenticated tenant. THE only tenant source for handlers -- never `body.tenantId`. */
+    tenantId?: string;
+    /** Authenticated device's location, when the gateway was configured with one. */
+    locationId?: string;
+    /** True when the request authenticated with the operator admin token, not a device. */
+    isGatewayAdmin?: boolean;
+  }
+}
+
+export function sha256Hex(value: string): string {
+  return crypto.createHash('sha256').update(value).digest('hex');
+}
+
+/** Mints the plaintext credential handed to a terminal exactly once, at pairing redemption. */
+export function generateDeviceCredential(): string {
+  return crypto.randomBytes(32).toString('hex');
+}
+
+/**
+ * Constant-time comparison of two hex digests. `crypto.timingSafeEqual` throws on unequal-length
+ * buffers rather than returning false, so length is checked first -- mirrors cloud-api's
+ * SyncDeviceAuthGuard.timingSafeEqualHex.
+ */
+export function timingSafeEqualHex(expectedHex: string, providedHex: string): boolean {
+  const expected = Buffer.from(expectedHex, 'utf8');
+  const provided = Buffer.from(providedHex, 'utf8');
+  if (expected.length !== provided.length) return false;
+  return crypto.timingSafeEqual(expected, provided);
+}
+
+interface DeviceRow {
+  id: string;
+  site_id: string;
+  name: string | null;
+  credential_hash: string | null;
+  tenant_id: string | null;
+  location_id: string | null;
+  status: string | null;
+}
+
+export type DeviceAuthFailure =
+  | 'MISSING_CREDENTIAL'
+  | 'INVALID_CREDENTIAL'
+  | 'DEVICE_NOT_PROVISIONED';
+
+export type DeviceAuthResult =
+  | { ok: true; device: AuthenticatedDevice }
+  | { ok: false; reason: DeviceAuthFailure };
+
+export class DeviceAuthService {
+  constructor(
+    private readonly db: Database.Database,
+    private readonly logger: Logger
+  ) {}
+
+  authenticate(deviceId: string | undefined, credential: string | undefined): DeviceAuthResult {
+    if (!deviceId || !credential) {
+      return { ok: false, reason: 'MISSING_CREDENTIAL' };
+    }
+
+    const row = this.db
+      .prepare(
+        `SELECT id, site_id, name, credential_hash, tenant_id, location_id, status
+           FROM device WHERE id = ?`
+      )
+      .get(deviceId) as DeviceRow | undefined;
+
+    // ONE uniform failure for unknown / revoked / never-issued-a-credential / wrong-credential.
+    // Anything more specific turns this into a device-id enumeration oracle.
+    if (!row || row.status === 'revoked' || !row.credential_hash) {
+      this.logger.warn(
+        { deviceId },
+        'Rejected gateway request for an unknown, revoked or un-provisioned device'
+      );
+      return { ok: false, reason: 'INVALID_CREDENTIAL' };
+    }
+
+    if (!timingSafeEqualHex(row.credential_hash, sha256Hex(credential))) {
+      this.logger.warn({ deviceId }, 'Rejected gateway request with an invalid device credential');
+      return { ok: false, reason: 'INVALID_CREDENTIAL' };
+    }
+
+    // A device with no tenant cannot scope a write, and every route past this point writes or
+    // reads tenant-scoped data. Reported distinctly ONLY in logs -- the wire response is the
+    // same 401 (this branch is reachable only with a VALID credential, so it leaks nothing to
+    // an attacker, but an operator needs to see it to fix TENANT_ID on the gateway host).
+    if (!row.tenant_id) {
+      this.logger.error(
+        { deviceId },
+        'Device authenticated but has no tenant_id (gateway paired without TENANT_ID configured); re-pair after setting TENANT_ID'
+      );
+      return { ok: false, reason: 'DEVICE_NOT_PROVISIONED' };
+    }
+
+    return {
+      ok: true,
+      device: {
+        id: row.id,
+        siteId: row.site_id,
+        name: row.name,
+        tenantId: row.tenant_id,
+        locationId: row.location_id,
+      },
+    };
+  }
+}
+
+/** `${METHOD} ${path}` pairs that bypass device auth, each with its own justification. */
+const EXEMPT_ROUTES = new Set<string>([
+  // Liveness/readiness/health probes: consumed by the Windows service wrapper and by ops
+  // monitoring, which have no pairing identity. They expose no tenant business data and
+  // perform no writes.
+  'GET /live',
+  'GET /ready',
+  'GET /health',
+  // Prometheus scrape. The scraper is infrastructure, not a paired terminal, so it cannot hold
+  // a device credential. The body is aggregate counters only (queue depths, status counts) --
+  // no order contents, no money amounts, no tenant identifiers. RESIDUAL RISK, accepted and
+  // recorded here: a guest on the LAN can read those counters. The mitigation is network-level
+  // (deployment-topology.md §5.2's separate operational LAN), not another secret in this app.
+  'GET /metrics',
+  // Pairing REDEEM is the one route that a not-yet-paired device must be able to call -- by
+  // definition it holds no credential yet. Its control is the one-time pairing code itself:
+  // 6 digits, 5-minute TTL, single-use, deleted on redemption. Because 6 digits is only ~1e6
+  // and would fall to a brute force in minutes on a LAN, this route is additionally rate
+  // limited (see PairingAttemptLimiter) -- the code alone is NOT sufficient protection.
+  'POST /api/pairing/verify',
+]);
+
+/**
+ * The pairing-code MINT route (`POST /api/pairing/generate`) is deliberately NOT exempt but
+ * also cannot require a device credential in the bootstrap case (the first terminal at a fresh
+ * site). It accepts EITHER an authenticated device OR the operator's `GATEWAY_ADMIN_TOKEN`
+ * (compared timing-safe). If neither is present the route is unusable -- which is the correct
+ * failure for a gateway whose operator never configured the token, and is loudly logged at
+ * startup rather than silently degrading to "anyone on the LAN may mint pairing codes".
+ */
+const ADMIN_TOKEN_ROUTES = new Set<string>(['POST /api/pairing/generate']);
+
+function readHeader(value: unknown): string | undefined {
+  const raw = Array.isArray(value) ? value[0] : value;
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
+function routeKey(request: FastifyRequest): string {
+  const path = (request.url ?? '').split('?')[0] ?? '';
+  // Normalise a single trailing slash so '/health/' cannot be used to dodge (or to falsely
+  // match) the allowlist.
+  const normalised = path.length > 1 && path.endsWith('/') ? path.slice(0, -1) : path;
+  return `${(request.method ?? 'GET').toUpperCase()} ${normalised}`;
+}
+
+export interface DeviceAuthHookOptions {
+  /** Raw operator token; when unset the admin-token path is unavailable (fail closed). */
+  adminToken?: string;
+}
+
+/**
+ * Installs the default-deny inbound auth hook. MUST be registered before the routes it
+ * protects (Fastify applies root hooks to routes in the same encapsulation context).
+ */
+export function registerDeviceAuth(
+  gateway: FastifyInstance,
+  auth: DeviceAuthService,
+  logger: Logger,
+  options: DeviceAuthHookOptions = {}
+): void {
+  const adminTokenDigest = options.adminToken ? sha256Hex(options.adminToken) : null;
+
+  gateway.addHook('onRequest', async (request: FastifyRequest, reply: FastifyReply) => {
+    // CORS preflight carries no credentials by design and is answered by @fastify/cors.
+    if ((request.method ?? '').toUpperCase() === 'OPTIONS') return;
+
+    const key = routeKey(request);
+    if (EXEMPT_ROUTES.has(key)) return;
+
+    if (ADMIN_TOKEN_ROUTES.has(key)) {
+      const presented = readHeader(request.headers[ADMIN_TOKEN_HEADER]);
+      if (presented && adminTokenDigest && timingSafeEqualHex(adminTokenDigest, sha256Hex(presented))) {
+        request.isGatewayAdmin = true;
+        return;
+      }
+      // Fall through: an already-paired terminal may also mint a code for the next one.
+    }
+
+    const result = auth.authenticate(
+      readHeader(request.headers[DEVICE_ID_HEADER]),
+      readHeader(request.headers[DEVICE_CREDENTIAL_HEADER])
+    );
+
+    if (!result.ok) {
+      // Uniform body for every failure reason, matching the uniform 401 in cloud-api.
+      return reply.status(401).send({
+        error: {
+          code: 'DEVICE_UNAUTHORIZED',
+          message: 'Valid X-Device-ID and X-Device-Credential headers are required',
+        },
+      });
+    }
+
+    request.device = result.device;
+    request.tenantId = result.device.tenantId;
+    request.locationId = result.device.locationId ?? undefined;
+  });
+
+  if (!adminTokenDigest) {
+    logger.warn(
+      'GATEWAY_ADMIN_TOKEN is not set: POST /api/pairing/generate can only be called by an ' +
+        'ALREADY-PAIRED device. A gateway with no paired devices cannot pair its first one until ' +
+        'the operator sets GATEWAY_ADMIN_TOKEN.'
+    );
+  }
+}
+
+/**
+ * Resolves the tenant a handler must write under. The authenticated device is the ONLY source.
+ * A body/query-supplied `tenantId` that DISAGREES is treated as an attack signal and rejected,
+ * not silently overridden -- same rule cloud-api's SyncDeviceAuthGuard applies to `x-tenant-id`.
+ *
+ * Returns `null` after having already sent the reply, so callers `if (!scope) return;`.
+ */
+export function resolveTenantScope(
+  request: FastifyRequest,
+  reply: FastifyReply,
+  claimed?: { tenantId?: string; locationId?: string }
+): { tenantId: string; locationId: string } | null {
+  const tenantId = request.tenantId;
+  if (!tenantId) {
+    // Unreachable through the hook; a defensive stop rather than an implicit '' tenant.
+    reply.status(401).send({
+      error: { code: 'DEVICE_UNAUTHORIZED', message: 'No authenticated device tenant' },
+    });
+    return null;
+  }
+
+  if (claimed?.tenantId && claimed.tenantId !== tenantId) {
+    request.log?.warn?.('Rejected request whose body tenantId disagrees with the authenticated device');
+    reply.status(403).send({
+      error: {
+        code: 'TENANT_MISMATCH',
+        message: 'tenantId does not match the authenticated device',
+      },
+    });
+    return null;
+  }
+
+  const deviceLocation = request.locationId;
+  if (deviceLocation && claimed?.locationId && claimed.locationId !== deviceLocation) {
+    reply.status(403).send({
+      error: {
+        code: 'LOCATION_MISMATCH',
+        message: 'locationId does not match the authenticated device',
+      },
+    });
+    return null;
+  }
+
+  // A gateway configured without LOCATION_ID has no location to bind to, so the caller's value
+  // is accepted in that case only -- it can never override a location the device HAS.
+  return { tenantId, locationId: deviceLocation ?? claimed?.locationId ?? '' };
+}

@@ -42,16 +42,34 @@ CREATE TABLE IF NOT EXISTS inbox (
 CREATE INDEX IF NOT EXISTS idx_inbox_processed ON inbox(processed_at);
 CREATE INDEX IF NOT EXISTS idx_inbox_received ON inbox(received_at);
 
--- Device identity (POS/KDS terminals paired to this gateway)
+-- Device identity (POS/KDS terminals paired to this gateway).
+--
+-- This table is the Gateway's INBOUND authentication authority (schema v11). Every device row
+-- carries the SHA-256 digest of the plaintext credential handed to the terminal exactly once at
+-- pairing-code redemption -- the same scheme cloud-api uses for `devices.credential_hash`
+-- (see apps/cloud-api/src/modules/sync/sync-device-auth.guard.ts). The plaintext is never
+-- stored and never logged.
+--
+-- `tenant_id` is the ONLY source of tenant identity for a request. Route handlers read it from
+-- the authenticated device row, never from the request body (see core/device-auth.ts) --
+-- docs/architecture/deployment-topology.md §5.1 "LAN nije trusted".
 CREATE TABLE IF NOT EXISTS device (
   id TEXT PRIMARY KEY,
   site_id TEXT NOT NULL,
   name TEXT,
+  -- SHA-256 hex digest of the plaintext credential. NULL only for rows paired before v11;
+  -- those cannot authenticate at all and must be re-paired (see migrate.ts v10 -> v11).
+  credential_hash TEXT,
+  tenant_id TEXT,
+  location_id TEXT,
+  status TEXT NOT NULL DEFAULT 'active', -- 'active' | 'revoked'
+  revoked_at TEXT,
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
 CREATE INDEX IF NOT EXISTS idx_device_site ON device(site_id);
+CREATE INDEX IF NOT EXISTS idx_device_status ON device(status);
 
 -- Local config storage
 CREATE TABLE IF NOT EXISTS local_config (
@@ -168,9 +186,13 @@ CREATE TABLE IF NOT EXISTS fiscal_profiles (
   business_name TEXT,
   tin TEXT,
   active INTEGER NOT NULL DEFAULT 1,
-  -- 'required' | 'optional' | 'disabled' -- Phase 5 spec §6/16/86/113/147-148. Default
-  -- 'optional' keeps existing dev behavior unchanged unless a location explicitly opts in.
-  fiscal_compliance_mode TEXT NOT NULL DEFAULT 'optional',
+  -- 'required' | 'optional' | 'disabled' -- Phase 5 spec §6/16/86/113/147-148.
+  -- FAIL-CLOSED DEFAULT (schema v11): an UNCONFIGURED location must block checkout on a
+  -- terminal fiscal failure, not complete the sale with no fiscal receipt. The previous
+  -- 'optional' default meant every location that never explicitly opted in silently sold
+  -- without fiscalizing -- a legal, not a cosmetic, defect. Opting down to
+  -- 'optional'/'disabled' is now an explicit, authenticated write.
+  fiscal_compliance_mode TEXT NOT NULL DEFAULT 'required',
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );

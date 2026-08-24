@@ -1,0 +1,961 @@
+import Fastify, { type FastifyInstance } from 'fastify';
+import Database from 'better-sqlite3';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { randomUUID } from 'node:crypto';
+import { runMigrations } from '../database/migrate.js';
+import {
+  DeviceAuthService,
+  registerDeviceAuth,
+  generateDeviceCredential,
+  sha256Hex,
+} from '../core/device-auth.js';
+import { PairingAttemptLimiter } from '../core/pairing-rate-limit.js';
+import { GATEWAY_AJV_OPTIONS } from '../core/gateway.js';
+import { registerApiRoutes } from './routes.js';
+import { registerHealthRoutes } from './health.js';
+import { registerMetricsRoutes } from './metrics-routes.js';
+import { MetricsService } from '../components/metrics.service.js';
+import { EntitlementCacheService } from '../components/entitlement-cache.js';
+import { HardLockManager } from '../components/hard-lock.js';
+import { DevicePairingService } from '../components/device-pairing.js';
+import { LocalOrderService } from '../components/orders/local-order.service.js';
+import { registerOrderRoutes } from '../components/orders/order-routes.js';
+import { FiscalizationService } from '../components/fiscal/fiscalization.service.js';
+import { registerFiscalRoutes } from '../components/fiscal/fiscal-routes.js';
+import { PrintQueueService } from '../components/print/print-queue.service.js';
+import { registerPrintRoutes } from '../components/print/print-routes.js';
+import type { Config } from '../config/index.js';
+
+/**
+ * Real-HTTP security tests for the Gateway's inbound auth layer (core/device-auth.ts) via
+ * `fastify.inject()` against the REAL route registrations, a REAL better-sqlite3 database and
+ * the REAL DevicePairingService -- the same style as chaos-wan-partition.test.ts.
+ *
+ * The properties under test are the ship-gate findings themselves:
+ *   1. an unauthenticated request to a protected route is rejected AND applies no effect
+ *   2. a wrong / revoked / unknown credential is rejected, uniformly
+ *   3. a valid credential succeeds
+ *   4. a body-supplied tenantId cannot override the authenticated device's tenant
+ *   5. a malformed body is rejected by the typebox schema before any handler runs
+ *   6. fiscal compliance is fail-closed by default
+ */
+
+const TENANT_A = 'tenant-a';
+const TENANT_B = 'tenant-b';
+const LOCATION_A = 'loc-a';
+const ADMIN_TOKEN = 'operator-bootstrap-token-abc123';
+
+function makeLogger() {
+  return { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} } as any;
+}
+
+function makeDb(): Database.Database {
+  const db = new Database(':memory:');
+  db.pragma('foreign_keys = ON');
+  runMigrations(db);
+  return db;
+}
+
+function makeConfig(overrides: Partial<Config> = {}): Config {
+  return {
+    PORT: 3100,
+    HOST: '127.0.0.1',
+    SITE_ID: 'site-test',
+    TENANT_ID: TENANT_A,
+    LOCATION_ID: LOCATION_A,
+    CLOUD_API_URL: 'http://127.0.0.1:65533',
+    dataDir: '.',
+    database: { filename: ':memory:', wal: false },
+    corsOrigins: [],
+    syncEndpointUrl: 'http://127.0.0.1:65533/sync/events',
+    snapshotDir: '.',
+    ...overrides,
+  } as unknown as Config;
+}
+
+interface Harness {
+  db: Database.Database;
+  app: FastifyInstance;
+  pairing: DevicePairingService;
+  fiscal: FiscalizationService;
+  printQueue: PrintQueueService;
+  limiter: PairingAttemptLimiter;
+}
+
+async function buildHarness(options: { config?: Partial<Config> } = {}): Promise<Harness> {
+  const db = makeDb();
+  const logger = makeLogger();
+  const config = makeConfig(options.config);
+
+  const entitlementCache = new EntitlementCacheService(config, db, logger);
+  const hardLock = new HardLockManager(config, entitlementCache, logger);
+  const pairing = new DevicePairingService(config, db, logger);
+  const printQueue = new PrintQueueService(db, logger);
+  const fiscal = new FiscalizationService(db, logger);
+  const localOrders = new LocalOrderService(db, logger);
+  const limiter = new PairingAttemptLimiter();
+
+  // Same validator configuration as the real gateway (core/gateway.ts) so schema behaviour
+  // here is not a more forgiving dialect than production's.
+  const app = Fastify({ ajv: { customOptions: { ...GATEWAY_AJV_OPTIONS } } });
+  // Order matters and mirrors main.ts: auth hook first, then every route.
+  registerDeviceAuth(app, new DeviceAuthService(db, logger), logger, { adminToken: ADMIN_TOKEN });
+  registerHealthRoutes(app, config, hardLock, pairing);
+  registerApiRoutes(app, db, logger, entitlementCache, hardLock, pairing, undefined, {
+    pairingLimiter: limiter,
+  });
+  registerOrderRoutes(app, localOrders, logger);
+  registerFiscalRoutes(app, fiscal, logger);
+  registerPrintRoutes(app, printQueue, logger);
+  registerMetricsRoutes(app, new MetricsService(db));
+  await app.ready();
+
+  return { db, app, pairing, fiscal, printQueue, limiter };
+}
+
+/** Inserts a paired device exactly as DevicePairingService.verifyPairingCode does. */
+function pairDevice(
+  db: Database.Database,
+  opts: { id: string; tenantId: string | null; locationId?: string | null; status?: string }
+): { id: string; credential: string; headers: Record<string, string> } {
+  const credential = generateDeviceCredential();
+  db.prepare(
+    `INSERT INTO device (id, site_id, name, credential_hash, tenant_id, location_id, status)
+     VALUES (?, 'site-test', ?, ?, ?, ?, ?)`
+  ).run(
+    opts.id,
+    opts.id,
+    sha256Hex(credential),
+    opts.tenantId,
+    opts.locationId ?? null,
+    opts.status ?? 'active'
+  );
+  return {
+    id: opts.id,
+    credential,
+    headers: { 'x-device-id': opts.id, 'x-device-credential': credential },
+  };
+}
+
+/**
+ * Every protected route, with a body that WOULD succeed if it ever reached a handler. Used to
+ * prove both "rejected" and "no effect": each entry names the table an effect would land in.
+ */
+const PROTECTED_ROUTES: Array<{
+  method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+  url: string;
+  payload?: unknown;
+  /** Table that must stay unchanged when the request is rejected. */
+  effectTable?: string;
+}> = [
+  { method: 'GET', url: '/build-info' },
+  { method: 'GET', url: '/hard-lock/status' },
+  { method: 'POST', url: '/hard-lock/refresh' },
+  { method: 'GET', url: '/api/device' },
+  {
+    method: 'POST',
+    url: '/api/device',
+    payload: { id: 'attacker-device', siteId: 'attacker-site' },
+    effectTable: 'device',
+  },
+  { method: 'GET', url: '/api/config/anything' },
+  {
+    method: 'PUT',
+    url: '/api/config/pos_theme',
+    payload: { value: { pwned: true } },
+    effectTable: 'local_config',
+  },
+  { method: 'GET', url: '/api/outbox/status' },
+  { method: 'GET', url: '/api/inbox/status' },
+  { method: 'GET', url: '/api/entitlement/status' },
+  { method: 'POST', url: '/api/entitlement/refresh' },
+  { method: 'GET', url: '/api/entitlement/module/orders' },
+  { method: 'GET', url: '/api/entitlement/feature/split_bill' },
+  { method: 'GET', url: '/api/hard-lock/status' },
+  { method: 'POST', url: '/api/hard-lock/refresh' },
+  { method: 'POST', url: '/api/pairing/generate', payload: { deviceType: 'pos' } },
+  { method: 'GET', url: '/api/pairing/devices' },
+  { method: 'DELETE', url: '/api/pairing/devices/dev-victim', effectTable: 'device' },
+  { method: 'PATCH', url: '/api/pairing/devices/dev-victim', payload: { name: 'pwned' } },
+  {
+    method: 'POST',
+    url: '/orders',
+    payload: { tenantId: TENANT_B, locationId: LOCATION_A },
+    effectTable: 'local_orders',
+  },
+  { method: 'GET', url: '/orders/some-order/local' },
+  {
+    method: 'POST',
+    url: '/orders/some-order/items',
+    payload: { productName: 'Espresso', quantity: 1, unitPriceMinor: 100 },
+    effectTable: 'local_order_items',
+  },
+  { method: 'POST', url: '/orders/some-order/send-to-kitchen', payload: {} },
+  {
+    method: 'POST',
+    url: '/orders/some-order/payments',
+    payload: { methodType: 'cash', amountMinor: 500 },
+    effectTable: 'local_payments',
+  },
+  {
+    method: 'POST',
+    url: '/fiscal/invoices',
+    payload: {
+      orderId: 'order-x',
+      totalAmountMinor: 1000,
+      items: [
+        { name: 'Espresso', taxLabel: 'A', totalAmountMinor: 1000, unitPriceMinor: 1000, quantity: 1 },
+      ],
+      payments: [{ amountMinor: 1000, paymentType: 'Cash' }],
+    },
+    effectTable: 'fiscal_documents',
+  },
+  { method: 'GET', url: '/fiscal/invoices/doc-x' },
+  { method: 'GET', url: '/fiscal/profiles' },
+  {
+    method: 'POST',
+    url: '/fiscal/profiles',
+    payload: { id: 'profile-x', provider: 'mock', fiscalComplianceMode: 'disabled' },
+    effectTable: 'fiscal_profiles',
+  },
+  {
+    method: 'POST',
+    url: '/print/jobs',
+    payload: {
+      documentType: 'internal_receipt',
+      documentId: 'doc-1',
+      printerId: 'printer-1',
+      payload: 'AAAA',
+    },
+    effectTable: 'print_jobs',
+  },
+  { method: 'GET', url: '/print/jobs/job-x' },
+  { method: 'POST', url: '/print/jobs/job-x/reprint', payload: {} },
+  { method: 'POST', url: '/print/reprint', payload: { jobId: 'job-x' } },
+  { method: 'GET', url: '/printers' },
+  {
+    method: 'POST',
+    url: '/printers',
+    payload: {
+      name: 'Attacker printer',
+      connectionType: 'network',
+      connectionTarget: '10.0.0.99:9100',
+    },
+    effectTable: 'printers',
+  },
+  { method: 'GET', url: '/ws' },
+];
+
+function countRows(db: Database.Database, table: string): number {
+  return (db.prepare(`SELECT COUNT(*) AS c FROM ${table}`).get() as { c: number }).c;
+}
+
+describe('inbound device auth (default-deny)', () => {
+  let h: Harness;
+
+  beforeEach(async () => {
+    h = await buildHarness();
+  });
+
+  afterEach(async () => {
+    await h.app.close();
+    h.db.close();
+  });
+
+  it.each(PROTECTED_ROUTES)(
+    'rejects unauthenticated $method $url with 401',
+    async ({ method, url, payload }) => {
+      const res = await h.app.inject({ method, url, payload: payload as any });
+
+      expect(res.statusCode).toBe(401);
+      expect(res.json().error.code).toBe('DEVICE_UNAUTHORIZED');
+    }
+  );
+
+  it('applies NO database effect for any rejected unauthenticated write', async () => {
+    // A pre-existing device row so DELETE/PATCH /api/pairing/devices/:id have a real target
+    // to (fail to) destroy.
+    pairDevice(h.db, { id: 'dev-victim', tenantId: TENANT_A, locationId: LOCATION_A });
+
+    const tables = [
+      'device',
+      'local_config',
+      'local_orders',
+      'local_order_items',
+      'local_payments',
+      'fiscal_documents',
+      'fiscal_profiles',
+      'print_jobs',
+      'printers',
+      'outbox',
+    ];
+    const before = Object.fromEntries(tables.map((t) => [t, countRows(h.db, t)]));
+
+    for (const route of PROTECTED_ROUTES) {
+      await h.app.inject({ method: route.method, url: route.url, payload: route.payload as any });
+    }
+
+    for (const table of tables) {
+      expect(`${table}=${countRows(h.db, table)}`).toBe(`${table}=${before[table]}`);
+    }
+    // The victim device is untouched -- not revoked, not renamed.
+    const victim = h.db.prepare('SELECT status, name FROM device WHERE id = ?').get('dev-victim');
+    expect(victim).toEqual({ status: 'active', name: 'dev-victim' });
+  });
+
+  it('rejects an unknown device id, a wrong credential and a revoked device identically', async () => {
+    const good = pairDevice(h.db, { id: 'dev-pos-1', tenantId: TENANT_A, locationId: LOCATION_A });
+    const revoked = pairDevice(h.db, {
+      id: 'dev-old',
+      tenantId: TENANT_A,
+      locationId: LOCATION_A,
+      status: 'revoked',
+    });
+
+    const responses = await Promise.all([
+      // unknown device id
+      h.app.inject({
+        method: 'GET',
+        url: '/api/pairing/devices',
+        headers: { 'x-device-id': 'dev-does-not-exist', 'x-device-credential': good.credential },
+      }),
+      // real device, wrong credential
+      h.app.inject({
+        method: 'GET',
+        url: '/api/pairing/devices',
+        headers: { 'x-device-id': good.id, 'x-device-credential': generateDeviceCredential() },
+      }),
+      // revoked device, correct credential
+      h.app.inject({ method: 'GET', url: '/api/pairing/devices', headers: revoked.headers }),
+      // missing headers entirely
+      h.app.inject({ method: 'GET', url: '/api/pairing/devices' }),
+    ]);
+
+    for (const res of responses) {
+      expect(res.statusCode).toBe(401);
+    }
+    // Uniform body -- no enumeration oracle distinguishing "no such device" from "bad secret".
+    const bodies = new Set(responses.map((r) => r.body));
+    expect(bodies.size).toBe(1);
+  });
+
+  it('rejects a device whose credential is a prefix of the real one (no truncation match)', async () => {
+    const good = pairDevice(h.db, { id: 'dev-pos-1', tenantId: TENANT_A, locationId: LOCATION_A });
+
+    const res = await h.app.inject({
+      method: 'GET',
+      url: '/api/pairing/devices',
+      headers: { 'x-device-id': good.id, 'x-device-credential': good.credential.slice(0, 16) },
+    });
+
+    expect(res.statusCode).toBe(401);
+  });
+
+  it('accepts a valid credential', async () => {
+    const good = pairDevice(h.db, { id: 'dev-pos-1', tenantId: TENANT_A, locationId: LOCATION_A });
+
+    const res = await h.app.inject({
+      method: 'GET',
+      url: '/api/pairing/devices',
+      headers: good.headers,
+    });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json().devices).toHaveLength(1);
+  });
+
+  it('rejects a valid credential whose device has no tenant (gateway paired without TENANT_ID)', async () => {
+    const orphan = pairDevice(h.db, { id: 'dev-no-tenant', tenantId: null });
+
+    const res = await h.app.inject({
+      method: 'GET',
+      url: '/api/pairing/devices',
+      headers: orphan.headers,
+    });
+
+    expect(res.statusCode).toBe(401);
+  });
+
+  it('leaves /live, /ready, /health and /metrics reachable without a credential', async () => {
+    for (const url of ['/live', '/ready', '/health', '/metrics']) {
+      const res = await h.app.inject({ method: 'GET', url });
+      expect(`${url}=${res.statusCode}`).toBe(`${url}=200`);
+    }
+  });
+
+  it('never echoes the credential or its digest back on a failure', async () => {
+    const good = pairDevice(h.db, { id: 'dev-pos-1', tenantId: TENANT_A, locationId: LOCATION_A });
+
+    const res = await h.app.inject({
+      method: 'GET',
+      url: '/api/pairing/devices',
+      headers: { 'x-device-id': good.id, 'x-device-credential': 'wrong-secret-value' },
+    });
+
+    expect(res.body).not.toContain('wrong-secret-value');
+    expect(res.body).not.toContain(sha256Hex(good.credential));
+  });
+});
+
+describe('pairing bootstrap', () => {
+  let h: Harness;
+
+  beforeEach(async () => {
+    h = await buildHarness();
+  });
+
+  afterEach(async () => {
+    await h.app.close();
+    h.db.close();
+  });
+
+  it('mints a pairing code for the operator admin token (bootstrap: no device paired yet)', async () => {
+    const res = await h.app.inject({
+      method: 'POST',
+      url: '/api/pairing/generate',
+      headers: { 'x-gateway-admin-token': ADMIN_TOKEN },
+      payload: { deviceType: 'pos' },
+    });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json().code).toMatch(/^[0-9]{6}$/);
+  });
+
+  it('rejects a wrong admin token', async () => {
+    const res = await h.app.inject({
+      method: 'POST',
+      url: '/api/pairing/generate',
+      headers: { 'x-gateway-admin-token': 'not-the-token' },
+      payload: { deviceType: 'pos' },
+    });
+
+    expect(res.statusCode).toBe(401);
+  });
+
+  it('mints a pairing code for an already-paired device (no admin token needed)', async () => {
+    const good = pairDevice(h.db, { id: 'dev-pos-1', tenantId: TENANT_A, locationId: LOCATION_A });
+
+    const res = await h.app.inject({
+      method: 'POST',
+      url: '/api/pairing/generate',
+      headers: good.headers,
+      payload: { deviceType: 'kds' },
+    });
+
+    expect(res.statusCode).toBe(200);
+  });
+
+  it('redeems a code without a credential and returns the new credential exactly once', async () => {
+    const generated = await h.app.inject({
+      method: 'POST',
+      url: '/api/pairing/generate',
+      headers: { 'x-gateway-admin-token': ADMIN_TOKEN },
+      payload: { deviceType: 'pos' },
+    });
+    const code = generated.json().code as string;
+
+    // Redemption is the ONE exempt write route: a not-yet-paired terminal has no credential.
+    const redeemed = await h.app.inject({
+      method: 'POST',
+      url: '/api/pairing/verify',
+      payload: { code, name: 'POS 1' },
+    });
+
+    expect(redeemed.statusCode).toBe(200);
+    const credential = redeemed.json().credential as string;
+    expect(credential).toMatch(/^[0-9a-f]{64}$/);
+    // Only the digest is stored -- the plaintext exists nowhere in the database.
+    const row = h.db
+      .prepare('SELECT credential_hash, tenant_id, status FROM device WHERE id = ?')
+      .get(redeemed.json().device.id) as any;
+    expect(row.credential_hash).toBe(sha256Hex(credential));
+    expect(row.credential_hash).not.toBe(credential);
+    expect(row.tenant_id).toBe(TENANT_A);
+    expect(row.status).toBe('active');
+
+    // And it actually authenticates.
+    const authed = await h.app.inject({
+      method: 'GET',
+      url: '/api/pairing/devices',
+      headers: {
+        'x-device-id': redeemed.json().device.id,
+        'x-device-credential': credential,
+      },
+    });
+    expect(authed.statusCode).toBe(200);
+
+    // The code is single-use: replaying it does not mint a second credential.
+    const replay = await h.app.inject({
+      method: 'POST',
+      url: '/api/pairing/verify',
+      payload: { code },
+    });
+    expect(replay.statusCode).toBe(400);
+  });
+
+  it('rate limits brute-forced pairing codes (6 digits is otherwise enumerable in its own TTL)', async () => {
+    let sawRateLimit = false;
+    for (let i = 0; i < 15; i += 1) {
+      const res = await h.app.inject({
+        method: 'POST',
+        url: '/api/pairing/verify',
+        payload: { code: String(i).padStart(6, '0') },
+      });
+      if (res.statusCode === 429) {
+        sawRateLimit = true;
+        expect(res.headers['retry-after']).toBeTruthy();
+        break;
+      }
+      expect(res.statusCode).toBe(400);
+    }
+    expect(sawRateLimit).toBe(true);
+  });
+
+  it('revokes a device on unpair, and the revoked credential stops working immediately', async () => {
+    const admin = pairDevice(h.db, { id: 'dev-admin', tenantId: TENANT_A, locationId: LOCATION_A });
+    const target = pairDevice(h.db, { id: 'dev-kds', tenantId: TENANT_A, locationId: LOCATION_A });
+
+    const beforeRevoke = await h.app.inject({
+      method: 'GET',
+      url: '/api/pairing/devices',
+      headers: target.headers,
+    });
+    expect(beforeRevoke.statusCode).toBe(200);
+
+    const removed = await h.app.inject({
+      method: 'DELETE',
+      url: `/api/pairing/devices/${target.id}`,
+      headers: admin.headers,
+    });
+    expect(removed.statusCode).toBe(200);
+
+    const afterRevoke = await h.app.inject({
+      method: 'GET',
+      url: '/api/pairing/devices',
+      headers: target.headers,
+    });
+    expect(afterRevoke.statusCode).toBe(401);
+  });
+});
+
+describe('tenant scoping', () => {
+  let h: Harness;
+  let deviceA: ReturnType<typeof pairDevice>;
+
+  beforeEach(async () => {
+    h = await buildHarness();
+    deviceA = pairDevice(h.db, { id: 'dev-a', tenantId: TENANT_A, locationId: LOCATION_A });
+  });
+
+  afterEach(async () => {
+    await h.app.close();
+    h.db.close();
+  });
+
+  it('rejects a body tenantId that disagrees with the authenticated device (403, no write)', async () => {
+    const res = await h.app.inject({
+      method: 'POST',
+      url: '/orders',
+      headers: deviceA.headers,
+      payload: { tenantId: TENANT_B, locationId: LOCATION_A },
+    });
+
+    expect(res.statusCode).toBe(403);
+    expect(res.json().error.code).toBe('TENANT_MISMATCH');
+    expect(countRows(h.db, 'local_orders')).toBe(0);
+  });
+
+  it('writes the AUTHENTICATED tenant, not the body one, when the body omits tenantId', async () => {
+    const orderId = randomUUID();
+    const res = await h.app.inject({
+      method: 'POST',
+      url: '/orders',
+      headers: deviceA.headers,
+      payload: { id: orderId, locationId: LOCATION_A },
+    });
+
+    expect(res.statusCode).toBe(201);
+    const row = h.db.prepare('SELECT tenant_id, location_id FROM local_orders WHERE id = ?').get(orderId);
+    expect(row).toEqual({ tenant_id: TENANT_A, location_id: LOCATION_A });
+  });
+
+  it('rejects a body locationId that disagrees with the authenticated device', async () => {
+    const res = await h.app.inject({
+      method: 'POST',
+      url: '/orders',
+      headers: deviceA.headers,
+      payload: { locationId: 'loc-somewhere-else' },
+    });
+
+    expect(res.statusCode).toBe(403);
+    expect(res.json().error.code).toBe('LOCATION_MISMATCH');
+  });
+
+  it('scopes GET /orders/:id/local to the authenticated tenant (cross-tenant reads 404)', async () => {
+    const orderId = randomUUID();
+    await h.app.inject({
+      method: 'POST',
+      url: '/orders',
+      headers: deviceA.headers,
+      payload: { id: orderId, locationId: LOCATION_A },
+    });
+
+    const own = await h.app.inject({
+      method: 'GET',
+      url: `/orders/${orderId}/local`,
+      headers: deviceA.headers,
+    });
+    expect(own.statusCode).toBe(200);
+
+    const deviceB = pairDevice(h.db, { id: 'dev-b', tenantId: TENANT_B, locationId: LOCATION_A });
+    const foreign = await h.app.inject({
+      method: 'GET',
+      url: `/orders/${orderId}/local`,
+      headers: deviceB.headers,
+    });
+    // 404, not 403 -- the route must not confirm that another tenant's order exists.
+    expect(foreign.statusCode).toBe(404);
+  });
+
+  it('refuses cross-tenant writes to an existing order', async () => {
+    const orderId = randomUUID();
+    await h.app.inject({
+      method: 'POST',
+      url: '/orders',
+      headers: deviceA.headers,
+      payload: { id: orderId, locationId: LOCATION_A },
+    });
+
+    const deviceB = pairDevice(h.db, { id: 'dev-b', tenantId: TENANT_B, locationId: LOCATION_A });
+    const res = await h.app.inject({
+      method: 'POST',
+      url: `/orders/${orderId}/payments`,
+      headers: deviceB.headers,
+      payload: { methodType: 'cash', amountMinor: 5000 },
+    });
+
+    expect(res.statusCode).toBe(404);
+    expect(countRows(h.db, 'local_payments')).toBe(0);
+  });
+
+  it('scopes GET /fiscal/profiles to the authenticated tenant', async () => {
+    h.fiscal.upsertProfile({
+      id: 'profile-b',
+      tenant_id: TENANT_B,
+      location_id: LOCATION_A,
+      provider: 'mock',
+      base_url: null,
+      api_key_ref: null,
+      pfr_type: 'LPFR',
+      business_name: null,
+      tin: null,
+      active: 1,
+      fiscal_compliance_mode: 'disabled',
+    });
+
+    const res = await h.app.inject({
+      method: 'GET',
+      url: '/fiscal/profiles',
+      headers: deviceA.headers,
+    });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json().profiles).toEqual([]);
+  });
+});
+
+describe('request schema validation', () => {
+  let h: Harness;
+  let deviceA: ReturnType<typeof pairDevice>;
+
+  beforeEach(async () => {
+    h = await buildHarness();
+    deviceA = pairDevice(h.db, { id: 'dev-a', tenantId: TENANT_A, locationId: LOCATION_A });
+  });
+
+  afterEach(async () => {
+    await h.app.close();
+    h.db.close();
+  });
+
+  const MALFORMED: Array<{ name: string; method: 'POST' | 'PUT'; url: string; payload: unknown }> = [
+    {
+      name: 'order item with a non-integer quantity',
+      method: 'POST',
+      url: '/orders/x/items',
+      payload: { productName: 'Espresso', quantity: 1.5, unitPriceMinor: 100 },
+    },
+    {
+      name: 'order item with a negative price',
+      method: 'POST',
+      url: '/orders/x/items',
+      payload: { productName: 'Espresso', quantity: 1, unitPriceMinor: -100 },
+    },
+    {
+      name: 'order item missing productName',
+      method: 'POST',
+      url: '/orders/x/items',
+      payload: { quantity: 1, unitPriceMinor: 100 },
+    },
+    {
+      name: 'payment with a zero amount',
+      method: 'POST',
+      url: '/orders/x/payments',
+      payload: { methodType: 'cash', amountMinor: 0 },
+    },
+    {
+      name: 'payment with a non-numeric amount',
+      method: 'POST',
+      url: '/orders/x/payments',
+      payload: { methodType: 'cash', amountMinor: 'a lot' },
+    },
+    {
+      name: 'fiscal invoice with an empty items array',
+      method: 'POST',
+      url: '/fiscal/invoices',
+      payload: { orderId: 'o1', totalAmountMinor: 100, items: [], payments: [] },
+    },
+    {
+      name: 'fiscal invoice with an unknown paymentType',
+      method: 'POST',
+      url: '/fiscal/invoices',
+      payload: {
+        orderId: 'o1',
+        totalAmountMinor: 100,
+        items: [
+          { name: 'x', taxLabel: 'A', totalAmountMinor: 100, unitPriceMinor: 100, quantity: 1 },
+        ],
+        payments: [{ amountMinor: 100, paymentType: 'Crypto' }],
+      },
+    },
+    {
+      name: 'fiscal profile with an unknown compliance mode',
+      method: 'POST',
+      url: '/fiscal/profiles',
+      payload: { id: 'p1', fiscalComplianceMode: 'whenever' },
+    },
+    {
+      name: 'fiscal profile with an unknown provider',
+      method: 'POST',
+      url: '/fiscal/profiles',
+      payload: { id: 'p1', provider: 'evil' },
+    },
+    {
+      name: 'printer with an unknown connectionType',
+      method: 'POST',
+      url: '/printers',
+      payload: { name: 'p', connectionType: 'bluetooth', connectionTarget: 'x' },
+    },
+    {
+      name: 'printer with an unsupported paperWidth',
+      method: 'POST',
+      url: '/printers',
+      payload: { name: 'p', connectionType: 'network', connectionTarget: 'x', paperWidth: 999 },
+    },
+    {
+      name: 'print job missing the payload',
+      method: 'POST',
+      url: '/print/jobs',
+      payload: { documentType: 'r', documentId: 'd', printerId: 'p' },
+    },
+    {
+      name: 'pairing generate with an unknown deviceType',
+      method: 'POST',
+      url: '/api/pairing/generate',
+      payload: { deviceType: 'fridge' },
+    },
+    {
+      name: 'device registration with an unexpected extra field',
+      method: 'POST',
+      url: '/api/device',
+      payload: { id: 'd1', siteId: 's1', credentialHash: 'smuggled' },
+    },
+    {
+      name: 'config write with an unexpected extra field',
+      method: 'PUT',
+      url: '/api/config/k',
+      payload: { value: 1, extra: true },
+    },
+  ];
+
+  it.each(MALFORMED)('rejects $name with 400 before the handler', async ({ method, url, payload }) => {
+    const res = await h.app.inject({ method, url, headers: deviceA.headers, payload: payload as any });
+
+    expect(res.statusCode).toBe(400);
+  });
+
+  it('applies no database effect for any malformed request', async () => {
+    const tables = ['device', 'local_config', 'local_order_items', 'local_payments', 'fiscal_documents', 'fiscal_profiles', 'print_jobs', 'printers'];
+    const before = Object.fromEntries(tables.map((t) => [t, countRows(h.db, t)]));
+
+    for (const m of MALFORMED) {
+      await h.app.inject({
+        method: m.method,
+        url: m.url,
+        headers: deviceA.headers,
+        payload: m.payload as any,
+      });
+    }
+
+    for (const table of tables) {
+      expect(`${table}=${countRows(h.db, table)}`).toBe(`${table}=${before[table]}`);
+    }
+  });
+
+  it('rejects a malformed pairing code shape before touching the pairing service', async () => {
+    const res = await h.app.inject({
+      method: 'POST',
+      url: '/api/pairing/verify',
+      payload: { code: 'not-a-code' },
+    });
+
+    expect(res.statusCode).toBe(400);
+  });
+});
+
+describe('fiscal compliance fails closed', () => {
+  let h: Harness;
+  let deviceA: ReturnType<typeof pairDevice>;
+
+  beforeEach(async () => {
+    h = await buildHarness();
+    deviceA = pairDevice(h.db, { id: 'dev-a', tenantId: TENANT_A, locationId: LOCATION_A });
+  });
+
+  afterEach(async () => {
+    await h.app.close();
+    h.db.close();
+  });
+
+  it("reports 'required' for a location with no fiscal profile at all", async () => {
+    const res = await h.app.inject({
+      method: 'GET',
+      url: '/fiscal/profiles',
+      headers: deviceA.headers,
+    });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json().profiles).toEqual([]);
+    expect(res.json().effectiveComplianceMode).toBe('required');
+  });
+
+  it("stores 'required' when a profile is registered without naming a mode", async () => {
+    const res = await h.app.inject({
+      method: 'POST',
+      url: '/fiscal/profiles',
+      headers: deviceA.headers,
+      payload: { id: 'profile-a', provider: 'mock' },
+    });
+
+    expect(res.statusCode).toBe(201);
+    expect(res.json().profile.fiscal_compliance_mode).toBe('required');
+
+    const listed = await h.app.inject({
+      method: 'GET',
+      url: '/fiscal/profiles',
+      headers: deviceA.headers,
+    });
+    expect(listed.json().effectiveComplianceMode).toBe('required');
+  });
+
+  it('still allows an explicit, authenticated opt-down', async () => {
+    const res = await h.app.inject({
+      method: 'POST',
+      url: '/fiscal/profiles',
+      headers: deviceA.headers,
+      payload: { id: 'profile-a', provider: 'mock', fiscalComplianceMode: 'optional' },
+    });
+
+    expect(res.statusCode).toBe(201);
+    expect(res.json().profile.fiscal_compliance_mode).toBe('optional');
+  });
+
+  it('writes the profile under the authenticated tenant, never the body one', async () => {
+    const res = await h.app.inject({
+      method: 'POST',
+      url: '/fiscal/profiles',
+      headers: deviceA.headers,
+      payload: { id: 'profile-a', provider: 'mock', tenantId: TENANT_B },
+    });
+
+    expect(res.statusCode).toBe(403);
+    expect(countRows(h.db, 'fiscal_profiles')).toBe(0);
+  });
+
+  it("defaults a fresh database's column to 'required'", () => {
+    h.db.prepare(
+      `INSERT INTO fiscal_profiles (id, tenant_id, location_id, provider) VALUES (?, ?, ?, 'mock')`
+    ).run('p-default', TENANT_A, LOCATION_A);
+
+    const row = h.db
+      .prepare('SELECT fiscal_compliance_mode FROM fiscal_profiles WHERE id = ?')
+      .get('p-default') as any;
+    expect(row.fiscal_compliance_mode).toBe('required');
+  });
+});
+
+describe('v10 -> v11 migration', () => {
+  it("rewrites pre-existing 'optional' profiles to 'required' and leaves 'disabled' alone", () => {
+    const db = new Database(':memory:');
+    // A v10-shaped fiscal_profiles table with the OLD default.
+    db.exec(`
+      CREATE TABLE schema_version (version INTEGER PRIMARY KEY, applied_at TEXT);
+      CREATE TABLE fiscal_profiles (
+        id TEXT PRIMARY KEY,
+        tenant_id TEXT NOT NULL DEFAULT '',
+        location_id TEXT NOT NULL DEFAULT '',
+        provider TEXT NOT NULL DEFAULT 'mock',
+        base_url TEXT,
+        api_key_ref TEXT,
+        pfr_type TEXT NOT NULL DEFAULT 'LPFR',
+        business_name TEXT,
+        tin TEXT,
+        active INTEGER NOT NULL DEFAULT 1,
+        fiscal_compliance_mode TEXT NOT NULL DEFAULT 'optional',
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+      CREATE TABLE device (
+        id TEXT PRIMARY KEY,
+        site_id TEXT NOT NULL,
+        name TEXT,
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+      INSERT INTO schema_version (version) VALUES (10);
+      INSERT INTO fiscal_profiles (id, fiscal_compliance_mode) VALUES ('p-optional', 'optional');
+      INSERT INTO fiscal_profiles (id, fiscal_compliance_mode) VALUES ('p-disabled', 'disabled');
+      INSERT INTO fiscal_profiles (id, fiscal_compliance_mode) VALUES ('p-required', 'required');
+      INSERT INTO device (id, site_id, name) VALUES ('dev-legacy', 'site-1', 'Legacy POS');
+    `);
+
+    runMigrations(db);
+
+    const modes = Object.fromEntries(
+      (
+        db.prepare('SELECT id, fiscal_compliance_mode FROM fiscal_profiles').all() as Array<{
+          id: string;
+          fiscal_compliance_mode: string;
+        }>
+      ).map((r) => [r.id, r.fiscal_compliance_mode])
+    );
+    expect(modes).toEqual({
+      'p-optional': 'required',
+      'p-disabled': 'disabled',
+      'p-required': 'required',
+    });
+
+    // The legacy device survives the migration but CANNOT authenticate: no credential was
+    // ever issued to it, so there is nothing to grandfather. It must re-pair.
+    const legacy = db
+      .prepare('SELECT credential_hash, tenant_id, status FROM device WHERE id = ?')
+      .get('dev-legacy') as any;
+    expect(legacy.credential_hash).toBeNull();
+    expect(legacy.status).toBe('active');
+
+    const auth = new DeviceAuthService(db, makeLogger());
+    expect(auth.authenticate('dev-legacy', 'anything').ok).toBe(false);
+
+    db.close();
+  });
+});

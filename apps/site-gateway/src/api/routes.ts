@@ -1,11 +1,35 @@
 import type { FastifyInstance } from 'fastify';
 import type Database from 'better-sqlite3';
+import { Type } from '@sinclair/typebox';
 import type { Logger } from '../core/logger.js';
 import type { EntitlementCacheService } from '../components/entitlement-cache.js';
 import type { HardLockManager } from '../components/hard-lock.js';
 import type { DevicePairingService } from '../components/device-pairing.js';
 import type { ModuleAccessResolver } from '../components/module-access-resolver.js';
 import { getOutboxStatus } from '../components/outbox-status.js';
+import { PairingAttemptLimiter } from '../core/pairing-rate-limit.js';
+
+/**
+ * Every route below is protected by the default-deny device-auth hook (core/device-auth.ts),
+ * except `POST /api/pairing/verify` (a not-yet-paired device holds no credential; its control
+ * is the one-time code plus the rate limiter here) and `POST /api/pairing/generate` (device
+ * credential OR operator admin token).
+ *
+ * Every route that takes a body / params / query declares a typebox `schema`, so a malformed
+ * request is rejected by Fastify's validator BEFORE any handler -- and before any database
+ * write. `additionalProperties: false` on bodies is deliberate: an unknown field is far more
+ * likely to be an attempt to smuggle a field a handler once trusted (`tenantId`) than a
+ * forward-compatible client.
+ */
+
+const KeyParams = Type.Object(
+  { key: Type.String({ minLength: 1, maxLength: 128 }) },
+  { additionalProperties: false }
+);
+
+export interface ApiRouteDeps {
+  pairingLimiter?: PairingAttemptLimiter;
+}
 
 export function registerApiRoutes(
   gateway: FastifyInstance,
@@ -14,11 +38,14 @@ export function registerApiRoutes(
   entitlementCache: EntitlementCacheService,
   hardLockManager: HardLockManager,
   devicePairing: DevicePairingService,
-  moduleAccess?: ModuleAccessResolver
+  moduleAccess?: ModuleAccessResolver,
+  deps: ApiRouteDeps = {}
 ): void {
+  const pairingLimiter = deps.pairingLimiter ?? new PairingAttemptLimiter();
+
   // Device identity (legacy single-row helpers)
   gateway.get('/api/device', async (_request, reply) => {
-    const device = db.prepare('SELECT * FROM device LIMIT 1').get() as
+    const device = db.prepare('SELECT id, site_id, name, tenant_id, location_id, status, created_at, updated_at FROM device LIMIT 1').get() as
       Record<string, unknown> | undefined;
 
     if (!device) {
@@ -28,33 +55,44 @@ export function registerApiRoutes(
     return reply.send({ device });
   });
 
-  gateway.post('/api/device', async (request, reply) => {
-    const { id, siteId, name } = request.body as {
-      id?: string;
-      siteId?: string;
-      name?: string;
-    };
+  gateway.post(
+    '/api/device',
+    {
+      schema: {
+        body: Type.Object(
+          {
+            id: Type.String({ minLength: 1, maxLength: 128 }),
+            siteId: Type.String({ minLength: 1, maxLength: 128 }),
+            name: Type.Optional(Type.String({ maxLength: 200 })),
+          },
+          { additionalProperties: false }
+        ),
+      },
+    },
+    async (request, reply) => {
+      const { id, siteId, name } = request.body as {
+        id: string;
+        siteId: string;
+        name?: string;
+      };
 
-    if (!id || !siteId) {
-      return reply.status(400).send({ error: 'id and siteId are required' });
-    }
-
-    db.prepare(
-      `INSERT INTO device (id, site_id, name)
+      db.prepare(
+        `INSERT INTO device (id, site_id, name)
        VALUES (?, ?, ?)
        ON CONFLICT(id) DO UPDATE SET
          site_id = excluded.site_id,
          name = excluded.name,
          updated_at = datetime('now')`
-    ).run(id, siteId, name || null);
+      ).run(id, siteId, name || null);
 
-    logger.info({ deviceId: id, siteId }, 'Device registered');
+      logger.info({ deviceId: id, siteId }, 'Device registered');
 
-    return reply.send({ id, siteId, name });
-  });
+      return reply.send({ id, siteId, name });
+    }
+  );
 
   // Local config management
-  gateway.get('/api/config/:key', async (request, reply) => {
+  gateway.get('/api/config/:key', { schema: { params: KeyParams } }, async (request, reply) => {
     const { key } = request.params as { key: string };
     const config = db.prepare('SELECT * FROM local_config WHERE key = ?').get(key) as
       { value: string } | undefined;
@@ -70,20 +108,29 @@ export function registerApiRoutes(
     }
   });
 
-  gateway.put('/api/config/:key', async (request, reply) => {
-    const { key } = request.params as { key: string };
-    const { value } = request.body as { value: unknown };
+  gateway.put(
+    '/api/config/:key',
+    {
+      schema: {
+        params: KeyParams,
+        body: Type.Object({ value: Type.Unknown() }, { additionalProperties: false }),
+      },
+    },
+    async (request, reply) => {
+      const { key } = request.params as { key: string };
+      const { value } = request.body as { value: unknown };
 
-    db.prepare(
-      `INSERT INTO local_config (key, value)
+      db.prepare(
+        `INSERT INTO local_config (key, value)
        VALUES (?, ?)
        ON CONFLICT(key) DO UPDATE SET
          value = excluded.value,
          updated_at = datetime('now')`
-    ).run(key, JSON.stringify(value));
+      ).run(key, JSON.stringify(value));
 
-    return reply.send({ key, value });
-  });
+      return reply.send({ key, value });
+    }
+  );
 
   // Outbox status
   gateway.get('/api/outbox/status', async (_request, reply) => {
@@ -108,27 +155,12 @@ export function registerApiRoutes(
     });
   });
 
-  // Entitlement routes
+  // Entitlement routes. The tenant comes from the authenticated device -- the old
+  // `x-tenant-id` header let any caller read any tenant's entitlement snapshot.
   gateway.get('/api/entitlement/status', async (request, reply) => {
-    const tenantId =
-      (request.headers['x-tenant-id'] as string | undefined) ??
-      (entitlementCache as unknown as { config?: { TENANT_ID?: string } });
-    // Prefer header, fall through to configured tenant via getActiveSnapshot path
-    const headerTenant = request.headers['x-tenant-id'] as string | undefined;
-    // Use configured tenant when header missing — getActiveSnapshot needs explicit id
-    const resolvedTenant =
-      headerTenant ||
-      // Access via status helpers
-      undefined;
-
-    // Re-read from hard-lock status which always uses config tenant
     const hl = await hardLockManager.getStatus();
-    const result = hl.entitlement;
-    if (!result && !resolvedTenant && !headerTenant) {
-      // Still try configured path through refresh-less cache by forcing status fields
-    }
+    const effectiveTenant = request.tenantId;
 
-    const effectiveTenant = headerTenant;
     if (effectiveTenant) {
       const snap = entitlementCache.getActiveSnapshot(effectiveTenant);
       return reply.send({
@@ -145,6 +177,7 @@ export function registerApiRoutes(
       });
     }
 
+    const result = hl.entitlement;
     return reply.send({
       snapshot: result?.snapshot ?? null,
       snapshotHash: result?.snapshotHash ?? '',
@@ -173,29 +206,51 @@ export function registerApiRoutes(
     });
   });
 
-  gateway.get('/api/entitlement/module/:moduleId', async (request, reply) => {
-    const params = request.params as { moduleId: string };
-    if (moduleAccess) {
-      const access = moduleAccess.resolve({
-        tenantId: (request.headers['x-tenant-id'] as string) ?? '',
-        moduleKey: params.moduleId,
-      });
-      return reply.send({
-        moduleId: params.moduleId,
-        enabled: access.enabled,
-        reason: access.reason,
-        config: access.config,
-      });
+  gateway.get(
+    '/api/entitlement/module/:moduleId',
+    {
+      schema: {
+        params: Type.Object(
+          { moduleId: Type.String({ minLength: 1, maxLength: 128 }) },
+          { additionalProperties: false }
+        ),
+      },
+    },
+    async (request, reply) => {
+      const params = request.params as { moduleId: string };
+      if (moduleAccess) {
+        const access = moduleAccess.resolve({
+          tenantId: request.tenantId ?? '',
+          moduleKey: params.moduleId,
+        });
+        return reply.send({
+          moduleId: params.moduleId,
+          enabled: access.enabled,
+          reason: access.reason,
+          config: access.config,
+        });
+      }
+      const enabled = entitlementCache.isModuleEnabled(params.moduleId);
+      return reply.send({ moduleId: params.moduleId, enabled });
     }
-    const enabled = entitlementCache.isModuleEnabled(params.moduleId);
-    return reply.send({ moduleId: params.moduleId, enabled });
-  });
+  );
 
-  gateway.get('/api/entitlement/feature/:featureKey', async (request, reply) => {
-    const params = request.params as { featureKey: string };
-    const enabled = entitlementCache.isFeatureEnabled(params.featureKey);
-    return reply.send({ featureKey: params.featureKey, enabled });
-  });
+  gateway.get(
+    '/api/entitlement/feature/:featureKey',
+    {
+      schema: {
+        params: Type.Object(
+          { featureKey: Type.String({ minLength: 1, maxLength: 128 }) },
+          { additionalProperties: false }
+        ),
+      },
+    },
+    async (request, reply) => {
+      const params = request.params as { featureKey: string };
+      const enabled = entitlementCache.isFeatureEnabled(params.featureKey);
+      return reply.send({ featureKey: params.featureKey, enabled });
+    }
+  );
 
   // Hard-lock routes
   gateway.get('/api/hard-lock/status', async (_request, reply) => {
@@ -208,59 +263,129 @@ export function registerApiRoutes(
     return reply.send(state);
   });
 
-  // Device pairing routes
-  gateway.post('/api/pairing/generate', async (request, reply) => {
-    const body = request.body as { deviceType?: 'pos' | 'kds' | 'mobile'; name?: string };
-    const deviceType = body?.deviceType ?? 'pos';
-    const name = body?.name;
+  // Device pairing routes.
+  //
+  // MINT: authorised by an already-paired device credential OR the operator's
+  // GATEWAY_ADMIN_TOKEN (see core/device-auth.ts ADMIN_TOKEN_ROUTES). Previously this was open
+  // to anyone on the LAN, which made the whole pairing scheme decorative.
+  gateway.post(
+    '/api/pairing/generate',
+    {
+      schema: {
+        body: Type.Optional(
+          Type.Object(
+            {
+              deviceType: Type.Optional(
+                Type.Union([Type.Literal('pos'), Type.Literal('kds'), Type.Literal('mobile')])
+              ),
+              name: Type.Optional(Type.String({ maxLength: 200 })),
+            },
+            { additionalProperties: false }
+          )
+        ),
+      },
+    },
+    async (request, reply) => {
+      const body = request.body as { deviceType?: 'pos' | 'kds' | 'mobile'; name?: string } | undefined;
+      const deviceType = body?.deviceType ?? 'pos';
 
-    const code = await devicePairing.generatePairingCode(deviceType, name);
-    return reply.send({
-      code: code.code,
-      expiresAt: code.expiresAt,
-      deviceType: code.deviceType,
-      siteId: devicePairing.getSiteId(),
-    });
-  });
-
-  gateway.post('/api/pairing/verify', async (request, reply) => {
-    const body = request.body as { code?: string; name?: string };
-    if (!body?.code) {
-      return reply.status(400).send({ error: 'Pairing code required' });
+      const code = await devicePairing.generatePairingCode(deviceType, body?.name);
+      return reply.send({
+        code: code.code,
+        expiresAt: code.expiresAt,
+        deviceType: code.deviceType,
+        siteId: devicePairing.getSiteId(),
+      });
     }
+  );
 
-    const result = await devicePairing.verifyPairingCode(body.code, body.name);
-    if (!result.success) {
-      return reply.status(400).send({ error: result.error });
+  // REDEEM: the one unauthenticated write route (see core/device-auth.ts EXEMPT_ROUTES).
+  // Rate limited because a 6-digit code is otherwise enumerable inside its own 5-minute TTL.
+  gateway.post(
+    '/api/pairing/verify',
+    {
+      schema: {
+        body: Type.Object(
+          {
+            code: Type.String({ minLength: 6, maxLength: 6, pattern: '^[0-9]{6}$' }),
+            name: Type.Optional(Type.String({ maxLength: 200 })),
+          },
+          { additionalProperties: false }
+        ),
+      },
+    },
+    async (request, reply) => {
+      const body = request.body as { code: string; name?: string };
+      const clientKey = request.ip ?? 'unknown';
+
+      if (pairingLimiter.isBlocked(clientKey)) {
+        logger.warn({ clientKey }, 'Pairing redemption rate limit hit');
+        return reply
+          .status(429)
+          .header('retry-after', String(pairingLimiter.retryAfterSeconds()))
+          .send({ error: 'Too many pairing attempts. Try again later.' });
+      }
+
+      const result = await devicePairing.verifyPairingCode(body.code, body.name);
+      if (!result.success) {
+        pairingLimiter.recordFailure(clientKey);
+        return reply.status(400).send({ error: result.error });
+      }
+
+      // The plaintext credential is returned HERE and only here. The terminal must persist it
+      // and present it as X-Device-Credential from now on; the gateway keeps only the digest.
+      return reply.send({ device: result.device, credential: result.credential });
     }
-    return reply.send({ device: result.device });
-  });
+  );
 
   gateway.get('/api/pairing/devices', async (_request, reply) => {
     const devices = await devicePairing.getPairedDevices();
     return reply.send({ devices, siteId: devicePairing.getSiteId() });
   });
 
-  gateway.delete('/api/pairing/devices/:deviceId', async (request, reply) => {
-    const params = request.params as { deviceId: string };
-    const success = await devicePairing.removeDevice(params.deviceId);
-    if (!success) {
-      return reply.status(404).send({ error: 'Device not found' });
+  gateway.delete(
+    '/api/pairing/devices/:deviceId',
+    {
+      schema: {
+        params: Type.Object(
+          { deviceId: Type.String({ minLength: 1, maxLength: 128 }) },
+          { additionalProperties: false }
+        ),
+      },
+    },
+    async (request, reply) => {
+      const params = request.params as { deviceId: string };
+      const success = await devicePairing.removeDevice(params.deviceId);
+      if (!success) {
+        return reply.status(404).send({ error: 'Device not found' });
+      }
+      return reply.send({ success: true });
     }
-    return reply.send({ success: true });
-  });
+  );
 
-  gateway.patch('/api/pairing/devices/:deviceId', async (request, reply) => {
-    const params = request.params as { deviceId: string };
-    const body = request.body as { name?: string };
-    if (!body?.name) {
-      return reply.status(400).send({ error: 'Name required' });
-    }
+  gateway.patch(
+    '/api/pairing/devices/:deviceId',
+    {
+      schema: {
+        params: Type.Object(
+          { deviceId: Type.String({ minLength: 1, maxLength: 128 }) },
+          { additionalProperties: false }
+        ),
+        body: Type.Object(
+          { name: Type.String({ minLength: 1, maxLength: 200 }) },
+          { additionalProperties: false }
+        ),
+      },
+    },
+    async (request, reply) => {
+      const params = request.params as { deviceId: string };
+      const body = request.body as { name: string };
 
-    const device = await devicePairing.updateDevice(params.deviceId, body.name);
-    if (!device) {
-      return reply.status(404).send({ error: 'Device not found' });
+      const device = await devicePairing.updateDevice(params.deviceId, body.name);
+      if (!device) {
+        return reply.status(404).send({ error: 'Device not found' });
+      }
+      return reply.send({ device });
     }
-    return reply.send({ device });
-  });
+  );
 }

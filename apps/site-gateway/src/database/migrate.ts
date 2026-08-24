@@ -6,7 +6,7 @@ import type Database from 'better-sqlite3';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const SCHEMA_VERSION = 10;
+const SCHEMA_VERSION = 11;
 
 /**
  * Add a column to an existing table if it isn't already there.
@@ -69,6 +69,50 @@ function applyAlterSteps(db: Database.Database, fromVersion: number): void {
     // request_payload NULL -- those now fail loudly (FISCAL_REQUEST_PAYLOAD_UNAVAILABLE)
     // rather than silently submitting invented data to the tax authority.
     addColumnIfMissing(db, 'fiscal_documents', 'request_payload', 'request_payload TEXT');
+  }
+
+  if (fromVersion > 0 && fromVersion < 11) {
+    // v10 -> v11: INBOUND device authentication + fail-closed fiscal compliance.
+    //
+    // (a) `device` becomes the Gateway's inbound auth authority: credential digest, tenant /
+    //     location binding and a revocable status. Pre-v11 rows keep credential_hash NULL and
+    //     therefore CANNOT authenticate -- deliberate. No credential was ever issued to those
+    //     terminals (the redeem route did not mint one), so there is nothing to grandfather;
+    //     every already-paired POS/KDS must re-pair to obtain one. Backfilling a placeholder
+    //     digest, or letting NULL mean "allowed", would just be the pre-v11 hole with extra
+    //     steps.
+    if (tableExistsSync(db, 'device')) {
+      addColumnIfMissing(db, 'device', 'credential_hash', 'credential_hash TEXT');
+      addColumnIfMissing(db, 'device', 'tenant_id', 'tenant_id TEXT');
+      addColumnIfMissing(db, 'device', 'location_id', 'location_id TEXT');
+      addColumnIfMissing(db, 'device', 'status', `status TEXT NOT NULL DEFAULT 'active'`);
+      addColumnIfMissing(db, 'device', 'revoked_at', 'revoked_at TEXT');
+    }
+
+    // (b) fiscal_compliance_mode default flips 'optional' -> 'required' (see schema.sql). The
+    //     column default only governs NEW rows, so existing rows are rewritten too: every
+    //     stored 'optional' value on a deployed gateway was produced by the old silent default
+    //     via an UNAUTHENTICATED POST /fiscal/profiles, so none of them represents a trusted,
+    //     deliberate operator choice worth preserving. A location that genuinely wants
+    //     'optional' re-registers its profile through the now-authenticated route.
+    //     'disabled' is left alone: it is never a silent default, it can only have been set
+    //     explicitly, and rewriting it would start failing checkout at a location that does
+    //     not fiscalize at all.
+    if (tableExistsSync(db, 'fiscal_profiles')) {
+      const changed = db
+        .prepare(
+          `UPDATE fiscal_profiles SET fiscal_compliance_mode = 'required', updated_at = datetime('now')
+           WHERE fiscal_compliance_mode = 'optional'`
+        )
+        .run().changes;
+      if (changed > 0) {
+        console.warn(
+          `[migrate v11] Re-set fiscal_compliance_mode 'optional' -> 'required' on ${changed} fiscal profile(s). ` +
+            `Checkout now BLOCKS at these locations on a terminal fiscal failure. ` +
+            `Re-register the profile via POST /fiscal/profiles (now authenticated) to opt back down.`
+        );
+      }
+    }
   }
 }
 
