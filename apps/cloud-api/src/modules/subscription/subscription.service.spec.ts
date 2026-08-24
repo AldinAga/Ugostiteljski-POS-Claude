@@ -102,11 +102,15 @@ describe('SubscriptionService — notification producer (Phase 6)', () => {
   });
 
   describe('checkExpiry', () => {
-    it('fires subscription.suspended for every subscription it expires (each row is by construction an active -> suspended crossing)', async () => {
+    it('fires subscription.suspended for every subscription its own UPDATE actually transitioned', async () => {
       db.select.mockReturnValueOnce(
         chain([subscription({ id: 'sub-a' }), subscription({ id: 'sub-b', tenantId: 'tenant-2' })])
       );
-      db.update.mockReturnValue(chain([]));
+      db.update
+        .mockReturnValueOnce(chain([subscription({ id: 'sub-a', status: 'suspended' })]))
+        .mockReturnValueOnce(
+          chain([subscription({ id: 'sub-b', tenantId: 'tenant-2', status: 'suspended' })])
+        );
 
       const count = await service.checkExpiry();
 
@@ -125,6 +129,80 @@ describe('SubscriptionService — notification producer (Phase 6)', () => {
           reason: 'period_ended',
         }),
       });
+    });
+
+    /**
+     * The duplicate this prevents is not cosmetic: `subscription.suspended` is
+     * a LOCKED critical rule with cooldownSeconds 0, so the engine will not
+     * collapse it and no user preference can silence it — a second raise is a
+     * second critical alert on every active employee of the tenant.
+     */
+    it('does NOT re-fire when a concurrently running instance already transitioned the row', async () => {
+      // Both instances read the same candidate. This one loses the UPDATE race,
+      // so its `status = active` predicate matches nothing and returns no row.
+      db.select.mockReturnValueOnce(chain([subscription({ id: 'sub-a' })]));
+      db.update.mockReturnValueOnce(chain([]));
+
+      const count = await service.checkExpiry();
+
+      expect(count).toBe(0);
+      expect(notifications.raiseEvent).not.toHaveBeenCalled();
+    });
+
+    it('raises only for the rows it won when a concurrent run took some of the batch', async () => {
+      db.select.mockReturnValueOnce(
+        chain([
+          subscription({ id: 'sub-a' }),
+          subscription({ id: 'sub-b' }),
+          subscription({ id: 'sub-c' }),
+        ])
+      );
+      db.update
+        .mockReturnValueOnce(chain([])) // lost
+        .mockReturnValueOnce(chain([subscription({ id: 'sub-b', status: 'suspended' })])) // won
+        .mockReturnValueOnce(chain([])); // lost
+
+      const count = await service.checkExpiry();
+
+      expect(count).toBe(1);
+      expect(notifications.raiseEvent).toHaveBeenCalledTimes(1);
+      expect(notifications.raiseEvent.mock.calls[0][0]).toMatchObject({
+        dedupKey: 'subscription.suspended:sub-b',
+      });
+    });
+
+    it('constrains the UPDATE to rows still active, so the transition (not the read) decides the crossing', async () => {
+      const where = jest.fn().mockReturnValue({ returning: () => Promise.resolve([]) });
+      db.select.mockReturnValueOnce(chain([subscription({ id: 'sub-a' })]));
+      db.update.mockReturnValueOnce({ set: () => ({ where }) });
+
+      await service.checkExpiry();
+
+      expect(where).toHaveBeenCalledTimes(1);
+      // Two bound predicates (id AND status) rather than the bare id filter
+      // that let both instances "succeed" and both raise.
+      const bound: any[] = [];
+      const walk = (node: any): void => {
+        if (!node || !Array.isArray(node.queryChunks)) return;
+        for (const chunk of node.queryChunks) {
+          if (chunk?.constructor?.name === 'Param') bound.push(chunk.value);
+          else walk(chunk);
+        }
+      };
+      walk(where.mock.calls[0][0]);
+      expect(bound).toContain('sub-a');
+      expect(bound).toContain('active');
+    });
+
+    it('bounds the scan instead of selecting every expired subscription on the platform', async () => {
+      const limit = jest.fn().mockReturnValue(Promise.resolve([]));
+      db.select.mockReturnValueOnce({ from: () => ({ where: () => ({ limit }) }) });
+
+      await expect(service.checkExpiry()).resolves.toBe(0);
+
+      expect(limit).toHaveBeenCalledTimes(1);
+      expect(typeof limit.mock.calls[0][0]).toBe('number');
+      expect(limit.mock.calls[0][0]).toBeGreaterThan(0);
     });
 
     it('raises nothing when no subscription has expired', async () => {

@@ -244,6 +244,101 @@ describe('NotificationRuleEngineService', () => {
     expect(row.occurrenceCount).toBe(3);
   });
 
+  it('a LOST INSERT RACE keeps the existing incident\'s accumulated occurrence_count and original first_detected_at', async () => {
+    // Two applyLevelDelta calls for the same product land at once (two POS
+    // terminals adjusting stock). T1's SELECT finds no row because T2 has not
+    // committed yet, so T1 takes the new-incident INSERT path. By the time T1
+    // writes, T2's incident exists and has been accumulating for minutes.
+    const dedupKey = 'inventory.low_stock:race-1';
+    const originalFirstDetectedAt = new Date('2026-01-01T09:00:00.000Z');
+
+    const realInsert = store.insert.bind(store);
+    let injected = false;
+    store.insert = (table: any) => {
+      if (!injected && table === schema.notificationEvents) {
+        injected = true;
+        store._seed(schema.notificationEvents, [
+          ...store._table(schema.notificationEvents),
+          {
+            id: 'evt-from-t2',
+            tenantId: TENANT,
+            dedupKey,
+            eventType: 'inventory.low_stock',
+            severity: 'warning',
+            status: 'active',
+            title: 'Artikl ispod minimuma',
+            firstDetectedAt: originalFirstDetectedAt,
+            lastDetectedAt: originalFirstDetectedAt,
+            occurrenceCount: 17,
+            recoveredAt: null,
+          },
+        ]);
+      }
+      return realInsert(table);
+    };
+
+    await engine.evaluateEvent({
+      tenantId: TENANT,
+      eventType: 'inventory.low_stock',
+      dedupKey,
+      title: 'Artikl ispod minimuma',
+      payload: { quantityOnHand: 1 },
+    });
+
+    const rows = store
+      ._table(schema.notificationEvents)
+      .filter((r: any) => r.dedupKey === dedupKey);
+    expect(rows).toHaveLength(1);
+    const [row] = rows;
+
+    // Literals in the conflict set (`occurrenceCount: 1`) would have thrown
+    // away 17 accumulated occurrences; the atomic SQL increment carries them.
+    expect(row.occurrenceCount).toBe(18);
+    // And first_detected_at is the field an operator reads to judge how long
+    // the problem has been running — resetting it to now erases that.
+    expect(row.firstDetectedAt).toEqual(originalFirstDetectedAt);
+    expect(row.status).toBe('active');
+    expect(row.recoveredAt).toBeNull();
+    expect(row.lastDetectedAt.getTime()).toBeGreaterThan(originalFirstDetectedAt.getTime());
+  });
+
+  it('a genuinely RECOVERED incident still restarts the counter and first_detected_at (the race fix must not blunt this)', async () => {
+    const dedupKey = 'kds.station_offline:restart-1';
+    await engine.evaluateEvent({
+      tenantId: TENANT,
+      eventType: 'kds.station_offline',
+      dedupKey,
+      title: 'Offline',
+    });
+    const [row] = store._table(schema.notificationEvents).filter((r: any) => r.dedupKey === dedupKey);
+    row.occurrenceCount = 9;
+    const staleFirstDetectedAt = new Date('2026-01-01T09:00:00.000Z');
+    row.firstDetectedAt = staleFirstDetectedAt;
+
+    await engine.evaluateEvent({
+      tenantId: TENANT,
+      eventType: 'kds.station_offline',
+      dedupKey,
+      title: 'Online',
+      recovered: true,
+    });
+    expect(row.status).toBe('recovered');
+
+    // The condition comes back: a NEW incident of a problem that had cleared,
+    // so "how long has THIS problem been running" restarts from now.
+    const again = await engine.evaluateEvent({
+      tenantId: TENANT,
+      eventType: 'kds.station_offline',
+      dedupKey,
+      title: 'Offline again',
+    });
+    expect(again.isNewOccurrence).toBe(true);
+    expect(row.status).toBe('active');
+    expect(row.occurrenceCount).toBe(1);
+    expect(row.recoveredAt).toBeNull();
+    expect(row.firstDetectedAt.getTime()).toBeGreaterThan(staleFirstDetectedAt.getTime());
+  });
+
   it('re-fires after the cooldown elapses while still active (does not suppress)', async () => {
     const dedupKey = 'kds.station_offline:station-2';
     await engine.evaluateEvent({

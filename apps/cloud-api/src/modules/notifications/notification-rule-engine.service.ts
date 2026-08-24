@@ -591,6 +591,47 @@ export class NotificationRuleEngineService {
     }
 
     // New incident: either no prior row, or the prior row had recovered.
+    //
+    // The conflict set differs between those two cases, and the difference
+    // matters:
+    //
+    //  - `existing` was found and had RECOVERED: this really is a fresh
+    //    incident of a condition that had cleared, so restarting the counter
+    //    and first_detected_at is the correct reading of "how long has THIS
+    //    problem been running".
+    //  - `existing` was NOT found: the conflict can only mean we lost an
+    //    insert race with a concurrent firing of the same dedupKey (two POS
+    //    terminals adjusting the same product, say). That row is the SAME
+    //    incident, possibly minutes old with a counter already well above 1.
+    //    Writing literals there would discard the accumulated occurrence_count
+    //    and reset first_detected_at to now — losing exactly the field an
+    //    operator reads to judge how long the problem has been running. So
+    //    this arm increments atomically (same discipline as the UPDATE
+    //    branches above) and leaves first_detected_at untouched.
+    const restartsIncident = Boolean(existing);
+    const conflictSet = restartsIncident
+      ? {
+          status: 'active' as const,
+          title: event.title,
+          body: event.body,
+          payload,
+          firstDetectedAt: now,
+          lastDetectedAt: now,
+          occurrenceCount: 1,
+          recoveredAt: null,
+          updatedAt: now,
+        }
+      : {
+          status: 'active' as const,
+          title: event.title,
+          body: event.body,
+          payload,
+          lastDetectedAt: now,
+          occurrenceCount: sql`${schema.notificationEvents.occurrenceCount} + 1`,
+          recoveredAt: null,
+          updatedAt: now,
+        };
+
     const [row] = await this.db
       .insert(schema.notificationEvents)
       .values({
@@ -611,17 +652,7 @@ export class NotificationRuleEngineService {
       })
       .onConflictDoUpdate({
         target: [schema.notificationEvents.tenantId, schema.notificationEvents.dedupKey],
-        set: {
-          status: 'active',
-          title: event.title,
-          body: event.body,
-          payload,
-          firstDetectedAt: now,
-          lastDetectedAt: now,
-          occurrenceCount: 1,
-          recoveredAt: null,
-          updatedAt: now,
-        },
+        set: conflictSet,
       })
       .returning();
 

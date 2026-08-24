@@ -125,9 +125,33 @@ export class SubscriptionService {
 
   /**
    * Check for subscriptions whose period has ended and mark them suspended.
+   *
+   * Returns the number of subscriptions THIS call actually transitioned.
+   *
+   * The select cannot be trusted as the list of crossings. Two API instances
+   * run this cron concurrently and both read the same candidate rows; if each
+   * then raised off its own pre-read list, both would fire
+   * `subscription.suspended` for the same subscription. That rule is LOCKED and
+   * critical with cooldownSeconds 0 (§26/§28 — see raiseSuspensionCrossing),
+   * so the engine will not collapse the duplicate and users cannot silence it
+   * by preference: the duplicate lands as a second critical alert on every
+   * active employee of the tenant.
+   *
+   * So the UPDATE carries the `status = 'active'` predicate and the crossing is
+   * driven off the row it RETURNS. Postgres serialises the two updates on the
+   * row; exactly one sees `active` and returns a row, the loser matches nothing
+   * and raises nothing. The transition itself is the arbiter, not the read.
+   *
+   * The scan is bounded per run because it is otherwise unbounded across every
+   * tenant on the platform, and the loop below issues one UPDATE per row. A
+   * backlog larger than the batch is simply picked up by the next tick — expiry
+   * is not time-critical to the minute, and a bounded tick is preferable to one
+   * cron run holding a connection open across the entire platform's expiries.
    */
+  private static readonly EXPIRY_BATCH_SIZE = 500;
+
   async checkExpiry(): Promise<number> {
-    const expired = await this.db
+    const candidates = await this.db
       .select()
       .from(schema.subscriptions)
       .where(
@@ -135,21 +159,33 @@ export class SubscriptionService {
           eq(schema.subscriptions.status, 'active' as any),
           lte(schema.subscriptions.currentPeriodEnd, new Date())
         )
-      );
+      )
+      .limit(SubscriptionService.EXPIRY_BATCH_SIZE);
 
-    for (const sub of expired) {
-      await this.db
+    let suspended = 0;
+    for (const sub of candidates) {
+      const [updated] = await this.db
         .update(schema.subscriptions)
         .set({ status: 'suspended' as any, updatedAt: new Date() })
-        .where(eq(schema.subscriptions.id, sub.id));
-      // The query above already filtered to status === 'active', so every row
-      // here is by construction an active -> suspended crossing.
-      await this.raiseSuspensionCrossing(sub.id, sub.tenantId, 'active', 'suspended', {
+        .where(
+          and(
+            eq(schema.subscriptions.id, sub.id),
+            eq(schema.subscriptions.status, 'active' as any)
+          )
+        )
+        .returning();
+
+      // Lost the race to another instance (or the row left `active` between
+      // the read and the write) — that instance owns the alert, not us.
+      if (!updated) continue;
+
+      suspended++;
+      await this.raiseSuspensionCrossing(sub.id, updated.tenantId, 'active', 'suspended', {
         currentPeriodEnd: sub.currentPeriodEnd,
         reason: 'period_ended',
       });
     }
-    return expired.length;
+    return suspended;
   }
 
   /**
