@@ -207,16 +207,34 @@ class CentralApiClient {
     return this.patch<Tenant>(`/tenants/${id}/status`, patch);
   }
 
-  async listLocations(tenantId?: string): Promise<PaginatedResponse<Location>> {
+  /**
+   * GET /central/locations — ListCentralLocationsDto: `page`, `pageSize`, `tenantId`, `q`.
+   * `q` is matched server-side over location name / tenant name / city across the WHOLE
+   * table, so a hit on a later page is found from page 1 (the page must not filter the
+   * rows it happens to be holding).
+   */
+  async listLocations(
+    tenantId?: string,
+    q?: string,
+    params: PaginationParams = {}
+  ): Promise<PaginatedResponse<Location>> {
     if (useMockApi()) {
       await delay();
-      const items = tenantId
-        ? MOCK_LOCATIONS.filter((l) => l.tenantId === tenantId)
-        : MOCK_LOCATIONS;
-      return paginate(items);
+      let items = tenantId ? MOCK_LOCATIONS.filter((l) => l.tenantId === tenantId) : MOCK_LOCATIONS;
+      if (q) {
+        const s = q.toLowerCase();
+        items = items.filter(
+          (l) =>
+            l.displayName.toLowerCase().includes(s) ||
+            l.tenantName?.toLowerCase().includes(s) ||
+            l.city?.toLowerCase().includes(s)
+        );
+      }
+      return paginate(items, params);
     }
-    const qs = tenantId ? `?tenantId=${encodeURIComponent(tenantId)}` : '';
-    return this.get<PaginatedResponse<Location>>(`/locations${qs}`);
+    return this.get<PaginatedResponse<Location>>(
+      `/locations${buildListQuery(params, { tenantId, q })}`
+    );
   }
 
   async listPlans(): Promise<PaginatedResponse<Plan>> {
@@ -368,12 +386,28 @@ class CentralApiClient {
     return this.get<PaginatedResponse<Device>>(`/devices${buildListQuery(params, { tenantId })}`);
   }
 
+  /**
+   * NOT BACKED BY AN API. There is no `GET /central/notifications` — no such controller
+   * exists in apps/cloud-api, and this method used to request one anyway, which is how
+   * the page ended up presenting invented rows as live platform data.
+   *
+   * The notification engine itself IS real (`notification_events` /
+   * `notification_deliveries`), but it is tenant- AND employee-scoped: rows carry tenant
+   * business content (alert titles/bodies/payloads such as stock levels and order
+   * details) and name individual employee recipients. A cross-tenant operator feed over
+   * it would be a new, broad exposure of tenant data to platform staff, so it is
+   * deliberately not built here without an explicit product decision. See
+   * `NOTIFICATIONS_BACKEND_AVAILABLE`.
+   *
+   * In mock mode this returns clearly-labelled demo fixtures; against a real API it
+   * returns an empty envelope rather than calling a route that does not exist.
+   */
   async listNotifications(): Promise<PaginatedResponse<NotificationItem>> {
+    await delay();
     if (useMockApi()) {
-      await delay();
       return paginate(MOCK_NOTIFICATIONS);
     }
-    return this.get<PaginatedResponse<NotificationItem>>('/notifications');
+    return { data: [], total: 0, page: 1, pageSize: 0, totalPages: 1 };
   }
 
   async listSupportTickets(): Promise<PaginatedResponse<SupportTicket>> {
@@ -395,16 +429,40 @@ class CentralApiClient {
     return this.get<SupportNote[]>(`/support/notes${qs}`);
   }
 
-  async listAudit(tenantId?: string): Promise<PaginatedResponse<AuditEvent>> {
+  /**
+   * GET /central/audit — ListCentralAuditDto: `page`, `pageSize`, `tenantId`, `q`.
+   * Backed by the real `audit_logs` table (CentralAuditService), newest first.
+   */
+  async listAudit(
+    tenantId?: string,
+    q?: string,
+    params: PaginationParams = {}
+  ): Promise<PaginatedResponse<AuditEvent>> {
     if (useMockApi()) {
       await delay();
-      const items = tenantId ? MOCK_AUDIT.filter((a) => a.tenantId === tenantId) : MOCK_AUDIT;
-      return paginate(items);
+      let items = tenantId ? MOCK_AUDIT.filter((a) => a.tenantId === tenantId) : MOCK_AUDIT;
+      if (q) {
+        const s = q.toLowerCase();
+        items = items.filter(
+          (a) =>
+            a.action.toLowerCase().includes(s) ||
+            a.actorId?.toLowerCase().includes(s) ||
+            a.tenantName?.toLowerCase().includes(s) ||
+            a.entityType?.toLowerCase().includes(s)
+        );
+      }
+      return paginate(items, params);
     }
-    const qs = tenantId ? `?tenantId=${encodeURIComponent(tenantId)}` : '';
-    return this.get<PaginatedResponse<AuditEvent>>(`/audit${qs}`);
+    return this.get<PaginatedResponse<AuditEvent>>(`/audit${buildListQuery(params, { tenantId, q })}`);
   }
 }
+
+/**
+ * False until a real `GET /central/notifications` exists in apps/cloud-api. The
+ * notifications screen reads this and refuses to present its rows as live platform
+ * data — an operator must never mistake demo fixtures for the real thing.
+ */
+export const NOTIFICATIONS_BACKEND_AVAILABLE = false;
 
 export const centralApiClient = new CentralApiClient();
 export default centralApiClient;

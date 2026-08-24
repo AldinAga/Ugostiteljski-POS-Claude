@@ -22,7 +22,9 @@ export default function DashboardSidebar() {
     { name: 'Entitlements', href: '/dashboard/entitlements', icon: '📄' },
     { name: 'Uređaji', href: '/dashboard/devices', icon: '🖥️' },
     { name: 'Health', href: '/dashboard/health', icon: '💓' },
-    { name: 'Obavijesti', href: '/dashboard/notifications', icon: '🔔' },
+    // No `GET /central/notifications` exists — the screen is demo fixtures only, and
+    // the nav says so rather than presenting it as another live platform view.
+    { name: 'Obavijesti (mock)', href: '/dashboard/notifications', icon: '🔔' },
     { name: 'Podrška', href: '/dashboard/support', icon: '🎧' },
     { name: 'Audit', href: '/dashboard/audit', icon: '📜' },
     { name: 'Postavke', href: '/dashboard/settings', icon: '⚙️' },

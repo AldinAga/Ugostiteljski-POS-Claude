@@ -66,10 +66,12 @@ export function useTenant(id: string) {
   });
 }
 
-export function useLocations(tenantId?: string) {
+export function useLocations(tenantId?: string, q?: string, params: PaginationParams = {}) {
+  const [page, pageSize] = paginationKey(params);
   return useQuery<PaginatedResponse<Location>>({
-    queryKey: ['locations', 'list', tenantId ?? ''],
-    queryFn: () => centralApiClient.listLocations(tenantId),
+    queryKey: ['locations', 'list', tenantId ?? '', q ?? '', page, pageSize],
+    queryFn: () => centralApiClient.listLocations(tenantId, q, { page, pageSize }),
+    placeholderData: (previous) => previous,
     staleTime: STALE_TIME,
   });
 }
@@ -153,10 +155,12 @@ export function useSupportNotes(tenantId?: string) {
   });
 }
 
-export function useAudit(tenantId?: string) {
+export function useAudit(tenantId?: string, q?: string, params: PaginationParams = {}) {
+  const [page, pageSize] = paginationKey(params);
   return useQuery<PaginatedResponse<AuditEvent>>({
-    queryKey: ['audit', 'list', tenantId ?? ''],
-    queryFn: () => centralApiClient.listAudit(tenantId),
+    queryKey: ['audit', 'list', tenantId ?? '', q ?? '', page, pageSize],
+    queryFn: () => centralApiClient.listAudit(tenantId, q, { page, pageSize }),
+    placeholderData: (previous) => previous,
     staleTime: STALE_TIME,
   });
 }

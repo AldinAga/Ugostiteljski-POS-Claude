@@ -1,9 +1,16 @@
 'use client';
 
-import { useAudit, useTenants } from '@/hooks/useApi';
+import { useAudit } from '@/hooks/useApi';
 import { useState } from 'react';
+import { Pagination } from '@/components/Pagination';
+import { LIST_PAGE_SIZE } from '@/lib/pagination';
 import { formatRelative } from '@/lib/format';
 
+/**
+ * Human labels for the actions this screen shows most often. An action with no entry
+ * here is rendered as-is — the raw `audit_logs.action` string — rather than being
+ * dropped or relabelled into something the row does not actually say.
+ */
 const ACTION_LABELS: Record<string, string> = {
   TenantCreated: 'Tenant kreiran',
   TenantSuspended: 'Tenant suspendiran',
@@ -27,17 +34,20 @@ const ACTION_LABELS: Record<string, string> = {
 
 export default function AuditPage() {
   const [search, setSearch] = useState('');
-  const { data, isLoading } = useAudit();
-  const { data: tenantsData } = useTenants();
+  const [page, setPage] = useState(1);
+  // `search` goes to GET /central/audit?q= — matched in the database over the whole
+  // trail (action / actor id / tenant name / resource type), not over the current page.
+  const { data, isLoading, isFetching } = useAudit(undefined, search || undefined, {
+    page,
+    pageSize: LIST_PAGE_SIZE,
+  });
 
-  const filtered =
-    data?.data?.filter(
-      (a) =>
-        a.action.toLowerCase().includes(search.toLowerCase()) ||
-        a.actorName?.toLowerCase().includes(search.toLowerCase()) ||
-        a.tenantName?.toLowerCase().includes(search.toLowerCase()) ||
-        a.entityType.toLowerCase().includes(search.toLowerCase())
-    ) ?? [];
+  function applySearch(term: string) {
+    setSearch(term);
+    setPage(1);
+  }
+
+  const rows = data?.data ?? [];
 
   return (
     <div className="space-y-6">
@@ -52,7 +62,7 @@ export default function AuditPage() {
           type="search"
           placeholder="Pretraži audit log..."
           value={search}
-          onChange={(e) => setSearch(e.target.value)}
+          onChange={(e) => applySearch(e.target.value)}
           className="w-64 px-4 py-2 bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-600 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-500"
         />
       </div>
@@ -77,7 +87,7 @@ export default function AuditPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-200 dark:divide-gray-700">
-                {filtered.map((a) => (
+                {rows.map((a) => (
                   <tr key={a.id} className="hover:bg-gray-50 dark:hover:bg-gray-700/50">
                     <td className="p-4 text-sm text-gray-500 dark:text-gray-400 whitespace-nowrap">
                       {formatRelative(a.createdAt)}
@@ -91,14 +101,14 @@ export default function AuditPage() {
                       </p>
                     </td>
                     <td className="p-4 text-sm text-gray-600 dark:text-gray-300">
-                      {a.actorName ?? a.actorId}{' '}
+                      {a.actorName ?? a.actorId ?? '—'}{' '}
                       <span className="text-xs text-gray-400">({a.actorType})</span>
                     </td>
                     <td className="p-4 text-sm text-gray-600 dark:text-gray-300">
                       {a.tenantName ?? '—'}
                     </td>
                     <td className="p-4 text-sm text-gray-600 dark:text-gray-300 font-mono">
-                      {a.entityType}:{a.entityId}
+                      {a.entityType ? `${a.entityType}:${a.entityId ?? '—'}` : '—'}
                     </td>
                     <td className="p-4 text-sm text-gray-500 dark:text-gray-400 max-w-xs truncate">
                       {a.reason ?? '—'}
@@ -108,7 +118,7 @@ export default function AuditPage() {
                     </td>
                   </tr>
                 ))}
-                {filtered.length === 0 && (
+                {rows.length === 0 && (
                   <tr>
                     <td
                       colSpan={7}
@@ -122,12 +132,15 @@ export default function AuditPage() {
             </table>
           </div>
 
-          {data && data.totalPages > 1 && (
-            <div className="p-4 border-t border-gray-200 dark:border-gray-700 flex items-center justify-between">
-              <p className="text-sm text-gray-500 dark:text-gray-400">
-                Stranica {data.page} od {data.totalPages} — Ukupno: {data.total}
-              </p>
-            </div>
+          {data && (
+            <Pagination
+              label="Audit zapisi"
+              page={data.page}
+              totalPages={data.totalPages}
+              total={data.total}
+              isFetching={isFetching}
+              onPageChange={setPage}
+            />
           )}
         </div>
       )}

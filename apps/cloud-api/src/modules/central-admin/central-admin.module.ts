@@ -17,12 +17,16 @@ import { CentralHealthController } from './central-health.controller';
 import { CentralHealthService } from './central-health.service';
 import { CentralEntitlementKeyController } from './central-entitlement-key.controller';
 import { CentralEntitlementKeyService } from './central-entitlement-key.service';
+import { CentralLocationController } from './central-location.controller';
+import { CentralLocationService } from './central-location.service';
+import { CentralAuditController } from './central-audit.controller';
+import { CentralAuditService } from './central-audit.service';
 
 /**
  * Registers all real CRUD resources for the Central Subscription Platform admin
  * surface (Phase 7): `/central/tenants`, `/central/plans`, `/central/subscriptions`,
  * `/central/modules`, `/central/entitlements`, `/central/devices`,
- * `/central/health/summary`. All controllers are guarded by CentralAuthGuard
+ * `/central/locations`, `/central/audit`, `/central/health/summary`. All controllers are guarded by CentralAuthGuard
  * (imported from CentralAuthModule) and bypass the tenant-scoped global guard chain
  * via @SkipTenancy()+@SkipAuth(), matching the pattern established by
  * CentralAuthController.
@@ -42,6 +46,8 @@ import { CentralEntitlementKeyService } from './central-entitlement-key.service'
     CentralDeviceController,
     CentralHealthController,
     CentralEntitlementKeyController,
+    CentralLocationController,
+    CentralAuditController,
   ],
   providers: [
     CentralTenantService,
@@ -52,6 +58,8 @@ import { CentralEntitlementKeyService } from './central-entitlement-key.service'
     CentralDeviceService,
     CentralHealthService,
     CentralEntitlementKeyService,
+    CentralLocationService,
+    CentralAuditService,
   ],
   exports: [
     CentralTenantService,
@@ -62,6 +70,8 @@ import { CentralEntitlementKeyService } from './central-entitlement-key.service'
     CentralDeviceService,
     CentralHealthService,
     CentralEntitlementKeyService,
+    CentralLocationService,
+    CentralAuditService,
   ],
 })
 export class CentralAdminModule {}

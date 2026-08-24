@@ -57,7 +57,8 @@ export interface Location {
   timezone: string;
   addressLine?: string | null;
   city?: string | null;
-  country: string;
+  /** Read out of the `locations.address` jsonb; null when the address has no country. */
+  country?: string | null;
   technicalStatus: TechnicalStatus;
   gatewayStatus?: FleetStatus;
   createdAt: string;
@@ -211,15 +212,26 @@ export interface SupportTicket {
 
 export interface AuditEvent {
   id: string;
-  actorId: string;
-  actorType: 'ADMIN' | 'SYSTEM' | 'WORKER';
-  actorName?: string;
+  actorId: string | null;
+  /**
+   * The `audit_logs.actor_type` DB enum, uppercased — see
+   * apps/cloud-api/src/modules/central-admin/central-audit.service.ts. These are the
+   * only actor kinds the table can record.
+   */
+  actorType: 'USER' | 'EMPLOYEE' | 'SYSTEM' | 'DEVICE' | 'INTEGRATION';
+  /**
+   * Always null from the real API: `audit_logs.actor_id` has no foreign key (the actor
+   * may be a central admin, a tenant employee, a device or a worker), so there is
+   * nothing to resolve a display name from and none is invented. The UI shows the id.
+   */
+  actorName?: string | null;
   tenantId?: string | null;
   tenantName?: string | null;
   locationId?: string | null;
   action: string;
-  entityType: string;
-  entityId: string;
+  /** `audit_logs.resource_type` / `resource_id` — both nullable in the table. */
+  entityType: string | null;
+  entityId: string | null;
   reason?: string | null;
   ip?: string | null;
   createdAt: string;

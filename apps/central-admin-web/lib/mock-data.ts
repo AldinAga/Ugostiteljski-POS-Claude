@@ -689,7 +689,7 @@ export const MOCK_AUDIT: AuditEvent[] = [
   {
     id: 'aud_001',
     actorId: '1',
-    actorType: 'ADMIN',
+    actorType: 'USER',
     actorName: 'Super Admin',
     tenantId: 'ten_001',
     tenantName: 'Kafić Central',
@@ -703,7 +703,7 @@ export const MOCK_AUDIT: AuditEvent[] = [
   {
     id: 'aud_002',
     actorId: 'system',
-    actorType: 'WORKER',
+    actorType: 'SYSTEM',
     actorName: 'expiration-worker',
     tenantId: 'ten_005',
     tenantName: 'Hotel Adriatic F&B',
@@ -716,7 +716,7 @@ export const MOCK_AUDIT: AuditEvent[] = [
   {
     id: 'aud_003',
     actorId: '1',
-    actorType: 'ADMIN',
+    actorType: 'USER',
     actorName: 'Super Admin',
     tenantId: 'ten_004',
     tenantName: 'Bistro Luna',
@@ -730,7 +730,7 @@ export const MOCK_AUDIT: AuditEvent[] = [
   {
     id: 'aud_004',
     actorId: '1',
-    actorType: 'ADMIN',
+    actorType: 'USER',
     actorName: 'Super Admin',
     tenantId: 'ten_004',
     tenantName: 'Bistro Luna',
@@ -744,7 +744,7 @@ export const MOCK_AUDIT: AuditEvent[] = [
   {
     id: 'aud_005',
     actorId: '1',
-    actorType: 'ADMIN',
+    actorType: 'USER',
     actorName: 'Super Admin',
     tenantId: 'ten_001',
     action: 'ManualBillingConfirmed',
