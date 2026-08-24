@@ -92,227 +92,289 @@ function mapOrder(order: OrderResponse) {
  */
 let inFlightOrderCreation: Promise<{ orderId: string; revision: number }> | null = null;
 
-export const useCartStore = create<CartState>((set, get) => ({
-  locationId: null,
-  orderId: null,
-  revision: null,
-  status: 'idle',
-  items: [],
-  totalMinor: 0,
-  currency: 'RSD',
+/**
+ * Which table the cart currently represents, as a monotonically increasing counter
+ * bumped by reset().
+ *
+ * Every action here awaits the network before writing the store, and a `set()` that
+ * resolves after a reset would write the PREVIOUS table's data into the CURRENT table's
+ * cart. Nulling `inFlightOrderCreation` cannot prevent that — dropping a reference to a
+ * promise does not cancel it, and the `set()` in its `then` still runs. An action
+ * therefore captures this counter before its first await and routes every later write
+ * through setIfCurrent(), which drops the write if the cart has since been reset.
+ *
+ * Module-scoped for the same reason `inFlightOrderCreation` is: it is identity, not
+ * rendered state, and it must be readable synchronously.
+ */
+let cartGeneration = 0;
 
-  isResolvingLocation: false,
-  isCreatingOrder: false,
-  isAddingItem: false,
-  isSending: false,
-  error: null,
+export const useCartStore = create<CartState>((set, get) => {
+  /**
+   * `set()` that is a no-op once the cart has moved on to another table.
+   * Returns whether the write was applied, so callers can also skip any follow-up.
+   */
+  const setIfCurrent = (generation: number, partial: Partial<CartState>): boolean => {
+    if (generation !== cartGeneration) return false;
+    set(partial);
+    return true;
+  };
 
-  resolveLocationId: async () => {
-    const cached = get().locationId;
-    if (cached) return cached;
+  return {
+    locationId: null,
+    orderId: null,
+    revision: null,
+    status: 'idle',
+    items: [],
+    totalMinor: 0,
+    currency: 'RSD',
 
-    const tenantId = config.tenant.defaultTenantId;
-    set({ isResolvingLocation: true, error: null });
-    try {
-      const locations = await apiClient.get<Location[]>('/locations', {
-        params: { tenantId, activeOnly: 'true' },
-      });
-      const first = locations[0];
-      if (!first) {
-        throw new Error('Nema aktivne lokacije za ovaj tenant. Obratite se administratoru.');
-      }
-      set({ locationId: first.id, isResolvingLocation: false });
-      return first.id;
-    } catch (err) {
-      const message = extractErrorMessage(err, 'Neuspešno učitavanje lokacije.');
-      set({ isResolvingLocation: false, error: message });
-      throw err instanceof Error ? err : new Error(message);
-    }
-  },
+    isResolvingLocation: false,
+    isCreatingOrder: false,
+    isAddingItem: false,
+    isSending: false,
+    error: null,
 
-  ensureOrder: async (employeeId: string) => {
-    const existing = get().orderId;
-    const existingRevision = get().revision;
-    if (existing && existingRevision !== null) {
-      return { orderId: existing, revision: existingRevision };
-    }
+    // Deliberately NOT generation-guarded: the location is a property of the terminal,
+    // not of the table. reset() keeps `locationId` for exactly that reason, so a
+    // resolution that lands after a reset is still the right answer for the new table.
+    resolveLocationId: async () => {
+      const cached = get().locationId;
+      if (cached) return cached;
 
-    // Check-then-act guard. Without it, two concurrent callers (a rapid double-tap on "Add
-    // product", or two UI actions both calling addProduct -> ensureOrder) BOTH observe
-    // orderId === null before the first POST resolves, and each generates its own
-    // idempotency key — so the gateway's id-based dedup does not catch it and TWO real
-    // orders are created for one table, producing a split/duplicate bill. Concurrent callers
-    // must await the SAME in-flight creation instead of starting a second one.
-    if (inFlightOrderCreation) {
-      return inFlightOrderCreation;
-    }
-
-    const createOrder = async (): Promise<{ orderId: string; revision: number }> => {
-      set({ isCreatingOrder: true, error: null });
+      const tenantId = config.tenant.defaultTenantId;
+      set({ isResolvingLocation: true, error: null });
       try {
-        const locationId = await get().resolveLocationId();
-        const tenantId = config.tenant.defaultTenantId;
-        // Order CREATE goes through the Site Gateway's local-first endpoint, not cloud-api
-        // directly: the gateway writes the order to local SQLite plus an outbox row in one
-        // transaction, so a table can be opened even while WAN is down. `id` is a
-        // client-generated UUID that becomes both the order's durable identity and the
-        // idempotency key for this write (a retried POST with the same id is a no-op on the
-        // gateway) — see docs/superpowers/specs/2026-08-18-offline-order-creation.md.
-        // addProduct/sendToKitchen below now also go through the gateway (slice 2 of that doc);
-        // payment / cash-shifts / catalog cache still go straight to cloud-api and therefore
-        // still require WAN — see that doc's "Deferred" section.
-        const order = await gatewayClient.post<OrderResponse>('/orders', {
+        const locations = await apiClient.get<Location[]>('/locations', {
+          params: { tenantId, activeOnly: 'true' },
+        });
+        const first = locations[0];
+        if (!first) {
+          throw new Error('Nema aktivne lokacije za ovaj tenant. Obratite se administratoru.');
+        }
+        set({ locationId: first.id, isResolvingLocation: false });
+        return first.id;
+      } catch (err) {
+        const message = extractErrorMessage(err, 'Neuspešno učitavanje lokacije.');
+        set({ isResolvingLocation: false, error: message });
+        throw err instanceof Error ? err : new Error(message);
+      }
+    },
+
+    ensureOrder: async (employeeId: string) => {
+      const generation = cartGeneration;
+      const existing = get().orderId;
+      const existingRevision = get().revision;
+      if (existing && existingRevision !== null) {
+        return { orderId: existing, revision: existingRevision };
+      }
+
+      // Check-then-act guard. Without it, two concurrent callers (a rapid double-tap on "Add
+      // product", or two UI actions both calling addProduct -> ensureOrder) BOTH observe
+      // orderId === null before the first POST resolves, and each generates its own
+      // idempotency key — so the gateway's id-based dedup does not catch it and TWO real
+      // orders are created for one table, producing a split/duplicate bill. Concurrent callers
+      // must await the SAME in-flight creation instead of starting a second one.
+      //
+      // Safe to share across a reset boundary only because reset() drops the promise: a
+      // caller arriving after a reset never adopts the previous table's creation.
+      if (inFlightOrderCreation) {
+        return inFlightOrderCreation;
+      }
+
+      const createOrder = async (): Promise<{ orderId: string; revision: number }> => {
+        setIfCurrent(generation, { isCreatingOrder: true, error: null });
+        try {
+          const locationId = await get().resolveLocationId();
+          const tenantId = config.tenant.defaultTenantId;
+          // Order CREATE goes through the Site Gateway's local-first endpoint, not cloud-api
+          // directly: the gateway writes the order to local SQLite plus an outbox row in one
+          // transaction, so a table can be opened even while WAN is down. `id` is a
+          // client-generated UUID that becomes both the order's durable identity and the
+          // idempotency key for this write (a retried POST with the same id is a no-op on the
+          // gateway) — see docs/superpowers/specs/2026-08-18-offline-order-creation.md.
+          // addProduct/sendToKitchen below now also go through the gateway (slice 2 of that doc);
+          // payment / cash-shifts / catalog cache still go straight to cloud-api and therefore
+          // still require WAN — see that doc's "Deferred" section.
+          const order = await gatewayClient.post<OrderResponse>('/orders', {
+            id: newIdempotencyKey(),
+            tenantId,
+            locationId,
+            employeeId,
+            type: 'dine_in',
+            currency: 'RSD',
+          });
+          const mapped = mapOrder(order);
+          // If the cashier switched tables while this POST was in flight, the order is
+          // real and belongs to the PREVIOUS table — so it must not be adopted here. The
+          // promise still resolves with it, so the caller that asked for it (that table's
+          // addProduct) can finish billing to the right order.
+          setIfCurrent(generation, {
+            orderId: mapped.orderId,
+            revision: mapped.revision,
+            status: mapped.status,
+            items: mapped.items,
+            totalMinor: mapped.totalMinor,
+            currency: mapped.currency,
+            isCreatingOrder: false,
+          });
+          return { orderId: mapped.orderId, revision: mapped.revision };
+        } catch (err) {
+          const message = extractErrorMessage(err, 'Neuspešno kreiranje narudžbe.');
+          setIfCurrent(generation, { isCreatingOrder: false, error: message });
+          throw err instanceof Error ? err : new Error(message);
+        }
+      };
+
+      const creation = createOrder();
+      inFlightOrderCreation = creation;
+      try {
+        return await creation;
+      } finally {
+        // Cleared on success AND failure: a failed creation must be retryable.
+        // A reset may already have replaced it with a newer table's creation — leave that one.
+        if (inFlightOrderCreation === creation) {
+          inFlightOrderCreation = null;
+        }
+      }
+    },
+
+    addProduct: async (product: Product, quantity: number, employeeId: string) => {
+      const generation = cartGeneration;
+      setIfCurrent(generation, { isAddingItem: true, error: null });
+      try {
+        const { orderId } = await get().ensureOrder(employeeId);
+        // Add-item goes through the Site Gateway too (offline slice 2, see
+        // docs/superpowers/specs/2026-08-18-offline-order-creation.md): the gateway is either
+        // reachable (normal case, WAN up — it proxies the effect through to cloud-api via the
+        // outbox) or serving from local state (WAN down) — pos-web doesn't need to know which,
+        // same reasoning as ensureOrder's gateway call above. `id` is a client-generated UUID
+        // that becomes both the item's durable identity and the idempotency key for this write.
+        const order = await gatewayClient.post<OrderResponse>(`/orders/${orderId}/items`, {
           id: newIdempotencyKey(),
-          tenantId,
-          locationId,
+          productId: product.id,
+          productName: product.name,
+          quantity,
+          unitPriceMinor: product.basePriceMinor,
           employeeId,
-          type: 'dine_in',
-          currency: 'RSD',
         });
         const mapped = mapOrder(order);
-        set({
-          orderId: mapped.orderId,
+        setIfCurrent(generation, {
           revision: mapped.revision,
           status: mapped.status,
           items: mapped.items,
           totalMinor: mapped.totalMinor,
           currency: mapped.currency,
-          isCreatingOrder: false,
+          isAddingItem: false,
         });
-        return { orderId: mapped.orderId, revision: mapped.revision };
       } catch (err) {
-        const message = extractErrorMessage(err, 'Neuspešno kreiranje narudžbe.');
-        set({ isCreatingOrder: false, error: message });
-        throw err instanceof Error ? err : new Error(message);
+        setIfCurrent(generation, {
+          isAddingItem: false,
+          error: extractErrorMessage(err, 'Neuspešno dodavanje artikla u narudžbu.'),
+        });
       }
-    };
+    },
 
-    const creation = createOrder();
-    inFlightOrderCreation = creation;
-    try {
-      return await creation;
-    } finally {
-      // Cleared on success AND failure: a failed creation must be retryable.
-      if (inFlightOrderCreation === creation) {
-        inFlightOrderCreation = null;
+    removeItem: async (itemId: string, employeeId: string) => {
+      const generation = cartGeneration;
+      const { orderId, revision } = get();
+      if (!orderId || revision === null) return;
+      set({ isAddingItem: true, error: null });
+      try {
+        const order = await apiClient.patch<OrderResponse>(
+          `/orders/${orderId}/items/${itemId}/void`,
+          {
+            reason: 'Uklonjeno pre slanja u kuhinju',
+            employeeId,
+            expectedRevision: revision,
+          }
+        );
+        const mapped = mapOrder(order);
+        setIfCurrent(generation, {
+          revision: mapped.revision,
+          status: mapped.status,
+          items: mapped.items,
+          totalMinor: mapped.totalMinor,
+          currency: mapped.currency,
+          isAddingItem: false,
+        });
+      } catch (err) {
+        setIfCurrent(generation, {
+          isAddingItem: false,
+          error: extractErrorMessage(err, 'Neuspešno uklanjanje artikla.'),
+        });
       }
-    }
-  },
+    },
 
-  addProduct: async (product: Product, quantity: number, employeeId: string) => {
-    set({ isAddingItem: true, error: null });
-    try {
-      const { orderId } = await get().ensureOrder(employeeId);
-      // Add-item goes through the Site Gateway too (offline slice 2, see
-      // docs/superpowers/specs/2026-08-18-offline-order-creation.md): the gateway is either
-      // reachable (normal case, WAN up — it proxies the effect through to cloud-api via the
-      // outbox) or serving from local state (WAN down) — pos-web doesn't need to know which,
-      // same reasoning as ensureOrder's gateway call above. `id` is a client-generated UUID
-      // that becomes both the item's durable identity and the idempotency key for this write.
-      const order = await gatewayClient.post<OrderResponse>(`/orders/${orderId}/items`, {
-        id: newIdempotencyKey(),
-        productId: product.id,
-        productName: product.name,
-        quantity,
-        unitPriceMinor: product.basePriceMinor,
-        employeeId,
-      });
-      const mapped = mapOrder(order);
-      set({
-        revision: mapped.revision,
-        status: mapped.status,
-        items: mapped.items,
-        totalMinor: mapped.totalMinor,
-        currency: mapped.currency,
-        isAddingItem: false,
-      });
-    } catch (err) {
-      set({
-        isAddingItem: false,
-        error: extractErrorMessage(err, 'Neuspešno dodavanje artikla u narudžbu.'),
-      });
-    }
-  },
+    sendToKitchen: async (employeeId: string) => {
+      const generation = cartGeneration;
+      const { orderId, revision, items } = get();
+      if (!orderId || revision === null) {
+        set({ error: 'Narudžba nema stavki za slanje.' });
+        return;
+      }
+      const pending = items.filter((item) => item.status === 'pending');
+      if (pending.length === 0) {
+        set({ error: 'Nema novih stavki za slanje u kuhinju.' });
+        return;
+      }
 
-  removeItem: async (itemId: string, employeeId: string) => {
-    const { orderId, revision } = get();
-    if (!orderId || revision === null) return;
-    set({ isAddingItem: true, error: null });
-    try {
-      const order = await apiClient.patch<OrderResponse>(
-        `/orders/${orderId}/items/${itemId}/void`,
-        {
-          reason: 'Uklonjeno pre slanja u kuhinju',
-          employeeId,
-          expectedRevision: revision,
-        }
-      );
-      const mapped = mapOrder(order);
-      set({
-        revision: mapped.revision,
-        status: mapped.status,
-        items: mapped.items,
-        totalMinor: mapped.totalMinor,
-        currency: mapped.currency,
-        isAddingItem: false,
-      });
-    } catch (err) {
-      set({
-        isAddingItem: false,
-        error: extractErrorMessage(err, 'Neuspešno uklanjanje artikla.'),
-      });
-    }
-  },
+      set({ isSending: true, error: null });
+      try {
+        // Send-to-kitchen also goes through the Site Gateway (offline slice 2) — see addProduct's
+        // comment above. The gateway's local send-to-kitchen is itself idempotent (a repeat call
+        // with nothing pending is a no-op), so no Idempotency-Key header is needed here.
+        const order = await gatewayClient.post<OrderResponse>(
+          `/orders/${orderId}/send-to-kitchen`,
+          { employeeId }
+        );
+        const mapped = mapOrder(order);
+        setIfCurrent(generation, {
+          revision: mapped.revision,
+          status: mapped.status,
+          items: mapped.items,
+          totalMinor: mapped.totalMinor,
+          currency: mapped.currency,
+          isSending: false,
+        });
+      } catch (err) {
+        setIfCurrent(generation, {
+          isSending: false,
+          error: extractErrorMessage(err, 'Neuspešno slanje narudžbe u kuhinju.'),
+        });
+      }
+    },
 
-  sendToKitchen: async (employeeId: string) => {
-    const { orderId, revision, items } = get();
-    if (!orderId || revision === null) {
-      set({ error: 'Narudžba nema stavki za slanje.' });
-      return;
-    }
-    const pending = items.filter((item) => item.status === 'pending');
-    if (pending.length === 0) {
-      set({ error: 'Nema novih stavki za slanje u kuhinju.' });
-      return;
-    }
-
-    set({ isSending: true, error: null });
-    try {
-      // Send-to-kitchen also goes through the Site Gateway (offline slice 2) — see addProduct's
-      // comment above. The gateway's local send-to-kitchen is itself idempotent (a repeat call
-      // with nothing pending is a no-op), so no Idempotency-Key header is needed here.
-      const order = await gatewayClient.post<OrderResponse>(`/orders/${orderId}/send-to-kitchen`, {
-        employeeId,
-      });
-      const mapped = mapOrder(order);
+    reset: () => {
+      // The cart now stands for a DIFFERENT table. Two separate things have to happen, and
+      // the first one alone is not enough:
+      //
+      // 1. Drop the shared creation promise, so a later ensureOrder() starts a fresh order
+      //    for the new table instead of adopting the previous table's.
+      // 2. Bump the generation. Nulling the variable above does NOT cancel the promise — the
+      //    POST is still in flight and its success path still runs. Without this bump, a slow
+      //    POST /orders for table 5 that resolves after the cashier switched to table 8 writes
+      //    table 5's orderId into table 8's cart, and the next "Add product" bills table 5.
+      //    The bump makes every setIfCurrent() write from work started before this reset a
+      //    no-op, so in-flight work can finish (and settle correctly on the server for the
+      //    table it belongs to) without ever touching the new table's cart.
+      cartGeneration += 1;
+      inFlightOrderCreation = null;
       set({
-        revision: mapped.revision,
-        status: mapped.status,
-        items: mapped.items,
-        totalMinor: mapped.totalMinor,
-        currency: mapped.currency,
+        orderId: null,
+        revision: null,
+        status: 'idle',
+        items: [],
+        totalMinor: 0,
+        error: null,
+        // Must be cleared HERE, because the in-flight action that set them will no longer
+        // clear them itself — its `setIfCurrent` is now a no-op. Leaving them true would
+        // wedge the new table's cart behind a spinner that nothing ever turns off.
+        isCreatingOrder: false,
+        isAddingItem: false,
         isSending: false,
       });
-    } catch (err) {
-      set({
-        isSending: false,
-        error: extractErrorMessage(err, 'Neuspešno slanje narudžbe u kuhinju.'),
-      });
-    }
-  },
+    },
 
-  reset: () => {
-    // Drop any in-flight creation: after a reset its result belongs to the previous table.
-    inFlightOrderCreation = null;
-    set({
-      orderId: null,
-      revision: null,
-      status: 'idle',
-      items: [],
-      totalMinor: 0,
-      error: null,
-    });
-  },
-
-  clearError: () => set({ error: null }),
-}));
+    clearError: () => set({ error: null }),
+  };
+});

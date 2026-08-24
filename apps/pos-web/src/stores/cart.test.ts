@@ -179,6 +179,151 @@ describe('useCartStore', () => {
     });
   });
 
+  describe('reset() vs. in-flight work (wrong-table guard)', () => {
+    /**
+     * The scenario: the cashier taps "Add product" on table 5, the gateway POST is slow
+     * (degraded WAN), they back out and select table 8 — which calls reset(). When table
+     * 5's POST finally resolves, its result must NOT land in table 8's cart.
+     *
+     * reset() dropping `inFlightOrderCreation` cannot achieve this on its own: nulling a
+     * variable does not cancel a promise, and its success path still runs `set()`.
+     */
+    function deferredOrderCreate(orderId: string) {
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      gatewayPostMock.mockImplementation(async (path: string) => {
+        if (path === '/orders') {
+          await gate;
+          return {
+            id: orderId,
+            revision: 1,
+            status: 'open',
+            currency: 'RSD',
+            totalMinor: 0,
+            items: [],
+          };
+        }
+        return {
+          id: orderId,
+          revision: 2,
+          status: 'open',
+          currency: 'RSD',
+          totalMinor: 0,
+          items: [],
+        };
+      });
+      return { release };
+    }
+
+    it('an order creation that resolves AFTER a reset never lands in the new cart', async () => {
+      getMock.mockResolvedValue([{ id: 'loc-1' }]);
+      const { release } = deferredOrderCreate('order-table-5');
+
+      // Table 5: creation starts and stalls mid-flight.
+      const table5 = useCartStore.getState().ensureOrder('emp-1');
+
+      // Cashier backs out and selects table 8.
+      useCartStore.getState().reset();
+
+      // Table 5's POST now resolves.
+      release();
+      await expect(table5).resolves.toEqual({ orderId: 'order-table-5', revision: 1 });
+
+      // THE CONTRACT: table 8's cart is untouched. If orderId were 'order-table-5' here,
+      // the next addProduct would silently bill table 5.
+      const state = useCartStore.getState();
+      expect(state.orderId).toBeNull();
+      expect(state.revision).toBeNull();
+      expect(state.status).toBe('idle');
+      expect(state.items).toEqual([]);
+      expect(state.totalMinor).toBe(0);
+      // ...and the stale creation must not leave a spinner running on the new table either.
+      expect(state.isCreatingOrder).toBe(false);
+    });
+
+    it('the new table opens its OWN order after a reset, not the stalled one', async () => {
+      getMock.mockResolvedValue([{ id: 'loc-1' }]);
+      const { release } = deferredOrderCreate('order-table-5');
+
+      const table5 = useCartStore.getState().ensureOrder('emp-1');
+      // ensureOrder resolves the location before it POSTs, so let that microtask run:
+      // otherwise table 5's POST is still unissued and would consume the one-time mock
+      // queued below for table 8.
+      await new Promise((r) => setTimeout(r, 0));
+      useCartStore.getState().reset();
+
+      // Table 8 asks for an order while table 5's creation is still in flight. It must
+      // NOT be served the previous table's in-flight creation.
+      gatewayPostMock.mockResolvedValueOnce({
+        id: 'order-table-8',
+        revision: 1,
+        status: 'open',
+        currency: 'RSD',
+        totalMinor: 0,
+        items: [],
+      });
+      const table8 = await useCartStore.getState().ensureOrder('emp-1');
+      expect(table8.orderId).toBe('order-table-8');
+      expect(useCartStore.getState().orderId).toBe('order-table-8');
+
+      // Table 5's creation resolving late must not clobber table 8's now-open order.
+      release();
+      await table5;
+      expect(useCartStore.getState().orderId).toBe('order-table-8');
+
+      // Two distinct tables, two distinct orders — the guard must not dedupe across a reset.
+      const createCalls = gatewayPostMock.mock.calls.filter(([path]) => path === '/orders');
+      expect(createCalls).toHaveLength(2);
+    });
+
+    it('an item added on the previous table does not appear in the new cart', async () => {
+      getMock.mockResolvedValue([{ id: 'loc-1' }]);
+      const { release } = deferredOrderCreate('order-table-5');
+
+      // The full cashier path, not just ensureOrder: addProduct -> ensureOrder -> POST items.
+      const tap = useCartStore.getState().addProduct(product, 1, 'emp-1');
+      useCartStore.getState().reset();
+      release();
+      await tap;
+
+      // The item really was billed — to table 5's order, where the cashier put it.
+      expect(
+        gatewayPostMock.mock.calls.some(([path]) => path === '/orders/order-table-5/items')
+      ).toBe(true);
+
+      // But table 8's cart shows none of it.
+      const state = useCartStore.getState();
+      expect(state.orderId).toBeNull();
+      expect(state.items).toEqual([]);
+      expect(state.totalMinor).toBe(0);
+      expect(state.isAddingItem).toBe(false);
+    });
+
+    it('a failure on the previous table does not surface as an error on the new one', async () => {
+      getMock.mockResolvedValue([{ id: 'loc-1' }]);
+      let reject!: (err: Error) => void;
+      gatewayPostMock.mockImplementation(
+        () =>
+          new Promise((_resolve, rej) => {
+            reject = rej;
+          })
+      );
+
+      const table5 = useCartStore.getState().ensureOrder('emp-1');
+      // The POST is only issued after resolveLocationId() settles, so `reject` does not
+      // exist yet on the synchronous next line — let the location microtask run first.
+      await new Promise((r) => setTimeout(r, 0));
+      useCartStore.getState().reset();
+      reject(new Error('gateway down'));
+      await expect(table5).rejects.toThrow();
+
+      expect(useCartStore.getState().error).toBeNull();
+      expect(useCartStore.getState().isCreatingOrder).toBe(false);
+    });
+  });
+
   it('creates the order and adds the item via the Site Gateway (local-first, both slices)', async () => {
     getMock.mockResolvedValueOnce([{ id: 'loc-1' }]);
     gatewayPostMock.mockResolvedValueOnce({
