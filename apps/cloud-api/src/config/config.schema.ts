@@ -38,6 +38,32 @@ export const configSchema = z.object({
     timestamp: z.string().default(() => new Date().toISOString()),
   }),
 
+  // Tenant-employee JWT signing (AuthModule). READ THIS BEFORE CHANGING:
+  //
+  // The real enforcement for `secret` is NOT here — it's the module-level
+  // fail-fast in modules/auth/auth.module.ts (and its central-admin twin in
+  // modules/central-auth/central-auth.module.ts). That ordering is deliberate
+  // and cannot be inverted: AppModule's `imports: [...]` array evaluates
+  // AuthModule at import time, which is strictly BEFORE ConfigModule.forRoot's
+  // validate() ever runs. A `.min(1)` here would therefore fire second, and
+  // only in production would it fire at all — the module guard already refused
+  // to boot by then.
+  //
+  // So `secret` is `.optional()` on purpose: making it required would break
+  // local dev, CI and the e2e suites (which legitimately run with no
+  // JWT_SECRET and APP_ENV=test), while adding nothing in production. What it
+  // buys by being listed at all is visibility — the key is now part of the
+  // declared config surface rather than an undeclared `process.env` read, so
+  // .env.example and this schema can be diffed against each other.
+  jwt: z.object({
+    secret: z.string().min(1).optional(),
+    // Access-token lifetime. Consumers (AuthModule's signOptions,
+    // AuthTokenService) read process.env directly for the reason above; this
+    // entry validates the value is a sane positive integer rather than
+    // silently coercing e.g. "900s" or "abc" to NaN.
+    accessTtlSeconds: z.number().int().positive().default(900),
+  }),
+
   entitlement: z.object({
     privateKey: z.string().min(1),
     keyId: z.string().min(1),
@@ -118,6 +144,8 @@ export interface EnvConfig {
   BUILD_VERSION?: string;
   BUILD_COMMIT?: string;
   BUILD_TIMESTAMP?: string;
+  JWT_SECRET?: string;
+  JWT_ACCESS_TTL_SECONDS?: string;
   ENTITLEMENT_PRIVATE_KEY?: string;
   ENTITLEMENT_KEY_ID?: string;
   ENTITLEMENT_KEY_PUBLIC?: string;
@@ -158,6 +186,16 @@ export function parseConfig(env: EnvConfig): AppConfig {
       version: env.BUILD_VERSION || '0.0.1',
       commit: env.BUILD_COMMIT || 'local',
       timestamp: env.BUILD_TIMESTAMP || new Date().toISOString(),
+    },
+
+    jwt: {
+      secret: env.JWT_SECRET || undefined,
+      // Number(), not parseInt(): parseInt('15m') === 15 would silently accept
+      // a units-suffixed value and reinterpret 15 minutes as 15 SECONDS.
+      // Number('15m') is NaN, which the schema rejects loudly.
+      accessTtlSeconds: env.JWT_ACCESS_TTL_SECONDS
+        ? Number(env.JWT_ACCESS_TTL_SECONDS)
+        : undefined,
     },
 
     entitlement: {

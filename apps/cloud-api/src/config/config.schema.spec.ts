@@ -64,3 +64,46 @@ describe('parseConfig — CORS origin parsing', () => {
     ]);
   });
 });
+
+describe('parseConfig — tenant JWT config', () => {
+  it('leaves jwt.secret undefined when JWT_SECRET is unset, so dev/CI still parses', () => {
+    // The production requirement is enforced by AuthModule's module-level
+    // fail-fast, not here — see the comment on `jwt` in config.schema.ts.
+    const config = parseConfig(baseEnv());
+    expect(config.jwt.secret).toBeUndefined();
+  });
+
+  it('treats an empty JWT_SECRET as unset rather than failing .min(1)', () => {
+    const config = parseConfig(baseEnv({ JWT_SECRET: '' }));
+    expect(config.jwt.secret).toBeUndefined();
+  });
+
+  it('surfaces JWT_SECRET when set', () => {
+    const config = parseConfig(baseEnv({ JWT_SECRET: 'a-real-secret' }));
+    expect(config.jwt.secret).toBe('a-real-secret');
+  });
+
+  it('defaults jwt.accessTtlSeconds to 900 when JWT_ACCESS_TTL_SECONDS is unset', () => {
+    expect(parseConfig(baseEnv()).jwt.accessTtlSeconds).toBe(900);
+  });
+
+  it('parses JWT_ACCESS_TTL_SECONDS as an integer number of seconds', () => {
+    expect(parseConfig(baseEnv({ JWT_ACCESS_TTL_SECONDS: '3600' })).jwt.accessTtlSeconds).toBe(3600);
+  });
+
+  it('rejects a non-numeric JWT_ACCESS_TTL_SECONDS instead of coercing it to NaN', () => {
+    expect(() => parseConfig(baseEnv({ JWT_ACCESS_TTL_SECONDS: 'abc' }))).toThrow();
+  });
+
+  it('rejects a "900s"-style JWT_ACCESS_TTL_SECONDS, which parseInt would truncate to 900 silently', () => {
+    // parseInt('900s') === 900, so the value would look fine — but the units
+    // suffix means the operator misunderstood the variable, and a value like
+    // '15m' would silently become 15 SECONDS. Reject the whole shape.
+    expect(() => parseConfig(baseEnv({ JWT_ACCESS_TTL_SECONDS: '15m' }))).toThrow();
+  });
+
+  it('rejects a zero or negative TTL', () => {
+    expect(() => parseConfig(baseEnv({ JWT_ACCESS_TTL_SECONDS: '0' }))).toThrow();
+    expect(() => parseConfig(baseEnv({ JWT_ACCESS_TTL_SECONDS: '-5' }))).toThrow();
+  });
+});
