@@ -59,7 +59,7 @@ describe('PushDeliveryService -> receipts handoff', () => {
 
     // Every accepted token gets its own ticket — provider_message_id alone
     // only ever holds the first, which is why the column exists.
-    expect(await store.getProviderTickets(DELIVERY)).toEqual([
+    expect(await store.getProviderTickets({ deliveryId: DELIVERY, tenantId: TENANT, employeeId: EMPLOYEE })).toEqual([
       { ticketId: 'ticket-for-ExponentPushToken[a]', token: 'ExponentPushToken[a]' },
       { ticketId: 'ticket-for-ExponentPushToken[b]', token: 'ExponentPushToken[b]' },
     ]);
@@ -88,7 +88,7 @@ describe('PushDeliveryService -> receipts handoff', () => {
     expect(result.status).toBe('sent');
     expect(result.receiptCheckScheduled).toBe(false);
     expect(scheduler.scheduled).toHaveLength(0);
-    expect(await store.getProviderTickets(DELIVERY)).toEqual([]);
+    expect(await store.getProviderTickets({ deliveryId: DELIVERY, tenantId: TENANT, employeeId: EMPLOYEE })).toEqual([]);
   });
 
   it('still reports sent when scheduling the receipts poll fails', async () => {
@@ -123,6 +123,6 @@ describe('PushDeliveryService -> receipts handoff', () => {
     expect(result.status).toBe('sent');
     expect(result.receiptCheckScheduled).toBe(false);
     // Tickets are still persisted, so an operator can reconcile out of band.
-    expect(await store.getProviderTickets(DELIVERY)).toEqual([{ ticketId: 't1', token: 'tok' }]);
+    expect(await store.getProviderTickets({ deliveryId: DELIVERY, tenantId: TENANT, employeeId: EMPLOYEE })).toEqual([{ ticketId: 't1', token: 'tok' }]);
   });
 });

@@ -1,4 +1,4 @@
-import { Queue, Worker, Job } from 'bullmq';
+import { Queue, Worker, Job, UnrecoverableError } from 'bullmq';
 import { queueConfig, workerSettings } from '../config/index.js';
 import { logger } from '../config/logger.js';
 import { redis } from './redis.js';
@@ -122,9 +122,14 @@ export function createWorker<TPayload, TResult>(
           await processor.onFailure(job, err);
         }
 
-        // If this is the last attempt, move to dead letter queue
-        if (currentMetadata.attempt >= currentMetadata.max_attempts) {
-          await moveToDeadLetterQueue(job, err);
+        // If the job is dead — by either route — record it in the DLQ.
+        const terminal = terminalFailureReason(
+          err,
+          currentMetadata.attempt,
+          currentMetadata.max_attempts
+        );
+        if (terminal) {
+          await moveToDeadLetterQueue(job, err, terminal);
         }
 
         throw err;
@@ -170,6 +175,41 @@ export function createWorker<TPayload, TResult>(
 }
 
 /**
+ * Why a failed job is DEAD rather than merely between retries.
+ *
+ *  - 'attempts_exhausted': the last configured attempt has failed.
+ *  - 'unrecoverable': the processor threw BullMQ's UnrecoverableError, which
+ *    tells BullMQ to schedule NO further attempts.
+ */
+export type TerminalFailureReason = 'attempts_exhausted' | 'unrecoverable';
+
+/**
+ * Decide whether a failure ends the job's life, and why. `null` means another
+ * attempt is still coming, so the job is not dead-letter material yet.
+ *
+ * The `unrecoverable` arm exists because the attempt-count test alone MISSES
+ * every permanent failure. NotificationWorker converts a PermanentPushError
+ * into UnrecoverableError, which stops retries at attempt 1 of 3 — so
+ * `attempt >= max_attempts` is false and the job would silently never reach
+ * the DLQ, even though nothing will ever run it again. The notification
+ * delivery row is still correctly marked `failed`, but the DLQ is the
+ * queue-level record operators actually inspect, and "no entry" there read as
+ * "no permanently failed pushes", which was untrue.
+ *
+ * Exported (and pure) so this decision is testable without a live Redis:
+ * constructing a real BullMQ Worker opens a connection.
+ */
+export function terminalFailureReason(
+  error: unknown,
+  attempt: number,
+  maxAttempts: number
+): TerminalFailureReason | null {
+  if (error instanceof UnrecoverableError) return 'unrecoverable';
+  if (attempt >= maxAttempts) return 'attempts_exhausted';
+  return null;
+}
+
+/**
  * Dead Letter Queue for failed jobs
  */
 let deadLetterQueue: Queue | null = null;
@@ -182,12 +222,18 @@ export function getDeadLetterQueue(): Queue {
 }
 
 /**
- * Move a failed job to the dead letter queue
+ * Move a permanently failed job to the dead letter queue.
+ *
+ * `dlq` is injectable so this can be exercised against a double; production
+ * always uses the lazily created shared queue.
  */
-async function moveToDeadLetterQueue<T>(job: Job<JobData<T>>, error: Error): Promise<void> {
+export async function moveToDeadLetterQueue<T>(
+  job: Job<JobData<T>>,
+  error: Error,
+  reason: TerminalFailureReason,
+  dlq: Pick<Queue, 'add'> = getDeadLetterQueue()
+): Promise<void> {
   try {
-    const dlq = getDeadLetterQueue();
-
     // Add to dead letter queue with error information
     await dlq.add('dead-letter', {
       original_job: job.data,
@@ -196,6 +242,10 @@ async function moveToDeadLetterQueue<T>(job: Job<JobData<T>>, error: Error): Pro
         stack: error.stack,
         failed_at: new Date().toISOString(),
       },
+      // Which of the two ways of dying this was — an operator reading the DLQ
+      // cannot tell 'burned through 3 attempts' from 'refused at attempt 1'
+      // by attempt count alone, because an unrecoverable job dies at 1.
+      terminal_reason: reason,
       original_queue: job.queueName,
       original_id: job.id,
     });
@@ -205,6 +255,7 @@ async function moveToDeadLetterQueue<T>(job: Job<JobData<T>>, error: Error): Pro
         job_id: job.data.metadata.job_id,
         correlation_id: job.data.metadata.correlation_id,
         original_queue: job.queueName,
+        terminal_reason: reason,
       },
       'Job moved to dead letter queue'
     );

@@ -22,30 +22,63 @@ export interface ActivePushToken {
 }
 
 /**
+ * The full identity of the delivery row a job is allowed to touch.
+ *
+ * WHY THIS IS NOT JUST AN ID: a queue job carries BOTH a delivery id and the
+ * tenant/recipient it claims to be for, and the two are used for different
+ * things — tokens are resolved from (tenant_id, recipient_id) while the row
+ * that gets written is named by notificationDeliveryId. Keying the writes on
+ * the id ALONE means a malformed or replayed job whose id does not belong to
+ * its own tenant/recipient would push to one employee's devices and reconcile
+ * a different tenant's row. Carrying the whole tuple into every predicate
+ * makes that mismatch a zero-row no-op in SQL instead of a cross-tenant write.
+ *
+ * `employeeId` is optional because the receipts pass genuinely does not have
+ * one: its job payload is (deliveryId, tenantId, check, maxChecks). It scopes
+ * by tenant, which is the boundary that matters there.
+ */
+export interface DeliveryScope {
+  /** notification_deliveries.id */
+  deliveryId: string;
+  /** notification_deliveries.tenant_id the job claims the row belongs to. */
+  tenantId: string;
+  /** notification_deliveries.employee_id, when the job names a recipient. */
+  employeeId?: string | undefined;
+}
+
+/**
  * Everything the push worker needs from the database, expressed as an
  * interface so the job logic is testable without Postgres and so a future
  * transport (e.g. calling back into cloud-api over HTTP) can be swapped in.
+ *
+ * Every delivery-row method takes a DeliveryScope rather than a bare id, so
+ * "this job may only touch its own tenant's row" is enforced by the query
+ * itself and cannot be forgotten at a call site.
  */
 export interface DeliveryStore {
-  /** Current status of a delivery row, or null when the row is gone. */
-  getDeliveryStatus(deliveryId: string): Promise<WorkerDeliveryStatus | null>;
+  /**
+   * Current status of the scoped delivery row, or null when no row matches
+   * the scope — which covers both "the row is gone" and "the row exists but
+   * belongs to another tenant/employee". Neither is actionable by this job.
+   */
+  getDeliveryStatus(scope: DeliveryScope): Promise<WorkerDeliveryStatus | null>;
   /** Active (non-revoked) tokens for one employee, resolved at SEND time. */
   listActiveTokens(tenantId: string, employeeId: string): Promise<ActivePushToken[]>;
-  markSent(deliveryId: string, providerMessageId: string | undefined): Promise<void>;
-  markFailed(deliveryId: string, error: string): Promise<void>;
+  markSent(scope: DeliveryScope, providerMessageId: string | undefined): Promise<void>;
+  markFailed(scope: DeliveryScope, error: string): Promise<void>;
   /**
    * Move a `sent` row to `delivered` (+ delivered_at). Only the receipts pass
    * calls this, and only on evidence of an `ok` provider receipt.
    */
-  markDelivered(deliveryId: string): Promise<void>;
+  markDelivered(scope: DeliveryScope): Promise<void>;
   /**
    * Persist every (ticket id, device token) pair a send produced, so the
    * delayed receipts pass can ask about them and map an error back to the
    * exact token to revoke.
    */
-  saveProviderTickets(deliveryId: string, tickets: DeliveryTicket[]): Promise<void>;
+  saveProviderTickets(scope: DeliveryScope, tickets: DeliveryTicket[]): Promise<void>;
   /** Read back what saveProviderTickets stored; [] when there is nothing. */
-  getProviderTickets(deliveryId: string): Promise<DeliveryTicket[]>;
+  getProviderTickets(scope: DeliveryScope): Promise<DeliveryTicket[]>;
   /** Set push_tokens.revoked_at for a dead device token (idempotent). */
   revokeToken(tenantId: string, token: string): Promise<void>;
 }
@@ -58,11 +91,32 @@ export interface DeliveryStore {
 export class DrizzleDeliveryStore implements DeliveryStore {
   constructor(private readonly db: WorkerDb) {}
 
-  async getDeliveryStatus(deliveryId: string): Promise<WorkerDeliveryStatus | null> {
+  /**
+   * The one place the "which row may this job touch" predicate is built.
+   *
+   * NOTE on the employee_id term: the column is nullable (ON DELETE SET NULL
+   * from employees). A row whose recipient has since been deleted therefore
+   * matches no scope that names an employee, and the job treats it as absent
+   * rather than reconciling a row whose ownership it can no longer verify.
+   * That is the intended trade: a delivery to a deleted employee has nowhere
+   * to go anyway (listActiveTokens returns nothing for them).
+   */
+  private scopedTo(scope: DeliveryScope, ...extra: Array<ReturnType<typeof eq>>) {
+    return and(
+      eq(schema.notificationDeliveries.id, scope.deliveryId),
+      eq(schema.notificationDeliveries.tenantId, scope.tenantId),
+      ...(scope.employeeId
+        ? [eq(schema.notificationDeliveries.employeeId, scope.employeeId)]
+        : []),
+      ...extra
+    );
+  }
+
+  async getDeliveryStatus(scope: DeliveryScope): Promise<WorkerDeliveryStatus | null> {
     const rows = await this.db
       .select({ status: schema.notificationDeliveries.status })
       .from(schema.notificationDeliveries)
-      .where(eq(schema.notificationDeliveries.id, deliveryId))
+      .where(this.scopedTo(scope))
       .limit(1);
     return (rows[0]?.status as WorkerDeliveryStatus | undefined) ?? null;
   }
@@ -85,7 +139,7 @@ export class DrizzleDeliveryStore implements DeliveryStore {
     return rows.map((r) => ({ id: r.id, token: r.token, platform: r.platform as PushPlatform }));
   }
 
-  async markSent(deliveryId: string, providerMessageId: string | undefined): Promise<void> {
+  async markSent(scope: DeliveryScope, providerMessageId: string | undefined): Promise<void> {
     const now = new Date();
     await this.db
       .update(schema.notificationDeliveries)
@@ -97,45 +151,42 @@ export class DrizzleDeliveryStore implements DeliveryStore {
         error: null,
         ...(providerMessageId ? { providerMessageId } : {}),
       })
-      .where(eq(schema.notificationDeliveries.id, deliveryId));
+      .where(this.scopedTo(scope));
   }
 
-  async markFailed(deliveryId: string, error: string): Promise<void> {
+  async markFailed(scope: DeliveryScope, error: string): Promise<void> {
     const now = new Date();
     await this.db
       .update(schema.notificationDeliveries)
       .set({ status: 'failed', failedAt: now, error })
-      .where(eq(schema.notificationDeliveries.id, deliveryId));
+      .where(this.scopedTo(scope));
   }
 
-  async markDelivered(deliveryId: string): Promise<void> {
+  async markDelivered(scope: DeliveryScope): Promise<void> {
     const now = new Date();
     await this.db
       .update(schema.notificationDeliveries)
       .set({ status: 'delivered', deliveredAt: now, error: null })
       .where(
-        and(
-          eq(schema.notificationDeliveries.id, deliveryId),
-          // Only ever a sent -> delivered transition. Guarding in SQL means two
-          // racing receipt polls cannot resurrect a row that has since been
-          // failed or expired.
-          eq(schema.notificationDeliveries.status, 'sent')
-        )
+        // Only ever a sent -> delivered transition. Guarding in SQL means two
+        // racing receipt polls cannot resurrect a row that has since been
+        // failed or expired.
+        this.scopedTo(scope, eq(schema.notificationDeliveries.status, 'sent'))
       );
   }
 
-  async saveProviderTickets(deliveryId: string, tickets: DeliveryTicket[]): Promise<void> {
+  async saveProviderTickets(scope: DeliveryScope, tickets: DeliveryTicket[]): Promise<void> {
     await this.db
       .update(schema.notificationDeliveries)
       .set({ providerTickets: tickets })
-      .where(eq(schema.notificationDeliveries.id, deliveryId));
+      .where(this.scopedTo(scope));
   }
 
-  async getProviderTickets(deliveryId: string): Promise<DeliveryTicket[]> {
+  async getProviderTickets(scope: DeliveryScope): Promise<DeliveryTicket[]> {
     const rows = await this.db
       .select({ providerTickets: schema.notificationDeliveries.providerTickets })
       .from(schema.notificationDeliveries)
-      .where(eq(schema.notificationDeliveries.id, deliveryId))
+      .where(this.scopedTo(scope))
       .limit(1);
     // jsonb: the database cannot enforce the shape, so narrow rather than cast.
     return parseDeliveryTickets(rows[0]?.providerTickets);

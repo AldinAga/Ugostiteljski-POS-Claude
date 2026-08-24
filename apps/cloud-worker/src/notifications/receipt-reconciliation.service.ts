@@ -1,5 +1,5 @@
 import type { Logger } from 'pino';
-import type { DeliveryStore } from './delivery.store.js';
+import type { DeliveryScope, DeliveryStore } from './delivery.store.js';
 import type { ReceiptScheduler } from './receipt-scheduler.js';
 import {
   RECEIPT_INVALID_TOKEN_ERRORS,
@@ -93,13 +93,19 @@ export class PushReceiptService {
     });
     const base = { deliveryId, revokedTokens: [] as string[], pendingTicketIds: [] as string[] };
 
+    // Same defence as the send pass: the row this poll reconciles must be
+    // proven to belong to the tenant the job names. A receipt job carries no
+    // recipient, so tenant is the boundary available (and the one that
+    // matters — token revocation below is already tenant-scoped).
+    const scope: DeliveryScope = { deliveryId, tenantId };
+
     // --- Idempotency / re-processing guard ---------------------------------
-    const status = await this.store.getDeliveryStatus(deliveryId);
+    const status = await this.store.getDeliveryStatus(scope);
     if (status === null) {
       return {
         ...base,
         status: 'skipped',
-        reason: `notification_deliveries row ${deliveryId} no longer exists.`,
+        reason: `No notification_deliveries row ${deliveryId} for tenant ${tenantId}; nothing to reconcile.`,
       };
     }
     if (status !== 'sent') {
@@ -123,7 +129,7 @@ export class PushReceiptService {
     }
 
     // --- Tickets ------------------------------------------------------------
-    const tickets = await this.store.getProviderTickets(deliveryId);
+    const tickets = await this.store.getProviderTickets(scope);
     if (tickets.length === 0) {
       return {
         ...base,
@@ -193,7 +199,7 @@ export class PushReceiptService {
 
     // --- Reconcile ----------------------------------------------------------
     if (anyOk) {
-      await this.store.markDelivered(deliveryId);
+      await this.store.markDelivered(scope);
       log.info(
         { revoked: revokedTokens.length, pending: pendingTicketIds.length },
         'Push delivery reconciled to delivered'
@@ -226,7 +232,7 @@ export class PushReceiptService {
 
     // Every ticket resolved and not one of them succeeded.
     const reason = `Push delivery failed at receipt stage: ${dedupe(errors).join(' | ')}`;
-    await this.store.markFailed(deliveryId, reason);
+    await this.store.markFailed(scope, reason);
     log.error(
       { revoked: revokedTokens.length },
       'Push delivery reconciled to failed by receipts pass'

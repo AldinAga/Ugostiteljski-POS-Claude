@@ -1,5 +1,10 @@
 import pino, { type Logger } from 'pino';
-import type { ActivePushToken, DeliveryStore, WorkerDeliveryStatus } from './delivery.store.js';
+import type {
+  ActivePushToken,
+  DeliveryScope,
+  DeliveryStore,
+  WorkerDeliveryStatus,
+} from './delivery.store.js';
 import type { ReceiptCheckPayload, ReceiptScheduler } from './receipt-scheduler.js';
 import type {
   DeliveryTicket,
@@ -28,6 +33,10 @@ import type { PushMessage, PushOutcome, PushProvider } from './types.js';
  */
 export interface FakeDeliveryRow {
   status: WorkerDeliveryStatus;
+  /** notification_deliveries.tenant_id — what the scope predicate matches on. */
+  tenantId?: string;
+  /** notification_deliveries.employee_id (nullable in the real schema). */
+  employeeId?: string | null;
   error?: string | null;
   providerMessageId?: string | null;
   /** Mirrors notification_deliveries.provider_tickets (jsonb). */
@@ -50,15 +59,42 @@ export class FakeDeliveryStore implements DeliveryStore {
     tokens?: ActivePushToken[];
   }) {
     if (seed?.deliveryId) {
-      this.deliveries.set(seed.deliveryId, { status: 'queued' });
+      this.deliveries.set(seed.deliveryId, {
+        status: 'queued',
+        ...(seed.tenantId ? { tenantId: seed.tenantId } : {}),
+        ...(seed.employeeId ? { employeeId: seed.employeeId } : {}),
+      });
     }
     if (seed?.tenantId && seed?.employeeId) {
       this.tokens.set(`${seed.tenantId}:${seed.employeeId}`, seed.tokens ?? []);
     }
   }
 
-  async getDeliveryStatus(deliveryId: string): Promise<WorkerDeliveryStatus | null> {
-    return this.deliveries.get(deliveryId)?.status ?? null;
+  /**
+   * The in-memory equivalent of DrizzleDeliveryStore.scopedTo(): a row is
+   * visible to a scope only when its tenant (and, when the scope names one,
+   * its employee) match. Modelled rather than ignored so the specs can prove
+   * a cross-tenant job mutates nothing, which is the whole point of the scope.
+   */
+  private scoped(scope: DeliveryScope): FakeDeliveryRow | undefined {
+    const row = this.deliveries.get(scope.deliveryId);
+    if (!row) return undefined;
+    if (row.tenantId !== undefined && row.tenantId !== scope.tenantId) return undefined;
+    if (scope.employeeId !== undefined && row.employeeId !== undefined) {
+      if (row.employeeId !== scope.employeeId) return undefined;
+    }
+    return row;
+  }
+
+  /** Mirrors an UPDATE ... WHERE <scope> that matched zero rows: a no-op. */
+  private mutate(scope: DeliveryScope, apply: (row: FakeDeliveryRow) => void): void {
+    const row = this.scoped(scope);
+    if (!row) return;
+    apply(row);
+  }
+
+  async getDeliveryStatus(scope: DeliveryScope): Promise<WorkerDeliveryStatus | null> {
+    return this.scoped(scope)?.status ?? null;
   }
 
   async listActiveTokens(tenantId: string, employeeId: string): Promise<ActivePushToken[]> {
@@ -66,41 +102,41 @@ export class FakeDeliveryStore implements DeliveryStore {
     return all.filter((t) => !this.revoked.has(`${tenantId}:${t.token}`));
   }
 
-  async markSent(deliveryId: string, providerMessageId: string | undefined): Promise<void> {
-    const row = this.deliveries.get(deliveryId);
-    if (!row) throw new Error(`no delivery ${deliveryId}`);
-    row.status = 'sent';
-    row.sentAt = new Date();
-    row.error = null;
-    if (providerMessageId) row.providerMessageId = providerMessageId;
+  async markSent(scope: DeliveryScope, providerMessageId: string | undefined): Promise<void> {
+    this.mutate(scope, (row) => {
+      row.status = 'sent';
+      row.sentAt = new Date();
+      row.error = null;
+      if (providerMessageId) row.providerMessageId = providerMessageId;
+    });
   }
 
-  async markFailed(deliveryId: string, error: string): Promise<void> {
-    const row = this.deliveries.get(deliveryId);
-    if (!row) throw new Error(`no delivery ${deliveryId}`);
-    row.status = 'failed';
-    row.failedAt = new Date();
-    row.error = error;
+  async markFailed(scope: DeliveryScope, error: string): Promise<void> {
+    this.mutate(scope, (row) => {
+      row.status = 'failed';
+      row.failedAt = new Date();
+      row.error = error;
+    });
   }
 
-  async markDelivered(deliveryId: string): Promise<void> {
-    const row = this.deliveries.get(deliveryId);
-    if (!row) throw new Error(`no delivery ${deliveryId}`);
-    // Same sent -> delivered guard the SQL store enforces in its WHERE clause.
-    if (row.status !== 'sent') return;
-    row.status = 'delivered';
-    row.deliveredAt = new Date();
-    row.error = null;
+  async markDelivered(scope: DeliveryScope): Promise<void> {
+    this.mutate(scope, (row) => {
+      // Same sent -> delivered guard the SQL store enforces in its WHERE clause.
+      if (row.status !== 'sent') return;
+      row.status = 'delivered';
+      row.deliveredAt = new Date();
+      row.error = null;
+    });
   }
 
-  async saveProviderTickets(deliveryId: string, tickets: DeliveryTicket[]): Promise<void> {
-    const row = this.deliveries.get(deliveryId);
-    if (!row) throw new Error(`no delivery ${deliveryId}`);
-    row.providerTickets = tickets;
+  async saveProviderTickets(scope: DeliveryScope, tickets: DeliveryTicket[]): Promise<void> {
+    this.mutate(scope, (row) => {
+      row.providerTickets = tickets;
+    });
   }
 
-  async getProviderTickets(deliveryId: string): Promise<DeliveryTicket[]> {
-    return this.deliveries.get(deliveryId)?.providerTickets ?? [];
+  async getProviderTickets(scope: DeliveryScope): Promise<DeliveryTicket[]> {
+    return this.scoped(scope)?.providerTickets ?? [];
   }
 
   async revokeToken(tenantId: string, token: string): Promise<void> {

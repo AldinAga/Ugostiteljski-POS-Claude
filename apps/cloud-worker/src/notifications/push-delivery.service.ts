@@ -1,5 +1,5 @@
 import type { Logger } from 'pino';
-import type { DeliveryStore } from './delivery.store.js';
+import type { DeliveryScope, DeliveryStore } from './delivery.store.js';
 import type { ReceiptScheduler } from './receipt-scheduler.js';
 import type { DeliveryTicket } from './receipt-types.js';
 import type { PushMessage, PushOutcome, PushProvider } from './types.js';
@@ -109,14 +109,23 @@ export class PushDeliveryService {
       provider: this.provider.name,
     });
 
+    // The tuple every write below is scoped to. The push itself goes to the
+    // tokens of (tenantId, employeeId), so the row that records it must be
+    // proven to belong to that same pair — otherwise a job carrying a
+    // mismatched deliveryId would notify one employee and reconcile another
+    // tenant's row.
+    const scope: DeliveryScope = { deliveryId, tenantId, employeeId };
+
     // --- Idempotency -------------------------------------------------------
     // A BullMQ retry (or a duplicated job) must not double-send.
-    const currentStatus = await this.store.getDeliveryStatus(deliveryId);
+    const currentStatus = await this.store.getDeliveryStatus(scope);
     if (currentStatus === null) {
       // The row is the only place a result can be recorded. Without it there
-      // is nothing to reconcile, so completing the job would be a lie.
+      // is nothing to reconcile, so completing the job would be a lie. Note
+      // this also covers "a row with that id exists but belongs to someone
+      // else" — equally not this job's to write.
       throw new PermanentPushError(
-        `notification_deliveries row ${deliveryId} does not exist; nothing to reconcile.`
+        `No notification_deliveries row ${deliveryId} for tenant ${tenantId} / employee ${employeeId}; nothing to reconcile.`
       );
     }
     if (currentStatus === 'sent' || currentStatus === 'delivered') {
@@ -131,7 +140,7 @@ export class PushDeliveryService {
     const tokens = await this.store.listActiveTokens(tenantId, employeeId);
     if (tokens.length === 0) {
       const error = 'No active (non-revoked) push token registered for this employee at send time.';
-      await this.store.markFailed(deliveryId, error);
+      await this.store.markFailed(scope, error);
       log.warn('Push delivery failed: no active tokens');
       throw new PermanentPushError(error);
     }
@@ -173,7 +182,7 @@ export class PushDeliveryService {
     const accepted = outcomes.filter((o) => o.status === 'ok');
     if (accepted.length > 0) {
       const providerMessageId = accepted[0]?.providerMessageId;
-      await this.store.markSent(deliveryId, providerMessageId);
+      await this.store.markSent(scope, providerMessageId);
 
       // --- Hand off to the receipts pass ------------------------------------
       // Every accepted token yields its own ticket; provider_message_id only
@@ -189,7 +198,7 @@ export class PushDeliveryService {
       let receiptCheckScheduled = false;
       if (tickets.length > 0) {
         try {
-          await this.store.saveProviderTickets(deliveryId, tickets);
+          await this.store.saveProviderTickets(scope, tickets);
           if (this.receiptScheduler) {
             await this.receiptScheduler.schedule(
               { deliveryId, tenantId, check: 1, maxChecks: this.receiptOptions.maxChecks },
@@ -251,7 +260,7 @@ export class PushDeliveryService {
     const error = hasTransient
       ? `Push delivery failed after ${request.attempt} attempt(s): ${summary}`
       : `Push delivery permanently failed: ${summary}`;
-    await this.store.markFailed(deliveryId, error);
+    await this.store.markFailed(scope, error);
     log.error({ summary, revoked: revokedTokens.length }, 'Push delivery reconciled to failed');
     throw new PermanentPushError(error);
   }
