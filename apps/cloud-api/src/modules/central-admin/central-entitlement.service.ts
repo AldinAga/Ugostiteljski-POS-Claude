@@ -15,11 +15,16 @@ export interface EntitlementListParams {
 
 /**
  * Handles `/central/entitlements` — a fleet-wide, cross-tenant paginated list of
- * `entitlement_snapshots` rows (joined to `tenants` for a display name), each mapped
- * to `EntitlementRevisionSummary`. Reuses the SAME `entitlement_snapshots` table
- * EntitlementService already writes to (via CentralSubscriptionService's
- * issueSnapshotFor) — this is a read-only cross-tenant projection over it, not a new
- * write path.
+ * `entitlement_snapshots` rows, each mapped to `EntitlementRevisionSummary`. Reuses
+ * the SAME `entitlement_snapshots` table EntitlementService already writes to (via
+ * CentralSubscriptionService's issueSnapshotFor) — this is a read-only cross-tenant
+ * projection over it, not a new write path.
+ *
+ * The tenant display name comes from a real LEFT JOIN in the page query. It used to
+ * be a per-row `SELECT * FROM tenants WHERE id = ?` inside `toView`, which at the
+ * DTO's max `pageSize` of 200 meant 200 extra single-row queries per request; the
+ * list is now two statements total (the page and its COUNT) no matter how many rows
+ * come back.
  */
 @Injectable()
 export class CentralEntitlementService {
@@ -31,8 +36,12 @@ export class CentralEntitlementService {
     const offset = (page - 1) * pageSize;
 
     const rows = await this.db
-      .select()
+      .select({
+        snapshot: schema.entitlementSnapshots,
+        tenantName: schema.tenants.name,
+      })
       .from(schema.entitlementSnapshots)
+      .leftJoin(schema.tenants, eq(schema.tenants.id, schema.entitlementSnapshots.tenantId))
       .orderBy(desc(schema.entitlementSnapshots.issuedAt))
       .limit(pageSize)
       .offset(offset);
@@ -40,7 +49,7 @@ export class CentralEntitlementService {
     const [totalRow] = await this.db.select({ value: count() }).from(schema.entitlementSnapshots);
     const total = Number(totalRow?.value ?? 0);
 
-    const data = await Promise.all(rows.map((row: any) => this.toView(row)));
+    const data = rows.map((row: any) => this.toView(row.snapshot, row.tenantName ?? undefined));
 
     return {
       data,
@@ -51,12 +60,7 @@ export class CentralEntitlementService {
     };
   }
 
-  private async toView(snapshot: any) {
-    const [tenant] = await this.db
-      .select()
-      .from(schema.tenants)
-      .where(eq(schema.tenants.id, snapshot.tenantId))
-      .limit(1);
+  private toView(snapshot: any, tenantName: string | undefined) {
     const payload = snapshot.payload ?? {};
     const moduleEntitlements = Array.isArray(payload.module_entitlements)
       ? payload.module_entitlements
@@ -65,7 +69,7 @@ export class CentralEntitlementService {
     return {
       id: snapshot.id,
       tenantId: snapshot.tenantId,
-      tenantName: tenant?.name,
+      tenantName,
       revision: payload.revision ?? 0,
       status: PAYLOAD_STATUS_TO_FRONTEND[payload.status] ?? 'EXPIRED',
       validFrom: payload.valid_from ?? snapshot.issuedAt,

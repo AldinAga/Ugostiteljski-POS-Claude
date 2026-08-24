@@ -26,10 +26,8 @@ describe('CentralDeviceService', () => {
   describe('list', () => {
     it('paginates across all tenants and maps to Device, joining tenant + location names', async () => {
       db.select
-        .mockReturnValueOnce(chain([deviceRow])) // page of devices
-        .mockReturnValueOnce(chain([{ value: 1 }])) // total count
-        .mockReturnValueOnce(chain([{ name: 'Tenant One' }])) // tenant join
-        .mockReturnValueOnce(chain([{ name: 'Centar' }])); // location join
+        .mockReturnValueOnce(chain([{ device: deviceRow, tenantName: 'Tenant One', locationName: 'Centar' }]))
+        .mockReturnValueOnce(chain([{ value: 1 }]));
 
       const result = await service.list({});
 
@@ -60,9 +58,10 @@ describe('CentralDeviceService', () => {
         revokedAt: new Date('2026-07-02T10:00:00Z'),
       };
       db.select
-        .mockReturnValueOnce(chain([revoked]))
-        .mockReturnValueOnce(chain([{ value: 1 }]))
-        .mockReturnValueOnce(chain([{ name: 'Tenant One' }]));
+        // locationName null models the leftJoin finding nothing, which is what a
+        // device with no locationId produces.
+        .mockReturnValueOnce(chain([{ device: revoked, tenantName: 'Tenant One', locationName: null }]))
+        .mockReturnValueOnce(chain([{ value: 1 }]));
 
       const result = await service.list({});
       expect(result.data[0].status).toBe('REVOKED');
@@ -71,10 +70,8 @@ describe('CentralDeviceService', () => {
 
     it('filters by tenantId when provided', async () => {
       db.select
-        .mockReturnValueOnce(chain([deviceRow]))
-        .mockReturnValueOnce(chain([{ value: 1 }]))
-        .mockReturnValueOnce(chain([{ name: 'Tenant One' }]))
-        .mockReturnValueOnce(chain([{ name: 'Centar' }]));
+        .mockReturnValueOnce(chain([{ device: deviceRow, tenantName: 'Tenant One', locationName: 'Centar' }]))
+        .mockReturnValueOnce(chain([{ value: 1 }]));
 
       const result = await service.list({ tenantId: 'tenant-1' });
       expect(result.data).toHaveLength(1);
@@ -83,10 +80,8 @@ describe('CentralDeviceService', () => {
     it('maps a device seen within the last 3 minutes to ONLINE (heartbeat is fresh)', async () => {
       const freshlySeen = { ...deviceRow, lastSeenAt: new Date(Date.now() - 30_000) }; // 30s ago
       db.select
-        .mockReturnValueOnce(chain([freshlySeen]))
-        .mockReturnValueOnce(chain([{ value: 1 }]))
-        .mockReturnValueOnce(chain([{ name: 'Tenant One' }]))
-        .mockReturnValueOnce(chain([{ name: 'Centar' }]));
+        .mockReturnValueOnce(chain([{ device: freshlySeen, tenantName: 'Tenant One', locationName: 'Centar' }]))
+        .mockReturnValueOnce(chain([{ value: 1 }]));
 
       const result = await service.list({});
       expect(result.data[0].status).toBe('ONLINE');
@@ -95,10 +90,8 @@ describe('CentralDeviceService', () => {
     it('maps an active device that has never been seen to OFFLINE', async () => {
       const neverSeen = { ...deviceRow, lastSeenAt: null };
       db.select
-        .mockReturnValueOnce(chain([neverSeen]))
-        .mockReturnValueOnce(chain([{ value: 1 }]))
-        .mockReturnValueOnce(chain([{ name: 'Tenant One' }]))
-        .mockReturnValueOnce(chain([{ name: 'Centar' }]));
+        .mockReturnValueOnce(chain([{ device: neverSeen, tenantName: 'Tenant One', locationName: 'Centar' }]))
+        .mockReturnValueOnce(chain([{ value: 1 }]));
 
       const result = await service.list({});
       expect(result.data[0].status).toBe('OFFLINE');
@@ -107,9 +100,8 @@ describe('CentralDeviceService', () => {
     it('maps unmapped device types (backoffice_terminal/print_agent) to OTHER', async () => {
       const other = { ...deviceRow, deviceType: 'backoffice_terminal', locationId: null };
       db.select
-        .mockReturnValueOnce(chain([other]))
-        .mockReturnValueOnce(chain([{ value: 1 }]))
-        .mockReturnValueOnce(chain([{ name: 'Tenant One' }]));
+        .mockReturnValueOnce(chain([{ device: other, tenantName: 'Tenant One', locationName: 'Centar' }]))
+        .mockReturnValueOnce(chain([{ value: 1 }]));
 
       const result = await service.list({});
       expect(result.data[0].type).toBe('OTHER');

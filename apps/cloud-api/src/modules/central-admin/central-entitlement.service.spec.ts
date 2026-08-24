@@ -31,12 +31,16 @@ describe('CentralEntitlementService', () => {
 
   describe('list', () => {
     it('paginates and maps each snapshot to EntitlementRevisionSummary, joined to the tenant name', async () => {
+      // Two statements, not N+1: the page is a single leftJoin returning
+      // { snapshot, tenantName }, then one count. There is no per-row tenant lookup.
       db.select
-        .mockReturnValueOnce(chain([snapshotRow])) // page of snapshots
-        .mockReturnValueOnce(chain([{ value: 1 }])) // total count
-        .mockReturnValueOnce(chain([{ name: 'Tenant One' }])); // tenant join
+        .mockReturnValueOnce(chain([{ snapshot: snapshotRow, tenantName: 'Tenant One' }]))
+        .mockReturnValueOnce(chain([{ value: 1 }]));
 
       const result = await service.list({ page: 1, pageSize: 10 });
+
+      // Guards the fix: a third select would mean the N+1 lookup came back.
+      expect(db.select).toHaveBeenCalledTimes(2);
 
       expect(result.total).toBe(1);
       expect(result.data).toHaveLength(1);
@@ -57,10 +61,10 @@ describe('CentralEntitlementService', () => {
 
     it('defaults status to EXPIRED for an unrecognized/missing payload status', async () => {
       const weird = { ...snapshotRow, payload: { ...snapshotRow.payload, status: 'bogus' } };
+      // tenantName null models the leftJoin finding no matching tenant row.
       db.select
-        .mockReturnValueOnce(chain([weird]))
-        .mockReturnValueOnce(chain([{ value: 1 }]))
-        .mockReturnValueOnce(chain([]));
+        .mockReturnValueOnce(chain([{ snapshot: weird, tenantName: null }]))
+        .mockReturnValueOnce(chain([{ value: 1 }]));
 
       const result = await service.list({});
       expect(result.data[0].status).toBe('EXPIRED');

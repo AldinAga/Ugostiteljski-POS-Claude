@@ -7,9 +7,11 @@ import { CentralDeviceService } from './central-device.service';
 import { ListCentralDevicesDto } from './central-admin.dto';
 
 /**
- * `/central/devices?tenantId=` — central-admin only, cross-tenant paginated device
- * fleet view, optionally filtered to one tenant. Same guard bypass pattern as the
- * rest of `CentralAdminModule`.
+ * `/central/devices?tenantId=&q=&type=` — central-admin only, cross-tenant paginated
+ * device fleet view. All three filters are applied in the database over the whole
+ * table (not over the returned page), so the `total`/`totalPages` in the envelope
+ * describe the filtered result set the caller is actually paging through. Same guard
+ * bypass pattern as the rest of `CentralAdminModule`.
  */
 @ApiTags('central-devices')
 @Controller('central/devices')
@@ -23,6 +25,8 @@ export class CentralDeviceController {
   async list(@Query() query: ListCentralDevicesDto) {
     return this.deviceService.list({
       tenantId: query.tenantId,
+      q: query.q,
+      type: query.type,
       page: query.page,
       pageSize: query.pageSize,
     });

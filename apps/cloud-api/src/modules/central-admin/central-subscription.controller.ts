@@ -5,8 +5,8 @@ import { SkipTenancy } from '../../common/guards/tenancy.decorator';
 import { CentralAuthGuard } from '../central-auth/central-auth.guard';
 import { CentralSubscriptionService } from './central-subscription.service';
 import {
-  CentralPaginationQueryDto,
   CreateCentralSubscriptionDto,
+  ListCentralSubscriptionsDto,
   UpdateCentralSubscriptionPlanDto,
 } from './central-admin.dto';
 
@@ -27,8 +27,12 @@ export class CentralSubscriptionController {
   constructor(private readonly subscriptionService: CentralSubscriptionService) {}
 
   @Get()
-  async list(@Query() query: CentralPaginationQueryDto) {
-    return this.subscriptionService.list({ page: query.page, pageSize: query.pageSize });
+  async list(@Query() query: ListCentralSubscriptionsDto) {
+    return this.subscriptionService.list({
+      page: query.page,
+      pageSize: query.pageSize,
+      q: query.q,
+    });
   }
 
   @Post()

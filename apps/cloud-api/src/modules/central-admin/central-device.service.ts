@@ -1,6 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 import * as schema from '../../database/schema';
-import { count, desc, eq } from 'drizzle-orm';
+import { and, count, desc, eq, ilike, inArray, or } from 'drizzle-orm';
 
 /**
  * How stale `devices.last_seen_at` may be before a device is considered OFFLINE rather
@@ -24,21 +24,47 @@ const DB_DEVICE_TYPE_TO_FRONTEND: Record<string, string> = {
   print_agent: 'OTHER',
 };
 
+/**
+ * Frontend `DeviceType` -> the `devices.device_type` DB enum values it covers.
+ * The inverse of DB_DEVICE_TYPE_TO_FRONTEND, and one-to-many because OTHER is the
+ * bucket for the two DB types with no dedicated frontend value.
+ */
+/** DB-side enum values, so `inArray` type-checks against the `device_type` column. */
+type DbDeviceType = (typeof schema.devices.deviceType)['_']['data'];
+
+const FRONTEND_DEVICE_TYPE_TO_DB: Record<string, DbDeviceType[]> = {
+  POS: ['pos'],
+  KDS: ['kds'],
+  GATEWAY: ['site_gateway'],
+  OWNER_MOBILE: ['owner_mobile'],
+  OTHER: ['backoffice_terminal', 'print_agent'],
+};
+
 export interface DeviceListParams {
   tenantId?: string;
+  /** Free-text search over device name / tenant name / location name. */
+  q?: string;
+  /** Frontend `DeviceType` (see FRONTEND_DEVICE_TYPE_TO_DB). */
+  type?: string;
   page?: number;
   pageSize?: number;
 }
 
 /**
- * Handles `/central/devices?tenantId=`. The EXISTING `DeviceService`
+ * Handles `/central/devices?tenantId=&q=&type=`. The EXISTING `DeviceService`
  * (apps/cloud-api/src/modules/devices/device.service.ts) is tenant-scoped by design —
  * `findByTenant` requires a `tenantId` and its controller pulls that from
  * `request.tenantId` set by the tenant-JWT guard chain. Central-admin has no single
  * tenant context (this endpoint spans ALL tenants, optionally filtered), so calling
  * that service isn't a fit; this is a new, analogous read-only query over the SAME
  * `devices` table (no new schema, no duplicated write/pairing logic — those stay in
- * `DeviceService`), joined to `tenants`/`locations` for display names.
+ * `DeviceService`).
+ *
+ * `tenants`/`locations` display names come from real LEFT JOINs in the page query
+ * itself (two statements per request — the page and its COUNT — regardless of how
+ * many rows come back), which is also what makes `q` able to match on a tenant or
+ * location name: the filter runs in the database over the WHOLE table, so a match
+ * on page 4 is found from page 1 and `total`/`totalPages` describe the filtered set.
  */
 @Injectable()
 export class CentralDeviceService {
@@ -49,23 +75,35 @@ export class CentralDeviceService {
     const pageSize = Math.min(Math.max(params.pageSize ?? 50, 1), 200);
     const offset = (page - 1) * pageSize;
 
-    const predicate = params.tenantId ? eq(schema.devices.tenantId, params.tenantId) : undefined;
+    const predicate = this.buildPredicate(params);
 
     const rows = await this.db
-      .select()
+      .select({
+        device: schema.devices,
+        tenantName: schema.tenants.name,
+        locationName: schema.locations.name,
+      })
       .from(schema.devices)
+      .leftJoin(schema.tenants, eq(schema.tenants.id, schema.devices.tenantId))
+      .leftJoin(schema.locations, eq(schema.locations.id, schema.devices.locationId))
       .where(predicate)
       .orderBy(desc(schema.devices.createdAt))
       .limit(pageSize)
       .offset(offset);
 
+    // The COUNT carries the same joins + predicate as the page query, so `total`
+    // always describes exactly the set the table is paging through.
     const [totalRow] = await this.db
       .select({ value: count() })
       .from(schema.devices)
+      .leftJoin(schema.tenants, eq(schema.tenants.id, schema.devices.tenantId))
+      .leftJoin(schema.locations, eq(schema.locations.id, schema.devices.locationId))
       .where(predicate);
     const total = Number(totalRow?.value ?? 0);
 
-    const data = await Promise.all(rows.map((row: any) => this.toView(row)));
+    const data = rows.map((row: any) =>
+      this.toView(row.device, row.tenantName ?? undefined, row.locationName ?? null)
+    );
 
     return {
       data,
@@ -76,27 +114,37 @@ export class CentralDeviceService {
     };
   }
 
-  private async toView(device: any) {
-    const [tenant] = await this.db
-      .select()
-      .from(schema.tenants)
-      .where(eq(schema.tenants.id, device.tenantId))
-      .limit(1);
+  private buildPredicate(params: DeviceListParams) {
+    const filters: any[] = [];
+    if (params.tenantId) filters.push(eq(schema.devices.tenantId, params.tenantId));
 
-    let locationName: string | null = null;
-    if (device.locationId) {
-      const [location] = await this.db
-        .select()
-        .from(schema.locations)
-        .where(eq(schema.locations.id, device.locationId))
-        .limit(1);
-      locationName = location?.name ?? null;
+    if (params.type) {
+      // An unrecognized type would otherwise silently degrade to "no filter" and show
+      // everything; `[]` in an IN list matches nothing, which is the honest answer.
+      const dbTypes = FRONTEND_DEVICE_TYPE_TO_DB[params.type] ?? [];
+      filters.push(inArray(schema.devices.deviceType, dbTypes));
     }
 
+    if (params.q) {
+      const term = `%${params.q}%`;
+      filters.push(
+        or(
+          ilike(schema.devices.name, term),
+          ilike(schema.tenants.name, term),
+          ilike(schema.locations.name, term)
+        )
+      );
+    }
+
+    if (filters.length === 0) return undefined;
+    return filters.length === 1 ? filters[0] : and(...filters);
+  }
+
+  private toView(device: any, tenantName: string | undefined, locationName: string | null) {
     return {
       id: device.id,
       tenantId: device.tenantId,
-      tenantName: tenant?.name,
+      tenantName,
       locationId: device.locationId,
       locationName,
       type: DB_DEVICE_TYPE_TO_FRONTEND[device.deviceType] ?? 'OTHER',

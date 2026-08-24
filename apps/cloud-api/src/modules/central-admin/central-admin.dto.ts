@@ -58,11 +58,66 @@ export class ListCentralTenantsDto extends CentralPaginationQueryDto {
   q?: string;
 }
 
+/**
+ * Frontend `DeviceType` values accepted by `?type=`. These are the FRONTEND names
+ * (the values central-admin-web's type dropdown offers), not `devices.device_type`
+ * DB enum values — CentralDeviceService owns the translation.
+ */
+const DEVICE_TYPE_VALUES = ['GATEWAY', 'POS', 'KDS', 'OWNER_MOBILE', 'OTHER'] as const;
+
 export class ListCentralDevicesDto extends CentralPaginationQueryDto {
   @ApiPropertyOptional({ description: 'Restrict the cross-tenant fleet view to one tenant' })
   @IsOptional()
   @IsString()
   tenantId?: string;
+
+  @ApiPropertyOptional({
+    description: 'Free-text search over device name / tenant name / location name',
+  })
+  @IsOptional()
+  @IsString()
+  q?: string;
+
+  @ApiPropertyOptional({
+    enum: DEVICE_TYPE_VALUES,
+    description: 'Restrict to one frontend DeviceType',
+  })
+  @IsOptional()
+  @IsIn(DEVICE_TYPE_VALUES as unknown as string[])
+  type?: (typeof DEVICE_TYPE_VALUES)[number];
+}
+
+export class ListCentralSubscriptionsDto extends CentralPaginationQueryDto {
+  @ApiPropertyOptional({ description: 'Free-text search over tenant name / plan name' })
+  @IsOptional()
+  @IsString()
+  q?: string;
+}
+
+export class ListCentralLocationsDto extends CentralPaginationQueryDto {
+  @ApiPropertyOptional({ description: 'Restrict the cross-tenant location view to one tenant' })
+  @IsOptional()
+  @IsString()
+  tenantId?: string;
+
+  @ApiPropertyOptional({ description: 'Free-text search over location name / tenant name / city' })
+  @IsOptional()
+  @IsString()
+  q?: string;
+}
+
+export class ListCentralAuditDto extends CentralPaginationQueryDto {
+  @ApiPropertyOptional({ description: 'Restrict the cross-tenant audit feed to one tenant' })
+  @IsOptional()
+  @IsString()
+  tenantId?: string;
+
+  @ApiPropertyOptional({
+    description: 'Free-text search over action / actor id / tenant name / resource type',
+  })
+  @IsOptional()
+  @IsString()
+  q?: string;
 }
 
 export class UpdateTenantStatusDto {

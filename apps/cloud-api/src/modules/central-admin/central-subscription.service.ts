@@ -1,6 +1,6 @@
 import { Inject, Injectable, NotFoundException } from '@nestjs/common';
 import * as schema from '../../database/schema';
-import { count, desc, eq, sql } from 'drizzle-orm';
+import { count, desc, eq, ilike, or, sql } from 'drizzle-orm';
 import { ALL_MODULES } from '@pos/module-registry';
 import { SubscriptionService } from '../subscription/subscription.service';
 import { EntitlementService } from '../subscription/entitlement.service';
@@ -36,22 +36,54 @@ export class CentralSubscriptionService {
     private readonly entitlementService: EntitlementService
   ) {}
 
-  async list(params: { page?: number; pageSize?: number } = {}) {
+  /**
+   * `/central/subscriptions?q=`. Tenant and plan display names come from real LEFT
+   * JOINs in the page query — this used to be two per-row lookups inside `toView`,
+   * i.e. 2 x pageSize extra single-row queries (400 at the DTO's max pageSize of
+   * 200); it is now two statements total (the page and its COUNT). Those same joins
+   * are what let `q` filter on tenant/plan name in the database over the WHOLE
+   * table, so a match on a later page is found from page 1 and the envelope's
+   * `total`/`totalPages` describe the filtered set.
+   */
+  async list(params: { page?: number; pageSize?: number; q?: string } = {}) {
     const page = Math.max(params.page ?? 1, 1);
     const pageSize = Math.min(Math.max(params.pageSize ?? 50, 1), 200);
     const offset = (page - 1) * pageSize;
 
+    const predicate = params.q
+      ? or(
+          ilike(schema.tenants.name, `%${params.q}%`),
+          ilike(schema.plans.name, `%${params.q}%`)
+        )
+      : undefined;
+
     const rows = await this.db
-      .select()
+      .select({
+        subscription: schema.subscriptions,
+        tenantName: schema.tenants.name,
+        planName: schema.plans.name,
+      })
       .from(schema.subscriptions)
+      .leftJoin(schema.tenants, eq(schema.tenants.id, schema.subscriptions.tenantId))
+      .leftJoin(schema.plans, eq(schema.plans.id, schema.subscriptions.planId))
+      .where(predicate)
       .orderBy(desc(schema.subscriptions.createdAt))
       .limit(pageSize)
       .offset(offset);
 
-    const [totalRow] = await this.db.select({ value: count() }).from(schema.subscriptions);
+    // Same joins + predicate as the page query, so `total` describes exactly the set
+    // the table is paging through.
+    const [totalRow] = await this.db
+      .select({ value: count() })
+      .from(schema.subscriptions)
+      .leftJoin(schema.tenants, eq(schema.tenants.id, schema.subscriptions.tenantId))
+      .leftJoin(schema.plans, eq(schema.plans.id, schema.subscriptions.planId))
+      .where(predicate);
     const total = Number(totalRow?.value ?? 0);
 
-    const data = await Promise.all(rows.map((row: any) => this.toView(row)));
+    const data = rows.map((row: any) =>
+      this.buildView(row.subscription, row.tenantName ?? undefined, row.planName ?? undefined)
+    );
 
     return {
       data,
@@ -180,6 +212,11 @@ export class CentralSubscriptionService {
     return subscription;
   }
 
+  /**
+   * Single-row view used by the mutation paths (create/updatePlan/cancel/setStatus),
+   * which each return exactly one subscription. `list` does NOT go through here — it
+   * joins the same two names in its page query instead (see `list`).
+   */
   private async toView(subscription: any) {
     const [tenant] = await this.db
       .select()
@@ -192,12 +229,17 @@ export class CentralSubscriptionService {
       .where(eq(schema.plans.id, subscription.planId))
       .limit(1);
 
+    return this.buildView(subscription, tenant?.name, plan?.name);
+  }
+
+  /** Pure row -> `Subscription` mapping; the display names are supplied by the caller. */
+  private buildView(subscription: any, tenantName?: string, planName?: string) {
     return {
       id: subscription.id,
       tenantId: subscription.tenantId,
-      tenantName: tenant?.name,
+      tenantName,
       planId: subscription.planId,
-      planName: plan?.name,
+      planName,
       status: dbSubscriptionStatusToFrontend(subscription.status),
       trialEndsAt: subscription.trialEnd ?? null,
       currentPeriodStart: subscription.currentPeriodStart,
