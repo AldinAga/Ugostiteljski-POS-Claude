@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { isOfflineError } from '../utils/freshness';
-import { readSnapshot, writeSnapshot } from '../utils/snapshotCache';
+import { readSnapshot } from '../utils/snapshotCache';
+import { CommitGate, runResource } from '../utils/resourceRun';
 
 /**
  * Shared data-loading state machine for the owner-mobile data screens.
@@ -11,8 +11,10 @@ import { readSnapshot, writeSnapshot } from '../utils/snapshotCache';
  * re-implementing a bare spinner.
  *
  * The interesting parts (offline classification, freshness labelling, snapshot
- * storage) live in ../utils/freshness.ts and ../utils/snapshotCache.ts as pure
- * modules so they are unit-testable without a React renderer.
+ * storage, and the load/commit sequence itself) live in ../utils/freshness.ts,
+ * ../utils/snapshotCache.ts and ../utils/resourceRun.ts as pure modules so they
+ * are unit-testable without a React renderer. What remains here is React
+ * wiring: state, the loader ref, and the mount lifetime of the commit gate.
  */
 export interface UseResourceResult<T> {
   data: T | null;
@@ -67,37 +69,33 @@ export function useResource<T>({
   const errorRef = useRef(errorMessage);
   errorRef.current = errorMessage;
 
+  // One gate per mounted hook. Created lazily so a re-render does not allocate
+  // a throwaway, and never recreated on a key change — superseding an
+  // in-flight request for the old key is exactly what its ticket counter is
+  // for. Note this does NOT interfere with the synchronous readSnapshot()
+  // above: the gate only ever guards writes that happen after an await.
+  const gateRef = useRef<CommitGate | null>(null);
+  if (gateRef.current === null) gateRef.current = new CommitGate();
+
+  // Declared before the loading effect so the gate is open again by the time
+  // that effect fires (React 18 StrictMode remounts effects in development).
+  useEffect(() => {
+    const gate = gateRef.current!;
+    gate.open();
+    return () => gate.close();
+  }, []);
+
   const run = useCallback(
     async (mode: 'initial' | 'refresh') => {
       if (!enabled) return;
-      if (mode === 'refresh') setRefreshing(true);
-
-      try {
-        const result = await loadRef.current();
-        const now = Date.now();
-        writeSnapshot(key, result, now);
-        setData(result);
-        setLastUpdatedAt(now);
-        setError(null);
-        setOffline(false);
-      } catch (err) {
-        const wasOffline = isOfflineError(err);
-        setOffline(wasOffline);
-        const snapshot = readSnapshot<T>(key);
-        if (snapshot) {
-          // §39: keep showing the last good snapshot, clearly labelled.
-          setData(snapshot.data);
-          setLastUpdatedAt(snapshot.fetchedAt);
-          setError(null);
-        } else {
-          setError(
-            wasOffline ? 'Nema internet konekcije i nema sacuvanih podataka.' : errorRef.current
-          );
-        }
-      } finally {
-        setLoading(false);
-        setRefreshing(false);
-      }
+      await runResource<T>({
+        key,
+        mode,
+        gate: gateRef.current!,
+        load: () => loadRef.current(),
+        errorMessage: errorRef.current,
+        sink: { setData, setLastUpdatedAt, setError, setOffline, setLoading, setRefreshing },
+      });
     },
     [enabled, key]
   );

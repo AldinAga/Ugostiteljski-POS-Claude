@@ -60,6 +60,42 @@ export function clearPreferences(): void {
   schedulePersist();
 }
 
+/**
+ * Suffix convention marking a preference whose VALUE is a tenant-scoped entity
+ * id rather than a device-level UI choice.
+ *
+ * The distinction matters at sign-out on a shared tablet:
+ *  - `alerts.severity`, `alerts.status`, `reports.tab`, `reports.range` are
+ *    shapes of the UI ("show critical only", "last 30 days"). They carry no
+ *    information about WHOSE session set them, and keeping them is the correct
+ *    behaviour for a tablet that lives on one counter — the next person finds
+ *    the device configured the way that counter uses it.
+ *  - `alerts.location`, `reports.location`, `inventory.warehouse` hold ids of
+ *    the previous employee's business. Those leak (they say which site the
+ *    previous user was watching), and worse they are NOT validated: those three
+ *    call sites pass no `allowed` list, so a stale id from employee A is fed
+ *    straight into employee B's queries. They must not survive a sign-out.
+ *
+ * Matching on suffix rather than an explicit key list so a filter added later
+ * that follows the same naming is covered by default — the safe direction.
+ */
+const SESSION_SCOPED_SUFFIXES = ['.location', '.warehouse'] as const;
+
+export function isSessionScopedPreference(key: string): boolean {
+  return SESSION_SCOPED_SUFFIXES.some((suffix) => key.endsWith(suffix));
+}
+
+/** Drop only the preferences tied to the signed-out employee's tenant. */
+export function clearSessionScopedPreferences(): void {
+  let changed = false;
+  for (const key of Array.from(values.keys())) {
+    if (!isSessionScopedPreference(key)) continue;
+    values.delete(key);
+    changed = true;
+  }
+  if (changed) schedulePersist();
+}
+
 export function isPreferenceStoreDurable(): boolean {
   return durable.durable;
 }

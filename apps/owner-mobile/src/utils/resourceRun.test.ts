@@ -1,0 +1,420 @@
+import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { CommitGate, runResource, type ResourceSink } from './resourceRun';
+import { __setSnapshotStorage, readSnapshot, snapshotCount, writeSnapshot } from './snapshotCache';
+import { MemoryDurableStore } from './durableStore';
+
+/**
+ * The screen state useResource owns, recorded so a test can assert what the
+ * user would actually be looking at after a race.
+ */
+function createSink<T>() {
+  const state = {
+    data: null as T | null,
+    lastUpdatedAt: null as number | null,
+    error: null as string | null,
+    offline: false,
+    loading: true,
+    refreshing: false,
+    writes: 0,
+  };
+  const sink: ResourceSink<T> = {
+    setData: (v) => {
+      state.data = v;
+      state.writes += 1;
+    },
+    setLastUpdatedAt: (v) => {
+      state.lastUpdatedAt = v;
+      state.writes += 1;
+    },
+    setError: (v) => {
+      state.error = v;
+      state.writes += 1;
+    },
+    setOffline: (v) => {
+      state.offline = v;
+      state.writes += 1;
+    },
+    setLoading: (v) => {
+      state.loading = v;
+      state.writes += 1;
+    },
+    setRefreshing: (v) => {
+      state.refreshing = v;
+      state.writes += 1;
+    },
+  };
+  return { state, sink };
+}
+
+/** A loader the test resolves by hand, so resolution ORDER is the variable. */
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+beforeEach(() => {
+  __setSnapshotStorage(new MemoryDurableStore());
+});
+
+describe('CommitGate', () => {
+  it('only the newest ticket may commit', () => {
+    const gate = new CommitGate();
+    const a = gate.begin();
+    const b = gate.begin();
+    expect(gate.canCommit(a)).toBe(false);
+    expect(gate.canCommit(b)).toBe(true);
+  });
+
+  it('a closed gate refuses even the newest ticket', () => {
+    const gate = new CommitGate();
+    const t = gate.begin();
+    gate.close();
+    expect(gate.canCommit(t)).toBe(false);
+    expect(gate.isOpen).toBe(false);
+  });
+
+  it('reopens on remount (React 18 StrictMode mounts effects twice)', () => {
+    const gate = new CommitGate();
+    gate.close();
+    gate.open();
+    const t = gate.begin();
+    expect(gate.canCommit(t)).toBe(true);
+  });
+});
+
+describe('runResource — out-of-order resolution', () => {
+  it('AlertsScreen: "Sve" resolving AFTER "Kriticno" does not overwrite the screen', async () => {
+    const gate = new CommitGate();
+    const { state, sink } = createSink<string[]>();
+
+    const all = deferred<string[]>();
+    const critical = deferred<string[]>();
+
+    // Tap "Sve" — request A starts.
+    const runA = runResource({
+      key: 'notifications:all:all:all',
+      load: () => all.promise,
+      errorMessage: 'greska',
+      mode: 'initial',
+      gate,
+      sink,
+    });
+    // Tap "Kriticno" immediately — request B starts and supersedes A.
+    const runB = runResource({
+      key: 'notifications:all:critical:all',
+      load: () => critical.promise,
+      errorMessage: 'greska',
+      mode: 'initial',
+      gate,
+      sink,
+      now: () => 2_000,
+    });
+
+    // B (the filter the chip shows) lands first...
+    critical.resolve(['critical-1']);
+    await runB;
+    expect(state.data).toEqual(['critical-1']);
+
+    // ...and the slow A lands last. Before the fix this clobbered the screen
+    // with every severity while the chip still read "Kriticno".
+    all.resolve(['critical-1', 'info-1', 'warning-1']);
+    await runA;
+
+    expect(state.data).toEqual(['critical-1']);
+    expect(state.lastUpdatedAt).toBe(2_000);
+    expect(state.loading).toBe(false);
+  });
+
+  it('ReportsScreen: a superseded date range does not restore its own spinner state', async () => {
+    const gate = new CommitGate();
+    const { state, sink } = createSink<number>();
+
+    const slow = deferred<number>();
+    const fast = deferred<number>();
+
+    const runA = runResource({
+      key: 'analytics:daily:loc-1:7d',
+      load: () => slow.promise,
+      errorMessage: 'greska',
+      mode: 'initial',
+      gate,
+      sink,
+    });
+    const runB = runResource({
+      key: 'analytics:daily:loc-1:30d',
+      load: () => fast.promise,
+      errorMessage: 'greska',
+      mode: 'refresh',
+      gate,
+      sink,
+    });
+
+    expect(state.refreshing).toBe(true);
+    slow.resolve(7);
+    await runA;
+    // A is superseded: it must not clear B's refresh spinner.
+    expect(state.refreshing).toBe(true);
+    expect(state.data).toBeNull();
+
+    fast.resolve(30);
+    await runB;
+    expect(state.data).toBe(30);
+    expect(state.refreshing).toBe(false);
+    expect(state.loading).toBe(false);
+  });
+
+  it('a superseded FAILURE cannot paint an error over the newer result', async () => {
+    const gate = new CommitGate();
+    const { state, sink } = createSink<string>();
+
+    const failing = deferred<string>();
+    const ok = deferred<string>();
+
+    const runA = runResource({
+      key: 'k:a',
+      load: () => failing.promise,
+      errorMessage: 'Greska pri ucitavanju.',
+      mode: 'initial',
+      gate,
+      sink,
+    });
+    const runB = runResource({
+      key: 'k:b',
+      load: () => ok.promise,
+      errorMessage: 'Greska pri ucitavanju.',
+      mode: 'initial',
+      gate,
+      sink,
+    });
+
+    ok.resolve('b');
+    await runB;
+    failing.reject(new Error('boom'));
+    await runA;
+
+    expect(state.data).toBe('b');
+    expect(state.error).toBeNull();
+    expect(state.offline).toBe(false);
+  });
+
+  it('still caches the superseded response under ITS OWN key', async () => {
+    const gate = new CommitGate();
+    const { sink } = createSink<string>();
+
+    const a = deferred<string>();
+    const b = deferred<string>();
+    const runA = runResource({
+      key: 'k:a',
+      load: () => a.promise,
+      errorMessage: 'e',
+      mode: 'initial',
+      gate,
+      sink,
+      now: () => 10,
+    });
+    const runB = runResource({
+      key: 'k:b',
+      load: () => b.promise,
+      errorMessage: 'e',
+      mode: 'initial',
+      gate,
+      sink,
+      now: () => 20,
+    });
+
+    b.resolve('B');
+    await runB;
+    a.resolve('A');
+    await runA;
+
+    // Switching the filter back must not refetch from scratch.
+    expect(readSnapshot<string>('k:a')).toEqual({ data: 'A', fetchedAt: 10 });
+    expect(readSnapshot<string>('k:b')).toEqual({ data: 'B', fetchedAt: 20 });
+  });
+
+  it('the last request to START wins, even if it is the same key (reload over a stalled load)', async () => {
+    const gate = new CommitGate();
+    const { state, sink } = createSink<string>();
+
+    const first = deferred<string>();
+    const second = deferred<string>();
+    const runA = runResource({
+      key: 'k',
+      load: () => first.promise,
+      errorMessage: 'e',
+      mode: 'initial',
+      gate,
+      sink,
+      now: () => 1,
+    });
+    const runB = runResource({
+      key: 'k',
+      load: () => second.promise,
+      errorMessage: 'e',
+      mode: 'refresh',
+      gate,
+      sink,
+      now: () => 2,
+    });
+
+    second.resolve('fresh');
+    await runB;
+    first.resolve('stale');
+    await runA;
+
+    expect(state.data).toBe('fresh');
+    expect(state.lastUpdatedAt).toBe(2);
+  });
+});
+
+describe('runResource — resolution after unmount', () => {
+  it('a screen popped mid-flight is never written to, and never warns', async () => {
+    const warn = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const gate = new CommitGate();
+    const { state, sink } = createSink<string>();
+
+    const pending = deferred<string>();
+    const run = runResource({
+      key: 'k',
+      load: () => pending.promise,
+      errorMessage: 'e',
+      mode: 'initial',
+      gate,
+      sink,
+    });
+
+    gate.close(); // navigation.goBack()
+    const writesAtUnmount = state.writes;
+
+    pending.resolve('late');
+    await run;
+
+    expect(state.writes).toBe(writesAtUnmount);
+    expect(state.data).toBeNull();
+    expect(state.loading).toBe(true); // untouched, not reset on a dead screen
+    expect(warn).not.toHaveBeenCalled();
+    warn.mockRestore();
+  });
+
+  it('does not touch storage after unmount', async () => {
+    const gate = new CommitGate();
+    const { sink } = createSink<string>();
+
+    const pending = deferred<string>();
+    const run = runResource({ key: 'k', load: () => pending.promise, errorMessage: 'e', mode: 'initial', gate, sink });
+
+    gate.close();
+    pending.resolve('late');
+    await run;
+
+    expect(snapshotCount()).toBe(0);
+    expect(readSnapshot('k')).toBeNull();
+  });
+
+  it('a rejection after unmount is swallowed, not rethrown', async () => {
+    const gate = new CommitGate();
+    const { state, sink } = createSink<string>();
+
+    const pending = deferred<string>();
+    const run = runResource({ key: 'k', load: () => pending.promise, errorMessage: 'e', mode: 'initial', gate, sink });
+
+    gate.close();
+    pending.reject(new Error('network died'));
+
+    await expect(run).resolves.toBeUndefined();
+    expect(state.error).toBeNull();
+    expect(state.offline).toBe(false);
+  });
+});
+
+describe('runResource — behaviour preserved from before the fix', () => {
+  it('commits data, timestamp and cleared error on the happy path', async () => {
+    const gate = new CommitGate();
+    const { state, sink } = createSink<string>();
+
+    await runResource({
+      key: 'k',
+      load: async () => 'v',
+      errorMessage: 'e',
+      mode: 'initial',
+      gate,
+      sink,
+      now: () => 500,
+    });
+
+    expect(state).toMatchObject({
+      data: 'v',
+      lastUpdatedAt: 500,
+      error: null,
+      offline: false,
+      loading: false,
+      refreshing: false,
+    });
+    expect(readSnapshot<string>('k')).toEqual({ data: 'v', fetchedAt: 500 });
+  });
+
+  it('§39: falls back to the snapshot, labelled offline, when the network is down', async () => {
+    writeSnapshot('k', 'cached', 42);
+    const gate = new CommitGate();
+    const { state, sink } = createSink<string>();
+
+    await runResource({
+      key: 'k',
+      load: async () => {
+        throw new Error('Network Error');
+      },
+      errorMessage: 'Greska pri ucitavanju.',
+      mode: 'initial',
+      gate,
+      sink,
+    });
+
+    expect(state.data).toBe('cached');
+    expect(state.lastUpdatedAt).toBe(42);
+    expect(state.offline).toBe(true);
+    expect(state.error).toBeNull();
+  });
+
+  it('surfaces the Serbian error when a failure has no snapshot to fall back on', async () => {
+    const gate = new CommitGate();
+    const { state, sink } = createSink<string>();
+
+    await runResource({
+      key: 'k',
+      load: async () => {
+        throw new Error('boom');
+      },
+      errorMessage: 'Greska pri ucitavanju izvestaja.',
+      mode: 'initial',
+      gate,
+      sink,
+    });
+
+    expect(state.error).toBe('Greska pri ucitavanju izvestaja.');
+    expect(state.offline).toBe(false);
+    expect(state.loading).toBe(false);
+  });
+
+  it('offline with no snapshot says so explicitly', async () => {
+    const gate = new CommitGate();
+    const { state, sink } = createSink<string>();
+
+    await runResource({
+      key: 'k',
+      load: async () => {
+        throw new Error('Network Error');
+      },
+      errorMessage: 'Greska pri ucitavanju.',
+      mode: 'initial',
+      gate,
+      sink,
+    });
+
+    expect(state.error).toBe('Nema internet konekcije i nema sacuvanih podataka.');
+  });
+});

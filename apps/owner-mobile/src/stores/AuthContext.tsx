@@ -4,6 +4,7 @@ import { useSecureStorage } from '../hooks/useSecureStorage';
 import { STORAGE_KEYS } from '../constants';
 import { authApi } from '../api/authApi';
 import { apiClient } from '../api/client';
+import { clearSessionData } from '../utils/sessionReset';
 
 /**
  * Session lifecycle notes (see src/api/authApi.ts for the full contract map):
@@ -58,6 +59,11 @@ export function AuthProvider({ children }: AuthProviderProps) {
    * Local-only session teardown. Used for explicit logout, for expired tokens
    * and for 401s alike — in every case all we can do client-side is forget the
    * token, because cloud-api has no revocation endpoint.
+   *
+   * Forgetting the token is NOT enough on the shared tablets this app runs on:
+   * the durable snapshot cache would otherwise serve the previous employee's
+   * alerts and revenue figures to the next one, on the first frame and across
+   * restarts. See utils/sessionReset.ts.
    */
   const clearSession = useCallback(
     async (opts?: { expired?: boolean }) => {
@@ -68,6 +74,8 @@ export function AuthProvider({ children }: AuthProviderProps) {
       } catch (error) {
         console.error('Error clearing storage:', error);
       }
+      // Separate from the block above so a keychain error cannot skip it.
+      await clearSessionData();
       setState({
         user: null,
         tokens: null,
@@ -130,6 +138,11 @@ export function AuthProvider({ children }: AuthProviderProps) {
           await clearSession({ expired: true });
         }
       } else {
+        // Cold start with nobody signed in. Anything the snapshot cache just
+        // hydrated has no legitimate owner — it can only be residue from a
+        // sign-out whose flush was cut short by the app being killed. Free on
+        // a genuine first launch (there is nothing to clear).
+        await clearSessionData();
         setState((prev) => ({ ...prev, isLoading: false }));
       }
     } catch (error) {
