@@ -5,45 +5,59 @@
  */
 
 /**
+ * Every error code the system may put on the wire.
+ *
+ * This is a runtime array, and `ErrorCode` is derived from it, rather than the
+ * other way round. A bare `type ErrorCode = 'A' | 'B'` union is erased at
+ * compile time, so nothing downstream - and no contract test - can enumerate
+ * it: a consumer cannot check whether a code it received is one it knows, and
+ * a dropped or renamed member is invisible until a front-end hits its
+ * `default:` branch in production. Keeping the values at runtime makes the set
+ * assertable (see errors.test.ts) and gives clients an allowlist.
+ */
+export const ERROR_CODES = [
+  // Validation errors
+  'VALIDATION_ERROR',
+  'INVALID_INPUT',
+  'MISSING_REQUIRED_FIELD',
+  'INVALID_FORMAT',
+  'VALUE_OUT_OF_RANGE',
+  // Authentication/Authorization errors
+  'UNAUTHORIZED',
+  'FORBIDDEN',
+  'INSUFFICIENT_PERMISSIONS',
+  'TOKEN_EXPIRED',
+  'TOKEN_INVALID',
+  // Resource errors
+  'NOT_FOUND',
+  'ALREADY_EXISTS',
+  'CONFLICT',
+  'RESOURCE_DELETED',
+  // Business logic errors
+  'BUSINESS_RULE_VIOLATION',
+  'INVALID_STATE_TRANSITION',
+  'INSUFFICIENT_FUNDS',
+  'ORDER_ALREADY_PAID',
+  'ORDER_ALREADY_CANCELLED',
+  'TABLE_OCCUPIED',
+  'PRODUCT_UNAVAILABLE',
+  'SHIFT_ALREADY_CLOSED',
+  // Rate limiting
+  'RATE_LIMITED',
+  'QUOTA_EXCEEDED',
+  // System errors
+  'INTERNAL_ERROR',
+  'SERVICE_UNAVAILABLE',
+  'TIMEOUT',
+  'CONNECTION_ERROR',
+  'DATABASE_ERROR',
+  'EXTERNAL_SERVICE_ERROR',
+] as const;
+
+/**
  * Standard error codes for the system
  */
-export type ErrorCode =
-  // Validation errors
-  | 'VALIDATION_ERROR'
-  | 'INVALID_INPUT'
-  | 'MISSING_REQUIRED_FIELD'
-  | 'INVALID_FORMAT'
-  | 'VALUE_OUT_OF_RANGE'
-  // Authentication/Authorization errors
-  | 'UNAUTHORIZED'
-  | 'FORBIDDEN'
-  | 'INSUFFICIENT_PERMISSIONS'
-  | 'TOKEN_EXPIRED'
-  | 'TOKEN_INVALID'
-  // Resource errors
-  | 'NOT_FOUND'
-  | 'ALREADY_EXISTS'
-  | 'CONFLICT'
-  | 'RESOURCE_DELETED'
-  // Business logic errors
-  | 'BUSINESS_RULE_VIOLATION'
-  | 'INVALID_STATE_TRANSITION'
-  | 'INSUFFICIENT_FUNDS'
-  | 'ORDER_ALREADY_PAID'
-  | 'ORDER_ALREADY_CANCELLED'
-  | 'TABLE_OCCUPIED'
-  | 'PRODUCT_UNAVAILABLE'
-  | 'SHIFT_ALREADY_CLOSED'
-  // Rate limiting
-  | 'RATE_LIMITED'
-  | 'QUOTA_EXCEEDED'
-  // System errors
-  | 'INTERNAL_ERROR'
-  | 'SERVICE_UNAVAILABLE'
-  | 'TIMEOUT'
-  | 'CONNECTION_ERROR'
-  | 'DATABASE_ERROR'
-  | 'EXTERNAL_SERVICE_ERROR';
+export type ErrorCode = (typeof ERROR_CODES)[number];
 
 /**
  * Error severity levels

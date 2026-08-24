@@ -78,6 +78,8 @@ export {
   type ErrorEnvelope,
   type SuccessEnvelope,
   type ApiEnvelope,
+  // Constants
+  ERROR_CODES,
   // Functions
   createError,
   createSuccess,
