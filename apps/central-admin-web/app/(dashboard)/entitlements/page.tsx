@@ -3,6 +3,7 @@
 import { useEntitlements, useTenants } from '@/hooks/useApi';
 import { useState } from 'react';
 import { Pagination } from '@/components/Pagination';
+import { DataErrorState, DataLoadingState } from '@/components/DataState';
 import { LIST_PAGE_SIZE } from '@/lib/pagination';
 import { formatDateTime } from '@/lib/format';
 import { subscriptionStatusClass } from '@/lib/status-styles';
@@ -33,9 +34,15 @@ export default function EntitlementsPage() {
   const {
     data: entitlements,
     isLoading: entLoading,
+    isError: entError,
+    error: entErrorObj,
     isFetching: entFetching,
+    refetch: refetchEntitlements,
   } = useEntitlements({ page, pageSize: LIST_PAGE_SIZE });
-  const { data: tenantsData } = useTenants();
+  // Tenants here are only a display-name lookup. If that side request fails the
+  // revisions themselves are still real, so we fall back to the raw tenant id rather
+  // than blanking the page — but we do not pretend the name is unknown-because-empty.
+  const { data: tenantsData, isError: tenantsError } = useTenants();
 
   const tenantMap = new Map(tenantsData?.data?.map((t) => [t.id, t.displayName]) ?? []);
 
@@ -48,10 +55,24 @@ export default function EntitlementsPage() {
         </p>
       </div>
 
+      {tenantsError && !entError && (
+        <p
+          role="status"
+          className="text-sm text-amber-800 dark:text-amber-300"
+          data-testid="entitlements-tenant-names-degraded"
+        >
+          Imena tenanta nisu dohvaćena — prikazani su ID-evi.
+        </p>
+      )}
+
       {entLoading ? (
-        <div className="flex items-center justify-center py-12">
-          <div className="w-8 h-8 border-4 border-primary-200 border-t-primary-600 rounded-full animate-spin" />
-        </div>
+        <DataLoadingState />
+      ) : entError ? (
+        <DataErrorState
+          error={entErrorObj}
+          onRetry={() => refetchEntitlements()}
+          testId="entitlements-error"
+        />
       ) : (
         <div className="bg-white dark:bg-gray-800 rounded-lg shadow overflow-hidden">
           <div className="overflow-x-auto">

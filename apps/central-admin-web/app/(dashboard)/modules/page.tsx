@@ -1,6 +1,7 @@
 'use client';
 
 import { useModules } from '@/hooks/useApi';
+import { DataErrorState, DataLoadingState } from '@/components/DataState';
 import { cn } from '@/lib/utils';
 
 const CATEGORY_LABELS: Record<string, { label: string; color: string }> = {
@@ -20,7 +21,7 @@ const CATEGORY_LABELS: Record<string, { label: string; color: string }> = {
 };
 
 export default function ModulesPage() {
-  const { data, isLoading } = useModules();
+  const { data, isLoading, isError, error, refetch } = useModules();
 
   return (
     <div className="space-y-6">
@@ -32,9 +33,9 @@ export default function ModulesPage() {
       </div>
 
       {isLoading ? (
-        <div className="flex items-center justify-center py-12">
-          <div className="w-8 h-8 border-4 border-primary-200 border-t-primary-600 rounded-full animate-spin" />
-        </div>
+        <DataLoadingState />
+      ) : isError ? (
+        <DataErrorState error={error} onRetry={() => refetch()} testId="modules-error" />
       ) : (
         <div className="bg-white dark:bg-gray-800 rounded-lg shadow overflow-hidden">
           <div className="overflow-x-auto">

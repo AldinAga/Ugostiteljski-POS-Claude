@@ -1,13 +1,7 @@
 'use client';
 
-import {
-  useHealthSummary,
-  useTenants,
-  useEntitlements,
-  useDevices,
-  useNotifications,
-  useSupportTickets,
-} from '@/hooks/useApi';
+import { useHealthSummary, useTenants, useDevices, useSupportTickets } from '@/hooks/useApi';
+import { DataErrorState } from '@/components/DataState';
 import { formatDateTime, formatRelative } from '@/lib/format';
 import { fleetStatusClass } from '@/lib/status-styles';
 import { cn } from '@/lib/utils';
@@ -90,11 +84,28 @@ function StatusBadge({ status }: { status: string }) {
 }
 
 export default function DashboardPage() {
-  const { data: health, isLoading: healthLoading } = useHealthSummary();
-  const { data: tenants } = useTenants();
-  const { data: entitlements } = useEntitlements();
-  const { data: devices } = useDevices();
-  const { data: notifications } = useNotifications();
+  const {
+    data: health,
+    isLoading: healthLoading,
+    isError: healthIsError,
+    error: healthError,
+    refetch: refetchHealth,
+  } = useHealthSummary();
+  const {
+    data: tenants,
+    isError: tenantsIsError,
+    error: tenantsError,
+    refetch: refetchTenants,
+  } = useTenants();
+  const {
+    data: devices,
+    isError: devicesIsError,
+    error: devicesError,
+    refetch: refetchDevices,
+  } = useDevices();
+  // Support tickets have no backend route (see SUPPORT_BACKEND_AVAILABLE), so this is
+  // empty against a real API and demo fixtures under the app-wide mock banner. The
+  // alert card it feeds is labelled accordingly rather than posing as a live queue.
   const { data: tickets } = useSupportTickets();
 
   if (healthLoading) {
@@ -121,7 +132,15 @@ export default function DashboardPage() {
         <p className="text-gray-500 dark:text-gray-400">Pregled stanja centralne platforme</p>
       </div>
 
-      {/* Stats Grid */}
+      {/* Stats Grid — every card here reads `?? 0`, so a failed health request would
+          otherwise render an invented, reassuring all-zero platform. */}
+      {healthIsError ? (
+        <DataErrorState
+          error={healthError}
+          onRetry={() => refetchHealth()}
+          testId="dashboard-health-error"
+        />
+      ) : (
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
         <StatCard
           title="Aktivni tenanti"
@@ -156,6 +175,7 @@ export default function DashboardPage() {
           color={health && health.criticalFleetWarnings > 0 ? 'red' : 'green'}
         />
       </div>
+      )}
 
       {/* Quick tables */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -169,6 +189,15 @@ export default function DashboardPage() {
               Svi →
             </a>
           </div>
+          {tenantsIsError ? (
+            <div className="p-4">
+              <DataErrorState
+                error={tenantsError}
+                onRetry={() => refetchTenants()}
+                testId="dashboard-tenants-error"
+              />
+            </div>
+          ) : (
           <div className="overflow-x-auto">
             <table className="w-full">
               <thead>
@@ -195,9 +224,17 @@ export default function DashboardPage() {
                     </td>
                   </tr>
                 ))}
+                {(!tenants?.data || tenants.data.length === 0) && (
+                  <tr>
+                    <td colSpan={4} className="p-6 text-center text-gray-500 dark:text-gray-400">
+                      Nema tenanta
+                    </td>
+                  </tr>
+                )}
               </tbody>
             </table>
           </div>
+          )}
         </div>
 
         {/* Active alerts */}
@@ -211,6 +248,18 @@ export default function DashboardPage() {
             </a>
           </div>
           <div className="p-4 space-y-3">
+            {/* A green "no active alerts" tick is the worst possible thing to render when
+                the health request failed — it is an all-clear we cannot actually vouch for. */}
+            {healthIsError && (
+              <div
+                role="alert"
+                data-testid="dashboard-alerts-unknown"
+                className="p-3 bg-red-50 dark:bg-red-900/20 rounded-lg text-sm text-red-800 dark:text-red-300"
+              >
+                Stanje upozorenja nije poznato — podaci o zdravlju flote nisu učitani. Ovo nije
+                potvrda da je sve u redu.
+              </div>
+            )}
             {health && health.criticalFleetWarnings > 0 && (
               <div className="flex items-start gap-3 p-3 bg-red-50 dark:bg-red-900/20 rounded-lg">
                 <span className="text-xl">⚠️</span>
@@ -242,7 +291,10 @@ export default function DashboardPage() {
                 <span className="text-xl">🎧</span>
                 <div>
                   <p className="font-medium text-blue-800 dark:text-blue-200">
-                    Otvorena support tiketa
+                    Otvorena support tiketa{' '}
+                    <span className="ml-1 text-[10px] font-bold uppercase tracking-wide text-amber-700 dark:text-amber-400">
+                      mock
+                    </span>
                   </p>
                   <p className="text-sm text-blue-700 dark:text-blue-300">
                     {
@@ -254,8 +306,9 @@ export default function DashboardPage() {
                 </div>
               </div>
             )}
-            {(!health ||
-              (health.criticalFleetWarnings === 0 && health.entitlementSyncFailures === 0)) &&
+            {!healthIsError &&
+              (!health ||
+                (health.criticalFleetWarnings === 0 && health.entitlementSyncFailures === 0)) &&
               (!tickets || !tickets.data || tickets.data.length === 0) && (
                 <div className="text-center py-8 text-gray-500 dark:text-gray-400">
                   <span className="text-3xl">✅</span>
@@ -276,6 +329,15 @@ export default function DashboardPage() {
             Svi uređaji →
           </a>
         </div>
+        {devicesIsError ? (
+          <div className="p-4">
+            <DataErrorState
+              error={devicesError}
+              onRetry={() => refetchDevices()}
+              testId="dashboard-devices-error"
+            />
+          </div>
+        ) : (
         <div className="overflow-x-auto">
           <table className="w-full">
             <thead>
@@ -316,9 +378,17 @@ export default function DashboardPage() {
                   </td>
                 </tr>
               ))}
+              {(!devices?.data || devices.data.length === 0) && (
+                <tr>
+                  <td colSpan={6} className="p-6 text-center text-gray-500 dark:text-gray-400">
+                    Nema registriranih uređaja
+                  </td>
+                </tr>
+              )}
             </tbody>
           </table>
         </div>
+        )}
       </div>
     </div>
   );

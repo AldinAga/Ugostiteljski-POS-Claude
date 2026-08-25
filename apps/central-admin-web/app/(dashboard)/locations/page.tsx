@@ -3,6 +3,7 @@
 import { useLocations } from '@/hooks/useApi';
 import { useState } from 'react';
 import { Pagination } from '@/components/Pagination';
+import { DataErrorState, DataLoadingState } from '@/components/DataState';
 import { LIST_PAGE_SIZE } from '@/lib/pagination';
 import { formatDateTime } from '@/lib/format';
 import { technicalStatusClass, fleetStatusClass } from '@/lib/status-styles';
@@ -27,10 +28,14 @@ export default function LocationsPage() {
   // `search` goes to GET /central/locations?q= — the match runs in the database over
   // every location, not over the 25 rows this page happens to be holding, so a hit on
   // page 4 is still found from page 1.
-  const { data, isLoading, isFetching } = useLocations(undefined, search || undefined, {
-    page,
-    pageSize: LIST_PAGE_SIZE,
-  });
+  const { data, isLoading, isError, error, isFetching, refetch } = useLocations(
+    undefined,
+    search || undefined,
+    {
+      page,
+      pageSize: LIST_PAGE_SIZE,
+    }
+  );
 
   // A new term is a different result set, so the old page number is meaningless.
   function applySearch(term: string) {
@@ -57,9 +62,9 @@ export default function LocationsPage() {
       </div>
 
       {isLoading ? (
-        <div className="flex items-center justify-center py-12">
-          <div className="w-8 h-8 border-4 border-primary-200 border-t-primary-600 rounded-full animate-spin" />
-        </div>
+        <DataLoadingState />
+      ) : isError ? (
+        <DataErrorState error={error} onRetry={() => refetch()} testId="locations-error" />
       ) : (
         <div className="bg-white dark:bg-gray-800 rounded-lg shadow overflow-hidden">
           <div className="overflow-x-auto">

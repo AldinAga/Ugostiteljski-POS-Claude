@@ -1,6 +1,7 @@
 'use client';
 
 import { useHealthSummary } from '@/hooks/useApi';
+import { DataErrorState, DataLoadingState } from '@/components/DataState';
 import { cn } from '@/lib/utils';
 
 function StatCard({
@@ -68,7 +69,7 @@ function HealthRow({
 }
 
 export default function HealthPage() {
-  const { data: health, isLoading } = useHealthSummary();
+  const { data: health, isLoading, isError, error, refetch } = useHealthSummary();
 
   return (
     <div className="space-y-6">
@@ -80,9 +81,12 @@ export default function HealthPage() {
       </div>
 
       {isLoading ? (
-        <div className="flex items-center justify-center py-12">
-          <div className="w-8 h-8 border-4 border-primary-200 border-t-primary-600 rounded-full animate-spin" />
-        </div>
+        <DataLoadingState />
+      ) : isError ? (
+        // Every card on this page falls back to `?? 0`. On a failed request that reads
+        // as "0 offline gateways, 0 critical warnings" — a green all-clear invented out
+        // of nothing. Show the failure instead of the zeros.
+        <DataErrorState error={error} onRetry={() => refetch()} testId="health-error" />
       ) : (
         <>
           {/* Key Metrics */}

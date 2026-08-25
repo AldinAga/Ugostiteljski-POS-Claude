@@ -1,12 +1,13 @@
 'use client';
 
 import { usePlans } from '@/hooks/useApi';
+import { DataErrorState, DataLoadingState } from '@/components/DataState';
 import { formatMoney } from '@/lib/format';
 import Link from 'next/link';
 import { cn } from '@/lib/utils';
 
 export default function PlansPage() {
-  const { data, isLoading } = usePlans();
+  const { data, isLoading, isError, error, refetch } = usePlans();
 
   return (
     <div className="space-y-6">
@@ -26,9 +27,9 @@ export default function PlansPage() {
       </div>
 
       {isLoading ? (
-        <div className="flex items-center justify-center py-12">
-          <div className="w-8 h-8 border-4 border-primary-200 border-t-primary-600 rounded-full animate-spin" />
-        </div>
+        <DataLoadingState />
+      ) : isError ? (
+        <DataErrorState error={error} onRetry={() => refetch()} testId="plans-error" />
       ) : (
         <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
           {data?.data?.map((p) => (

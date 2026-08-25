@@ -1,6 +1,9 @@
 'use client';
 
+import { SUPPORT_BACKEND_AVAILABLE } from '@/api/client';
+import { DataErrorState, DataLoadingState, UnavailableBanner } from '@/components/DataState';
 import { useSupportTickets, useSupportNotes, useTenants } from '@/hooks/useApi';
+import { useMockApi } from '@/lib/env';
 import { useState } from 'react';
 import { formatRelative } from '@/lib/format';
 import { priorityClass } from '@/lib/status-styles';
@@ -13,10 +16,46 @@ const STATUS_LABELS: Record<string, string> = {
   closed: 'Zatvoreno',
 };
 
+/**
+ * There is NO `central/support` controller in apps/cloud-api — no tickets route, no
+ * notes route, no entity behind either. This screen used to call both anyway, so in
+ * mock mode it presented invented tickets as a live support queue and against a real
+ * API it would have 404'd into a silently empty table.
+ *
+ * Same convention as the notifications screen: say it, unconditionally, at the top.
+ */
+function SupportUnavailableBanner() {
+  const mock = useMockApi();
+  return (
+    <UnavailableBanner
+      endpoint="GET /central/support/tickets · GET /central/support/notes"
+      testId="support-unavailable-banner"
+    >
+      {mock
+        ? 'Tiketi i bilješke ispod su isključivo lokalni demo fixturi.'
+        : 'Backend nije dostupan, pa se ne prikazuje nijedan tiket ni bilješka.'}{' '}
+      Support modul nije implementiran u cloud-api — ovo nije ispad i ponovni pokušaj neće
+      pomoći.
+    </UnavailableBanner>
+  );
+}
+
 export default function SupportPage() {
   const [activeTab, setActiveTab] = useState<'tickets' | 'notes'>('tickets');
-  const { data: tickets, isLoading: ticketsLoading } = useSupportTickets();
-  const { data: notes, isLoading: notesLoading } = useSupportNotes();
+  const {
+    data: tickets,
+    isLoading: ticketsLoading,
+    isError: ticketsIsError,
+    error: ticketsError,
+    refetch: refetchTickets,
+  } = useSupportTickets();
+  const {
+    data: notes,
+    isLoading: notesLoading,
+    isError: notesIsError,
+    error: notesError,
+    refetch: refetchNotes,
+  } = useSupportNotes();
   const { data: tenantsData } = useTenants();
 
   const tenantMap = new Map(tenantsData?.data?.map((t) => [t.id, t.displayName]) ?? []);
@@ -24,11 +63,18 @@ export default function SupportPage() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-bold text-gray-900 dark:text-white">Podrška</h1>
+        <h1 className="text-2xl font-bold text-gray-900 dark:text-white">
+          Podrška{' '}
+          <span className="align-middle ml-2 inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold bg-amber-200 text-amber-900 dark:bg-amber-700 dark:text-amber-100">
+            MOCK
+          </span>
+        </h1>
         <p className="text-gray-500 dark:text-gray-400">
           Upravljanje support tiketima i internim bilješkama
         </p>
       </div>
+
+      {!SUPPORT_BACKEND_AVAILABLE && <SupportUnavailableBanner />}
 
       {/* Tabs */}
       <div className="border-b border-gray-200 dark:border-gray-700">
@@ -58,12 +104,18 @@ export default function SupportPage() {
         </nav>
       </div>
 
-      {activeTab === 'tickets' && (
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow overflow-hidden">
+      {activeTab === 'tickets' && ticketsIsError && (
+        <DataErrorState
+          error={ticketsError}
+          onRetry={() => refetchTickets()}
+          testId="support-tickets-error"
+        />
+      )}
+
+      {activeTab === 'tickets' && !ticketsIsError && (
+        <div className="bg-white dark:bg-gray-800 rounded-lg shadow overflow-hidden opacity-90">
           {ticketsLoading ? (
-            <div className="flex items-center justify-center py-12">
-              <div className="w-8 h-8 border-4 border-primary-200 border-t-primary-600 rounded-full animate-spin" />
-            </div>
+            <DataLoadingState />
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full">
@@ -113,7 +165,7 @@ export default function SupportPage() {
                         colSpan={6}
                         className="px-4 py-12 text-center text-gray-500 dark:text-gray-400"
                       >
-                        Nema support tiketa
+                        Nema support tiketa — ovaj pregled nema backend endpoint.
                       </td>
                     </tr>
                   )}
@@ -124,12 +176,18 @@ export default function SupportPage() {
         </div>
       )}
 
-      {activeTab === 'notes' && (
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow overflow-hidden">
+      {activeTab === 'notes' && notesIsError && (
+        <DataErrorState
+          error={notesError}
+          onRetry={() => refetchNotes()}
+          testId="support-notes-error"
+        />
+      )}
+
+      {activeTab === 'notes' && !notesIsError && (
+        <div className="bg-white dark:bg-gray-800 rounded-lg shadow overflow-hidden opacity-90">
           {notesLoading ? (
-            <div className="flex items-center justify-center py-12">
-              <div className="w-8 h-8 border-4 border-primary-200 border-t-primary-600 rounded-full animate-spin" />
-            </div>
+            <DataLoadingState />
           ) : (
             <div className="divide-y divide-gray-200 dark:divide-gray-700">
               {notes?.map((n) => (
@@ -149,7 +207,7 @@ export default function SupportPage() {
               ))}
               {(!notes || notes.length === 0) && (
                 <div className="p-12 text-center text-gray-500 dark:text-gray-400">
-                  Nema bilješki
+                  Nema bilješki — ovaj pregled nema backend endpoint.
                 </div>
               )}
             </div>

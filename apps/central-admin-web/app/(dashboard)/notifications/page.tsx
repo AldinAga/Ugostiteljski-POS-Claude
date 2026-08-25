@@ -1,6 +1,7 @@
 'use client';
 
 import { NOTIFICATIONS_BACKEND_AVAILABLE } from '@/api/client';
+import { DataErrorState, DataLoadingState, UnavailableBanner } from '@/components/DataState';
 import { useNotifications } from '@/hooks/useApi';
 import { useMockApi } from '@/lib/env';
 import { formatDateTime, formatRelative } from '@/lib/format';
@@ -30,31 +31,24 @@ const STATUS_CLASSES: Record<string, string> = {
  * expose tenant business content and named employee recipients to platform staff, so
  * it is intentionally not built here without a product decision.
  */
-function UnavailableBanner() {
+function NotificationsUnavailableBanner() {
   const mock = useMockApi();
   return (
-    <div
-      role="alert"
-      data-testid="notifications-unavailable-banner"
-      className="rounded-lg border-2 border-amber-400 bg-amber-50 dark:bg-amber-900/30 dark:border-amber-600 p-4"
+    <UnavailableBanner
+      endpoint="GET /central/notifications"
+      testId="notifications-unavailable-banner"
     >
-      <p className="font-bold text-amber-900 dark:text-amber-200">
-        DEMO PODACI — ovo nisu stvarni podaci platforme
-      </p>
-      <p className="mt-1 text-sm text-amber-800 dark:text-amber-300">
-        Endpoint <code className="font-mono">GET /central/notifications</code> ne postoji.
-        {mock
-          ? ' Tablica ispod prikazuje isključivo lokalne demo zapise iz mock fixtura.'
-          : ' Backend nije dostupan, pa se ne prikazuje nijedan zapis.'}{' '}
-        Notifikacijski modul (<code className="font-mono">notification_events</code>) je
-        tenant- i zaposlenik-scoped; unakrsni operatorski pregled nije implementiran.
-      </p>
-    </div>
+      {mock
+        ? 'Tablica ispod prikazuje isključivo lokalne demo zapise iz mock fixtura.'
+        : 'Backend nije dostupan, pa se ne prikazuje nijedan zapis.'}{' '}
+      Notifikacijski modul (<code className="font-mono">notification_events</code>) je tenant- i
+      zaposlenik-scoped; unakrsni operatorski pregled nije implementiran.
+    </UnavailableBanner>
   );
 }
 
 export default function NotificationsPage() {
-  const { data, isLoading } = useNotifications();
+  const { data, isLoading, isError, error, refetch } = useNotifications();
   const rows = data?.data ?? [];
 
   return (
@@ -71,12 +65,12 @@ export default function NotificationsPage() {
         </p>
       </div>
 
-      {!NOTIFICATIONS_BACKEND_AVAILABLE && <UnavailableBanner />}
+      {!NOTIFICATIONS_BACKEND_AVAILABLE && <NotificationsUnavailableBanner />}
 
       {isLoading ? (
-        <div className="flex items-center justify-center py-12">
-          <div className="w-8 h-8 border-4 border-primary-200 border-t-primary-600 rounded-full animate-spin" />
-        </div>
+        <DataLoadingState />
+      ) : isError ? (
+        <DataErrorState error={error} onRetry={() => refetch()} testId="notifications-error" />
       ) : (
         <div className="bg-white dark:bg-gray-800 rounded-lg shadow overflow-hidden opacity-90">
           <div className="overflow-x-auto">

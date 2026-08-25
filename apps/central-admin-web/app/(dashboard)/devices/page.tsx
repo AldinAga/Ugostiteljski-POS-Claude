@@ -3,6 +3,7 @@
 import { useDevices } from '@/hooks/useApi';
 import { useState } from 'react';
 import { Pagination } from '@/components/Pagination';
+import { DataErrorState, DataLoadingState } from '@/components/DataState';
 import { LIST_PAGE_SIZE } from '@/lib/pagination';
 import { formatRelative } from '@/lib/format';
 import { fleetStatusClass } from '@/lib/status-styles';
@@ -33,7 +34,10 @@ export default function DevicesPage() {
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState<string>('');
   const [page, setPage] = useState(1);
-  const { data, isLoading, isFetching } = useDevices(undefined, { page, pageSize: LIST_PAGE_SIZE });
+  const { data, isLoading, isError, error, isFetching, refetch } = useDevices(undefined, {
+    page,
+    pageSize: LIST_PAGE_SIZE,
+  });
 
   const types = ['GATEWAY', 'POS', 'KDS', 'OWNER_MOBILE'] as const;
 
@@ -80,9 +84,11 @@ export default function DevicesPage() {
       </div>
 
       {isLoading ? (
-        <div className="flex items-center justify-center py-12">
-          <div className="w-8 h-8 border-4 border-primary-200 border-t-primary-600 rounded-full animate-spin" />
-        </div>
+        <DataLoadingState />
+      ) : isError ? (
+        // "0 uređaja" and "we could not reach the fleet API" look identical in a table.
+        // An operator deciding whether a site is down must not have to guess which.
+        <DataErrorState error={error} onRetry={() => refetch()} testId="devices-error" />
       ) : (
         <div className="bg-white dark:bg-gray-800 rounded-lg shadow overflow-hidden">
           <div className="overflow-x-auto">

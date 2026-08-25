@@ -3,6 +3,7 @@
 import { useAudit } from '@/hooks/useApi';
 import { useState } from 'react';
 import { Pagination } from '@/components/Pagination';
+import { DataErrorState, DataLoadingState } from '@/components/DataState';
 import { LIST_PAGE_SIZE } from '@/lib/pagination';
 import { formatRelative } from '@/lib/format';
 
@@ -37,10 +38,14 @@ export default function AuditPage() {
   const [page, setPage] = useState(1);
   // `search` goes to GET /central/audit?q= — matched in the database over the whole
   // trail (action / actor id / tenant name / resource type), not over the current page.
-  const { data, isLoading, isFetching } = useAudit(undefined, search || undefined, {
-    page,
-    pageSize: LIST_PAGE_SIZE,
-  });
+  const { data, isLoading, isError, error, isFetching, refetch } = useAudit(
+    undefined,
+    search || undefined,
+    {
+      page,
+      pageSize: LIST_PAGE_SIZE,
+    }
+  );
 
   function applySearch(term: string) {
     setSearch(term);
@@ -68,9 +73,11 @@ export default function AuditPage() {
       </div>
 
       {isLoading ? (
-        <div className="flex items-center justify-center py-12">
-          <div className="w-8 h-8 border-4 border-primary-200 border-t-primary-600 rounded-full animate-spin" />
-        </div>
+        <DataLoadingState />
+      ) : isError ? (
+        // An unreachable audit endpoint must never look like "nothing has happened on
+        // this platform" — that is the single most dangerous empty table in this app.
+        <DataErrorState error={error} onRetry={() => refetch()} testId="audit-error" />
       ) : (
         <div className="bg-white dark:bg-gray-800 rounded-lg shadow overflow-hidden">
           <div className="overflow-x-auto">

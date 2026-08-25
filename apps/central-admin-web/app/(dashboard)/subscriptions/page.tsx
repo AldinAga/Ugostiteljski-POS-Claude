@@ -3,6 +3,7 @@
 import { useSubscriptions } from '@/hooks/useApi';
 import { useState } from 'react';
 import { Pagination } from '@/components/Pagination';
+import { DataErrorState, DataLoadingState } from '@/components/DataState';
 import { LIST_PAGE_SIZE } from '@/lib/pagination';
 import { formatDateTime } from '@/lib/format';
 import { subscriptionStatusClass } from '@/lib/status-styles';
@@ -24,7 +25,10 @@ function StatusBadge({ status, classes }: { status: string; classes?: string }) 
 export default function SubscriptionsPage() {
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
-  const { data, isLoading, isFetching } = useSubscriptions({ page, pageSize: LIST_PAGE_SIZE });
+  const { data, isLoading, isError, error, isFetching, refetch } = useSubscriptions({
+    page,
+    pageSize: LIST_PAGE_SIZE,
+  });
 
   const filtered =
     data?.data?.filter(
@@ -52,9 +56,9 @@ export default function SubscriptionsPage() {
       </div>
 
       {isLoading ? (
-        <div className="flex items-center justify-center py-12">
-          <div className="w-8 h-8 border-4 border-primary-200 border-t-primary-600 rounded-full animate-spin" />
-        </div>
+        <DataLoadingState />
+      ) : isError ? (
+        <DataErrorState error={error} onRetry={() => refetch()} testId="subscriptions-error" />
       ) : (
         <div className="bg-white dark:bg-gray-800 rounded-lg shadow overflow-hidden">
           <div className="overflow-x-auto">

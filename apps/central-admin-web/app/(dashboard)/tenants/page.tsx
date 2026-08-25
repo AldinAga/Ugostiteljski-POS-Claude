@@ -3,6 +3,7 @@
 import { useTenants } from '@/hooks/useApi';
 import { useState } from 'react';
 import { Pagination } from '@/components/Pagination';
+import { DataErrorState, DataLoadingState } from '@/components/DataState';
 import { LIST_PAGE_SIZE } from '@/lib/pagination';
 import { formatDateTime } from '@/lib/format';
 import { subscriptionStatusClass, technicalStatusClass } from '@/lib/status-styles';
@@ -25,10 +26,13 @@ function StatusBadge({ status, classes }: { status: string; classes?: string }) 
 export default function TenantsPage() {
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
-  const { data, isLoading, isFetching, refetch } = useTenants(search || undefined, {
-    page,
-    pageSize: LIST_PAGE_SIZE,
-  });
+  const { data, isLoading, isError, error, isFetching, refetch } = useTenants(
+    search || undefined,
+    {
+      page,
+      pageSize: LIST_PAGE_SIZE,
+    }
+  );
 
   // A new search term produces a different result set, so the old page number
   // is meaningless — go back to page 1 instead of asking for, say, page 4 of a
@@ -66,9 +70,12 @@ export default function TenantsPage() {
       </div>
 
       {isLoading ? (
-        <div className="flex items-center justify-center py-12">
-          <div className="w-8 h-8 border-4 border-primary-200 border-t-primary-600 rounded-full animate-spin" />
-        </div>
+        <DataLoadingState />
+      ) : isError ? (
+        // Without this branch a failed request fell through to the table and rendered
+        // "Nema pronađenih tenanta" — telling the operator no tenants exist when in
+        // fact we never heard back from the API.
+        <DataErrorState error={error} onRetry={() => refetch()} testId="tenants-error" />
       ) : (
         <div className="bg-white dark:bg-gray-800 rounded-lg shadow overflow-hidden">
           <div className="overflow-x-auto">

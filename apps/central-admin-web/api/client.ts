@@ -1,3 +1,4 @@
+import { ApiError } from '@/lib/api-error';
 import { getApiUrl, useMockApi } from '@/lib/env';
 import { buildListQuery, clampPage, clampPageSize, type PaginationParams } from '@/lib/pagination';
 import {
@@ -79,14 +80,27 @@ class CentralApiClient {
       (headers as Record<string, string>)['Authorization'] = `Bearer ${this.token}`;
     }
 
-    const response = await fetch(`${this.baseUrl}${endpoint}`, {
-      ...options,
-      headers,
-    });
+    // Both failure modes below must stay distinguishable all the way up to the UI:
+    // a rejected fetch (no response at all) is a *network* failure, while a non-2xx
+    // response is a *server* answer whose status decides whether retrying, signing in
+    // again, or nothing at all is the right advice. See lib/api-error.ts.
+    let response: Response;
+    try {
+      response = await fetch(`${this.baseUrl}${endpoint}`, {
+        ...options,
+        headers,
+      });
+    } catch (cause) {
+      throw ApiError.network(endpoint, cause);
+    }
 
     if (!response.ok) {
-      const error = await response.json().catch(() => ({ message: 'API Error' }));
-      throw new Error(error.message || `HTTP ${response.status}`);
+      const error = await response.json().catch(() => ({ message: null }));
+      throw new ApiError(
+        error?.message || `HTTP ${response.status}`,
+        response.status,
+        endpoint
+      );
     }
 
     if (response.status === 204) return undefined as T;
@@ -410,23 +424,37 @@ class CentralApiClient {
     return { data: [], total: 0, page: 1, pageSize: 0, totalPages: 1 };
   }
 
+  /**
+   * NOT BACKED BY AN API. `apps/cloud-api/src/modules/central-admin/` declares exactly
+   * ten controllers — `central/audit`, `central/devices`, `central/entitlement-keys`,
+   * `central/entitlements`, `central/health`, `central/locations`, `central/modules`,
+   * `central/plans`, `central/subscriptions`, `central/tenants` — plus `central/auth`
+   * in `central-auth`. There is no `central/support` controller and no support ticket
+   * or support note entity anywhere in cloud-api, so `GET /central/support/tickets`
+   * would 404. It used to be requested anyway, and in mock mode the invented tickets
+   * were rendered as if they were a live queue.
+   *
+   * Same treatment as notifications: demo fixtures in mock mode, an empty envelope
+   * (never a call to a route that does not exist) against a real API, and a page-level
+   * banner saying so. See `SUPPORT_BACKEND_AVAILABLE`.
+   */
   async listSupportTickets(): Promise<PaginatedResponse<SupportTicket>> {
+    await delay();
     if (useMockApi()) {
-      await delay();
       return paginate(MOCK_SUPPORT_TICKETS);
     }
-    return this.get<PaginatedResponse<SupportTicket>>('/support/tickets');
+    return { data: [], total: 0, page: 1, pageSize: 0, totalPages: 1 };
   }
 
+  /** NOT BACKED BY AN API — there is no `GET /central/support/notes`. See above. */
   async listSupportNotes(tenantId?: string): Promise<SupportNote[]> {
+    await delay();
     if (useMockApi()) {
-      await delay();
       return tenantId
         ? MOCK_SUPPORT_NOTES.filter((n) => n.tenantId === tenantId)
         : MOCK_SUPPORT_NOTES;
     }
-    const qs = tenantId ? `?tenantId=${encodeURIComponent(tenantId)}` : '';
-    return this.get<SupportNote[]>(`/support/notes${qs}`);
+    return [];
   }
 
   /**
@@ -463,6 +491,12 @@ class CentralApiClient {
  * data — an operator must never mistake demo fixtures for the real thing.
  */
 export const NOTIFICATIONS_BACKEND_AVAILABLE = false;
+
+/**
+ * False until a real `central/support` controller exists in apps/cloud-api. The support
+ * screen reads this and refuses to present its tickets/notes as a live queue.
+ */
+export const SUPPORT_BACKEND_AVAILABLE = false;
 
 export const centralApiClient = new CentralApiClient();
 export default centralApiClient;
