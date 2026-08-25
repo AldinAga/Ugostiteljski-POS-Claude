@@ -105,9 +105,7 @@ export class DrizzleDeliveryStore implements DeliveryStore {
     return and(
       eq(schema.notificationDeliveries.id, scope.deliveryId),
       eq(schema.notificationDeliveries.tenantId, scope.tenantId),
-      ...(scope.employeeId
-        ? [eq(schema.notificationDeliveries.employeeId, scope.employeeId)]
-        : []),
+      ...(scope.employeeId ? [eq(schema.notificationDeliveries.employeeId, scope.employeeId)] : []),
       ...extra
     );
   }

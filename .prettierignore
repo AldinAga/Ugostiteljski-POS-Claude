@@ -23,6 +23,15 @@ playwright-report
 blob-report
 .playwright
 
+# Nested git worktrees. Agent tooling checks out additional worktrees of this
+# same repo under .claude/worktrees/<name>/, so every source file in the repo
+# appears a second (third, fourth...) time under that path. Prettier's glob
+# walks them and reports them as unformatted, which is both noise and wrong:
+# those trees belong to other branches and must not be rewritten from here.
+# Scoped to worktrees/ deliberately — .claude/launch.json is a tracked repo
+# file and should stay formatted.
+.claude/worktrees/
+
 # Vendored third-party tooling. This is a local portable Postgres + pgAdmin
 # install (extracted from apps/cloud-api/pg-portable.zip) that is gitignored
 # but still visible to Prettier's glob walk. It contains ~2.7k vendored

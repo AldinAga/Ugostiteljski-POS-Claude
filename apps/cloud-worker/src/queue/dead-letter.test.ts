@@ -95,7 +95,12 @@ describe('moveToDeadLetterQueue', () => {
   it('distinguishes the two ways of dying, which attempt count alone cannot', async () => {
     const dlq = { add: vi.fn().mockResolvedValue(undefined) };
 
-    await moveToDeadLetterQueue(fakeJob(), new Error('gateway 503'), 'attempts_exhausted', dlq as any);
+    await moveToDeadLetterQueue(
+      fakeJob(),
+      new Error('gateway 503'),
+      'attempts_exhausted',
+      dlq as any
+    );
 
     expect(dlq.add.mock.calls[0][1]).toMatchObject({ terminal_reason: 'attempts_exhausted' });
   });

@@ -16,8 +16,9 @@
 #   build        -> turbo build of all packages
 #   integration  -> service-level end-to-end / integration tests (real Postgres + Redis)
 #   browser      -> pos-web Playwright suite in real Chromium (no DB; see its comment)
-#   security     -> dependency & secret scanning
-#   ci-gate      -> requires all of the above
+#   security     -> dependency & secret scanning (gating)
+#   security-advisory -> OSV-Scanner. INFORMATIONAL ONLY, never blocks a merge.
+#   ci-gate      -> requires all of the above EXCEPT security-advisory
 
 name: CI
 
@@ -166,8 +167,16 @@ jobs:
       - name: Lint
         run: pnpm lint
 
-      # Fail the build if ESLint found errors it could auto-fix; we want the
-      # fix committed, not applied silently in CI.
+      # `lint` must be report-only in every package — no `--fix`. A linting
+      # script that repairs as it runs makes this job structurally unable to
+      # report the auto-fixable class of problem: the runner silently rewrites
+      # the file, exits clean on those rules, and the fix never reaches a
+      # commit. apps/cloud-api carried `eslint ... --fix` as its `lint` for
+      # exactly that reason; it is now split into report-only `lint` plus an
+      # opt-in `lint:fix` for local use. Keep it that way.
+      #
+      # This second pass escalates warnings to errors, which the plain `lint`
+      # step above does not do.
       - name: Verify no unfixed lint errors remain
         run: pnpm lint -- --max-warnings=0
 
@@ -692,23 +701,47 @@ jobs:
       - name: Audit development dependencies
         run: pnpm audit
 
-      # OSV scanner for advisory coverage beyond the npm registry.
-      #
-      # ADVISORY ONLY — `continue-on-error: true` means a finding here can never
-      # fail this job or the ci-gate. That is intentional (OSV surfaces advisories
-      # with no npm-registry equivalent and is noisy about unfixable transitives),
-      # but it does mean OSV output must be read by a human; it is not a gate.
-      # The gating security checks in this job are `pnpm audit --prod`,
-      # `pnpm audit`, and gitleaks, none of which swallow their exit codes.
-      - name: Scan with OSV-Scanner
-        uses: google/osv-scanner-action@v1.0.6
-        continue-on-error: true
+      # NOTE: OSV-Scanner used to live here as a `continue-on-error: true` step.
+      # It has moved to the standalone `security-advisory` job below. Do not add
+      # it back here: every step in this job is a gate, and a step that cannot
+      # fail does not belong in a job that can.
 
       # Secret scan - fails on any committed secret.
       - name: Secret scan (gitleaks)
         uses: gitleaks/gitleaks-action@v2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  #############################################################################
+  # security-advisory - OSV-Scanner. INFORMATIONAL. NOT A MERGE GATE.
+  #
+  # This job is deliberately NOT in ci-gate's `needs` list, and that omission is
+  # the whole point: OSV reports advisories that have no npm-registry equivalent
+  # and is persistently noisy about transitive dependencies we have no fix path
+  # for, so blocking merges on it would train everyone to ignore a red check.
+  #
+  # It previously ran as a `continue-on-error: true` step inside the gating
+  # `security` job, which was the worst of both worlds — its result was erased
+  # (always green, whatever it found) while sitting in a job people read as a
+  # gate. As its own job it reports its true status: red when it finds
+  # something, green when it does not, blocking nothing either way. Read it,
+  # then decide; it will not decide for you.
+  #
+  # Deliberately no `continue-on-error` here. The exit code is the signal.
+  #
+  # If OSV ever grows a dependable severity filter, promoting a CRITICAL-only
+  # subset into the `security` job above is the preferred end state.
+  #############################################################################
+  security-advisory:
+    name: Security advisory (OSV — informational, does not gate merges)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Scan with OSV-Scanner
+        uses: google/osv-scanner-action@v1.0.6
 
   #############################################################################
   # ci-gate - single required check for branch protection
@@ -728,6 +761,8 @@ jobs:
       - integration
       - browser
       - security
+      # `security-advisory` (OSV) is intentionally excluded — see the comment on
+      # that job. It is informational; adding it here would make it a gate.
     if: always()
     steps:
       - name: Check all required jobs
