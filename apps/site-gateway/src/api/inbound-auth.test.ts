@@ -204,7 +204,13 @@ const PROTECTED_ROUTES: Array<{
       orderId: 'order-x',
       totalAmountMinor: 1000,
       items: [
-        { name: 'Espresso', taxLabel: 'A', totalAmountMinor: 1000, unitPriceMinor: 1000, quantity: 1 },
+        {
+          name: 'Espresso',
+          taxLabel: 'A',
+          totalAmountMinor: 1000,
+          unitPriceMinor: 1000,
+          quantity: 1,
+        },
       ],
       payments: [{ amountMinor: 1000, paymentType: 'Cash' }],
     },
@@ -575,7 +581,9 @@ describe('tenant scoping', () => {
     });
 
     expect(res.statusCode).toBe(201);
-    const row = h.db.prepare('SELECT tenant_id, location_id FROM local_orders WHERE id = ?').get(orderId);
+    const row = h.db
+      .prepare('SELECT tenant_id, location_id FROM local_orders WHERE id = ?')
+      .get(orderId);
     expect(row).toEqual({ tenant_id: TENANT_A, location_id: LOCATION_A });
   });
 
@@ -678,114 +686,132 @@ describe('request schema validation', () => {
     h.db.close();
   });
 
-  const MALFORMED: Array<{ name: string; method: 'POST' | 'PUT'; url: string; payload: unknown }> = [
-    {
-      name: 'order item with a non-integer quantity',
-      method: 'POST',
-      url: '/orders/x/items',
-      payload: { productName: 'Espresso', quantity: 1.5, unitPriceMinor: 100 },
-    },
-    {
-      name: 'order item with a negative price',
-      method: 'POST',
-      url: '/orders/x/items',
-      payload: { productName: 'Espresso', quantity: 1, unitPriceMinor: -100 },
-    },
-    {
-      name: 'order item missing productName',
-      method: 'POST',
-      url: '/orders/x/items',
-      payload: { quantity: 1, unitPriceMinor: 100 },
-    },
-    {
-      name: 'payment with a zero amount',
-      method: 'POST',
-      url: '/orders/x/payments',
-      payload: { methodType: 'cash', amountMinor: 0 },
-    },
-    {
-      name: 'payment with a non-numeric amount',
-      method: 'POST',
-      url: '/orders/x/payments',
-      payload: { methodType: 'cash', amountMinor: 'a lot' },
-    },
-    {
-      name: 'fiscal invoice with an empty items array',
-      method: 'POST',
-      url: '/fiscal/invoices',
-      payload: { orderId: 'o1', totalAmountMinor: 100, items: [], payments: [] },
-    },
-    {
-      name: 'fiscal invoice with an unknown paymentType',
-      method: 'POST',
-      url: '/fiscal/invoices',
-      payload: {
-        orderId: 'o1',
-        totalAmountMinor: 100,
-        items: [
-          { name: 'x', taxLabel: 'A', totalAmountMinor: 100, unitPriceMinor: 100, quantity: 1 },
-        ],
-        payments: [{ amountMinor: 100, paymentType: 'Crypto' }],
+  const MALFORMED: Array<{ name: string; method: 'POST' | 'PUT'; url: string; payload: unknown }> =
+    [
+      {
+        name: 'order item with a non-integer quantity',
+        method: 'POST',
+        url: '/orders/x/items',
+        payload: { productName: 'Espresso', quantity: 1.5, unitPriceMinor: 100 },
       },
-    },
-    {
-      name: 'fiscal profile with an unknown compliance mode',
-      method: 'POST',
-      url: '/fiscal/profiles',
-      payload: { id: 'p1', fiscalComplianceMode: 'whenever' },
-    },
-    {
-      name: 'fiscal profile with an unknown provider',
-      method: 'POST',
-      url: '/fiscal/profiles',
-      payload: { id: 'p1', provider: 'evil' },
-    },
-    {
-      name: 'printer with an unknown connectionType',
-      method: 'POST',
-      url: '/printers',
-      payload: { name: 'p', connectionType: 'bluetooth', connectionTarget: 'x' },
-    },
-    {
-      name: 'printer with an unsupported paperWidth',
-      method: 'POST',
-      url: '/printers',
-      payload: { name: 'p', connectionType: 'network', connectionTarget: 'x', paperWidth: 999 },
-    },
-    {
-      name: 'print job missing the payload',
-      method: 'POST',
-      url: '/print/jobs',
-      payload: { documentType: 'r', documentId: 'd', printerId: 'p' },
-    },
-    {
-      name: 'pairing generate with an unknown deviceType',
-      method: 'POST',
-      url: '/api/pairing/generate',
-      payload: { deviceType: 'fridge' },
-    },
-    {
-      name: 'device registration with an unexpected extra field',
-      method: 'POST',
-      url: '/api/device',
-      payload: { id: 'd1', siteId: 's1', credentialHash: 'smuggled' },
-    },
-    {
-      name: 'config write with an unexpected extra field',
-      method: 'PUT',
-      url: '/api/config/k',
-      payload: { value: 1, extra: true },
-    },
-  ];
+      {
+        name: 'order item with a negative price',
+        method: 'POST',
+        url: '/orders/x/items',
+        payload: { productName: 'Espresso', quantity: 1, unitPriceMinor: -100 },
+      },
+      {
+        name: 'order item missing productName',
+        method: 'POST',
+        url: '/orders/x/items',
+        payload: { quantity: 1, unitPriceMinor: 100 },
+      },
+      {
+        name: 'payment with a zero amount',
+        method: 'POST',
+        url: '/orders/x/payments',
+        payload: { methodType: 'cash', amountMinor: 0 },
+      },
+      {
+        name: 'payment with a non-numeric amount',
+        method: 'POST',
+        url: '/orders/x/payments',
+        payload: { methodType: 'cash', amountMinor: 'a lot' },
+      },
+      {
+        name: 'fiscal invoice with an empty items array',
+        method: 'POST',
+        url: '/fiscal/invoices',
+        payload: { orderId: 'o1', totalAmountMinor: 100, items: [], payments: [] },
+      },
+      {
+        name: 'fiscal invoice with an unknown paymentType',
+        method: 'POST',
+        url: '/fiscal/invoices',
+        payload: {
+          orderId: 'o1',
+          totalAmountMinor: 100,
+          items: [
+            { name: 'x', taxLabel: 'A', totalAmountMinor: 100, unitPriceMinor: 100, quantity: 1 },
+          ],
+          payments: [{ amountMinor: 100, paymentType: 'Crypto' }],
+        },
+      },
+      {
+        name: 'fiscal profile with an unknown compliance mode',
+        method: 'POST',
+        url: '/fiscal/profiles',
+        payload: { id: 'p1', fiscalComplianceMode: 'whenever' },
+      },
+      {
+        name: 'fiscal profile with an unknown provider',
+        method: 'POST',
+        url: '/fiscal/profiles',
+        payload: { id: 'p1', provider: 'evil' },
+      },
+      {
+        name: 'printer with an unknown connectionType',
+        method: 'POST',
+        url: '/printers',
+        payload: { name: 'p', connectionType: 'bluetooth', connectionTarget: 'x' },
+      },
+      {
+        name: 'printer with an unsupported paperWidth',
+        method: 'POST',
+        url: '/printers',
+        payload: { name: 'p', connectionType: 'network', connectionTarget: 'x', paperWidth: 999 },
+      },
+      {
+        name: 'print job missing the payload',
+        method: 'POST',
+        url: '/print/jobs',
+        payload: { documentType: 'r', documentId: 'd', printerId: 'p' },
+      },
+      {
+        name: 'pairing generate with an unknown deviceType',
+        method: 'POST',
+        url: '/api/pairing/generate',
+        payload: { deviceType: 'fridge' },
+      },
+      {
+        name: 'device registration with an unexpected extra field',
+        method: 'POST',
+        url: '/api/device',
+        payload: { id: 'd1', siteId: 's1', credentialHash: 'smuggled' },
+      },
+      {
+        name: 'config write with an unexpected extra field',
+        method: 'PUT',
+        url: '/api/config/k',
+        payload: { value: 1, extra: true },
+      },
+    ];
 
-  it.each(MALFORMED)('rejects $name with 400 before the handler', async ({ method, url, payload }) => {
-    const res = await h.app.inject({ method, url, headers: deviceA.headers, payload: payload as any });
+  it.each(MALFORMED)(
+    'rejects $name with 400 before the handler',
+    async ({ method, url, payload }) => {
+      const res = await h.app.inject({
+        method,
+        url,
+        headers: deviceA.headers,
+        payload: payload as any,
+      });
 
-    expect(res.statusCode).toBe(400);
-  });
+      expect(res.statusCode).toBe(400);
+    }
+  );
 
   it('applies no database effect for any malformed request', async () => {
-    const tables = ['device', 'local_config', 'local_order_items', 'local_payments', 'fiscal_documents', 'fiscal_profiles', 'print_jobs', 'printers'];
+    const tables = [
+      'device',
+      'local_config',
+      'local_order_items',
+      'local_payments',
+      'fiscal_documents',
+      'fiscal_profiles',
+      'print_jobs',
+      'printers',
+    ];
     const before = Object.fromEntries(tables.map((t) => [t, countRows(h.db, t)]));
 
     for (const m of MALFORMED) {
@@ -883,9 +909,11 @@ describe('fiscal compliance fails closed', () => {
   });
 
   it("defaults a fresh database's column to 'required'", () => {
-    h.db.prepare(
-      `INSERT INTO fiscal_profiles (id, tenant_id, location_id, provider) VALUES (?, ?, ?, 'mock')`
-    ).run('p-default', TENANT_A, LOCATION_A);
+    h.db
+      .prepare(
+        `INSERT INTO fiscal_profiles (id, tenant_id, location_id, provider) VALUES (?, ?, ?, 'mock')`
+      )
+      .run('p-default', TENANT_A, LOCATION_A);
 
     const row = h.db
       .prepare('SELECT fiscal_compliance_mode FROM fiscal_profiles WHERE id = ?')

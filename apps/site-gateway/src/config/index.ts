@@ -1,5 +1,5 @@
 import envSchema from 'env-schema';
-import type { Static, TSchema } from '@sinclair/typebox';
+import type { Static } from '@sinclair/typebox';
 import { Type } from '@sinclair/typebox';
 import path from 'path';
 import os from 'os';

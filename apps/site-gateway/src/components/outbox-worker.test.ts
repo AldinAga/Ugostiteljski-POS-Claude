@@ -108,7 +108,7 @@ describe('OutboxWorker', () => {
   });
 
   it('does not re-deliver a row before its backoff window elapses', async () => {
-    const id = insertOutboxRow(db);
+    insertOutboxRow(db);
     const fetchMock = vi.fn().mockRejectedValue(new Error('timeout'));
 
     const worker = new OutboxWorker(

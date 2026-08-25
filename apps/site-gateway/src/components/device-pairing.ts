@@ -161,7 +161,10 @@ export class DevicePairingService {
     };
 
     // deviceId and deviceType only -- never the credential or its digest.
-    this.logger.info({ deviceId, deviceType: pairingCode.deviceType }, 'Device paired successfully');
+    this.logger.info(
+      { deviceId, deviceType: pairingCode.deviceType },
+      'Device paired successfully'
+    );
     if (!tenantId) {
       this.logger.error(
         { deviceId },
@@ -218,8 +221,7 @@ export class DevicePairingService {
     }
 
     const row = this.db.prepare(`SELECT * FROM device WHERE id = ?`).get(deviceId) as
-      | DeviceRow
-      | undefined;
+      DeviceRow | undefined;
 
     if (!row) return null;
 

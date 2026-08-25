@@ -23,6 +23,7 @@ export class MetricsService {
   readonly registry: client.Registry;
 
   private readonly db: Database.Database;
+  private readonly httpRequestDuration: client.Histogram<'method' | 'route' | 'status_code'>;
   private readonly outboxPendingCount: client.Gauge;
   private readonly outboxOldestPendingAgeSeconds: client.Gauge;
   private readonly printJobsByStatus: client.Gauge<'status'>;
@@ -51,6 +52,23 @@ export class MetricsService {
     // active handles, etc. -- same one-line call cloud-api's MetricsService uses.
     client.collectDefaultMetrics({ register: this.registry });
 
+    // HTTP request duration. Name, label names and bucket boundaries are COPIED VERBATIM from
+    // apps/cloud-api/src/modules/metrics/metrics.service.ts, and must stay that way: the
+    // `HighRequestLatency` and `HighErrorRate` rules in
+    // infrastructure/monitoring/prometheus/alerts.yml are written against
+    // `http_request_duration_seconds_bucket` / `_count{status_code=~"5.."}` with no `service`
+    // qualifier, so they only cover this gateway while the series match exactly. Renaming the
+    // metric, spelling the label `status` instead of `status_code`, or shifting a bucket edge
+    // does not break anything loudly -- it silently drops site-gateway back out of the alerts,
+    // which is the exact failure this instrumentation exists to fix.
+    this.httpRequestDuration = new client.Histogram({
+      name: 'http_request_duration_seconds',
+      help: 'HTTP request duration in seconds, labeled by method, route, and status code',
+      labelNames: ['method', 'route', 'status_code'],
+      buckets: [0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10],
+      registers: [this.registry],
+    });
+
     this.outboxPendingCount = new client.Gauge({
       name: 'outbox_pending_count',
       help: 'Number of outbox rows not yet synced to cloud (processed_at IS NULL) -- sync lag indicator',
@@ -76,6 +94,22 @@ export class MetricsService {
       labelNames: ['status'],
       registers: [this.registry],
     });
+  }
+
+  /**
+   * Records one completed HTTP request. `route` MUST be a matched route PATTERN (`/orders/:id`),
+   * never a concrete URL -- see `registerHttpMetrics` for why.
+   */
+  observeHttpRequest(
+    method: string,
+    route: string,
+    statusCode: number,
+    durationSeconds: number
+  ): void {
+    this.httpRequestDuration.observe(
+      { method, route, status_code: String(statusCode) },
+      durationSeconds
+    );
   }
 
   /** Re-queries current DB state and updates all domain gauges. Called just before each scrape. */

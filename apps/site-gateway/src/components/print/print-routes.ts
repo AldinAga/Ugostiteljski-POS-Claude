@@ -50,39 +50,39 @@ export function registerPrintRoutes(
       },
     },
     async (request, reply) => {
-    const body = request.body as {
-      tenantId?: string;
-      locationId?: string;
-      documentType: string;
-      documentId: string;
-      printerId: string;
-      payload: string;
-      requestedBy?: string;
-    };
+      const body = request.body as {
+        tenantId?: string;
+        locationId?: string;
+        documentType: string;
+        documentId: string;
+        printerId: string;
+        payload: string;
+        requestedBy?: string;
+      };
 
-    const scope = resolveTenantScope(request, reply, body);
-    if (!scope) return reply;
+      const scope = resolveTenantScope(request, reply, body);
+      if (!scope) return reply;
 
-    const printer = printQueue.getPrinter(body.printerId);
-    if (!printer) {
-      return reply.status(400).send({ error: `Unknown printerId: ${body.printerId}` });
-    }
+      const printer = printQueue.getPrinter(body.printerId);
+      if (!printer) {
+        return reply.status(400).send({ error: `Unknown printerId: ${body.printerId}` });
+      }
 
-    try {
-      const job = printQueue.enqueue({
-        tenantId: scope.tenantId,
-        locationId: scope.locationId,
-        documentType: body.documentType,
-        documentId: body.documentId,
-        printerId: body.printerId,
-        payload: body.payload,
-        requestedBy: body.requestedBy,
-      });
-      return reply.status(201).send({ job });
-    } catch (error) {
-      logger.error({ err: error }, 'Failed to enqueue print job');
-      return reply.status(500).send({ error: 'Failed to enqueue print job' });
-    }
+      try {
+        const job = printQueue.enqueue({
+          tenantId: scope.tenantId,
+          locationId: scope.locationId,
+          documentType: body.documentType,
+          documentId: body.documentId,
+          printerId: body.printerId,
+          payload: body.payload,
+          requestedBy: body.requestedBy,
+        });
+        return reply.status(201).send({ job });
+      } catch (error) {
+        logger.error({ err: error }, 'Failed to enqueue print job');
+        return reply.status(500).send({ error: 'Failed to enqueue print job' });
+      }
     }
   );
 
@@ -112,36 +112,36 @@ export function registerPrintRoutes(
       },
     },
     async (request, reply) => {
-    const { id } = request.params as { id: string };
-    const body = request.body as { requestedBy?: string; reason?: string } | undefined;
+      const { id } = request.params as { id: string };
+      const body = request.body as { requestedBy?: string; reason?: string } | undefined;
 
-    // Ownership BEFORE the reprint: reprint deliberately bypasses duplicate protection, so a
-    // cross-tenant reprint would emit another business's receipt on this site's printer.
-    const original = printQueue.getById(id);
-    if (!original || original.tenant_id !== request.tenantId) {
-      return reply.status(404).send({ error: 'Original print job not found' });
-    }
+      // Ownership BEFORE the reprint: reprint deliberately bypasses duplicate protection, so a
+      // cross-tenant reprint would emit another business's receipt on this site's printer.
+      const original = printQueue.getById(id);
+      if (!original || original.tenant_id !== request.tenantId) {
+        return reply.status(404).send({ error: 'Original print job not found' });
+      }
 
-    const job = printQueue.reprint(id, {
-      requestedBy: body?.requestedBy,
-      reason: body?.reason,
-    });
-
-    if (!job) {
-      return reply.status(404).send({ error: 'Original print job not found' });
-    }
-
-    logger.info(
-      {
-        originalJobId: id,
-        reprintJobId: job.id,
+      const job = printQueue.reprint(id, {
         requestedBy: body?.requestedBy,
         reason: body?.reason,
-      },
-      'Reprint requested'
-    );
+      });
 
-    return reply.status(201).send({ job });
+      if (!job) {
+        return reply.status(404).send({ error: 'Original print job not found' });
+      }
+
+      logger.info(
+        {
+          originalJobId: id,
+          reprintJobId: job.id,
+          requestedBy: body?.requestedBy,
+          reason: body?.reason,
+        },
+        'Reprint requested'
+      );
+
+      return reply.status(201).send({ job });
     }
   );
 
@@ -162,33 +162,33 @@ export function registerPrintRoutes(
       },
     },
     async (request, reply) => {
-    const body = request.body as { jobId: string; requestedBy?: string; reason?: string };
+      const body = request.body as { jobId: string; requestedBy?: string; reason?: string };
 
-    const original = printQueue.getById(body.jobId);
-    if (!original || original.tenant_id !== request.tenantId) {
-      return reply.status(404).send({ error: 'Original print job not found' });
-    }
+      const original = printQueue.getById(body.jobId);
+      if (!original || original.tenant_id !== request.tenantId) {
+        return reply.status(404).send({ error: 'Original print job not found' });
+      }
 
-    const job = printQueue.reprint(body.jobId, {
-      requestedBy: body.requestedBy,
-      reason: body.reason,
-    });
-
-    if (!job) {
-      return reply.status(404).send({ error: 'Original print job not found' });
-    }
-
-    logger.info(
-      {
-        originalJobId: body.jobId,
-        reprintJobId: job.id,
+      const job = printQueue.reprint(body.jobId, {
         requestedBy: body.requestedBy,
         reason: body.reason,
-      },
-      'Reprint requested'
-    );
+      });
 
-    return reply.status(201).send({ job });
+      if (!job) {
+        return reply.status(404).send({ error: 'Original print job not found' });
+      }
+
+      logger.info(
+        {
+          originalJobId: body.jobId,
+          reprintJobId: job.id,
+          requestedBy: body.requestedBy,
+          reason: body.reason,
+        },
+        'Reprint requested'
+      );
+
+      return reply.status(201).send({ job });
     }
   );
 

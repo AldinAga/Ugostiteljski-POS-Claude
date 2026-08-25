@@ -62,7 +62,9 @@ async function bootstrap() {
     );
   }
 
-  const gateway = createGateway(config, logger);
+  // `metricsService` is passed in so the HTTP request-duration hook is the first onRequest hook
+  // on the instance (ahead of device-auth and hard-lock) -- see components/http-metrics.ts.
+  const gateway = createGateway(config, logger, metricsService);
 
   // INBOUND device authentication -- default-deny, registered FIRST so an unauthenticated
   // request never reaches the hard-lock evaluation, a route handler, or the database.

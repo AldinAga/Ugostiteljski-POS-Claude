@@ -92,58 +92,58 @@ export function registerFiscalRoutes(
       },
     },
     async (request, reply) => {
-    const body = request.body as {
-      tenantId?: string;
-      locationId?: string;
-      orderId: string;
-      totalAmountMinor: number;
-      items: Array<{
-        name: string;
-        taxLabel: string;
+      const body = request.body as {
+        tenantId?: string;
+        locationId?: string;
+        orderId: string;
         totalAmountMinor: number;
-        unitPriceMinor: number;
-        quantity: number;
-      }>;
-      payments: Array<{ amountMinor: number; paymentType: PaymentType }>;
-      transactionType?: TransactionType;
-      invoiceType?: InvoiceType;
-      cashier?: string;
-      referentDocumentNumber?: string;
-      referentDocumentDT?: string;
-    };
+        items: Array<{
+          name: string;
+          taxLabel: string;
+          totalAmountMinor: number;
+          unitPriceMinor: number;
+          quantity: number;
+        }>;
+        payments: Array<{ amountMinor: number; paymentType: PaymentType }>;
+        transactionType?: TransactionType;
+        invoiceType?: InvoiceType;
+        cashier?: string;
+        referentDocumentNumber?: string;
+        referentDocumentDT?: string;
+      };
 
-    const scope = resolveTenantScope(request, reply, body);
-    if (!scope) return reply;
+      const scope = resolveTenantScope(request, reply, body);
+      if (!scope) return reply;
 
-    if (
-      (body.transactionType === 'Refund' || body.invoiceType === 'Copy') &&
-      !body.referentDocumentNumber
-    ) {
-      return reply
-        .status(400)
-        .send({ error: 'referentDocumentNumber is required for Refund/Copy' });
-    }
+      if (
+        (body.transactionType === 'Refund' || body.invoiceType === 'Copy') &&
+        !body.referentDocumentNumber
+      ) {
+        return reply
+          .status(400)
+          .send({ error: 'referentDocumentNumber is required for Refund/Copy' });
+      }
 
-    try {
-      const document = await fiscalService.issue({
-        tenantId: scope.tenantId,
-        locationId: scope.locationId,
-        orderId: body.orderId,
-        totalAmountMinor: body.totalAmountMinor,
-        items: body.items,
-        payments: body.payments,
-        transactionType: body.transactionType,
-        invoiceType: body.invoiceType,
-        cashier: body.cashier,
-        referentDocumentNumber: body.referentDocumentNumber,
-        referentDocumentDT: body.referentDocumentDT,
-      });
-      const status = document.status === 'succeeded' ? 201 : 202;
-      return reply.status(status).send({ document });
-    } catch (error) {
-      logger.error({ err: error }, 'Failed to issue fiscal document');
-      return reply.status(500).send({ error: 'Failed to issue fiscal document' });
-    }
+      try {
+        const document = await fiscalService.issue({
+          tenantId: scope.tenantId,
+          locationId: scope.locationId,
+          orderId: body.orderId,
+          totalAmountMinor: body.totalAmountMinor,
+          items: body.items,
+          payments: body.payments,
+          transactionType: body.transactionType,
+          invoiceType: body.invoiceType,
+          cashier: body.cashier,
+          referentDocumentNumber: body.referentDocumentNumber,
+          referentDocumentDT: body.referentDocumentDT,
+        });
+        const status = document.status === 'succeeded' ? 201 : 202;
+        return reply.status(status).send({ document });
+      } catch (error) {
+        logger.error({ err: error }, 'Failed to issue fiscal document');
+        return reply.status(500).send({ error: 'Failed to issue fiscal document' });
+      }
     }
   );
 

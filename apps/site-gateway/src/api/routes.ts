@@ -45,8 +45,11 @@ export function registerApiRoutes(
 
   // Device identity (legacy single-row helpers)
   gateway.get('/api/device', async (_request, reply) => {
-    const device = db.prepare('SELECT id, site_id, name, tenant_id, location_id, status, created_at, updated_at FROM device LIMIT 1').get() as
-      Record<string, unknown> | undefined;
+    const device = db
+      .prepare(
+        'SELECT id, site_id, name, tenant_id, location_id, status, created_at, updated_at FROM device LIMIT 1'
+      )
+      .get() as Record<string, unknown> | undefined;
 
     if (!device) {
       return reply.status(404).send({ error: 'Device not configured' });
@@ -286,7 +289,8 @@ export function registerApiRoutes(
       },
     },
     async (request, reply) => {
-      const body = request.body as { deviceType?: 'pos' | 'kds' | 'mobile'; name?: string } | undefined;
+      const body = request.body as
+        { deviceType?: 'pos' | 'kds' | 'mobile'; name?: string } | undefined;
       const deviceType = body?.deviceType ?? 'pos';
 
       const code = await devicePairing.generatePairingCode(deviceType, body?.name);

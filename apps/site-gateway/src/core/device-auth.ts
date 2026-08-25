@@ -109,13 +109,10 @@ interface DeviceRow {
 }
 
 export type DeviceAuthFailure =
-  | 'MISSING_CREDENTIAL'
-  | 'INVALID_CREDENTIAL'
-  | 'DEVICE_NOT_PROVISIONED';
+  'MISSING_CREDENTIAL' | 'INVALID_CREDENTIAL' | 'DEVICE_NOT_PROVISIONED';
 
 export type DeviceAuthResult =
-  | { ok: true; device: AuthenticatedDevice }
-  | { ok: false; reason: DeviceAuthFailure };
+  { ok: true; device: AuthenticatedDevice } | { ok: false; reason: DeviceAuthFailure };
 
 export class DeviceAuthService {
   constructor(
@@ -248,7 +245,11 @@ export function registerDeviceAuth(
 
     if (ADMIN_TOKEN_ROUTES.has(key)) {
       const presented = readHeader(request.headers[ADMIN_TOKEN_HEADER]);
-      if (presented && adminTokenDigest && timingSafeEqualHex(adminTokenDigest, sha256Hex(presented))) {
+      if (
+        presented &&
+        adminTokenDigest &&
+        timingSafeEqualHex(adminTokenDigest, sha256Hex(presented))
+      ) {
         request.isGatewayAdmin = true;
         return;
       }
@@ -306,7 +307,9 @@ export function resolveTenantScope(
   }
 
   if (claimed?.tenantId && claimed.tenantId !== tenantId) {
-    request.log?.warn?.('Rejected request whose body tenantId disagrees with the authenticated device');
+    request.log?.warn?.(
+      'Rejected request whose body tenantId disagrees with the authenticated device'
+    );
     reply.status(403).send({
       error: {
         code: 'TENANT_MISMATCH',

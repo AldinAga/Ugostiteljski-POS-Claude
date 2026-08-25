@@ -1,6 +1,8 @@
 import Fastify from 'fastify';
 import type { FastifyError, FastifyInstance } from 'fastify';
 import type { Config } from '../config/index.js';
+import type { MetricsService } from '../components/metrics.service.js';
+import { registerHttpMetrics } from '../components/http-metrics.js';
 
 /**
  * Validator options shared by the real gateway and by route tests, so a schema behaves
@@ -16,13 +18,28 @@ export const GATEWAY_AJV_OPTIONS = {
   removeAdditional: false,
 } as const;
 
-export function createGateway(config: Config, logger: any): FastifyInstance {
+/**
+ * `metrics` is optional so route-level tests can build a bare instance, but production (`main.ts`)
+ * always passes it. It is taken here rather than wired in `main.ts` so the request-duration
+ * `onRequest` hook is registered FIRST on the instance -- before the default-deny device-auth
+ * hook and before hard-lock -- which is what makes 401/423 rejections show up in
+ * `http_request_duration_seconds`. See components/http-metrics.ts for the full rationale.
+ */
+export function createGateway(
+  config: Config,
+  logger: any,
+  metrics?: MetricsService
+): FastifyInstance {
   const gateway = Fastify({
     logger: false, // We use our own logger
     genReqId: () => crypto.randomUUID(),
     requestIdHeader: 'x-request-id',
     ajv: { customOptions: { ...GATEWAY_AJV_OPTIONS } },
   });
+
+  if (metrics) {
+    registerHttpMetrics(gateway, metrics);
+  }
 
   // Add correlation ID middleware
   gateway.addHook('onRequest', async (request, reply) => {

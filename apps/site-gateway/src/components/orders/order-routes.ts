@@ -58,59 +58,59 @@ export function registerOrderRoutes(
       },
     },
     async (request, reply) => {
-    const body = request.body as {
-      id?: string;
-      tenantId?: string;
-      locationId?: string;
-      tableId?: string;
-      areaId?: string;
-      employeeId?: string;
-      type?: string;
-      guestCount?: number;
-      currency?: string;
-      note?: string;
-      businessDate?: string;
-    };
+      const body = request.body as {
+        id?: string;
+        tenantId?: string;
+        locationId?: string;
+        tableId?: string;
+        areaId?: string;
+        employeeId?: string;
+        type?: string;
+        guestCount?: number;
+        currency?: string;
+        note?: string;
+        businessDate?: string;
+      };
 
-    const scope = resolveTenantScope(request, reply, body);
-    if (!scope) return reply;
-    if (!scope.locationId) {
-      return reply.status(400).send({ error: 'locationId is required' });
-    }
+      const scope = resolveTenantScope(request, reply, body);
+      if (!scope) return reply;
+      if (!scope.locationId) {
+        return reply.status(400).send({ error: 'locationId is required' });
+      }
 
-    try {
-      const order = localOrderService.createOrder({
-        id: body.id,
-        tenantId: scope.tenantId,
-        locationId: scope.locationId,
-        tableId: body.tableId,
-        areaId: body.areaId,
-        employeeId: body.employeeId,
-        type: body.type,
-        guestCount: body.guestCount,
-        currency: body.currency,
-        note: body.note,
-        businessDate: body.businessDate,
-      });
+      try {
+        const order = localOrderService.createOrder({
+          id: body.id,
+          tenantId: scope.tenantId,
+          locationId: scope.locationId,
+          tableId: body.tableId,
+          areaId: body.areaId,
+          employeeId: body.employeeId,
+          type: body.type,
+          guestCount: body.guestCount,
+          currency: body.currency,
+          note: body.note,
+          businessDate: body.businessDate,
+        });
 
-      // Response shape mirrors cloud-api's OrderResponse (order.controller.ts) closely enough
-      // for pos-web's cart store to consume it unchanged -- revision/status/items are
-      // synthesized locally since no cloud order exists yet (it's created once this row's
-      // outbox event syncs).
-      return reply.status(201).send({
-        id: order.id,
-        revision: 1,
-        status: 'open',
-        currency: order.currency,
-        totalMinor: 0,
-        items: [],
-        localSequence: order.local_sequence,
-        synced: false,
-      });
-    } catch (error) {
-      logger.error({ err: error }, 'Failed to create local order');
-      return reply.status(500).send({ error: 'Failed to create order' });
-    }
+        // Response shape mirrors cloud-api's OrderResponse (order.controller.ts) closely enough
+        // for pos-web's cart store to consume it unchanged -- revision/status/items are
+        // synthesized locally since no cloud order exists yet (it's created once this row's
+        // outbox event syncs).
+        return reply.status(201).send({
+          id: order.id,
+          revision: 1,
+          status: 'open',
+          currency: order.currency,
+          totalMinor: 0,
+          items: [],
+          localSequence: order.local_sequence,
+          synced: false,
+        });
+      } catch (error) {
+        logger.error({ err: error }, 'Failed to create local order');
+        return reply.status(500).send({ error: 'Failed to create order' });
+      }
     }
   );
 
@@ -160,43 +160,45 @@ export function registerOrderRoutes(
       },
     },
     async (request, reply) => {
-    const { localOrderId } = request.params as { localOrderId: string };
-    const body = request.body as {
-      id?: string;
-      productId?: string;
-      productName: string;
-      quantity: number;
-      unitPriceMinor: number;
-      kitchenStation?: string;
-      employeeId?: string;
-    };
+      const { localOrderId } = request.params as { localOrderId: string };
+      const body = request.body as {
+        id?: string;
+        productId?: string;
+        productName: string;
+        quantity: number;
+        unitPriceMinor: number;
+        kitchenStation?: string;
+        employeeId?: string;
+      };
 
-    // Ownership is checked before the write: an order belonging to another tenant is
-    // indistinguishable from one that does not exist.
-    if (!localOrderService.getById(localOrderId, { tenantId: request.tenantId })) {
-      return reply.status(404).send({ error: 'Order not found' });
-    }
-
-    try {
-      const result = localOrderService.addItem(localOrderId, {
-        id: body.id,
-        productId: body.productId,
-        productName: body.productName,
-        quantity: body.quantity as number,
-        unitPriceMinor: body.unitPriceMinor as number,
-        kitchenStation: body.kitchenStation,
-        employeeId: body.employeeId,
-      });
-
-      if (!result) {
+      // Ownership is checked before the write: an order belonging to another tenant is
+      // indistinguishable from one that does not exist.
+      if (!localOrderService.getById(localOrderId, { tenantId: request.tenantId })) {
         return reply.status(404).send({ error: 'Order not found' });
       }
 
-      return reply.status(201).send(toOrderResponse(localOrderService, result.order, result.items));
-    } catch (error) {
-      logger.error({ err: error }, 'Failed to add item to local order');
-      return reply.status(500).send({ error: 'Failed to add item to order' });
-    }
+      try {
+        const result = localOrderService.addItem(localOrderId, {
+          id: body.id,
+          productId: body.productId,
+          productName: body.productName,
+          quantity: body.quantity as number,
+          unitPriceMinor: body.unitPriceMinor as number,
+          kitchenStation: body.kitchenStation,
+          employeeId: body.employeeId,
+        });
+
+        if (!result) {
+          return reply.status(404).send({ error: 'Order not found' });
+        }
+
+        return reply
+          .status(201)
+          .send(toOrderResponse(localOrderService, result.order, result.items));
+      } catch (error) {
+        logger.error({ err: error }, 'Failed to add item to local order');
+        return reply.status(500).send({ error: 'Failed to add item to order' });
+      }
     }
   );
 
@@ -217,27 +219,27 @@ export function registerOrderRoutes(
       },
     },
     async (request, reply) => {
-    const { localOrderId } = request.params as { localOrderId: string };
-    const body = request.body as { employeeId?: string } | undefined;
+      const { localOrderId } = request.params as { localOrderId: string };
+      const body = request.body as { employeeId?: string } | undefined;
 
-    if (!localOrderService.getById(localOrderId, { tenantId: request.tenantId })) {
-      return reply.status(404).send({ error: 'Order not found' });
-    }
-
-    try {
-      const result = localOrderService.sendToKitchen(localOrderId, {
-        employeeId: body?.employeeId,
-      });
-
-      if (!result) {
+      if (!localOrderService.getById(localOrderId, { tenantId: request.tenantId })) {
         return reply.status(404).send({ error: 'Order not found' });
       }
 
-      return reply.send(toOrderResponse(localOrderService, result.order, result.items));
-    } catch (error) {
-      logger.error({ err: error }, 'Failed to send local order to kitchen');
-      return reply.status(500).send({ error: 'Failed to send order to kitchen' });
-    }
+      try {
+        const result = localOrderService.sendToKitchen(localOrderId, {
+          employeeId: body?.employeeId,
+        });
+
+        if (!result) {
+          return reply.status(404).send({ error: 'Order not found' });
+        }
+
+        return reply.send(toOrderResponse(localOrderService, result.order, result.items));
+      } catch (error) {
+        logger.error({ err: error }, 'Failed to send local order to kitchen');
+        return reply.status(500).send({ error: 'Failed to send order to kitchen' });
+      }
     }
   );
 
@@ -265,56 +267,56 @@ export function registerOrderRoutes(
       },
     },
     async (request, reply) => {
-    const { localOrderId } = request.params as { localOrderId: string };
-    const body = request.body as {
-      id?: string;
-      methodType?: string;
-      amountMinor?: number;
-      tipMinor?: number;
-      currency?: string;
-      reference?: string;
-      employeeId?: string;
-      cashSessionId?: string;
-    };
+      const { localOrderId } = request.params as { localOrderId: string };
+      const body = request.body as {
+        id?: string;
+        methodType?: string;
+        amountMinor?: number;
+        tipMinor?: number;
+        currency?: string;
+        reference?: string;
+        employeeId?: string;
+        cashSessionId?: string;
+      };
 
-    // Offline recording is CASH ONLY -- card/terminal payments genuinely require a live
-    // connection to a card terminal / payment gateway, which the whole point of this route is
-    // to work without. Reject rather than silently accepting and pretending it captured a card
-    // payment (see schema.sql's comment on local_payments and the design doc's scope note).
-    const methodType = body.methodType ?? 'cash';
-    if (methodType !== 'cash') {
-      return reply
-        .status(400)
-        .send({ error: `Offline payment recording only supports 'cash' (got '${methodType}')` });
-    }
+      // Offline recording is CASH ONLY -- card/terminal payments genuinely require a live
+      // connection to a card terminal / payment gateway, which the whole point of this route is
+      // to work without. Reject rather than silently accepting and pretending it captured a card
+      // payment (see schema.sql's comment on local_payments and the design doc's scope note).
+      const methodType = body.methodType ?? 'cash';
+      if (methodType !== 'cash') {
+        return reply
+          .status(400)
+          .send({ error: `Offline payment recording only supports 'cash' (got '${methodType}')` });
+      }
 
-    if (!localOrderService.getById(localOrderId, { tenantId: request.tenantId })) {
-      return reply.status(404).send({ error: 'Order not found' });
-    }
-
-    try {
-      const result = localOrderService.recordPayment(localOrderId, {
-        id: body.id,
-        methodType,
-        amountMinor: body.amountMinor as number,
-        tipMinor: body.tipMinor,
-        currency: body.currency,
-        reference: body.reference,
-        employeeId: body.employeeId,
-        cashSessionId: body.cashSessionId,
-      });
-
-      if (!result) {
+      if (!localOrderService.getById(localOrderId, { tenantId: request.tenantId })) {
         return reply.status(404).send({ error: 'Order not found' });
       }
 
-      return reply
-        .status(201)
-        .send(toPaymentResponse(localOrderService, result.order, result.payment));
-    } catch (error) {
-      logger.error({ err: error }, 'Failed to record local payment');
-      return reply.status(500).send({ error: 'Failed to record payment' });
-    }
+      try {
+        const result = localOrderService.recordPayment(localOrderId, {
+          id: body.id,
+          methodType,
+          amountMinor: body.amountMinor as number,
+          tipMinor: body.tipMinor,
+          currency: body.currency,
+          reference: body.reference,
+          employeeId: body.employeeId,
+          cashSessionId: body.cashSessionId,
+        });
+
+        if (!result) {
+          return reply.status(404).send({ error: 'Order not found' });
+        }
+
+        return reply
+          .status(201)
+          .send(toPaymentResponse(localOrderService, result.order, result.payment));
+      } catch (error) {
+        logger.error({ err: error }, 'Failed to record local payment');
+        return reply.status(500).send({ error: 'Failed to record payment' });
+      }
     }
   );
 }
