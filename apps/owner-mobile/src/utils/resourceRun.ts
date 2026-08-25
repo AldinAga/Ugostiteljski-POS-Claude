@@ -123,7 +123,9 @@ export async function runResource<T>({
       sink.setLastUpdatedAt(snapshot.fetchedAt);
       sink.setError(null);
     } else {
-      sink.setError(wasOffline ? 'Nema internet konekcije i nema sacuvanih podataka.' : errorMessage);
+      sink.setError(
+        wasOffline ? 'Nema internet konekcije i nema sacuvanih podataka.' : errorMessage
+      );
     }
   } finally {
     // Re-checked, not inherited from above: a superseded attempt must not clear

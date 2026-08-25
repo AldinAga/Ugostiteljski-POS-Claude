@@ -34,8 +34,7 @@ function SupportUnavailableBanner() {
       {mock
         ? 'Tiketi i bilješke ispod su isključivo lokalni demo fixturi.'
         : 'Backend nije dostupan, pa se ne prikazuje nijedan tiket ni bilješka.'}{' '}
-      Support modul nije implementiran u cloud-api — ovo nije ispad i ponovni pokušaj neće
-      pomoći.
+      Support modul nije implementiran u cloud-api — ovo nije ispad i ponovni pokušaj neće pomoći.
     </UnavailableBanner>
   );
 }

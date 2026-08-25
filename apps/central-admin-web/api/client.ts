@@ -96,11 +96,7 @@ class CentralApiClient {
 
     if (!response.ok) {
       const error = await response.json().catch(() => ({ message: null }));
-      throw new ApiError(
-        error?.message || `HTTP ${response.status}`,
-        response.status,
-        endpoint
-      );
+      throw new ApiError(error?.message || `HTTP ${response.status}`, response.status, endpoint);
     }
 
     if (response.status === 204) return undefined as T;
@@ -481,7 +477,9 @@ class CentralApiClient {
       }
       return paginate(items, params);
     }
-    return this.get<PaginatedResponse<AuditEvent>>(`/audit${buildListQuery(params, { tenantId, q })}`);
+    return this.get<PaginatedResponse<AuditEvent>>(
+      `/audit${buildListQuery(params, { tenantId, q })}`
+    );
   }
 }
 

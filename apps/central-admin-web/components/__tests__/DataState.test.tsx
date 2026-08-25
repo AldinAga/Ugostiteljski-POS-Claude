@@ -75,7 +75,10 @@ describe('DataErrorState', () => {
 
   it('offers neither retry nor login on a 404 — waiting will never help', () => {
     render(
-      <DataErrorState error={new ApiError('Not Found', 404, '/support/tickets')} onRetry={() => {}} />
+      <DataErrorState
+        error={new ApiError('Not Found', 404, '/support/tickets')}
+        onRetry={() => {}}
+      />
     );
 
     expect(screen.getByTestId('data-error')).toHaveAttribute('data-error-kind', 'unimplemented');

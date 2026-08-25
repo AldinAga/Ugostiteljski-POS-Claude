@@ -306,7 +306,14 @@ describe('runResource — resolution after unmount', () => {
     const { sink } = createSink<string>();
 
     const pending = deferred<string>();
-    const run = runResource({ key: 'k', load: () => pending.promise, errorMessage: 'e', mode: 'initial', gate, sink });
+    const run = runResource({
+      key: 'k',
+      load: () => pending.promise,
+      errorMessage: 'e',
+      mode: 'initial',
+      gate,
+      sink,
+    });
 
     gate.close();
     pending.resolve('late');
@@ -321,7 +328,14 @@ describe('runResource — resolution after unmount', () => {
     const { state, sink } = createSink<string>();
 
     const pending = deferred<string>();
-    const run = runResource({ key: 'k', load: () => pending.promise, errorMessage: 'e', mode: 'initial', gate, sink });
+    const run = runResource({
+      key: 'k',
+      load: () => pending.promise,
+      errorMessage: 'e',
+      mode: 'initial',
+      gate,
+      sink,
+    });
 
     gate.close();
     pending.reject(new Error('network died'));

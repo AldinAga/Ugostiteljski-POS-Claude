@@ -139,8 +139,9 @@ describe('pairing store', () => {
 describe('classifyPairingError', () => {
   it('falls back to the limiter window when Retry-After is missing or unparseable', () => {
     expect(classifyPairingError(axiosErrorWith(429)).retryAfterSeconds).toBe(300);
-    expect(classifyPairingError(axiosErrorWith(429, { 'retry-after': 'soon' })).retryAfterSeconds)
-      .toBe(300);
+    expect(
+      classifyPairingError(axiosErrorWith(429, { 'retry-after': 'soon' })).retryAfterSeconds
+    ).toBe(300);
   });
 
   it('treats every non-400/429 failure as a connectivity problem', () => {

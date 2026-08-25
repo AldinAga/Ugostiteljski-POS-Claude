@@ -1,7 +1,13 @@
 'use client';
 
 import { useEffect } from 'react';
+import { reportCrash } from '@/lib/report-crash';
 
+/**
+ * Route-segment error boundary (App Router convention). Catches throws in the
+ * page tree below the root layout; a throw in the root layout itself is caught
+ * by `app/global-error.tsx` instead.
+ */
 export default function Error({
   error,
   reset,
@@ -10,8 +16,8 @@ export default function Error({
   reset: () => void;
 }) {
   useEffect(() => {
-    // TODO: integrate with @pos/logging for error reporting
     console.error('[AdminWeb] Error boundary caught:', error);
+    reportCrash(error);
   }, [error]);
 
   return (

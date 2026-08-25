@@ -48,7 +48,11 @@ let disk: FakeDisk;
 
 /** Everything employee A touched on Alerts and Reports before signing out. */
 async function signInAsEmployeeA(): Promise<void> {
-  writeSnapshot('notifications:all:all:all', [{ id: 'n1', title: 'Kasa A ne radi' }], 1_700_000_000_000);
+  writeSnapshot(
+    'notifications:all:all:all',
+    [{ id: 'n1', title: 'Kasa A ne radi' }],
+    1_700_000_000_000
+  );
   writeSnapshot('analytics:daily:loc-1', { revenueMinor: 987_654 }, 1_700_000_001_000);
   setPreference('alerts.location', 'loc-1');
   setPreference('reports.location', 'loc-1');

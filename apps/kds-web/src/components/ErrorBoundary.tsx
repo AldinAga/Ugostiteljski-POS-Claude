@@ -1,4 +1,27 @@
 import { Component, ErrorInfo, ReactNode } from 'react';
+import { createCrashReporter, redactText, type CrashReporter } from '@/utils/crashReporter';
+
+/**
+ * Crash reporter for the kitchen display.
+ *
+ * Disabled unless VITE_CRASH_REPORT_URL is set. cloud-api does not implement a
+ * crash-ingest route yet (see the header of utils/crashReporter.ts and
+ * docs/crash-reporting.md for the contract it must implement), so the default
+ * build reports nothing rather than spraying 404s at the API.
+ */
+const reporter: CrashReporter = createCrashReporter({
+  app: 'kds-web',
+  appVersion: import.meta.env.VITE_APP_VERSION || '0.1.0',
+  endpoint: import.meta.env.VITE_CRASH_REPORT_URL || undefined,
+});
+
+// The KDS screen is unattended and its uplink is the first thing to go in a
+// busy kitchen. Retry queued reports when the browser says we are back online,
+// and once at startup for the someone-power-cycled-the-screen case.
+if (typeof window !== 'undefined' && reporter.enabled) {
+  window.addEventListener('online', () => void reporter.flush());
+  void reporter.flush();
+}
 
 interface Props {
   children: ReactNode;
@@ -22,6 +45,9 @@ export class ErrorBoundary extends Component<Props, State> {
 
   componentDidCatch(error: Error, errorInfo: ErrorInfo): void {
     console.error('KDS Error Boundary caught an error:', error, errorInfo);
+    // Best-effort and never awaited: reporting must not turn a recoverable
+    // render error into a dead boundary.
+    void reporter.report(error, errorInfo.componentStack ?? undefined);
   }
 
   private handleRetry = (): void => {
@@ -49,7 +75,8 @@ export class ErrorBoundary extends Component<Props, State> {
         >
           <h1 style={{ fontSize: '3rem', marginBottom: '1rem' }}>KDS Greška</h1>
           <p style={{ fontSize: '1.5rem', marginBottom: '2rem', textAlign: 'center' }}>
-            Dogodila se greška. Molimo pokušajte ponovno.
+            Dogodila se greška. Molimo pokušajte ponovno — narudžbe se ne gube, ponovo se učitavaju
+            sa servera.
           </p>
           {this.state.error && (
             <pre
@@ -63,7 +90,13 @@ export class ErrorBoundary extends Component<Props, State> {
                 marginBottom: '2rem',
               }}
             >
-              {this.state.error.message}
+              {/*
+                This screen hangs on a kitchen wall in view of anyone, and an
+                error message is free text that can carry a credential — an
+                axios failure renders as "Request failed ... Bearer eyJ…".
+                Same scrub as the crash payload gets.
+              */}
+              {redactText(this.state.error.message)}
             </pre>
           )}
           <button

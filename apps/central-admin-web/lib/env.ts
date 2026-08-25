@@ -7,6 +7,20 @@ export function getAppName(): string {
 }
 
 /**
+ * Where client crash reports are POSTed. Empty string (the default) disables
+ * crash reporting entirely.
+ *
+ * Deliberately NOT defaulted to `${getApiUrl()}/telemetry/crash`: cloud-api
+ * does not implement that route yet, and a default pointing at a non-existent
+ * endpoint would make every deployment quietly 404 on every crash while
+ * looking, in code review, like reporting was switched on. Opt in explicitly
+ * once the route exists — see docs/crash-reporting.md.
+ */
+export function getCrashReportUrl(): string {
+  return process.env.NEXT_PUBLIC_CRASH_REPORT_URL || '';
+}
+
+/**
  * Use in-memory fixtures instead of the real cloud-api.
  *
  * OPT-IN, and deliberately so. This used to default to ON, which meant a production

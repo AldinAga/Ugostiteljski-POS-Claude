@@ -1,5 +1,41 @@
 import React, { Component, ErrorInfo, ReactNode } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, Platform } from 'react-native';
+import {
+  createCrashReporter,
+  createDurableCrashQueue,
+  type CrashReporter,
+} from '../utils/crashReporter';
+import { createDurableStore } from '../utils/durableStore';
+
+/**
+ * Crash reporter for the owner app.
+ *
+ * Disabled unless EXPO_PUBLIC_CRASH_REPORT_URL is set. cloud-api does not
+ * implement a crash-ingest route yet (see the header of utils/crashReporter.ts
+ * and docs/crash-reporting.md for the contract it must implement), so the
+ * default build reports nothing rather than sending every install at an
+ * endpoint that 404s.
+ *
+ * The queue is backed by the same expo-file-system store the offline snapshot
+ * cache already uses, so a crash on mobile data in a basement is retried the
+ * next time the phone has signal — including after the owner force-quits the
+ * app, which is what people actually do when a screen misbehaves.
+ */
+const crashQueue = createDurableCrashQueue(createDurableStore());
+
+const reporter: CrashReporter = createCrashReporter({
+  app: 'owner-mobile',
+  appVersion: process.env.EXPO_PUBLIC_APP_VERSION || '0.1.0',
+  endpoint: process.env.EXPO_PUBLIC_CRASH_REPORT_URL || undefined,
+  storage: crashQueue,
+  // Coarse platform bucket only. Never a device id, never an install id —
+  // those would turn an anonymous crash report into a tracking identifier.
+  platformTag: `owner-mobile/${Platform.OS}`,
+});
+
+if (reporter.enabled) {
+  void crashQueue.hydrate().then(() => reporter.flush());
+}
 
 interface ErrorBoundaryProps {
   children: ReactNode;
@@ -27,7 +63,9 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
 
   componentDidCatch(error: Error, errorInfo: ErrorInfo): void {
     console.error('ErrorBoundary caught an error:', error, errorInfo);
-    // Here you would send error to your error tracking service
+    // Best-effort and never awaited: reporting must not turn a recoverable
+    // render error into a dead boundary.
+    void reporter.report(error, errorInfo.componentStack ?? undefined);
   }
 
   handleReset = (): void => {

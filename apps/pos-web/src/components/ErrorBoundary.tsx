@@ -1,4 +1,28 @@
 import { Component, ErrorInfo, ReactNode } from 'react';
+import { createCrashReporter, type CrashReporter } from '@/utils/crashReporter';
+
+/**
+ * Crash reporter for the POS terminal.
+ *
+ * Disabled unless VITE_CRASH_REPORT_URL is set. cloud-api does not implement a
+ * crash-ingest route yet (see the header of utils/crashReporter.ts and
+ * docs/crash-reporting.md for the contract it must implement), so the default
+ * build reports nothing rather than spraying 404s at the API. When the route
+ * lands, setting the env var is the entire client-side change.
+ */
+const reporter: CrashReporter = createCrashReporter({
+  app: 'pos-web',
+  appVersion: import.meta.env.VITE_APP_VERSION || '0.1.0',
+  endpoint: import.meta.env.VITE_CRASH_REPORT_URL || undefined,
+});
+
+// A crash that happened while the café's uplink was down is queued on the
+// device; retry it as soon as the browser says we are back online, and once at
+// startup for the reboot-the-tablet case the operator will actually perform.
+if (typeof window !== 'undefined' && reporter.enabled) {
+  window.addEventListener('online', () => void reporter.flush());
+  void reporter.flush();
+}
 
 interface Props {
   children: ReactNode;
@@ -22,7 +46,24 @@ export class ErrorBoundary extends Component<Props, State> {
 
   public componentDidCatch(error: Error, errorInfo: ErrorInfo) {
     console.error('ErrorBoundary caught an error:', error, errorInfo);
+    // Never awaited and never allowed to reject — reporting is best-effort and
+    // must not turn a recoverable render error into a dead boundary.
+    void reporter.report(error, errorInfo.componentStack ?? undefined);
   }
+
+  /**
+   * Re-mounting the subtree is the cheap recovery and is worth offering first:
+   * a transient render error (a bad order payload, a stale cached component)
+   * usually clears without losing the terminal's session. Reload stays as the
+   * bigger hammer.
+   */
+  private handleRetry = (): void => {
+    this.setState({ hasError: false, error: null });
+  };
+
+  private handleReload = (): void => {
+    window.location.reload();
+  };
 
   public render() {
     if (this.state.hasError) {
@@ -42,23 +83,46 @@ export class ErrorBoundary extends Component<Props, State> {
             }}
           >
             <h1 style={{ marginBottom: '1rem' }}>Nešto je pošlo po zlu</h1>
-            <p style={{ marginBottom: '2rem', color: '#888' }}>
-              Aplikacija je naišla na grešku. Pokušajte osvježiti stranicu.
+            <p style={{ marginBottom: '0.5rem', color: '#888', maxWidth: '32rem' }}>
+              Aplikacija je naišla na grešku. Pokušajte ponovo — ako se greška ponovi, osvježite
+              stranicu.
             </p>
-            <button
-              onClick={() => window.location.reload()}
-              style={{
-                padding: '1rem 2rem',
-                fontSize: '1.1rem',
-                backgroundColor: '#4a9eff',
-                color: '#fff',
-                border: 'none',
-                borderRadius: '8px',
-                cursor: 'pointer',
-              }}
+            {/* The cashier's real question is "did I lose the bill?". Answer it. */}
+            <p style={{ marginBottom: '2rem', color: '#888', maxWidth: '32rem' }}>
+              Nezavršeni računi ostaju sačuvani na terminalu.
+            </p>
+            <div
+              style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap', justifyContent: 'center' }}
             >
-              Osvježi stranicu
-            </button>
+              <button
+                onClick={this.handleRetry}
+                style={{
+                  padding: '1rem 2rem',
+                  fontSize: '1.1rem',
+                  backgroundColor: '#4a9eff',
+                  color: '#fff',
+                  border: 'none',
+                  borderRadius: '8px',
+                  cursor: 'pointer',
+                }}
+              >
+                Pokušaj ponovo
+              </button>
+              <button
+                onClick={this.handleReload}
+                style={{
+                  padding: '1rem 2rem',
+                  fontSize: '1.1rem',
+                  backgroundColor: 'transparent',
+                  color: '#4a9eff',
+                  border: '1px solid #4a9eff',
+                  borderRadius: '8px',
+                  cursor: 'pointer',
+                }}
+              >
+                Osvježi stranicu
+              </button>
+            </div>
           </div>
         )
       );

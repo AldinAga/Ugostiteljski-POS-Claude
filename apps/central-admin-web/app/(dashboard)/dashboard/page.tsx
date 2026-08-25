@@ -141,40 +141,40 @@ export default function DashboardPage() {
           testId="dashboard-health-error"
         />
       ) : (
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-        <StatCard
-          title="Aktivni tenanti"
-          value={health?.activeTenants ?? 0}
-          trend={`+${health?.trialTenants ?? 0} probnih`}
-          icon="🏢"
-          color="blue"
-        />
-        <StatCard
-          title="Pretplate na isteku"
-          value={health?.subscriptionsExpiring ?? 0}
-          trend={`${expiringSubs} tražite pažnju`}
-          icon="🔁"
-          color="amber"
-        />
-        <StatCard
-          title="Online gateways"
-          value={`${onlineGateways} / ${totalGateways}`}
-          trend={offlineGateways > 0 ? `${offlineGateways} offline` : 'Svi online'}
-          icon="🖥️"
-          color={offlineGateways > 0 ? 'amber' : 'green'}
-        />
-        <StatCard
-          title="Upozorenja flote"
-          value={health?.criticalFleetWarnings ?? 0}
-          trend={
-            health?.entitlementSyncFailures
-              ? `${health.entitlementSyncFailures} sync grešaka`
-              : 'OK'
-          }
-          icon="⚠️"
-          color={health && health.criticalFleetWarnings > 0 ? 'red' : 'green'}
-        />
-      </div>
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
+          <StatCard
+            title="Aktivni tenanti"
+            value={health?.activeTenants ?? 0}
+            trend={`+${health?.trialTenants ?? 0} probnih`}
+            icon="🏢"
+            color="blue"
+          />
+          <StatCard
+            title="Pretplate na isteku"
+            value={health?.subscriptionsExpiring ?? 0}
+            trend={`${expiringSubs} tražite pažnju`}
+            icon="🔁"
+            color="amber"
+          />
+          <StatCard
+            title="Online gateways"
+            value={`${onlineGateways} / ${totalGateways}`}
+            trend={offlineGateways > 0 ? `${offlineGateways} offline` : 'Svi online'}
+            icon="🖥️"
+            color={offlineGateways > 0 ? 'amber' : 'green'}
+          />
+          <StatCard
+            title="Upozorenja flote"
+            value={health?.criticalFleetWarnings ?? 0}
+            trend={
+              health?.entitlementSyncFailures
+                ? `${health.entitlementSyncFailures} sync grešaka`
+                : 'OK'
+            }
+            icon="⚠️"
+            color={health && health.criticalFleetWarnings > 0 ? 'red' : 'green'}
+          />
+        </div>
       )}
 
       {/* Quick tables */}
@@ -198,42 +198,42 @@ export default function DashboardPage() {
               />
             </div>
           ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full">
-              <thead>
-                <tr className="text-left text-sm text-gray-500 dark:text-gray-400">
-                  <th className="p-4 font-medium">Tenants</th>
-                  <th className="p-4 font-medium">Plan</th>
-                  <th className="p-4 font-medium">Status</th>
-                  <th className="p-4 font-medium">Valid until</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-gray-200 dark:divide-gray-700">
-                {tenants?.data?.slice(0, 5).map((t) => (
-                  <tr key={t.id} className="hover:bg-gray-50 dark:hover:bg-gray-700/50">
-                    <td className="p-4">
-                      <p className="font-medium text-gray-900 dark:text-white">{t.displayName}</p>
-                      <p className="text-xs text-gray-500 dark:text-gray-400">{t.slug}</p>
-                    </td>
-                    <td className="p-4 text-sm text-gray-600 dark:text-gray-300">{t.planName}</td>
-                    <td className="p-4">
-                      <StatusBadge status={t.subscriptionStatus} />
-                    </td>
-                    <td className="p-4 text-sm text-gray-600 dark:text-gray-300">
-                      {t.validUntil ? formatDateTime(t.validUntil) : '—'}
-                    </td>
+            <div className="overflow-x-auto">
+              <table className="w-full">
+                <thead>
+                  <tr className="text-left text-sm text-gray-500 dark:text-gray-400">
+                    <th className="p-4 font-medium">Tenants</th>
+                    <th className="p-4 font-medium">Plan</th>
+                    <th className="p-4 font-medium">Status</th>
+                    <th className="p-4 font-medium">Valid until</th>
                   </tr>
-                ))}
-                {(!tenants?.data || tenants.data.length === 0) && (
-                  <tr>
-                    <td colSpan={4} className="p-6 text-center text-gray-500 dark:text-gray-400">
-                      Nema tenanta
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody className="divide-y divide-gray-200 dark:divide-gray-700">
+                  {tenants?.data?.slice(0, 5).map((t) => (
+                    <tr key={t.id} className="hover:bg-gray-50 dark:hover:bg-gray-700/50">
+                      <td className="p-4">
+                        <p className="font-medium text-gray-900 dark:text-white">{t.displayName}</p>
+                        <p className="text-xs text-gray-500 dark:text-gray-400">{t.slug}</p>
+                      </td>
+                      <td className="p-4 text-sm text-gray-600 dark:text-gray-300">{t.planName}</td>
+                      <td className="p-4">
+                        <StatusBadge status={t.subscriptionStatus} />
+                      </td>
+                      <td className="p-4 text-sm text-gray-600 dark:text-gray-300">
+                        {t.validUntil ? formatDateTime(t.validUntil) : '—'}
+                      </td>
+                    </tr>
+                  ))}
+                  {(!tenants?.data || tenants.data.length === 0) && (
+                    <tr>
+                      <td colSpan={4} className="p-6 text-center text-gray-500 dark:text-gray-400">
+                        Nema tenanta
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
           )}
         </div>
 
@@ -338,56 +338,56 @@ export default function DashboardPage() {
             />
           </div>
         ) : (
-        <div className="overflow-x-auto">
-          <table className="w-full">
-            <thead>
-              <tr className="text-left text-sm text-gray-500 dark:text-gray-400">
-                <th className="p-4 font-medium">Uređaj</th>
-                <th className="p-4 font-medium">Tenant / Lokacija</th>
-                <th className="p-4 font-medium">Tip</th>
-                <th className="p-4 font-medium">Verzija</th>
-                <th className="p-4 font-medium">Status</th>
-                <th className="p-4 font-medium">Zadnji heartbeat</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-gray-200 dark:divide-gray-700">
-              {devices?.data?.slice(0, 10).map((d) => (
-                <tr key={d.id} className="hover:bg-gray-50 dark:hover:bg-gray-700/50">
-                  <td className="p-4 font-mono text-sm text-gray-900 dark:text-white">
-                    {d.displayName}
-                  </td>
-                  <td className="p-4 text-sm text-gray-600 dark:text-gray-300">
-                    {d.tenantName} {d.locationName && `· ${d.locationName}`}
-                  </td>
-                  <td className="p-4 text-sm text-gray-600 dark:text-gray-300">{d.type}</td>
-                  <td className="p-4 text-sm text-gray-600 dark:text-gray-300">
-                    {d.appVersion ?? '—'}
-                  </td>
-                  <td className="p-4">
-                    <span
-                      className={cn(
-                        'inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium',
-                        fleetStatusClass(d.status)
-                      )}
-                    >
-                      {d.status}
-                    </span>
-                  </td>
-                  <td className="p-4 text-sm text-gray-500 dark:text-gray-400">
-                    {d.lastHeartbeatAt ? formatRelative(d.lastHeartbeatAt) : 'nikada'}
-                  </td>
+          <div className="overflow-x-auto">
+            <table className="w-full">
+              <thead>
+                <tr className="text-left text-sm text-gray-500 dark:text-gray-400">
+                  <th className="p-4 font-medium">Uređaj</th>
+                  <th className="p-4 font-medium">Tenant / Lokacija</th>
+                  <th className="p-4 font-medium">Tip</th>
+                  <th className="p-4 font-medium">Verzija</th>
+                  <th className="p-4 font-medium">Status</th>
+                  <th className="p-4 font-medium">Zadnji heartbeat</th>
                 </tr>
-              ))}
-              {(!devices?.data || devices.data.length === 0) && (
-                <tr>
-                  <td colSpan={6} className="p-6 text-center text-gray-500 dark:text-gray-400">
-                    Nema registriranih uređaja
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
+              </thead>
+              <tbody className="divide-y divide-gray-200 dark:divide-gray-700">
+                {devices?.data?.slice(0, 10).map((d) => (
+                  <tr key={d.id} className="hover:bg-gray-50 dark:hover:bg-gray-700/50">
+                    <td className="p-4 font-mono text-sm text-gray-900 dark:text-white">
+                      {d.displayName}
+                    </td>
+                    <td className="p-4 text-sm text-gray-600 dark:text-gray-300">
+                      {d.tenantName} {d.locationName && `· ${d.locationName}`}
+                    </td>
+                    <td className="p-4 text-sm text-gray-600 dark:text-gray-300">{d.type}</td>
+                    <td className="p-4 text-sm text-gray-600 dark:text-gray-300">
+                      {d.appVersion ?? '—'}
+                    </td>
+                    <td className="p-4">
+                      <span
+                        className={cn(
+                          'inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium',
+                          fleetStatusClass(d.status)
+                        )}
+                      >
+                        {d.status}
+                      </span>
+                    </td>
+                    <td className="p-4 text-sm text-gray-500 dark:text-gray-400">
+                      {d.lastHeartbeatAt ? formatRelative(d.lastHeartbeatAt) : 'nikada'}
+                    </td>
+                  </tr>
+                ))}
+                {(!devices?.data || devices.data.length === 0) && (
+                  <tr>
+                    <td colSpan={6} className="p-6 text-center text-gray-500 dark:text-gray-400">
+                      Nema registriranih uređaja
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
         )}
       </div>
     </div>

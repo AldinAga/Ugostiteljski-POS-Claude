@@ -34,8 +34,8 @@ export function MockModeBanner() {
       </p>
       <p className="mt-1 text-sm text-amber-800 dark:text-amber-300">
         <code className="font-mono">NEXT_PUBLIC_USE_MOCK_API</code> je uključen. Svi tenanti,
-        uređaji, pretplate i brojevi na svim stranicama su lokalni demo fixturi, a ne stvarno
-        stanje platforme. Ne donosite odluke na osnovu ovih podataka.
+        uređaji, pretplate i brojevi na svim stranicama su lokalni demo fixturi, a ne stvarno stanje
+        platforme. Ne donosite odluke na osnovu ovih podataka.
       </p>
     </div>
   );

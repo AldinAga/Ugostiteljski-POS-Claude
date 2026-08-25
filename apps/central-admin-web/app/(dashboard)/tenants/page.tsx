@@ -26,13 +26,10 @@ function StatusBadge({ status, classes }: { status: string; classes?: string }) 
 export default function TenantsPage() {
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
-  const { data, isLoading, isError, error, isFetching, refetch } = useTenants(
-    search || undefined,
-    {
-      page,
-      pageSize: LIST_PAGE_SIZE,
-    }
-  );
+  const { data, isLoading, isError, error, isFetching, refetch } = useTenants(search || undefined, {
+    page,
+    pageSize: LIST_PAGE_SIZE,
+  });
 
   // A new search term produces a different result set, so the old page number
   // is meaningless — go back to page 1 instead of asking for, say, page 4 of a
