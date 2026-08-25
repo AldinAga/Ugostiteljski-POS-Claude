@@ -12,6 +12,7 @@ import type { NestExpressApplication } from '@nestjs/platform-express';
 import type { Request, Response, NextFunction } from 'express';
 import { AppModule } from './app.module';
 import { ConfigService } from '@nestjs/config';
+import { createNestLogger } from './common/logging';
 
 async function bootstrap() {
   const logger = new Logger('Bootstrap');
@@ -21,8 +22,26 @@ async function bootstrap() {
   // to HMAC-verify the exact bytes a webhook sender signed, not a
   // re-serialized/parsed reconstruction of them. Does not change parsing
   // behavior for any other route.
+  // ─── Structured logging ──────────────────────────────────────────────────
+  // Passing a LoggerService here (rather than calling app.useLogger() after
+  // create) is what routes EVERY `new Logger(...)` in the app — including
+  // Nest's own bootstrap/module-init lines and anything a provider logs in its
+  // constructor — through pino. Handing it to NestFactory rather than
+  // resolving it from the container is deliberate: providers are instantiated
+  // during create(), so a container-resolved logger would arrive too late and
+  // those lines would still be emitted as unparseable text.
+  //
+  // `logger: ['error','warn','log','debug','verbose']` is gone: it was an
+  // enumeration of Nest levels that duplicated LOG_LEVEL and, as written,
+  // pinned the app to verbose in every environment. Level filtering is now
+  // LOG_LEVEL's job in one place (see common/logging/logger.factory.ts).
+  //
+  // Note: NOT combined with `bufferLogs: true`. Buffering only helps when the
+  // real logger is attached later via app.useLogger(); here it is available
+  // from the first line, and buffering would add a flush that must not be
+  // forgotten for no benefit.
   const app = await NestFactory.create<NestExpressApplication>(AppModule, {
-    logger: ['error', 'warn', 'log', 'debug', 'verbose'],
+    logger: createNestLogger(),
     rawBody: true,
   });
 

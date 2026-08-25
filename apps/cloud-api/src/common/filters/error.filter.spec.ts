@@ -107,7 +107,22 @@ describe('ErrorFilter', () => {
 
     expect(logSpy).toHaveBeenCalledTimes(1);
     expect(String(logSpy.mock.calls[0][0])).toContain('relation "orders" does not exist');
-    expect(logSpy.mock.calls[0][1]).toBe(dbError.stack);
+    // The Error itself, not `error.stack`: PinoLoggerService serializes it into
+    // a structured `err` (type + message + stack + any driver-attached fields
+    // such as a Postgres `code`/`constraint`), which a bare stack string loses.
+    expect(logSpy.mock.calls[0][1]).toBe(dbError);
+    expect(logSpy.mock.calls[0][1].stack).toBe(dbError.stack);
+  });
+
+  it('emits the correlationId alongside the error so the log joins to the envelope', () => {
+    const { host, json } = makeHost('/api/v1/orders', 'corr-join-me');
+
+    filter.catch(new Error('boom'), host);
+
+    expect(json.mock.calls[0][0].correlationId).toBe('corr-join-me');
+    expect(logSpy.mock.calls[0][2]).toEqual(
+      expect.objectContaining({ correlationId: 'corr-join-me', statusCode: 500 })
+    );
   });
 
   it('handles a thrown non-Error value with the same generic envelope', () => {

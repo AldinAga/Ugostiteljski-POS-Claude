@@ -47,7 +47,17 @@ export class HealthController implements OnModuleInit {
         checks.database = 'ok';
       } catch (err) {
         checks.database = 'error';
-        this.logger.error('Database readiness check failed', err as any);
+        // Nest's contract is `error(message, stack?: string, context?: string)`
+        // — the second argument is a string STACK TRACE. This used to pass the
+        // caught Error object there (silenced with `as any`), which stringified
+        // it into the stack slot: the real stack was never captured and the
+        // driver's error rendered as `[object Object]`, leaving a readiness
+        // failure with no diagnosable cause. Pass the Error itself so
+        // PinoLoggerService serializes it into `err` with type/message/stack.
+        this.logger.error(
+          'Database readiness check failed',
+          err instanceof Error ? err : new Error(String(err))
+        );
       }
     } else {
       checks.database = 'not_configured';

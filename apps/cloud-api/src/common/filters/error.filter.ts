@@ -57,9 +57,25 @@ export class ErrorFilter implements ExceptionFilter {
       // Only HttpException messages are intended for clients; everything
       // else stays server-side and the caller gets the generic envelope
       // plus the correlationId needed to find the real error in the logs.
-      this.logger.error(`${exception.name}: ${exception.message}`, exception.stack);
+      //
+      // `exception` (not `exception.stack`) is passed as the second argument
+      // on purpose. Nest's contract is `error(message, stack?, context?)` and
+      // a bare stack string is still handled correctly by PinoLoggerService,
+      // but passing the Error itself additionally preserves its `name` and any
+      // properties a driver attached (Postgres `code`, `constraint`, …) as
+      // structured, queryable fields under `err`. The correlationId is emitted
+      // alongside so the log record joins to the envelope the caller received.
+      this.logger.error(`${exception.name}: ${exception.message}`, exception, {
+        correlationId: request['correlationId'],
+        method: request.method,
+        statusCode,
+      });
     } else {
-      this.logger.error(`Non-Error exception thrown: ${String(exception)}`);
+      this.logger.error(`Non-Error exception thrown: ${String(exception)}`, {
+        correlationId: request['correlationId'],
+        method: request.method,
+        statusCode,
+      });
     }
 
     const errorEnvelope: ErrorEnvelope = {
