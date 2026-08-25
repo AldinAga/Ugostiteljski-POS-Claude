@@ -67,3 +67,8 @@ secrets/
 apps/cloud-api/.pgportable/
 apps/cloud-api/pg-portable.zip
 apps/cloud-api/.env.local
+
+# Scratch diffs dumped for review (`git diff > review.diff.txt` and friends).
+# These are a snapshot of work in progress, so committing one means committing
+# a stale copy of changes that already live in the history properly.
+*.diff.txt
