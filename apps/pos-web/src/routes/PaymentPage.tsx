@@ -46,7 +46,10 @@ export function PaymentPage() {
   // design.md and Phase 5 spec §6/16/86/113/147-148 (fiscal_compliance_mode).
   const [fiscalBlocked, setFiscalBlocked] = useState(false);
   const [isRetryingFiscal, setIsRetryingFiscal] = useState(false);
-  const complianceModeRef = useRef<FiscalComplianceMode>('optional');
+  // Fail-closed until the gateway answers. The previous 'optional' seed meant a payment taken
+  // before the lookup resolved (or with the lookup still in flight) was judged under the
+  // permissive rule by default — the same client-side fail-open getFiscalComplianceMode had.
+  const complianceModeRef = useRef<FiscalComplianceMode>('required');
   const autoContinueTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
@@ -56,8 +59,9 @@ export function PaymentPage() {
   }, []);
 
   // Fetch the location's fiscal compliance mode up front so a payment-time fiscal failure can
-  // be judged correctly. Defaults to 'optional' (today's behavior, unchanged) if the lookup
-  // itself fails or no profile is configured — this fetch must never block the payment flow.
+  // be judged correctly. The fetch never blocks the payment flow; when it cannot produce an
+  // answer it resolves to 'required' rather than 'optional' — see the long note on the
+  // `catch` branch in services/fiscal.ts for why, and what that costs.
   useEffect(() => {
     if (!locationId) return;
     let cancelled = false;

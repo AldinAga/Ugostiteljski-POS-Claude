@@ -69,3 +69,18 @@ export const PRODUCT_PLJESKAVICA = {
 export const PRODUCTS = [PRODUCT_ESPRESSO, PRODUCT_RAKIJA, PRODUCT_PLJESKAVICA];
 
 export const PRINTER_ID = '66666666-6666-4666-8666-666666666666';
+
+/**
+ * Site Gateway device pairing. Every gateway route sits behind the default-deny device-auth hook
+ * in apps/site-gateway/src/core/device-auth.ts, so a terminal that holds no credential 401s on
+ * every order/print/fiscal call. Test-only values, not real secrets.
+ *
+ * The real credential is 32 random bytes hex-encoded (generateDeviceCredential), so the fake is
+ * the same shape — 64 hex chars — to keep any length assumption honest.
+ */
+export const DEVICE_ID = 'dev-99999999abcdef01';
+export const DEVICE_CREDENTIAL = 'b'.repeat(64);
+export const SITE_ID = 'site-e2e';
+
+/** The 6-digit pairing code the pairing screen taps in (gateway schema: `^[0-9]{6}$`). */
+export const PAIRING_CODE = '480215';

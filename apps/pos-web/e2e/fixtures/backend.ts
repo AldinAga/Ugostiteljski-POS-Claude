@@ -52,7 +52,18 @@
 import { test as base, expect } from '@playwright/test';
 import type { Page, Route } from '@playwright/test';
 import { CLOUD_API_PREFIX, INTERCEPTED_ORIGINS, USE_REAL_BACKEND } from './endpoints';
-import { CATEGORIES, EMPLOYEE_ID, LOCATION_ID, PRINTER_ID, PRODUCTS, TENANT_ID } from './seed';
+import {
+  CATEGORIES,
+  DEVICE_CREDENTIAL,
+  DEVICE_ID,
+  EMPLOYEE_ID,
+  LOCATION_ID,
+  PAIRING_CODE,
+  PRINTER_ID,
+  PRODUCTS,
+  SITE_ID,
+  TENANT_ID,
+} from './seed';
 
 // ---------------------------------------------------------------------------
 // Scenario knobs
@@ -65,9 +76,19 @@ export type FiscalComplianceMode = 'required' | 'optional' | 'disabled';
 export type FiscalIssuance =
   'succeeded' | 'failed_retryable' | 'failed_terminal' | 'gateway-unreachable';
 
+/** POST /api/pairing/verify outcome — mirrors the three the gateway can produce. */
+export type PairingOutcome = 'accepted' | 'invalid-code' | 'rate-limited' | 'no-tenant';
+
 export interface BackendScenario {
   /** POST /employees/verify-pin outcome. */
   pin: 'accepted' | 'rejected';
+  /** POST /api/pairing/verify outcome. */
+  pairing: PairingOutcome;
+  /**
+   * When true, every authenticated gateway route answers the uniform 401 the default-deny hook
+   * produces — the revoked-credential / re-provisioned-gateway case.
+   */
+  gatewayRejectsDevice: boolean;
   /** GET /fiscal/profiles -> active profile's fiscal_compliance_mode. */
   fiscalComplianceMode: FiscalComplianceMode;
   /** POST /fiscal/invoices outcome. */
@@ -83,6 +104,8 @@ export interface BackendScenario {
 
 const DEFAULT_SCENARIO: BackendScenario = {
   pin: 'accepted',
+  pairing: 'accepted',
+  gatewayRejectsDevice: false,
   fiscalComplianceMode: 'optional',
   fiscalIssuance: 'succeeded',
   printer: 'available',
@@ -95,6 +118,8 @@ export interface RecordedRequest {
   path: string;
   url: string;
   body: unknown;
+  /** Lower-cased request headers, so device-auth headers can be asserted on the wire. */
+  headers: Record<string, string>;
 }
 
 /**
@@ -122,6 +147,15 @@ export interface Backend {
   matching(method: string, path: string): RecordedRequest[];
   /** True when interception is off (E2E_REAL_BACKEND=1). */
   readonly isMocked: boolean;
+  /**
+   * Wipes the seeded gateway device credential, so the next `page.goto()` boots a terminal that
+   * has never been paired. Must be called BEFORE navigating.
+   *
+   * The default is paired: every test in this suite other than the pairing specs is about a
+   * till that was installed and paired long ago, and would otherwise be bounced to /pairing
+   * before it rendered anything.
+   */
+  unpairTerminal(): Promise<void>;
 }
 
 // ---------------------------------------------------------------------------
@@ -137,7 +171,10 @@ const CORS_HEADERS: Record<string, string> = {
   'access-control-allow-origin': '*',
   'access-control-allow-methods': 'GET,POST,PUT,PATCH,DELETE,OPTIONS',
   'access-control-allow-headers':
-    'content-type,authorization,x-tenant-id,idempotency-key,x-idempotency-key',
+    'content-type,authorization,x-tenant-id,idempotency-key,x-idempotency-key,x-device-id,x-device-credential',
+  // Without this the browser hides Retry-After from the page's JS on a cross-origin 429, and
+  // the pairing screen's wait countdown would silently fall back to its default.
+  'access-control-expose-headers': 'retry-after',
   'access-control-max-age': '600',
 };
 
@@ -238,6 +275,40 @@ function fiscalDocument(orderId: string, scenario: BackendScenario) {
 
 const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
+/** Must match PAIRING_VERIFY_PATH in src/api/gatewayClient.ts. */
+const PAIRING_VERIFY_PATH = '/api/pairing/verify';
+
+/**
+ * localStorage keys from src/utils/deviceCredential.ts. Seeding them before any page script runs
+ * is the browser equivalent of "this till was paired at install time" — the state every test
+ * other than the pairing specs assumes.
+ */
+const DEVICE_ID_KEY = 'gateway_device_id';
+const DEVICE_CREDENTIAL_KEY = 'gateway_device_credential';
+
+/**
+ * Sentinel making the seed fire exactly ONCE per tab, not on every navigation.
+ *
+ * `addInitScript` runs before every document load, including the hard reload that
+ * gatewayClient's 401 handler performs. Re-seeding there would silently resurrect the very
+ * credential the app just discarded, and the revocation tests would pass for the wrong reason
+ * (or, as they first did, fail confusingly). sessionStorage survives reloads within the tab and
+ * is per-context, so it models "this till was paired at install time, once".
+ */
+const SEED_SENTINEL_KEY = 'e2e_device_credential_seeded';
+
+async function seedDeviceCredential(page: Page): Promise<void> {
+  await page.addInitScript(
+    ([sentinelKey, idKey, credKey, deviceId, credential]) => {
+      if (sessionStorage.getItem(sentinelKey)) return;
+      sessionStorage.setItem(sentinelKey, '1');
+      localStorage.setItem(idKey, deviceId);
+      localStorage.setItem(credKey, credential);
+    },
+    [SEED_SENTINEL_KEY, DEVICE_ID_KEY, DEVICE_CREDENTIAL_KEY, DEVICE_ID, DEVICE_CREDENTIAL]
+  );
+}
+
 // ---------------------------------------------------------------------------
 // The router
 // ---------------------------------------------------------------------------
@@ -261,7 +332,71 @@ async function installBackend(page: Page, backend: Backend, scenario: BackendSce
         return;
       }
 
-      backend.requests.push({ method, path, url: request.url(), body: parseBody(route) });
+      const headers = request.headers();
+      backend.requests.push({ method, path, url: request.url(), body: parseBody(route), headers });
+
+      // ---- site-gateway device auth ---------------------------------------
+      // Contract: apps/site-gateway/src/core/device-auth.ts. A single default-deny `onRequest`
+      // hook, so this gate sits ahead of EVERY gateway handler below rather than being repeated
+      // per route — mirroring how the real thing is structured, and catching any future gateway
+      // call in pos-web that forgets its headers.
+      //
+      // `POST /api/pairing/verify` is the one exempt write route (EXEMPT_ROUTES); the health and
+      // metrics probes are also exempt but pos-web never calls them.
+      if (!isCloudApi && path !== PAIRING_VERIFY_PATH) {
+        const presentedId = headers['x-device-id'];
+        const presentedCredential = headers['x-device-credential'];
+        const authenticated =
+          !scenario.gatewayRejectsDevice &&
+          presentedId === DEVICE_ID &&
+          presentedCredential === DEVICE_CREDENTIAL;
+
+        if (!authenticated) {
+          // ONE uniform body for unknown / revoked / wrong — copied verbatim from the hook.
+          await json(route, 401, {
+            error: {
+              code: 'DEVICE_UNAUTHORIZED',
+              message: 'Valid X-Device-ID and X-Device-Credential headers are required',
+            },
+          });
+          return;
+        }
+      }
+
+      // Contract: apps/site-gateway/src/api/routes.ts POST /api/pairing/verify.
+      if (method === 'POST' && path === PAIRING_VERIFY_PATH) {
+        if (scenario.pairing === 'rate-limited') {
+          // PairingAttemptLimiter: 10 failed redemptions per client IP per 5-minute window.
+          await route.fulfill({
+            status: 429,
+            contentType: 'application/json',
+            headers: { ...CORS_HEADERS, 'retry-after': '300' },
+            body: JSON.stringify({ error: 'Too many pairing attempts. Try again later.' }),
+          });
+          return;
+        }
+        const body = parseBody(route) as { code?: string } | null;
+        if (scenario.pairing === 'invalid-code' || body?.code !== PAIRING_CODE) {
+          await json(route, 400, { error: 'Invalid or expired pairing code' });
+          return;
+        }
+        await json(route, 200, {
+          device: {
+            id: DEVICE_ID,
+            siteId: SITE_ID,
+            name: 'pos-e2e',
+            // A gateway running without TENANT_ID pairs the device anyway and returns a
+            // credential that can never authenticate — see DevicePairingService.verifyPairingCode.
+            tenantId: scenario.pairing === 'no-tenant' ? null : TENANT_ID,
+            locationId: LOCATION_ID,
+            status: 'active',
+            createdAt: '2026-08-22T10:00:00.000Z',
+            updatedAt: '2026-08-22T10:00:00.000Z',
+          },
+          credential: DEVICE_CREDENTIAL,
+        });
+        return;
+      }
 
       // ---- cloud-api ------------------------------------------------------
       // Contract: apps/cloud-api/src/modules/auth/employee.controller.ts::verifyPin
@@ -422,9 +557,12 @@ async function installBackend(page: Page, backend: Backend, scenario: BackendSce
       }
 
       // Contract: apps/site-gateway/src/components/fiscal/fiscal-routes.ts
-      // GET /fiscal/profiles -> { profiles: [...] } (snake_case rows).
+      // GET /fiscal/profiles -> { profiles: [...], effectiveComplianceMode } (snake_case rows).
       if (method === 'GET' && path === '/fiscal/profiles') {
         await json(route, 200, {
+          // The authoritative field, which also covers the no-profile case. pos-web must prefer
+          // this over re-deriving a default from `profiles`.
+          effectiveComplianceMode: scenario.fiscalComplianceMode,
           profiles: [
             {
               id: '77777777-7777-4777-8777-777777777777',
@@ -526,9 +664,26 @@ export const test = base.extend<{ backend: Backend }>({
         countOf: (method, path) =>
           requests.filter((r) => r.method === method && r.path === path).length,
         matching: (method, path) => requests.filter((r) => r.method === method && r.path === path),
+        // A LATER addInitScript runs after the earlier one, so this wins over the seed. It
+        // claims the same sentinel, so it too runs only on the first load — otherwise a
+        // terminal that pairs during the test would be un-paired again by the next reload.
+        unpairTerminal: async () => {
+          await page.addInitScript(
+            ([sentinelKey, idKey, credKey]) => {
+              if (sessionStorage.getItem(sentinelKey) === 'unpaired') return;
+              sessionStorage.setItem(sentinelKey, 'unpaired');
+              localStorage.removeItem(idKey);
+              localStorage.removeItem(credKey);
+            },
+            [SEED_SENTINEL_KEY, DEVICE_ID_KEY, DEVICE_CREDENTIAL_KEY]
+          );
+        },
       };
 
       if (!USE_REAL_BACKEND) {
+        // Deliberately NOT done against a real backend: there the credential has to come from a
+        // real redemption against a real gateway, and a planted fake would only produce 401s.
+        await seedDeviceCredential(page);
         await installBackend(page, backend, scenario);
       }
 

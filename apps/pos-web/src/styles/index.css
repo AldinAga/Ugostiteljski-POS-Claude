@@ -361,6 +361,18 @@ body {
   letter-spacing: 2px;
 }
 
+/*
+ * The pairing screen reuses .login-page / .login-card / .pin-field wholesale — it is the same
+ * "one card, one keypad" shape as PIN login, and a cashier should not have to learn a second
+ * layout for it. Only the code readout differs: 6 fixed slots, monospaced so the digits do not
+ * shift sideways as they are tapped in.
+ */
+.pin-field--code .pin-field-value,
+.pairing-code {
+  font-family: ui-monospace, 'SFMono-Regular', 'Consolas', monospace;
+  font-variant-numeric: tabular-nums;
+}
+
 .login-submit {
   margin-top: var(--spacing-md);
 }

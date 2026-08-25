@@ -10,7 +10,8 @@ vi.mock('@/api/gatewayClient', () => ({
   },
 }));
 
-const { issueFiscalInvoice, getFiscalComplianceMode } = await import('./fiscal');
+const { issueFiscalInvoice, getFiscalComplianceMode, __resetComplianceModeCacheForTests } =
+  await import('./fiscal');
 
 describe('issueFiscalInvoice', () => {
   beforeEach(() => {
@@ -126,6 +127,18 @@ describe('issueFiscalInvoice', () => {
 describe('getFiscalComplianceMode', () => {
   beforeEach(() => {
     getMock.mockReset();
+    __resetComplianceModeCacheForTests();
+  });
+
+  it("prefers the gateway's authoritative effectiveComplianceMode over the profile row", async () => {
+    // fiscal-routes.ts sends both; `effectiveComplianceMode` is the field that also covers the
+    // unconfigured case, so it wins whenever present.
+    getMock.mockResolvedValueOnce({
+      profiles: [{ active: 1, fiscal_compliance_mode: 'optional' }],
+      effectiveComplianceMode: 'required',
+    });
+
+    expect(await getFiscalComplianceMode('t1', 'l1')).toBe('required');
   });
 
   it("returns the active profile's fiscal_compliance_mode", async () => {
@@ -157,19 +170,48 @@ describe('getFiscalComplianceMode', () => {
     });
   });
 
-  it('defaults to "optional" when no profile is configured', async () => {
-    getMock.mockResolvedValueOnce({ profiles: [] });
+  it('honours an explicit opt-down to "optional"', async () => {
+    getMock.mockResolvedValueOnce({ profiles: [], effectiveComplianceMode: 'optional' });
 
-    const mode = await getFiscalComplianceMode('t1', 'l1');
-
-    expect(mode).toBe('optional');
+    expect(await getFiscalComplianceMode('t1', 'l1')).toBe('optional');
   });
 
-  it('defaults to "optional" when the lookup itself fails (must never block checkout)', async () => {
+  it('fails CLOSED when no profile is configured, even on a gateway too old to send the field', async () => {
+    // Regression guard for the client-side fail-open: an unconfigured location is not an
+    // "optional" location, it is one nobody has set up yet.
+    getMock.mockResolvedValueOnce({ profiles: [] });
+
+    expect(await getFiscalComplianceMode('t1', 'l1')).toBe('required');
+  });
+
+  it('fails CLOSED when the lookup throws and this terminal has never had an answer', async () => {
+    // "I could not reach the gateway" is not evidence that fiscalization is optional — and it is
+    // exactly the condition under which fiscalization cannot happen.
     getMock.mockRejectedValueOnce(new Error('network error'));
 
-    const mode = await getFiscalComplianceMode('t1', 'l1');
+    expect(await getFiscalComplianceMode('t1', 'l1')).toBe('required');
+  });
 
-    expect(mode).toBe('optional');
+  it('keeps the last confirmed mode when a re-read blips, so a hiccup never blocks the till', async () => {
+    getMock.mockResolvedValueOnce({ profiles: [], effectiveComplianceMode: 'optional' });
+    expect(await getFiscalComplianceMode('t1', 'l1')).toBe('optional');
+
+    getMock.mockRejectedValueOnce(new Error('network error'));
+    expect(await getFiscalComplianceMode('t1', 'l1')).toBe('optional');
+  });
+
+  it('scopes the last-known-good answer per location', async () => {
+    getMock.mockResolvedValueOnce({ profiles: [], effectiveComplianceMode: 'optional' });
+    await getFiscalComplianceMode('t1', 'l1');
+
+    // A different location has never answered, so its unknown state fails closed on its own.
+    getMock.mockRejectedValueOnce(new Error('network error'));
+    expect(await getFiscalComplianceMode('t1', 'l2')).toBe('required');
+  });
+
+  it('never blocks checkout by throwing — a failed lookup always resolves to a mode', async () => {
+    getMock.mockRejectedValueOnce(new Error('network error'));
+
+    await expect(getFiscalComplianceMode('t1', 'l9')).resolves.toBeTruthy();
   });
 });

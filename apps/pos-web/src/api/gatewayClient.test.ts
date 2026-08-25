@@ -1,0 +1,146 @@
+/**
+ * Unit coverage for the gateway client's device-auth wiring.
+ *
+ * The pure helpers are exported precisely so this file does not have to stub axios internals:
+ * `withDeviceAuthHeaders` is what the request interceptor is, and `isDeviceUnauthorized` +
+ * `handleGatewayUnauthorized` are what the response interceptor is.
+ */
+import { AxiosHeaders, type AxiosError, type InternalAxiosRequestConfig } from 'axios';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  DEVICE_CREDENTIAL_HEADER,
+  DEVICE_ID_HEADER,
+  PAIRING_ROUTE,
+  PAIRING_VERIFY_PATH,
+  handleGatewayUnauthorized,
+  isDeviceUnauthorized,
+  withDeviceAuthHeaders,
+} from './gatewayClient';
+import { readDeviceCredential, saveDeviceCredential } from '@/utils/deviceCredential';
+
+function requestConfig(url: string): InternalAxiosRequestConfig {
+  return { url, headers: new AxiosHeaders() } as InternalAxiosRequestConfig;
+}
+
+function axiosErrorWith(status: number, url: string): AxiosError {
+  return {
+    isAxiosError: true,
+    config: { url },
+    response: { status },
+  } as unknown as AxiosError;
+}
+
+describe('withDeviceAuthHeaders', () => {
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  it('sends X-Device-ID and X-Device-Credential once the terminal is paired', () => {
+    saveDeviceCredential({ deviceId: 'dev-abc', credential: 'c0ffee' });
+
+    const result = withDeviceAuthHeaders(requestConfig('/fiscal/invoices'));
+
+    expect(result.headers.get(DEVICE_ID_HEADER)).toBe('dev-abc');
+    expect(result.headers.get(DEVICE_CREDENTIAL_HEADER)).toBe('c0ffee');
+  });
+
+  it.each(['/orders', '/orders/o-1/items', '/orders/o-1/payments', '/print/jobs', '/printers'])(
+    'attaches the headers to %s — every gateway route is behind the default-deny hook',
+    (url) => {
+      saveDeviceCredential({ deviceId: 'dev-abc', credential: 'c0ffee' });
+
+      const result = withDeviceAuthHeaders(requestConfig(url));
+
+      expect(result.headers.get(DEVICE_ID_HEADER)).toBe('dev-abc');
+      expect(result.headers.get(DEVICE_CREDENTIAL_HEADER)).toBe('c0ffee');
+    }
+  );
+
+  it('sends nothing when the terminal is unpaired (the gateway 401 drives the recovery)', () => {
+    const result = withDeviceAuthHeaders(requestConfig('/fiscal/invoices'));
+
+    expect(result.headers.get(DEVICE_ID_HEADER)).toBeFalsy();
+    expect(result.headers.get(DEVICE_CREDENTIAL_HEADER)).toBeFalsy();
+  });
+
+  it('never sends a credential on the pairing-redeem route, which is the unauthenticated one', () => {
+    saveDeviceCredential({ deviceId: 'dev-abc', credential: 'c0ffee' });
+
+    const result = withDeviceAuthHeaders(requestConfig(PAIRING_VERIFY_PATH));
+
+    expect(result.headers.get(DEVICE_ID_HEADER)).toBeFalsy();
+    expect(result.headers.get(DEVICE_CREDENTIAL_HEADER)).toBeFalsy();
+  });
+
+  it('treats a half-written credential pair as unpaired', () => {
+    localStorage.setItem('gateway_device_id', 'dev-abc');
+
+    const result = withDeviceAuthHeaders(requestConfig('/orders'));
+
+    expect(result.headers.get(DEVICE_ID_HEADER)).toBeFalsy();
+  });
+});
+
+describe('isDeviceUnauthorized', () => {
+  it('recognises the gateway 401', () => {
+    expect(isDeviceUnauthorized(axiosErrorWith(401, '/orders'))).toBe(true);
+  });
+
+  it.each([400, 403, 404, 429, 500, 503])('ignores %i', (status) => {
+    expect(isDeviceUnauthorized(axiosErrorWith(status, '/orders'))).toBe(false);
+  });
+
+  it('ignores a 401 on the pairing route so a redeem failure cannot bounce the screen', () => {
+    expect(isDeviceUnauthorized(axiosErrorWith(401, PAIRING_VERIFY_PATH))).toBe(false);
+  });
+
+  it('ignores a transport failure with no response at all', () => {
+    expect(
+      isDeviceUnauthorized({ isAxiosError: true, config: { url: '/orders' } } as AxiosError)
+    ).toBe(false);
+  });
+});
+
+describe('handleGatewayUnauthorized', () => {
+  const originalLocation = window.location;
+
+  beforeEach(() => {
+    localStorage.clear();
+    Object.defineProperty(window, 'location', {
+      configurable: true,
+      writable: true,
+      value: { ...originalLocation, pathname: '/payment', href: 'http://localhost/payment' },
+    });
+  });
+
+  afterEach(() => {
+    Object.defineProperty(window, 'location', {
+      configurable: true,
+      writable: true,
+      value: originalLocation,
+    });
+    vi.restoreAllMocks();
+  });
+
+  it('drops the dead credential and sends the terminal back to the pairing screen', () => {
+    saveDeviceCredential({ deviceId: 'dev-abc', credential: 'c0ffee' });
+
+    handleGatewayUnauthorized();
+
+    // The gateway returns ONE uniform 401 for unknown/revoked/wrong, so there is nothing to
+    // distinguish and nothing to retry — the credential is simply gone.
+    expect(readDeviceCredential()).toBeNull();
+    expect(window.location.href).toBe(PAIRING_ROUTE);
+  });
+
+  it('does not re-navigate when already on the pairing screen (no redirect loop)', () => {
+    window.location.pathname = PAIRING_ROUTE;
+    window.location.href = 'http://localhost/pairing';
+    saveDeviceCredential({ deviceId: 'dev-abc', credential: 'c0ffee' });
+
+    handleGatewayUnauthorized();
+
+    expect(readDeviceCredential()).toBeNull();
+    expect(window.location.href).toBe('http://localhost/pairing');
+  });
+});
