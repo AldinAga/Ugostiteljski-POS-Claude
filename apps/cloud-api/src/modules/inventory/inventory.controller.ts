@@ -1,15 +1,4 @@
-import {
-  Controller,
-  Get,
-  Post,
-  Put,
-  Patch,
-  Delete,
-  Param,
-  Body,
-  Query,
-  Req,
-} from '@nestjs/common';
+import { Controller, Get, Post, Put, Patch, Delete, Param, Body, Query, Req } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse, ApiQuery } from '@nestjs/swagger';
 import { RequirePermission } from '../../common/guards/permissions.decorator';
 import { InventoryService } from './inventory.service';
@@ -59,16 +48,17 @@ export class InventoryController {
 
   @Get('units-of-measure')
   @ApiQuery({ name: 'activeOnly', required: false, type: Boolean })
-  @ApiQuery({ name: 'page', required: false, type: Number })
-  @ApiQuery({ name: 'limit', required: false, type: Number })
-  @ApiOperation({ summary: 'List units of measure' })
+  // Deliberately NOT paginated, and deliberately no longer claiming to be.
+  // This endpoint used to declare `page` and `limit` in its OpenAPI contract and
+  // bind them as parameters, then drop them on the floor: a client that read the
+  // spec, sent `?page=3&limit=50` and got the full list back had no way to tell.
+  // A silent lie in a published contract is worse than an absent feature.
+  // Units of measure are a small reference table (gram, litar, komad...), so the
+  // fix is to stop promising pagination rather than to add it -- unlike
+  // `GET /inventory/products` below, which really does page.
+  @ApiOperation({ summary: 'List units of measure (unpaginated reference data)' })
   @ApiResponse({ status: 200, description: 'List of units of measure' })
-  listUnitsOfMeasure(
-    @Req() request: any,
-    @Query('activeOnly') activeOnly?: boolean,
-    @Query('page') page?: number,
-    @Query('limit') limit?: number
-  ) {
+  listUnitsOfMeasure(@Req() request: any, @Query('activeOnly') activeOnly?: boolean) {
     return this.inventoryService.listUnitsOfMeasure(
       request.tenantId,
       activeOnly ? activeOnly : undefined
@@ -678,10 +668,7 @@ export class InventoryController {
   @RequirePermission('inventory.adjustment.create')
   @ApiOperation({ summary: 'Create a stock count' })
   @ApiResponse({ status: 201, description: 'Stock count created successfully' })
-  createStockCount(
-    @Body() data: { warehouseId: string; note?: string },
-    @Req() request: any
-  ) {
+  createStockCount(@Body() data: { warehouseId: string; note?: string }, @Req() request: any) {
     return this.inventoryService.createStockCount({ ...data, tenantId: request.tenantId });
   }
 

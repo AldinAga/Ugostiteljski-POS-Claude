@@ -1989,7 +1989,7 @@ export const productIngredients = pgTable(
 );
 
 // Relations — Inventory & Procurement
-export const unitOfMeasureRelations = relations(unitsOfMeasure, ({ one, many }) => ({
+export const unitOfMeasureRelations = relations(unitsOfMeasure, ({ one }) => ({
   tenant: one(tenants, { fields: [unitsOfMeasure.tenantId], references: [tenants.id] }),
   baseUnit: one(unitsOfMeasure, {
     fields: [unitsOfMeasure.baseUnitId],

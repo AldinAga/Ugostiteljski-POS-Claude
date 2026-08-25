@@ -13,6 +13,7 @@
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import * as http from 'http';
+import * as crypto from 'node:crypto';
 import * as schema from '../../database/schema';
 import { DevicesModule } from './devices.module';
 import { DatabaseModule, DRIZZLE_DB, DATABASE_CONNECTION } from '../../database/database.module';
@@ -354,10 +355,7 @@ describe('Devices — e2e (real app + in-memory store)', () => {
 
   it('POST /pairing-codes/redeem — an expired code is rejected', async () => {
     // Seed an already-expired pairing code directly (bypassing the 10-minute TTL).
-    const expiredCodeHash = require('node:crypto')
-      .createHash('sha256')
-      .update('EXPIREDCODE')
-      .digest('hex');
+    const expiredCodeHash = crypto.createHash('sha256').update('EXPIREDCODE').digest('hex');
     store._table(schema.devicePairingCodes).push({
       id: 'expired-pc',
       tenantId: TENANT,

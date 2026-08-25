@@ -95,9 +95,7 @@ describe('log redaction', () => {
     it.each(['access_token', 'credential', 'signature', 'sig', 'api_key', 'password', 'otp'])(
       'strips the ?%s= query parameter',
       (param) => {
-        expect(redactText(`/api/v1/x?${param}=supersecret`)).toBe(
-          `/api/v1/x?${param}=${REDACTED}`
-        );
+        expect(redactText(`/api/v1/x?${param}=supersecret`)).toBe(`/api/v1/x?${param}=${REDACTED}`);
       }
     );
 

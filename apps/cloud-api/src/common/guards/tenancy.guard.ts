@@ -1,6 +1,6 @@
 import { Injectable, CanActivate, ExecutionContext, ForbiddenException } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
-import { TENANT_ID_KEY, SKIP_TENANCY_KEY } from './tenancy.decorator';
+import { SKIP_TENANCY_KEY } from './tenancy.decorator';
 
 /**
  * Global Tenancy Guard

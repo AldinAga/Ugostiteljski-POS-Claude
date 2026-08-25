@@ -28,8 +28,6 @@ import {
   Get,
   INestApplication,
   Injectable,
-  Post,
-  UseGuards,
 } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { APP_GUARD, Reflector } from '@nestjs/core';

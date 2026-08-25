@@ -51,10 +51,7 @@ export class CentralSubscriptionService {
     const offset = (page - 1) * pageSize;
 
     const predicate = params.q
-      ? or(
-          ilike(schema.tenants.name, `%${params.q}%`),
-          ilike(schema.plans.name, `%${params.q}%`)
-        )
+      ? or(ilike(schema.tenants.name, `%${params.q}%`), ilike(schema.plans.name, `%${params.q}%`))
       : undefined;
 
     const rows = await this.db
@@ -179,7 +176,7 @@ export class CentralSubscriptionService {
           moduleEntitlements,
           { revision }
         );
-      } catch (error: any) {
+      } catch (error) {
         if (!this.isUniqueViolation(error)) throw error;
         lastError = error;
       }

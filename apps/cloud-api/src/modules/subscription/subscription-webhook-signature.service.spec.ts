@@ -1,3 +1,4 @@
+import { errorMessage } from '../../common/errors';
 import * as crypto from 'node:crypto';
 import { ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
 import { SubscriptionWebhookSignatureService } from './subscription-webhook-signature.service';
@@ -126,8 +127,11 @@ describe('SubscriptionWebhookSignatureService', () => {
       try {
         service.verify(Buffer.from(BODY), 'garbage-signature', nowSeconds);
         fail('expected verify() to throw');
-      } catch (err: any) {
-        expect(err.message).not.toContain(SECRET);
+      } catch (err) {
+        // errorMessage(), not err.message: if verify() ever threw a bare
+        // string containing the secret, `err.message` would be undefined and
+        // this assertion would pass vacuously. Stringifying covers that too.
+        expect(errorMessage(err)).not.toContain(SECRET);
       }
     });
   });

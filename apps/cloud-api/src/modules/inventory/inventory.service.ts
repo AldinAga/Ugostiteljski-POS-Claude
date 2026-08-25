@@ -12,6 +12,7 @@ import * as schema from '../../database/schema';
 import { DRIZZLE_DB } from '../../database/database.module';
 import { NotificationsService } from '../notifications/notifications.service';
 import type { BusinessEvent } from '../notifications/notification-rule-engine.service';
+import { errorMessage, hasPgErrorCode } from '../../common/errors';
 
 const PG_UNIQUE_VIOLATION = '23505';
 
@@ -76,8 +77,8 @@ export class InventoryService {
         })
         .returning();
       return row;
-    } catch (err: any) {
-      if (err.code === PG_UNIQUE_VIOLATION) {
+    } catch (err) {
+      if (hasPgErrorCode(err, PG_UNIQUE_VIOLATION)) {
         throw new ConflictException('Unit of measure with this code already exists');
       }
       throw err;
@@ -183,8 +184,8 @@ export class InventoryService {
         })
         .returning();
       return row;
-    } catch (err: any) {
-      if (err.code === PG_UNIQUE_VIOLATION) {
+    } catch (err) {
+      if (hasPgErrorCode(err, PG_UNIQUE_VIOLATION)) {
         throw new ConflictException('Warehouse with this code already exists');
       }
       throw err;
@@ -261,8 +262,8 @@ export class InventoryService {
         })
         .returning();
       return row;
-    } catch (err: any) {
-      if (err.code === PG_UNIQUE_VIOLATION) {
+    } catch (err) {
+      if (hasPgErrorCode(err, PG_UNIQUE_VIOLATION)) {
         throw new ConflictException('Supplier with this code already exists');
       }
       throw err;
@@ -646,12 +647,12 @@ export class InventoryService {
       };
       try {
         await this.notifications.raiseEvent(event);
-      } catch (err: any) {
+      } catch (err) {
         // Best-effort: a notification-pipeline failure must never fail (or
         // retroactively invalidate) the inventory movement that already
         // committed.
         this.logger.warn(
-          `Failed to raise ${check.eventType} for ${inventoryProductId}/${warehouseId}: ${err?.message}`
+          `Failed to raise ${check.eventType} for ${inventoryProductId}/${warehouseId}: ${errorMessage(err)}`
         );
       }
     }
@@ -678,8 +679,10 @@ export class InventoryService {
   private async raiseProcurementEvent(event: BusinessEvent) {
     try {
       await this.notifications.raiseEvent(event);
-    } catch (err: any) {
-      this.logger.warn(`Failed to raise ${event.eventType} for ${event.dedupKey}: ${err?.message}`);
+    } catch (err) {
+      this.logger.warn(
+        `Failed to raise ${event.eventType} for ${event.dedupKey}: ${errorMessage(err)}`
+      );
     }
   }
 

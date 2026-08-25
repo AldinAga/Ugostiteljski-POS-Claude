@@ -57,7 +57,6 @@ if (otlpEndpoint) {
 
   const shutdown = () => {
     otelSdk?.shutdown().catch((err) => {
-      // eslint-disable-next-line no-console
       console.error('Error shutting down OpenTelemetry SDK', err);
     });
   };

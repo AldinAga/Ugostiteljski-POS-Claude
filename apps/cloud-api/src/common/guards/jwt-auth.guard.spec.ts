@@ -4,7 +4,7 @@ import { JwtAuthGuard } from './jwt-auth.guard';
 import { AuthTokenService } from '../../modules/auth/auth-token.service';
 import { MetricsService } from '../../modules/metrics/metrics.service';
 
-function mockContext(request: any, skipAuth = false): ExecutionContext {
+function mockContext(request: any, _skipAuth = false): ExecutionContext {
   return {
     switchToHttp: () => ({ getRequest: () => request }),
     getHandler: () => ({}),

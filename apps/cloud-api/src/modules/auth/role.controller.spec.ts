@@ -9,7 +9,7 @@ import { PERMISSION_KEY } from '../../common/guards/permissions.decorator';
  * rbac-enforcement.e2e-spec.ts) actually rejects permission-less callers.
  */
 describe('RoleController — RBAC metadata (IDOR fix)', () => {
-  const permissionOf = (fn: Function) => Reflect.getMetadata(PERMISSION_KEY, fn);
+  const permissionOf = (fn: object) => Reflect.getMetadata(PERMISSION_KEY, fn);
 
   it.each([
     ['create', RoleController.prototype.create],

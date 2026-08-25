@@ -188,9 +188,7 @@ describe('PinoLoggerService — redaction', () => {
 
   it('scrubs secrets out of the MESSAGE, which pino formatters never see', () => {
     const { service, records } = makeLogger();
-    service.warn(
-      'KDS WS handshake rejected: /ws/kds?token=eyJhbGciOiJIUzI1NiJ9.eyJhIjoxfQ.sig'
-    );
+    service.warn('KDS WS handshake rejected: /ws/kds?token=eyJhbGciOiJIUzI1NiJ9.eyJhIjoxfQ.sig');
 
     const [record] = records();
     expect(record.msg).not.toContain('eyJ');
@@ -198,7 +196,7 @@ describe('PinoLoggerService — redaction', () => {
   });
 });
 
-describe('PinoLoggerService — wired through Nest\'s Logger', () => {
+describe("PinoLoggerService — wired through Nest's Logger", () => {
   afterEach(() => {
     Logger.overrideLogger(false);
   });

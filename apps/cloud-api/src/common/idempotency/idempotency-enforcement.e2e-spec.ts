@@ -31,7 +31,6 @@ import { TenancyGuard } from '../guards/tenancy.guard';
 import { IdempotencyInterceptor } from './idempotency.interceptor';
 import { IdempotencyService } from './idempotency.service';
 import { Idempotent } from './idempotency.decorator';
-import * as schema from '../../database/schema';
 import { MetricsService } from '../../modules/metrics/metrics.service';
 
 type Row = Record<string, any>;

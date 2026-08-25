@@ -1,3 +1,4 @@
+import { errorMessage } from '../../common/errors';
 import {
   BadRequestException,
   ConflictException,
@@ -1098,8 +1099,8 @@ export class KdsService {
         )
         .returning();
       claimedIds = new Set((claimed ?? []).map((r: any) => r.id));
-    } catch (err: any) {
-      this.logger.warn(`Failed to claim kds.ticket_critical crossings: ${err?.message}`);
+    } catch (err) {
+      this.logger.warn(`Failed to claim kds.ticket_critical crossings: ${errorMessage(err)}`);
       return;
     }
 
@@ -1154,9 +1155,9 @@ export class KdsService {
     };
     try {
       await this.notifications.raiseEvent(event);
-    } catch (err: any) {
+    } catch (err) {
       this.logger.warn(
-        `Failed to raise kds.ticket_critical for item ${params.itemId}: ${err?.message}`
+        `Failed to raise kds.ticket_critical for item ${params.itemId}: ${errorMessage(err)}`
       );
     }
   }
@@ -1191,9 +1192,9 @@ export class KdsService {
         title: 'Ticket više nije kritičan',
         recovered: true,
       });
-    } catch (err: any) {
+    } catch (err) {
       this.logger.warn(
-        `Failed to raise kds.ticket_critical recovery for item ${params.itemId}: ${err?.message}`
+        `Failed to raise kds.ticket_critical recovery for item ${params.itemId}: ${errorMessage(err)}`
       );
     }
   }

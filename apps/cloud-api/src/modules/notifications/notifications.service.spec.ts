@@ -244,7 +244,7 @@ describe('NotificationRuleEngineService', () => {
     expect(row.occurrenceCount).toBe(3);
   });
 
-  it('a LOST INSERT RACE keeps the existing incident\'s accumulated occurrence_count and original first_detected_at', async () => {
+  it("a LOST INSERT RACE keeps the existing incident's accumulated occurrence_count and original first_detected_at", async () => {
     // Two applyLevelDelta calls for the same product land at once (two POS
     // terminals adjusting stock). T1's SELECT finds no row because T2 has not
     // committed yet, so T1 takes the new-incident INSERT path. By the time T1
@@ -310,7 +310,9 @@ describe('NotificationRuleEngineService', () => {
       dedupKey,
       title: 'Offline',
     });
-    const [row] = store._table(schema.notificationEvents).filter((r: any) => r.dedupKey === dedupKey);
+    const [row] = store
+      ._table(schema.notificationEvents)
+      .filter((r: any) => r.dedupKey === dedupKey);
     row.occurrenceCount = 9;
     const staleFirstDetectedAt = new Date('2026-01-01T09:00:00.000Z');
     row.firstDetectedAt = staleFirstDetectedAt;

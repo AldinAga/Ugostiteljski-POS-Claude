@@ -1,3 +1,4 @@
+import { errorMessage } from '../../common/errors';
 import {
   BadRequestException,
   ConflictException,
@@ -441,9 +442,9 @@ export class PaymentService {
           closingCountMinor,
         },
       });
-    } catch (err: any) {
+    } catch (err) {
       this.logger.warn(
-        `Failed to raise cash.difference_above_limit for session ${session.id}: ${err?.message}`
+        `Failed to raise cash.difference_above_limit for session ${session.id}: ${errorMessage(err)}`
       );
     }
   }

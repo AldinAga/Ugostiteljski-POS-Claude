@@ -102,7 +102,7 @@ export class CentralPlanService {
     await this.findOrThrow(id);
     try {
       await this.db.delete(schema.plans).where(eq(schema.plans.id, id));
-    } catch (error: any) {
+    } catch (error) {
       if (this.isForeignKeyViolation(error)) {
         throw new ConflictException(
           `Plan ${id} is still assigned to one or more subscriptions and cannot be deleted. Move those tenants to another plan first.`

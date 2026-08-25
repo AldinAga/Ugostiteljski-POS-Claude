@@ -17,7 +17,7 @@
  * applied explicitly, against a throwaway controller, to prove the guard
  * chain's wiring/order/behavior directly.
  */
-import { Controller, Get, INestApplication, Post, UseGuards } from '@nestjs/common';
+import { Controller, Get, INestApplication, Post } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { APP_GUARD, Reflector } from '@nestjs/core';
 import { JwtService } from '@nestjs/jwt';

@@ -706,12 +706,9 @@ describe('Inventory — e2e tenant isolation (real app + in-memory database)', (
 
   describe('product ingredients (recipes)', () => {
     it('PUT /products/:id/ingredients on a victim catalog product → 404, victim recipe untouched', async () => {
-      const res = await httpCall(
-        app,
-        'PUT',
-        `${BASE}/products/${B_CATALOG_PRODUCT}/ingredients`,
-        { ingredients: [{ ingredientId: B_PRODUCT, quantity: 12345 }] }
-      );
+      const res = await httpCall(app, 'PUT', `${BASE}/products/${B_CATALOG_PRODUCT}/ingredients`, {
+        ingredients: [{ ingredientId: B_PRODUCT, quantity: 12345 }],
+      });
       expect(res.status).toBe(404);
       const victim = store
         ._table(schema.productIngredients)

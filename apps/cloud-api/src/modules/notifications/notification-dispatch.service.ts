@@ -246,11 +246,14 @@ export class NotificationDispatchService {
       };
     }
 
-    const [updated] = await this.db
+    // No `.returning()` here, unlike the two failure branches above: those read
+    // back `updated.error` to report what was persisted, whereas the success
+    // return is built entirely from values already in hand. Fetching the row
+    // only to discard it is a wasted round trip on the hot path.
+    await this.db
       .update(schema.notificationDeliveries)
       .set({ status: 'queued', providerMessageId: result.jobId })
-      .where(eq(schema.notificationDeliveries.id, delivery.id))
-      .returning();
+      .where(eq(schema.notificationDeliveries.id, delivery.id));
     return { employeeId, channel, status: 'queued', deliveryId: delivery.id };
   }
 }

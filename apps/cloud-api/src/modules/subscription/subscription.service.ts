@@ -1,3 +1,4 @@
+import { errorMessage } from '../../common/errors';
 import { Injectable, Inject, Logger } from '@nestjs/common';
 import * as schema from '../../database/schema';
 import { eq, and, desc, lte } from 'drizzle-orm';
@@ -168,10 +169,7 @@ export class SubscriptionService {
         .update(schema.subscriptions)
         .set({ status: 'suspended' as any, updatedAt: new Date() })
         .where(
-          and(
-            eq(schema.subscriptions.id, sub.id),
-            eq(schema.subscriptions.status, 'active' as any)
-          )
+          and(eq(schema.subscriptions.id, sub.id), eq(schema.subscriptions.status, 'active' as any))
         )
         .returning();
 
@@ -237,8 +235,10 @@ export class SubscriptionService {
     if (!this.notifications) return;
     try {
       await this.notifications.raiseEvent(event);
-    } catch (err: any) {
-      this.logger.warn(`Failed to raise ${event.eventType} for ${event.dedupKey}: ${err?.message}`);
+    } catch (err) {
+      this.logger.warn(
+        `Failed to raise ${event.eventType} for ${event.dedupKey}: ${errorMessage(err)}`
+      );
     }
   }
 }

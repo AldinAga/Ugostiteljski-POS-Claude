@@ -3,13 +3,19 @@ import { Reflector } from '@nestjs/core';
 import { ModuleGuard } from './module.guard';
 import { MODULE_KEY } from './module.decorator';
 import { SKIP_AUTH_KEY } from './jwt-auth.decorator';
+import * as schema from '../../database/schema';
 
 function makeContext(
   request: any,
   metadata: Record<string, unknown>
 ): { context: ExecutionContext; reflector: Reflector } {
   const reflector = new Reflector();
-  jest.spyOn(reflector, 'getAllAndOverride').mockImplementation((key: string) => metadata[key]);
+  // Reflector.getAllAndOverride declares its key as `unknown`; under
+  // strictFunctionTypes a `(key: string) => ...` mock is not assignable to it
+  // (contravariance), so match the real signature and narrow at the lookup.
+  jest
+    .spyOn(reflector, 'getAllAndOverride')
+    .mockImplementation((key: unknown) => metadata[key as string]);
 
   const context = {
     getHandler: () => ({}),
@@ -33,10 +39,10 @@ function makeDb(rowsByTable: { tenantModuleSettings?: any[]; locationModuleSetti
     select: () => ({
       from: (table: any) => ({
         where: async () => {
-          if (table === require('../../database/schema').tenantModuleSettings) {
+          if (table === schema.tenantModuleSettings) {
             return rowsByTable.tenantModuleSettings ?? [];
           }
-          if (table === require('../../database/schema').locationModuleSettings) {
+          if (table === schema.locationModuleSettings) {
             return rowsByTable.locationModuleSettings ?? [];
           }
           return [];

@@ -1,6 +1,7 @@
 import { PaymentService } from './payment.service';
 import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import * as schema from '../../database/schema';
+import { and as drizzleAnd, eq as drizzleEq } from 'drizzle-orm';
 
 type Row = Record<string, any>;
 
@@ -864,7 +865,6 @@ function createTransactionalStore() {
     query: {
       locations: {
         findFirst: async ({ where }: { where: (fields: any, ops: any) => any }) => {
-          const { and: drizzleAnd, eq: drizzleEq } = require('drizzle-orm');
           const cond = where(schema.locations, { and: drizzleAnd, eq: drizzleEq });
           return matching(schema.locations, cond)[0];
         },

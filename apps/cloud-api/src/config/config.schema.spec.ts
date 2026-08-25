@@ -88,7 +88,9 @@ describe('parseConfig — tenant JWT config', () => {
   });
 
   it('parses JWT_ACCESS_TTL_SECONDS as an integer number of seconds', () => {
-    expect(parseConfig(baseEnv({ JWT_ACCESS_TTL_SECONDS: '3600' })).jwt.accessTtlSeconds).toBe(3600);
+    expect(parseConfig(baseEnv({ JWT_ACCESS_TTL_SECONDS: '3600' })).jwt.accessTtlSeconds).toBe(
+      3600
+    );
   });
 
   it('rejects a non-numeric JWT_ACCESS_TTL_SECONDS instead of coercing it to NaN', () => {

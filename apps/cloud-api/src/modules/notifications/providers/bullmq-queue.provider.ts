@@ -1,3 +1,4 @@
+import { errorMessage } from '../../../common/errors';
 import { Logger, OnModuleDestroy } from '@nestjs/common';
 import { Queue } from 'bullmq';
 import IORedis, { Redis } from 'ioredis';
@@ -64,9 +65,9 @@ export class BullMqNotificationQueueProvider implements NotificationQueueProvide
         },
       });
       return { queued: true, jobId: String(bullJob.id) };
-    } catch (err: any) {
-      this.logger.error(`Failed to enqueue push notification job: ${err?.message ?? err}`);
-      return { queued: false, error: err?.message ?? 'unknown queue error' };
+    } catch (err) {
+      this.logger.error(`Failed to enqueue push notification job: ${errorMessage(err)}`);
+      return { queued: false, error: errorMessage(err) };
     }
   }
 
@@ -89,8 +90,8 @@ export class BullMqNotificationQueueProvider implements NotificationQueueProvide
     this.closed = true;
     try {
       await this.queue.close();
-    } catch (err: any) {
-      this.logger.warn(`Error closing notification queue: ${err?.message ?? err}`);
+    } catch (err) {
+      this.logger.warn(`Error closing notification queue: ${errorMessage(err)}`);
     }
     this.connection.disconnect();
   }

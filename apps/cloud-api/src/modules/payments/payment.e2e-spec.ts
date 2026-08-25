@@ -22,6 +22,7 @@ import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { APP_FILTER } from '@nestjs/core';
 import { Test } from '@nestjs/testing';
 import * as http from 'http';
+import { and as drizzleAnd, eq as drizzleEq } from 'drizzle-orm';
 import * as schema from '../../database/schema';
 import { PaymentsModule } from './payments.module';
 import { DatabaseModule, DRIZZLE_DB, DATABASE_CONNECTION } from '../../database/database.module';
@@ -323,7 +324,6 @@ function createStore() {
     query: {
       locations: {
         findFirst: async ({ where }: { where: (fields: any, ops: any) => any }) => {
-          const { and: drizzleAnd, eq: drizzleEq } = require('drizzle-orm');
           const cond = where(schema.locations, { and: drizzleAnd, eq: drizzleEq });
           return matching(schema.locations, cond)[0];
         },

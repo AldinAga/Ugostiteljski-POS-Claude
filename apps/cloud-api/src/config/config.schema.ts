@@ -193,9 +193,7 @@ export function parseConfig(env: EnvConfig): AppConfig {
       // Number(), not parseInt(): parseInt('15m') === 15 would silently accept
       // a units-suffixed value and reinterpret 15 minutes as 15 SECONDS.
       // Number('15m') is NaN, which the schema rejects loudly.
-      accessTtlSeconds: env.JWT_ACCESS_TTL_SECONDS
-        ? Number(env.JWT_ACCESS_TTL_SECONDS)
-        : undefined,
+      accessTtlSeconds: env.JWT_ACCESS_TTL_SECONDS ? Number(env.JWT_ACCESS_TTL_SECONDS) : undefined,
     },
 
     entitlement: {

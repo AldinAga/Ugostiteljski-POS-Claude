@@ -13,7 +13,7 @@
  * bootstrap, which never imports AppModule and therefore never exercises the
  * globally-registered APP_GUARD chain either way).
  */
-import { Controller, Get, INestApplication, Post } from '@nestjs/common';
+import { Controller, Get, INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { APP_GUARD, Reflector } from '@nestjs/core';
 import { JwtService } from '@nestjs/jwt';

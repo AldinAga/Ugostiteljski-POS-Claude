@@ -26,7 +26,9 @@ describe('CentralDeviceService', () => {
   describe('list', () => {
     it('paginates across all tenants and maps to Device, joining tenant + location names', async () => {
       db.select
-        .mockReturnValueOnce(chain([{ device: deviceRow, tenantName: 'Tenant One', locationName: 'Centar' }]))
+        .mockReturnValueOnce(
+          chain([{ device: deviceRow, tenantName: 'Tenant One', locationName: 'Centar' }])
+        )
         .mockReturnValueOnce(chain([{ value: 1 }]));
 
       const result = await service.list({});
@@ -60,7 +62,9 @@ describe('CentralDeviceService', () => {
       db.select
         // locationName null models the leftJoin finding nothing, which is what a
         // device with no locationId produces.
-        .mockReturnValueOnce(chain([{ device: revoked, tenantName: 'Tenant One', locationName: null }]))
+        .mockReturnValueOnce(
+          chain([{ device: revoked, tenantName: 'Tenant One', locationName: null }])
+        )
         .mockReturnValueOnce(chain([{ value: 1 }]));
 
       const result = await service.list({});
@@ -70,7 +74,9 @@ describe('CentralDeviceService', () => {
 
     it('filters by tenantId when provided', async () => {
       db.select
-        .mockReturnValueOnce(chain([{ device: deviceRow, tenantName: 'Tenant One', locationName: 'Centar' }]))
+        .mockReturnValueOnce(
+          chain([{ device: deviceRow, tenantName: 'Tenant One', locationName: 'Centar' }])
+        )
         .mockReturnValueOnce(chain([{ value: 1 }]));
 
       const result = await service.list({ tenantId: 'tenant-1' });
@@ -80,7 +86,9 @@ describe('CentralDeviceService', () => {
     it('maps a device seen within the last 3 minutes to ONLINE (heartbeat is fresh)', async () => {
       const freshlySeen = { ...deviceRow, lastSeenAt: new Date(Date.now() - 30_000) }; // 30s ago
       db.select
-        .mockReturnValueOnce(chain([{ device: freshlySeen, tenantName: 'Tenant One', locationName: 'Centar' }]))
+        .mockReturnValueOnce(
+          chain([{ device: freshlySeen, tenantName: 'Tenant One', locationName: 'Centar' }])
+        )
         .mockReturnValueOnce(chain([{ value: 1 }]));
 
       const result = await service.list({});
@@ -90,7 +98,9 @@ describe('CentralDeviceService', () => {
     it('maps an active device that has never been seen to OFFLINE', async () => {
       const neverSeen = { ...deviceRow, lastSeenAt: null };
       db.select
-        .mockReturnValueOnce(chain([{ device: neverSeen, tenantName: 'Tenant One', locationName: 'Centar' }]))
+        .mockReturnValueOnce(
+          chain([{ device: neverSeen, tenantName: 'Tenant One', locationName: 'Centar' }])
+        )
         .mockReturnValueOnce(chain([{ value: 1 }]));
 
       const result = await service.list({});
@@ -100,7 +110,9 @@ describe('CentralDeviceService', () => {
     it('maps unmapped device types (backoffice_terminal/print_agent) to OTHER', async () => {
       const other = { ...deviceRow, deviceType: 'backoffice_terminal', locationId: null };
       db.select
-        .mockReturnValueOnce(chain([{ device: other, tenantName: 'Tenant One', locationName: 'Centar' }]))
+        .mockReturnValueOnce(
+          chain([{ device: other, tenantName: 'Tenant One', locationName: 'Centar' }])
+        )
         .mockReturnValueOnce(chain([{ value: 1 }]));
 
       const result = await service.list({});
