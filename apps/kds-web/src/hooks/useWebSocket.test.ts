@@ -65,10 +65,13 @@ afterEach(() => {
 });
 
 describe('useWebSocket', () => {
-  it('connects with the auth token in the query string', () => {
+  it('connects with a bare URL — the token never touches the handshake query string', () => {
+    // Default is message mode (utils/wsAuth): the credential goes in the post-connect
+    // `auth` frame asserted below, not on a URL that proxies and browser history retain.
     renderHook(() => useWebSocket({ url: 'ws://x/ws' }));
     const ws = FakeWebSocket.instances[0]!;
-    expect(ws.url).toBe('ws://x/ws?token=test-token');
+    expect(ws.url).toBe('ws://x/ws');
+    expect(ws.url).not.toContain('token');
   });
 
   it('marks both isConnected and wsConnected on open, and calls onOpen', () => {
@@ -189,8 +192,8 @@ describe('useWebSocket', () => {
     });
 
     it('buildWsUrl keeps the token off the URL entirely in message mode', () => {
-      // The one-line flip that completes the migration once cloud-api's KdsGateway
-      // authenticates from the `auth` frame instead of the handshake query string.
+      // Message mode is now the default; `query` survives only as the rollback lever for a
+      // cloud-api older than KdsGateway's auth-frame support. See utils/wsAuth.
       expect(buildWsUrl('ws://x/ws', 'test-token', 'message')).toBe('ws://x/ws');
       expect(buildWsUrl('ws://x/ws', 'test-token', 'query')).toBe('ws://x/ws?token=test-token');
       // A token with URL-hostile characters must not corrupt the handshake URL.

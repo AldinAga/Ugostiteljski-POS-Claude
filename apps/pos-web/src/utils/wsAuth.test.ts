@@ -1,13 +1,33 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { WS_AUTH_MODE, buildAuthMessage, buildWsUrl } from './wsAuth';
+
+/** Re-imports the module with VITE_WS_AUTH_MODE stubbed, since WS_AUTH_MODE is read once at import. */
+async function loadWithEnv(value: string | undefined): Promise<{ WS_AUTH_MODE: string }> {
+  vi.resetModules();
+  if (value === undefined) vi.stubEnv('VITE_WS_AUTH_MODE', '');
+  else vi.stubEnv('VITE_WS_AUTH_MODE', value);
+  return (await import('./wsAuth')) as { WS_AUTH_MODE: string };
+}
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.resetModules();
+});
 
 describe('wsAuth', () => {
   describe('buildWsUrl', () => {
-    it('defaults to the query-param mode that cloud-api KdsGateway currently requires', () => {
-      // Changing this default without the matching KdsGateway change would break auth
-      // outright — see wsAuth.ts for the server-side work the migration still needs.
-      expect(WS_AUTH_MODE).toBe('query');
-      expect(buildWsUrl('ws://x/ws/kds', 'jwt-123')).toBe('ws://x/ws/kds?token=jwt-123');
+    it('defaults to message mode, so no build ever puts a JWT on the handshake URL', () => {
+      // KdsGateway authenticates from the `auth` frame (it parks a tokenless upgrade in
+      // `pending` until the frame arrives), so `message` is the safe default. Flipping this
+      // back to 'query' would reintroduce the credential-in-access-log leak.
+      expect(WS_AUTH_MODE).toBe('message');
+      expect(buildWsUrl('ws://x/ws/kds', 'jwt-123')).toBe('ws://x/ws/kds');
+    });
+
+    it('still supports the explicit query-mode rollback lever', () => {
+      // Kept ONLY so a front-end can talk to a cloud-api older than KdsGateway's
+      // message-mode support, which closes a tokenless upgrade 1008 on the spot.
+      expect(buildWsUrl('ws://x/ws/kds', 'jwt-123', 'query')).toBe('ws://x/ws/kds?token=jwt-123');
     });
 
     it('keeps the token OFF the URL in message mode, so proxy access logs never see it', () => {
@@ -24,6 +44,20 @@ describe('wsAuth', () => {
         'ws://x/ws/kds?token=a%2Bb%2Fc%3D'
       );
       expect(buildWsUrl('ws://x/ws/kds?v=2', 'jwt', 'query')).toBe('ws://x/ws/kds?v=2&token=jwt');
+    });
+  });
+
+  describe('WS_AUTH_MODE resolution from VITE_WS_AUTH_MODE', () => {
+    it('opts into query mode only on the exact literal "query"', async () => {
+      expect((await loadWithEnv('query')).WS_AUTH_MODE).toBe('query');
+    });
+
+    it('fails safe to message for unset, empty or misspelled values', async () => {
+      // A typo must never silently downgrade a deployment back to a leaking handshake URL.
+      expect((await loadWithEnv(undefined)).WS_AUTH_MODE).toBe('message');
+      expect((await loadWithEnv('QUERY')).WS_AUTH_MODE).toBe('message');
+      expect((await loadWithEnv('querry')).WS_AUTH_MODE).toBe('message');
+      expect((await loadWithEnv('message')).WS_AUTH_MODE).toBe('message');
     });
   });
 

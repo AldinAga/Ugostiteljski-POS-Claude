@@ -57,9 +57,9 @@ export function useOrderReadyNotifications(): void {
       }
       if (stoppedRef.current) return;
 
-      // Token handling lives in utils/wsAuth so pos-web and kds-web stay in lockstep — see
-      // that file for why the token is still on the URL by default and what cloud-api's
-      // KdsGateway must change before VITE_WS_AUTH_MODE=message can be turned on.
+      // Token handling lives in utils/wsAuth so pos-web and kds-web stay in lockstep. By
+      // default the token is NOT on the URL — it goes in the auth frame sent from onopen
+      // below. See that file for the `VITE_WS_AUTH_MODE=query` rollback lever.
       const token = localStorage.getItem('auth_token');
       const ws = new WebSocket(buildWsUrl(config.ws.url, token));
       wsRef.current = ws;
