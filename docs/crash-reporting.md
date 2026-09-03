@@ -12,20 +12,63 @@ No client is configured with a default endpoint either — see "Why disabled by
 default" for the client side of that, and "Enabling the ingest route" for the
 server side.
 
+Incidents accepted by the server are read back through central-admin-web —
+see "Reading incidents" below.
+
 ## What exists today
 
-| App               | Boundary                                 | Reporter                                       |
-| ----------------- | ---------------------------------------- | ---------------------------------------------- |
-| pos-web           | `src/components/ErrorBoundary.tsx`       | `src/utils/crashReporter.ts`                   |
-| kds-web           | `src/components/ErrorBoundary.tsx`       | `src/utils/crashReporter.ts`                   |
-| owner-mobile      | `src/components/ErrorBoundary.tsx`       | `src/utils/crashReporter.ts`                   |
-| admin-web         | `app/error.tsx` + `app/global-error.tsx` | `lib/crash-reporter.ts`, `lib/report-crash.ts` |
-| central-admin-web | `app/error.tsx` + `app/global-error.tsx` | `lib/crash-reporter.ts`, `lib/report-crash.ts` |
+Each of the five apps captures crashes two ways: a **React error boundary**
+(render/lifecycle throws only) and a **global handler** (`window.onerror` +
+`unhandledrejection` on the four web apps, RN `ErrorUtils.setGlobalHandler` on
+owner-mobile) that also catches async rejections in event handlers — a large
+share of real crashes a boundary alone never sees. Both paths funnel into the
+same reporter and are deduplicated against each other (see "Double capture and
+flood protection" below), so one crash surfacing through both never produces
+two stored reports.
+
+| App               | Boundary                                 | Global handler installed in                                                  | Reporter                                       |
+| ----------------- | ----------------------------------------- | ------------------------------------------------------------------------------ | ----------------------------------------------- |
+| pos-web           | `src/components/ErrorBoundary.tsx`       | `src/components/ErrorBoundary.tsx` (module scope)                            | `src/utils/crashReporter.ts`                   |
+| kds-web           | `src/components/ErrorBoundary.tsx`       | `src/components/ErrorBoundary.tsx` (module scope)                            | `src/utils/crashReporter.ts`                   |
+| owner-mobile      | `src/components/ErrorBoundary.tsx`       | `src/components/ErrorBoundary.tsx` (RN `ErrorUtils`, chains previous handler) | `src/utils/crashReporter.ts`                   |
+| admin-web         | `app/error.tsx` + `app/global-error.tsx` | `app/providers.tsx` (root client bundle, loads on every page)                | `lib/crash-reporter.ts`, `lib/report-crash.ts` |
+| central-admin-web | `app/error.tsx` + `app/global-error.tsx` | `components/Providers.tsx` (root client bundle, loads on every page)         | `lib/crash-reporter.ts`, `lib/report-crash.ts` |
 
 The two Next apps already had a route-segment `app/error.tsx`. What they lacked
 was `app/global-error.tsx`, the App Router's root boundary — the only thing that
 catches a throw in the root layout or its provider tree. Without it, a failure
-in `app/layout.tsx` produced a genuinely blank page.
+in `app/layout.tsx` produced a genuinely blank page. The global `window.onerror`
+handler is deliberately **not** installed from `app/error.tsx` /
+`app/global-error.tsx` either — those only load once an error has already
+rendered a boundary, which is too late for an async rejection that never
+reaches one; it is installed from the root providers component instead, which
+is part of every page's initial client bundle.
+
+owner-mobile's global handler **chains** the RN runtime's previous
+`ErrorUtils` handler (rather than replacing it) and preserves the platform's
+fatal/non-fatal distinction — reporting a crash never turns a fatal error into
+a silently-swallowed one.
+
+### Double capture and flood protection
+
+- **Double-capture suppression**: each report carries a composite `(app,
+  appVersion, fingerprint)` key. If the boundary already reported that key
+  within the last 5s, a global-handler report for the same key is dropped
+  before anything is built or sent — the boundary's report (richer: includes
+  `componentStack`) wins. The reverse is not true: a boundary report is never
+  suppressed by an earlier global report.
+- **Flood / in-flight guard**: a repeat report for the same key within 3s of
+  the last attempt, or while a send for that key is still in flight, is
+  skipped before the transport is called at all. This exists because the
+  queue's own dedupe only ever applied to reports that came back `retry` and
+  got queued — a successful (`settled`) send was never deduplicated, so a
+  runaway handler firing every tick could otherwise post continuously.
+- **Recursion protection**: a failure while building, storing, sending, or
+  logging a crash report never triggers another crash report.
+- **Duplicate-install protection**: a flag on the host object (`window` /
+  `globalThis`) — not a module-local variable — survives HMR/Fast Refresh
+  module re-evaluation, so a hot reload never attaches a second pair of
+  listeners.
 
 ## Why disabled by default
 
@@ -106,12 +149,44 @@ rides along and this route cannot become a second way to leak a session.
 | Status                            | Meaning                                              | Client behaviour                                  |
 | --------------------------------- | ---------------------------------------------------- | ------------------------------------------------- |
 | `202 Accepted`                    | stored                                               | settled, dropped from the queue                   |
-| any `4xx`                         | rejected permanently (incl. `404` = not implemented) | **settled, dropped** — no retry                   |
+| `429 Too Many Requests`           | rate limited                                         | **transient — queued and retried**, with `Retry-After` (if present) as a floor on the backoff |
+| any other `4xx`                   | rejected permanently (incl. `404` = not implemented) | **settled, dropped** — no retry                   |
 | any `5xx`, timeout, network error | transient                                            | **queued and retried** on `online` and at startup |
 
-The 4xx-is-settled rule is what makes the client safe to ship before the route
-exists: a 404 drains the queue instead of growing it without bound and hammering
-the API on every reconnect.
+The settled-4xx rule (429 excluded) is what makes the client safe to ship
+before the route exists: a 404 drains the queue instead of growing it without
+bound and hammering the API on every reconnect. 429 is deliberately carved out
+of that bucket — it means "you sent a valid request too fast," not "this
+request will never be accepted," so treating it the same as a 400/404 would
+permanently drop a report the server was always willing to store.
+
+**Retry protocol** (identical across all five reporters,
+`computeRetryDelayMs`/`parseRetryAfterMs` in each `crashReporter.ts` /
+`crash-reporter.ts`):
+
+- Base delay 30s, exponential backoff, full jitter, capped at a 30-minute
+  ceiling.
+- A server `Retry-After` header (delta-seconds or HTTP-date form, clamped to
+  the same 30-minute ceiling) is parsed and used as a **floor**: jitter is
+  added on top of it and can never shorten the delay below what the server
+  asked for. An absent or malformed header falls back to the jittered default.
+- A single scheduled drain is owned by the reporter — cancelled and
+  rescheduled, never stacked — in addition to the existing startup and
+  `online` triggers. A second `flush()` call while one is already in flight is
+  a no-op, not a queued call.
+- The drain stops at the **first retry-worthy response in a batch** (a queued
+  report count can be in the dozens after an outage) rather than firing every
+  remaining queued report — this is thundering-herd protection: the whole
+  batch backs off together instead of hammering an already-failing or
+  already-rate-limited server. "Retry-worthy" here is deliberately wider than
+  429 alone: a 429, a 5xx, and a network/timeout error all stop the batch the
+  same way, because this contract already treats all three identically (queued
+  and retried under the same backoff) — a mid-batch 5xx gets the same
+  circuit-breaker treatment as a mid-batch 429, not a tighter retry loop.
+- The offline queue's own collision check uses the same composite `(app,
+  appVersion, fingerprint)` key as the server's dedupe index — a queued v1
+  report and a newly-queued v2 report for the same fingerprint both survive,
+  rather than the older one silently blocking the newer.
 
 **Server-side notes:**
 
@@ -135,8 +210,8 @@ the API on every reconnect.
   sample (immutable after insert) and the latest-received sample (refreshed on
   every accepted report for the same key, guarded so an older report's write
   can never overwrite a newer one even if it is processed second — see
-  `apps/cloud-api/src/modules/telemetry/crash-report.service.ts`). Read routes
-  (Task 4) expose both.
+  `apps/cloud-api/src/modules/telemetry/crash-report.service.ts`). The
+  central-admin read routes (see "Reading incidents" below) expose both.
 
 ## Enabling the ingest route
 
@@ -196,6 +271,52 @@ a footnote: an unauthenticated write endpoint with a per-replica, restart-reset
 rate limit is not safely "on" just because the env var is set, unless one of
 the two conditions above is actually true for the deployment in question.
 
+## Reading incidents
+
+Accepted reports are collapsed one row per `(app, appVersion, fingerprint)`
+key (see "Server-side notes" above) in the `crash_reports` table, and read back
+through two central-admin-only routes in `apps/cloud-api/src/modules/central-admin/`:
+
+```
+GET /central/crash-reports          (list — paginated, keyset cursor, filterable by app and by last_reported_at range)
+GET /central/crash-reports/:id      (detail — both samples, first-received and latest-received, in full)
+```
+
+Both routes sit behind the same central-admin auth chain as every other
+`/central/*` route (`@SkipTenancy() @SkipAuth() @UseGuards(CentralAuthGuard)`)
+— they are not reachable without a valid central-admin session. List ordering
+is `last_reported_at DESC, id DESC` (the server receipt clock, with `id` as a
+deterministic tie-breaker); time filters apply to `last_reported_at`, not the
+client-supplied `occurredAt`, for the same "client clock is untrustworthy"
+reason given above. Response types (`CrashReportListItem`,
+`CrashReportListResponse`, `CrashReportDetail`, `CrashReportSample`) live in
+`packages/contracts/src/crash-report.ts`.
+
+central-admin-web renders these at `/dashboard/crash-reports` (list) and
+`/dashboard/crash-reports/:id` (detail) — see
+`apps/central-admin-web/app/(dashboard)/crash-reports/`. The list labels the
+shown message "poslednja primljena" (latest received), and the detail view
+labels each of the two samples by which one it is (first-received /
+immutable, vs. latest-received / refreshed) — deliberately, since this is a
+receipt-ordered view: a queued crash from yesterday can arrive and sort after
+today's live one, and the UI must not claim otherwise. Every stored string
+(message, stack, component stack, route, user agent) is rendered as plain
+text, never `dangerouslySetInnerHTML`, and `route` is never used to build a
+link — the payload is attacker-controlled end to end.
+
+Rows are not retained forever: a daily job in `cloud-worker`
+(`CrashReportPruneWorker`) hard-deletes rows whose `last_reported_at` is older
+than `CRASH_REPORT_RETENTION_DAYS` (default 90, cloud-worker's own env/config,
+independent of cloud-api's `CRASH_REPORTING_ENABLED`), batched and
+advisory-locked so at most one worker replica prunes at a time. There is no
+tombstone — a fixed incident that reappears after the retention window closed
+comes back as count 1, not as a continuation, which is consistent with the
+`(app, appVersion, fingerprint)` dedupe key already treating a same-version
+recurrence and a cross-version regression differently. See the retention
+rationale recorded on the `crash_reports` migration
+(`apps/cloud-api/src/database/migrations/0018_crash_reports.sql`) for the full
+reasoning.
+
 ## What the payload deliberately does not contain
 
 There is no `userId`, no `employeeId`, no `tenantId`, no `deviceId`, no session
@@ -235,9 +356,19 @@ adaptations: no `location`/`navigator`, plus `createDurableCrashQueue`). When
 
 ## Follow-ups not done here
 
-- `window.onerror` / `unhandledrejection` handlers. A React error boundary only
-  catches errors thrown during render, lifecycle and constructors — not an
-  async rejection in an event handler, which is a large share of real crashes.
-  The reporter is ready for it; the entry points were out of scope.
 - Source maps. Minified stacks group correctly (the fingerprint is stable) but
   are not human-readable without an uploaded map.
+
+`window.onerror` / `unhandledrejection` handlers (and the RN `ErrorUtils`
+equivalent on owner-mobile) are no longer a follow-up — see "What exists
+today" and "Double capture and flood protection" above for what shipped.
+
+One behavior worth flagging for anyone reading the retry protocol closely: the
+drain-stop rule above is deliberately wider than "stop on the first 429" — it
+stops on the first 429, 5xx, *or* network/timeout error in a batch, since this
+contract already retries all three identically. The cost of that choice is
+that a mid-batch 5xx burst delays the *rest* of that batch to the next
+scheduled drain (startup/`online`/backoff timer) instead of continuing to
+attempt them immediately — low severity, self-healing on the next trigger, and
+consistent with (not a widening of) the retry semantics already documented
+above, not a new behavior invented for this widening alone.
