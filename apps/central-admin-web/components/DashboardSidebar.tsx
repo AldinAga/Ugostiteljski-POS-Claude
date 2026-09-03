@@ -26,6 +26,7 @@ export default function DashboardSidebar() {
     // the nav says so rather than presenting it as another live platform view.
     { name: 'Obavijesti (mock)', href: '/dashboard/notifications', icon: '🔔' },
     { name: 'Podrška', href: '/dashboard/support', icon: '🎧' },
+    { name: 'Crash izvještaji', href: '/dashboard/crash-reports', icon: '💥' },
     { name: 'Audit', href: '/dashboard/audit', icon: '📜' },
     { name: 'Postavke', href: '/dashboard/settings', icon: '⚙️' },
   ];

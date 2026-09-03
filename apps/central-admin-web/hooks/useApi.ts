@@ -1,6 +1,13 @@
-import { useQuery, useMutation, useQueryClient, QueryKey } from '@tanstack/react-query';
+import {
+  useInfiniteQuery,
+  useQuery,
+  useMutation,
+  useQueryClient,
+  QueryKey,
+} from '@tanstack/react-query';
 import { centralApiClient } from '@/api/client';
-import { clampPage, clampPageSize, type PaginationParams } from '@/lib/pagination';
+import { clampPage, clampPageSize, LIST_PAGE_SIZE, type PaginationParams } from '@/lib/pagination';
+import type { CrashReportApp, CrashReportListResponse } from '@pos/contracts';
 import type {
   AuditEvent,
   Device,
@@ -161,6 +168,45 @@ export function useAudit(tenantId?: string, q?: string, params: PaginationParams
     queryKey: ['audit', 'list', tenantId ?? '', q ?? '', page, pageSize],
     queryFn: () => centralApiClient.listAudit(tenantId, q, { page, pageSize }),
     placeholderData: (previous) => previous,
+    staleTime: STALE_TIME,
+  });
+}
+
+export interface CrashReportFilters {
+  app?: CrashReportApp;
+  from?: string;
+  to?: string;
+}
+
+/**
+ * `GET /central/crash-reports` — keyset-paginated, so this is `useInfiniteQuery`
+ * (each `pageParam` is the opaque `cursor` string, not a page number). Changing a
+ * filter changes the query key, so the accumulated pages are dropped and browsing
+ * starts over from the first page — there is no client-side notion of "page 4 of
+ * the old filter" to preserve.
+ */
+export function useCrashReports(filters: CrashReportFilters = {}) {
+  return useInfiniteQuery<CrashReportListResponse>({
+    queryKey: ['crash-reports', 'list', filters.app ?? '', filters.from ?? '', filters.to ?? ''],
+    queryFn: ({ pageParam }) =>
+      centralApiClient.listCrashReports({
+        app: filters.app,
+        from: filters.from,
+        to: filters.to,
+        cursor: pageParam as string | undefined,
+        limit: LIST_PAGE_SIZE,
+      }),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (lastPage) => lastPage.pagination.next_cursor,
+    staleTime: STALE_TIME,
+  });
+}
+
+export function useCrashReport(id: string) {
+  return useQuery({
+    queryKey: ['crash-reports', 'detail', id],
+    queryFn: () => centralApiClient.getCrashReport(id),
+    enabled: !!id,
     staleTime: STALE_TIME,
   });
 }

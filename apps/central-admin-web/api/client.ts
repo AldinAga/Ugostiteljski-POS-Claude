@@ -16,6 +16,8 @@ import {
   MOCK_SUPPORT_TICKETS,
   MOCK_TENANTS,
 } from '@/lib/mock-data';
+import { mockGetCrashReport, mockListCrashReports } from '@/lib/mock-crash-reports';
+import type { CrashReportApp, CrashReportDetail, CrashReportListResponse } from '@pos/contracts';
 import type {
   AuditEvent,
   Device,
@@ -480,6 +482,47 @@ class CentralApiClient {
     return this.get<PaginatedResponse<AuditEvent>>(
       `/audit${buildListQuery(params, { tenantId, q })}`
     );
+  }
+
+  /**
+   * GET /central/crash-reports — keyset-paginated (`{ items, pagination }` from
+   * `@pos/contracts`, NOT this file's offset `PaginatedResponse<T>`). `crash_reports`
+   * is inserted into continuously by the anonymous ingest route, so offset paging
+   * would skip/repeat rows — see `packages/contracts/src/crash-report.ts` and
+   * `packages/contracts/src/pagination.ts`. Ordered `last_reported_at DESC, id DESC`
+   * server-side; `cursor` is opaque and must be passed back verbatim from a previous
+   * page's `pagination.next_cursor`.
+   */
+  async listCrashReports(
+    params: {
+      app?: CrashReportApp;
+      from?: string;
+      to?: string;
+      cursor?: string;
+      limit?: number;
+    } = {}
+  ): Promise<CrashReportListResponse> {
+    if (useMockApi()) {
+      await delay();
+      return mockListCrashReports(params);
+    }
+    const search = new URLSearchParams();
+    if (params.app) search.set('app', params.app);
+    if (params.from) search.set('from', params.from);
+    if (params.to) search.set('to', params.to);
+    if (params.cursor) search.set('cursor', params.cursor);
+    if (params.limit) search.set('limit', String(params.limit));
+    const qs = search.toString();
+    return this.get<CrashReportListResponse>(`/crash-reports${qs ? `?${qs}` : ''}`);
+  }
+
+  /** GET /central/crash-reports/:id — both samples in full. 404 for an unknown id. */
+  async getCrashReport(id: string): Promise<CrashReportDetail> {
+    if (useMockApi()) {
+      await delay();
+      return mockGetCrashReport(id);
+    }
+    return this.get<CrashReportDetail>(`/crash-reports/${id}`);
   }
 }
 
