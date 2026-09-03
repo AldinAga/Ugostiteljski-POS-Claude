@@ -114,8 +114,8 @@ export default function CrashReportsPage() {
                   <th className="p-4 font-medium">Verzija</th>
                   <th className="p-4 font-medium">Poruka (poslednja primljena)</th>
                   <th className="p-4 font-medium">Broj prijava</th>
-                  <th className="p-4 font-medium">Prvi put viđeno</th>
-                  <th className="p-4 font-medium">Poslednji put viđeno</th>
+                  <th className="p-4 font-medium">Prvi put primljeno (server)</th>
+                  <th className="p-4 font-medium">Poslednji put primljeno (server)</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-200 dark:divide-gray-700">
@@ -139,10 +139,10 @@ export default function CrashReportsPage() {
                       {r.reportCount}
                     </td>
                     <td className="p-4 text-sm text-gray-500 dark:text-gray-400 whitespace-nowrap">
-                      {formatDateTime(r.firstSeenAt)}
+                      {formatDateTime(r.firstReportedAt)}
                     </td>
                     <td className="p-4 text-sm text-gray-500 dark:text-gray-400 whitespace-nowrap">
-                      {formatDateTime(r.lastSeenAt)}
+                      {formatDateTime(r.lastReportedAt)}
                     </td>
                   </tr>
                 ))}

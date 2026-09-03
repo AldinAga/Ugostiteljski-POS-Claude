@@ -198,6 +198,31 @@ describe('buildCrashReport', () => {
     expect(report.context).toEqual({ route: '/' });
     expect(report.componentStack).toBeUndefined();
   });
+
+  // Golden checks, inlined from apps/cloud-api/src/modules/telemetry/crash-report.dto.ts —
+  // ERROR_NAME_RE and APP_VERSION_RE. An out-of-format value gets a 400 the
+  // client treats as PERMANENTLY settled (never retried), so buildCrashReport
+  // must sanitize into these formats rather than emit values that would fail
+  // server-side validation.
+  const SERVER_ERROR_NAME_RE = /^[A-Za-z0-9_. :-]{1,200}$/;
+  const SERVER_APP_VERSION_RE = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,49}$/;
+
+  it('sanitizes an out-of-format appVersion into the server-accepted shape', () => {
+    const report = buildCrashReport({
+      ...base,
+      appVersion: '1.4.0 (build 42)',
+      error: new Error('boom'),
+      url: '/',
+    });
+    expect(report.appVersion).toMatch(SERVER_APP_VERSION_RE);
+  });
+
+  it('sanitizes an out-of-format error.name into the server-accepted shape', () => {
+    const error = new Error('boom');
+    error.name = 'My<Weird>Error!!!';
+    const report = buildCrashReport({ ...base, error, url: '/' });
+    expect(report.error.name).toMatch(SERVER_ERROR_NAME_RE);
+  });
 });
 
 describe('crashFingerprint', () => {

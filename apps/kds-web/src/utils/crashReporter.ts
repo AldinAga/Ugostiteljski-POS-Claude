@@ -211,6 +211,45 @@ function cap(text: string, max: number): string {
   return text.length <= max ? text : `${text.slice(0, max)}… [truncated]`;
 }
 
+/* ─────────────────── server-format sanitization ─────────────────────────── */
+
+/**
+ * Byte-for-byte the same pattern as ERROR_NAME_RE in
+ * apps/cloud-api/src/modules/telemetry/crash-report.dto.ts. A report whose
+ * `error.name` fails this gets a 400 from the server — which, per the
+ * client/server contract, is PERMANENTLY settled and never retried. Enforcing
+ * this client-side is the only way to avoid silently losing that report.
+ */
+const SERVER_ERROR_NAME_RE = /^[A-Za-z0-9_. :-]{1,200}$/;
+/** Byte-for-byte the same pattern as APP_VERSION_RE in the same DTO. */
+const SERVER_APP_VERSION_RE = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,49}$/;
+
+/**
+ * Bounds `error.name` to what the server accepts: strip any character
+ * outside the allowed set, cap to 200 chars, fall back to `'Error'` if
+ * nothing usable survives.
+ */
+function sanitizeErrorName(name: string): string {
+  if (SERVER_ERROR_NAME_RE.test(name)) return name;
+  const stripped = name.replace(/[^A-Za-z0-9_. :-]/g, '-').slice(0, 200);
+  return SERVER_ERROR_NAME_RE.test(stripped) ? stripped : 'Error';
+}
+
+/**
+ * Bounds `appVersion` to what the server accepts: strip any character
+ * outside the allowed set, drop any leading non-alphanumeric characters (the
+ * server requires the first character to be alphanumeric), cap to 50 chars,
+ * fall back to `'unknown'` if nothing usable survives.
+ */
+function sanitizeAppVersion(version: string): string {
+  if (SERVER_APP_VERSION_RE.test(version)) return version;
+  const stripped = version
+    .replace(/[^A-Za-z0-9._+-]/g, '')
+    .replace(/^[^A-Za-z0-9]+/, '')
+    .slice(0, 50);
+  return SERVER_APP_VERSION_RE.test(stripped) ? stripped : 'unknown';
+}
+
 /* ──────────────────────────── fingerprint ──────────────────────────────── */
 
 /** FNV-1a, 32-bit. Not cryptographic — this is a grouping key, not a secret. */
@@ -273,20 +312,22 @@ export function buildCrashReport(input: BuildCrashReportInput): CrashReport {
   const route = redactRoute(input.url ?? '/');
   const message = cap(redactText(err.message ?? ''), MAX_MESSAGE_CHARS);
   const stack = err.stack ? cap(redactText(err.stack), MAX_STACK_CHARS) : undefined;
+  const errorName = sanitizeErrorName(err.name || 'Error');
+  const appVersion = sanitizeAppVersion(input.appVersion);
 
   const report: CrashReport = {
     schemaVersion: CRASH_REPORT_SCHEMA_VERSION,
     app: input.app,
-    appVersion: input.appVersion,
+    appVersion,
     occurredAt: (input.now?.() ?? new Date()).toISOString(),
-    error: { name: err.name || 'Error', message, ...(stack ? { stack } : {}) },
+    error: { name: errorName, message, ...(stack ? { stack } : {}) },
     context: {
       route,
       ...(input.userAgent ? { userAgent: cap(redactText(input.userAgent), 256) } : {}),
       ...(input.viewport ? { viewport: input.viewport } : {}),
       ...(input.online === undefined ? {} : { online: input.online }),
     },
-    fingerprint: crashFingerprint(input.app, err.name || 'Error', message, route, err.stack),
+    fingerprint: crashFingerprint(input.app, errorName, message, route, err.stack),
   };
 
   if (input.componentStack) {

@@ -39,8 +39,12 @@ export interface WorkerRegistry {
 
 /**
  * Instantiate all queues, processors, and workers for the process.
+ *
+ * Async because registering the crash-report prune schedule (below) is
+ * awaited as part of startup rather than fired-and-forgotten — see that
+ * call site for why.
  */
-export function buildWorkerRegistry(): WorkerRegistry {
+export async function buildWorkerRegistry(): Promise<WorkerRegistry> {
   // Dead letter queue for jobs that exhausted retries
   const deadLetterQueue = getDeadLetterQueue();
 
@@ -131,19 +135,30 @@ export function buildWorkerRegistry(): WorkerRegistry {
   // and no change to how queues/workers are constructed was introduced for
   // this job — it follows the exact registration shape EntitlementRefreshWorker
   // and AnalyticsWorker already use.
+  //
+  // AWAITED, not fire-and-forget: this schedule is the ONLY bound on
+  // crash_reports, a table fed by an anonymous, unauthenticated endpoint
+  // (see the retention job's own module doc). A `.catch(logger.error)` that
+  // let startup continue regardless would mean a Redis hiccup at exactly
+  // this moment silently disables retention until the next full deploy, with
+  // nothing louder than a log line to notice it by. Letting the rejection
+  // propagate instead fails this function, which fails `main()` in
+  // src/index.ts, which crash-loops the process — loud, and something an
+  // operator/orchestrator actually notices.
   const pruneJobData: JobData<CrashReportPrunePayload> = {
     type: JOB_TYPES.CRASH_REPORT_PRUNE,
     payload: {},
     metadata: createJobMetadata(),
   };
-  crashReportPruneQueue
-    .add(JOB_TYPES.CRASH_REPORT_PRUNE, pruneJobData, {
+  try {
+    await crashReportPruneQueue.add(JOB_TYPES.CRASH_REPORT_PRUNE, pruneJobData, {
       repeat: { pattern: '0 3 * * *' }, // daily at 03:00 server time
       jobId: 'crash-report-prune-daily',
-    })
-    .catch((error: unknown) => {
-      logger.error({ error }, 'Failed to register the daily crash_reports prune schedule');
     });
+  } catch (error) {
+    logger.error({ error }, 'Failed to register the daily crash_reports prune schedule');
+    throw error;
+  }
 
   return { queues, workers, byName, deadLetterQueue };
 }

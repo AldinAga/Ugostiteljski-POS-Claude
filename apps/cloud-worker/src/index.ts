@@ -22,7 +22,7 @@ async function main(): Promise<void> {
   await connectRedis();
 
   // Build queues + workers
-  const registry = buildWorkerRegistry();
+  const registry = await buildWorkerRegistry();
   logger.info(
     {
       workers: registry.workers.length,

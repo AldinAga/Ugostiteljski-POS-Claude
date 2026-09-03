@@ -91,7 +91,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS "crash_reports_dedupe_idx" ON "crash_reports" 
 -- Default list ordering for the read routes (PLAN.md B4/R3): receipt clock,
 -- with `id` as a deterministic tie-breaker so keyset pagination stays stable
 -- while rows are being inserted concurrently.
-CREATE INDEX IF NOT EXISTS "crash_reports_list_idx" ON "crash_reports" USING btree ("last_reported_at" DESC NULLS LAST,"id" DESC NULLS LAST);--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "crash_reports_list_idx" ON "crash_reports" USING btree ("last_reported_at" DESC,"id" DESC);--> statement-breakpoint
 -- Separate leading-column index for the retention job's pruning scan
 -- (PLAN.md B3): batched `WHERE last_reported_at < :cutoff` deletes, 1000 rows
 -- at a time. Kept distinct from crash_reports_list_idx (whose leading column

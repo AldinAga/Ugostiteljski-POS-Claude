@@ -3,6 +3,7 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
 import { ApiError } from '@/lib/api-error';
+import { formatDateTime } from '@/lib/format';
 import type { CrashReportListItem, CrashReportListResponse } from '@pos/contracts';
 
 /**
@@ -74,6 +75,35 @@ describe('CrashReportsPage', () => {
     expect(await screen.findByText('Boom on checkout')).toBeInTheDocument();
     expect(screen.getByText('Poruka (poslednja primljena)')).toBeInTheDocument();
     expect(screen.queryByText(/poslednja nastala/i)).not.toBeInTheDocument();
+  });
+
+  it('shows the server receipt clock (firstReportedAt/lastReportedAt), not the client clock, in the "seen" columns', async () => {
+    // The list is ordered and filtered by last_reported_at (server receipt
+    // clock) — the seen/received columns must show that same clock, or an
+    // operator sees dates that don't explain the sort/filter behaviour
+    // (final-review finding: list-ordering-clock mismatch).
+    mockListCrashReports.mockResolvedValue(
+      page([
+        item({
+          id: 'crash_1',
+          message: 'Clock mismatch regression',
+          firstSeenAt: '2026-01-01T12:00:00Z',
+          lastSeenAt: '2026-01-02T12:00:00Z',
+          firstReportedAt: '2026-08-01T12:00:01Z',
+          lastReportedAt: '2026-08-02T12:00:01Z',
+        }),
+      ])
+    );
+    renderPage();
+
+    await screen.findByText('Clock mismatch regression');
+
+    expect(screen.getByText('Prvi put primljeno (server)')).toBeInTheDocument();
+    expect(screen.getByText('Poslednji put primljeno (server)')).toBeInTheDocument();
+    expect(screen.getByText(formatDateTime('2026-08-01T12:00:01Z'))).toBeInTheDocument();
+    expect(screen.getByText(formatDateTime('2026-08-02T12:00:01Z'))).toBeInTheDocument();
+    expect(screen.queryByText(formatDateTime('2026-01-01T12:00:00Z'))).not.toBeInTheDocument();
+    expect(screen.queryByText(formatDateTime('2026-01-02T12:00:00Z'))).not.toBeInTheDocument();
   });
 
   it('shows a genuine empty result as an empty table, not an error', async () => {
