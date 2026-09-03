@@ -127,6 +127,13 @@
       "when": 1787550000000,
       "tag": "0017_kds_sla_alert_marker",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1787650000000,
+      "tag": "0018_crash_reports",
+      "breakpoints": true
     }
   ]
 }

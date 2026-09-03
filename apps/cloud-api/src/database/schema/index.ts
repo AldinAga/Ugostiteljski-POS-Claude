@@ -2677,6 +2677,105 @@ export type NewNotificationPreference = typeof notificationPreferences.$inferIns
 export type PushToken = typeof pushTokens.$inferSelect;
 export type NewPushToken = typeof pushTokens.$inferInsert;
 
+// ----------------------------------------------------------------------------
+// Client crash reporting (docs/crash-reporting.md). One row per incident,
+// upserted by the (unauthenticated, disabled-by-default) ingest route on the
+// dedupe key below.
+//
+// Dedupe key is (app, appVersion, fingerprint) — NOT (app, fingerprint).
+// Without appVersion, a crash fixed in one release and reintroduced in a
+// later one would look like one continuous incident instead of a fresh
+// regression. See PLAN.md B0/R2 and the migration comment in
+// 0018_crash_reports.sql.
+//
+// Two samples, not one mutable slot: `first*` is written on insert and never
+// updated; `last*` is refreshed on every accepted report for the same key
+// (guarded so an older report can never clobber a newer one — see the
+// ingest route, a later task). errorName/errorMessage live on both samples
+// because the fingerprint normalizes digit runs, so one incident can
+// legitimately carry different messages across occurrences.
+//
+// `first_seen_at`/`last_seen_at` mirror the client's (untrusted) occurredAt
+// clock and are informational only. `first_reported_at`/`last_reported_at`
+// are the server's receipt clock and are authoritative for ordering
+// (crash_reports_list_idx: last_reported_at DESC, id DESC) and retention
+// (crash_reports_last_reported_at_idx) — a queued crash from yesterday can
+// be *received* after today's live one, so receipt order and occurrence
+// order are not the same thing.
+//
+// report_count counts *stored* reports, not raw occurrences: the client
+// already collapses repeated queued crashes with the same composite key
+// before sending.
+//
+// No tenantId column: the payload deliberately carries none. Do not add one
+// "for consistency" — it would always be null.
+export const crashReportAppEnum = pgEnum('crash_report_app', [
+  'pos-web',
+  'kds-web',
+  'admin-web',
+  'central-admin-web',
+  'owner-mobile',
+]);
+
+export const crashReports = pgTable(
+  'crash_reports',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    app: crashReportAppEnum('app').notNull(),
+    appVersion: varchar('app_version', { length: 50 }).notNull(),
+    fingerprint: varchar('fingerprint', { length: 8 }).notNull(),
+    reportCount: integer('report_count').notNull().default(1),
+
+    // First-received sample — immutable after insert.
+    firstErrorName: varchar('first_error_name', { length: 200 }).notNull(),
+    firstErrorMessage: text('first_error_message').notNull(),
+    firstStack: text('first_stack'),
+    firstComponentStack: text('first_component_stack'),
+    firstRoute: varchar('first_route', { length: 500 }).notNull(),
+    firstUserAgent: varchar('first_user_agent', { length: 256 }),
+    firstViewport: jsonb('first_viewport'),
+    firstOnline: boolean('first_online'),
+    firstOccurredAt: timestamp('first_occurred_at', { withTimezone: true }).notNull(),
+
+    // Latest-received sample — refreshed on conflict.
+    lastErrorName: varchar('last_error_name', { length: 200 }).notNull(),
+    lastErrorMessage: text('last_error_message').notNull(),
+    lastStack: text('last_stack'),
+    lastComponentStack: text('last_component_stack'),
+    lastRoute: varchar('last_route', { length: 500 }).notNull(),
+    lastUserAgent: varchar('last_user_agent', { length: 256 }),
+    lastViewport: jsonb('last_viewport'),
+    lastOnline: boolean('last_online'),
+    lastOccurredAt: timestamp('last_occurred_at', { withTimezone: true }).notNull(),
+
+    // Client clock (untrusted, informational only).
+    firstSeenAt: timestamp('first_seen_at', { withTimezone: true }).notNull(),
+    lastSeenAt: timestamp('last_seen_at', { withTimezone: true }).notNull(),
+    // Server receipt clock (authoritative for ordering and retention).
+    firstReportedAt: timestamp('first_reported_at', { withTimezone: true }).notNull().defaultNow(),
+    lastReportedAt: timestamp('last_reported_at', { withTimezone: true }).notNull().defaultNow(),
+
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    // The B0 dedupe key — the ingest route's ON CONFLICT target.
+    dedupeIdx: uniqueIndex('crash_reports_dedupe_idx').on(
+      table.app,
+      table.appVersion,
+      table.fingerprint
+    ),
+    // Default read-route ordering: receipt clock, `id` as a deterministic
+    // tie-breaker for stable keyset pagination against concurrent inserts.
+    listIdx: index('crash_reports_list_idx').on(table.lastReportedAt.desc(), table.id.desc()),
+    // Separate leading-column index for the retention job's batched
+    // `WHERE last_reported_at < :cutoff` pruning scan.
+    lastReportedAtIdx: index('crash_reports_last_reported_at_idx').on(table.lastReportedAt),
+  })
+);
+
+export type CrashReport = typeof crashReports.$inferSelect;
+export type NewCrashReport = typeof crashReports.$inferInsert;
+
 export const schema = {
   tenants,
   legalEntities,
@@ -2831,6 +2930,8 @@ export const schema = {
   notificationDeliveryRelations,
   notificationPreferenceRelations,
   pushTokenRelations,
+  crashReportAppEnum,
+  crashReports,
 };
 
 export type Schema = typeof schema;
