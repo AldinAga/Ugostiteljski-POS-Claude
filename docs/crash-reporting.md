@@ -2,12 +2,15 @@
 
 ## Status
 
-The **client half is implemented and disabled by default.** The **server half does
-not exist.** This document is the contract cloud-api must implement to turn it on.
+The **client half is implemented and disabled by default.** The **server half
+is implemented** (`POST /api/v1/telemetry/crash`,
+`apps/cloud-api/src/modules/telemetry/`) **and is also disabled by default** —
+see "Enabling the ingest route" below for what turning it on actually
+requires. This document is the contract cloud-api implements.
 
-Verified at time of writing: no controller under `apps/cloud-api/src/modules/`
-handles a crash-ingest route. Nothing in this repo claims otherwise, and no
-client is configured with a default endpoint — see "Why disabled by default".
+No client is configured with a default endpoint either — see "Why disabled by
+default" for the client side of that, and "Enabling the ingest route" for the
+server side.
 
 ## What exists today
 
@@ -53,14 +56,26 @@ rides along and this route cannot become a second way to leak a session.
 
 **Because it is unauthenticated it must be:**
 
-- **rate limited per IP**, aggressively. A few reports per minute is plenty;
-  this is a device-level signal, not a metrics firehose.
-- **body-size capped** (16 KB is generous — the client caps its own stack at
-  4 KB and its queue at 20 entries).
+- **rate limited per IP**, aggressively — two stacked fixed-window throttlers,
+  `short` (120 requests/60s) and `long` (300 requests/1h), on top of the
+  existing global limiter (`app.module.ts`, 100 requests/60s per IP). See
+  `apps/cloud-api/src/modules/telemetry/crash-throttle.guard.ts` for the full
+  reasoning and how the three interact.
+- **body-size capped at 64 KB**, pre-parse — mounted as its own body parser
+  ahead of Nest's default for this one path (see
+  `apps/cloud-api/src/common/middleware/crash-ingest-body-limit.middleware.ts`
+  and its mount point in `main.ts`). 64 KB, not 16 KB: this product's UI
+  language is Serbian, and Cyrillic/Latin-extended text costs 2 bytes/char in
+  UTF-8 — 16 KB would 413 legitimate payloads once the field caps below
+  (~7.3k characters) and JSON overhead are counted.
 - **treated as untrusted input.** Every string in the payload originates on a
   device the operator controls. Do not interpolate it into anything, and run it
   through `apps/cloud-api/src/common/logging/redaction.ts` before logging it —
-  the client redacts, but the server must not trust that it did.
+  the client redacts, but the server must not trust that it did. `context.route`
+  is additionally re-templated server-side
+  (`apps/cloud-api/src/modules/telemetry/route-template.ts`, ported from the
+  client's own templating) — the client's claim that it already templated the
+  route is not trusted either.
 
 **Request body** (`schemaVersion: 1`):
 
@@ -101,12 +116,85 @@ the API on every reconnect.
 **Server-side notes:**
 
 - `occurredAt` is the **client's** clock, and a POS tablet's clock is not
-  trustworthy. Record a server receipt timestamp too and prefer it for ordering.
-- `fingerprint` is the dedupe key. Collapse repeats into one incident with a
+  trustworthy. The server records its own receipt timestamps
+  (`first_reported_at`/`last_reported_at`) and those, not `occurredAt`, are
+  authoritative for ordering and retention.
+- **The dedupe key is `(app, appVersion, fingerprint)`, not `fingerprint`
+  alone** — a deliberate divergence from what this contract originally
+  implied. Without `appVersion`, an incident fixed in one release and
+  reintroduced in a later one would look like one continuous incident instead
+  of a fresh regression, and the row's `first_seen_at` would falsely claim it
+  never stopped. Collapse repeats of the SAME key into one incident row with a
   count and first/last-seen; a crash loop on one till otherwise looks like an
   outage.
 - Expect `occurredAt` well in the past — queued reports arrive when the café's
-  uplink returns, sometimes hours later.
+  uplink returns, sometimes hours later. `occurredAt` is validated server-side
+  with a bounded skew (up to ~400 days in the past, a few minutes into the
+  future) rather than accepted unconditionally.
+- Each row keeps **two samples**, not one mutable slot: the first-received
+  sample (immutable after insert) and the latest-received sample (refreshed on
+  every accepted report for the same key, guarded so an older report's write
+  can never overwrite a newer one even if it is processed second — see
+  `apps/cloud-api/src/modules/telemetry/crash-report.service.ts`). Read routes
+  (Task 4) expose both.
+
+## Enabling the ingest route
+
+The route exists and is fully wired up, but **stays disabled — 404 on every
+request — until `CRASH_REPORTING_ENABLED=true` is set** (cloud-api config:
+`crashReporting.enabled`, `apps/cloud-api/src/config/config.schema.ts`; see
+`.env.example` for the exact variable). 404 rather than 503 is deliberate: it
+is indistinguishable, from the client's point of view, from the route
+genuinely not existing, which is the exact safe behaviour documented in the
+"Responses" table above — a 503 would instead tell the client this is
+transient and worth retrying forever, which is wrong for "this deployment has
+chosen not to turn this on."
+
+Do not set `CRASH_REPORTING_ENABLED=true` until **both** of these hold — this
+is not a formality, it is the actual condition that keeps the rate limiter
+above meaningful, per the plan's rate-limiting design (PLAN.md R4 point 2):
+
+1. **`req.ip` is the real client IP for this deployment.** No trusted-proxy
+   configuration exists anywhere in this repo today (no `app.set('trust
+proxy', ...)`, no custom `getTracker`). Behind the documented reverse
+   proxy, `req.ip` may resolve to the proxy's own address, which collapses
+   every client behind it into one rate-limit bucket — the crash route would
+   then throttle itself after a handful of tills report in the same minute.
+   Either deploy with direct ingress (no proxy in front of cloud-api), or add
+   an explicit, trustworthy trusted-hop configuration before enabling this.
+2. **The deployment-wide rate limit is actually enforced.** Both this route's
+   own throttler (`crash-throttle.guard.ts`) and the app-wide default
+   throttler (`app.module.ts`) use `@nestjs/throttler`'s default storage,
+   which is **process-local** (an in-memory `Map`/store per process — no
+   `storage:` option is configured anywhere in this repo). This means:
+   - With N replicas, the real ceiling is **N × the stated limits** — 120/60s
+     and 300/1h become N × those numbers in aggregate, because each replica
+     counts independently.
+   - **Every restart resets both windows to zero** — a rolling deploy is
+     functionally equivalent to the rate limiter never having run.
+   - Because any accepted request with a fresh `(app, appVersion,
+fingerprint)` mints a new row, this is a storage-exhaustion path for the
+     `crash_reports` table, not just a rate-limit accounting nuance.
+
+   One of the following must hold before enabling the route:
+   - **Recommended: the reverse proxy enforces the deployment-wide burst and
+     sustained limits itself**, with a trustworthy client-IP configuration
+     (satisfying precondition 1 above at the same time). This is the only
+     option that scales correctly with replica count without further backend
+     work.
+   - Or: cloud-api runs **single-replica**, with a stated, accepted capacity
+     assumption (~120 requests/60s and ~300 requests/hour per client IP,
+     reset on every restart/deploy).
+
+   A shared/distributed throttler store (e.g. Redis-backed) would also
+   satisfy this, but is explicitly out of scope for this implementation (see
+   PLAN.md section F) — do not add one to work around this precondition
+   without revisiting that scope decision first.
+
+This is a genuine, load-bearing limitation of the current implementation, not
+a footnote: an unauthenticated write endpoint with a per-replica, restart-reset
+rate limit is not safely "on" just because the env var is set, unless one of
+the two conditions above is actually true for the deployment in question.
 
 ## What the payload deliberately does not contain
 

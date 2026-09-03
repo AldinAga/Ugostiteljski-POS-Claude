@@ -13,6 +13,7 @@ import type { Request, Response, NextFunction } from 'express';
 import { AppModule } from './app.module';
 import { ConfigService } from '@nestjs/config';
 import { createNestLogger } from './common/logging';
+import { crashIngestBodyLimit } from './common/middleware/crash-ingest-body-limit.middleware';
 
 async function bootstrap() {
   const logger = new Logger('Bootstrap');
@@ -151,6 +152,16 @@ async function bootstrap() {
   app.enableCors({
     origin: corsOrigins,
     credentials: true,
+    // 'Retry-After' is exposed for POST /api/v1/telemetry/crash: that route
+    // is called with `credentials: 'omit'` (docs/crash-reporting.md) from a
+    // different origin, and the browser hides every response header from
+    // `fetch()` unless it is explicitly exposed — without this, a 429's
+    // Retry-After (set by CrashThrottleGuard, see
+    // modules/telemetry/crash-throttle.guard.ts) is unreadable and the
+    // client's 429-is-transient retry handling has nothing to honour.
+    // Global rather than route-scoped because Nest's CORS is app-wide; safe
+    // to expose everywhere since it is a standard, non-sensitive header.
+    exposedHeaders: ['Retry-After'],
   });
   if (appEnv === 'production' && corsOrigins.length === 0) {
     logger.warn(
@@ -195,6 +206,20 @@ async function bootstrap() {
   // connections — e.g. BullMqNotificationQueueProvider's ioredis client —
   // are never closed and leak on every restart.
   app.enableShutdownHooks();
+
+  // ─── Crash-ingest pre-parse body limit ───────────────────────────────────
+  // Mounted directly on the Express instance via app.use(path, fn), which
+  // registers synchronously, right here — strictly BEFORE Nest's own default
+  // body parser, which is not registered until app.init() runs inside
+  // app.listen() below. See
+  // common/middleware/crash-ingest-body-limit.middleware.ts's header comment
+  // for the full reasoning (this is PLAN.md B2/R2's "mount a dedicated body
+  // parser ahead of Nest's for this one path" requirement). The literal path
+  // duplicates 'api/v1' (the global prefix set above) because app.use()
+  // matches the real wire path, not Nest's route-registration prefix.
+  // Does NOT touch the signed-webhook route's rawBody handling — this only
+  // intercepts one specific path.
+  app.use('/api/v1/telemetry/crash', crashIngestBodyLimit());
 
   const port = configService.get('port') || 3000;
   await app.listen(port);

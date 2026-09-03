@@ -129,6 +129,20 @@ export const configSchema = z.object({
       toleranceSeconds: z.number().int().positive().default(300),
     })
     .optional(),
+
+  // Client crash reporting (docs/crash-reporting.md, POST /api/v1/telemetry/crash).
+  // Disabled by default — PLAN.md B2/C3: the route is unauthenticated and its
+  // per-IP rate limiter (see modules/telemetry/crash-throttle.guard.ts) is
+  // process-local storage, so it must not go live until the deployment
+  // either runs cloud-api single-replica with a stated capacity assumption
+  // or has a reverse proxy enforcing the deployment-wide limit with a
+  // trustworthy client-IP configuration (see docs/crash-reporting.md, "Enable
+  // preconditions"). CrashReportingEnabledGuard reads this and returns 404
+  // (not 503) while disabled, matching the contract's documented "404 = not
+  // implemented" client behaviour (settled, dropped, no retry storm).
+  crashReporting: z.object({
+    enabled: z.boolean().default(false),
+  }),
 });
 
 export type AppConfig = z.infer<typeof configSchema>;
@@ -158,6 +172,7 @@ export interface EnvConfig {
   FCM_SERVER_KEY?: string;
   SUBSCRIPTION_WEBHOOK_SECRET?: string;
   SUBSCRIPTION_WEBHOOK_TOLERANCE_SECONDS?: string;
+  CRASH_REPORTING_ENABLED?: string;
 }
 
 export function parseConfig(env: EnvConfig): AppConfig {
@@ -236,5 +251,11 @@ export function parseConfig(env: EnvConfig): AppConfig {
             : undefined,
         }
       : undefined,
+
+    // Explicit opt-in only — see the schema comment above. Any value other
+    // than the literal string 'true' (unset included) leaves the route 404ing.
+    crashReporting: {
+      enabled: env.CRASH_REPORTING_ENABLED === 'true',
+    },
   });
 }

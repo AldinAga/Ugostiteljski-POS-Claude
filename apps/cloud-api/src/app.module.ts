@@ -20,6 +20,7 @@ import { NotificationsModule } from './modules/notifications/notifications.modul
 import { OwnerModule } from './modules/owner/owner.module';
 import { DevicesModule } from './modules/devices/devices.module';
 import { SyncModule } from './modules/sync/sync.module';
+import { TelemetryModule } from './modules/telemetry/telemetry.module';
 import { CentralAuthModule } from './modules/central-auth/central-auth.module';
 import { CentralAdminModule } from './modules/central-admin/central-admin.module';
 import { CorrelationIdMiddleware } from './common/middleware/correlation-id.middleware';
@@ -81,6 +82,11 @@ import { MetricsMiddleware } from './modules/metrics/metrics.middleware';
     OwnerModule,
     DevicesModule,
     SyncModule,
+    // Client crash-report ingest (docs/crash-reporting.md). Always
+    // registered — CrashReportingEnabledGuard, not module wiring, is what
+    // keeps POST /api/v1/telemetry/crash disabled by default (404) until
+    // CRASH_REPORTING_ENABLED=true. See telemetry.module.ts.
+    TelemetryModule,
     IdempotencyModule,
     CentralAuthModule,
     CentralAdminModule,
