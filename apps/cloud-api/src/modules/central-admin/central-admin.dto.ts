@@ -1,4 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { CRASH_REPORT_APPS } from '@pos/contracts';
 import { Type } from 'class-transformer';
 import {
   ArrayUnique,
@@ -6,6 +7,7 @@ import {
   IsBoolean,
   IsIn,
   IsInt,
+  IsISO8601,
   IsNotEmpty,
   IsOptional,
   IsString,
@@ -118,6 +120,47 @@ export class ListCentralAuditDto extends CentralPaginationQueryDto {
   @IsOptional()
   @IsString()
   q?: string;
+}
+
+/**
+ * `?app=&from=&to=&cursor=&limit=` for `GET /central/crash-reports`. Unlike
+ * every other `/central/*` list route, this one is keyset- not offset-paged
+ * (PLAN.md R4 point 5 — `crash_reports` is inserted into continuously, so
+ * offset paging would skip and repeat incidents), so it deliberately does
+ * NOT extend `CentralPaginationQueryDto`.
+ */
+export class ListCrashReportsDto {
+  @ApiPropertyOptional({ enum: CRASH_REPORT_APPS, description: 'Restrict to one client app' })
+  @IsOptional()
+  @IsIn(CRASH_REPORT_APPS as unknown as string[])
+  app?: (typeof CRASH_REPORT_APPS)[number];
+
+  @ApiPropertyOptional({
+    description: 'Inclusive lower bound on last_reported_at (server receipt clock), ISO 8601',
+  })
+  @IsOptional()
+  @IsISO8601({ strict: true })
+  from?: string;
+
+  @ApiPropertyOptional({
+    description: 'Inclusive upper bound on last_reported_at (server receipt clock), ISO 8601',
+  })
+  @IsOptional()
+  @IsISO8601({ strict: true })
+  to?: string;
+
+  @ApiPropertyOptional({ description: "Opaque keyset cursor from a previous page's next_cursor" })
+  @IsOptional()
+  @IsString()
+  cursor?: string;
+
+  @ApiPropertyOptional({ description: 'Rows per page', default: 20, minimum: 1, maximum: 100 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(100)
+  limit?: number;
 }
 
 export class UpdateTenantStatusDto {

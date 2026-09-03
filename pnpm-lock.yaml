@@ -266,6 +266,9 @@ importers:
       '@opentelemetry/semantic-conventions':
         specifier: ^1.43.0
         version: 1.43.0
+      '@pos/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
       '@pos/entitlement-contracts':
         specifier: workspace:*
         version: link:../../packages/entitlement-contracts

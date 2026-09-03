@@ -56,6 +56,10 @@ const EXPECTED_RUNTIME_EXPORTS = [
   'encodeCursor',
   'decodeCursor',
   'validatePaginationParams',
+  // crash-report
+  'CRASH_REPORT_APPS',
+  'encodeCrashReportCursor',
+  'decodeCrashReportCursor',
 ].sort();
 
 describe('the @pos/contracts public surface', () => {

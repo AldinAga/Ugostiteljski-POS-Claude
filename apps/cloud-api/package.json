@@ -41,6 +41,7 @@
     "@opentelemetry/resources": "^2.10.0",
     "@opentelemetry/sdk-node": "^0.221.0",
     "@opentelemetry/semantic-conventions": "^1.43.0",
+    "@pos/contracts": "workspace:*",
     "@pos/entitlement-contracts": "workspace:*",
     "@pos/module-registry": "workspace:*",
     "argon2": "^0.45.1",

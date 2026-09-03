@@ -21,12 +21,15 @@ import { CentralLocationController } from './central-location.controller';
 import { CentralLocationService } from './central-location.service';
 import { CentralAuditController } from './central-audit.controller';
 import { CentralAuditService } from './central-audit.service';
+import { CentralCrashReportController } from './central-crash-report.controller';
+import { CentralCrashReportService } from './central-crash-report.service';
 
 /**
  * Registers all real CRUD resources for the Central Subscription Platform admin
  * surface (Phase 7): `/central/tenants`, `/central/plans`, `/central/subscriptions`,
  * `/central/modules`, `/central/entitlements`, `/central/devices`,
- * `/central/locations`, `/central/audit`, `/central/health/summary`. All controllers are guarded by CentralAuthGuard
+ * `/central/locations`, `/central/audit`, `/central/health/summary`,
+ * `/central/crash-reports`. All controllers are guarded by CentralAuthGuard
  * (imported from CentralAuthModule) and bypass the tenant-scoped global guard chain
  * via @SkipTenancy()+@SkipAuth(), matching the pattern established by
  * CentralAuthController.
@@ -48,6 +51,7 @@ import { CentralAuditService } from './central-audit.service';
     CentralEntitlementKeyController,
     CentralLocationController,
     CentralAuditController,
+    CentralCrashReportController,
   ],
   providers: [
     CentralTenantService,
@@ -60,6 +64,7 @@ import { CentralAuditService } from './central-audit.service';
     CentralEntitlementKeyService,
     CentralLocationService,
     CentralAuditService,
+    CentralCrashReportService,
   ],
   exports: [
     CentralTenantService,
@@ -72,6 +77,7 @@ import { CentralAuditService } from './central-audit.service';
     CentralEntitlementKeyService,
     CentralLocationService,
     CentralAuditService,
+    CentralCrashReportService,
   ],
 })
 export class CentralAdminModule {}
