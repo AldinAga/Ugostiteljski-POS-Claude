@@ -672,7 +672,7 @@ describe('createCrashReporter — double capture & flood guards', () => {
     expect(sent).toEqual(['global then boundary', 'global then boundary']);
   });
 
-  it('does not send a repeat report for the same key while the flood cooldown is active', async () => {
+  it('does not send a repeat GLOBAL report for the same key while the flood cooldown is active', async () => {
     const sent: string[] = [];
     const reporter = createCrashReporter({
       app: 'pos-web',
@@ -686,13 +686,42 @@ describe('createCrashReporter — double capture & flood guards', () => {
     const error = new Error('flood');
     error.stack = 'Error: flood\n    at Till (Till.tsx:1:1)';
 
-    await reporter.report(error);
-    await reporter.report(error); // still within the cooldown — must not send again
+    await reporter.report(error, undefined, { source: 'global' });
+    // still within the cooldown — must not send again
+    await reporter.report(error, undefined, { source: 'global' });
     expect(sent).toHaveLength(1);
 
     vi.advanceTimersByTime(5_000); // past both guard windows
-    await reporter.report(error);
+    await reporter.report(error, undefined, { source: 'global' });
     expect(sent).toHaveLength(2);
+  });
+
+  // Reviewer finding (fix-round 1): the flood cooldown must never cause a
+  // boundary-sourced report to be silently dropped just because a global
+  // report for the SAME key was sent moments earlier — PLAN.md R4 point 7
+  // says the boundary is authoritative, and losing its componentStack in
+  // favour of an already-sent global report would invert that.
+  it('does not drop a boundary report that arrives within the flood cooldown of an already-sent global report for the same key', async () => {
+    const sentReports: CrashReport[] = [];
+    const reporter = createCrashReporter({
+      app: 'pos-web',
+      appVersion: '1',
+      storage: memoryStorage(),
+      transport: async (r) => {
+        sentReports.push(r);
+        return { outcome: 'settled' };
+      },
+    });
+    const error = new Error('boundary must win');
+    error.stack = 'Error: boundary must win\n    at Till (Till.tsx:1:1)';
+
+    await reporter.report(error, undefined, { source: 'global' });
+    // Still well within SEND_COOLDOWN_MS (3s) — the boundary report must
+    // still be sent, not swallowed by the flood guard.
+    await reporter.report(error, 'component stack from boundary', { source: 'boundary' });
+
+    expect(sentReports).toHaveLength(2);
+    expect(sentReports[1]?.componentStack).toBe('component stack from boundary');
   });
 });
 

@@ -645,11 +645,24 @@ export function createCrashReporter(options: CrashReporterOptions): CrashReporte
           }
         }
 
-        // Flood guard: skip a repeat send of the SAME key while one is still
-        // in flight, or shortly after the last attempt settled either way.
+        // Flood guard: skip a repeat send of the SAME key shortly after the
+        // last attempt settled. The cooldown is deliberately checked only for
+        // `source === 'global'` — a boundary report must never be silently
+        // dropped in favour of an already-sent global one for the same key
+        // (that would invert PLAN.md R4 point 7: the boundary is
+        // authoritative). The double-capture window above already governs
+        // cross-source suppression in the boundary-first direction; this
+        // cooldown's job is only to stop a runaway handler re-posting the
+        // SAME source repeatedly.
         if (inFlightSendKeys.has(key)) return;
         const lastAttempt = lastSendAttemptAt.get(key);
-        if (lastAttempt !== undefined && nowMs - lastAttempt < SEND_COOLDOWN_MS) return;
+        if (
+          source === 'global' &&
+          lastAttempt !== undefined &&
+          nowMs - lastAttempt < SEND_COOLDOWN_MS
+        ) {
+          return;
+        }
 
         if (!enabled) return;
 
