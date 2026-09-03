@@ -53,16 +53,30 @@ a silently-swallowed one.
 
 - **Double-capture suppression**: each report carries a composite `(app,
   appVersion, fingerprint)` key. If the boundary already reported that key
-  within the last 5s, a global-handler report for the same key is dropped
-  before anything is built or sent — the boundary's report (richer: includes
-  `componentStack`) wins. The reverse is not true: a boundary report is never
-  suppressed by an earlier global report.
-- **Flood / in-flight guard**: a repeat report for the same key within 3s of
-  the last attempt, or while a send for that key is still in flight, is
-  skipped before the transport is called at all. This exists because the
-  queue's own dedupe only ever applied to reports that came back `retry` and
-  got queued — a successful (`settled`) send was never deduplicated, so a
-  runaway handler firing every tick could otherwise post continuously.
+  within the last 5s, a global-handler report for the same key is built (the
+  report object itself is always constructed) but never sent or queued — the
+  boundary's report (richer: includes `componentStack`) wins. The reverse is
+  not true: a boundary report is never suppressed by an earlier global report.
+- **In-flight guard**: a repeat report for the same key while a send for that
+  key is still awaiting its result is skipped before the transport is called
+  again — source-agnostic, this applies to both boundary and global reports
+  equally.
+- **Flood cooldown (`source: 'global'` only)**: a repeat *global-sourced*
+  report for the same key within 3s of the last send attempt is skipped
+  before the transport is called. This cooldown is deliberately **not**
+  applied to boundary reports — a boundary report for a key is never
+  dropped in favour of an already-sent global one, no matter how recently the
+  global report went out. This is load-bearing, not an oversight: an earlier
+  version of this guard checked the cooldown regardless of source, and a
+  reviewer caught that it could silently swallow the authoritative boundary
+  report in favour of an already-sent global copy (missing
+  `componentStack`) — inverting "the boundary is authoritative" from the
+  double-capture rule above. Restricting the cooldown to `source === 'global'`
+  is what makes that guarantee actually hold. The cooldown still exists
+  because the queue's own dedupe only ever applied to reports that came back
+  `retry` and got queued — a successful (`settled`) send was never
+  deduplicated at all, so a runaway handler firing every tick could otherwise
+  post continuously.
 - **Recursion protection**: a failure while building, storing, sending, or
   logging a crash report never triggers another crash report.
 - **Duplicate-install protection**: a flag on the host object (`window` /
