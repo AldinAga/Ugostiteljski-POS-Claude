@@ -1,10 +1,12 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
   buildCrashReport,
+  computeRetryDelayMs,
   createCrashReporter,
   crashFingerprint,
   httpTransport,
   noopTransport,
+  parseRetryAfterMs,
   readCrashQueue,
   redactRoute,
   redactText,
@@ -233,22 +235,86 @@ describe('httpTransport', () => {
 
   it('treats 2xx as settled', async () => {
     const fetchImpl = vi.fn().mockResolvedValue({ ok: true, status: 202 });
-    await expect(httpTransport('/crash', { fetchImpl } as never)(report)).resolves.toBe(true);
+    await expect(httpTransport('/crash', { fetchImpl } as never)(report)).resolves.toEqual({
+      outcome: 'settled',
+    });
   });
 
   it('treats 404 (route not implemented yet) as settled, so nothing accumulates', async () => {
     const fetchImpl = vi.fn().mockResolvedValue({ ok: false, status: 404 });
-    await expect(httpTransport('/crash', { fetchImpl } as never)(report)).resolves.toBe(true);
+    await expect(httpTransport('/crash', { fetchImpl } as never)(report)).resolves.toEqual({
+      outcome: 'settled',
+    });
   });
 
   it('treats a network failure as transient, so it can be queued', async () => {
     const fetchImpl = vi.fn().mockRejectedValue(new Error('offline'));
-    await expect(httpTransport('/crash', { fetchImpl } as never)(report)).resolves.toBe(false);
+    await expect(httpTransport('/crash', { fetchImpl } as never)(report)).resolves.toEqual({
+      outcome: 'retry',
+    });
   });
 
   it('treats 5xx as transient', async () => {
     const fetchImpl = vi.fn().mockResolvedValue({ ok: false, status: 503 });
-    await expect(httpTransport('/crash', { fetchImpl } as never)(report)).resolves.toBe(false);
+    await expect(httpTransport('/crash', { fetchImpl } as never)(report)).resolves.toEqual({
+      outcome: 'retry',
+    });
+  });
+
+  // The defect this task fixes (docs/crash-reporting.md, PLAN.md section A):
+  // `429` used to fall into the `>= 400 && < 500` "permanent" bucket and get
+  // dropped. Reverting the `response.status === 429` branch in
+  // `httpTransport` back to that old check makes this test fail (verified
+  // locally, then reverted — see the Task 6 report).
+  it('treats 429 as transient (retry), not a permanent rejection', async () => {
+    const fetchImpl = vi
+      .fn()
+      .mockResolvedValue({ ok: false, status: 429, headers: { get: () => null } });
+    const result = await httpTransport('/crash', { fetchImpl } as never)(report);
+    expect(result.outcome).toBe('retry');
+  });
+
+  it('parses a numeric Retry-After (delta-seconds) into retryAfterMs', async () => {
+    const fetchImpl = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 429,
+      headers: { get: (name: string) => (name === 'Retry-After' ? '5' : null) },
+    });
+    await expect(httpTransport('/crash', { fetchImpl } as never)(report)).resolves.toEqual({
+      outcome: 'retry',
+      retryAfterMs: 5_000,
+    });
+  });
+
+  it('parses an HTTP-date Retry-After into retryAfterMs', async () => {
+    const fetchImpl = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 429,
+      headers: {
+        get: (name: string) => (name === 'Retry-After' ? 'Wed, 21 Oct 2026 07:28:20 GMT' : null),
+      },
+    });
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-10-21T07:28:00.000Z'));
+    try {
+      await expect(httpTransport('/crash', { fetchImpl } as never)(report)).resolves.toEqual({
+        outcome: 'retry',
+        retryAfterMs: 20_000,
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('falls back to no hint (jittered default) when Retry-After is absent or malformed', async () => {
+    const fetchImpl = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 429,
+      headers: { get: (name: string) => (name === 'Retry-After' ? 'not-a-valid-value' : null) },
+    });
+    await expect(httpTransport('/crash', { fetchImpl } as never)(report)).resolves.toEqual({
+      outcome: 'retry',
+    });
   });
 
   it('never sends credentials along with the report', async () => {
@@ -259,6 +325,36 @@ describe('httpTransport', () => {
       credentials: 'omit',
       keepalive: true,
     });
+  });
+});
+
+describe('parseRetryAfterMs', () => {
+  it('clamps delta-seconds to the 30-minute ceiling', () => {
+    expect(parseRetryAfterMs('999999')).toBe(30 * 60 * 1000);
+  });
+
+  it('returns undefined for a missing header', () => {
+    expect(parseRetryAfterMs(null)).toBeUndefined();
+    expect(parseRetryAfterMs(undefined)).toBeUndefined();
+  });
+
+  it('returns undefined for a malformed header (neither delta-seconds nor a date)', () => {
+    expect(parseRetryAfterMs('banana')).toBeUndefined();
+  });
+});
+
+describe('computeRetryDelayMs', () => {
+  it('never returns a delay shorter than a server-supplied Retry-After floor', () => {
+    const floor = 20 * 60 * 1000;
+    for (let i = 0; i < 25; i++) {
+      expect(computeRetryDelayMs(0, floor)).toBeGreaterThanOrEqual(floor);
+    }
+  });
+
+  it('stays within the 30-minute ceiling when no floor is supplied, even at a high attempt count', () => {
+    for (let i = 0; i < 25; i++) {
+      expect(computeRetryDelayMs(10)).toBeLessThanOrEqual(30 * 60 * 1000);
+    }
   });
 });
 
@@ -292,6 +388,16 @@ describe('crash queue', () => {
 });
 
 describe('createCrashReporter', () => {
+  // report()/flush() schedule a real retry timer whenever the transport
+  // returns `retry`. Fake timers keep those from becoming dangling handles
+  // and let the timer-ownership tests below control time explicitly.
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it('is disabled and silent when no endpoint and no transport are configured', async () => {
     const storage = memoryStorage();
     const reporter = createCrashReporter({ app: 'admin-web', appVersion: '1', storage });
@@ -301,7 +407,7 @@ describe('createCrashReporter', () => {
   });
 
   it('noopTransport settles everything', async () => {
-    await expect(noopTransport({} as CrashReport)).resolves.toBe(true);
+    await expect(noopTransport({} as CrashReport)).resolves.toEqual({ outcome: 'settled' });
   });
 
   it('queues a report when the transport reports a transient failure', async () => {
@@ -310,7 +416,7 @@ describe('createCrashReporter', () => {
       app: 'admin-web',
       appVersion: '1',
       storage,
-      transport: async () => false,
+      transport: async () => ({ outcome: 'retry' }),
     });
     await reporter.report(new Error('offline crash'));
     const queued = readCrashQueue(storage);
@@ -324,7 +430,7 @@ describe('createCrashReporter', () => {
       app: 'admin-web',
       appVersion: '1',
       storage,
-      transport: async () => true,
+      transport: async () => ({ outcome: 'settled' }),
     });
     await reporter.report(new Error('boom'));
     expect(readCrashQueue(storage)).toHaveLength(0);
@@ -336,7 +442,7 @@ describe('createCrashReporter', () => {
       app: 'admin-web',
       appVersion: '1',
       storage,
-      transport: async () => false,
+      transport: async () => ({ outcome: 'retry' }),
     });
     const error = new Error('same crash');
     error.stack = 'Error: same crash\n    at Till (Till.tsx:1:1)';
@@ -346,6 +452,40 @@ describe('createCrashReporter', () => {
     expect(readCrashQueue(storage)).toHaveLength(1);
   });
 
+  // PLAN.md B0 / R3: the queue's dedupe key must match the server's exactly —
+  // (app, appVersion, fingerprint), not fingerprint alone. Before this fix,
+  // `queue.some((q) => q.fingerprint === report.fingerprint)` collapsed a v2
+  // report for the same crash into an already-queued v1 report, so a
+  // regression reintroduced in a later release never reached the server as
+  // the new incident it actually is.
+  it('keeps both a v1 and a v2 report queued for the same fingerprint (composite dedupe key)', async () => {
+    const storage = memoryStorage();
+    const error = new Error('same crash across releases');
+    error.stack = 'Error: same crash across releases\n    at Till (Till.tsx:1:1)';
+
+    const v1 = createCrashReporter({
+      app: 'admin-web',
+      appVersion: '1.0.0',
+      storage,
+      transport: async () => ({ outcome: 'retry' }),
+    });
+    const v2 = createCrashReporter({
+      app: 'admin-web',
+      appVersion: '2.0.0',
+      storage,
+      transport: async () => ({ outcome: 'retry' }),
+    });
+
+    await v1.report(error);
+    await v2.report(error);
+
+    const queued = readCrashQueue(storage);
+    expect(queued).toHaveLength(2);
+    expect(queued.map((q) => q.appVersion).sort()).toEqual(['1.0.0', '2.0.0']);
+    // Same fingerprint (the point of the test): only appVersion differs.
+    expect(new Set(queued.map((q) => q.fingerprint)).size).toBe(1);
+  });
+
   it('drains the queue on flush once the network returns', async () => {
     const storage = memoryStorage();
     let online = false;
@@ -353,7 +493,7 @@ describe('createCrashReporter', () => {
       app: 'admin-web',
       appVersion: '1',
       storage,
-      transport: async () => online,
+      transport: async () => (online ? { outcome: 'settled' } : { outcome: 'retry' }),
     });
     await reporter.report(new Error('crash while offline'));
     expect(readCrashQueue(storage)).toHaveLength(1);
@@ -370,7 +510,7 @@ describe('createCrashReporter', () => {
       app: 'admin-web',
       appVersion: '1',
       storage,
-      transport: async () => false,
+      transport: async () => ({ outcome: 'retry' }),
     });
     await reporter.report(new Error('still offline'));
     await reporter.flush();
@@ -394,9 +534,95 @@ describe('createCrashReporter', () => {
       app: 'admin-web',
       appVersion: '1',
       storage: null,
-      transport: async () => false,
+      transport: async () => ({ outcome: 'retry' }),
     });
     await expect(reporter.report(new Error('boom'))).resolves.toBeUndefined();
     await expect(reporter.flush()).resolves.toBeUndefined();
+  });
+
+  // PLAN.md section A / R2: firing all 20 queued reports at a server that
+  // just said 429 is a thundering-herd amplifier. The drain must stop at the
+  // first retry-worthy response and leave the rest queued for backoff.
+  it('stops draining the batch at the first retry-worthy response, leaving the rest queued', async () => {
+    const storage = memoryStorage();
+    const reports = [
+      buildCrashReport({ app: 'admin-web', appVersion: '1', error: new Error('a') }),
+      buildCrashReport({ app: 'admin-web', appVersion: '1', error: new Error('b') }),
+      buildCrashReport({ app: 'admin-web', appVersion: '1', error: new Error('c') }),
+    ];
+    writeCrashQueue(storage, reports);
+
+    const attempted: string[] = [];
+    const reporter = createCrashReporter({
+      app: 'admin-web',
+      appVersion: '1',
+      storage,
+      transport: async (report) => {
+        attempted.push(report.error.message);
+        return { outcome: 'retry', retryAfterMs: 5_000 };
+      },
+    });
+
+    await reporter.flush();
+
+    expect(attempted).toEqual(['a']); // only the first report was ever sent
+    expect(readCrashQueue(storage)).toHaveLength(3); // all three remain queued
+  });
+
+  it('a second flush() call while one is already running is a no-op, not queued', async () => {
+    const storage = memoryStorage();
+    writeCrashQueue(storage, [
+      buildCrashReport({ app: 'admin-web', appVersion: '1', error: new Error('a') }),
+    ]);
+
+    let sendCount = 0;
+    let releaseFirstSend: (() => void) | undefined;
+    const reporter = createCrashReporter({
+      app: 'admin-web',
+      appVersion: '1',
+      storage,
+      transport: async () => {
+        sendCount += 1;
+        await new Promise<void>((resolve) => {
+          releaseFirstSend = resolve;
+        });
+        return { outcome: 'settled' };
+      },
+    });
+
+    // `flush()` runs synchronously up to the point where it awaits the
+    // (deliberately unresolved) transport call, so by the time this line
+    // returns, `releaseFirstSend` is already set.
+    const first = reporter.flush();
+    expect(releaseFirstSend).toBeDefined();
+    const second = reporter.flush(); // must be a no-op: a drain is in flight
+
+    releaseFirstSend!();
+    await Promise.all([first, second]);
+
+    expect(sendCount).toBe(1);
+  });
+
+  // PLAN.md R4 point 3: ONE scheduled drain, cancelled and rescheduled, never
+  // stacked. Two crashes that both come back retry-worthy must leave exactly
+  // one pending timer, not two.
+  it('owns a single scheduled retry timer — rescheduled, never stacked', async () => {
+    const storage = memoryStorage();
+    const reporter = createCrashReporter({
+      app: 'admin-web',
+      appVersion: '1',
+      storage,
+      transport: async () => ({ outcome: 'retry' }),
+    });
+
+    const first = new Error('first');
+    first.stack = 'Error: first\n    at Till (Till.tsx:1:1)';
+    await reporter.report(first);
+    expect(vi.getTimerCount()).toBe(1);
+
+    const second = new Error('second');
+    second.stack = 'Error: second\n    at Till (Till.tsx:2:1)';
+    await reporter.report(second);
+    expect(vi.getTimerCount()).toBe(1); // rescheduled, not stacked
   });
 });

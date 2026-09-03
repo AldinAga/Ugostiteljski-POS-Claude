@@ -298,31 +298,83 @@ export function buildCrashReport(input: BuildCrashReportInput): CrashReport {
 /* ───────────────────────────── transports ─────────────────────────────── */
 
 /**
- * `true`  → the report is settled; drop it.
- * `false` → transient failure; the reporter may queue it for a later attempt.
+ * `{ outcome: 'settled' }` → the report is resolved one way or another; drop
+ * it, never retry (this includes ordinary 4xx rejections and 2xx success).
+ *
+ * `{ outcome: 'retry', retryAfterMs? }` → transient; the reporter may queue
+ * it and retry later. `retryAfterMs`, when present, comes from a `429`'s
+ * `Retry-After` header and is a FLOOR on the next attempt, not the delay
+ * itself — see `computeRetryDelayMs`.
+ *
+ * Widened from a bare `Promise<boolean>` so `flush()` can tell a `429` (retry
+ * with the server's own hint) apart from a `5xx`/network error (retry with no
+ * hint) — a boolean could not carry `Retry-After` at all.
  */
-export type CrashTransport = (report: CrashReport) => Promise<boolean>;
+export type CrashTransportResult =
+  | { outcome: 'settled' }
+  | { outcome: 'retry'; retryAfterMs?: number };
+
+export type CrashTransport = (report: CrashReport) => Promise<CrashTransportResult>;
+
+const SETTLED: CrashTransportResult = { outcome: 'settled' };
+const RETRY: CrashTransportResult = { outcome: 'retry' };
 
 /** Default. Reports nothing, fails never, queues nothing. */
-export const noopTransport: CrashTransport = async () => true;
+export const noopTransport: CrashTransport = async () => SETTLED;
 
 export interface HttpTransportOptions {
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
 }
 
+/** Ceiling for both a parsed `Retry-After` and the default backoff. */
+const RETRY_CEILING_MS = 30 * 60 * 1000; // 30 minutes
+
+/**
+ * Parses a `Retry-After` header in either form RFC 9110 allows: an integer
+ * number of delta-seconds, or an HTTP-date. Clamped to `RETRY_CEILING_MS` so
+ * a misconfigured or hostile response cannot park the client indefinitely.
+ * Returns `undefined` when the header is absent or neither form parses —
+ * callers fall back to the jittered default delay in that case.
+ */
+export function parseRetryAfterMs(
+  header: string | null | undefined,
+  now: () => Date = () => new Date()
+): number | undefined {
+  if (!header) return undefined;
+  const trimmed = header.trim();
+  if (trimmed === '') return undefined;
+
+  if (/^\d+$/.test(trimmed)) {
+    const seconds = Number(trimmed);
+    if (!Number.isFinite(seconds)) return undefined;
+    return Math.min(Math.max(seconds, 0) * 1000, RETRY_CEILING_MS);
+  }
+
+  const parsed = Date.parse(trimmed);
+  if (Number.isNaN(parsed)) return undefined;
+  const deltaMs = parsed - now().getTime();
+  return Math.min(Math.max(deltaMs, 0), RETRY_CEILING_MS);
+}
+
 /**
  * Posts one report to the documented cloud-api route.
  *
- * Behaviour is chosen for the two failure modes that will actually happen:
+ * Behaviour is chosen for the failure modes that will actually happen:
  *
- *   • 404 / any 4xx — the route is not implemented yet (today's reality), or
- *     the payload was rejected. Returns TRUE: settled, drop it. Retrying a
- *     permanent rejection forever would grow the queue without bound and
- *     hammer the API on every reconnect.
+ *   • `429` — rate limited. This means "retry later", not "rejected" (see
+ *     docs/crash-reporting.md). Returns `retry`, carrying `Retry-After` when
+ *     the server sent one. Grouping this into the 4xx-is-permanent bucket
+ *     used to silently drop exactly the reports the offline queue exists to
+ *     preserve, once a café's five tills flushed ~100 queued reports from one
+ *     NAT address after an outage.
+ *   • other 4xx — not implemented (404, today's reality) or the payload was
+ *     rejected. Returns `settled`: drop it. Retrying a permanent rejection
+ *     forever would grow the queue without bound and hammer the API on every
+ *     reconnect.
  *   • network error / timeout / 5xx — the café's uplink is down or the API is
- *     sick. Returns FALSE so the report is queued and retried later. This is
- *     the case the queue exists for.
+ *     sick. Returns `retry` with no hint. This is the case the queue exists
+ *     for.
  *
  * `credentials: 'omit'` is load-bearing: it guarantees no session cookie rides
  * along, so crash ingest can stay an unauthenticated endpoint without becoming
@@ -336,7 +388,7 @@ export function httpTransport(
   const timeoutMs = options.timeoutMs ?? 5_000;
 
   return async (report) => {
-    if (!doFetch) return false;
+    if (!doFetch) return RETRY;
     const controller = typeof AbortController === 'function' ? new AbortController() : undefined;
     const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : undefined;
     try {
@@ -350,14 +402,42 @@ export function httpTransport(
         keepalive: true,
         signal: controller?.signal,
       });
-      if (response.status >= 400 && response.status < 500) return true; // permanent
-      return response.ok;
+      if (response.status === 429) {
+        const retryAfterMs = parseRetryAfterMs(
+          (response as { headers?: { get?: (name: string) => string | null } }).headers?.get?.(
+            'Retry-After'
+          ) ?? null
+        );
+        return retryAfterMs === undefined ? RETRY : { outcome: 'retry', retryAfterMs };
+      }
+      if (response.status >= 400 && response.status < 500) return SETTLED; // permanent
+      return response.ok ? SETTLED : RETRY; // 5xx
     } catch {
-      return false; // transient — queue it
+      return RETRY; // network error / timeout
     } finally {
       if (timer !== undefined) clearTimeout(timer);
     }
   };
+}
+
+/**
+ * Full-jitter exponential backoff (base 30s, ceiling 30 minutes — PLAN.md R4
+ * point 3): a random delay in `[0, cap]`, where `cap` doubles per attempt up
+ * to `RETRY_CEILING_MS`. This is the "no thundering herd" control for a café
+ * whose five tills all come back online in the same second.
+ *
+ * A server-supplied `retryAfterMs` (already clamped to `RETRY_CEILING_MS` by
+ * `parseRetryAfterMs`) is a FLOOR, not a replacement: the jittered amount is
+ * added ON TOP of it and must never shorten the wait below what the server
+ * asked for.
+ */
+export function computeRetryDelayMs(attempt: number, retryAfterMs?: number): number {
+  const RETRY_BASE_MS = 30_000; // 30s
+  const cap = Math.min(RETRY_BASE_MS * 2 ** Math.max(attempt, 0), RETRY_CEILING_MS);
+  const jitter = Math.random() * cap;
+  if (retryAfterMs === undefined) return jitter;
+  const floor = Math.min(Math.max(retryAfterMs, 0), RETRY_CEILING_MS);
+  return floor + jitter;
 }
 
 /* ─────────────────────────────── queue ────────────────────────────────── */
@@ -393,6 +473,17 @@ export function readCrashQueue(storage: CrashQueueStorage): CrashReport[] {
     // Corrupt queue must never take the app down on boot.
     return [];
   }
+}
+
+/**
+ * The dedupe key the QUEUE collapses on. Must match the server's B0 dedupe
+ * key exactly — `(app, appVersion, fingerprint)`, not `fingerprint` alone —
+ * or a v1 report already sitting in the queue silently discards a v2 report
+ * for the same crash, and a regression reintroduced in a later release never
+ * reaches the server as the new incident it actually is (docs/crash-reporting.md).
+ */
+function crashQueueKey(report: Pick<CrashReport, 'app' | 'appVersion' | 'fingerprint'>): string {
+  return `${report.app} ${report.appVersion} ${report.fingerprint}`;
 }
 
 export function writeCrashQueue(storage: CrashQueueStorage, reports: CrashReport[]): void {
@@ -432,23 +523,53 @@ export function createCrashReporter(options: CrashReporterOptions): CrashReporte
   const enabled = Boolean(options.transport || options.endpoint);
   const storage = options.storage === undefined ? safeLocalStorage() : options.storage;
 
-  function enqueue(report: CrashReport): void {
-    if (!storage) return;
-    const queue = readCrashQueue(storage);
-    // Collapse a crash loop: same fingerprint queued twice is one incident.
-    if (queue.some((q) => q.fingerprint === report.fingerprint)) return;
-    writeCrashQueue(storage, [...queue, report]);
-  }
+  // ─── Timer ownership (PLAN.md R4 point 3) ──────────────────────────────
+  // ONE scheduled drain, owned by the reporter, cancelled and rescheduled —
+  // never stacked — in addition to the caller's existing startup/`online`
+  // triggers (ErrorBoundary.tsx). Without this, a 429 with a Retry-After hint
+  // has nothing to schedule against until the next `online` event, which may
+  // be a long time coming on an already-online connection that is merely
+  // rate-limited.
+  let scheduledDrain: ReturnType<typeof setTimeout> | undefined;
+  // One drain in flight at a time: a second `flush()` while one is running is
+  // a no-op, not a queued call.
+  let draining = false;
+  // Shared between `report()` and `flush()` so a burst of individual reports
+  // and a scheduled drain back off together rather than resetting each other.
+  let attempt = 0;
 
-  async function send(report: CrashReport): Promise<boolean> {
-    try {
-      return await transport(report);
-    } catch {
-      return false;
+  function cancelScheduledDrain(): void {
+    if (scheduledDrain !== undefined) {
+      clearTimeout(scheduledDrain);
+      scheduledDrain = undefined;
     }
   }
 
-  return {
+  function scheduleDrain(delayMs: number): void {
+    cancelScheduledDrain();
+    scheduledDrain = setTimeout(() => {
+      scheduledDrain = undefined;
+      void reporter.flush();
+    }, delayMs);
+  }
+
+  function enqueue(report: CrashReport): void {
+    if (!storage) return;
+    const queue = readCrashQueue(storage);
+    // Collapse a crash loop, keyed the same way the server dedupes it.
+    if (queue.some((q) => crashQueueKey(q) === crashQueueKey(report))) return;
+    writeCrashQueue(storage, [...queue, report]);
+  }
+
+  async function send(report: CrashReport): Promise<CrashTransportResult> {
+    try {
+      return await transport(report);
+    } catch {
+      return RETRY;
+    }
+  }
+
+  const reporter: CrashReporter = {
     enabled,
 
     async report(error, componentStack) {
@@ -469,7 +590,15 @@ export function createCrashReporter(options: CrashReporterOptions): CrashReporte
         });
 
         if (!enabled) return;
-        if (!(await send(report))) enqueue(report);
+        const result = await send(report);
+        if (result.outcome === 'retry') {
+          enqueue(report);
+          // A fresh crash that came back transient outside a drain (e.g. the
+          // connection is up but the server just said 429) still needs
+          // something to retry against — reschedule the one owned timer.
+          scheduleDrain(computeRetryDelayMs(attempt, result.retryAfterMs));
+          attempt += 1;
+        }
       } catch {
         // A reporter that throws turns a recoverable render error into a hard
         // crash of the error boundary itself. Never.
@@ -478,20 +607,52 @@ export function createCrashReporter(options: CrashReporterOptions): CrashReporte
 
     async flush() {
       if (!enabled || !storage) return;
+      if (draining) return; // one drain in flight; a second call is a no-op
+      draining = true;
       try {
         const queue = readCrashQueue(storage);
-        if (queue.length === 0) return;
-        const unsent: CrashReport[] = [];
-        for (const report of queue) {
-          if (!(await send(report))) unsent.push(report);
+        if (queue.length === 0) {
+          cancelScheduledDrain();
+          attempt = 0;
+          return;
         }
-        if (unsent.length === 0) storage.removeItem(CRASH_QUEUE_KEY);
-        else writeCrashQueue(storage, unsent);
+        const unsent: CrashReport[] = [];
+        let retryAfterMs: number | undefined;
+        let sawRetry = false;
+        for (const report of queue) {
+          if (sawRetry) {
+            // Already hit a retry-worthy response this batch (429, 5xx, or a
+            // network error) — stop firing the rest of the queue at a server
+            // that just said "slow down". Thundering-herd protection: a
+            // jittered backoff on the whole drain, not a tight retry loop
+            // that fires all 20.
+            unsent.push(report);
+            continue;
+          }
+          const result = await send(report);
+          if (result.outcome === 'settled') continue;
+          sawRetry = true;
+          retryAfterMs = result.retryAfterMs;
+          unsent.push(report);
+        }
+        if (unsent.length === 0) {
+          storage.removeItem(CRASH_QUEUE_KEY);
+          cancelScheduledDrain();
+          attempt = 0;
+        } else {
+          writeCrashQueue(storage, unsent);
+          scheduleDrain(computeRetryDelayMs(attempt, retryAfterMs));
+          attempt += 1;
+        }
       } catch {
         // ignore
+      } finally {
+        draining = false;
       }
     },
   };
+
+  return reporter;
 }
 
 function safeLocalStorage(): CrashQueueStorage | null {
