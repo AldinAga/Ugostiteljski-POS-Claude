@@ -66,6 +66,16 @@ const envSchema = z.object({
   QUEUE_PREFIX: z.string().default('ugpos:jobs:'),
   DEAD_LETTER_QUEUE_MAX_SIZE: z.coerce.number().default(10000),
 
+  // Crash-report retention (docs/crash-reporting.md, PLAN.md B3). Prunes
+  // apps/cloud-api's crash_reports table by last_reported_at (the server
+  // receipt clock, not the untrusted client occurredAt). This is the ONLY
+  // place this value is configured — cloud-api itself never reads it, since
+  // the ingest route only ever writes/advances last_reported_at, it never
+  // prunes. Must be a positive integer; validated the same way cloud-api's
+  // config.schema.ts validates CRASH_REPORTING_ENABLED (parsed and bounded
+  // up front, not trusted at the call site).
+  CRASH_REPORT_RETENTION_DAYS: z.coerce.number().int().positive().default(90),
+
   // Logging
   LOG_LEVEL: z.enum(['trace', 'debug', 'info', 'warn', 'error', 'fatal']).default('info'),
   LOG_PRETTY: z.coerce.boolean().default(true),
@@ -184,6 +194,8 @@ export const QUEUE_NAMES = {
   // would be handed to NotificationWorker and rejected.
   NOTIFICATION_RECEIPTS: 'notification-receipts',
   ANALYTICS: 'analytics',
+  // Its own queue for the same reason as NOTIFICATION_RECEIPTS above.
+  CRASH_REPORT_PRUNE: 'crash-report-prune',
   DEAD_LETTER: 'dead-letter',
 } as const;
 
@@ -205,4 +217,12 @@ export const JOB_TYPES = {
   ANALYTICS_TOP_PRODUCTS: 'analytics:top-products',
   ANALYTICS_SALES_OVERVIEW: 'analytics:sales-overview',
   ANALYTICS_CATEGORY_SALES: 'analytics:category-sales',
+  CRASH_REPORT_PRUNE: 'crash-report:prune',
 } as const;
+
+/**
+ * Crash-report retention configuration (PLAN.md B3).
+ */
+export const crashReportRetentionConfig = {
+  retentionDays: env.CRASH_REPORT_RETENTION_DAYS,
+};

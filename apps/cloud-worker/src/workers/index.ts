@@ -1,13 +1,20 @@
 import type { Queue, Worker } from 'bullmq';
-import { QUEUE_NAMES } from '../config/index.js';
+import { JOB_TYPES, QUEUE_NAMES } from '../config/index.js';
+import { logger } from '../config/logger.js';
 import { closeDb } from '../db/index.js';
-import { createQueue, createWorker, getDeadLetterQueue } from '../queue/index.js';
+import {
+  createJobMetadata,
+  createQueue,
+  createWorker,
+  getDeadLetterQueue,
+} from '../queue/index.js';
 import { OutboxPublisherWorker } from './OutboxPublisherWorker.js';
 import { SyncWorker } from './SyncWorker.js';
 import { EntitlementRefreshWorker } from './EntitlementRefreshWorker.js';
 import { NotificationWorker } from './NotificationWorker.js';
 import { NotificationReceiptWorker } from './NotificationReceiptWorker.js';
 import { AnalyticsWorker } from './AnalyticsWorker.js';
+import { CrashReportPruneWorker, type CrashReportPrunePayload } from './CrashReportPruneWorker.js';
 import { BullMqReceiptScheduler, type ReceiptCheckPayload } from '../notifications/index.js';
 import type { JobData } from '../types/jobs.js';
 
@@ -17,6 +24,7 @@ export * from './EntitlementRefreshWorker.js';
 export * from './NotificationWorker.js';
 export * from './NotificationReceiptWorker.js';
 export * from './AnalyticsWorker.js';
+export * from './CrashReportPruneWorker.js';
 
 /**
  * Registry of queues consumed by this worker process.
@@ -47,6 +55,9 @@ export function buildWorkerRegistry(): WorkerRegistry {
     QUEUE_NAMES.NOTIFICATION_RECEIPTS
   );
   const analyticsQueue = createQueue(QUEUE_NAMES.ANALYTICS);
+  const crashReportPruneQueue = createQueue<JobData<CrashReportPrunePayload>>(
+    QUEUE_NAMES.CRASH_REPORT_PRUNE
+  );
 
   const queues = [
     outboxQueue,
@@ -55,6 +66,7 @@ export function buildWorkerRegistry(): WorkerRegistry {
     notificationQueue,
     notificationReceiptsQueue,
     analyticsQueue,
+    crashReportPruneQueue,
   ];
   const byName: Record<string, Queue> = {
     [QUEUE_NAMES.OUTBOX_PUBLISHER]: outboxQueue,
@@ -63,6 +75,7 @@ export function buildWorkerRegistry(): WorkerRegistry {
     [QUEUE_NAMES.NOTIFICATION]: notificationQueue,
     [QUEUE_NAMES.NOTIFICATION_RECEIPTS]: notificationReceiptsQueue,
     [QUEUE_NAMES.ANALYTICS]: analyticsQueue,
+    [QUEUE_NAMES.CRASH_REPORT_PRUNE]: crashReportPruneQueue,
   };
 
   // Processors + workers
@@ -85,6 +98,10 @@ export function buildWorkerRegistry(): WorkerRegistry {
     new NotificationReceiptWorker({ scheduler: receiptScheduler })
   );
   const analyticsWorker = createWorker(QUEUE_NAMES.ANALYTICS, new AnalyticsWorker());
+  const crashReportPruneWorker = createWorker(
+    QUEUE_NAMES.CRASH_REPORT_PRUNE,
+    new CrashReportPruneWorker()
+  );
 
   const workers = [
     outboxWorker,
@@ -93,7 +110,40 @@ export function buildWorkerRegistry(): WorkerRegistry {
     notificationWorker,
     notificationReceiptWorker,
     analyticsWorker,
+    crashReportPruneWorker,
   ];
+
+  // Register (or re-affirm) the daily prune schedule. BullMQ repeatable jobs
+  // are keyed by {queue, job name, repeat options} — calling add() again
+  // with the SAME repeat options on every process start is idempotent, not
+  // a growing pile of duplicate schedules (verified against BullMQ's own
+  // repeat-key documentation: an add() that resolves to an existing
+  // repeatable job's key is a no-op). A fixed `jobId` is added on top purely
+  // for a readable job/lock name in the dashboard and DLQ; it plays no part
+  // in BullMQ's own de-duplication of the repeat itself.
+  //
+  // NOTE ON THE ioredis keyPrefix HAZARD (PLAN.md B3): this queue is created
+  // with createQueue(), the SAME shared helper every other queue in this
+  // file uses, which passes the shared `redis` connection from queue/redis.ts
+  // (constructed WITHOUT ioredis `keyPrefix` — see config/index.ts's
+  // `redisConfig` comment) and namespaces purely via BullMQ's own `prefix`
+  // option (queueConfig.prefix). No new Redis connection, no new keyPrefix,
+  // and no change to how queues/workers are constructed was introduced for
+  // this job — it follows the exact registration shape EntitlementRefreshWorker
+  // and AnalyticsWorker already use.
+  const pruneJobData: JobData<CrashReportPrunePayload> = {
+    type: JOB_TYPES.CRASH_REPORT_PRUNE,
+    payload: {},
+    metadata: createJobMetadata(),
+  };
+  crashReportPruneQueue
+    .add(JOB_TYPES.CRASH_REPORT_PRUNE, pruneJobData, {
+      repeat: { pattern: '0 3 * * *' }, // daily at 03:00 server time
+      jobId: 'crash-report-prune-daily',
+    })
+    .catch((error: unknown) => {
+      logger.error({ error }, 'Failed to register the daily crash_reports prune schedule');
+    });
 
   return { queues, workers, byName, deadLetterQueue };
 }
