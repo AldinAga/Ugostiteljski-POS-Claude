@@ -312,8 +312,7 @@ export function buildCrashReport(input: BuildCrashReportInput): CrashReport {
  * hint) — a boolean could not carry `Retry-After` at all.
  */
 export type CrashTransportResult =
-  | { outcome: 'settled' }
-  | { outcome: 'retry'; retryAfterMs?: number };
+  { outcome: 'settled' } | { outcome: 'retry'; retryAfterMs?: number };
 
 export type CrashTransport = (report: CrashReport) => Promise<CrashTransportResult>;
 
@@ -486,7 +485,9 @@ export function readCrashQueue(storage: CrashQueueStorage): CrashReport[] {
  * for the same crash, and a regression reintroduced in a later release never
  * reaches the server as the new incident it actually is (docs/crash-reporting.md).
  */
-function crashQueueKey(report: Pick<CrashReport, 'app' | 'appVersion' | 'fingerprint'>): string {
+export function crashQueueKey(
+  report: Pick<CrashReport, 'app' | 'appVersion' | 'fingerprint'>
+): string {
   return `${report.app} ${report.appVersion} ${report.fingerprint}`;
 }
 
@@ -525,9 +526,28 @@ export interface CrashReporterOptions {
   isOnline?: () => boolean;
 }
 
+/**
+ * Which path produced a report — the React error boundary
+ * (`ErrorBoundary.componentDidCatch`) or a global handler chained onto RN's
+ * `ErrorUtils` (installed by `installGlobalCrashHandlers` below). PLAN.md R4
+ * point 7: the boundary is authoritative for anything it catches, and a
+ * global-sourced report is suppressed for a short window after a boundary
+ * report with the same composite `(app, appVersion, fingerprint)` key, so one
+ * crash surfacing through both paths is a single report.
+ */
+export type CrashReportSource = 'boundary' | 'global';
+
+export interface CrashReportCallOptions {
+  source?: CrashReportSource;
+}
+
 export interface CrashReporter {
   /** Never rejects. Safe to call from componentDidCatch. */
-  report(error: unknown, componentStack?: string): Promise<void>;
+  report(
+    error: unknown,
+    componentStack?: string,
+    callOptions?: CrashReportCallOptions
+  ): Promise<void>;
   /** Attempts to drain queued reports. Call on load and on `online`. */
   flush(): Promise<void>;
   readonly enabled: boolean;
@@ -553,6 +573,24 @@ export function createCrashReporter(options: CrashReporterOptions): CrashReporte
   // Shared between `report()` and `flush()` so a burst of individual reports
   // and a scheduled drain back off together rather than resetting each other.
   let attempt = 0;
+
+  // ─── Double-capture & flood guards (PLAN.md C2 / R4 point 7) ───────────
+  // Keyed the same way the offline queue and the server both dedupe:
+  // `(app, appVersion, fingerprint)`.
+  //
+  // `lastBoundaryReportAt` remembers when the React boundary last reported a
+  // given key, so a global handler (RN `ErrorUtils`) that observes the SAME
+  // crash is suppressed instead of filed twice — the boundary is
+  // authoritative.
+  const lastBoundaryReportAt = new Map<string, number>();
+  const DOUBLE_CAPTURE_WINDOW_MS = 5_000;
+  // `lastSendAttemptAt` + `inFlightSendKeys` guard against a runaway handler
+  // posting the same crash over and over. The offline queue already dedupes
+  // FAILED sends by this key — this is the guard the failed-delivery queue
+  // never provided for successful/in-flight sends.
+  const lastSendAttemptAt = new Map<string, number>();
+  const inFlightSendKeys = new Set<string>();
+  const SEND_COOLDOWN_MS = 3_000;
 
   function cancelScheduledDrain(): void {
     if (scheduledDrain !== undefined) {
@@ -588,7 +626,8 @@ export function createCrashReporter(options: CrashReporterOptions): CrashReporte
   const reporter: CrashReporter = {
     enabled,
 
-    async report(error, componentStack) {
+    async report(error, componentStack, callOptions) {
+      const source: CrashReportSource = callOptions?.source ?? 'boundary';
       try {
         const report = buildCrashReport({
           app: options.app,
@@ -606,19 +645,46 @@ export function createCrashReporter(options: CrashReporterOptions): CrashReporte
           online: options.isOnline?.(),
         });
 
+        const key = crashQueueKey(report);
+        const nowMs = (options.now?.() ?? new Date()).getTime();
+
+        if (source === 'boundary') {
+          lastBoundaryReportAt.set(key, nowMs);
+        } else {
+          const boundaryAt = lastBoundaryReportAt.get(key);
+          if (boundaryAt !== undefined && nowMs - boundaryAt < DOUBLE_CAPTURE_WINDOW_MS) {
+            return; // already reported via the authoritative boundary path
+          }
+        }
+
+        // Flood guard: skip a repeat send of the SAME key while one is still
+        // in flight, or shortly after the last attempt settled either way.
+        if (inFlightSendKeys.has(key)) return;
+        const lastAttempt = lastSendAttemptAt.get(key);
+        if (lastAttempt !== undefined && nowMs - lastAttempt < SEND_COOLDOWN_MS) return;
+
         if (!enabled) return;
-        const result = await send(report);
-        if (result.outcome === 'retry') {
-          enqueue(report);
-          // A fresh crash that came back transient outside a drain (e.g.
-          // connectivity is fine but the server just said 429) still needs
-          // something to retry against — reschedule the one owned timer.
-          scheduleDrain(computeRetryDelayMs(attempt, result.retryAfterMs));
-          attempt += 1;
+
+        lastSendAttemptAt.set(key, nowMs);
+        inFlightSendKeys.add(key);
+        try {
+          const result = await send(report);
+          if (result.outcome === 'retry') {
+            enqueue(report);
+            // A fresh crash that came back transient outside a drain (e.g.
+            // connectivity is fine but the server just said 429) still needs
+            // something to retry against — reschedule the one owned timer.
+            scheduleDrain(computeRetryDelayMs(attempt, result.retryAfterMs));
+            attempt += 1;
+          }
+        } finally {
+          inFlightSendKeys.delete(key);
         }
       } catch {
         // A reporter that throws turns a recoverable render error into a hard
-        // crash of the error boundary itself. Never.
+        // crash of the error boundary itself. Never. Also covers a failure
+        // while building/sending/logging the report — it must never trigger
+        // another report (recursion protection, PLAN.md C2).
       }
     },
 
@@ -710,5 +776,117 @@ export function createDurableCrashQueue(store: {
       mirror = null;
       void store.remove(key).catch(() => undefined);
     },
+  };
+}
+
+/* ─────────────────── global handler (RN ErrorUtils) ────────────────────── */
+
+/**
+ * The shape of React Native's built-in `ErrorUtils` global (part of RN's
+ * `InitializeCore`, present before any app JS runs — not Expo-specific, so
+ * this works the same in an Expo managed dev client as it would in a bare RN
+ * app). There is no npm package for it; it is simply a global RN sets up.
+ * Accepting it as a parameter (defaulting to the real global) keeps this
+ * testable without a full RN runtime — see the "node" vitest environment
+ * this package's tests already run under.
+ */
+export interface RNErrorUtilsLike {
+  getGlobalHandler?: () => ((error: Error, isFatal?: boolean) => void) | undefined;
+  setGlobalHandler: (handler: (error: Error, isFatal?: boolean) => void) => void;
+}
+
+interface GlobalHandlerHost {
+  __crashReporterGlobalHandlerInstalled__?: boolean;
+  ErrorUtils?: RNErrorUtilsLike;
+}
+
+/**
+ * Chains a global-crash handler onto RN's `ErrorUtils` (PLAN.md C2 / R4
+ * point 7). `ErrorUtils.setGlobalHandler`/`getGlobalHandler` is RN's actual
+ * supported mechanism for this — confirmed against this repo's installed
+ * versions (`react-native ^0.74.5`, `expo ~51.0.0` in
+ * apps/owner-mobile/package.json): it is a core RN global installed during
+ * bootstrap, unrelated to Expo's managed/bare distinction, and is what
+ * Sentry/Bugsnag-style RN SDKs use for the same purpose.
+ *
+ * Two behaviours PLAN.md calls out explicitly, both implemented here:
+ *
+ *   - CHAIN the previous handler, never replace it. RN installs its own
+ *     default handler (the RedBox / native crash) before any app code runs,
+ *     so `getGlobalHandler()` at install time returns that — or another
+ *     library's handler if one installed first. Losing it would silently
+ *     swallow RN's own crash UI.
+ *   - PRESERVE fatal behaviour. Reporting a crash must never turn a fatal
+ *     error into a non-fatal one (e.g. by catching it and returning
+ *     normally) — the previous handler (or, if none existed, a rethrow) is
+ *     always given the final say, with `isFatal` passed through unchanged.
+ *
+ * Also applies the same three PLAN.md C2 guards as the web handlers:
+ * duplicate-install protection (flag lives on the global object, so RN Fast
+ * Refresh re-evaluating this module does not attach a second handler),
+ * recursion protection (`handling`, held for the whole async
+ * report()-and-settle window, with the rejection explicitly swallowed rather
+ * than left to become a second uncaught error `ErrorUtils` would hand back to
+ * this very handler), and never assuming the thrown value is a well-formed
+ * `Error`.
+ *
+ * Returns an uninstall function (restores the previous handler, clears the
+ * guard) — used by tests; production code never calls it.
+ */
+export function installGlobalCrashHandlers(
+  reporter: CrashReporter,
+  errorUtils?: RNErrorUtilsLike
+): () => void {
+  const host = globalThis as unknown as GlobalHandlerHost;
+  const utils = errorUtils ?? host.ErrorUtils;
+  if (!utils || typeof utils.setGlobalHandler !== 'function') {
+    return () => {}; // no RN ErrorUtils in this runtime (e.g. plain node/tests)
+  }
+  if (host.__crashReporterGlobalHandlerInstalled__) {
+    return () => {}; // already installed — do not chain a second time
+  }
+  host.__crashReporterGlobalHandlerInstalled__ = true;
+
+  const previousHandler = utils.getGlobalHandler?.();
+  let handling = false;
+
+  const combinedHandler = (error: Error, isFatal?: boolean): void => {
+    if (!handling) {
+      handling = true;
+      try {
+        const normalized = error instanceof Error ? error : new Error(String(error));
+        // See installGlobalCrashHandlers' doc comment: `.catch()` is
+        // load-bearing (a rejection here would otherwise become a NEW
+        // uncaught error RN would hand right back to this handler), and
+        // `handling` stays true until the call truly settles.
+        void reporter
+          .report(normalized, undefined, { source: 'global' })
+          .catch(() => {
+            // Swallowed deliberately — see above.
+          })
+          .finally(() => {
+            handling = false;
+          });
+      } catch {
+        handling = false;
+      }
+    }
+    // ALWAYS chain — reporting must never swallow a fatal error into a
+    // non-fatal one. If a previous handler existed (RN's default, or another
+    // library's), defer to it with `isFatal` unchanged. If none existed at
+    // all (defensive; RN always installs one before app code runs), rethrow
+    // a fatal error rather than silently continuing.
+    if (previousHandler) {
+      previousHandler(error, isFatal);
+    } else if (isFatal) {
+      throw error;
+    }
+  };
+
+  utils.setGlobalHandler(combinedHandler);
+
+  return () => {
+    if (previousHandler) utils.setGlobalHandler(previousHandler);
+    host.__crashReporterGlobalHandlerInstalled__ = false;
   };
 }

@@ -1,5 +1,9 @@
 import { Component, ErrorInfo, ReactNode } from 'react';
-import { createCrashReporter, type CrashReporter } from '@/utils/crashReporter';
+import {
+  createCrashReporter,
+  installGlobalCrashHandlers,
+  type CrashReporter,
+} from '@/utils/crashReporter';
 
 /**
  * Crash reporter for the POS terminal.
@@ -22,6 +26,9 @@ const reporter: CrashReporter = createCrashReporter({
 if (typeof window !== 'undefined' && reporter.enabled) {
   window.addEventListener('online', () => void reporter.flush());
   void reporter.flush();
+  // Catches async rejections in event handlers and other errors a render
+  // boundary never sees — see docs/crash-reporting.md's "Follow-ups" section.
+  installGlobalCrashHandlers(reporter);
 }
 
 interface Props {

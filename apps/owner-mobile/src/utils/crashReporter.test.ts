@@ -4,6 +4,7 @@ import {
   computeRetryDelayMs,
   createCrashReporter,
   createDurableCrashQueue,
+  installGlobalCrashHandlers,
   CRASH_QUEUE_KEY,
   crashFingerprint,
   httpTransport,
@@ -18,6 +19,8 @@ import {
   REDACTED,
   type CrashQueueStorage,
   type CrashReport,
+  type CrashReporter,
+  type RNErrorUtilsLike,
 } from './crashReporter';
 
 /** A real JWT-shaped string — this is what lives in localStorage.auth_token. */
@@ -744,5 +747,204 @@ describe('deep-link route redaction (owner-mobile)', () => {
     });
     expect(report.context.route).toBe('/reports/:id');
     expect(JSON.stringify(report)).not.toContain('1234');
+  });
+});
+
+// PLAN.md C2 / R4 point 7: the React boundary is authoritative for anything
+// it catches; a global-sourced report is suppressed for a short window after
+// a boundary report of the SAME composite key, and — independently — a
+// runaway handler must not be able to flood sends of one key.
+describe('createCrashReporter — double capture & flood guards', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('suppresses a global-sourced report shortly after a boundary report of the same crash', async () => {
+    const sent: string[] = [];
+    const reporter = createCrashReporter({
+      app: 'owner-mobile',
+      appVersion: '1',
+      storage: memoryStorage(),
+      transport: async (r) => {
+        sent.push(r.error.message);
+        return { outcome: 'settled' };
+      },
+    });
+    const error = new Error('same crash both paths');
+    error.stack = 'Error: same crash both paths\n    at Till (Till.tsx:1:1)';
+
+    await reporter.report(error, undefined, { source: 'boundary' });
+    await reporter.report(error, undefined, { source: 'global' });
+
+    expect(sent).toEqual(['same crash both paths']); // the global copy was suppressed
+  });
+
+  it('does not apply the boundary-after-global suppression once the flood cooldown has expired', async () => {
+    const sent: string[] = [];
+    const reporter = createCrashReporter({
+      app: 'owner-mobile',
+      appVersion: '1',
+      storage: memoryStorage(),
+      transport: async (r) => {
+        sent.push(r.error.message);
+        return { outcome: 'settled' };
+      },
+    });
+    const error = new Error('global then boundary');
+    error.stack = 'Error: global then boundary\n    at Till (Till.tsx:1:1)';
+
+    await reporter.report(error, undefined, { source: 'global' });
+    vi.advanceTimersByTime(4_000); // past the flood cooldown, still inside a 5s window
+    await reporter.report(error, undefined, { source: 'boundary' });
+
+    // The boundary path is authoritative and is never itself suppressed by
+    // the double-capture policy — only a global report can be suppressed.
+    expect(sent).toEqual(['global then boundary', 'global then boundary']);
+  });
+
+  it('does not send a repeat report for the same key while the flood cooldown is active', async () => {
+    const sent: string[] = [];
+    const reporter = createCrashReporter({
+      app: 'owner-mobile',
+      appVersion: '1',
+      storage: memoryStorage(),
+      transport: async (r) => {
+        sent.push(r.error.message);
+        return { outcome: 'settled' };
+      },
+    });
+    const error = new Error('flood');
+    error.stack = 'Error: flood\n    at Till (Till.tsx:1:1)';
+
+    await reporter.report(error);
+    await reporter.report(error); // still within the cooldown — must not send again
+    expect(sent).toHaveLength(1);
+
+    vi.advanceTimersByTime(5_000); // past both guard windows
+    await reporter.report(error);
+    expect(sent).toHaveLength(2);
+  });
+});
+
+describe('installGlobalCrashHandlers (RN ErrorUtils)', () => {
+  afterEach(() => {
+    // The duplicate-install guard flag lives on the global object (by design
+    // — it must survive a module re-evaluation under Fast Refresh), so it
+    // must be reset between tests in this same process.
+    delete (globalThis as unknown as { __crashReporterGlobalHandlerInstalled__?: boolean })
+      .__crashReporterGlobalHandlerInstalled__;
+  });
+
+  function stubReporter(
+    reportImpl: (
+      error: unknown,
+      componentStack?: string,
+      callOptions?: { source?: 'boundary' | 'global' }
+    ) => Promise<void>
+  ): CrashReporter {
+    return { enabled: true, report: reportImpl, flush: async () => {} };
+  }
+
+  /** A minimal fake of RN's global ErrorUtils, injected rather than global. */
+  function fakeErrorUtils(
+    previous?: (error: Error, isFatal?: boolean) => void
+  ): RNErrorUtilsLike & {
+    handler?: (error: Error, isFatal?: boolean) => void;
+  } {
+    const utils: RNErrorUtilsLike & { handler?: (error: Error, isFatal?: boolean) => void } = {
+      handler: previous,
+      getGlobalHandler: () => utils.handler,
+      setGlobalHandler: (h) => {
+        utils.handler = h;
+      },
+    };
+    return utils;
+  }
+
+  it('chains the previous handler rather than replacing it', async () => {
+    const previousCalls: Array<[Error, boolean | undefined]> = [];
+    const previous = (error: Error, isFatal?: boolean) => previousCalls.push([error, isFatal]);
+    const utils = fakeErrorUtils(previous);
+
+    const reportCalls: unknown[] = [];
+    const reporter = stubReporter(async (error) => {
+      reportCalls.push(error);
+    });
+
+    installGlobalCrashHandlers(reporter, utils);
+    const error = new Error('native crash');
+    utils.handler!(error, true);
+    await Promise.resolve();
+
+    expect(reportCalls).toEqual([error]);
+    expect(previousCalls).toEqual([[error, true]]);
+  });
+
+  it('preserves isFatal — never swallows a fatal error into a non-fatal one', async () => {
+    const previousCalls: Array<boolean | undefined> = [];
+    const utils = fakeErrorUtils((_error, isFatal) => previousCalls.push(isFatal));
+    const reporter = stubReporter(async () => {});
+
+    installGlobalCrashHandlers(reporter, utils);
+    utils.handler!(new Error('fatal'), true);
+    await Promise.resolve();
+    utils.handler!(new Error('non-fatal'), false);
+    await Promise.resolve();
+
+    expect(previousCalls).toEqual([true, false]);
+  });
+
+  it('rethrows a fatal error when no previous handler exists, rather than swallowing it', () => {
+    const utils = fakeErrorUtils(undefined);
+    const reporter = stubReporter(async () => {});
+
+    installGlobalCrashHandlers(reporter, utils);
+    expect(() => utils.handler!(new Error('fatal, nobody else to tell'), true)).toThrow(
+      'fatal, nobody else to tell'
+    );
+  });
+
+  it('does not install a second handler when called twice (Fast Refresh / remount guard)', async () => {
+    const utils = fakeErrorUtils(undefined);
+    const reportCalls: unknown[] = [];
+    const reporter = stubReporter(async (error) => {
+      reportCalls.push(error);
+    });
+
+    installGlobalCrashHandlers(reporter, utils);
+    const handlerAfterFirstInstall = utils.handler;
+    installGlobalCrashHandlers(reporter, utils); // simulates a Fast Refresh re-eval
+    expect(utils.handler).toBe(handlerAfterFirstInstall); // unchanged — not re-wrapped
+
+    utils.handler!(new Error('once only'), false);
+    await Promise.resolve();
+    expect(reportCalls).toHaveLength(1);
+  });
+
+  it('never lets a broken reporter throw back into ErrorUtils, and never gets stuck re-entrant', async () => {
+    const utils = fakeErrorUtils(undefined);
+    let callCount = 0;
+    const reporter = stubReporter(async () => {
+      callCount += 1;
+      throw new Error('reporting pipeline itself is broken');
+    });
+
+    installGlobalCrashHandlers(reporter, utils);
+    expect(() => utils.handler!(new Error('first'), false)).not.toThrow();
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    utils.handler!(new Error('second'), false);
+    await Promise.resolve();
+
+    expect(callCount).toBe(2); // each distinct call handled once, no extra recursive calls
+  });
+
+  it('is a no-op when no ErrorUtils global is available (e.g. plain node)', () => {
+    const reporter = stubReporter(async () => {});
+    expect(() => installGlobalCrashHandlers(reporter, undefined)).not.toThrow();
   });
 });

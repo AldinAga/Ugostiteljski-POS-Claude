@@ -5,6 +5,7 @@ import {
   createCrashReporter,
   crashFingerprint,
   httpTransport,
+  installGlobalCrashHandlers,
   noopTransport,
   parseRetryAfterMs,
   readCrashQueue,
@@ -16,6 +17,7 @@ import {
   REDACTED,
   type CrashQueueStorage,
   type CrashReport,
+  type CrashReporter,
 } from '../crash-reporter';
 
 /** A real JWT-shaped string — this is what lives in localStorage.auth_token. */
@@ -624,5 +626,216 @@ describe('createCrashReporter', () => {
     second.stack = 'Error: second\n    at Till (Till.tsx:2:1)';
     await reporter.report(second);
     expect(vi.getTimerCount()).toBe(1); // rescheduled, not stacked
+  });
+});
+
+// PLAN.md C2 / R4 point 7: the React boundary is authoritative for anything
+// it catches; a global-sourced report is suppressed for a short window after
+// a boundary report of the SAME composite key, and — independently — a
+// runaway handler must not be able to flood sends of one key.
+describe('createCrashReporter — double capture & flood guards', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('suppresses a global-sourced report shortly after a boundary report of the same crash', async () => {
+    const sent: string[] = [];
+    const reporter = createCrashReporter({
+      app: 'admin-web',
+      appVersion: '1',
+      storage: memoryStorage(),
+      transport: async (r) => {
+        sent.push(r.error.message);
+        return { outcome: 'settled' };
+      },
+    });
+    const error = new Error('same crash both paths');
+    error.stack = 'Error: same crash both paths\n    at Till (Till.tsx:1:1)';
+
+    await reporter.report(error, undefined, { source: 'boundary' });
+    await reporter.report(error, undefined, { source: 'global' });
+
+    expect(sent).toEqual(['same crash both paths']); // the global copy was suppressed
+  });
+
+  it('does not apply the boundary-after-global suppression once the flood cooldown has expired', async () => {
+    const sent: string[] = [];
+    const reporter = createCrashReporter({
+      app: 'admin-web',
+      appVersion: '1',
+      storage: memoryStorage(),
+      transport: async (r) => {
+        sent.push(r.error.message);
+        return { outcome: 'settled' };
+      },
+    });
+    const error = new Error('global then boundary');
+    error.stack = 'Error: global then boundary\n    at Till (Till.tsx:1:1)';
+
+    await reporter.report(error, undefined, { source: 'global' });
+    vi.advanceTimersByTime(4_000); // past the flood cooldown, still inside a 5s window
+    await reporter.report(error, undefined, { source: 'boundary' });
+
+    // The boundary path is authoritative and is never itself suppressed by
+    // the double-capture policy — only a global report can be suppressed.
+    expect(sent).toEqual(['global then boundary', 'global then boundary']);
+  });
+
+  it('does not send a repeat report for the same key while the flood cooldown is active', async () => {
+    const sent: string[] = [];
+    const reporter = createCrashReporter({
+      app: 'admin-web',
+      appVersion: '1',
+      storage: memoryStorage(),
+      transport: async (r) => {
+        sent.push(r.error.message);
+        return { outcome: 'settled' };
+      },
+    });
+    const error = new Error('flood');
+    error.stack = 'Error: flood\n    at Till (Till.tsx:1:1)';
+
+    await reporter.report(error);
+    await reporter.report(error); // still within the cooldown — must not send again
+    expect(sent).toHaveLength(1);
+
+    vi.advanceTimersByTime(5_000); // past both guard windows
+    await reporter.report(error);
+    expect(sent).toHaveLength(2);
+  });
+});
+
+describe('installGlobalCrashHandlers', () => {
+  afterEach(() => {
+    delete (window as unknown as { __crashReporterGlobalHandlersInstalled__?: boolean })
+      .__crashReporterGlobalHandlersInstalled__;
+  });
+
+  function stubReporter(
+    reportImpl: (
+      error: unknown,
+      componentStack?: string,
+      callOptions?: { source?: 'boundary' | 'global' }
+    ) => Promise<void>
+  ): CrashReporter {
+    return { enabled: true, report: reportImpl, flush: async () => {} };
+  }
+
+  it('reports a same-origin window error tagged source: global', async () => {
+    const calls: Array<[unknown, unknown]> = [];
+    const reporter = stubReporter(async (error, _cs, opts) => {
+      calls.push([error, opts]);
+    });
+    const uninstall = installGlobalCrashHandlers(reporter);
+    try {
+      const error = new Error('window boom');
+      window.dispatchEvent(new ErrorEvent('error', { error, message: error.message }));
+      await Promise.resolve();
+      expect(calls).toHaveLength(1);
+      expect(calls[0]?.[0]).toBe(error);
+      expect(calls[0]?.[1]).toEqual({ source: 'global' });
+    } finally {
+      uninstall();
+    }
+  });
+
+  it('builds a synthetic Error when event.error is absent (cross-origin script error)', async () => {
+    const calls: unknown[] = [];
+    const reporter = stubReporter(async (error) => {
+      calls.push(error);
+    });
+    const uninstall = installGlobalCrashHandlers(reporter);
+    try {
+      window.dispatchEvent(new ErrorEvent('error', { message: 'Script error.' }));
+      await Promise.resolve();
+      expect(calls).toHaveLength(1);
+      expect(calls[0]).toBeInstanceOf(Error);
+      expect((calls[0] as Error).message).toBe('Script error.');
+    } finally {
+      uninstall();
+    }
+  });
+
+  it('does not assume an unhandledrejection reason is an Error (string reason)', async () => {
+    const calls: unknown[] = [];
+    const reporter = stubReporter(async (error) => {
+      calls.push(error);
+    });
+    const uninstall = installGlobalCrashHandlers(reporter);
+    try {
+      const event = new Event('unhandledrejection') as PromiseRejectionEvent;
+      Object.defineProperty(event, 'reason', { value: 'a plain string rejection' });
+      window.dispatchEvent(event);
+      await Promise.resolve();
+      expect(calls).toHaveLength(1);
+      expect(calls[0]).toBeInstanceOf(Error);
+      expect((calls[0] as Error).message).toContain('a plain string rejection');
+    } finally {
+      uninstall();
+    }
+  });
+
+  it('does not assume an unhandledrejection reason is an Error (plain object reason)', async () => {
+    const calls: unknown[] = [];
+    const reporter = stubReporter(async (error) => {
+      calls.push(error);
+    });
+    const uninstall = installGlobalCrashHandlers(reporter);
+    try {
+      const event = new Event('unhandledrejection') as PromiseRejectionEvent;
+      Object.defineProperty(event, 'reason', { value: { code: 'ECONNRESET' } });
+      window.dispatchEvent(event);
+      await Promise.resolve();
+      expect(calls).toHaveLength(1);
+      expect((calls[0] as Error).message).toContain('ECONNRESET');
+    } finally {
+      uninstall();
+    }
+  });
+
+  it('does not attach a second pair of listeners when installed twice (HMR / remount guard)', async () => {
+    const calls: unknown[] = [];
+    const reporter = stubReporter(async (error) => {
+      calls.push(error);
+    });
+    const uninstall1 = installGlobalCrashHandlers(reporter);
+    const uninstall2 = installGlobalCrashHandlers(reporter); // simulates a remount / Fast Refresh re-eval
+    try {
+      window.dispatchEvent(new ErrorEvent('error', { error: new Error('once only') }));
+      await Promise.resolve();
+      expect(calls).toHaveLength(1); // not 2 — the second install was a no-op
+    } finally {
+      uninstall1();
+      uninstall2();
+    }
+  });
+
+  it('never lets a broken reporter throw back into the listener, and never gets stuck re-entrant', async () => {
+    let callCount = 0;
+    const reporter = stubReporter(async () => {
+      callCount += 1;
+      throw new Error('reporting pipeline itself is broken');
+    });
+    const uninstall = installGlobalCrashHandlers(reporter);
+    try {
+      expect(() =>
+        window.dispatchEvent(new ErrorEvent('error', { error: new Error('first') }))
+      ).not.toThrow();
+      // Let the rejected report() promise's .catch()/.finally() chain settle
+      // before asserting the guard was released and before firing the next
+      // event — this is exactly the window where an unguarded implementation
+      // would let the rejection re-enter as a second "crash".
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+      window.dispatchEvent(new ErrorEvent('error', { error: new Error('second') }));
+      await Promise.resolve();
+      expect(callCount).toBe(2); // each distinct event handled once, no extra recursive calls
+    } finally {
+      uninstall();
+    }
   });
 });

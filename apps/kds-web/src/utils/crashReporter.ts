@@ -312,8 +312,7 @@ export function buildCrashReport(input: BuildCrashReportInput): CrashReport {
  * hint) — a boolean could not carry `Retry-After` at all.
  */
 export type CrashTransportResult =
-  | { outcome: 'settled' }
-  | { outcome: 'retry'; retryAfterMs?: number };
+  { outcome: 'settled' } | { outcome: 'retry'; retryAfterMs?: number };
 
 export type CrashTransport = (report: CrashReport) => Promise<CrashTransportResult>;
 
@@ -485,7 +484,9 @@ export function readCrashQueue(storage: CrashQueueStorage): CrashReport[] {
  * for the same crash, and a regression reintroduced in a later release never
  * reaches the server as the new incident it actually is (docs/crash-reporting.md).
  */
-function crashQueueKey(report: Pick<CrashReport, 'app' | 'appVersion' | 'fingerprint'>): string {
+export function crashQueueKey(
+  report: Pick<CrashReport, 'app' | 'appVersion' | 'fingerprint'>
+): string {
   return `${report.app} ${report.appVersion} ${report.fingerprint}`;
 }
 
@@ -512,9 +513,28 @@ export interface CrashReporterOptions {
   now?: () => Date;
 }
 
+/**
+ * Which path produced a report — the React error boundary
+ * (`ErrorBoundary.componentDidCatch`) or a global `window.onerror` /
+ * `unhandledrejection` handler (installed by `installGlobalCrashHandlers`
+ * below). PLAN.md R4 point 7: the boundary is authoritative for anything it
+ * catches, and a global-sourced report is suppressed for a short window after
+ * a boundary report with the same composite `(app, appVersion, fingerprint)`
+ * key, so one crash surfacing through both paths is a single report.
+ */
+export type CrashReportSource = 'boundary' | 'global';
+
+export interface CrashReportCallOptions {
+  source?: CrashReportSource;
+}
+
 export interface CrashReporter {
   /** Never rejects. Safe to call from componentDidCatch. */
-  report(error: unknown, componentStack?: string): Promise<void>;
+  report(
+    error: unknown,
+    componentStack?: string,
+    callOptions?: CrashReportCallOptions
+  ): Promise<void>;
   /** Attempts to drain queued reports. Call on load and on `online`. */
   flush(): Promise<void>;
   readonly enabled: boolean;
@@ -540,6 +560,26 @@ export function createCrashReporter(options: CrashReporterOptions): CrashReporte
   // Shared between `report()` and `flush()` so a burst of individual reports
   // and a scheduled drain back off together rather than resetting each other.
   let attempt = 0;
+
+  // ─── Double-capture & flood guards (PLAN.md C2 / R4 point 7) ───────────
+  // Keyed the same way the offline queue and the server both dedupe:
+  // `(app, appVersion, fingerprint)`.
+  //
+  // `lastBoundaryReportAt` remembers when the React boundary last reported a
+  // given key, so a global handler that observes the SAME crash a moment
+  // later (a render throw React re-throws to `window.onerror` in some
+  // browser/React combinations) is suppressed instead of filed twice — the
+  // boundary is authoritative.
+  const lastBoundaryReportAt = new Map<string, number>();
+  const DOUBLE_CAPTURE_WINDOW_MS = 5_000;
+  // `lastSendAttemptAt` + `inFlightSendKeys` guard against a runaway handler
+  // (e.g. a `setInterval` that keeps re-throwing) posting the same crash over
+  // and over. The offline queue already dedupes FAILED sends by this key —
+  // this is the guard the failed-delivery queue never provided for
+  // successful/in-flight sends.
+  const lastSendAttemptAt = new Map<string, number>();
+  const inFlightSendKeys = new Set<string>();
+  const SEND_COOLDOWN_MS = 3_000;
 
   function cancelScheduledDrain(): void {
     if (scheduledDrain !== undefined) {
@@ -575,7 +615,8 @@ export function createCrashReporter(options: CrashReporterOptions): CrashReporte
   const reporter: CrashReporter = {
     enabled,
 
-    async report(error, componentStack) {
+    async report(error, componentStack, callOptions) {
+      const source: CrashReportSource = callOptions?.source ?? 'boundary';
       try {
         const report = buildCrashReport({
           app: options.app,
@@ -592,19 +633,46 @@ export function createCrashReporter(options: CrashReporterOptions): CrashReporte
           online: typeof navigator === 'undefined' ? undefined : navigator.onLine,
         });
 
+        const key = crashQueueKey(report);
+        const nowMs = (options.now?.() ?? new Date()).getTime();
+
+        if (source === 'boundary') {
+          lastBoundaryReportAt.set(key, nowMs);
+        } else {
+          const boundaryAt = lastBoundaryReportAt.get(key);
+          if (boundaryAt !== undefined && nowMs - boundaryAt < DOUBLE_CAPTURE_WINDOW_MS) {
+            return; // already reported via the authoritative boundary path
+          }
+        }
+
+        // Flood guard: skip a repeat send of the SAME key while one is still
+        // in flight, or shortly after the last attempt settled either way.
+        if (inFlightSendKeys.has(key)) return;
+        const lastAttempt = lastSendAttemptAt.get(key);
+        if (lastAttempt !== undefined && nowMs - lastAttempt < SEND_COOLDOWN_MS) return;
+
         if (!enabled) return;
-        const result = await send(report);
-        if (result.outcome === 'retry') {
-          enqueue(report);
-          // A fresh crash that came back transient outside a drain (e.g. the
-          // connection is up but the server just said 429) still needs
-          // something to retry against — reschedule the one owned timer.
-          scheduleDrain(computeRetryDelayMs(attempt, result.retryAfterMs));
-          attempt += 1;
+
+        lastSendAttemptAt.set(key, nowMs);
+        inFlightSendKeys.add(key);
+        try {
+          const result = await send(report);
+          if (result.outcome === 'retry') {
+            enqueue(report);
+            // A fresh crash that came back transient outside a drain (e.g. the
+            // connection is up but the server just said 429) still needs
+            // something to retry against — reschedule the one owned timer.
+            scheduleDrain(computeRetryDelayMs(attempt, result.retryAfterMs));
+            attempt += 1;
+          }
+        } finally {
+          inFlightSendKeys.delete(key);
         }
       } catch {
         // A reporter that throws turns a recoverable render error into a hard
-        // crash of the error boundary itself. Never.
+        // crash of the error boundary itself. Never. Also covers a failure
+        // while building/sending/logging the report — it must never trigger
+        // another report (recursion protection, PLAN.md C2).
       }
     },
 
@@ -665,4 +733,123 @@ function safeLocalStorage(): CrashQueueStorage | null {
   } catch {
     return null; // blocked by cookie policy / private mode
   }
+}
+
+/* ─────────────────────── global handlers (window) ──────────────────────── */
+
+/** Host object carrying the duplicate-install guard flag — see below. */
+interface GlobalHandlerHost {
+  __crashReporterGlobalHandlersInstalled__?: boolean;
+}
+
+/**
+ * Installs `window.onerror` / `unhandledrejection` handlers that funnel into
+ * the SAME reporter the React error boundary uses (PLAN.md C2). A React
+ * error boundary only catches throws during render, lifecycle and
+ * constructors — an async rejection in an event handler, a large share of
+ * real crashes, never reaches one and was invisible before this.
+ *
+ * Three guards, all required by PLAN.md C2 / R4 point 7:
+ *
+ *   1. Duplicate-install protection. The flag lives ON `window`, not in this
+ *      module's closure, because Vite HMR re-evaluates this module (resetting
+ *      any module-scoped variable) while `window` itself survives the hot
+ *      reload — a module-scoped flag would not prevent a second pair of
+ *      listeners from being attached on every edit.
+ *   2. Recursion protection. `handling` is a synchronous re-entrancy guard: a
+ *      failure while building/sending/logging the report from inside one of
+ *      these handlers must not be picked back up as a NEW global error to
+ *      report — that is exactly the shape of the infinite loop a
+ *      `window.onerror` handler can create if it is not guarded.
+ *   3. Non-`Error` inputs are never assumed. `event.error` is `null`/
+ *      `undefined` for a cross-origin script error (the browser reports only
+ *      the opaque "Script error." with no detail); `event.reason` on an
+ *      `unhandledrejection` can be a string, a plain object, or anything a
+ *      promise was rejected with.
+ *
+ * Returns an uninstall function (removes the listeners and clears the guard
+ * flag) — used by tests; production code never calls it.
+ */
+export function installGlobalCrashHandlers(reporter: CrashReporter): () => void {
+  if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') {
+    return () => {};
+  }
+  const host = window as unknown as GlobalHandlerHost;
+  if (host.__crashReporterGlobalHandlersInstalled__) {
+    return () => {}; // already installed — do not attach a second pair
+  }
+  host.__crashReporterGlobalHandlersInstalled__ = true;
+
+  let handling = false;
+
+  function safelyReport(error: unknown, componentStack?: string): void {
+    if (handling) return; // recursion guard
+    handling = true;
+    try {
+      // `.catch()` here is load-bearing, not defensive boilerplate: without
+      // it, a broken `reporter.report()` rejecting would surface as an
+      // UNHANDLED rejection — which this very module also listens for — and
+      // re-enter this handler. `handling` also stays `true` until the call
+      // truly settles (not just until it is kicked off), so that recursive
+      // re-entry has something to guard against for the whole async window,
+      // not just the synchronous slice of it.
+      void reporter
+        .report(error, componentStack, { source: 'global' })
+        .catch(() => {
+          // Swallowed deliberately — see above.
+        })
+        .finally(() => {
+          handling = false;
+        });
+    } catch {
+      // A synchronous throw calling report() itself must never propagate.
+      handling = false;
+    }
+  }
+
+  function describeReason(reason: unknown): string {
+    if (typeof reason === 'string') return reason;
+    try {
+      return JSON.stringify(reason);
+    } catch {
+      return 'non-serializable reason';
+    }
+  }
+
+  const onError = (event: ErrorEvent): void => {
+    try {
+      // event.error is an Error for a same-origin script error, but is
+      // absent for a cross-origin one — fall back to whatever the event
+      // itself carries rather than assuming an Error instance exists.
+      const error =
+        event.error instanceof Error
+          ? event.error
+          : new Error(event.message || 'Unknown window error');
+      safelyReport(error);
+    } catch {
+      // ignore — never let the listener itself throw
+    }
+  };
+
+  const onUnhandledRejection = (event: PromiseRejectionEvent): void => {
+    try {
+      const reason: unknown = event.reason;
+      const error =
+        reason instanceof Error
+          ? reason
+          : new Error(`Unhandled rejection: ${describeReason(reason)}`);
+      safelyReport(error);
+    } catch {
+      // ignore
+    }
+  };
+
+  window.addEventListener('error', onError);
+  window.addEventListener('unhandledrejection', onUnhandledRejection);
+
+  return () => {
+    window.removeEventListener('error', onError);
+    window.removeEventListener('unhandledrejection', onUnhandledRejection);
+    host.__crashReporterGlobalHandlersInstalled__ = false;
+  };
 }

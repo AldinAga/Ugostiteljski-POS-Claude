@@ -3,6 +3,20 @@
 import { useEffect, useState } from 'react';
 import { QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query';
 import { useAuthStore } from '@/stores/auth-store';
+import { installGlobalCrashHandlers } from '@/lib/crash-reporter';
+import { crashReporter } from '@/lib/report-crash';
+
+/**
+ * Installed at module scope, not inside a component: `app/error.tsx` and
+ * `app/global-error.tsx` are only loaded once an error actually renders, so
+ * wiring the global `window.onerror` / `unhandledrejection` handlers there
+ * would be too late for exactly the async-rejection crashes they exist to
+ * catch. `providers.tsx` is part of the root layout's initial client bundle
+ * on every page, so this runs at real app startup instead.
+ */
+if (typeof window !== 'undefined' && crashReporter.enabled) {
+  installGlobalCrashHandlers(crashReporter);
+}
 
 /**
  * Re-fetches the caller's employee record + effective permissions from

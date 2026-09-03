@@ -3,6 +3,7 @@ import { View, Text, StyleSheet, TouchableOpacity, Platform } from 'react-native
 import {
   createCrashReporter,
   createDurableCrashQueue,
+  installGlobalCrashHandlers,
   type CrashReporter,
 } from '../utils/crashReporter';
 import { createDurableStore } from '../utils/durableStore';
@@ -35,6 +36,10 @@ const reporter: CrashReporter = createCrashReporter({
 
 if (reporter.enabled) {
   void crashQueue.hydrate().then(() => reporter.flush());
+  // Chains onto RN's ErrorUtils global handler so a fatal JS error that never
+  // reaches this boundary (e.g. in a native callback) is still reported —
+  // see docs/crash-reporting.md's "Follow-ups" section.
+  installGlobalCrashHandlers(reporter);
 }
 
 interface ErrorBoundaryProps {
