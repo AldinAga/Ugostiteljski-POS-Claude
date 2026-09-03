@@ -16,6 +16,7 @@ import { SubscriptionWebhookSignatureService } from './subscription-webhook-sign
 import { ApiTags, ApiOperation, ApiResponse, ApiHeader } from '@nestjs/swagger';
 import { VerifyEntitlementDto } from './subscription.dto';
 import { SkipAuth } from '../../common/guards/jwt-auth.decorator';
+import { SkipTenancy } from '../../common/guards/tenancy.decorator';
 
 @ApiTags('entitlements')
 @Controller('entitlements')
@@ -32,6 +33,7 @@ export class EntitlementController {
   @ApiResponse({ status: 200, description: 'Signed entitlement snapshot' })
   @ApiResponse({ status: 404, description: 'No active entitlement' })
   @SkipAuth()
+  @SkipTenancy()
   async getCurrent(@Param('tenantId') tenantId: string) {
     const snapshot = await this.entitlementService.getActiveSnapshotForTenant(tenantId);
     if (!snapshot) {
@@ -50,6 +52,7 @@ export class EntitlementController {
   })
   @ApiResponse({ status: 200, description: 'Active public keys' })
   @SkipAuth()
+  @SkipTenancy()
   async listTrustKeys() {
     const keys = await this.entitlementService.listActivePublicKeys();
     return { keys };
@@ -95,6 +98,7 @@ export class EntitlementController {
     description: 'Webhook receiver not configured (SUBSCRIPTION_WEBHOOK_SECRET unset)',
   })
   @SkipAuth()
+  @SkipTenancy()
   async webhook(
     @Req() req: RawBodyRequest<Request>,
     @Headers('x-webhook-signature') signature: string | undefined,

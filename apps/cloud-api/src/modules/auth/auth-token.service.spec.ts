@@ -14,7 +14,12 @@ describe('AuthTokenService', () => {
     expect(typeof token).toBe('string');
     expect(expiresIn).toBe(900);
     const decoded = service.verifyAccessToken(token);
-    expect(decoded).toEqual({ employeeId: 'emp-1', tenantId: 'tenant-1' });
+    expect(decoded).toMatchObject({
+      employeeId: 'emp-1',
+      tenantId: 'tenant-1',
+      tokenType: 'access',
+      jti: expect.any(String),
+    });
   });
 
   it('returns null for a tampered token', () => {
@@ -38,5 +43,26 @@ describe('AuthTokenService', () => {
     return new Promise((resolve) => setTimeout(resolve, 50)).then(() => {
       expect(shortLivedService.verifyAccessToken(token)).toBeNull();
     });
+  });
+
+  it('accepts a legacy untyped token as an implicit access token during transition', () => {
+    const jwtService = new JwtService({ secret: 'test-secret-do-not-use-in-prod' });
+    const legacy = jwtService.sign({ employeeId: 'emp-1', tenantId: 'tenant-1' });
+    const decoded = service.verifyAccessToken(legacy);
+    expect(decoded).toMatchObject({ tokenType: 'access', legacy: true });
+    expect(decoded?.jti).toMatch(/^legacy:/);
+  });
+
+  it('rejects typed non-access tokens on the access verification path', () => {
+    const jwtService = new JwtService({ secret: 'test-secret-do-not-use-in-prod' });
+    for (const tokenType of ['ws-ticket', 'mfa-pending'] as const) {
+      const token = jwtService.sign({
+        employeeId: 'emp-1',
+        tenantId: 'tenant-1',
+        tokenType,
+        jti: `jti-${tokenType}`,
+      });
+      expect(service.verifyAccessToken(token)).toBeNull();
+    }
   });
 });

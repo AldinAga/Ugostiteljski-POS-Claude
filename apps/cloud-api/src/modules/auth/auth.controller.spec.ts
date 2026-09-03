@@ -3,6 +3,7 @@ import { AuthController } from './auth.controller';
 import { EmployeeService } from './employee.service';
 import { AuthTokenService } from './auth-token.service';
 import { RbacService } from './rbac.service';
+import { CsrfService, ProxyIdentityService, SessionCookieService } from '../../common/auth';
 
 describe('AuthController.login', () => {
   it('returns an access token for valid credentials', async () => {
@@ -20,7 +21,14 @@ describe('AuthController.login', () => {
       issueAccessToken: jest.fn().mockReturnValue({ token: 'jwt-token', expiresIn: 900 }),
     } as unknown as AuthTokenService;
     const rbacService = {} as unknown as RbacService;
-    const controller = new AuthController(employeeService, tokenService, rbacService);
+    const controller = new AuthController(
+      employeeService,
+      tokenService,
+      rbacService,
+      {} as ProxyIdentityService,
+      {} as SessionCookieService,
+      {} as CsrfService
+    );
 
     const result = await controller.login({
       tenantId: 't-1',
@@ -43,7 +51,14 @@ describe('AuthController.login', () => {
     } as unknown as EmployeeService;
     const tokenService = { issueAccessToken: jest.fn() } as unknown as AuthTokenService;
     const rbacService = {} as unknown as RbacService;
-    const controller = new AuthController(employeeService, tokenService, rbacService);
+    const controller = new AuthController(
+      employeeService,
+      tokenService,
+      rbacService,
+      {} as ProxyIdentityService,
+      {} as SessionCookieService,
+      {} as CsrfService
+    );
 
     await expect(
       controller.login({ tenantId: 't-1', email: 'a@b.com', password: 'wrong' })

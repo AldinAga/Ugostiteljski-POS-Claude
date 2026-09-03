@@ -44,6 +44,7 @@ export class DeviceController {
 
   @Post('pairing-codes/redeem')
   @SkipAuth()
+  @SkipTenancy()
   @ApiOperation({
     summary: 'Redeem a pairing code and register a new device (device has no identity yet)',
   })

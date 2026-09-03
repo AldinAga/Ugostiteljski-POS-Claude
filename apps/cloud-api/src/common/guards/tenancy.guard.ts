@@ -5,15 +5,9 @@ import { SKIP_TENANCY_KEY } from './tenancy.decorator';
 /**
  * Global Tenancy Guard
  *
- * Extracts tenantId from:
- * 1. Request object (set by tenant middleware) - request.tenantId
- * 2. Header - x-tenant-id
- * 3. Query parameter - tenantId
- *
- * If @SkipTenancy() decorator is present, guard is a no-op.
- * If no tenantId found and tenancy is not skipped, throws 403.
- *
- * Makes tenantId available on request.tenantId for downstream use.
+ * JwtAuthGuard runs first and establishes request.tenantId. This guard only
+ * validates route-specific selectors supplied by the client against that
+ * authenticated value; it never establishes tenant identity itself.
  */
 @Injectable()
 export class TenancyGuard implements CanActivate {
@@ -31,29 +25,23 @@ export class TenancyGuard implements CanActivate {
 
     const request = context.switchToHttp().getRequest();
 
-    // Priority: middleware > header > query
-    let tenantId =
-      request.tenantId ??
-      request.headers['x-tenant-id'] ??
-      request.query?.tenantId ??
-      request.params?.tenantId ??
-      request.body?.tenantId;
+    const authenticatedTenantId = String(request.tenantId ?? '').trim();
+    if (!authenticatedTenantId) throw new ForbiddenException('Authenticated tenant required');
 
-    if (!tenantId) {
-      throw new ForbiddenException(
-        'Tenant context required (x-tenant-id header or tenantId query/body param)'
-      );
+    const selectors = [
+      request.headers?.['x-tenant-id'],
+      request.query?.tenantId,
+      request.params?.tenantId,
+      request.body?.tenantId,
+    ].flatMap((value) => (Array.isArray(value) ? value : [value]));
+
+    for (const selector of selectors) {
+      if (selector === undefined || selector === null) continue;
+      const normalized = String(selector).trim();
+      if (!normalized || normalized !== authenticatedTenantId) {
+        throw new ForbiddenException('Tenant selector does not match authenticated tenant');
+      }
     }
-
-    // Normalize to string
-    tenantId = String(tenantId).trim();
-
-    if (!tenantId) {
-      throw new ForbiddenException('Invalid tenantId');
-    }
-
-    // Attach to request for downstream use
-    request.tenantId = tenantId;
 
     return true;
   }

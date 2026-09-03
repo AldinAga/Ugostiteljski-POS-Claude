@@ -3,6 +3,7 @@ import { Reflector } from '@nestjs/core';
 import { JwtAuthGuard } from './jwt-auth.guard';
 import { AuthTokenService } from '../../modules/auth/auth-token.service';
 import { MetricsService } from '../../modules/metrics/metrics.service';
+import { SessionCookieService } from '../auth';
 
 function mockContext(request: any, _skipAuth = false): ExecutionContext {
   return {
@@ -17,16 +18,23 @@ describe('JwtAuthGuard', () => {
   let reflector: Reflector;
   let metricsService: jest.Mocked<MetricsService>;
   let guard: JwtAuthGuard;
+  let sessionCookies: jest.Mocked<SessionCookieService>;
 
   beforeEach(() => {
     tokenService = { verifyAccessToken: jest.fn() } as any;
     reflector = new Reflector();
     metricsService = { recordAuthFailure: jest.fn() } as any;
-    guard = new JwtAuthGuard(reflector, tokenService, metricsService);
+    sessionCookies = { readTenant: jest.fn().mockReturnValue(null) } as any;
+    guard = new JwtAuthGuard(reflector, tokenService, metricsService, sessionCookies);
   });
 
   it('allows a request with a valid token and matching tenantId', async () => {
-    tokenService.verifyAccessToken.mockReturnValue({ employeeId: 'emp-1', tenantId: 'tenant-1' });
+    tokenService.verifyAccessToken.mockReturnValue({
+      employeeId: 'emp-1',
+      tenantId: 'tenant-1',
+      tokenType: 'access',
+      jti: 'jti-1',
+    });
     const request: any = { headers: { authorization: 'Bearer valid-token' }, tenantId: 'tenant-1' };
     jest.spyOn(reflector, 'getAllAndOverride').mockReturnValue(false);
 
@@ -34,6 +42,9 @@ describe('JwtAuthGuard', () => {
 
     expect(result).toBe(true);
     expect(request.employeeId).toBe('emp-1');
+    expect(request.tenantId).toBe('tenant-1');
+    expect(request.authMethod).toBe('bearer');
+    expect(request.jti).toBe('jti-1');
   });
 
   it('rejects a request with no Authorization header', async () => {
@@ -49,11 +60,23 @@ describe('JwtAuthGuard', () => {
     await expect(guard.canActivate(mockContext(request))).rejects.toThrow(UnauthorizedException);
   });
 
-  it('rejects when token tenantId does not match request tenantId', async () => {
-    tokenService.verifyAccessToken.mockReturnValue({ employeeId: 'emp-1', tenantId: 'tenant-A' });
-    const request: any = { headers: { authorization: 'Bearer valid-token' }, tenantId: 'tenant-B' };
+  it('uses a verified cookie when no Bearer header is present', async () => {
+    sessionCookies.readTenant.mockReturnValue('cookie-token');
+    tokenService.verifyAccessToken.mockReturnValue({
+      employeeId: 'emp-1',
+      tenantId: 'tenant-A',
+      tokenType: 'access',
+      jti: 'jti-cookie',
+    });
+    const request: any = { headers: { cookie: 'tenant_access_token=cookie-token' } };
     jest.spyOn(reflector, 'getAllAndOverride').mockReturnValue(false);
-    await expect(guard.canActivate(mockContext(request))).rejects.toThrow(UnauthorizedException);
+    await expect(guard.canActivate(mockContext(request))).resolves.toBe(true);
+    expect(request).toMatchObject({
+      employeeId: 'emp-1',
+      tenantId: 'tenant-A',
+      authMethod: 'cookie',
+      jti: 'jti-cookie',
+    });
   });
 
   it('allows a @SkipAuth() route through without a token', async () => {

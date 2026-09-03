@@ -6,6 +6,7 @@ import { CentralAuthGuard } from './central-auth.guard';
 import { CentralAuthTotpService } from './central-auth-totp.service';
 import { PasswordHasherService } from '../../common/security/password-hasher.service';
 import { MfaEncryptionService } from '../../common/security/mfa-encryption.service';
+import { SessionAuthModule } from '../../common/auth';
 
 // Fail closed in production: unlike dev/test/staging, there is no acceptable fallback
 // here — the dev secret below is checked into source control, so signing/verifying
@@ -23,6 +24,7 @@ if (!process.env.CENTRAL_JWT_SECRET && process.env.APP_ENV === 'production') {
 
 @Module({
   imports: [
+    SessionAuthModule,
     // A SEPARATE JwtModule registration from AuthModule's — this creates its own
     // module-scoped JwtService bound to CENTRAL_JWT_SECRET, so central-admin tokens and
     // tenant-employee tokens are signed with different secrets and can never be replayed

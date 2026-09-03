@@ -64,6 +64,18 @@ export const configSchema = z.object({
     accessTtlSeconds: z.number().int().positive().default(900),
   }),
 
+  csrf: z.object({
+    secret: z.string().min(1),
+  }),
+
+  proxyIdentity: z.object({
+    enforcementEnabled: z.boolean().default(false),
+    posWeb: z.string().min(1).optional(),
+    kdsWeb: z.string().min(1).optional(),
+    adminWeb: z.string().min(1).optional(),
+    centralAdminWeb: z.string().min(1).optional(),
+  }),
+
   entitlement: z.object({
     privateKey: z.string().min(1),
     keyId: z.string().min(1),
@@ -160,6 +172,12 @@ export interface EnvConfig {
   BUILD_TIMESTAMP?: string;
   JWT_SECRET?: string;
   JWT_ACCESS_TTL_SECONDS?: string;
+  CSRF_SECRET?: string;
+  PROXY_IDENTITY_ENFORCEMENT_ENABLED?: string;
+  PROXY_IDENTITY_POS_WEB?: string;
+  PROXY_IDENTITY_KDS_WEB?: string;
+  PROXY_IDENTITY_ADMIN_WEB?: string;
+  PROXY_IDENTITY_CENTRAL_ADMIN_WEB?: string;
   ENTITLEMENT_PRIVATE_KEY?: string;
   ENTITLEMENT_KEY_ID?: string;
   ENTITLEMENT_KEY_PUBLIC?: string;
@@ -209,6 +227,25 @@ export function parseConfig(env: EnvConfig): AppConfig {
       // a units-suffixed value and reinterpret 15 minutes as 15 SECONDS.
       // Number('15m') is NaN, which the schema rejects loudly.
       accessTtlSeconds: env.JWT_ACCESS_TTL_SECONDS ? Number(env.JWT_ACCESS_TTL_SECONDS) : undefined,
+    },
+
+    // Domain-separated HMAC use in CsrfService means this may safely reuse
+    // JWT_SECRET, while deployments can rotate it independently if desired.
+    csrf: {
+      secret:
+        env.CSRF_SECRET ||
+        env.JWT_SECRET ||
+        'dev-only-insecure-csrf-secret-change-in-production',
+    },
+
+    proxyIdentity: {
+      // Phase 1 observes identities without rejecting legacy direct traffic;
+      // phase 3 enables the route-class matrix after proxies are confirmed.
+      enforcementEnabled: env.PROXY_IDENTITY_ENFORCEMENT_ENABLED === 'true',
+      posWeb: env.PROXY_IDENTITY_POS_WEB || undefined,
+      kdsWeb: env.PROXY_IDENTITY_KDS_WEB || undefined,
+      adminWeb: env.PROXY_IDENTITY_ADMIN_WEB || undefined,
+      centralAdminWeb: env.PROXY_IDENTITY_CENTRAL_ADMIN_WEB || undefined,
     },
 
     entitlement: {

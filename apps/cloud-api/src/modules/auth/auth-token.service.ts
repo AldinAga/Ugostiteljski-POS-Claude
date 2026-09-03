@@ -1,32 +1,118 @@
 import { Injectable } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
+import { createHash, randomUUID } from 'crypto';
+import { Optional } from '@nestjs/common';
+import { WsTicketStore } from './ws-ticket.store';
 
 const DEFAULT_ACCESS_TTL_SECONDS = 900;
 
 export interface AccessTokenPayload {
   employeeId: string;
   tenantId: string;
+  tokenType: 'access';
+  jti: string;
+  legacy?: boolean;
 }
+
+export interface WsTicketPayload {
+  employeeId: string;
+  tenantId: string;
+  tokenType: 'ws-ticket';
+  jti: string;
+}
+
+type RawTenantTokenPayload = Omit<AccessTokenPayload, 'tokenType' | 'jti' | 'legacy'> & {
+  tokenType?: 'access' | 'ws-ticket' | 'mfa-pending';
+  jti?: string;
+};
+
+const WS_TICKET_TTL_SECONDS = 30;
 
 @Injectable()
 export class AuthTokenService {
-  constructor(private readonly jwtService: JwtService) {}
+  constructor(
+    private readonly jwtService: JwtService,
+    @Optional() private readonly wsTicketStore?: WsTicketStore
+  ) {}
 
   issueAccessToken(employeeId: string, tenantId: string): { token: string; expiresIn: number } {
     const expiresIn = Number(process.env.JWT_ACCESS_TTL_SECONDS ?? DEFAULT_ACCESS_TTL_SECONDS);
-    const token = this.jwtService.sign({ employeeId, tenantId } satisfies AccessTokenPayload, {
-      expiresIn,
-    });
+    const token = this.jwtService.sign(
+      {
+        employeeId,
+        tenantId,
+        tokenType: 'access',
+        jti: randomUUID(),
+      } satisfies AccessTokenPayload,
+      { expiresIn }
+    );
     return { token, expiresIn };
   }
 
   verifyAccessToken(token: string): AccessTokenPayload | null {
     try {
-      const decoded = this.jwtService.verify<AccessTokenPayload>(token);
+      const decoded = this.jwtService.verify<RawTenantTokenPayload>(token);
       if (!decoded?.employeeId || !decoded?.tenantId) return null;
-      return { employeeId: decoded.employeeId, tenantId: decoded.tenantId };
+      if (decoded.tokenType !== undefined && decoded.tokenType !== 'access') return null;
+      if (decoded.tokenType === 'access' && !decoded.jti) return null;
+      return {
+        employeeId: decoded.employeeId,
+        tenantId: decoded.tenantId,
+        tokenType: 'access',
+        jti: decoded.jti ?? this.legacySessionId(token),
+        ...(decoded.tokenType === undefined ? { legacy: true } : {}),
+      };
     } catch {
       return null;
     }
+  }
+
+  async issueWsTicket(
+    employeeId: string,
+    tenantId: string
+  ): Promise<{ ticket: string; expiresIn: number }> {
+    if (!this.wsTicketStore) throw new Error('WebSocket ticket store is not configured');
+    const jti = randomUUID();
+    const ticket = this.jwtService.sign(
+      { employeeId, tenantId, tokenType: 'ws-ticket', jti } satisfies WsTicketPayload,
+      { expiresIn: WS_TICKET_TTL_SECONDS }
+    );
+    await this.wsTicketStore.register(jti, WS_TICKET_TTL_SECONDS);
+    return { ticket, expiresIn: WS_TICKET_TTL_SECONDS };
+  }
+
+  async verifyWsTicket(token: string): Promise<WsTicketPayload | null> {
+    if (!this.wsTicketStore) return null;
+    try {
+      const decoded = this.jwtService.verify<RawTenantTokenPayload>(token);
+      if (
+        !decoded?.employeeId ||
+        !decoded?.tenantId ||
+        decoded.tokenType !== 'ws-ticket' ||
+        !decoded.jti
+      ) {
+        return null;
+      }
+      if (!(await this.wsTicketStore.consume(decoded.jti))) return null;
+      return {
+        employeeId: decoded.employeeId,
+        tenantId: decoded.tenantId,
+        tokenType: 'ws-ticket',
+        jti: decoded.jti,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  /** Transition verifier: legacy/untyped access, typed access, or one-use ticket. */
+  async verifyWebSocketToken(token: string): Promise<AccessTokenPayload | WsTicketPayload | null> {
+    const access = this.verifyAccessToken(token);
+    if (access) return access;
+    return this.verifyWsTicket(token);
+  }
+
+  private legacySessionId(token: string): string {
+    return `legacy:${createHash('sha256').update(token).digest('base64url')}`;
   }
 }

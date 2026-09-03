@@ -35,6 +35,11 @@ import { IdempotencyModule } from './common/idempotency/idempotency.module';
 import { IdempotencyInterceptor } from './common/idempotency/idempotency.interceptor';
 import { MetricsModule } from './modules/metrics/metrics.module';
 import { MetricsMiddleware } from './modules/metrics/metrics.middleware';
+import {
+  CsrfInterceptor,
+  ProxyIdentityGuard,
+  SessionAuthModule,
+} from './common/auth';
 
 @Module({
   imports: [
@@ -44,6 +49,7 @@ import { MetricsMiddleware } from './modules/metrics/metrics.middleware';
       validate: (env): AppConfig => parseConfig(env as any),
       envFilePath: ['.env.local', '.env'],
     }),
+    SessionAuthModule,
 
     // Global rate limiting. Default: 100 requests / 60s per IP+route-set.
     // Brute-force-sensitive endpoints (login/PIN endpoints) override this
@@ -109,15 +115,22 @@ import { MetricsMiddleware } from './modules/metrics/metrics.middleware';
       provide: APP_GUARD,
       useClass: ThrottlerGuard,
     },
+    // Proxy route-class trust boundary. Enforcement is rollout-gated; known
+    // identities are still classified while disabled for cookie negotiation.
+    {
+      provide: APP_GUARD,
+      useClass: ProxyIdentityGuard,
+    },
+    // JWT must establish tenant identity before TenancyGuard validates any
+    // client-supplied selector against it.
+    {
+      provide: APP_GUARD,
+      useClass: JwtAuthGuard,
+    },
     // Global tenancy guard
     {
       provide: APP_GUARD,
       useClass: TenancyGuard,
-    },
-    // Global JWT auth guard (must run after TenancyGuard, before RBAC/subscription guards)
-    {
-      provide: APP_GUARD,
-      useClass: JwtAuthGuard,
     },
     // Global subscription hard-lock guard, between JwtAuthGuard and PermissionGuard
     {
@@ -134,6 +147,12 @@ import { MetricsMiddleware } from './modules/metrics/metrics.middleware';
     {
       provide: APP_GUARD,
       useClass: PermissionGuard,
+    },
+    // CSRF runs before any handler/interceptor that can perform application
+    // work. It observes authMethod after the complete guard chain has run.
+    {
+      provide: APP_INTERCEPTOR,
+      useClass: CsrfInterceptor,
     },
     // Global idempotency interceptor — no-op unless the handler has @Idempotent(...)
     {

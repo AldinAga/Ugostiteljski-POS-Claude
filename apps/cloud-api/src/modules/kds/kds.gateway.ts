@@ -5,6 +5,7 @@ import type { WebSocket } from 'ws';
 import { AuthTokenService } from '../auth/auth-token.service';
 import { KdsService } from './kds.service';
 import { KdsEventsService, KdsOrderReadyEvent } from './kds-events.service';
+import { PROXY_IDENTITY_HEADER, ProxyIdentityService } from '../../common/auth';
 
 const OPEN_STATE = 1;
 
@@ -106,7 +107,8 @@ export class KdsGateway implements OnGatewayConnection, OnGatewayDisconnect, OnM
   constructor(
     private readonly authTokenService: AuthTokenService,
     private readonly kdsService: KdsService,
-    private readonly kdsEvents: KdsEventsService
+    private readonly kdsEvents: KdsEventsService,
+    private readonly proxyIdentity: ProxyIdentityService
   ) {}
 
   onModuleInit(): void {
@@ -118,13 +120,25 @@ export class KdsGateway implements OnGatewayConnection, OnGatewayDisconnect, OnM
     });
   }
 
-  handleConnection(client: WebSocket, request: IncomingMessage): void {
+  async handleConnection(client: WebSocket, request: IncomingMessage): Promise<void> {
+    if (
+      this.proxyIdentity.enforcementEnabled &&
+      request.headers[PROXY_IDENTITY_HEADER] !== undefined &&
+      this.proxyIdentity.classifyRequest(request as any) !== 'tenant'
+    ) {
+      this.logger.warn('KDS WS handshake rejected: proxy identity is not a tenant app');
+      client.close(1008, 'unauthorized');
+      return;
+    }
+
     const token = this.extractToken(request);
 
     if (token) {
       // Legacy `query` mode — unchanged: a token on the URL is verified at
       // handshake time and a bad one is rejected right here, before any frame.
-      const decoded = this.authTokenService.verifyAccessToken(token);
+      const decoded =
+        this.authTokenService.verifyAccessToken(token) ??
+        (await this.authTokenService.verifyWsTicket(token));
       if (!decoded) {
         this.logger.warn('KDS WS handshake rejected: invalid token');
         client.close(1008, 'unauthorized');
@@ -194,10 +208,15 @@ export class KdsGateway implements OnGatewayConnection, OnGatewayDisconnect, OnM
       if (msg.type !== 'auth') return;
 
       const payload = (msg.payload ?? {}) as { token?: unknown };
-      const decoded =
+      const access =
         typeof payload.token === 'string'
           ? this.authTokenService.verifyAccessToken(payload.token)
           : null;
+      const decoded =
+        access ??
+        (typeof payload.token === 'string'
+          ? await this.authTokenService.verifyWsTicket(payload.token)
+          : null);
       if (!decoded) {
         this.logger.warn('KDS WS closed: invalid token in auth frame');
         this.clearPending(client);

@@ -11,6 +11,10 @@ import { EmployeeController } from './employee.controller';
 import { PermissionGuard } from '../../common/guards/permission.guard';
 import { PasswordHasherService } from '../../common/security/password-hasher.service';
 import { AuthTokenService } from './auth-token.service';
+import { ConfigService } from '@nestjs/config';
+import Redis from 'ioredis';
+import { WS_TICKET_REDIS, WsTicketStore } from './ws-ticket.store';
+import { SessionAuthModule } from '../../common/auth';
 
 // Fail closed in production: unlike dev/test/staging, there is no acceptable fallback
 // here — the dev secret below is checked into source control, so signing/verifying
@@ -30,6 +34,7 @@ if (!process.env.JWT_SECRET && process.env.APP_ENV === 'production') {
 @Module({
   imports: [
     ConfigModule,
+    SessionAuthModule,
     // NOTE: JWT_SECRET is required in any real deployment. The fallback below is
     // acceptable for local dev/test/staging only (production is refused above),
     // matching this codebase's existing env-var-with-dev-fallback convention
@@ -47,6 +52,26 @@ if (!process.env.JWT_SECRET && process.env.APP_ENV === 'production') {
     RbacService,
     PermissionGuard,
     PasswordHasherService,
+    {
+      provide: WS_TICKET_REDIS,
+      useFactory: (configService: ConfigService) => {
+        const url = configService.get<string>('redis.url') || process.env.REDIS_URL;
+        if (!url) return null;
+        const client = new Redis(url, {
+          lazyConnect: true,
+          connectTimeout: 2_000,
+          maxRetriesPerRequest: 0,
+          retryStrategy: () => null,
+        });
+        // ioredis emits `error`; installing a listener prevents an unavailable
+        // Redis from becoming an unhandled EventEmitter error. Operations still
+        // reject and WsTicketStore applies the environment-specific policy.
+        client.on('error', () => undefined);
+        return client;
+      },
+      inject: [ConfigService],
+    },
+    WsTicketStore,
     AuthTokenService,
   ],
   controllers: [AuthController, RoleController, EmployeeController],
@@ -58,6 +83,7 @@ if (!process.env.JWT_SECRET && process.env.APP_ENV === 'production') {
     PermissionGuard,
     PasswordHasherService,
     AuthTokenService,
+    WsTicketStore,
   ],
 })
 export class AuthModule {}

@@ -10,7 +10,10 @@ import {
   Req,
   HttpCode,
   HttpStatus,
+  Header,
+  Res,
 } from '@nestjs/common';
+import type { Request, Response } from 'express';
 import { Throttle } from '@nestjs/throttler';
 import { EmployeeService } from './employee.service';
 import { AuthTokenService } from './auth-token.service';
@@ -19,6 +22,8 @@ import { AssignRoleDto, CreateEmployeeDto, UpdateEmployeeDto, VerifyPinDto } fro
 import { SkipAuth } from '../../common/guards/jwt-auth.decorator';
 import { RequireModule } from '../../common/guards/module.decorator';
 import { RequirePermission } from '../../common/guards/permissions.decorator';
+import { SkipTenancy } from '../../common/guards/tenancy.decorator';
+import { CsrfService, ProxyIdentityService, SessionCookieService } from '../../common/auth';
 
 /**
  * Sve rute (osim `/verify-pin`, koja je `@SkipAuth`) su tenant-scoped preko
@@ -32,7 +37,10 @@ import { RequirePermission } from '../../common/guards/permissions.decorator';
 export class EmployeeController {
   constructor(
     private readonly employeeService: EmployeeService,
-    private readonly authTokenService: AuthTokenService
+    private readonly authTokenService: AuthTokenService,
+    private readonly proxyIdentity: ProxyIdentityService,
+    private readonly sessionCookies: SessionCookieService,
+    private readonly csrfService: CsrfService
   ) {}
 
   @Post()
@@ -103,11 +111,17 @@ export class EmployeeController {
   @ApiOperation({ summary: 'Verify employee PIN (POS login)' })
   @ApiResponse({ status: 200, description: 'PIN verification result' })
   @SkipAuth()
+  @SkipTenancy()
+  @Header('Cache-Control', 'no-store')
   // PIN brute-force target, reachable with no prior auth (@SkipAuth) — a
   // 4-6 digit PIN is far weaker than a password, so this needs the same
   // strict limit as the password login endpoints: 5 attempts / 60s.
   @Throttle({ default: { limit: 5, ttl: 60_000 } })
-  async verifyPin(@Body() body: VerifyPinDto) {
+  async verifyPin(
+    @Body() body: VerifyPinDto,
+    @Req() request?: Request,
+    @Res({ passthrough: true }) response?: Response
+  ) {
     const employee = await this.employeeService.verifyPin(
       body.tenantId,
       body.employeeCode,
@@ -120,6 +134,15 @@ export class EmployeeController {
       employee.id,
       employee.tenantId
     );
-    return { verified: true, employeeId: employee.id, accessToken: token, expiresIn };
+    const result = { verified: true, employeeId: employee.id, accessToken: token, expiresIn };
+    if (!request || !response || !this.proxyIdentity.isCookieCapable(request)) return result;
+
+    this.csrfService.assertTrustedOrigin(request);
+    this.sessionCookies.setTenant(response, token, expiresIn);
+    const { accessToken: _omitted, ...browserResult } = result;
+    return {
+      ...browserResult,
+      csrfToken: this.csrfService.issue(this.authTokenService.verifyAccessToken(token)!.jti),
+    };
   }
 }

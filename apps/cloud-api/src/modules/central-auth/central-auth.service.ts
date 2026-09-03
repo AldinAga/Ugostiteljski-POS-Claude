@@ -5,10 +5,14 @@ import { centralAdminUsers } from '../../database/schema';
 import { PasswordHasherService } from '../../common/security/password-hasher.service';
 import { MfaEncryptionService } from '../../common/security/mfa-encryption.service';
 import { CentralAuthTotpService } from './central-auth-totp.service';
+import { randomUUID, createHash } from 'crypto';
 
 export interface CentralAdminTokenPayload {
   centralAdminId: string;
   scope: 'central_admin';
+  tokenType: 'access';
+  jti: string;
+  legacy?: boolean;
 }
 
 /**
@@ -21,7 +25,16 @@ export interface CentralAdminTokenPayload {
 export interface CentralAdminMfaPendingTokenPayload {
   centralAdminId: string;
   scope: 'central_admin_mfa_pending';
+  tokenType: 'mfa-pending';
+  jti: string;
 }
+
+type RawCentralTokenPayload = {
+  centralAdminId?: string;
+  scope?: 'central_admin' | 'central_admin_mfa_pending';
+  tokenType?: 'access' | 'ws-ticket' | 'mfa-pending';
+  jti?: string;
+};
 
 export type CentralLoginResult =
   | { token: string; expiresIn: number; mfaRequired?: false }
@@ -69,6 +82,8 @@ export class CentralAuthService {
         {
           centralAdminId: user.id,
           scope: 'central_admin_mfa_pending',
+          tokenType: 'mfa-pending',
+          jti: randomUUID(),
         } satisfies CentralAdminMfaPendingTokenPayload,
         { expiresIn: MFA_PENDING_TTL_SECONDS }
       );
@@ -200,9 +215,19 @@ export class CentralAuthService {
 
   verifyToken(token: string): CentralAdminTokenPayload | null {
     try {
-      const decoded = this.jwtService.verify<CentralAdminTokenPayload>(token);
+      const decoded = this.jwtService.verify<RawCentralTokenPayload>(token);
       if (!decoded?.centralAdminId || decoded.scope !== 'central_admin') return null;
-      return { centralAdminId: decoded.centralAdminId, scope: 'central_admin' };
+      if (decoded.tokenType !== undefined && decoded.tokenType !== 'access') return null;
+      if (decoded.tokenType === 'access' && !decoded.jti) return null;
+      return {
+        centralAdminId: decoded.centralAdminId,
+        scope: 'central_admin',
+        tokenType: 'access',
+        jti:
+          decoded.jti ??
+          `legacy:${createHash('sha256').update(token).digest('base64url')}`,
+        ...(decoded.tokenType === undefined ? { legacy: true } : {}),
+      };
     } catch {
       return null;
     }
@@ -210,18 +235,51 @@ export class CentralAuthService {
 
   private verifyPendingToken(token: string): CentralAdminMfaPendingTokenPayload | null {
     try {
-      const decoded = this.jwtService.verify<CentralAdminMfaPendingTokenPayload>(token);
-      if (!decoded?.centralAdminId || decoded.scope !== 'central_admin_mfa_pending') return null;
-      return { centralAdminId: decoded.centralAdminId, scope: 'central_admin_mfa_pending' };
+      const decoded = this.jwtService.verify<RawCentralTokenPayload>(token);
+      if (
+        !decoded?.centralAdminId ||
+        decoded.scope !== 'central_admin_mfa_pending' ||
+        decoded.tokenType !== 'mfa-pending' ||
+        !decoded.jti
+      ) {
+        return null;
+      }
+      return {
+        centralAdminId: decoded.centralAdminId,
+        scope: 'central_admin_mfa_pending',
+        tokenType: 'mfa-pending',
+        jti: decoded.jti,
+      };
     } catch {
       return null;
     }
   }
 
+  async getCurrentUser(centralAdminId: string): Promise<{
+    id: string;
+    email: string;
+    displayName: string | null;
+    role: 'super_admin' | 'support';
+  }> {
+    const user = await this.findUserById(centralAdminId);
+    if (!user) throw new UnauthorizedException('Unknown central admin account');
+    return {
+      id: user.id,
+      email: user.email,
+      displayName: user.displayName ?? null,
+      role: user.role,
+    };
+  }
+
   private issueAccessToken(centralAdminId: string): { token: string; expiresIn: number } {
     const expiresIn = Number(process.env.CENTRAL_JWT_TTL_SECONDS ?? DEFAULT_ACCESS_TTL_SECONDS);
     const token = this.jwtService.sign(
-      { centralAdminId, scope: 'central_admin' } satisfies CentralAdminTokenPayload,
+      {
+        centralAdminId,
+        scope: 'central_admin',
+        tokenType: 'access',
+        jti: randomUUID(),
+      } satisfies CentralAdminTokenPayload,
       { expiresIn }
     );
     return { token, expiresIn };

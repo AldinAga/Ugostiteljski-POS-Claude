@@ -2,12 +2,15 @@ import {
   Body,
   Controller,
   Get,
+  Header,
   HttpCode,
   HttpStatus,
   Post,
   Req,
+  Res,
   UnauthorizedException,
 } from '@nestjs/common';
+import type { Request, Response } from 'express';
 import { Throttle } from '@nestjs/throttler';
 import { ApiTags, ApiOperation } from '@nestjs/swagger';
 import { SkipTenancy } from '../../common/guards';
@@ -17,6 +20,7 @@ import { EmployeeService } from './employee.service';
 import { AuthTokenService } from './auth-token.service';
 import { RbacService } from './rbac.service';
 import { LoginDto, RegisterDto } from './auth.dto';
+import { CsrfService, ProxyIdentityService, SessionCookieService } from '../../common/auth';
 
 @ApiTags('auth')
 @Controller('auth')
@@ -26,7 +30,10 @@ export class AuthController {
   constructor(
     private readonly employeeService: EmployeeService,
     private readonly authTokenService: AuthTokenService,
-    private readonly rbacService: RbacService
+    private readonly rbacService: RbacService,
+    private readonly proxyIdentity: ProxyIdentityService,
+    private readonly sessionCookies: SessionCookieService,
+    private readonly csrfService: CsrfService
   ) {}
 
   @Post('register')
@@ -44,10 +51,15 @@ export class AuthController {
   @ApiOperation({ summary: 'Email + password login for web/admin users' })
   @HttpCode(HttpStatus.OK)
   @SkipAuth()
+  @Header('Cache-Control', 'no-store')
   // Brute-force target, reachable with no prior auth (@SkipAuth) — stricter
   // than the global default: 5 attempts / 60s per tracker.
   @Throttle({ default: { limit: 5, ttl: 60_000 } })
-  async login(@Body() body: LoginDto) {
+  async login(
+    @Body() body: LoginDto,
+    @Req() request?: Request,
+    @Res({ passthrough: true }) response?: Response
+  ) {
     const employee = await this.employeeService.verifyPassword(
       body.tenantId,
       body.email,
@@ -60,7 +72,7 @@ export class AuthController {
       employee.id,
       employee.tenantId
     );
-    return {
+    const result = {
       accessToken: token,
       expiresIn,
       employee: {
@@ -70,10 +82,20 @@ export class AuthController {
         email: employee.email,
       },
     };
+    if (!request || !response || !this.proxyIdentity.isCookieCapable(request)) return result;
+
+    this.csrfService.assertTrustedOrigin(request);
+    this.sessionCookies.setTenant(response, token, expiresIn);
+    const { accessToken: _omitted, ...browserResult } = result;
+    return {
+      ...browserResult,
+      csrfToken: this.csrfService.issue(this.authTokenService.verifyAccessToken(token)!.jti),
+    };
   }
 
   @Get('me')
   @ApiOperation({ summary: 'Current authenticated employee + effective permissions' })
+  @Header('Cache-Control', 'no-store')
   async me(@Req() request: any) {
     const employee = await this.employeeService.findById(request.employeeId, request.tenantId);
     const permissions = await this.rbacService.getEffectivePermissions(
@@ -87,6 +109,27 @@ export class AuthController {
       email: employee.email,
       tenantId: employee.tenantId,
       permissions,
+      csrfToken: this.csrfService.issue(request.jti),
     };
+  }
+
+  @Post('ws-ticket')
+  @HttpCode(HttpStatus.OK)
+  @Header('Cache-Control', 'no-store')
+  async issueWsTicket(@Req() request: any) {
+    return this.authTokenService.issueWsTicket(request.employeeId, request.tenantId);
+  }
+
+  @Post('logout')
+  @SkipAuth()
+  @HttpCode(HttpStatus.NO_CONTENT)
+  async logout(
+    @Req() request: Request,
+    @Res({ passthrough: true }) response: Response
+  ): Promise<void> {
+    const token = this.sessionCookies.readTenant(request);
+    const decoded = token ? this.authTokenService.verifyAccessToken(token) : null;
+    if (decoded) this.csrfService.assertRequest(request, decoded.jti);
+    this.sessionCookies.clearTenant(response);
   }
 }

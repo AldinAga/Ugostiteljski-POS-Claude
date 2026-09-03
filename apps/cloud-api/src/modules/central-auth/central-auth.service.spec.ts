@@ -23,6 +23,8 @@ describe('CentralAuthService — MFA', () => {
     isActive: true,
     mfaEnabled: false,
     mfaSecret: null as string | null,
+    displayName: 'Central Admin',
+    role: 'super_admin' as const,
   };
 
   beforeEach(() => {
@@ -45,7 +47,12 @@ describe('CentralAuthService — MFA', () => {
       expect(result).toHaveProperty('token');
       expect((result as any).mfaRequired).toBeFalsy();
       const decoded = jwtService.verify((result as any).token);
-      expect(decoded).toMatchObject({ centralAdminId: 'admin-1', scope: 'central_admin' });
+      expect(decoded).toMatchObject({
+        centralAdminId: 'admin-1',
+        scope: 'central_admin',
+        tokenType: 'access',
+        jti: expect.any(String),
+      });
     });
 
     it('rejects an unknown email', async () => {
@@ -68,6 +75,31 @@ describe('CentralAuthService — MFA', () => {
       await expect(service.login(baseUser.email, 'wrong')).rejects.toBeInstanceOf(
         UnauthorizedException
       );
+    });
+
+    it('accepts legacy untyped access tokens but rejects typed non-access tokens', () => {
+      const legacy = jwtService.sign({ centralAdminId: 'admin-1', scope: 'central_admin' });
+      expect(service.verifyToken(legacy)).toMatchObject({ tokenType: 'access', legacy: true });
+
+      for (const tokenType of ['mfa-pending', 'ws-ticket'] as const) {
+        const token = jwtService.sign({
+          centralAdminId: 'admin-1',
+          scope: 'central_admin',
+          tokenType,
+          jti: `jti-${tokenType}`,
+        });
+        expect(service.verifyToken(token)).toBeNull();
+      }
+    });
+
+    it('returns the real schema-backed current-user shape', async () => {
+      db.select.mockReturnValueOnce(chain([{ ...baseUser }]));
+      await expect(service.getCurrentUser('admin-1')).resolves.toEqual({
+        id: 'admin-1',
+        email: baseUser.email,
+        displayName: 'Central Admin',
+        role: 'super_admin',
+      });
     });
   });
 
@@ -214,7 +246,12 @@ describe('CentralAuthService — MFA', () => {
       const encrypted = mfaEncryption.encrypt(secret);
       const enabledUser = { ...baseUser, mfaEnabled: true, mfaSecret: encrypted };
       const pendingToken = jwtService.sign(
-        { centralAdminId: 'admin-1', scope: 'central_admin_mfa_pending' },
+        {
+          centralAdminId: 'admin-1',
+          scope: 'central_admin_mfa_pending',
+          tokenType: 'mfa-pending',
+          jti: 'pending-jti',
+        },
         { expiresIn: 300 }
       );
 
@@ -226,7 +263,12 @@ describe('CentralAuthService — MFA', () => {
 
     it('verifyMfaLogin rejects a real access token used in place of a pending token', async () => {
       const realToken = jwtService.sign(
-        { centralAdminId: 'admin-1', scope: 'central_admin' },
+        {
+          centralAdminId: 'admin-1',
+          scope: 'central_admin',
+          tokenType: 'access',
+          jti: 'access-jti',
+        },
         { expiresIn: 3600 }
       );
       await expect(service.verifyMfaLogin(realToken, '123456')).rejects.toBeInstanceOf(
@@ -234,9 +276,28 @@ describe('CentralAuthService — MFA', () => {
       );
     });
 
+    it('verifyMfaLogin requires mfa-pending tokenType as well as the pending scope', async () => {
+      const untypedPending = jwtService.sign(
+        {
+          centralAdminId: 'admin-1',
+          scope: 'central_admin_mfa_pending',
+          jti: 'pending-jti',
+        },
+        { expiresIn: 300 }
+      );
+      await expect(service.verifyMfaLogin(untypedPending, '123456')).rejects.toBeInstanceOf(
+        UnauthorizedException
+      );
+    });
+
     it('verifyMfaLogin rejects an expired pending token', async () => {
       const pendingToken = jwtService.sign(
-        { centralAdminId: 'admin-1', scope: 'central_admin_mfa_pending' },
+        {
+          centralAdminId: 'admin-1',
+          scope: 'central_admin_mfa_pending',
+          tokenType: 'mfa-pending',
+          jti: 'pending-jti',
+        },
         { expiresIn: '0s' }
       );
       await new Promise((r) => setTimeout(r, 50));
