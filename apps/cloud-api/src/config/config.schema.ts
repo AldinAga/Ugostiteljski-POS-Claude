@@ -68,6 +68,10 @@ export const configSchema = z.object({
     secret: z.string().min(1),
   }),
 
+  auth: z.object({
+    omitTokenFromLoginBodyEnabled: z.boolean().default(false),
+  }),
+
   proxyIdentity: z.object({
     enforcementEnabled: z.boolean().default(false),
     posWeb: z.string().min(1).optional(),
@@ -173,6 +177,7 @@ export interface EnvConfig {
   JWT_SECRET?: string;
   JWT_ACCESS_TTL_SECONDS?: string;
   CSRF_SECRET?: string;
+  AUTH_OMIT_TOKEN_FROM_LOGIN_BODY_ENABLED?: string;
   PROXY_IDENTITY_ENFORCEMENT_ENABLED?: string;
   PROXY_IDENTITY_POS_WEB?: string;
   PROXY_IDENTITY_KDS_WEB?: string;
@@ -236,6 +241,11 @@ export function parseConfig(env: EnvConfig): AppConfig {
         env.CSRF_SECRET ||
         env.JWT_SECRET ||
         'dev-only-insecure-csrf-secret-change-in-production',
+    },
+
+    auth: {
+      // Phase 6 is a deliberate, independently deployed compatibility cutoff.
+      omitTokenFromLoginBodyEnabled: env.AUTH_OMIT_TOKEN_FROM_LOGIN_BODY_ENABLED === 'true',
     },
 
     proxyIdentity: {

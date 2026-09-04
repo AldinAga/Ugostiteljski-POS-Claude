@@ -86,10 +86,16 @@ export class AuthController {
 
     this.csrfService.assertTrustedOrigin(request);
     this.sessionCookies.setTenant(response, token, expiresIn);
+    const sessionResult = {
+      ...result,
+      csrfToken: this.csrfService.issue(this.authTokenService.verifyAccessToken(token)!.jti),
+    };
+    if (!this.proxyIdentity.omitTokenFromLoginBodyEnabled) return sessionResult;
+
     const { accessToken: _omitted, ...browserResult } = result;
     return {
       ...browserResult,
-      csrfToken: this.csrfService.issue(this.authTokenService.verifyAccessToken(token)!.jti),
+      csrfToken: sessionResult.csrfToken,
     };
   }
 

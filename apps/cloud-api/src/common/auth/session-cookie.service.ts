@@ -48,13 +48,15 @@ export class SessionCookieService {
   }
 
   private options(expiresIn?: number): CookieOptions {
+    const appEnv = this.configService.get<string>('appEnv');
     return {
       httpOnly: true,
-      secure: this.configService.get<string>('appEnv') === 'production',
+      // Staging terminates external TLS just like production. Keep Secure off
+      // only for local development and the local test suite.
+      secure: appEnv !== 'development' && appEnv !== 'test',
       sameSite: 'lax',
       path: '/',
       ...(expiresIn === undefined ? {} : { maxAge: expiresIn * 1000 }),
     };
   }
 }
-

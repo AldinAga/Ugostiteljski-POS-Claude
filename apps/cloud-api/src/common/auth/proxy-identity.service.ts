@@ -27,6 +27,10 @@ export class ProxyIdentityService {
     return this.configService.get<boolean>('proxyIdentity.enforcementEnabled', false);
   }
 
+  get omitTokenFromLoginBodyEnabled(): boolean {
+    return this.configService.get<boolean>('auth.omitTokenFromLoginBodyEnabled', false);
+  }
+
   classifyRequest(request: Pick<Request, 'headers'>): ProxyIdentityClass | null {
     const identity = singleHeader(request.headers[PROXY_IDENTITY_HEADER]);
     if (!identity) return null;
@@ -59,4 +63,3 @@ export class ProxyIdentityService {
     );
   }
 }
-

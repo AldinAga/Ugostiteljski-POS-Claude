@@ -144,7 +144,10 @@ export class CentralAuthController {
     this.csrfService.assertTrustedOrigin(request);
     this.sessionCookies.setCentral(response, result.token, result.expiresIn);
     const decoded = this.centralAuthService.verifyToken(result.token)!;
+    const sessionResult = { ...result, csrfToken: this.csrfService.issue(decoded.jti) };
+    if (!this.proxyIdentity.omitTokenFromLoginBodyEnabled) return sessionResult;
+
     const { token: _omitted, ...browserResult } = result;
-    return { ...browserResult, csrfToken: this.csrfService.issue(decoded.jti) };
+    return { ...browserResult, csrfToken: sessionResult.csrfToken };
   }
 }

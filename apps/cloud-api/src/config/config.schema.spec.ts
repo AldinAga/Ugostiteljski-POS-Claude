@@ -109,3 +109,20 @@ describe('parseConfig — tenant JWT config', () => {
     expect(() => parseConfig(baseEnv({ JWT_ACCESS_TTL_SECONDS: '-5' }))).toThrow();
   });
 });
+
+describe('parseConfig — auth rollout switches', () => {
+  it('keeps login/MFA body tokens enabled by default', () => {
+    expect(parseConfig(baseEnv()).auth.omitTokenFromLoginBodyEnabled).toBe(false);
+  });
+
+  it('enables body-token omission only for the literal string true', () => {
+    expect(
+      parseConfig(baseEnv({ AUTH_OMIT_TOKEN_FROM_LOGIN_BODY_ENABLED: 'true' })).auth
+        .omitTokenFromLoginBodyEnabled
+    ).toBe(true);
+    expect(
+      parseConfig(baseEnv({ AUTH_OMIT_TOKEN_FROM_LOGIN_BODY_ENABLED: 'false' })).auth
+        .omitTokenFromLoginBodyEnabled
+    ).toBe(false);
+  });
+});
