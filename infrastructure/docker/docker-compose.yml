@@ -112,8 +112,22 @@ services:
       REDIS_URL: redis://:${REDIS_PASSWORD:-ugpos_redis_secret}@redis:6379/0
       JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be set in .env}
       JWT_ACCESS_TTL_SECONDS: ${JWT_ACCESS_TTL_SECONDS:-900}
+      # CSRF tokens use domain-separated HMAC inputs, so the intentional
+      # application fallback to JWT_SECRET is safe. Set this only when
+      # independent CSRF-secret rotation is desired.
+      CSRF_SECRET: ${CSRF_SECRET:-}
       CENTRAL_JWT_SECRET: ${CENTRAL_JWT_SECRET:?CENTRAL_JWT_SECRET must be set in .env}
       CENTRAL_JWT_TTL_SECONDS: ${CENTRAL_JWT_TTL_SECONDS:-3600}
+      # A fresh Compose stack has no legacy direct browser traffic, so enforce
+      # the proxy route-class boundary immediately. Override only while
+      # deliberately exercising PLAN.md's phased-rollout compatibility path.
+      PROXY_IDENTITY_ENFORCEMENT_ENABLED: ${PROXY_IDENTITY_ENFORCEMENT_ENABLED:-true}
+      # Provision four different values. Reusing one would let a compromised
+      # proxy authenticate as another frontend's trust boundary.
+      PROXY_IDENTITY_POS_WEB: ${PROXY_IDENTITY_POS_WEB:?PROXY_IDENTITY_POS_WEB must be set in .env}
+      PROXY_IDENTITY_KDS_WEB: ${PROXY_IDENTITY_KDS_WEB:?PROXY_IDENTITY_KDS_WEB must be set in .env}
+      PROXY_IDENTITY_ADMIN_WEB: ${PROXY_IDENTITY_ADMIN_WEB:?PROXY_IDENTITY_ADMIN_WEB must be set in .env}
+      PROXY_IDENTITY_CENTRAL_ADMIN_WEB: ${PROXY_IDENTITY_CENTRAL_ADMIN_WEB:?PROXY_IDENTITY_CENTRAL_ADMIN_WEB must be set in .env}
       ENTITLEMENT_PRIVATE_KEY: ${ENTITLEMENT_PRIVATE_KEY:?ENTITLEMENT_PRIVATE_KEY must be set in .env - see .env.example for how to generate a dev keypair}
       ENTITLEMENT_KEY_ID: ${ENTITLEMENT_KEY_ID:-dev-key-1}
       ENTITLEMENT_KEY_PUBLIC: ${ENTITLEMENT_KEY_PUBLIC:-}
@@ -185,6 +199,8 @@ services:
       - "${ADMIN_WEB_PORT:-3001}:3000"
     environment:
       NODE_ENV: ${NODE_ENV:-development}
+      CLOUD_API_INTERNAL_URL: http://cloud-api:3000
+      PROXY_IDENTITY_ADMIN_WEB: ${PROXY_IDENTITY_ADMIN_WEB:?PROXY_IDENTITY_ADMIN_WEB must be set in .env}
     networks:
       - ugpos-net
 
@@ -205,6 +221,8 @@ services:
       - "${CENTRAL_ADMIN_WEB_PORT:-3002}:3000"
     environment:
       NODE_ENV: ${NODE_ENV:-development}
+      CLOUD_API_INTERNAL_URL: http://cloud-api:3000
+      PROXY_IDENTITY_CENTRAL_ADMIN_WEB: ${PROXY_IDENTITY_CENTRAL_ADMIN_WEB:?PROXY_IDENTITY_CENTRAL_ADMIN_WEB must be set in .env}
     networks:
       - ugpos-net
 
@@ -229,6 +247,8 @@ services:
         condition: service_healthy
     ports:
       - "${POS_WEB_PORT:-8081}:80"
+    environment:
+      PROXY_IDENTITY_POS_WEB: ${PROXY_IDENTITY_POS_WEB:?PROXY_IDENTITY_POS_WEB must be set in .env}
     networks:
       - ugpos-net
 
@@ -251,6 +271,8 @@ services:
         condition: service_healthy
     ports:
       - "${KDS_WEB_PORT:-8082}:80"
+    environment:
+      PROXY_IDENTITY_KDS_WEB: ${PROXY_IDENTITY_KDS_WEB:?PROXY_IDENTITY_KDS_WEB must be set in .env}
     networks:
       - ugpos-net
 

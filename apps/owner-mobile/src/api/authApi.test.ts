@@ -1,4 +1,6 @@
+import { AxiosHeaders, type InternalAxiosRequestConfig } from 'axios';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { withAuthHeaders } from './authHeaders';
 
 /**
  * Contract tests for the owner-mobile auth API layer.
@@ -82,9 +84,24 @@ describe('authApi.login', () => {
     post.mockResolvedValueOnce(LOGIN_RESPONSE);
 
     const other = '99999999-8888-7777-6666-555555555555';
-    await authApi.login({ email: 'a@b.c', password: 'p', tenantId: other });
+    const session = await authApi.login({ email: 'a@b.c', password: 'p', tenantId: other });
 
     expect((post.mock.calls[0][1] as { tenantId: string }).tenantId).toBe(other);
+
+    const subsequentRequest = withAuthHeaders(
+      {
+        method: 'get',
+        url: '/auth/me',
+        headers: new AxiosHeaders(),
+      } as InternalAxiosRequestConfig,
+      session.tokens
+    );
+    const tenantSelector = subsequentRequest.headers.get('x-tenant-id');
+
+    // TenancyGuard accepts an absent selector and derives the tenant from the
+    // verified Bearer token. The old default header would mismatch `other`.
+    expect(tenantSelector).toBeUndefined();
+    expect(subsequentRequest.headers.get('Authorization')).toBe('Bearer jwt-abc');
   });
 
   it('throws TenantNotConfiguredError (and sends nothing) when no tenant is configured', async () => {

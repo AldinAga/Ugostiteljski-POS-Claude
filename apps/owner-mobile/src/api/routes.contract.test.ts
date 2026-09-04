@@ -97,13 +97,13 @@ describe('cloud-api route contract', () => {
     expect(module!.code).toMatch(/\/notifications\/\$\{deliveryId\}\/ack/);
   });
 
-  it('sends the tenant context cloud-api’s global TenancyGuard requires', () => {
-    // TenancyGuard runs before the JWT guard and 403s any request without a
-    // tenant in the header/query/body; there is no middleware deriving it from
-    // the bearer token. Losing this header breaks every authenticated screen.
+  it('does not send a build-time tenant selector on every request', () => {
+    // JwtAuthGuard now derives request.tenantId from the verified token before
+    // TenancyGuard checks optional selectors. A default header would reject a
+    // valid session created with authApi.login's tenant override.
     const client = files.find((f) => /api[\\/]client\.ts$/.test(f.path));
     expect(client).toBeDefined();
-    expect(client!.code).toContain('x-tenant-id');
+    expect(client!.code).not.toContain('x-tenant-id');
   });
 
   it('passes tenantId as a query param to the inventory controller', () => {
