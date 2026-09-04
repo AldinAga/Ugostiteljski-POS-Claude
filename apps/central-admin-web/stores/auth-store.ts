@@ -1,140 +1,195 @@
 import { create } from 'zustand';
-import { persist } from 'zustand/middleware';
 import { centralApiClient } from '@/api/client';
-import { useMockApi } from '@/lib/env';
+import {
+  acceptSession,
+  bootstrapSession,
+  clearSessionMemory,
+  markSessionUnauthenticated,
+  notifyUnauthorized,
+  type CentralAdminRole,
+  type CentralSessionUser,
+} from '@/utils/sessionAuth';
 
 export interface CentralAdminUser {
   id: string;
   email: string;
   name: string;
-  role: 'super_admin' | 'support' | 'billing';
-  permissions: string[];
+  role: CentralAdminRole;
 }
 
 export type LoginOutcome = { mfaRequired: true } | { mfaRequired: false };
 
 interface AuthState {
   user: CentralAdminUser | null;
-  token: string | null;
   isAuthenticated: boolean;
-  /** Set while a login is waiting on the MFA step (POST /central/auth/mfa/verify). */
+  isLoading: boolean;
+  hasBootstrapped: boolean;
+  error: string | null;
   pendingMfaToken: string | null;
-  /** The email of the in-progress login, kept only for display in the MFA prompt. */
   pendingMfaEmail: string | null;
+  bootstrap: () => Promise<void>;
   login: (email: string, password: string) => Promise<LoginOutcome>;
   verifyMfa: (code: string) => Promise<void>;
   cancelMfa: () => void;
-  logout: () => void;
-  setUser: (user: CentralAdminUser, token: string) => void;
-  hasPermission: (permission: string) => boolean;
+  logout: () => Promise<void>;
+  clearSession: () => void;
+  hasRole: (role: CentralAdminRole) => boolean;
 }
 
-function syntheticUser(email: string): CentralAdminUser {
-  // Real API: POST /central/auth/login and mfa/verify don't (yet) return a user
-  // profile, so role/permissions are a client-side placeholder until the backend
-  // exposes one — treat this user object as provisional, not authoritative.
-  return { id: email, email, name: email, role: 'super_admin', permissions: ['*'] };
+function toUser(session: CentralSessionUser): CentralAdminUser {
+  return {
+    id: session.id,
+    email: session.email,
+    name: session.displayName ?? session.email,
+    role: session.role,
+  };
 }
 
-export const useAuthStore = create<AuthState>()(
-  persist(
-    (set, get) => ({
-      user: null,
-      token: null,
-      isAuthenticated: false,
+const emptySessionState = {
+  user: null,
+  isAuthenticated: false,
+} as const;
+
+export const useAuthStore = create<AuthState>()((set, get) => ({
+  ...emptySessionState,
+  isLoading: true,
+  hasBootstrapped: false,
+  error: null,
+  pendingMfaToken: null,
+  pendingMfaEmail: null,
+
+  bootstrap: async () => {
+    set({ isLoading: true, error: null });
+    try {
+      const session = await bootstrapSession();
+      if (!session) {
+        set({ ...emptySessionState, isLoading: false, hasBootstrapped: true });
+        return;
+      }
+      set({
+        user: toUser(session),
+        isAuthenticated: true,
+        isLoading: false,
+        hasBootstrapped: true,
+        error: null,
+      });
+    } catch (error) {
+      set({
+        ...emptySessionState,
+        isLoading: false,
+        hasBootstrapped: true,
+        error: error instanceof Error ? error.message : 'Nije moguće provjeriti sesiju.',
+      });
+    }
+  },
+
+  login: async (email: string, password: string): Promise<LoginOutcome> => {
+    set({ isLoading: true, error: null });
+    try {
+      const result = await centralApiClient.login(email, password);
+      if (result.mfaRequired) {
+        set({
+          ...emptySessionState,
+          isLoading: false,
+          pendingMfaToken: result.pendingToken,
+          pendingMfaEmail: email,
+        });
+        return { mfaRequired: true };
+      }
+
+      // The central field remains `token`, but browser code intentionally never reads it.
+      acceptSession(result.csrfToken);
+      const session = await bootstrapSession();
+      if (!session) throw new Error('Prijava nije uspostavila valjanu centralnu sesiju.');
+      set({
+        user: toUser(session),
+        isAuthenticated: true,
+        isLoading: false,
+        hasBootstrapped: true,
+        error: null,
+        pendingMfaToken: null,
+        pendingMfaEmail: null,
+      });
+      return { mfaRequired: false };
+    } catch (error) {
+      clearSessionMemory();
+      const message = error instanceof Error ? error.message : 'Prijava nije uspjela.';
+      set({
+        ...emptySessionState,
+        isLoading: false,
+        hasBootstrapped: true,
+        error: message,
+        pendingMfaToken: null,
+        pendingMfaEmail: null,
+      });
+      throw error instanceof Error ? error : new Error(message);
+    }
+  },
+
+  verifyMfa: async (code: string) => {
+    const { pendingMfaToken } = get();
+    if (!pendingMfaToken) throw new Error('No MFA verification in progress');
+
+    set({ isLoading: true, error: null });
+    try {
+      const result = await centralApiClient.verifyMfa(pendingMfaToken, code);
+      acceptSession(result.csrfToken);
+      const session = await bootstrapSession();
+      if (!session) throw new Error('MFA potvrda nije uspostavila valjanu centralnu sesiju.');
+      set({
+        user: toUser(session),
+        isAuthenticated: true,
+        isLoading: false,
+        hasBootstrapped: true,
+        error: null,
+        pendingMfaToken: null,
+        pendingMfaEmail: null,
+      });
+    } catch (error) {
+      clearSessionMemory();
+      set({
+        ...emptySessionState,
+        isLoading: false,
+        error: error instanceof Error ? error.message : 'MFA potvrda nije uspjela.',
+      });
+      throw error;
+    }
+  },
+
+  cancelMfa: () => set({ pendingMfaToken: null, pendingMfaEmail: null }),
+
+  logout: async () => {
+    let logoutError: string | null = null;
+    try {
+      await centralApiClient.post<void>('/auth/logout', undefined);
+    } catch (error) {
+      logoutError =
+        error instanceof Error
+          ? `Odjava sa servera nije uspjela: ${error.message}`
+          : 'Odjava sa servera nije uspjela.';
+    }
+    markSessionUnauthenticated();
+    set({
+      ...emptySessionState,
+      isLoading: false,
+      hasBootstrapped: true,
+      error: logoutError,
       pendingMfaToken: null,
       pendingMfaEmail: null,
+    });
+    notifyUnauthorized();
+  },
 
-      login: async (email: string, password: string): Promise<LoginOutcome> => {
-        if (useMockApi()) {
-          const mockUser: CentralAdminUser = {
-            id: '1',
-            email,
-            name: 'Super Admin',
-            role: 'super_admin',
-            permissions: ['*'],
-          };
-          const mockToken = 'mock-central-jwt-' + Date.now();
-          set({
-            user: mockUser,
-            token: mockToken,
-            isAuthenticated: true,
-            pendingMfaToken: null,
-            pendingMfaEmail: null,
-          });
-          return { mfaRequired: false };
-        }
+  clearSession: () => {
+    markSessionUnauthenticated();
+    set({
+      ...emptySessionState,
+      isLoading: false,
+      hasBootstrapped: true,
+      pendingMfaToken: null,
+      pendingMfaEmail: null,
+    });
+  },
 
-        const result = await centralApiClient.login(email, password);
-        if (result.mfaRequired) {
-          // Do NOT set isAuthenticated / user / token yet — the pendingToken
-          // returned here is narrowly scoped server-side and cannot be used
-          // against any real /central/* route, only mfa/verify.
-          set({ pendingMfaToken: result.pendingToken, pendingMfaEmail: email });
-          return { mfaRequired: true };
-        }
-
-        const user = syntheticUser(email);
-        centralApiClient.setToken(result.token);
-        set({
-          user,
-          token: result.token,
-          isAuthenticated: true,
-          pendingMfaToken: null,
-          pendingMfaEmail: null,
-        });
-        return { mfaRequired: false };
-      },
-
-      /** Step 2 of MFA login: exchanges the pending token + a 6-digit code for a real session. */
-      verifyMfa: async (code: string) => {
-        const { pendingMfaToken, pendingMfaEmail } = get();
-        if (!pendingMfaToken || !pendingMfaEmail) {
-          throw new Error('No MFA verification in progress');
-        }
-        const { token } = await centralApiClient.verifyMfa(pendingMfaToken, code);
-        const user = syntheticUser(pendingMfaEmail);
-        centralApiClient.setToken(token);
-        set({ user, token, isAuthenticated: true, pendingMfaToken: null, pendingMfaEmail: null });
-      },
-
-      /** Abandons an in-progress MFA login (e.g. user clicks "back" on the code prompt). */
-      cancelMfa: () => {
-        set({ pendingMfaToken: null, pendingMfaEmail: null });
-      },
-
-      logout: () => {
-        centralApiClient.setToken(null);
-        set({
-          user: null,
-          token: null,
-          isAuthenticated: false,
-          pendingMfaToken: null,
-          pendingMfaEmail: null,
-        });
-      },
-
-      setUser: (user: CentralAdminUser, token: string) => {
-        set({ user, token, isAuthenticated: true });
-      },
-
-      hasPermission: (permission: string) => {
-        const { user } = get();
-        if (!user) return false;
-        return user.permissions.includes('*') || user.permissions.includes(permission);
-      },
-    }),
-    {
-      name: 'central-auth-storage',
-      partialize: (state) => ({
-        user: state.user,
-        token: state.token,
-        isAuthenticated: state.isAuthenticated,
-        // pendingMfaToken/pendingMfaEmail are deliberately NOT persisted — an
-        // in-progress MFA login shouldn't survive a page reload/new tab; the
-        // short pendingToken TTL server-side would make a stale one useless
-        // anyway.
-      }),
-    }
-  )
-);
+  hasRole: (role) => get().user?.role === role,
+}));

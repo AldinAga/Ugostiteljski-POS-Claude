@@ -1,7 +1,7 @@
 // ─── Content-Security-Policy ────────────────────────────────────────────────
-// WHY THIS EXISTS: the admin JWT is kept in localStorage (see stores/), so a
-// single XSS here is a full session takeover. The CSP is the mitigation that
-// actually applies to that, not a checklist item.
+// Defense-in-depth for the administrative surface. Authentication now uses an
+// httpOnly same-origin cookie, but CSP still reduces the impact of script and
+// framing injection.
 //
 // WHAT WAS VERIFIED, NOT ASSUMED — `next build` output was inspected at
 // .next/server/app/*.html. Every prerendered page contains FIVE inline
@@ -19,8 +19,8 @@
 //
 // The correct fix is a per-request nonce generated in middleware.ts and passed
 // via the `x-nonce` header, which Next 14 propagates onto those bootstrap
-// scripts. That requires adding app middleware, which is outside this change's
-// scope; until it lands, script-src here is documented-weak by necessity and
+// scripts. The auth proxy middleware does not yet generate that nonce; until a
+// nonce is added, script-src here is documented-weak by necessity and
 // the remaining directives (object-src, base-uri, form-action, frame-ancestors)
 // carry the load against script injection, clickjacking and base-tag hijacking.
 //
@@ -30,32 +30,11 @@
 // nothing while script-src is already 'unsafe-inline'.
 const isDev = process.env.NODE_ENV !== 'production';
 
-// connect-src is derived from the real config rather than guessed.
-// NEXT_PUBLIC_API_URL is inlined into the client bundle at BUILD time (see
-// infrastructure/docker/Dockerfile.admin-web, which passes it as a --build-arg
-// for exactly that reason). Next evaluates headers() at build time too, so
-// reading it here resolves to the same value the browser code will call.
-// CSP_CONNECT_SRC is an explicit operator override for setups that talk to
-// more than one origin.
-function apiOrigin() {
-  const raw = process.env.NEXT_PUBLIC_API_URL;
-  if (!raw) return null;
-  try {
-    return new URL(raw).origin;
-  } catch {
-    // Malformed value: fail open on connect-src rather than break every API
-    // call in the admin panel over a typo in an env var.
-    return null;
-  }
-}
-
+// API traffic is same-origin through /api/backend. Operators may add explicit
+// destinations for separately configured telemetry with CSP_CONNECT_SRC.
 function connectSrc() {
   if (process.env.CSP_CONNECT_SRC) return process.env.CSP_CONNECT_SRC;
-  const origin = apiOrigin();
-  if (origin) return origin;
-  // No API origin configured at build time (e.g. a bare `next build` in CI).
-  // Restrict by scheme only rather than emit a policy that blocks everything.
-  return 'http: https:';
+  return "'self'";
 }
 
 const contentSecurityPolicy = [
@@ -102,6 +81,19 @@ const securityHeaders = [
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  async rewrites() {
+    const cloudApi = (process.env.CLOUD_API_INTERNAL_URL || 'http://localhost:3000').replace(
+      /\/+$/,
+      ''
+    );
+    return [
+      {
+        source: '/api/backend/:path*',
+        destination: `${cloudApi}/api/v1/:path*`,
+      },
+    ];
+  },
+
   async headers() {
     return [{ source: '/:path*', headers: securityHeaders }];
   },

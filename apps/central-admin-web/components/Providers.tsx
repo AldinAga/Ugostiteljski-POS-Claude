@@ -1,21 +1,35 @@
 'use client';
 
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { useEffect, useState, type ReactNode } from 'react';
+import { QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query';
+import { useRouter } from 'next/navigation';
 import { ThemeProvider } from '@/components/ThemeProvider';
-import { useState, ReactNode } from 'react';
+import { useAuthStore } from '@/stores/auth-store';
+import { setUnauthorizedHandler } from '@/utils/sessionAuth';
 import { installGlobalCrashHandlers } from '@/lib/crash-reporter';
 import { crashReporter } from '@/lib/report-crash';
 
-/**
- * Installed at module scope, not inside a component: `app/error.tsx` and
- * `app/global-error.tsx` are only loaded once an error actually renders, so
- * wiring the global `window.onerror` / `unhandledrejection` handlers there
- * would be too late for exactly the async-rejection crashes they exist to
- * catch. `Providers` is part of the root layout's initial client bundle on
- * every page, so this runs at real app startup instead.
- */
 if (typeof window !== 'undefined' && crashReporter.enabled) {
   installGlobalCrashHandlers(crashReporter);
+}
+
+/** Installs the sole 401 teardown/redirect owner and probes the cookie session. */
+function AuthBootstrap() {
+  const router = useRouter();
+  const bootstrap = useAuthStore((state) => state.bootstrap);
+  const queryClient = useQueryClient();
+
+  useEffect(() => {
+    setUnauthorizedHandler(() => {
+      useAuthStore.getState().clearSession();
+      queryClient.clear();
+      if (window.location.pathname !== '/login') router.replace('/login');
+    });
+    void bootstrap();
+    return () => setUnauthorizedHandler(null);
+  }, [bootstrap, queryClient, router]);
+
+  return null;
 }
 
 export function Providers({ children }: { children: ReactNode }) {
@@ -33,6 +47,7 @@ export function Providers({ children }: { children: ReactNode }) {
 
   return (
     <QueryClientProvider client={queryClient}>
+      <AuthBootstrap />
       <ThemeProvider>{children}</ThemeProvider>
     </QueryClientProvider>
   );

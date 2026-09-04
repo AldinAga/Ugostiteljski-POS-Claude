@@ -2,9 +2,9 @@
 // Kept deliberately identical in shape to apps/admin-web/next.config.js so the
 // two admin surfaces do not drift; see that file for the full rationale.
 //
-// WHY THIS EXISTS: the central-admin JWT lives in localStorage, and this app
-// has the widest blast radius in the project (cross-tenant administration), so
-// an XSS here is the worst single-page compromise available.
+// Defense-in-depth for the cross-tenant administrative surface. Authentication
+// now uses an httpOnly same-origin cookie, but CSP still reduces the impact of
+// script and framing injection.
 //
 // WHAT WAS VERIFIED, NOT ASSUMED — `next build` output was inspected at
 // .next/server/app/*.html for the sibling admin-web app on the same Next
@@ -17,25 +17,11 @@
 // strict `script-src 'self'` (infrastructure/docker/nginx-spa.conf).
 const isDev = process.env.NODE_ENV !== 'production';
 
-// connect-src derived from the real config: NEXT_PUBLIC_API_URL is inlined into
-// the client bundle at build time (Dockerfile.central-admin-web passes it as a
-// --build-arg), and Next evaluates headers() at build time as well, so this
-// resolves to the same origin the browser code will actually call.
-function apiOrigin() {
-  const raw = process.env.NEXT_PUBLIC_API_URL;
-  if (!raw) return null;
-  try {
-    return new URL(raw).origin;
-  } catch {
-    return null;
-  }
-}
-
+// API traffic is same-origin through /api/backend. Operators may add explicit
+// destinations for separately configured telemetry with CSP_CONNECT_SRC.
 function connectSrc() {
   if (process.env.CSP_CONNECT_SRC) return process.env.CSP_CONNECT_SRC;
-  const origin = apiOrigin();
-  if (origin) return origin;
-  return 'http: https:';
+  return "'self'";
 }
 
 const contentSecurityPolicy = [
@@ -76,6 +62,19 @@ const securityHeaders = [
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  async rewrites() {
+    const cloudApi = (process.env.CLOUD_API_INTERNAL_URL || 'http://localhost:3000').replace(
+      /\/+$/,
+      ''
+    );
+    return [
+      {
+        source: '/api/backend/:path*',
+        destination: `${cloudApi}/api/v1/central/:path*`,
+      },
+    ];
+  },
+
   async headers() {
     return [{ source: '/:path*', headers: securityHeaders }];
   },

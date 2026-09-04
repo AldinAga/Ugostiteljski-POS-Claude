@@ -8,20 +8,21 @@ vi.mock('next/navigation', () => ({
 
 const mockLogin = vi.fn();
 const mockVerifyMfa = vi.fn();
-const mockSetToken = vi.fn();
+const mockBootstrapSession = vi.fn();
 
 vi.mock('@/api/client', () => ({
   centralApiClient: {
     login: (...args: unknown[]) => mockLogin(...args),
     verifyMfa: (...args: unknown[]) => mockVerifyMfa(...args),
-    setToken: (...args: unknown[]) => mockSetToken(...args),
   },
 }));
 
-const mockUseMockApi = vi.fn();
-vi.mock('@/lib/env', () => ({
-  useMockApi: () => mockUseMockApi(),
-  getApiUrl: () => 'http://localhost:3000/api/v1/central',
+vi.mock('@/utils/sessionAuth', () => ({
+  acceptSession: vi.fn(),
+  bootstrapSession: (...args: unknown[]) => mockBootstrapSession(...args),
+  clearSessionMemory: vi.fn(),
+  markSessionUnauthenticated: vi.fn(),
+  notifyUnauthorized: vi.fn(),
 }));
 
 import LoginPage from '../page';
@@ -30,8 +31,10 @@ import { useAuthStore } from '@/stores/auth-store';
 function resetStore() {
   useAuthStore.setState({
     user: null,
-    token: null,
     isAuthenticated: false,
+    isLoading: false,
+    hasBootstrapped: false,
+    error: null,
     pendingMfaToken: null,
     pendingMfaEmail: null,
   });
@@ -40,7 +43,13 @@ function resetStore() {
 describe('LoginPage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mockUseMockApi.mockReturnValue(false);
+    mockBootstrapSession.mockResolvedValue({
+      id: 'central-1',
+      email: 'admin@central.pos',
+      displayName: 'Central Admin',
+      role: 'super_admin',
+      csrfToken: 'csrf-1',
+    });
     resetStore();
   });
 

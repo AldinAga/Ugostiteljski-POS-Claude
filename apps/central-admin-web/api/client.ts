@@ -1,5 +1,13 @@
 import { ApiError } from '@/lib/api-error';
-import { getApiUrl, useMockApi } from '@/lib/env';
+import { useMockApi } from '@/lib/env';
+import {
+  bootstrapSession,
+  COOKIE_CAPABLE_HEADER,
+  CSRF_HEADER,
+  getCsrfToken,
+  notifyUnauthorized,
+  PROXIED_API_BASE,
+} from '@/utils/sessionAuth';
 import { buildListQuery, clampPage, clampPageSize, type PaginationParams } from '@/lib/pagination';
 import {
   getModuleOverridesForTenant,
@@ -60,27 +68,27 @@ function paginate<T>(items: T[], params: PaginationParams = {}): PaginatedRespon
 
 class CentralApiClient {
   private baseUrl: string;
-  private token: string | null = null;
 
   constructor(baseUrl?: string) {
-    this.baseUrl = baseUrl || getApiUrl();
-  }
-
-  setToken(token: string | null) {
-    this.token = token;
+    this.baseUrl = baseUrl || PROXIED_API_BASE;
   }
 
   private async request<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
-    const headers: HeadersInit = {
-      'Content-Type': 'application/json',
-      ...options.headers,
-    };
+    const method = (options.method ?? 'GET').toUpperCase();
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(method)) {
+      await bootstrapSession();
+    }
+
+    const headers = new Headers(options.headers);
+    headers.set('Content-Type', 'application/json');
+    headers.set(COOKIE_CAPABLE_HEADER, '1');
+    const csrfToken = getCsrfToken();
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(method) && csrfToken) {
+      headers.set(CSRF_HEADER, csrfToken);
+    }
 
     // Only attach the JWT for real API calls — mock mode never hits the network,
     // and we don't want a stale token leaking into unrelated code paths.
-    if (this.token && !useMockApi()) {
-      (headers as Record<string, string>)['Authorization'] = `Bearer ${this.token}`;
-    }
 
     // Both failure modes below must stay distinguishable all the way up to the UI:
     // a rejected fetch (no response at all) is a *network* failure, while a non-2xx
@@ -91,10 +99,13 @@ class CentralApiClient {
       response = await fetch(`${this.baseUrl}${endpoint}`, {
         ...options,
         headers,
+        credentials: 'include',
       });
     } catch (cause) {
       throw ApiError.network(endpoint, cause);
     }
+
+    if (response.status === 401) notifyUnauthorized();
 
     if (!response.ok) {
       const error = await response.json().catch(() => ({ message: null }));
@@ -134,13 +145,13 @@ class CentralApiClient {
    *   - MFA enabled on the account: { mfaRequired: true, pendingToken, expiresIn } —
    *     the caller must then call verifyMfa(pendingToken, code) to get a real token.
    * No user profile (name/role/permissions) is returned by the API yet — callers must
-   * synthesize a display user client-side until that lands.
+   * GET /auth/me is the authoritative identity source after login succeeds.
    */
   async login(
     email: string,
     password: string
   ): Promise<
-    | { token: string; expiresIn: number; mfaRequired?: false }
+    | { token?: string; expiresIn: number; csrfToken?: string; mfaRequired?: false }
     | { mfaRequired: true; pendingToken: string; expiresIn: number }
   > {
     return this.post('/auth/login', { email, password });
@@ -155,8 +166,8 @@ class CentralApiClient {
   async verifyMfa(
     pendingToken: string,
     code: string
-  ): Promise<{ token: string; expiresIn: number }> {
-    return this.post<{ token: string; expiresIn: number }>('/auth/mfa/verify', {
+  ): Promise<{ token?: string; expiresIn: number; csrfToken?: string }> {
+    return this.post<{ token?: string; expiresIn: number; csrfToken?: string }>('/auth/mfa/verify', {
       pendingToken,
       code,
     });

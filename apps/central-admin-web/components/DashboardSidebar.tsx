@@ -116,7 +116,7 @@ export default function DashboardSidebar() {
             </div>
           )}
           <button
-            onClick={logout}
+            onClick={() => void logout()}
             className={cn(
               'flex items-center gap-2 w-full px-3 py-2 text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-lg transition-colors',
               collapsed ? 'justify-center' : ''

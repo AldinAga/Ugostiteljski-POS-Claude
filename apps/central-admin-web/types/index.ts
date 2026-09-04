@@ -9,16 +9,7 @@ export type FleetStatus = 'ONLINE' | 'DEGRADED' | 'OFFLINE' | 'UNKNOWN' | 'REVOK
 
 export type DeviceType = 'GATEWAY' | 'POS' | 'KDS' | 'OWNER_MOBILE' | 'OTHER';
 
-export type CentralAdminRole =
-  | 'PlatformSuperAdmin'
-  | 'BillingAdmin'
-  | 'SupportAdmin'
-  | 'SupportReadOnly'
-  | 'SecurityAdmin'
-  | 'OperationsAdmin'
-  | 'super_admin'
-  | 'support'
-  | 'billing';
+export type CentralAdminRole = 'super_admin' | 'support';
 
 export interface Tenant {
   id: string;

@@ -4,23 +4,20 @@ import { useAuthStore } from '@/stores/auth-store';
 import DashboardSidebar from '@/components/DashboardSidebar';
 import DashboardHeader from '@/components/DashboardHeader';
 import { MockModeBanner } from '@/components/DataState';
-import { usePathname } from 'next/navigation';
 
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
-  const { isAuthenticated } = useAuthStore();
-  const pathname = usePathname();
-  const isAuthRoute = pathname.startsWith('/login');
+  const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
+  const hasBootstrapped = useAuthStore((state) => state.hasBootstrapped);
+  const bootstrapError = useAuthStore((state) => state.error);
 
-  if (!isAuthenticated && !isAuthRoute) {
+  if (!hasBootstrapped || !isAuthenticated) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-gray-50 dark:bg-gray-900">
-        <p className="text-gray-500 dark:text-gray-400">Preusmjeravanje...</p>
+        <p role="status" className="text-gray-500 dark:text-gray-400">
+          {bootstrapError ?? 'Učitavanje...'}
+        </p>
       </div>
     );
-  }
-
-  if (isAuthRoute) {
-    return <>{children}</>;
   }
 
   return (

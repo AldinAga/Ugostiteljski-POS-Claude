@@ -94,4 +94,30 @@ describe('CentralApiClient', () => {
     expect(tickets.total).toBeGreaterThan(0);
     expect(fetchMock).not.toHaveBeenCalled();
   });
+
+  it('attaches cookie capability, credentials, and the in-memory CSRF value to mutations', async () => {
+    const [{ centralApiClient }, sessionAuth] = await Promise.all([
+      import('@/api/client'),
+      import('@/utils/sessionAuth'),
+    ]);
+    sessionAuth.acceptSession('central-csrf', {
+      id: 'central-1',
+      email: 'admin@central.pos',
+      displayName: 'Admin',
+      role: 'super_admin',
+      csrfToken: 'central-csrf',
+    });
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({}) });
+    vi.stubGlobal('fetch', fetchMock);
+
+    await centralApiClient.patch('/tenants/tenant-1/status', { technicalStatus: 'ACTIVE' });
+
+    const [url, options] = fetchMock.mock.calls[0] as [string, RequestInit];
+    const headers = new Headers(options.headers);
+    expect(url).toBe('/api/backend/tenants/tenant-1/status');
+    expect(options.credentials).toBe('include');
+    expect(headers.get('x-client-cookie-capable')).toBe('1');
+    expect(headers.get('x-csrf-token')).toBe('central-csrf');
+    expect(headers.has('authorization')).toBe(false);
+  });
 });

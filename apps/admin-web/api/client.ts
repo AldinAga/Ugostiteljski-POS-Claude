@@ -1,31 +1,40 @@
-import { getApiUrl } from '@/lib/env';
+import {
+  bootstrapSession,
+  COOKIE_CAPABLE_HEADER,
+  CSRF_HEADER,
+  getCsrfToken,
+  notifyUnauthorized,
+  PROXIED_API_BASE,
+} from '@/utils/sessionAuth';
 
 class ApiClient {
   private baseUrl: string;
-  private token: string | null = null;
 
   constructor(baseUrl?: string) {
-    this.baseUrl = baseUrl || getApiUrl();
-  }
-
-  setToken(token: string | null) {
-    this.token = token;
+    this.baseUrl = baseUrl || PROXIED_API_BASE;
   }
 
   private async request<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
-    const headers: HeadersInit = {
-      'Content-Type': 'application/json',
-      ...options.headers,
-    };
+    const method = (options.method ?? 'GET').toUpperCase();
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(method)) {
+      await bootstrapSession();
+    }
 
-    if (this.token) {
-      (headers as Record<string, string>)['Authorization'] = `Bearer ${this.token}`;
+    const headers = new Headers(options.headers);
+    headers.set('Content-Type', 'application/json');
+    headers.set(COOKIE_CAPABLE_HEADER, '1');
+    const csrfToken = getCsrfToken();
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(method) && csrfToken) {
+      headers.set(CSRF_HEADER, csrfToken);
     }
 
     const response = await fetch(`${this.baseUrl}${endpoint}`, {
       ...options,
       headers,
+      credentials: 'include',
     });
+
+    if (response.status === 401) notifyUnauthorized();
 
     if (!response.ok) {
       const error = await response.json().catch(() => ({ message: 'API Error' }));
@@ -57,6 +66,18 @@ class ApiClient {
 
   delete<T>(endpoint: string) {
     return this.request<T>(endpoint, { method: 'DELETE' });
+  }
+
+  async getBlob(endpoint: string): Promise<Blob> {
+    await bootstrapSession();
+    const response = await fetch(`${this.baseUrl}${endpoint}`, {
+      method: 'GET',
+      credentials: 'include',
+      headers: { [COOKIE_CAPABLE_HEADER]: '1' },
+    });
+    if (response.status === 401) notifyUnauthorized();
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    return response.blob();
   }
 }
 

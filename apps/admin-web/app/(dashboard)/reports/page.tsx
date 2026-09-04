@@ -9,7 +9,7 @@ import {
   useLocations,
   buildAnalyticsExportUrl,
 } from '@/hooks';
-import { getApiUrl } from '@/lib/env';
+import { apiClient } from '@/api/client';
 import { PERMISSIONS } from '@/lib/permissions';
 import PermissionGate, { PermissionRequired } from '@/components/PermissionGate';
 import type { AnalyticsReportType } from '@/types';
@@ -48,7 +48,6 @@ export default function ReportsPage() {
 
 function ReportsView() {
   const tenantId = useAuthStore((s) => s.user?.tenantId ?? '');
-  const token = useAuthStore((s) => s.token);
   const initialRange = useMemo(defaultDateRange, []);
 
   const [tab, setTab] = useState<AnalyticsReportType>('daily');
@@ -85,15 +84,9 @@ function ReportsView() {
   async function onExport(report: AnalyticsReportType) {
     if (!hasLocation) return;
     setExportError(null);
-    const url = buildAnalyticsExportUrl(getApiUrl(), report, params);
+    const url = buildAnalyticsExportUrl('', report, params);
     try {
-      const response = await fetch(url, {
-        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
-      });
-      if (!response.ok) {
-        throw new Error(`HTTP ${response.status}`);
-      }
-      const blob = await response.blob();
+      const blob = await apiClient.getBlob(url);
       const objectUrl = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = objectUrl;

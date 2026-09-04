@@ -21,7 +21,6 @@ function signInWith(permissions: string[]) {
       tenantId: 'tenant-1',
       permissions,
     },
-    token: 'tok',
     isAuthenticated: true,
     permissionsLoaded: true,
     permissionsError: null,
@@ -32,7 +31,6 @@ describe('PermissionGate', () => {
   beforeEach(() => {
     useAuthStore.setState({
       user: null,
-      token: null,
       isAuthenticated: false,
       permissionsLoaded: false,
       permissionsError: null,
@@ -119,7 +117,6 @@ describe('PermissionRequired', () => {
   it('shows a loading state, not a denial, before permissions have loaded', () => {
     useAuthStore.setState({
       user: { id: 'e', email: '', name: '', role: '', tenantId: 't', permissions: [] },
-      token: 'tok',
       isAuthenticated: true,
       permissionsLoaded: false,
       permissionsError: null,

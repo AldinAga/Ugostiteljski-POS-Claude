@@ -5,7 +5,7 @@ import { useTheme } from '@/components/ThemeProvider';
 import { cn } from '@/lib/utils';
 
 export default function SettingsPage() {
-  const { user, token } = useAuthStore();
+  const { user } = useAuthStore();
   const { theme, setTheme } = useTheme();
 
   return (
@@ -56,15 +56,11 @@ export default function SettingsPage() {
           </div>
           <div>
             <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-              Permission model
+              Razina pristupa
             </label>
             <input
               type="text"
-              value={
-                user?.permissions.includes('*')
-                  ? 'Super Admin (sve dozvole)'
-                  : user?.permissions.join(', ')
-              }
+              value={user?.role === 'super_admin' ? 'Puni administratorski pristup' : 'Support pristup'}
               className="w-full px-3 py-2 bg-white dark:bg-gray-700 border border-gray-300 dark:border-gray-600 rounded-md focus:outline-none focus:ring-2 focus:ring-primary-500"
               disabled
             />
@@ -112,7 +108,7 @@ export default function SettingsPage() {
           <div className="flex justify-between text-gray-600 dark:text-gray-300">
             <span>API URL</span>
             <span className="font-mono text-gray-900 dark:text-white">
-              {process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3000/api/central'}
+              /api/backend
             </span>
           </div>
           <div className="flex justify-between text-gray-600 dark:text-gray-300">
@@ -121,12 +117,6 @@ export default function SettingsPage() {
               {process.env.NEXT_PUBLIC_USE_MOCK_API !== 'false'
                 ? 'Uključen (fixtures)'
                 : 'Isključen (pravi API)'}
-            </span>
-          </div>
-          <div className="flex justify-between text-gray-600 dark:text-gray-300">
-            <span>Auth token</span>
-            <span className="font-mono text-gray-900 dark:text-white">
-              {token ? `${token.slice(0, 12)}...` : 'Nema (nije prijavljen)'}
             </span>
           </div>
         </div>
