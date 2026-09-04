@@ -1,47 +1,22 @@
-import { createContext, useContext, useState, useEffect, ReactNode } from 'react';
+import { createContext, useContext, useEffect, type ReactNode } from 'react';
 import { useAuthStore } from '@/stores/authStore';
 
 interface AuthContextValue {
   isAuthenticated: boolean;
   isLoading: boolean;
-  login: (token: string) => Promise<void>;
+  error: string | null;
+  login: (tenantId: string, email: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
-interface Props {
-  children: ReactNode;
-}
-
-export function AuthProvider({ children }: Props) {
-  const [isLoading, setIsLoading] = useState(true);
-  const { token, setToken, clearToken } = useAuthStore();
+export function AuthProvider({ children }: { children: ReactNode }) {
+  const { isAuthenticated, isLoading, error, bootstrap, login, logout } = useAuthStore();
 
   useEffect(() => {
-    // Verify existing token on mount
-    const verifyAuth = async () => {
-      if (token) {
-        // TODO: Verify token with API
-        // For now, just check if token exists
-        setIsLoading(false);
-      } else {
-        setIsLoading(false);
-      }
-    };
-
-    verifyAuth();
-  }, [token]);
-
-  const login = async (newToken: string): Promise<void> => {
-    setToken(newToken);
-    // TODO: Store in secure storage, call login API
-  };
-
-  const logout = async (): Promise<void> => {
-    clearToken();
-    // TODO: Call logout API, clear secure storage
-  };
+    void bootstrap();
+  }, [bootstrap]);
 
   if (isLoading) {
     return (
@@ -64,9 +39,10 @@ export function AuthProvider({ children }: Props) {
   return (
     <AuthContext.Provider
       value={{
-        isAuthenticated: !!token,
+        isAuthenticated,
         isLoading,
-        login,
+        error,
+        login: (tenantId, email, password) => login({ tenantId, email, password }),
         logout,
       }}
     >
@@ -77,8 +53,6 @@ export function AuthProvider({ children }: Props) {
 
 export function useAuth(): AuthContextValue {
   const context = useContext(AuthContext);
-  if (!context) {
-    throw new Error('useAuth must be used within AuthProvider');
-  }
+  if (!context) throw new Error('useAuth must be used within AuthProvider');
   return context;
 }

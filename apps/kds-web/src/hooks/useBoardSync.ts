@@ -6,13 +6,14 @@ import { useInterval } from '@/hooks/useInterval';
 import { boardApi } from '@/api/endpoints';
 import { WS_MESSAGE_TYPES } from '@/utils/constants';
 import { logger } from '@/utils/logger';
+import { proxiedWsUrl } from '@/utils/sessionAuth';
 import { playNewOrderSound, playAlertSound } from '@/utils/sound';
 import { BoardResponse } from '@/types/kds';
 
 // Real KdsGateway endpoint — shares cloud-api's HTTP port (see
 // apps/cloud-api/src/main.ts: app.useWebSocketAdapter(new WsAdapter(app)))
 // at path /ws/kds, instead of the old nonexistent standalone :3001/ws.
-const WS_URL = import.meta.env.VITE_WS_URL || 'ws://localhost:3000/ws/kds';
+const WS_URL = proxiedWsUrl();
 
 /** Polling cadence used while the WebSocket is down (fallback safety net kicks in fast). */
 const FALLBACK_POLL_INTERVAL_MS = 3000;

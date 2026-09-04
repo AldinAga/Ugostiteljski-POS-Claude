@@ -1,43 +1,42 @@
 import { useState } from 'react';
 import { Navigate, useNavigate } from 'react-router-dom';
 import { useAuth } from '@/components/AuthProvider';
-import { authApi } from '@/api/endpoints';
+
+const inputStyle = {
+  padding: 'var(--spacing-md)',
+  fontSize: 'var(--font-size-lg)',
+  background: 'var(--color-bg-primary)',
+  border: '2px solid var(--color-bg-highlight)',
+  borderRadius: '0.75rem',
+  color: 'var(--color-text-primary)',
+  outline: 'none',
+} as const;
 
 export function Login() {
-  const [username, setUsername] = useState('');
+  const [tenantId, setTenantId] = useState('');
+  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const { login, isAuthenticated } = useAuth();
+  const { login, isAuthenticated, error: authError } = useAuth();
   const navigate = useNavigate();
 
-  // Declarative redirect, not an imperative navigate() in the render body: calling navigate()
-  // during render updates the router while React is rendering this component ("Cannot update a
-  // component while rendering a different component") and fires twice under StrictMode. Same
-  // pattern Layout.tsx already uses for its unauthenticated redirect.
-  if (isAuthenticated) {
-    return <Navigate to="/dashboard" replace />;
-  }
+  if (isAuthenticated) return <Navigate to="/dashboard" replace />;
 
-  const handleSubmit = async (e: React.FormEvent): Promise<void> => {
-    e.preventDefault();
+  const handleSubmit = async (event: React.FormEvent): Promise<void> => {
+    event.preventDefault();
     setError(null);
-
-    if (!username || !password) {
-      setError('Molimo unesite korisničko ime i lozinku');
+    if (!tenantId || !email || !password) {
+      setError('Molimo unesite tenant ID, email i lozinku');
       return;
     }
 
     setIsSubmitting(true);
     try {
-      // Pozovi stvarni auth API. Ako je backend još "stub" (vrati odgovor
-      // bez tokena), kreiramo lokalni token tako da aplikacija ostane upotrebljiva.
-      const res = await authApi.login(username, password);
-      const token = res.token ?? `mock-token-${Date.now()}`;
-      await login(token);
+      await login(tenantId, email, password);
       navigate('/dashboard');
     } catch {
-      setError('Prijava nije uspjela. Provjerite podatke i pokušajte ponovno.');
+      // The store exposes the real-login failure through authError.
     } finally {
       setIsSubmitting(false);
     }
@@ -89,40 +88,32 @@ export function Login() {
 
         <input
           type="text"
-          value={username}
-          onChange={(e) => setUsername(e.target.value)}
-          placeholder="Korisničko ime"
-          autoComplete="username"
-          style={{
-            padding: 'var(--spacing-md)',
-            fontSize: 'var(--font-size-lg)',
-            background: 'var(--color-bg-primary)',
-            border: '2px solid var(--color-bg-highlight)',
-            borderRadius: '0.75rem',
-            color: 'var(--color-text-primary)',
-            outline: 'none',
-          }}
+          value={tenantId}
+          onChange={(event) => setTenantId(event.target.value)}
+          placeholder="Tenant ID"
+          autoComplete="organization"
+          style={inputStyle}
         />
-
+        <input
+          type="email"
+          value={email}
+          onChange={(event) => setEmail(event.target.value)}
+          placeholder="Email"
+          autoComplete="username"
+          style={inputStyle}
+        />
         <input
           type="password"
           value={password}
-          onChange={(e) => setPassword(e.target.value)}
+          onChange={(event) => setPassword(event.target.value)}
           placeholder="Lozinka"
           autoComplete="current-password"
-          style={{
-            padding: 'var(--spacing-md)',
-            fontSize: 'var(--font-size-lg)',
-            background: 'var(--color-bg-primary)',
-            border: '2px solid var(--color-bg-highlight)',
-            borderRadius: '0.75rem',
-            color: 'var(--color-text-primary)',
-            outline: 'none',
-          }}
+          style={inputStyle}
         />
 
-        {error && (
+        {(error || authError) && (
           <p
+            role="alert"
             style={{
               margin: 0,
               padding: 'var(--spacing-sm)',
@@ -133,7 +124,7 @@ export function Login() {
               textAlign: 'center',
             }}
           >
-            {error}
+            {error || authError}
           </p>
         )}
 

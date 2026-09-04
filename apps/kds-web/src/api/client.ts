@@ -1,35 +1,53 @@
 import axios, { AxiosInstance, AxiosError, InternalAxiosRequestConfig } from 'axios';
-import { useAuthStore } from '@/stores/authStore';
+import {
+  bootstrapSession,
+  COOKIE_CAPABLE_HEADER,
+  CSRF_HEADER,
+  getCsrfToken,
+  notifyUnauthorized,
+  PROXIED_API_BASE,
+} from '@/utils/sessionAuth';
 
 // cloud-api runs on port 3000 with a global "/api/v1" prefix (see
 // apps/cloud-api/src/main.ts) — not a separate service on 3001.
-const baseURL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:3000/api/v1';
+const baseURL = PROXIED_API_BASE;
 const timeout = Number(import.meta.env.VITE_API_TIMEOUT) || 10000;
 
 const client: AxiosInstance = axios.create({
   baseURL,
   timeout,
+  withCredentials: true,
   headers: {
     'Content-Type': 'application/json',
   },
 });
 
-// Request interceptor - attach auth token
-client.interceptors.request.use((config: InternalAxiosRequestConfig) => {
-  const token = useAuthStore.getState().token;
-  if (token) {
-    config.headers.Authorization = `Bearer ${token}`;
+const MUTATING_METHODS = new Set(['post', 'put', 'patch', 'delete']);
+const PUBLIC_MUTATIONS = new Set(['/auth/login', '/employees/verify-pin']);
+
+export async function withSessionHeaders<T extends InternalAxiosRequestConfig>(
+  config: T
+): Promise<T> {
+  config.headers.set(COOKIE_CAPABLE_HEADER, '1');
+  const method = config.method?.toLowerCase() ?? 'get';
+  const path = config.url?.split('?', 1)[0] ?? '';
+
+  if (MUTATING_METHODS.has(method) && !PUBLIC_MUTATIONS.has(path)) {
+    await bootstrapSession();
+    const csrfToken = getCsrfToken();
+    if (csrfToken) config.headers.set(CSRF_HEADER, csrfToken);
   }
   return config;
-});
+}
+
+client.interceptors.request.use(withSessionHeaders);
 
 // Response interceptor - handle auth errors
 client.interceptors.response.use(
   (response) => response,
   (error: AxiosError) => {
     if (error.response?.status === 401) {
-      // Token expired or invalid - clear auth state
-      useAuthStore.getState().clearToken();
+      notifyUnauthorized();
       // Redirect to login
       if (window.location.pathname !== '/login') {
         window.location.href = '/login';

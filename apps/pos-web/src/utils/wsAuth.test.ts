@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { WS_AUTH_MODE, buildAuthMessage, buildWsUrl } from './wsAuth';
+import { WS_AUTH_MODE, buildAuthMessage, buildWsUrl, openAuthenticatedWebSocket } from './wsAuth';
+import { clearSessionMemory } from './sessionAuth';
 
 /** Re-imports the module with VITE_WS_AUTH_MODE stubbed, since WS_AUTH_MODE is read once at import. */
 async function loadWithEnv(value: string | undefined): Promise<{ WS_AUTH_MODE: string }> {
@@ -10,6 +11,7 @@ async function loadWithEnv(value: string | undefined): Promise<{ WS_AUTH_MODE: s
 }
 
 afterEach(() => {
+  clearSessionMemory();
   vi.unstubAllEnvs();
   vi.resetModules();
 });
@@ -68,5 +70,42 @@ describe('wsAuth', () => {
         payload: { token: 'jwt-123' },
       });
     });
+  });
+
+  it('fetches a fresh WS ticket before constructing the socket', async () => {
+    const calls: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        calls.push(url);
+        if (url.endsWith('/auth/me')) {
+          return new Response(
+            JSON.stringify({
+              id: 'e1', firstName: 'A', lastName: 'B', email: 'a@b.test', tenantId: 't1',
+              permissions: [], csrfToken: 'csrf-1',
+            }),
+            { status: 200 }
+          );
+        }
+        return new Response(JSON.stringify({ ticket: 'ticket-1', expiresIn: 30 }), { status: 200 });
+      })
+    );
+    class FakeWebSocket {
+      constructor(public url: string) {
+        calls.push(`ws:${url}`);
+      }
+    }
+    vi.stubGlobal('WebSocket', FakeWebSocket);
+
+    const { ticket, socket } = await openAuthenticatedWebSocket('ws://app/ws/kds');
+
+    expect(ticket).toBe('ticket-1');
+    expect((socket as unknown as FakeWebSocket).url).toBe('ws://app/ws/kds');
+    expect(calls).toEqual([
+      '/api/backend/auth/me',
+      '/api/backend/auth/ws-ticket',
+      'ws:ws://app/ws/kds',
+    ]);
   });
 });

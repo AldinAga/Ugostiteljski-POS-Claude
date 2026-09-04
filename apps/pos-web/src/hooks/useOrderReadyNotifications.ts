@@ -2,8 +2,8 @@ import { useEffect, useRef } from 'react';
 import { useAuthStore } from '@/stores';
 import { useCartStore } from '@/stores/cart';
 import { useNotificationStore } from '@/stores/notifications';
-import { config } from '@/utils/config';
-import { buildAuthMessage, buildWsUrl } from '@/utils/wsAuth';
+import { buildAuthMessage, openAuthenticatedWebSocket } from '@/utils/wsAuth';
+import { proxiedWsUrl } from '@/utils/sessionAuth';
 
 const RECONNECT_INTERVAL_MS = 5000;
 
@@ -15,93 +15,69 @@ interface OrderReadyPayload {
   tableDisplayName: string | null;
 }
 
-/**
- * Minimal WS client for the KDS "order ready for pickup" notification (FAZA 3
- * §55-56). Reuses cloud-api's existing KdsGateway (`/ws/kds`, see
- * apps/cloud-api/src/modules/kds/kds.gateway.ts) via a dedicated
- * `order-ready:subscribe` message — deliberately NOT the full board protocol
- * (`board:subscribe`) kds-web uses; this is a single-purpose subscription for
- * a single event type, not a KDS board client.
- *
- * Chose WebSocket over polling because the infrastructure already exists
- * (KdsGateway/KdsEventsService), the payload is tiny/event-shaped rather than
- * a resource to page through, and it avoids a POS terminal hammering a new
- * `GET /kds/expo`-derived endpoint every few seconds just to catch a rare
- * "ready" transition. If pos-web later needs a broader WS surface, this hook
- * should fold into it — for now it is intentionally standalone.
- */
+/** Connects the POS pickup notification subscription through the same-origin proxy. */
 export function useOrderReadyNotifications(): void {
-  const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
-  const resolveLocationId = useCartStore((s) => s.resolveLocationId);
-  const addToast = useNotificationStore((s) => s.addToast);
+  const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
+  const resolveLocationId = useCartStore((state) => state.resolveLocationId);
+  const addToast = useNotificationStore((state) => state.addToast);
 
   const wsRef = useRef<WebSocket | null>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const stoppedRef = useRef(false);
+  const connectingRef = useRef(false);
 
   useEffect(() => {
-    if (!isAuthenticated || !config.ws.url) return;
-
+    if (!isAuthenticated) return;
     stoppedRef.current = false;
 
-    async function connect() {
-      if (stoppedRef.current) return;
-
-      let locationId: string;
+    async function connect(): Promise<void> {
+      if (stoppedRef.current || connectingRef.current) return;
+      connectingRef.current = true;
       try {
-        locationId = await resolveLocationId();
+        const locationId = await resolveLocationId();
+        if (stoppedRef.current) return;
+
+        const { socket: ws, ticket } = await openAuthenticatedWebSocket(proxiedWsUrl());
+        if (stoppedRef.current) {
+          ws.close();
+          return;
+        }
+        wsRef.current = ws;
+
+        ws.onopen = () => {
+          ws.send(buildAuthMessage(ticket));
+          ws.send(JSON.stringify({ type: 'order-ready:subscribe', payload: { locationId } }));
+        };
+        ws.onmessage = (event) => {
+          try {
+            const message = JSON.parse(event.data as string) as { type?: string; payload?: unknown };
+            if (message.type !== 'order:ready') return;
+            const payload = (message.payload ?? {}) as Partial<OrderReadyPayload>;
+            const where = payload.tableDisplayName ? `${payload.tableDisplayName} — ` : '';
+            addToast(`${where}Porudžbina #${payload.orderNumber ?? ''} spremna za preuzimanje`);
+          } catch {
+            // Ignore malformed server frames.
+          }
+        };
+        ws.onclose = () => {
+          wsRef.current = null;
+          if (!stoppedRef.current) timerRef.current = setTimeout(connect, RECONNECT_INTERVAL_MS);
+        };
+        ws.onerror = () => ws.close();
       } catch {
-        // No location resolved yet — retry later rather than giving up.
-        timerRef.current = setTimeout(connect, RECONNECT_INTERVAL_MS);
-        return;
+        // Location, ticket, and socket failures all enter the same backoff.
+        if (!stoppedRef.current) timerRef.current = setTimeout(connect, RECONNECT_INTERVAL_MS);
+      } finally {
+        connectingRef.current = false;
       }
-      if (stoppedRef.current) return;
-
-      // Token handling lives in utils/wsAuth so pos-web and kds-web stay in lockstep. By
-      // default the token is NOT on the URL — it goes in the auth frame sent from onopen
-      // below. See that file for the `VITE_WS_AUTH_MODE=query` rollback lever.
-      const token = localStorage.getItem('auth_token');
-      const ws = new WebSocket(buildWsUrl(config.ws.url, token));
-      wsRef.current = ws;
-
-      ws.onopen = () => {
-        // Auth frame first, before any subscription.
-        if (token) ws.send(buildAuthMessage(token));
-        ws.send(JSON.stringify({ type: 'order-ready:subscribe', payload: { locationId } }));
-      };
-
-      ws.onmessage = (event) => {
-        try {
-          const msg = JSON.parse(event.data as string) as { type?: string; payload?: unknown };
-          if (msg.type !== 'order:ready') return;
-          const payload = (msg.payload ?? {}) as Partial<OrderReadyPayload>;
-          const where = payload.tableDisplayName ? `${payload.tableDisplayName} — ` : '';
-          addToast(`${where}Porudžbina #${payload.orderNumber ?? ''} spremna za preuzimanje`);
-        } catch {
-          /* malformed message — ignore */
-        }
-      };
-
-      ws.onclose = () => {
-        wsRef.current = null;
-        if (!stoppedRef.current) {
-          timerRef.current = setTimeout(connect, RECONNECT_INTERVAL_MS);
-        }
-      };
-
-      ws.onerror = () => {
-        ws.close();
-      };
     }
 
     void connect();
-
     return () => {
       stoppedRef.current = true;
-      if (timerRef.current) {
-        clearTimeout(timerRef.current);
-        timerRef.current = null;
-      }
+      connectingRef.current = false;
+      if (timerRef.current) clearTimeout(timerRef.current);
+      timerRef.current = null;
       wsRef.current?.close();
       wsRef.current = null;
     };

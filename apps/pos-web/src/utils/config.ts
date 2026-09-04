@@ -1,8 +1,7 @@
 export const config = {
   api: {
-    // cloud-api listens on port 3000 with a global "/api/v1" prefix (see
-    // apps/cloud-api/src/main.ts) — not a separate service on 8080.
-    baseUrl: import.meta.env.VITE_API_BASE_URL || 'http://localhost:3000/api/v1',
+    // nginx maps this same-origin path to cloud-api's internal /api/v1 prefix.
+    baseUrl: '/api/backend',
     timeout: Number(import.meta.env.VITE_API_TIMEOUT) || 30000,
   },
   gateway: {
@@ -12,13 +11,8 @@ export const config = {
     timeout: Number(import.meta.env.VITE_GATEWAY_TIMEOUT) || 15000,
   },
   ws: {
-    // Reuses cloud-api's existing KdsGateway (apps/cloud-api/src/modules/kds/kds.gateway.ts,
-    // path /ws/kds, same HTTP port as the REST API) — POS only opens an
-    // `order-ready:subscribe` channel on it for "order ready for pickup"
-    // notifications; it is not a KDS board client. Empty string disables the
-    // feature (no toast, no connection attempt) rather than failing loudly —
-    // this is a convenience notification, not a correctness dependency.
-    url: import.meta.env.VITE_WS_URL || '',
+    // Same-origin nginx upgrade path for KdsGateway order-ready notifications.
+    url: '/ws/kds',
   },
   tenant: {
     // Single hardcoded tenant for this round — no terminal-side tenant

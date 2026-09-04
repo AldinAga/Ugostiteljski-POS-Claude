@@ -85,7 +85,9 @@ FROM nginx:1.27-alpine AS production
 RUN rm -rf /usr/share/nginx/html/* && \
     rm -f /etc/nginx/conf.d/default.conf
 
-COPY infrastructure/docker/nginx-spa.conf /etc/nginx/conf.d/default.conf
+COPY infrastructure/docker/nginx-spa.conf /etc/nginx/templates/default.conf.template
+RUN sed -i 's/${PROXY_IDENTITY}/${PROXY_IDENTITY_POS_WEB}/g' /etc/nginx/templates/default.conf.template
+ENV NGINX_ENVSUBST_FILTER="^PROXY_IDENTITY_POS_WEB$"
 COPY --from=build /app/apps/pos-web/dist /usr/share/nginx/html
 
 # nginx master process must stay root to bind port 80 and manage worker
@@ -98,4 +100,5 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
 
 EXPOSE 80
 
+ENTRYPOINT ["/bin/sh", "-c", ": \"${PROXY_IDENTITY_POS_WEB:?PROXY_IDENTITY_POS_WEB must be set}\"; exec /docker-entrypoint.sh \"$@\"", "--"]
 CMD ["nginx", "-g", "daemon off;"]

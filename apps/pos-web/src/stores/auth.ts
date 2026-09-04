@@ -2,11 +2,21 @@ import { create } from 'zustand';
 import { apiClient } from '@/api/client';
 import { config } from '@/utils/config';
 import { extractErrorMessage } from '@/utils/errors';
+import {
+  acceptSession,
+  bootstrapSession,
+  clearSessionMemory,
+  setUnauthorizedHandler,
+} from '@/utils/sessionAuth';
 
 export interface User {
-  id: string; // employeeId
-  employeeCode: string;
+  id: string;
   tenantId: string;
+  firstName?: string;
+  lastName?: string;
+  email?: string;
+  employeeCode?: string;
+  permissions?: string[];
 }
 
 interface VerifyPinResponse {
@@ -14,6 +24,7 @@ interface VerifyPinResponse {
   employeeId?: string;
   accessToken?: string;
   expiresIn?: number;
+  csrfToken?: string;
 }
 
 interface AuthState {
@@ -22,29 +33,16 @@ interface AuthState {
   isLoading: boolean;
   error: string | null;
   loginWithPin: (employeeCode: string, pin: string) => Promise<void>;
-  logout: () => void;
+  logout: () => Promise<void>;
   checkAuth: () => Promise<void>;
   clearError: () => void;
 }
 
-const TOKEN_KEY = 'auth_token';
-const EMPLOYEE_KEY = 'auth_employee';
-const EXPIRES_KEY = 'auth_expires_at';
-
-function persistSession(token: string, user: User, expiresIn?: number) {
-  localStorage.setItem(TOKEN_KEY, token);
-  localStorage.setItem(EMPLOYEE_KEY, JSON.stringify(user));
-  if (expiresIn) {
-    localStorage.setItem(EXPIRES_KEY, String(Date.now() + expiresIn * 1000));
-  } else {
-    localStorage.removeItem(EXPIRES_KEY);
-  }
-}
-
-function clearSession() {
-  localStorage.removeItem(TOKEN_KEY);
-  localStorage.removeItem(EMPLOYEE_KEY);
-  localStorage.removeItem(EXPIRES_KEY);
+// One-time migration cleanup: old bundles stored bearer credentials here.
+if (typeof localStorage !== 'undefined') {
+  localStorage.removeItem('auth_token');
+  localStorage.removeItem('auth_employee');
+  localStorage.removeItem('auth_expires_at');
 }
 
 export const useAuthStore = create<AuthState>((set) => ({
@@ -55,7 +53,6 @@ export const useAuthStore = create<AuthState>((set) => ({
 
   loginWithPin: async (employeeCode: string, pin: string) => {
     set({ isLoading: true, error: null });
-
     const tenantId = config.tenant.defaultTenantId;
     if (!tenantId) {
       const message =
@@ -70,16 +67,19 @@ export const useAuthStore = create<AuthState>((set) => ({
         employeeCode,
         pin,
       });
-
-      if (!response.verified || !response.accessToken || !response.employeeId) {
+      if (!response.verified || !response.employeeId || !response.csrfToken) {
         const message = 'Pogrešna šifra zaposlenog ili PIN.';
         set({ isLoading: false, error: message, isAuthenticated: false, user: null });
         throw new Error(message);
       }
 
-      const user: User = { id: response.employeeId, employeeCode, tenantId };
-      persistSession(response.accessToken, user, response.expiresIn);
-      set({ user, isAuthenticated: true, isLoading: false, error: null });
+      acceptSession(response.csrfToken);
+      set({
+        user: { id: response.employeeId, employeeCode, tenantId },
+        isAuthenticated: true,
+        isLoading: false,
+        error: null,
+      });
     } catch (err) {
       const message = extractErrorMessage(err, 'Prijava nije uspela. Pokušajte ponovo.');
       set({ isLoading: false, error: message, isAuthenticated: false, user: null });
@@ -87,41 +87,51 @@ export const useAuthStore = create<AuthState>((set) => ({
     }
   },
 
-  logout: () => {
-    clearSession();
-    set({ user: null, isAuthenticated: false, error: null });
+  logout: async () => {
+    let error: string | null = null;
+    try {
+      await apiClient.post<void>('/auth/logout');
+    } catch (err) {
+      error = extractErrorMessage(err, 'Serverska odjava nije uspela; lokalna sesija je zatvorena.');
+    }
+    clearSessionMemory();
+    set({ user: null, isAuthenticated: false, isLoading: false, error });
   },
 
   checkAuth: async () => {
-    const token = localStorage.getItem(TOKEN_KEY);
-    const rawUser = localStorage.getItem(EMPLOYEE_KEY);
-    const expiresAt = localStorage.getItem(EXPIRES_KEY);
-
-    if (!token || !rawUser) {
-      clearSession();
-      set({ user: null, isAuthenticated: false, isLoading: false });
-      return;
-    }
-
-    if (expiresAt && Date.now() >= Number(expiresAt)) {
-      clearSession();
+    set({ isLoading: true });
+    try {
+      const session = await bootstrapSession();
+      if (!session) {
+        set({ user: null, isAuthenticated: false, isLoading: false });
+        return;
+      }
+      set({
+        user: {
+          id: session.id,
+          tenantId: session.tenantId,
+          firstName: session.firstName,
+          lastName: session.lastName,
+          email: session.email,
+          permissions: session.permissions,
+        },
+        isAuthenticated: true,
+        isLoading: false,
+        error: null,
+      });
+    } catch (err) {
       set({
         user: null,
         isAuthenticated: false,
         isLoading: false,
-        error: 'Sesija je istekla. Prijavite se ponovo.',
+        error: extractErrorMessage(err, 'Sesiju nije moguće proveriti.'),
       });
-      return;
-    }
-
-    try {
-      const user = JSON.parse(rawUser) as User;
-      set({ user, isAuthenticated: true, isLoading: false });
-    } catch {
-      clearSession();
-      set({ user: null, isAuthenticated: false, isLoading: false });
     }
   },
 
   clearError: () => set({ error: null }),
 }));
+
+setUnauthorizedHandler(() => {
+  useAuthStore.setState({ user: null, isAuthenticated: false, isLoading: false });
+});

@@ -39,13 +39,23 @@ export default defineConfig({
         ],
       },
       workbox: {
+        cacheId: 'kds-web-cookie-session-v2',
+        cleanupOutdatedCaches: true,
         globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
         runtimeCaching: [
+          {
+            // Auth responses are session-bound and must never enter Cache Storage.
+            urlPattern: ({ url }) =>
+              /^\/api\/backend\/(?:auth\/(?:login|me|logout|ws-ticket|mfa(?:\/.*)?|csrf)|employees\/verify-pin)\/?$/.test(
+                url.pathname
+              ),
+            handler: 'NetworkOnly',
+          },
           {
             urlPattern: /^https?:\/\/.*\/api\/.*/i,
             handler: 'NetworkFirst',
             options: {
-              cacheName: 'api-cache',
+              cacheName: 'kds-session-api-v2',
               expiration: {
                 maxEntries: 100,
                 maxAgeSeconds: 60 * 60,

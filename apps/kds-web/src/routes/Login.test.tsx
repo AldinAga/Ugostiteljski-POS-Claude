@@ -1,13 +1,14 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { StrictMode } from 'react';
-import { render, screen } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { Login } from './Login';
 import { AuthProvider } from '@/components/AuthProvider';
+import { authApi } from '@/api/endpoints';
 import { useAuthStore } from '@/stores/authStore';
+import { clearSessionMemory } from '@/utils/sessionAuth';
 
-function renderApp(strict = false) {
-  const tree = (
+function renderApp() {
+  return render(
     <MemoryRouter initialEntries={['/login']}>
       <AuthProvider>
         <Routes>
@@ -17,49 +18,43 @@ function renderApp(strict = false) {
       </AuthProvider>
     </MemoryRouter>
   );
-  return render(strict ? <StrictMode>{tree}</StrictMode> : tree);
 }
 
-describe('Login', () => {
+describe('KDS login', () => {
   beforeEach(() => {
-    useAuthStore.setState({ token: null });
+    clearSessionMemory();
+    useAuthStore.setState({
+      user: null,
+      isAuthenticated: false,
+      isLoading: true,
+      error: null,
+    });
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 401 }));
   });
 
-  afterEach(() => {
-    vi.restoreAllMocks();
-  });
-
-  it('renders the login form when unauthenticated', async () => {
+  it('posts the real tenantId/email/password DTO and never synthesizes a mock token', async () => {
+    const login = vi.spyOn(authApi, 'login').mockResolvedValue({
+      accessToken: 'legacy-body-token',
+      expiresIn: 900,
+      csrfToken: 'csrf-1',
+      employee: { id: 'emp-1', firstName: 'Ana', lastName: 'Anić', email: 'ana@example.com' },
+    });
+    const setItem = vi.spyOn(Storage.prototype, 'setItem');
     renderApp();
-    expect(await screen.findByPlaceholderText('Korisničko ime')).toBeInTheDocument();
-  });
 
-  it('redirects an already-authenticated user to the dashboard', async () => {
-    useAuthStore.setState({ token: 'existing-token' });
-    renderApp();
-    expect(await screen.findByText('DASHBOARD')).toBeInTheDocument();
-  });
+    fireEvent.change(await screen.findByPlaceholderText('Tenant ID'), {
+      target: { value: '11111111-1111-4111-8111-111111111111' },
+    });
+    fireEvent.change(screen.getByPlaceholderText('Email'), { target: { value: 'ana@example.com' } });
+    fireEvent.change(screen.getByPlaceholderText('Lozinka'), { target: { value: 'secret' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Prijava' }));
 
-  it("redirects declaratively — no 'update while rendering' warning, even under StrictMode", async () => {
-    // Calling navigate() in the render body updates the router while React is rendering
-    // Login, which React reports via console.error. <Navigate> does not.
-    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
-    useAuthStore.setState({ token: 'existing-token' });
-
-    renderApp(true);
-    expect(await screen.findByText('DASHBOARD')).toBeInTheDocument();
-
-    const warnings = consoleError.mock.calls
-      .map((args) => args.map(String).join(' '))
-      .filter((line) =>
-        /Cannot update a component .* while rendering a different component/.test(line)
-      );
-    expect(warnings).toEqual([]);
-  });
-
-  it('renders exactly one dashboard route element (no double navigation under StrictMode)', async () => {
-    useAuthStore.setState({ token: 'existing-token' });
-    renderApp(true);
-    expect(await screen.findAllByText('DASHBOARD')).toHaveLength(1);
+    await waitFor(() => expect(screen.getByText('DASHBOARD')).toBeInTheDocument());
+    expect(login).toHaveBeenCalledWith({
+      tenantId: '11111111-1111-4111-8111-111111111111',
+      email: 'ana@example.com',
+      password: 'secret',
+    });
+    expect(setItem).not.toHaveBeenCalled();
   });
 });

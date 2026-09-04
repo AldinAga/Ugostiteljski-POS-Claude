@@ -1,18 +1,26 @@
 import { api } from './client';
 import { BoardResponse, BumpRequest, KDSStation, RecallRequest } from '@/types/kds';
 
+export interface LoginRequest {
+  tenantId: string;
+  email: string;
+  password: string;
+}
+
 export interface AuthResponse {
-  token: string;
-  user: {
+  accessToken: string;
+  expiresIn: number;
+  csrfToken?: string;
+  employee: {
     id: string;
-    name: string;
-    role: string;
+    firstName: string;
+    lastName: string;
+    email: string;
   };
 }
 
 export const authApi = {
-  login: (username: string, password: string) =>
-    api.post<AuthResponse>('/auth/login', { username, password }),
+  login: (request: LoginRequest) => api.post<AuthResponse>('/auth/login', request),
 
   logout: () => api.post<void>('/auth/logout'),
 };

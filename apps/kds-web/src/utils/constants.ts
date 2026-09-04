@@ -51,7 +51,6 @@ export const WS_MESSAGE_TYPES = {
 
 /** Local storage keys */
 export const STORAGE_KEYS = {
-  AUTH_TOKEN: import.meta.env.VITE_AUTH_TOKEN_KEY || 'kds_auth_token',
   KDS_SETTINGS: 'kds_settings',
 } as const;
 

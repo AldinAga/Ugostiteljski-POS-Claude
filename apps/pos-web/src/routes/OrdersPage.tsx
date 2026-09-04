@@ -74,8 +74,10 @@ export function OrdersPage() {
       <header className="pos-header">
         <h1>Narudžba</h1>
         <div className="pos-header-actions">
-          <span className="pos-employee">{user?.employeeCode}</span>
-          <TouchButton variant="secondary" size="sm" onClick={logout}>
+          <span className="pos-employee">
+            {user?.employeeCode || [user?.firstName, user?.lastName].filter(Boolean).join(' ')}
+          </span>
+          <TouchButton variant="secondary" size="sm" onClick={() => void logout()}>
             Odjava
           </TouchButton>
         </div>
