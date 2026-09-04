@@ -15,10 +15,13 @@ function create(enforcementEnabled: boolean) {
     new ConfigService({
       proxyIdentity: {
         enforcementEnabled,
-        posWeb: 'pos-secret',
-        kdsWeb: 'kds-secret',
-        adminWeb: 'admin-secret',
-        centralAdminWeb: 'central-secret',
+        posWeb: { identity: 'pos-secret', origin: 'https://pos.example.test' },
+        kdsWeb: { identity: 'kds-secret', origin: 'https://kds.example.test' },
+        adminWeb: { identity: 'admin-secret', origin: 'https://admin.example.test' },
+        centralAdminWeb: {
+          identity: 'central-secret',
+          origin: 'https://central.example.test',
+        },
       },
     })
   );
@@ -29,9 +32,7 @@ describe('ProxyIdentityGuard route-class matrix', () => {
   it('does not reject headerless or mismatched requests while rollout enforcement is disabled', () => {
     const { guard } = create(false);
     expect(
-      guard.canActivate(
-        context({ originalUrl: '/api/v1/central/auth/me', headers: {} })
-      )
+      guard.canActivate(context({ originalUrl: '/api/v1/central/auth/me', headers: {} }))
     ).toBe(true);
     expect(
       guard.canActivate(
@@ -69,11 +70,24 @@ describe('ProxyIdentityGuard route-class matrix', () => {
 
   it('allows a headerless tenant request but rejects a headerless central request when enabled', () => {
     const { guard } = create(true);
-    expect(
-      guard.canActivate(context({ originalUrl: '/api/v1/auth/me', headers: {} }))
-    ).toBe(true);
+    expect(guard.canActivate(context({ originalUrl: '/api/v1/auth/me', headers: {} }))).toBe(true);
     expect(() =>
       guard.canActivate(context({ originalUrl: '/api/v1/central/auth/me', headers: {} }))
+    ).toThrow(ForbiddenException);
+  });
+
+  it('rejects app A proxy identity paired with app B browser Origin', () => {
+    const { guard } = create(true);
+    expect(() =>
+      guard.canActivate(
+        context({
+          originalUrl: '/api/v1/auth/me',
+          headers: {
+            [PROXY_IDENTITY_HEADER]: 'pos-secret',
+            origin: 'https://kds.example.test',
+          },
+        })
+      )
     ).toThrow(ForbiddenException);
   });
 
@@ -99,4 +113,3 @@ describe('ProxyIdentityGuard route-class matrix', () => {
     ).toBe(true);
   });
 });
-

@@ -67,6 +67,11 @@ const emptySessionState = {
   permissionsError: null,
 } as const;
 
+// One-time migration cleanup for the former Zustand-persisted bearer token.
+if (typeof localStorage !== 'undefined') {
+  localStorage.removeItem('auth-storage');
+}
+
 export const useAuthStore = create<AuthState>()((set, get) => ({
   ...emptySessionState,
   isLoading: true,

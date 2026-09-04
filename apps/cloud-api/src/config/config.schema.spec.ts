@@ -126,3 +126,29 @@ describe('parseConfig — auth rollout switches', () => {
     ).toBe(false);
   });
 });
+
+describe('parseConfig — proxy identity origins', () => {
+  it('pairs every proxy credential with its configured browser origin', () => {
+    const config = parseConfig(
+      baseEnv({
+        PROXY_IDENTITY_POS_WEB: 'pos-secret',
+        PROXY_IDENTITY_POS_WEB_ORIGIN: 'http://localhost:8081',
+        PROXY_IDENTITY_KDS_WEB: 'kds-secret',
+        PROXY_IDENTITY_KDS_WEB_ORIGIN: 'http://localhost:8082',
+      })
+    );
+
+    expect(config.proxyIdentity.posWeb).toEqual({
+      identity: 'pos-secret',
+      origin: 'http://localhost:8081',
+    });
+    expect(config.proxyIdentity.kdsWeb).toEqual({
+      identity: 'kds-secret',
+      origin: 'http://localhost:8082',
+    });
+  });
+
+  it('rejects a configured proxy credential without its expected origin', () => {
+    expect(() => parseConfig(baseEnv({ PROXY_IDENTITY_POS_WEB: 'pos-secret' }))).toThrow();
+  });
+});

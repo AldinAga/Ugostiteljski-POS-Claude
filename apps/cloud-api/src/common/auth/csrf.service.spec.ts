@@ -1,13 +1,16 @@
 import { ForbiddenException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { CsrfService } from './csrf.service';
-import { CSRF_HEADER } from './session-auth.constants';
+import { CSRF_HEADER, PROXY_IDENTITY_HEADER } from './session-auth.constants';
 
 describe('CsrfService', () => {
   const service = new CsrfService(
     new ConfigService({
       csrf: { secret: 'csrf-test-secret' },
       corsOrigins: ['https://pos.example.test'],
+      proxyIdentity: {
+        posWeb: { identity: 'pos-secret', origin: 'https://pos.example.test' },
+      },
     })
   );
 
@@ -28,7 +31,11 @@ describe('CsrfService', () => {
     expect(() =>
       service.assertRequest(
         {
-          headers: { origin: 'https://pos.example.test', [CSRF_HEADER]: token },
+          headers: {
+            origin: 'https://pos.example.test',
+            [PROXY_IDENTITY_HEADER]: 'pos-secret',
+            [CSRF_HEADER]: token,
+          },
         } as any,
         'jti-one'
       )
@@ -37,11 +44,14 @@ describe('CsrfService', () => {
     expect(() =>
       service.assertRequest(
         {
-          headers: { origin: 'https://evil.example', [CSRF_HEADER]: token },
+          headers: {
+            origin: 'https://evil.example',
+            [PROXY_IDENTITY_HEADER]: 'pos-secret',
+            [CSRF_HEADER]: token,
+          },
         } as any,
         'jti-one'
       )
     ).toThrow(ForbiddenException);
   });
 });
-

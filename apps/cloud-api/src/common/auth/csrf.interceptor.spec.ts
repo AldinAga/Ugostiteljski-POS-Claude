@@ -3,7 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { of } from 'rxjs';
 import { CsrfInterceptor } from './csrf.interceptor';
 import { CsrfService } from './csrf.service';
-import { CSRF_HEADER } from './session-auth.constants';
+import { CSRF_HEADER, PROXY_IDENTITY_HEADER } from './session-auth.constants';
 
 function context(request: any): ExecutionContext {
   return {
@@ -17,6 +17,9 @@ describe('CsrfInterceptor', () => {
     new ConfigService({
       csrf: { secret: 'csrf-test-secret' },
       corsOrigins: ['https://app.example.test'],
+      proxyIdentity: {
+        posWeb: { identity: 'pos-secret', origin: 'https://app.example.test' },
+      },
     })
   );
   const interceptor = new CsrfInterceptor(csrf);
@@ -30,6 +33,7 @@ describe('CsrfInterceptor', () => {
         jti: 'session-jti',
         headers: {
           origin: 'https://app.example.test',
+          [PROXY_IDENTITY_HEADER]: 'pos-secret',
           [CSRF_HEADER]: csrf.issue('session-jti'),
         },
       }),
@@ -47,6 +51,7 @@ describe('CsrfInterceptor', () => {
           jti: 'session-two',
           headers: {
             origin: 'https://app.example.test',
+            [PROXY_IDENTITY_HEADER]: 'pos-secret',
             [CSRF_HEADER]: csrf.issue('session-one'),
           },
         }),
@@ -63,4 +68,3 @@ describe('CsrfInterceptor', () => {
     expect(() => interceptor.intercept(context(request), next)).not.toThrow();
   });
 });
-

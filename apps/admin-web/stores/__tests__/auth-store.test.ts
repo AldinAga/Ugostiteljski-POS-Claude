@@ -52,6 +52,18 @@ describe('admin auth store', () => {
     resetStore();
   });
 
+  it('removes a legacy persisted JWT when the store module initializes', async () => {
+    localStorage.setItem(
+      'auth-storage',
+      JSON.stringify({ state: { token: 'legacy-jwt', isAuthenticated: true }, version: 0 })
+    );
+    vi.resetModules();
+
+    await import('../auth-store');
+
+    expect(localStorage.getItem('auth-storage')).toBeNull();
+  });
+
   it('uses the tenant login DTO and authenticates only from GET /auth/me', async () => {
     postMock.mockResolvedValue({
       accessToken: 'must-not-be-stored',
@@ -102,7 +114,10 @@ describe('admin auth store', () => {
     const events: string[] = [];
     postMock.mockImplementation(async () => events.push('server'));
     markSessionUnauthenticatedMock.mockImplementation(() => events.push('local'));
-    useAuthStore.setState({ user: { ...session, name: 'Ana Anić', role: '' }, isAuthenticated: true });
+    useAuthStore.setState({
+      user: { ...session, name: 'Ana Anić', role: '' },
+      isAuthenticated: true,
+    });
 
     await useAuthStore.getState().logout();
 
@@ -114,7 +129,10 @@ describe('admin auth store', () => {
 
   it('explicitly records a server logout failure while still dropping local authority', async () => {
     postMock.mockRejectedValue(new Error('offline'));
-    useAuthStore.setState({ user: { ...session, name: 'Ana Anić', role: '' }, isAuthenticated: true });
+    useAuthStore.setState({
+      user: { ...session, name: 'Ana Anić', role: '' },
+      isAuthenticated: true,
+    });
 
     await useAuthStore.getState().logout();
 

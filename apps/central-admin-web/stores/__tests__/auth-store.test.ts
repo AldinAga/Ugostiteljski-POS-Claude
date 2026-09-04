@@ -54,8 +54,24 @@ describe('central auth store', () => {
     resetStore();
   });
 
+  it('removes a legacy persisted JWT when the store module initializes', async () => {
+    localStorage.setItem(
+      'central-auth-storage',
+      JSON.stringify({ state: { token: 'legacy-jwt', isAuthenticated: true }, version: 0 })
+    );
+    vi.resetModules();
+
+    await import('../auth-store');
+
+    expect(localStorage.getItem('central-auth-storage')).toBeNull();
+  });
+
   it('keeps the central token field distinct but never stores it or fabricates identity', async () => {
-    loginMock.mockResolvedValue({ token: 'must-not-be-stored', expiresIn: 3600, csrfToken: 'central-csrf' });
+    loginMock.mockResolvedValue({
+      token: 'must-not-be-stored',
+      expiresIn: 3600,
+      csrfToken: 'central-csrf',
+    });
     bootstrapSessionMock.mockResolvedValue(supportSession);
 
     await expect(useAuthStore.getState().login('support@central.pos', 'secret')).resolves.toEqual({
@@ -94,8 +110,16 @@ describe('central auth store', () => {
 
   it('derives the real role from /auth/me after MFA verification', async () => {
     useAuthStore.setState({ pendingMfaToken: 'pending-1', pendingMfaEmail: 'admin@central.pos' });
-    verifyMfaMock.mockResolvedValue({ token: 'central-token', expiresIn: 3600, csrfToken: 'csrf-2' });
-    bootstrapSessionMock.mockResolvedValue({ ...supportSession, role: 'super_admin', csrfToken: 'csrf-2' });
+    verifyMfaMock.mockResolvedValue({
+      token: 'central-token',
+      expiresIn: 3600,
+      csrfToken: 'csrf-2',
+    });
+    bootstrapSessionMock.mockResolvedValue({
+      ...supportSession,
+      role: 'super_admin',
+      csrfToken: 'csrf-2',
+    });
 
     await useAuthStore.getState().verifyMfa('123456');
 

@@ -28,8 +28,10 @@ export function getCsrfToken(): string | null {
   return csrfToken;
 }
 
-export function acceptSession(nextCsrfToken: string | undefined): void {
+export function acceptSession(nextCsrfToken: string | undefined, session?: SessionUser): void {
   csrfToken = nextCsrfToken ?? null;
+  bootstrapResult = session;
+  bootstrapPromise = null;
 }
 
 export function clearSessionMemory(): void {
@@ -42,8 +44,14 @@ export function setUnauthorizedHandler(handler: (() => void) | null): void {
   unauthorizedHandler = handler;
 }
 
-export function notifyUnauthorized(): void {
+export function markSessionUnauthenticated(): void {
   csrfToken = null;
+  bootstrapResult = null;
+  bootstrapPromise = null;
+}
+
+export function notifyUnauthorized(): void {
+  markSessionUnauthenticated();
   unauthorizedHandler?.();
 }
 
@@ -60,8 +68,7 @@ export function bootstrapSession(): Promise<SessionUser | null> {
   })
     .then(async (response) => {
       if (response.status === 401) {
-        csrfToken = null;
-        bootstrapResult = null;
+        notifyUnauthorized();
         return null;
       }
       if (!response.ok) throw new Error(`Session bootstrap failed (${response.status})`);

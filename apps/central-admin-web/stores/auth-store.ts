@@ -50,6 +50,11 @@ const emptySessionState = {
   isAuthenticated: false,
 } as const;
 
+// One-time migration cleanup for the former Zustand-persisted bearer token.
+if (typeof localStorage !== 'undefined') {
+  localStorage.removeItem('central-auth-storage');
+}
+
 export const useAuthStore = create<AuthState>()((set, get) => ({
   ...emptySessionState,
   isLoading: true,

@@ -531,6 +531,41 @@ describe('KDS Gateway — WebSocket e2e (pravi app + in-memory baza)', () => {
     ws.close();
   });
 
+  it('serializes immediate auth + subscribe frames while ticket verification is slow', async () => {
+    const { ticket } = await tokenService.issueWsTicket(EMPLOYEE_A, TENANT_A);
+    const verifyTicket = tokenService.verifyWsTicket.bind(tokenService);
+    const verifySpy = jest
+      .spyOn(tokenService, 'verifyWsTicket')
+      .mockImplementation(async (value) => {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        return verifyTicket(value);
+      });
+    const ws = new WebSocket(wsBase);
+
+    try {
+      await waitForOpen(ws);
+      const messages = collectMessages(ws);
+
+      // The clients intentionally send these back-to-back. The subscription
+      // must wait behind the Redis-backed ticket consume instead of being lost.
+      ws.send(JSON.stringify({ type: 'auth', payload: { token: ticket } }));
+      ws.send(
+        JSON.stringify({
+          type: 'board:subscribe',
+          payload: { locationId: LOCATION_A, stationId: STATION_A },
+        })
+      );
+
+      await waitUntil(() => messages.some((message) => message.type === 'board:sync'));
+      expect(messages[0].type).toBe('board:sync');
+      expect((messages[0].payload as any).station).toMatchObject({ id: STATION_A });
+      expect(verifySpy).toHaveBeenCalledWith(ticket);
+    } finally {
+      verifySpy.mockRestore();
+      ws.close();
+    }
+  });
+
   it('auth frame sa nevalidnim tokenom zatvara konekciju (1008)', async () => {
     const ws = new WebSocket(wsBase);
     await waitForOpen(ws);

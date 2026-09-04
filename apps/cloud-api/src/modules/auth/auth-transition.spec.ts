@@ -23,8 +23,8 @@ function testConfig(omitTokenFromLoginBodyEnabled?: boolean): ConfigService {
       : { auth: { omitTokenFromLoginBodyEnabled } }),
     proxyIdentity: {
       enforcementEnabled: false,
-      posWeb: 'pos-secret',
-      centralAdminWeb: 'central-secret',
+      posWeb: { identity: 'pos-secret', origin: 'https://app.example.test' },
+      centralAdminWeb: { identity: 'central-secret', origin: 'https://app.example.test' },
     },
   });
 }
@@ -158,7 +158,13 @@ describe('independent cookie-issuance and body-token gates', () => {
       token: true,
       cookie: false,
     },
-    { name: 'flag on with both signals', omitEnabled: true, capable: true, token: false, cookie: true },
+    {
+      name: 'flag on with both signals',
+      omitEnabled: true,
+      capable: true,
+      token: false,
+      cookie: true,
+    },
     {
       name: 'flag on with a missing marker',
       omitEnabled: true,
@@ -367,7 +373,7 @@ describe('logout CSRF and cookie clearing semantics', () => {
       tokenType: 'access',
       jti: 'session-jti',
     });
-    const request = requestFor('/api/v1/auth/logout');
+    const request = requestFor('/api/v1/auth/logout', 'pos-secret');
     request.headers[CSRF_HEADER] = csrf.issue('session-jti');
     await expect(instance.logout(request, responseMock() as any)).resolves.toBeUndefined();
     expect(cookieService.clearTenant).toHaveBeenCalledTimes(1);
@@ -380,7 +386,7 @@ describe('logout CSRF and cookie clearing semantics', () => {
       tokenType: 'access',
       jti: 'session-jti',
     });
-    const request = requestFor('/api/v1/auth/logout');
+    const request = requestFor('/api/v1/auth/logout', 'pos-secret');
     request.headers[CSRF_HEADER] = csrf.issue('different-jti');
     await expect(instance.logout(request, responseMock() as any)).rejects.toBeInstanceOf(
       ForbiddenException
@@ -394,7 +400,7 @@ describe('logout CSRF and cookie clearing semantics', () => {
   ])('clears and succeeds for %s', async (_name, token, decoded) => {
     const { instance, cookieService } = controller(token, decoded);
     await expect(
-      instance.logout(requestFor('/api/v1/auth/logout'), responseMock() as any)
+      instance.logout(requestFor('/api/v1/auth/logout', 'pos-secret'), responseMock() as any)
     ).resolves.toBeUndefined();
     expect(cookieService.clearTenant).toHaveBeenCalledTimes(1);
   });
@@ -418,7 +424,7 @@ describe('logout CSRF and cookie clearing semantics', () => {
       cookieService as any,
       csrf
     );
-    const request = requestFor('/api/v1/central/auth/logout');
+    const request = requestFor('/api/v1/central/auth/logout', 'central-secret');
     request.headers[CSRF_HEADER] = csrf.issue('central-jti');
     await expect(instance.logout(request, responseMock() as any)).resolves.toBeUndefined();
     expect(cookieService.clearCentral).toHaveBeenCalledTimes(1);
@@ -426,16 +432,17 @@ describe('logout CSRF and cookie clearing semantics', () => {
 
   it('uses host-only, httpOnly, Path=/ cookies with matching clear options', () => {
     const response = responseMock();
-    realCookies.setTenant(response as any, 'token', 900);
-    realCookies.clearTenant(response as any);
+    const request = requestFor('/api/v1/auth/login', 'pos-secret');
+    realCookies.setTenant(request, response as any, 'token', 900);
+    realCookies.clearTenant(request, response as any);
     expect(response.cookie).toHaveBeenCalledWith(
-      'tenant_access_token',
+      'pos_access_token',
       'token',
       expect.objectContaining({ httpOnly: true, sameSite: 'lax', path: '/' })
     );
     expect((response.cookie as jest.Mock).mock.calls[0][2]).not.toHaveProperty('domain');
     expect(response.clearCookie).toHaveBeenCalledWith(
-      'tenant_access_token',
+      'pos_access_token',
       expect.objectContaining({ httpOnly: true, sameSite: 'lax', path: '/' })
     );
   });
@@ -449,8 +456,9 @@ describe('logout CSRF and cookie clearing semantics', () => {
     const cookieService = new SessionCookieService(new ConfigService({ appEnv }));
     const response = responseMock();
 
-    cookieService.setTenant(response as any, 'token', 900);
-    cookieService.clearTenant(response as any);
+    const request = { headers: {} } as Request;
+    cookieService.setTenant(request, response as any, 'token', 900);
+    cookieService.clearTenant(request, response as any);
 
     expect((response.cookie as jest.Mock).mock.calls[0][2]).toEqual(
       expect.objectContaining({ secure })

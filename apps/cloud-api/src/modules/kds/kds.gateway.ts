@@ -102,6 +102,8 @@ export class KdsGateway implements OnGatewayConnection, OnGatewayDisconnect, OnM
   private readonly clients = new Map<WebSocket, ClientState>();
   /** Upgraded but not yet authenticated: socket -> its 1008 timeout handle. */
   private readonly pending = new Map<WebSocket, ReturnType<typeof setTimeout>>();
+  /** Per-socket tail promise: incoming frames are processed strictly in order. */
+  private readonly messageQueues = new Map<WebSocket, Promise<void>>();
   private readonly authTimeoutMs = resolveAuthTimeoutMs();
 
   constructor(
@@ -121,10 +123,13 @@ export class KdsGateway implements OnGatewayConnection, OnGatewayDisconnect, OnM
   }
 
   async handleConnection(client: WebSocket, request: IncomingMessage): Promise<void> {
+    const identityWasSupplied = request.headers[PROXY_IDENTITY_HEADER] !== undefined;
+    const identityApp = this.proxyIdentity.identifyRequest(request as any);
     if (
-      this.proxyIdentity.enforcementEnabled &&
-      request.headers[PROXY_IDENTITY_HEADER] !== undefined &&
-      this.proxyIdentity.classifyRequest(request as any) !== 'tenant'
+      identityWasSupplied &&
+      ((this.proxyIdentity.enforcementEnabled &&
+        this.proxyIdentity.classifyRequest(request as any) !== 'tenant') ||
+        (identityApp !== null && !this.proxyIdentity.hasExpectedOrigin(request as any, true)))
     ) {
       this.logger.warn('KDS WS handshake rejected: proxy identity is not a tenant app');
       client.close(1008, 'unauthorized');
@@ -159,13 +164,14 @@ export class KdsGateway implements OnGatewayConnection, OnGatewayDisconnect, OnM
     }
 
     client.on('message', (raw: Buffer | string) => {
-      void this.onMessage(client, raw);
+      this.enqueueMessage(client, raw);
     });
   }
 
   handleDisconnect(client: WebSocket): void {
     this.clients.delete(client);
     this.clearPending(client);
+    this.messageQueues.delete(client);
   }
 
   private clearPending(client: WebSocket): void {
@@ -188,6 +194,22 @@ export class KdsGateway implements OnGatewayConnection, OnGatewayDisconnect, OnM
       /* malformed URL -> no token */
     }
     return null;
+  }
+
+  private enqueueMessage(client: WebSocket, raw: Buffer | string): void {
+    // ws emits message callbacks without awaiting returned promises. Chaining
+    // each frame behind the previous one prevents an immediate subscribe from
+    // overtaking the Redis-backed auth-ticket verification that precedes it.
+    const previous = this.messageQueues.get(client) ?? Promise.resolve();
+    const current = previous.catch(() => undefined).then(() => this.onMessage(client, raw));
+    this.messageQueues.set(client, current);
+    void current
+      .catch((error) => {
+        this.logger.warn(`KDS message processing failed: ${(error as Error)?.message ?? error}`);
+      })
+      .finally(() => {
+        if (this.messageQueues.get(client) === current) this.messageQueues.delete(client);
+      });
   }
 
   private async onMessage(client: WebSocket, raw: Buffer | string): Promise<void> {
@@ -223,6 +245,10 @@ export class KdsGateway implements OnGatewayConnection, OnGatewayDisconnect, OnM
         client.close(1008, 'unauthorized');
         return;
       }
+
+      // The auth timeout or disconnect may have won while Redis verification
+      // was in flight. Never resurrect a socket after its pending state ended.
+      if (!this.pending.has(client)) return;
 
       this.clearPending(client);
       this.clients.set(client, { tenantId: decoded.tenantId, employeeId: decoded.employeeId });

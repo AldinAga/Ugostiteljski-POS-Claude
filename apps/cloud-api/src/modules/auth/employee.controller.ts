@@ -138,7 +138,7 @@ export class EmployeeController {
     if (!request || !response || !this.proxyIdentity.isCookieCapable(request)) return result;
 
     this.csrfService.assertTrustedOrigin(request);
-    this.sessionCookies.setTenant(response, token, expiresIn);
+    this.sessionCookies.setTenant(request, response, token, expiresIn);
     const sessionResult = {
       ...result,
       csrfToken: this.csrfService.issue(this.authTokenService.verifyAccessToken(token)!.jti),

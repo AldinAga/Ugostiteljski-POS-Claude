@@ -1,7 +1,14 @@
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { CookieOptions, Request, Response } from 'express';
-import { CENTRAL_SESSION_COOKIE, TENANT_SESSION_COOKIE } from './session-auth.constants';
+import {
+  ADMIN_SESSION_COOKIE,
+  CENTRAL_SESSION_COOKIE,
+  KDS_SESSION_COOKIE,
+  POS_SESSION_COOKIE,
+  TENANT_SESSION_COOKIE,
+} from './session-auth.constants';
+import { ProxyIdentityService } from './proxy-identity.service';
 
 function parseCookies(header: string | undefined): Record<string, string> {
   if (!header) return {};
@@ -21,30 +28,58 @@ function parseCookies(header: string | undefined): Record<string, string> {
 
 @Injectable()
 export class SessionCookieService {
-  constructor(private readonly configService: ConfigService) {}
+  private readonly proxyIdentity: ProxyIdentityService;
+
+  constructor(
+    private readonly configService: ConfigService,
+    proxyIdentity?: ProxyIdentityService
+  ) {
+    this.proxyIdentity = proxyIdentity ?? new ProxyIdentityService(configService);
+  }
 
   readTenant(request: Pick<Request, 'headers'>): string | null {
-    return parseCookies(request.headers.cookie)[TENANT_SESSION_COOKIE] || null;
+    return parseCookies(request.headers.cookie)[this.tenantCookieName(request)] || null;
   }
 
   readCentral(request: Pick<Request, 'headers'>): string | null {
     return parseCookies(request.headers.cookie)[CENTRAL_SESSION_COOKIE] || null;
   }
 
-  setTenant(response: Response, token: string, expiresIn: number): void {
-    response.cookie(TENANT_SESSION_COOKIE, token, this.options(expiresIn));
+  setTenant(
+    request: Pick<Request, 'headers'>,
+    response: Response,
+    token: string,
+    expiresIn: number
+  ): void {
+    response.cookie(this.tenantCookieName(request), token, this.options(expiresIn));
   }
 
   setCentral(response: Response, token: string, expiresIn: number): void {
     response.cookie(CENTRAL_SESSION_COOKIE, token, this.options(expiresIn));
   }
 
-  clearTenant(response: Response): void {
-    response.clearCookie(TENANT_SESSION_COOKIE, this.options());
+  clearTenant(request: Pick<Request, 'headers'>, response: Response): void {
+    response.clearCookie(this.tenantCookieName(request), this.options());
   }
 
   clearCentral(response: Response): void {
     response.clearCookie(CENTRAL_SESSION_COOKIE, this.options());
+  }
+
+  private tenantCookieName(request: Pick<Request, 'headers'>): string {
+    switch (this.proxyIdentity.identifyRequest(request)) {
+      case 'posWeb':
+        return POS_SESSION_COOKIE;
+      case 'kdsWeb':
+        return KDS_SESSION_COOKIE;
+      case 'adminWeb':
+        return ADMIN_SESSION_COOKIE;
+      default:
+        // Kept only for the explicitly rollout-gated legacy direct-browser
+        // path. Upgraded proxy clients always select one of the app-specific
+        // names above, which is what makes same-host Compose sessions coexist.
+        return TENANT_SESSION_COOKIE;
+    }
   }
 
   private options(expiresIn?: number): CookieOptions {

@@ -5,6 +5,7 @@ import type { Request } from 'express';
 import {
   COOKIE_CAPABLE_HEADER,
   PROXY_IDENTITY_HEADER,
+  ProxyIdentityApp,
   ProxyIdentityClass,
   ProxyRouteClass,
 } from './session-auth.constants';
@@ -31,20 +32,35 @@ export class ProxyIdentityService {
     return this.configService.get<boolean>('auth.omitTokenFromLoginBodyEnabled', false);
   }
 
-  classifyRequest(request: Pick<Request, 'headers'>): ProxyIdentityClass | null {
+  identifyRequest(request: Pick<Request, 'headers'>): ProxyIdentityApp | null {
     const identity = singleHeader(request.headers[PROXY_IDENTITY_HEADER]);
     if (!identity) return null;
 
-    const central = this.configService.get<string>('proxyIdentity.centralAdminWeb');
-    if (central && safeEqual(identity, central)) return 'central';
+    const apps: ProxyIdentityApp[] = ['posWeb', 'kdsWeb', 'adminWeb', 'centralAdminWeb'];
+    return (
+      apps.find((app) => {
+        const known = this.configService.get<string>(`proxyIdentity.${app}.identity`);
+        return Boolean(known && safeEqual(identity, known));
+      }) ?? null
+    );
+  }
 
-    const tenantIdentities = [
-      this.configService.get<string>('proxyIdentity.posWeb'),
-      this.configService.get<string>('proxyIdentity.kdsWeb'),
-      this.configService.get<string>('proxyIdentity.adminWeb'),
-    ].filter((value): value is string => Boolean(value));
+  classifyRequest(request: Pick<Request, 'headers'>): ProxyIdentityClass | null {
+    const app = this.identifyRequest(request);
+    if (!app) return null;
+    return app === 'centralAdminWeb' ? 'central' : 'tenant';
+  }
 
-    return tenantIdentities.some((known) => safeEqual(identity, known)) ? 'tenant' : null;
+  expectedOrigin(request: Pick<Request, 'headers'>): string | null {
+    const app = this.identifyRequest(request);
+    return app ? this.configService.get<string>(`proxyIdentity.${app}.origin`) || null : null;
+  }
+
+  hasExpectedOrigin(request: Pick<Request, 'headers'>, requireOrigin = false): boolean {
+    const origin = singleHeader(request.headers.origin);
+    if (!origin) return !requireOrigin;
+    const expected = this.expectedOrigin(request);
+    return Boolean(expected && safeEqual(origin, expected));
   }
 
   routeClass(request: Pick<Request, 'originalUrl' | 'url'>): ProxyRouteClass {

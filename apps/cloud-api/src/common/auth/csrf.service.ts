@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { createHmac, timingSafeEqual } from 'crypto';
 import type { Request } from 'express';
 import { CSRF_HEADER } from './session-auth.constants';
+import { ProxyIdentityService } from './proxy-identity.service';
 
 interface CsrfPayload {
   csrfId: string;
@@ -16,8 +17,13 @@ function base64Url(value: Buffer | string): string {
 @Injectable()
 export class CsrfService {
   private readonly secret: string;
+  private readonly proxyIdentity: ProxyIdentityService;
 
-  constructor(private readonly configService: ConfigService) {
+  constructor(
+    private readonly configService: ConfigService,
+    proxyIdentity?: ProxyIdentityService
+  ) {
+    this.proxyIdentity = proxyIdentity ?? new ProxyIdentityService(configService);
     this.secret =
       this.configService.get<string>('csrf.secret') ||
       'dev-only-insecure-csrf-secret-change-in-production';
@@ -53,9 +59,10 @@ export class CsrfService {
   }
 
   assertTrustedOrigin(request: Pick<Request, 'headers'>): void {
-    const origin = request.headers.origin;
-    const allowedOrigins = this.configService.get<string[]>('corsOrigins', []);
-    if (typeof origin !== 'string' || !allowedOrigins.includes(origin)) {
+    // CORS_ORIGINS is intentionally a shared transport allowlist. It must not
+    // authorize a cookie session by itself: the browser Origin has to belong
+    // to the exact authenticated proxy that forwarded this request.
+    if (!this.proxyIdentity.hasExpectedOrigin(request, true)) {
       throw new ForbiddenException('Invalid request origin');
     }
   }
@@ -77,4 +84,3 @@ export class CsrfService {
     return leftBuffer.length === rightBuffer.length && timingSafeEqual(leftBuffer, rightBuffer);
   }
 }
-

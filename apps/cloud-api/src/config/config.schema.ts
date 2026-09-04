@@ -1,5 +1,15 @@
 import { z } from 'zod';
 
+const proxyIdentityAppSchema = z
+  .object({
+    identity: z.string().min(1).optional(),
+    origin: z.string().url().optional(),
+  })
+  .refine((value) => !value.identity || Boolean(value.origin), {
+    message: 'A configured proxy identity must have its own expected browser origin',
+    path: ['origin'],
+  });
+
 export const configSchema = z.object({
   appEnv: z.enum(['development', 'staging', 'production', 'test']).default('development'),
   logLevel: z.enum(['debug', 'info', 'warn', 'error']).default('info'),
@@ -74,10 +84,10 @@ export const configSchema = z.object({
 
   proxyIdentity: z.object({
     enforcementEnabled: z.boolean().default(false),
-    posWeb: z.string().min(1).optional(),
-    kdsWeb: z.string().min(1).optional(),
-    adminWeb: z.string().min(1).optional(),
-    centralAdminWeb: z.string().min(1).optional(),
+    posWeb: proxyIdentityAppSchema,
+    kdsWeb: proxyIdentityAppSchema,
+    adminWeb: proxyIdentityAppSchema,
+    centralAdminWeb: proxyIdentityAppSchema,
   }),
 
   entitlement: z.object({
@@ -180,9 +190,13 @@ export interface EnvConfig {
   AUTH_OMIT_TOKEN_FROM_LOGIN_BODY_ENABLED?: string;
   PROXY_IDENTITY_ENFORCEMENT_ENABLED?: string;
   PROXY_IDENTITY_POS_WEB?: string;
+  PROXY_IDENTITY_POS_WEB_ORIGIN?: string;
   PROXY_IDENTITY_KDS_WEB?: string;
+  PROXY_IDENTITY_KDS_WEB_ORIGIN?: string;
   PROXY_IDENTITY_ADMIN_WEB?: string;
+  PROXY_IDENTITY_ADMIN_WEB_ORIGIN?: string;
   PROXY_IDENTITY_CENTRAL_ADMIN_WEB?: string;
+  PROXY_IDENTITY_CENTRAL_ADMIN_WEB_ORIGIN?: string;
   ENTITLEMENT_PRIVATE_KEY?: string;
   ENTITLEMENT_KEY_ID?: string;
   ENTITLEMENT_KEY_PUBLIC?: string;
@@ -238,9 +252,7 @@ export function parseConfig(env: EnvConfig): AppConfig {
     // JWT_SECRET, while deployments can rotate it independently if desired.
     csrf: {
       secret:
-        env.CSRF_SECRET ||
-        env.JWT_SECRET ||
-        'dev-only-insecure-csrf-secret-change-in-production',
+        env.CSRF_SECRET || env.JWT_SECRET || 'dev-only-insecure-csrf-secret-change-in-production',
     },
 
     auth: {
@@ -252,10 +264,22 @@ export function parseConfig(env: EnvConfig): AppConfig {
       // Phase 1 observes identities without rejecting legacy direct traffic;
       // phase 3 enables the route-class matrix after proxies are confirmed.
       enforcementEnabled: env.PROXY_IDENTITY_ENFORCEMENT_ENABLED === 'true',
-      posWeb: env.PROXY_IDENTITY_POS_WEB || undefined,
-      kdsWeb: env.PROXY_IDENTITY_KDS_WEB || undefined,
-      adminWeb: env.PROXY_IDENTITY_ADMIN_WEB || undefined,
-      centralAdminWeb: env.PROXY_IDENTITY_CENTRAL_ADMIN_WEB || undefined,
+      posWeb: {
+        identity: env.PROXY_IDENTITY_POS_WEB || undefined,
+        origin: env.PROXY_IDENTITY_POS_WEB_ORIGIN || undefined,
+      },
+      kdsWeb: {
+        identity: env.PROXY_IDENTITY_KDS_WEB || undefined,
+        origin: env.PROXY_IDENTITY_KDS_WEB_ORIGIN || undefined,
+      },
+      adminWeb: {
+        identity: env.PROXY_IDENTITY_ADMIN_WEB || undefined,
+        origin: env.PROXY_IDENTITY_ADMIN_WEB_ORIGIN || undefined,
+      },
+      centralAdminWeb: {
+        identity: env.PROXY_IDENTITY_CENTRAL_ADMIN_WEB || undefined,
+        origin: env.PROXY_IDENTITY_CENTRAL_ADMIN_WEB_ORIGIN || undefined,
+      },
     },
 
     entitlement: {
