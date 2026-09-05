@@ -1115,6 +1115,17 @@ export const cashSessions = pgTable(
     currency: varchar('currency', { length: 3 }).notNull().default('RSD'),
     openedAt: timestamp('opened_at', { withTimezone: true }).notNull().defaultNow(),
     closedAt: timestamp('closed_at', { withTimezone: true }),
+    // NULL = the reconciled figures on this row still describe reality.
+    // Non-NULL = at least one cash movement was recorded AFTER this session was
+    // closed (a late offline-sync sale, a correction), so closingCountMinor /
+    // expectedCashMinor / varianceMinor above no longer add up. Movements are
+    // deliberately still accepted in that case — refusing them would fail a
+    // real payment at the till — so this column is what keeps the divergence
+    // from being silent. It records the FIRST such occurrence and is never
+    // cleared: reconcileCashSession only flips the status, it does not recompute
+    // the variance, so "reconciled" must not be allowed to erase the fact that
+    // the figures went stale.
+    reconciliationStaleAt: timestamp('reconciliation_stale_at', { withTimezone: true }),
     note: text('note'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),

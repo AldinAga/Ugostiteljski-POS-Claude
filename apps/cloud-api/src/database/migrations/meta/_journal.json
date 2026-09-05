@@ -134,6 +134,13 @@
       "when": 1787650000000,
       "tag": "0018_crash_reports",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1787750000000,
+      "tag": "0019_cash_session_reconciliation_stale",
+      "breakpoints": true
     }
   ]
 }

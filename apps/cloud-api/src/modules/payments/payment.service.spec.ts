@@ -761,8 +761,17 @@ function evalSqlIncrement(row: Row, expr: any): number {
 interface EqConstraint {
   col: string;
   values: any[];
+  /**
+   * `isNull`/`isNotNull` carry no bound parameter, so they cannot be told apart
+   * from a valueless `eq()` by the params alone — the operator is recovered
+   * from the raw SQL text drizzle emits next to the column.
+   */
+  op: 'eq' | 'isNull' | 'isNotNull';
 }
-/** Extracts { col, values } pairs from a drizzle `eq()`/`and(eq(), eq(), ...)` condition. */
+/**
+ * Extracts { col, values, op } triples from a drizzle
+ * `eq()` / `isNull()` / `isNotNull()` / `and(...)` condition.
+ */
 function collectConstraints(cond: any): EqConstraint[] {
   const out: EqConstraint[] = [];
   walk(cond);
@@ -772,6 +781,7 @@ function collectConstraints(cond: any): EqConstraint[] {
     if (!node || !Array.isArray(node.queryChunks)) return;
     let col: string | null = null;
     const values: any[] = [];
+    let text = '';
     for (const chunk of node.queryChunks) {
       if (isColumnChunk(chunk)) {
         col = jsColumnName(chunk);
@@ -779,13 +789,26 @@ function collectConstraints(cond: any): EqConstraint[] {
         values.push(chunk.value);
       } else if (chunk && typeof chunk.getSQL === 'function' && chunk.constructor?.name === 'SQL') {
         walk(chunk);
+      } else if (chunk && Array.isArray(chunk.value)) {
+        text += chunk.value.join('');
       }
     }
-    if (col !== null) out.push({ col, values });
+    if (col !== null) {
+      const normalized = text.toLowerCase();
+      const op = /is\s+not\s+null/.test(normalized)
+        ? 'isNotNull'
+        : /is\s+null/.test(normalized)
+          ? 'isNull'
+          : 'eq';
+      out.push({ col, values, op });
+    }
   }
 }
 function matchRow(row: Row, c: EqConstraint): boolean {
-  return c.values.length > 0 && c.values[0] === row[c.col];
+  const value = row[c.col];
+  if (c.op === 'isNull') return value === null || value === undefined;
+  if (c.op === 'isNotNull') return value !== null && value !== undefined;
+  return c.values.length > 0 && c.values[0] === value;
 }
 
 function createTransactionalStore() {
@@ -1399,5 +1422,165 @@ describe('PaymentService.closeCashSession — atomicity and single-winner guaran
     ).rejects.toThrow('boom');
 
     expect(notifications.raiseEvent).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * Post-close movements and the reconciliation-stale marker. Driven against the
+ * real `createTransactionalStore()` harness so the conditional
+ * `... AND reconciliation_stale_at IS NULL` stamp is genuinely evaluated.
+ */
+describe('PaymentService.createCashMovement — post-close movements flag the session', () => {
+  function seedSession(overrides: Row = {}) {
+    const store = createTransactionalStore();
+    store._seed(schema.cashSessions, [
+      {
+        id: 'cs-1',
+        tenantId: 't1',
+        locationId: 'loc-1',
+        status: 'open',
+        openingFloatMinor: 1000,
+        closingCountMinor: null,
+        expectedCashMinor: null,
+        varianceMinor: null,
+        closedAt: null,
+        reconciliationStaleAt: null,
+        note: null,
+        ...overrides,
+      },
+    ]);
+    store._seed(schema.cashMovements, []);
+    return store;
+  }
+
+  const session = (store: any) => store._table(schema.cashSessions)[0];
+
+  it('accepts a movement on an OPEN session without flagging anything', async () => {
+    const store = seedSession();
+    const service = new PaymentService(store);
+
+    await service.createCashMovement({
+      cashSessionId: 'cs-1',
+      type: 'sale',
+      amountMinor: 500,
+      tenantId: 't1',
+    });
+
+    expect(store._table(schema.cashMovements)).toHaveLength(1);
+    expect(session(store).reconciliationStaleAt).toBeNull();
+  });
+
+  it('ACCEPTS a late movement on a CLOSED session — refusing it would fail a real payment — and stamps the session stale', async () => {
+    const store = seedSession({ status: 'closed', varianceMinor: 0, expectedCashMinor: 1000 });
+    const service = new PaymentService(store);
+
+    // The realistic source: pos-web's offline sync replaying a sale recorded
+    // before the till was cashed up.
+    const movement = await service.createCashMovement({
+      cashSessionId: 'cs-1',
+      type: 'sale',
+      amountMinor: 500,
+      tenantId: 't1',
+    });
+
+    expect(movement).toBeDefined();
+    expect(store._table(schema.cashMovements)).toHaveLength(1);
+    expect(session(store).reconciliationStaleAt).toBeInstanceOf(Date);
+  });
+
+  it('keeps the FIRST went-stale instant when further late movements arrive', async () => {
+    const store = seedSession({ status: 'closed' });
+    const service = new PaymentService(store);
+
+    await service.createCashMovement({
+      cashSessionId: 'cs-1',
+      type: 'sale',
+      amountMinor: 500,
+      tenantId: 't1',
+    });
+    const firstStamp = session(store).reconciliationStaleAt;
+
+    await new Promise((r) => setTimeout(r, 5));
+    await service.createCashMovement({
+      cashSessionId: 'cs-1',
+      type: 'pay_out',
+      amountMinor: 100,
+      tenantId: 't1',
+    });
+
+    // Conditional on `reconciliation_stale_at IS NULL`, so the marker records
+    // when the divergence started, not when it was last touched.
+    expect(session(store).reconciliationStaleAt).toBe(firstStamp);
+    expect(store._table(schema.cashMovements)).toHaveLength(2);
+  });
+
+  it('flags a RECONCILED session too — sign-off does not make late movements harmless', async () => {
+    const store = seedSession({ status: 'reconciled' });
+    const service = new PaymentService(store);
+
+    await service.createCashMovement({
+      cashSessionId: 'cs-1',
+      type: 'sale',
+      amountMinor: 500,
+      tenantId: 't1',
+    });
+
+    expect(session(store).reconciliationStaleAt).toBeInstanceOf(Date);
+  });
+
+  it('does not write the movement if stamping the session fails', async () => {
+    const store = seedSession({ status: 'closed' });
+    const service = new PaymentService(store);
+
+    const originalUpdate = store.update;
+    store.update = (table: any) => {
+      if (table === schema.cashSessions) throw new Error('stamp failed');
+      return originalUpdate(table);
+    };
+
+    await expect(
+      service.createCashMovement({
+        cashSessionId: 'cs-1',
+        type: 'sale',
+        amountMinor: 500,
+        tenantId: 't1',
+      })
+    ).rejects.toThrow('stamp failed');
+
+    // A movement without its flag is exactly the silent divergence this exists
+    // to prevent, so the transaction must take it back.
+    expect(store._table(schema.cashMovements)).toHaveLength(0);
+  });
+
+  it('reconcileCashSession does not clear the marker (it flips status, it does not recompute the variance)', async () => {
+    const store = seedSession({ status: 'closed' });
+    const service = new PaymentService(store);
+
+    await service.createCashMovement({
+      cashSessionId: 'cs-1',
+      type: 'sale',
+      amountMinor: 500,
+      tenantId: 't1',
+    });
+    const stamp = session(store).reconciliationStaleAt;
+    expect(stamp).toBeInstanceOf(Date);
+
+    await service.reconcileCashSession('cs-1', 't1');
+
+    expect(session(store).status).toBe('reconciled');
+    expect(session(store).reconciliationStaleAt).toBe(stamp);
+  });
+
+  it('a normal close is not flagged: its own close_count movement is written while the session is still open', async () => {
+    const store = seedSession();
+    store._seed(schema.cashMovements, [
+      { id: 'mv-open', cashSessionId: 'cs-1', type: 'open_float', amountMinor: 1000 },
+    ]);
+    const service = new PaymentService(store);
+
+    await service.closeCashSession('cs-1', { closingCountMinor: 1000 }, 't1');
+
+    expect(session(store).status).toBe('closed');
+    expect(session(store).reconciliationStaleAt).toBeNull();
   });
 });

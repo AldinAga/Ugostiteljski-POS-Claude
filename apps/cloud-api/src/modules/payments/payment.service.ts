@@ -8,7 +8,7 @@ import {
 } from '@nestjs/common';
 import { Inject } from '@nestjs/common';
 import * as schema from '../../database/schema';
-import { and, count, desc, eq, sql } from 'drizzle-orm';
+import { and, count, desc, eq, isNull, sql } from 'drizzle-orm';
 import { NotificationsService } from '../notifications/notifications.service';
 
 const DEFAULT_PAGE_SIZE = 50;
@@ -411,6 +411,7 @@ export class PaymentService {
             employeeId: data.employeeId,
             note: data.note ?? 'Zaključno brojanje kase',
             tenantId,
+            partOfClose: true,
           },
           tx
         );
@@ -509,6 +510,23 @@ export class PaymentService {
     return reconciled;
   }
 
+  /**
+   * Record a cash movement against a session.
+   *
+   * A movement landing on an already-CLOSED session is accepted, not rejected:
+   * the realistic source is a late `sale` arriving from pos-web's offline sync
+   * after the till was cashed up, and refusing it would fail a payment for
+   * money that has actually changed hands, because of the drawer's bookkeeping
+   * state. What must not happen is for that to be silent — the session's stored
+   * closingCountMinor/expectedCashMinor/varianceMinor stop adding up the moment
+   * it does. So the session is stamped `reconciliationStaleAt` instead (see the
+   * column comment in the schema for the full rationale).
+   *
+   * The stamp is a conditional UPDATE on `reconciliationStaleAt IS NULL`, so
+   * repeated late movements keep the FIRST "went stale at" instant rather than
+   * walking it forward, and it shares a transaction with the insert so a
+   * movement can never be written without its flag.
+   */
   async createCashMovement(
     data: {
       cashSessionId: string;
@@ -518,24 +536,53 @@ export class PaymentService {
       employeeId?: string;
       note?: string;
       tenantId?: string;
+      /**
+       * Set only by closeCashSession for the `close_count` movement that IS the
+       * close. That movement is written after the session has already been
+       * claimed as `closed` (the claim has to come first so a loser of a
+       * concurrent close never writes a movement), so without this it would see
+       * a closed session and stamp every ordinary close as stale.
+       */
+      partOfClose?: boolean;
     },
     db: any = this.db
   ) {
-    await this.ensureCashSession(data.cashSessionId, db, data.tenantId);
-    const [movement] = await db
-      .insert(schema.cashMovements)
-      .values({
-        id: crypto.randomUUID(),
-        cashSessionId: data.cashSessionId,
-        type: data.type as any,
-        amountMinor: data.amountMinor,
-        paymentId: data.paymentId,
-        employeeId: data.employeeId,
-        note: data.note,
-        createdAt: new Date(),
-      })
-      .returning();
-    return movement;
+    const run = async (tx: any) => {
+      const session = await this.ensureCashSession(data.cashSessionId, tx, data.tenantId);
+      const [movement] = await tx
+        .insert(schema.cashMovements)
+        .values({
+          id: crypto.randomUUID(),
+          cashSessionId: data.cashSessionId,
+          type: data.type as any,
+          amountMinor: data.amountMinor,
+          paymentId: data.paymentId,
+          employeeId: data.employeeId,
+          note: data.note,
+          createdAt: new Date(),
+        })
+        .returning();
+
+      if (session.status !== 'open' && !data.partOfClose) {
+        await tx
+          .update(schema.cashSessions)
+          .set({ reconciliationStaleAt: new Date(), updatedAt: new Date() })
+          .where(
+            and(
+              eq(schema.cashSessions.id, data.cashSessionId),
+              isNull(schema.cashSessions.reconciliationStaleAt)
+            )
+          );
+      }
+
+      return movement;
+    };
+
+    // closeCashSession and capturePayment already call this inside their own
+    // transaction and pass it in; joining theirs keeps the whole operation one
+    // unit. A standalone call opens its own so the insert and the stale stamp
+    // still cannot come apart.
+    return db === this.db ? this.db.transaction(run) : run(db);
   }
 
   async listCashMovements(
