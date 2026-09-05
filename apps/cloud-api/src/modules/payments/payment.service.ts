@@ -340,43 +340,91 @@ export class PaymentService {
     return Number(row?.value ?? 0);
   }
 
+  /**
+   * Close a cash session: count the drawer, record the count as a movement, and
+   * write the reconciliation figures onto the session.
+   *
+   * ATOMIC AND SINGLE-WINNER BY CONSTRUCTION — read this before rearranging.
+   * The read-check-insert-update sequence used to run as four independent
+   * statements outside a transaction, which had two distinct failure modes:
+   *
+   *   1. TOCTOU on the status check. Two concurrent closes both read
+   *      `status = 'open'`, both passed the guard, and both proceeded — so the
+   *      session ended up with TWO `close_count` movements (there is no unique
+   *      constraint on `(cash_session_id, type)` to stop it) and the second
+   *      UPDATE silently overwrote the first one's variance. The duplicate
+   *      movements are exactly what the analytics cash report has to defend
+   *      against on the read side with a `LEFT JOIN LATERAL ... LIMIT 1`.
+   *   2. A crash between the movement insert and the session UPDATE left the
+   *      session `open` but already carrying a `close_count` movement, which
+   *      then corrupts `expectedCash()` for the retry.
+   *
+   * Both are fixed here by (a) running everything in one transaction, and
+   * (b) making the session UPDATE itself the concurrency guard: it is
+   * CONDITIONAL on `status = 'open'` and its returned row is checked, the same
+   * claim idiom used by DeviceService.redeemPairingCode and KdsService.getBoard.
+   * The claim runs BEFORE the movement insert on purpose — a loser of the race
+   * must never write a movement — and because both live in the same
+   * transaction, a failure in either rolls the other back.
+   *
+   * The earlier `status !== 'open'` check is kept only to produce the friendly
+   * "Kasa nije otvorena" error on the ordinary (uncontended) path; it is NOT
+   * what makes this safe.
+   */
   async closeCashSession(
     id: string,
     data: { closingCountMinor: number; employeeId?: string; note?: string },
     tenantId?: string
   ) {
-    const session = await this.ensureCashSession(id, this.db, tenantId);
-    if (session.status !== 'open') throw new BadRequestException('Kasa nije otvorena');
+    const { closed, expectedCashMinor, varianceMinor } = await this.db.transaction(
+      async (tx: any) => {
+        const session = await this.ensureCashSession(id, tx, tenantId);
+        if (session.status !== 'open') throw new BadRequestException('Kasa nije otvorena');
 
-    const expectedCashMinor = await this.expectedCash(id, session.openingFloatMinor);
-    const varianceMinor = data.closingCountMinor - expectedCashMinor;
-    const now = new Date();
+        const expected = await this.expectedCash(id, session.openingFloatMinor, tx);
+        const variance = data.closingCountMinor - expected;
+        const now = new Date();
 
-    await this.createCashMovement({
-      cashSessionId: id,
-      type: 'close_count',
-      amountMinor: data.closingCountMinor,
-      employeeId: data.employeeId,
-      note: data.note ?? 'Zaključno brojanje kase',
-      tenantId,
-    });
+        const [claimed] = await tx
+          .update(schema.cashSessions)
+          .set({
+            status: 'closed',
+            closingCountMinor: data.closingCountMinor,
+            expectedCashMinor: expected,
+            varianceMinor: variance,
+            closedAt: now,
+            note: data.note ?? session.note,
+            updatedAt: now,
+          })
+          .where(and(eq(schema.cashSessions.id, id), eq(schema.cashSessions.status, 'open')))
+          .returning();
 
-    const [closed] = await this.db
-      .update(schema.cashSessions)
-      .set({
-        status: 'closed',
-        closingCountMinor: data.closingCountMinor,
-        expectedCashMinor,
-        varianceMinor,
-        closedAt: now,
-        note: data.note ?? session.note,
-        updatedAt: now,
-      })
-      .where(eq(schema.cashSessions.id, id))
-      .returning();
+        // Zero rows means a concurrent close won the race between our read and
+        // this UPDATE. Bail out before inserting anything.
+        if (!claimed) throw new ConflictException('Kasa je u međuvremenu zatvorena');
 
+        await this.createCashMovement(
+          {
+            cashSessionId: id,
+            type: 'close_count',
+            amountMinor: data.closingCountMinor,
+            employeeId: data.employeeId,
+            note: data.note ?? 'Zaključno brojanje kase',
+            tenantId,
+          },
+          tx
+        );
+
+        return { closed: claimed, expectedCashMinor: expected, varianceMinor: variance };
+      }
+    );
+
+    // Deliberately AFTER the commit: this producer's contract (see
+    // raiseCashDifferenceEvent) is that a notification-pipeline failure can
+    // never fail a close that already committed. Inside the transaction it
+    // could roll one back.
     await this.raiseCashDifferenceEvent(
-      closed ?? session,
+      closed,
       varianceMinor,
       expectedCashMinor,
       data.closingCountMinor
@@ -670,8 +718,12 @@ export class PaymentService {
   // Tipovi kretanja koji ODUZIMAJU gotovinu iz fioke (money leaves the drawer).
   private static readonly CASH_OUT_TYPES: ReadonlySet<string> = new Set(['refund', 'pay_out']);
 
-  private async expectedCash(cashSessionId: string, openingFloatMinor: number): Promise<number> {
-    const rows = await this.db
+  private async expectedCash(
+    cashSessionId: string,
+    openingFloatMinor: number,
+    db: any = this.db
+  ): Promise<number> {
+    const rows = await db
       .select({
         type: schema.cashMovements.type,
         amountMinor: schema.cashMovements.amountMinor,

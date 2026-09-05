@@ -1270,3 +1270,134 @@ describe('PaymentService.closeCashSession — cash notification producer (Phase 
     ).resolves.toBeDefined();
   });
 });
+
+/**
+ * Atomicity + single-winner contract of closeCashSession, driven against the
+ * real `createTransactionalStore()` harness rather than hand-fed return values:
+ * its `.where()` genuinely evaluates the drizzle predicate, so the conditional
+ * `UPDATE ... AND status = 'open'` that makes this safe is actually exercised
+ * (a stubbed update would keep passing even if that predicate were deleted),
+ * and its transaction really rolls writes back.
+ */
+describe('PaymentService.closeCashSession — atomicity and single-winner guarantee', () => {
+  function seedOpenSession() {
+    const store = createTransactionalStore();
+    store._seed(schema.cashSessions, [
+      {
+        id: 'cs-1',
+        tenantId: 't1',
+        locationId: 'loc-1',
+        status: 'open',
+        openingFloatMinor: 1000,
+        closingCountMinor: null,
+        expectedCashMinor: null,
+        varianceMinor: null,
+        closedAt: null,
+        note: null,
+      },
+    ]);
+    store._seed(schema.cashMovements, [
+      { id: 'mv-open', cashSessionId: 'cs-1', type: 'open_float', amountMinor: 1000 },
+      { id: 'mv-sale', cashSessionId: 'cs-1', type: 'sale', amountMinor: 500 },
+    ]);
+    return store;
+  }
+
+  const closeCountMovements = (store: any) =>
+    store._table(schema.cashMovements).filter((m: Row) => m.type === 'close_count');
+
+  it('closes the session once, writing the variance and exactly one close_count movement', async () => {
+    const store = seedOpenSession();
+    const service = new PaymentService(store);
+
+    const closed = await service.closeCashSession('cs-1', { closingCountMinor: 1400 }, 't1');
+
+    // expected = 1000 float + 500 sale = 1500; counted 1400 => variance -100
+    expect(closed.status).toBe('closed');
+    expect(closed.expectedCashMinor).toBe(1500);
+    expect(closed.varianceMinor).toBe(-100);
+    expect(closeCountMovements(store)).toHaveLength(1);
+  });
+
+  it('lets only ONE of two closes win: the second is rejected and adds no second close_count movement', async () => {
+    const store = seedOpenSession();
+    const service = new PaymentService(store);
+
+    await service.closeCashSession('cs-1', { closingCountMinor: 1400 }, 't1');
+
+    // The session is now 'closed', so the uncontended guard rejects it first.
+    await expect(
+      service.closeCashSession('cs-1', { closingCountMinor: 9999 }, 't1')
+    ).rejects.toThrow(BadRequestException);
+
+    // Duplicate close_count movements on one session are exactly what the
+    // analytics cash report has to defend against with LEFT JOIN LATERAL.
+    expect(closeCountMovements(store)).toHaveLength(1);
+    // ...and the loser must not have overwritten the winner's figures.
+    expect(store._table(schema.cashSessions)[0].varianceMinor).toBe(-100);
+  });
+
+  it('rejects with Conflict, not a silent overwrite, when the session is claimed between the read and the UPDATE', async () => {
+    const store = seedOpenSession();
+    const service = new PaymentService(store);
+
+    // Simulate the real TOCTOU window: the status check reads 'open', then a
+    // concurrent close commits before our conditional UPDATE runs. Because the
+    // UPDATE carries `AND status = 'open'`, it now matches zero rows.
+    const originalUpdate = store.update;
+    let flipped = false;
+    store.update = (table: any) => {
+      if (table === schema.cashSessions && !flipped) {
+        flipped = true;
+        store._table(schema.cashSessions)[0].status = 'closed';
+      }
+      return originalUpdate(table);
+    };
+
+    await expect(
+      service.closeCashSession('cs-1', { closingCountMinor: 1400 }, 't1')
+    ).rejects.toThrow(ConflictException);
+
+    expect(closeCountMovements(store)).toHaveLength(0);
+  });
+
+  it('rolls the session claim back when the close_count movement insert fails', async () => {
+    const store = seedOpenSession();
+    const service = new PaymentService(store);
+
+    const originalInsert = store.insert;
+    store.insert = (table: any) => {
+      if (table === schema.cashMovements) throw new Error('simulated movement insert failure');
+      return originalInsert(table);
+    };
+
+    await expect(
+      service.closeCashSession('cs-1', { closingCountMinor: 1400 }, 't1')
+    ).rejects.toThrow('simulated movement insert failure');
+
+    // The half-closed state (session marked closed, no counting movement) is
+    // precisely what the pre-transaction implementation could leave behind.
+    const session = store._table(schema.cashSessions)[0];
+    expect(session.status).toBe('open');
+    expect(session.varianceMinor).toBeNull();
+    expect(closeCountMovements(store)).toHaveLength(0);
+  });
+
+  it('does not notify when the close never committed', async () => {
+    const store = seedOpenSession();
+    const notifications = { raiseEvent: jest.fn().mockResolvedValue({}) };
+    const service = new PaymentService(store, notifications as any);
+
+    const originalInsert = store.insert;
+    store.insert = (table: any) => {
+      if (table === schema.cashMovements) throw new Error('boom');
+      return originalInsert(table);
+    };
+
+    await expect(
+      service.closeCashSession('cs-1', { closingCountMinor: 1400 }, 't1')
+    ).rejects.toThrow('boom');
+
+    expect(notifications.raiseEvent).not.toHaveBeenCalled();
+  });
+});
