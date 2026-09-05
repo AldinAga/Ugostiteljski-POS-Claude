@@ -6,6 +6,12 @@
       "runtimeExecutable": "pnpm",
       "runtimeArgs": ["--filter", "@pos/pos-web", "run", "dev"],
       "port": 3000
+    },
+    {
+      "name": "admin-web",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": ["--filter", "@pos/admin-web", "run", "dev"],
+      "port": 3001
     }
   ]
 }
