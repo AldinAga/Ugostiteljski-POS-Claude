@@ -40,6 +40,12 @@ export interface CashSessionVarianceRow {
   closingCountMinor: number | null;
   expectedCashMinor: number | null;
   varianceMinor: number | null;
+  /**
+   * Non-null when a cash movement landed AFTER this session was closed, which
+   * means the variance figures above no longer add up. Surfaced so a stale
+   * reconciliation is visible in the report rather than only in the database.
+   */
+  reconciliationStaleAt: string | null;
 }
 
 export interface CashVarianceTrendRow {
@@ -281,7 +287,8 @@ export class AnalyticsService {
           cs.opening_float_minor AS opening_float_minor,
           cs.closing_count_minor AS closing_count_minor,
           cs.expected_cash_minor AS expected_cash_minor,
-          cs.variance_minor AS variance_minor
+          cs.variance_minor AS variance_minor,
+          cs.reconciliation_stale_at AS reconciliation_stale_at
         FROM cash_sessions cs
         INNER JOIN locations loc ON loc.id = cs.location_id
         LEFT JOIN employees oe ON oe.id = cs.employee_id
@@ -326,6 +333,7 @@ export class AnalyticsService {
       closingCountMinor: row.closing_count_minor === null ? null : Number(row.closing_count_minor),
       expectedCashMinor: row.expected_cash_minor === null ? null : Number(row.expected_cash_minor),
       varianceMinor: row.variance_minor === null ? null : Number(row.variance_minor),
+      reconciliationStaleAt: row.reconciliation_stale_at ?? null,
     }));
   }
 
@@ -640,6 +648,7 @@ export class AnalyticsService {
             'closingCountMinor',
             'expectedCashMinor',
             'varianceMinor',
+            'reconciliationStaleAt',
           ],
           rows.map((r) => [
             r.sessionId,
@@ -654,6 +663,7 @@ export class AnalyticsService {
             r.closingCountMinor ?? '',
             r.expectedCashMinor ?? '',
             r.varianceMinor ?? '',
+            r.reconciliationStaleAt ?? '',
           ])
         ),
       };

@@ -534,6 +534,7 @@ function ReportsView() {
                       <th className="px-4 py-3">Prebrojano</th>
                       <th className="px-4 py-3">Očekivano</th>
                       <th className="px-4 py-3">Varijansa</th>
+                      <th className="px-4 py-3">Stanje</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -548,6 +549,18 @@ function ReportsView() {
                         <td className="px-4 py-3">{formatMinor(row.closingCountMinor)}</td>
                         <td className="px-4 py-3">{formatMinor(row.expectedCashMinor)}</td>
                         <td className="px-4 py-3">{formatMinor(row.varianceMinor)}</td>
+                        <td className="px-4 py-3">
+                          {row.reconciliationStaleAt ? (
+                            <span
+                              className="rounded bg-amber-100 px-2 py-1 text-xs font-medium text-amber-800 dark:bg-amber-900 dark:text-amber-200"
+                              title={`Promet je evidentiran nakon zatvaranja (${row.reconciliationStaleAt}) — prikazana varijansa više ne odgovara stvarnom stanju.`}
+                            >
+                              Varijansa zastarela
+                            </span>
+                          ) : (
+                            <span className="text-xs text-gray-400">—</span>
+                          )}
+                        </td>
                       </tr>
                     ))}
                   </tbody>

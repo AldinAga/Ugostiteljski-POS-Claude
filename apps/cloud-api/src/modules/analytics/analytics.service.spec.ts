@@ -320,6 +320,7 @@ describe('AnalyticsService — cash/KDS analitika', () => {
           closing_count_minor: 900,
           expected_cash_minor: 1000,
           variance_minor: -100,
+          reconciliation_stale_at: null,
         },
       ]);
       const service = new AnalyticsService(db);
@@ -344,6 +345,7 @@ describe('AnalyticsService — cash/KDS analitika', () => {
           closingCountMinor: 900,
           expectedCashMinor: 1000,
           varianceMinor: -100,
+          reconciliationStaleAt: null,
         },
       ]);
       expect(db.execute).toHaveBeenCalledTimes(1);
@@ -507,5 +509,58 @@ describe('AnalyticsService — cash/KDS analitika', () => {
         { id: 'e2', name: 'Boban Bobić', isActive: false },
       ]);
     });
+  });
+});
+
+describe('AnalyticsService.cashSessionVariance — reconciliation staleness', () => {
+  function dbReturning(rows: any[]) {
+    return { execute: jest.fn().mockResolvedValue({ rows }) } as any;
+  }
+
+  const baseRow = {
+    session_id: 's1',
+    status: 'reconciled',
+    opened_by_employee_id: 'e1',
+    opened_by_first_name: 'Ana',
+    opened_by_last_name: 'Anić',
+    latest_close_count_employee_id: 'e1',
+    latest_close_count_first_name: 'Ana',
+    latest_close_count_last_name: 'Anić',
+    opened_at: '2026-01-01T08:00:00Z',
+    closed_at: '2026-01-01T20:00:00Z',
+    opening_float_minor: 1000,
+    closing_count_minor: 1000,
+    expected_cash_minor: 1000,
+    variance_minor: 0,
+  };
+
+  it('surfaces reconciliationStaleAt so a variance that no longer adds up is visible in the report', async () => {
+    const service = new AnalyticsService(
+      dbReturning([{ ...baseRow, reconciliation_stale_at: '2026-01-02T09:30:00Z' }])
+    );
+
+    const [row] = await service.cashSessionVariance({
+      locationId: 'loc-1',
+      from: '2026-01-01',
+      to: '2026-01-31',
+    });
+
+    // A session can be signed off as `reconciled` and still be stale: movements
+    // that land after the close are accepted (refusing them would fail a real
+    // payment), and reconcileCashSession does not recompute the variance.
+    expect(row.status).toBe('reconciled');
+    expect(row.reconciliationStaleAt).toBe('2026-01-02T09:30:00Z');
+  });
+
+  it('maps a healthy session to a null marker', async () => {
+    const service = new AnalyticsService(dbReturning([{ ...baseRow, reconciliation_stale_at: null }]));
+
+    const [row] = await service.cashSessionVariance({
+      locationId: 'loc-1',
+      from: '2026-01-01',
+      to: '2026-01-31',
+    });
+
+    expect(row.reconciliationStaleAt).toBeNull();
   });
 });

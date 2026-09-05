@@ -751,6 +751,8 @@ export interface CashSessionVarianceRow {
   closingCountMinor: number | null;
   expectedCashMinor: number | null;
   varianceMinor: number | null;
+  /** Non-null = a movement landed after close, so the variance no longer adds up. */
+  reconciliationStaleAt: string | null;
 }
 
 export interface CashVarianceTrendRow {
