@@ -55,18 +55,42 @@ maybeDescribe('Cash/KDS analytics — real Postgres', () => {
         legalEntityId,
         name: 'PG Test Location',
         code: `pg-${Date.now()}`,
-        // UTC-13 (fixed-offset zone, no DST) — deterministic across the year,
-        // so a session closing near UTC midnight lands on a clearly different
-        // local calendar date, proving the AT TIME ZONE bucketing is real.
-        timezone: 'Etc/GMT+13',
+        // Etc/GMT+12 is UTC-12 — the Etc/GMT+N sign convention is INVERTED
+        // (POSIX style), and the range only goes up to +12; 'Etc/GMT+13' does
+        // NOT exist and would make AT TIME ZONE fail. A fixed-offset zone (no
+        // DST) keeps this deterministic year-round, and UTC-12 is far enough
+        // west that a session closing just after UTC midnight lands on the
+        // PREVIOUS local calendar date — which is what proves the bucketing
+        // is genuinely location-local and not UTC.
+        timezone: 'Etc/GMT+12',
       })
       .returning();
     locationId = location.id;
   });
 
   afterAll(async () => {
-    // FK cascades from tenants down (onDelete: 'cascade' on every child table
-    // used here) clean up everything created for this run.
+    // Deleted child-first, explicitly, rather than leaning on the tenant-level
+    // ON DELETE CASCADE: several tables here point at their parent with
+    // ON DELETE RESTRICT (orders.location_id and cash_sessions.location_id ->
+    // locations, production_tickets.station_id -> kitchen_stations,
+    // locations.legal_entity_id -> legal_entities). Postgres does not order
+    // cascade actions across sibling tables to satisfy those, so a single
+    // `DELETE FROM tenants` can abort on a RESTRICT violation depending on the
+    // order it happens to process them in. Tables whose only parent link is
+    // CASCADE (order_items, cash_movements, production_ticket_items) are left
+    // to their parent's cascade.
+    if (!db) return;
+    await db
+      .delete(schema.productionTickets)
+      .where(eq(schema.productionTickets.tenantId, tenantId));
+    await db
+      .delete(schema.kitchenStations)
+      .where(eq(schema.kitchenStations.tenantId, tenantId));
+    await db.delete(schema.orders).where(eq(schema.orders.tenantId, tenantId));
+    await db.delete(schema.cashSessions).where(eq(schema.cashSessions.tenantId, tenantId));
+    await db.delete(schema.employees).where(eq(schema.employees.tenantId, tenantId));
+    await db.delete(schema.locations).where(eq(schema.locations.tenantId, tenantId));
+    await db.delete(schema.legalEntities).where(eq(schema.legalEntities.tenantId, tenantId));
     await db.delete(schema.tenants).where(eq(schema.tenants.id, tenantId));
     await closePostgresTestDb();
   });
@@ -82,8 +106,8 @@ maybeDescribe('Cash/KDS analytics — real Postgres', () => {
         .values({ tenantId, firstName: 'Closer', lastName: 'B' })
         .returning();
 
-      // 2026-01-02T01:00:00Z u Etc/GMT+13 (UTC-13) je 2026-01-01 lokalno —
-      // dan PRE UTC datuma, dokazuje da bucketing koristi lokalnu, ne UTC zonu.
+      // 2026-01-02T01:00:00Z u Etc/GMT+12 (UTC-12) je 2026-01-01 13:00 lokalno
+      // — dan PRE UTC datuma, dokazuje da bucketing koristi lokalnu, ne UTC zonu.
       const closedAtNearMidnight = new Date('2026-01-02T01:00:00Z');
 
       const [closedSession] = await db
