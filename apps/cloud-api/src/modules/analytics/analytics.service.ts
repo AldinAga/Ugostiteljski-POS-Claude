@@ -1,6 +1,8 @@
-import { Injectable, Inject } from '@nestjs/common';
+import { BadRequestException, Injectable, Inject, InternalServerErrorException } from '@nestjs/common';
 import * as schema from '../../database/schema';
 import { and, asc, eq, gte, lte, sql } from 'drizzle-orm';
+import { getStationSlaThresholds } from '../kds/kds-sla.util';
+import type { AnalyticsExportReport } from './analytics.dto';
 
 export interface AnalyticsRangeFilters {
   locationId: string;
@@ -8,6 +10,73 @@ export interface AnalyticsRangeFilters {
   from?: string;
   to?: string;
 }
+
+export interface CashAnalyticsFilters {
+  locationId: string;
+  tenantId?: string;
+  from: string;
+  to: string;
+  employeeId?: string;
+}
+
+export interface KdsAnalyticsFilters {
+  locationId: string;
+  tenantId?: string;
+  stationId?: string;
+  from: string;
+  to: string;
+}
+
+export interface CashSessionVarianceRow {
+  sessionId: string;
+  status: string;
+  openedByEmployeeId: string | null;
+  openedByEmployeeName: string | null;
+  latestCloseCountByEmployeeId: string | null;
+  latestCloseCountByEmployeeName: string | null;
+  openedAt: string;
+  closedAt: string | null;
+  openingFloatMinor: number;
+  closingCountMinor: number | null;
+  expectedCashMinor: number | null;
+  varianceMinor: number | null;
+}
+
+export interface CashVarianceTrendRow {
+  date: string;
+  sessionCount: number;
+  totalVarianceMinor: number;
+  avgVarianceMinor: number;
+}
+
+export interface KdsTicketPerformanceRow {
+  stationId: string;
+  stationName: string;
+  ticketCount: number;
+  ticketItemCount: number;
+  avgElapsedSeconds: number | null;
+  medianElapsedSeconds: number | null;
+}
+
+export interface KdsSlaBreachRow {
+  stationId: string;
+  stationName: string;
+  breachCount: number;
+  totalCount: number;
+  breachRatePercent: number;
+}
+
+export interface FilterOption {
+  id: string;
+  name: string;
+}
+
+export interface EmployeeFilterOption extends FilterOption {
+  isActive: boolean;
+}
+
+/** Postgres error class 22 ("data exception") covers invalid timezone-name errors from `AT TIME ZONE`. */
+const PG_INVALID_TIMEZONE_ERROR_CODES = new Set(['22023', '22009']);
 
 export interface DailySalesRow {
   businessDate: string;
@@ -182,12 +251,322 @@ export class AnalyticsService {
   }
 
   // -----------------------------------------------------------------------
+  // Gotovinska rekonsilijacija (cash reconciliation)
+  // -----------------------------------------------------------------------
+
+  /**
+   * Lista sesija (`closed`/`reconciled`, isključuje `open`) za dati opseg
+   * "datuma zatvaranja" — `(closedAt AT TIME ZONE locations.timezone)::date`,
+   * NE `orders.businessDate` (drugačiji koncept — vidi DTO opis). Opener
+   * (`cashSessions.employeeId`) i "poslednji close_count pokret" (best-effort
+   * ko je zatvorio, preko LATERAL join-a — sesija u principu može imati više
+   * `close_count` pokreta, npr. ispravku) vraćaju se odvojeno; filter po
+   * `employeeId` pogađa oba, koristeći ISTI `closer` lateral alias kao i
+   * izlazne kolone (da se filter i "poslednji" nikad ne razminu).
+   */
+  async cashSessionVariance(filters: CashAnalyticsFilters): Promise<CashSessionVarianceRow[]> {
+    const rows = await this.runWithTimezoneErrorHandling(async () => {
+      const result = await this.db.execute(sql`
+        SELECT
+          cs.id AS session_id,
+          cs.status AS status,
+          cs.employee_id AS opened_by_employee_id,
+          oe.first_name AS opened_by_first_name,
+          oe.last_name AS opened_by_last_name,
+          closer.employee_id AS latest_close_count_employee_id,
+          ce.first_name AS latest_close_count_first_name,
+          ce.last_name AS latest_close_count_last_name,
+          cs.opened_at AS opened_at,
+          cs.closed_at AS closed_at,
+          cs.opening_float_minor AS opening_float_minor,
+          cs.closing_count_minor AS closing_count_minor,
+          cs.expected_cash_minor AS expected_cash_minor,
+          cs.variance_minor AS variance_minor
+        FROM cash_sessions cs
+        INNER JOIN locations loc ON loc.id = cs.location_id
+        LEFT JOIN employees oe ON oe.id = cs.employee_id
+        LEFT JOIN LATERAL (
+          SELECT employee_id
+          FROM cash_movements
+          WHERE cash_movements.cash_session_id = cs.id
+            AND cash_movements.type = 'close_count'
+          ORDER BY cash_movements.created_at DESC, cash_movements.id DESC
+          LIMIT 1
+        ) closer ON true
+        LEFT JOIN employees ce ON ce.id = closer.employee_id
+        WHERE cs.location_id = ${filters.locationId}
+          AND cs.status IN ('closed', 'reconciled')
+          AND cs.closed_at IS NOT NULL
+          ${filters.tenantId ? sql`AND cs.tenant_id = ${filters.tenantId}` : sql``}
+          AND (cs.closed_at AT TIME ZONE loc.timezone)::date >= ${filters.from}::date
+          AND (cs.closed_at AT TIME ZONE loc.timezone)::date <= ${filters.to}::date
+          ${
+            filters.employeeId
+              ? sql`AND (cs.employee_id = ${filters.employeeId} OR closer.employee_id = ${filters.employeeId})`
+              : sql``
+          }
+        ORDER BY cs.closed_at DESC
+      `);
+      return result.rows as any[];
+    });
+
+    return rows.map((row) => ({
+      sessionId: row.session_id,
+      status: row.status,
+      openedByEmployeeId: row.opened_by_employee_id ?? null,
+      openedByEmployeeName: this.formatEmployeeName(row.opened_by_first_name, row.opened_by_last_name),
+      latestCloseCountByEmployeeId: row.latest_close_count_employee_id ?? null,
+      latestCloseCountByEmployeeName: this.formatEmployeeName(
+        row.latest_close_count_first_name,
+        row.latest_close_count_last_name
+      ),
+      openedAt: row.opened_at,
+      closedAt: row.closed_at ?? null,
+      openingFloatMinor: Number(row.opening_float_minor ?? 0),
+      closingCountMinor: row.closing_count_minor === null ? null : Number(row.closing_count_minor),
+      expectedCashMinor: row.expected_cash_minor === null ? null : Number(row.expected_cash_minor),
+      varianceMinor: row.variance_minor === null ? null : Number(row.variance_minor),
+    }));
+  }
+
+  /**
+   * Dnevni trend varijanse, grupisan po istom "datumu zatvaranja" kao
+   * `cashSessionVariance`. Nema `employeeId` filter (agregat na nivou dana,
+   * ne pojedinačne sesije).
+   */
+  async cashVarianceTrend(filters: CashAnalyticsFilters): Promise<CashVarianceTrendRow[]> {
+    const rows = await this.runWithTimezoneErrorHandling(async () => {
+      const result = await this.db.execute(sql`
+        SELECT
+          (cs.closed_at AT TIME ZONE loc.timezone)::date AS date,
+          count(*) AS session_count,
+          coalesce(sum(cs.variance_minor), 0) AS total_variance_minor,
+          coalesce(avg(cs.variance_minor), 0) AS avg_variance_minor
+        FROM cash_sessions cs
+        INNER JOIN locations loc ON loc.id = cs.location_id
+        WHERE cs.location_id = ${filters.locationId}
+          AND cs.status IN ('closed', 'reconciled')
+          AND cs.closed_at IS NOT NULL
+          ${filters.tenantId ? sql`AND cs.tenant_id = ${filters.tenantId}` : sql``}
+          AND (cs.closed_at AT TIME ZONE loc.timezone)::date >= ${filters.from}::date
+          AND (cs.closed_at AT TIME ZONE loc.timezone)::date <= ${filters.to}::date
+        GROUP BY (cs.closed_at AT TIME ZONE loc.timezone)::date
+        ORDER BY date ASC
+      `);
+      return result.rows as any[];
+    });
+
+    return rows.map((row) => ({
+      date: row.date,
+      sessionCount: Number(row.session_count ?? 0),
+      totalVarianceMinor: Number(row.total_variance_minor ?? 0),
+      avgVarianceMinor: Number(row.avg_variance_minor ?? 0),
+    }));
+  }
+
+  // -----------------------------------------------------------------------
+  // KDS performanse / SLA breach rate
+  // -----------------------------------------------------------------------
+
+  /**
+   * Item-level ready-latency metrike po stanici: `ticketCount` (distinct
+   * production_tickets) i `ticketItemCount` (production_ticket_items) su
+   * NAMERNO odvojeni brojevi — jedan tiket može imati više stavki.
+   * `avg`/`medianElapsedSeconds` opisuju vreme do spremnosti POJEDINAČNE
+   * stavke, ne trajanje celog tiketa. Samo stavke sa `readyAt IS NOT NULL`
+   * ulaze u računicu; `orders.businessDate IS NOT NULL` je odbrambeni filter
+   * (kolona je nullable na nivou šeme, ali svaki normalan put upisa je
+   * popunjava).
+   */
+  async kdsTicketPerformance(filters: KdsAnalyticsFilters): Promise<KdsTicketPerformanceRow[]> {
+    const result = await this.db.execute(sql`
+      SELECT
+        pt.station_id AS station_id,
+        ks.name AS station_name,
+        count(DISTINCT pt.id) AS ticket_count,
+        count(pti.id) AS ticket_item_count,
+        avg(extract(epoch from (pti.ready_at - coalesce(pti.queued_at, pt.sent_at)))) AS avg_elapsed_seconds,
+        percentile_cont(0.5) WITHIN GROUP (
+          ORDER BY extract(epoch from (pti.ready_at - coalesce(pti.queued_at, pt.sent_at)))
+        ) AS median_elapsed_seconds
+      FROM production_ticket_items pti
+      INNER JOIN production_tickets pt ON pt.id = pti.production_ticket_id
+      INNER JOIN orders o ON o.id = pt.source_order_id
+      INNER JOIN kitchen_stations ks ON ks.id = pt.station_id
+      WHERE pt.location_id = ${filters.locationId}
+        AND o.business_date IS NOT NULL
+        AND o.business_date >= ${filters.from}
+        AND o.business_date <= ${filters.to}
+        AND pti.ready_at IS NOT NULL
+        ${filters.tenantId ? sql`AND pt.tenant_id = ${filters.tenantId}` : sql``}
+        ${filters.stationId ? sql`AND pt.station_id = ${filters.stationId}` : sql``}
+      GROUP BY pt.station_id, ks.name
+      ORDER BY ks.name ASC
+    `);
+
+    return (result.rows as any[]).map((row) => ({
+      stationId: row.station_id,
+      stationName: row.station_name,
+      ticketCount: Number(row.ticket_count ?? 0),
+      ticketItemCount: Number(row.ticket_item_count ?? 0),
+      avgElapsedSeconds: row.avg_elapsed_seconds === null ? null : Number(row.avg_elapsed_seconds),
+      medianElapsedSeconds:
+        row.median_elapsed_seconds === null ? null : Number(row.median_elapsed_seconds),
+    }));
+  }
+
+  /**
+   * SLA breach rate "pod trenutnim podešavanjima stanice" — pragovi su
+   * TRENUTNI `kitchenStations.settings`, ne istorijski snapshot (ponovno
+   * pokretanje posle promene praga će drugačije klasifikovati iste, već
+   * završene stavke; namerno prihvaćeno ograničenje, vidi PLAN.md).
+   *
+   * Koeficijent praga se računa u JS-u (deljena `getStationSlaThresholds()`
+   * logika sa `kds.service.ts`, ista finite-i-pozitivno-inače-fallback
+   * pravila), PA se veže kao parametrizovana VALUES lista u čisto-SQL upit
+   * koji broji prekršaje i računa procenat preko `FILTER`/`percentile_cont`-
+   * kompatibilnog grupisanja — bez učitavanja stavki u Node.
+   */
+  async kdsSlaBreachRate(filters: KdsAnalyticsFilters): Promise<KdsSlaBreachRow[]> {
+    const stationPredicates = [eq(schema.kitchenStations.locationId, filters.locationId)];
+    if (filters.tenantId) stationPredicates.push(eq(schema.kitchenStations.tenantId, filters.tenantId));
+    if (filters.stationId) stationPredicates.push(eq(schema.kitchenStations.id, filters.stationId));
+
+    const stations = await this.db
+      .select({ id: schema.kitchenStations.id, settings: schema.kitchenStations.settings })
+      .from(schema.kitchenStations)
+      .where(and(...stationPredicates));
+
+    const thresholds: Array<readonly [string, number]> = stations.map((station: any) => {
+      const { criticalSeconds } = getStationSlaThresholds(station);
+      return [station.id as string, criticalSeconds] as const;
+    });
+
+    // Prazna VALUES(...) lista je nevalidan SQL — kratko-spoji kada nema
+    // stanica u opsegu (npr. stationId filter suzio na stanicu bez podataka).
+    if (thresholds.length === 0) return [];
+
+    const valuesClause = sql.join(
+      thresholds.map(
+        ([stationId, criticalSeconds]: readonly [string, number]) =>
+          sql`(${stationId}::uuid, ${criticalSeconds}::double precision)`
+      ),
+      sql`, `
+    );
+
+    const result = await this.db.execute(sql`
+      WITH station_thresholds(station_id, critical_seconds) AS (
+        VALUES ${valuesClause}
+      ),
+      item_elapsed AS (
+        SELECT
+          pt.station_id AS station_id,
+          extract(epoch from (pti.ready_at - coalesce(pti.queued_at, pt.sent_at))) AS elapsed_seconds
+        FROM production_ticket_items pti
+        INNER JOIN production_tickets pt ON pt.id = pti.production_ticket_id
+        INNER JOIN orders o ON o.id = pt.source_order_id
+        WHERE pt.location_id = ${filters.locationId}
+          AND o.business_date IS NOT NULL
+          AND o.business_date >= ${filters.from}
+          AND o.business_date <= ${filters.to}
+          AND pti.ready_at IS NOT NULL
+          ${filters.tenantId ? sql`AND pt.tenant_id = ${filters.tenantId}` : sql``}
+          ${filters.stationId ? sql`AND pt.station_id = ${filters.stationId}` : sql``}
+      )
+      SELECT
+        ie.station_id AS station_id,
+        ks.name AS station_name,
+        count(*) FILTER (WHERE ie.elapsed_seconds >= st.critical_seconds) AS breach_count,
+        count(*) AS total_count,
+        100.0 * count(*) FILTER (WHERE ie.elapsed_seconds >= st.critical_seconds)
+          / nullif(count(*), 0) AS breach_rate_percent
+      FROM item_elapsed ie
+      JOIN station_thresholds st ON st.station_id = ie.station_id
+      INNER JOIN kitchen_stations ks ON ks.id = ie.station_id
+      GROUP BY ie.station_id, ks.name
+      ORDER BY ks.name ASC
+    `);
+
+    return (result.rows as any[]).map((row) => ({
+      stationId: row.station_id,
+      stationName: row.station_name,
+      breachCount: Number(row.breach_count ?? 0),
+      totalCount: Number(row.total_count ?? 0),
+      breachRatePercent: row.breach_rate_percent === null ? 0 : Number(row.breach_rate_percent),
+    }));
+  }
+
+  // -----------------------------------------------------------------------
+  // Filter-option endpoints (dropdown vrednosti za analytics-only korisnike)
+  // -----------------------------------------------------------------------
+
+  /**
+   * Svi zaposleni tenanta (aktivni I neaktivni, sa `isActive` poljem) —
+   * NAMERNO ne samo aktivni: sesija unutar 92-dnevnog opsega može referencirati
+   * zaposlenog koji je od tada deaktiviran, i taj zaposleni se i dalje
+   * legitimno pojavljuje u `cashSessionVariance` redovima.
+   */
+  async getFilterEmployees(tenantId?: string): Promise<EmployeeFilterOption[]> {
+    const predicates: any[] = [];
+    if (tenantId) predicates.push(eq(schema.employees.tenantId, tenantId));
+
+    const rows = await this.db
+      .select({
+        id: schema.employees.id,
+        firstName: schema.employees.firstName,
+        lastName: schema.employees.lastName,
+        isActive: schema.employees.isActive,
+      })
+      .from(schema.employees)
+      .where(predicates.length ? and(...predicates) : undefined)
+      .orderBy(asc(schema.employees.lastName), asc(schema.employees.firstName));
+
+    return rows.map((row: any) => ({
+      id: row.id,
+      name: this.formatEmployeeName(row.firstName, row.lastName) ?? row.id,
+      isActive: row.isActive,
+    }));
+  }
+
+  async getFilterKdsStations(locationId: string, tenantId?: string): Promise<FilterOption[]> {
+    const predicates: any[] = [eq(schema.kitchenStations.locationId, locationId)];
+    if (tenantId) predicates.push(eq(schema.kitchenStations.tenantId, tenantId));
+
+    const rows = await this.db
+      .select({ id: schema.kitchenStations.id, name: schema.kitchenStations.name })
+      .from(schema.kitchenStations)
+      .where(and(...predicates))
+      .orderBy(asc(schema.kitchenStations.name));
+
+    return rows.map((row: any) => ({ id: row.id, name: row.name }));
+  }
+
+  /**
+   * Prevodi Postgres grešku nevažeće vremenske zone (`AT TIME ZONE` sa
+   * neregularnim `locations.timezone` stringom — kolona nije IANA-validirana
+   * na write putu, namerno van obima ovog plana, vidi PLAN.md A.1) u jasnu
+   * 500 grešku umesto da sirova driver greška procuri klijentu.
+   */
+  private async runWithTimezoneErrorHandling<T>(fn: () => Promise<T>): Promise<T> {
+    try {
+      return await fn();
+    } catch (error: any) {
+      if (error?.code && PG_INVALID_TIMEZONE_ERROR_CODES.has(error.code)) {
+        throw new InternalServerErrorException(
+          'Lokacija ima nevažeću vremensku zonu (locations.timezone) — obratite se administratoru da je ispravi.'
+        );
+      }
+      throw error;
+    }
+  }
+
+  // -----------------------------------------------------------------------
   // CSV export
   // -----------------------------------------------------------------------
 
   async toCsv(
-    report: 'daily' | 'by-item' | 'by-employee',
-    filters: AnalyticsRangeFilters
+    report: AnalyticsExportReport,
+    filters: AnalyticsRangeFilters & { employeeId?: string; stationId?: string }
   ): Promise<{ filename: string; csv: string }> {
     if (report === 'daily') {
       const rows = await this.dailySales(filters);
@@ -225,18 +604,125 @@ export class AnalyticsService {
       };
     }
 
-    const rows = await this.salesByEmployee(filters);
+    if (report === 'by-employee') {
+      const rows = await this.salesByEmployee(filters);
+      return {
+        filename: `sales-by-employee-${filters.locationId}.csv`,
+        csv: this.buildCsv(
+          ['employeeId', 'employeeName', 'transactionCount', 'totalCapturedMinor'],
+          rows.map((r) => [
+            r.employeeId ?? '',
+            r.employeeName ?? '',
+            r.transactionCount,
+            r.totalCapturedMinor,
+          ])
+        ),
+      };
+    }
+
+    const cashKdsFilters = this.requireCashKdsRange(filters);
+
+    if (report === 'cash-sessions') {
+      const rows = await this.cashSessionVariance({ ...cashKdsFilters, employeeId: filters.employeeId });
+      return {
+        filename: `cash-sessions-${filters.locationId}.csv`,
+        csv: this.buildCsv(
+          [
+            'sessionId',
+            'status',
+            'openedByEmployeeId',
+            'openedByEmployeeName',
+            'latestCloseCountByEmployeeId',
+            'latestCloseCountByEmployeeName',
+            'openedAt',
+            'closedAt',
+            'openingFloatMinor',
+            'closingCountMinor',
+            'expectedCashMinor',
+            'varianceMinor',
+          ],
+          rows.map((r) => [
+            r.sessionId,
+            r.status,
+            r.openedByEmployeeId ?? '',
+            r.openedByEmployeeName ?? '',
+            r.latestCloseCountByEmployeeId ?? '',
+            r.latestCloseCountByEmployeeName ?? '',
+            r.openedAt,
+            r.closedAt ?? '',
+            r.openingFloatMinor,
+            r.closingCountMinor ?? '',
+            r.expectedCashMinor ?? '',
+            r.varianceMinor ?? '',
+          ])
+        ),
+      };
+    }
+
+    if (report === 'cash-trend') {
+      const rows = await this.cashVarianceTrend(cashKdsFilters);
+      return {
+        filename: `cash-trend-${filters.locationId}.csv`,
+        csv: this.buildCsv(
+          ['date', 'sessionCount', 'totalVarianceMinor', 'avgVarianceMinor'],
+          rows.map((r) => [r.date, r.sessionCount, r.totalVarianceMinor, r.avgVarianceMinor])
+        ),
+      };
+    }
+
+    if (report === 'kds-performance') {
+      const rows = await this.kdsTicketPerformance({ ...cashKdsFilters, stationId: filters.stationId });
+      return {
+        filename: `kds-performance-${filters.locationId}.csv`,
+        csv: this.buildCsv(
+          [
+            'stationId',
+            'stationName',
+            'ticketCount',
+            'ticketItemCount',
+            'avgElapsedSeconds',
+            'medianElapsedSeconds',
+          ],
+          rows.map((r) => [
+            r.stationId,
+            r.stationName,
+            r.ticketCount,
+            r.ticketItemCount,
+            r.avgElapsedSeconds ?? '',
+            r.medianElapsedSeconds ?? '',
+          ])
+        ),
+      };
+    }
+
+    // report === 'kds-sla-breach' (poslednji preostali slučaj iz AnalyticsExportReport unije)
+    const rows = await this.kdsSlaBreachRate({ ...cashKdsFilters, stationId: filters.stationId });
     return {
-      filename: `sales-by-employee-${filters.locationId}.csv`,
+      filename: `kds-sla-breach-${filters.locationId}.csv`,
       csv: this.buildCsv(
-        ['employeeId', 'employeeName', 'transactionCount', 'totalCapturedMinor'],
-        rows.map((r) => [
-          r.employeeId ?? '',
-          r.employeeName ?? '',
-          r.transactionCount,
-          r.totalCapturedMinor,
-        ])
+        ['stationId', 'stationName', 'breachCount', 'totalCount', 'breachRatePercent'],
+        rows.map((r) => [r.stationId, r.stationName, r.breachCount, r.totalCount, r.breachRatePercent])
       ),
+    };
+  }
+
+  /**
+   * `AnalyticsRangeFilters.from`/`.to` su opcioni (sales izveštaji), ali
+   * cash/KDS metode zahtevaju `string` — DTO validacija (A.4) već garantuje
+   * da su prisutni za ove report ključeve pre nego što stignu ovde; ovo je
+   * samo TypeScript-level suženje tipa, ne dodatna runtime provera.
+   */
+  private requireCashKdsRange(
+    filters: AnalyticsRangeFilters
+  ): { locationId: string; tenantId?: string; from: string; to: string } {
+    if (!filters.from || !filters.to) {
+      throw new BadRequestException('from i to su obavezni za ovaj izveštaj');
+    }
+    return {
+      locationId: filters.locationId,
+      tenantId: filters.tenantId,
+      from: filters.from,
+      to: filters.to,
     };
   }
 
@@ -269,7 +755,14 @@ export class AnalyticsService {
 
   private buildCsv(header: string[], rows: Array<Array<string | number>>): string {
     const escape = (value: string | number): string => {
-      let str = String(value);
+      // Formula-injection neutralization applies ONLY to values that were
+      // actual strings in the source data (names, notes) — a legitimate
+      // signed number like varianceMinor=-100 must stay numeric, not get
+      // tab-prefixed just because its string form starts with "-".
+      if (typeof value === 'number') {
+        return String(value);
+      }
+      let str = value;
       // CSV/formula-injection guard: a cell starting with =, +, -, or @ can be
       // interpreted as a formula by Excel/Sheets when opened. Product/employee
       // names originate from tenant-entered catalog/staff data, so neutralize

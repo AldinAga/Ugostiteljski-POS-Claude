@@ -55,6 +55,12 @@ export {
   useDailySalesReport,
   useItemSalesReport,
   useEmployeeSalesReport,
+  useCashSessionsReport,
+  useCashTrendReport,
+  useKdsPerformanceReport,
+  useKdsSlaBreachReport,
+  useAnalyticsEmployees,
+  useAnalyticsKdsStations,
   buildAnalyticsQuery,
   buildAnalyticsExportUrl,
 } from './useApi';

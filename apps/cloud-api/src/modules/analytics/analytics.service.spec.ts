@@ -1,11 +1,18 @@
 jest.mock('drizzle-orm', () => {
   const actual = jest.requireActual('drizzle-orm');
+  // `jest.fn(actual.sql)` wraps the call behavior only — `sql` is a tagged-
+  // template function with static helpers (`.join`, `.raw`, ...) attached
+  // directly on the function object, which a plain `jest.fn()` wrapper does
+  // NOT carry over. Copy them explicitly so `sql.join(...)` (used by the
+  // KDS SLA breach query's VALUES-list construction) still works on the mock.
+  const sqlMock = jest.fn(actual.sql) as any;
+  Object.assign(sqlMock, actual.sql);
   return {
     ...actual,
     eq: jest.fn(actual.eq),
     gte: jest.fn(actual.gte),
     lte: jest.fn(actual.lte),
-    sql: jest.fn(actual.sql) as any,
+    sql: sqlMock,
   };
 });
 
@@ -267,6 +274,238 @@ describe('AnalyticsService', () => {
       const { csv } = await service.toCsv('by-item', { locationId: 'loc-1' });
       const lines = csv.trim().split('\r\n');
       expect(lines[1]).toBe('p1,"Pizza, ""Special""",2,1000');
+    });
+
+    it.each(['=cmd', '+cmd', '-cmd', '@cmd'])(
+      'neutrališe string koji počinje sa "%s" tab-prefiksom, ali BROJ koji počinje istim znakom ostaje numerički',
+      async (triggerString) => {
+        const db = makeDb((table: any) =>
+          table === schema.orderItems
+            ? [{ productId: 'p1', productName: triggerString, quantitySold: 1, revenueMinor: -100 }]
+            : []
+        );
+        const service = new AnalyticsService(db);
+
+        const { csv } = await service.toCsv('by-item', { locationId: 'loc-1' });
+        const lines = csv.trim().split('\r\n');
+        // productName (string) je tab-prefiksovan; revenueMinor=-100 (broj) OSTAJE '-100', ne '\t-100'.
+        expect(lines[1]).toBe(`p1,\t${triggerString},1,-100`);
+      }
+    );
+  });
+});
+
+describe('AnalyticsService — cash/KDS analitika', () => {
+  function makeExecDb(rows: any[], stationRows: any[] = []) {
+    const db: any = makeDb(() => stationRows);
+    db.execute = jest.fn().mockResolvedValue({ rows });
+    return db;
+  }
+
+  describe('cashSessionVariance', () => {
+    it('mapira redove, preimenovanu "poslednji close_count" atribuciju, i koristi runWithTimezoneErrorHandling', async () => {
+      const db = makeExecDb([
+        {
+          session_id: 's1',
+          status: 'closed',
+          opened_by_employee_id: 'e-open',
+          opened_by_first_name: 'Ana',
+          opened_by_last_name: 'Anić',
+          latest_close_count_employee_id: 'e-close',
+          latest_close_count_first_name: 'Boban',
+          latest_close_count_last_name: 'Bobić',
+          opened_at: '2026-01-01T08:00:00Z',
+          closed_at: '2026-01-01T20:00:00Z',
+          opening_float_minor: 1000,
+          closing_count_minor: 900,
+          expected_cash_minor: 1000,
+          variance_minor: -100,
+        },
+      ]);
+      const service = new AnalyticsService(db);
+
+      const rows = await service.cashSessionVariance({
+        locationId: 'loc-1',
+        from: '2026-01-01',
+        to: '2026-01-31',
+      });
+
+      expect(rows).toEqual([
+        {
+          sessionId: 's1',
+          status: 'closed',
+          openedByEmployeeId: 'e-open',
+          openedByEmployeeName: 'Ana Anić',
+          latestCloseCountByEmployeeId: 'e-close',
+          latestCloseCountByEmployeeName: 'Boban Bobić',
+          openedAt: '2026-01-01T08:00:00Z',
+          closedAt: '2026-01-01T20:00:00Z',
+          openingFloatMinor: 1000,
+          closingCountMinor: 900,
+          expectedCashMinor: 1000,
+          varianceMinor: -100,
+        },
+      ]);
+      expect(db.execute).toHaveBeenCalledTimes(1);
+    });
+
+    it('prevodi Postgres grešku nevažeće vremenske zone (22023) u InternalServerErrorException', async () => {
+      const db: any = makeDb(() => []);
+      const pgError: any = new Error('invalid input syntax for type ...');
+      pgError.code = '22023';
+      db.execute = jest.fn().mockRejectedValue(pgError);
+      const service = new AnalyticsService(db);
+
+      await expect(
+        service.cashSessionVariance({ locationId: 'loc-1', from: '2026-01-01', to: '2026-01-31' })
+      ).rejects.toThrow(/vremensku zonu/);
+    });
+
+    it('prosleđuje ostale greške bez izmene (nije timezone greška)', async () => {
+      const db: any = makeDb(() => []);
+      const otherError = new Error('connection refused');
+      db.execute = jest.fn().mockRejectedValue(otherError);
+      const service = new AnalyticsService(db);
+
+      await expect(
+        service.cashSessionVariance({ locationId: 'loc-1', from: '2026-01-01', to: '2026-01-31' })
+      ).rejects.toThrow('connection refused');
+    });
+
+    it('uključuje employeeId filter u upit kada je prosleđen (query tekst sadrži i cs.employee_id i closer.employee_id)', async () => {
+      const db = makeExecDb([]);
+      const service = new AnalyticsService(db);
+
+      await service.cashSessionVariance({
+        locationId: 'loc-1',
+        from: '2026-01-01',
+        to: '2026-01-31',
+        employeeId: 'e-1',
+      });
+
+      const queryArg = (db.execute as jest.Mock).mock.calls[0][0];
+      const serialized = JSON.stringify(queryArg);
+      expect(serialized).toContain('cs.employee_id');
+      expect(serialized).toContain('closer.employee_id');
+    });
+  });
+
+  describe('cashVarianceTrend', () => {
+    it('koerciju agregata u brojeve preko Number(...)', async () => {
+      const db = makeExecDb([
+        { date: '2026-01-01', session_count: '3', total_variance_minor: '-500', avg_variance_minor: '-166.67' },
+      ]);
+      const service = new AnalyticsService(db);
+
+      const rows = await service.cashVarianceTrend({
+        locationId: 'loc-1',
+        from: '2026-01-01',
+        to: '2026-01-31',
+      });
+
+      expect(rows).toEqual([
+        { date: '2026-01-01', sessionCount: 3, totalVarianceMinor: -500, avgVarianceMinor: -166.67 },
+      ]);
+    });
+  });
+
+  describe('kdsTicketPerformance', () => {
+    it('mapira item-level metrike odvojeno od ticketCount, koerciju u brojeve', async () => {
+      const db = makeExecDb([
+        {
+          station_id: 'st-1',
+          station_name: 'Roštilj',
+          ticket_count: '2',
+          ticket_item_count: '5',
+          avg_elapsed_seconds: '120.5',
+          median_elapsed_seconds: '110',
+        },
+      ]);
+      const service = new AnalyticsService(db);
+
+      const rows = await service.kdsTicketPerformance({
+        locationId: 'loc-1',
+        from: '2026-01-01',
+        to: '2026-01-31',
+      });
+
+      expect(rows).toEqual([
+        {
+          stationId: 'st-1',
+          stationName: 'Roštilj',
+          ticketCount: 2,
+          ticketItemCount: 5,
+          avgElapsedSeconds: 120.5,
+          medianElapsedSeconds: 110,
+        },
+      ]);
+    });
+  });
+
+  describe('kdsSlaBreachRate', () => {
+    it('vraća [] bez pozivanja execute() kada nema stanica u opsegu (prazna VALUES lista bi bila nevalidan SQL)', async () => {
+      const db = makeExecDb([], []); // stationRows = [] -> nema stanica
+      const service = new AnalyticsService(db);
+
+      const rows = await service.kdsSlaBreachRate({
+        locationId: 'loc-1',
+        from: '2026-01-01',
+        to: '2026-01-31',
+        stationId: 'st-empty',
+      });
+
+      expect(rows).toEqual([]);
+      expect(db.execute).not.toHaveBeenCalled();
+    });
+
+    it('koristi deljenu SLA koerciju (getStationSlaThresholds) za VALUES listu i mapira breach redove', async () => {
+      const stationRows = [{ id: 'st-1', settings: { slaCriticalSeconds: 500 } }];
+      const executeRows = [
+        { station_id: 'st-1', station_name: 'Roštilj', breach_count: '1', total_count: '4', breach_rate_percent: '25.0' },
+      ];
+      const db = makeExecDb(executeRows, stationRows);
+      const service = new AnalyticsService(db);
+
+      const rows = await service.kdsSlaBreachRate({
+        locationId: 'loc-1',
+        from: '2026-01-01',
+        to: '2026-01-31',
+      });
+
+      expect(rows).toEqual([
+        { stationId: 'st-1', stationName: 'Roštilj', breachCount: 1, totalCount: 4, breachRatePercent: 25.0 },
+      ]);
+      const queryArg = (db.execute as jest.Mock).mock.calls[0][0];
+      expect(JSON.stringify(queryArg)).toContain('double precision');
+    });
+
+    it('koristi DEFAULT_SLA_CRITICAL_SECONDS kada je slaCriticalSeconds nevažeći (0/negativan/NaN)', async () => {
+      const stationRows = [{ id: 'st-1', settings: { slaCriticalSeconds: -5 } }];
+      const db = makeExecDb([], stationRows);
+      const service = new AnalyticsService(db);
+
+      await service.kdsSlaBreachRate({ locationId: 'loc-1', from: '2026-01-01', to: '2026-01-31' });
+
+      const queryArg = (db.execute as jest.Mock).mock.calls[0][0];
+      // 900 = DEFAULT_SLA_CRITICAL_SECONDS (fallback jer -5 nije > 0)
+      expect(JSON.stringify(queryArg)).toContain('900');
+    });
+  });
+
+  describe('getFilterEmployees', () => {
+    it('vraća SVE zaposlene (aktivne i neaktivne) sa isActive poljem', async () => {
+      const db = makeDb(() => [
+        { id: 'e1', firstName: 'Ana', lastName: 'Anić', isActive: true },
+        { id: 'e2', firstName: 'Boban', lastName: 'Bobić', isActive: false },
+      ]);
+      const service = new AnalyticsService(db);
+
+      const rows = await service.getFilterEmployees('t1');
+
+      expect(rows).toEqual([
+        { id: 'e1', name: 'Ana Anić', isActive: true },
+        { id: 'e2', name: 'Boban Bobić', isActive: false },
+      ]);
     });
   });
 });

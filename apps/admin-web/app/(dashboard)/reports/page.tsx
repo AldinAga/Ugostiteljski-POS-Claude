@@ -1,43 +1,96 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useAuthStore } from '@/stores/auth-store';
 import {
   useDailySalesReport,
   useEmployeeSalesReport,
   useItemSalesReport,
+  useCashSessionsReport,
+  useCashTrendReport,
+  useKdsPerformanceReport,
+  useKdsSlaBreachReport,
+  useAnalyticsEmployees,
+  useAnalyticsKdsStations,
   useLocations,
   buildAnalyticsExportUrl,
 } from '@/hooks';
 import { apiClient } from '@/api/client';
 import { PERMISSIONS } from '@/lib/permissions';
 import PermissionGate, { PermissionRequired } from '@/components/PermissionGate';
-import type { AnalyticsReportType } from '@/types';
+import type { AnalyticsReportType, ReportTab } from '@/types';
 
 function formatMinor(minor: number | undefined | null) {
   return ((minor ?? 0) / 100).toFixed(2);
 }
 
-function toIsoDate(date: Date) {
+function formatSeconds(seconds: number | null | undefined) {
+  if (seconds === null || seconds === undefined) return '—';
+  return `${Math.round(seconds)}s`;
+}
+
+function toIsoDateUtc(date: Date) {
   return date.toISOString().slice(0, 10);
 }
 
-function defaultDateRange() {
-  const to = new Date();
-  const from = new Date();
-  from.setDate(from.getDate() - 6);
-  return { from: toIsoDate(from), to: toIsoDate(to) };
+/**
+ * Poslovni datum "danas" u vremenskoj zoni lokacije, formatiran kao
+ * YYYY-MM-DD, koristeći `Intl.DateTimeFormat` (nema `date-fns-tz` u
+ * zavisnostima admin-web-a — `date-fns` sam po sebi ne formatira u
+ * proizvoljnoj IANA zoni). `formatToParts` se koristi umesto oslanjanja na
+ * lokalizovani string format, da izbegnemo nepouzdano parsiranje.
+ *
+ * `locations.timezone` NIJE validiran kao pravi IANA naziv na write putu —
+ * `Intl.DateTimeFormat` baca `RangeError` za nevažeću zonu, pa se ovde hvata
+ * i pada nazad na UTC, uz upozorenje u konzoli, umesto da sruši stranicu.
+ */
+function todayInTimezone(timezone: string | undefined, referenceDate: Date): string {
+  if (!timezone) return toIsoDateUtc(referenceDate);
+  try {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: timezone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).formatToParts(referenceDate);
+    const year = parts.find((p) => p.type === 'year')?.value;
+    const month = parts.find((p) => p.type === 'month')?.value;
+    const day = parts.find((p) => p.type === 'day')?.value;
+    if (!year || !month || !day) return toIsoDateUtc(referenceDate);
+    return `${year}-${month}-${day}`;
+  } catch (err) {
+    // eslint-disable-next-line no-console
+    console.warn(
+      `Lokacija ima nevažeću vremensku zonu ("${timezone}") — koristim UTC kao rezervu.`,
+      err
+    );
+    return toIsoDateUtc(referenceDate);
+  }
 }
 
-const TABS: { key: AnalyticsReportType; label: string }[] = [
+function addDaysToIsoDate(isoDate: string, days: number): string {
+  const date = new Date(`${isoDate}T00:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + days);
+  return toIsoDateUtc(date);
+}
+
+function defaultDateRangeForTimezone(timezone: string | undefined) {
+  const to = todayInTimezone(timezone, new Date());
+  const from = addDaysToIsoDate(to, -6);
+  return { from, to };
+}
+
+const ALL_TABS: { key: ReportTab; label: string }[] = [
   { key: 'daily', label: 'Dnevna prodaja' },
   { key: 'by-item', label: 'Po artiklu' },
   { key: 'by-employee', label: 'Po zaposleniku' },
+  { key: 'cash', label: 'Gotovinska rekonsilijacija' },
+  { key: 'kds', label: 'KDS performanse' },
 ];
 
 // Every /analytics/* read is behind @RequirePermission('analytics.reports.view')
 // server-side; mirror that here so the page states the reason instead of
-// rendering three empty tables over three 403s.
+// rendering empty tables over 403s.
 export default function ReportsPage() {
   return (
     <PermissionRequired permission={PERMISSIONS.ANALYTICS_REPORTS_VIEW}>
@@ -48,12 +101,18 @@ export default function ReportsPage() {
 
 function ReportsView() {
   const tenantId = useAuthStore((s) => s.user?.tenantId ?? '');
-  const initialRange = useMemo(defaultDateRange, []);
 
-  const [tab, setTab] = useState<AnalyticsReportType>('daily');
+  const [tab, setTab] = useState<ReportTab>('daily');
   const [locationId, setLocationId] = useState('');
-  const [from, setFrom] = useState(initialRange.from);
-  const [to, setTo] = useState(initialRange.to);
+  const [employeeId, setEmployeeId] = useState('');
+  const [stationId, setStationId] = useState('');
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
+  // Da li je trenutni opseg "automatski" (izračunat iz vremenske zone
+  // lokacije) ili ga je korisnik ručno izmenio — promena lokacije ponovo
+  // računa opseg SAMO dok je u automatskom režimu, da se nikad tiho ne
+  // prepiše opseg koji je korisnik namerno izabrao.
+  const [isAutomaticRange, setIsAutomaticRange] = useState(true);
   const [exportError, setExportError] = useState<string | null>(null);
 
   const enabled = Boolean(tenantId);
@@ -65,26 +124,92 @@ function ReportsView() {
   // reports aren't stuck waiting on a manual selection.
   const effectiveLocationId = locationId || locations[0]?.id || '';
   const hasLocation = Boolean(effectiveLocationId);
+  const effectiveLocation = useMemo(
+    () => locations.find((l) => l.id === effectiveLocationId),
+    [locations, effectiveLocationId]
+  );
+
+  // Ne pucaj početni upit pre nego što je prvi lokacijski-svestan opseg
+  // razrešen — inače bi prvi zahtev otišao sa UTC nagađanjem, pa se odmah
+  // ponovio čim se lokalni opseg izračuna.
+  const rangeReady = Boolean(from && to);
+
+  useEffect(() => {
+    if (!hasLocation || !isAutomaticRange) return;
+    const range = defaultDateRangeForTimezone(effectiveLocation?.timezone);
+    setFrom(range.from);
+    setTo(range.to);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [effectiveLocationId, isAutomaticRange, effectiveLocation?.timezone]);
+
+  function resetToAutomaticRange() {
+    setIsAutomaticRange(true);
+    const range = defaultDateRangeForTimezone(effectiveLocation?.timezone);
+    setFrom(range.from);
+    setTo(range.to);
+  }
+
+  function onManualFromChange(value: string) {
+    setIsAutomaticRange(false);
+    setFrom(value);
+  }
+
+  function onManualToChange(value: string) {
+    setIsAutomaticRange(false);
+    setTo(value);
+  }
+
   const params = { locationId: effectiveLocationId, from, to };
+  const cashParams = { ...params, employeeId: employeeId || undefined };
+  const kdsParams = { ...params, stationId: stationId || undefined };
 
   const dailyQuery = useDailySalesReport(tenantId, params, {
-    enabled: enabled && hasLocation && tab === 'daily',
+    enabled: enabled && hasLocation && rangeReady && tab === 'daily',
   });
   const itemQuery = useItemSalesReport(tenantId, params, {
-    enabled: enabled && hasLocation && tab === 'by-item',
+    enabled: enabled && hasLocation && rangeReady && tab === 'by-item',
   });
   const employeeQuery = useEmployeeSalesReport(tenantId, params, {
-    enabled: enabled && hasLocation && tab === 'by-employee',
+    enabled: enabled && hasLocation && rangeReady && tab === 'by-employee',
+  });
+  const cashSessionsQuery = useCashSessionsReport(tenantId, cashParams, {
+    enabled: enabled && hasLocation && rangeReady && tab === 'cash',
+  });
+  const cashTrendQuery = useCashTrendReport(tenantId, params, {
+    enabled: enabled && hasLocation && rangeReady && tab === 'cash',
+  });
+  const kdsPerformanceQuery = useKdsPerformanceReport(tenantId, kdsParams, {
+    enabled: enabled && hasLocation && rangeReady && tab === 'kds',
+  });
+  const kdsSlaBreachQuery = useKdsSlaBreachReport(tenantId, kdsParams, {
+    enabled: enabled && hasLocation && rangeReady && tab === 'kds',
+  });
+
+  const analyticsEmployeesQuery = useAnalyticsEmployees(tenantId, { enabled: enabled && tab === 'cash' });
+  const analyticsStationsQuery = useAnalyticsKdsStations(tenantId, effectiveLocationId, {
+    enabled: enabled && hasLocation && tab === 'kds',
   });
 
   const dailyRows = dailyQuery.data?.rows ?? [];
   const itemRows = itemQuery.data?.rows ?? [];
   const employeeRows = employeeQuery.data?.rows ?? [];
+  const cashSessionRows = cashSessionsQuery.data?.rows ?? [];
+  const cashTrendRows = cashTrendQuery.data?.rows ?? [];
+  const kdsPerformanceRows = kdsPerformanceQuery.data?.rows ?? [];
+  const kdsSlaBreachRows = kdsSlaBreachQuery.data?.rows ?? [];
+  const analyticsEmployees = analyticsEmployeesQuery.data ?? [];
+  const analyticsStations = analyticsStationsQuery.data ?? [];
 
   async function onExport(report: AnalyticsReportType) {
-    if (!hasLocation) return;
+    if (!hasLocation || !rangeReady) return;
     setExportError(null);
-    const url = buildAnalyticsExportUrl('', report, params);
+    const exportParams =
+      report === 'cash-sessions' || report === 'cash-trend'
+        ? cashParams
+        : report === 'kds-performance' || report === 'kds-sla-breach'
+          ? kdsParams
+          : params;
+    const url = buildAnalyticsExportUrl('', report, exportParams);
     try {
       const blob = await apiClient.getBlob(url);
       const objectUrl = URL.createObjectURL(blob);
@@ -126,7 +251,7 @@ function ReportsView() {
             type="date"
             value={from}
             max={to}
-            onChange={(e) => setFrom(e.target.value)}
+            onChange={(e) => onManualFromChange(e.target.value)}
             className="rounded border px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-900"
           />
         </div>
@@ -136,25 +261,56 @@ function ReportsView() {
             type="date"
             value={to}
             min={from}
-            onChange={(e) => setTo(e.target.value)}
+            onChange={(e) => onManualToChange(e.target.value)}
             className="rounded border px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-900"
           />
         </div>
         <button
           type="button"
-          onClick={() => {
-            const range = defaultDateRange();
-            setFrom(range.from);
-            setTo(range.to);
-          }}
+          onClick={resetToAutomaticRange}
           className="rounded border px-3 py-2 text-sm dark:border-gray-600"
         >
           Zadnjih 7 dana
         </button>
+        {tab === 'cash' && (
+          <div className="flex flex-col">
+            <label className="mb-1 text-xs text-gray-500 dark:text-gray-400">Zaposleni</label>
+            <select
+              value={employeeId}
+              onChange={(e) => setEmployeeId(e.target.value)}
+              className="rounded border px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-900"
+            >
+              <option value="">Svi</option>
+              {analyticsEmployees.map((emp) => (
+                <option key={emp.id} value={emp.id}>
+                  {emp.name}
+                  {!emp.isActive ? ' (neaktivan)' : ''}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+        {tab === 'kds' && (
+          <div className="flex flex-col">
+            <label className="mb-1 text-xs text-gray-500 dark:text-gray-400">Stanica</label>
+            <select
+              value={stationId}
+              onChange={(e) => setStationId(e.target.value)}
+              className="rounded border px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-900"
+            >
+              <option value="">Sve</option>
+              {analyticsStations.map((station) => (
+                <option key={station.id} value={station.id}>
+                  {station.name}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
       </div>
 
       <div className="mb-6 flex flex-wrap gap-2">
-        {TABS.map(({ key, label }) => (
+        {ALL_TABS.map(({ key, label }) => (
           <button
             key={key}
             type="button"
@@ -337,6 +493,227 @@ function ReportsView() {
               </table>
             </div>
           )}
+        </div>
+      )}
+
+      {tab === 'cash' && (
+        <div className="space-y-6">
+          <div className="rounded-lg bg-white p-4 shadow dark:bg-gray-800">
+            <div className="mb-3 flex items-center justify-between">
+              <h2 className="font-semibold text-gray-900 dark:text-white">
+                Gotovinske sesije (varijansa)
+              </h2>
+              <PermissionGate permission={PERMISSIONS.ANALYTICS_REPORTS_EXPORT}>
+                <button
+                  type="button"
+                  disabled={!hasLocation}
+                  onClick={() => onExport('cash-sessions')}
+                  className="rounded border px-3 py-1.5 text-sm disabled:opacity-50 dark:border-gray-600"
+                >
+                  Izvezi CSV
+                </button>
+              </PermissionGate>
+            </div>
+            {!hasLocation ? null : cashSessionsQuery.isLoading ? (
+              <p className="py-6 text-center text-gray-500">Učitavanje…</p>
+            ) : cashSessionsQuery.isError ? (
+              <p className="py-6 text-center text-red-600">Nije moguće učitati izvještaj.</p>
+            ) : cashSessionRows.length === 0 ? (
+              <p className="py-6 text-center text-gray-500">Nema podataka za odabrani period.</p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="min-w-full text-left text-sm">
+                  <thead className="border-b border-gray-200 text-gray-500 dark:border-gray-700">
+                    <tr>
+                      <th className="px-4 py-3">Status</th>
+                      <th className="px-4 py-3">Otvorio</th>
+                      <th className="px-4 py-3">Zatvorio (poslednji unos)</th>
+                      <th className="px-4 py-3">Otvoreno</th>
+                      <th className="px-4 py-3">Zatvoreno</th>
+                      <th className="px-4 py-3">Početni fond</th>
+                      <th className="px-4 py-3">Prebrojano</th>
+                      <th className="px-4 py-3">Očekivano</th>
+                      <th className="px-4 py-3">Varijansa</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {cashSessionRows.map((row) => (
+                      <tr key={row.sessionId} className="border-b border-gray-100 dark:border-gray-700">
+                        <td className="px-4 py-3">{row.status}</td>
+                        <td className="px-4 py-3">{row.openedByEmployeeName ?? '—'}</td>
+                        <td className="px-4 py-3">{row.latestCloseCountByEmployeeName ?? '—'}</td>
+                        <td className="px-4 py-3">{row.openedAt}</td>
+                        <td className="px-4 py-3">{row.closedAt ?? '—'}</td>
+                        <td className="px-4 py-3">{formatMinor(row.openingFloatMinor)}</td>
+                        <td className="px-4 py-3">{formatMinor(row.closingCountMinor)}</td>
+                        <td className="px-4 py-3">{formatMinor(row.expectedCashMinor)}</td>
+                        <td className="px-4 py-3">{formatMinor(row.varianceMinor)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+
+          <div className="rounded-lg bg-white p-4 shadow dark:bg-gray-800">
+            <div className="mb-3 flex items-center justify-between">
+              <h2 className="font-semibold text-gray-900 dark:text-white">Dnevni trend varijanse</h2>
+              <PermissionGate permission={PERMISSIONS.ANALYTICS_REPORTS_EXPORT}>
+                <button
+                  type="button"
+                  disabled={!hasLocation}
+                  onClick={() => onExport('cash-trend')}
+                  className="rounded border px-3 py-1.5 text-sm disabled:opacity-50 dark:border-gray-600"
+                >
+                  Izvezi CSV
+                </button>
+              </PermissionGate>
+            </div>
+            {!hasLocation ? null : cashTrendQuery.isLoading ? (
+              <p className="py-6 text-center text-gray-500">Učitavanje…</p>
+            ) : cashTrendQuery.isError ? (
+              <p className="py-6 text-center text-red-600">Nije moguće učitati izvještaj.</p>
+            ) : cashTrendRows.length === 0 ? (
+              <p className="py-6 text-center text-gray-500">Nema podataka za odabrani period.</p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="min-w-full text-left text-sm">
+                  <thead className="border-b border-gray-200 text-gray-500 dark:border-gray-700">
+                    <tr>
+                      <th className="px-4 py-3">Datum</th>
+                      <th className="px-4 py-3">Broj sesija</th>
+                      <th className="px-4 py-3">Ukupna varijansa</th>
+                      <th className="px-4 py-3">Prosečna varijansa</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {cashTrendRows.map((row) => (
+                      <tr key={row.date} className="border-b border-gray-100 dark:border-gray-700">
+                        <td className="px-4 py-3">{row.date}</td>
+                        <td className="px-4 py-3">{row.sessionCount}</td>
+                        <td className="px-4 py-3">{formatMinor(row.totalVarianceMinor)}</td>
+                        <td className="px-4 py-3">{formatMinor(row.avgVarianceMinor)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {tab === 'kds' && (
+        <div className="space-y-6">
+          <div className="rounded-lg bg-white p-4 shadow dark:bg-gray-800">
+            <div className="mb-3 flex items-center justify-between">
+              <h2 className="font-semibold text-gray-900 dark:text-white">
+                KDS performanse (item-level ready-latency)
+              </h2>
+              <PermissionGate permission={PERMISSIONS.ANALYTICS_REPORTS_EXPORT}>
+                <button
+                  type="button"
+                  disabled={!hasLocation}
+                  onClick={() => onExport('kds-performance')}
+                  className="rounded border px-3 py-1.5 text-sm disabled:opacity-50 dark:border-gray-600"
+                >
+                  Izvezi CSV
+                </button>
+              </PermissionGate>
+            </div>
+            <p className="mb-3 text-xs text-gray-400 dark:text-gray-500">
+              Prosek/medijana meri vreme do spremnosti pojedinačne stavke, ne trajanje celog tiketa.
+            </p>
+            {!hasLocation ? null : kdsPerformanceQuery.isLoading ? (
+              <p className="py-6 text-center text-gray-500">Učitavanje…</p>
+            ) : kdsPerformanceQuery.isError ? (
+              <p className="py-6 text-center text-red-600">Nije moguće učitati izvještaj.</p>
+            ) : kdsPerformanceRows.length === 0 ? (
+              <p className="py-6 text-center text-gray-500">Nema podataka za odabrani period.</p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="min-w-full text-left text-sm">
+                  <thead className="border-b border-gray-200 text-gray-500 dark:border-gray-700">
+                    <tr>
+                      <th className="px-4 py-3">Stanica</th>
+                      <th className="px-4 py-3">Broj tiketa</th>
+                      <th className="px-4 py-3">Broj stavki</th>
+                      <th className="px-4 py-3">Prosek (stavka)</th>
+                      <th className="px-4 py-3">Medijana (stavka)</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {kdsPerformanceRows.map((row) => (
+                      <tr key={row.stationId} className="border-b border-gray-100 dark:border-gray-700">
+                        <td className="px-4 py-3 font-medium text-gray-900 dark:text-white">
+                          {row.stationName}
+                        </td>
+                        <td className="px-4 py-3">{row.ticketCount}</td>
+                        <td className="px-4 py-3">{row.ticketItemCount}</td>
+                        <td className="px-4 py-3">{formatSeconds(row.avgElapsedSeconds)}</td>
+                        <td className="px-4 py-3">{formatSeconds(row.medianElapsedSeconds)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+
+          <div className="rounded-lg bg-white p-4 shadow dark:bg-gray-800">
+            <div className="mb-3 flex items-center justify-between">
+              <h2 className="font-semibold text-gray-900 dark:text-white">
+                SLA breach rate (pod trenutnim podešavanjima stanice)
+              </h2>
+              <PermissionGate permission={PERMISSIONS.ANALYTICS_REPORTS_EXPORT}>
+                <button
+                  type="button"
+                  disabled={!hasLocation}
+                  onClick={() => onExport('kds-sla-breach')}
+                  className="rounded border px-3 py-1.5 text-sm disabled:opacity-50 dark:border-gray-600"
+                >
+                  Izvezi CSV
+                </button>
+              </PermissionGate>
+            </div>
+            <p className="mb-3 text-xs text-gray-400 dark:text-gray-500">
+              Rezultati se mogu razlikovati posle promene SLA podešavanja stanice — nema
+              istorijskog snapshot-a politike.
+            </p>
+            {!hasLocation ? null : kdsSlaBreachQuery.isLoading ? (
+              <p className="py-6 text-center text-gray-500">Učitavanje…</p>
+            ) : kdsSlaBreachQuery.isError ? (
+              <p className="py-6 text-center text-red-600">Nije moguće učitati izvještaj.</p>
+            ) : kdsSlaBreachRows.length === 0 ? (
+              <p className="py-6 text-center text-gray-500">Nema podataka za odabrani period.</p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="min-w-full text-left text-sm">
+                  <thead className="border-b border-gray-200 text-gray-500 dark:border-gray-700">
+                    <tr>
+                      <th className="px-4 py-3">Stanica</th>
+                      <th className="px-4 py-3">Broj prekršaja</th>
+                      <th className="px-4 py-3">Ukupno stavki</th>
+                      <th className="px-4 py-3">Breach rate</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {kdsSlaBreachRows.map((row) => (
+                      <tr key={row.stationId} className="border-b border-gray-100 dark:border-gray-700">
+                        <td className="px-4 py-3 font-medium text-gray-900 dark:text-white">
+                          {row.stationName}
+                        </td>
+                        <td className="px-4 py-3">{row.breachCount}</td>
+                        <td className="px-4 py-3">{row.totalCount}</td>
+                        <td className="px-4 py-3">{row.breachRatePercent.toFixed(1)}%</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
         </div>
       )}
     </div>

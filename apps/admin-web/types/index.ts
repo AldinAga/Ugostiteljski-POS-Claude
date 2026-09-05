@@ -718,4 +718,72 @@ export interface AnalyticsReportEnvelope<T> {
   marginNote?: string;
 }
 
-export type AnalyticsReportType = 'daily' | 'by-item' | 'by-employee';
+// CSV export ključevi (/analytics/export/csv?report=) — sedam ukupno: tri
+// postojeća sales + četiri nova cash/KDS. NE meša se sa `ReportTab` (UI tab
+// ključevi) — 'cash'/'kds' NIKAD nisu export vrednosti.
+export type AnalyticsReportType =
+  | 'daily'
+  | 'by-item'
+  | 'by-employee'
+  | 'cash-sessions'
+  | 'cash-trend'
+  | 'kds-performance'
+  | 'kds-sla-breach';
+
+/** UI tab state — odvojen od `AnalyticsReportType` (export ključevi). */
+export type ReportTab = 'daily' | 'by-item' | 'by-employee' | 'cash' | 'kds';
+
+export interface CashKdsAnalyticsReportParams extends AnalyticsReportParams {
+  employeeId?: string;
+  stationId?: string;
+}
+
+export interface CashSessionVarianceRow {
+  sessionId: string;
+  status: string;
+  openedByEmployeeId: string | null;
+  openedByEmployeeName: string | null;
+  latestCloseCountByEmployeeId: string | null;
+  latestCloseCountByEmployeeName: string | null;
+  openedAt: string;
+  closedAt: string | null;
+  openingFloatMinor: number;
+  closingCountMinor: number | null;
+  expectedCashMinor: number | null;
+  varianceMinor: number | null;
+}
+
+export interface CashVarianceTrendRow {
+  date: string;
+  sessionCount: number;
+  totalVarianceMinor: number;
+  avgVarianceMinor: number;
+}
+
+export interface KdsTicketPerformanceRow {
+  stationId: string;
+  stationName: string;
+  ticketCount: number;
+  ticketItemCount: number;
+  avgElapsedSeconds: number | null;
+  medianElapsedSeconds: number | null;
+}
+
+export interface KdsSlaBreachRow {
+  stationId: string;
+  stationName: string;
+  breachCount: number;
+  totalCount: number;
+  breachRatePercent: number;
+}
+
+export interface AnalyticsEmployeeOption {
+  id: string;
+  name: string;
+  isActive: boolean;
+}
+
+export interface AnalyticsKdsStationOption {
+  id: string;
+  name: string;
+}

@@ -11,6 +11,7 @@ import { eq, and, asc, inArray, isNull, sql } from 'drizzle-orm';
 import * as schema from '../../database/schema';
 import { KdsEventsService } from './kds-events.service';
 import { deriveTicketStatus as deriveTicketStatusShared } from './production-ticket-status.util';
+import { getStationSlaThresholds as getStationSlaThresholdsShared } from './kds-sla.util';
 import { NotificationsService } from '../notifications/notifications.service';
 import type { BusinessEvent } from '../notifications/notification-rule-engine.service';
 
@@ -86,9 +87,11 @@ const RECALL_WINDOW_SECONDS = 300;
  * Defaults picked as a generic middle ground between the spec's own two
  * worked examples (bar.coffee 180/300, kitchen.hot 900/1200) — operators
  * should override per-station via station settings for real tuning.
+ *
+ * The actual defaults and coercion logic live in `kds-sla.util.ts`, shared
+ * with the analytics module's SLA breach report — see that file's doc
+ * comment for why this must stay single-sourced.
  */
-const DEFAULT_SLA_WARNING_SECONDS = 600;
-const DEFAULT_SLA_CRITICAL_SECONDS = 900;
 
 type SlaState = 'ok' | 'warning' | 'critical';
 
@@ -1239,21 +1242,7 @@ export class KdsService {
     warningSeconds: number;
     criticalSeconds: number;
   } {
-    const settings = (station?.settings ?? {}) as Record<string, unknown>;
-    const warningSeconds = this.positiveNumberOr(
-      settings.slaWarningSeconds,
-      DEFAULT_SLA_WARNING_SECONDS
-    );
-    const criticalSeconds = this.positiveNumberOr(
-      settings.slaCriticalSeconds,
-      DEFAULT_SLA_CRITICAL_SECONDS
-    );
-    return { warningSeconds, criticalSeconds };
-  }
-
-  private positiveNumberOr(value: unknown, fallback: number): number {
-    const n = Number(value);
-    return Number.isFinite(n) && n > 0 ? n : fallback;
+    return getStationSlaThresholdsShared(station);
   }
 
   /** SLA clock (FAZA 3 §40): elapsed >= threshold uses ">=" so a ticket exactly at the threshold is already flagged. */
