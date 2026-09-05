@@ -17,9 +17,13 @@
 | **Phase 4** Payments           | ✅ Complete   | ✅ Complete    | ⚠️ Partial    | **Ready**   |
 | **Phase 5** Notifications      | ✅ Complete   | ✅ Complete    | ✅ Good       | **Ready**   |
 | **Phase 6** SLA/Alerts         | ✅ Complete   | ✅ Complete    | ✅ Excellent  | **Ready**   |
-| **Phase 5+** Analytics         | ⚠️ Spec only  | ❌ Not started | ❌ None       | **Blocked** |
+| **Phase 5+** Analytics         | ✅ Complete   | ⚠️ Mostly      | ✅ Good       | **Ready\***  |
 
-**Overall:** 7 of 8 phases implementation-complete. Phase 5+ (Analytics/Reporting) is the only major gap.
+**Overall:** 7 of 8 phases implementation-complete. Phase 5+ (Analytics/Reporting)
+is now mostly delivered — sales, KDS performance, cash reconciliation and tenant
+isolation all ship. \*Two spec areas remain unbuilt (inventory valuation/COGS and
+labor/shift reports), both blocked on design decisions rather than on reporting
+work — see that phase's section for detail.
 
 ---
 
@@ -153,16 +157,39 @@
 
 ### Phase 5+ — Analytics & Reporting
 
-| Spec Area                                       | Spec Status     | Implementation | Blocker                                         |
-| ----------------------------------------------- | --------------- | -------------- | ----------------------------------------------- |
-| Sales reports (by period, category, item)       | Defined in spec | ❌ Not started | No service, no controller, no schema extensions |
-| Labor / shift reports                           | Defined in spec | ❌ Not started | —                                               |
-| Inventory valuation / COGS                      | Defined in spec | ❌ Not started | Requires cost layer (average cost tracked)      |
-| KDS performance (ticket times, SLA breach rate) | Defined in spec | ❌ Not started | Data exists in `productionTickets`/`items`      |
-| Cash reconciliation variance reports            | Defined in spec | ❌ Not started | Data exists in `cashSessions`/`movements`       |
-| Multi-tenant analytics isolation                | Defined in spec | ❌ Not started | —                                               |
+> **Updated 2026-09-05.** The rest of this document still reflects the
+> 2026-08-19 audit; only this section has been re-verified against the code.
+> The original "zero implementation" verdict below was already stale when
+> written against `f14790d` and is now substantially wrong.
 
-**Verdict:** **Major gap.** Specs exist but zero implementation. This is the only phase not started.
+| Spec Area                                       | Spec Status     | Implementation      | Notes                                                                                    |
+| ----------------------------------------------- | --------------- | ------------------- | ---------------------------------------------------------------------------------------- |
+| Sales reports (by period, category, item)       | Defined in spec | ✅ Shipped          | `analytics` module: daily / by-item / by-employee + CSV export + admin-web UI (`f14790d`) |
+| KDS performance (ticket times, SLA breach rate) | Defined in spec | ✅ Shipped          | Item-level ready-latency + SLA breach rate per station (`f014896`)                        |
+| Cash reconciliation variance reports            | Defined in spec | ✅ Shipped          | Session variance list + daily variance trend (`f014896`)                                  |
+| Multi-tenant analytics isolation                | Defined in spec | ✅ Shipped          | `TenancyGuard` + tenant-scoped predicates on every analytics query                        |
+| Inventory valuation / COGS                      | Defined in spec | ❌ Not started      | Needs a cost-mapping decision first: `inventory_levels.averageCostMinor` is keyed by (warehouse, inventoryProduct), not by the sold catalog product — deliberately deferred |
+| Labor / shift reports                           | Defined in spec | ❌ Not started      | No schema exists at all (no shift/timeclock tables) — a new operational feature, not just a report |
+
+**Verdict:** **Mostly delivered.** Four of six spec areas ship, with unit tests
+plus a Postgres-only integration tier (`test:analytics:postgres`, CI-only).
+The two remaining areas are both blocked on genuine design decisions rather
+than on reporting work: COGS needs a product→cost mapping that does not
+currently exist, and labor reporting needs a shift/timeclock schema that does
+not exist either.
+
+Known limitations of what shipped, recorded deliberately:
+
+- SLA breach rate is evaluated against **current** station settings; there is
+  no persisted policy snapshot, so re-running after a threshold change
+  reclassifies already-completed items.
+- Cash "closed by" is best-effort: it resolves to the most recent
+  `close_count` movement, because `cash_movements` has no uniqueness
+  constraint on `(cashSessionId, type)`.
+- `payment.service.ts`'s `closeCashSession()` is not transactional (separate
+  status-check / movement-insert / session-update steps). The analytics read
+  path defends against the consequences; the write path itself is untouched
+  and remains open Payments-module debt.
 
 ---
 
@@ -219,7 +246,7 @@
 | ID     | Risk                                                | Impact                                                         | Mitigation                                                  |
 | ------ | --------------------------------------------------- | -------------------------------------------------------------- | ----------------------------------------------------------- |
 | **R1** | No integration/e2e tests                            | High — tenant isolation, RLS, transactions untested end-to-end | Add testcontainers-based e2e suite (priority)               |
-| **R2** | Phase 5+ Analytics not started                      | Medium — reporting is a core POS requirement                   | Scope MVP: sales + inventory valuation first                |
+| **R2** | ~~Phase 5+ Analytics not started~~ — mostly resolved | Low — sales, KDS performance and cash reconciliation all ship | Remaining: inventory valuation/COGS (needs a product→cost mapping decision) and labor/shift reports (needs a shift schema) |
 | **R3** | Notification channel providers (email/push/webhook) | Medium — in-app only works for now                             | Implement at least email + webhook for Phase 5 completeness |
 | **R4** | Order status transition tests missing               | Medium — complex flow (sent→preparing→ready→closed)            | Add state machine tests in `orders.service.spec.ts`         |
 | **R5** | Modifier/ variant pricing tests missing             | Low — edge cases in discount + modifier stacking               | Add matrix tests                                            |
