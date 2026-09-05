@@ -2,7 +2,15 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { renderHook, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
-import { useDailySalesReport, buildAnalyticsQuery, buildAnalyticsExportUrl } from '../useApi';
+import {
+  useDailySalesReport,
+  useCashSessionsReport,
+  useKdsPerformanceReport,
+  useAnalyticsEmployees,
+  useAnalyticsKdsStations,
+  buildAnalyticsQuery,
+  buildAnalyticsExportUrl,
+} from '../useApi';
 import { apiClient } from '@/api/client';
 
 vi.mock('@/api/client', () => ({
@@ -99,5 +107,109 @@ describe('useDailySalesReport', () => {
       }
     );
     expect(apiClient.get).not.toHaveBeenCalled();
+  });
+});
+
+describe('useCashSessionsReport', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('uključuje employeeId u query string kada je prosleđen', async () => {
+    const envelope = { locationId: 'loc-1', from: '2026-08-01', to: '2026-08-07', rows: [] };
+    (apiClient.get as ReturnType<typeof vi.fn>).mockResolvedValue(envelope);
+
+    const { result } = renderHook(
+      () =>
+        useCashSessionsReport('tenant-1', {
+          locationId: 'loc-1',
+          from: '2026-08-01',
+          to: '2026-08-07',
+          employeeId: 'emp-1',
+        }),
+      { wrapper }
+    );
+
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(apiClient.get).toHaveBeenCalledWith(
+      '/analytics/cash/sessions?locationId=loc-1&from=2026-08-01&to=2026-08-07&employeeId=emp-1'
+    );
+  });
+
+  it('ne šalje zahtev dok to nedostaje (obavezan opseg za ovaj izveštaj)', () => {
+    renderHook(
+      () =>
+        useCashSessionsReport('tenant-1', { locationId: 'loc-1', from: '2026-08-01', to: '' }),
+      { wrapper }
+    );
+    expect(apiClient.get).not.toHaveBeenCalled();
+  });
+});
+
+describe('useKdsPerformanceReport', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('uključuje stationId u query string kada je prosleđen', async () => {
+    const envelope = { locationId: 'loc-1', from: '2026-08-01', to: '2026-08-07', rows: [] };
+    (apiClient.get as ReturnType<typeof vi.fn>).mockResolvedValue(envelope);
+
+    const { result } = renderHook(
+      () =>
+        useKdsPerformanceReport('tenant-1', {
+          locationId: 'loc-1',
+          from: '2026-08-01',
+          to: '2026-08-07',
+          stationId: 'st-1',
+        }),
+      { wrapper }
+    );
+
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(apiClient.get).toHaveBeenCalledWith(
+      '/analytics/kds/performance?locationId=loc-1&from=2026-08-01&to=2026-08-07&stationId=st-1'
+    );
+  });
+});
+
+describe('useAnalyticsEmployees / useAnalyticsKdsStations (filter-option endpoints)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('poziva /analytics/filters/employees bez lokacijskog filtera', async () => {
+    (apiClient.get as ReturnType<typeof vi.fn>).mockResolvedValue([
+      { id: 'e1', name: 'Ana', isActive: true },
+    ]);
+    const { result } = renderHook(() => useAnalyticsEmployees('tenant-1'), { wrapper });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(apiClient.get).toHaveBeenCalledWith('/analytics/filters/employees');
+  });
+
+  it('poziva /analytics/filters/kds-stations sa locationId query paramom', async () => {
+    (apiClient.get as ReturnType<typeof vi.fn>).mockResolvedValue([{ id: 's1', name: 'Roštilj' }]);
+    const { result } = renderHook(() => useAnalyticsKdsStations('tenant-1', 'loc-1'), { wrapper });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(apiClient.get).toHaveBeenCalledWith('/analytics/filters/kds-stations?locationId=loc-1');
+  });
+
+  it('ne šalje zahtev za stanice dok locationId nedostaje', () => {
+    renderHook(() => useAnalyticsKdsStations('tenant-1', ''), { wrapper });
+    expect(apiClient.get).not.toHaveBeenCalled();
+  });
+});
+
+describe('buildAnalyticsExportUrl — nova cash/KDS izvoz polja', () => {
+  it('uključuje employeeId/stationId u export URL kada su prosleđeni', () => {
+    const url = buildAnalyticsExportUrl('http://localhost:3000/api/v1', 'cash-sessions', {
+      locationId: 'loc-1',
+      from: '2026-08-01',
+      to: '2026-08-07',
+      employeeId: 'emp-1',
+    });
+    expect(url).toBe(
+      'http://localhost:3000/api/v1/analytics/export/csv?report=cash-sessions&locationId=loc-1&from=2026-08-01&to=2026-08-07&employeeId=emp-1'
+    );
   });
 });

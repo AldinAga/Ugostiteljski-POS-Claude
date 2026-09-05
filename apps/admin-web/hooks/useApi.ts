@@ -36,6 +36,13 @@ import type {
   DailySalesReportRow,
   ItemSalesReportRow,
   EmployeeSalesReportRow,
+  CashKdsAnalyticsReportParams,
+  CashSessionVarianceRow,
+  CashVarianceTrendRow,
+  KdsTicketPerformanceRow,
+  KdsSlaBreachRow,
+  AnalyticsEmployeeOption,
+  AnalyticsKdsStationOption,
   Location,
   CreateLocationDto,
   UpdateLocationDto,
@@ -828,15 +835,138 @@ export function useEmployeeSalesReport(
   );
 }
 
+function buildCashKdsAnalyticsQuery(params: Partial<CashKdsAnalyticsReportParams>): string {
+  const searchParams = new URLSearchParams(buildAnalyticsQuery(params));
+  if (params.employeeId) searchParams.append('employeeId', params.employeeId);
+  if (params.stationId) searchParams.append('stationId', params.stationId);
+  return searchParams.toString();
+}
+
 export function buildAnalyticsExportUrl(
   baseUrl: string,
   report: AnalyticsReportType,
-  params?: AnalyticsReportParams
+  params?: CashKdsAnalyticsReportParams
 ): string {
   const searchParams = new URLSearchParams();
   searchParams.append('report', report);
   if (params?.locationId) searchParams.append('locationId', params.locationId);
   if (params?.from) searchParams.append('from', params.from);
   if (params?.to) searchParams.append('to', params.to);
+  if (params?.employeeId) searchParams.append('employeeId', params.employeeId);
+  if (params?.stationId) searchParams.append('stationId', params.stationId);
   return `${baseUrl}/analytics/export/csv?${searchParams.toString()}`;
+}
+
+// ---------------------------------------------------------------------------
+// Cash rekonsilijacija / KDS performanse (nadovezuje se na Analytics modul)
+// ---------------------------------------------------------------------------
+
+export function useCashSessionsReport(
+  tenantId: string,
+  params: CashKdsAnalyticsReportParams,
+  options?: { enabled?: boolean }
+) {
+  const qs = buildCashKdsAnalyticsQuery(params);
+  return useApiQuery<AnalyticsReportEnvelope<CashSessionVarianceRow>>(
+    ['analytics', 'cash-sessions', tenantId, JSON.stringify(params)],
+    `/analytics/cash/sessions?${qs}`,
+    {
+      enabled:
+        (options?.enabled ?? true) &&
+        Boolean(tenantId) &&
+        Boolean(params.locationId) &&
+        Boolean(params.from) &&
+        Boolean(params.to),
+    }
+  );
+}
+
+export function useCashTrendReport(
+  tenantId: string,
+  params: CashKdsAnalyticsReportParams,
+  options?: { enabled?: boolean }
+) {
+  const qs = buildCashKdsAnalyticsQuery(params);
+  return useApiQuery<AnalyticsReportEnvelope<CashVarianceTrendRow>>(
+    ['analytics', 'cash-trend', tenantId, JSON.stringify(params)],
+    `/analytics/cash/trend?${qs}`,
+    {
+      enabled:
+        (options?.enabled ?? true) &&
+        Boolean(tenantId) &&
+        Boolean(params.locationId) &&
+        Boolean(params.from) &&
+        Boolean(params.to),
+    }
+  );
+}
+
+export function useKdsPerformanceReport(
+  tenantId: string,
+  params: CashKdsAnalyticsReportParams,
+  options?: { enabled?: boolean }
+) {
+  const qs = buildCashKdsAnalyticsQuery(params);
+  return useApiQuery<AnalyticsReportEnvelope<KdsTicketPerformanceRow>>(
+    ['analytics', 'kds-performance', tenantId, JSON.stringify(params)],
+    `/analytics/kds/performance?${qs}`,
+    {
+      enabled:
+        (options?.enabled ?? true) &&
+        Boolean(tenantId) &&
+        Boolean(params.locationId) &&
+        Boolean(params.from) &&
+        Boolean(params.to),
+    }
+  );
+}
+
+export function useKdsSlaBreachReport(
+  tenantId: string,
+  params: CashKdsAnalyticsReportParams,
+  options?: { enabled?: boolean }
+) {
+  const qs = buildCashKdsAnalyticsQuery(params);
+  return useApiQuery<AnalyticsReportEnvelope<KdsSlaBreachRow>>(
+    ['analytics', 'kds-sla-breach', tenantId, JSON.stringify(params)],
+    `/analytics/kds/sla-breach?${qs}`,
+    {
+      enabled:
+        (options?.enabled ?? true) &&
+        Boolean(tenantId) &&
+        Boolean(params.locationId) &&
+        Boolean(params.from) &&
+        Boolean(params.to),
+    }
+  );
+}
+
+/**
+ * `/analytics/filters/employees` — svi zaposleni tenanta (aktivni i
+ * neaktivni, sa `isActive`), gated samo sa `analytics.reports.view` (za
+ * razliku od `/employees` koji traži `tenancy.users.manage`).
+ */
+export function useAnalyticsEmployees(tenantId: string, options?: { enabled?: boolean }) {
+  return useApiQuery<AnalyticsEmployeeOption[]>(
+    ['analytics', 'filters', 'employees', tenantId],
+    '/analytics/filters/employees',
+    { enabled: (options?.enabled ?? true) && Boolean(tenantId) }
+  );
+}
+
+/**
+ * `/analytics/filters/kds-stations` — stanice lokacije, gated samo sa
+ * `analytics.reports.view` (za razliku od `/kds/stations` koji traži
+ * production modul).
+ */
+export function useAnalyticsKdsStations(
+  tenantId: string,
+  locationId: string,
+  options?: { enabled?: boolean }
+) {
+  return useApiQuery<AnalyticsKdsStationOption[]>(
+    ['analytics', 'filters', 'kds-stations', tenantId, locationId],
+    `/analytics/filters/kds-stations?${new URLSearchParams({ locationId }).toString()}`,
+    { enabled: (options?.enabled ?? true) && Boolean(tenantId) && Boolean(locationId) }
+  );
 }

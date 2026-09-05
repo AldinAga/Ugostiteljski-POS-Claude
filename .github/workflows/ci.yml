@@ -569,6 +569,20 @@ jobs:
       - name: Run integration / e2e tests
         run: pnpm test:e2e
 
+      # `pnpm test:e2e` above does NOT touch this job's real Postgres service —
+      # every *.e2e-spec.ts suite fakes its own DB providers with in-memory
+      # stores (see apps/cloud-api/test/setup-e2e.ts). The cash/KDS analytics
+      # reports rely on Postgres-only SQL (LATERAL joins, AT TIME ZONE,
+      # percentile_cont, FILTER) that no mock can verify — this migrates the
+      # service's real Postgres and runs a dedicated tier against it.
+      # DATABASE_URL is already set at this job's env: level (above), reused
+      # here without redeclaring it.
+      - name: Migrate database for analytics Postgres tests
+        run: pnpm --filter @ugostiteljski-pos/cloud-api db:migrate
+
+      - name: Run analytics cash/KDS Postgres tests
+        run: pnpm --filter @ugostiteljski-pos/cloud-api test:analytics:postgres
+
   #############################################################################
   # browser - pos-web Playwright suite (real Chromium, real Vite dev server)
   #

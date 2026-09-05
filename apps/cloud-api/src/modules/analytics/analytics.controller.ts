@@ -4,7 +4,13 @@ import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { RequirePermission } from '../../common/guards/permissions.decorator';
 import { RequireModule } from '../../common/guards/module.decorator';
 import { AnalyticsService } from './analytics.service';
-import { AnalyticsExportDto, AnalyticsRangeDto } from './analytics.dto';
+import {
+  AnalyticsExportDto,
+  AnalyticsKdsStationOptionsDto,
+  AnalyticsRangeDto,
+  CashAnalyticsRangeDto,
+  KdsAnalyticsRangeDto,
+} from './analytics.dto';
 
 @ApiTags('analitika')
 @Controller('analytics')
@@ -64,12 +70,94 @@ export class AnalyticsController {
     };
   }
 
+  @Get('cash/sessions')
+  @RequirePermission('analytics.reports.view')
+  @ApiOperation({ summary: 'Gotovinske sesije sa varijansom, filtrirane po periodu/zaposlenom' })
+  @ApiResponse({ status: 200, description: 'Lista gotovinskih sesija' })
+  async cashSessions(@Query() query: CashAnalyticsRangeDto, @Req() request: any) {
+    const filters = {
+      locationId: query.locationId,
+      tenantId: request?.tenantId,
+      from: query.from,
+      to: query.to,
+      employeeId: query.employeeId,
+    };
+    const rows = await this.analyticsService.cashSessionVariance(filters);
+    return { locationId: filters.locationId, from: filters.from, to: filters.to, rows };
+  }
+
+  @Get('cash/trend')
+  @RequirePermission('analytics.reports.view')
+  @ApiOperation({ summary: 'Dnevni trend varijanse gotovinskih sesija' })
+  @ApiResponse({ status: 200, description: 'Trend varijanse po danu' })
+  async cashTrend(@Query() query: CashAnalyticsRangeDto, @Req() request: any) {
+    const filters = {
+      locationId: query.locationId,
+      tenantId: request?.tenantId,
+      from: query.from,
+      to: query.to,
+    };
+    const rows = await this.analyticsService.cashVarianceTrend(filters);
+    return { locationId: filters.locationId, from: filters.from, to: filters.to, rows };
+  }
+
+  @Get('kds/performance')
+  @RequirePermission('analytics.reports.view')
+  @ApiOperation({ summary: 'KDS performanse po stanici (item-level ready-latency metrike)' })
+  @ApiResponse({ status: 200, description: 'Performanse po stanici' })
+  async kdsPerformance(@Query() query: KdsAnalyticsRangeDto, @Req() request: any) {
+    const filters = {
+      locationId: query.locationId,
+      tenantId: request?.tenantId,
+      from: query.from,
+      to: query.to,
+      stationId: query.stationId,
+    };
+    const rows = await this.analyticsService.kdsTicketPerformance(filters);
+    return { locationId: filters.locationId, from: filters.from, to: filters.to, rows };
+  }
+
+  @Get('kds/sla-breach')
+  @RequirePermission('analytics.reports.view')
+  @ApiOperation({ summary: 'SLA breach rate po stanici, pod trenutnim podešavanjima stanice' })
+  @ApiResponse({ status: 200, description: 'SLA breach rate po stanici' })
+  async kdsSlaBreach(@Query() query: KdsAnalyticsRangeDto, @Req() request: any) {
+    const filters = {
+      locationId: query.locationId,
+      tenantId: request?.tenantId,
+      from: query.from,
+      to: query.to,
+      stationId: query.stationId,
+    };
+    const rows = await this.analyticsService.kdsSlaBreachRate(filters);
+    return { locationId: filters.locationId, from: filters.from, to: filters.to, rows };
+  }
+
+  @Get('filters/employees')
+  @RequirePermission('analytics.reports.view')
+  @ApiOperation({ summary: 'Lista zaposlenih tenanta za analytics filter (i neaktivni, sa isActive)' })
+  @ApiResponse({ status: 200, description: 'Lista zaposlenih' })
+  async filterEmployees(@Req() request: any) {
+    return this.analyticsService.getFilterEmployees(request?.tenantId);
+  }
+
+  @Get('filters/kds-stations')
+  @RequirePermission('analytics.reports.view')
+  @ApiOperation({ summary: 'Lista KDS stanica lokacije za analytics filter' })
+  @ApiResponse({ status: 200, description: 'Lista stanica' })
+  async filterKdsStations(@Query() query: AnalyticsKdsStationOptionsDto, @Req() request: any) {
+    return this.analyticsService.getFilterKdsStations(query.locationId, request?.tenantId);
+  }
+
   @Get('export/csv')
   @RequirePermission('analytics.reports.export')
-  @ApiOperation({ summary: 'Izvezi izveštaj (daily | by-item | by-employee) kao CSV' })
+  @ApiOperation({
+    summary:
+      'Izvezi izveštaj (daily | by-item | by-employee | cash-sessions | cash-trend | kds-performance | kds-sla-breach) kao CSV',
+  })
   @ApiResponse({ status: 200, description: 'CSV fajl' })
   async exportCsv(@Query() query: AnalyticsExportDto, @Req() request: any, @Res() res: Response) {
-    const filters = this.buildFilters(query, request);
+    const filters = this.buildExportFilters(query, request);
     const { filename, csv } = await this.analyticsService.toCsv(query.report, filters);
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
@@ -82,6 +170,24 @@ export class AnalyticsController {
       tenantId: request?.tenantId,
       from: query.from,
       to: query.to,
+    };
+  }
+
+  /**
+   * Za CSV export: `employeeId`/`stationId` moraju stići do servisa —
+   * prosto kopiranje samo `locationId`/`tenantId`/`from`/`to` (kao u
+   * `buildFilters`) bi ih tiho odbacilo, pa bi filtriran cash/KDS izvoz
+   * tiho izvezao NEfiltrirane podatke (DTO validacija propušta ova polja
+   * kroz whitelist, ali ih servis nikad ne bi video bez ovoga).
+   */
+  private buildExportFilters(query: AnalyticsExportDto, request: any) {
+    return {
+      locationId: query.locationId,
+      tenantId: request?.tenantId,
+      from: query.from,
+      to: query.to,
+      employeeId: query.employeeId,
+      stationId: query.stationId,
     };
   }
 }
