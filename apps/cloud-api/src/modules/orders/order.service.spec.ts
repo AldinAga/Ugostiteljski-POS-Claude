@@ -921,3 +921,228 @@ describe('OrderService', () => {
     });
   });
 });
+
+/**
+ * Order status state machine (audit risk R4).
+ *
+ * The matrix below is transcribed BY HAND from the business rules rather than
+ * imported from OrderService.ALLOWED_TRANSITIONS — reading the service's own
+ * table back would only assert that it equals itself. Transcribed, it is a
+ * change detector: editing the service's table without a matching, deliberate
+ * edit here fails the suite, which is what you want for the machine that
+ * decides whether an order can still be paid, cancelled or voided.
+ *
+ * The invariant tests that follow express the same rules a second way (no
+ * going backwards, terminal states are terminal, everything live can be
+ * abandoned), so a wrong edit has to survive two differently-shaped checks.
+ */
+const ALL_STATUSES = [
+  'draft',
+  'open',
+  'sent',
+  'in_progress',
+  'ready',
+  'served',
+  'closed',
+  'voided',
+  'cancelled',
+] as const;
+
+type OrderStatus = (typeof ALL_STATUSES)[number];
+
+const EXPECTED_ALLOWED: Record<OrderStatus, OrderStatus[]> = {
+  draft: ['open', 'sent', 'cancelled', 'voided'],
+  open: ['sent', 'cancelled', 'voided'],
+  sent: ['in_progress', 'ready', 'served', 'closed', 'cancelled', 'voided'],
+  in_progress: ['ready', 'served', 'closed', 'cancelled', 'voided'],
+  ready: ['served', 'closed', 'cancelled', 'voided'],
+  served: ['closed', 'cancelled', 'voided'],
+  // A closed order is settled: the only way out is voiding it.
+  closed: ['voided'],
+  voided: [],
+  cancelled: [],
+};
+
+/** Forward progress order of the "live" lifecycle, used by the invariants. */
+const LIFECYCLE: OrderStatus[] = [
+  'draft',
+  'open',
+  'sent',
+  'in_progress',
+  'ready',
+  'served',
+  'closed',
+];
+const TERMINAL: OrderStatus[] = ['voided', 'cancelled'];
+
+describe('OrderService.changeStatus — full transition matrix', () => {
+  function serviceAt(status: OrderStatus) {
+    const tx = makeTx();
+    tx.orderRow.status = status;
+    const db = makeDb(tx);
+    return { service: new OrderService(db), tx };
+  }
+
+  const cases: Array<[OrderStatus, OrderStatus, boolean]> = [];
+  for (const from of ALL_STATUSES) {
+    for (const to of ALL_STATUSES) {
+      if (from === to) continue;
+      cases.push([from, to, EXPECTED_ALLOWED[from].includes(to)]);
+    }
+  }
+
+  it.each(cases.filter(([, , allowed]) => allowed))(
+    'allows %s → %s',
+    async (from, to) => {
+      const { service, tx } = serviceAt(from);
+
+      const result = await service.changeStatus('order-1', to);
+
+      expect(result).toBeDefined();
+      // The write and the audit trail must both happen, not just one.
+      expect(tx.update).toHaveBeenCalledWith(schema.orders);
+      expect(tx.insert).toHaveBeenCalledWith(schema.orderStatusHistory);
+    }
+  );
+
+  it.each(cases.filter(([, , allowed]) => !allowed))(
+    'rejects %s → %s',
+    async (from, to) => {
+      const { service, tx } = serviceAt(from);
+
+      await expect(service.changeStatus('order-1', to)).rejects.toBeInstanceOf(
+        BadRequestException
+      );
+      // A refused transition must leave no trace at all.
+      expect(tx.update).not.toHaveBeenCalled();
+      expect(tx.insert).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each(ALL_STATUSES)('treats %s → itself as a no-op rather than an error', async (status) => {
+    const { service, tx } = serviceAt(status);
+
+    const result = await service.changeStatus('order-1', status);
+
+    expect(result.status).toBe(status);
+    expect(tx.update).not.toHaveBeenCalled();
+    expect(tx.insert).not.toHaveBeenCalled();
+  });
+});
+
+describe('OrderService.changeStatus — state machine invariants', () => {
+  function serviceAt(status: OrderStatus) {
+    const tx = makeTx();
+    tx.orderRow.status = status;
+    const db = makeDb(tx);
+    return { service: new OrderService(db), tx };
+  }
+
+  it.each(TERMINAL)('%s is terminal: nothing at all may follow it', async (terminal) => {
+    for (const to of ALL_STATUSES) {
+      if (to === terminal) continue;
+      const { service } = serviceAt(terminal);
+      await expect(service.changeStatus('order-1', to)).rejects.toBeInstanceOf(
+        BadRequestException
+      );
+    }
+  });
+
+  it('never allows moving backwards through the lifecycle', async () => {
+    for (let i = 0; i < LIFECYCLE.length; i++) {
+      for (let j = 0; j < i; j++) {
+        const from = LIFECYCLE[i];
+        const to = LIFECYCLE[j];
+        const { service } = serviceAt(from);
+        await expect(service.changeStatus('order-1', to)).rejects.toBeInstanceOf(
+          BadRequestException
+        );
+      }
+    }
+  });
+
+  it.each(LIFECYCLE.filter((s) => s !== 'closed'))(
+    'lets a live order in %s still be cancelled or voided',
+    async (from) => {
+      for (const abandon of TERMINAL) {
+        const { service } = serviceAt(from);
+        await expect(service.changeStatus('order-1', abandon)).resolves.toBeDefined();
+      }
+    }
+  );
+
+  it('does not let a settled (closed) order be cancelled — only voided', async () => {
+    const cancelAttempt = serviceAt('closed');
+    await expect(cancelAttempt.service.changeStatus('order-1', 'cancelled')).rejects.toBeInstanceOf(
+      BadRequestException
+    );
+
+    const voidAttempt = serviceAt('closed');
+    await expect(voidAttempt.service.changeStatus('order-1', 'voided')).resolves.toBeDefined();
+  });
+});
+
+describe('OrderService.changeStatus — side effects', () => {
+  function serviceAt(status: OrderStatus, orderOverrides: Row = {}) {
+    const tx = makeTx();
+    tx.orderRow.status = status;
+    Object.assign(tx.orderRow, orderOverrides);
+    const db = makeDb(tx);
+    return { service: new OrderService(db), tx };
+  }
+
+  /** Fields passed to `.set()` for a given table across all update calls. */
+  function setPayloads(tx: any, table: any): Record<string, unknown>[] {
+    return tx.update.mock.calls
+      .map((call: any[], index: number) => ({ table: call[0], index }))
+      .filter((entry: any) => entry.table === table)
+      .flatMap((entry: any) =>
+        tx.update.mock.results[entry.index].value.set.mock.calls.map((c: any[]) => c[0])
+      );
+  }
+
+  it.each(['closed', 'voided', 'cancelled'] as OrderStatus[])(
+    'frees the table when the order ends as %s',
+    async (to) => {
+      const { service, tx } = serviceAt('sent');
+
+      await service.changeStatus('order-1', to);
+
+      expect(tx.update).toHaveBeenCalledWith(schema.tables);
+      expect(setPayloads(tx, schema.tables)).toEqual([
+        expect.objectContaining({ status: 'available' }),
+      ]);
+    }
+  );
+
+  it.each(['in_progress', 'ready', 'served'] as OrderStatus[])(
+    'keeps the table occupied while the order is merely progressing to %s',
+    async (to) => {
+      const { service, tx } = serviceAt('sent');
+
+      await service.changeStatus('order-1', to);
+
+      expect(tx.update).not.toHaveBeenCalledWith(schema.tables);
+    }
+  );
+
+  it('stamps closedAt only when the order actually closes', async () => {
+    const closing = serviceAt('served');
+    await closing.service.changeStatus('order-1', 'closed');
+    expect(setPayloads(closing.tx, schema.orders)[0]).toEqual(
+      expect.objectContaining({ status: 'closed', closedAt: expect.any(Date) })
+    );
+
+    const progressing = serviceAt('sent');
+    await progressing.service.changeStatus('order-1', 'ready');
+    expect(setPayloads(progressing.tx, schema.orders)[0]).not.toHaveProperty('closedAt');
+  });
+
+  it('does not try to free a table for an order that never had one', async () => {
+    const { service, tx } = serviceAt('sent', { tableId: null });
+
+    await service.changeStatus('order-1', 'closed');
+
+    expect(tx.update).not.toHaveBeenCalledWith(schema.tables);
+  });
+});
