@@ -54,13 +54,14 @@ work — see that phase's section for detail.
 | Menu categories CRUD                 | ✅ `MenuService` + controller               | —                                               |
 | Menu items (products) CRUD           | ✅ `MenuService`                            | —                                               |
 | Variants & modifiers                 | ✅ Schema supports, service methods exist   | ⚠️ Modifier validation tests missing            |
-| Orders (create, update, status flow) | ✅ `OrdersService` + controller             | ⚠️ Complex status transitions need more tests   |
+| Orders (create, update, status flow) | ✅ `OrdersService` + controller             | ✅ Full transition matrix + invariants covered  |
 | Tables & Areas                       | ✅ CRUD in `TablesService` / `AreasService` | —                                               |
 | Order items (line items)             | ✅ Full CRUD, allocations                   | —                                               |
 | Courses & display order              | ✅ Schema + service                         | —                                               |
 | **Test Coverage**                    | Unit tests for services exist               | ❌ No controller tests, no e2e order flow tests |
 
-**Verdict:** Feature-complete. Test gaps in order status transitions and modifier edge cases.
+**Verdict:** Feature-complete. Order status transitions are now exhaustively
+covered (see R4); modifier/variant pricing edge cases remain untested (R5).
 
 ---
 
@@ -232,7 +233,7 @@ Known limitations of what shipped, recorded deliberately:
 | `inventory`      | ✅ Excellent (650+ lines)  | ❌                | ❌        | Covers all movements, thresholds, edge cases |
 | `kds`            | ✅ Excellent (1000+ lines) | ❌                | ❌        | Covers SLA, bump/recall, expo, notifications |
 | `payments`       | ✅ Good                    | ❌                | ❌        | Need to verify cash reconciliation tests     |
-| `orders`         | ⚠️ Partial                 | ❌                | ❌        | Status transitions need more coverage        |
+| `orders`         | ✅ Good                    | ❌                | ❌        | Full status transition matrix + invariants covered (`ba7239f`) |
 | `menu`           | ⚠️ Partial                 | ❌                | ❌        | Modifier validation missing                  |
 | `notifications`  | ✅ Good                    | ❌                | ❌        | Channel tests needed                         |
 | `tables`/`areas` | ❌                         | ❌                | ❌        | No tests found                               |
@@ -248,7 +249,7 @@ Known limitations of what shipped, recorded deliberately:
 | **R1** | No integration/e2e tests                            | High — tenant isolation, RLS, transactions untested end-to-end | Add testcontainers-based e2e suite (priority)               |
 | **R2** | ~~Phase 5+ Analytics not started~~ — mostly resolved | Low — sales, KDS performance and cash reconciliation all ship | Remaining: inventory valuation/COGS (needs a product→cost mapping decision) and labor/shift reports (needs a shift schema) |
 | **R3** | Notification channel providers (email/push/webhook) | Medium — in-app only works for now                             | Implement at least email + webhook for Phase 5 completeness |
-| **R4** | Order status transition tests missing               | Medium — complex flow (sent→preparing→ready→closed)            | Add state machine tests in `orders.service.spec.ts`         |
+| **R4** | ~~Order status transition tests missing~~ — resolved | Closed — every from/to pair, terminal-state and no-going-backwards invariants, and the table-release/closedAt side effects are asserted | Done in `ba7239f`; expectations are transcribed by hand so an edit to the service's table fails the suite |
 | **R5** | Modifier/ variant pricing tests missing             | Low — edge cases in discount + modifier stacking               | Add matrix tests                                            |
 
 ---
@@ -258,8 +259,8 @@ Known limitations of what shipped, recorded deliberately:
 ### Immediate (Week 1-2)
 
 1. **Add testcontainers e2e suite** — Spin up Postgres, test tenant isolation, RLS, transactions
-2. **Complete Payment module test audit** — Verify reconciliation, cash variance, discount math
-3. **Add Order status transition tests** — Cover all valid/invalid transitions
+2. **Complete Payment module test audit** — ⚠️ Partly done: cash-session close atomicity, variance math and post-close staleness are covered (`fc59530`, `e108f44`); discount/modifier stacking math is still unaudited (see R5)
+3. ~~**Add Order status transition tests**~~ — ✅ Done (`ba7239f`)
 
 ### Short-term (Week 3-4)
 
