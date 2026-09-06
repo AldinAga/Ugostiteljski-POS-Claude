@@ -39,6 +39,10 @@ import { RequireModule } from './module.decorator';
 import { ModuleGuard } from './module.guard';
 import { AuthTokenService } from '../../modules/auth/auth-token.service';
 import { MetricsService } from '../../modules/metrics/metrics.service';
+// JwtAuthGuard/CentralAuthGuard gained this dependency in the httpOnly-cookie
+// auth migration; this module builds its provider list by hand.
+import { ConfigService } from '@nestjs/config';
+import { SessionCookieService } from '../auth/session-cookie.service';
 
 /**
  * Stand-in for SubscriptionSnapshotGuard: attaches a fixed
@@ -153,6 +157,10 @@ describe('Module-entitlement enforcement — ModuleGuard (e2e proof)', () => {
     const moduleRef = await Test.createTestingModule({
       controllers: [ModuleGateTestController],
       providers: [
+        {
+          provide: SessionCookieService,
+          useValue: new SessionCookieService(new ConfigService()),
+        },
         Reflector,
         {
           provide: JwtService,

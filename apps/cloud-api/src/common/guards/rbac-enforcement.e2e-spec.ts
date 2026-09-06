@@ -28,6 +28,10 @@ import { AuthTokenService } from '../../modules/auth/auth-token.service';
 import { MetricsService } from '../../modules/metrics/metrics.service';
 import { PermissionGuard } from './permission.guard';
 import { RbacService } from '../../modules/auth/rbac.service';
+// JwtAuthGuard/CentralAuthGuard gained this dependency in the httpOnly-cookie
+// auth migration; this module builds its provider list by hand.
+import { ConfigService } from '@nestjs/config';
+import { SessionCookieService } from '../auth/session-cookie.service';
 
 @Controller('rbac-test')
 class RbacTestController {
@@ -85,6 +89,10 @@ describe('RBAC enforcement — JwtAuthGuard + PermissionGuard (e2e proof)', () =
     const moduleRef = await Test.createTestingModule({
       controllers: [RbacTestController],
       providers: [
+        {
+          provide: SessionCookieService,
+          useValue: new SessionCookieService(new ConfigService()),
+        },
         Reflector,
         {
           provide: JwtService,

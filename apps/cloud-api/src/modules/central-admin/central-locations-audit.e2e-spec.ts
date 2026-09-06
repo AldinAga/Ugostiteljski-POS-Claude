@@ -18,6 +18,10 @@ import { CentralLocationController } from './central-location.controller';
 import { CentralLocationService } from './central-location.service';
 import { CentralAuditController } from './central-audit.controller';
 import { CentralAuditService } from './central-audit.service';
+// JwtAuthGuard/CentralAuthGuard gained this dependency in the httpOnly-cookie
+// auth migration; this module builds its provider list by hand.
+import { ConfigService } from '@nestjs/config';
+import { SessionCookieService } from '../../common/auth/session-cookie.service';
 
 const VALID_TOKEN = 'valid-central-token';
 const CENTRAL_ADMIN_ID = '11111111-1111-4111-8111-111111111111';
@@ -87,6 +91,10 @@ async function bootstrap(db: any): Promise<INestApplication> {
   const moduleRef = await Test.createTestingModule({
     controllers: [CentralLocationController, CentralAuditController],
     providers: [
+      {
+        provide: SessionCookieService,
+        useValue: new SessionCookieService(new ConfigService()),
+      },
       CentralLocationService,
       CentralAuditService,
       CentralAuthGuard,

@@ -32,8 +32,12 @@ Run each app's suite from inside that app's directory:
 There is no Docker, Postgres or Redis here. So:
 
 - SQL migrations are **never** verified locally — they first run in CI.
-- `apps/cloud-api/test/postgres/` (`npm run test:analytics:postgres`) is CI-only
-  by design and skips cleanly when `DATABASE_URL` is unset.
+- `apps/cloud-api/test/postgres/` (`npm run test:postgres`) is CI-only by design
+  and skips cleanly when `DATABASE_URL` is unset. It is the ONLY tier that
+  touches a database. `npm run test:e2e` does not, despite the name: every
+  `*.e2e-spec.ts` either overrides the Drizzle providers with in-memory doubles
+  or never imports `DatabaseModule`. `test:analytics:postgres` still works as an
+  alias for the same tier.
 - Anything needing a live backend can't be exercised end to end.
 
 Say this plainly when it applies. Do not imply a migration or a Postgres-tier test

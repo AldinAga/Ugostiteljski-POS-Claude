@@ -24,6 +24,10 @@ import { AuthTokenService } from '../auth/auth-token.service';
 import { SubscriptionSnapshotGuard } from './subscription.guard';
 import { EntitlementService } from './entitlement.service';
 import { MetricsService } from '../metrics/metrics.service';
+// JwtAuthGuard/CentralAuthGuard gained this dependency in the httpOnly-cookie
+// auth migration; this module builds its provider list by hand.
+import { ConfigService } from '@nestjs/config';
+import { SessionCookieService } from '../../common/auth/session-cookie.service';
 
 @Controller()
 class HardLockTestController {
@@ -89,6 +93,10 @@ describe('SubscriptionSnapshotGuard — hard-lock (e2e proof)', () => {
     const moduleRef = await Test.createTestingModule({
       controllers: [HardLockTestController],
       providers: [
+        {
+          provide: SessionCookieService,
+          useValue: new SessionCookieService(new ConfigService()),
+        },
         Reflector,
         {
           provide: JwtService,

@@ -19,6 +19,10 @@ import { CentralAuthService } from '../central-auth/central-auth.service';
 import { MetricsService } from '../metrics/metrics.service';
 import { CentralCrashReportController } from './central-crash-report.controller';
 import { CentralCrashReportService } from './central-crash-report.service';
+// JwtAuthGuard/CentralAuthGuard gained this dependency in the httpOnly-cookie
+// auth migration; this module builds its provider list by hand.
+import { ConfigService } from '@nestjs/config';
+import { SessionCookieService } from '../../common/auth/session-cookie.service';
 
 const VALID_TOKEN = 'valid-central-token';
 const CENTRAL_ADMIN_ID = '11111111-1111-4111-8111-111111111111';
@@ -82,6 +86,10 @@ async function bootstrap(db: any): Promise<INestApplication> {
   const moduleRef = await Test.createTestingModule({
     controllers: [CentralCrashReportController],
     providers: [
+      {
+        provide: SessionCookieService,
+        useValue: new SessionCookieService(new ConfigService()),
+      },
       CentralCrashReportService,
       CentralAuthGuard,
       { provide: 'DRIZZLE_DB', useValue: db },

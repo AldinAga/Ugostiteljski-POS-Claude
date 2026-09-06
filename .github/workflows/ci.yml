@@ -505,7 +505,12 @@ jobs:
   # integration - end-to-end / integration tests against real services
   #############################################################################
   integration:
-    name: Integration / e2e tests
+    # Named for what it actually proves. It used to be "Integration / e2e
+    # tests", which — with Postgres and Redis visibly running as services beside
+    # it — read as "the database is covered". It was not: the service suite
+    # below replaces the database with in-memory doubles in every spec. Only the
+    # real-Postgres tier at the end of this job touches the services.
+    name: Service suite (in-memory DB) + real-Postgres tier
     runs-on: ubuntu-latest
     timeout-minutes: 40
     needs: [build]
@@ -564,9 +569,14 @@ jobs:
       # NOTE: pos-web's browser (Playwright) suite is deliberately NOT run here — it has its
       # own `browser` job below, and its own script name (`test:browser`, not `test:e2e`), so
       # that a browser-test failure is never mistaken for a service-level integration failure.
-      # `pnpm test:e2e` here covers the service-level suites (cloud-api) against real Postgres
-      # and Redis, which is exactly what this job's `services:` block exists for.
-      - name: Run integration / e2e tests
+      # CORRECTION: this suite does NOT run against the Postgres and Redis
+      # services. The comment here used to say it did — and the comment six
+      # lines below already said the opposite, correctly. Every *.e2e-spec.ts
+      # either overrides DRIZZLE_DB/DATABASE_CONNECTION with an in-memory double
+      # (13 of them) or never imports DatabaseModule at all (the other 8). What
+      # this suite proves is HTTP routing, guard wiring, DTO validation and
+      # service logic, which is worth proving — just not what its old name said.
+      - name: Run service suite (in-memory DB, no Postgres)
         run: pnpm test:e2e
 
       # `pnpm test:e2e` above does NOT touch this job's real Postgres service —
@@ -580,8 +590,13 @@ jobs:
       - name: Migrate database for analytics Postgres tests
         run: pnpm --filter @ugostiteljski-pos/cloud-api db:migrate
 
-      - name: Run analytics cash/KDS Postgres tests
-        run: pnpm --filter @ugostiteljski-pos/cloud-api test:analytics:postgres
+      # Runs every spec under test/postgres/, not only the analytics one — the
+      # tier's jest config matches the directory. tier-liveness.postgres.spec.ts
+      # runs first alphabetically by design: if DATABASE_URL ever stops reaching
+      # this step, the whole tier would SKIP and report success exactly like a
+      # tier that passed, so that spec fails loudly instead.
+      - name: Run real-Postgres tier
+        run: pnpm --filter @ugostiteljski-pos/cloud-api test:postgres
 
   #############################################################################
   # browser - pos-web Playwright suite (real Chromium, real Vite dev server)

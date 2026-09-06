@@ -39,6 +39,10 @@ import { NoopNotificationQueueProvider } from './providers/noop-queue.provider';
 import { DatabaseModule, DRIZZLE_DB, DATABASE_CONNECTION } from '../../database/database.module';
 import { ErrorFilter } from '../../common/filters/error.filter';
 import { createNotificationsTestStore } from './notifications.test-store';
+// JwtAuthGuard/CentralAuthGuard gained this dependency in the httpOnly-cookie
+// auth migration; this module builds its provider list by hand.
+import { ConfigService } from '@nestjs/config';
+import { SessionCookieService } from '../../common/auth/session-cookie.service';
 
 type Row = Record<string, any>;
 type HTTPRes = { status: number; body: any };
@@ -96,6 +100,10 @@ function httpCall(
 @Module({
   controllers: [NotificationsController],
   providers: [
+    {
+      provide: SessionCookieService,
+      useValue: new SessionCookieService(new ConfigService()),
+    },
     NotificationsService,
     NotificationRuleEngineService,
     NotificationDispatchService,

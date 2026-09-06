@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { CookieOptions, Request, Response } from 'express';
 import {
@@ -30,9 +30,24 @@ function parseCookies(header: string | undefined): Record<string, string> {
 export class SessionCookieService {
   private readonly proxyIdentity: ProxyIdentityService;
 
+  /**
+   * `@Optional()` is load-bearing, not decoration.
+   *
+   * The `proxyIdentity?:` parameter and the `??` fallback below read as
+   * optional to anyone looking at the signature — but Nest does not infer
+   * optionality from TypeScript. Without the decorator it treats the parameter
+   * as a required injection, refuses to construct this service in any module
+   * that does not also provide ProxyIdentityService, and the fallback is dead
+   * code in every Nest-built instance.
+   *
+   * That is not hypothetical: it is why eight e2e specs which build minimal
+   * testing modules failed with "Nest can't resolve dependencies of the
+   * SessionCookieService (ConfigService, ?)". Nothing caught it, because that
+   * tier only runs in a CI job that has never executed.
+   */
   constructor(
     private readonly configService: ConfigService,
-    proxyIdentity?: ProxyIdentityService
+    @Optional() proxyIdentity?: ProxyIdentityService
   ) {
     this.proxyIdentity = proxyIdentity ?? new ProxyIdentityService(configService);
   }

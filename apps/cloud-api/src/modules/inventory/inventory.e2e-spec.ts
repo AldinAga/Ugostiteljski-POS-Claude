@@ -32,6 +32,10 @@ import { DatabaseModule, DRIZZLE_DB, DATABASE_CONNECTION } from '../../database/
 import { ErrorFilter } from '../../common/filters/error.filter';
 import { TenancyGuard } from '../../common/guards/tenancy.guard';
 import { NotificationsService } from '../notifications/notifications.service';
+// JwtAuthGuard/CentralAuthGuard gained this dependency in the httpOnly-cookie
+// auth migration; this module builds its provider list by hand.
+import { ConfigService } from '@nestjs/config';
+import { SessionCookieService } from '../../common/auth/session-cookie.service';
 
 type Row = Record<string, any>;
 type HTTPRes = { status: number; body: any };
@@ -460,6 +464,10 @@ describe('Inventory — e2e tenant isolation (real app + in-memory database)', (
     const moduleRef = await Test.createTestingModule({
       imports: [DatabaseModule, InventoryModule],
       providers: [
+        {
+          provide: SessionCookieService,
+          useValue: new SessionCookieService(new ConfigService()),
+        },
         { provide: APP_FILTER, useClass: ErrorFilter },
         // The REAL guard — the whole point of this spec (see file header).
         { provide: APP_GUARD, useClass: TenancyGuard },

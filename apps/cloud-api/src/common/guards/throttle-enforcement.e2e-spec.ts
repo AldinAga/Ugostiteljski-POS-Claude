@@ -23,6 +23,10 @@ import { Test } from '@nestjs/testing';
 import { APP_GUARD } from '@nestjs/core';
 import { ThrottlerModule, ThrottlerGuard, Throttle } from '@nestjs/throttler';
 import * as http from 'http';
+// JwtAuthGuard/CentralAuthGuard gained this dependency in the httpOnly-cookie
+// auth migration; this module builds its provider list by hand.
+import { ConfigService } from '@nestjs/config';
+import { SessionCookieService } from '../auth/session-cookie.service';
 
 @Controller('throttle-test')
 class ThrottleTestController {
@@ -84,6 +88,10 @@ describe('Rate limiting enforcement — ThrottlerGuard (e2e proof)', () => {
       ],
       controllers: [ThrottleTestController],
       providers: [
+        {
+          provide: SessionCookieService,
+          useValue: new SessionCookieService(new ConfigService()),
+        },
         {
           provide: APP_GUARD,
           useClass: ThrottlerGuard,
