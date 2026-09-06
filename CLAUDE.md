@@ -87,6 +87,37 @@ These are not style preferences — breaking them has caused real defects here.
 - `testMatch` globs misbehave on Windows when `rootDir` is relative — prefer
   `testRegex`, as `jest-e2e.json` does.
 
+## What is automated in .claude/
+
+These enforce rules stated elsewhere in this file. They exist because the rules
+were being broken while written down, and because `ci.yml` has never run here
+(no git remote), so nothing downstream catches the mistakes either.
+
+**Hooks** (`.claude/hooks/`, registered in `.claude/settings.json`):
+
+- `block-drizzle-generate.mjs` — PreToolUse on Bash, refuses the forbidden
+  drizzle generate command in both its direct form and its npm-script alias.
+  Heredoc bodies are exempt, so writing docs about the rule is not blocked.
+  Its controls live in `block-drizzle-generate.cases.json`; run them with
+  `node .claude/hooks/run-cases.mjs .claude/hooks/block-drizzle-generate.mjs .claude/hooks/block-drizzle-generate.cases.json`
+  after any change to the pattern.
+- `check-migration-journal.mjs` — PostToolUse on Write/Edit under the
+  migrations directory. Checks that every `.sql` has a journal entry, every
+  entry has a `.sql`, `idx` is dense, and `when` strictly increases. Silent
+  when consistent. It found three broken `when` values on its first run.
+
+**Agents** (`.claude/agents/`): `tenant-isolation-reviewer`,
+`fake-success-auditor` (the two failure conventions above),
+`test-vacuity-auditor` (mutates the code a test claims to cover and proves the
+test fails).
+
+**Skills** (`.claude/skills/`): `/verify-suite` (the package-build ritual and
+per-app runners), `/create-migration` (house style plus the journal entry).
+
+Note this repo is often opened with its *parent* folder as the project root; in
+that layout these are registered in the parent's `.claude/settings.json`
+instead, pointing at `repo/.claude/hooks/`.
+
 ## Git
 
 Default branch is **`master`**. Commit messages: imperative subject, body

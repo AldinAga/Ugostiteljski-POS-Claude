@@ -1,0 +1,18 @@
+[
+  { "expect": "deny", "label": "npx <kit> generate", "command": "npx drizzle-kit generate" },
+  { "expect": "deny", "label": "pnpm --filter alias", "command": "pnpm --filter @pos/cloud-api db:generate" },
+  { "expect": "deny", "label": "npm run alias --prefix", "command": "npm run db:generate --prefix apps/cloud-api" },
+  { "expect": "deny", "label": "cd && kit generate --config", "command": "cd apps/cloud-api && npx drizzle-kit generate --config drizzle.config.ts" },
+  { "expect": "deny", "label": "generate:pg dialect form", "command": "npx drizzle-kit generate:pg" },
+  { "expect": "deny", "label": "yarn alias", "command": "yarn db:generate" },
+  { "expect": "allow", "label": "kit migrate", "command": "npx drizzle-kit migrate" },
+  { "expect": "allow", "label": "kit push", "command": "npx drizzle-kit push" },
+  { "expect": "allow", "label": "kit studio", "command": "npx drizzle-kit studio" },
+  { "expect": "allow", "label": "alias db:migrate", "command": "pnpm db:migrate" },
+  { "expect": "allow", "label": "git status", "command": "git status --short" },
+  { "expect": "allow", "label": "jest", "command": "npx jest" },
+  { "expect": "allow", "label": "heredoc documenting the rule (python)", "command": "python - <<PYEOF\ns = 'never run db:generate or drizzle-kit generate'\nPYEOF" },
+  { "expect": "allow", "label": "heredoc writing docs (cat)", "command": "cat > doc.md <<'EOF'\nNever run drizzle-kit generate in this repo.\nEOF" },
+  { "expect": "deny", "label": "real command BEFORE a heredoc", "command": "npx drizzle-kit generate && cat > x <<EOF\nhi\nEOF" },
+  { "expect": "deny", "label": "alias before a heredoc", "command": "pnpm db:generate; cat > y <<'EOF'\nz\nEOF" }
+]
