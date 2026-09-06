@@ -5,13 +5,51 @@
   --color-bg-tertiary: #252542;
   --color-text-primary: #ffffff;
   --color-text-secondary: #b0b0b0;
-  --color-text-muted: #666666;
-  --color-accent: #4a9eff;
-  --color-accent-hover: #3d8ae0;
-  --color-success: #4caf50;
-  --color-warning: #ff9800;
-  --color-danger: #f44336;
+  /*
+   * Was #666666: 2.97:1 on bg-secondary, below the 4.5:1 minimum for body
+   * text. On a tablet held at arm's length in a lit dining room this is the
+   * first thing that stops being readable. #8b8ba7 keeps the same "recedes
+   * into the background" role at 5.16:1.
+   */
+  --color-text-muted: #8b8ba7;
+
+  /*
+   * Two tiers per semantic colour, because one value cannot do both jobs.
+   *
+   * `--color-*` is the BRIGHT tier: legible as text or an icon ON a dark
+   * background (all >= 6.8:1 on bg-primary).
+   * `--color-*-fill` is the DEEP tier: used as a button background under
+   * white text (all >= 5.0:1).
+   *
+   * The old single value was the bright tier used for both, which put white
+   * on #4a9eff at 2.75:1 and white on #4caf50 at 2.78:1 — the primary and
+   * confirm buttons, i.e. the two the staff press all shift.
+   */
+  --color-accent: #60a5fa;
+  --color-accent-fill: #2563eb;
+  --color-accent-fill-hover: #1d4ed8;
+  --color-success: #4ade80;
+  --color-success-fill: #167c3c;
+  --color-success-fill-hover: #12662f;
+  --color-warning: #fbbf24;
+  --color-warning-fill: #f59e0b;
+  --color-warning-fill-hover: #d97706;
+  --color-danger: #f87171;
+  --color-danger-fill: #c62828;
+  --color-danger-fill-hover: #a92222;
+  /*
+   * Warning is the one fill light enough that white fails on it (2.16:1),
+   * so its text goes dark instead — 8.66:1. Every other fill takes white.
+   */
+  --color-on-warning: #12121c;
+
+  /*
+   * Decorative separators vs interactive control outlines. An input border
+   * is a UI component boundary and needs 3:1 against its own background;
+   * a divider between two panels does not, and looks heavy if forced to it.
+   */
   --color-border: #2a2a4a;
+  --color-border-strong: #7272a0;
 
   /* Spacing */
   --spacing-xs: 0.25rem;
@@ -38,16 +76,62 @@
 
   /* Touch targets - minimum 44px for touchscreen */
   --touch-target-min: 44px;
+
+  /*
+   * Motion.
+   *
+   * The built-in CSS easings are too weak to read as deliberate. These are
+   * the standard strong variants: ease-out for anything entering or
+   * responding to a press (starts fast, so the interface answers the finger
+   * immediately), ease-in-out for something moving across the screen.
+   * `ease-in` is deliberately absent — it delays the first frame, which is
+   * the frame the user is watching.
+   */
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+
+  /*
+   * Durations. A POS is pressed thousands of times a shift, so everything
+   * here sits at the fast end — press feedback must feel instant, and no
+   * interface animation is allowed past 250ms.
+   */
+  --duration-press: 120ms;
+  --duration-fast: 160ms;
+  --duration-modal: 220ms;
+
+  /* Elevation. Depth comes from shadow, not from yet another background. */
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.35);
+  --shadow-lg: 0 12px 32px rgba(0, 0, 0, 0.45);
+
+  /* Focus ring — one definition, so every control shows the same one. */
+  --focus-ring: 0 0 0 3px rgba(96, 165, 250, 0.55);
 }
 
 .light {
-  --color-bg-primary: #f5f5f5;
+  --color-bg-primary: #f5f5f7;
   --color-bg-secondary: #ffffff;
-  --color-bg-tertiary: #e8e8e8;
+  --color-bg-tertiary: #ececf1;
   --color-text-primary: #1a1a1a;
-  --color-text-secondary: #666666;
-  --color-text-muted: #999999;
-  --color-border: #d0d0d0;
+  --color-text-secondary: #5c5c68;
+  --color-text-muted: #74747f;
+  --color-border: #dcdce4;
+  --color-border-strong: #8e8ea0;
+
+  /*
+   * The bright tier exists to be legible on a DARK background, so on white
+   * it inverts: here the deep fill doubles as the text colour and the
+   * bright value would wash out. The fills themselves are unchanged — they
+   * already carry white text at >= 5:1, on either theme.
+   */
+  --color-accent: #1d4ed8;
+  --color-success: #166534;
+  --color-warning: #92400e;
+  --color-danger: #b91c1c;
+
+  --shadow-sm: 0 1px 2px rgba(16, 16, 32, 0.08);
+  --shadow-md: 0 4px 12px rgba(16, 16, 32, 0.1);
+  --shadow-lg: 0 12px 32px rgba(16, 16, 32, 0.14);
 }
 
 * {
@@ -124,22 +208,73 @@ body {
   font-family: inherit;
   font-weight: 600;
   cursor: pointer;
-  transition: all 0.15s ease;
+  /*
+   * Named properties, not `all`. `all` also transitions colour, box-shadow
+   * and — on a button whose padding changes with a modifier class — layout,
+   * which is what puts a press animation on the compositor's slow path.
+   * transform and background-color are the two that actually change here.
+   */
+  transition:
+    transform var(--duration-press) var(--ease-out),
+    background-color var(--duration-fast) ease,
+    box-shadow var(--duration-fast) ease;
   min-height: var(--touch-target-min);
   min-width: var(--touch-target-min);
 }
 
 .touch-button:active {
-  transform: scale(0.98);
+  transform: scale(0.97);
+}
+
+/*
+ * Hover is gated behind a real pointer. On a touchscreen a tap fires hover
+ * and then LEAVES it applied until the next tap elsewhere, so without this
+ * gate every button a waiter touches stays visibly "hovered" — the screen
+ * slowly fills with buttons that look half-pressed. This is the single most
+ * important rule on this file for a POS.
+ */
+@media (hover: hover) and (pointer: fine) {
+  .touch-button:hover:not(:disabled) {
+    background-color: var(--color-accent-fill-hover);
+  }
+
+  .touch-button--secondary:hover:not(:disabled) {
+    background-color: var(--color-border);
+  }
+
+  .touch-button--danger:hover:not(:disabled) {
+    background-color: var(--color-danger-fill-hover);
+  }
+
+  .touch-button--success:hover:not(:disabled) {
+    background-color: var(--color-success-fill-hover);
+  }
+}
+
+/*
+ * :focus-visible, not :focus — a mouse or finger press must not leave a ring
+ * behind, but keyboard and assistive navigation must always show one. The
+ * previous rules changed border-colour only, which is invisible on a filled
+ * button.
+ */
+.touch-button:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.touch-button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.touch-button:disabled:active {
+  transform: none;
 }
 
 .touch-button--primary {
-  background-color: var(--color-accent);
-  color: white;
-}
-
-.touch-button--primary:hover {
-  background-color: var(--color-accent-hover);
+  background-color: var(--color-accent-fill);
+  color: #ffffff;
+  box-shadow: var(--shadow-sm);
 }
 
 .touch-button--secondary {
@@ -148,13 +283,21 @@ body {
 }
 
 .touch-button--danger {
-  background-color: var(--color-danger);
-  color: white;
+  background-color: var(--color-danger-fill);
+  color: #ffffff;
+  box-shadow: var(--shadow-sm);
 }
 
 .touch-button--success {
-  background-color: var(--color-success);
-  color: white;
+  background-color: var(--color-success-fill);
+  color: #ffffff;
+  box-shadow: var(--shadow-sm);
+}
+
+.touch-button--warning {
+  background-color: var(--color-warning-fill);
+  color: var(--color-on-warning);
+  box-shadow: var(--shadow-sm);
 }
 
 .touch-button--sm {
@@ -187,16 +330,35 @@ body {
   align-items: center;
   justify-content: center;
   height: 100%;
-  background: linear-gradient(135deg, var(--color-bg-primary) 0%, var(--color-bg-secondary) 100%);
+  /*
+   * A flat diagonal gradient between two near-identical navies reads as a
+   * rendering artefact rather than as depth. A soft radial glow behind the
+   * card gives the screen a centre and makes the card look lit rather than
+   * pasted on — and it costs one paint, since nothing here animates.
+   */
+  background:
+    radial-gradient(120% 90% at 50% 0%, rgba(96, 165, 250, 0.1) 0%, transparent 60%),
+    linear-gradient(180deg, var(--color-bg-secondary) 0%, var(--color-bg-primary) 100%);
 }
 
 .login-card {
   background-color: var(--color-bg-secondary);
+  border: 1px solid var(--color-border);
   border-radius: var(--radius-xl);
   padding: var(--spacing-2xl);
   width: 100%;
   max-width: 400px;
   text-align: center;
+  /* Separates the card from a background it otherwise shares a value with. */
+  box-shadow: var(--shadow-lg);
+  animation: card-in var(--duration-modal) var(--ease-out);
+}
+
+@keyframes card-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.99);
+  }
 }
 
 .login-card h1 {
@@ -218,16 +380,23 @@ body {
 .login-input {
   padding: var(--spacing-md);
   font-size: var(--font-size-lg);
-  border: 2px solid var(--color-border);
+  /* An input outline is a control boundary: needs 3:1, which --color-border
+     (1.24:1) never met. It read as a filled box with no edge. */
+  border: 2px solid var(--color-border-strong);
   border-radius: var(--radius-md);
   background-color: var(--color-bg-tertiary);
   color: var(--color-text-primary);
   min-height: var(--touch-target-min);
+  transition:
+    border-color var(--duration-fast) ease,
+    box-shadow var(--duration-fast) ease;
 }
 
+.login-input:focus-visible,
 .login-input:focus {
   outline: none;
   border-color: var(--color-accent);
+  box-shadow: var(--focus-ring);
 }
 
 .login-button {
@@ -314,13 +483,28 @@ body {
 }
 
 .form-error {
-  background-color: rgba(244, 67, 54, 0.15);
+  background-color: rgba(248, 113, 113, 0.12);
   border: 1px solid var(--color-danger);
   color: var(--color-text-primary);
   padding: var(--spacing-sm) var(--spacing-md);
   border-radius: var(--radius-md);
   margin-bottom: var(--spacing-md);
   font-size: var(--font-size-sm);
+  /*
+   * Left-aligned, because an error is read as a sentence and centred prose
+   * over two or three lines forces the eye to re-find the start of each one.
+   * The card around it stays centred.
+   */
+  text-align: left;
+  line-height: 1.45;
+  animation: form-error-in var(--duration-fast) var(--ease-out);
+}
+
+@keyframes form-error-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
 }
 
 /* PIN login fields */
@@ -337,7 +521,7 @@ body {
   align-items: flex-start;
   gap: 2px;
   padding: var(--spacing-sm) var(--spacing-md);
-  border: 2px solid var(--color-border);
+  border: 2px solid var(--color-border-strong);
   border-radius: var(--radius-md);
   background-color: var(--color-bg-tertiary);
   color: var(--color-text-primary);
@@ -345,10 +529,34 @@ body {
   min-height: var(--touch-target-min);
   width: 100%;
   font-family: inherit;
+  transition:
+    border-color var(--duration-fast) ease,
+    box-shadow var(--duration-fast) ease;
 }
 
 .pin-field--active {
   border-color: var(--color-accent);
+  box-shadow: var(--focus-ring);
+}
+
+.pin-field:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+/*
+ * The digit that was just typed pops very slightly. This is the one piece of
+ * feedback that tells a cashier "the tap registered" without them looking up
+ * from the keypad — and it is scoped to the value, so the field itself does
+ * not move and shift the layout under their finger.
+ */
+.pin-field-value {
+  transition: transform var(--duration-press) var(--ease-out);
+}
+
+.pin-field--active .pin-field-value {
+  transform: scale(1.04);
+  transform-origin: left center;
 }
 
 .pin-field-label {
@@ -471,6 +679,53 @@ body {
   min-height: 96px;
   text-align: left;
   padding: var(--spacing-md);
+  border: 1px solid var(--color-border);
+  /*
+   * Tiles fade up on catalog load, staggered. This is the one place in the
+   * app where a decorative animation is defensible: switching category is
+   * occasional rather than constant, the grid is the largest visual change
+   * on screen, and the stagger makes a wall of identical rectangles read as
+   * a list arriving instead of a flash. Interaction is never blocked while
+   * it plays.
+   */
+  opacity: 0;
+  animation: tile-in var(--duration-modal) var(--ease-out) forwards;
+}
+
+@keyframes tile-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/*
+ * Stagger caps at the 12th tile. A cap is required, not a nicety: without
+ * one, tile 60 of a large menu would wait 60 x 25ms = 1.5s before appearing,
+ * and the stagger would have turned into a loading delay.
+ */
+.product-tile:nth-child(1) { animation-delay: 0ms; }
+.product-tile:nth-child(2) { animation-delay: 25ms; }
+.product-tile:nth-child(3) { animation-delay: 50ms; }
+.product-tile:nth-child(4) { animation-delay: 75ms; }
+.product-tile:nth-child(5) { animation-delay: 100ms; }
+.product-tile:nth-child(6) { animation-delay: 125ms; }
+.product-tile:nth-child(7) { animation-delay: 150ms; }
+.product-tile:nth-child(8) { animation-delay: 175ms; }
+.product-tile:nth-child(9) { animation-delay: 200ms; }
+.product-tile:nth-child(10) { animation-delay: 225ms; }
+.product-tile:nth-child(11) { animation-delay: 250ms; }
+.product-tile:nth-child(n + 12) { animation-delay: 275ms; }
+
+@media (hover: hover) and (pointer: fine) {
+  .product-tile:hover:not(:disabled) {
+    border-color: var(--color-border-strong);
+    box-shadow: var(--shadow-md);
+  }
 }
 
 .product-tile-name {
@@ -481,6 +736,8 @@ body {
 .product-tile-price {
   font-size: var(--font-size-sm);
   color: var(--color-text-secondary);
+  /* Prices are compared down a column, so the digits must not shift width. */
+  font-variant-numeric: tabular-nums;
 }
 
 /* Cart panel */
@@ -556,11 +813,22 @@ body {
 .modal-overlay {
   position: fixed;
   inset: 0;
-  background: rgba(0, 0, 0, 0.6);
+  background: rgba(6, 6, 14, 0.66);
   display: flex;
   align-items: center;
   justify-content: center;
   z-index: 50;
+  /* The backdrop fades; the card behind it should read as pushed back,
+     not as replaced. */
+  animation: overlay-in var(--duration-modal) var(--ease-out);
+  -webkit-backdrop-filter: blur(3px);
+  backdrop-filter: blur(3px);
+}
+
+@keyframes overlay-in {
+  from {
+    opacity: 0;
+  }
 }
 
 .modal-card {
@@ -569,6 +837,21 @@ body {
   padding: var(--spacing-xl);
   width: 100%;
   max-width: 420px;
+  box-shadow: var(--shadow-lg);
+  /*
+   * Enters from scale(0.96), never scale(0): nothing in the physical world
+   * appears out of nothing, and a card that grows from a point reads as a
+   * trick rather than as a card arriving. transform-origin stays centered —
+   * this is a modal, not a popover anchored to a trigger.
+   */
+  animation: modal-in var(--duration-modal) var(--ease-out);
+}
+
+@keyframes modal-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96) translateY(8px);
+  }
 }
 
 .modal-title {
@@ -687,5 +970,92 @@ body {
 
   .layout-sidebar {
     width: 280px;
+  }
+}
+
+/*
+ * Money alignment.
+ *
+ * Every figure a cashier reads down a column gets tabular figures, so the
+ * digits occupy identical widths and the decimal points line up. Without it
+ * a total flickering between 1.290,00 and 990,00 shifts sideways as it
+ * updates, which reads as the number being unstable.
+ */
+.cart-total,
+.cart-item-main,
+.payment-row,
+.quantity-display {
+  font-variant-numeric: tabular-nums;
+}
+
+/*
+ * Cart items arrive one at a time as products are tapped, so they get a
+ * transition-shaped entry rather than a staggered one — a list that is
+ * appended to during use, not rendered all at once.
+ */
+.cart-item {
+  animation: cart-item-in var(--duration-fast) var(--ease-out);
+}
+
+@keyframes cart-item-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+
+/*
+ * The running total is the number the cashier watches. A brief lift when it
+ * changes confirms the tap landed in the cart, which is otherwise only
+ * visible by re-reading the figure.
+ */
+.cart-total {
+  transition: transform var(--duration-press) var(--ease-out);
+}
+
+/* Toast: enters from the edge it lives on, so a future swipe-to-dismiss
+   moves it back the same way. Shadow separates it from whatever is under it. */
+.order-ready-toast {
+  box-shadow: var(--shadow-lg);
+  animation: order-ready-toast-in var(--duration-modal) var(--ease-out);
+}
+
+/*
+ * Reduced motion.
+ *
+ * Not "no motion": opacity and colour still carry meaning and stay. What
+ * goes is movement and scaling — the parts that cause discomfort — and the
+ * stagger, whose delays would otherwise leave tiles blank for a quarter of
+ * a second with nothing animating to explain why.
+ */
+@media (prefers-reduced-motion: reduce) {
+  .modal-card,
+  .order-ready-toast,
+  .cart-item {
+    animation-name: fade-in-only;
+  }
+
+  .product-tile {
+    animation: fade-in-only var(--duration-fast) ease forwards;
+    animation-delay: 0ms !important;
+  }
+
+  .touch-button:active,
+  .pin-field--active .pin-field-value {
+    transform: none;
+  }
+
+  .modal-overlay {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+
+@keyframes fade-in-only {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
   }
 }
