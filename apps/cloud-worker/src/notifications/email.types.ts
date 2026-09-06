@@ -22,10 +22,15 @@ export interface EmailMessage {
  * Outcome of a single send() call.
  *
  * There is no push-style ok/invalid_token/transient/permanent split here:
- * email delivery has no equivalent of a dead device token to revoke, and the
- * worker's retry policy (WORKER_MAX_ATTEMPTS/backoff) already governs
- * whether a `failed` job is retried, so the provider does not need to
- * classify the failure any further than "did it go out or not".
+ * email delivery has no equivalent of a dead device token to revoke. But a
+ * failure DOES still need to say whether trying again could possibly help —
+ * exactly the distinction NoopPushProvider/HttpPushProvider draw via
+ * 'permanent_failure' vs 'transient_failure'. Without it, every failure
+ * (including the noop provider's "not configured" failure, which is the
+ * DEFAULT when EMAIL_PROVIDER is unset) would burn the full retry budget
+ * before landing on `failed`, even though retrying an unconfigured provider
+ * or a rejected address can never succeed. `retryable` carries that signal;
+ * it is only meaningful when status === 'failed'.
  */
 export interface EmailDeliveryResult {
   status: 'sent' | 'failed';
@@ -33,6 +38,15 @@ export interface EmailDeliveryResult {
   providerMessageId?: string;
   /** Human-readable reason, present whenever status === 'failed'. */
   error?: string;
+  /**
+   * Only meaningful when status === 'failed'. `true` when another attempt
+   * might succeed (upstream 5xx, network error, timeout — mirrors push's
+   * 'transient_failure'); `false` when retrying cannot possibly help (bad
+   * address, rejected payload, no provider configured — mirrors push's
+   * 'permanent_failure'). The worker uses this to decide between a plain
+   * retryable throw and BullMQ's UnrecoverableError.
+   */
+  retryable?: boolean;
 }
 
 export interface EmailProvider {

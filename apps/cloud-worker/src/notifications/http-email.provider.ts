@@ -18,6 +18,15 @@ import type { EmailDeliveryResult, EmailMessage, EmailProvider } from './email.t
  * network error, timeout) is `failed` with the reason recorded verbatim so
  * an operator can diagnose it from notification_deliveries.error. There is
  * no receipt/ticket concept to reconcile later, unlike push.
+ *
+ * WHY 4xx IS CLASSIFIED SEPARATELY FROM 5xx/NETWORK:
+ * a `failed` result also carries `retryable` (see email.types.ts), mirroring
+ * push's transient/permanent split. An HTTP 4xx means the request itself was
+ * wrong — a bad address, a rejected payload, bad credentials — and resending
+ * the identical request will fail identically, so it is `retryable: false`.
+ * A 5xx, a network error, or a timeout says nothing about the request being
+ * bad; the same request could well succeed on the next attempt, so those are
+ * `retryable: true`.
  */
 
 export interface HttpEmailProviderOptions {
@@ -61,16 +70,23 @@ export class HttpEmailProvider implements EmailProvider {
         signal: AbortSignal.timeout(this.options.timeoutMs),
       });
     } catch (error) {
-      // Network error / DNS / timeout — never claim success.
+      // Network error / DNS / timeout — never claim success. The request
+      // itself was never proven bad, so another attempt could still succeed.
       const reason = error instanceof Error ? error.message : String(error);
-      return { status: 'failed', error: `Email request failed: ${reason}` };
+      return { status: 'failed', error: `Email request failed: ${reason}`, retryable: true };
     }
 
     if (!response.ok) {
       const text = await safeText(response);
+      const isClientError = response.status >= 400 && response.status < 500;
       return {
         status: 'failed',
         error: `Email provider HTTP ${response.status}: ${truncate(text)}`,
+        // 4xx: the request itself is wrong (bad address, rejected payload,
+        // bad credentials) — retrying sends the same bad request again.
+        // 5xx: the request may well be fine; the upstream failed, so another
+        // attempt could succeed.
+        retryable: !isClientError,
       };
     }
 

@@ -23,6 +23,9 @@ export class NoopEmailProvider implements EmailProvider {
     return {
       status: 'failed',
       error: EMAIL_NOT_CONFIGURED_ERROR,
+      // Permanent, not transient: retrying will not conjure credentials, and
+      // burning the retry budget would only delay the honest failure.
+      retryable: false,
     };
   }
 }

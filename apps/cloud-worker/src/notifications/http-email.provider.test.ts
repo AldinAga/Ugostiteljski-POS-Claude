@@ -54,7 +54,7 @@ describe('HttpEmailProvider', () => {
     });
   });
 
-  it('reports failed with the status and body on a non-2xx response', async () => {
+  it('reports failed and non-retryable on a 4xx response (the request itself is wrong)', async () => {
     const { provider } = providerReturning({ ok: false, status: 422, text: 'invalid recipient' });
 
     const result = await provider.send(MESSAGE);
@@ -62,15 +62,27 @@ describe('HttpEmailProvider', () => {
     expect(result.status).toBe('failed');
     expect(result.error).toContain('422');
     expect(result.error).toContain('invalid recipient');
+    expect(result.retryable).toBe(false);
   });
 
-  it('reports failed, never throws, on a network error or timeout', async () => {
+  it('reports failed and retryable on a 5xx response (upstream, not the request)', async () => {
+    const { provider } = providerReturning({ ok: false, status: 503, text: 'upstream unavailable' });
+
+    const result = await provider.send(MESSAGE);
+
+    expect(result.status).toBe('failed');
+    expect(result.error).toContain('503');
+    expect(result.retryable).toBe(true);
+  });
+
+  it('reports failed, retryable, never throws, on a network error or timeout', async () => {
     const { provider } = providerReturning({ throws: new Error('The operation was aborted') });
 
     const result = await provider.send(MESSAGE);
 
     expect(result.status).toBe('failed');
     expect(result.error).toContain('The operation was aborted');
+    expect(result.retryable).toBe(true);
   });
 
   it('sends an Authorization header only when an API token is configured', async () => {

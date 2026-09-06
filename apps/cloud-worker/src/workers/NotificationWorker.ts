@@ -91,10 +91,11 @@ export interface NotificationResult {
  * Retry policy is BullMQ's, not ours: transient failures propagate a normal
  * Error so the job's own attempts/backoff (attempts=3, exponential 1000ms,
  * set by the producer) apply; permanent failures propagate
- * UnrecoverableError so BullMQ stops retrying immediately. Push classifies
- * failures itself (invalid token vs transient vs permanent); email cannot,
- * so every email send failure is a plain retryable throw and only a
- * malformed job (no address, no delivery row) is unrecoverable outright.
+ * UnrecoverableError so BullMQ stops retrying immediately. Both push and
+ * email classify their own failures (push: invalid token / transient /
+ * permanent; email: EmailDeliveryResult.retryable, see email.types.ts) so a
+ * deterministically-doomed send — no provider configured, a rejected
+ * address — fails once instead of burning the full retry budget first.
  */
 export class NotificationWorker extends JobProcessor<NotificationPayload, NotificationResult> {
   readonly queueName = QUEUE_NAMES.NOTIFICATION;
@@ -317,12 +318,20 @@ export class NotificationWorker extends JobProcessor<NotificationPayload, Notifi
     const error = result.error ?? 'Email provider reported failure with no reason.';
     await this.store.markFailed(scope, error);
     this.log.error({ delivery_id: deliveryId, error }, 'Email delivery reconciled to failed');
-    // Unlike push, EmailProvider.send() never classifies WHY it failed
-    // (see email.types.ts) — there is no dead-token/permanent-vs-transient
-    // split to act on. So this is a plain, retryable throw: BullMQ's own
-    // attempts/backoff decides whether to try again, and each attempt
-    // re-reconciles the row (to 'failed' again, or to 'sent' if a later
-    // attempt succeeds). Only exhausting the configured attempts ends it.
+    // Mirrors the push path's PermanentPushError/TransientPushError split:
+    // EmailProvider.send() now classifies WHY it failed via `retryable` (see
+    // email.types.ts). EMAIL_PROVIDER=noop is the default on an unconfigured
+    // deployment, and its failure is deterministic — retrying it three times
+    // (the default BullMQ attempts) would only spend three delivery-status
+    // reads, three markFailed writes and three error logs to arrive at the
+    // exact same honest failure a single attempt already reached. So a
+    // non-retryable result throws UnrecoverableError immediately, same as
+    // push's PermanentPushError; only a genuinely retryable result (upstream
+    // 5xx, network error, timeout) gets a plain throw so BullMQ's own
+    // attempts/backoff decides whether to try again.
+    if (result.retryable === false) {
+      throw new UnrecoverableError(error);
+    }
     throw new Error(error);
   }
 }

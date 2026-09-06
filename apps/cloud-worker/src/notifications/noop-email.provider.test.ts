@@ -16,5 +16,7 @@ describe('NoopEmailProvider', () => {
     expect(result.status).not.toBe('sent');
     expect(result.error).toBe(EMAIL_NOT_CONFIGURED_ERROR);
     expect(result.providerMessageId).toBeUndefined();
+    // Deterministic and permanent: retrying can never conjure credentials.
+    expect(result.retryable).toBe(false);
   });
 });

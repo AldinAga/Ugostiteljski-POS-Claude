@@ -5,6 +5,7 @@ import {
   NoopPushProvider,
   PUSH_NOT_CONFIGURED_ERROR,
 } from '../notifications/noop-push.provider.js';
+import { EMAIL_NOT_CONFIGURED_ERROR, NoopEmailProvider } from '../notifications/noop-email.provider.js';
 import {
   FakeDeliveryStore,
   ScriptedEmailProvider,
@@ -331,17 +332,18 @@ describe('NotificationWorker email delivery', () => {
     });
   });
 
-  it('reconciles the delivery to failed with the provider error, and retries via BullMQ', async () => {
+  it('reconciles the delivery to failed with the provider error, and retries a retryable (5xx/network/timeout) failure via BullMQ', async () => {
     const store = seededEmailStore();
     const provider = new ScriptedEmailProvider(() => ({
       status: 'failed',
       error: 'Email provider HTTP 502: upstream unavailable',
+      retryable: true,
     }));
     const worker = new NotificationWorker({ emailProvider: provider, store, logger: silentLogger });
 
     const error = await worker.process(emailPayload(), metadata(1, 3)).catch((e) => e);
 
-    // Email failures are not classified (see email.types.ts), so this is a
+    // retryable: true (mirrors an HTTP 5xx / network error / timeout) is a
     // plain retryable throw, not UnrecoverableError.
     expect(error).toBeInstanceOf(Error);
     expect(error).not.toBeInstanceOf(UnrecoverableError);
@@ -351,6 +353,47 @@ describe('NotificationWorker email delivery', () => {
     expect(row?.status).toBe('failed');
     expect(row?.error).toContain('upstream unavailable');
     expect(row?.failedAt).toBeInstanceOf(Date);
+  });
+
+  it('does not retry a non-retryable (4xx) provider failure', async () => {
+    const store = seededEmailStore();
+    const provider = new ScriptedEmailProvider(() => ({
+      status: 'failed',
+      error: 'Email provider HTTP 422: invalid recipient',
+      retryable: false,
+    }));
+    const worker = new NotificationWorker({ emailProvider: provider, store, logger: silentLogger });
+
+    await expect(worker.process(emailPayload(), metadata(1, 3))).rejects.toBeInstanceOf(
+      UnrecoverableError
+    );
+
+    const row = store.deliveries.get(DELIVERY);
+    expect(row?.status).toBe('failed');
+    expect(row?.error).toContain('invalid recipient');
+    expect(row?.failedAt).toBeInstanceOf(Date);
+  });
+
+  it('does NOT report success and does not retry when no email provider is configured (noop default)', async () => {
+    const store = seededEmailStore();
+    const noop = new NoopEmailProvider();
+    let sendCalls = 0;
+    const provider: typeof noop = {
+      send: async (message) => {
+        sendCalls += 1;
+        return noop.send(message);
+      },
+    };
+    const worker = new NotificationWorker({ emailProvider: provider, store, logger: silentLogger });
+
+    await expect(worker.process(emailPayload(), metadata(1, 3))).rejects.toBeInstanceOf(
+      UnrecoverableError
+    );
+
+    expect(sendCalls).toBe(1);
+    const row = store.deliveries.get(DELIVERY);
+    expect(row?.status).toBe('failed');
+    expect(row?.error).toContain(EMAIL_NOT_CONFIGURED_ERROR);
   });
 
   it('fails cleanly on a malformed job missing transport.to, without crashing the worker', async () => {
