@@ -59,7 +59,7 @@ export default function TenantsPage() {
           />
           <Link
             href="/dashboard/tenants/new"
-            className="px-4 py-2 bg-primary-600 text-white rounded-lg hover:bg-primary-700 transition-colors text-sm font-medium"
+            className="px-4 py-2 bg-primary-600 text-white press rounded-lg hover:bg-primary-700 transition-colors text-sm font-medium"
           >
             Novi tenant
           </Link>
@@ -100,7 +100,7 @@ export default function TenantsPage() {
                         {t.displayName}
                       </Link>
                       <p className="text-xs text-gray-500 dark:text-gray-400">{t.slug}</p>
-                      <p className="text-xs text-gray-400 dark:text-gray-500 font-mono">{t.id}</p>
+                      <p className="text-xs text-gray-500 dark:text-gray-400 font-mono">{t.id}</p>
                     </td>
                     <td className="p-4 text-sm text-gray-600 dark:text-gray-300">{t.planName}</td>
                     <td className="p-4 text-sm text-gray-600 dark:text-gray-300">

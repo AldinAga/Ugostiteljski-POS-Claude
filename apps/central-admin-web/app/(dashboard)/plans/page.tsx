@@ -20,7 +20,7 @@ export default function PlansPage() {
         </div>
         <Link
           href="/dashboard/plans/new"
-          className="px-4 py-2 bg-primary-600 text-white rounded-lg hover:bg-primary-700 transition-colors text-sm font-medium"
+          className="px-4 py-2 bg-primary-600 text-white press rounded-lg hover:bg-primary-700 transition-colors text-sm font-medium"
         >
           Novi plan
         </Link>

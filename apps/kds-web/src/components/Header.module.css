@@ -61,12 +61,23 @@
   font-size: var(--font-size-md);
   font-weight: 600;
   border-radius: 0.5rem;
-  transition: all var(--transition-fast);
+  /* Named properties: `all` would also transition padding and border-width,
+     putting a colour change on the layout path. */
+  transition:
+    background-color var(--transition-fast),
+    color var(--transition-fast);
 }
 
-.logoutButton:hover {
-  background: var(--color-urgent);
-  color: white;
+/*
+ * A KDS panel is a touchscreen. A tap fires :hover and leaves it applied
+ * until the next tap elsewhere, so an ungated hover leaves the logout button
+ * sitting in its filled red state for the rest of the shift.
+ */
+@media (hover: hover) and (pointer: fine) {
+  .logoutButton:hover {
+    background: var(--color-urgent);
+    color: white;
+  }
 }
 
 .conn {

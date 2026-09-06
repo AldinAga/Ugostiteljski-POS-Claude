@@ -21,15 +21,154 @@
   --background: #0a0a0a;
 }
 
+/*
+ * Motion tokens.
+ *
+ * Tailwind's default `ease` is cubic-bezier(0.4, 0, 0.2, 1), which is a mild
+ * ease-in-out: it starts slowly, and the first frame is the one the user is
+ * watching. These are the strong ease-out / ease-in-out variants, exposed as
+ * variables so component classes and the config below name the same curves.
+ *
+ * `ease-in` is deliberately absent. On UI it delays the initial movement,
+ * which reads as the interface being slow to respond even at identical
+ * duration.
+ */
+:root {
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --duration-press: 120ms;
+  --duration-fast: 160ms;
+  --duration-panel: 220ms;
+}
+
 body {
   color: var(--foreground);
   background: var(--background);
   font-family:
-    -apple-system,
-    BlinkMacSystemFont,
-    'Segoe UI',
-    Roboto,
-    'Helvetica Neue',
-    Arial,
-    sans-serif;
+    -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+@layer base {
+  /*
+   * A single focus ring for everything focusable that does not already
+   * declare one. `:focus-visible` rather than `:focus`, so a mouse press on
+   * a button leaves nothing behind while keyboard and assistive navigation
+   * always show where they are.
+   *
+   * Text inputs keep their own `focus:` rings on purpose — a clicked input
+   * is about to receive typing, so its ring belongs on plain focus. This
+   * rule does not override them; it only covers what has nothing.
+   */
+  :focus-visible {
+    outline: 2px solid theme('colors.primary.500');
+    outline-offset: 2px;
+  }
+
+  /*
+   * Numbers that are read down a column — money, counts, percentages,
+   * timestamps — get tabular figures so the digits share a width and the
+   * columns line up. Without it a total re-rendering from 1.290,00 to 990,00
+   * shifts sideways, which reads as the figure being unstable.
+   */
+  table,
+  td,
+  th,
+  time,
+  [data-numeric] {
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Headings tighten slightly as they grow; at display sizes the default
+     tracking looks loose. */
+  h1,
+  h2 {
+    letter-spacing: -0.01em;
+  }
+}
+
+@layer utilities {
+  /*
+   * Press feedback. Applied by class rather than to every <button>, because
+   * an icon-only toggle in a dense toolbar should not shrink — this is for
+   * the deliberate, primary-action buttons.
+   *
+   * In the utilities layer, not components: the buttons carrying this class also
+   * carry Tailwind's transition-colors utility, which lives in that same layer
+   * and therefore beat a components-layer rule outright — the transition
+   * shorthand was being dropped entirely and the press snapped instead of
+   * easing. Measured in the browser, not assumed.
+   *
+   * The property list keeps the colour properties alongside transform, so
+   * whichever of the two rules the cascade picks, hover colours still
+   * animate.
+   */
+  .press {
+    transition-property: transform, color, background-color, border-color;
+    transition-duration: var(--duration-press);
+    transition-timing-function: var(--ease-out);
+  }
+
+  .press:active:not(:disabled) {
+    transform: scale(0.97);
+  }
+}
+
+@layer components {
+  /*
+   * Content entering on navigation. The admin is a page-per-route app, so a
+   * short fade-and-lift on the main region marks that the content changed
+   * without animating each of the widgets inside it.
+   */
+  .page-enter {
+    animation: page-enter var(--duration-panel) var(--ease-out);
+  }
+
+  @keyframes page-enter {
+    from {
+      opacity: 0;
+      transform: translateY(6px);
+    }
+  }
+}
+
+/*
+ * Reduced motion: movement and scaling go, opacity stays. Opacity still
+ * carries meaning (something arrived), while translation and scale are the
+ * parts that cause discomfort.
+ */
+@media (prefers-reduced-motion: reduce) {
+  .page-enter {
+    animation: page-enter-fade var(--duration-fast) ease;
+  }
+
+  .press:active:not(:disabled) {
+    transform: none;
+  }
+
+  /*
+   * Deliberately NOT the usual blanket
+   * `*, *::before, *::after { animation-duration: 0.01ms !important }`.
+   *
+   * That reset is applied by reflex and it is wrong twice over here. It kills
+   * the opacity fades this block just substituted in — !important on the
+   * universal selector outranks the rule above — so the setting that asked
+   * for gentler motion produces none at all. And it strips transitions from
+   * things that are not motion, like the colour change on a hover or the
+   * ring on a focused control, which is where a transition is doing
+   * comprehension work rather than decoration.
+   *
+   * The named rules above remove what actually causes discomfort: movement
+   * and scaling. Everything else is left alone on purpose.
+   */
+  html {
+    scroll-behavior: auto;
+  }
+}
+
+@keyframes page-enter-fade {
+  from {
+    opacity: 0;
+  }
 }

@@ -142,7 +142,7 @@ export default function ProcurementPage() {
             key={key}
             type="button"
             onClick={() => setTab(key)}
-            className={`rounded-lg px-3 py-2 text-sm ${tab === key ? 'bg-primary-600 text-white' : 'bg-white text-gray-700 shadow dark:bg-gray-800 dark:text-gray-200'}`}
+            className={`rounded-lg px-3 py-2 text-sm ${tab === key ? 'bg-primary-600 text-white press' : 'bg-white text-gray-700 shadow dark:bg-gray-800 dark:text-gray-200'}`}
           >
             {label}
           </button>

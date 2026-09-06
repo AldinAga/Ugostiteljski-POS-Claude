@@ -185,7 +185,9 @@ function ReportsView() {
     enabled: enabled && hasLocation && rangeReady && tab === 'kds',
   });
 
-  const analyticsEmployeesQuery = useAnalyticsEmployees(tenantId, { enabled: enabled && tab === 'cash' });
+  const analyticsEmployeesQuery = useAnalyticsEmployees(tenantId, {
+    enabled: enabled && tab === 'cash',
+  });
   const analyticsStationsQuery = useAnalyticsKdsStations(tenantId, effectiveLocationId, {
     enabled: enabled && hasLocation && tab === 'kds',
   });
@@ -317,7 +319,7 @@ function ReportsView() {
             onClick={() => setTab(key)}
             className={`rounded-lg px-3 py-2 text-sm ${
               tab === key
-                ? 'bg-primary-600 text-white'
+                ? 'bg-primary-600 text-white press'
                 : 'bg-white text-gray-700 shadow dark:bg-gray-800 dark:text-gray-200'
             }`}
           >
@@ -405,7 +407,7 @@ function ReportsView() {
             </PermissionGate>
           </div>
           {itemQuery.data?.marginNote && (
-            <p className="mb-3 text-xs text-gray-400 dark:text-gray-500">
+            <p className="mb-3 text-xs text-gray-500 dark:text-gray-400">
               {itemQuery.data.marginNote}
             </p>
           )}
@@ -539,7 +541,10 @@ function ReportsView() {
                   </thead>
                   <tbody>
                     {cashSessionRows.map((row) => (
-                      <tr key={row.sessionId} className="border-b border-gray-100 dark:border-gray-700">
+                      <tr
+                        key={row.sessionId}
+                        className="border-b border-gray-100 dark:border-gray-700"
+                      >
                         <td className="px-4 py-3">{row.status}</td>
                         <td className="px-4 py-3">{row.openedByEmployeeName ?? '—'}</td>
                         <td className="px-4 py-3">{row.latestCloseCountByEmployeeName ?? '—'}</td>
@@ -571,7 +576,9 @@ function ReportsView() {
 
           <div className="rounded-lg bg-white p-4 shadow dark:bg-gray-800">
             <div className="mb-3 flex items-center justify-between">
-              <h2 className="font-semibold text-gray-900 dark:text-white">Dnevni trend varijanse</h2>
+              <h2 className="font-semibold text-gray-900 dark:text-white">
+                Dnevni trend varijanse
+              </h2>
               <PermissionGate permission={PERMISSIONS.ANALYTICS_REPORTS_EXPORT}>
                 <button
                   type="button"
@@ -635,7 +642,7 @@ function ReportsView() {
                 </button>
               </PermissionGate>
             </div>
-            <p className="mb-3 text-xs text-gray-400 dark:text-gray-500">
+            <p className="mb-3 text-xs text-gray-500 dark:text-gray-400">
               Prosek/medijana meri vreme do spremnosti pojedinačne stavke, ne trajanje celog tiketa.
             </p>
             {!hasLocation ? null : kdsPerformanceQuery.isLoading ? (
@@ -658,7 +665,10 @@ function ReportsView() {
                   </thead>
                   <tbody>
                     {kdsPerformanceRows.map((row) => (
-                      <tr key={row.stationId} className="border-b border-gray-100 dark:border-gray-700">
+                      <tr
+                        key={row.stationId}
+                        className="border-b border-gray-100 dark:border-gray-700"
+                      >
                         <td className="px-4 py-3 font-medium text-gray-900 dark:text-white">
                           {row.stationName}
                         </td>
@@ -690,9 +700,9 @@ function ReportsView() {
                 </button>
               </PermissionGate>
             </div>
-            <p className="mb-3 text-xs text-gray-400 dark:text-gray-500">
-              Rezultati se mogu razlikovati posle promene SLA podešavanja stanice — nema
-              istorijskog snapshot-a politike.
+            <p className="mb-3 text-xs text-gray-500 dark:text-gray-400">
+              Rezultati se mogu razlikovati posle promene SLA podešavanja stanice — nema istorijskog
+              snapshot-a politike.
             </p>
             {!hasLocation ? null : kdsSlaBreachQuery.isLoading ? (
               <p className="py-6 text-center text-gray-500">Učitavanje…</p>
@@ -713,7 +723,10 @@ function ReportsView() {
                   </thead>
                   <tbody>
                     {kdsSlaBreachRows.map((row) => (
-                      <tr key={row.stationId} className="border-b border-gray-100 dark:border-gray-700">
+                      <tr
+                        key={row.stationId}
+                        className="border-b border-gray-100 dark:border-gray-700"
+                      >
                         <td className="px-4 py-3 font-medium text-gray-900 dark:text-white">
                           {row.stationName}
                         </td>

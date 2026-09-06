@@ -8,7 +8,7 @@ export default function NotFound() {
         <p className="text-xl text-gray-600 dark:text-gray-300 mb-6">Stranica nije pronađena</p>
         <Link
           href="/"
-          className="inline-block px-4 py-2 bg-primary-600 text-white rounded-md hover:bg-primary-700 transition-colors"
+          className="inline-block px-4 py-2 bg-primary-600 text-white press rounded-md hover:bg-primary-700 transition-colors"
         >
           Natrag na nadzornu ploču
         </Link>

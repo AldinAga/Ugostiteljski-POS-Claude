@@ -10,7 +10,12 @@
 
   --color-text-primary: #ffffff;
   --color-text-secondary: #b8c5d6;
-  --color-text-muted: #6b7a8f;
+  /*
+   * Was #6b7a8f: 3.64:1 on the card background, under the 4.5:1 minimum.
+   * A kitchen display is read at three or four metres in a room that is hot,
+   * bright and full of steam — this is the tier that disappears first.
+   */
+  --color-text-muted: #8b9bb0;
 
   /* Status colors - high contrast */
   --color-pending: #ffc107;
@@ -40,15 +45,23 @@
   --touch-target-min: 48px;
 
   /* Animation */
-  --transition-fast: 150ms ease;
-  --transition-normal: 250ms ease;
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --transition-fast: 150ms var(--ease-out);
+  --transition-normal: 250ms var(--ease-out);
+  /*
+   * How fast a critical badge breathes. A named token because it is a safety
+   * signal rather than decoration: it should be tuned deliberately in one
+   * place, not typed inline next to whichever badge is being edited.
+   */
+  --duration-alarm: 1800ms;
 }
 
 * {
   box-sizing: border-box;
 }
 
-html, body {
+html,
+body {
   margin: 0;
   padding: 0;
   font-size: 16px;

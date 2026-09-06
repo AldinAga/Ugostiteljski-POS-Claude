@@ -23,15 +23,29 @@
   border: 2px solid transparent;
   text-decoration: none;
   color: var(--color-text-primary);
-  transition: all var(--transition-fast);
+  transition:
+    border-color var(--transition-fast),
+    transform var(--transition-fast);
   min-height: 180px;
 }
 
-.stationCard:hover,
+/*
+ * :focus keeps the highlight on its own (a station card is a link, and a
+ * cook navigating by keyboard must see where they are); only the pointer
+ * half is gated, for the sticky-hover reason above.
+ */
 .stationCard:focus {
   border-color: var(--color-in-progress);
   background: var(--color-bg-highlight);
   transform: scale(1.02);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .stationCard:hover {
+    border-color: var(--color-in-progress);
+    background: var(--color-bg-highlight);
+    transform: scale(1.02);
+  }
 }
 
 .stationCard:active {

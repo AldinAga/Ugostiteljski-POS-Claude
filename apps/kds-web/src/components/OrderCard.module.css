@@ -11,7 +11,9 @@
 
 .urgent {
   border-color: var(--color-urgent);
-  box-shadow: 0 0 0 2px var(--color-urgent), 0 4px 20px rgba(244, 67, 54, 0.3);
+  box-shadow:
+    0 0 0 2px var(--color-urgent),
+    0 4px 20px rgba(244, 67, 54, 0.3);
 }
 
 /* SLA (FAZA 3 §39-42) — worst-of item state colors the card border. Never the
@@ -70,7 +72,7 @@
   letter-spacing: 0.05em;
   padding: var(--spacing-xs) var(--spacing-sm);
   border-radius: 0.5rem;
-  animation: pulse 1s infinite;
+  animation: pulse var(--duration-alarm) ease-in-out infinite;
 }
 
 .lateBadge {
@@ -140,13 +142,20 @@
   white-space: nowrap;
 }
 
+/*
+ * The warning badge overrides .slaBadge's `color: #fff`, because white on the
+ * amber fill measures 1.63:1 — unreadable, on the one element a cook is meant
+ * to catch from across the kitchen. Dark text on the same amber is 11.67:1.
+ * Amber is simply too light to carry white; every other status fill is not.
+ */
 .slaBadge_warning {
   background: var(--color-pending, #f5a623);
+  color: #12121c;
 }
 
 .slaBadge_critical {
   background: var(--color-urgent);
-  animation: pulse 1s infinite;
+  animation: pulse var(--duration-alarm) ease-in-out infinite;
 }
 
 .itemMain {
@@ -225,11 +234,20 @@
   font-weight: 800;
   color: #fff;
   background: var(--color-in-progress);
-  transition: transform var(--transition-fast), background-color var(--transition-fast);
+  transition:
+    transform var(--transition-fast),
+    background-color var(--transition-fast);
 }
 
-.bumpButton:hover:not(:disabled) {
-  transform: scale(1.04);
+/*
+ * Gated behind a real pointer. A KDS panel is a touchscreen: a tap fires
+ * :hover and leaves it applied, so an ungated rule leaves the last button a
+ * cook bumped sitting permanently enlarged.
+ */
+@media (hover: hover) and (pointer: fine) {
+  .bumpButton:hover:not(:disabled) {
+    transform: scale(1.04);
+  }
 }
 
 .bumpButton:active:not(:disabled) {
@@ -272,8 +290,19 @@
   opacity: 0.85;
 }
 
+/*
+ * Same amber problem as .slaBadge_warning, found separately: this class is
+ * applied ALONGSIDE .bumpButton (OrderCard.tsx:131), so it inherited
+ * `color: #fff` over an amber fill — 1.63:1 on the button that undoes a bump.
+ * Dark text takes it to 11.41:1.
+ *
+ * Worth stating the pattern rather than just the fix: every other status
+ * colour here carries white safely, so `color: #fff` on a status fill looks
+ * correct by default and is wrong exactly once — wherever the fill is amber.
+ */
 .recallButton {
   background: var(--color-pending, #f5a623);
+  color: #12121c;
   min-width: 100px;
 }
 
@@ -288,12 +317,39 @@
   }
 }
 
+/*
+ * The alarm pulse. Slower and shallower than it was (1s / 0.6 opacity), which
+ * across a board of many cards read as flashing rather than as one thing
+ * asking for attention — and a kitchen display runs for a whole shift, so
+ * harsh repeating motion in peripheral vision stops being a signal and
+ * becomes something the eye learns to filter out. Breathing at 1.8s down to
+ * 0.75 still pulls the eye and survives being looked at for hours.
+ */
 @keyframes pulse {
   0%,
   100% {
     opacity: 1;
   }
   50% {
-    opacity: 0.6;
+    opacity: 0.75;
+  }
+}
+
+/*
+ * Reduced motion must not silently delete an alarm.
+ *
+ * Everywhere else in this codebase reduced-motion means "drop the movement".
+ * Here the movement IS the message: a critical SLA breach. Removing it would
+ * leave a cook who set that preference with a badge indistinguishable from a
+ * non-critical one — an accessibility setting quietly removing a safety
+ * signal. So the motion is replaced by a permanent static one of equal
+ * loudness rather than by nothing.
+ */
+@media (prefers-reduced-motion: reduce) {
+  .slaBadge_critical,
+  .urgentBadge {
+    animation: none;
+    outline: 3px solid var(--color-urgent);
+    outline-offset: 2px;
   }
 }

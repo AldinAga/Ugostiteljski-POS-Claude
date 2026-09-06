@@ -236,15 +236,15 @@ function StatCard({
     <div className="rounded-lg bg-white p-6 shadow dark:bg-gray-800">
       <p className="mb-1 text-sm text-gray-500 dark:text-gray-400">{title}</p>
       {unavailable ? (
-        <p className="text-sm text-gray-400 dark:text-gray-500">{unavailable}</p>
+        <p className="text-sm text-gray-500 dark:text-gray-400">{unavailable}</p>
       ) : loading ? (
-        <p role="status" className="text-sm text-gray-400 dark:text-gray-500">
+        <p role="status" className="text-sm text-gray-500 dark:text-gray-400">
           Učitavanje…
         </p>
       ) : (
         <>
           <p className="text-2xl font-bold text-gray-900 dark:text-white">{value}</p>
-          {hint && <p className="mt-1 text-xs text-gray-400 dark:text-gray-500">{hint}</p>}
+          {hint && <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">{hint}</p>}
         </>
       )}
     </div>
