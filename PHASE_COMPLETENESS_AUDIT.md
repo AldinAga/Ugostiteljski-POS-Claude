@@ -61,7 +61,7 @@ work — see that phase's section for detail.
 | **Test Coverage**                    | Unit tests for services exist               | ❌ No controller tests, no e2e order flow tests |
 
 **Verdict:** Feature-complete. Order status transitions are now exhaustively
-covered (see R4); modifier/variant pricing edge cases remain untested (R5).
+covered (see R4), and modifier/variant pricing edge cases are now covered by a matrix (see R5).
 
 ---
 
@@ -250,7 +250,7 @@ Known limitations of what shipped, recorded deliberately:
 | **R2** | ~~Phase 5+ Analytics not started~~ — mostly resolved | Low — sales, KDS performance and cash reconciliation all ship | Remaining: inventory valuation/COGS (needs a product→cost mapping decision) and labor/shift reports (needs a shift schema) |
 | **R3** | ~~Notification channel providers (email/push/webhook)~~ — resolved | Closed — all four channels deliver end to end: in-app is written directly, push, email and webhook are enqueued by cloud-api and sent by cloud-worker, each reconciling its `notification_deliveries` row to sent or failed | Webhook added in `0751da4` (per-tenant endpoint, fires once per event, signed with the same HMAC scheme cloud-api verifies inbound). Its two migrations are written but have never been executed — no Postgres locally, no CI run in this repo |
 | **R4** | ~~Order status transition tests missing~~ — resolved | Closed — every from/to pair, terminal-state and no-going-backwards invariants, and the table-release/closedAt side effects are asserted | Done in `ba7239f`; expectations are transcribed by hand so an edit to the service's table fails the suite |
-| **R5** | Modifier/ variant pricing tests missing             | Low — edge cases in discount + modifier stacking               | Add matrix tests                                            |
+| **R5** | ~~Modifier/variant pricing tests missing~~ — resolved | Closed — the matrix covers modifier stacking, per-modifier quantity, discount-then-tax ordering, clamping, and per-line rounding | Done in this commit. The pricing helper does no validation of its own, so the spec also pins the `order.dto.ts` constraints it depends on — relaxing one now fails a test |
 
 ---
 
@@ -259,7 +259,7 @@ Known limitations of what shipped, recorded deliberately:
 ### Immediate (Week 1-2)
 
 1. **Add testcontainers e2e suite** — Spin up Postgres, test tenant isolation, RLS, transactions
-2. **Complete Payment module test audit** — ⚠️ Partly done: cash-session close atomicity, variance math and post-close staleness are covered (`fc59530`, `e108f44`); discount/modifier stacking math is still unaudited (see R5)
+2. ~~**Complete Payment module test audit**~~ — ✅ Done: cash-session close atomicity, variance math and post-close staleness (`fc59530`, `e108f44`), plus discount/modifier stacking and the rounding point (R5)
 3. ~~**Add Order status transition tests**~~ — ✅ Done (`ba7239f`)
 
 ### Short-term (Week 3-4)
