@@ -24,13 +24,17 @@ export function createEmailProvider(config = emailConfig): EmailProvider {
   if (config.provider === 'http') {
     if (!config.apiUrl || !config.from) {
       logger.error(
-        { provider: 'http', api_url: config.apiUrl, from: config.from },
+        { provider: 'http', api_url: redactUrl(config.apiUrl), from: config.from },
         'EMAIL_PROVIDER=http but EMAIL_API_URL/EMAIL_FROM are missing; falling back to the no-op provider so failures stay visible'
       );
       return new NoopEmailProvider();
     }
     logger.info(
-      { provider: 'http', api_url: config.apiUrl, authenticated: Boolean(config.apiToken) },
+      {
+        provider: 'http',
+        api_url: redactUrl(config.apiUrl),
+        authenticated: Boolean(config.apiToken),
+      },
       'Email provider configured'
     );
     return new HttpEmailProvider({
@@ -46,4 +50,25 @@ export function createEmailProvider(config = emailConfig): EmailProvider {
     'Email provider is NOT configured (EMAIL_PROVIDER=noop). Email notification deliveries will be recorded as failed, never sent.'
   );
   return new NoopEmailProvider();
+}
+
+/**
+ * Log-safe rendering of EMAIL_API_URL: origin + path only.
+ *
+ * A relay endpoint is perfectly legal as `https://user:pass@relay/send`, and
+ * some vendors put an API key in the query string. Logging the raw value would
+ * copy those secrets into every log sink that ingests worker output, so the
+ * userinfo and the query/fragment are dropped here — origin + path is all an
+ * operator needs to tell which endpoint was configured.
+ */
+function redactUrl(value: string | undefined): string | undefined {
+  if (!value) return value;
+  try {
+    const url = new URL(value);
+    const userinfo = url.username || url.password ? '<redacted>@' : '';
+    return `${url.protocol}//${userinfo}${url.host}${url.pathname}`;
+  } catch {
+    // Not parseable as a URL — it could be anything, so say nothing about it.
+    return '<unparseable>';
+  }
 }

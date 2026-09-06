@@ -332,7 +332,7 @@ describe('NotificationWorker email delivery', () => {
     });
   });
 
-  it('reconciles the delivery to failed with the provider error, and retries a retryable (5xx/network/timeout) failure via BullMQ', async () => {
+  it('retries a retryable (5xx/network/timeout) failure via BullMQ and leaves the row queued', async () => {
     const store = seededEmailStore();
     const provider = new ScriptedEmailProvider(() => ({
       status: 'failed',
@@ -343,11 +343,55 @@ describe('NotificationWorker email delivery', () => {
 
     const error = await worker.process(emailPayload(), metadata(1, 3)).catch((e) => e);
 
-    // retryable: true (mirrors an HTTP 5xx / network error / timeout) is a
-    // plain retryable throw, not UnrecoverableError.
+    // retryable: true (mirrors an HTTP 5xx / 429 / network error / timeout) is
+    // a plain retryable throw, not UnrecoverableError.
     expect(error).toBeInstanceOf(Error);
     expect(error).not.toBeInstanceOf(UnrecoverableError);
     expect(String(error.message)).toContain('upstream unavailable');
+
+    // Still honestly 'queued' — another attempt is coming, so writing
+    // 'failed' now would be a lie, and a later markSent() would leave the
+    // row carrying BOTH sentAt and failedAt. Same rule as the push path.
+    const row = store.deliveries.get(DELIVERY);
+    expect(row?.status).toBe('queued');
+    expect(row?.failedAt).toBeUndefined();
+    expect(row?.error).toBeUndefined();
+  });
+
+  it('a retryable failure that later succeeds leaves a clean sent row (no stale failedAt)', async () => {
+    const store = seededEmailStore();
+    let attempt = 0;
+    const provider = new ScriptedEmailProvider(() => {
+      attempt += 1;
+      return attempt === 1
+        ? { status: 'failed', error: 'Email provider HTTP 429: rate limit', retryable: true }
+        : { status: 'sent', providerMessageId: 'email-ticket-2' };
+    });
+    const worker = new NotificationWorker({ emailProvider: provider, store, logger: silentLogger });
+
+    await expect(worker.process(emailPayload(), metadata(1, 3))).rejects.toBeInstanceOf(Error);
+    const result = await worker.process(emailPayload(), metadata(2, 3));
+
+    expect(result.status).toBe('sent');
+    const row = store.deliveries.get(DELIVERY);
+    expect(row?.status).toBe('sent');
+    expect(row?.sentAt).toBeInstanceOf(Date);
+    // The state push can never produce, and email must not either.
+    expect(row?.failedAt).toBeUndefined();
+  });
+
+  it('marks the delivery failed once the retryable attempts are exhausted', async () => {
+    const store = seededEmailStore();
+    const provider = new ScriptedEmailProvider(() => ({
+      status: 'failed',
+      error: 'Email provider HTTP 502: upstream unavailable',
+      retryable: true,
+    }));
+    const worker = new NotificationWorker({ emailProvider: provider, store, logger: silentLogger });
+
+    await expect(worker.process(emailPayload(), metadata(3, 3))).rejects.toBeInstanceOf(
+      UnrecoverableError
+    );
 
     const row = store.deliveries.get(DELIVERY);
     expect(row?.status).toBe('failed');
@@ -435,6 +479,40 @@ describe('NotificationWorker email delivery', () => {
 
     expect(result.status).toBe('skipped');
     expect(provider.sent).toHaveLength(0);
+  });
+
+  it('refuses a job whose delivery row belongs to another tenant, mutating nothing', async () => {
+    const store = seededEmailStore();
+    const provider = new ScriptedEmailProvider(() => ({ status: 'sent' }));
+    const worker = new NotificationWorker({ emailProvider: provider, store, logger: silentLogger });
+
+    await expect(
+      worker.process(
+        emailPayload({ tenant_id: '99999999-9999-9999-9999-999999999999' }),
+        metadata()
+      )
+    ).rejects.toBeInstanceOf(UnrecoverableError);
+
+    // Nothing sent, and the other tenant's row is untouched — the scope
+    // predicate is what makes markFailed a no-op here too.
+    expect(provider.sent).toHaveLength(0);
+    const row = store.deliveries.get(DELIVERY);
+    expect(row?.status).toBe('queued');
+    expect(row?.error).toBeUndefined();
+  });
+
+  it('refuses a job whose delivery row does not exist at all, mutating nothing', async () => {
+    const store = seededEmailStore();
+    store.deliveries.delete(DELIVERY);
+    const provider = new ScriptedEmailProvider(() => ({ status: 'sent' }));
+    const worker = new NotificationWorker({ emailProvider: provider, store, logger: silentLogger });
+
+    await expect(worker.process(emailPayload(), metadata())).rejects.toBeInstanceOf(
+      UnrecoverableError
+    );
+
+    expect(provider.sent).toHaveLength(0);
+    expect(store.deliveries.size).toBe(0);
   });
 
   it('refuses to complete an email job when the database is not configured', async () => {

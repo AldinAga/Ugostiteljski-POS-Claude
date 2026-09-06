@@ -27,6 +27,12 @@ import type { EmailDeliveryResult, EmailMessage, EmailProvider } from './email.t
  * A 5xx, a network error, or a timeout says nothing about the request being
  * bad; the same request could well succeed on the next attempt, so those are
  * `retryable: true`.
+ *
+ * The two exceptions inside 4xx are 429 (Too Many Requests) and 408 (Request
+ * Timeout): both describe the MOMENT, not the request. Every transactional
+ * relay rate-limits with 429, so classing it permanent would permanently drop
+ * mail on the first burst. ExpoPushProvider draws the identical line
+ * (`response.status === 429 || response.status >= 500`).
  */
 
 export interface HttpEmailProviderOptions {
@@ -78,15 +84,16 @@ export class HttpEmailProvider implements EmailProvider {
 
     if (!response.ok) {
       const text = await safeText(response);
-      const isClientError = response.status >= 400 && response.status < 500;
+      // 408, 429 and 5xx are retryable; every other non-2xx (400/401/403/422)
+      // is a request we must not repeat unchanged. Same split as
+      // ExpoPushProvider — a rate limit or a request timeout says nothing
+      // about the request being bad, only that NOW was a bad moment.
+      const transient =
+        response.status === 408 || response.status === 429 || response.status >= 500;
       return {
         status: 'failed',
         error: `Email provider HTTP ${response.status}: ${truncate(text)}`,
-        // 4xx: the request itself is wrong (bad address, rejected payload,
-        // bad credentials) — retrying sends the same bad request again.
-        // 5xx: the request may well be fine; the upstream failed, so another
-        // attempt could succeed.
-        retryable: !isClientError,
+        retryable: transient,
       };
     }
 

@@ -116,7 +116,7 @@ export async function getHealthSnapshot(
   const notes: string[] = [];
   if (!databaseConfig.enabled) {
     notes.push(
-      'DATABASE_URL is unset: push deliveries cannot be reconciled and will be retried, never marked sent.'
+      'DATABASE_URL is unset: push and email deliveries cannot be reconciled and will be retried, never marked sent.'
     );
   }
   if (!pushConfigured) {

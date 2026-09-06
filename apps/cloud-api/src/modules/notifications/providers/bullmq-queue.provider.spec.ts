@@ -113,8 +113,23 @@ describe('BullMqNotificationQueueProvider — enqueue job shape', () => {
         recipient_id: 'emp-1',
         tenant_id: 'tenant-1',
         template_id: 'evt-1',
+        // `variables` is the flattened `{ title, body, ...data }` the consumer
+        // (cloud-worker NotificationWorker.splitVariables) pulls title/body
+        // back out of. Asserted here so the two sides pin the same contract:
+        // without it, a producer that stopped flattening would ship every
+        // notification with a default subject and an empty body silently.
+        variables: {
+          title: 'Ticket kasni',
+          body: 'body',
+          eventType: 'kds.ticket_late',
+        },
         transport: { tokens: [{ token: 'abc', platform: 'android' }], notificationDeliveryId: 'del-1' },
       },
+    });
+    expect(jobData.payload.variables).toEqual({
+      title: 'Ticket kasni',
+      body: 'body',
+      eventType: 'kds.ticket_late',
     });
   });
 
@@ -143,8 +158,22 @@ describe('BullMqNotificationQueueProvider — enqueue job shape', () => {
         recipient_id: 'emp-1',
         tenant_id: 'tenant-1',
         template_id: 'evt-1',
+        // Same contract as push: cloud-worker's email path derives the SUBJECT
+        // from variables.title and the BODY from variables.body. If this stops
+        // being flattened, every email ships as "Notification" with an empty
+        // body — this assertion is what catches that.
+        variables: {
+          title: 'Low revenue',
+          body: 'body',
+          eventType: 'sales.revenue_below_threshold',
+        },
         transport: { to: 'employee@example.com', notificationDeliveryId: 'del-2' },
       },
+    });
+    expect(jobData.payload.variables).toEqual({
+      title: 'Low revenue',
+      body: 'body',
+      eventType: 'sales.revenue_below_threshold',
     });
     // No push-only `tokens` field should leak into an email job's transport.
     expect(jobData.payload.transport.tokens).toBeUndefined();

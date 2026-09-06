@@ -738,11 +738,19 @@ describe('NotificationDispatchService', () => {
 
   it('the address lookup is tenant-scoped — an employee with the same id in another tenant is never read', async () => {
     const OTHER_TENANT = 'tenant-2';
-    // Same employee id, different tenant, WITH an email — proves the lookup
-    // filters by tenantId and not just employeeId.
+    // Same employee id in two tenants, each with a DIFFERENT real address.
+    // Both rows being deliverable is what makes this test load-bearing: an
+    // employeeId-only filter would happily return either row and still
+    // enqueue *something*, so the assertion below is on WHICH address was
+    // enqueued, not merely on whether the dispatch succeeded.
+    // The OTHER tenant's row is seeded FIRST on purpose: the lookup takes the
+    // first match (`const [employee] = await ...`), so dropping the tenantId
+    // predicate would return cross-tenant@example.com and the final assertion
+    // below would fail. Seeded the other way round the test would pass even
+    // with the predicate deleted.
     store._seed(schema.employees, [
-      { id: EMPLOYEE_A, tenantId: TENANT, isActive: true, email: null },
       { id: EMPLOYEE_A, tenantId: OTHER_TENANT, isActive: true, email: 'cross-tenant@example.com' },
+      { id: EMPLOYEE_A, tenantId: TENANT, isActive: true, email: 'own-tenant@example.com' },
     ]);
     const fakeProvider: NotificationQueueProvider = {
       isConfigured: () => true,
@@ -775,12 +783,13 @@ describe('NotificationDispatchService', () => {
       evaluation
     );
 
-    // The tenant-1 row has no email, so despite tenant-2's identically-keyed
-    // row having one, this must fail — not silently pick up the other tenant's address.
+    // The job must carry THIS tenant's address, never the other tenant's.
     expect(outcomes).toHaveLength(1);
-    expect(outcomes[0]).toMatchObject({ channel: 'email', status: 'failed' });
-    expect(outcomes[0].error).toMatch(/no email address/i);
-    expect(fakeProvider.enqueue).not.toHaveBeenCalled();
+    expect(outcomes[0]).toMatchObject({ channel: 'email', status: 'queued' });
+    expect(fakeProvider.enqueue).toHaveBeenCalledTimes(1);
+    const enqueued = (fakeProvider.enqueue as jest.Mock).mock.calls[0][0];
+    expect(enqueued.to).toBe('own-tenant@example.com');
+    expect(enqueued.to).not.toBe('cross-tenant@example.com');
   });
 });
 

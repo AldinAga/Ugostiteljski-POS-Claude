@@ -65,6 +65,27 @@ describe('HttpEmailProvider', () => {
     expect(result.retryable).toBe(false);
   });
 
+  it('reports failed but RETRYABLE on a 429 (a rate limit is about the moment, not the request)', async () => {
+    const { provider } = providerReturning({ ok: false, status: 429, text: 'rate limit exceeded' });
+
+    const result = await provider.send(MESSAGE);
+
+    expect(result.status).toBe('failed');
+    expect(result.error).toContain('429');
+    // Every transactional relay rate-limits with 429; classing it permanent
+    // would drop mail forever on the first burst.
+    expect(result.retryable).toBe(true);
+  });
+
+  it('reports failed but retryable on a 408 Request Timeout', async () => {
+    const { provider } = providerReturning({ ok: false, status: 408, text: 'request timeout' });
+
+    const result = await provider.send(MESSAGE);
+
+    expect(result.status).toBe('failed');
+    expect(result.retryable).toBe(true);
+  });
+
   it('reports failed and retryable on a 5xx response (upstream, not the request)', async () => {
     const { provider } = providerReturning({ ok: false, status: 503, text: 'upstream unavailable' });
 

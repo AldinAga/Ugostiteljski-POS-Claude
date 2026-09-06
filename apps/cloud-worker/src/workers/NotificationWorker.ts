@@ -144,7 +144,7 @@ export class NotificationWorker extends JobProcessor<NotificationPayload, Notifi
 
   async process(payload: NotificationPayload, metadata: JobMetadata): Promise<NotificationResult> {
     if (payload.channel === 'email') {
-      return this.processEmail(payload);
+      return this.processEmail(payload, metadata);
     }
 
     if (payload.channel !== 'push') {
@@ -226,7 +226,10 @@ export class NotificationWorker extends JobProcessor<NotificationPayload, Notifi
    * justified pulling push's logic out, so a second service class would
    * just be indirection around one send() call and two DB writes.
    */
-  private async processEmail(payload: NotificationPayload): Promise<NotificationResult> {
+  private async processEmail(
+    payload: NotificationPayload,
+    metadata: JobMetadata
+  ): Promise<NotificationResult> {
     const deliveryId = payload.transport?.notificationDeliveryId;
     if (!deliveryId) {
       // No id at all means no row to reconcile even as 'failed' — mirrors
@@ -316,8 +319,7 @@ export class NotificationWorker extends JobProcessor<NotificationPayload, Notifi
     }
 
     const error = result.error ?? 'Email provider reported failure with no reason.';
-    await this.store.markFailed(scope, error);
-    this.log.error({ delivery_id: deliveryId, error }, 'Email delivery reconciled to failed');
+
     // Mirrors the push path's PermanentPushError/TransientPushError split:
     // EmailProvider.send() now classifies WHY it failed via `retryable` (see
     // email.types.ts). EMAIL_PROVIDER=noop is the default on an unconfigured
@@ -327,12 +329,35 @@ export class NotificationWorker extends JobProcessor<NotificationPayload, Notifi
     // exact same honest failure a single attempt already reached. So a
     // non-retryable result throws UnrecoverableError immediately, same as
     // push's PermanentPushError; only a genuinely retryable result (upstream
-    // 5xx, network error, timeout) gets a plain throw so BullMQ's own
+    // 5xx, 429, network error, timeout) gets a plain throw so BullMQ's own
     // attempts/backoff decides whether to try again.
-    if (result.retryable === false) {
-      throw new UnrecoverableError(error);
+    if (result.retryable !== false && metadata.attempt < metadata.max_attempts) {
+      // Leave the row at 'queued' — it is genuinely still queued, another
+      // attempt is scheduled. Do NOT write 'failed' yet, that would be a lie:
+      // the row would read `failed` for the whole backoff window, and a later
+      // successful attempt would call markSent(), which clears `error` but not
+      // `failedAt` — leaving a row with BOTH sentAt and failedAt, a state the
+      // push path can never produce. Same rule as PushDeliveryService's
+      // `isFinalAttempt` guard.
+      this.log.warn(
+        {
+          delivery_id: deliveryId,
+          attempt: metadata.attempt,
+          max_attempts: metadata.max_attempts,
+          error,
+        },
+        'Email delivery transiently failed; will retry'
+      );
+      throw new Error(error);
     }
-    throw new Error(error);
+
+    await this.store.markFailed(scope, error);
+    this.log.error({ delivery_id: deliveryId, error }, 'Email delivery reconciled to failed');
+    // Either the failure is permanent, or it was retryable and the retry
+    // budget is now spent. Both leave the row honestly `failed` and stop
+    // BullMQ from scheduling further attempts — the same UnrecoverableError
+    // PushDeliveryService raises in both of its final-outcome cases.
+    throw new UnrecoverableError(error);
   }
 }
 
