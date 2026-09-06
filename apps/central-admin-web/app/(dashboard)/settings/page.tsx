@@ -60,7 +60,9 @@ export default function SettingsPage() {
             </label>
             <input
               type="text"
-              value={user?.role === 'super_admin' ? 'Puni administratorski pristup' : 'Support pristup'}
+              value={
+                user?.role === 'super_admin' ? 'Puni administratorski pristup' : 'Support pristup'
+              }
               className="w-full px-3 py-2 bg-white dark:bg-gray-700 border border-gray-300 dark:border-gray-600 rounded-md focus:outline-none focus:ring-2 focus:ring-primary-500"
               disabled
             />
@@ -107,9 +109,7 @@ export default function SettingsPage() {
         <div className="space-y-2 text-sm">
           <div className="flex justify-between text-gray-600 dark:text-gray-300">
             <span>API URL</span>
-            <span className="font-mono text-gray-900 dark:text-white">
-              /api/backend
-            </span>
+            <span className="font-mono text-gray-900 dark:text-white">/api/backend</span>
           </div>
           <div className="flex justify-between text-gray-600 dark:text-gray-300">
             <span>Mock API</span>

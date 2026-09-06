@@ -50,7 +50,10 @@ export function useOrderReadyNotifications(): void {
         };
         ws.onmessage = (event) => {
           try {
-            const message = JSON.parse(event.data as string) as { type?: string; payload?: unknown };
+            const message = JSON.parse(event.data as string) as {
+              type?: string;
+              payload?: unknown;
+            };
             if (message.type !== 'order:ready') return;
             const payload = (message.payload ?? {}) as Partial<OrderReadyPayload>;
             const where = payload.tableDisplayName ? `${payload.tableDisplayName} — ` : '';

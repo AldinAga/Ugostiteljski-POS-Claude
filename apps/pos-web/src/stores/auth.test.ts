@@ -4,7 +4,10 @@ import { clearSessionMemory } from '@/utils/sessionAuth';
 const postMock = vi.fn();
 vi.mock('@/api/client', () => ({ apiClient: { post: (...args: unknown[]) => postMock(...args) } }));
 vi.mock('@/utils/config', () => ({
-  config: { tenant: { defaultTenantId: 'tenant-1' }, api: { baseUrl: '/api/backend', timeout: 1000 } },
+  config: {
+    tenant: { defaultTenantId: 'tenant-1' },
+    api: { baseUrl: '/api/backend', timeout: 1000 },
+  },
 }));
 
 const { useAuthStore } = await import('./auth');
@@ -42,8 +45,13 @@ describe('POS auth store', () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
       new Response(
         JSON.stringify({
-          id: 'emp-2', firstName: 'Ana', lastName: 'Anić', email: 'ana@example.com',
-          tenantId: 'tenant-1', permissions: [], csrfToken: 'csrf-2',
+          id: 'emp-2',
+          firstName: 'Ana',
+          lastName: 'Anić',
+          email: 'ana@example.com',
+          tenantId: 'tenant-1',
+          permissions: [],
+          csrfToken: 'csrf-2',
         }),
         { status: 200 }
       )
@@ -62,7 +70,9 @@ describe('POS auth store', () => {
       isAuthenticated: true,
     });
     let resolveLogout!: () => void;
-    postMock.mockImplementationOnce(() => new Promise<void>((resolve) => (resolveLogout = resolve)));
+    postMock.mockImplementationOnce(
+      () => new Promise<void>((resolve) => (resolveLogout = resolve))
+    );
 
     const logout = useAuthStore.getState().logout();
     expect(useAuthStore.getState().isAuthenticated).toBe(true);

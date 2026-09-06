@@ -43,7 +43,7 @@ services:
     container_name: ugpos-postgres
     restart: unless-stopped
     ports:
-      - "${POSTGRES_PORT:-5432}:5432"
+      - '${POSTGRES_PORT:-5432}:5432'
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-ugostiteljski_pos}
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
@@ -53,7 +53,11 @@ services:
       - postgres_data:/var/lib/postgresql/data
       - ./initdb:/docker-entrypoint-initdb.d
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-ugostiteljski_pos}"]
+      test:
+        [
+          'CMD-SHELL',
+          'pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-ugostiteljski_pos}',
+        ]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -67,7 +71,7 @@ services:
     container_name: ugpos-redis
     restart: unless-stopped
     ports:
-      - "${REDIS_PORT:-6379}:6379"
+      - '${REDIS_PORT:-6379}:6379'
     command: >
       redis-server
       --appendonly yes
@@ -77,7 +81,7 @@ services:
     volumes:
       - redis_data:/data
     healthcheck:
-      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD:-ugpos_redis_secret}", "ping"]
+      test: ['CMD', 'redis-cli', '-a', '${REDIS_PASSWORD:-ugpos_redis_secret}', 'ping']
       interval: 10s
       timeout: 5s
       retries: 5
@@ -97,12 +101,12 @@ services:
       redis:
         condition: service_healthy
     ports:
-      - "${CLOUD_API_PORT:-3000}:3000"
+      - '${CLOUD_API_PORT:-3000}:3000'
     environment:
       NODE_ENV: ${NODE_ENV:-development}
       APP_ENV: ${APP_ENV:-development}
       LOG_LEVEL: ${LOG_LEVEL:-debug}
-      PORT: "3000"
+      PORT: '3000'
       PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:3000}
       # Internal-network DSNs: cloud-api talks to postgres/redis by their
       # Compose service name, not localhost — this is server-to-server
@@ -141,7 +145,7 @@ services:
       BUILD_COMMIT: ${BUILD_COMMIT:-local}
       BUILD_TIMESTAMP: ${BUILD_TIMESTAMP:-}
     healthcheck:
-      test: ["CMD", "wget", "-qO-", "http://localhost:3000/api/v1/health/live"]
+      test: ['CMD', 'wget', '-qO-', 'http://localhost:3000/api/v1/health/live']
       interval: 15s
       timeout: 5s
       retries: 5
@@ -222,7 +226,7 @@ services:
       cloud-api:
         condition: service_healthy
     ports:
-      - "${ADMIN_WEB_PORT:-3001}:3000"
+      - '${ADMIN_WEB_PORT:-3001}:3000'
     environment:
       NODE_ENV: ${NODE_ENV:-development}
       CLOUD_API_INTERNAL_URL: http://cloud-api:3000
@@ -245,7 +249,7 @@ services:
       cloud-api:
         condition: service_healthy
     ports:
-      - "${CENTRAL_ADMIN_WEB_PORT:-3002}:3000"
+      - '${CENTRAL_ADMIN_WEB_PORT:-3002}:3000'
     environment:
       NODE_ENV: ${NODE_ENV:-development}
       CLOUD_API_INTERNAL_URL: http://cloud-api:3000
@@ -274,7 +278,7 @@ services:
       cloud-api:
         condition: service_healthy
     ports:
-      - "${POS_WEB_PORT:-8081}:80"
+      - '${POS_WEB_PORT:-8081}:80'
     environment:
       PROXY_IDENTITY_POS_WEB: ${PROXY_IDENTITY_POS_WEB:?PROXY_IDENTITY_POS_WEB must be set in .env}
     networks:
@@ -299,7 +303,7 @@ services:
       cloud-api:
         condition: service_healthy
     ports:
-      - "${KDS_WEB_PORT:-8082}:80"
+      - '${KDS_WEB_PORT:-8082}:80'
     environment:
       PROXY_IDENTITY_KDS_WEB: ${PROXY_IDENTITY_KDS_WEB:?PROXY_IDENTITY_KDS_WEB must be set in .env}
     networks:
@@ -327,11 +331,11 @@ services:
       cloud-api:
         condition: service_healthy
     ports:
-      - "${SITE_GATEWAY_PORT:-3100}:3100"
+      - '${SITE_GATEWAY_PORT:-3100}:3100'
     environment:
       NODE_ENV: ${NODE_ENV:-development}
-      PORT: "3100"
-      HOST: "0.0.0.0"
+      PORT: '3100'
+      HOST: '0.0.0.0'
       LOG_LEVEL: ${LOG_LEVEL:-debug}
       # Without this, apps/site-gateway/src/config/index.ts falls back to an
       # XDG/home-dir default INSIDE the container, and the site_gateway_data
@@ -359,7 +363,7 @@ services:
     container_name: ugpos-adminer
     restart: unless-stopped
     ports:
-      - "${ADMINER_PORT:-8080}:8080"
+      - '${ADMINER_PORT:-8080}:8080'
     environment:
       ADMINER_DEFAULT_SERVER: postgres
       ADMINER_DESIGN: dracula
@@ -377,7 +381,7 @@ services:
     container_name: ugpos-redis-insight
     restart: unless-stopped
     ports:
-      - "${REDIS_INSIGHT_PORT:-5540}:5540"
+      - '${REDIS_INSIGHT_PORT:-5540}:5540'
     profiles:
       - tools
     volumes:

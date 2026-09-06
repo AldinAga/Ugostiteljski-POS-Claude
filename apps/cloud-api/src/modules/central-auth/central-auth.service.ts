@@ -223,9 +223,7 @@ export class CentralAuthService {
         centralAdminId: decoded.centralAdminId,
         scope: 'central_admin',
         tokenType: 'access',
-        jti:
-          decoded.jti ??
-          `legacy:${createHash('sha256').update(token).digest('base64url')}`,
+        jti: decoded.jti ?? `legacy:${createHash('sha256').update(token).digest('base64url')}`,
         ...(decoded.tokenType === undefined ? { legacy: true } : {}),
       };
     } catch {

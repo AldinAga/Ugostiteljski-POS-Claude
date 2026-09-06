@@ -1,4 +1,9 @@
-import { BadRequestException, Injectable, Inject, InternalServerErrorException } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  Inject,
+  InternalServerErrorException,
+} from '@nestjs/common';
 import * as schema from '../../database/schema';
 import { and, asc, eq, gte, lte, sql } from 'drizzle-orm';
 import { getStationSlaThresholds } from '../kds/kds-sla.util';
@@ -321,7 +326,10 @@ export class AnalyticsService {
       sessionId: row.session_id,
       status: row.status,
       openedByEmployeeId: row.opened_by_employee_id ?? null,
-      openedByEmployeeName: this.formatEmployeeName(row.opened_by_first_name, row.opened_by_last_name),
+      openedByEmployeeName: this.formatEmployeeName(
+        row.opened_by_first_name,
+        row.opened_by_last_name
+      ),
       latestCloseCountByEmployeeId: row.latest_close_count_employee_id ?? null,
       latestCloseCountByEmployeeName: this.formatEmployeeName(
         row.latest_close_count_first_name,
@@ -437,7 +445,8 @@ export class AnalyticsService {
    */
   async kdsSlaBreachRate(filters: KdsAnalyticsFilters): Promise<KdsSlaBreachRow[]> {
     const stationPredicates = [eq(schema.kitchenStations.locationId, filters.locationId)];
-    if (filters.tenantId) stationPredicates.push(eq(schema.kitchenStations.tenantId, filters.tenantId));
+    if (filters.tenantId)
+      stationPredicates.push(eq(schema.kitchenStations.tenantId, filters.tenantId));
     if (filters.stationId) stationPredicates.push(eq(schema.kitchenStations.id, filters.stationId));
 
     const stations = await this.db
@@ -631,7 +640,10 @@ export class AnalyticsService {
     const cashKdsFilters = this.requireCashKdsRange(filters);
 
     if (report === 'cash-sessions') {
-      const rows = await this.cashSessionVariance({ ...cashKdsFilters, employeeId: filters.employeeId });
+      const rows = await this.cashSessionVariance({
+        ...cashKdsFilters,
+        employeeId: filters.employeeId,
+      });
       return {
         filename: `cash-sessions-${filters.locationId}.csv`,
         csv: this.buildCsv(
@@ -681,7 +693,10 @@ export class AnalyticsService {
     }
 
     if (report === 'kds-performance') {
-      const rows = await this.kdsTicketPerformance({ ...cashKdsFilters, stationId: filters.stationId });
+      const rows = await this.kdsTicketPerformance({
+        ...cashKdsFilters,
+        stationId: filters.stationId,
+      });
       return {
         filename: `kds-performance-${filters.locationId}.csv`,
         csv: this.buildCsv(
@@ -711,7 +726,13 @@ export class AnalyticsService {
       filename: `kds-sla-breach-${filters.locationId}.csv`,
       csv: this.buildCsv(
         ['stationId', 'stationName', 'breachCount', 'totalCount', 'breachRatePercent'],
-        rows.map((r) => [r.stationId, r.stationName, r.breachCount, r.totalCount, r.breachRatePercent])
+        rows.map((r) => [
+          r.stationId,
+          r.stationName,
+          r.breachCount,
+          r.totalCount,
+          r.breachRatePercent,
+        ])
       ),
     };
   }
@@ -722,9 +743,12 @@ export class AnalyticsService {
    * da su prisutni za ove report ključeve pre nego što stignu ovde; ovo je
    * samo TypeScript-level suženje tipa, ne dodatna runtime provera.
    */
-  private requireCashKdsRange(
-    filters: AnalyticsRangeFilters
-  ): { locationId: string; tenantId?: string; from: string; to: string } {
+  private requireCashKdsRange(filters: AnalyticsRangeFilters): {
+    locationId: string;
+    tenantId?: string;
+    from: string;
+    to: string;
+  } {
     if (!filters.from || !filters.to) {
       throw new BadRequestException('from i to su obavezni za ovaj izveštaj');
     }

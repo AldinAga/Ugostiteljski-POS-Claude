@@ -22,8 +22,13 @@ describe('cloud API session headers', () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(
       new Response(
         JSON.stringify({
-          id: 'e1', firstName: 'A', lastName: 'B', email: 'a@b.test', tenantId: 't1',
-          permissions: [], csrfToken: 'csrf-123',
+          id: 'e1',
+          firstName: 'A',
+          lastName: 'B',
+          email: 'a@b.test',
+          tenantId: 't1',
+          permissions: [],
+          csrfToken: 'csrf-123',
         }),
         { status: 200 }
       )

@@ -135,7 +135,9 @@ export class AnalyticsController {
 
   @Get('filters/employees')
   @RequirePermission('analytics.reports.view')
-  @ApiOperation({ summary: 'Lista zaposlenih tenanta za analytics filter (i neaktivni, sa isActive)' })
+  @ApiOperation({
+    summary: 'Lista zaposlenih tenanta za analytics filter (i neaktivni, sa isActive)',
+  })
   @ApiResponse({ status: 200, description: 'Lista zaposlenih' })
   async filterEmployees(@Req() request: any) {
     return this.analyticsService.getFilterEmployees(request?.tenantId);

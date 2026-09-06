@@ -56,10 +56,7 @@ describe('WsTicketStore', () => {
     expect(await testStore.consume('ticket-jti')).toBe(true);
     expect(await testStore.consume('ticket-jti')).toBe(false);
 
-    const productionStore = new WsTicketStore(
-      new ConfigService({ appEnv: 'production' }),
-      null
-    );
+    const productionStore = new WsTicketStore(new ConfigService({ appEnv: 'production' }), null);
     await expect(productionStore.register('ticket-jti', 30)).rejects.toBeInstanceOf(
       ServiceUnavailableException
     );
@@ -114,4 +111,3 @@ describe('WebSocket token transition matrix', () => {
     await expect(service.verifyWebSocketToken(pending)).resolves.toBeNull();
   });
 });
-

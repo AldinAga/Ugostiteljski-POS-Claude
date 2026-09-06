@@ -20,12 +20,12 @@ whose `node_modules` has no built `dist/`.
 
 Run each app's suite from inside that app's directory:
 
-| App | Runner | Command |
-| --- | --- | --- |
-| `apps/cloud-api` | Jest | `npx jest` (build the packages above first) |
-| `apps/cloud-worker` | Vitest | `npx vitest run` |
-| `apps/admin-web`, `apps/central-admin-web` | Vitest | `npx vitest run` |
-| `apps/pos-web` | Vitest + Playwright | `npx vitest run`, `npm run test:browser` |
+| App                                        | Runner              | Command                                     |
+| ------------------------------------------ | ------------------- | ------------------------------------------- |
+| `apps/cloud-api`                           | Jest                | `npx jest` (build the packages above first) |
+| `apps/cloud-worker`                        | Vitest              | `npx vitest run`                            |
+| `apps/admin-web`, `apps/central-admin-web` | Vitest              | `npx vitest run`                            |
+| `apps/pos-web`                             | Vitest + Playwright | `npx vitest run`, `npm run test:browser`    |
 
 ## What this machine cannot do
 
@@ -46,7 +46,7 @@ passed when it has only been written.
 it would diff against those stale snapshots and emit an enormous wrong migration.
 
 Write the `.sql` yourself with `IF NOT EXISTS` guards, `--> statement-breakpoint`
-separators and a comment explaining *why* the change exists (`0017_kds_sla_alert_marker.sql`
+separators and a comment explaining _why_ the change exists (`0017_kds_sla_alert_marker.sql`
 is the house style), **and** append the matching entry to `meta/_journal.json`
 (`{idx, version:'7', when, tag, breakpoints:true}`, `when` continuing the existing
 sequence). A missing journal entry breaks migration ordering silently.
@@ -57,7 +57,7 @@ These are not style preferences — breaking them has caused real defects here.
 
 - **Never fake success.** An unconfigured or failed provider records an honest
   failure with a human-readable reason; it never reports success and never drops
-  silently. Every integration ships a real implementation *and* a Noop one chosen
+  silently. Every integration ships a real implementation _and_ a Noop one chosen
   by config (`noop-push.provider.ts`, `noop-email.provider.ts`,
   `NoopNotificationQueueProvider`, `MockFiscalProvider`).
 - **Claim, don't check-then-write.** For anything concurrent, make the UPDATE
@@ -67,7 +67,7 @@ These are not style preferences — breaking them has caused real defects here.
   status check is a TOCTOU bug in this codebase, not a nitpick.
 - **Tenant-scope every query.** `TenancyGuard` establishes `request.tenantId` and
   throws when it is missing; service predicates must still filter on it. Location
-  ids arrive from the client and are *not* authorization.
+  ids arrive from the client and are _not_ authorization.
 - **Money is integer minor units** (`*Minor` fields). Never floats.
 - **Comment the why, not the what**, at the density of the surrounding file.
 - **Serbian for user-facing strings, English for code comments.**
@@ -114,11 +114,11 @@ test fails).
 **Skills** (`.claude/skills/`): `/verify-suite` (the package-build ritual and
 per-app runners), `/create-migration` (house style plus the journal entry).
 
-Note this repo is often opened with its *parent* folder as the project root; in
+Note this repo is often opened with its _parent_ folder as the project root; in
 that layout these are registered in the parent's `.claude/settings.json`
 instead, pointing at `repo/.claude/hooks/`.
 
 ## Git
 
 Default branch is **`master`**. Commit messages: imperative subject, body
-explaining *why*. Do not push or merge without being asked.
+explaining _why_. Do not push or merge without being asked.

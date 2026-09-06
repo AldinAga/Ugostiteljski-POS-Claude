@@ -74,7 +74,12 @@ describe('useWebSocket', () => {
     vi.useFakeTimers();
     const onOpen = vi.fn();
     renderHook(() =>
-      useWebSocket({ url: 'ws://app/ws/kds', onOpen, reconnectInterval: 1000, maxReconnectAttempts: 5 })
+      useWebSocket({
+        url: 'ws://app/ws/kds',
+        onOpen,
+        reconnectInterval: 1000,
+        maxReconnectAttempts: 5,
+      })
     );
     await act(async () => Promise.resolve());
     act(() => FakeWebSocket.instances[0]!.open());

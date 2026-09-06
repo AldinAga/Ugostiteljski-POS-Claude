@@ -167,10 +167,13 @@ class CentralApiClient {
     pendingToken: string,
     code: string
   ): Promise<{ token?: string; expiresIn: number; csrfToken?: string }> {
-    return this.post<{ token?: string; expiresIn: number; csrfToken?: string }>('/auth/mfa/verify', {
-      pendingToken,
-      code,
-    });
+    return this.post<{ token?: string; expiresIn: number; csrfToken?: string }>(
+      '/auth/mfa/verify',
+      {
+        pendingToken,
+        code,
+      }
+    );
   }
 
   // ── Domain helpers (mock-aware) ──────────────────────────────────────────

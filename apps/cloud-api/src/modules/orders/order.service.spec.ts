@@ -991,33 +991,25 @@ describe('OrderService.changeStatus — full transition matrix', () => {
     }
   }
 
-  it.each(cases.filter(([, , allowed]) => allowed))(
-    'allows %s → %s',
-    async (from, to) => {
-      const { service, tx } = serviceAt(from);
+  it.each(cases.filter(([, , allowed]) => allowed))('allows %s → %s', async (from, to) => {
+    const { service, tx } = serviceAt(from);
 
-      const result = await service.changeStatus('order-1', to);
+    const result = await service.changeStatus('order-1', to);
 
-      expect(result).toBeDefined();
-      // The write and the audit trail must both happen, not just one.
-      expect(tx.update).toHaveBeenCalledWith(schema.orders);
-      expect(tx.insert).toHaveBeenCalledWith(schema.orderStatusHistory);
-    }
-  );
+    expect(result).toBeDefined();
+    // The write and the audit trail must both happen, not just one.
+    expect(tx.update).toHaveBeenCalledWith(schema.orders);
+    expect(tx.insert).toHaveBeenCalledWith(schema.orderStatusHistory);
+  });
 
-  it.each(cases.filter(([, , allowed]) => !allowed))(
-    'rejects %s → %s',
-    async (from, to) => {
-      const { service, tx } = serviceAt(from);
+  it.each(cases.filter(([, , allowed]) => !allowed))('rejects %s → %s', async (from, to) => {
+    const { service, tx } = serviceAt(from);
 
-      await expect(service.changeStatus('order-1', to)).rejects.toBeInstanceOf(
-        BadRequestException
-      );
-      // A refused transition must leave no trace at all.
-      expect(tx.update).not.toHaveBeenCalled();
-      expect(tx.insert).not.toHaveBeenCalled();
-    }
-  );
+    await expect(service.changeStatus('order-1', to)).rejects.toBeInstanceOf(BadRequestException);
+    // A refused transition must leave no trace at all.
+    expect(tx.update).not.toHaveBeenCalled();
+    expect(tx.insert).not.toHaveBeenCalled();
+  });
 
   it.each(ALL_STATUSES)('treats %s → itself as a no-op rather than an error', async (status) => {
     const { service, tx } = serviceAt(status);
@@ -1042,9 +1034,7 @@ describe('OrderService.changeStatus — state machine invariants', () => {
     for (const to of ALL_STATUSES) {
       if (to === terminal) continue;
       const { service } = serviceAt(terminal);
-      await expect(service.changeStatus('order-1', to)).rejects.toBeInstanceOf(
-        BadRequestException
-      );
+      await expect(service.changeStatus('order-1', to)).rejects.toBeInstanceOf(BadRequestException);
     }
   });
 

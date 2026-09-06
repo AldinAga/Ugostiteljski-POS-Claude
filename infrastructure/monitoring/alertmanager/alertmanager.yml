@@ -42,7 +42,7 @@ global:
 
 route:
   # Collapse alerts that share these labels into a single notification.
-  group_by: ["alertname", "job", "service"]
+  group_by: ['alertname', 'job', 'service']
   # Wait this long to batch the first notification for a new group.
   group_wait: 30s
   # Wait this long before notifying about new alerts added to an existing group.
@@ -74,14 +74,14 @@ inhibit_rules:
       - alertname = "ServiceDown"
     target_matchers:
       - severity =~ "warning|critical"
-    equal: ["job"]
+    equal: ['job']
 
 receivers:
   # ─── PLACEHOLDER ─────────────────────────────────────────────────────────
   # Replace `webhook_configs` with a real destination. See the header.
   - name: critical-placeholder
     webhook_configs:
-      - url: "http://127.0.0.1:9094/placeholder-critical"
+      - url: 'http://127.0.0.1:9094/placeholder-critical'
         # Keep this true: a failed delivery must be visible in
         # alertmanager_notifications_failed_total, not swallowed.
         send_resolved: true
@@ -90,5 +90,5 @@ receivers:
   # Replace `webhook_configs` with a real destination. See the header.
   - name: warning-placeholder
     webhook_configs:
-      - url: "http://127.0.0.1:9094/placeholder-warning"
+      - url: 'http://127.0.0.1:9094/placeholder-warning'
         send_resolved: true

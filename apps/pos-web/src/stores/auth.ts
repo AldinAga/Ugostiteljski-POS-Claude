@@ -92,7 +92,10 @@ export const useAuthStore = create<AuthState>((set) => ({
     try {
       await apiClient.post<void>('/auth/logout');
     } catch (err) {
-      error = extractErrorMessage(err, 'Serverska odjava nije uspela; lokalna sesija je zatvorena.');
+      error = extractErrorMessage(
+        err,
+        'Serverska odjava nije uspela; lokalna sesija je zatvorena.'
+      );
     }
     clearSessionMemory();
     set({ user: null, isAuthenticated: false, isLoading: false, error });

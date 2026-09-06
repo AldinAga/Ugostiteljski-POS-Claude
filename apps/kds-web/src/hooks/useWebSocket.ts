@@ -32,7 +32,11 @@ export function useWebSocket(options: UseWebSocketOptions) {
   const { setConnected, setWsConnected } = useKDSStore();
 
   const connect = useCallback(async () => {
-    if (stoppedRef.current || connectingRef.current || wsRef.current?.readyState === WebSocket.OPEN) {
+    if (
+      stoppedRef.current ||
+      connectingRef.current ||
+      wsRef.current?.readyState === WebSocket.OPEN
+    ) {
       return;
     }
 

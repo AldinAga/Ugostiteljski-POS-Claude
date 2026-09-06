@@ -53,8 +53,7 @@ before `toISOString()`:**
 ```ts
 function isRealCalendarDate(value: string): boolean {
   const parsed = new Date(`${value}T00:00:00Z`);
-  return !Number.isNaN(parsed.getTime())
-    && parsed.toISOString().slice(0, 10) === value;
+  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
 }
 ```
 
@@ -82,7 +81,7 @@ documented as best-effort.
 
 **[R3] Important #1, employee filter must match the lateral-selected
 closer, not any historical close.** v3's `EXISTS`-based filter was wrong:
-it matches *any* `close_count` movement's employee, not the specific one
+it matches _any_ `close_count` movement's employee, not the specific one
 the lateral join resolved as "latest" — with an older close by employee A
 and the latest close by employee B, filtering for A would incorrectly
 still return the session (attributed to B in the output, but matched by
@@ -238,23 +237,24 @@ Verified against the installed class-validator version: `@ValidateIf` is
 a **property-level** decorator, and critically, `@IsOptional()` on `from`/
 `to` causes **all** validators on those properties to be skipped when the
 value is absent — meaning combining `@IsOptional()` + `@ValidateIf(isNewReportKey)`
-+ `@IsString()` on `from` still accepts a missing `from` for one of the
-four new report keys, silently defeating the "required for new keys"
-rule. Fix: remove per-property conditional logic for this rule entirely.
-Instead, add **one class-level custom validator attached to the
-always-present `report` property** (a `@Validate(RequiredRangeForNewReportsConstraint)`
-decorator on `report`, whose `validate(value, args)` receives the full
-object via `args.object`): it returns `true` immediately for the three
-existing sales-report keys (preserving their current optional-date
-behavior unchanged), and for the four new keys checks presence of both
-`from`/`to`, real-calendar-date validity (A.1's `isRealCalendarDate`),
-`from <= to`, and the ≤92-day span — returning a descriptive validation
-message naming which specific check failed. Required tests: each of the
-three old keys with neither/only-`from`/only-`to` supplied (all must
-still pass, unchanged behavior); each of the four new keys with
-neither/only-`from`/only-`to` (all must now fail with 400); a new-key
-request with an invalid or reversed range; a new-key request at the 92/93
-day boundary.
+
+- `@IsString()` on `from` still accepts a missing `from` for one of the
+  four new report keys, silently defeating the "required for new keys"
+  rule. Fix: remove per-property conditional logic for this rule entirely.
+  Instead, add **one class-level custom validator attached to the
+  always-present `report` property** (a `@Validate(RequiredRangeForNewReportsConstraint)`
+  decorator on `report`, whose `validate(value, args)` receives the full
+  object via `args.object`): it returns `true` immediately for the three
+  existing sales-report keys (preserving their current optional-date
+  behavior unchanged), and for the four new keys checks presence of both
+  `from`/`to`, real-calendar-date validity (A.1's `isRealCalendarDate`),
+  `from <= to`, and the ≤92-day span — returning a descriptive validation
+  message naming which specific check failed. Required tests: each of the
+  three old keys with neither/only-`from`/only-`to` supplied (all must
+  still pass, unchanged behavior); each of the four new keys with
+  neither/only-`from`/only-`to` (all must now fail with 400); a new-key
+  request with an invalid or reversed range; a new-key request at the 92/93
+  day boundary.
 
 **[R3] Important #6, add a validated query DTO for the station-filter
 route.** A.6's `/analytics/filters/kds-stations?locationId=...` route was
@@ -338,8 +338,8 @@ Required implementation details (round 3 found the v3 description
 incomplete, not just "needs an example"):
 
 - A small helper using `new Intl.DateTimeFormat('en-CA', { timeZone:
-  location.timezone, year: 'numeric', month: '2-digit', day: '2-digit'
-  }).formatToParts(date)` to build a `YYYY-MM-DD` string reliably (do not
+location.timezone, year: 'numeric', month: '2-digit', day: '2-digit'
+}).formatToParts(date)` to build a `YYYY-MM-DD` string reliably (do not
   rely on locale-string formatting quirks — build the string from the
   parts explicitly).
 - **Invalid-timezone guard:** `Intl.DateTimeFormat` **throws a
@@ -372,14 +372,15 @@ scope creep.
 
 **Unit tests** (fake-chain-builder): predicate construction (status `IN`
 list, the corrected lateral-alias employee filter per A.1, required-range
-+ calendar-validity + 92-day-boundary rejection via the new class-level
-`report`-attached validator, testing all seven report keys' required/
-optional-date behavior per A.4), CSV dispatch/headers for all seven
-export keys plus `buildFilters()`'s employeeId/stationId forwarding (A.3),
-`buildCsv()`'s string-vs-number distinction (all four injection
-characters + negative-number-stays-numeric), and the extracted SLA-
-threshold coercion utility in isolation (0, negative, `NaN`, non-numeric
-JSON, non-integer e.g. `12.5`, valid positive override).
+
+- calendar-validity + 92-day-boundary rejection via the new class-level
+  `report`-attached validator, testing all seven report keys' required/
+  optional-date behavior per A.4), CSV dispatch/headers for all seven
+  export keys plus `buildFilters()`'s employeeId/stationId forwarding (A.3),
+  `buildCsv()`'s string-vs-number distinction (all four injection
+  characters + negative-number-stays-numeric), and the extracted SLA-
+  threshold coercion utility in isolation (0, negative, `NaN`, non-numeric
+  JSON, non-integer e.g. `12.5`, valid positive override).
 
 **[R2] Integration tests against real Postgres — [R3] Important #8,
 isolation from ordinary Jest made explicit.** Verified in round 3 as

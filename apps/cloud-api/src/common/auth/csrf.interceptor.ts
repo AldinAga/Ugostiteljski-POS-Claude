@@ -1,9 +1,4 @@
-import {
-  CallHandler,
-  ExecutionContext,
-  Injectable,
-  NestInterceptor,
-} from '@nestjs/common';
+import { CallHandler, ExecutionContext, Injectable, NestInterceptor } from '@nestjs/common';
 import type { Request } from 'express';
 import type { Observable } from 'rxjs';
 import { CsrfService } from './csrf.service';
@@ -17,7 +12,9 @@ export class CsrfInterceptor implements NestInterceptor {
   intercept(context: ExecutionContext, next: CallHandler): Observable<unknown> {
     if (context.getType() !== 'http') return next.handle();
 
-    const request = context.switchToHttp().getRequest<Request & { authMethod?: string; jti?: string }>();
+    const request = context
+      .switchToHttp()
+      .getRequest<Request & { authMethod?: string; jti?: string }>();
     if (!SAFE_METHODS.has(request.method) && request.authMethod === 'cookie') {
       if (!request.jti) {
         // A cookie-authenticated request can only be created from a verified
@@ -31,4 +28,3 @@ export class CsrfInterceptor implements NestInterceptor {
     return next.handle();
   }
 }
-

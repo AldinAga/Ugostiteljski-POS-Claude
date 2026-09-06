@@ -77,4 +77,3 @@ export class WsTicketStore implements OnModuleDestroy {
     return `ws-ticket:${jti}`;
   }
 }
-

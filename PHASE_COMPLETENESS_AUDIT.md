@@ -17,7 +17,7 @@
 | **Phase 4** Payments           | ✅ Complete   | ✅ Complete    | ⚠️ Partial    | **Ready**   |
 | **Phase 5** Notifications      | ✅ Complete   | ✅ Complete    | ✅ Good       | **Ready**   |
 | **Phase 6** SLA/Alerts         | ✅ Complete   | ✅ Complete    | ✅ Excellent  | **Ready**   |
-| **Phase 5+** Analytics         | ✅ Complete   | ⚠️ Mostly      | ✅ Good       | **Ready\***  |
+| **Phase 5+** Analytics         | ✅ Complete   | ⚠️ Mostly      | ✅ Good       | **Ready\*** |
 
 **Overall:** 7 of 8 phases implementation-complete. Phase 5+ (Analytics/Reporting)
 is now mostly delivered — sales, KDS performance, cash reconciliation and tenant
@@ -163,14 +163,14 @@ covered (see R4), and modifier/variant pricing edge cases are now covered by a m
 > The original "zero implementation" verdict below was already stale when
 > written against `f14790d` and is now substantially wrong.
 
-| Spec Area                                       | Spec Status     | Implementation      | Notes                                                                                    |
-| ----------------------------------------------- | --------------- | ------------------- | ---------------------------------------------------------------------------------------- |
-| Sales reports (by period, category, item)       | Defined in spec | ✅ Shipped          | `analytics` module: daily / by-item / by-employee + CSV export + admin-web UI (`f14790d`) |
-| KDS performance (ticket times, SLA breach rate) | Defined in spec | ✅ Shipped          | Item-level ready-latency + SLA breach rate per station (`f014896`)                        |
-| Cash reconciliation variance reports            | Defined in spec | ✅ Shipped          | Session variance list + daily variance trend (`f014896`)                                  |
-| Multi-tenant analytics isolation                | Defined in spec | ✅ Shipped          | `TenancyGuard` + tenant-scoped predicates on every analytics query                        |
-| Inventory valuation / COGS                      | Defined in spec | ❌ Not started      | Needs a cost-mapping decision first: `inventory_levels.averageCostMinor` is keyed by (warehouse, inventoryProduct), not by the sold catalog product — deliberately deferred |
-| Labor / shift reports                           | Defined in spec | ❌ Not started      | No schema exists at all (no shift/timeclock tables) — a new operational feature, not just a report |
+| Spec Area                                       | Spec Status     | Implementation | Notes                                                                                                                                                                       |
+| ----------------------------------------------- | --------------- | -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Sales reports (by period, category, item)       | Defined in spec | ✅ Shipped     | `analytics` module: daily / by-item / by-employee + CSV export + admin-web UI (`f14790d`)                                                                                   |
+| KDS performance (ticket times, SLA breach rate) | Defined in spec | ✅ Shipped     | Item-level ready-latency + SLA breach rate per station (`f014896`)                                                                                                          |
+| Cash reconciliation variance reports            | Defined in spec | ✅ Shipped     | Session variance list + daily variance trend (`f014896`)                                                                                                                    |
+| Multi-tenant analytics isolation                | Defined in spec | ✅ Shipped     | `TenancyGuard` + tenant-scoped predicates on every analytics query                                                                                                          |
+| Inventory valuation / COGS                      | Defined in spec | ❌ Not started | Needs a cost-mapping decision first: `inventory_levels.averageCostMinor` is keyed by (warehouse, inventoryProduct), not by the sold catalog product — deliberately deferred |
+| Labor / shift reports                           | Defined in spec | ❌ Not started | No schema exists at all (no shift/timeclock tables) — a new operational feature, not just a report                                                                          |
 
 **Verdict:** **Mostly delivered.** Four of six spec areas ship, with unit tests
 plus a Postgres-only integration tier (`test:analytics:postgres`, CI-only).
@@ -228,15 +228,15 @@ Known limitations of what shipped, recorded deliberately:
 
 ## Test Coverage Summary
 
-| Module           | Unit Tests                 | Integration Tests | E2E Tests | Notes                                        |
-| ---------------- | -------------------------- | ----------------- | --------- | -------------------------------------------- |
-| `inventory`      | ✅ Excellent (650+ lines)  | ❌                | ❌        | Covers all movements, thresholds, edge cases |
-| `kds`            | ✅ Excellent (1000+ lines) | ❌                | ❌        | Covers SLA, bump/recall, expo, notifications |
-| `payments`       | ✅ Good                    | ❌                | ❌        | Need to verify cash reconciliation tests     |
+| Module           | Unit Tests                 | Integration Tests | E2E Tests | Notes                                                          |
+| ---------------- | -------------------------- | ----------------- | --------- | -------------------------------------------------------------- |
+| `inventory`      | ✅ Excellent (650+ lines)  | ❌                | ❌        | Covers all movements, thresholds, edge cases                   |
+| `kds`            | ✅ Excellent (1000+ lines) | ❌                | ❌        | Covers SLA, bump/recall, expo, notifications                   |
+| `payments`       | ✅ Good                    | ❌                | ❌        | Need to verify cash reconciliation tests                       |
 | `orders`         | ✅ Good                    | ❌                | ❌        | Full status transition matrix + invariants covered (`ba7239f`) |
-| `menu`           | ⚠️ Partial                 | ❌                | ❌        | Modifier validation missing                  |
-| `notifications`  | ✅ Good                    | ❌                | ❌        | Channel tests needed                         |
-| `tables`/`areas` | ❌                         | ❌                | ❌        | No tests found                               |
+| `menu`           | ⚠️ Partial                 | ❌                | ❌        | Modifier validation missing                                    |
+| `notifications`  | ✅ Good                    | ❌                | ❌        | Channel tests needed                                           |
+| `tables`/`areas` | ❌                         | ❌                | ❌        | No tests found                                                 |
 
 **Critical Gap:** Zero integration or e2e tests anywhere. No testcontainers/Postgres integration tests.
 
@@ -244,13 +244,13 @@ Known limitations of what shipped, recorded deliberately:
 
 ## Blockers & Risks
 
-| ID     | Risk                                                | Impact                                                         | Mitigation                                                  |
-| ------ | --------------------------------------------------- | -------------------------------------------------------------- | ----------------------------------------------------------- |
-| **R1** | No integration/e2e tests                            | High — tenant isolation, RLS, transactions untested end-to-end | Add testcontainers-based e2e suite (priority)               |
-| **R2** | ~~Phase 5+ Analytics not started~~ — mostly resolved | Low — sales, KDS performance and cash reconciliation all ship | Remaining: inventory valuation/COGS (needs a product→cost mapping decision) and labor/shift reports (needs a shift schema) |
+| ID     | Risk                                                               | Impact                                                                                                                                                                                                                      | Mitigation                                                                                                                                                                                                                                     |
+| ------ | ------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **R1** | No integration/e2e tests                                           | High — tenant isolation, RLS, transactions untested end-to-end                                                                                                                                                              | Add testcontainers-based e2e suite (priority)                                                                                                                                                                                                  |
+| **R2** | ~~Phase 5+ Analytics not started~~ — mostly resolved               | Low — sales, KDS performance and cash reconciliation all ship                                                                                                                                                               | Remaining: inventory valuation/COGS (needs a product→cost mapping decision) and labor/shift reports (needs a shift schema)                                                                                                                     |
 | **R3** | ~~Notification channel providers (email/push/webhook)~~ — resolved | Closed — all four channels deliver end to end: in-app is written directly, push, email and webhook are enqueued by cloud-api and sent by cloud-worker, each reconciling its `notification_deliveries` row to sent or failed | Webhook added in `0751da4` (per-tenant endpoint, fires once per event, signed with the same HMAC scheme cloud-api verifies inbound). Its two migrations are written but have never been executed — no Postgres locally, no CI run in this repo |
-| **R4** | ~~Order status transition tests missing~~ — resolved | Closed — every from/to pair, terminal-state and no-going-backwards invariants, and the table-release/closedAt side effects are asserted | Done in `ba7239f`; expectations are transcribed by hand so an edit to the service's table fails the suite |
-| **R5** | ~~Modifier/variant pricing tests missing~~ — resolved | Closed — the matrix covers modifier stacking, per-modifier quantity, discount-then-tax ordering, clamping, and per-line rounding | Done in this commit. The pricing helper does no validation of its own, so the spec also pins the `order.dto.ts` constraints it depends on — relaxing one now fails a test |
+| **R4** | ~~Order status transition tests missing~~ — resolved               | Closed — every from/to pair, terminal-state and no-going-backwards invariants, and the table-release/closedAt side effects are asserted                                                                                     | Done in `ba7239f`; expectations are transcribed by hand so an edit to the service's table fails the suite                                                                                                                                      |
+| **R5** | ~~Modifier/variant pricing tests missing~~ — resolved              | Closed — the matrix covers modifier stacking, per-modifier quantity, discount-then-tax ordering, clamping, and per-line rounding                                                                                            | Done in this commit. The pricing helper does no validation of its own, so the spec also pins the `order.dto.ts` constraints it depends on — relaxing one now fails a test                                                                      |
 
 ---
 

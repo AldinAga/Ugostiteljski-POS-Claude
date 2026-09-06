@@ -20,8 +20,8 @@ groups:
         labels:
           severity: critical
         annotations:
-          summary: "Service {{ $labels.job }} is down"
-          description: "{{ $labels.job }} has not reported metrics for 1 minute."
+          summary: 'Service {{ $labels.job }} is down'
+          description: '{{ $labels.job }} has not reported metrics for 1 minute.'
 
   # ── Latency ─────────────────────────────────────────────────────────────
   # Real for cloud-api (http_request_duration_seconds Histogram in
@@ -40,8 +40,8 @@ groups:
         labels:
           severity: warning
         annotations:
-          summary: "High p95 latency on {{ $labels.service }}"
-          description: "p95 latency is {{ $value }}s, above 1s for 5m."
+          summary: 'High p95 latency on {{ $labels.service }}'
+          description: 'p95 latency is {{ $value }}s, above 1s for 5m.'
 
   # ── Errors ──────────────────────────────────────────────────────────────
   # cloud-api emits `http_request_duration_seconds` as a Histogram
@@ -69,8 +69,8 @@ groups:
         labels:
           severity: warning
         annotations:
-          summary: "High error rate on {{ $labels.service }}"
-          description: "Error rate is {{ $value }}%, above 5% for 5m."
+          summary: 'High error rate on {{ $labels.service }}'
+          description: 'Error rate is {{ $value }}%, above 5% for 5m.'
 
   # ── Capacity / saturation ───────────────────────────────────────────────
   - name: saturation
@@ -83,8 +83,8 @@ groups:
         labels:
           severity: warning
         annotations:
-          summary: "High CPU on {{ $labels.name }}"
-          description: "CPU above 85% for 10 minutes."
+          summary: 'High CPU on {{ $labels.name }}'
+          description: 'CPU above 85% for 10 minutes.'
 
       - alert: DiskSpaceLow
         expr: |
@@ -94,8 +94,8 @@ groups:
         labels:
           severity: warning
         annotations:
-          summary: "Disk space low on {{ $labels.instance }}"
-          description: "Filesystem {{ $labels.mountpoint }} above 85%."
+          summary: 'Disk space low on {{ $labels.instance }}'
+          description: 'Filesystem {{ $labels.mountpoint }} above 85%.'
 
   # ── Database ────────────────────────────────────────────────────────────
   - name: database
@@ -106,8 +106,8 @@ groups:
         labels:
           severity: warning
         annotations:
-          summary: "High Postgres connections"
-          description: "{{ $value }} connections on {{ $labels.datname }}."
+          summary: 'High Postgres connections'
+          description: '{{ $value }} connections on {{ $labels.datname }}.'
 
       - alert: RedisMemoryHigh
         expr: redis_memory_used_bytes / redis_memory_max_bytes > 0.9
@@ -115,8 +115,8 @@ groups:
         labels:
           severity: warning
         annotations:
-          summary: "Redis memory high"
-          description: "Redis using {{ $value | humanizePercentage }} of max memory."
+          summary: 'Redis memory high'
+          description: 'Redis using {{ $value | humanizePercentage }} of max memory.'
 
   # ── Health checks ───────────────────────────────────────────────────────
   # `ugpos_health_status` is real for cloud-api: HealthController.ready()
@@ -135,5 +135,5 @@ groups:
         labels:
           severity: critical
         annotations:
-          summary: "Health check failing on {{ $labels.service }}"
-          description: "{{ $labels.service }} health check failing for 2m."
+          summary: 'Health check failing on {{ $labels.service }}'
+          description: '{{ $labels.service }} health check failing for 2m.'

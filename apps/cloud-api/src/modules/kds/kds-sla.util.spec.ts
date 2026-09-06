@@ -34,12 +34,12 @@ describe('getStationSlaThresholds', () => {
   });
 
   it('pada nazad na default kada je override nevažeći (0/negativan/NaN/ne-numerički)', () => {
-    expect(
-      getStationSlaThresholds({ settings: { slaCriticalSeconds: 0 } }).criticalSeconds
-    ).toBe(DEFAULT_SLA_CRITICAL_SECONDS);
-    expect(
-      getStationSlaThresholds({ settings: { slaCriticalSeconds: -5 } }).criticalSeconds
-    ).toBe(DEFAULT_SLA_CRITICAL_SECONDS);
+    expect(getStationSlaThresholds({ settings: { slaCriticalSeconds: 0 } }).criticalSeconds).toBe(
+      DEFAULT_SLA_CRITICAL_SECONDS
+    );
+    expect(getStationSlaThresholds({ settings: { slaCriticalSeconds: -5 } }).criticalSeconds).toBe(
+      DEFAULT_SLA_CRITICAL_SECONDS
+    );
     expect(
       getStationSlaThresholds({ settings: { slaCriticalSeconds: 'oops' } }).criticalSeconds
     ).toBe(DEFAULT_SLA_CRITICAL_SECONDS);

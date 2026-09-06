@@ -115,4 +115,3 @@ describe('real JwtAuthGuard -> TenancyGuard chain', () => {
     expect(observer.seen).toHaveLength(callsBefore);
   });
 });
-

@@ -123,14 +123,16 @@ export class CashAnalyticsRangeDto {
   locationId!: string;
 
   @ApiProperty({
-    description: 'Početni datum zatvaranja sesije (YYYY-MM-DD, u vremenskoj zoni lokacije), uključivo — obavezan',
+    description:
+      'Početni datum zatvaranja sesije (YYYY-MM-DD, u vremenskoj zoni lokacije), uključivo — obavezan',
   })
   @IsString()
   @Matches(BUSINESS_DATE_RE, { message: 'from mora biti u formatu YYYY-MM-DD' })
   from!: string;
 
   @ApiProperty({
-    description: 'Krajnji datum zatvaranja sesije (YYYY-MM-DD, u vremenskoj zoni lokacije), uključivo — obavezan',
+    description:
+      'Krajnji datum zatvaranja sesije (YYYY-MM-DD, u vremenskoj zoni lokacije), uključivo — obavezan',
   })
   @IsString()
   @Matches(BUSINESS_DATE_RE, { message: 'to mora biti u formatu YYYY-MM-DD' })

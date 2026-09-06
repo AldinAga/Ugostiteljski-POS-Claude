@@ -20,7 +20,12 @@ describe('KDS auth store', () => {
   it('waits for server logout before clearing UI state and removes session API caches', async () => {
     useAuthStore.setState({
       user: {
-        id: 'e1', firstName: 'A', lastName: 'B', email: 'a@b.test', tenantId: 't1', permissions: [],
+        id: 'e1',
+        firstName: 'A',
+        lastName: 'B',
+        email: 'a@b.test',
+        tenantId: 't1',
+        permissions: [],
       },
       isAuthenticated: true,
     });

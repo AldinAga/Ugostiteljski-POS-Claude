@@ -12,6 +12,6 @@ datasources:
 
 dashboards:
   - provider: file
-    name: "Ugostiteljski POS"
+    name: 'Ugostiteljski POS'
     options:
       path: /etc/grafana/provisioning/dashboards

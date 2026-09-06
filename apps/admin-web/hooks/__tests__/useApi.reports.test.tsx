@@ -138,8 +138,7 @@ describe('useCashSessionsReport', () => {
 
   it('ne šalje zahtev dok to nedostaje (obavezan opseg za ovaj izveštaj)', () => {
     renderHook(
-      () =>
-        useCashSessionsReport('tenant-1', { locationId: 'loc-1', from: '2026-08-01', to: '' }),
+      () => useCashSessionsReport('tenant-1', { locationId: 'loc-1', from: '2026-08-01', to: '' }),
       { wrapper }
     );
     expect(apiClient.get).not.toHaveBeenCalled();

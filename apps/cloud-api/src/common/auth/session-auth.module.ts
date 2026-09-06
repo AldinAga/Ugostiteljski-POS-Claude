@@ -25,4 +25,3 @@ import { SessionCookieService } from './session-cookie.service';
   ],
 })
 export class SessionAuthModule {}
-

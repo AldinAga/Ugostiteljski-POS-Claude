@@ -35,11 +35,7 @@ import { IdempotencyModule } from './common/idempotency/idempotency.module';
 import { IdempotencyInterceptor } from './common/idempotency/idempotency.interceptor';
 import { MetricsModule } from './modules/metrics/metrics.module';
 import { MetricsMiddleware } from './modules/metrics/metrics.middleware';
-import {
-  CsrfInterceptor,
-  ProxyIdentityGuard,
-  SessionAuthModule,
-} from './common/auth';
+import { CsrfInterceptor, ProxyIdentityGuard, SessionAuthModule } from './common/auth';
 
 @Module({
   imports: [

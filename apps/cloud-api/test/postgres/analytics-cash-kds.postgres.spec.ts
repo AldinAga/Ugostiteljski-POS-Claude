@@ -83,9 +83,7 @@ maybeDescribe('Cash/KDS analytics — real Postgres', () => {
     await db
       .delete(schema.productionTickets)
       .where(eq(schema.productionTickets.tenantId, tenantId));
-    await db
-      .delete(schema.kitchenStations)
-      .where(eq(schema.kitchenStations.tenantId, tenantId));
+    await db.delete(schema.kitchenStations).where(eq(schema.kitchenStations.tenantId, tenantId));
     await db.delete(schema.orders).where(eq(schema.orders.tenantId, tenantId));
     await db.delete(schema.cashSessions).where(eq(schema.cashSessions.tenantId, tenantId));
     await db.delete(schema.employees).where(eq(schema.employees.tenantId, tenantId));

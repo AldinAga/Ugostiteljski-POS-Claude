@@ -25,9 +25,7 @@ export function positiveNumberOr(value: unknown, fallback: number): number {
   return Number.isFinite(n) && n > 0 ? n : fallback;
 }
 
-export function getStationSlaThresholds(station: {
-  settings?: unknown;
-}): {
+export function getStationSlaThresholds(station: { settings?: unknown }): {
   warningSeconds: number;
   criticalSeconds: number;
 } {

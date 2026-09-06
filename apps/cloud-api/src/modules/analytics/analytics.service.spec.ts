@@ -395,7 +395,12 @@ describe('AnalyticsService — cash/KDS analitika', () => {
   describe('cashVarianceTrend', () => {
     it('koerciju agregata u brojeve preko Number(...)', async () => {
       const db = makeExecDb([
-        { date: '2026-01-01', session_count: '3', total_variance_minor: '-500', avg_variance_minor: '-166.67' },
+        {
+          date: '2026-01-01',
+          session_count: '3',
+          total_variance_minor: '-500',
+          avg_variance_minor: '-166.67',
+        },
       ]);
       const service = new AnalyticsService(db);
 
@@ -406,7 +411,12 @@ describe('AnalyticsService — cash/KDS analitika', () => {
       });
 
       expect(rows).toEqual([
-        { date: '2026-01-01', sessionCount: 3, totalVarianceMinor: -500, avgVarianceMinor: -166.67 },
+        {
+          date: '2026-01-01',
+          sessionCount: 3,
+          totalVarianceMinor: -500,
+          avgVarianceMinor: -166.67,
+        },
       ]);
     });
   });
@@ -463,7 +473,13 @@ describe('AnalyticsService — cash/KDS analitika', () => {
     it('koristi deljenu SLA koerciju (getStationSlaThresholds) za VALUES listu i mapira breach redove', async () => {
       const stationRows = [{ id: 'st-1', settings: { slaCriticalSeconds: 500 } }];
       const executeRows = [
-        { station_id: 'st-1', station_name: 'Roštilj', breach_count: '1', total_count: '4', breach_rate_percent: '25.0' },
+        {
+          station_id: 'st-1',
+          station_name: 'Roštilj',
+          breach_count: '1',
+          total_count: '4',
+          breach_rate_percent: '25.0',
+        },
       ];
       const db = makeExecDb(executeRows, stationRows);
       const service = new AnalyticsService(db);
@@ -475,7 +491,13 @@ describe('AnalyticsService — cash/KDS analitika', () => {
       });
 
       expect(rows).toEqual([
-        { stationId: 'st-1', stationName: 'Roštilj', breachCount: 1, totalCount: 4, breachRatePercent: 25.0 },
+        {
+          stationId: 'st-1',
+          stationName: 'Roštilj',
+          breachCount: 1,
+          totalCount: 4,
+          breachRatePercent: 25.0,
+        },
       ]);
       const queryArg = (db.execute as jest.Mock).mock.calls[0][0];
       expect(JSON.stringify(queryArg)).toContain('double precision');
@@ -553,7 +575,9 @@ describe('AnalyticsService.cashSessionVariance — reconciliation staleness', ()
   });
 
   it('maps a healthy session to a null marker', async () => {
-    const service = new AnalyticsService(dbReturning([{ ...baseRow, reconciliation_stale_at: null }]));
+    const service = new AnalyticsService(
+      dbReturning([{ ...baseRow, reconciliation_stale_at: null }])
+    );
 
     const [row] = await service.cashSessionVariance({
       locationId: 'loc-1',
