@@ -7,6 +7,7 @@ import {
 } from '../notifications/noop-push.provider.js';
 import {
   FakeDeliveryStore,
+  ScriptedEmailProvider,
   ScriptedPushProvider,
   silentLogger,
 } from '../notifications/test-support.js';
@@ -244,14 +245,164 @@ describe('NotificationWorker push delivery', () => {
     expect(provider.sent).toHaveLength(0);
   });
 
-  it('rejects non-push channels without retrying', async () => {
+  it('rejects channels cloud-worker never handles (in_app) without retrying', async () => {
     const store = seededStore();
     const provider = new ScriptedPushProvider(() => ({ status: 'ok' }));
     const worker = new NotificationWorker({ provider, store, logger: silentLogger });
 
     await expect(
-      worker.process(producerPayload({ channel: 'email' }), metadata())
+      worker.process(producerPayload({ channel: 'in_app' }), metadata())
     ).rejects.toBeInstanceOf(UnrecoverableError);
+    expect(provider.sent).toHaveLength(0);
+  });
+
+  it('rejects an unrecognised future channel without retrying', async () => {
+    const store = seededStore();
+    const provider = new ScriptedPushProvider(() => ({ status: 'ok' }));
+    const worker = new NotificationWorker({ provider, store, logger: silentLogger });
+
+    await expect(
+      worker.process(
+        producerPayload({ channel: 'sms' as unknown as NotificationPayload['channel'] }),
+        metadata()
+      )
+    ).rejects.toBeInstanceOf(UnrecoverableError);
+    expect(provider.sent).toHaveLength(0);
+  });
+});
+
+describe('NotificationWorker email delivery', () => {
+  /**
+   * The exact job envelope produced for email by
+   * apps/cloud-api/src/modules/notifications/providers/bullmq-queue.provider.ts —
+   * the address lives at transport.to and the row to reconcile at
+   * transport.notificationDeliveryId, same field as push.
+   */
+  function emailPayload(overrides: Partial<NotificationPayload> = {}): NotificationPayload {
+    return {
+      channel: 'email',
+      recipient_id: EMPLOYEE,
+      tenant_id: TENANT,
+      template_id: EVENT,
+      variables: {
+        title: 'Low stock',
+        body: 'Kava < 2kg',
+        eventType: 'inventory.low_stock',
+      },
+      transport: {
+        to: 'manager@example.com',
+        notificationDeliveryId: DELIVERY,
+      },
+      ...overrides,
+    };
+  }
+
+  function seededEmailStore() {
+    return new FakeDeliveryStore({ deliveryId: DELIVERY, tenantId: TENANT, employeeId: EMPLOYEE });
+  }
+
+  it('sends via the EmailProvider and reconciles the delivery from queued to sent', async () => {
+    const store = seededEmailStore();
+    const provider = new ScriptedEmailProvider(() => ({
+      status: 'sent',
+      providerMessageId: 'email-ticket-1',
+    }));
+    const worker = new NotificationWorker({ emailProvider: provider, store, logger: silentLogger });
+
+    expect(store.deliveries.get(DELIVERY)?.status).toBe('queued');
+
+    const result = await worker.process(emailPayload(), metadata());
+
+    expect(result.status).toBe('sent');
+    expect(result.channel).toBe('email');
+    expect(result.provider_message_id).toBe('email-ticket-1');
+
+    const row = store.deliveries.get(DELIVERY);
+    expect(row?.status).toBe('sent');
+    expect(row?.sentAt).toBeInstanceOf(Date);
+    expect(row?.providerMessageId).toBe('email-ticket-1');
+    expect(row?.error).toBeNull();
+
+    // Subject/body were unflattened out of `variables`; address from transport.to.
+    expect(provider.sent[0]).toMatchObject({
+      to: 'manager@example.com',
+      subject: 'Low stock',
+      body: 'Kava < 2kg',
+    });
+  });
+
+  it('reconciles the delivery to failed with the provider error, and retries via BullMQ', async () => {
+    const store = seededEmailStore();
+    const provider = new ScriptedEmailProvider(() => ({
+      status: 'failed',
+      error: 'Email provider HTTP 502: upstream unavailable',
+    }));
+    const worker = new NotificationWorker({ emailProvider: provider, store, logger: silentLogger });
+
+    const error = await worker.process(emailPayload(), metadata(1, 3)).catch((e) => e);
+
+    // Email failures are not classified (see email.types.ts), so this is a
+    // plain retryable throw, not UnrecoverableError.
+    expect(error).toBeInstanceOf(Error);
+    expect(error).not.toBeInstanceOf(UnrecoverableError);
+    expect(String(error.message)).toContain('upstream unavailable');
+
+    const row = store.deliveries.get(DELIVERY);
+    expect(row?.status).toBe('failed');
+    expect(row?.error).toContain('upstream unavailable');
+    expect(row?.failedAt).toBeInstanceOf(Date);
+  });
+
+  it('fails cleanly on a malformed job missing transport.to, without crashing the worker', async () => {
+    const store = seededEmailStore();
+    const provider = new ScriptedEmailProvider(() => ({ status: 'sent' }));
+    const worker = new NotificationWorker({ emailProvider: provider, store, logger: silentLogger });
+
+    await expect(
+      worker.process(emailPayload({ transport: { notificationDeliveryId: DELIVERY } }), metadata())
+    ).rejects.toBeInstanceOf(UnrecoverableError);
+
+    expect(provider.sent).toHaveLength(0);
+    const row = store.deliveries.get(DELIVERY);
+    expect(row?.status).toBe('failed');
+    expect(row?.error).toContain('transport.to');
+  });
+
+  it('fails cleanly on a malformed job missing transport.notificationDeliveryId, without crashing the worker', async () => {
+    const store = seededEmailStore();
+    const provider = new ScriptedEmailProvider(() => ({ status: 'sent' }));
+    const worker = new NotificationWorker({ emailProvider: provider, store, logger: silentLogger });
+
+    await expect(
+      worker.process(emailPayload({ transport: { to: 'manager@example.com' } }), metadata())
+    ).rejects.toBeInstanceOf(UnrecoverableError);
+
+    expect(provider.sent).toHaveLength(0);
+    // No delivery id at all means there is no row to even mark failed.
+    expect(store.deliveries.get(DELIVERY)?.status).toBe('queued');
+  });
+
+  it('is idempotent: an already-sent email delivery is not re-sent', async () => {
+    const store = seededEmailStore();
+    store.deliveries.set(DELIVERY, { status: 'sent', tenantId: TENANT, employeeId: EMPLOYEE });
+    const provider = new ScriptedEmailProvider(() => ({ status: 'sent' }));
+    const worker = new NotificationWorker({ emailProvider: provider, store, logger: silentLogger });
+
+    const result = await worker.process(emailPayload(), metadata(2, 3));
+
+    expect(result.status).toBe('skipped');
+    expect(provider.sent).toHaveLength(0);
+  });
+
+  it('refuses to complete an email job when the database is not configured', async () => {
+    const provider = new ScriptedEmailProvider(() => ({ status: 'sent' }));
+    const worker = new NotificationWorker({ emailProvider: provider, store: null, logger: silentLogger });
+
+    const error = await worker.process(emailPayload(), metadata()).catch((e) => e);
+
+    expect(error).toBeInstanceOf(Error);
+    expect(error).not.toBeInstanceOf(UnrecoverableError);
+    expect(String(error.message)).toContain('DATABASE_URL is not configured');
     expect(provider.sent).toHaveLength(0);
   });
 });
