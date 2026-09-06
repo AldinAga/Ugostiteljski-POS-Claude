@@ -5,7 +5,10 @@ import {
   NoopPushProvider,
   PUSH_NOT_CONFIGURED_ERROR,
 } from '../notifications/noop-push.provider.js';
-import { EMAIL_NOT_CONFIGURED_ERROR, NoopEmailProvider } from '../notifications/noop-email.provider.js';
+import {
+  EMAIL_NOT_CONFIGURED_ERROR,
+  NoopEmailProvider,
+} from '../notifications/noop-email.provider.js';
 import {
   FakeDeliveryStore,
   ScriptedEmailProvider,
@@ -517,7 +520,11 @@ describe('NotificationWorker email delivery', () => {
 
   it('refuses to complete an email job when the database is not configured', async () => {
     const provider = new ScriptedEmailProvider(() => ({ status: 'sent' }));
-    const worker = new NotificationWorker({ emailProvider: provider, store: null, logger: silentLogger });
+    const worker = new NotificationWorker({
+      emailProvider: provider,
+      store: null,
+      logger: silentLogger,
+    });
 
     const error = await worker.process(emailPayload(), metadata()).catch((e) => e);
 

@@ -87,7 +87,11 @@ describe('HttpEmailProvider', () => {
   });
 
   it('reports failed and retryable on a 5xx response (upstream, not the request)', async () => {
-    const { provider } = providerReturning({ ok: false, status: 503, text: 'upstream unavailable' });
+    const { provider } = providerReturning({
+      ok: false,
+      status: 503,
+      text: 'upstream unavailable',
+    });
 
     const result = await provider.send(MESSAGE);
 

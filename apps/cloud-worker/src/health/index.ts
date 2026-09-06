@@ -125,9 +125,7 @@ export async function getHealthSnapshot(
     );
   }
   if (!emailConfigured) {
-    notes.push(
-      'EMAIL_PROVIDER=noop: emails are NOT sent; deliveries are recorded as failed.'
-    );
+    notes.push('EMAIL_PROVIDER=noop: emails are NOT sent; deliveries are recorded as failed.');
   }
 
   return {
