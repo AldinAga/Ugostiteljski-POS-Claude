@@ -19,8 +19,8 @@ import type {
  * Push and email share this one queue, distinguished by BullMQ job name
  * ('notification:push' / 'notification:email', matching cloud-worker's
  * JOB_TYPES.NOTIFICATION_PUSH / NOTIFICATION_EMAIL) rather than by a second
- * queue — cloud-worker's email consumer is a later task, but the name is
- * reserved now so jobs enqueued today land in the right place once it exists.
+ * queue — cloud-worker's NotificationWorker consumes both job names off this
+ * one queue.
  */
 export class BullMqNotificationQueueProvider implements NotificationQueueProvider, OnModuleDestroy {
   private readonly logger = new Logger(BullMqNotificationQueueProvider.name);
