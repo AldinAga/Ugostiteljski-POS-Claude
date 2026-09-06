@@ -163,25 +163,71 @@ export class NotificationDispatchService {
     }
 
     if (channel === 'email') {
-      // Reserved adapter (§23: "ostaviti adapter za email... ali ne moraju
-      // biti implementirani u ovoj fazi") — honest, visible failure rather
-      // than a silent drop or a fake success.
-      const [updated] = await this.db
-        .update(schema.notificationDeliveries)
-        .set({
+      const [employee] = await this.db
+        .select({ email: schema.employees.email })
+        .from(schema.employees)
+        .where(
+          and(eq(schema.employees.tenantId, event.tenantId), eq(schema.employees.id, employeeId))
+        );
+
+      if (!employee?.email) {
+        const [updated] = await this.db
+          .update(schema.notificationDeliveries)
+          .set({
+            status: 'failed',
+            failedAt: now,
+            error: 'Employee has no email address on file.',
+          })
+          .where(eq(schema.notificationDeliveries.id, delivery.id))
+          .returning();
+        return {
+          employeeId,
+          channel,
           status: 'failed',
-          failedAt: now,
-          error: 'Email delivery adapter is reserved but not implemented in Phase 6.',
-        })
-        .where(eq(schema.notificationDeliveries.id, delivery.id))
-        .returning();
-      return {
+          deliveryId: delivery.id,
+          error: updated.error ?? undefined,
+        };
+      }
+
+      const result = await this.queueProvider.enqueue({
+        channel: 'email',
+        tenantId: event.tenantId,
         employeeId,
-        channel,
-        status: 'failed',
-        deliveryId: delivery.id,
-        error: updated.error ?? undefined,
-      };
+        notificationEventId: evaluation.notificationEventId!,
+        notificationDeliveryId: delivery.id,
+        title: event.title,
+        body: event.body ?? '',
+        data: { eventType: event.eventType, severity: evaluation.severity, ...event.payload },
+        to: employee.email,
+      });
+
+      if (!result.queued) {
+        const [updated] = await this.db
+          .update(schema.notificationDeliveries)
+          .set({
+            status: 'failed',
+            failedAt: now,
+            error: result.error ?? 'Email delivery failed to queue.',
+          })
+          .where(eq(schema.notificationDeliveries.id, delivery.id))
+          .returning();
+        return {
+          employeeId,
+          channel,
+          status: 'failed',
+          deliveryId: delivery.id,
+          error: updated.error ?? undefined,
+        };
+      }
+
+      // No `.returning()` here, unlike the two failure branches above: those
+      // read back `updated.error` to report what was persisted, whereas the
+      // success return is built entirely from values already in hand.
+      await this.db
+        .update(schema.notificationDeliveries)
+        .set({ status: 'queued', providerMessageId: result.jobId })
+        .where(eq(schema.notificationDeliveries.id, delivery.id));
+      return { employeeId, channel, status: 'queued', deliveryId: delivery.id };
     }
 
     // channel === 'push'

@@ -82,3 +82,71 @@ describe('BullMqNotificationQueueProvider — shutdown', () => {
     expect(redisDisconnect).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('BullMqNotificationQueueProvider — enqueue job shape', () => {
+  beforeEach(() => {
+    queueAdd.mockClear();
+  });
+
+  it('enqueues a push job under job name "notification:push" with tokens in transport', async () => {
+    const provider = new BullMqNotificationQueueProvider('redis://localhost:6379', 'test:');
+
+    await provider.enqueue({
+      channel: 'push',
+      tenantId: 'tenant-1',
+      employeeId: 'emp-1',
+      notificationEventId: 'evt-1',
+      notificationDeliveryId: 'del-1',
+      title: 'Ticket kasni',
+      body: 'body',
+      data: { eventType: 'kds.ticket_late' },
+      tokens: [{ token: 'abc', platform: 'android' }],
+    });
+
+    expect(queueAdd).toHaveBeenCalledTimes(1);
+    const [jobName, jobData] = queueAdd.mock.calls[0];
+    expect(jobName).toBe('notification:push');
+    expect(jobData).toMatchObject({
+      type: 'notification:push',
+      payload: {
+        channel: 'push',
+        recipient_id: 'emp-1',
+        tenant_id: 'tenant-1',
+        template_id: 'evt-1',
+        transport: { tokens: [{ token: 'abc', platform: 'android' }], notificationDeliveryId: 'del-1' },
+      },
+    });
+  });
+
+  it('enqueues an email job under the reserved job name "notification:email" with the address at transport.to', async () => {
+    const provider = new BullMqNotificationQueueProvider('redis://localhost:6379', 'test:');
+
+    await provider.enqueue({
+      channel: 'email',
+      tenantId: 'tenant-1',
+      employeeId: 'emp-1',
+      notificationEventId: 'evt-1',
+      notificationDeliveryId: 'del-2',
+      title: 'Low revenue',
+      body: 'body',
+      data: { eventType: 'sales.revenue_below_threshold' },
+      to: 'employee@example.com',
+    });
+
+    expect(queueAdd).toHaveBeenCalledTimes(1);
+    const [jobName, jobData] = queueAdd.mock.calls[0];
+    expect(jobName).toBe('notification:email');
+    expect(jobData).toMatchObject({
+      type: 'notification:email',
+      payload: {
+        channel: 'email',
+        recipient_id: 'emp-1',
+        tenant_id: 'tenant-1',
+        template_id: 'evt-1',
+        transport: { to: 'employee@example.com', notificationDeliveryId: 'del-2' },
+      },
+    });
+    // No push-only `tokens` field should leak into an email job's transport.
+    expect(jobData.payload.transport.tokens).toBeUndefined();
+  });
+});

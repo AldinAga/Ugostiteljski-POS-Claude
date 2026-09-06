@@ -623,8 +623,13 @@ describe('NotificationDispatchService', () => {
     expect(fakeProvider.enqueue).toHaveBeenCalledTimes(1);
   });
 
-  it('email channel is always a reserved, honest failure (adapter not implemented in this phase)', async () => {
-    const dispatch = buildDispatch(new NoopNotificationQueueProvider());
+  it('email with no address on file fails with an honest, visible reason and does not enqueue', async () => {
+    const fakeProvider: NotificationQueueProvider = {
+      isConfigured: () => true,
+      enqueue: jest.fn(async () => ({ queued: true, jobId: 'should-not-happen' })),
+      close: async () => {},
+    };
+    const dispatch = buildDispatch(fakeProvider);
     await engine.ensureRule(TENANT, 'sales.revenue_below_threshold');
     const [rule] = store._table(schema.notificationRules);
     rule.channels = ['email'];
@@ -634,7 +639,7 @@ describe('NotificationDispatchService', () => {
       eventType: 'sales.revenue_below_threshold',
       dedupKey: 'sales.revenue_below_threshold:d1',
       title: 'Low revenue',
-      recipientEmployeeIds: [EMPLOYEE_A],
+      recipientEmployeeIds: [EMPLOYEE_A], // EMPLOYEE_A was seeded with no email
     });
     const outcomes = await dispatch.dispatch(
       {
@@ -648,7 +653,134 @@ describe('NotificationDispatchService', () => {
     );
     expect(outcomes).toHaveLength(1);
     expect(outcomes[0]).toMatchObject({ channel: 'email', status: 'failed' });
-    expect(outcomes[0].error).toMatch(/reserved/i);
+    expect(outcomes[0].error).toMatch(/no email address/i);
+    expect(fakeProvider.enqueue).not.toHaveBeenCalled();
+  });
+
+  it('email with an address enqueues onto notification:email and reports the job shape on the wire', async () => {
+    store._seed(schema.employees, [
+      { id: EMPLOYEE_A, tenantId: TENANT, isActive: true, email: 'a@example.com' },
+      { id: EMPLOYEE_B, tenantId: TENANT, isActive: true, email: null },
+    ]);
+    let capturedJob: NotificationQueueJob | undefined;
+    const fakeProvider: NotificationQueueProvider = {
+      isConfigured: () => true,
+      enqueue: jest.fn(async (job: NotificationQueueJob) => {
+        capturedJob = job;
+        return { queued: true, jobId: `job-${job.notificationDeliveryId}` };
+      }),
+      close: async () => {},
+    };
+    const dispatch = buildDispatch(fakeProvider);
+    await engine.ensureRule(TENANT, 'sales.revenue_below_threshold');
+    const [rule] = store._table(schema.notificationRules);
+    rule.channels = ['email'];
+
+    const evaluation = await engine.evaluateEvent({
+      tenantId: TENANT,
+      eventType: 'sales.revenue_below_threshold',
+      dedupKey: 'sales.revenue_below_threshold:d2',
+      title: 'Low revenue',
+      recipientEmployeeIds: [EMPLOYEE_A],
+    });
+    const outcomes = await dispatch.dispatch(
+      {
+        tenantId: TENANT,
+        eventType: 'sales.revenue_below_threshold',
+        dedupKey: 'd2',
+        title: 'Low revenue',
+        recipientEmployeeIds: [EMPLOYEE_A],
+      },
+      evaluation
+    );
+
+    expect(outcomes).toHaveLength(1);
+    expect(outcomes[0]).toMatchObject({ channel: 'email', status: 'queued' });
+    expect(fakeProvider.enqueue).toHaveBeenCalledTimes(1);
+    expect(capturedJob).toMatchObject({ channel: 'email', to: 'a@example.com' });
+  });
+
+  it('a failed enqueue (queued: false) marks the email delivery failed and carries the error', async () => {
+    store._seed(schema.employees, [
+      { id: EMPLOYEE_A, tenantId: TENANT, isActive: true, email: 'a@example.com' },
+    ]);
+    const fakeProvider: NotificationQueueProvider = {
+      isConfigured: () => true,
+      enqueue: jest.fn(async () => ({ queued: false, error: 'SMTP relay unreachable' })),
+      close: async () => {},
+    };
+    const dispatch = buildDispatch(fakeProvider);
+    await engine.ensureRule(TENANT, 'sales.revenue_below_threshold');
+    const [rule] = store._table(schema.notificationRules);
+    rule.channels = ['email'];
+
+    const evaluation = await engine.evaluateEvent({
+      tenantId: TENANT,
+      eventType: 'sales.revenue_below_threshold',
+      dedupKey: 'sales.revenue_below_threshold:d3',
+      title: 'Low revenue',
+      recipientEmployeeIds: [EMPLOYEE_A],
+    });
+    const outcomes = await dispatch.dispatch(
+      {
+        tenantId: TENANT,
+        eventType: 'sales.revenue_below_threshold',
+        dedupKey: 'd3',
+        title: 'x',
+        recipientEmployeeIds: [EMPLOYEE_A],
+      },
+      evaluation
+    );
+
+    expect(outcomes).toHaveLength(1);
+    expect(outcomes[0]).toMatchObject({ channel: 'email', status: 'failed', error: 'SMTP relay unreachable' });
+  });
+
+  it('the address lookup is tenant-scoped — an employee with the same id in another tenant is never read', async () => {
+    const OTHER_TENANT = 'tenant-2';
+    // Same employee id, different tenant, WITH an email — proves the lookup
+    // filters by tenantId and not just employeeId.
+    store._seed(schema.employees, [
+      { id: EMPLOYEE_A, tenantId: TENANT, isActive: true, email: null },
+      { id: EMPLOYEE_A, tenantId: OTHER_TENANT, isActive: true, email: 'cross-tenant@example.com' },
+    ]);
+    const fakeProvider: NotificationQueueProvider = {
+      isConfigured: () => true,
+      enqueue: jest.fn(async (job: NotificationQueueJob) => ({
+        queued: true,
+        jobId: `job-${job.notificationDeliveryId}`,
+      })),
+      close: async () => {},
+    };
+    const dispatch = buildDispatch(fakeProvider);
+    await engine.ensureRule(TENANT, 'sales.revenue_below_threshold');
+    const [rule] = store._table(schema.notificationRules);
+    rule.channels = ['email'];
+
+    const evaluation = await engine.evaluateEvent({
+      tenantId: TENANT,
+      eventType: 'sales.revenue_below_threshold',
+      dedupKey: 'sales.revenue_below_threshold:d4',
+      title: 'Low revenue',
+      recipientEmployeeIds: [EMPLOYEE_A],
+    });
+    const outcomes = await dispatch.dispatch(
+      {
+        tenantId: TENANT,
+        eventType: 'sales.revenue_below_threshold',
+        dedupKey: 'd4',
+        title: 'x',
+        recipientEmployeeIds: [EMPLOYEE_A],
+      },
+      evaluation
+    );
+
+    // The tenant-1 row has no email, so despite tenant-2's identically-keyed
+    // row having one, this must fail — not silently pick up the other tenant's address.
+    expect(outcomes).toHaveLength(1);
+    expect(outcomes[0]).toMatchObject({ channel: 'email', status: 'failed' });
+    expect(outcomes[0].error).toMatch(/no email address/i);
+    expect(fakeProvider.enqueue).not.toHaveBeenCalled();
   });
 });
 

@@ -10,11 +10,9 @@
  * Callers must check isConfigured()/handle a failed enqueue() rather than
  * assume delivery succeeded.
  */
-export interface NotificationQueueJob {
-  /** Channel this job is for. Only 'push' is queued today; 'in_app' is
-   *  written directly to the DB (no external dependency) and 'email' is a
-   *  reserved-but-unimplemented adapter (§23). */
-  channel: 'push';
+/** Fields shared by every queued channel — 'in_app' is written directly to
+ *  the DB (no external dependency) and never reaches this queue. */
+interface NotificationQueueJobBase {
   tenantId: string;
   employeeId: string;
   notificationEventId: string;
@@ -22,9 +20,22 @@ export interface NotificationQueueJob {
   title: string;
   body: string;
   data: Record<string, unknown>;
+}
+
+export interface PushNotificationQueueJob extends NotificationQueueJobBase {
+  channel: 'push';
   /** Push tokens to fan out to for this employee/device set. */
   tokens: Array<{ token: string; platform: 'android' | 'ios' | 'web' }>;
 }
+
+export interface EmailNotificationQueueJob extends NotificationQueueJobBase {
+  channel: 'email';
+  /** Resolved recipient address (employees.email), looked up tenant-scoped
+   *  before this job is built — never re-resolved by the consumer. */
+  to: string;
+}
+
+export type NotificationQueueJob = PushNotificationQueueJob | EmailNotificationQueueJob;
 
 export interface NotificationQueueEnqueueResult {
   queued: boolean;

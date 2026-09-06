@@ -16,10 +16,10 @@ export class NoopNotificationQueueProvider implements NotificationQueueProvider 
     return false;
   }
 
-  async enqueue(_job: NotificationQueueJob): Promise<NotificationQueueEnqueueResult> {
+  async enqueue(job: NotificationQueueJob): Promise<NotificationQueueEnqueueResult> {
     return {
       queued: false,
-      error: 'Push delivery queue not configured (REDIS_URL unset) — push notification not sent.',
+      error: `Notification delivery queue not configured (REDIS_URL unset) — ${job.channel} notification not sent.`,
     };
   }
 

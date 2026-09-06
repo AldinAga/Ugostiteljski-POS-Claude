@@ -15,6 +15,12 @@ import type {
  * same job-data envelope shape (`{ type, payload, metadata }`,
  * apps/cloud-worker/src/types/jobs.ts) so the existing worker process picks
  * these jobs up without any protocol change on the consumer side.
+ *
+ * Push and email share this one queue, distinguished by BullMQ job name
+ * ('notification:push' / 'notification:email', matching cloud-worker's
+ * JOB_TYPES.NOTIFICATION_PUSH / NOTIFICATION_EMAIL) rather than by a second
+ * queue — cloud-worker's email consumer is a later task, but the name is
+ * reserved now so jobs enqueued today land in the right place once it exists.
  */
 export class BullMqNotificationQueueProvider implements NotificationQueueProvider, OnModuleDestroy {
   private readonly logger = new Logger(BullMqNotificationQueueProvider.name);
@@ -45,16 +51,26 @@ export class BullMqNotificationQueueProvider implements NotificationQueueProvide
   }
 
   async enqueue(job: NotificationQueueJob): Promise<NotificationQueueEnqueueResult> {
+    // Channel-specific piece of `transport` — everything else in the
+    // envelope below is shared. The email address travels under `to`
+    // (see queue-provider.interface.ts EmailNotificationQueueJob) so
+    // cloud-worker's email consumer and this producer agree on the key.
+    const transport =
+      job.channel === 'push'
+        ? { tokens: job.tokens, notificationDeliveryId: job.notificationDeliveryId }
+        : { to: job.to, notificationDeliveryId: job.notificationDeliveryId };
+    const jobName = job.channel === 'push' ? 'notification:push' : 'notification:email';
+
     try {
-      const bullJob = await this.queue.add('notification:push', {
-        type: 'notification:push',
+      const bullJob = await this.queue.add(jobName, {
+        type: jobName,
         payload: {
           channel: job.channel,
           recipient_id: job.employeeId,
           tenant_id: job.tenantId,
           template_id: job.notificationEventId,
           variables: { title: job.title, body: job.body, ...job.data },
-          transport: { tokens: job.tokens, notificationDeliveryId: job.notificationDeliveryId },
+          transport,
         },
         metadata: {
           job_id: job.notificationDeliveryId,
@@ -66,7 +82,7 @@ export class BullMqNotificationQueueProvider implements NotificationQueueProvide
       });
       return { queued: true, jobId: String(bullJob.id) };
     } catch (err) {
-      this.logger.error(`Failed to enqueue push notification job: ${errorMessage(err)}`);
+      this.logger.error(`Failed to enqueue ${job.channel} notification job: ${errorMessage(err)}`);
       return { queued: false, error: errorMessage(err) };
     }
   }
