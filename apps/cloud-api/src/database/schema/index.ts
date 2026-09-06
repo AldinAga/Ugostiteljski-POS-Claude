@@ -2445,7 +2445,16 @@ export const notificationEventStatusEnum = pgEnum('notification_event_status', [
   'active',
   'recovered',
 ]);
-export const notificationChannelEnum = pgEnum('notification_channel', ['in_app', 'push', 'email']);
+export const notificationChannelEnum = pgEnum('notification_channel', [
+  'in_app',
+  'push',
+  'email',
+  // Unlike the three above, 'webhook' addresses a system rather than a person:
+  // it is delivered once per event to the tenant's configured endpoint, with
+  // notification_deliveries.employee_id left NULL. See
+  // notificationWebhookEndpoints below.
+  'webhook',
+]);
 export const notificationDeliveryStatusEnum = pgEnum('notification_delivery_status', [
   'queued',
   'sent',
@@ -2634,6 +2643,56 @@ export const pushTokens = pgTable(
   (table) => ({
     tenantTokenIdx: uniqueIndex('push_tokens_tenant_token_idx').on(table.tenantId, table.token),
     employeeIdx: index('push_tokens_employee_idx').on(table.employeeId),
+  })
+);
+
+/**
+ * Outbound webhook endpoints — the destination for the `webhook` notification
+ * channel.
+ *
+ * Sits beside push_tokens rather than mirroring it, because the two answer
+ * different questions. push_tokens resolves "which devices does THIS EMPLOYEE
+ * have"; this table resolves "where does THIS TENANT want its events sent".
+ * A webhook addresses the restaurant's own software, so a webhook delivery
+ * fires once per event with `notification_deliveries.employee_id` NULL, rather
+ * than once per matched employee — which for an integration endpoint would be
+ * duplicate delivery rather than fan-out.
+ *
+ * Consequence worth stating here, where it is discovered: `notification_
+ * preferences` is keyed by (employee, channel) and therefore cannot express a
+ * tenant-level channel at all. `enabled` below IS the webhook channel's
+ * switch; code that filters by preference must skip webhook rather than look
+ * for a row that can never exist.
+ */
+export const notificationWebhookEndpoints = pgTable(
+  'notification_webhook_endpoints',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    tenantId: uuid('tenant_id')
+      .notNull()
+      .references(() => tenants.id, { onDelete: 'cascade' }),
+    // text, not a length-limited varchar: a webhook URL routinely carries a
+    // path token, and a limit here would reject legitimate endpoints.
+    url: text('url').notNull(),
+    // Shared secret for the outbound signature, mirroring the inbound scheme in
+    // subscription-webhook-signature.service.ts so this project has ONE webhook
+    // convention: hex(HMAC-SHA256(secret, `${timestamp}.${body}`)) sent as
+    // X-Webhook-Signature alongside X-Webhook-Timestamp.
+    //
+    // Never logged and never returned by an API response. `redaction.ts`
+    // already treats `webhooksecret` as a redacted key.
+    secret: text('secret').notNull(),
+    enabled: boolean('enabled').notNull().default(true),
+    // Operator-facing label so two endpoints can be told apart.
+    description: varchar('description', { length: 255 }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    // Every read is "the enabled endpoint(s) for this tenant", resolved once
+    // per dispatched event. Tenant first: it is the equality predicate, and
+    // `enabled` only narrows it.
+    tenantIdx: index('notification_webhook_endpoints_tenant_idx').on(table.tenantId, table.enabled),
   })
 );
 
@@ -2936,6 +2995,7 @@ export const schema = {
   notificationDeliveries,
   notificationPreferences,
   pushTokens,
+  notificationWebhookEndpoints,
   notificationRuleRelations,
   notificationEventRelations,
   notificationDeliveryRelations,

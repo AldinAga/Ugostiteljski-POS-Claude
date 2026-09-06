@@ -1,0 +1,27 @@
+-- Add 'webhook' to the notification_channel enum. This migration adds the
+-- value and DELIBERATELY DOES NOTHING ELSE.
+--
+-- Why it is alone in its own file:
+--
+-- Postgres permits ALTER TYPE ... ADD VALUE inside a transaction block (since
+-- PG 12; this project targets postgres:16-alpine in both docker-compose and
+-- CI), but it still forbids USING the new value later in that same
+-- transaction. Drizzle runs every migration inside one transaction —
+-- pg-core/dialect.cjs wraps the whole apply loop in session.transaction — so
+-- any statement in this file that referenced 'webhook' would fail with
+--
+--   ERROR: unsafe use of new value "webhook" of enum type notification_channel
+--
+-- The next migration (0021) creates notification_webhook_endpoints, which is
+-- where anything naming the new value belongs. Splitting them is not a style
+-- choice: merged, this fails at deploy time and nowhere earlier. It cannot
+-- reproduce on a developer machine (there is no Postgres locally) and it
+-- cannot reproduce in CI (no workflow has ever run in this repository), so
+-- production would have been the first place it appeared.
+--
+-- IF NOT EXISTS makes a re-run harmless, which matters because an enum value
+-- cannot be removed: there is no ALTER TYPE ... DROP VALUE in any Postgres
+-- release, so this migration has no down. Once 'webhook' exists it is
+-- permanent, and the only safe posture is for applying it twice to be a no-op.
+
+ALTER TYPE "notification_channel" ADD VALUE IF NOT EXISTS 'webhook';
