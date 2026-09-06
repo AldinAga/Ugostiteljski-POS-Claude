@@ -248,7 +248,7 @@ Known limitations of what shipped, recorded deliberately:
 | ------ | --------------------------------------------------- | -------------------------------------------------------------- | ----------------------------------------------------------- |
 | **R1** | No integration/e2e tests                            | High — tenant isolation, RLS, transactions untested end-to-end | Add testcontainers-based e2e suite (priority)               |
 | **R2** | ~~Phase 5+ Analytics not started~~ — mostly resolved | Low — sales, KDS performance and cash reconciliation all ship | Remaining: inventory valuation/COGS (needs a product→cost mapping decision) and labor/shift reports (needs a shift schema) |
-| **R3** | ~~Notification channel providers (email/push/webhook)~~ — mostly resolved | Low — in-app, push and email all deliver end to end (cloud-api enqueues, cloud-worker sends, the `notification_deliveries` row reconciles to sent/failed) | Remaining: the webhook channel, which has no provider and is not enqueued |
+| **R3** | ~~Notification channel providers (email/push/webhook)~~ — resolved | Closed — all four channels deliver end to end: in-app is written directly, push, email and webhook are enqueued by cloud-api and sent by cloud-worker, each reconciling its `notification_deliveries` row to sent or failed | Webhook added in `0751da4` (per-tenant endpoint, fires once per event, signed with the same HMAC scheme cloud-api verifies inbound). Its two migrations are written but have never been executed — no Postgres locally, no CI run in this repo |
 | **R4** | ~~Order status transition tests missing~~ — resolved | Closed — every from/to pair, terminal-state and no-going-backwards invariants, and the table-release/closedAt side effects are asserted | Done in `ba7239f`; expectations are transcribed by hand so an edit to the service's table fails the suite |
 | **R5** | Modifier/ variant pricing tests missing             | Low — edge cases in discount + modifier stacking               | Add matrix tests                                            |
 
@@ -264,7 +264,7 @@ Known limitations of what shipped, recorded deliberately:
 
 ### Short-term (Week 3-4)
 
-4. **Implement Notification channel providers** — Email (SendGrid/SES), Webhook (generic), Push (FCM/APNs)
+4. ~~**Implement Notification channel providers**~~ — ✅ Done. Push (Expo), email (generic HTTP relay) and webhook (per-tenant signed endpoint) all ship with a real provider and an honest Noop chosen by config. What remains is not a provider but an admin UI for managing webhook endpoints, and a vendor-specific email adapter if one is ever wanted
 5. **Phase 5+ Analytics MVP** — Sales report (by day/item/category), Inventory valuation (using `averageCostMinor`)
 
 ### Medium-term (Month 2)

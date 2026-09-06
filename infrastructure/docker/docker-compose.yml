@@ -185,6 +185,14 @@ services:
       EMAIL_API_TOKEN: ${EMAIL_API_TOKEN:-}
       EMAIL_FROM: ${EMAIL_FROM:-}
       EMAIL_REQUEST_TIMEOUT_MS: ${EMAIL_REQUEST_TIMEOUT_MS:-15000}
+      # Same allowlist reasoning as the EMAIL_* block above: this `environment:`
+      # map is explicit and there is no env_file, so a variable not named here
+      # never reaches the container and an operator could not switch the webhook
+      # channel on at all — every webhook delivery would land `failed` from the
+      # default noop provider. Defaults match config/index.ts, so an
+      # unconfigured stack boots exactly as before.
+      WEBHOOK_PROVIDER: ${WEBHOOK_PROVIDER:-noop}
+      WEBHOOK_REQUEST_TIMEOUT_MS: ${WEBHOOK_REQUEST_TIMEOUT_MS:-10000}
     networks:
       - ugpos-net
 
