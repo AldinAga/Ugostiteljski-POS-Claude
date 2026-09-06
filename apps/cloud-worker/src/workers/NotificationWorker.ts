@@ -10,12 +10,14 @@ import {
   PushDeliveryService,
   createEmailProvider,
   createPushProvider,
+  createWebhookProvider,
   type DeliveryScope,
   type DeliveryStore,
   type EmailProvider,
   type PushDeliveryResult,
   type PushProvider,
   type ReceiptScheduler,
+  type WebhookProvider,
 } from '../notifications/index.js';
 import type { JobMetadata } from '../types/jobs.js';
 
@@ -23,12 +25,12 @@ import type { JobMetadata } from '../types/jobs.js';
  * Supported notification channels.
  *
  * Mirrors notification_channel in apps/cloud-api/src/database/schema/index.ts
- * (`in_app` | `push` | `email`). `push` and `email` are both enqueued onto
- * this queue as distinct job names (`notification:push` / `notification:email`)
- * — cloud-api writes in-app deliveries straight to the DB, so `in_app` must
- * never arrive here.
+ * (`in_app` | `push` | `email` | `webhook`). The latter three are enqueued
+ * onto this queue as distinct job names (`notification:push` /
+ * `notification:email` / `notification:webhook`) — cloud-api writes in-app
+ * deliveries straight to the DB, so `in_app` must never arrive here.
  */
-export type NotificationChannel = 'in_app' | 'push' | 'email';
+export type NotificationChannel = 'in_app' | 'push' | 'email' | 'webhook';
 
 /**
  * Job payload as produced by
@@ -40,8 +42,13 @@ export type NotificationChannel = 'in_app' | 'push' | 'email';
  */
 export interface NotificationPayload {
   channel: NotificationChannel;
-  /** employees.id of the recipient. */
-  recipient_id: string;
+  /**
+   * employees.id of the recipient, or null for `webhook` — which is addressed
+   * to the tenant's system and has no recipient employee. The producer sends
+   * an explicit null rather than omitting the key, so this consumer can tell
+   * "no recipient by design" from a producer that forgot to set it.
+   */
+  recipient_id: string | null;
   tenant_id: string;
   /** notification_events.id (the producer names this template_id). */
   template_id: string;
@@ -54,6 +61,12 @@ export interface NotificationPayload {
     notificationDeliveryId?: string;
     /** Email only. The recipient address resolved by cloud-api at enqueue time. */
     to?: string;
+    /** Webhook only. The tenant's endpoint, resolved tenant-scoped by cloud-api
+     *  at enqueue time — never re-resolved here. */
+    url?: string;
+    /** Webhook only. That endpoint's signing secret. Never logged, and never
+     *  written into notification_deliveries.error. */
+    secret?: string;
   } & Record<string, unknown>;
 }
 
@@ -76,14 +89,14 @@ export interface NotificationResult {
  *
  * Before this existed the push channel was dead end to end: cloud-api
  * enqueued a job, honestly recorded the delivery as `queued`, and nothing
- * ever sent it. This worker sends push via a real PushProvider and email via
- * a real EmailProvider, reconciling the notification_deliveries row to
- * `sent` or `failed` in both cases.
+ * ever sent it. This worker sends push via a real PushProvider, email via a
+ * real EmailProvider and webhooks via a real WebhookProvider, reconciling the
+ * notification_deliveries row to `sent` or `failed` in every case.
  *
  * createWorker() binds ONE processor to the whole `notification` queue —
- * there is no per-job-name dispatch at the BullMQ layer — so both
- * 'notification:push' and 'notification:email' jobs land here and this
- * class routes on `payload.channel` itself. Any channel this switch does not
+ * there is no per-job-name dispatch at the BullMQ layer — so
+ * 'notification:push', 'notification:email' and 'notification:webhook' jobs
+ * all land here and this class routes on `payload.channel` itself. Any channel this switch does not
  * recognise (in_app, or a future one nobody wired up yet) must fail loudly:
  * a delivery that silently never reconciles is worse than one that dies
  * visibly in the DLQ.
@@ -106,6 +119,7 @@ export class NotificationWorker extends JobProcessor<NotificationPayload, Notifi
   private readonly log: Logger;
   private readonly provider: PushProvider;
   private readonly emailProvider: EmailProvider;
+  private readonly webhookProvider: WebhookProvider;
   private readonly store: DeliveryStore | null;
   /**
    * Absent by default ON PURPOSE: constructing a BullMQ Queue here would open
@@ -124,6 +138,7 @@ export class NotificationWorker extends JobProcessor<NotificationPayload, Notifi
     options: {
       provider?: PushProvider;
       emailProvider?: EmailProvider;
+      webhookProvider?: WebhookProvider;
       store?: DeliveryStore | null;
       logger?: Logger;
       receiptScheduler?: ReceiptScheduler;
@@ -133,6 +148,7 @@ export class NotificationWorker extends JobProcessor<NotificationPayload, Notifi
     this.log = options.logger ?? rootLogger.child({ worker: 'NotificationWorker' });
     this.provider = options.provider ?? createPushProvider();
     this.emailProvider = options.emailProvider ?? createEmailProvider();
+    this.webhookProvider = options.webhookProvider ?? createWebhookProvider();
     this.receiptScheduler = options.receiptScheduler;
     if (options.store !== undefined) {
       this.store = options.store;
@@ -147,11 +163,15 @@ export class NotificationWorker extends JobProcessor<NotificationPayload, Notifi
       return this.processEmail(payload, metadata);
     }
 
+    if (payload.channel === 'webhook') {
+      return this.processWebhook(payload, metadata);
+    }
+
     if (payload.channel !== 'push') {
       // cloud-api never enqueues these; if one shows up it is a contract
       // break, not something a retry can fix.
       throw new UnrecoverableError(
-        `Channel '${payload.channel}' is not deliverable by cloud-worker; only 'push' and 'email' are queued (in_app is written directly by cloud-api).`
+        `Channel '${payload.channel}' is not deliverable by cloud-worker; only 'push', 'email' and 'webhook' are queued (in_app is written directly by cloud-api).`
       );
     }
 
@@ -159,6 +179,19 @@ export class NotificationWorker extends JobProcessor<NotificationPayload, Notifi
     if (!deliveryId) {
       throw new UnrecoverableError(
         'Push job carries no notificationDeliveryId; there is no delivery row to reconcile.'
+      );
+    }
+
+    // `recipient_id` became nullable when webhook joined this payload, and a
+    // webhook legitimately has none. Push does not: it resolves device tokens
+    // FOR an employee, so a push job without one is malformed and no retry can
+    // repair it. Asserted rather than coerced — passing `undefined` through
+    // would make PushDeliveryService look up tokens for nobody and report an
+    // empty, successful-looking fan-out.
+    const pushRecipientId = payload.recipient_id;
+    if (!pushRecipientId) {
+      throw new UnrecoverableError(
+        'Push job carries no recipient_id; there is no employee whose device tokens could be resolved.'
       );
     }
 
@@ -188,7 +221,7 @@ export class NotificationWorker extends JobProcessor<NotificationPayload, Notifi
       const result = await service.deliver({
         deliveryId,
         tenantId: payload.tenant_id,
-        employeeId: payload.recipient_id,
+        employeeId: pushRecipientId,
         title,
         body,
         data: { ...data, notificationEventId: payload.template_id },
@@ -250,7 +283,7 @@ export class NotificationWorker extends JobProcessor<NotificationPayload, Notifi
     const scope: DeliveryScope = {
       deliveryId,
       tenantId: payload.tenant_id,
-      employeeId: payload.recipient_id,
+      employeeId: payload.recipient_id ?? undefined,
     };
 
     // --- Idempotency ---------------------------------------------------
@@ -357,6 +390,146 @@ export class NotificationWorker extends JobProcessor<NotificationPayload, Notifi
     // budget is now spent. Both leave the row honestly `failed` and stop
     // BullMQ from scheduling further attempts — the same UnrecoverableError
     // PushDeliveryService raises in both of its final-outcome cases.
+    throw new UnrecoverableError(error);
+  }
+
+  /**
+   * Webhook half of process(). Same structure as processEmail, deliberately:
+   * one send() and two DB writes, with the identical idempotency guard,
+   * malformed-job guard and final-attempt rule. Divergence between the two
+   * would be a defect, not a feature.
+   *
+   * The one real difference is the scope: a webhook delivery row has
+   * employee_id NULL, so `scope.employeeId` is undefined and the store simply
+   * omits that predicate (delivery.store.ts builds it conditionally). The
+   * delivery id and tenant id still scope the row, and the tenant id is the
+   * predicate that matters — it is what stops one tenant's job reconciling
+   * another tenant's row.
+   */
+  private async processWebhook(
+    payload: NotificationPayload,
+    metadata: JobMetadata
+  ): Promise<NotificationResult> {
+    const deliveryId = payload.transport?.notificationDeliveryId;
+    if (!deliveryId) {
+      throw new UnrecoverableError(
+        'Webhook job carries no notificationDeliveryId; there is no delivery row to reconcile.'
+      );
+    }
+
+    if (!this.store) {
+      throw new Error(
+        'DATABASE_URL is not configured for cloud-worker; webhook deliveries cannot be reconciled. Job left for retry.'
+      );
+    }
+
+    const scope: DeliveryScope = {
+      deliveryId,
+      tenantId: payload.tenant_id,
+      // Undefined by design — see the method comment.
+      employeeId: payload.recipient_id ?? undefined,
+    };
+
+    // --- Idempotency ---------------------------------------------------
+    // A BullMQ retry (or a duplicated job) must not POST the same event twice.
+    // This matters more here than for email: the receiving system may create
+    // an order, a ticket or a stock movement from what we send it.
+    const currentStatus = await this.store.getDeliveryStatus(scope);
+    if (currentStatus === null) {
+      throw new UnrecoverableError(
+        `No notification_deliveries row ${deliveryId} for tenant ${payload.tenant_id}; nothing to reconcile.`
+      );
+    }
+    if (currentStatus === 'sent' || currentStatus === 'delivered') {
+      this.log.info(
+        { delivery_id: deliveryId, status: currentStatus },
+        'Webhook delivery already reconciled; skipping re-send'
+      );
+      return {
+        notification_id: deliveryId,
+        channel: 'webhook',
+        status: 'skipped',
+        accepted_tokens: 0,
+        revoked_tokens: 0,
+        sent_at: new Date().toISOString(),
+      };
+    }
+
+    const url = payload.transport?.url;
+    const secret = payload.transport?.secret;
+    if (typeof url !== 'string' || url.length === 0 || typeof secret !== 'string') {
+      // Malformed job, but the row IS reachable — fail it honestly rather than
+      // leaving it 'queued' forever. The error text names which half is
+      // missing without quoting either value: this string is readable through
+      // the API and both are sensitive.
+      const missing =
+        typeof url !== 'string' || url.length === 0 ? 'transport.url' : 'transport.secret';
+      const error = `Webhook job carries no ${missing}; cannot send.`;
+      await this.store.markFailed(scope, error);
+      throw new UnrecoverableError(error);
+    }
+
+    const { title, body, data } = splitVariables(payload.variables);
+
+    let result;
+    try {
+      result = await this.webhookProvider.send({
+        url,
+        secret,
+        payload: {
+          event_id: payload.template_id,
+          tenant_id: payload.tenant_id,
+          title,
+          body,
+          ...data,
+        },
+      });
+    } catch (error) {
+      // A provider throwing is a bug or an unclassifiable infra failure — let
+      // BullMQ retry, never mark the row sent or failed on a bare throw.
+      const reason = error instanceof Error ? error.message : String(error);
+      throw new Error(`Webhook provider threw: ${reason}`);
+    }
+
+    if (result.status === 'sent') {
+      await this.store.markSent(scope, result.providerMessageId);
+      this.log.info({ delivery_id: deliveryId }, 'Webhook delivery reconciled to sent');
+      return {
+        notification_id: deliveryId,
+        channel: 'webhook',
+        status: 'sent',
+        // One endpoint, one POST. These two fields are push-shaped and carry
+        // no meaning here; they are reported as 1/0 rather than omitted
+        // because NotificationResult requires them.
+        accepted_tokens: 1,
+        revoked_tokens: 0,
+        ...(result.providerMessageId ? { provider_message_id: result.providerMessageId } : {}),
+        sent_at: new Date().toISOString(),
+      };
+    }
+
+    const error = result.error ?? 'Webhook provider reported failure with no reason.';
+
+    // Identical rule to the email path: a failure is written to the row only
+    // when it is final. Writing it while retries are pending would make the
+    // row read `failed` through the whole backoff window, and a later success
+    // would call markSent(), which clears `error` but not `failedAt` — leaving
+    // a row carrying both sentAt and failedAt.
+    if (result.retryable !== false && metadata.attempt < metadata.max_attempts) {
+      this.log.warn(
+        {
+          delivery_id: deliveryId,
+          attempt: metadata.attempt,
+          max_attempts: metadata.max_attempts,
+          error,
+        },
+        'Webhook delivery transiently failed; will retry'
+      );
+      throw new Error(error);
+    }
+
+    await this.store.markFailed(scope, error);
+    this.log.error({ delivery_id: deliveryId, error }, 'Webhook delivery reconciled to failed');
     throw new UnrecoverableError(error);
   }
 }

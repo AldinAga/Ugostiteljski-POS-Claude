@@ -123,7 +123,10 @@ describe('BullMqNotificationQueueProvider — enqueue job shape', () => {
           body: 'body',
           eventType: 'kds.ticket_late',
         },
-        transport: { tokens: [{ token: 'abc', platform: 'android' }], notificationDeliveryId: 'del-1' },
+        transport: {
+          tokens: [{ token: 'abc', platform: 'android' }],
+          notificationDeliveryId: 'del-1',
+        },
       },
     });
     expect(jobData.payload.variables).toEqual({
@@ -177,5 +180,59 @@ describe('BullMqNotificationQueueProvider — enqueue job shape', () => {
     });
     // No push-only `tokens` field should leak into an email job's transport.
     expect(jobData.payload.transport.tokens).toBeUndefined();
+  });
+
+  it('enqueues a webhook job under "notification:webhook" with the endpoint at transport.url and a null recipient', async () => {
+    const provider = new BullMqNotificationQueueProvider('redis://localhost:6379', 'test:');
+
+    await provider.enqueue({
+      channel: 'webhook',
+      tenantId: 'tenant-1',
+      notificationEventId: 'evt-1',
+      notificationDeliveryId: 'del-1',
+      title: 'Ticket kasni',
+      body: 'body',
+      data: { eventType: 'kds.ticket_late' },
+      url: 'https://tenant.example/hook',
+      secret: 's3cr3t',
+    });
+
+    expect(queueAdd).toHaveBeenCalledTimes(1);
+    const [jobName, jobData] = queueAdd.mock.calls[0];
+    expect(jobName).toBe('notification:webhook');
+    expect(jobData).toMatchObject({
+      type: 'notification:webhook',
+      payload: {
+        channel: 'webhook',
+        tenant_id: 'tenant-1',
+        template_id: 'evt-1',
+        variables: {
+          title: 'Ticket kasni',
+          body: 'body',
+          eventType: 'kds.ticket_late',
+        },
+        transport: {
+          url: 'https://tenant.example/hook',
+          secret: 's3cr3t',
+          notificationDeliveryId: 'del-1',
+        },
+      },
+    });
+
+    // recipient_id must be an explicit null, not absent. This envelope is
+    // JSON-serialised into Redis, where an `undefined` value simply vanishes —
+    // and the consumer would then be unable to tell "no recipient by design"
+    // from "the producer forgot to set it". toMatchObject above cannot catch
+    // that, since a missing key matches an undefined expectation, so it is
+    // asserted separately.
+    expect(jobData.payload.recipient_id).toBeNull();
+    expect('recipient_id' in jobData.payload).toBe(true);
+    expect(JSON.parse(JSON.stringify(jobData.payload))).toHaveProperty('recipient_id', null);
+
+    expect(jobData.payload.variables).toEqual({
+      title: 'Ticket kasni',
+      body: 'body',
+      eventType: 'kds.ticket_late',
+    });
   });
 });

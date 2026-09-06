@@ -16,11 +16,11 @@ import type {
  * apps/cloud-worker/src/types/jobs.ts) so the existing worker process picks
  * these jobs up without any protocol change on the consumer side.
  *
- * Push and email share this one queue, distinguished by BullMQ job name
- * ('notification:push' / 'notification:email', matching cloud-worker's
- * JOB_TYPES.NOTIFICATION_PUSH / NOTIFICATION_EMAIL) rather than by a second
- * queue — cloud-worker's NotificationWorker consumes both job names off this
- * one queue.
+ * Push, email and webhook share this one queue, distinguished by BullMQ job
+ * name ('notification:push' / 'notification:email' / 'notification:webhook')
+ * rather than by a second queue — cloud-worker binds ONE processor per queue,
+ * and its NotificationWorker routes on `payload.channel` itself, so a
+ * dedicated queue would need a second worker binding to be consumed at all.
  */
 export class BullMqNotificationQueueProvider implements NotificationQueueProvider, OnModuleDestroy {
   private readonly logger = new Logger(BullMqNotificationQueueProvider.name);
@@ -58,15 +58,31 @@ export class BullMqNotificationQueueProvider implements NotificationQueueProvide
     const transport =
       job.channel === 'push'
         ? { tokens: job.tokens, notificationDeliveryId: job.notificationDeliveryId }
-        : { to: job.to, notificationDeliveryId: job.notificationDeliveryId };
-    const jobName = job.channel === 'push' ? 'notification:push' : 'notification:email';
+        : job.channel === 'email'
+          ? { to: job.to, notificationDeliveryId: job.notificationDeliveryId }
+          : {
+              url: job.url,
+              secret: job.secret,
+              notificationDeliveryId: job.notificationDeliveryId,
+            };
+    const jobName =
+      job.channel === 'push'
+        ? 'notification:push'
+        : job.channel === 'email'
+          ? 'notification:email'
+          : 'notification:webhook';
 
     try {
       const bullJob = await this.queue.add(jobName, {
         type: jobName,
         payload: {
           channel: job.channel,
-          recipient_id: job.employeeId,
+          // null, not undefined, for webhook: this envelope is JSON-serialised
+          // into Redis, and an undefined value would simply vanish from the
+          // payload, leaving the consumer unable to tell "no recipient by
+          // design" from "the producer forgot to set it". null survives the
+          // round trip and says the first thing explicitly.
+          recipient_id: job.channel === 'webhook' ? null : job.employeeId,
           tenant_id: job.tenantId,
           template_id: job.notificationEventId,
           variables: { title: job.title, body: job.body, ...job.data },

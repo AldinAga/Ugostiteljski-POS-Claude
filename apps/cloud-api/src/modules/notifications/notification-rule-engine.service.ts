@@ -5,7 +5,14 @@ import * as schema from '../../database/schema';
 import { DRIZZLE_DB } from '../../database/database.module';
 
 export type NotificationSeverity = 'info' | 'warning' | 'high' | 'critical';
-export type NotificationChannel = 'in_app' | 'push' | 'email';
+/**
+ * Delivery channels. `webhook` differs from the other three in who it
+ * addresses: in_app, push and email all reach a PERSON and are filtered by
+ * that person's notification_preferences, while webhook reaches the tenant's
+ * own software and is switched on or off by its endpoint row instead. See
+ * NotificationDispatchService.dispatch.
+ */
+export type NotificationChannel = 'in_app' | 'push' | 'email' | 'webhook';
 
 const SEVERITY_RANK: Record<NotificationSeverity, number> = {
   info: 0,

@@ -733,7 +733,11 @@ describe('NotificationDispatchService', () => {
     );
 
     expect(outcomes).toHaveLength(1);
-    expect(outcomes[0]).toMatchObject({ channel: 'email', status: 'failed', error: 'SMTP relay unreachable' });
+    expect(outcomes[0]).toMatchObject({
+      channel: 'email',
+      status: 'failed',
+      error: 'SMTP relay unreachable',
+    });
   });
 
   it('the address lookup is tenant-scoped — an employee with the same id in another tenant is never read', async () => {
@@ -790,6 +794,242 @@ describe('NotificationDispatchService', () => {
     const enqueued = (fakeProvider.enqueue as jest.Mock).mock.calls[0][0];
     expect(enqueued.to).toBe('own-tenant@example.com');
     expect(enqueued.to).not.toBe('cross-tenant@example.com');
+  });
+
+  // --- webhook -------------------------------------------------------------
+  // Webhook is the one channel addressed to the tenant's system rather than to
+  // a person, so these tests are mostly about it NOT behaving like the others.
+
+  it('webhook fires exactly ONCE for an event, however many employees the rule matched', async () => {
+    store._seed(schema.employees, [
+      { id: EMPLOYEE_A, tenantId: TENANT, isActive: true, email: 'a@example.com' },
+      { id: EMPLOYEE_B, tenantId: TENANT, isActive: true, email: 'b@example.com' },
+    ]);
+    store._seed(schema.notificationWebhookEndpoints, [
+      {
+        id: 'wh-1',
+        tenantId: TENANT,
+        url: 'https://tenant.example/hook',
+        secret: 's3cr3t',
+        enabled: true,
+      },
+    ]);
+    const fakeProvider: NotificationQueueProvider = {
+      isConfigured: () => true,
+      enqueue: jest.fn(async (job: NotificationQueueJob) => ({
+        queued: true,
+        jobId: `job-${job.notificationDeliveryId}`,
+      })),
+      close: async () => {},
+    };
+    const dispatch = buildDispatch(fakeProvider);
+    await engine.ensureRule(TENANT, 'sales.revenue_below_threshold');
+    const [rule] = store._table(schema.notificationRules);
+    rule.channels = ['webhook'];
+
+    const evaluation = await engine.evaluateEvent({
+      tenantId: TENANT,
+      eventType: 'sales.revenue_below_threshold',
+      dedupKey: 'sales.revenue_below_threshold:w1',
+      title: 'Low revenue',
+      recipientEmployeeIds: [EMPLOYEE_A, EMPLOYEE_B],
+    });
+    const outcomes = await dispatch.dispatch(
+      {
+        tenantId: TENANT,
+        eventType: 'sales.revenue_below_threshold',
+        dedupKey: 'w1',
+        title: 'Low revenue',
+        recipientEmployeeIds: [EMPLOYEE_A, EMPLOYEE_B],
+      },
+      evaluation
+    );
+
+    // The point of the whole channel shape: two matched employees, ONE POST.
+    // Delivered per employee this would be duplicate delivery to one endpoint.
+    expect(fakeProvider.enqueue).toHaveBeenCalledTimes(1);
+    expect(outcomes).toHaveLength(1);
+    expect(outcomes[0]).toMatchObject({ channel: 'webhook', status: 'queued' });
+    // No recipient employee, by design — not an empty string.
+    expect(outcomes[0].employeeId).toBeUndefined();
+
+    const enqueued = (fakeProvider.enqueue as jest.Mock).mock.calls[0][0];
+    expect(enqueued).toMatchObject({
+      channel: 'webhook',
+      url: 'https://tenant.example/hook',
+      secret: 's3cr3t',
+    });
+
+    // The row itself must record no employee, which is what makes it a
+    // tenant-level delivery rather than one person's.
+    const rows = store._table(schema.notificationDeliveries);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].employeeId).toBeNull();
+    expect(rows[0].channel).toBe('webhook');
+  });
+
+  it('a disabled endpoint is not delivered to, and writes no delivery row at all', async () => {
+    store._seed(schema.employees, [
+      { id: EMPLOYEE_A, tenantId: TENANT, isActive: true, email: 'a@example.com' },
+    ]);
+    store._seed(schema.notificationWebhookEndpoints, [
+      {
+        id: 'wh-1',
+        tenantId: TENANT,
+        url: 'https://tenant.example/hook',
+        secret: 's',
+        enabled: false,
+      },
+    ]);
+    const fakeProvider: NotificationQueueProvider = {
+      isConfigured: () => true,
+      enqueue: jest.fn(async () => ({ queued: true, jobId: 'j' })),
+      close: async () => {},
+    };
+    const dispatch = buildDispatch(fakeProvider);
+    await engine.ensureRule(TENANT, 'sales.revenue_below_threshold');
+    const [rule] = store._table(schema.notificationRules);
+    rule.channels = ['webhook'];
+
+    const evaluation = await engine.evaluateEvent({
+      tenantId: TENANT,
+      eventType: 'sales.revenue_below_threshold',
+      dedupKey: 'sales.revenue_below_threshold:w2',
+      title: 'Low revenue',
+      recipientEmployeeIds: [EMPLOYEE_A],
+    });
+    const outcomes = await dispatch.dispatch(
+      {
+        tenantId: TENANT,
+        eventType: 'sales.revenue_below_threshold',
+        dedupKey: 'w2',
+        title: 'Low revenue',
+        recipientEmployeeIds: [EMPLOYEE_A],
+      },
+      evaluation
+    );
+
+    expect(fakeProvider.enqueue).not.toHaveBeenCalled();
+    expect(outcomes).toHaveLength(0);
+    // Deliberately NO failed row: a tenant that switched the integration off
+    // has not failed to receive anything. Writing one per event would bury the
+    // failures that are real.
+    expect(store._table(schema.notificationDeliveries)).toHaveLength(0);
+  });
+
+  it('the endpoint lookup is tenant-scoped, so another tenant endpoint is never used', async () => {
+    const OTHER_TENANT = 'tenant-2';
+    store._seed(schema.employees, [
+      { id: EMPLOYEE_A, tenantId: TENANT, isActive: true, email: 'a@example.com' },
+    ]);
+    // Load-bearing seeding order: the OTHER tenant's endpoint is inserted
+    // FIRST, because the lookup destructures the first match. With the own
+    // tenant's row first, a predicate missing its tenant filter would still
+    // return the right row and this test would pass with the scoping deleted.
+    store._seed(schema.notificationWebhookEndpoints, [
+      {
+        id: 'wh-other',
+        tenantId: OTHER_TENANT,
+        url: 'https://cross-tenant.example/hook',
+        secret: 'x',
+        enabled: true,
+      },
+      {
+        id: 'wh-own',
+        tenantId: TENANT,
+        url: 'https://own-tenant.example/hook',
+        secret: 'y',
+        enabled: true,
+      },
+    ]);
+    const fakeProvider: NotificationQueueProvider = {
+      isConfigured: () => true,
+      enqueue: jest.fn(async () => ({ queued: true, jobId: 'j' })),
+      close: async () => {},
+    };
+    const dispatch = buildDispatch(fakeProvider);
+    await engine.ensureRule(TENANT, 'sales.revenue_below_threshold');
+    const [rule] = store._table(schema.notificationRules);
+    rule.channels = ['webhook'];
+
+    const evaluation = await engine.evaluateEvent({
+      tenantId: TENANT,
+      eventType: 'sales.revenue_below_threshold',
+      dedupKey: 'sales.revenue_below_threshold:w3',
+      title: 'Low revenue',
+      recipientEmployeeIds: [EMPLOYEE_A],
+    });
+    await dispatch.dispatch(
+      {
+        tenantId: TENANT,
+        eventType: 'sales.revenue_below_threshold',
+        dedupKey: 'w3',
+        title: 'Low revenue',
+        recipientEmployeeIds: [EMPLOYEE_A],
+      },
+      evaluation
+    );
+
+    expect(fakeProvider.enqueue).toHaveBeenCalledTimes(1);
+    const enqueued = (fakeProvider.enqueue as jest.Mock).mock.calls[0][0];
+    // An endpoint is where a restaurant's own order data is sent. Resolving
+    // one from the wrong tenant would deliver one tenant's takings to another
+    // tenant's server.
+    expect(enqueued.url).toBe('https://own-tenant.example/hook');
+    expect(enqueued.url).not.toBe('https://cross-tenant.example/hook');
+  });
+
+  it('a failed enqueue marks the webhook delivery failed and carries the error', async () => {
+    store._seed(schema.employees, [
+      { id: EMPLOYEE_A, tenantId: TENANT, isActive: true, email: 'a@example.com' },
+    ]);
+    store._seed(schema.notificationWebhookEndpoints, [
+      {
+        id: 'wh-1',
+        tenantId: TENANT,
+        url: 'https://tenant.example/hook',
+        secret: 's',
+        enabled: true,
+      },
+    ]);
+    const fakeProvider: NotificationQueueProvider = {
+      isConfigured: () => true,
+      enqueue: jest.fn(async () => ({ queued: false, error: 'Redis unreachable' })),
+      close: async () => {},
+    };
+    const dispatch = buildDispatch(fakeProvider);
+    await engine.ensureRule(TENANT, 'sales.revenue_below_threshold');
+    const [rule] = store._table(schema.notificationRules);
+    rule.channels = ['webhook'];
+
+    const evaluation = await engine.evaluateEvent({
+      tenantId: TENANT,
+      eventType: 'sales.revenue_below_threshold',
+      dedupKey: 'sales.revenue_below_threshold:w4',
+      title: 'Low revenue',
+      recipientEmployeeIds: [EMPLOYEE_A],
+    });
+    const outcomes = await dispatch.dispatch(
+      {
+        tenantId: TENANT,
+        eventType: 'sales.revenue_below_threshold',
+        dedupKey: 'w4',
+        title: 'Low revenue',
+        recipientEmployeeIds: [EMPLOYEE_A],
+      },
+      evaluation
+    );
+
+    // A tenant that HAS an endpoint and could not be delivered to always gets
+    // a row — the silence in the disabled case above is not silence here.
+    expect(outcomes).toHaveLength(1);
+    expect(outcomes[0]).toMatchObject({ channel: 'webhook', status: 'failed' });
+    expect(outcomes[0].error).toContain('Redis unreachable');
+
+    const rows = store._table(schema.notificationDeliveries);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].status).toBe('failed');
+    expect(rows[0].failedAt).toBeInstanceOf(Date);
   });
 });
 

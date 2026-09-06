@@ -12,6 +12,7 @@ import {
 import {
   FakeDeliveryStore,
   ScriptedEmailProvider,
+  ScriptedWebhookProvider,
   ScriptedPushProvider,
   silentLogger,
 } from '../notifications/test-support.js';
@@ -531,6 +532,236 @@ describe('NotificationWorker email delivery', () => {
     expect(error).toBeInstanceOf(Error);
     expect(error).not.toBeInstanceOf(UnrecoverableError);
     expect(String(error.message)).toContain('DATABASE_URL is not configured');
+    expect(provider.sent).toHaveLength(0);
+  });
+});
+
+describe('NotificationWorker webhook delivery', () => {
+  /**
+   * The exact job envelope produced for webhook by
+   * apps/cloud-api/src/modules/notifications/providers/bullmq-queue.provider.ts.
+   *
+   * Note `recipient_id: null`. That is not an oversight in the fixture — a
+   * webhook is addressed to the tenant's system, so the producer sends an
+   * explicit null and the delivery row it reconciles has employee_id NULL.
+   */
+  function webhookPayload(overrides: Partial<NotificationPayload> = {}): NotificationPayload {
+    return {
+      channel: 'webhook',
+      recipient_id: null,
+      tenant_id: TENANT,
+      template_id: EVENT,
+      variables: {
+        title: 'Low stock',
+        body: 'Kava < 2kg',
+        eventType: 'inventory.low_stock',
+      },
+      transport: {
+        url: 'https://tenant.example/hook',
+        secret: 'sup3rs3cr3t',
+        notificationDeliveryId: DELIVERY,
+      },
+      ...overrides,
+    };
+  }
+
+  /**
+   * Seeded WITHOUT an employeeId, matching the row cloud-api writes. This also
+   * exercises the store's conditional predicate: with no employee in scope it
+   * must fall back to (deliveryId, tenantId) rather than matching on undefined.
+   */
+  function seededWebhookStore() {
+    return new FakeDeliveryStore({ deliveryId: DELIVERY, tenantId: TENANT });
+  }
+
+  it('sends via the WebhookProvider and reconciles the delivery from queued to sent', async () => {
+    const store = seededWebhookStore();
+    const provider = new ScriptedWebhookProvider(() => ({ status: 'sent' }));
+    const worker = new NotificationWorker({
+      webhookProvider: provider,
+      store,
+      logger: silentLogger,
+    });
+
+    expect(store.deliveries.get(DELIVERY)?.status).toBe('queued');
+
+    const result = await worker.process(webhookPayload(), metadata());
+
+    expect(result.status).toBe('sent');
+    expect(result.channel).toBe('webhook');
+
+    const row = store.deliveries.get(DELIVERY);
+    expect(row?.status).toBe('sent');
+    expect(row?.sentAt).toBeInstanceOf(Date);
+    expect(row?.error).toBeNull();
+
+    // The url and secret are passed through exactly as cloud-api resolved
+    // them; the worker must never re-resolve either.
+    expect(provider.sent[0]).toMatchObject({
+      url: 'https://tenant.example/hook',
+      secret: 'sup3rs3cr3t',
+    });
+    // The body carries the event, unflattened out of `variables`.
+    expect(provider.sent[0].payload).toMatchObject({
+      event_id: EVENT,
+      tenant_id: TENANT,
+      title: 'Low stock',
+      body: 'Kava < 2kg',
+      eventType: 'inventory.low_stock',
+    });
+  });
+
+  it('retries a retryable failure via BullMQ and leaves the row queued, with no failedAt', async () => {
+    const store = seededWebhookStore();
+    const provider = new ScriptedWebhookProvider(() => ({
+      status: 'failed',
+      error: 'Webhook endpoint returned HTTP 503: down',
+      retryable: true,
+    }));
+    const worker = new NotificationWorker({
+      webhookProvider: provider,
+      store,
+      logger: silentLogger,
+    });
+
+    // Attempt 1 of 3: another attempt is scheduled, so the row is genuinely
+    // still queued. Writing `failed` here would make it read failed for the
+    // whole backoff window, and a later success would leave BOTH sentAt and
+    // failedAt set.
+    await expect(worker.process(webhookPayload(), metadata(1, 3))).rejects.toThrow('503');
+
+    const row = store.deliveries.get(DELIVERY);
+    expect(row?.status).toBe('queued');
+    expect(row?.failedAt).toBeUndefined();
+    expect(row?.error).toBeUndefined();
+  });
+
+  it('marks the delivery failed once the retryable attempts are exhausted', async () => {
+    const store = seededWebhookStore();
+    const provider = new ScriptedWebhookProvider(() => ({
+      status: 'failed',
+      error: 'Webhook endpoint returned HTTP 503: down',
+      retryable: true,
+    }));
+    const worker = new NotificationWorker({
+      webhookProvider: provider,
+      store,
+      logger: silentLogger,
+    });
+
+    await expect(worker.process(webhookPayload(), metadata(3, 3))).rejects.toBeInstanceOf(
+      UnrecoverableError
+    );
+
+    const row = store.deliveries.get(DELIVERY);
+    expect(row?.status).toBe('failed');
+    expect(row?.failedAt).toBeInstanceOf(Date);
+  });
+
+  it('does not retry a non-retryable (4xx) provider failure', async () => {
+    const store = seededWebhookStore();
+    const provider = new ScriptedWebhookProvider(() => ({
+      status: 'failed',
+      error: 'Webhook endpoint returned HTTP 422: bad payload',
+      retryable: false,
+    }));
+    const worker = new NotificationWorker({
+      webhookProvider: provider,
+      store,
+      logger: silentLogger,
+    });
+
+    // Attempt 1 of 3, but permanently doomed: fail the row now rather than
+    // spending two more attempts to reach the same answer.
+    await expect(worker.process(webhookPayload(), metadata(1, 3))).rejects.toBeInstanceOf(
+      UnrecoverableError
+    );
+
+    const row = store.deliveries.get(DELIVERY);
+    expect(row?.status).toBe('failed');
+    expect(row?.error).toContain('422');
+  });
+
+  it('fails a job missing its endpoint url without sending anything', async () => {
+    const store = seededWebhookStore();
+    const provider = new ScriptedWebhookProvider(() => ({ status: 'sent' }));
+    const worker = new NotificationWorker({
+      webhookProvider: provider,
+      store,
+      logger: silentLogger,
+    });
+
+    const malformed = webhookPayload({
+      transport: { secret: 's', notificationDeliveryId: DELIVERY },
+    });
+
+    await expect(worker.process(malformed, metadata())).rejects.toBeInstanceOf(UnrecoverableError);
+
+    // The row is reachable, so it is failed honestly rather than left queued
+    // forever — and nothing was sent.
+    expect(provider.sent).toHaveLength(0);
+    const row = store.deliveries.get(DELIVERY);
+    expect(row?.status).toBe('failed');
+    expect(row?.error).toContain('transport.url');
+  });
+
+  it('never puts the signing secret into the row it fails', async () => {
+    const store = seededWebhookStore();
+    const provider = new ScriptedWebhookProvider(() => ({ status: 'sent' }));
+    const worker = new NotificationWorker({
+      webhookProvider: provider,
+      store,
+      logger: silentLogger,
+    });
+
+    const malformed = webhookPayload({
+      transport: { url: 'https://tenant.example/hook', notificationDeliveryId: DELIVERY },
+    });
+
+    await expect(worker.process(malformed, metadata())).rejects.toBeInstanceOf(UnrecoverableError);
+
+    // notification_deliveries.error is readable through the API. The message
+    // may name WHICH half is missing, never the value of either.
+    const row = store.deliveries.get(DELIVERY);
+    expect(row?.error).toContain('transport.secret');
+    expect(row?.error).not.toContain('sup3rs3cr3t');
+    expect(row?.error).not.toContain('tenant.example');
+  });
+
+  it('refuses a job whose delivery row belongs to another tenant, mutating nothing', async () => {
+    const store = seededWebhookStore();
+    const provider = new ScriptedWebhookProvider(() => ({ status: 'sent' }));
+    const worker = new NotificationWorker({
+      webhookProvider: provider,
+      store,
+      logger: silentLogger,
+    });
+
+    const foreign = webhookPayload({ tenant_id: 'some-other-tenant' });
+
+    await expect(worker.process(foreign, metadata())).rejects.toBeInstanceOf(UnrecoverableError);
+
+    expect(provider.sent).toHaveLength(0);
+    const row = store.deliveries.get(DELIVERY);
+    expect(row?.status).toBe('queued');
+    expect(row?.error).toBeUndefined();
+  });
+
+  it('skips a re-delivery when the row is already sent, so a retry cannot POST twice', async () => {
+    const store = seededWebhookStore();
+    store.deliveries.get(DELIVERY)!.status = 'sent';
+    const provider = new ScriptedWebhookProvider(() => ({ status: 'sent' }));
+    const worker = new NotificationWorker({
+      webhookProvider: provider,
+      store,
+      logger: silentLogger,
+    });
+
+    const result = await worker.process(webhookPayload(), metadata(2, 3));
+
+    // This matters more here than for email: the receiving system may create
+    // an order or a stock movement from what we send it.
+    expect(result.status).toBe('skipped');
     expect(provider.sent).toHaveLength(0);
   });
 });

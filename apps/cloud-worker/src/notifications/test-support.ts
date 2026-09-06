@@ -6,6 +6,7 @@ import type {
   WorkerDeliveryStatus,
 } from './delivery.store.js';
 import type { EmailDeliveryResult, EmailMessage, EmailProvider } from './email.types.js';
+import type { WebhookDeliveryResult, WebhookMessage, WebhookProvider } from './webhook.types.js';
 import type { ReceiptCheckPayload, ReceiptScheduler } from './receipt-scheduler.js';
 import type {
   DeliveryTicket,
@@ -214,6 +215,22 @@ export class ScriptedEmailProvider implements EmailProvider {
   constructor(private readonly script: (message: EmailMessage) => EmailDeliveryResult) {}
 
   async send(message: EmailMessage): Promise<EmailDeliveryResult> {
+    this.sent.push(message);
+    return this.script(message);
+  }
+}
+
+/**
+ * Same double for the webhook channel. `sent` records the full message,
+ * including url and secret, so a test can assert the worker passed through
+ * exactly what cloud-api resolved rather than re-deriving either.
+ */
+export class ScriptedWebhookProvider implements WebhookProvider {
+  readonly sent: WebhookMessage[] = [];
+
+  constructor(private readonly script: (message: WebhookMessage) => WebhookDeliveryResult) {}
+
+  async send(message: WebhookMessage): Promise<WebhookDeliveryResult> {
     this.sent.push(message);
     return this.script(message);
   }

@@ -35,7 +35,13 @@ export function createNotificationQueueProvider(
 }
 
 export interface DispatchOutcome {
-  employeeId: string;
+  /**
+   * Absent for `webhook`, which is addressed to the tenant's system rather
+   * than to a person and therefore has no recipient employee. Optional rather
+   * than an empty string, so a caller cannot mistake "no recipient by design"
+   * for a lookup that returned nothing.
+   */
+  employeeId?: string;
   channel: NotificationChannel;
   status: 'queued' | 'sent' | 'delivered' | 'failed' | 'expired';
   deliveryId: string;
@@ -86,8 +92,27 @@ export class NotificationDispatchService {
         ).map((r) => r.id);
 
     const outcomes: DispatchOutcome[] = [];
+
+    // Webhook is resolved and delivered ONCE per event, before the
+    // per-employee loop and outside it.
+    //
+    // Putting it inside would send the same event once per matched recipient —
+    // a rule matching eight staff would POST one order eight times to the same
+    // integration endpoint. That is duplicate delivery, not fan-out, and it is
+    // the whole reason this channel does not reuse the loop below.
+    //
+    // It also cannot consult isChannelAllowed(): notification_preferences is
+    // keyed by (employee, channel), and there is no employee here to key on.
+    // The endpoint row's `enabled` column is this channel's switch.
+    if (evaluation.channels.includes('webhook')) {
+      const webhookOutcome = await this.deliverWebhook(event, evaluation);
+      if (webhookOutcome) outcomes.push(webhookOutcome);
+    }
+
     for (const employeeId of recipientIds) {
       for (const channel of evaluation.channels) {
+        // Already handled above, once, for the whole event.
+        if (channel === 'webhook') continue;
         const allowed =
           evaluation.isLocked ||
           (await this.isChannelAllowed(
@@ -104,6 +129,93 @@ export class NotificationDispatchService {
       }
     }
     return outcomes;
+  }
+
+  /**
+   * Resolve the tenant's webhook endpoint and enqueue ONE delivery for the
+   * whole event. Returns undefined when the tenant has no enabled endpoint.
+   *
+   * Returning undefined rather than a failed row is deliberate, and it is the
+   * one place this channel departs from "never drop silently". A tenant with
+   * no configured integration has not failed to receive anything — there was
+   * nothing to receive. Writing a `failed` row per event for every tenant that
+   * never wanted webhooks would fill notification_deliveries with noise and
+   * bury the failures that are real. A tenant that HAS an endpoint and cannot
+   * be delivered to always gets a row.
+   */
+  private async deliverWebhook(
+    event: BusinessEvent,
+    evaluation: RuleEvaluationResult
+  ): Promise<DispatchOutcome | undefined> {
+    const [endpoint] = await this.db
+      .select({
+        url: schema.notificationWebhookEndpoints.url,
+        secret: schema.notificationWebhookEndpoints.secret,
+      })
+      .from(schema.notificationWebhookEndpoints)
+      .where(
+        and(
+          // Tenant scoping is the predicate that matters here: an endpoint is
+          // where a restaurant's own order data gets sent, so resolving one
+          // from the wrong tenant would deliver one tenant's takings to
+          // another's server.
+          eq(schema.notificationWebhookEndpoints.tenantId, event.tenantId),
+          eq(schema.notificationWebhookEndpoints.enabled, true)
+        )
+      )
+      .limit(1);
+
+    if (!endpoint) return undefined;
+
+    const now = new Date();
+    const [delivery] = await this.db
+      .insert(schema.notificationDeliveries)
+      .values({
+        id: crypto.randomUUID(),
+        tenantId: event.tenantId,
+        notificationEventId: evaluation.notificationEventId!,
+        // NULL by design: this delivery belongs to the tenant, not to a person.
+        employeeId: null,
+        channel: 'webhook',
+        status: 'queued',
+      })
+      .returning();
+
+    const result = await this.queueProvider.enqueue({
+      channel: 'webhook',
+      tenantId: event.tenantId,
+      notificationEventId: evaluation.notificationEventId!,
+      notificationDeliveryId: delivery.id,
+      title: event.title,
+      body: event.body ?? '',
+      data: { eventType: event.eventType, severity: evaluation.severity, ...event.payload },
+      url: endpoint.url,
+      secret: endpoint.secret,
+    });
+
+    if (!result.queued) {
+      const [updated] = await this.db
+        .update(schema.notificationDeliveries)
+        .set({
+          status: 'failed',
+          failedAt: now,
+          error: result.error ?? 'Webhook delivery failed to queue.',
+        })
+        .where(eq(schema.notificationDeliveries.id, delivery.id))
+        .returning();
+      return {
+        channel: 'webhook',
+        status: 'failed',
+        deliveryId: delivery.id,
+        error: updated.error ?? undefined,
+      };
+    }
+
+    await this.db
+      .update(schema.notificationDeliveries)
+      .set({ status: 'queued', providerMessageId: result.jobId })
+      .where(eq(schema.notificationDeliveries.id, delivery.id));
+    return { channel: 'webhook', status: 'queued', deliveryId: delivery.id };
   }
 
   private async isChannelAllowed(
