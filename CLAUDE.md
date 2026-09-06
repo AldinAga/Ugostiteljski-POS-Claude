@@ -1,0 +1,93 @@
+# Ugostiteljski POS — working notes for Claude
+
+Multi-tenant hospitality POS. pnpm + turbo monorepo, 8 apps, 12 shared packages.
+
+## Before you run anything
+
+**cloud-api's tests and `tsc` need three workspace packages built first:**
+
+```bash
+npm run build --prefix packages/module-registry
+npm run build --prefix packages/contracts
+npm run build --prefix packages/entitlement-contracts
+```
+
+Without them you get ~16 failed suites of `TS2307: Cannot find module
+'@pos/module-registry'` in files unrelated to your change. This looks like a
+broken environment or a broken branch and it is neither — it has been
+misdiagnosed that way more than once. It bites hardest in a fresh `git worktree`,
+whose `node_modules` has no built `dist/`.
+
+Run each app's suite from inside that app's directory:
+
+| App | Runner | Command |
+| --- | --- | --- |
+| `apps/cloud-api` | Jest | `npx jest` (build the packages above first) |
+| `apps/cloud-worker` | Vitest | `npx vitest run` |
+| `apps/admin-web`, `apps/central-admin-web` | Vitest | `npx vitest run` |
+| `apps/pos-web` | Vitest + Playwright | `npx vitest run`, `npm run test:browser` |
+
+## What this machine cannot do
+
+There is no Docker, Postgres or Redis here. So:
+
+- SQL migrations are **never** verified locally — they first run in CI.
+- `apps/cloud-api/test/postgres/` (`npm run test:analytics:postgres`) is CI-only
+  by design and skips cleanly when `DATABASE_URL` is unset.
+- Anything needing a live backend can't be exercised end to end.
+
+Say this plainly when it applies. Do not imply a migration or a Postgres-tier test
+passed when it has only been written.
+
+## Database migrations are hand-written
+
+`apps/cloud-api/src/database/migrations/` is maintained by hand from `0014` on —
+`meta/` only holds snapshots up to `0013`. **Do not run `drizzle-kit generate`**;
+it would diff against those stale snapshots and emit an enormous wrong migration.
+
+Write the `.sql` yourself with `IF NOT EXISTS` guards, `--> statement-breakpoint`
+separators and a comment explaining *why* the change exists (`0017_kds_sla_alert_marker.sql`
+is the house style), **and** append the matching entry to `meta/_journal.json`
+(`{idx, version:'7', when, tag, breakpoints:true}`, `when` continuing the existing
+sequence). A missing journal entry breaks migration ordering silently.
+
+## Conventions that are load-bearing
+
+These are not style preferences — breaking them has caused real defects here.
+
+- **Never fake success.** An unconfigured or failed provider records an honest
+  failure with a human-readable reason; it never reports success and never drops
+  silently. Every integration ships a real implementation *and* a Noop one chosen
+  by config (`noop-push.provider.ts`, `noop-email.provider.ts`,
+  `NoopNotificationQueueProvider`, `MockFiscalProvider`).
+- **Claim, don't check-then-write.** For anything concurrent, make the UPDATE
+  itself the guard — conditional on the state you read, with its returned row
+  checked — inside a transaction. See `DeviceService.redeemPairingCode`,
+  `KdsService.getBoard`, `PaymentService.closeCashSession`. A read-then-write
+  status check is a TOCTOU bug in this codebase, not a nitpick.
+- **Tenant-scope every query.** `TenancyGuard` establishes `request.tenantId` and
+  throws when it is missing; service predicates must still filter on it. Location
+  ids arrive from the client and are *not* authorization.
+- **Money is integer minor units** (`*Minor` fields). Never floats.
+- **Comment the why, not the what**, at the density of the surrounding file.
+- **Serbian for user-facing strings, English for code comments.**
+- Reconciliation rows (`notification_deliveries`, cash sessions) must always end
+  in a terminal state that reflects reality — never left `queued`, never carrying
+  both a success and a failure timestamp.
+
+## Testing traps specific to this repo
+
+- Several suites use hand-rolled fake DB harnesses instead of a real database.
+  They silently do not evaluate predicates they were never taught: the payments
+  harness could not evaluate `IS NULL` until it was extended, which made a test
+  pass vacuously. If a test asserts a filter works, delete the filter and confirm
+  the test fails.
+- `describe.skip` still executes the describe callback, so a DB connection opened
+  in the body throws even when the suite is meant to skip. Open it in `beforeAll`.
+- `testMatch` globs misbehave on Windows when `rootDir` is relative — prefer
+  `testRegex`, as `jest-e2e.json` does.
+
+## Git
+
+Default branch is **`master`**. Commit messages: imperative subject, body
+explaining *why*. Do not push or merge without being asked.
