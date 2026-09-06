@@ -5,9 +5,13 @@ import { z } from 'zod';
 config();
 
 /**
- * Environment configuration schema
+ * Environment configuration schema.
+ *
+ * Exported (not just the parsed `env` below) so tests can exercise the
+ * cross-field EMAIL_PROVIDER=http validation without mutating process.env
+ * and re-importing this module.
  */
-const envSchema = z.object({
+export const envSchema = z.object({
   // Redis Configuration
   // REDIS_URL is the platform-standard connection string (redis://user:pass@host:port/db)
   REDIS_URL: z.string().optional(),
@@ -56,6 +60,22 @@ const envSchema = z.object({
   PUSH_RECEIPT_RECHECK_DELAY_MS: z.coerce.number().default(60 * 60 * 1000),
   PUSH_RECEIPT_MAX_CHECKS: z.coerce.number().default(12),
 
+  // Email delivery provider.
+  // 'noop' — default. No credentials/opt-in present: never reports success,
+  //           records an honest failure reason on the delivery row.
+  // 'http' — generic HTTP relay (see http-email.provider.ts). EMAIL_API_URL
+  //           and EMAIL_FROM stay .optional() below because they are
+  //           genuinely optional under the default 'noop' — plenty of
+  //           deployments never send email and must not fail to boot over
+  //           it — but selecting 'http' without them is a misconfiguration
+  //           that must fail loudly at startup, not at first send; enforced
+  //           by the .superRefine() below.
+  EMAIL_PROVIDER: z.enum(['noop', 'http']).default('noop'),
+  EMAIL_API_URL: z.string().optional(),
+  EMAIL_API_TOKEN: z.string().optional(),
+  EMAIL_FROM: z.string().optional(),
+  EMAIL_REQUEST_TIMEOUT_MS: z.coerce.number().default(15000),
+
   // Worker Configuration
   WORKER_CONCURRENCY: z.coerce.number().default(5),
   WORKER_MAX_ATTEMPTS: z.coerce.number().default(3),
@@ -82,6 +102,30 @@ const envSchema = z.object({
 
   // Environment
   NODE_ENV: z.enum(['development', 'staging', 'production']).default('development'),
+}).superRefine((data, ctx) => {
+  // EMAIL_API_URL/EMAIL_FROM are .optional() above (see the comment on
+  // EMAIL_PROVIDER) because they are unused, and rightly absent, under the
+  // default 'noop'. But EMAIL_PROVIDER=http with either missing would mean
+  // HttpEmailProvider only discovers the misconfiguration on the first send,
+  // silently failing every email until then — so this refinement rejects
+  // that combination at process startup instead, matching the "fail loudly
+  // at config parse time" contract of the PUSH_PROVIDER validation.
+  if (data.EMAIL_PROVIDER === 'http') {
+    if (!data.EMAIL_API_URL) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'EMAIL_API_URL is required when EMAIL_PROVIDER=http',
+        path: ['EMAIL_API_URL'],
+      });
+    }
+    if (!data.EMAIL_FROM) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'EMAIL_FROM is required when EMAIL_PROVIDER=http',
+        path: ['EMAIL_FROM'],
+      });
+    }
+  }
 });
 
 /**
@@ -179,6 +223,17 @@ export const pushConfig = {
   receiptFirstDelayMs: env.PUSH_RECEIPT_FIRST_DELAY_MS,
   receiptRecheckDelayMs: env.PUSH_RECEIPT_RECHECK_DELAY_MS,
   receiptMaxChecks: env.PUSH_RECEIPT_MAX_CHECKS,
+};
+
+/**
+ * Email delivery configuration.
+ */
+export const emailConfig = {
+  provider: env.EMAIL_PROVIDER,
+  apiUrl: env.EMAIL_API_URL,
+  apiToken: env.EMAIL_API_TOKEN,
+  from: env.EMAIL_FROM,
+  timeoutMs: env.EMAIL_REQUEST_TIMEOUT_MS,
 };
 
 /**

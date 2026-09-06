@@ -1,0 +1,95 @@
+import { describe, expect, it } from 'vitest';
+import { HttpEmailProvider } from './http-email.provider.js';
+import type { EmailMessage } from './email.types.js';
+
+const MESSAGE: EmailMessage = {
+  to: 'owner@example.com',
+  subject: 'Low stock',
+  body: 'Kava < 2kg',
+};
+
+function providerReturning(response: {
+  ok?: boolean;
+  status?: number;
+  text?: string;
+  throws?: Error;
+}) {
+  const calls: Array<{ url: string; init: RequestInit }> = [];
+  const fetchImpl = (async (url: unknown, init: unknown) => {
+    calls.push({ url: String(url), init: init as RequestInit });
+    if (response.throws) throw response.throws;
+    return {
+      ok: response.ok ?? true,
+      status: response.status ?? 200,
+      text: async () => response.text ?? '',
+    } as unknown as Response;
+  }) as unknown as typeof fetch;
+
+  return {
+    calls,
+    provider: new HttpEmailProvider({
+      apiUrl: 'https://email.example.com/send',
+      from: 'noreply@ugostiteljski-pos.example',
+      timeoutMs: 5000,
+      fetchImpl,
+    }),
+  };
+}
+
+describe('HttpEmailProvider', () => {
+  it('posts the message and reports sent on a 2xx response', async () => {
+    const { provider, calls } = providerReturning({ ok: true, status: 200 });
+
+    const result = await provider.send(MESSAGE);
+
+    expect(result).toEqual({ status: 'sent' });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.url).toBe('https://email.example.com/send');
+    const body = JSON.parse(String(calls[0]?.init.body));
+    expect(body).toEqual({
+      from: 'noreply@ugostiteljski-pos.example',
+      to: MESSAGE.to,
+      subject: MESSAGE.subject,
+      text: MESSAGE.body,
+    });
+  });
+
+  it('reports failed with the status and body on a non-2xx response', async () => {
+    const { provider } = providerReturning({ ok: false, status: 422, text: 'invalid recipient' });
+
+    const result = await provider.send(MESSAGE);
+
+    expect(result.status).toBe('failed');
+    expect(result.error).toContain('422');
+    expect(result.error).toContain('invalid recipient');
+  });
+
+  it('reports failed, never throws, on a network error or timeout', async () => {
+    const { provider } = providerReturning({ throws: new Error('The operation was aborted') });
+
+    const result = await provider.send(MESSAGE);
+
+    expect(result.status).toBe('failed');
+    expect(result.error).toContain('The operation was aborted');
+  });
+
+  it('sends an Authorization header only when an API token is configured', async () => {
+    const { provider, calls } = providerReturning({ ok: true, status: 200 });
+    await provider.send(MESSAGE);
+    expect((calls[0]?.init.headers as Record<string, string>).authorization).toBeUndefined();
+
+    const authed = new HttpEmailProvider({
+      apiUrl: 'https://email.example.com/send',
+      from: 'noreply@ugostiteljski-pos.example',
+      apiToken: 'secret',
+      timeoutMs: 5000,
+      fetchImpl: (async (_url: unknown, init: unknown) => {
+        expect((init as RequestInit).headers as Record<string, string>).toMatchObject({
+          authorization: 'Bearer secret',
+        });
+        return { ok: true, status: 200, text: async () => '' } as unknown as Response;
+      }) as unknown as typeof fetch,
+    });
+    expect((await authed.send(MESSAGE)).status).toBe('sent');
+  });
+});

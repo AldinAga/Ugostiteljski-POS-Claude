@@ -7,8 +7,12 @@ import type { PushReceiptLookup, PushReceiptProvider } from './receipt-types.js'
 import type { PushProvider } from './types.js';
 
 export * from './types.js';
+export * from './email.types.js';
 export * from './expo-push.provider.js';
 export * from './noop-push.provider.js';
+export * from './http-email.provider.js';
+export * from './noop-email.provider.js';
+export * from './email-provider.factory.js';
 export * from './delivery.store.js';
 export * from './push-delivery.service.js';
 export * from './receipt-types.js';
