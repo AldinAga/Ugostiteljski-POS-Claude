@@ -1,6 +1,6 @@
 # CI pipeline for the Ugostiteljski POS monorepo.
 #
-# Runs on every PR and on pushes to main. The pipeline is staged so that
+# Runs on every PR and on pushes to master. The pipeline is staged so that
 # the most expensive/least likely steps run only after the cheap, fast
 # checks have passed. A final `ci-gate` job aggregates the outcome so
 # branch protection can be configured against a single required check.
@@ -30,11 +30,11 @@ concurrency:
 on:
   push:
     branches:
-      - main
+      - master
       - develop
   pull_request:
     branches:
-      - main
+      - master
       - develop
   # Allow manual re-runs from the Actions tab.
   workflow_dispatch:
@@ -491,7 +491,7 @@ jobs:
         run: pnpm build
 
       - name: Upload build artifacts
-        if: github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/master'
         uses: actions/upload-artifact@v4
         with:
           name: build-artifacts-${{ github.sha }}

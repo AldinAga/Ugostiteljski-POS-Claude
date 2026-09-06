@@ -9,9 +9,21 @@ Ugostiteljski POS monorepo. These settings are currently applied manually
 > Apply the same set to `develop` (the integration branch) but allow
 > admins to bypass for hotfixes.
 
+**STATUS: none of this is active yet.** This repository has no configured
+git remote (`git remote -v` is empty) and only one branch, `master`. Nothing
+in `.github/workflows/` has ever executed, so every guarantee this document
+and `ci.yml` describe — the migration validation job, the integration tier
+against real Postgres and Redis, the Playwright browser suite, the secret
+scan — is written but unproven. Treat "CI will catch it" as false until a
+remote exists and the first pipeline has actually run green.
+
+This matters most for SQL migrations. `CLAUDE.md` states they are never
+verified locally because they first run in CI; with no CI, they are
+currently verified nowhere.
+
 ---
 
-## 1. Require CI before merge (`main`, `develop`)
+## 1. Require CI before merge (`master`, `develop`)
 
 Source for the rule: the `ci-gate` job in `.github/workflows/ci.yml` is a
 single required-status aggregation gate that passes only when every CI job
@@ -58,7 +70,7 @@ remains red.
 
 ## 2. Deployment branch rules
 
-- Restrict pushes to `main` to admins only.
+- Restrict pushes to `master` to admins only.
 - `develop` accepts pushes from anyone with write access, but still requires
   `ci-gate` to pass for PR merges.
 - Release tags (`v*`) may be pushed only by admins. Tag protection:
@@ -100,10 +112,10 @@ globs.)
 
 ## 4. Suggested merge strategy
 
-- **Squash and merge** for PRs into `main` and `develop`.
+- **Squash and merge** for PRs into `master` and `develop`.
   - Keeps commit history linear.
   - Conventional-commits style PR titles produce a clean changelog.
-- Disable "Create a merge commit" for `main` / `develop` to avoid merge
+- Disable "Create a merge commit" for `master` / `develop` to avoid merge
   bubbles polluting history.
 - Disable "Rebase and merge" (squash achieves the same end state with a
   cleaner subject).
@@ -112,8 +124,8 @@ globs.)
 
 ## 5. Force pushes & branch deletion
 
-- **Forbid force pushes** to `main`, `develop`, and any `release/*` branch.
-- **Forbid branch deletion** of `main`, `develop`, `release/*`.
+- **Forbid force pushes** to `master`, `develop`, and any `release/*` branch.
+- **Forbid branch deletion** of `master`, `develop`, `release/*`.
 - Allow force-push on topic branches only (`feat/*`, `fix/*`, `chore/*`,
   `docs/*`). This is the default and needs no rule.
 
@@ -150,9 +162,9 @@ globs.)
 
 ## 8. Default branch
 
-- `main` is the default branch.
+- `master` is the default branch.
 - `develop` is the long-lived integration branch. PRs target `develop`; PRs
-  from `develop` to `main` are the release channel and follow the same
+  from `develop` to `master` are the release channel and follow the same
   branch-protection rules.
 
 ---
@@ -181,7 +193,7 @@ CODEOWNERS review on the PR.
 
 ## 10. Required statuses — quick reference
 
-When you go to Settings -> Rulesets -> New ruleset (target: `main`),
+When you go to Settings -> Rulesets -> New ruleset (target: `master`),
 configure:
 
 - **Require a pull request before merging**: 0 approvals (CODEOWNERS handles
@@ -213,13 +225,13 @@ For repeatable setup, the following `gh` commands create a ruleset
 equivocation of the above (run by an admin):
 
 ```bash
-# Create a ruleset that requires ci-gate on main
+# Create a ruleset that requires ci-gate on master
 gh api repos/ugostiteljski-pos/ugostiteljski-pos/rulesets \
   -X POST \
-  -f name="Require CI on main" \
+  -f name="Require CI on master" \
   -f target="branch" \
   -f enforcement="active" \
-  -F conditions[ref_name][include][]="refs/heads/main" \
+  -F conditions[ref_name][include][]="refs/heads/master" \
   -F conditions[ref_name][include][]="refs/heads/develop" \
   -f rule_type="required_status_checks" \
   -F required_status_checks[][context]="ci-gate" \
@@ -228,16 +240,16 @@ gh api repos/ugostiteljski-pos/ugostiteljski-pos/rulesets \
 # Lock down force pushes
 gh api repos/ugostiteljski-pos/ugostiteljski-pos/rulesets \
   -X POST \
-  -f name="No force-push / no delete on main/develop" \
+  -f name="No force-push / no delete on master/develop" \
   -f target="branch" \
   -f enforcement="active" \
-  -F conditions[ref_name][include][]="refs/heads/main" \
+  -F conditions[ref_name][include][]="refs/heads/master" \
   -F conditions[ref_name][include][]="refs/heads/develop" \
   -f rule_type="non_fast_forward" \
   -f rule_type="deletion"
 
 # Enable branch protection on the default branch
-gh api repos/ugostiteljski-pos/ugostiteljski-pos/branches/main/protection \
+gh api repos/ugostiteljski-pos/ugostiteljski-pos/branches/master/protection \
   -X PUT \
   -f required_status_checks[strict]=true \
   -f required_status_checks[contexts][]="ci-gate" \

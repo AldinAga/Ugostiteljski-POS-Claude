@@ -115,5 +115,5 @@ reviewers and the PR must not be merged until they approve.
 - [ ] I updated documentation (README, ADR, runbook) where relevant
 - [ ] I added a changeset (`pnpm changeset`) if this should be released
 - [ ] No secrets / credentials committed
-- [ ] I am submitting this from a branch (not `main`)
+- [ ] I am submitting this from a branch (not `master`)
 - [ ] The PR title is clear and conventional-commits style (`feat:`, `fix:`, `chore:`, ...)

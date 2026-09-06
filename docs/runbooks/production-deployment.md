@@ -513,7 +513,7 @@ config` and a real `docker compose up` in an environment with Docker
   material to manage), and generates a real SBOM two ways (buildx's native
   `sbom: true` attestation, plus a standalone syft SPDX file attached to
   the GitHub Release). Its `verify-tag` job refuses to release a commit
-  that isn't reachable from `main`, i.e. that skipped `ci.yml`'s
+  that isn't reachable from `master`, i.e. that skipped `ci.yml`'s
   `ci-gate`. YAML-validated to parse correctly (`js-yaml`); action
   versions/refs and image/Dockerfile paths were checked against this
   repo's real files. **Never run** — no GitHub Actions runner, GHCR

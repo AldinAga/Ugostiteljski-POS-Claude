@@ -12,9 +12,9 @@
 #
 # Trigger: only real, annotated release tags (vX.Y.Z / vX.Y.Z-rc.N). This
 # workflow deliberately does NOT re-run lint/typecheck/unit/e2e — that is
-# .github/workflows/ci.yml's job, gating every merge to main via the
+# .github/workflows/ci.yml's job, gating every merge to master via the
 # `ci-gate` required check. This workflow's own `verify-tag` job instead
-# checks that the tagged commit is actually reachable from main, i.e. that
+# checks that the tagged commit is actually reachable from master, i.e. that
 # it already went through CI — it does not re-prove correctness, it proves
 # the tag isn't pointing at an untested branch.
 #
@@ -70,12 +70,12 @@ env:
 
 jobs:
   #############################################################################
-  # verify-tag - the tagged commit must already be on main, i.e. already
+  # verify-tag - the tagged commit must already be on master, i.e. already
   # proven by ci.yml's ci-gate. This does not re-run tests; it refuses to
   # release a commit that skipped CI (e.g. a tag pushed from a stray branch).
   #############################################################################
   verify-tag:
-    name: Verify tag is reachable from main
+    name: Verify tag is reachable from master
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -101,16 +101,16 @@ jobs:
           echo "sha=$SHA" >> "$GITHUB_OUTPUT"
           echo "Resolved tag $TAG -> commit $SHA"
 
-      - name: Fetch main
-        run: git fetch origin main --depth=0
+      - name: Fetch master
+        run: git fetch origin master --depth=0
 
-      - name: Fail if the tagged commit never landed on main
+      - name: Fail if the tagged commit never landed on master
         run: |
-          if ! git merge-base --is-ancestor "${{ steps.resolve.outputs.sha }}" origin/main; then
-            echo "::error::Commit ${{ steps.resolve.outputs.sha }} (tag) is not an ancestor of origin/main. Refusing to release a commit that did not go through the main branch's ci-gate."
+          if ! git merge-base --is-ancestor "${{ steps.resolve.outputs.sha }}" origin/master; then
+            echo "::error::Commit ${{ steps.resolve.outputs.sha }} (tag) is not an ancestor of origin/master. Refusing to release a commit that did not go through the master branch's ci-gate."
             exit 1
           fi
-          echo "OK: tagged commit is on main and therefore already passed ci-gate."
+          echo "OK: tagged commit is on master and therefore already passed ci-gate."
 
   #############################################################################
   # build-push-sign - build, push to GHCR, sign (cosign keyless), and attach
