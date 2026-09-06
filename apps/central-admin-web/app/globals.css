@@ -2,16 +2,18 @@
 @tailwind components;
 @tailwind utilities;
 
-:root {
+/*
+ * The `.light`/`.dark` class on <html> is the ONLY thing that decides the
+ * theme here, matching tailwind.config.js's `darkMode: 'class'`. Flipping these
+ * variables from `@media (prefers-color-scheme: dark)` instead put them on a
+ * different switch from every `dark:` utility in the app, which can only
+ * disagree. The OS preference is still honoured — theme-script.tsx resolves it
+ * into a class when the user has expressed no explicit choice.
+ */
+:root,
+.light {
   --foreground: #171717;
   --background: #ffffff;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --foreground: #ededed;
-    --background: #0a0a0a;
-  }
 }
 
 .dark {

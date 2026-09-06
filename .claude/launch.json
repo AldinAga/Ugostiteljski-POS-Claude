@@ -12,6 +12,12 @@
       "runtimeExecutable": "pnpm",
       "runtimeArgs": ["--filter", "@pos/admin-web", "run", "dev"],
       "port": 3001
+    },
+    {
+      "name": "central-admin-web",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": ["--filter", "@pos/central-admin-web", "run", "dev"],
+      "port": 3002
     }
   ]
 }

@@ -2,16 +2,24 @@
 @tailwind components;
 @tailwind utilities;
 
-:root {
+/*
+ * The `.light`/`.dark` class on <html> is the ONLY thing that decides the
+ * theme here, matching tailwind.config.js's `darkMode: 'class'`.
+ *
+ * These variables used to be flipped by `@media (prefers-color-scheme: dark)`
+ * instead, which put them on a different switch from every `dark:` utility in
+ * the app: on an OS set to dark, the page background went black from the media
+ * query while every card, header and table stayed in light styling because no
+ * `dark` class was ever applied — white panels on a black page, with the theme
+ * button unable to correct it.
+ *
+ * The OS preference is still respected: theme-script.tsx resolves it into a
+ * class on first load when the user has made no explicit choice.
+ */
+:root,
+.light {
   --foreground: #171717;
   --background: #ffffff;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --foreground: #ededed;
-    --background: #0a0a0a;
-  }
 }
 
 .dark {

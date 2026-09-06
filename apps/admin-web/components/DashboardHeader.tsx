@@ -2,10 +2,13 @@
 
 import { useState } from 'react';
 import { useAuthStore } from '@/stores/auth-store';
+import { useTheme } from '@/hooks/useTheme';
 
 export default function DashboardHeader() {
   const { user } = useAuthStore();
-  const [theme, setTheme] = useState<'light' | 'dark'>('light');
+  // `theme` is null until mount (see useTheme): the button then renders the
+  // icon for the action it performs, not for the current theme.
+  const { theme, toggleTheme } = useTheme();
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
   return (
@@ -58,13 +61,13 @@ export default function DashboardHeader() {
       <div className="flex items-center gap-3">
         {/* Theme toggle */}
         <button
-          onClick={() => setTheme(theme === 'light' ? 'dark' : 'light')}
+          onClick={toggleTheme}
           className="p-2 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors"
-          aria-label={theme === 'light' ? 'Tamni način rada' : 'Svjetli način rada'}
+          aria-label={theme === 'dark' ? 'Svjetli način rada' : 'Tamni način rada'}
         >
-          {theme === 'light' ? (
+          {theme !== 'dark' ? (
             <svg
-              className="w-5 h-5 text-gray-600"
+              className="w-5 h-5 text-gray-600 dark:text-gray-300"
               fill="none"
               stroke="currentColor"
               viewBox="0 0 24 24"
