@@ -82,3 +82,100 @@ describe('BullMqNotificationQueueProvider — shutdown', () => {
     expect(redisDisconnect).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('BullMqNotificationQueueProvider — enqueue job shape', () => {
+  beforeEach(() => {
+    queueAdd.mockClear();
+  });
+
+  it('enqueues a push job under job name "notification:push" with tokens in transport', async () => {
+    const provider = new BullMqNotificationQueueProvider('redis://localhost:6379', 'test:');
+
+    await provider.enqueue({
+      channel: 'push',
+      tenantId: 'tenant-1',
+      employeeId: 'emp-1',
+      notificationEventId: 'evt-1',
+      notificationDeliveryId: 'del-1',
+      title: 'Ticket kasni',
+      body: 'body',
+      data: { eventType: 'kds.ticket_late' },
+      tokens: [{ token: 'abc', platform: 'android' }],
+    });
+
+    expect(queueAdd).toHaveBeenCalledTimes(1);
+    const [jobName, jobData] = queueAdd.mock.calls[0];
+    expect(jobName).toBe('notification:push');
+    expect(jobData).toMatchObject({
+      type: 'notification:push',
+      payload: {
+        channel: 'push',
+        recipient_id: 'emp-1',
+        tenant_id: 'tenant-1',
+        template_id: 'evt-1',
+        // `variables` is the flattened `{ title, body, ...data }` the consumer
+        // (cloud-worker NotificationWorker.splitVariables) pulls title/body
+        // back out of. Asserted here so the two sides pin the same contract:
+        // without it, a producer that stopped flattening would ship every
+        // notification with a default subject and an empty body silently.
+        variables: {
+          title: 'Ticket kasni',
+          body: 'body',
+          eventType: 'kds.ticket_late',
+        },
+        transport: { tokens: [{ token: 'abc', platform: 'android' }], notificationDeliveryId: 'del-1' },
+      },
+    });
+    expect(jobData.payload.variables).toEqual({
+      title: 'Ticket kasni',
+      body: 'body',
+      eventType: 'kds.ticket_late',
+    });
+  });
+
+  it('enqueues an email job under the reserved job name "notification:email" with the address at transport.to', async () => {
+    const provider = new BullMqNotificationQueueProvider('redis://localhost:6379', 'test:');
+
+    await provider.enqueue({
+      channel: 'email',
+      tenantId: 'tenant-1',
+      employeeId: 'emp-1',
+      notificationEventId: 'evt-1',
+      notificationDeliveryId: 'del-2',
+      title: 'Low revenue',
+      body: 'body',
+      data: { eventType: 'sales.revenue_below_threshold' },
+      to: 'employee@example.com',
+    });
+
+    expect(queueAdd).toHaveBeenCalledTimes(1);
+    const [jobName, jobData] = queueAdd.mock.calls[0];
+    expect(jobName).toBe('notification:email');
+    expect(jobData).toMatchObject({
+      type: 'notification:email',
+      payload: {
+        channel: 'email',
+        recipient_id: 'emp-1',
+        tenant_id: 'tenant-1',
+        template_id: 'evt-1',
+        // Same contract as push: cloud-worker's email path derives the SUBJECT
+        // from variables.title and the BODY from variables.body. If this stops
+        // being flattened, every email ships as "Notification" with an empty
+        // body — this assertion is what catches that.
+        variables: {
+          title: 'Low revenue',
+          body: 'body',
+          eventType: 'sales.revenue_below_threshold',
+        },
+        transport: { to: 'employee@example.com', notificationDeliveryId: 'del-2' },
+      },
+    });
+    expect(jobData.payload.variables).toEqual({
+      title: 'Low revenue',
+      body: 'body',
+      eventType: 'sales.revenue_below_threshold',
+    });
+    // No push-only `tokens` field should leak into an email job's transport.
+    expect(jobData.payload.transport.tokens).toBeUndefined();
+  });
+});

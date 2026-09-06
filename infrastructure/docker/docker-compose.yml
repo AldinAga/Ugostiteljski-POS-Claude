@@ -174,6 +174,17 @@ services:
       # tokens the API can verify.
       ENTITLEMENT_PRIVATE_KEY: ${ENTITLEMENT_PRIVATE_KEY:?ENTITLEMENT_PRIVATE_KEY must be set in .env}
       ENTITLEMENT_KEY_ID: ${ENTITLEMENT_KEY_ID:-dev-key-1}
+      # Email notification channel. This block is an explicit allowlist with no
+      # env_file, so anything not named here simply does not reach the
+      # container — without these pass-throughs a Compose operator could not
+      # turn email on at all, and every email delivery would land as `failed`
+      # from the default noop provider. Defaults keep an unconfigured stack
+      # booting exactly as before (noop = honest failures, never silent drops).
+      EMAIL_PROVIDER: ${EMAIL_PROVIDER:-noop}
+      EMAIL_API_URL: ${EMAIL_API_URL:-}
+      EMAIL_API_TOKEN: ${EMAIL_API_TOKEN:-}
+      EMAIL_FROM: ${EMAIL_FROM:-}
+      EMAIL_REQUEST_TIMEOUT_MS: ${EMAIL_REQUEST_TIMEOUT_MS:-15000}
     networks:
       - ugpos-net
 

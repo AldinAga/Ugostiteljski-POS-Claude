@@ -5,6 +5,7 @@ import type {
   DeliveryStore,
   WorkerDeliveryStatus,
 } from './delivery.store.js';
+import type { EmailDeliveryResult, EmailMessage, EmailProvider } from './email.types.js';
 import type { ReceiptCheckPayload, ReceiptScheduler } from './receipt-scheduler.js';
 import type {
   DeliveryTicket,
@@ -203,6 +204,18 @@ export class ScriptedPushProvider implements PushProvider {
   async send(messages: PushMessage[]): Promise<PushOutcome[]> {
     this.sent.push(messages);
     return messages.map((m) => ({ token: m.token, ...this.script(m) }));
+  }
+}
+
+/** Provider double that replays a scripted outcome per send() call. */
+export class ScriptedEmailProvider implements EmailProvider {
+  readonly sent: EmailMessage[] = [];
+
+  constructor(private readonly script: (message: EmailMessage) => EmailDeliveryResult) {}
+
+  async send(message: EmailMessage): Promise<EmailDeliveryResult> {
+    this.sent.push(message);
+    return this.script(message);
   }
 }
 

@@ -1,5 +1,5 @@
 import type { Queue, Worker } from 'bullmq';
-import { databaseConfig, env, pushConfig } from '../config/index.js';
+import { databaseConfig, emailConfig, env, pushConfig } from '../config/index.js';
 import type { WorkerHealthStatus, QueueMetrics, ProcessingStats } from '../types/jobs.js';
 
 /**
@@ -95,6 +95,8 @@ export async function getHealthSnapshot(
     database_configured: boolean;
     push_provider: string;
     push_configured: boolean;
+    email_provider: string;
+    email_configured: boolean;
     /** Present only when something is unconfigured — the honest warning. */
     notes?: string[];
   };
@@ -110,15 +112,21 @@ export async function getHealthSnapshot(
   // configured push must be able to see that from /healthz instead of
   // wondering why notification_deliveries rows keep coming back 'failed'.
   const pushConfigured = pushConfig.provider !== 'noop';
+  const emailConfigured = emailConfig.provider !== 'noop';
   const notes: string[] = [];
   if (!databaseConfig.enabled) {
     notes.push(
-      'DATABASE_URL is unset: push deliveries cannot be reconciled and will be retried, never marked sent.'
+      'DATABASE_URL is unset: push and email deliveries cannot be reconciled and will be retried, never marked sent.'
     );
   }
   if (!pushConfigured) {
     notes.push(
       'PUSH_PROVIDER=noop: push notifications are NOT sent; deliveries are recorded as failed.'
+    );
+  }
+  if (!emailConfigured) {
+    notes.push(
+      'EMAIL_PROVIDER=noop: emails are NOT sent; deliveries are recorded as failed.'
     );
   }
 
@@ -132,6 +140,8 @@ export async function getHealthSnapshot(
       database_configured: databaseConfig.enabled,
       push_provider: pushConfig.provider,
       push_configured: pushConfigured,
+      email_provider: emailConfig.provider,
+      email_configured: emailConfigured,
       ...(notes.length > 0 ? { notes } : {}),
     },
   };

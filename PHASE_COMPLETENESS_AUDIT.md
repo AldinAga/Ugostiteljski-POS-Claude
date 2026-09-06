@@ -248,7 +248,7 @@ Known limitations of what shipped, recorded deliberately:
 | ------ | --------------------------------------------------- | -------------------------------------------------------------- | ----------------------------------------------------------- |
 | **R1** | No integration/e2e tests                            | High — tenant isolation, RLS, transactions untested end-to-end | Add testcontainers-based e2e suite (priority)               |
 | **R2** | ~~Phase 5+ Analytics not started~~ — mostly resolved | Low — sales, KDS performance and cash reconciliation all ship | Remaining: inventory valuation/COGS (needs a product→cost mapping decision) and labor/shift reports (needs a shift schema) |
-| **R3** | Notification channel providers (email/push/webhook) | Medium — in-app only works for now                             | Implement at least email + webhook for Phase 5 completeness |
+| **R3** | ~~Notification channel providers (email/push/webhook)~~ — mostly resolved | Low — in-app, push and email all deliver end to end (cloud-api enqueues, cloud-worker sends, the `notification_deliveries` row reconciles to sent/failed) | Remaining: the webhook channel, which has no provider and is not enqueued |
 | **R4** | ~~Order status transition tests missing~~ — resolved | Closed — every from/to pair, terminal-state and no-going-backwards invariants, and the table-release/closedAt side effects are asserted | Done in `ba7239f`; expectations are transcribed by hand so an edit to the service's table fails the suite |
 | **R5** | Modifier/ variant pricing tests missing             | Low — edge cases in discount + modifier stacking               | Add matrix tests                                            |
 

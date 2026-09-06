@@ -72,3 +72,6 @@ apps/cloud-api/.env.local
 # These are a snapshot of work in progress, so committing one means committing
 # a stale copy of changes that already live in the history properly.
 *.diff.txt
+
+# SDD scratch workspace (ledger, briefs, review packages) — not part of the repo
+.superpowers/
