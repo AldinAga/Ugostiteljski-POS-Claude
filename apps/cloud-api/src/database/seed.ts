@@ -16,8 +16,8 @@
 import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { eq, and } from 'drizzle-orm';
-import { randomBytes, pbkdf2Sync } from 'node:crypto';
 import * as argon2 from 'argon2';
+import { DEMO_EMPLOYEE_PASSWORD, hashPassword, hashPin } from './seed-credentials';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as schema from './schema';
@@ -47,44 +47,6 @@ function loadDotEnv(): void {
 const rsd = (amount: number): number => Math.round(amount * 100); // dinar -> para
 const now = (): Date => new Date();
 const uuid = (): string => crypto.randomUUID();
-
-/**
- * PBKDF2 PIN hash u legacy formatu (salt:hash) koji
- * `PasswordHasherService.verify()` i dalje prihvata — 32 hex karaktera soli,
- * dvotačka, 128 hex karaktera heša. Zahvaljujući tome demo PIN "1234" radi
- * pri prijavi na pos-web i kds-web.
- */
-function hashPin(pin: string): string {
-  const salt = randomBytes(16).toString('hex');
-  const hash = pbkdf2Sync(pin, salt, 100000, 64, 'sha512').toString('hex');
-  return `${salt}:${hash}`;
-}
-
-/**
- * Demo lozinka za prijavu na admin-web.
- *
- * ZAŠTO OVO POSTOJI: pos-web i kds-web prijavljuju zaposlenog PIN-om, ali
- * admin-web šalje email + lozinku, a to ide kroz
- * `EmployeeService.validateByPassword()`, koje vraća `null` kada je
- * `employees.password_hash` prazan. Seed je ranije popunjavao samo `pinHash`,
- * pa nakon seed-a nije postojao NIJEDAN nalog kojim se moglo ući u admin-web —
- * forma se otvarala i svaka prijava je padala, bez ijednog traga da uzrok nije
- * pogrešna lozinka nego nepostojeći heš.
- *
- * Argon2id, ne PBKDF2: legacy format iznad postoji radi kompatibilnosti sa
- * već upisanim hešovima, a svaki NOVI heš treba da bude argon2 — isti
- * parametri koje koristi `PasswordHasherService`.
- */
-const DEMO_EMPLOYEE_PASSWORD = 'Demo!1234';
-
-function hashPassword(plaintext: string): Promise<string> {
-  return argon2.hash(plaintext, {
-    type: argon2.argon2id,
-    memoryCost: 19456,
-    timeCost: 2,
-    parallelism: 1,
-  });
-}
 
 /** Business date (YYYY-MM-DD) u TZ lokacije. */
 function businessDateInTz(timezone = 'Europe/Belgrade'): string {
