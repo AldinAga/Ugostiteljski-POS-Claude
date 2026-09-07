@@ -7,6 +7,7 @@ import { NotificationsService } from '../../src/modules/notifications/notificati
 import { OrderService } from '../../src/modules/orders/order.service';
 import { PaymentService } from '../../src/modules/payments/payment.service';
 import { AreaService } from '../../src/modules/tenant/area.service';
+import { TableService } from '../../src/modules/tenant/table.service';
 import { closePostgresTestDb, getPostgresTestDb } from './db';
 
 /**
@@ -46,12 +47,14 @@ describe('Tenant isolation — real SQL', () => {
   let employees: EmployeeService;
   let devices: DeviceService;
   let areas: AreaService;
+  let tablesService: TableService;
 
   interface SeededTenant {
     tenantId: string;
     locationId: string;
     employeeId: string;
     areaId: string;
+    tableId: string;
     orderId: string;
     paymentId: string;
     cashSessionId: string;
@@ -109,6 +112,11 @@ describe('Tenant isolation — real SQL', () => {
     const [area] = await db
       .insert(schema.areas)
       .values({ locationId: location.id, name: `Area ${label}`, code: `area-${suffix}` })
+      .returning();
+
+    const [table] = await db
+      .insert(schema.tables)
+      .values({ areaId: area.id, number: 1, name: `Sto ${label}`, status: 'available' })
       .returning();
 
     const [order] = await db
@@ -221,6 +229,7 @@ describe('Tenant isolation — real SQL', () => {
       locationId: location.id,
       employeeId: employee.id,
       areaId: area.id,
+      tableId: table.id,
       orderId: order.id,
       paymentId: payment.id,
       cashSessionId: cashSession.id,
@@ -244,6 +253,7 @@ describe('Tenant isolation — real SQL', () => {
     employees = new EmployeeService(db, undefined as never);
     devices = new DeviceService(db);
     areas = new AreaService(db);
+    tablesService = new TableService(db);
 
     a = await seedTenant('a');
     b = await seedTenant('b');
@@ -440,6 +450,14 @@ describe('Tenant isolation — real SQL', () => {
       expect(survivor.isActive).toBe(true);
     });
 
+    it('does not let one tenant create a table inside another tenant area', async () => {
+      // Placed with the areas block because it is the same defect: the area
+      // lookup inside TableService.create IS the authorization check.
+      await expect(
+        tablesService.create({ areaId: b.areaId, number: 99 }, a.tenantId)
+      ).rejects.toBeInstanceOf(NotFoundException);
+    });
+
     it('does not let one tenant create an area inside another tenant location', async () => {
       // The location lookup inside create() IS the authorization check. Before
       // the fix it confirmed only that the location existed.
@@ -449,6 +467,66 @@ describe('Tenant isolation — real SQL', () => {
           a.tenantId
         )
       ).rejects.toBeInstanceOf(NotFoundException);
+    });
+  });
+
+  describe('tables', () => {
+    // `tables` reaches the tenant through areas -> locations, TWO hops, and had
+    // no scoping in any method. Three independent audits converged on this file:
+    // it has no tenant_id column, its controller reads a client-supplied areaId
+    // and never the authenticated principal, and it was the only tenant-owned
+    // service that mentioned tenantId nowhere at all.
+
+    it('does not return another tenant table fetched by its id', async () => {
+      await expect(tablesService.findById(b.tableId, a.tenantId)).resolves.toBeUndefined();
+      await expect(tablesService.findById(b.tableId, b.tenantId)).resolves.toMatchObject({
+        id: b.tableId,
+      });
+    });
+
+    it('does not list another tenant tables through their area id', async () => {
+      await expect(tablesService.findByArea(b.areaId, a.tenantId)).resolves.toEqual([]);
+
+      const own = await tablesService.findByArea(b.areaId, b.tenantId);
+      expect(own.map((t: { id: string }) => t.id)).toEqual([b.tableId]);
+    });
+
+    it('does not list another tenant tables by status', async () => {
+      await expect(tablesService.findByStatus(b.areaId, 'available', a.tenantId)).resolves.toEqual(
+        []
+      );
+
+      const own = await tablesService.findByStatus(b.areaId, 'available', b.tenantId);
+      expect(own.map((t: { id: string }) => t.id)).toEqual([b.tableId]);
+    });
+
+    it('does not let one tenant flip another tenant table between free and occupied', async () => {
+      // The worst of them. Table occupancy is written from the POS on every
+      // seat and every clear, so this is a cross-tenant WRITE on a hot path —
+      // and the route carries no @RequirePermission either, because a waiter
+      // has to be able to do it.
+      await expect(
+        tablesService.updateStatus(b.tableId, 'occupied', a.tenantId)
+      ).resolves.toBeUndefined();
+
+      const untouched = await tablesService.findById(b.tableId, b.tenantId);
+      expect(untouched.status).toBe('available');
+    });
+
+    it('does not let one tenant rename another tenant table', async () => {
+      await expect(
+        tablesService.update(b.tableId, { name: 'Preuzeto' }, a.tenantId)
+      ).resolves.toBeUndefined();
+
+      const untouched = await tablesService.findById(b.tableId, b.tenantId);
+      expect(untouched.name).toBe('Sto b');
+    });
+
+    it('does not let one tenant deactivate another tenant table', async () => {
+      await tablesService.delete(b.tableId, a.tenantId);
+
+      const survivor = await tablesService.findById(b.tableId, b.tenantId);
+      expect(survivor.isActive).toBe(true);
     });
   });
 });

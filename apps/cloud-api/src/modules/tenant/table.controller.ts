@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Controller,
   Get,
   Post,
@@ -7,6 +8,7 @@ import {
   Param,
   Body,
   Query,
+  Req,
   HttpCode,
   HttpStatus,
 } from '@nestjs/common';
@@ -26,40 +28,50 @@ export class TableController {
   @RequirePermission('settings.manage')
   @ApiOperation({ summary: 'Create a new table in an area' })
   @ApiResponse({ status: 201, description: 'Table created successfully' })
-  async create(@Body() data: CreateTableDto) {
-    return this.tableService.create(data);
+  async create(@Body() data: CreateTableDto, @Req() request: any) {
+    // TenancyGuard establishes request.tenantId and throws when it is missing,
+    // so this is the authenticated tenant, never a client-supplied one.
+    return this.tableService.create(data, request.tenantId);
   }
 
   @Get()
   @ApiOperation({ summary: 'List tables, optionally filtered by areaId and activeOnly' })
   @ApiResponse({ status: 200, description: 'List of tables' })
-  async findAll(@Query('areaId') areaId?: string, @Query('activeOnly') activeOnly?: string) {
-    if (!areaId) throw new Error('areaId query parameter is required');
+  async findAll(
+    @Req() request: any,
+    @Query('areaId') areaId?: string,
+    @Query('activeOnly') activeOnly?: string
+  ) {
+    if (!areaId) throw new BadRequestException('areaId query parameter je obavezan.');
     const onlyActive = activeOnly === 'true';
-    return this.tableService.findByArea(areaId, onlyActive);
+    return this.tableService.findByArea(areaId, request.tenantId, onlyActive);
   }
 
   @Get(':id')
   @ApiOperation({ summary: 'Get table by ID' })
   @ApiResponse({ status: 200, description: 'Table found' })
   @ApiResponse({ status: 404, description: 'Table not found' })
-  async findById(@Param('id') id: string) {
-    return this.tableService.findById(id);
+  async findById(@Param('id') id: string, @Req() request: any) {
+    return this.tableService.findById(id, request.tenantId);
   }
 
   @Put(':id/status')
   @ApiOperation({ summary: 'Update table status' })
   @ApiResponse({ status: 200, description: 'Table status updated' })
-  async updateStatus(@Param('id') id: string, @Body() body: UpdateTableStatusDto) {
-    return this.tableService.updateStatus(id, body.status);
+  async updateStatus(
+    @Param('id') id: string,
+    @Body() body: UpdateTableStatusDto,
+    @Req() request: any
+  ) {
+    return this.tableService.updateStatus(id, body.status, request.tenantId);
   }
 
   @Put(':id')
   @RequirePermission('settings.manage')
   @ApiOperation({ summary: 'Update table' })
   @ApiResponse({ status: 200, description: 'Table updated successfully' })
-  async update(@Param('id') id: string, @Body() data: UpdateTableDto) {
-    return this.tableService.update(id, data);
+  async update(@Param('id') id: string, @Body() data: UpdateTableDto, @Req() request: any) {
+    return this.tableService.update(id, data, request.tenantId);
   }
 
   @Delete(':id')
@@ -67,7 +79,7 @@ export class TableController {
   @RequirePermission('settings.manage')
   @ApiOperation({ summary: 'Delete (deactivate) table' })
   @ApiResponse({ status: 204, description: 'Table deactivated' })
-  async delete(@Param('id') id: string) {
-    await this.tableService.delete(id);
+  async delete(@Param('id') id: string, @Req() request: any) {
+    await this.tableService.delete(id, request.tenantId);
   }
 }

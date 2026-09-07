@@ -1,24 +1,74 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { Inject } from '@nestjs/common';
 import * as schema from '../../database/schema';
-import { eq, and, asc } from 'drizzle-orm';
+import { eq, and, asc, inArray } from 'drizzle-orm';
 
+/**
+ * TENANT SCOPING HERE IS A TWO-HOP SUBQUERY.
+ *
+ * `tables` has no `tenant_id`. It hangs off an area, which hangs off a
+ * location, which is where the tenant finally is. Until
+ * `test/postgres/tenant-isolation.postgres.spec.ts` covered it, no method in
+ * this file was scoped at all — not one — and nothing looked absent, because
+ * there was no column on the row to filter on.
+ *
+ * Three independent audits converged on this file: it is one of only two
+ * directly-read tables with no tenant column (the other was `areas`), its
+ * controller read a client-supplied `areaId` and never the authenticated
+ * principal, and it was the only tenant-owned service in the codebase that
+ * mentioned `tenantId` nowhere.
+ *
+ * `updateStatus` is the one that made this urgent rather than merely wrong.
+ * Table occupancy is written from the POS on every seat and every clear, and
+ * that route carries no permission requirement either — a waiter has to be able
+ * to use it. So this was a cross-tenant WRITE on a hot path, reachable by any
+ * authenticated user who knew a table id.
+ *
+ * `tenantId` is REQUIRED on every method, not optional. Optional is what let
+ * both this and the `areas` defect exist: a parameter introduced so existing
+ * callers keep compiling is a parameter those callers never gain.
+ */
 @Injectable()
 export class TableService {
   constructor(@Inject('DRIZZLE_DB') private db: any) {}
 
-  async create(data: {
-    areaId: string;
-    number: number;
-    name?: string;
-    capacity?: number;
-    status?: string;
-    position?: Record<string, unknown>;
-    settings?: Record<string, unknown>;
-  }) {
-    const area = await this.db.query.areas.findFirst({
-      where: (fields: any, { eq }: any) => eq(fields.id, data.areaId),
-    });
+  /**
+   * The areas this tenant owns, as a subquery: areas whose location belongs to
+   * the tenant.
+   *
+   * A subquery rather than a join so every method keeps returning bare `tables`
+   * rows — a join would nest them under a table key and change the shape of
+   * responses this controller already serves, including the one the POS floor
+   * plan reads.
+   */
+  private tenantAreaIds(tenantId: string) {
+    return this.db
+      .select({ id: schema.areas.id })
+      .from(schema.areas)
+      .innerJoin(schema.locations, eq(schema.areas.locationId, schema.locations.id))
+      .where(eq(schema.locations.tenantId, tenantId));
+  }
+
+  async create(
+    data: {
+      areaId: string;
+      number: number;
+      name?: string;
+      capacity?: number;
+      status?: string;
+      position?: Record<string, unknown>;
+      settings?: Record<string, unknown>;
+    },
+    tenantId: string
+  ) {
+    // This lookup IS the authorization check. Unscoped it confirmed only that
+    // the area EXISTS, which let one tenant add tables to another's floor plan.
+    const [area] = await this.db
+      .select({ id: schema.areas.id })
+      .from(schema.areas)
+      .innerJoin(schema.locations, eq(schema.areas.locationId, schema.locations.id))
+      .where(and(eq(schema.areas.id, data.areaId), eq(schema.locations.tenantId, tenantId)))
+      .limit(1);
 
     if (!area) {
       throw new NotFoundException('Area not found');
@@ -43,29 +93,39 @@ export class TableService {
     return table;
   }
 
-  async findById(id: string) {
+  async findById(id: string, tenantId: string) {
     const [table] = await this.db
       .select()
       .from(schema.tables)
-      .where(eq(schema.tables.id, id))
+      .where(
+        and(eq(schema.tables.id, id), inArray(schema.tables.areaId, this.tenantAreaIds(tenantId)))
+      )
       .limit(1);
     return table;
   }
 
-  async findByArea(areaId: string, activeOnly = false) {
-    const where = activeOnly
-      ? and(eq(schema.tables.areaId, areaId), eq(schema.tables.isActive, true))
-      : eq(schema.tables.areaId, areaId);
-    return this.db.select().from(schema.tables).where(where).orderBy(asc(schema.tables.number));
-  }
-
-  async findByStatus(areaId: string, status: string) {
+  async findByArea(areaId: string, tenantId: string, activeOnly = false) {
     return this.db
       .select()
       .from(schema.tables)
       .where(
         and(
           eq(schema.tables.areaId, areaId),
+          inArray(schema.tables.areaId, this.tenantAreaIds(tenantId)),
+          activeOnly ? eq(schema.tables.isActive, true) : undefined
+        )
+      )
+      .orderBy(asc(schema.tables.number));
+  }
+
+  async findByStatus(areaId: string, status: string, tenantId: string) {
+    return this.db
+      .select()
+      .from(schema.tables)
+      .where(
+        and(
+          eq(schema.tables.areaId, areaId),
+          inArray(schema.tables.areaId, this.tenantAreaIds(tenantId)),
           eq(schema.tables.status, status as any),
           eq(schema.tables.isActive, true)
         )
@@ -73,11 +133,16 @@ export class TableService {
       .orderBy(asc(schema.tables.number));
   }
 
-  async updateStatus(id: string, status: string) {
+  async updateStatus(id: string, status: string, tenantId: string) {
+    // The scope lives in the UPDATE's own WHERE, not in a preceding read: a
+    // foreign id matches no row and returns undefined, which the controller
+    // surfaces as a 404 rather than as a silent success.
     const [table] = await this.db
       .update(schema.tables)
       .set({ status: status as any, updatedAt: new Date() })
-      .where(eq(schema.tables.id, id))
+      .where(
+        and(eq(schema.tables.id, id), inArray(schema.tables.areaId, this.tenantAreaIds(tenantId)))
+      )
       .returning();
     return table;
   }
@@ -91,20 +156,25 @@ export class TableService {
       position: Record<string, unknown>;
       settings: Record<string, unknown>;
       isActive: boolean;
-    }>
+    }>,
+    tenantId: string
   ) {
     const [table] = await this.db
       .update(schema.tables)
       .set({ ...data, updatedAt: new Date() })
-      .where(eq(schema.tables.id, id))
+      .where(
+        and(eq(schema.tables.id, id), inArray(schema.tables.areaId, this.tenantAreaIds(tenantId)))
+      )
       .returning();
     return table;
   }
 
-  async delete(id: string) {
+  async delete(id: string, tenantId: string) {
     await this.db
       .update(schema.tables)
       .set({ isActive: false, updatedAt: new Date() })
-      .where(eq(schema.tables.id, id));
+      .where(
+        and(eq(schema.tables.id, id), inArray(schema.tables.areaId, this.tenantAreaIds(tenantId)))
+      );
   }
 }
