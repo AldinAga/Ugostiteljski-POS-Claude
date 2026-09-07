@@ -27,17 +27,26 @@ Run each app's suite from inside that app's directory:
 | `apps/admin-web`, `apps/central-admin-web` | Vitest              | `npx vitest run`                            |
 | `apps/pos-web`                             | Vitest + Playwright | `npx vitest run`, `npm run test:browser`    |
 
-## What this machine cannot do
+## What this machine can and cannot do
 
-There is no Docker, Postgres or Redis here. So:
+There is no Docker, Postgres or Redis installed here — but that no longer means
+no database. So:
 
-- SQL migrations are **never** verified locally — they first run in CI.
-- `apps/cloud-api/test/postgres/` (`npm run test:postgres`) is CI-only by design
-  and skips cleanly when `DATABASE_URL` is unset. It is the ONLY tier that
-  touches a database. `npm run test:e2e` does not, despite the name: every
+- `apps/cloud-api/test/postgres/` (`npm run test:postgres`) is the ONLY tier
+  that touches a database, and it now runs HERE as well as in CI. Without
+  `DATABASE_URL` it falls back to PGlite — PostgreSQL compiled to WebAssembly,
+  in-process, no Docker — and applies every migration to it first. With
+  `DATABASE_URL` set it uses that real server, which is what CI does.
+- So SQL migrations ARE verified locally now, with two caveats that matter:
+  PGlite is PostgreSQL 18 while CI pins `postgres:16-alpine`, so a green local
+  run is a fast check and CI stays the authority; and PGlite is
+  single-connection in a way that does not fail loudly (a second instance opens
+  a diverging snapshot), so concurrency specs are refused by
+  `requireRealConcurrency()` rather than allowed to produce meaningless passes.
+- `npm run test:e2e` does NOT touch a database, despite the name: every
   `*.e2e-spec.ts` either overrides the Drizzle providers with in-memory doubles
   or never imports `DatabaseModule`. `test:analytics:postgres` still works as an
-  alias for the same tier.
+  alias for the Postgres tier.
 - Anything needing a live backend can't be exercised end to end.
 
 Say this plainly when it applies. Do not imply a migration or a Postgres-tier test

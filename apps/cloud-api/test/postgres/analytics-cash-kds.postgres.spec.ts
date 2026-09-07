@@ -17,23 +17,22 @@ import * as schema from '../../src/database/schema';
 import { AnalyticsService } from '../../src/modules/analytics/analytics.service';
 import { closePostgresTestDb, getPostgresTestDb } from './db';
 
-const maybeDescribe = process.env.DATABASE_URL ? describe : describe.skip;
-
-maybeDescribe('Cash/KDS analytics — real Postgres', () => {
-  // `describe.skip`'s callback body still executes synchronously during
-  // Jest's collection phase (only the nested `it`s are actually skipped) —
-  // so `getPostgresTestDb()` must NOT be called here directly, or it throws
-  // ("DATABASE_URL nije podešen...") even when this suite is meant to be a
-  // no-op locally. Deferred to `beforeAll`, which Jest does skip entirely
-  // for a skipped describe block.
-  let db: ReturnType<typeof getPostgresTestDb>;
+describe('Cash/KDS analytics — real Postgres', () => {
+  // No longer conditional on DATABASE_URL: the harness supplies a database
+  // either way now (a real server in CI, PGlite locally), so this suite finally
+  // runs everywhere instead of only in a job that has never executed.
+  //
+  // The connection still opens in `beforeAll` rather than in this body — that
+  // rule predates the change and still holds, since a describe body runs during
+  // Jest's collection phase.
+  let db: Awaited<ReturnType<typeof getPostgresTestDb>>;
   let service: AnalyticsService;
   let tenantId: string;
   let legalEntityId: string;
   let locationId: string;
 
   beforeAll(async () => {
-    db = getPostgresTestDb();
+    db = await getPostgresTestDb();
     service = new AnalyticsService(db);
 
     const [tenant] = await db

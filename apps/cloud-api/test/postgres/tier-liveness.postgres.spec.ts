@@ -28,18 +28,26 @@ import { closePostgresTestDb, getPostgresTestDb } from './db';
  * whichever business spec happened to run first.
  */
 
-const maybeDescribe = process.env.DATABASE_URL ? describe : describe.skip;
-
-maybeDescribe('Postgres tier liveness', () => {
-  // `describe.skip`'s callback body still executes synchronously, so nothing
-  // here may connect at declaration time — the connection is opened inside the
-  // tests, not in the describe body. Same rule the analytics spec documents.
+describe('Postgres tier liveness', () => {
+  // No longer conditional on DATABASE_URL. The tier now always has a database:
+  // CI supplies a real PostgreSQL 16 service, and without DATABASE_URL the
+  // harness falls back to PGlite in-process. Skipping stopped being the honest
+  // default the moment a local database became obtainable.
+  //
+  // Nothing may connect at declaration time regardless — the connection is
+  // opened inside the tests, not in the describe body.
   afterAll(async () => {
     await closePostgresTestDb();
   });
 
+  it('runs against a real Postgres server, however it was obtained', async () => {
+    const db = await getPostgresTestDb();
+    const result = await db.execute(sql`select version() as v`);
+    expect(String((result.rows[0] as { v: string }).v)).toContain('PostgreSQL');
+  });
+
   it('reaches a real Postgres server', async () => {
-    const db = getPostgresTestDb();
+    const db = await getPostgresTestDb();
     const result = await db.execute(sql`select 1 as ok`);
     expect(result.rows[0]).toMatchObject({ ok: 1 });
   });
@@ -49,7 +57,7 @@ maybeDescribe('Postgres tier liveness', () => {
     // or silently fails, the business specs fail on missing tables — an error
     // that reads like a broken query rather than a missing migration step.
     // This states the actual cause once, up front.
-    const db = getPostgresTestDb();
+    const db = await getPostgresTestDb();
     const result = await db.execute(
       sql`select count(*)::int as applied from drizzle.__drizzle_migrations`
     );
@@ -61,7 +69,7 @@ maybeDescribe('Postgres tier liveness', () => {
     // A DATABASE_URL pointing at the wrong database is the failure this catches:
     // it would connect, it would even have a migrations table if it were some
     // other deployment of this app, but the tables under test would be absent.
-    const db = getPostgresTestDb();
+    const db = await getPostgresTestDb();
     const result = await db.execute(sql`
       select count(*)::int as present
         from information_schema.tables

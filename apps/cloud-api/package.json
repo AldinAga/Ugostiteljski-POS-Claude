@@ -17,8 +17,8 @@
     "test:cov": "jest --coverage",
     "test:debug": "node --inspect-brk -r tsconfig-paths/register -r ts-node/register node_modules/.bin/jest --runInBand",
     "test:e2e": "jest --config ./test/jest-e2e.json",
-    "test:analytics:postgres": "jest --config ./test/jest-postgres.config.js --runInBand",
-    "test:postgres": "jest --config ./test/jest-postgres.config.js --runInBand",
+    "test:analytics:postgres": "node ./test/postgres/run-tier.js --config ./test/jest-postgres.config.js --runInBand",
+    "test:postgres": "node ./test/postgres/run-tier.js --config ./test/jest-postgres.config.js --runInBand",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
     "db:push": "drizzle-kit push",
@@ -65,6 +65,7 @@
     "zod": "^3.23.0"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "0.5.8",
     "@eslint/js": "^9.0.0",
     "@nestjs/cli": "^10.4.0",
     "@nestjs/schematics": "^10.1.0",
