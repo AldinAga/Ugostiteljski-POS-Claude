@@ -11,6 +11,31 @@ Admin web aplikacija za Ugostiteljski POS sistem.
 - Zustand (state management)
 - TanStack Query (server state)
 
+## Podešavanje pre prve prijave
+
+Ova aplikacija se prijavljuje email adresom i lozinkom, uz `tenantId` koji
+`cloud-api` zahteva kao obavezan UUID. Oba podatka dolaze iz seed-a:
+
+```bash
+pnpm --filter @ugostiteljski-pos/cloud-api db:seed
+```
+
+Na kraju ispisa stoje demo kredencijali i tenant id. Prekopiraj tenant id u
+`NEXT_PUBLIC_DEFAULT_TENANT_ID` u `.env` (šablon je u `.env.example`), pa se
+prijavi ispisanim nalogom.
+
+Dve stvari koje se ovde lako pogrešno dijagnostikuju, jer obe izgledaju kao
+netačna lozinka:
+
+- **Prazan `NEXT_PUBLIC_DEFAULT_TENANT_ID`.** Prazan string pada na
+  `@IsUUID()` proveri u `LoginDto`, zahtev biva odbijen pre nego što se
+  kredencijali uopšte pročitaju, a ekran javlja „Neispravan email ili lozinka".
+- **Zaposleni bez lozinke.** Prijava ide kroz
+  `EmployeeService.validateByPassword()`, koje vraća `null` kada je
+  `employees.password_hash` prazan. Seed ga popunjava za sve demo zaposlene;
+  nalog napravljen ručno, samo sa PIN-om, ovde neće moći da se prijavi — PIN
+  je za pos-web i kds-web.
+
 ## Razvoj
 
 ```bash
