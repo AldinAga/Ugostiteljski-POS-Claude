@@ -78,8 +78,42 @@ export async function getPostgresTestDb(): Promise<TestDb> {
 }
 
 /**
- * Apply every migration in journal order, the way drizzle itself does:
- * statements are separated by `--> statement-breakpoint`.
+ * One migration as the tier executes it: the journal tag, and the statements
+ * that file contains once split the way drizzle splits them.
+ */
+export interface MigrationFile {
+  tag: string;
+  when: number;
+  statements: string[];
+}
+
+/**
+ * Read the journal and every `.sql` it names, in journal order.
+ *
+ * Exported because two callers need exactly the same list and must not drift:
+ * `applyMigrations()` below, which builds the local database, and the
+ * migrations spec, which re-applies the whole journal to prove the
+ * `IF NOT EXISTS` house style actually makes that a no-op. A second copy of
+ * this loop in the spec would be a copy that could disagree with the one that
+ * matters.
+ */
+export function readMigrationFiles(): MigrationFile[] {
+  const journal = JSON.parse(
+    readFileSync(join(MIGRATIONS_DIR, 'meta', '_journal.json'), 'utf8')
+  ) as { entries: Array<{ tag: string; when: number }> };
+
+  return journal.entries.map((entry) => ({
+    tag: entry.tag,
+    when: entry.when,
+    statements: readFileSync(join(MIGRATIONS_DIR, `${entry.tag}.sql`), 'utf8')
+      .split('--> statement-breakpoint')
+      .map((s) => s.trim())
+      .filter(Boolean),
+  }));
+}
+
+/**
+ * Apply every migration in journal order, the way drizzle itself does.
  *
  * Also records them in `drizzle.__drizzle_migrations`, because the tier's
  * liveness spec asserts that table is populated — its whole purpose is to
@@ -87,17 +121,10 @@ export async function getPostgresTestDb(): Promise<TestDb> {
  * one must not be able to slip past that check by being special.
  */
 async function applyMigrations(client: PGlite): Promise<void> {
-  const journal = JSON.parse(
-    readFileSync(join(MIGRATIONS_DIR, 'meta', '_journal.json'), 'utf8')
-  ) as { entries: Array<{ tag: string; when: number }> };
+  const migrations = readMigrationFiles();
 
-  for (const entry of journal.entries) {
-    const sqlText = readFileSync(join(MIGRATIONS_DIR, `${entry.tag}.sql`), 'utf8');
-    const statements = sqlText
-      .split('--> statement-breakpoint')
-      .map((s) => s.trim())
-      .filter(Boolean);
-    for (const statement of statements) {
+  for (const migration of migrations) {
+    for (const statement of migration.statements) {
       await client.exec(statement);
     }
   }
@@ -110,10 +137,10 @@ async function applyMigrations(client: PGlite): Promise<void> {
       created_at bigint
     );
   `);
-  for (const entry of journal.entries) {
+  for (const migration of migrations) {
     await client.query(
       'insert into drizzle.__drizzle_migrations (hash, created_at) values ($1, $2)',
-      [entry.tag, entry.when]
+      [migration.tag, migration.when]
     );
   }
 }

@@ -64,6 +64,15 @@ is the house style), **and** append the matching entry to `meta/_journal.json`
 (`{idx, version:'7', when, tag, breakpoints:true}`, `when` continuing the existing
 sequence). A missing journal entry breaks migration ordering silently.
 
+**The `IF NOT EXISTS` rule covers `0014`+ only, and `0000`–`0013` cannot be made
+to follow it.** Measured, not assumed: re-applying the whole journal fails on
+`0001` at a bare `ALTER TABLE ... ADD CONSTRAINT` — drizzle-kit emitted those
+with no `DO`/`EXCEPTION` wrapper. Do not "fix" them. Editing an applied
+migration changes its hash, and drizzle would then treat it as new; the journal
+is what stops those files from ever running twice. The re-apply guarantee this
+project makes is over the migrations it writes itself, and
+`test/postgres/migrations.postgres.spec.ts` asserts exactly that range.
+
 ## Conventions that are load-bearing
 
 These are not style preferences — breaking them has caused real defects here.
