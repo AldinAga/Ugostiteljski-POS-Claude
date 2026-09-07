@@ -225,14 +225,34 @@ export class PaymentService {
     return { ...payment, allocations };
   }
 
+  /**
+   * `tenantId` is REQUIRED here, unlike the optional `tenantId?` used by the
+   * other read paths on this service, and the difference is deliberate.
+   *
+   * This method used to take only `locationId`, and the controller never read
+   * `request.tenantId` at all — so a caller authenticated in one tenant who
+   * knew a location id belonging to another read that tenant's payments:
+   * amounts, references, statuses. Location ids arrive from the client and are
+   * not authorization.
+   *
+   * Optional would have re-permitted exactly that, silently, the moment a
+   * caller was written without it. Required makes the omission a compile
+   * error. The same applies to `countPayments` below, which feeds the
+   * pagination envelope beside this list: scoping one and not the other still
+   * leaks the SIZE of another tenant's takings.
+   */
   async listPayments(filters: {
     locationId: string;
+    tenantId: string;
     orderId?: string;
     status?: string;
     page?: number;
     pageSize?: number;
   }) {
-    const predicates = [eq(schema.payments.locationId, filters.locationId)];
+    const predicates = [
+      eq(schema.payments.locationId, filters.locationId),
+      eq(schema.payments.tenantId, filters.tenantId),
+    ];
     if (filters.orderId) predicates.push(eq(schema.payments.orderId, filters.orderId));
     if (filters.status) predicates.push(eq(schema.payments.status, filters.status as any));
 
@@ -247,8 +267,16 @@ export class PaymentService {
       .offset((page - 1) * pageSize);
   }
 
-  async countPayments(filters: { locationId: string; orderId?: string; status?: string }) {
-    const predicates = [eq(schema.payments.locationId, filters.locationId)];
+  async countPayments(filters: {
+    locationId: string;
+    tenantId: string;
+    orderId?: string;
+    status?: string;
+  }) {
+    const predicates = [
+      eq(schema.payments.locationId, filters.locationId),
+      eq(schema.payments.tenantId, filters.tenantId),
+    ];
     if (filters.orderId) predicates.push(eq(schema.payments.orderId, filters.orderId));
     if (filters.status) predicates.push(eq(schema.payments.status, filters.status as any));
     const [row] = await this.db

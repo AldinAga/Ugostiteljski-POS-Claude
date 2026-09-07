@@ -55,10 +55,13 @@ export class PaymentController {
   @Get()
   @ApiOperation({ summary: 'Listaj plaćanja (pagirano)' })
   @ApiResponse({ status: 200, description: 'Lista plaćanja' })
-  async listPayments(@Query() query: ListPaymentsDto) {
+  async listPayments(@Query() query: ListPaymentsDto, @Req() request: any) {
+    // The tenant comes from TenancyGuard, never from the query. Until this was
+    // added the endpoint was scoped by a client-supplied locationId alone.
     return this.paginate(
       this.paymentService.listPayments({
         locationId: query.locationId,
+        tenantId: request.tenantId,
         orderId: query.orderId,
         status: query.status,
         page: query.page,
@@ -66,6 +69,7 @@ export class PaymentController {
       }),
       this.paymentService.countPayments({
         locationId: query.locationId,
+        tenantId: request.tenantId,
         orderId: query.orderId,
         status: query.status,
       }),

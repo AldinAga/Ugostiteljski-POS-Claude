@@ -162,7 +162,12 @@ describe('PaymentService', () => {
         from: () => ({ where: () => Promise.resolve([{ value: 7 }]) }),
       });
 
-      const result = await service.listPayments({ locationId: 'l1', page: 2, pageSize: 25 });
+      const result = await service.listPayments({
+        locationId: 'l1',
+        tenantId: 't1',
+        page: 2,
+        pageSize: 25,
+      });
       expect(result).toEqual(rows);
     });
 
@@ -174,7 +179,11 @@ describe('PaymentService', () => {
           }),
         }),
       });
-      const result = await service.listPayments({ locationId: 'l1', pageSize: 9999 });
+      const result = await service.listPayments({
+        locationId: 'l1',
+        tenantId: 't1',
+        pageSize: 9999,
+      });
       expect(result).toEqual([]);
     });
 
@@ -182,7 +191,7 @@ describe('PaymentService', () => {
       db.select.mockReturnValueOnce({
         from: () => ({ where: () => Promise.resolve([{ value: 7 }]) }),
       });
-      const result = await service.countPayments({ locationId: 'l1' });
+      const result = await service.countPayments({ locationId: 'l1', tenantId: 't1' });
       expect(result).toBe(7);
     });
 
@@ -195,7 +204,7 @@ describe('PaymentService', () => {
           }),
         }),
       });
-      const result = await service.listPayments({ locationId: 'l1', page: -3.9 });
+      const result = await service.listPayments({ locationId: 'l1', tenantId: 't1', page: -3.9 });
       expect(result).toEqual(rows);
     });
   });
