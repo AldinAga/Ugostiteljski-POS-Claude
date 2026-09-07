@@ -70,7 +70,17 @@ not hold. Three exceptions, all verified by reading the code:
    `sync-device-auth.guard.ts:78` and `device.service.ts:181` (`heartbeat`).
    The remedy is a split method, not an optional parameter, because an optional
    parameter cannot tell the two cases apart and neither can a reader.
-3. **`apps/site-gateway` is single-tenant BY DEPLOYMENT.** It runs on the
+3. **A system-principal sweep across the whole platform.**
+   `SubscriptionService.checkExpiry()`
+   (`subscription.service.ts:127-184`) is a cron that deliberately starts with
+   NO tenant, scans expiring subscriptions across every tenant, and takes the
+   tenant from each row it has already CLAIMED via a conditional UPDATE before
+   doing anything tenant-specific. There is no caller who could supply a tenant,
+   because the whole point is that there isn't one yet. Annotate it the way the
+   central-admin services were annotated; do not convert it.
+   (Anonymous crash retention looks similar but is not an instance of this rule
+   at all — `crash_reports` has no `tenant_id` column by design.)
+4. **`apps/site-gateway` is single-tenant BY DEPLOYMENT.** It runs on the
    restaurant's own premises with a configured `TENANT_ID`, and
    `module-access-resolver.ts:85-87` legitimately falls back to it. Its request
    tenancy is already sound and is not the cloud API's model:
@@ -79,6 +89,56 @@ not hold. Three exceptions, all verified by reading the code:
    than overriding it silently. **This plan does not touch site-gateway.** Say
    so out loud, because "make every optional tenantId required" read literally
    would break a correct design in another app.
+
+---
+
+## The signature problem, which changes HOW every task is done
+
+**`tenantId?: string` is the LAST parameter of most of these methods, and it
+follows other optional ones. Making it required is a TypeScript syntax error —
+TS1016, "a required parameter cannot follow an optional parameter".** Confirmed
+on `cancelOrder(orderId, employeeId?, reason?, expectedRevision?, tenantId?)`
+(`order.service.ts:932-938`), `setTip(orderId, tipMinor, expectedRevision?,
+tenantId?)` (`:957`), and `listCashMovements(cashSessionId, page?, pageSize?,
+tenantId?)` (`payment.service.ts:616-620`). It applies to most of `addItem`,
+`sendItemsToKitchen`, `changeStatus`, `voidItem`, `updateItemQuantity`,
+`closeOrder`, `ensureCashSession` and `countCashMovements` too.
+
+So "change `?` to nothing" is not a possible instruction for those methods, and
+an implementer who discovers this mid-task will reach for the wrong fix.
+
+**Do NOT reorder the parameters.** Moving `tenantId` earlier — say
+`cancelOrder(orderId, tenantId, employeeId?, ...)` — compiles, and then every
+existing call `cancelOrder(id, employeeId)` silently binds the employee id to
+the tenant. Both are `string`. TypeScript cannot see it, no test would
+necessarily catch it, and the failure is a cross-tenant write that type-checks.
+That is a worse defect than the one being fixed.
+
+**The remedy is an options object** for every method with more than one optional
+parameter:
+
+```ts
+// before
+async setTip(orderId: string, tipMinor: number, expectedRevision?: number, tenantId?: string)
+
+// after — tenantId required, and no positional hazard
+async setTip(
+  orderId: string,
+  tipMinor: number,
+  opts: { tenantId: string; expectedRevision?: number }
+)
+```
+
+Every call site becomes a compile error naming the exact argument, which is the
+point: an options object cannot be filled in the wrong order.
+
+Methods with `tenantId` as the ONLY optional parameter (`findById(id,
+tenantId?)`, `findByTenant`, `getRoles`, `revoke`) keep their positional shape
+and just lose the `?`.
+
+**Budget accordingly.** This roughly doubles the churn of O1, P1 and K1 versus
+the naive estimate, and it is the reason those three tasks are not one commit
+each but one commit per method group.
 
 ---
 
@@ -95,11 +155,14 @@ not hold. Three exceptions, all verified by reading the code:
 4. **K-tasks (kds, 8)** — the controller is already fixed; this closes the
    service side and the claiming UPDATE.
 5. **C-tasks (catalog, 5)** — one hinge method guards three mutations.
-6. **D-tasks (devices, 3)** — last of the sweep because it needs a split, not a
+6. **AN1 (analytics)** — the three filter contracts, plus two-tenant coverage
+   for the raw-SQL cash and KDS reports whose predicates vanish by string
+   interpolation rather than failing.
+7. **D-tasks (devices, 3)** — last of the sweep because it needs a split, not a
    rename, and the split is easier to get right after five services of practice.
-7. **N-task** — `setPaid` deletion. Independent; do it whenever, but not before
+8. **N-task** — `setPaid` deletion. Independent; do it whenever, but not before
    O1, since O1's compile errors are how its call sites are found.
-8. **I-tasks (infrastructure)** last, because they are the only tasks whose
+9. **I-tasks (infrastructure)** last, because they are the only tasks whose
    outcome depends on something outside this repository.
 
 ---
@@ -315,6 +378,49 @@ wrong would break device pairing and sync:
 
 ---
 
+## Task AN1: `analytics` — the three filter contracts
+
+**Files:** `src/modules/analytics/analytics.service.ts`,
+`analytics.controller.ts`, `analytics.service.spec.ts`, the Postgres tier.
+
+**This task exists because the first draft of this plan omitted analytics
+entirely** — `e4fa6dc` fixed the two filter-option methods and the plan then
+treated the module as done. It is not. `AnalyticsRangeFilters`,
+`CashAnalyticsFilters` and `KdsAnalyticsFilters` (`analytics.service.ts:13-33`)
+still declare `tenantId?`, and the raw-SQL reports drop the predicate
+CONDITIONALLY BY INTERPOLATION — when the tenant is absent the clause vanishes
+from the SQL text rather than failing:
+
+- `cashSessionVariance` — `:361`, cash takings and variance, with a
+  `LEFT JOIN LATERAL` over `cash_movements` (no `tenant_id` of its own) riding
+  on the predicate that just disappeared;
+- `cashVarianceTrend` — `:415`;
+- `kdsTicketPerformance` — `:466`, placed on the line beside the genuinely
+  optional `stationId` filter, which is exactly the adjacency that invites
+  deleting one while tidying the other;
+- `kdsSlaBreachRate` — `:497-498` AND `:539`, two independent conditionals that
+  must BOTH hold, with station ids flowing from the first query into a CTE
+  `VALUES` list and back out through an unscoped `kitchen_stations` join.
+
+`marginByItem` is the reference implementation already in the tree: a required
+`MarginByItemFilters`, unconditional predicates on both sides of its join, and a
+controller that checks rather than casts.
+
+- [ ] **Step 1:** Cover `cashSessionVariance` and `kdsSlaBreachRate` in the
+      Postgres tier with TWO seeded tenants. The existing
+      `analytics-cash-kds.postgres.spec.ts` seeds ONE, so every tenant predicate
+      in it is inert and deleting them changes nothing — that suite proves the
+      SQL runs, not that it is scoped.
+- [ ] **Step 2:** Make the three interfaces require `tenantId`. Production needs
+      no changes — all twelve construction sites already pass one — so the cost
+      is ~26 call sites in `analytics.service.spec.ts`, all mechanical.
+- [ ] **Step 3:** Promote the controller's `tenantOf(request)` check into
+      `buildFilters` and `buildExportFilters` so the guarantee lives where the
+      object is built.
+- [ ] Mutation-check each predicate, commit.
+
+---
+
 ## Task N1: Delete `setPaid`
 
 **Decision taken:** delete it.
@@ -350,6 +456,17 @@ because PGlite does not contend, it diverges in silence. It also retires the
       tests must pass unchanged.** A divergence between PGlite and real
       PostgreSQL 16 is a finding about the tier and must be reported, not
       papered over.
+
+      An adversarial review looked for a 16-vs-18 incompatibility in this
+          repository's own SQL and found none. The candidates it checked and
+          cleared: the JSONB expression index `(payload->>'revision')::int`
+          (`0015_entitlement_snapshot_revision_unique.sql:18-19`), and `AT TIME
+          ZONE` / `LEFT JOIN LATERAL` / `percentile_cont` / `FILTER` in the
+          analytics tier — none uses 18-only syntax, and the timezone fixture uses
+          the full fixed-offset name `Etc/GMT+12` rather than an abbreviation, so
+          PostgreSQL 18's abbreviation-resolution change does not reach it. That is
+          a reason to EXPECT a clean run, not a substitute for doing it.
+
 - [ ] **Step 3:** Write the three concurrency specs, each calling
       `requireRealConcurrency()` in `beforeAll`, each proving a single winner
       under genuine parallel calls.
@@ -413,4 +530,27 @@ signature changes shape beyond that.
 
 **The risk this plan is most likely to fail on**: silencing a `tsc` error with
 `undefined` instead of forwarding a tenant — most acutely at `getOrderDetail`'s
-ten internal call sites (O1 Step 3). That is called out twice on purpose.
+ten internal call sites (O1 Step 3), a count verified by reading the file. That
+is called out twice on purpose.
+
+**What review changed, recorded so the next reader knows the plan was argued
+rather than asserted.** Two adversarial passes ran before any code: one by the
+author against the repository, one by an independent model.
+
+- The rule needed a SCOPE. `tenantId?` appears in 41 files monorepo-wide and
+  only twelve are cloud-api services; applied by grep it would have broken
+  `apps/site-gateway`, which is correctly single-tenant by deployment.
+- Exception 3 was missing: `SubscriptionService.checkExpiry()`, a cron with no
+  tenant by design.
+- **The conversion was syntactically impossible for most methods** — TS1016 —
+  and the obvious workaround, reordering parameters, would silently bind an
+  employee id to a tenant. That produced the options-object section, which
+  changes how three of the tasks are done.
+- **Analytics was omitted entirely** by the first draft, which mistook two
+  already-fixed filter methods for the whole module. AN1 exists because of that.
+- The PostgreSQL 16-vs-18 assumption was checked against this repo's actual SQL
+  rather than asserted.
+
+Four of those five would have surfaced as rework mid-implementation. The fifth —
+the parameter reorder — would have surfaced as a cross-tenant write that
+type-checks.
