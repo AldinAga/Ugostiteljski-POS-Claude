@@ -143,9 +143,26 @@ test fails).
 **Skills** (`.claude/skills/`): `/verify-suite` (the package-build ritual and
 per-app runners), `/create-migration` (house style plus the journal entry).
 
-Note this repo is often opened with its _parent_ folder as the project root; in
-that layout these are registered in the parent's `.claude/settings.json`
-instead, pointing at `repo/.claude/hooks/`.
+Note this repo is often opened with its _parent_ folder as the project root. In
+that layout the HOOKS work — they are registered in the parent's
+`.claude/settings.json`, pointing at `repo/.claude/hooks/`. **The agents and
+skills do not**, because those are discovered by directory convention rather
+than by settings, so `repo/.claude/agents/` and `repo/.claude/skills/` are
+simply invisible from the parent root. Measured, not assumed: a session opened
+that way reported `Agent type 'tenant-isolation-reviewer' not found` and listed
+only the globally installed agents.
+
+The fix, applied on this machine, is a directory junction from the parent into
+the repo (no elevation needed on Windows):
+
+```bash
+cd "D:/Claude/Ugostiteljski POS"
+cmd //c 'mklink /J ".claude\agents" "repo\.claude\agents"'
+cmd //c 'mklink /J ".claude\skills" "repo\.claude\skills"'
+```
+
+Agents and skills are enumerated when a session starts, so this takes effect in
+the NEXT session, not the one that creates it.
 
 ## Git
 
