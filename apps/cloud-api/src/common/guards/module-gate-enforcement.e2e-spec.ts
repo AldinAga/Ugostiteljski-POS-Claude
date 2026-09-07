@@ -168,13 +168,26 @@ describe('Module-entitlement enforcement — ModuleGuard (e2e proof)', () => {
         },
         AuthTokenService,
         MetricsService,
-        // ModuleGuard now needs DB access for the central-tenant-override /
-        // local-tenant-disable / location-disable tiers (see module.guard.ts).
-        // This spec never sets request.tenantId (no TenancyGuard in this
-        // minimal guard chain), so those tiers are always skipped and the DB
-        // is never actually queried — this stub only needs to satisfy Nest's
-        // DI graph.
-        { provide: 'DRIZZLE_DB', useValue: {} },
+        // ModuleGuard reads the central-tenant-override / local-tenant-disable
+        // / location-disable tiers from the database (see module.guard.ts).
+        //
+        // This stub used to be a bare `{}`, on the stated grounds that "this
+        // spec never sets request.tenantId, so those tiers are always skipped
+        // and the DB is never actually queried". That stopped being true with
+        // the httpOnly-cookie auth migration: establishing the tenant moved
+        // INTO JwtAuthGuard, which is in this chain, so the tiers now do run
+        // and `{}` failed with "this.db.select is not a function" — but only on
+        // the one test that gets far enough to reach them.
+        //
+        // It returns no rows, which is the state this spec wants: no override
+        // and no disable anywhere, so entitlement is decided by the snapshot
+        // alone, exactly as the assertions below assume.
+        {
+          provide: 'DRIZZLE_DB',
+          useValue: {
+            select: () => ({ from: () => ({ where: () => Promise.resolve([]) }) }),
+          },
+        },
         { provide: APP_GUARD, useClass: JwtAuthGuard },
         { provide: APP_GUARD, useClass: FakeSnapshotAttachGuard },
         { provide: APP_GUARD, useClass: ModuleGuard },

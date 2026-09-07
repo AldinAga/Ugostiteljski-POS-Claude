@@ -19,19 +19,55 @@
  * rbac-enforcement.e2e-spec.ts and hard-lock.e2e-spec.ts exist as their own
  * minimal-app specs rather than extending the per-module ones). This spec
  * instead builds a minimal app wiring the real IdempotencyInterceptor +
- * IdempotencyService + TenancyGuard (so request.tenantId is populated exactly
- * like production) against a throwaway controller, to prove the interceptor's
- * behavior directly.
+ * IdempotencyService + TenancyGuard against a throwaway controller, to prove
+ * the interceptor's behavior directly.
+ *
+ * WHY THERE IS A STUB AUTH GUARD BELOW: TenancyGuard used to resolve
+ * `request.tenantId` from the `x-tenant-id` header itself. It no longer does —
+ * since the httpOnly-cookie auth migration it requires an authenticated tenant
+ * to already be on the request and only cross-checks client-supplied selectors
+ * against it, which is the correct shape (a client header is not
+ * authorization). Production establishes that identity in JwtAuthGuard, which
+ * runs first. This spec is about the interceptor, not about authentication, so
+ * it stands in for that guard rather than building a real token pipeline.
  */
-import { Body, Controller, HttpCode, INestApplication, Post } from '@nestjs/common';
+import {
+  Body,
+  CanActivate,
+  Controller,
+  ExecutionContext,
+  HttpCode,
+  INestApplication,
+  Post,
+} from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { APP_GUARD, APP_INTERCEPTOR, Reflector } from '@nestjs/core';
 import * as http from 'http';
 import { TenancyGuard } from '../guards/tenancy.guard';
+
 import { IdempotencyInterceptor } from './idempotency.interceptor';
 import { IdempotencyService } from './idempotency.service';
 import { Idempotent } from './idempotency.decorator';
 import { MetricsService } from '../../modules/metrics/metrics.service';
+
+/**
+ * Stands in for JwtAuthGuard: establishes the authenticated tenant on the
+ * request, which is the precondition TenancyGuard now enforces.
+ *
+ * It reads `x-tenant-id` because that is how every request in this spec
+ * already says which tenant it is acting as. That is a TEST convenience and
+ * not a claim about production, where the header is only a selector and the
+ * identity comes from a verified session — the very distinction TenancyGuard
+ * exists to enforce.
+ */
+class StubAuthenticatedTenantGuard implements CanActivate {
+  canActivate(context: ExecutionContext): boolean {
+    const request = context.switchToHttp().getRequest();
+    const header = request.headers?.['x-tenant-id'];
+    if (header) request.tenantId = String(header);
+    return true;
+  }
+}
 
 type Row = Record<string, any>;
 
@@ -214,6 +250,9 @@ describe('Idempotency — IdempotencyInterceptor (e2e proof)', () => {
         { provide: 'DRIZZLE_DB', useValue: store },
         IdempotencyService,
         MetricsService,
+        // Order matters: APP_GUARD providers run in registration order, and
+        // TenancyGuard throws unless the tenant is already established.
+        { provide: APP_GUARD, useClass: StubAuthenticatedTenantGuard },
         { provide: APP_GUARD, useClass: TenancyGuard },
         { provide: APP_INTERCEPTOR, useClass: IdempotencyInterceptor },
       ],

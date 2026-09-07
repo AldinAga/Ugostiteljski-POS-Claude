@@ -9,20 +9,29 @@
  * reader those specs use, which is what makes "did the WHERE actually carry a
  * tenant predicate?" observable end-to-end instead of mock-asserted.
  *
- * WHY THE REAL TenancyGuard: this module's bug was that the guard resolves
- * `request.tenantId` from the `x-tenant-id` header FIRST, while every handler
- * separately read `@Query('tenantId')` / `body.tenantId` and never compared the
- * two. An attacker sending their own tenant in the header (guard passes) plus a
- * victim tenant in the query string got a full cross-tenant read. Mounting the
- * genuine guard means every test below sends the attacker's header exactly as
- * the exploit did, and the query/body value is proven inert.
+ * WHY THE REAL TenancyGuard: this module's bug was that the authenticated
+ * tenant was established from the request, while every handler separately read
+ * `@Query('tenantId')` / `body.tenantId` and never compared the two. An
+ * attacker authenticated as their own tenant, plus a victim tenant in the query
+ * string, got a full cross-tenant read. Mounting the genuine guard means every
+ * test below acts as the attacker exactly as the exploit did, and the
+ * query/body value is proven inert.
+ *
+ * WHAT ESTABLISHES THE AUTHENTICATED TENANT: since the httpOnly-cookie auth
+ * migration, TenancyGuard no longer derives identity from `x-tenant-id` — it
+ * requires an already-authenticated tenant on the request and only cross-checks
+ * client-supplied selectors against it, which is the correct shape. Production
+ * sets that in JwtAuthGuard; the stub below stands in for it so this spec stays
+ * about tenant isolation rather than about tokens. The exploit it proves is
+ * unchanged: the attacker is authenticated as one tenant and names another in
+ * the query string.
  *
  * The reorder-report join and the `sql` projections it selects are evaluated in
  * JS by the store (see `selectResult`) — the report is the single endpoint that
  * uses leftJoin + raw SQL columns, and it is also the endpoint owner-mobile
  * calls, so it is worth covering rather than skipping.
  */
-import { INestApplication, ValidationPipe } from '@nestjs/common';
+import { CanActivate, ExecutionContext, INestApplication, ValidationPipe } from '@nestjs/common';
 import { APP_FILTER, APP_GUARD } from '@nestjs/core';
 import { Test } from '@nestjs/testing';
 import * as http from 'http';
@@ -36,6 +45,21 @@ import { NotificationsService } from '../notifications/notifications.service';
 // auth migration; this module builds its provider list by hand.
 import { ConfigService } from '@nestjs/config';
 import { SessionCookieService } from '../../common/auth/session-cookie.service';
+
+/**
+ * Stands in for JwtAuthGuard — see the file header. Reads `x-tenant-id`
+ * because that is how every request below already declares which tenant it is
+ * acting AS. In production that header is only a selector and carries no
+ * authority; here it is the test's shorthand for "authenticated as".
+ */
+class StubAuthenticatedTenantGuard implements CanActivate {
+  canActivate(context: ExecutionContext): boolean {
+    const request = context.switchToHttp().getRequest();
+    const header = request.headers?.['x-tenant-id'];
+    if (header) request.tenantId = String(header);
+    return true;
+  }
+}
 
 type Row = Record<string, any>;
 type HTTPRes = { status: number; body: any };
@@ -469,6 +493,9 @@ describe('Inventory — e2e tenant isolation (real app + in-memory database)', (
           useValue: new SessionCookieService(new ConfigService()),
         },
         { provide: APP_FILTER, useClass: ErrorFilter },
+        // Order matters: APP_GUARD providers run in registration order, and
+        // TenancyGuard throws unless a tenant is already authenticated.
+        { provide: APP_GUARD, useClass: StubAuthenticatedTenantGuard },
         // The REAL guard — the whole point of this spec (see file header).
         { provide: APP_GUARD, useClass: TenancyGuard },
       ],
@@ -505,8 +532,33 @@ describe('Inventory — e2e tenant isolation (real app + in-memory database)', (
   // The exploit itself
   // -------------------------------------------------------------------------
   describe('query/body tenantId cannot influence the result', () => {
-    it('GET /reorder-report?tenantId=<victim> with own x-tenant-id returns ONLY own rows', async () => {
+    /**
+     * These assertions changed shape with the httpOnly-cookie auth migration,
+     * and the change is a strengthening rather than a regression.
+     *
+     * Before it, TenancyGuard derived the authenticated tenant from the request
+     * and a mismatched `?tenantId=` / `body.tenantId` simply travelled to a
+     * handler that ignored it — so the proof was "the request succeeds and
+     * returns only own rows, therefore the selector is inert". Now the guard
+     * refuses a selector that disagrees with the authenticated tenant outright,
+     * so the request never reaches the handler at all.
+     *
+     * Flipping the expected status alone would have LOST something: those were
+     * the only tests proving the HANDLER ignores a client-supplied tenantId. If
+     * the guard is ever relaxed, or a route acquires @SkipTenancy, a handler
+     * that trusts `?tenantId=` would go uncaught. So each case now asserts both
+     * halves — the guard refuses a mismatched selector, and a MATCHING selector
+     * (which passes the guard, and is what a legitimate client sends) still
+     * comes back scoped to the caller.
+     */
+    it('GET /reorder-report with a mismatched tenantId is refused by the guard', async () => {
       const res = await httpCall(app, 'GET', `${BASE}/reorder-report?tenantId=${TENANT_B}`);
+      expect(res.status).toBe(403);
+    });
+
+    it('GET /reorder-report with a MATCHING tenantId still returns only own rows', async () => {
+      // Passes the guard, so this is the handler's own scoping under test.
+      const res = await httpCall(app, 'GET', `${BASE}/reorder-report?tenantId=${TENANT_A}`);
       expect(res.status).toBe(200);
       expect(res.body).toHaveLength(1);
       expect(res.body[0]).toMatchObject({ inventoryProductId: A_PRODUCT, name: 'Brašno A' });
@@ -521,30 +573,69 @@ describe('Inventory — e2e tenant isolation (real app + in-memory database)', (
       ['purchase-orders', (b: any) => b],
       ['stock-receipts', (b: any) => b],
       ['stock-counts', (b: any) => b],
-    ])('GET /%s?tenantId=<victim> lists only own tenant rows', async (route, pick) => {
+    ])('GET /%s with a mismatched tenantId is refused by the guard', async (route) => {
       const res = await httpCall(app, 'GET', `${BASE}/${route}?tenantId=${TENANT_B}`);
+      expect(res.status).toBe(403);
+    });
+
+    it.each([
+      ['products', (b: any) => b.data],
+      ['warehouses', (b: any) => b],
+      ['suppliers', (b: any) => b],
+      ['units-of-measure', (b: any) => b],
+      ['purchase-orders', (b: any) => b],
+      ['stock-receipts', (b: any) => b],
+      ['stock-counts', (b: any) => b],
+    ])('GET /%s with a MATCHING tenantId lists only own tenant rows', async (route, pick) => {
+      const res = await httpCall(app, 'GET', `${BASE}/${route}?tenantId=${TENANT_A}`);
       expect(res.status).toBe(200);
       const rows = pick(res.body);
       expect(rows).toHaveLength(1);
       expect(rows[0].tenantId).toBe(TENANT_A);
     });
 
-    it('POST /warehouses with body tenantId=<victim> creates the warehouse under the CALLER tenant', async () => {
+    it('POST /warehouses with a mismatched body tenantId is refused, and the victim gains nothing', async () => {
       const res = await httpCall(app, 'POST', `${BASE}/warehouses`, {
         tenantId: TENANT_B,
         name: 'Ubačeni magacin',
         code: 'EVIL',
       });
-      expect(res.status).toBe(201);
-      expect(res.body.tenantId).toBe(TENANT_A);
+      expect(res.status).toBe(403);
       expect(
         store._table(schema.warehouses).filter((w: Row) => w.tenantId === TENANT_B)
       ).toHaveLength(1); // victim gained nothing
     });
 
-    it('POST /movements/adjustment with body tenantId=<victim> cannot touch the victim product', async () => {
+    it('POST /warehouses with a MATCHING body tenantId is created under the caller tenant', async () => {
+      const res = await httpCall(app, 'POST', `${BASE}/warehouses`, {
+        tenantId: TENANT_A,
+        name: 'Legitiman magacin',
+        code: 'OK1',
+      });
+      expect(res.status).toBe(201);
+      expect(res.body.tenantId).toBe(TENANT_A);
+    });
+
+    it('POST /movements/adjustment with a mismatched body tenantId cannot touch the victim product', async () => {
       const res = await httpCall(app, 'POST', `${BASE}/movements/adjustment`, {
         tenantId: TENANT_B,
+        inventoryProductId: B_PRODUCT,
+        warehouseId: B_WAREHOUSE,
+        quantityDelta: -5,
+        reason: 'exploit',
+      });
+      // 403 now, where it used to be a 404 from the handler's own scoping. The
+      // outcome that matters is unchanged and is asserted directly: nothing was
+      // written.
+      expect(res.status).toBe(403);
+      expect(store._table(schema.inventoryMovements)).toHaveLength(0);
+    });
+
+    it('POST /movements/adjustment naming the victim product WITHOUT a body tenantId still cannot touch it', async () => {
+      // The guard has nothing to object to here — no selector is supplied — so
+      // this is the handler's scoping alone, which is the half the 403 cases
+      // above can no longer prove.
+      const res = await httpCall(app, 'POST', `${BASE}/movements/adjustment`, {
         inventoryProductId: B_PRODUCT,
         warehouseId: B_WAREHOUSE,
         quantityDelta: -5,
@@ -557,8 +648,9 @@ describe('Inventory — e2e tenant isolation (real app + in-memory database)', (
     it('sending the VICTIM tenant in x-tenant-id is the only way to reach victim data (guard-level, not handler-level)', async () => {
       // Sanity check that the fixtures really are visible when the AUTHENTICATED
       // tenant is B — i.e. the 404s above come from tenant scoping, not from the
-      // rows being absent. In production JwtAuthGuard cross-checks this header
-      // against the JWT, which is what stops an attacker from simply sending it.
+      // rows being absent. In production JwtAuthGuard establishes that identity
+      // from a verified session, which is what stops an attacker from simply
+      // sending the header.
       const res = await httpCall(app, 'GET', `${BASE}/products/${B_PRODUCT}`, undefined, TENANT_B);
       expect(res.status).toBe(200);
       expect(res.body.id).toBe(B_PRODUCT);
@@ -772,9 +864,17 @@ describe('Inventory — e2e tenant isolation (real app + in-memory database)', (
       expect(res.body.status).toBe('submitted');
     });
 
-    it('POST /purchase-orders with body tenantId=<victim> is created under the caller tenant', async () => {
+    it('POST /purchase-orders with a mismatched body tenantId is refused by the guard', async () => {
       const res = await httpCall(app, 'POST', `${BASE}/purchase-orders`, {
         tenantId: TENANT_B,
+        lines: [{ inventoryProductId: A_PRODUCT, quantity: 1, unitCostMinor: 10 }],
+      });
+      expect(res.status).toBe(403);
+    });
+
+    it('POST /purchase-orders with a MATCHING body tenantId is created under the caller tenant', async () => {
+      const res = await httpCall(app, 'POST', `${BASE}/purchase-orders`, {
+        tenantId: TENANT_A,
         lines: [{ inventoryProductId: A_PRODUCT, quantity: 1, unitCostMinor: 10 }],
       });
       expect(res.status).toBe(201);
@@ -797,9 +897,18 @@ describe('Inventory — e2e tenant isolation (real app + in-memory database)', (
       expect(res.body.status).toBe('posted');
     });
 
-    it('POST /stock-receipts with body tenantId=<victim> is created under the caller tenant', async () => {
+    it('POST /stock-receipts with a mismatched body tenantId is refused by the guard', async () => {
       const res = await httpCall(app, 'POST', `${BASE}/stock-receipts`, {
         tenantId: TENANT_B,
+        warehouseId: A_WAREHOUSE,
+        totalMinor: 500,
+      });
+      expect(res.status).toBe(403);
+    });
+
+    it('POST /stock-receipts with a MATCHING body tenantId is created under the caller tenant', async () => {
+      const res = await httpCall(app, 'POST', `${BASE}/stock-receipts`, {
+        tenantId: TENANT_A,
         warehouseId: A_WAREHOUSE,
         totalMinor: 500,
       });
@@ -842,9 +951,17 @@ describe('Inventory — e2e tenant isolation (real app + in-memory database)', (
       );
     });
 
-    it('POST /stock-counts with body tenantId=<victim> is created under the caller tenant', async () => {
+    it('POST /stock-counts with a mismatched body tenantId is refused by the guard', async () => {
       const res = await httpCall(app, 'POST', `${BASE}/stock-counts`, {
         tenantId: TENANT_B,
+        warehouseId: A_WAREHOUSE,
+      });
+      expect(res.status).toBe(403);
+    });
+
+    it('POST /stock-counts with a MATCHING body tenantId is created under the caller tenant', async () => {
+      const res = await httpCall(app, 'POST', `${BASE}/stock-counts`, {
+        tenantId: TENANT_A,
         warehouseId: A_WAREHOUSE,
       });
       expect(res.status).toBe(201);
