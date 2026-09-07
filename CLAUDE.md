@@ -110,6 +110,13 @@ were being broken while written down, and because `ci.yml` has never run here
   entry has a `.sql`, `idx` is dense, and `when` strictly increases. Silent
   when consistent. It found three broken `when` values on its first run.
 
+  The same checks also run as an ordinary test
+  (`apps/cloud-api/src/database/migration-integrity.spec.ts`), plus the house
+  style for hand-written migrations (`0014`+ must open with a `--` comment and
+  carry a guard). The hook gives the faster feedback on the machine it is
+  configured on; the spec is the one that gates, in CI and for contributors who
+  have no hook.
+
 **Agents** (`.claude/agents/`): `tenant-isolation-reviewer`,
 `fake-success-auditor` (the two failure conventions above),
 `test-vacuity-auditor` (mutates the code a test claims to cover and proves the
