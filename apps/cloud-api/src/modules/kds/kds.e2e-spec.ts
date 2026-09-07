@@ -38,6 +38,8 @@ type HTTPRes = { status: number; body: any };
 // Identifikatori seed-a (validni v4 UUID — DTO koristi @IsUUID())
 // ---------------------------------------------------------------------------
 const TENANT = '11111111-1111-4111-8111-111111111111';
+/** The tenant an unauthenticated-looking test request is treated as. */
+const DEFAULT_TEST_TENANT = TENANT;
 const OTHER_TENANT = '22222222-2222-4222-8222-222222222222';
 const LOCATION = '33333333-3333-4333-8333-333333333333';
 const OTHER_LOCATION = '44444444-4444-4444-8444-444444444444';
@@ -564,6 +566,29 @@ describe('KDS — e2e (pravi app + in-memory baza)', () => {
     // needs an explicit WS adapter or it defaults to socket.io, which isn't
     // installed in this repo (kds-web speaks plain WebSocket, see kds.gateway.ts).
     app.useWebSocketAdapter(new WsAdapter(app));
+    // STANDING IN FOR JwtAuthGuard.
+    //
+    // This harness registers no guards, so nothing sets `request.tenantId` —
+    // and until KdsController was fixed, nothing needed to: the controller read
+    // the tenant straight off the `x-tenant-id` header, which is exactly the
+    // defect these specs could not see. The controller now reads the
+    // authenticated request, so the harness has to establish one.
+    //
+    // Deriving it from the header is a TEST convenience — it is how these specs
+    // already identify the caller. In production the header is never consulted;
+    // JwtAuthGuard sets this from the verified session and TenancyGuard throws
+    // when it is absent.
+    app.use((req: any, _res: any, next: any) => {
+      // Defaulting when the header is absent models the real chain, where
+      // TenancyGuard throws on an unauthenticated request long before a handler
+      // runs — so "no tenant" is not a state these routes can be reached in.
+      // Before the controller fix, several specs here sent no header and passed;
+      // those were exercising the unscoped path and calling it correct.
+      const header = req.headers['x-tenant-id'];
+      const resolved = Array.isArray(header) ? header[0] : header;
+      req.tenantId = resolved || DEFAULT_TEST_TENANT;
+      next();
+    });
     app.setGlobalPrefix('api/v1');
     app.useGlobalPipes(
       new ValidationPipe({

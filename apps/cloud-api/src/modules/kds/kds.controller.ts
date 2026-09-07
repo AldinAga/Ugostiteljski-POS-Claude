@@ -1,4 +1,14 @@
-import { Body, Controller, Get, Headers, Param, Patch, Post, Query } from '@nestjs/common';
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Get,
+  Param,
+  Patch,
+  Post,
+  Query,
+  Req,
+} from '@nestjs/common';
 import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { RequirePermission } from '../../common/guards/permissions.decorator';
 import { RequireModule } from '../../common/guards/module.decorator';
@@ -20,8 +30,39 @@ import {
 export class KdsController {
   constructor(private readonly kdsService: KdsService) {}
 
-  /** Tenantski kontekst dolazi iz zaglavlja `x-tenant-id` (tenant middleware). */
-  private tenantIdOf(@Headers('x-tenant-id') tenantId?: string): string | undefined {
+  /**
+   * The authenticated tenant, from the request — NOT from a client header.
+   *
+   * WHAT THIS REPLACED, AND WHY IT MATTERED:
+   *
+   * Every handler here used to take `@Headers('x-tenant-id')` and pass it on.
+   * `TenancyGuard` compares that header against the authenticated tenant only
+   * WHEN IT IS PRESENT — its loop skips `undefined` selectors and returns true.
+   * So omitting the header passed the guard and handed `undefined` to
+   * `KdsService`, where every tenant predicate is conditional (`if (tenantId)`).
+   * The whole module became unscoped: `GET /kds/board` and `GET /kds/expo`
+   * returned another tenant's kitchen given one of their location ids, and
+   * `PATCH /kds/items/:id/bump` wrote to it.
+   *
+   * Three things had to be true at once, and all three were:
+   *   - `TenantMiddleware` does not populate the header. It READS it into
+   *     AsyncLocalStorage and calls itself a skeleton whose resolution comes
+   *     "in a later phase".
+   *   - `TenancyGuard` validates selectors; it never establishes identity. Its
+   *     own doc comment says so.
+   *   - `apps/kds-web` never sends the header — its axios client sets only
+   *     `X-Client-Cookie-Capable` and `X-CSRF-Token`.
+   *
+   * So the unscoped path was the shipped one, and it looked correct in normal
+   * use because a legitimate caller's own `locationId` returns their own rows.
+   *
+   * `request.tenantId` is set by `JwtAuthGuard` from the verified session and
+   * `TenancyGuard` throws when it is absent, so this cannot be undefined on any
+   * route in this controller.
+   */
+  private tenantOf(request: { tenantId?: string }): string {
+    const tenantId = request?.tenantId;
+    if (!tenantId) throw new BadRequestException('Nedostaje tenant u zahtevu.');
     return tenantId;
   }
 
@@ -32,10 +73,10 @@ export class KdsController {
   @Get('stations')
   @ApiOperation({ summary: 'Lista kuhinjskih stanica za lokaciju' })
   @ApiResponse({ status: 200, description: 'Lista stanica' })
-  listStations(@Query() query: ListStationsQueryDto, @Headers('x-tenant-id') tenantId?: string) {
+  listStations(@Query() query: ListStationsQueryDto, @Req() request: any) {
     return this.kdsService.listStations(
       query.locationId,
-      this.tenantIdOf(tenantId),
+      this.tenantOf(request),
       query.includeInactive
     );
   }
@@ -44,8 +85,8 @@ export class KdsController {
   @RequirePermission('kds.manage_station')
   @ApiOperation({ summary: 'Kreiraj kuhinjsku stanicu' })
   @ApiResponse({ status: 201, description: 'Stanica je kreirana' })
-  createStation(@Body() body: CreateKitchenStationDto, @Headers('x-tenant-id') tenantId: string) {
-    return this.kdsService.createStation({ ...body, tenantId });
+  createStation(@Body() body: CreateKitchenStationDto, @Req() request: any) {
+    return this.kdsService.createStation({ ...body, tenantId: this.tenantOf(request) });
   }
 
   @Patch('stations/:id')
@@ -55,9 +96,9 @@ export class KdsController {
   updateStation(
     @Param('id') id: string,
     @Body() body: UpdateKitchenStationDto,
-    @Headers('x-tenant-id') tenantId?: string
+    @Req() request: any
   ) {
-    return this.kdsService.updateStation(id, body, this.tenantIdOf(tenantId));
+    return this.kdsService.updateStation(id, body, this.tenantOf(request));
   }
 
   // ---------------------------------------------------------------------------
@@ -67,12 +108,12 @@ export class KdsController {
   @Get('board')
   @ApiOperation({ summary: 'KDS board za stanicu' })
   @ApiResponse({ status: 200, description: 'Board sa aktivnim narudžbama' })
-  getBoard(@Query() query: BoardQueryDto, @Headers('x-tenant-id') tenantId?: string) {
+  getBoard(@Query() query: BoardQueryDto, @Req() request: any) {
     return this.kdsService.getBoard({
       locationId: query.locationId,
       stationId: query.stationId,
       businessDate: query.businessDate,
-      tenantId: this.tenantIdOf(tenantId),
+      tenantId: this.tenantOf(request),
     });
   }
 
@@ -82,32 +123,28 @@ export class KdsController {
     status: 200,
     description: 'Lista narudžbi sa per-station statusom i overall allReady',
   })
-  getExpo(@Query() query: ExpoQueryDto, @Headers('x-tenant-id') tenantId?: string) {
+  getExpo(@Query() query: ExpoQueryDto, @Req() request: any) {
     return this.kdsService.getExpo({
       locationId: query.locationId,
       businessDate: query.businessDate,
       orderId: query.orderId,
-      tenantId: this.tenantIdOf(tenantId),
+      tenantId: this.tenantOf(request),
     });
   }
 
   @Get('items')
   @ApiOperation({ summary: 'Lista stavki na stanici' })
   @ApiResponse({ status: 200, description: 'Lista stavki' })
-  listItems(@Query() query: ListItemsDto, @Headers('x-tenant-id') tenantId?: string) {
-    return this.kdsService.listItems({ ...query, tenantId: this.tenantIdOf(tenantId) });
+  listItems(@Query() query: ListItemsDto, @Req() request: any) {
+    return this.kdsService.listItems({ ...query, tenantId: this.tenantOf(request) });
   }
 
   @Patch('items/:itemId/bump')
   @RequirePermission('kds.bump_ticket')
   @ApiOperation({ summary: 'Bump stavke (sent → preparing → ready)' })
   @ApiResponse({ status: 200, description: 'Stavka je bump-ovana' })
-  bumpItem(
-    @Param('itemId') itemId: string,
-    @Body() body: BumpItemDto,
-    @Headers('x-tenant-id') tenantId?: string
-  ) {
-    return this.kdsService.bumpItem(itemId, body, this.tenantIdOf(tenantId));
+  bumpItem(@Param('itemId') itemId: string, @Body() body: BumpItemDto, @Req() request: any) {
+    return this.kdsService.bumpItem(itemId, body, this.tenantOf(request));
   }
 
   @Patch('items/:itemId/recall')
@@ -116,11 +153,7 @@ export class KdsController {
     summary: 'Recall stavke (ready → preparing) — poništi pogrešan bump (FAZA 3 §27)',
   })
   @ApiResponse({ status: 200, description: 'Stavka je recall-ovana' })
-  recallItem(
-    @Param('itemId') itemId: string,
-    @Body() body: RecallItemDto,
-    @Headers('x-tenant-id') tenantId?: string
-  ) {
-    return this.kdsService.recallItem(itemId, body, this.tenantIdOf(tenantId));
+  recallItem(@Param('itemId') itemId: string, @Body() body: RecallItemDto, @Req() request: any) {
+    return this.kdsService.recallItem(itemId, body, this.tenantOf(request));
   }
 }

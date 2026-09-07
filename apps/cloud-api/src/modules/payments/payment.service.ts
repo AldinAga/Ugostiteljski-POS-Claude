@@ -184,6 +184,15 @@ export class PaymentService {
         await this.createCashMovement(
           {
             cashSessionId: data.cashSessionId,
+            // WITHOUT THIS the movement crossed tenants. `cashSessionId` is
+            // client-supplied, and `ensureCashSession`'s predicate is
+            // conditional — with no tenant it matches on id alone. The location
+            // is checked above and the order below, but the cash session was
+            // taken on trust, so a caller in one tenant who knew a session id
+            // from another wrote a `sale` movement into that tenant's drawer,
+            // corrupting its expected cash and, if the session was already
+            // closed, stamping `reconciliationStaleAt` on it.
+            tenantId: data.tenantId,
             type: 'sale',
             amountMinor: data.amountMinor,
             paymentId: payment.id,

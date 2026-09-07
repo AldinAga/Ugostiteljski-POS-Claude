@@ -1,4 +1,5 @@
 import { NotFoundException } from '@nestjs/common';
+import { eq } from 'drizzle-orm';
 import * as schema from '../../src/database/schema';
 import { EmployeeService } from '../../src/modules/auth/employee.service';
 import { DeviceService } from '../../src/modules/devices/device.service';
@@ -6,6 +7,7 @@ import { InventoryService } from '../../src/modules/inventory/inventory.service'
 import { NotificationsService } from '../../src/modules/notifications/notifications.service';
 import { OrderService } from '../../src/modules/orders/order.service';
 import { PaymentService } from '../../src/modules/payments/payment.service';
+import { KdsService } from '../../src/modules/kds/kds.service';
 import { AreaService } from '../../src/modules/tenant/area.service';
 import { TableService } from '../../src/modules/tenant/table.service';
 import { closePostgresTestDb, getPostgresTestDb } from './db';
@@ -46,6 +48,7 @@ describe('Tenant isolation — real SQL', () => {
   let inventory: InventoryService;
   let employees: EmployeeService;
   let devices: DeviceService;
+  let kds: KdsService;
   let areas: AreaService;
   let tablesService: TableService;
 
@@ -55,6 +58,8 @@ describe('Tenant isolation — real SQL', () => {
     employeeId: string;
     areaId: string;
     tableId: string;
+    roleId: string;
+    stationId: string;
     orderId: string;
     paymentId: string;
     cashSessionId: string;
@@ -117,6 +122,21 @@ describe('Tenant isolation — real SQL', () => {
     const [table] = await db
       .insert(schema.tables)
       .values({ areaId: area.id, number: 1, name: `Sto ${label}`, status: 'available' })
+      .returning();
+
+    const [role] = await db
+      .insert(schema.roles)
+      .values({ tenantId: tenant.id, name: `Uloga ${label}` })
+      .returning();
+
+    const [station] = await db
+      .insert(schema.kitchenStations)
+      .values({
+        tenantId: tenant.id,
+        locationId: location.id,
+        code: `st-${suffix}`,
+        name: `Stanica ${label}`,
+      })
       .returning();
 
     const [order] = await db
@@ -230,6 +250,8 @@ describe('Tenant isolation — real SQL', () => {
       employeeId: employee.id,
       areaId: area.id,
       tableId: table.id,
+      roleId: role.id,
+      stationId: station.id,
       orderId: order.id,
       paymentId: payment.id,
       cashSessionId: cashSession.id,
@@ -252,6 +274,7 @@ describe('Tenant isolation — real SQL', () => {
     inventory = new InventoryService(db, undefined as never);
     employees = new EmployeeService(db, undefined as never);
     devices = new DeviceService(db);
+    kds = new KdsService(db);
     areas = new AreaService(db);
     tablesService = new TableService(db);
 
@@ -336,6 +359,77 @@ describe('Tenant isolation — real SQL', () => {
       ).resolves.toBe(1);
     });
 
+    it('does not write a cash movement into another tenant drawer while capturing a payment', async () => {
+      // A LIVE CROSS-TENANT WRITE, not a hardening measure.
+      //
+      // capturePayment validates that the LOCATION belongs to the tenant, then
+      // hands the client-supplied cashSessionId to createCashMovement WITHOUT a
+      // tenant. ensureCashSession's predicate is conditional, so with no tenant
+      // it matches on id alone: a caller in tenant A who knows a cashSessionId
+      // from tenant B inserts a `sale` movement into B's drawer, corrupting B's
+      // expected cash — and, if B's session is already closed, stamps
+      // reconciliationStaleAt on it.
+      //
+      // Everything else in the call is A's own, so nothing else on the path
+      // revalidates.
+      const before = await db
+        .select()
+        .from(schema.cashMovements)
+        .where(eq(schema.cashMovements.cashSessionId, b.cashSessionId));
+
+      await expect(
+        payments.capturePayment({
+          tenantId: a.tenantId,
+          locationId: a.locationId,
+          orderId: a.orderId,
+          amountMinor: 1000,
+          methodType: 'cash',
+          cashSessionId: b.cashSessionId,
+        })
+      ).rejects.toBeInstanceOf(NotFoundException);
+
+      const after = await db
+        .select()
+        .from(schema.cashMovements)
+        .where(eq(schema.cashMovements.cashSessionId, b.cashSessionId));
+
+      // The row is the witness. Rejecting is not enough on its own — the
+      // movement insert happens inside the same transaction as the payment, so
+      // the assertion has to be that nothing landed.
+      expect(after).toHaveLength(before.length);
+
+      // And B's session must not have been marked stale by A's attempt.
+      const [session] = await db
+        .select()
+        .from(schema.cashSessions)
+        .where(eq(schema.cashSessions.id, b.cashSessionId));
+      expect(session.reconciliationStaleAt).toBeNull();
+    });
+
+    it('still writes a cash movement into the caller own drawer', async () => {
+      // Non-vacuity for the test above: if capturePayment rejected every cash
+      // session, that test would pass for the wrong reason.
+      const before = await db
+        .select()
+        .from(schema.cashMovements)
+        .where(eq(schema.cashMovements.cashSessionId, a.cashSessionId));
+
+      await payments.capturePayment({
+        tenantId: a.tenantId,
+        locationId: a.locationId,
+        orderId: a.orderId,
+        amountMinor: 1000,
+        methodType: 'cash',
+        cashSessionId: a.cashSessionId,
+      });
+
+      const after = await db
+        .select()
+        .from(schema.cashMovements)
+        .where(eq(schema.cashMovements.cashSessionId, a.cashSessionId));
+      expect(after.length).toBe(before.length + 1);
+    });
+
     it('does not list another tenant cash sessions through their location id', async () => {
       const leaked = await payments.listCashSessions({
         locationId: b.locationId,
@@ -384,6 +478,133 @@ describe('Tenant isolation — real SQL', () => {
       await expect(employees.findById(b.employeeId, b.tenantId)).resolves.toMatchObject({
         id: b.employeeId,
       });
+    });
+  });
+
+  describe('kds', () => {
+    /*
+     * THE WORST DEFECT THIS AUDIT FOUND, and it is in the controller rather
+     * than in the service.
+     *
+     * `KdsController` did not read `request.tenantId` at all. It took the
+     * tenant from a CLIENT-SUPPLIED `x-tenant-id` header
+     * (`@Headers('x-tenant-id')`), and `TenancyGuard` only compares that header
+     * against the authenticated tenant WHEN IT IS PRESENT — its loop skips
+     * `undefined` selectors. Omit the header and the guard passes while every
+     * conditional `if (tenantId)` predicate in KdsService evaporates.
+     *
+     * `TenantMiddleware` does not save it: it READS the header into
+     * AsyncLocalStorage and its own comment calls itself a skeleton whose
+     * resolution "will be added in a later phase". Nothing populates it. And
+     * `apps/kds-web` never sends it — its axios client sets only
+     * `X-Client-Cookie-Capable` and `X-CSRF-Token`. So the unscoped path was
+     * the SHIPPED path, not a theoretical one.
+     *
+     * These tests are at the service layer, where the predicate lives. The
+     * controller fix is what makes the tenant arrive; the required parameter is
+     * what stops it being droppable again.
+     */
+
+    it('does not return another tenant kitchen board', async () => {
+      await expect(
+        kds.getBoard({
+          locationId: b.locationId,
+          stationId: b.stationId,
+          tenantId: a.tenantId,
+        })
+      ).rejects.toBeInstanceOf(NotFoundException);
+    });
+
+    it('returns the board to its own tenant', async () => {
+      // Non-vacuity: if getBoard rejected everything, the test above would pass
+      // for the wrong reason.
+      const board = await kds.getBoard({
+        locationId: b.locationId,
+        stationId: b.stationId,
+        tenantId: b.tenantId,
+      });
+      expect(board).toBeDefined();
+    });
+
+    it('does not return another tenant expo view through their location id', async () => {
+      const leaked = await kds.getExpo({ locationId: b.locationId, tenantId: a.tenantId });
+      expect(leaked.orders).toEqual([]);
+    });
+
+    it('does not list another tenant kitchen stations through their location id', async () => {
+      await expect(kds.listStations(b.locationId, a.tenantId)).resolves.toEqual([]);
+
+      const own = await kds.listStations(b.locationId, b.tenantId);
+      expect(own.map((s: { id: string }) => s.id)).toEqual([b.stationId]);
+    });
+
+    it('does not return another tenant station fetched by its id', async () => {
+      // Rejects rather than returning undefined: a foreign id is
+      // indistinguishable from a nonexistent one to the caller.
+      await expect(kds.findStation(b.stationId, a.tenantId)).rejects.toBeInstanceOf(
+        NotFoundException
+      );
+      await expect(kds.findStation(b.stationId, b.tenantId)).resolves.toMatchObject({
+        id: b.stationId,
+      });
+    });
+
+    it('does not let one tenant rename another tenant station', async () => {
+      // A cross-tenant WRITE. The UPDATE is keyed on the station id alone; the
+      // tenant check lives in the preceding read, which is the check-then-write
+      // shape this codebase forbids elsewhere.
+      await expect(
+        kds.updateStation(b.stationId, { name: 'Preuzeto' }, a.tenantId)
+      ).rejects.toBeInstanceOf(NotFoundException);
+
+      const untouched = await kds.findStation(b.stationId, b.tenantId);
+      expect(untouched.name).toBe('Stanica b');
+    });
+  });
+
+  describe('employee roles', () => {
+    // `employee_roles` has no tenant_id, and neither foreign key constrains the
+    // employee and the role to the same tenant. The only check is on the
+    // EMPLOYEE; the role id is taken on trust.
+
+    it('does not bind another tenant role onto an employee', async () => {
+      await expect(employees.assignRole(a.employeeId, b.roleId, a.tenantId)).rejects.toBeInstanceOf(
+        NotFoundException
+      );
+
+      const bound = await db
+        .select()
+        .from(schema.employeeRoles)
+        .where(eq(schema.employeeRoles.employeeId, a.employeeId));
+      expect(bound.map((r: { roleId: string }) => r.roleId)).not.toContain(b.roleId);
+    });
+
+    it('still binds a role the tenant owns', async () => {
+      // Non-vacuity: if assignRole rejected everything, the test above would
+      // pass for the wrong reason.
+      await employees.assignRole(a.employeeId, a.roleId, a.tenantId);
+
+      const bound = await db
+        .select()
+        .from(schema.employeeRoles)
+        .where(eq(schema.employeeRoles.employeeId, a.employeeId));
+      expect(bound.map((r: { roleId: string }) => r.roleId)).toContain(a.roleId);
+    });
+
+    it('does not disclose another tenant role through the employee roles join', async () => {
+      // The join reads `roles` without a tenant predicate, so a foreign row
+      // planted by any means at all — a direct insert, a past bug — is returned
+      // by name. Seed the pair the service refuses to create, and read it back.
+      await db
+        .insert(schema.employeeRoles)
+        .values({ employeeId: a.employeeId, roleId: b.roleId })
+        .onConflictDoNothing();
+
+      const roles = await employees.getRoles(a.employeeId, a.tenantId);
+      const names = roles.map((r: { roleName: string }) => r.roleName);
+
+      expect(names).toContain('Uloga a');
+      expect(names).not.toContain('Uloga b');
     });
   });
 

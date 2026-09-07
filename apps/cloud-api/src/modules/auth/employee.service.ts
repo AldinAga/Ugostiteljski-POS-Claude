@@ -131,6 +131,12 @@ export class EmployeeService {
 
   async assignRole(employeeId: string, roleId: string, tenantId?: string) {
     await this.ensureEmployee(employeeId, tenantId);
+    // BOTH sides have to be checked. `employee_roles` has no tenant_id, and
+    // neither of its foreign keys constrains the employee and the role to the
+    // same tenant — the database will happily accept the pair. Checking only
+    // the employee let a tenant admin bind ANOTHER tenant's role onto their own
+    // staff, which `getRoles` then disclosed by name.
+    await this.ensureRoleBelongsToTenant(roleId, tenantId);
     await this.db
       .insert(schema.employeeRoles)
       .values({
@@ -155,8 +161,30 @@ export class EmployeeService {
       );
   }
 
+  /**
+   * A role exists for this tenant, or the caller is told the role does not
+   * exist. Not "does not belong to you" — that distinction confirms the id.
+   */
+  private async ensureRoleBelongsToTenant(roleId: string, tenantId?: string) {
+    const predicates = [eq(schema.roles.id, roleId)];
+    if (tenantId) predicates.push(eq(schema.roles.tenantId, tenantId));
+    const [role] = await this.db
+      .select({ id: schema.roles.id })
+      .from(schema.roles)
+      .where(and(...predicates))
+      .limit(1);
+    if (!role) throw new NotFoundException('Role not found');
+  }
+
   async getRoles(employeeId: string, tenantId?: string) {
     await this.ensureEmployee(employeeId, tenantId);
+    const predicates = [eq(schema.employeeRoles.employeeId, employeeId)];
+    // The join reaches `roles`, which IS tenant-owned, and scoping only the
+    // outer table is the classic shape of a scoped query that leaks: any
+    // foreign pair already in employee_roles — planted by the assignRole gap
+    // above, or by a direct write — was returned here by name and isSystem
+    // flag.
+    if (tenantId) predicates.push(eq(schema.roles.tenantId, tenantId));
     const rows = await this.db
       .select({
         roleId: schema.employeeRoles.roleId,
@@ -165,7 +193,7 @@ export class EmployeeService {
       })
       .from(schema.employeeRoles)
       .innerJoin(schema.roles, eq(schema.employeeRoles.roleId, schema.roles.id))
-      .where(eq(schema.employeeRoles.employeeId, employeeId));
+      .where(and(...predicates));
     return rows;
   }
 
