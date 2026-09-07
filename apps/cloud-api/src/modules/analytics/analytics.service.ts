@@ -5,9 +5,10 @@ import {
   InternalServerErrorException,
 } from '@nestjs/common';
 import * as schema from '../../database/schema';
-import { and, asc, eq, gte, lte, sql } from 'drizzle-orm';
+import { and, asc, eq, gte, inArray, lte, sql } from 'drizzle-orm';
 import { getStationSlaThresholds } from '../kds/kds-sla.util';
 import type { AnalyticsExportReport } from './analytics.dto';
+import { lineCogsMinor, unitCostFromRecipe, type RecipeLine } from './standard-cost';
 
 export interface AnalyticsRangeFilters {
   locationId: string;
@@ -105,6 +106,47 @@ export interface SalesByItemRow {
   revenueMinor: number;
 }
 
+/**
+ * `marginByItem` requires the tenant, where the sibling reports take it as
+ * `tenantId?`. That difference is deliberate: an optional authorization
+ * parameter is what let two endpoints in this codebase ship with no tenant
+ * scoping at all — it was introduced optional so existing callers kept
+ * compiling, and the callers were then never updated. New code does not add to
+ * that surface. The existing `AnalyticsRangeFilters` is converged separately.
+ */
+export type MarginByItemFilters = AnalyticsRangeFilters & { tenantId: string };
+
+export interface MarginByItemRow {
+  productId: string | null;
+  productName: string;
+  quantitySold: number;
+  revenueMinor: number;
+  /** null when the cost is unknown — never 0 as a stand-in. */
+  cogsMinor: number | null;
+  marginMinor: number | null;
+  /** Present only when cogsMinor is null. */
+  costUnknownReason?: 'no-recipe' | 'ingredient-without-cost';
+  missingIngredients?: string[];
+}
+
+export interface MarginByItemResponse {
+  rows: MarginByItemRow[];
+  /**
+   * How much of the range the margin figures actually describe.
+   *
+   * Without this, a caller summing `marginMinor` gets a real number over an
+   * unstated subset and reads it as the margin for the period. The uncosted
+   * revenue does not appear anywhere in the sum, so nothing about the total
+   * looks wrong.
+   */
+  coverage: {
+    itemsWithKnownCost: number;
+    itemsWithUnknownCost: number;
+    revenueWithKnownCostMinor: number;
+    totalRevenueMinor: number;
+  };
+}
+
 export interface SalesByEmployeeRow {
   employeeId: string | null;
   employeeName: string | null;
@@ -122,14 +164,21 @@ const EXCLUDED_ORDER_STATUSES = ['voided', 'cancelled'] as const;
  * transakcije; čita iz drugih domena kroz projekcije"). Ovaj servis nikad ne
  * piše u te tabele, samo agregira.
  *
- * Margina (cena koštanja) je namerno IZOSTAVLJENA iz `salesByItem`: iako
- * postoji `product_ingredients` (recipe/BOM), trošak sirovine
- * (`inventory_levels.averageCostMinor`) je vezan za (warehouse, inventoryProduct)
- * par, ne za sam prodati katalog proizvod. Jedna lokacija može imati više
- * magacina, mnogi proizvodi nemaju definisan recept, a `inventory_products.productId`
- * je opciona veza. Bez pouzdanog, jednoznačnog mapiranja
- * proizvod → trošak po lokaciji, računanje margine bi predstavljalo izmišljene
- * brojeve, pa je ovde svesno izostavljeno (vidi `SalesByItemRow`, bez `marginMinor`).
+ * Margina (cena koštanja) je i dalje IZOSTAVLJENA iz `salesByItem`, ali razlog
+ * više nije da je neizračunljiva — nego da bi je taj izveštaj prikazao kao broj
+ * bez naznake koliko prometa zapravo pokriva. Original prigovor je glasio:
+ * trošak sirovine (`inventory_levels.averageCostMinor`) vezan je za par
+ * (warehouse, inventoryProduct), ne za prodati katalog proizvod, pa jednoznačno
+ * mapiranje proizvod → trošak ne postoji i brojevi bi bili izmišljeni.
+ *
+ * Taj prigovor je otklonjen prelaskom na STANDARDNI TROŠAK
+ * (`inventory_products.default_cost_minor`, planska cena po proizvodu, ne po
+ * magacinu) — vidi `standard-cost.ts`. Mapiranje sada postoji, pa margina živi
+ * u zasebnom izveštaju `marginByItem`, koji uz redove obavezno vraća i
+ * `coverage`: koliko stavki ima poznat trošak i koliki deo prometa te cifre
+ * uopšte opisuju. `SalesByItemRow` ostaje bez `marginMinor` namerno — jedan red
+ * bez tog konteksta je upravo ono što bi se pogrešno pročitalo kao margina
+ * perioda.
  */
 @Injectable()
 export class AnalyticsService {
@@ -769,6 +818,125 @@ export class AnalyticsService {
    * opseg poslovnog datuma, i (opciono) isključivanje otkazanih/poništenih
    * narudžbi iz stvarne prodaje.
    */
+  /**
+   * Margin per catalog product over the range, from standard cost.
+   *
+   * Built on `salesByItem` rather than on its own aggregate, so "what was sold"
+   * has exactly one definition — including the voided-item and voided-order
+   * exclusions, which are easy to reproduce almost-correctly.
+   *
+   * Every row is either fully costed or explicitly unknown. There is no third
+   * state and no zero-as-unknown: see standard-cost.ts for why a missing cost
+   * must not become a 100% margin.
+   */
+  async marginByItem(filters: MarginByItemFilters): Promise<MarginByItemResponse> {
+    const sold = await this.salesByItem(filters);
+
+    if (sold.length === 0) {
+      return {
+        rows: [],
+        coverage: {
+          itemsWithKnownCost: 0,
+          itemsWithUnknownCost: 0,
+          revenueWithKnownCostMinor: 0,
+          totalRevenueMinor: 0,
+        },
+      };
+    }
+
+    // orderItems.productId is nullable — a free-text line has no catalog
+    // product, so it can have no recipe. Those ids are dropped here rather than
+    // sent into an IN () list.
+    const productIds = sold.map((row) => row.productId).filter((id): id is string => id !== null);
+
+    const recipeRows = productIds.length
+      ? await this.db
+          .select({
+            productId: schema.productIngredients.productId,
+            inventoryProductId: schema.productIngredients.inventoryProductId,
+            inventoryProductName: schema.inventoryProducts.name,
+            quantityPerUnit: schema.productIngredients.quantityPerUnit,
+            standardCostMinor: schema.inventoryProducts.defaultCostMinor,
+          })
+          .from(schema.productIngredients)
+          .innerJoin(
+            schema.inventoryProducts,
+            eq(schema.productIngredients.inventoryProductId, schema.inventoryProducts.id)
+          )
+          .where(
+            and(
+              // Both sides are scoped. The join reaches a second tenant-owned
+              // table, and scoping only the one being selected FROM would let a
+              // foreign inventory product supply the cost.
+              eq(schema.productIngredients.tenantId, filters.tenantId),
+              eq(schema.inventoryProducts.tenantId, filters.tenantId),
+              // A narrowing, not a guard: the lookup below is by productId, so
+              // recipes for this tenant's other products would be fetched and
+              // then ignored. Deleting it changes no result, only the row count
+              // — do not write a correctness test against it.
+              inArray(schema.productIngredients.productId, productIds)
+            )
+          )
+      : [];
+
+    const recipesByProduct = new Map<string, RecipeLine[]>();
+    for (const row of recipeRows as any[]) {
+      const lines = recipesByProduct.get(row.productId) ?? [];
+      lines.push({
+        inventoryProductId: row.inventoryProductId,
+        inventoryProductName: row.inventoryProductName,
+        // numeric(20,6) round-trips as a string through the driver.
+        quantityPerUnit: Number(row.quantityPerUnit),
+        standardCostMinor: Number(row.standardCostMinor),
+      });
+      recipesByProduct.set(row.productId, lines);
+    }
+
+    let itemsWithKnownCost = 0;
+    let itemsWithUnknownCost = 0;
+    let revenueWithKnownCostMinor = 0;
+    let totalRevenueMinor = 0;
+
+    const rows: MarginByItemRow[] = sold.map((item) => {
+      totalRevenueMinor += item.revenueMinor;
+
+      const cost = unitCostFromRecipe(
+        item.productId ? (recipesByProduct.get(item.productId) ?? []) : []
+      );
+
+      if (cost.status === 'unknown') {
+        itemsWithUnknownCost += 1;
+        return {
+          ...item,
+          cogsMinor: null,
+          marginMinor: null,
+          costUnknownReason: cost.reason,
+          missingIngredients: cost.missingIngredients,
+        };
+      }
+
+      const cogsMinor = lineCogsMinor(cost.unitCostMinorExact, item.quantitySold);
+      itemsWithKnownCost += 1;
+      revenueWithKnownCostMinor += item.revenueMinor;
+
+      return {
+        ...item,
+        cogsMinor,
+        marginMinor: item.revenueMinor - cogsMinor,
+      };
+    });
+
+    return {
+      rows,
+      coverage: {
+        itemsWithKnownCost,
+        itemsWithUnknownCost,
+        revenueWithKnownCostMinor,
+        totalRevenueMinor,
+      },
+    };
+  }
+
   private orderPredicates(filters: AnalyticsRangeFilters, excludeVoidedOrders: boolean) {
     const predicates: any[] = [eq(schema.orders.locationId, filters.locationId)];
     if (filters.tenantId) predicates.push(eq(schema.orders.tenantId, filters.tenantId));

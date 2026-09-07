@@ -1,4 +1,4 @@
-import { Controller, Get, Query, Req, Res } from '@nestjs/common';
+import { BadRequestException, Controller, Get, Query, Req, Res } from '@nestjs/common';
 import type { Response } from 'express';
 import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { RequirePermission } from '../../common/guards/permissions.decorator';
@@ -47,11 +47,43 @@ export class AnalyticsController {
       from: filters.from ?? null,
       to: filters.to ?? null,
       rows,
-      // Nema pouzdanog 1:1 mapiranja prodati-proizvod -> trošak po lokaciji
-      // (recept je opcion, trošak je vezan za magacin), pa margina nije
-      // uključena da se ne bi prikazivali izmišljeni brojevi.
+      // Margina ostaje van ovog izveštaja namerno: red sa marginom, bez podatka
+      // koliki deo prometa uopšte ima poznat trošak, čita se kao margina
+      // perioda. Taj kontekst nosi `GET /analytics/margin-by-item`.
       marginNote:
-        'Gross margin nije uključena: cena koštanja (inventory_levels.averageCostMinor) nije pouzdano i jednoznačno povezana sa prodatim katalog proizvodom po lokaciji.',
+        'Gross margin nije uključena u ovaj izveštaj. Koristi /analytics/margin-by-item, koji uz redove vraća i `coverage` — koliko stavki ima poznat standardni trošak i koliki deo prometa te cifre pokrivaju.',
+    };
+  }
+
+  @Get('margin-by-item')
+  @RequirePermission('analytics.reports.view')
+  @ApiOperation({
+    summary:
+      'Margina po proizvodu iz standardnog troška, sa pokrivenošću (koliki deo prometa cifre opisuju)',
+  })
+  @ApiResponse({ status: 200, description: 'Redovi margine i blok `coverage`' })
+  async marginByItem(@Query() query: AnalyticsRangeDto, @Req() request: any) {
+    const filters = this.buildFilters(query, request);
+
+    // TenancyGuard already throws when the tenant is missing, so this is
+    // unreachable in the running app. It is here because `marginByItem`
+    // REQUIRES the tenant while `buildFilters` types it as optional: without
+    // the check the cast would be the only thing bridging them, and a cast is
+    // exactly the wrong thing to bridge an authorization value with.
+    if (!filters.tenantId) {
+      throw new BadRequestException('Nedostaje tenant u zahtevu.');
+    }
+
+    const report = await this.analyticsService.marginByItem({
+      ...filters,
+      tenantId: filters.tenantId,
+    });
+
+    return {
+      locationId: filters.locationId,
+      from: filters.from ?? null,
+      to: filters.to ?? null,
+      ...report,
     };
   }
 

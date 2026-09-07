@@ -188,6 +188,164 @@ describe('AnalyticsService', () => {
     });
   });
 
+  describe('marginByItem', () => {
+    /**
+     * WHAT THIS HARNESS CAN AND CANNOT PROVE, STATED UP FRONT.
+     *
+     * `makeDb` returns whatever the fixture function says for a given table and
+     * ignores the WHERE clause entirely. So these tests cover the BRANCH LOGIC
+     * — which rows come back costed, which come back unknown and why, and how
+     * coverage is accounted — and they cover it well, because that logic is
+     * pure once the rows are in hand.
+     *
+     * They cannot prove anything about the SQL. In particular they cannot prove
+     * the recipe query is tenant-scoped: delete the predicate and this harness
+     * returns the same fixtures, so such a test would pass either way. The C1
+     * plan asked for a tenant-scoping test here; it would have been vacuous, so
+     * it lives in test/postgres/margin-by-item.postgres.spec.ts instead, where
+     * a real database can refuse it, and it is mutation-checked there.
+     */
+    const SOLD = [
+      { productId: 'p-costed', productName: 'Pizza', quantitySold: 4, revenueMinor: 8000 },
+      { productId: 'p-no-recipe', productName: 'Cola', quantitySold: 10, revenueMinor: 2000 },
+      { productId: 'p-free-garnish', productName: 'Salata', quantitySold: 2, revenueMinor: 1000 },
+    ];
+
+    const RECIPES = [
+      // Pizza: 0.5 x 3000 + 2 x 250 = 2000 exactly.
+      {
+        productId: 'p-costed',
+        inventoryProductId: 'i-brasno',
+        inventoryProductName: 'Brašno',
+        quantityPerUnit: '0.500000',
+        standardCostMinor: 3000,
+      },
+      {
+        productId: 'p-costed',
+        inventoryProductId: 'i-sir',
+        inventoryProductName: 'Sir',
+        quantityPerUnit: '2.000000',
+        standardCostMinor: 250,
+      },
+      // Salata has a recipe, but one ingredient has never been costed.
+      {
+        productId: 'p-free-garnish',
+        inventoryProductId: 'i-zelena-salata',
+        inventoryProductName: 'Zelena salata',
+        quantityPerUnit: '1.000000',
+        standardCostMinor: 0,
+      },
+    ];
+
+    function makeMarginDb() {
+      return makeDb((table: any) => {
+        if (table === schema.orderItems) return SOLD;
+        if (table === schema.productIngredients) return RECIPES;
+        return [];
+      });
+    }
+
+    it('costs a product whose recipe is fully costed', async () => {
+      const service = new AnalyticsService(makeMarginDb());
+
+      const result = await service.marginByItem({ locationId: 'loc-1', tenantId: 't1' });
+      const costed = result.rows.find((r) => r.productId === 'p-costed')!;
+
+      expect(costed.cogsMinor).toBe(8000);
+      expect(costed.marginMinor).toBe(0);
+      expect(costed.costUnknownReason).toBeUndefined();
+    });
+
+    it('reports a product with no recipe as unknown, never as free', async () => {
+      const service = new AnalyticsService(makeMarginDb());
+
+      const result = await service.marginByItem({ locationId: 'loc-1', tenantId: 't1' });
+      const uncosted = result.rows.find((r) => r.productId === 'p-no-recipe')!;
+
+      // Not 0, and therefore not a 100% margin. A fabricated margin reads as
+      // excellent news, which is the worst way for a number to be wrong.
+      expect(uncosted.cogsMinor).toBeNull();
+      expect(uncosted.marginMinor).toBeNull();
+      expect(uncosted.costUnknownReason).toBe('no-recipe');
+    });
+
+    it('names the ingredient that has no cost, rather than treating it as zero', async () => {
+      const service = new AnalyticsService(makeMarginDb());
+
+      const result = await service.marginByItem({ locationId: 'loc-1', tenantId: 't1' });
+      const partial = result.rows.find((r) => r.productId === 'p-free-garnish')!;
+
+      expect(partial.cogsMinor).toBeNull();
+      expect(partial.costUnknownReason).toBe('ingredient-without-cost');
+      // The report has to say WHICH one, or nobody can act on it.
+      expect(partial.missingIngredients).toEqual(['Zelena salata']);
+    });
+
+    it('reports how much revenue the margin actually covers', async () => {
+      const service = new AnalyticsService(makeMarginDb());
+
+      const result = await service.marginByItem({ locationId: 'loc-1', tenantId: 't1' });
+
+      expect(result.coverage).toEqual({
+        itemsWithKnownCost: 1,
+        itemsWithUnknownCost: 2,
+        revenueWithKnownCostMinor: 8000,
+        totalRevenueMinor: 11000,
+      });
+      // The whole point of the coverage block: a margin total over 8000 of
+      // 11000 in revenue must not be read as a margin over the range.
+      expect(result.coverage.revenueWithKnownCostMinor).toBeLessThan(
+        result.coverage.totalRevenueMinor
+      );
+    });
+
+    it('does not attribute one product recipe to another', async () => {
+      // Non-vacuity for the grouping: with every recipe line collapsed onto
+      // every product, Cola would acquire Pizza's cost and stop being unknown.
+      const service = new AnalyticsService(makeMarginDb());
+
+      const result = await service.marginByItem({ locationId: 'loc-1', tenantId: 't1' });
+
+      expect(result.rows.filter((r) => r.cogsMinor !== null).map((r) => r.productId)).toEqual([
+        'p-costed',
+      ]);
+    });
+
+    it('treats a sold line with no product id as uncostable rather than crashing', async () => {
+      // orderItems.productId is nullable — a free-text line has no catalog
+      // product and therefore can have no recipe.
+      const db = makeDb((table: any) => {
+        if (table === schema.orderItems)
+          return [
+            { productId: null, productName: 'Ručni unos', quantitySold: 1, revenueMinor: 500 },
+          ];
+        if (table === schema.productIngredients) return RECIPES;
+        return [];
+      });
+      const service = new AnalyticsService(db);
+
+      const result = await service.marginByItem({ locationId: 'loc-1', tenantId: 't1' });
+
+      expect(result.rows).toHaveLength(1);
+      expect(result.rows[0].cogsMinor).toBeNull();
+      expect(result.rows[0].costUnknownReason).toBe('no-recipe');
+    });
+
+    it('returns an empty report rather than querying recipes for nothing', async () => {
+      const service = new AnalyticsService(makeDb(() => []));
+
+      const result = await service.marginByItem({ locationId: 'loc-1', tenantId: 't1' });
+
+      expect(result.rows).toEqual([]);
+      expect(result.coverage).toEqual({
+        itemsWithKnownCost: 0,
+        itemsWithUnknownCost: 0,
+        revenueWithKnownCostMinor: 0,
+        totalRevenueMinor: 0,
+      });
+    });
+  });
+
   describe('salesByEmployee', () => {
     it('agregira broj transakcija i naplaćen iznos po zaposlenom, samo za captured plaćanja', async () => {
       const db = makeDb((table: any) =>
