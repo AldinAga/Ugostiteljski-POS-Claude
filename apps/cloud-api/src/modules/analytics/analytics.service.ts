@@ -572,10 +572,17 @@ export class AnalyticsService {
    * zaposlenog koji je od tada deaktiviran, i taj zaposleni se i dalje
    * legitimno pojavljuje u `cashSessionVariance` redovima.
    */
-  async getFilterEmployees(tenantId?: string): Promise<EmployeeFilterOption[]> {
-    const predicates: any[] = [];
-    if (tenantId) predicates.push(eq(schema.employees.tenantId, tenantId));
-
+  /**
+   * `tenantId` is REQUIRED here, unlike its neighbours, because this one did
+   * not merely fall back to a weaker scope — it fell back to NO SCOPE.
+   *
+   * The predicate list started empty and `.where(predicates.length ? ... :
+   * undefined)` emitted `SELECT ... FROM employees` with no WHERE clause at
+   * all, returning every employee of every tenant on the installation, by name.
+   * Every other conditional predicate in this file at least retains a
+   * `locationId` narrowing; this one had nothing to fall back to.
+   */
+  async getFilterEmployees(tenantId: string): Promise<EmployeeFilterOption[]> {
     const rows = await this.db
       .select({
         id: schema.employees.id,
@@ -584,7 +591,7 @@ export class AnalyticsService {
         isActive: schema.employees.isActive,
       })
       .from(schema.employees)
-      .where(predicates.length ? and(...predicates) : undefined)
+      .where(eq(schema.employees.tenantId, tenantId))
       .orderBy(asc(schema.employees.lastName), asc(schema.employees.firstName));
 
     return rows.map((row: any) => ({

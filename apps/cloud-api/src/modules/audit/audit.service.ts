@@ -111,20 +111,49 @@ export class AuditService {
     };
   }
 
-  async findByCorrelationId(correlationId: string) {
-    return this.db
-      .select()
-      .from(schema.auditLogs)
-      .where(eq(schema.auditLogs.correlationId, correlationId))
-      .orderBy(desc(schema.auditLogs.createdAt));
-  }
-
-  async findByActor(actorType: string, actorId: string, limit = 100) {
+  /**
+   * `tenantId` is REQUIRED, and it is the fix for a cross-tenant read.
+   *
+   * This method used to filter on the correlation id alone, and the route
+   * behind it took no `@Req()`, so any authenticated caller could read any
+   * tenant's audit rows — including their `before`/`after` payloads — given a
+   * correlation id.
+   *
+   * A correlation id is not a secret and cannot be treated as one.
+   * `AuditMiddleware` takes it from the client-supplied `x-correlation-id`
+   * header (falling back to a random uuid when absent) and ECHOES IT BACK in
+   * the response header. It is chosen by the caller and handed to the caller;
+   * it identifies a trace, it does not authorize reading one.
+   */
+  async findByCorrelationId(correlationId: string, tenantId: string) {
     return this.db
       .select()
       .from(schema.auditLogs)
       .where(
-        and(eq(schema.auditLogs.actorType, actorType as any), eq(schema.auditLogs.actorId, actorId))
+        and(
+          eq(schema.auditLogs.correlationId, correlationId),
+          eq(schema.auditLogs.tenantId, tenantId)
+        )
+      )
+      .orderBy(desc(schema.auditLogs.createdAt));
+  }
+
+  /**
+   * `tenantId` is REQUIRED here too, though no route reaches this method today.
+   * That is the reason rather than an objection: an unscoped read helper is a
+   * pre-built surface for whoever wires it up next, and an actor id is not
+   * tenant-unique in any way the query can rely on.
+   */
+  async findByActor(actorType: string, actorId: string, tenantId: string, limit = 100) {
+    return this.db
+      .select()
+      .from(schema.auditLogs)
+      .where(
+        and(
+          eq(schema.auditLogs.actorType, actorType as any),
+          eq(schema.auditLogs.actorId, actorId),
+          eq(schema.auditLogs.tenantId, tenantId)
+        )
       )
       .orderBy(desc(schema.auditLogs.createdAt))
       .limit(limit);

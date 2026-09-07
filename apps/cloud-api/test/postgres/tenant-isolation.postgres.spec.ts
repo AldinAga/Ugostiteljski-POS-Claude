@@ -1,6 +1,8 @@
 import { NotFoundException } from '@nestjs/common';
 import { eq } from 'drizzle-orm';
 import * as schema from '../../src/database/schema';
+import { AnalyticsService } from '../../src/modules/analytics/analytics.service';
+import { AuditService } from '../../src/modules/audit/audit.service';
 import { EmployeeService } from '../../src/modules/auth/employee.service';
 import { DeviceService } from '../../src/modules/devices/device.service';
 import { InventoryService } from '../../src/modules/inventory/inventory.service';
@@ -48,6 +50,8 @@ describe('Tenant isolation — real SQL', () => {
   let inventory: InventoryService;
   let employees: EmployeeService;
   let devices: DeviceService;
+  let analytics: AnalyticsService;
+  let audit: AuditService;
   let kds: KdsService;
   let areas: AreaService;
   let tablesService: TableService;
@@ -274,6 +278,8 @@ describe('Tenant isolation — real SQL', () => {
     inventory = new InventoryService(db, undefined as never);
     employees = new EmployeeService(db, undefined as never);
     devices = new DeviceService(db);
+    analytics = new AnalyticsService(db);
+    audit = new AuditService(db);
     kds = new KdsService(db);
     areas = new AreaService(db);
     tablesService = new TableService(db);
@@ -559,6 +565,89 @@ describe('Tenant isolation — real SQL', () => {
 
       const untouched = await kds.findStation(b.stationId, b.tenantId);
       expect(untouched.name).toBe('Stanica b');
+    });
+  });
+
+  describe('analytics filter options', () => {
+    it('does not list every employee in the installation', async () => {
+      // This one did not degrade to a weaker scope, it degraded to NO scope:
+      // the predicate list started empty and `.where(length ? and(...) :
+      // undefined)` emitted `SELECT ... FROM employees` with no WHERE clause,
+      // returning every employee of every tenant by name.
+      const own = await analytics.getFilterEmployees(a.tenantId);
+      const ids = own.map((e: { id: string }) => e.id);
+
+      expect(ids).toContain(a.employeeId);
+      expect(ids).not.toContain(b.employeeId);
+    });
+
+    it('does not list another tenant kds stations through their location id', async () => {
+      await expect(analytics.getFilterKdsStations(b.locationId, a.tenantId)).resolves.toEqual([]);
+
+      const own = await analytics.getFilterKdsStations(b.locationId, b.tenantId);
+      expect(own.map((s: { id: string }) => s.id)).toEqual([b.stationId]);
+    });
+  });
+
+  describe('audit', () => {
+    // `GET /audit/correlation/:id` read by correlation id ALONE — no tenant
+    // predicate anywhere in the query, and no `@Req()` in the controller.
+    //
+    // The correlation id is not a secret: `AuditMiddleware` takes it from the
+    // client-supplied `x-correlation-id` header (falling back to a random uuid)
+    // and echoes it back in the RESPONSE header. So it is chosen by the caller,
+    // visible to the caller, and it gated audit rows carrying `before`/`after`
+    // payloads.
+    const SHARED_CORRELATION = 'correlation-shared-between-tenants';
+
+    it('does not return another tenant audit rows sharing a correlation id', async () => {
+      await db.insert(schema.auditLogs).values([
+        {
+          tenantId: a.tenantId,
+          actorType: 'employee',
+          action: 'test.a',
+          correlationId: SHARED_CORRELATION,
+        },
+        {
+          tenantId: b.tenantId,
+          actorType: 'employee',
+          action: 'test.b',
+          correlationId: SHARED_CORRELATION,
+        },
+      ]);
+
+      const rows = await audit.findByCorrelationId(SHARED_CORRELATION, a.tenantId);
+      const actions = rows.map((r: { action: string }) => r.action);
+
+      // Both halves matter: the caller's own row proves the query works, the
+      // absence of the other proves the predicate does.
+      expect(actions).toContain('test.a');
+      expect(actions).not.toContain('test.b');
+    });
+
+    it('does not return another tenant audit rows for the same actor id', async () => {
+      // `findByActor` has no route today, which is exactly why it is worth
+      // scoping now: an unscoped read helper is a pre-built surface for
+      // whoever wires it up next.
+      const SHARED_ACTOR = a.employeeId;
+      await db.insert(schema.auditLogs).values({
+        tenantId: b.tenantId,
+        actorType: 'employee',
+        actorId: SHARED_ACTOR,
+        action: 'actor.b',
+      });
+      await db.insert(schema.auditLogs).values({
+        tenantId: a.tenantId,
+        actorType: 'employee',
+        actorId: SHARED_ACTOR,
+        action: 'actor.a',
+      });
+
+      const rows = await audit.findByActor('employee', SHARED_ACTOR, a.tenantId);
+      const actions = rows.map((r: { action: string }) => r.action);
+
+      expect(actions).toContain('actor.a');
+      expect(actions).not.toContain('actor.b');
     });
   });
 

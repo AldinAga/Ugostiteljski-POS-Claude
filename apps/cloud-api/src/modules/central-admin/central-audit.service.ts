@@ -3,6 +3,22 @@ import * as schema from '../../database/schema';
 import { and, count, desc, eq, or, sql } from 'drizzle-orm';
 
 export interface AuditListParams {
+  /**
+   * FILTER, not authorization — and this comment is the fix.
+   *
+   * The audit that swept every optional `tenantId` in this codebase had to stop
+   * at each one and work out which it was, because the two are indistinguishable
+   * by shape. Three endpoints had already shipped with no tenant scoping at all
+   * because a parameter that looked like this one was in fact the missing kind.
+   *
+   * This route serves the `central_admin_users` principal behind
+   * `CentralAuthGuard`, which verifies a JWT signed with a SEPARATE secret
+   * (`CENTRAL_JWT_SECRET`) and requires `scope === 'central_admin'`. A tenant
+   * employee's token fails signature verification there; `request.tenantId` is
+   * never set on these routes. Absent means ALL TENANTS, by design.
+   *
+   * So this one stays optional. Do not "fix" it to required.
+   */
   tenantId?: string;
   /** Free-text search over action / actor id / tenant name / resource type. */
   q?: string;

@@ -65,18 +65,9 @@ export class AnalyticsController {
   async marginByItem(@Query() query: AnalyticsRangeDto, @Req() request: any) {
     const filters = this.buildFilters(query, request);
 
-    // TenancyGuard already throws when the tenant is missing, so this is
-    // unreachable in the running app. It is here because `marginByItem`
-    // REQUIRES the tenant while `buildFilters` types it as optional: without
-    // the check the cast would be the only thing bridging them, and a cast is
-    // exactly the wrong thing to bridge an authorization value with.
-    if (!filters.tenantId) {
-      throw new BadRequestException('Nedostaje tenant u zahtevu.');
-    }
-
     const report = await this.analyticsService.marginByItem({
       ...filters,
-      tenantId: filters.tenantId,
+      tenantId: this.tenantOf(request),
     });
 
     return {
@@ -172,7 +163,10 @@ export class AnalyticsController {
   })
   @ApiResponse({ status: 200, description: 'Lista zaposlenih' })
   async filterEmployees(@Req() request: any) {
-    return this.analyticsService.getFilterEmployees(request?.tenantId);
+    // Checked, not optional-chained. `getFilterEmployees` used to fall back to
+    // a WHERE-less query over every employee in the installation, and
+    // `request?.tenantId` is what made `undefined` expressible here.
+    return this.analyticsService.getFilterEmployees(this.tenantOf(request));
   }
 
   @Get('filters/kds-stations')
@@ -196,6 +190,21 @@ export class AnalyticsController {
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
     res.send(csv);
+  }
+
+  /**
+   * The authenticated tenant, for the methods that REQUIRE one.
+   *
+   * TenancyGuard already throws when the tenant is missing, so this is
+   * unreachable in the running app. It is here because `buildFilters` types the
+   * tenant as optional while `marginByItem` and `getFilterEmployees` require
+   * it: without the check a cast would be the only thing bridging them, and a
+   * cast is exactly the wrong thing to bridge an authorization value with.
+   */
+  private tenantOf(request: { tenantId?: string }): string {
+    const tenantId = request?.tenantId;
+    if (!tenantId) throw new BadRequestException('Nedostaje tenant u zahtevu.');
+    return tenantId;
   }
 
   private buildFilters(query: AnalyticsRangeDto, request: any) {
