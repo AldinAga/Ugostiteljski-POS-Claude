@@ -345,8 +345,8 @@ describe('Tenant isolation — real SQL', () => {
      * THE MUTATORS, AND WHY THEY ARE THE POINT OF THIS BLOCK.
      *
      * `ensureOrder`'s single conditional predicate is the tenant boundary for
-     * SEVEN mutating endpoints — addItem, sendItemsToKitchen, changeStatus,
-     * voidItem, updateItemQuantity, setTip and setPaid. Before these cases, no
+     * SIX mutating endpoints — addItem, sendItemsToKitchen, changeStatus,
+     * voidItem, updateItemQuantity and setTip. Before these cases, no
      * test in the repository could detect its removal: this tier covered
      * `findById` and `list` and stopped there, and every unit test of those
      * mutators runs against a harness whose `where` ignores its argument.

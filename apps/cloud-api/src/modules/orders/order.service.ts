@@ -977,48 +977,6 @@ export class OrderService {
     });
   }
 
-  /**
-   * Osveži paidMinor (koristi payments modul).
-   */
-  async setPaid(
-    orderId: string,
-    paidMinor: number,
-    employeeId?: string,
-    expectedRevision?: number,
-    tenantId?: string
-  ) {
-    if (!Number.isInteger(paidMinor) || paidMinor < 0) {
-      throw new BadRequestException('Iznos plaćanja mora biti nenegativan ceo broj');
-    }
-    return this.db.transaction(async (tx: any) => {
-      const order = await this.ensureOrder(orderId, tx, tenantId);
-      if (order.status === 'closed' || order.status === 'voided' || order.status === 'cancelled') {
-        throw new BadRequestException(
-          `Narudžba je ${order.status} - nije moguće evidentirati plaćanje`
-        );
-      }
-      this.assertNotStale(order, expectedRevision);
-      const now = new Date();
-      const totalPaid = order.paidMinor + paidMinor;
-      const fullyPaid = totalPaid >= order.totalMinor;
-      const set: Record<string, unknown> = { paidMinor: totalPaid, updatedAt: now };
-      if (fullyPaid && order.status !== 'closed') {
-        set.status = 'closed';
-        set.closedAt = now;
-        await this.recordStatus(tx, orderId, order.status as any, 'closed');
-        if (order.tableId) {
-          await tx
-            .update(schema.tables)
-            .set({ status: 'available', updatedAt: now })
-            .where(eq(schema.tables.id, order.tableId));
-        }
-      }
-      await tx.update(schema.orders).set(set).where(eq(schema.orders.id, orderId));
-      await this.bumpRevision(orderId, tx, expectedRevision);
-      return this.getOrderDetail(orderId, tx);
-    });
-  }
-
   // -----------------------------------------------------------------------
   // Pomoćne metode
   // -----------------------------------------------------------------------
@@ -1063,7 +1021,7 @@ export class OrderService {
    * zaposlenog jednog tenanta da po pogađanom/poznatom ID-u čita ili menja
    * narudžbu drugog tenanta preko bilo koje mutacije koja prolazi kroz
    * `ensureOrder`: addItem, sendItemsToKitchen, changeStatus, voidItem,
-   * updateItemQuantity, setTip, setPaid).
+   * updateItemQuantity, setTip).
    */
   private async ensureOrder(id: string, client: any = this.db, tenantId?: string) {
     const predicates = [eq(schema.orders.id, id)];

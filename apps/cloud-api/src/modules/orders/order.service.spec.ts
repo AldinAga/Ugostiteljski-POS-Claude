@@ -756,38 +756,6 @@ describe('OrderService', () => {
     });
   });
 
-  describe('setPaid', () => {
-    it('odbija negativan iznos placanja', async () => {
-      db = makeDb();
-      service = new OrderService(db);
-      await expect(service.setPaid('order-1', -10)).rejects.toBeInstanceOf(BadRequestException);
-    });
-
-    it('ne zatvara narudzbu dok nije u potpunosti placena', async () => {
-      const tx = makeTx();
-      tx.orderRow.totalMinor = 1000;
-      tx.orderRow.paidMinor = 0;
-      db = makeDb(tx);
-      service = new OrderService(db);
-
-      await service.setPaid('order-1', 500);
-      expect(tx.insert).not.toHaveBeenCalledWith(schema.orderStatusHistory);
-      expect(tx.update).not.toHaveBeenCalledWith(schema.tables);
-    });
-
-    it('automatski zatvara narudzbu kada je u potpunosti placena i oslobadja sto', async () => {
-      const tx = makeTx();
-      tx.orderRow.totalMinor = 1000;
-      tx.orderRow.paidMinor = 500;
-      db = makeDb(tx);
-      service = new OrderService(db);
-
-      await service.setPaid('order-1', 500);
-      expect(tx.insert).toHaveBeenCalledWith(schema.orderStatusHistory);
-      expect(tx.update).toHaveBeenCalledWith(schema.tables);
-    });
-  });
-
   describe('changeStatus edge cases', () => {
     it('odbija nepoznat status', async () => {
       db = makeDb();
