@@ -24,8 +24,21 @@ import { CsrfService, ProxyIdentityService, SessionCookieService } from '../../c
 
 @ApiTags('auth')
 @Controller('auth')
-@SkipTenancy()
 @RequireModule('identity')
+/**
+ * `@SkipTenancy()` used to sit HERE, on the class.
+ *
+ * It is correct for the three handlers that genuinely precede tenancy —
+ * register, login and logout, which run before a session exists. It was wrong
+ * as a class-wide default: every route added to this controller inherited it
+ * silently, losing `TenancyGuard`'s check that a client-supplied tenant
+ * selector agrees with the authenticated one. `me` and `issueWsTicket` never
+ * needed it (JwtAuthGuard sets `request.tenantId` for both), and a fourth route
+ * added tomorrow would have gained the exemption without anyone choosing it.
+ *
+ * Narrowed to the three that ask for it. Costs nothing, and removes a default
+ * that can only ever weaken.
+ */
 export class AuthController {
   constructor(
     private readonly employeeService: EmployeeService,
@@ -40,6 +53,7 @@ export class AuthController {
   @ApiOperation({ summary: 'Placeholder - tenant/employee onboarding not yet implemented' })
   @HttpCode(HttpStatus.CREATED)
   @SkipAuth()
+  @SkipTenancy()
   register(@Body() _data: RegisterDto) {
     return {
       message: 'Registration endpoint placeholder',
@@ -51,6 +65,7 @@ export class AuthController {
   @ApiOperation({ summary: 'Email + password login for web/admin users' })
   @HttpCode(HttpStatus.OK)
   @SkipAuth()
+  @SkipTenancy()
   @Header('Cache-Control', 'no-store')
   // Brute-force target, reachable with no prior auth (@SkipAuth) — stricter
   // than the global default: 5 attempts / 60s per tracker.
@@ -128,6 +143,7 @@ export class AuthController {
 
   @Post('logout')
   @SkipAuth()
+  @SkipTenancy()
   @HttpCode(HttpStatus.NO_CONTENT)
   async logout(
     @Req() request: Request,

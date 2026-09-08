@@ -1,4 +1,4 @@
-import { Injectable, Inject, NotFoundException } from '@nestjs/common';
+import { ConflictException, Injectable, Inject, NotFoundException } from '@nestjs/common';
 import * as schema from '../../database/schema';
 import { eq, and, desc } from 'drizzle-orm';
 
@@ -30,19 +30,17 @@ export class RoleService {
   }
 
   /**
-   * `tenantId`, kad je prosleđen, ograničava lookup na uloge TOG tenanta —
+   * `tenantId` je OBAVEZAN: ograničava lookup na uloge TOG tenanta —
    * sprečava zaposlenog jednog tenanta da po pogađanom/poznatom ID-u čita
    * (ili preko `update`/`delete`/`assignPermission`/`revokePermission` menja)
    * ulogu drugog tenanta. NotFoundException (ne ForbiddenException) na
    * cross-tenant promašaj — ne otkriva pozivaocu ni da resurs postoji.
    */
-  async findById(id: string, tenantId?: string) {
-    const predicates = [eq(schema.roles.id, id)];
-    if (tenantId) predicates.push(eq(schema.roles.tenantId, tenantId));
+  async findById(id: string, tenantId: string) {
     const [role] = await this.db
       .select()
       .from(schema.roles)
-      .where(and(...predicates))
+      .where(and(eq(schema.roles.id, id), eq(schema.roles.tenantId, tenantId)))
       .limit(1);
     if (!role) throw new NotFoundException('Role not found');
     return role;
@@ -59,28 +57,54 @@ export class RoleService {
   async update(
     id: string,
     data: Partial<{ name: string; description: string; permissions: Record<string, unknown> }>,
-    tenantId?: string
+    tenantId: string
   ) {
-    const predicates = [eq(schema.roles.id, id)];
-    if (tenantId) predicates.push(eq(schema.roles.tenantId, tenantId));
     const [role] = await this.db
       .update(schema.roles)
       .set({ ...data, updatedAt: new Date() })
-      .where(and(...predicates))
+      .where(and(eq(schema.roles.id, id), eq(schema.roles.tenantId, tenantId)))
       .returning();
     if (!role) throw new NotFoundException('Role not found');
     return role;
   }
 
-  async delete(id: string, tenantId?: string) {
-    const role = await this.findById(id, tenantId);
-    if (role.isSystem) throw new Error('Cannot delete system role');
-    const predicates = [eq(schema.roles.id, id)];
-    if (tenantId) predicates.push(eq(schema.roles.tenantId, tenantId));
-    await this.db.delete(schema.roles).where(and(...predicates));
+  /**
+   * The DELETE is the guard, not a read before it.
+   *
+   * This was a check-then-write: `findById` enforced the tenant and the
+   * `isSystem` rule, and the DELETE then ran with its own predicate that no
+   * test could reach — mutating it away changed nothing, because the read had
+   * already thrown. A predicate that cannot be reached cannot be trusted, and
+   * the house rule for anything that mutates is that the statement itself
+   * carries the condition (see `PaymentService.closeCashSession`).
+   *
+   * So the tenant and the `isSystem` rule both live in the DELETE's WHERE, and
+   * the returned row is what says whether it applied. The read only runs when
+   * nothing was deleted, and only to tell the caller WHICH reason — a role that
+   * is not theirs and a role that does not exist must stay indistinguishable.
+   */
+  async delete(id: string, tenantId: string) {
+    const [deleted] = await this.db
+      .delete(schema.roles)
+      .where(
+        and(
+          eq(schema.roles.id, id),
+          eq(schema.roles.isSystem, false),
+          eq(schema.roles.tenantId, tenantId)
+        )
+      )
+      .returning({ id: schema.roles.id });
+
+    if (deleted) return;
+
+    // Nothing matched. Distinguish "system role" from "not yours / not found",
+    // and do it with a SCOPED read so the second answer never confirms that
+    // another tenant's role exists.
+    await this.findById(id, tenantId);
+    throw new ConflictException('Cannot delete system role');
   }
 
-  async assignPermission(roleId: string, permissionKey: string, tenantId?: string) {
+  async assignPermission(roleId: string, permissionKey: string, tenantId: string) {
     await this.findById(roleId, tenantId);
     await this.db
       .insert(schema.rolePermissions)
@@ -94,7 +118,7 @@ export class RoleService {
       });
   }
 
-  async revokePermission(roleId: string, permissionKey: string, tenantId?: string) {
+  async revokePermission(roleId: string, permissionKey: string, tenantId: string) {
     await this.findById(roleId, tenantId);
     await this.db
       .delete(schema.rolePermissions)

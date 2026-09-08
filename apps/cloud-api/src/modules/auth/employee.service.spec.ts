@@ -65,7 +65,7 @@ describe('EmployeeService — tenant scoping (IDOR fix)', () => {
     it('baca NotFoundException kad zaposleni ne postoji', async () => {
       const db = makeDb(null);
       const service = new EmployeeService(db as any, passwordHasher);
-      await expect(service.findById('nema')).rejects.toBeInstanceOf(NotFoundException);
+      await expect(service.findById('nema', 't1')).rejects.toBeInstanceOf(NotFoundException);
     });
 
     it('ne vraća zaposlenog drugog tenanta (cross-tenant -> 404)', async () => {

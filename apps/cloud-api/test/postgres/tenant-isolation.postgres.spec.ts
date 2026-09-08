@@ -4,6 +4,7 @@ import * as schema from '../../src/database/schema';
 import { AnalyticsService } from '../../src/modules/analytics/analytics.service';
 import { AuditService } from '../../src/modules/audit/audit.service';
 import { EmployeeService } from '../../src/modules/auth/employee.service';
+import { RoleService } from '../../src/modules/auth/role.service';
 import { DeviceService } from '../../src/modules/devices/device.service';
 import { InventoryService } from '../../src/modules/inventory/inventory.service';
 import { NotificationsService } from '../../src/modules/notifications/notifications.service';
@@ -50,6 +51,7 @@ describe('Tenant isolation — real SQL', () => {
   let inventory: InventoryService;
   let employees: EmployeeService;
   let devices: DeviceService;
+  let roles: RoleService;
   let analytics: AnalyticsService;
   let audit: AuditService;
   let kds: KdsService;
@@ -278,6 +280,7 @@ describe('Tenant isolation — real SQL', () => {
     inventory = new InventoryService(db, undefined as never);
     employees = new EmployeeService(db, undefined as never);
     devices = new DeviceService(db);
+    roles = new RoleService(db);
     analytics = new AnalyticsService(db);
     audit = new AuditService(db);
     kds = new KdsService(db);
@@ -648,6 +651,105 @@ describe('Tenant isolation — real SQL', () => {
 
       expect(actions).toContain('actor.a');
       expect(actions).not.toContain('actor.b');
+    });
+  });
+
+  describe('roles', () => {
+    /*
+     * `RoleService` had NO real-database coverage at all before this block, and
+     * four of its five methods are privilege-granting:
+     *
+     *   - `update` writes the `permissions` jsonb that `RbacService` reads back
+     *     to decide what a user may do. Its conditional predicate was the only
+     *     thing between a tenant admin and rewriting another tenant's
+     *     permission set.
+     *   - `assignPermission` / `revokePermission` mutate `role_permissions`,
+     *     which has no tenant_id of its own — the role lookup IS the boundary.
+     *   - `delete` removes a role, cascading to its permission rows.
+     *
+     * Every one of them was covered only by the fake-db unit spec, whose
+     * `where` is `jest.fn(() => q(selectResult))` — it ignores its argument, so
+     * deleting every tenant predicate in the file leaves those assertions
+     * green.
+     */
+
+    it('does not return another tenant role fetched by its id', async () => {
+      await expect(roles.findById(b.roleId, a.tenantId)).rejects.toBeInstanceOf(NotFoundException);
+      await expect(roles.findById(b.roleId, b.tenantId)).resolves.toMatchObject({ id: b.roleId });
+    });
+
+    it('does not let one tenant rewrite another tenant permission set', async () => {
+      // The highest-consequence one: `permissions` here is the blob RbacService
+      // reads, so this is a privilege-grant primitive, not a rename.
+      await expect(
+        roles.update(
+          b.roleId,
+          { name: 'Preuzeta', permissions: { 'orders.void': true } },
+          a.tenantId
+        )
+      ).rejects.toBeInstanceOf(NotFoundException);
+
+      const untouched = await roles.findById(b.roleId, b.tenantId);
+      expect(untouched.name).toBe('Uloga b');
+      expect(untouched.permissions).toEqual({});
+    });
+
+    it('does not let one tenant delete another tenant role', async () => {
+      await expect(roles.delete(b.roleId, a.tenantId)).rejects.toBeInstanceOf(NotFoundException);
+
+      // The row is the witness — delete returns nothing either way.
+      await expect(roles.findById(b.roleId, b.tenantId)).resolves.toMatchObject({ id: b.roleId });
+    });
+
+    it('does not let one tenant grant a permission on another tenant role', async () => {
+      await expect(
+        roles.assignPermission(b.roleId, 'orders.void', a.tenantId)
+      ).rejects.toBeInstanceOf(NotFoundException);
+
+      const granted = await db
+        .select()
+        .from(schema.rolePermissions)
+        .where(eq(schema.rolePermissions.roleId, b.roleId));
+      expect(granted).toEqual([]);
+    });
+
+    it('does not let one tenant revoke a permission from another tenant role', async () => {
+      await db
+        .insert(schema.rolePermissions)
+        .values({ roleId: b.roleId, permissionKey: 'orders.send' })
+        .onConflictDoNothing();
+
+      await expect(
+        roles.revokePermission(b.roleId, 'orders.send', a.tenantId)
+      ).rejects.toBeInstanceOf(NotFoundException);
+
+      const survivor = await db
+        .select()
+        .from(schema.rolePermissions)
+        .where(eq(schema.rolePermissions.roleId, b.roleId));
+      expect(survivor.map((r: { permissionKey: string }) => r.permissionKey)).toContain(
+        'orders.send'
+      );
+    });
+
+    it('still grants and revokes on a role the tenant owns', async () => {
+      // Non-vacuity for all four mutators above: if the role lookup rejected
+      // everything, every one of them would pass for the wrong reason.
+      await roles.assignPermission(a.roleId, 'orders.send', a.tenantId);
+      let own = await db
+        .select()
+        .from(schema.rolePermissions)
+        .where(eq(schema.rolePermissions.roleId, a.roleId));
+      expect(own.map((r: { permissionKey: string }) => r.permissionKey)).toContain('orders.send');
+
+      await roles.revokePermission(a.roleId, 'orders.send', a.tenantId);
+      own = await db
+        .select()
+        .from(schema.rolePermissions)
+        .where(eq(schema.rolePermissions.roleId, a.roleId));
+      expect(own.map((r: { permissionKey: string }) => r.permissionKey)).not.toContain(
+        'orders.send'
+      );
     });
   });
 

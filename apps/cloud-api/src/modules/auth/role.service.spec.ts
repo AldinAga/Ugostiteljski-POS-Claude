@@ -15,9 +15,15 @@ function q(rows: Row[]) {
   return result;
 }
 
-function makeDb(roleRow: Row | null, opts: { updateRows?: Row[] } = {}) {
+function makeDb(roleRow: Row | null, opts: { updateRows?: Row[]; deleteRows?: Row[] } = {}) {
   const selectResult = roleRow ? [roleRow] : [];
   const updateRows = opts.updateRows ?? (roleRow ? [roleRow] : []);
+  // `delete` now RETURNS the rows it claimed — `RoleService.delete` makes the
+  // DELETE itself the guard rather than reading first, so what it returns is
+  // the whole answer. This harness cannot evaluate a WHERE clause, so the
+  // caller states what the DELETE matched; the real scoping proof lives in
+  // test/postgres/tenant-isolation.postgres.spec.ts, which can.
+  const deleteRows = opts.deleteRows ?? (roleRow && !roleRow.isSystem ? [roleRow] : []);
 
   return {
     select: jest.fn(() => ({
@@ -34,7 +40,7 @@ function makeDb(roleRow: Row | null, opts: { updateRows?: Row[] } = {}) {
       })),
     })),
     delete: jest.fn(() => ({
-      where: jest.fn().mockResolvedValue(undefined),
+      where: jest.fn(() => q(deleteRows)),
     })),
   };
 }
@@ -52,7 +58,7 @@ describe('RoleService — tenant scoping (IDOR fix)', () => {
     it('baca NotFoundException kad uloga ne postoji', async () => {
       const db = makeDb(null);
       const service = new RoleService(db as any);
-      await expect(service.findById('nema')).rejects.toBeInstanceOf(NotFoundException);
+      await expect(service.findById('nema', 't1')).rejects.toBeInstanceOf(NotFoundException);
     });
 
     it('ne vraća ulogu drugog tenanta (cross-tenant -> 404)', async () => {
@@ -86,14 +92,20 @@ describe('RoleService — tenant scoping (IDOR fix)', () => {
     });
 
     it('baca NotFoundException za cross-tenant delete', async () => {
+      // DELETE ne pogađa ništa, pa naknadno čitanje — takođe opseženo na
+      // tenanta — ne nalazi red i kaže 404. Poruka namerno ne razlikuje
+      // "nije tvoja" od "ne postoji".
       const db = makeDb(null);
       const service = new RoleService(db as any);
       await expect(service.delete('role-1', 't2')).rejects.toBeInstanceOf(NotFoundException);
     });
 
     it('odbija brisanje sistemske uloge (postojeće ponašanje)', async () => {
+      // `isSystem` je sada predikat u samom DELETE-u: ništa nije pogođeno, a
+      // naknadno čitanje red NALAZI — pa je jedini preostali razlog to što je
+      // sistemska. 409, ne 500: ranije je ovde stajao goli `Error`.
       const systemRole = { ...role, isSystem: true };
-      const db = makeDb(systemRole);
+      const db = makeDb(systemRole, { deleteRows: [] });
       const service = new RoleService(db as any);
       await expect(service.delete('role-1', 't1')).rejects.toThrow('Cannot delete system role');
     });

@@ -47,26 +47,29 @@ export class EmployeeService {
   }
 
   /**
-   * `tenantId`, kad je prosleđen, ograničava lookup na zaposlene TOG tenanta —
-   * sprečava zaposlenog jednog tenanta da po pogađanom/poznatom ID-u čita
-   * (ili preko `update`/`delete`/`assignRole`/`revokeRole`/`getRoles` menja)
+   * `tenantId` je OBAVEZAN: ograničava lookup na zaposlene TOG tenanta i time
+   * sprečava zaposlenog jednog tenanta da po pogađanom/poznatom ID-u čita (ili
+   * preko `update`/`delete`/`assignRole`/`revokeRole`/`getRoles` menja)
    * zaposlenog drugog tenanta. NotFoundException (ne ForbiddenException) na
    * cross-tenant promašaj — ne otkriva pozivaocu ni da resurs postoji.
+   *
+   * Bio je opcion, sa uslovnim predikatom. To je oblik zbog kojeg su tri
+   * endpointa isporučena bez ijednog tenant opsega: parametar se uvede kao
+   * opcion da bi se postojeći pozivaoci i dalje prevodili, pa se nikad ne
+   * dopune, i ništa ne pukne.
    */
-  async findById(id: string, tenantId?: string) {
-    const predicates = [eq(schema.employees.id, id)];
-    if (tenantId) predicates.push(eq(schema.employees.tenantId, tenantId));
+  async findById(id: string, tenantId: string) {
     const [employee] = await this.db
       .select()
       .from(schema.employees)
-      .where(and(...predicates))
+      .where(and(eq(schema.employees.id, id), eq(schema.employees.tenantId, tenantId)))
       .limit(1);
     if (!employee) throw new NotFoundException('Employee not found');
     return employee;
   }
 
   /** Interno: proverava da zaposleni pripada tenantu, bez izlaganja punog objekta. */
-  private async ensureEmployee(id: string, tenantId?: string) {
+  private async ensureEmployee(id: string, tenantId: string) {
     return this.findById(id, tenantId);
   }
 
@@ -105,31 +108,27 @@ export class EmployeeService {
       isActive: boolean;
       locationId: string;
     }>,
-    tenantId?: string
+    tenantId: string
   ) {
-    const predicates = [eq(schema.employees.id, id)];
-    if (tenantId) predicates.push(eq(schema.employees.tenantId, tenantId));
     const [employee] = await this.db
       .update(schema.employees)
       .set({ ...data, updatedAt: new Date() })
-      .where(and(...predicates))
+      .where(and(eq(schema.employees.id, id), eq(schema.employees.tenantId, tenantId)))
       .returning();
     if (!employee) throw new NotFoundException('Employee not found');
     return employee;
   }
 
-  async delete(id: string, tenantId?: string) {
-    const predicates = [eq(schema.employees.id, id)];
-    if (tenantId) predicates.push(eq(schema.employees.tenantId, tenantId));
+  async delete(id: string, tenantId: string) {
     const updated = await this.db
       .update(schema.employees)
       .set({ isActive: false, updatedAt: new Date() })
-      .where(and(...predicates))
+      .where(and(eq(schema.employees.id, id), eq(schema.employees.tenantId, tenantId)))
       .returning({ id: schema.employees.id });
     if (!updated.length) throw new NotFoundException('Employee not found');
   }
 
-  async assignRole(employeeId: string, roleId: string, tenantId?: string) {
+  async assignRole(employeeId: string, roleId: string, tenantId: string) {
     await this.ensureEmployee(employeeId, tenantId);
     // BOTH sides have to be checked. `employee_roles` has no tenant_id, and
     // neither of its foreign keys constrains the employee and the role to the
@@ -149,7 +148,7 @@ export class EmployeeService {
       });
   }
 
-  async revokeRole(employeeId: string, roleId: string, tenantId?: string) {
+  async revokeRole(employeeId: string, roleId: string, tenantId: string) {
     await this.ensureEmployee(employeeId, tenantId);
     await this.db
       .delete(schema.employeeRoles)
@@ -165,26 +164,26 @@ export class EmployeeService {
    * A role exists for this tenant, or the caller is told the role does not
    * exist. Not "does not belong to you" — that distinction confirms the id.
    */
-  private async ensureRoleBelongsToTenant(roleId: string, tenantId?: string) {
-    const predicates = [eq(schema.roles.id, roleId)];
-    if (tenantId) predicates.push(eq(schema.roles.tenantId, tenantId));
+  private async ensureRoleBelongsToTenant(roleId: string, tenantId: string) {
     const [role] = await this.db
       .select({ id: schema.roles.id })
       .from(schema.roles)
-      .where(and(...predicates))
+      .where(and(eq(schema.roles.id, roleId), eq(schema.roles.tenantId, tenantId)))
       .limit(1);
     if (!role) throw new NotFoundException('Role not found');
   }
 
-  async getRoles(employeeId: string, tenantId?: string) {
+  async getRoles(employeeId: string, tenantId: string) {
     await this.ensureEmployee(employeeId, tenantId);
-    const predicates = [eq(schema.employeeRoles.employeeId, employeeId)];
     // The join reaches `roles`, which IS tenant-owned, and scoping only the
     // outer table is the classic shape of a scoped query that leaks: any
     // foreign pair already in employee_roles — planted by the assignRole gap
     // above, or by a direct write — was returned here by name and isSystem
     // flag.
-    if (tenantId) predicates.push(eq(schema.roles.tenantId, tenantId));
+    const predicates = [
+      eq(schema.employeeRoles.employeeId, employeeId),
+      eq(schema.roles.tenantId, tenantId),
+    ];
     const rows = await this.db
       .select({
         roleId: schema.employeeRoles.roleId,
