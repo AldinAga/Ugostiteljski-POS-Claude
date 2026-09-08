@@ -165,14 +165,14 @@ describe('KdsService', () => {
     it('baca NotFoundException kada stanica ne postoji', async () => {
       db = makeDb({ selectRows: () => [] });
       service = new KdsService(db);
-      await expect(service.findStation('nema')).rejects.toBeInstanceOf(NotFoundException);
+      await expect(service.findStation('nema', 't1')).rejects.toBeInstanceOf(NotFoundException);
     });
 
     it('vraca stanicu kada postoji', async () => {
       const row = makeStationRow();
       db = makeDb({ selectRows: (table: any) => (table === schema.kitchenStations ? [row] : []) });
       service = new KdsService(db);
-      await expect(service.findStation('station-1')).resolves.toEqual(row);
+      await expect(service.findStation('station-1', 't1')).resolves.toEqual(row);
     });
   });
 
@@ -187,14 +187,14 @@ describe('KdsService', () => {
       });
       service = new KdsService(db);
 
-      const result = await service.updateStation('station-1', { name: 'Nova kuhinja' });
+      const result = await service.updateStation('station-1', { name: 'Nova kuhinja' }, 't1');
       expect(result.name).toBe('Nova kuhinja');
     });
 
     it('baca NotFoundException za nepoznatu stanicu', async () => {
       db = makeDb({ selectRows: () => [] });
       service = new KdsService(db);
-      await expect(service.updateStation('nema', { name: 'X' })).rejects.toBeInstanceOf(
+      await expect(service.updateStation('nema', { name: 'X' }, 't1')).rejects.toBeInstanceOf(
         NotFoundException
       );
     });
@@ -206,7 +206,7 @@ describe('KdsService', () => {
       db = makeDb({ selectRows: (table: any) => (table === schema.kitchenStations ? [row] : []) });
       service = new KdsService(db);
       await expect(
-        service.getBoard({ locationId: 'loc-1', stationId: 'station-1' })
+        service.getBoard({ tenantId: 't1', locationId: 'loc-1', stationId: 'station-1' })
       ).rejects.toBeInstanceOf(BadRequestException);
     });
 
@@ -366,7 +366,11 @@ describe('KdsService', () => {
       db.transaction.mockImplementation(async (cb: any) => cb(tx));
       service = new KdsService(db);
 
-      const result = await service.bumpItem('item-1', { orderId: 'order-1', toStatus: 'ready' });
+      const result = await service.bumpItem(
+        'item-1',
+        { orderId: 'order-1', toStatus: 'ready' },
+        't1'
+      );
       expect(db.transaction).toHaveBeenCalledTimes(1);
       expect(tx.update).toHaveBeenCalledWith(schema.productionTicketItems);
       expect(tx.update).toHaveBeenCalledWith(schema.orderItems);
@@ -381,7 +385,7 @@ describe('KdsService', () => {
       db.transaction.mockImplementation(async (cb: any) => cb(tx));
       service = new KdsService(db);
       await expect(
-        service.bumpItem('item-1', { orderId: 'order-1', toStatus: 'preparing' })
+        service.bumpItem('item-1', { orderId: 'order-1', toStatus: 'preparing' }, 't1')
       ).rejects.toBeInstanceOf(BadRequestException);
     });
 
@@ -391,7 +395,7 @@ describe('KdsService', () => {
       db.transaction.mockImplementation(async (cb: any) => cb(tx));
       service = new KdsService(db);
       await expect(
-        service.bumpItem('item-1', { orderId: 'order-1', toStatus: 'ready' })
+        service.bumpItem('item-1', { orderId: 'order-1', toStatus: 'ready' }, 't1')
       ).rejects.toBeInstanceOf(BadRequestException);
     });
 
@@ -401,7 +405,11 @@ describe('KdsService', () => {
       db.transaction.mockImplementation(async (cb: any) => cb(tx));
       service = new KdsService(db);
       await expect(
-        service.bumpItem('item-1', { orderId: 'order-1', toStatus: 'ready', expectedRevision: 4 })
+        service.bumpItem(
+          'item-1',
+          { orderId: 'order-1', toStatus: 'ready', expectedRevision: 4 },
+          't1'
+        )
       ).rejects.toBeInstanceOf(ConflictException);
     });
 
@@ -427,7 +435,7 @@ describe('KdsService', () => {
       db.transaction.mockImplementation(async (cb: any) => cb(tx));
       service = new KdsService(db);
       await expect(
-        service.bumpItem('item-missing', { orderId: 'order-1', toStatus: 'ready' })
+        service.bumpItem('item-missing', { orderId: 'order-1', toStatus: 'ready' }, 't1')
       ).rejects.toBeInstanceOf(NotFoundException);
     });
 
@@ -437,7 +445,11 @@ describe('KdsService', () => {
       db.transaction.mockImplementation(async (cb: any) => cb(tx));
       service = new KdsService(db);
 
-      const result = await service.bumpItem('item-1', { orderId: 'order-1', toStatus: 'ready' });
+      const result = await service.bumpItem(
+        'item-1',
+        { orderId: 'order-1', toStatus: 'ready' },
+        't1'
+      );
       expect(result).toMatchObject({ id: 'order-1' });
       expect(tx.update).not.toHaveBeenCalled();
       expect(tx.insert).not.toHaveBeenCalled();
@@ -456,7 +468,11 @@ describe('KdsService', () => {
       service = new KdsService(db);
 
       await expect(
-        service.bumpItem('item-1', { orderId: 'order-1', toStatus: 'ready', expectedRevision: 1 })
+        service.bumpItem(
+          'item-1',
+          { orderId: 'order-1', toStatus: 'ready', expectedRevision: 1 },
+          't1'
+        )
       ).rejects.toBeInstanceOf(ConflictException);
     });
   });
@@ -714,15 +730,12 @@ describe('KdsService', () => {
       expect(notifications.raiseEvent.mock.calls[0][0].dedupKey).toBe('kds.ticket_critical:item-1');
     });
 
-    it('getBoard does not call raiseEvent when tenantId is omitted (cannot raise a tenant-scoped alert without one)', async () => {
-      const notifications = { raiseEvent: jest.fn().mockResolvedValue({}) };
-      const station = makeStationRow({ settings: {} });
-      db = makeSlaBoardDb(station, 20);
-      service = new KdsService(db, undefined, notifications as any);
-
-      await service.getBoard({ locationId: 'loc-1', stationId: 'station-1' });
-      expect(notifications.raiseEvent).not.toHaveBeenCalled();
-    });
+    // OBRISAN: 'getBoard does not call raiseEvent when tenantId is omitted'.
+    //
+    // Premisa mu je bila da se `getBoard` MOŽE pozvati bez tenanta. Sada ne
+    // može — parametar je obavezan, pa je izostavljanje greška pri prevođenju.
+    // Test koji opisuje stanje koje se više ne može napraviti ne opisuje ništa,
+    // a prilagoditi ga značilo bi izmisliti mu novu svrhu.
 
     it('bumpItem to "ready" raises a recovered:true kds.ticket_critical event (same dedupKey) when the item was critical the instant before the bump', async () => {
       const notifications = { raiseEvent: jest.fn().mockResolvedValue({}) };
@@ -773,7 +786,7 @@ describe('KdsService', () => {
       db.transaction.mockImplementation(async (cb: any) => cb(tx));
       service = new KdsService(db, undefined, notifications as any);
 
-      await service.bumpItem('item-1', { orderId: 'order-1', toStatus: 'ready' });
+      await service.bumpItem('item-1', { orderId: 'order-1', toStatus: 'ready' }, 't1');
 
       // Wait a tick — the recovered raise is fire-and-forget after the transaction commits.
       await new Promise((resolve) => setImmediate(resolve));
@@ -837,7 +850,7 @@ describe('KdsService', () => {
       db.transaction.mockImplementation(async (cb: any) => cb(tx));
       service = new KdsService(db, undefined, notifications as any);
 
-      await service.bumpItem('item-1', { orderId: 'order-1', toStatus: 'ready' });
+      await service.bumpItem('item-1', { orderId: 'order-1', toStatus: 'ready' }, 't1');
       await new Promise((resolve) => setImmediate(resolve));
 
       expect(notifications.raiseEvent).not.toHaveBeenCalled();
@@ -1013,7 +1026,7 @@ describe('KdsService', () => {
       service = new KdsService(db);
       const emitSpy = jest.spyOn((service as any).events, 'emitOrderReady');
 
-      await service.bumpItem('item-1', { orderId: 'order-1', toStatus: 'ready' });
+      await service.bumpItem('item-1', { orderId: 'order-1', toStatus: 'ready' }, 't1');
       // Fire-and-forget: notifyOrderReady runs after the returned promise resolves synchronously in-line here.
       await Promise.resolve();
 
@@ -1030,7 +1043,7 @@ describe('KdsService', () => {
       service = new KdsService(db);
       const emitSpy = jest.spyOn((service as any).events, 'emitOrderReady');
 
-      await service.bumpItem('item-1', { orderId: 'order-1', toStatus: 'ready' });
+      await service.bumpItem('item-1', { orderId: 'order-1', toStatus: 'ready' }, 't1');
       await Promise.resolve();
 
       expect(emitSpy).not.toHaveBeenCalled();
@@ -1101,11 +1114,15 @@ describe('KdsService', () => {
       db.transaction.mockImplementation(async (cb: any) => cb(tx));
       service = new KdsService(db);
 
-      const result = await service.recallItem('item-1', {
-        orderId: 'order-1',
-        reason: 'pogrešan bump',
-        employeeId: 'emp-1',
-      });
+      const result = await service.recallItem(
+        'item-1',
+        {
+          orderId: 'order-1',
+          reason: 'pogrešan bump',
+          employeeId: 'emp-1',
+        },
+        't1'
+      );
 
       expect(db.transaction).toHaveBeenCalledTimes(1);
       const itemSet = tx.lastSet.get(schema.productionTicketItems);
@@ -1132,9 +1149,9 @@ describe('KdsService', () => {
       db = makeDb();
       db.transaction.mockImplementation(async (cb: any) => cb(tx));
       service = new KdsService(db);
-      await expect(service.recallItem('item-1', { orderId: 'order-1' })).rejects.toBeInstanceOf(
-        BadRequestException
-      );
+      await expect(
+        service.recallItem('item-1', { orderId: 'order-1' }, 't1')
+      ).rejects.toBeInstanceOf(BadRequestException);
       expect(tx.update).not.toHaveBeenCalled();
     });
 
@@ -1143,9 +1160,9 @@ describe('KdsService', () => {
       db = makeDb();
       db.transaction.mockImplementation(async (cb: any) => cb(tx));
       service = new KdsService(db);
-      await expect(service.recallItem('item-1', { orderId: 'order-1' })).rejects.toBeInstanceOf(
-        BadRequestException
-      );
+      await expect(
+        service.recallItem('item-1', { orderId: 'order-1' }, 't1')
+      ).rejects.toBeInstanceOf(BadRequestException);
     });
 
     it('ne dozvoljava recall narudžbe drugog tenanta (tenant scoping)', async () => {
@@ -1170,7 +1187,7 @@ describe('KdsService', () => {
       db.transaction.mockImplementation(async (cb: any) => cb(tx));
       service = new KdsService(db);
       await expect(
-        service.recallItem('item-missing', { orderId: 'order-1' })
+        service.recallItem('item-missing', { orderId: 'order-1' }, 't1')
       ).rejects.toBeInstanceOf(NotFoundException);
     });
 
@@ -1187,7 +1204,7 @@ describe('KdsService', () => {
       db = makeDb();
       db.transaction.mockImplementation(async (cb: any) => cb(tx));
       service = new KdsService(db);
-      await service.recallItem('item-1', { orderId: 'order-1' });
+      await service.recallItem('item-1', { orderId: 'order-1' }, 't1');
 
       const ticketSetAfterRecall = tx.lastSet.get(schema.productionTickets);
       expect(ticketSetAfterRecall.status).toBe('preparing');
@@ -1215,7 +1232,11 @@ describe('KdsService', () => {
       const rows = [makeItemRow()];
       makeListDb(rows);
 
-      const result = await service.listItems({ locationId: 'loc-1', kitchenStation: 'Kitchen' });
+      const result = await service.listItems({
+        tenantId: 't1',
+        locationId: 'loc-1',
+        kitchenStation: 'Kitchen',
+      });
       expect(result).toEqual(rows);
 
       const from = db.select.mock.results[0].value.from;
@@ -1242,19 +1263,19 @@ describe('KdsService', () => {
     it('klemuje limit na [1, 1000] i offset na >= 0', async () => {
       makeListDb([makeItemRow()]);
 
-      await service.listItems({ locationId: 'loc-1', limit: 9999, offset: -5 });
+      await service.listItems({ tenantId: 't1', locationId: 'loc-1', limit: 9999, offset: -5 });
       let chain = lastChain();
       expect(chain.limit).toHaveBeenLastCalledWith(1000);
       expect(chain.offset).toHaveBeenLastCalledWith(0);
 
-      await service.listItems({ locationId: 'loc-1', limit: 0 });
+      await service.listItems({ tenantId: 't1', locationId: 'loc-1', limit: 0 });
       chain = lastChain();
       expect(chain.limit).toHaveBeenLastCalledWith(1);
     });
 
     it('koristi podrazumevani limit 200 kada limit nije prosleđen', async () => {
       makeListDb([makeItemRow()]);
-      await service.listItems({ locationId: 'loc-1' });
+      await service.listItems({ tenantId: 't1', locationId: 'loc-1' });
       expect(lastChain().limit).toHaveBeenCalledWith(200);
     });
   });

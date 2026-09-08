@@ -130,9 +130,11 @@ export class KdsService {
   // ---------------------------------------------------------------------------
 
   /** Lista stanica za lokaciju, sortirano po displayOrder. */
-  async listStations(locationId: string, tenantId?: string, includeInactive = false) {
-    const predicates = [eq(schema.kitchenStations.locationId, locationId)];
-    if (tenantId) predicates.push(eq(schema.kitchenStations.tenantId, tenantId));
+  async listStations(locationId: string, tenantId: string, includeInactive = false) {
+    const predicates = [
+      eq(schema.kitchenStations.locationId, locationId),
+      eq(schema.kitchenStations.tenantId, tenantId),
+    ];
     if (!includeInactive) predicates.push(eq(schema.kitchenStations.isActive, true));
 
     return this.db
@@ -143,9 +145,11 @@ export class KdsService {
   }
 
   /** Pronađi stanicu po ID-ju (opciono scoped na tenanta). */
-  async findStation(id: string, tenantId?: string) {
-    const predicates = [eq(schema.kitchenStations.id, id)];
-    if (tenantId) predicates.push(eq(schema.kitchenStations.tenantId, tenantId));
+  async findStation(id: string, tenantId: string) {
+    const predicates = [
+      eq(schema.kitchenStations.id, id),
+      eq(schema.kitchenStations.tenantId, tenantId),
+    ];
     const [station] = await this.db
       .select()
       .from(schema.kitchenStations)
@@ -204,8 +208,13 @@ export class KdsService {
       settings?: Record<string, unknown>;
       isActive?: boolean;
     },
-    tenantId?: string
+    tenantId: string
   ) {
+    // The read stays — it produces the 404 for a station that is not this
+    // tenant's. But the UPDATE below carries the tenant as well, because a
+    // read-then-write leaves the mutating statement itself unguarded, and
+    // this codebase's rule for anything that mutates is that the statement
+    // carries the condition (see PaymentService.closeCashSession).
     await this.findStation(id, tenantId);
     const set: Record<string, unknown> = {
       ...(data.name !== undefined ? { name: data.name } : {}),
@@ -218,7 +227,7 @@ export class KdsService {
     const [updated] = await this.db
       .update(schema.kitchenStations)
       .set(set)
-      .where(eq(schema.kitchenStations.id, id))
+      .where(and(eq(schema.kitchenStations.id, id), eq(schema.kitchenStations.tenantId, tenantId)))
       .returning();
     return updated;
   }
@@ -239,7 +248,7 @@ export class KdsService {
   async getBoard(params: {
     locationId: string;
     stationId: string;
-    tenantId?: string;
+    tenantId: string;
     businessDate?: string;
   }) {
     const station = await this.findStation(params.stationId, params.tenantId);
@@ -262,8 +271,7 @@ export class KdsService {
       eq(schema.productionTickets.stationId, station.id),
       inArray(schema.productionTickets.status as any, BOARD_TICKET_STATUSES),
     ];
-    if (params.tenantId)
-      ticketPredicates.push(eq(schema.productionTickets.tenantId, params.tenantId));
+    ticketPredicates.push(eq(schema.productionTickets.tenantId, params.tenantId));
 
     const tickets = await this.db
       .select()
@@ -505,7 +513,7 @@ export class KdsService {
    */
   async getExpo(params: {
     locationId: string;
-    tenantId?: string;
+    tenantId: string;
     businessDate?: string;
     orderId?: string;
   }) {
@@ -513,7 +521,7 @@ export class KdsService {
       eq(schema.orders.locationId, params.locationId),
       inArray(schema.orders.status as any, BOARD_ORDER_STATUSES),
     ];
-    if (params.tenantId) orderPredicates.push(eq(schema.orders.tenantId, params.tenantId));
+    orderPredicates.push(eq(schema.orders.tenantId, params.tenantId));
     if (params.businessDate)
       orderPredicates.push(eq(schema.orders.businessDate, params.businessDate));
     if (params.orderId) orderPredicates.push(eq(schema.orders.id, params.orderId));
@@ -649,7 +657,7 @@ export class KdsService {
       employeeId?: string;
       expectedRevision?: number;
     },
-    tenantId?: string
+    tenantId: string
   ) {
     const toStatus = data.toStatus;
     // Populated inside the transaction only when a real transition happens,
@@ -674,7 +682,10 @@ export class KdsService {
 
     const result = await this.db.transaction(async (tx: any) => {
       const order = await this.ensureOrder(data.orderId, tx);
-      if (tenantId && order.tenantId !== tenantId) {
+      // No `tenantId &&` guard: the parameter is required now, so the
+      // comparison always runs. While it was optional this check simply
+      // did not happen for a caller that omitted the tenant.
+      if (order.tenantId !== tenantId) {
         throw new NotFoundException('Narudžba nije pronađena');
       }
       if (['closed', 'voided', 'cancelled'].includes(order.status as string)) {
@@ -890,13 +901,16 @@ export class KdsService {
   async recallItem(
     itemId: string,
     data: { orderId: string; employeeId?: string; expectedRevision?: number; reason?: string },
-    tenantId?: string
+    tenantId: string
   ) {
     let changed: { tenantId: string; locationId: string; stationId: string } | null = null;
 
     const result = await this.db.transaction(async (tx: any) => {
       const order = await this.ensureOrder(data.orderId, tx);
-      if (tenantId && order.tenantId !== tenantId) {
+      // No `tenantId &&` guard: the parameter is required now, so the
+      // comparison always runs. While it was optional this check simply
+      // did not happen for a caller that omitted the tenant.
+      if (order.tenantId !== tenantId) {
         throw new NotFoundException('Narudžba nije pronađena');
       }
       if (['closed', 'voided', 'cancelled'].includes(order.status as string)) {
@@ -1269,12 +1283,12 @@ export class KdsService {
     status?: string;
     kitchenStation?: string;
     orderId?: string;
-    tenantId?: string;
+    tenantId: string;
     limit?: number;
     offset?: number;
   }) {
     const predicates = [eq(schema.orders.locationId, filters.locationId)];
-    if (filters.tenantId) predicates.push(eq(schema.orders.tenantId, filters.tenantId));
+    predicates.push(eq(schema.orders.tenantId, filters.tenantId));
     if (filters.status) predicates.push(eq(schema.orderItems.status as any, filters.status));
     if (filters.kitchenStation)
       predicates.push(eq(schema.orderItems.kitchenStation as any, filters.kitchenStation));
