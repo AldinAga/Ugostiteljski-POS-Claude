@@ -75,7 +75,7 @@ export class SyncDeviceAuthGuard implements CanActivate {
       throw new UnauthorizedException('Missing device credential');
     }
 
-    const device = await this.deviceService.findById(deviceId);
+    const device = await this.deviceService.findByIdForCredentialAuth(deviceId);
 
     // One uniform failure message for unknown / revoked / wrong-credential so the
     // endpoint is not a device-id enumeration oracle. The credential itself (and

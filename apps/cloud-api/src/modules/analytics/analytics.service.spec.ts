@@ -91,7 +91,7 @@ describe('AnalyticsService', () => {
       });
       const service = new AnalyticsService(db);
 
-      const rows = await service.dailySales({ locationId: 'loc-1' });
+      const rows = await service.dailySales({ locationId: 'loc-1', tenantId: 't1' });
 
       expect(rows).toEqual([
         {
@@ -117,7 +117,12 @@ describe('AnalyticsService', () => {
       const db = makeDb(() => []);
       const service = new AnalyticsService(db);
 
-      await service.dailySales({ locationId: 'loc-1', from: '2026-08-01', to: '2026-08-31' });
+      await service.dailySales({
+        locationId: 'loc-1',
+        tenantId: 't1',
+        from: '2026-08-01',
+        to: '2026-08-31',
+      });
 
       expect(gte).toHaveBeenCalledWith(schema.orders.businessDate, '2026-08-01');
       expect(lte).toHaveBeenCalledWith(schema.orders.businessDate, '2026-08-31');
@@ -127,7 +132,7 @@ describe('AnalyticsService', () => {
       const db = makeDb(() => []);
       const service = new AnalyticsService(db);
 
-      await service.dailySales({ locationId: 'loc-1' });
+      await service.dailySales({ locationId: 'loc-1', tenantId: 't1' });
 
       expect(gte).not.toHaveBeenCalled();
       expect(lte).not.toHaveBeenCalled();
@@ -137,7 +142,7 @@ describe('AnalyticsService', () => {
       const db = makeDb(() => []);
       const service = new AnalyticsService(db);
 
-      await service.dailySales({ locationId: 'loc-1' });
+      await service.dailySales({ locationId: 'loc-1', tenantId: 't1' });
 
       // Servis gradi `sql\`${orders.status} <> ${status}\`` po isključenom statusu;
       // šablon ima dve interpolacije (kolona, pa vrednost status-a), pa je
@@ -170,7 +175,7 @@ describe('AnalyticsService', () => {
       );
       const service = new AnalyticsService(db);
 
-      const rows = await service.salesByItem({ locationId: 'loc-1' });
+      const rows = await service.salesByItem({ locationId: 'loc-1', tenantId: 't1' });
 
       // Sortirano po prometu opadajuće.
       expect(rows).toEqual([
@@ -370,7 +375,7 @@ describe('AnalyticsService', () => {
       );
       const service = new AnalyticsService(db);
 
-      const rows = await service.salesByEmployee({ locationId: 'loc-1' });
+      const rows = await service.salesByEmployee({ locationId: 'loc-1', tenantId: 't1' });
 
       expect(rows).toEqual([
         { employeeId: 'e2', employeeName: null, transactionCount: 10, totalCapturedMinor: 20000 },
@@ -404,7 +409,10 @@ describe('AnalyticsService', () => {
       );
       const service = new AnalyticsService(db);
 
-      const { filename, csv } = await service.toCsv('daily', { locationId: 'loc-1' });
+      const { filename, csv } = await service.toCsv('daily', {
+        locationId: 'loc-1',
+        tenantId: 't1',
+      });
 
       expect(filename).toBe('sales-daily-loc-1.csv');
       const lines = csv.trim().split('\r\n');
@@ -429,7 +437,7 @@ describe('AnalyticsService', () => {
       );
       const service = new AnalyticsService(db);
 
-      const { csv } = await service.toCsv('by-item', { locationId: 'loc-1' });
+      const { csv } = await service.toCsv('by-item', { locationId: 'loc-1', tenantId: 't1' });
       const lines = csv.trim().split('\r\n');
       expect(lines[1]).toBe('p1,"Pizza, ""Special""",2,1000');
     });
@@ -444,7 +452,7 @@ describe('AnalyticsService', () => {
         );
         const service = new AnalyticsService(db);
 
-        const { csv } = await service.toCsv('by-item', { locationId: 'loc-1' });
+        const { csv } = await service.toCsv('by-item', { locationId: 'loc-1', tenantId: 't1' });
         const lines = csv.trim().split('\r\n');
         // productName (string) je tab-prefiksovan; revenueMinor=-100 (broj) OSTAJE '-100', ne '\t-100'.
         expect(lines[1]).toBe(`p1,\t${triggerString},1,-100`);
@@ -485,6 +493,7 @@ describe('AnalyticsService — cash/KDS analitika', () => {
 
       const rows = await service.cashSessionVariance({
         locationId: 'loc-1',
+        tenantId: 't1',
         from: '2026-01-01',
         to: '2026-01-31',
       });
@@ -517,7 +526,12 @@ describe('AnalyticsService — cash/KDS analitika', () => {
       const service = new AnalyticsService(db);
 
       await expect(
-        service.cashSessionVariance({ locationId: 'loc-1', from: '2026-01-01', to: '2026-01-31' })
+        service.cashSessionVariance({
+          locationId: 'loc-1',
+          tenantId: 't1',
+          from: '2026-01-01',
+          to: '2026-01-31',
+        })
       ).rejects.toThrow(/vremensku zonu/);
     });
 
@@ -528,7 +542,12 @@ describe('AnalyticsService — cash/KDS analitika', () => {
       const service = new AnalyticsService(db);
 
       await expect(
-        service.cashSessionVariance({ locationId: 'loc-1', from: '2026-01-01', to: '2026-01-31' })
+        service.cashSessionVariance({
+          locationId: 'loc-1',
+          tenantId: 't1',
+          from: '2026-01-01',
+          to: '2026-01-31',
+        })
       ).rejects.toThrow('connection refused');
     });
 
@@ -538,6 +557,7 @@ describe('AnalyticsService — cash/KDS analitika', () => {
 
       await service.cashSessionVariance({
         locationId: 'loc-1',
+        tenantId: 't1',
         from: '2026-01-01',
         to: '2026-01-31',
         employeeId: 'e-1',
@@ -564,6 +584,7 @@ describe('AnalyticsService — cash/KDS analitika', () => {
 
       const rows = await service.cashVarianceTrend({
         locationId: 'loc-1',
+        tenantId: 't1',
         from: '2026-01-01',
         to: '2026-01-31',
       });
@@ -595,6 +616,7 @@ describe('AnalyticsService — cash/KDS analitika', () => {
 
       const rows = await service.kdsTicketPerformance({
         locationId: 'loc-1',
+        tenantId: 't1',
         from: '2026-01-01',
         to: '2026-01-31',
       });
@@ -619,6 +641,7 @@ describe('AnalyticsService — cash/KDS analitika', () => {
 
       const rows = await service.kdsSlaBreachRate({
         locationId: 'loc-1',
+        tenantId: 't1',
         from: '2026-01-01',
         to: '2026-01-31',
         stationId: 'st-empty',
@@ -644,6 +667,7 @@ describe('AnalyticsService — cash/KDS analitika', () => {
 
       const rows = await service.kdsSlaBreachRate({
         locationId: 'loc-1',
+        tenantId: 't1',
         from: '2026-01-01',
         to: '2026-01-31',
       });
@@ -666,7 +690,12 @@ describe('AnalyticsService — cash/KDS analitika', () => {
       const db = makeExecDb([], stationRows);
       const service = new AnalyticsService(db);
 
-      await service.kdsSlaBreachRate({ locationId: 'loc-1', from: '2026-01-01', to: '2026-01-31' });
+      await service.kdsSlaBreachRate({
+        locationId: 'loc-1',
+        tenantId: 't1',
+        from: '2026-01-01',
+        to: '2026-01-31',
+      });
 
       const queryArg = (db.execute as jest.Mock).mock.calls[0][0];
       // 900 = DEFAULT_SLA_CRITICAL_SECONDS (fallback jer -5 nije > 0)
@@ -721,6 +750,7 @@ describe('AnalyticsService.cashSessionVariance — reconciliation staleness', ()
 
     const [row] = await service.cashSessionVariance({
       locationId: 'loc-1',
+      tenantId: 't1',
       from: '2026-01-01',
       to: '2026-01-31',
     });
@@ -739,6 +769,7 @@ describe('AnalyticsService.cashSessionVariance — reconciliation staleness', ()
 
     const [row] = await service.cashSessionVariance({
       locationId: 'loc-1',
+      tenantId: 't1',
       from: '2026-01-01',
       to: '2026-01-31',
     });

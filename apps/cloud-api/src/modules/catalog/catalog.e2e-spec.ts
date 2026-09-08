@@ -417,6 +417,25 @@ describe('Catalog — e2e (pravi app + in-memory baza)', () => {
 
     app = moduleRef.createNestApplication();
     // Identična konfiguracija kao u main.ts.
+    // STANDING IN FOR JwtAuthGuard.
+    //
+    // This harness registers no guards, so nothing sets `request.tenantId`.
+    // That did not matter while CatalogService's tenant predicates were
+    // CONDITIONAL — worse, `getProductByTenant` and `ensureProduct` INVERTED
+    // them (`tenantId ? and(id, tenant) : eq(id)`), so an absent tenant meant a
+    // global lookup by id and several cases here were exercising exactly that
+    // branch. The predicates are now unconditional, so the harness has to
+    // establish a tenant the way the real guard chain does.
+    //
+    // Deriving it from the header is a TEST convenience. In production
+    // JwtAuthGuard sets this from the verified session and TenancyGuard throws
+    // when it is absent; the header is never consulted.
+    app.use((req: any, _res: any, next: any) => {
+      const header = req.headers['x-tenant-id'];
+      const resolved = Array.isArray(header) ? header[0] : header;
+      req.tenantId = resolved || TENANT;
+      next();
+    });
     app.setGlobalPrefix('api/v1');
     app.useGlobalPipes(
       new ValidationPipe({

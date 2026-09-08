@@ -65,10 +65,7 @@ export class AnalyticsController {
   async marginByItem(@Query() query: AnalyticsRangeDto, @Req() request: any) {
     const filters = this.buildFilters(query, request);
 
-    const report = await this.analyticsService.marginByItem({
-      ...filters,
-      tenantId: this.tenantOf(request),
-    });
+    const report = await this.analyticsService.marginByItem(filters);
 
     return {
       locationId: filters.locationId,
@@ -100,7 +97,7 @@ export class AnalyticsController {
   async cashSessions(@Query() query: CashAnalyticsRangeDto, @Req() request: any) {
     const filters = {
       locationId: query.locationId,
-      tenantId: request?.tenantId,
+      tenantId: this.tenantOf(request),
       from: query.from,
       to: query.to,
       employeeId: query.employeeId,
@@ -116,7 +113,7 @@ export class AnalyticsController {
   async cashTrend(@Query() query: CashAnalyticsRangeDto, @Req() request: any) {
     const filters = {
       locationId: query.locationId,
-      tenantId: request?.tenantId,
+      tenantId: this.tenantOf(request),
       from: query.from,
       to: query.to,
     };
@@ -131,7 +128,7 @@ export class AnalyticsController {
   async kdsPerformance(@Query() query: KdsAnalyticsRangeDto, @Req() request: any) {
     const filters = {
       locationId: query.locationId,
-      tenantId: request?.tenantId,
+      tenantId: this.tenantOf(request),
       from: query.from,
       to: query.to,
       stationId: query.stationId,
@@ -147,7 +144,7 @@ export class AnalyticsController {
   async kdsSlaBreach(@Query() query: KdsAnalyticsRangeDto, @Req() request: any) {
     const filters = {
       locationId: query.locationId,
-      tenantId: request?.tenantId,
+      tenantId: this.tenantOf(request),
       from: query.from,
       to: query.to,
       stationId: query.stationId,
@@ -174,7 +171,7 @@ export class AnalyticsController {
   @ApiOperation({ summary: 'Lista KDS stanica lokacije za analytics filter' })
   @ApiResponse({ status: 200, description: 'Lista stanica' })
   async filterKdsStations(@Query() query: AnalyticsKdsStationOptionsDto, @Req() request: any) {
-    return this.analyticsService.getFilterKdsStations(query.locationId, request?.tenantId);
+    return this.analyticsService.getFilterKdsStations(query.locationId, this.tenantOf(request));
   }
 
   @Get('export/csv')
@@ -210,7 +207,7 @@ export class AnalyticsController {
   private buildFilters(query: AnalyticsRangeDto, request: any) {
     return {
       locationId: query.locationId,
-      tenantId: request?.tenantId,
+      tenantId: this.tenantOf(request),
       from: query.from,
       to: query.to,
     };
@@ -226,7 +223,7 @@ export class AnalyticsController {
   private buildExportFilters(query: AnalyticsExportDto, request: any) {
     return {
       locationId: query.locationId,
-      tenantId: request?.tenantId,
+      tenantId: this.tenantOf(request),
       from: query.from,
       to: query.to,
       employeeId: query.employeeId,

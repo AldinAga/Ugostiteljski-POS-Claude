@@ -61,7 +61,7 @@ describe('CatalogService', () => {
 
     it('baca NotFoundException kad proizvod ne postoji', async () => {
       db.query.products.findFirst.mockResolvedValue(undefined);
-      await expect(service.addVariant('nema', { name: 'X' })).rejects.toBeInstanceOf(
+      await expect(service.addVariant('nema', { name: 'X' }, 't1')).rejects.toBeInstanceOf(
         NotFoundException
       );
     });
@@ -107,7 +107,7 @@ describe('CatalogService', () => {
       tx.insert.mockReturnValueOnce(makeInsertReturning([variant]));
       db.transaction.mockImplementation(async (cb: any) => cb(tx));
 
-      await service.addVariant('prod-1', { name: 'Mala' });
+      await service.addVariant('prod-1', { name: 'Mala' }, 't1');
 
       expect(db.transaction).toHaveBeenCalledTimes(1);
       // The default-check read and the variant insert must both run against
@@ -132,7 +132,7 @@ describe('CatalogService', () => {
       tx.insert.mockReturnValueOnce(makeInsertReturning([variant]));
       db.transaction.mockImplementation(async (cb: any) => cb(tx));
 
-      const result = await service.addVariant('prod-1', { name: 'Mala' });
+      const result = await service.addVariant('prod-1', { name: 'Mala' }, 't1');
       expect(result.name).toBe('Mala');
       expect(result.priceDeltaMinor).toBe(0);
       expect(result.isDefault).toBe(false);
@@ -152,7 +152,7 @@ describe('CatalogService', () => {
       tx.insert.mockReturnValueOnce(makeInsertReturning([promoted]));
       db.transaction.mockImplementation(async (cb: any) => cb(tx));
 
-      const result = await service.addVariant('prod-1', { name: 'Mala' });
+      const result = await service.addVariant('prod-1', { name: 'Mala' }, 't1');
       expect(result.isDefault).toBe(true);
     });
 
@@ -173,7 +173,7 @@ describe('CatalogService', () => {
       tx.insert.mockReturnValueOnce(makeInsertReturning([variant]));
       db.transaction.mockImplementation(async (cb: any) => cb(tx));
 
-      const result = await service.addVariant('prod-1', { name: 'Velika', isDefault: true });
+      const result = await service.addVariant('prod-1', { name: 'Velika', isDefault: true }, 't1');
       expect(tx.update).toHaveBeenCalledWith(schema.productVariants);
       expect(result.isDefault).toBe(true);
     });
@@ -200,8 +200,8 @@ describe('CatalogService', () => {
         return result;
       });
 
-      const first = await service.addVariant('prod-1', { name: 'Prva' });
-      const second = await service.addVariant('prod-1', { name: 'Druga' });
+      const first = await service.addVariant('prod-1', { name: 'Prva' }, 't1');
+      const second = await service.addVariant('prod-1', { name: 'Druga' }, 't1');
 
       expect(first.isDefault).toBe(true);
       expect(second.isDefault).toBe(false);
@@ -213,7 +213,7 @@ describe('CatalogService', () => {
       db.update.mockReturnValueOnce({
         set: () => ({ where: () => ({ returning: jest.fn().mockResolvedValue([]) }) }),
       });
-      await expect(service.updateProduct('nema', { name: 'X' })).rejects.toBeInstanceOf(
+      await expect(service.updateProduct('nema', { name: 'X' }, 't1')).rejects.toBeInstanceOf(
         NotFoundException
       );
     });
@@ -232,7 +232,7 @@ describe('CatalogService', () => {
       db.query.products.findFirst.mockResolvedValue(productRow); // vlasnik = t1
       db.query.categories.findFirst.mockResolvedValue(undefined); // kategorija nije iz t1
       await expect(
-        service.updateProduct('prod-1', { categoryId: 'cat-outside' })
+        service.updateProduct('prod-1', { categoryId: 'cat-outside' }, 't1')
       ).rejects.toBeInstanceOf(BadRequestException);
     });
   });
@@ -240,7 +240,7 @@ describe('CatalogService', () => {
   describe('assignModifierGroup', () => {
     it('baca NotFoundException kad proizvod ne postoji', async () => {
       db.query.products.findFirst.mockResolvedValue(undefined);
-      await expect(service.assignModifierGroup('nema', 'g1')).rejects.toBeInstanceOf(
+      await expect(service.assignModifierGroup('nema', 'g1', 0, 't1')).rejects.toBeInstanceOf(
         NotFoundException
       );
     });
@@ -255,7 +255,7 @@ describe('CatalogService', () => {
     it('baca NotFoundException kad grupa ne postoji', async () => {
       db.query.products.findFirst.mockResolvedValue(productRow);
       db.query.modifierGroups.findFirst.mockResolvedValue(undefined);
-      await expect(service.assignModifierGroup('prod-1', 'g1')).rejects.toBeInstanceOf(
+      await expect(service.assignModifierGroup('prod-1', 'g1', 0, 't1')).rejects.toBeInstanceOf(
         NotFoundException
       );
     });
@@ -497,18 +497,7 @@ describe('CatalogService', () => {
     });
   });
 
-  describe('getProduct / getProductByTenant', () => {
-    it('getProduct baca NotFoundException kad proizvod ne postoji', async () => {
-      db.query.products.findFirst.mockResolvedValue(undefined);
-      await expect(service.getProduct('nema')).rejects.toBeInstanceOf(NotFoundException);
-    });
-
-    it('getProduct vraca proizvod sa relacijama', async () => {
-      db.query.products.findFirst.mockResolvedValue(productRow);
-      const result = await service.getProduct('prod-1');
-      expect(result).toBe(productRow);
-    });
-
+  describe('getProductByTenant', () => {
     it('getProductByTenant baca NotFoundException kad proizvod nije iz tog tenant-a', async () => {
       db.query.products.findFirst.mockResolvedValue(undefined);
       await expect(service.getProductByTenant('prod-1', 't2')).rejects.toBeInstanceOf(
@@ -528,7 +517,7 @@ describe('CatalogService', () => {
       db.query.products.findFirst.mockResolvedValue(productRow); // vlasnik = t1
       db.query.taxProfiles.findFirst.mockResolvedValue(undefined); // tax profil nije iz t1
       await expect(
-        service.updateProduct('prod-1', { taxProfileId: 'tp-outside' })
+        service.updateProduct('prod-1', { taxProfileId: 'tp-outside' }, 't1')
       ).rejects.toBeInstanceOf(BadRequestException);
     });
 
@@ -541,10 +530,14 @@ describe('CatalogService', () => {
         })),
       });
 
-      const result = await service.updateProduct('prod-1', {
-        name: 'Pizza Nova',
-        basePriceMinor: 1200,
-      });
+      const result = await service.updateProduct(
+        'prod-1',
+        {
+          name: 'Pizza Nova',
+          basePriceMinor: 1200,
+        },
+        't1'
+      );
       expect(result).toBe(updated);
       expect(db.update).toHaveBeenCalledWith(schema.products);
     });
@@ -613,7 +606,7 @@ describe('CatalogService', () => {
         })),
       });
 
-      const result = await service.assignModifierGroup('prod-1', 'g1');
+      const result = await service.assignModifierGroup('prod-1', 'g1', 0, 't1');
       expect(result).toEqual(link);
       expect(db.insert).toHaveBeenCalledWith(schema.productModifierGroups);
     });

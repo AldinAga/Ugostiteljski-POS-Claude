@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Get,
@@ -6,7 +7,6 @@ import {
   HttpStatus,
   Param,
   Post,
-  Query,
   Req,
 } from '@nestjs/common';
 import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
@@ -94,9 +94,11 @@ export class DeviceController {
   @Get()
   @ApiOperation({ summary: 'List devices for a tenant' })
   @ApiResponse({ status: 200, description: 'List of devices' })
-  async findAll(@Query('tenantId') tenantId?: string) {
-    if (!tenantId) throw new Error('tenantId query parameter is required');
-    return this.deviceService.findByTenant(tenantId);
+  async findAll(@Req() request: any) {
+    if (!request.tenantId) {
+      throw new BadRequestException('Tenant context is required');
+    }
+    return this.deviceService.findByTenant(request.tenantId);
   }
 
   @Get(':id')

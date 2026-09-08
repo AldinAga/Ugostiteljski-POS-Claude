@@ -157,15 +157,15 @@ export class CatalogController {
   async assignModifierGroup(
     @Param('id') productId: string,
     @Param('groupId') groupId: string,
-    @Query('displayOrder') displayOrder?: string,
-    @Req() request?: any
+    @Req() request: any,
+    @Query('displayOrder') displayOrder?: string
   ) {
     const parsed = Number(displayOrder ?? '0');
     return this.catalogService.assignModifierGroup(
       productId,
       groupId,
       Number.isFinite(parsed) ? parsed : 0,
-      request?.tenantId
+      request.tenantId
     );
   }
 

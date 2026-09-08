@@ -337,7 +337,7 @@ describe('DeviceService', () => {
         from: () => ({ where: () => ({ limit: jest.fn().mockResolvedValue([]) }) }),
       });
 
-      await expect(service.revoke('missing')).rejects.toBeInstanceOf(NotFoundException);
+      await expect(service.revoke('missing', 't1')).rejects.toBeInstanceOf(NotFoundException);
     });
 
     it("revokes a device that belongs to the caller's own tenant (tenantId supplied and matches)", async () => {
@@ -397,7 +397,7 @@ describe('DeviceService', () => {
         }),
       });
 
-      const result = await service.revoke('dev-1');
+      const result = await service.revoke('dev-1', 't1');
       expect(result.status).toBe('revoked');
       expect(db.update).not.toHaveBeenCalled();
     });
@@ -424,7 +424,7 @@ describe('DeviceService', () => {
         })),
       });
 
-      const result = await service.revoke('dev-1');
+      const result = await service.revoke('dev-1', 't1');
       expect(result.status).toBe('revoked');
       expect(result).not.toHaveProperty('credentialHash');
     });
@@ -474,7 +474,7 @@ describe('DeviceService', () => {
         }),
       });
 
-      const device = await service.findById('dev-1');
+      const device = await service.findByIdForCredentialAuth('dev-1');
       expect(device?.id).toBe('dev-1');
     });
   });

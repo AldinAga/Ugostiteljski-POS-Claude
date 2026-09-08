@@ -22,7 +22,7 @@ function makeContext(headers: Record<string, string | undefined>) {
 }
 
 function makeDeviceService(device: any) {
-  return { findById: jest.fn().mockResolvedValue(device) } as any;
+  return { findByIdForCredentialAuth: jest.fn().mockResolvedValue(device) } as any;
 }
 
 const activeDevice = {
@@ -40,7 +40,7 @@ describe('SyncDeviceAuthGuard', () => {
     const { ctx } = makeContext({});
 
     await expect(guard.canActivate(ctx)).rejects.toBeInstanceOf(UnauthorizedException);
-    expect(deviceService.findById).not.toHaveBeenCalled();
+    expect(deviceService.findByIdForCredentialAuth).not.toHaveBeenCalled();
   });
 
   it('rejects a device id with no credential', async () => {

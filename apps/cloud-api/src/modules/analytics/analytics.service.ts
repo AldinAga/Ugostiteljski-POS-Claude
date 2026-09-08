@@ -12,14 +12,14 @@ import { lineCogsMinor, unitCostFromRecipe, type RecipeLine } from './standard-c
 
 export interface AnalyticsRangeFilters {
   locationId: string;
-  tenantId?: string;
+  tenantId: string;
   from?: string;
   to?: string;
 }
 
 export interface CashAnalyticsFilters {
   locationId: string;
-  tenantId?: string;
+  tenantId: string;
   from: string;
   to: string;
   employeeId?: string;
@@ -27,7 +27,7 @@ export interface CashAnalyticsFilters {
 
 export interface KdsAnalyticsFilters {
   locationId: string;
-  tenantId?: string;
+  tenantId: string;
   stationId?: string;
   from: string;
   to: string;
@@ -358,7 +358,7 @@ export class AnalyticsService {
         WHERE cs.location_id = ${filters.locationId}
           AND cs.status IN ('closed', 'reconciled')
           AND cs.closed_at IS NOT NULL
-          ${filters.tenantId ? sql`AND cs.tenant_id = ${filters.tenantId}` : sql``}
+          AND cs.tenant_id = ${filters.tenantId}
           AND (cs.closed_at AT TIME ZONE loc.timezone)::date >= ${filters.from}::date
           AND (cs.closed_at AT TIME ZONE loc.timezone)::date <= ${filters.to}::date
           ${
@@ -412,7 +412,7 @@ export class AnalyticsService {
         WHERE cs.location_id = ${filters.locationId}
           AND cs.status IN ('closed', 'reconciled')
           AND cs.closed_at IS NOT NULL
-          ${filters.tenantId ? sql`AND cs.tenant_id = ${filters.tenantId}` : sql``}
+          AND cs.tenant_id = ${filters.tenantId}
           AND (cs.closed_at AT TIME ZONE loc.timezone)::date >= ${filters.from}::date
           AND (cs.closed_at AT TIME ZONE loc.timezone)::date <= ${filters.to}::date
         GROUP BY (cs.closed_at AT TIME ZONE loc.timezone)::date
@@ -463,7 +463,7 @@ export class AnalyticsService {
         AND o.business_date >= ${filters.from}
         AND o.business_date <= ${filters.to}
         AND pti.ready_at IS NOT NULL
-        ${filters.tenantId ? sql`AND pt.tenant_id = ${filters.tenantId}` : sql``}
+        AND pt.tenant_id = ${filters.tenantId}
         ${filters.stationId ? sql`AND pt.station_id = ${filters.stationId}` : sql``}
       GROUP BY pt.station_id, ks.name
       ORDER BY ks.name ASC
@@ -493,9 +493,10 @@ export class AnalyticsService {
    * kompatibilnog grupisanja — bez učitavanja stavki u Node.
    */
   async kdsSlaBreachRate(filters: KdsAnalyticsFilters): Promise<KdsSlaBreachRow[]> {
-    const stationPredicates = [eq(schema.kitchenStations.locationId, filters.locationId)];
-    if (filters.tenantId)
-      stationPredicates.push(eq(schema.kitchenStations.tenantId, filters.tenantId));
+    const stationPredicates = [
+      eq(schema.kitchenStations.locationId, filters.locationId),
+      eq(schema.kitchenStations.tenantId, filters.tenantId),
+    ];
     if (filters.stationId) stationPredicates.push(eq(schema.kitchenStations.id, filters.stationId));
 
     const stations = await this.db
@@ -536,7 +537,7 @@ export class AnalyticsService {
           AND o.business_date >= ${filters.from}
           AND o.business_date <= ${filters.to}
           AND pti.ready_at IS NOT NULL
-          ${filters.tenantId ? sql`AND pt.tenant_id = ${filters.tenantId}` : sql``}
+          AND pt.tenant_id = ${filters.tenantId}
           ${filters.stationId ? sql`AND pt.station_id = ${filters.stationId}` : sql``}
       )
       SELECT
@@ -601,9 +602,11 @@ export class AnalyticsService {
     }));
   }
 
-  async getFilterKdsStations(locationId: string, tenantId?: string): Promise<FilterOption[]> {
-    const predicates: any[] = [eq(schema.kitchenStations.locationId, locationId)];
-    if (tenantId) predicates.push(eq(schema.kitchenStations.tenantId, tenantId));
+  async getFilterKdsStations(locationId: string, tenantId: string): Promise<FilterOption[]> {
+    const predicates: any[] = [
+      eq(schema.kitchenStations.locationId, locationId),
+      eq(schema.kitchenStations.tenantId, tenantId),
+    ];
 
     const rows = await this.db
       .select({ id: schema.kitchenStations.id, name: schema.kitchenStations.name })
@@ -801,7 +804,7 @@ export class AnalyticsService {
    */
   private requireCashKdsRange(filters: AnalyticsRangeFilters): {
     locationId: string;
-    tenantId?: string;
+    tenantId: string;
     from: string;
     to: string;
   } {
@@ -945,8 +948,10 @@ export class AnalyticsService {
   }
 
   private orderPredicates(filters: AnalyticsRangeFilters, excludeVoidedOrders: boolean) {
-    const predicates: any[] = [eq(schema.orders.locationId, filters.locationId)];
-    if (filters.tenantId) predicates.push(eq(schema.orders.tenantId, filters.tenantId));
+    const predicates: any[] = [
+      eq(schema.orders.locationId, filters.locationId),
+      eq(schema.orders.tenantId, filters.tenantId),
+    ];
     if (filters.from) predicates.push(gte(schema.orders.businessDate, filters.from));
     if (filters.to) predicates.push(lte(schema.orders.businessDate, filters.to));
     if (excludeVoidedOrders) {

@@ -178,7 +178,7 @@ export class DeviceService {
    * timing information about the stored hash.
    */
   async heartbeat(id: string, data: DeviceHeartbeatDto) {
-    const device = await this.findById(id);
+    const device = await this.findByIdForCredentialAuth(id);
     if (!device) {
       throw new NotFoundException('Device not found');
     }
@@ -214,7 +214,7 @@ export class DeviceService {
    * identical to "device does not exist" (NotFoundException), matching the
    * OrderService `ensureOrder`/`getOrderDetail` convention.
    */
-  async revoke(id: string, tenantId?: string) {
+  async revoke(id: string, tenantId: string) {
     const device = await this.findById(id, tenantId);
     if (!device) {
       throw new NotFoundException('Device not found');
@@ -239,18 +239,29 @@ export class DeviceService {
    * always pass it; internal/device-credential-authenticated callers that
    * intentionally look up by id alone (e.g. `heartbeat`) may omit it.
    */
-  async findById(id: string, tenantId?: string): Promise<schema.Device | undefined> {
-    const predicates = [eq(schema.devices.id, id)];
-    if (tenantId) predicates.push(eq(schema.devices.tenantId, tenantId));
+  async findById(id: string, tenantId: string): Promise<schema.Device | undefined> {
     const [device] = await this.db
       .select()
       .from(schema.devices)
-      .where(and(...predicates))
+      .where(and(eq(schema.devices.id, id), eq(schema.devices.tenantId, tenantId)))
       .limit(1);
     return device;
   }
 
-  async findByIdPublic(id: string, tenantId?: string) {
+  /**
+   * Unscoped lookup for credential-authenticated device flows that need to
+   * discover the tenant. This must never be called from an HTTP handler.
+   */
+  async findByIdForCredentialAuth(id: string): Promise<schema.Device | undefined> {
+    const [device] = await this.db
+      .select()
+      .from(schema.devices)
+      .where(eq(schema.devices.id, id))
+      .limit(1);
+    return device;
+  }
+
+  async findByIdPublic(id: string, tenantId: string) {
     const device = await this.findById(id, tenantId);
     if (!device) {
       throw new NotFoundException('Device not found');

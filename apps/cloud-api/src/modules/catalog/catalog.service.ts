@@ -190,23 +190,10 @@ export class CatalogService {
     return Number(row?.value ?? 0);
   }
 
-  async getProduct(id: string) {
-    const product = await this.db.query.products.findFirst({
-      where: (fields: any, { eq }: any) => eq(fields.id, id),
-      with: {
-        variants: true,
-        productModifierGroups: { with: { group: { with: { modifiers: true } } } },
-      },
-    });
-
-    if (!product) throw new NotFoundException('Product not found');
-    return product;
-  }
-
-  async getProductByTenant(id: string, tenantId?: string) {
+  async getProductByTenant(id: string, tenantId: string) {
     const product = await this.db.query.products.findFirst({
       where: (fields: any, { and, eq }: any) =>
-        tenantId ? and(eq(fields.id, id), eq(fields.tenantId, tenantId)) : eq(fields.id, id),
+        and(eq(fields.id, id), eq(fields.tenantId, tenantId)),
       with: {
         variants: true,
         productModifierGroups: { with: { group: { with: { modifiers: true } } } },
@@ -239,20 +226,18 @@ export class CatalogService {
     'isActive',
   ];
 
-  async updateProduct(id: string, data: Partial<schema.NewProduct>, tenantId?: string) {
+  async updateProduct(id: string, data: Partial<schema.NewProduct>, tenantId: string) {
     // Resolve+scope the owner row first — this both validates any cross-tenant
-    // reference changes (categoryId/taxProfileId) AND (when `tenantId` is
-    // supplied by the caller, see catalog.controller.ts's PUT route) guarantees
-    // the UPDATE below only ever touches a product owned by that tenant. Same
+    // reference changes (categoryId/taxProfileId) AND guarantees the UPDATE
+    // below only ever touches a product owned by that tenant. Same
     // IDOR-safety reasoning as OrderService.ensureOrder's tenantId param —
     // without this the UPDATE was previously scoped by id only, so a tenant
     // could edit another tenant's product by guessing/knowing its id.
     const existing = await this.ensureProduct(id, tenantId);
-    const ownerTenantId = existing.tenantId as string; // tenantId is not-null in the DB
     if (data.categoryId !== undefined)
-      await this.assertCategoryBelongsToTenant(data.categoryId, ownerTenantId);
+      await this.assertCategoryBelongsToTenant(data.categoryId, tenantId);
     if (data.taxProfileId !== undefined)
-      await this.assertTaxProfileBelongsToTenant(data.taxProfileId, ownerTenantId);
+      await this.assertTaxProfileBelongsToTenant(data.taxProfileId, tenantId);
 
     const allowed: Record<string, unknown> = {};
     for (const key of CatalogService.UPDATABLE_PRODUCT_FIELDS as string[]) {
@@ -260,12 +245,10 @@ export class CatalogService {
         allowed[key] = data[key as keyof schema.NewProduct];
       }
     }
-    const predicates = [eq(schema.products.id, id)];
-    if (tenantId) predicates.push(eq(schema.products.tenantId, tenantId));
     const [product] = await this.db
       .update(schema.products)
       .set({ ...allowed, updatedAt: new Date() })
-      .where(and(...predicates))
+      .where(and(eq(schema.products.id, id), eq(schema.products.tenantId, tenantId)))
       .returning();
 
     if (!product) throw new NotFoundException('Product not found');
@@ -281,7 +264,7 @@ export class CatalogService {
       isDefault?: boolean;
       displayOrder?: number;
     },
-    tenantId?: string
+    tenantId: string
   ) {
     await this.ensureProduct(productId, tenantId);
 
@@ -397,19 +380,15 @@ export class CatalogService {
     productId: string,
     groupId: string,
     displayOrder = 0,
-    tenantId?: string
+    tenantId: string
   ) {
-    const product = await this.ensureProduct(productId, tenantId);
+    await this.ensureProduct(productId, tenantId);
     // Same IDOR-safety reasoning as the product lookup above: scope the
-    // modifier-group lookup to the product's own tenant (falling back to
-    // `tenantId` when it's the only thing we have) so a group belonging to
+    // modifier-group lookup to the product's tenant so a group belonging to
     // another tenant can't be attached to this product.
-    const ownerTenantId = tenantId ?? (product.tenantId as string);
     const group = await this.db.query.modifierGroups.findFirst({
       where: (fields: any, { and, eq }: any) =>
-        ownerTenantId
-          ? and(eq(fields.id, groupId), eq(fields.tenantId, ownerTenantId))
-          : eq(fields.id, groupId),
+        and(eq(fields.id, groupId), eq(fields.tenantId, tenantId)),
     });
     if (!group) throw new NotFoundException('Modifier group not found');
 
@@ -488,16 +467,13 @@ export class CatalogService {
   }
 
   /**
-   * `tenantId`, kad je prosleđen, ograničava lookup na proizvode TOG tenanta —
-   * isti IDOR-safety razlog kao `getProductByTenant` (sprečava zaposlenog
-   * jednog tenanta da po pogađanom/poznatom ID-u čita ili menja proizvod
-   * drugog tenanta preko bilo koje mutacije koja prolazi kroz `ensureProduct`:
-   * addVariant, assignModifierGroup).
+   * Ograničava lookup na proizvode datog tenanta — isti IDOR-safety razlog kao
+   * `getProductByTenant` za svaku mutaciju koja prolazi kroz `ensureProduct`.
    */
-  private async ensureProduct(id: string, tenantId?: string) {
+  private async ensureProduct(id: string, tenantId: string) {
     const product = await this.db.query.products.findFirst({
       where: (fields: any, { and, eq }: any) =>
-        tenantId ? and(eq(fields.id, id), eq(fields.tenantId, tenantId)) : eq(fields.id, id),
+        and(eq(fields.id, id), eq(fields.tenantId, tenantId)),
     });
     if (!product) throw new NotFoundException('Product not found');
     return product;
