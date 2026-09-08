@@ -267,11 +267,13 @@ export class SyncService {
           unitPriceMinor: payload.unitPriceMinor,
           kitchenStation: payload.kitchenStation ?? undefined,
         },
-        payload.employeeId ?? undefined,
-        // No expectedRevision: there is no meaningful cloud-side revision to optimistically
-        // lock against when applying an offline-queued event — see the class doc.
-        undefined,
-        tenantId
+        {
+          tenantId,
+          employeeId: payload.employeeId ?? undefined,
+          // No expectedRevision: there is no meaningful cloud-side revision to optimistically
+          // lock against when applying an offline-queued event — see the class doc.
+          expectedRevision: undefined,
+        }
       );
     } catch (error) {
       this.logger.error(
@@ -301,13 +303,11 @@ export class SyncService {
     const clientOrderId = payload.clientOrderId ?? dto.aggregateId;
 
     try {
-      await this.orderService.sendItemsToKitchen(
-        clientOrderId,
-        payload.itemIds,
-        payload.employeeId ?? undefined,
-        undefined,
-        tenantId
-      );
+      await this.orderService.sendItemsToKitchen(clientOrderId, payload.itemIds, {
+        tenantId,
+        employeeId: payload.employeeId ?? undefined,
+        expectedRevision: undefined,
+      });
     } catch (error) {
       this.logger.error(
         `Failed to apply order.sent_to_kitchen.offline for clientOrderId=${clientOrderId}: ${

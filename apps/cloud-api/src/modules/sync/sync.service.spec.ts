@@ -367,9 +367,11 @@ describe('SyncService', () => {
           unitPriceMinor: 25000,
           kitchenStation: 'bar',
         }),
-        'emp-1',
-        undefined,
-        itemEventDto.tenantId
+        {
+          tenantId: itemEventDto.tenantId,
+          employeeId: 'emp-1',
+          expectedRevision: undefined,
+        }
       );
     });
 
@@ -436,9 +438,11 @@ describe('SyncService', () => {
       expect(orderService.sendItemsToKitchen).toHaveBeenCalledWith(
         'client-order-uuid-1',
         ['client-item-uuid-1', 'client-item-uuid-2'],
-        'emp-1',
-        undefined,
-        sentEventDto.tenantId
+        {
+          tenantId: sentEventDto.tenantId,
+          employeeId: 'emp-1',
+          expectedRevision: undefined,
+        }
       );
     });
 

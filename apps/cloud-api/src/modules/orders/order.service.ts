@@ -165,12 +165,12 @@ export class OrderService {
     status?: string;
     tableId?: string;
     businessDate?: string;
-    tenantId?: string;
+    tenantId: string;
     limit?: number;
     offset?: number;
   }) {
     const predicates = [eq(schema.orders.locationId, filters.locationId)];
-    if (filters.tenantId) predicates.push(eq(schema.orders.tenantId, filters.tenantId));
+    predicates.push(eq(schema.orders.tenantId, filters.tenantId));
     if (filters.status) predicates.push(eq(schema.orders.status, filters.status as any));
     if (filters.tableId) predicates.push(eq(schema.orders.tableId, filters.tableId));
     if (filters.businessDate) predicates.push(eq(schema.orders.businessDate, filters.businessDate));
@@ -193,10 +193,10 @@ export class OrderService {
     status?: string;
     tableId?: string;
     businessDate?: string;
-    tenantId?: string;
+    tenantId: string;
   }) {
     const predicates = [eq(schema.orders.locationId, filters.locationId)];
-    if (filters.tenantId) predicates.push(eq(schema.orders.tenantId, filters.tenantId));
+    predicates.push(eq(schema.orders.tenantId, filters.tenantId));
     if (filters.status) predicates.push(eq(schema.orders.status, filters.status as any));
     if (filters.tableId) predicates.push(eq(schema.orders.tableId, filters.tableId));
     if (filters.businessDate) predicates.push(eq(schema.orders.businessDate, filters.businessDate));
@@ -213,7 +213,7 @@ export class OrderService {
    * Ako je dat `tenantId`, vraća narudžbu samo ako joj je vlasnik upravo taj
    * tenant (sprečava čitanje narudžbi drugog tenanta po pogađanom ID-u).
    */
-  async findById(id: string, tenantId?: string) {
+  async findById(id: string, tenantId: string) {
     return this.getOrderDetail(id, this.db, tenantId);
   }
 
@@ -227,10 +227,9 @@ export class OrderService {
   async addItem(
     orderId: string,
     input: AddOrderItemInput,
-    employeeId?: string,
-    expectedRevision?: number,
-    tenantId?: string
+    opts: { tenantId: string; employeeId?: string; expectedRevision?: number }
   ) {
+    const { tenantId, employeeId, expectedRevision } = opts;
     return this.db.transaction(async (tx: any) => {
       const order = await this.ensureOrder(orderId, tx, tenantId);
 
@@ -244,7 +243,7 @@ export class OrderService {
           .from(schema.orderItems)
           .where(eq(schema.orderItems.id, input.id))
           .limit(1);
-        if (existingItem) return this.getOrderDetail(orderId, tx);
+        if (existingItem) return this.getOrderDetail(orderId, tx, tenantId);
       }
 
       if (order.status === 'closed' || order.status === 'voided' || order.status === 'cancelled') {
@@ -326,7 +325,7 @@ export class OrderService {
 
       await this.recalculateTotals(orderId, tx);
       await this.bumpRevision(orderId, tx, expectedRevision);
-      return this.getOrderDetail(orderId, tx);
+      return this.getOrderDetail(orderId, tx, tenantId);
     });
   }
 
@@ -355,10 +354,9 @@ export class OrderService {
   async sendItemsToKitchen(
     orderId: string,
     itemIds: string[] | undefined,
-    employeeId?: string,
-    expectedRevision?: number,
-    tenantId?: string
+    opts: { tenantId: string; employeeId?: string; expectedRevision?: number }
   ) {
+    const { tenantId, employeeId, expectedRevision } = opts;
     return this.db.transaction(async (tx: any) => {
       const order = await this.ensureOrder(orderId, tx, tenantId);
       if (order.status === 'closed' || order.status === 'voided' || order.status === 'cancelled') {
@@ -390,7 +388,7 @@ export class OrderService {
             ).map((i: any) => i.id)
           : itemIds;
 
-      if (!targetIds.length) return this.getOrderDetail(orderId, tx);
+      if (!targetIds.length) return this.getOrderDetail(orderId, tx, tenantId);
 
       // Idempotency guard: only items that are still 'pending' right now actually transition
       // and get a production ticket. This makes a redelivery of the *same* explicit itemIds
@@ -460,7 +458,7 @@ export class OrderService {
       }
 
       await this.bumpRevision(orderId, tx, expectedRevision);
-      return this.getOrderDetail(orderId, tx);
+      return this.getOrderDetail(orderId, tx, tenantId);
     });
   }
 
@@ -612,18 +610,21 @@ export class OrderService {
   async changeStatus(
     orderId: string,
     toStatus: string,
-    employeeId?: string,
-    note?: string,
-    expectedRevision?: number,
-    tenantId?: string
+    opts: {
+      tenantId: string;
+      employeeId?: string;
+      note?: string;
+      expectedRevision?: number;
+    }
   ) {
+    const { tenantId, employeeId, note, expectedRevision } = opts;
     if (!OrderService.VALID_ORDER_STATUSES.has(toStatus)) {
       throw new BadRequestException(`Nepoznat status narudžbe: ${toStatus}`);
     }
     return this.db.transaction(async (tx: any) => {
       const order = await this.ensureOrder(orderId, tx, tenantId);
       const fromStatus = order.status as string;
-      if (fromStatus === toStatus) return this.getOrderDetail(orderId, tx);
+      if (fromStatus === toStatus) return this.getOrderDetail(orderId, tx, tenantId);
 
       const allowed = OrderService.ALLOWED_TRANSITIONS[fromStatus];
       if (!allowed || !allowed.has(toStatus)) {
@@ -648,7 +649,7 @@ export class OrderService {
       }
 
       await this.bumpRevision(orderId, tx, expectedRevision);
-      return this.getOrderDetail(orderId, tx);
+      return this.getOrderDetail(orderId, tx, tenantId);
     });
   }
 
@@ -678,11 +679,14 @@ export class OrderService {
   async voidItem(
     orderId: string,
     itemId: string,
-    reason?: string,
-    employeeId?: string,
-    expectedRevision?: number,
-    tenantId?: string
+    opts: {
+      tenantId: string;
+      reason?: string;
+      employeeId?: string;
+      expectedRevision?: number;
+    }
   ) {
+    const { tenantId, reason, employeeId, expectedRevision } = opts;
     let boardChanged: { tenantId: string; locationId: string; stationId: string } | null = null;
     let orderReady: {
       tenantId: string;
@@ -797,7 +801,7 @@ export class OrderService {
 
       await this.recalculateTotals(orderId, tx);
       await this.bumpRevision(orderId, tx, expectedRevision);
-      return this.getOrderDetail(orderId, tx);
+      return this.getOrderDetail(orderId, tx, tenantId);
     });
 
     if (boardChanged) this.kdsEvents.emitBoardChanged(boardChanged);
@@ -821,10 +825,9 @@ export class OrderService {
     orderId: string,
     itemId: string,
     quantity: number,
-    employeeId?: string,
-    expectedRevision?: number,
-    tenantId?: string
+    opts: { tenantId: string; employeeId?: string; expectedRevision?: number }
   ) {
+    const { tenantId, employeeId, expectedRevision } = opts;
     if (!Number.isInteger(quantity) || quantity <= 0) {
       throw new BadRequestException('Količina mora biti pozitivan ceo broj');
     }
@@ -919,7 +922,7 @@ export class OrderService {
 
       await this.recalculateTotals(orderId, tx);
       await this.bumpRevision(orderId, tx, expectedRevision);
-      return this.getOrderDetail(orderId, tx);
+      return this.getOrderDetail(orderId, tx, tenantId);
     });
 
     if (boardChanged) this.kdsEvents.emitBoardChanged(boardChanged);
@@ -931,12 +934,20 @@ export class OrderService {
    */
   async cancelOrder(
     orderId: string,
-    employeeId?: string,
-    reason?: string,
-    expectedRevision?: number,
-    tenantId?: string
+    opts: {
+      tenantId: string;
+      employeeId?: string;
+      reason?: string;
+      expectedRevision?: number;
+    }
   ) {
-    return this.changeStatus(orderId, 'cancelled', employeeId, reason, expectedRevision, tenantId);
+    const { tenantId, employeeId, reason, expectedRevision } = opts;
+    return this.changeStatus(orderId, 'cancelled', {
+      tenantId,
+      employeeId,
+      note: reason,
+      expectedRevision,
+    });
   }
 
   /**
@@ -944,17 +955,21 @@ export class OrderService {
    */
   async closeOrder(
     orderId: string,
-    employeeId?: string,
-    expectedRevision?: number,
-    tenantId?: string
+    opts: { tenantId: string; employeeId?: string; expectedRevision?: number }
   ) {
-    return this.changeStatus(orderId, 'closed', employeeId, undefined, expectedRevision, tenantId);
+    const { tenantId, employeeId, expectedRevision } = opts;
+    return this.changeStatus(orderId, 'closed', { tenantId, employeeId, expectedRevision });
   }
 
   /**
    * Ažuriraj napojnicu.
    */
-  async setTip(orderId: string, tipMinor: number, expectedRevision?: number, tenantId?: string) {
+  async setTip(
+    orderId: string,
+    tipMinor: number,
+    opts: { tenantId: string; expectedRevision?: number }
+  ) {
+    const { tenantId, expectedRevision } = opts;
     if (!Number.isInteger(tipMinor) || tipMinor < 0) {
       throw new BadRequestException('Napojnica mora biti nenegativan ceo iznos');
     }
@@ -973,7 +988,7 @@ export class OrderService {
         .where(eq(schema.orders.id, orderId));
       await this.recalculateTotals(orderId, tx);
       await this.bumpRevision(orderId, tx, expectedRevision);
-      return this.getOrderDetail(orderId, tx);
+      return this.getOrderDetail(orderId, tx, tenantId);
     });
   }
 
@@ -981,13 +996,11 @@ export class OrderService {
   // Pomoćne metode
   // -----------------------------------------------------------------------
 
-  private async getOrderDetail(id: string, client: any, tenantId?: string) {
-    const predicates = [eq(schema.orders.id, id)];
-    if (tenantId) predicates.push(eq(schema.orders.tenantId, tenantId));
+  private async getOrderDetail(id: string, client: any, tenantId: string) {
     const [order] = await client
       .select()
       .from(schema.orders)
-      .where(and(...predicates))
+      .where(and(eq(schema.orders.id, id), eq(schema.orders.tenantId, tenantId)))
       .limit(1);
 
     if (!order) throw new NotFoundException('Narudžba nije pronađena');
@@ -1023,13 +1036,11 @@ export class OrderService {
    * `ensureOrder`: addItem, sendItemsToKitchen, changeStatus, voidItem,
    * updateItemQuantity, setTip).
    */
-  private async ensureOrder(id: string, client: any = this.db, tenantId?: string) {
-    const predicates = [eq(schema.orders.id, id)];
-    if (tenantId) predicates.push(eq(schema.orders.tenantId, tenantId));
+  private async ensureOrder(id: string, client: any, tenantId: string) {
     const [order] = await client
       .select()
       .from(schema.orders)
-      .where(and(...predicates))
+      .where(and(eq(schema.orders.id, id), eq(schema.orders.tenantId, tenantId)))
       .limit(1);
     if (!order) throw new NotFoundException('Narudžba nije pronađena');
     return order;

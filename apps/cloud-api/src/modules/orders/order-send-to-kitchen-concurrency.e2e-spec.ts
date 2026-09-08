@@ -470,6 +470,25 @@ describe('sendItemsToKitchen — concurrency (pravi app + in-memory baza sa row 
     // part of this module graph and Nest needs a WS adapter even though this spec
     // only drives HTTP.
     app.useWebSocketAdapter(new WsAdapter(app));
+    // STANDING IN FOR JwtAuthGuard.
+    //
+    // This harness registers no guards, so nothing sets `request.tenantId`.
+    // That did not matter while OrderService's tenant predicates were
+    // CONDITIONAL — `if (tenantId)` simply skipped them and every request here
+    // ran unscoped, which is the shape that let three endpoints in this
+    // codebase ship with no tenant scoping at all. The predicates are now
+    // unconditional, so the harness has to establish a tenant the way the real
+    // guard chain does, or every request 404s.
+    //
+    // Deriving it from the header is a TEST convenience. In production
+    // JwtAuthGuard sets this from the verified session and TenancyGuard throws
+    // when it is absent; the header is never consulted.
+    app.use((req: any, _res: any, next: any) => {
+      const header = req.headers['x-tenant-id'];
+      const resolved = Array.isArray(header) ? header[0] : header;
+      req.tenantId = resolved || TENANT;
+      next();
+    });
     app.setGlobalPrefix('api/v1');
     app.useGlobalPipes(
       new ValidationPipe({
@@ -490,8 +509,14 @@ describe('sendItemsToKitchen — concurrency (pravi app + in-memory baza sa row 
 
   it('TWO genuinely concurrent sendItemsToKitchen calls for the same items create EXACTLY ONE set of production tickets', async () => {
     const [first, second] = await Promise.all([
-      service.sendItemsToKitchen(ORDER, [ITEM_A, ITEM_B], EMPLOYEE),
-      service.sendItemsToKitchen(ORDER, [ITEM_A, ITEM_B], EMPLOYEE),
+      service.sendItemsToKitchen(ORDER, [ITEM_A, ITEM_B], {
+        tenantId: TENANT,
+        employeeId: EMPLOYEE,
+      }),
+      service.sendItemsToKitchen(ORDER, [ITEM_A, ITEM_B], {
+        tenantId: TENANT,
+        employeeId: EMPLOYEE,
+      }),
     ]);
 
     // Neither call fails — the loser is a no-op, not an error (the caller is a
@@ -521,8 +546,8 @@ describe('sendItemsToKitchen — concurrency (pravi app + in-memory baza sa row 
 
   it('two concurrent "send everything still pending" calls (itemIds undefined) also produce exactly one ticket set', async () => {
     await Promise.all([
-      service.sendItemsToKitchen(ORDER, undefined, EMPLOYEE),
-      service.sendItemsToKitchen(ORDER, undefined, EMPLOYEE),
+      service.sendItemsToKitchen(ORDER, undefined, { tenantId: TENANT, employeeId: EMPLOYEE }),
+      service.sendItemsToKitchen(ORDER, undefined, { tenantId: TENANT, employeeId: EMPLOYEE }),
     ]);
 
     expect(store._table(schema.productionTickets)).toHaveLength(1);
@@ -547,18 +572,24 @@ describe('sendItemsToKitchen — concurrency (pravi app + in-memory baza sa row 
   });
 
   it('a SEQUENTIAL redelivery of the same round is still a no-op (the pre-existing idempotency guarantee is unchanged)', async () => {
-    await service.sendItemsToKitchen(ORDER, [ITEM_A, ITEM_B], EMPLOYEE);
-    await service.sendItemsToKitchen(ORDER, [ITEM_A, ITEM_B], EMPLOYEE);
+    await service.sendItemsToKitchen(ORDER, [ITEM_A, ITEM_B], {
+      tenantId: TENANT,
+      employeeId: EMPLOYEE,
+    });
+    await service.sendItemsToKitchen(ORDER, [ITEM_A, ITEM_B], {
+      tenantId: TENANT,
+      employeeId: EMPLOYEE,
+    });
 
     expect(store._table(schema.productionTickets)).toHaveLength(1);
     expect(store._table(schema.productionTicketItems)).toHaveLength(2);
   });
 
   it('a genuinely NEW round after the first one still gets its own ticket (the lock does not swallow real second rounds)', async () => {
-    await service.sendItemsToKitchen(ORDER, [ITEM_A], EMPLOYEE);
+    await service.sendItemsToKitchen(ORDER, [ITEM_A], { tenantId: TENANT, employeeId: EMPLOYEE });
     expect(store._table(schema.productionTickets)).toHaveLength(1);
 
-    await service.sendItemsToKitchen(ORDER, [ITEM_B], EMPLOYEE);
+    await service.sendItemsToKitchen(ORDER, [ITEM_B], { tenantId: TENANT, employeeId: EMPLOYEE });
     const tickets = store._table(schema.productionTickets);
     expect(tickets).toHaveLength(2);
     // Different rounds → different sourceRoundId (this is exactly why the
@@ -615,7 +646,10 @@ describe('sendItemsToKitchen — concurrency (pravi app + in-memory baza sa row 
       createdAt: new Date(),
     });
 
-    await service.sendItemsToKitchen(ORDER, [ITEM_A, FOREIGN_ITEM], EMPLOYEE);
+    await service.sendItemsToKitchen(ORDER, [ITEM_A, FOREIGN_ITEM], {
+      tenantId: TENANT,
+      employeeId: EMPLOYEE,
+    });
 
     // The foreign item is untouched…
     const foreign = store._table(schema.orderItems).find((r: Row) => r.id === FOREIGN_ITEM);

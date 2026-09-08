@@ -121,15 +121,20 @@ describe('OrderService', () => {
       db.select.mockReturnValue({
         from: jest.fn(() => ({ where: jest.fn(() => q([])) })),
       });
-      await expect(service.findById('nema')).rejects.toBeInstanceOf(NotFoundException);
+      await expect(service.findById('nema', 't1')).rejects.toBeInstanceOf(NotFoundException);
     });
 
-    it('ne vraća narudžbu drugog tenanta kada je zadata tenantId', async () => {
-      db.select.mockReturnValue({
-        from: jest.fn(() => ({ where: jest.fn(() => q([])) })),
-      });
-      await expect(service.findById('order-1', 't2')).rejects.toBeInstanceOf(NotFoundException);
-    });
+    // NAMERNO NEMA testa "ne vraća narudžbu drugog tenanta" ovde.
+    //
+    // Postojao je, i bio je vakuozan: mock iznad vraća `q([])` bez obzira na
+    // predikat, pa je bio identičan testu neposredno iznad njega — razlikovao
+    // se samo po argumentima. Prolazio je i sa obrisanim tenant predikatom, a
+    // ime mu je tvrdilo suprotno. Test koji tvrdi pokrivenost koju nema gori je
+    // od nepostojećeg: proizvodi lažno poverenje.
+    //
+    // Pravu proveru radi `test/postgres/tenant-isolation.postgres.spec.ts`
+    // ("does not return another tenant order fetched by its id"), nad pravim
+    // SQL-om koji `WHERE` ne može da ignoriše, i mutaciono je dokazana.
   });
 
   describe('setTip', () => {
@@ -139,15 +144,19 @@ describe('OrderService', () => {
     });
 
     it('odbija negativnu ili neceo napojnicu', async () => {
-      await expect(service.setTip('order-1', -5)).rejects.toBeInstanceOf(BadRequestException);
-      await expect(service.setTip('order-1', 12.5)).rejects.toBeInstanceOf(BadRequestException);
+      await expect(service.setTip('order-1', -5, { tenantId: 't1' })).rejects.toBeInstanceOf(
+        BadRequestException
+      );
+      await expect(service.setTip('order-1', 12.5, { tenantId: 't1' })).rejects.toBeInstanceOf(
+        BadRequestException
+      );
     });
 
     it('radi unutar transakcije i uvećava reviziju', async () => {
       const tx = makeTx();
       db = makeDb(tx);
       service = new OrderService(db);
-      await service.setTip('order-1', 200);
+      await service.setTip('order-1', 200, { tenantId: 't1' });
       expect(db.transaction).toHaveBeenCalledTimes(1);
       expect(tx.update).toHaveBeenCalledWith(schema.orders);
     });
@@ -231,12 +240,16 @@ describe('OrderService', () => {
       db = makeDb(tx);
       service = new OrderService(db);
 
-      const result = await service.addItem('order-1', {
-        productName: 'Pizza',
-        quantity: 2,
-        unitPriceMinor: 500,
-        taxRateBps: 1000,
-      });
+      const result = await service.addItem(
+        'order-1',
+        {
+          productName: 'Pizza',
+          quantity: 2,
+          unitPriceMinor: 500,
+          taxRateBps: 1000,
+        },
+        { tenantId: 't1' }
+      );
       expect(db.transaction).toHaveBeenCalledTimes(1);
       expect(result.items).toEqual([]);
     });
@@ -248,12 +261,16 @@ describe('OrderService', () => {
       service = new OrderService(db);
 
       await expect(
-        service.addItem('order-1', {
-          productId: 'p-outside',
-          productName: 'X',
-          quantity: 1,
-          unitPriceMinor: 100,
-        })
+        service.addItem(
+          'order-1',
+          {
+            productId: 'p-outside',
+            productName: 'X',
+            quantity: 1,
+            unitPriceMinor: 100,
+          },
+          { tenantId: 't1' }
+        )
       ).rejects.toBeInstanceOf(BadRequestException);
     });
 
@@ -268,8 +285,7 @@ describe('OrderService', () => {
         service.addItem(
           'order-1',
           { productName: 'X', quantity: 1, unitPriceMinor: 100 },
-          undefined,
-          6
+          { tenantId: 't1', expectedRevision: 6 }
         )
       ).rejects.toBeInstanceOf(ConflictException);
     });
@@ -287,12 +303,16 @@ describe('OrderService', () => {
       db = makeDb(tx);
       service = new OrderService(db);
 
-      const result = await service.addItem('order-1', {
-        id: 'client-item-1',
-        productName: 'Pizza',
-        quantity: 1,
-        unitPriceMinor: 500,
-      });
+      const result = await service.addItem(
+        'order-1',
+        {
+          id: 'client-item-1',
+          productName: 'Pizza',
+          quantity: 1,
+          unitPriceMinor: 500,
+        },
+        { tenantId: 't1' }
+      );
 
       // No new item row inserted, no BadRequestException for the closed order -- the dedup
       // check short-circuits before the status guard, exactly like OrderService.create's own
@@ -313,7 +333,7 @@ describe('OrderService', () => {
       service = new OrderService(db);
 
       await expect(
-        service.changeStatus('order-1', 'sent', undefined, undefined, 4)
+        service.changeStatus('order-1', 'sent', { tenantId: 't1', expectedRevision: 4 })
       ).rejects.toBeInstanceOf(ConflictException);
     });
 
@@ -323,7 +343,7 @@ describe('OrderService', () => {
       db = makeDb(tx);
       service = new OrderService(db);
 
-      const result = await service.changeStatus('order-1', 'sent');
+      const result = await service.changeStatus('order-1', 'sent', { tenantId: 't1' });
       expect(result.status).toBe('open'); // getOrderDetail čita red iz moka
       expect(tx.insert).toHaveBeenCalledWith(schema.orderStatusHistory);
     });
@@ -344,7 +364,12 @@ describe('OrderService', () => {
       });
       service = new OrderService(db);
 
-      const result = await service.list({ locationId: 'loc-1', limit: 25, offset: 50 });
+      const result = await service.list({
+        locationId: 'loc-1',
+        limit: 25,
+        offset: 50,
+        tenantId: 't1',
+      });
       expect(result).toEqual(rows);
     });
 
@@ -355,7 +380,7 @@ describe('OrderService', () => {
       });
       service = new OrderService(db);
 
-      const total = await service.countOrders({ locationId: 'loc-1' });
+      const total = await service.countOrders({ locationId: 'loc-1', tenantId: 't1' });
       expect(total).toBe(7);
     });
   });
@@ -366,7 +391,7 @@ describe('OrderService', () => {
       db = makeDb(tx);
       service = new OrderService(db);
 
-      const result = await service.sendItemsToKitchen('order-1', undefined);
+      const result = await service.sendItemsToKitchen('order-1', undefined, { tenantId: 't1' });
       expect(db.transaction).toHaveBeenCalledTimes(1);
       expect(result.items).toEqual([]);
       expect(tx.update).not.toHaveBeenCalled();
@@ -377,7 +402,7 @@ describe('OrderService', () => {
       db = makeDb(tx);
       service = new OrderService(db);
 
-      const result = await service.sendItemsToKitchen('order-1', []);
+      const result = await service.sendItemsToKitchen('order-1', [], { tenantId: 't1' });
       expect(result.items).toEqual([]);
       expect(tx.update).not.toHaveBeenCalled();
     });
@@ -399,7 +424,7 @@ describe('OrderService', () => {
       db = makeDb(tx);
       service = new OrderService(db);
 
-      await service.sendItemsToKitchen('order-1', undefined);
+      await service.sendItemsToKitchen('order-1', undefined, { tenantId: 't1' });
       expect(tx.update).toHaveBeenCalledWith(schema.orderItems); // stavke → sent
       expect(tx.update).toHaveBeenCalledWith(schema.orders); // narudžba → sent
       expect(tx.insert).toHaveBeenCalledWith(schema.orderStatusHistory);
@@ -410,9 +435,9 @@ describe('OrderService', () => {
       tx.orderRow.status = 'closed';
       db = makeDb(tx);
       service = new OrderService(db);
-      await expect(service.sendItemsToKitchen('order-1', undefined)).rejects.toBeInstanceOf(
-        BadRequestException
-      );
+      await expect(
+        service.sendItemsToKitchen('order-1', undefined, { tenantId: 't1' })
+      ).rejects.toBeInstanceOf(BadRequestException);
     });
 
     it('does not create duplicate production tickets on a redelivery of the same explicit itemIds (Phase 2 offline slice 2 idempotency)', async () => {
@@ -429,7 +454,10 @@ describe('OrderService', () => {
       db = makeDb(tx);
       service = new OrderService(db);
 
-      await service.sendItemsToKitchen('order-1', ['item-1', 'item-2'], 'emp-1');
+      await service.sendItemsToKitchen('order-1', ['item-1', 'item-2'], {
+        tenantId: 't1',
+        employeeId: 'emp-1',
+      });
 
       // The status update still runs (harmless -- sets 'sent' items to 'sent' again), but no
       // new production ticket may be created for items that were not newly transitioned.
@@ -443,7 +471,10 @@ describe('OrderService', () => {
       db = makeDb(tx);
       service = new OrderService(db);
 
-      const result = await service.voidItem('order-1', 'item-1', 'greska');
+      const result = await service.voidItem('order-1', 'item-1', {
+        tenantId: 't1',
+        reason: 'greska',
+      });
       expect(tx.update).toHaveBeenCalledWith(schema.orderItems);
       expect(tx.insert).toHaveBeenCalledWith(schema.orderStatusHistory);
       expect(result.items).toEqual([]);
@@ -469,9 +500,9 @@ describe('OrderService', () => {
       );
       db = makeDb(tx);
       service = new OrderService(db);
-      await expect(service.voidItem('order-1', 'missing')).rejects.toBeInstanceOf(
-        NotFoundException
-      );
+      await expect(
+        service.voidItem('order-1', 'missing', { tenantId: 't1' })
+      ).rejects.toBeInstanceOf(NotFoundException);
     });
 
     it('odbija ponistavanje kada je narudzba ponistena (voided)', async () => {
@@ -479,9 +510,9 @@ describe('OrderService', () => {
       tx.orderRow.status = 'voided';
       db = makeDb(tx);
       service = new OrderService(db);
-      await expect(service.voidItem('order-1', 'item-1')).rejects.toBeInstanceOf(
-        BadRequestException
-      );
+      await expect(
+        service.voidItem('order-1', 'item-1', { tenantId: 't1' })
+      ).rejects.toBeInstanceOf(BadRequestException);
     });
 
     // ---------------------------------------------------------------------
@@ -565,7 +596,7 @@ describe('OrderService', () => {
       const readySpy = jest.spyOn(kdsEvents, 'emitOrderReady');
       service = new OrderService(db, kdsEvents);
 
-      await service.voidItem('order-1', 'item-1', 'pogrešna stavka');
+      await service.voidItem('order-1', 'item-1', { tenantId: 't1', reason: 'pogrešna stavka' });
 
       const itemSet = tx.lastSet.get(schema.productionTicketItems);
       expect(itemSet).toMatchObject({ status: 'cancelled', cancelReason: 'pogrešna stavka' });
@@ -591,7 +622,7 @@ describe('OrderService', () => {
       const readySpy = jest.spyOn(kdsEvents, 'emitOrderReady');
       service = new OrderService(db, kdsEvents);
 
-      await service.voidItem('order-1', 'item-1', 'stavka nedostupna');
+      await service.voidItem('order-1', 'item-1', { tenantId: 't1', reason: 'stavka nedostupna' });
 
       const ticketSet = tx.lastSet.get(schema.productionTickets);
       expect(ticketSet).toMatchObject({ status: 'ready' });
@@ -610,7 +641,7 @@ describe('OrderService', () => {
       const boardSpy = jest.spyOn(kdsEvents, 'emitBoardChanged');
       service = new OrderService(db, kdsEvents);
 
-      await service.voidItem('order-1', 'item-1', 'nikad poslato');
+      await service.voidItem('order-1', 'item-1', { tenantId: 't1', reason: 'nikad poslato' });
       expect(boardSpy).not.toHaveBeenCalled();
     });
   });
@@ -672,15 +703,15 @@ describe('OrderService', () => {
     it('odbija nevalidnu (≤0 ili neceo broj) količinu', async () => {
       db = makeDb();
       service = new OrderService(db);
-      await expect(service.updateItemQuantity('order-1', 'item-1', 0)).rejects.toBeInstanceOf(
-        BadRequestException
-      );
-      await expect(service.updateItemQuantity('order-1', 'item-1', -2)).rejects.toBeInstanceOf(
-        BadRequestException
-      );
-      await expect(service.updateItemQuantity('order-1', 'item-1', 1.5)).rejects.toBeInstanceOf(
-        BadRequestException
-      );
+      await expect(
+        service.updateItemQuantity('order-1', 'item-1', 0, { tenantId: 't1' })
+      ).rejects.toBeInstanceOf(BadRequestException);
+      await expect(
+        service.updateItemQuantity('order-1', 'item-1', -2, { tenantId: 't1' })
+      ).rejects.toBeInstanceOf(BadRequestException);
+      await expect(
+        service.updateItemQuantity('order-1', 'item-1', 1.5, { tenantId: 't1' })
+      ).rejects.toBeInstanceOf(BadRequestException);
     });
 
     it('baca NotFoundException kada stavka ne postoji', async () => {
@@ -693,9 +724,9 @@ describe('OrderService', () => {
       }));
       db = makeDb(tx);
       service = new OrderService(db);
-      await expect(service.updateItemQuantity('order-1', 'missing', 3)).rejects.toBeInstanceOf(
-        NotFoundException
-      );
+      await expect(
+        service.updateItemQuantity('order-1', 'missing', 3, { tenantId: 't1' })
+      ).rejects.toBeInstanceOf(NotFoundException);
     });
 
     it('menja količinu i cenu stavke; ako je već poslata u kuhinju, upisuje quantitySnapshot na ProductionTicketItem i emituje board-changed', async () => {
@@ -705,7 +736,10 @@ describe('OrderService', () => {
       const boardSpy = jest.spyOn(kdsEvents, 'emitBoardChanged');
       service = new OrderService(db, kdsEvents);
 
-      await service.updateItemQuantity('order-1', 'item-1', 5, 'emp-1');
+      await service.updateItemQuantity('order-1', 'item-1', 5, {
+        tenantId: 't1',
+        employeeId: 'emp-1',
+      });
 
       const orderItemSet = tx.lastSet.get(schema.orderItems);
       expect(orderItemSet).toMatchObject({ quantity: 5 });
@@ -751,7 +785,7 @@ describe('OrderService', () => {
       const boardSpy = jest.spyOn(kdsEvents, 'emitBoardChanged');
       service = new OrderService(db, kdsEvents);
 
-      await service.updateItemQuantity('order-1', 'item-1', 4);
+      await service.updateItemQuantity('order-1', 'item-1', 4, { tenantId: 't1' });
       expect(boardSpy).not.toHaveBeenCalled();
     });
   });
@@ -760,9 +794,9 @@ describe('OrderService', () => {
     it('odbija nepoznat status', async () => {
       db = makeDb();
       service = new OrderService(db);
-      await expect(service.changeStatus('order-1', 'bogus')).rejects.toBeInstanceOf(
-        BadRequestException
-      );
+      await expect(
+        service.changeStatus('order-1', 'bogus', { tenantId: 't1' })
+      ).rejects.toBeInstanceOf(BadRequestException);
     });
 
     it('odbija nedozvoljen prelaz (open → served)', async () => {
@@ -770,9 +804,9 @@ describe('OrderService', () => {
       tx.orderRow.status = 'open';
       db = makeDb(tx);
       service = new OrderService(db);
-      await expect(service.changeStatus('order-1', 'served')).rejects.toBeInstanceOf(
-        BadRequestException
-      );
+      await expect(
+        service.changeStatus('order-1', 'served', { tenantId: 't1' })
+      ).rejects.toBeInstanceOf(BadRequestException);
     });
 
     it('istovetni status ne radi nista (no-op)', async () => {
@@ -781,7 +815,7 @@ describe('OrderService', () => {
       db = makeDb(tx);
       service = new OrderService(db);
 
-      const result = await service.changeStatus('order-1', 'open');
+      const result = await service.changeStatus('order-1', 'open', { tenantId: 't1' });
       expect(tx.update).not.toHaveBeenCalled();
       expect(result.status).toBe('open');
     });
@@ -792,7 +826,7 @@ describe('OrderService', () => {
       db = makeDb(tx);
       service = new OrderService(db);
 
-      await service.changeStatus('order-1', 'closed');
+      await service.changeStatus('order-1', 'closed', { tenantId: 't1' });
       expect(tx.update).toHaveBeenCalledWith(schema.tables);
       expect(tx.insert).toHaveBeenCalledWith(schema.orderStatusHistory);
     });
@@ -804,7 +838,11 @@ describe('OrderService', () => {
       db = makeDb(tx);
       service = new OrderService(db);
       await expect(
-        service.addItem('order-1', { productName: 'X', quantity: 0, unitPriceMinor: 100 })
+        service.addItem(
+          'order-1',
+          { productName: 'X', quantity: 0, unitPriceMinor: 100 },
+          { tenantId: 't1' }
+        )
       ).rejects.toBeInstanceOf(BadRequestException);
     });
 
@@ -813,7 +851,11 @@ describe('OrderService', () => {
       db = makeDb(tx);
       service = new OrderService(db);
       await expect(
-        service.addItem('order-1', { productName: 'X', quantity: 1, unitPriceMinor: -5 })
+        service.addItem(
+          'order-1',
+          { productName: 'X', quantity: 1, unitPriceMinor: -5 },
+          { tenantId: 't1' }
+        )
       ).rejects.toBeInstanceOf(BadRequestException);
     });
 
@@ -822,12 +864,16 @@ describe('OrderService', () => {
       db = makeDb(tx);
       service = new OrderService(db);
       await expect(
-        service.addItem('order-1', {
-          productName: 'X',
-          quantity: 2,
-          unitPriceMinor: 100,
-          discountMinor: 300,
-        })
+        service.addItem(
+          'order-1',
+          {
+            productName: 'X',
+            quantity: 2,
+            unitPriceMinor: 100,
+            discountMinor: 300,
+          },
+          { tenantId: 't1' }
+        )
       ).rejects.toBeInstanceOf(BadRequestException);
     });
 
@@ -841,13 +887,17 @@ describe('OrderService', () => {
       db = makeDb(tx);
       service = new OrderService(db);
       await expect(
-        service.addItem('order-1', {
-          productId: 'p1',
-          variantId: 'v1',
-          productName: 'X',
-          quantity: 1,
-          unitPriceMinor: 100,
-        })
+        service.addItem(
+          'order-1',
+          {
+            productId: 'p1',
+            variantId: 'v1',
+            productName: 'X',
+            quantity: 1,
+            unitPriceMinor: 100,
+          },
+          { tenantId: 't1' }
+        )
       ).rejects.toBeInstanceOf(BadRequestException);
     });
 
@@ -856,12 +906,16 @@ describe('OrderService', () => {
       db = makeDb(tx);
       service = new OrderService(db);
 
-      await service.addItem('order-1', {
-        productName: 'Pizza',
-        quantity: 1,
-        unitPriceMinor: 500,
-        modifiers: [{ name: 'Extra sir', priceDeltaMinor: 100 }],
-      });
+      await service.addItem(
+        'order-1',
+        {
+          productName: 'Pizza',
+          quantity: 1,
+          unitPriceMinor: 500,
+          modifiers: [{ name: 'Extra sir', priceDeltaMinor: 100 }],
+        },
+        { tenantId: 't1' }
+      );
       expect(tx.insert).toHaveBeenCalledWith(schema.orderItemModifiers);
     });
   });
@@ -962,7 +1016,7 @@ describe('OrderService.changeStatus — full transition matrix', () => {
   it.each(cases.filter(([, , allowed]) => allowed))('allows %s → %s', async (from, to) => {
     const { service, tx } = serviceAt(from);
 
-    const result = await service.changeStatus('order-1', to);
+    const result = await service.changeStatus('order-1', to, { tenantId: 't1' });
 
     expect(result).toBeDefined();
     // The write and the audit trail must both happen, not just one.
@@ -973,7 +1027,9 @@ describe('OrderService.changeStatus — full transition matrix', () => {
   it.each(cases.filter(([, , allowed]) => !allowed))('rejects %s → %s', async (from, to) => {
     const { service, tx } = serviceAt(from);
 
-    await expect(service.changeStatus('order-1', to)).rejects.toBeInstanceOf(BadRequestException);
+    await expect(service.changeStatus('order-1', to, { tenantId: 't1' })).rejects.toBeInstanceOf(
+      BadRequestException
+    );
     // A refused transition must leave no trace at all.
     expect(tx.update).not.toHaveBeenCalled();
     expect(tx.insert).not.toHaveBeenCalled();
@@ -982,7 +1038,7 @@ describe('OrderService.changeStatus — full transition matrix', () => {
   it.each(ALL_STATUSES)('treats %s → itself as a no-op rather than an error', async (status) => {
     const { service, tx } = serviceAt(status);
 
-    const result = await service.changeStatus('order-1', status);
+    const result = await service.changeStatus('order-1', status, { tenantId: 't1' });
 
     expect(result.status).toBe(status);
     expect(tx.update).not.toHaveBeenCalled();
@@ -1002,7 +1058,9 @@ describe('OrderService.changeStatus — state machine invariants', () => {
     for (const to of ALL_STATUSES) {
       if (to === terminal) continue;
       const { service } = serviceAt(terminal);
-      await expect(service.changeStatus('order-1', to)).rejects.toBeInstanceOf(BadRequestException);
+      await expect(service.changeStatus('order-1', to, { tenantId: 't1' })).rejects.toBeInstanceOf(
+        BadRequestException
+      );
     }
   });
 
@@ -1012,9 +1070,9 @@ describe('OrderService.changeStatus — state machine invariants', () => {
         const from = LIFECYCLE[i];
         const to = LIFECYCLE[j];
         const { service } = serviceAt(from);
-        await expect(service.changeStatus('order-1', to)).rejects.toBeInstanceOf(
-          BadRequestException
-        );
+        await expect(
+          service.changeStatus('order-1', to, { tenantId: 't1' })
+        ).rejects.toBeInstanceOf(BadRequestException);
       }
     }
   });
@@ -1024,19 +1082,23 @@ describe('OrderService.changeStatus — state machine invariants', () => {
     async (from) => {
       for (const abandon of TERMINAL) {
         const { service } = serviceAt(from);
-        await expect(service.changeStatus('order-1', abandon)).resolves.toBeDefined();
+        await expect(
+          service.changeStatus('order-1', abandon, { tenantId: 't1' })
+        ).resolves.toBeDefined();
       }
     }
   );
 
   it('does not let a settled (closed) order be cancelled — only voided', async () => {
     const cancelAttempt = serviceAt('closed');
-    await expect(cancelAttempt.service.changeStatus('order-1', 'cancelled')).rejects.toBeInstanceOf(
-      BadRequestException
-    );
+    await expect(
+      cancelAttempt.service.changeStatus('order-1', 'cancelled', { tenantId: 't1' })
+    ).rejects.toBeInstanceOf(BadRequestException);
 
     const voidAttempt = serviceAt('closed');
-    await expect(voidAttempt.service.changeStatus('order-1', 'voided')).resolves.toBeDefined();
+    await expect(
+      voidAttempt.service.changeStatus('order-1', 'voided', { tenantId: 't1' })
+    ).resolves.toBeDefined();
   });
 });
 
@@ -1064,7 +1126,7 @@ describe('OrderService.changeStatus — side effects', () => {
     async (to) => {
       const { service, tx } = serviceAt('sent');
 
-      await service.changeStatus('order-1', to);
+      await service.changeStatus('order-1', to, { tenantId: 't1' });
 
       expect(tx.update).toHaveBeenCalledWith(schema.tables);
       expect(setPayloads(tx, schema.tables)).toEqual([
@@ -1078,7 +1140,7 @@ describe('OrderService.changeStatus — side effects', () => {
     async (to) => {
       const { service, tx } = serviceAt('sent');
 
-      await service.changeStatus('order-1', to);
+      await service.changeStatus('order-1', to, { tenantId: 't1' });
 
       expect(tx.update).not.toHaveBeenCalledWith(schema.tables);
     }
@@ -1086,20 +1148,20 @@ describe('OrderService.changeStatus — side effects', () => {
 
   it('stamps closedAt only when the order actually closes', async () => {
     const closing = serviceAt('served');
-    await closing.service.changeStatus('order-1', 'closed');
+    await closing.service.changeStatus('order-1', 'closed', { tenantId: 't1' });
     expect(setPayloads(closing.tx, schema.orders)[0]).toEqual(
       expect.objectContaining({ status: 'closed', closedAt: expect.any(Date) })
     );
 
     const progressing = serviceAt('sent');
-    await progressing.service.changeStatus('order-1', 'ready');
+    await progressing.service.changeStatus('order-1', 'ready', { tenantId: 't1' });
     expect(setPayloads(progressing.tx, schema.orders)[0]).not.toHaveProperty('closedAt');
   });
 
   it('does not try to free a table for an order that never had one', async () => {
     const { service, tx } = serviceAt('sent', { tableId: null });
 
-    await service.changeStatus('order-1', 'closed');
+    await service.changeStatus('order-1', 'closed', { tenantId: 't1' });
 
     expect(tx.update).not.toHaveBeenCalledWith(schema.tables);
   });

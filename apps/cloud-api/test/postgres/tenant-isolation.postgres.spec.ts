@@ -379,9 +379,7 @@ describe('Tenant isolation — real SQL', () => {
         orders.addItem(
           b.orderId,
           { productName: 'Ubačeno', quantity: 1, unitPriceMinor: 100 },
-          undefined,
-          undefined,
-          a.tenantId
+          { tenantId: a.tenantId }
         )
       ).rejects.toBeInstanceOf(NotFoundException);
 
@@ -394,14 +392,14 @@ describe('Tenant isolation — real SQL', () => {
 
     it('does not change the status of another tenant order', async () => {
       await expect(
-        orders.changeStatus(b.orderId, 'cancelled', undefined, undefined, undefined, a.tenantId)
+        orders.changeStatus(b.orderId, 'cancelled', { tenantId: a.tenantId })
       ).rejects.toBeInstanceOf(NotFoundException);
 
       expect((await orderRow(b.orderId)).status).toBe('open');
     });
 
     it('does not set a tip on another tenant order', async () => {
-      await expect(orders.setTip(b.orderId, 999, undefined, a.tenantId)).rejects.toBeInstanceOf(
+      await expect(orders.setTip(b.orderId, 999, { tenantId: a.tenantId })).rejects.toBeInstanceOf(
         NotFoundException
       );
 
@@ -410,7 +408,7 @@ describe('Tenant isolation — real SQL', () => {
 
     it('does not void an item on another tenant order', async () => {
       await expect(
-        orders.voidItem(b.orderId, b.orderItemId, 'greska', undefined, undefined, a.tenantId)
+        orders.voidItem(b.orderId, b.orderItemId, { tenantId: a.tenantId, reason: 'greska' })
       ).rejects.toBeInstanceOf(NotFoundException);
 
       expect((await itemRow(b.orderItemId)).voidedAt).toBeNull();
@@ -418,17 +416,45 @@ describe('Tenant isolation — real SQL', () => {
 
     it('does not change item quantity on another tenant order', async () => {
       await expect(
-        orders.updateItemQuantity(b.orderId, b.orderItemId, 99, undefined, undefined, a.tenantId)
+        orders.updateItemQuantity(b.orderId, b.orderItemId, 99, { tenantId: a.tenantId })
       ).rejects.toBeInstanceOf(NotFoundException);
 
       expect((await itemRow(b.orderItemId)).quantity).toBe(2);
+    });
+
+    it('does not count another tenant orders through their location id', async () => {
+      // Found by mutation, not by reading: `countOrders` has the same predicate
+      // shape as `list` and had no test at all, so deleting its tenant
+      // predicate failed nothing. It is the orders half of the lesson already
+      // recorded for payments below — a count feeds the pagination envelope
+      // beside the list, so scoping one and not the other leaks the SIZE of
+      // another tenant's book.
+      await expect(
+        orders.countOrders({ locationId: b.locationId, tenantId: a.tenantId })
+      ).resolves.toBe(0);
+      await expect(
+        orders.countOrders({ locationId: b.locationId, tenantId: b.tenantId })
+      ).resolves.toBe(1);
+    });
+
+    it('does not send another tenant order items to the kitchen', async () => {
+      // The sixth mutator behind `ensureOrder`, and the only one that had no
+      // cross-tenant test anywhere — real database or fake. It shares the code
+      // path of the five above, so it was PROBABLY protected; that is inference,
+      // and a bug local to this method (an early return, a second lookup before
+      // ensureOrder) would have been invisible.
+      await expect(
+        orders.sendItemsToKitchen(b.orderId, [b.orderItemId], { tenantId: a.tenantId })
+      ).rejects.toBeInstanceOf(NotFoundException);
+
+      expect((await itemRow(b.orderItemId)).status).toBe('pending');
     });
 
     it('still mutates the caller own order', async () => {
       // Non-vacuity for all five above: if ensureOrder rejected everything —
       // a wrong predicate, a broken fixture — each of them would pass for the
       // wrong reason and the boundary would still be untested.
-      await orders.setTip(a.orderId, 250, undefined, a.tenantId);
+      await orders.setTip(a.orderId, 250, { tenantId: a.tenantId });
       expect((await orderRow(a.orderId)).tipMinor).toBe(250);
     });
   });
