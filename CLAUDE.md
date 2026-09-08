@@ -134,6 +134,38 @@ were being broken while written down, and because `ci.yml` has never run here
   carry a guard). The hook gives the faster feedback on the machine it is
   configured on; the spec is the one that gates, in CI and for contributors who
   have no hook.
+- `check-tenant-scoping.mjs` — PostToolUse on Write/Edit under
+  `apps/cloud-api/src/modules/`. Runs the three audit heuristics from
+  `docs/superpowers/plans/2026-09-07-post-task-5-roadmap.md` on the file that
+  was just written: a handler taking the tenant id itself from the client, a
+  handler reading a client-supplied scoping id (`locationId`, `areaId`,
+  `tableId`, `warehouseId`, `stationId`) while never touching the authenticated
+  principal, and a service under a tenant-owned module that mentions `tenantId`
+  nowhere at all.
+
+  **It warns; it never blocks.** A hook that blocks legitimate code gets
+  disabled, and a disabled audit is the state this file exists to prevent.
+
+  Two exceptions are read from the code rather than from a list of filenames:
+  `@SkipTenancy()` on a handler (the route has no authenticated tenant — the
+  Site Gateway entitlement endpoint), and a body that compares the client's
+  value against `request.tenantId` (the value is checked, not trusted). A
+  service that is legitimately tenant-free goes in `TENANT_FREE_SERVICES` in
+  the hook, **with its reason** — an entry without one cannot be told apart
+  from silencing a real finding.
+
+  It does NOT chase helper indirection: `AnalyticsController` reaches the
+  tenant through `buildFilters(query, request)` and is deliberately not
+  flagged. Teaching the hook one helper's name would leave the next one
+  invisible. That gap is closed by the type system instead — every service
+  method takes a required `tenantId`, so dropping it is a compile error.
+
+  Controls in `check-tenant-scoping.cases.json`, run with
+  `node .claude/hooks/run-cases.mjs .claude/hooks/check-tenant-scoping.mjs .claude/hooks/check-tenant-scoping.cases.json`.
+  They mix live repo files with synthetic fixtures on purpose: the live ones
+  fail when a controller drifts, and the fixtures reproduce shapes the
+  repository no longer contains, so a rule whose defect class has already been
+  remediated is still proven to fire.
 
 **Agents** (`.claude/agents/`): `tenant-isolation-reviewer`,
 `fake-success-auditor` (the two failure conventions above),

@@ -1,0 +1,362 @@
+#!/usr/bin/env node
+/**
+ * PostToolUse(Write|Edit) audit: run the tenant-scoping heuristics that found
+ * every defect in docs/superpowers/plans/2026-09-07-post-task-5-roadmap.md.
+ *
+ * Those heuristics were three greps someone had to think to run. They found a
+ * cross-tenant WRITE on the POS hot path, a whole unscoped controller, and a
+ * service that mentioned the tenant nowhere at all. Nothing runs them now.
+ * This does, on the file that was just written.
+ *
+ * It WARNS. It never blocks. A hook that blocks legitimate code gets disabled,
+ * and then the audit is gone again — which is the failure this file exists to
+ * prevent, arriving by a different route.
+ *
+ * WHY NODE AND NOT A jq PIPELINE: there is no `jq` on this machine. The
+ * standard hook examples pipe the payload through it, get an empty string, and
+ * exit successfully having checked nothing; the recommended `|| true` wrapper
+ * then hides the one visible symptom. An inert guard is worse than no guard,
+ * because it also supplies the reassurance. (task-observer observation 0005.)
+ *
+ * WHAT IT DELIBERATELY DOES NOT CATCH: a handler that reaches the tenant
+ * through a helper which then drops it. `AnalyticsController` passes the whole
+ * `request` into `buildFilters(query, request)`; following that indirection
+ * would mean teaching this file the name of one helper, and the next helper
+ * would be invisible again. That gap is closed by the type system instead —
+ * after R3 every service method takes a REQUIRED tenantId, so dropping it is a
+ * compile error rather than something a regex has to notice. The negative
+ * control in check-tenant-scoping.cases.json pins that decision.
+ */
+
+import { readFileSync } from 'node:fs';
+
+/** Client-supplied identifiers that scope a query but do not authorize it. */
+const SCOPING_IDS = ['locationId', 'areaId', 'tableId', 'warehouseId', 'stationId'];
+
+/**
+ * Directories whose controllers legitimately take a tenant id from the client:
+ * central-admin and central-auth operate ACROSS tenants by design, so naming a
+ * tenant in a route is their whole job.
+ */
+const CROSS_TENANT_DIRS = ['central-admin/', 'central-auth/'];
+
+/**
+ * Services that legitimately never mention a tenant. Each entry is a claim
+ * about that file, not a way to quiet the check — a new service added to a
+ * tenant-owned module is meant to be flagged.
+ */
+const TENANT_FREE_SERVICES = new Map([
+  ['auth/permission.service.ts', 'permissions are global reference data'],
+  ['central-admin/central-crash-report.service.ts', 'central admin is cross-tenant by design'],
+  ['central-admin/central-entitlement-key.service.ts', 'central admin is cross-tenant by design'],
+  ['central-admin/central-health.service.ts', 'central admin is cross-tenant by design'],
+  ['central-admin/central-plan.service.ts', 'plans are global'],
+  ['central-auth/central-auth-totp.service.ts', 'central admin is cross-tenant by design'],
+  ['central-auth/central-auth.service.ts', 'central admin is cross-tenant by design'],
+  ['metrics/metrics.service.ts', 'infrastructure, no tenant rows'],
+  ['storage/object-storage.service.ts', 'infrastructure, no tenant rows'],
+  ['subscription/plan.service.ts', 'plans are global'],
+  ['subscription/subscription-webhook-signature.service.ts', 'crypto, no tenant rows'],
+  ['subscription/crypto/ed25519.service.ts', 'crypto, no tenant rows'],
+  ['telemetry/crash-report.service.ts', 'anonymous ingest, no authenticated tenant'],
+  ['tenant/tenant.service.ts', 'operates ON tenants — the tenant is the row, not a filter'],
+]);
+
+/**
+ * Replace the contents of comments and string literals with spaces, preserving
+ * every byte offset. Structure (parens, braces) is then matched on this copy
+ * while identifiers are still read from the original, so a brace inside a
+ * comment cannot end a method body and a `{` inside a template literal cannot
+ * either.
+ */
+function stripNoise(src) {
+  const out = src.split('');
+  const n = src.length;
+  const blank = (from, to) => {
+    for (let k = from; k < to && k < n; k++) if (out[k] !== '\n') out[k] = ' ';
+  };
+  let i = 0;
+  while (i < n) {
+    const c = src[i];
+    if (c === '/' && src[i + 1] === '/') {
+      let j = src.indexOf('\n', i);
+      if (j === -1) j = n;
+      blank(i, j);
+      i = j;
+      continue;
+    }
+    if (c === '/' && src[i + 1] === '*') {
+      const k = src.indexOf('*/', i + 2);
+      const j = k === -1 ? n : k + 2;
+      blank(i, j);
+      i = j;
+      continue;
+    }
+    if (c === '"' || c === "'") {
+      let j = i + 1;
+      while (j < n) {
+        if (src[j] === '\\') {
+          j += 2;
+          continue;
+        }
+        if (src[j] === c || src[j] === '\n') break;
+        j++;
+      }
+      const end = Math.min(j + 1, n);
+      blank(i, end);
+      i = end;
+      continue;
+    }
+    if (c === '`') {
+      // Template literals may embed `${ ... }` holding arbitrary code, including
+      // braces. Track that depth so the closing backtick is found correctly.
+      let j = i + 1;
+      let depth = 0;
+      while (j < n) {
+        if (src[j] === '\\') {
+          j += 2;
+          continue;
+        }
+        if (depth === 0 && src[j] === '`') break;
+        if (src[j] === '$' && src[j + 1] === '{') {
+          depth++;
+          j += 2;
+          continue;
+        }
+        if (depth > 0 && src[j] === '}') {
+          depth--;
+          j++;
+          continue;
+        }
+        j++;
+      }
+      const end = Math.min(j + 1, n);
+      blank(i, end);
+      i = end;
+      continue;
+    }
+    i++;
+  }
+  return out.join('');
+}
+
+/** Index just past the balanced closer for the opener at `open`, or -1. */
+function matchDelimiter(stripped, open, openCh, closeCh) {
+  let depth = 0;
+  for (let i = open; i < stripped.length; i++) {
+    if (stripped[i] === openCh) depth++;
+    else if (stripped[i] === closeCh) {
+      depth--;
+      if (depth === 0) return i + 1;
+    }
+  }
+  return -1;
+}
+
+function skipWhitespace(stripped, i) {
+  while (i < stripped.length && /\s/.test(stripped[i])) i++;
+  return i;
+}
+
+/** Skip the run of decorators starting at `i`, returning the position after them. */
+function skipDecorators(stripped, i) {
+  for (;;) {
+    i = skipWhitespace(stripped, i);
+    if (stripped[i] !== '@') return i;
+    i++;
+    while (i < stripped.length && /[\w$.]/.test(stripped[i])) i++;
+    const after = skipWhitespace(stripped, i);
+    if (stripped[after] === '(') {
+      const end = matchDelimiter(stripped, after, '(', ')');
+      if (end === -1) return -1;
+      i = end;
+    } else {
+      i = after;
+    }
+  }
+}
+
+const HTTP_DECORATOR = /@(?:Get|Post|Put|Patch|Delete|Head|Options|All)\s*\(/g;
+const MODIFIER = /^(?:public|private|protected|static|async|readonly)$/;
+
+/**
+ * Extract every route handler as { name, params, body }, read from the original
+ * source. Returns null when the source does not parse — an unparseable file
+ * must report a parse failure, never "no findings": a silent zero is the one
+ * answer nobody questions.
+ */
+function extractHandlers(src) {
+  const stripped = stripNoise(src);
+  const handlers = [];
+  HTTP_DECORATOR.lastIndex = 0;
+  let prevEnd = 0;
+  let m;
+  while ((m = HTTP_DECORATOR.exec(stripped)) !== null) {
+    const windowStart = prevEnd;
+    let i = skipDecorators(stripped, m.index);
+    if (i === -1) return null;
+    // Consume modifiers, then the method name.
+    let name = null;
+    let nameStart = 0;
+    for (;;) {
+      i = skipWhitespace(stripped, i);
+      const start = i;
+      while (i < stripped.length && /[\w$]/.test(stripped[i])) i++;
+      if (i === start) return null;
+      const word = stripped.slice(start, i);
+      const after = skipWhitespace(stripped, i);
+      if (stripped[after] === '(') {
+        name = word;
+        nameStart = start;
+        i = after;
+        break;
+      }
+      if (!MODIFIER.test(word)) return null;
+    }
+    const paramsEnd = matchDelimiter(stripped, i, '(', ')');
+    if (paramsEnd === -1) return null;
+    const params = src.slice(i + 1, paramsEnd - 1);
+    const bodyOpen = stripped.indexOf('{', paramsEnd);
+    if (bodyOpen === -1) return null;
+    const bodyEnd = matchDelimiter(stripped, bodyOpen, '{', '}');
+    if (bodyEnd === -1) return null;
+    handlers.push({
+      name,
+      params,
+      body: src.slice(bodyOpen, bodyEnd),
+      // Everything between the previous handler and this method name: its own
+      // decorators, whatever order they were written in. @SkipTenancy can sit
+      // either side of @Get, so a window is right where a forward scan is not.
+      decorators: src.slice(windowStart, nameStart),
+    });
+    prevEnd = bodyEnd;
+    HTTP_DECORATOR.lastIndex = bodyEnd;
+  }
+  return handlers;
+}
+
+const REQ_PARAM = /@(?:Req|Request)\s*\(\s*\)\s*([A-Za-z_$][\w$]*)/;
+const CLIENT_TENANT = /@(?:Query|Param)\s*\(\s*['"]tenantId['"]\s*\)/;
+const BARE_TENANT_PARAM = /(^|[\s,])tenantId\s*[?:]/;
+
+function auditController(relPath, src) {
+  const handlers = extractHandlers(src);
+  if (handlers === null) {
+    return {
+      parseFailed: true,
+      findings: [`${relPath}: could not be parsed, so the scoping audit did NOT run on it.`],
+    };
+  }
+  if (handlers.length === 0) {
+    // A controller with no route handlers is possible but unusual enough to say
+    // out loud — silence here is indistinguishable from a broken extractor.
+    return { parseFailed: false, findings: [], empty: true };
+  }
+  const crossTenant = CROSS_TENANT_DIRS.some((dir) => relPath.startsWith(dir));
+  const findings = [];
+  for (const handler of handlers) {
+    const req = REQ_PARAM.exec(handler.params);
+    // The client value is CHECKED, not trusted, when the body reads the
+    // authenticated tenant too — SubscriptionController.getCurrent compares the
+    // two and throws. Requiring the comparison's exact shape would be guessing;
+    // requiring that the authenticated tenant is read at all is not.
+    const authenticatedTenantRead =
+      req !== null && new RegExp(`\\b${req[1]}\\.tenantId\\b`).test(handler.body);
+    // @SkipTenancy is this codebase's own declaration that a route has no
+    // authenticated tenant to read — EntitlementController's Site Gateway
+    // endpoint is unauthenticated by design. Honour the existing marker rather
+    // than inventing a second way to say the same thing.
+    const tenancySkipped = /@SkipTenancy\s*\(/.test(handler.decorators);
+    const clientTenant =
+      CLIENT_TENANT.test(handler.params) || BARE_TENANT_PARAM.test(handler.params);
+    if (clientTenant && !crossTenant && !authenticatedTenantRead && !tenancySkipped) {
+      findings.push(
+        `${relPath} :: ${handler.name}() takes the TENANT ITSELF from the client. ` +
+          'A client-supplied tenant id is not authorization — read request.tenantId, which TenancyGuard establishes.'
+      );
+      continue;
+    }
+    const text = handler.params + handler.body;
+    const mentioned = SCOPING_IDS.filter((id) => new RegExp(`\\b${id}\\b`).test(text));
+    if (mentioned.length === 0) continue;
+    const principalUsed = req !== null && new RegExp(`\\b${req[1]}\\b`).test(handler.body);
+    if (!principalUsed) {
+      findings.push(
+        `${relPath} :: ${handler.name}() reads ${mentioned.join(', ')} from the client and never touches ` +
+          'the authenticated principal. That is the exact shape of the leaks fixed in R2 and Task 4.'
+      );
+    }
+  }
+  return { parseFailed: false, findings };
+}
+
+function auditService(relPath, src) {
+  if (TENANT_FREE_SERVICES.has(relPath)) return { findings: [] };
+  if (/\btenantId\b/.test(src)) return { findings: [] };
+  return {
+    findings: [
+      `${relPath} mentions tenantId NOWHERE. Either it is tenant-owned and unscoped ` +
+        '(this is how table.service.ts was found), or it is legitimately tenant-free — in which case ' +
+        'add it to TENANT_FREE_SERVICES in .claude/hooks/check-tenant-scoping.mjs with the reason.',
+    ],
+  };
+}
+
+function relativeModulePath(filePath) {
+  const normalized = filePath.replace(/\\/g, '/');
+  const marker = '/apps/cloud-api/src/modules/';
+  const at = normalized.indexOf(marker);
+  if (at === -1) return null;
+  return normalized.slice(at + marker.length);
+}
+
+function warn(lines) {
+  const message = ['Tenant-scoping audit:', ...lines.map((line) => `  - ${line}`)].join('\n');
+  process.stdout.write(
+    JSON.stringify({
+      systemMessage: message,
+      hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: message },
+    })
+  );
+}
+
+let raw = '';
+process.stdin.setEncoding('utf8');
+for await (const chunk of process.stdin) raw += chunk;
+
+let payload;
+try {
+  payload = JSON.parse(raw);
+} catch {
+  // Same reasoning as block-drizzle-generate: an audit that could not read its
+  // input says so, rather than exiting 0 and looking like a clean result.
+  warn(['could not parse hook input; the tenant-scoping audit did not run for this edit.']);
+  process.exit(0);
+}
+
+const filePath = payload?.tool_response?.filePath ?? payload?.tool_input?.file_path;
+if (typeof filePath !== 'string') process.exit(0);
+
+const relPath = relativeModulePath(filePath);
+if (relPath === null || /\.spec\.ts$/.test(relPath)) process.exit(0);
+
+let source;
+try {
+  source = readFileSync(filePath, 'utf8');
+} catch (error) {
+  warn([`${relPath} could not be read (${error.code}); the scoping audit did not run on it.`]);
+  process.exit(0);
+}
+
+let result = null;
+if (/\.controller\.ts$/.test(relPath)) result = auditController(relPath, source);
+else if (/\.service\.ts$/.test(relPath)) result = auditService(relPath, source);
+if (result === null) process.exit(0);
+
+if (result.empty) {
+  warn([`${relPath} is a controller with no route handlers the audit could find — check the extractor.`]);
+  process.exit(0);
+}
+if (result.findings.length === 0) process.exit(0);
+
+warn(result.findings);

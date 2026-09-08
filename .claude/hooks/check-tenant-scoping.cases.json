@@ -1,0 +1,99 @@
+[
+  {
+    "expect": "warn",
+    "label": "LIVE: location.controller findAll takes tenantId from the query string",
+    "file": "apps/cloud-api/src/modules/tenant/location.controller.ts",
+    "contains": "findAll() takes the TENANT ITSELF from the client"
+  },
+  {
+    "expect": "warn",
+    "label": "LIVE: legal-entity.controller findDefault takes tenantId from the path",
+    "file": "apps/cloud-api/src/modules/tenant/legal-entity.controller.ts",
+    "contains": "findDefault() takes the TENANT ITSELF"
+  },
+  {
+    "expect": "warn",
+    "label": "LIVE: catalog.controller listProducts takes tenantId from the query string",
+    "file": "apps/cloud-api/src/modules/catalog/catalog.controller.ts",
+    "contains": "listProducts() takes the TENANT ITSELF"
+  },
+
+  {
+    "expect": "silent",
+    "label": "LIVE NEGATIVE: table.controller, the same shape after R2 fixed it",
+    "file": "apps/cloud-api/src/modules/tenant/table.controller.ts"
+  },
+  {
+    "expect": "silent",
+    "label": "LIVE NEGATIVE: analytics.controller reaches the tenant through buildFilters(query, request) — the documented indirection this hook deliberately does not chase",
+    "file": "apps/cloud-api/src/modules/analytics/analytics.controller.ts"
+  },
+  {
+    "expect": "silent",
+    "label": "LIVE NEGATIVE: kds.controller uses this.tenantOf(request), not a request.tenantId member expression",
+    "file": "apps/cloud-api/src/modules/kds/kds.controller.ts"
+  },
+  {
+    "expect": "silent",
+    "label": "LIVE NEGATIVE: subscription.controller takes @Param('tenantId') but compares it to request.tenantId and throws",
+    "file": "apps/cloud-api/src/modules/subscription/subscription.controller.ts"
+  },
+  {
+    "expect": "silent",
+    "label": "LIVE NEGATIVE: entitlement.controller's Site Gateway route is @SkipTenancy — unauthenticated by design, so there is no principal to read",
+    "file": "apps/cloud-api/src/modules/subscription/entitlement.controller.ts"
+  },
+  {
+    "expect": "silent",
+    "label": "LIVE NEGATIVE: central-tenant.controller is cross-tenant by design",
+    "file": "apps/cloud-api/src/modules/central-admin/central-tenant.controller.ts"
+  },
+  {
+    "expect": "silent",
+    "label": "LIVE NEGATIVE: metrics.service is on the tenant-free allowlist",
+    "file": "apps/cloud-api/src/modules/metrics/metrics.service.ts"
+  },
+
+  {
+    "expect": "warn",
+    "label": "FIXTURE: scoping id read from the client, no @Req() parameter at all — the pre-R2 table.controller.findAll shape, which no live file carries any more",
+    "relPath": "fixture/legacy.controller.ts",
+    "contains": "reads areaId from the client and never touches the authenticated principal",
+    "fixture": "@Controller('x')\nexport class LegacyController {\n  @Get()\n  async findAll(@Query('areaId') areaId?: string) {\n    return this.svc.findByArea(areaId);\n  }\n}\n"
+  },
+  {
+    "expect": "warn",
+    "label": "FIXTURE: @Req() is declared but the body never touches it — a parameter is not a use",
+    "relPath": "fixture/unused-req.controller.ts",
+    "contains": "reads locationId from the client and never touches the authenticated principal",
+    "fixture": "@Controller('x')\nexport class UnusedReqController {\n  @Get()\n  async findAll(@Req() request: any, @Query('locationId') locationId?: string) {\n    return this.svc.findByLocation(locationId);\n  }\n}\n"
+  },
+  {
+    "expect": "warn",
+    "label": "FIXTURE: a service in a tenant-owned module that mentions tenantId nowhere — heuristic 3, which is how table.service.ts was found",
+    "relPath": "fixture/thing.service.ts",
+    "contains": "mentions tenantId NOWHERE",
+    "fixture": "@Injectable()\nexport class ThingService {\n  async findByArea(areaId: string) {\n    return this.db.select().from(things).where(eq(things.areaId, areaId));\n  }\n}\n"
+  },
+
+  {
+    "expect": "silent",
+    "label": "FIXTURE NEGATIVE CONTROL (observation 0004): the forbidden shape appears only as a COMMENT and a string. Text a file discusses is not code a file runs — a guard that cannot tell them apart fires hardest on whoever documents it, and gets weakened to make the noise stop.",
+    "relPath": "fixture/documented.controller.ts",
+    "fixture": "@Controller('x')\nexport class DocumentedController {\n  // Do not do this: async findAll(@Query('tenantId') tenantId: string)\n  // and do not read areaId without the principal either.\n  @Get()\n  async findAll(@Req() request: any) {\n    const note = \"@Query('tenantId') tenantId is forbidden; areaId needs request.tenantId\";\n    return this.svc.findAll(request.tenantId, note);\n  }\n}\n"
+  },
+  {
+    "expect": "warn",
+    "label": "FIXTURE: an unbalanced body makes the file unparseable — the audit must SAY it did not run, never report a clean result it never computed",
+    "relPath": "fixture/broken.controller.ts",
+    "contains": "could not be parsed",
+    "fixture": "@Controller('x')\nexport class BrokenController {\n  @Get()\n  async findAll(@Req() request: any) {\n    return this.svc.findAll(request.tenantId);\n"
+  },
+  {
+    "expect": "warn",
+    "label": "FIXTURE: a controller with no route handlers the extractor can see — silence there is indistinguishable from a broken extractor, so it is reported",
+    "relPath": "fixture/empty.controller.ts",
+    "contains": "no route handlers",
+    "fixture": "@Controller('x')\nexport class EmptyController {\n  constructor(private readonly svc: Svc) {}\n}\n"
+  }
+]
