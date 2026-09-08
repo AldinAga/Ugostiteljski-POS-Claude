@@ -570,6 +570,100 @@ describe('Tenant isolation — real SQL', () => {
       expect(after.length).toBe(before.length + 1);
     });
 
+    /*
+     * THE CASH-SESSION CHAIN.
+     *
+     * `ensureCashSession`'s single conditional predicate is the ENTIRE tenant
+     * boundary for closeCashSession, reconcileCashSession, createCashMovement,
+     * listCashMovements and countCashMovements — the movement queries
+     * themselves filter on `cashSessionId` alone and nothing downstream
+     * re-checks. Deleting that one line made no test in the repository fail.
+     *
+     * Cash is also the worst place in this schema to be wrong: these paths book
+     * a drawer's variance and stamp `reconciliationStaleAt`, and
+     * `cash_movements` has no tenant_id of its own to fall back on.
+     */
+
+    async function sessionRow(id: string) {
+      const [row] = await db
+        .select()
+        .from(schema.cashSessions)
+        .where(eq(schema.cashSessions.id, id));
+      return row;
+    }
+
+    async function movementsFor(id: string) {
+      return db
+        .select()
+        .from(schema.cashMovements)
+        .where(eq(schema.cashMovements.cashSessionId, id));
+    }
+
+    it('does not close another tenant cash session', async () => {
+      await expect(
+        payments.closeCashSession(b.cashSessionId, { closingCountMinor: 12345 }, a.tenantId)
+      ).rejects.toBeInstanceOf(NotFoundException);
+
+      const session = await sessionRow(b.cashSessionId);
+      expect(session.status).toBe('open');
+      expect(session.closingCountMinor).toBeNull();
+    });
+
+    it('does not reconcile another tenant cash session', async () => {
+      await expect(
+        payments.reconcileCashSession(b.cashSessionId, a.tenantId)
+      ).rejects.toBeInstanceOf(NotFoundException);
+
+      expect((await sessionRow(b.cashSessionId)).status).toBe('open');
+    });
+
+    it('does not write a movement into another tenant drawer directly', async () => {
+      const before = await movementsFor(b.cashSessionId);
+
+      await expect(
+        payments.createCashMovement({
+          cashSessionId: b.cashSessionId,
+          type: 'cash_in',
+          amountMinor: 500,
+          tenantId: a.tenantId,
+        })
+      ).rejects.toBeInstanceOf(NotFoundException);
+
+      expect(await movementsFor(b.cashSessionId)).toHaveLength(before.length);
+    });
+
+    it('does not list or count another tenant cash movements', async () => {
+      await expect(
+        payments.listCashMovements(b.cashSessionId, undefined, undefined, a.tenantId)
+      ).rejects.toBeInstanceOf(NotFoundException);
+
+      await expect(payments.countCashMovements(b.cashSessionId, a.tenantId)).rejects.toBeInstanceOf(
+        NotFoundException
+      );
+    });
+
+    it('does not count another tenant cash sessions through their location id', async () => {
+      // The counterpart of the payments count already covered below: a count
+      // beside a list leaks the SIZE of another tenant's shift history even
+      // when no row comes back.
+      await expect(
+        payments.countCashSessions({ locationId: b.locationId, tenantId: a.tenantId })
+      ).resolves.toBe(0);
+      await expect(
+        payments.countCashSessions({ locationId: b.locationId, tenantId: b.tenantId })
+      ).resolves.toBe(1);
+    });
+
+    it('still closes the caller own cash session', async () => {
+      // Non-vacuity for all five above: if ensureCashSession rejected
+      // everything, each of them would pass for the wrong reason.
+      await payments.closeCashSession(a.cashSessionId, { closingCountMinor: 10000 }, a.tenantId);
+
+      const session = await sessionRow(a.cashSessionId);
+      expect(session.status).toBe('closed');
+      expect(session.closingCountMinor).toBe(10000);
+    });
+
     it('does not list another tenant cash sessions through their location id', async () => {
       const leaked = await payments.listCashSessions({
         locationId: b.locationId,
