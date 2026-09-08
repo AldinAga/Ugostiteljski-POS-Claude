@@ -67,6 +67,7 @@ describe('Tenant isolation — real SQL', () => {
     roleId: string;
     stationId: string;
     orderId: string;
+    orderItemId: string;
     paymentId: string;
     cashSessionId: string;
     deviceId: string;
@@ -157,6 +158,18 @@ describe('Tenant isolation — real SQL', () => {
         businessDate: '2026-09-07',
         status: 'open',
         totalMinor: 5000,
+      })
+      .returning();
+
+    const [orderItem] = await db
+      .insert(schema.orderItems)
+      .values({
+        orderId: order.id,
+        productName: `Stavka ${label}`,
+        quantity: 2,
+        unitPriceMinor: 1000,
+        lineTotalMinor: 2000,
+        status: 'pending',
       })
       .returning();
 
@@ -259,6 +272,7 @@ describe('Tenant isolation — real SQL', () => {
       roleId: role.id,
       stationId: station.id,
       orderId: order.id,
+      orderItemId: orderItem.id,
       paymentId: payment.id,
       cashSessionId: cashSession.id,
       deviceId: device.id,
@@ -325,6 +339,97 @@ describe('Tenant isolation — real SQL', () => {
 
       const own = await orders.list({ locationId: b.locationId, tenantId: b.tenantId });
       expect(own.map((o: { id: string }) => o.id)).toEqual([b.orderId]);
+    });
+
+    /*
+     * THE MUTATORS, AND WHY THEY ARE THE POINT OF THIS BLOCK.
+     *
+     * `ensureOrder`'s single conditional predicate is the tenant boundary for
+     * SEVEN mutating endpoints — addItem, sendItemsToKitchen, changeStatus,
+     * voidItem, updateItemQuantity, setTip and setPaid. Before these cases, no
+     * test in the repository could detect its removal: this tier covered
+     * `findById` and `list` and stopped there, and every unit test of those
+     * mutators runs against a harness whose `where` ignores its argument.
+     *
+     * Delete that one line and every write endpoint becomes cross-tenant
+     * writable while the whole suite stays green. That is the highest untested
+     * blast radius in the codebase, and it is what these six cases close.
+     *
+     * Each asserts the ROW afterwards, not just the rejection: a method that
+     * threw for some unrelated reason would otherwise look like scoping.
+     */
+
+    async function orderRow(id: string) {
+      const [row] = await db.select().from(schema.orders).where(eq(schema.orders.id, id));
+      return row;
+    }
+
+    async function itemRow(id: string) {
+      const [row] = await db.select().from(schema.orderItems).where(eq(schema.orderItems.id, id));
+      return row;
+    }
+
+    it('does not add an item to another tenant order', async () => {
+      const before = await db
+        .select()
+        .from(schema.orderItems)
+        .where(eq(schema.orderItems.orderId, b.orderId));
+
+      await expect(
+        orders.addItem(
+          b.orderId,
+          { productName: 'Ubačeno', quantity: 1, unitPriceMinor: 100 },
+          undefined,
+          undefined,
+          a.tenantId
+        )
+      ).rejects.toBeInstanceOf(NotFoundException);
+
+      const after = await db
+        .select()
+        .from(schema.orderItems)
+        .where(eq(schema.orderItems.orderId, b.orderId));
+      expect(after).toHaveLength(before.length);
+    });
+
+    it('does not change the status of another tenant order', async () => {
+      await expect(
+        orders.changeStatus(b.orderId, 'cancelled', undefined, undefined, undefined, a.tenantId)
+      ).rejects.toBeInstanceOf(NotFoundException);
+
+      expect((await orderRow(b.orderId)).status).toBe('open');
+    });
+
+    it('does not set a tip on another tenant order', async () => {
+      await expect(orders.setTip(b.orderId, 999, undefined, a.tenantId)).rejects.toBeInstanceOf(
+        NotFoundException
+      );
+
+      expect((await orderRow(b.orderId)).tipMinor).toBe(0);
+    });
+
+    it('does not void an item on another tenant order', async () => {
+      await expect(
+        orders.voidItem(b.orderId, b.orderItemId, 'greska', undefined, undefined, a.tenantId)
+      ).rejects.toBeInstanceOf(NotFoundException);
+
+      expect((await itemRow(b.orderItemId)).voidedAt).toBeNull();
+    });
+
+    it('does not change item quantity on another tenant order', async () => {
+      await expect(
+        orders.updateItemQuantity(b.orderId, b.orderItemId, 99, undefined, undefined, a.tenantId)
+      ).rejects.toBeInstanceOf(NotFoundException);
+
+      expect((await itemRow(b.orderItemId)).quantity).toBe(2);
+    });
+
+    it('still mutates the caller own order', async () => {
+      // Non-vacuity for all five above: if ensureOrder rejected everything —
+      // a wrong predicate, a broken fixture — each of them would pass for the
+      // wrong reason and the boundary would still be untested.
+      await orders.setTip(a.orderId, 250, undefined, a.tenantId);
+      expect((await orderRow(a.orderId)).tipMinor).toBe(250);
     });
   });
 
