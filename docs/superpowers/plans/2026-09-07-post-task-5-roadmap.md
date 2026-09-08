@@ -222,7 +222,7 @@ Two things this hook must get right, both learned the hard way here:
 Warn, do not block: the analytics false positive is legitimate code, and a hook
 that blocks legitimate code gets disabled.
 
-- [ ] Write the hook, write the cases including the analytics false positive,
+- [x] Write the hook, write the cases including the analytics false positive,
       run the cases, register, commit.
 
 ---
