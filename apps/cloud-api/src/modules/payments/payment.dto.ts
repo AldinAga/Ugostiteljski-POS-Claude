@@ -296,10 +296,6 @@ export class ListCashSessionsDto {
   locationId!: string;
 
   @ApiPropertyOptional({ description: 'ID tenanta (postavlja se automatski iz autentifikacije)' })
-  @IsOptional()
-  @IsUUID()
-  tenantId?: string;
-
   @ApiPropertyOptional({ description: 'Status kase (open/closed/reconciled)' })
   @IsOptional()
   @IsString()

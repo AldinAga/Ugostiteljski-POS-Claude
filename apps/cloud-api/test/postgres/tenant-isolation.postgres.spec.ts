@@ -610,11 +610,31 @@ describe('Tenant isolation — real SQL', () => {
     });
 
     it('does not reconcile another tenant cash session', async () => {
+      // B's session has to be CLOSED first, and that is not fixture noise — it
+      // is what makes the tenant predicate reachable.
+      //
+      // `reconcileCashSession` claims with `AND status = 'closed'`. Against an
+      // OPEN session that condition rejects the row on its own, so the tenant
+      // predicate is never consulted and a mutation removing it survives. The
+      // first version of this test asserted the right thing for the wrong
+      // reason, and the mutation is what said so.
+      await payments.closeCashSession(b.cashSessionId, { closingCountMinor: 10000 }, b.tenantId);
+      expect((await sessionRow(b.cashSessionId)).status).toBe('closed');
+
       await expect(
         payments.reconcileCashSession(b.cashSessionId, a.tenantId)
       ).rejects.toBeInstanceOf(NotFoundException);
 
-      expect((await sessionRow(b.cashSessionId)).status).toBe('open');
+      expect((await sessionRow(b.cashSessionId)).status).toBe('closed');
+    });
+
+    it('still reconciles the caller own cash session', async () => {
+      // Non-vacuity for the case above: a reconcile that rejected every session
+      // would satisfy it without the tenant predicate doing anything.
+      await payments.closeCashSession(a.cashSessionId, { closingCountMinor: 10000 }, a.tenantId);
+      await payments.reconcileCashSession(a.cashSessionId, a.tenantId);
+
+      expect((await sessionRow(a.cashSessionId)).status).toBe('reconciled');
     });
 
     it('does not write a movement into another tenant drawer directly', async () => {
@@ -634,7 +654,7 @@ describe('Tenant isolation — real SQL', () => {
 
     it('does not list or count another tenant cash movements', async () => {
       await expect(
-        payments.listCashMovements(b.cashSessionId, undefined, undefined, a.tenantId)
+        payments.listCashMovements(b.cashSessionId, { tenantId: a.tenantId })
       ).rejects.toBeInstanceOf(NotFoundException);
 
       await expect(payments.countCashMovements(b.cashSessionId, a.tenantId)).rejects.toBeInstanceOf(
@@ -652,16 +672,6 @@ describe('Tenant isolation — real SQL', () => {
       await expect(
         payments.countCashSessions({ locationId: b.locationId, tenantId: b.tenantId })
       ).resolves.toBe(1);
-    });
-
-    it('still closes the caller own cash session', async () => {
-      // Non-vacuity for all five above: if ensureCashSession rejected
-      // everything, each of them would pass for the wrong reason.
-      await payments.closeCashSession(a.cashSessionId, { closingCountMinor: 10000 }, a.tenantId);
-
-      const session = await sessionRow(a.cashSessionId);
-      expect(session.status).toBe('closed');
-      expect(session.closingCountMinor).toBe(10000);
     });
 
     it('does not list another tenant cash sessions through their location id', async () => {

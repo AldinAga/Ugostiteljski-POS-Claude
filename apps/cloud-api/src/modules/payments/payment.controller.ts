@@ -175,7 +175,11 @@ export class PaymentController {
     @Req() request: any
   ) {
     return this.paginate(
-      this.paymentService.listCashMovements(id, query.page, query.pageSize, request.tenantId),
+      this.paymentService.listCashMovements(id, {
+        tenantId: request.tenantId,
+        page: query.page,
+        pageSize: query.pageSize,
+      }),
       this.paymentService.countCashMovements(id, request.tenantId),
       query.page,
       query.pageSize

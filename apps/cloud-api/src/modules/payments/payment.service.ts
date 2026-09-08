@@ -218,9 +218,8 @@ export class PaymentService {
    * (sprečava zaposlenog jednog tenanta da po pogađanom/poznatom ID-u čita
    * plaćanje drugog tenanta).
    */
-  async findPayment(id: string, tenantId?: string) {
-    const predicates = [eq(schema.payments.id, id)];
-    if (tenantId) predicates.push(eq(schema.payments.tenantId, tenantId));
+  async findPayment(id: string, tenantId: string) {
+    const predicates = [eq(schema.payments.id, id), eq(schema.payments.tenantId, tenantId)];
     const [payment] = await this.db
       .select()
       .from(schema.payments)
@@ -347,13 +346,15 @@ export class PaymentService {
 
   async listCashSessions(filters: {
     locationId: string;
-    tenantId?: string;
+    tenantId: string;
     status?: string;
     page?: number;
     pageSize?: number;
   }) {
-    const predicates = [eq(schema.cashSessions.locationId, filters.locationId)];
-    if (filters.tenantId) predicates.push(eq(schema.cashSessions.tenantId, filters.tenantId));
+    const predicates = [
+      eq(schema.cashSessions.locationId, filters.locationId),
+      eq(schema.cashSessions.tenantId, filters.tenantId),
+    ];
     if (filters.status) predicates.push(eq(schema.cashSessions.status, filters.status as any));
     const p = this.clampPage(filters.page);
     const size = this.clampPageSize(filters.pageSize);
@@ -366,9 +367,11 @@ export class PaymentService {
       .offset((p - 1) * size);
   }
 
-  async countCashSessions(filters: { locationId: string; tenantId?: string; status?: string }) {
-    const predicates = [eq(schema.cashSessions.locationId, filters.locationId)];
-    if (filters.tenantId) predicates.push(eq(schema.cashSessions.tenantId, filters.tenantId));
+  async countCashSessions(filters: { locationId: string; tenantId: string; status?: string }) {
+    const predicates = [
+      eq(schema.cashSessions.locationId, filters.locationId),
+      eq(schema.cashSessions.tenantId, filters.tenantId),
+    ];
     if (filters.status) predicates.push(eq(schema.cashSessions.status, filters.status as any));
     const [row] = await this.db
       .select({ value: count() })
@@ -411,7 +414,7 @@ export class PaymentService {
   async closeCashSession(
     id: string,
     data: { closingCountMinor: number; employeeId?: string; note?: string },
-    tenantId?: string
+    tenantId: string
   ) {
     const { closed, expectedCashMinor, varianceMinor } = await this.db.transaction(
       async (tx: any) => {
@@ -433,7 +436,13 @@ export class PaymentService {
             note: data.note ?? session.note,
             updatedAt: now,
           })
-          .where(and(eq(schema.cashSessions.id, id), eq(schema.cashSessions.status, 'open')))
+          .where(
+            and(
+              eq(schema.cashSessions.id, id),
+              eq(schema.cashSessions.tenantId, tenantId),
+              eq(schema.cashSessions.status, 'open')
+            )
+          )
           .returning();
 
         // Zero rows means a concurrent close won the race between our read and
@@ -535,15 +544,31 @@ export class PaymentService {
     }
   }
 
-  async reconcileCashSession(id: string, tenantId?: string) {
-    const session = await this.ensureCashSession(id, this.db, tenantId);
-    if (session.status !== 'closed')
-      throw new BadRequestException('Kasa mora biti zatvorena pre usaglašavanja');
+  async reconcileCashSession(id: string, tenantId: string) {
     const [reconciled] = await this.db
       .update(schema.cashSessions)
       .set({ status: 'reconciled', updatedAt: new Date() })
-      .where(eq(schema.cashSessions.id, id))
+      .where(
+        and(
+          eq(schema.cashSessions.id, id),
+          eq(schema.cashSessions.tenantId, tenantId),
+          eq(schema.cashSessions.status, 'closed')
+        )
+      )
       .returning();
+
+    if (!reconciled) {
+      // Nothing was claimed. The scoped read says WHICH reason — and being
+      // scoped, it never confirms that another tenant's session exists.
+      const session = await this.ensureCashSession(id, this.db, tenantId);
+      if (session.status !== 'closed')
+        throw new BadRequestException('Kasa mora biti zatvorena pre usaglašavanja');
+      // Reachable only if the row went from 'closed' to 'closed' while nothing
+      // matched — i.e. never. Throwing beats returning undefined: this method
+      // must not report success it cannot evidence.
+      throw new ConflictException('Usaglašavanje kase nije uspelo');
+    }
+
     return reconciled;
   }
 
@@ -572,7 +597,7 @@ export class PaymentService {
       paymentId?: string;
       employeeId?: string;
       note?: string;
-      tenantId?: string;
+      tenantId: string;
       /**
        * Set only by closeCashSession for the `close_count` movement that IS the
        * close. That movement is written after the session has already been
@@ -624,13 +649,11 @@ export class PaymentService {
 
   async listCashMovements(
     cashSessionId: string,
-    page?: number,
-    pageSize?: number,
-    tenantId?: string
+    opts: { tenantId: string; page?: number; pageSize?: number }
   ) {
-    await this.ensureCashSession(cashSessionId, this.db, tenantId);
-    const p = this.clampPage(page);
-    const size = this.clampPageSize(pageSize);
+    await this.ensureCashSession(cashSessionId, this.db, opts.tenantId);
+    const p = this.clampPage(opts.page);
+    const size = this.clampPageSize(opts.pageSize);
     return this.db
       .select()
       .from(schema.cashMovements)
@@ -640,7 +663,7 @@ export class PaymentService {
       .offset((p - 1) * size);
   }
 
-  async countCashMovements(cashSessionId: string, tenantId?: string) {
+  async countCashMovements(cashSessionId: string, tenantId: string) {
     await this.ensureCashSession(cashSessionId, this.db, tenantId);
     const [row] = await this.db
       .select({ value: count() })
@@ -755,9 +778,8 @@ export class PaymentService {
    * kasu drugog tenanta preko closeCashSession/reconcileCashSession/
    * createCashMovement/listCashMovements/countCashMovements).
    */
-  private async ensureCashSession(id: string, db: any = this.db, tenantId?: string) {
-    const predicates = [eq(schema.cashSessions.id, id)];
-    if (tenantId) predicates.push(eq(schema.cashSessions.tenantId, tenantId));
+  private async ensureCashSession(id: string, db: any = this.db, tenantId: string) {
+    const predicates = [eq(schema.cashSessions.id, id), eq(schema.cashSessions.tenantId, tenantId)];
     const [session] = await db
       .select()
       .from(schema.cashSessions)

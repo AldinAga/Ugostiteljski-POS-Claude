@@ -122,11 +122,11 @@ describe('PaymentService', () => {
   });
 
   describe('findPayment (tenant scoping — IDOR fix)', () => {
-    it('vraća plaćanje kada nema tenantId filtera (isti-tenant poziv bez filtera)', async () => {
+    it('vraća plaćanje kada obavezni tenantId odgovara vlasniku', async () => {
       const payment = { id: 'pay-1', tenantId: 't1', amountMinor: 500 };
       db.select.mockReturnValueOnce(makeSelectLimit([payment]));
       db.select.mockReturnValueOnce(makeSelectWhere([]));
-      const result = await service.findPayment('pay-1');
+      const result = await service.findPayment('pay-1', 't1');
       expect(result.id).toBe('pay-1');
     });
 
@@ -528,7 +528,7 @@ describe('PaymentService', () => {
     it('baca BadRequest kada kasa nije otvorena', async () => {
       db.select.mockReturnValueOnce(makeSelectLimit([{ id: 'cs-1', status: 'closed' }]));
       await expect(
-        service.closeCashSession('cs-1', { closingCountMinor: 1000 })
+        service.closeCashSession('cs-1', { closingCountMinor: 1000 }, 't1')
       ).rejects.toBeInstanceOf(BadRequestException);
     });
 
@@ -556,7 +556,7 @@ describe('PaymentService', () => {
       };
       db.update.mockReturnValueOnce(makeUpdateReturning([closed]));
 
-      const result = await service.closeCashSession('cs-1', { closingCountMinor: 1000 });
+      const result = await service.closeCashSession('cs-1', { closingCountMinor: 1000 }, 't1');
 
       expect(result).toBe(closed);
       expect(result.varianceMinor).toBe(-200);
@@ -565,17 +565,16 @@ describe('PaymentService', () => {
 
     it('reconcile zahteva zatvorenu kasu', async () => {
       db.select.mockReturnValueOnce(makeSelectLimit([{ id: 'cs-1', status: 'open' }]));
-      await expect(service.reconcileCashSession('cs-1')).rejects.toBeInstanceOf(
+      await expect(service.reconcileCashSession('cs-1', 't1')).rejects.toBeInstanceOf(
         BadRequestException
       );
     });
 
     it('reconcile zatvorene kase postavlja status reconciled', async () => {
-      db.select.mockReturnValueOnce(makeSelectLimit([{ id: 'cs-1', status: 'closed' }]));
       const reconciled = { id: 'cs-1', status: 'reconciled' };
       db.update.mockReturnValueOnce(makeUpdateReturning([reconciled]));
 
-      const result = await service.reconcileCashSession('cs-1');
+      const result = await service.reconcileCashSession('cs-1', 't1');
 
       expect(result.status).toBe('reconciled');
     });
@@ -638,9 +637,9 @@ describe('PaymentService', () => {
 
     it('listCashMovements baca NotFoundException kada kasa pripada drugom tenantu', async () => {
       db.select.mockReturnValueOnce(makeSelectLimit([]));
-      await expect(
-        service.listCashMovements('cs-1', undefined, undefined, 't2')
-      ).rejects.toBeInstanceOf(NotFoundException);
+      await expect(service.listCashMovements('cs-1', { tenantId: 't2' })).rejects.toBeInstanceOf(
+        NotFoundException
+      );
     });
 
     it('countCashMovements baca NotFoundException kada kasa pripada drugom tenantu', async () => {
@@ -660,7 +659,7 @@ describe('PaymentService', () => {
           }),
         }),
       });
-      const list = await service.listCashMovements('cs-1', undefined, undefined, 't1');
+      const list = await service.listCashMovements('cs-1', { tenantId: 't1' });
       expect(list).toEqual([{ id: 'mv-1' }]);
 
       db.select.mockReturnValueOnce(makeSelectLimit([session])); // ensureCashSession
