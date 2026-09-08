@@ -5,6 +5,7 @@ import { AnalyticsService } from '../../src/modules/analytics/analytics.service'
 import { AuditService } from '../../src/modules/audit/audit.service';
 import { EmployeeService } from '../../src/modules/auth/employee.service';
 import { RoleService } from '../../src/modules/auth/role.service';
+import { CatalogService } from '../../src/modules/catalog/catalog.service';
 import { DeviceService } from '../../src/modules/devices/device.service';
 import { InventoryService } from '../../src/modules/inventory/inventory.service';
 import { NotificationsService } from '../../src/modules/notifications/notifications.service';
@@ -51,6 +52,7 @@ describe('Tenant isolation — real SQL', () => {
   let inventory: InventoryService;
   let employees: EmployeeService;
   let devices: DeviceService;
+  let catalog: CatalogService;
   let roles: RoleService;
   let analytics: AnalyticsService;
   let audit: AuditService;
@@ -66,6 +68,7 @@ describe('Tenant isolation — real SQL', () => {
     tableId: string;
     roleId: string;
     stationId: string;
+    productId: string;
     orderId: string;
     orderItemId: string;
     paymentId: string;
@@ -207,6 +210,16 @@ describe('Tenant isolation — real SQL', () => {
       })
       .returning();
 
+    const [product] = await db
+      .insert(schema.products)
+      .values({
+        tenantId: tenant.id,
+        name: `Proizvod ${label}`,
+        sku: `prod-${suffix}`,
+        basePriceMinor: 1000,
+      })
+      .returning();
+
     const [uom] = await db
       .insert(schema.unitsOfMeasure)
       .values({
@@ -271,6 +284,7 @@ describe('Tenant isolation — real SQL', () => {
       tableId: table.id,
       roleId: role.id,
       stationId: station.id,
+      productId: product.id,
       orderId: order.id,
       orderItemId: orderItem.id,
       paymentId: payment.id,
@@ -294,6 +308,7 @@ describe('Tenant isolation — real SQL', () => {
     inventory = new InventoryService(db, undefined as never);
     employees = new EmployeeService(db, undefined as never);
     devices = new DeviceService(db);
+    catalog = new CatalogService(db);
     roles = new RoleService(db);
     analytics = new AnalyticsService(db);
     audit = new AuditService(db);
@@ -824,6 +839,134 @@ describe('Tenant isolation — real SQL', () => {
 
       const own = await analytics.getFilterKdsStations(b.locationId, b.tenantId);
       expect(own.map((s: { id: string }) => s.id)).toEqual([b.stationId]);
+    });
+  });
+
+  describe('catalog', () => {
+    /*
+     * `ensureProduct` is the hinge: one predicate guards `updateProduct`,
+     * `addVariant` and `assignModifierGroup`, across child tables
+     * (`product_variants`, `product_modifier_groups`) that have no tenant_id of
+     * their own. It had no real-database coverage at all.
+     *
+     * Both it and `getProductByTenant` INVERTED the predicate rather than
+     * dropping it — `tenantId ? and(id, tenant) : eq(id)` — so an absent tenant
+     * meant a global lookup by id rather than a narrower one.
+     */
+
+    async function productRow(id: string) {
+      const [row] = await db.select().from(schema.products).where(eq(schema.products.id, id));
+      return row;
+    }
+
+    it('does not return another tenant product fetched by its id', async () => {
+      await expect(catalog.getProductByTenant(b.productId, a.tenantId)).rejects.toBeInstanceOf(
+        NotFoundException
+      );
+      await expect(catalog.getProductByTenant(b.productId, b.tenantId)).resolves.toMatchObject({
+        id: b.productId,
+      });
+    });
+
+    it('does not let one tenant rename another tenant product', async () => {
+      await expect(
+        catalog.updateProduct(b.productId, { name: 'Preuzeto' }, a.tenantId)
+      ).rejects.toBeInstanceOf(NotFoundException);
+
+      expect((await productRow(b.productId)).name).toBe('Proizvod b');
+    });
+
+    it('does not let one tenant add a variant to another tenant product', async () => {
+      await expect(
+        catalog.addVariant(b.productId, { name: 'Veliko', priceDeltaMinor: 100 }, a.tenantId)
+      ).rejects.toBeInstanceOf(NotFoundException);
+
+      const variants = await db
+        .select()
+        .from(schema.productVariants)
+        .where(eq(schema.productVariants.productId, b.productId));
+      expect(variants).toEqual([]);
+    });
+
+    it('still updates a product the tenant owns', async () => {
+      // Non-vacuity for all three above: if ensureProduct rejected everything,
+      // each would pass for the wrong reason.
+      await catalog.updateProduct(a.productId, { name: 'Preimenovano' }, a.tenantId);
+      expect((await productRow(a.productId)).name).toBe('Preimenovano');
+    });
+  });
+
+  describe('analytics reports', () => {
+    /*
+     * These four reports drop their tenant predicate by STRING INTERPOLATION —
+     * `${filters.tenantId ? sql`AND cs.tenant_id = ...` : sql``}` — so an
+     * absent tenant makes the clause vanish from the query text rather than
+     * fail. The existing analytics Postgres suite seeds ONE tenant, which makes
+     * every predicate in it inert: deleting them changes nothing there.
+     *
+     * These cases seed two, so the predicates become load-bearing.
+     */
+
+    // Wide enough to contain whatever "today" is when the suite runs — the
+    // cash session these assertions read is closed by the payments block above,
+    // with `closedAt: new Date()`. A hardcoded single day made this pass its
+    // cross-tenant half and fail its own-tenant half, which is the failure that
+    // says the fixture is empty rather than the scoping working.
+    const RANGE = { from: '2026-01-01', to: '2036-12-31' };
+
+    it('does not report another tenant cash sessions in the variance report', async () => {
+      // The own-tenant half is not decoration. `expect(leaked).toEqual([])`
+      // alone would pass against an empty table, which is exactly what an
+      // absent fixture looks like — and this report's predicate is INTERPOLATED
+      // into raw SQL, so when it is skipped the clause disappears from the
+      // query text rather than erroring.
+      const own = await analytics.cashSessionVariance({
+        locationId: b.locationId,
+        tenantId: b.tenantId,
+        ...RANGE,
+      });
+      expect(own.length).toBeGreaterThan(0);
+
+      const leaked = await analytics.cashSessionVariance({
+        locationId: b.locationId,
+        tenantId: a.tenantId,
+        ...RANGE,
+      });
+      expect(leaked).toEqual([]);
+    });
+
+    // NOT COVERED HERE: `kdsSlaBreachRate` and `kdsTicketPerformance`.
+    //
+    // Both need production_tickets and production_ticket_items seeded through a
+    // real send-to-kitchen flow, which this fixture does not build. A test that
+    // asserted only "the foreign tenant sees []" would pass against the empty
+    // table it would actually be querying, and would prove nothing — the same
+    // vacuity this whole suite exists to avoid. Their tenant predicates are
+    // interpolated the same way `cashSessionVariance`'s is, so the shape is
+    // covered here; the SLA-specific pair is left explicitly uncovered rather
+    // than covered in appearance only.
+  });
+
+  describe('devices (scoped reads and the credential-auth split)', () => {
+    it('does not return another tenant device through the public read', async () => {
+      // `GET /devices/:id` carries no @RequirePermission, so this tenant
+      // argument is the ONLY access control on that route.
+      await expect(devices.findByIdPublic(b.deviceId, a.tenantId)).rejects.toBeInstanceOf(
+        NotFoundException
+      );
+      await expect(devices.findByIdPublic(b.deviceId, b.tenantId)).resolves.toMatchObject({
+        id: b.deviceId,
+      });
+    });
+
+    it('does not let one tenant revoke another tenant device', async () => {
+      await expect(devices.revoke(b.deviceId, a.tenantId)).rejects.toBeInstanceOf(
+        NotFoundException
+      );
+
+      const [row] = await db.select().from(schema.devices).where(eq(schema.devices.id, b.deviceId));
+      expect(row.status).toBe('active');
+      expect(row.revokedAt).toBeNull();
     });
   });
 
