@@ -710,6 +710,100 @@ describe('Tenant isolation — real SQL', () => {
       });
       expect(own.map((s: { id: string }) => s.id)).toEqual([b.cashSessionId]);
     });
+
+    // `ensureOrder` (a private helper shared by capturePayment and
+    // applyDiscount) took an orderId with NO tenant predicate at all — not a
+    // conditional one, none — until now. Everything else in these two calls is
+    // the caller's own, so the client-supplied orderId was the only cross-tenant
+    // reference; nothing else on the path revalidated it.
+
+    it('does not capture a payment against another tenant order', async () => {
+      const before = await db
+        .select()
+        .from(schema.payments)
+        .where(eq(schema.payments.orderId, b.orderId));
+
+      await expect(
+        payments.capturePayment({
+          tenantId: a.tenantId,
+          locationId: a.locationId,
+          orderId: b.orderId,
+          amountMinor: 1000,
+          methodType: 'card',
+        })
+      ).rejects.toBeInstanceOf(NotFoundException);
+
+      const after = await db
+        .select()
+        .from(schema.payments)
+        .where(eq(schema.payments.orderId, b.orderId));
+      // The row is the witness, not the rejection alone: capturePayment's
+      // insert happens inside its own transaction, so nothing short of
+      // checking the table proves the write never landed.
+      expect(after).toHaveLength(before.length);
+    });
+
+    it('still captures a payment against the caller own order', async () => {
+      // Non-vacuity for the test above: if capturePayment rejected every
+      // order, that test would pass for the wrong reason.
+      const before = await db
+        .select()
+        .from(schema.payments)
+        .where(eq(schema.payments.orderId, a.orderId));
+
+      await payments.capturePayment({
+        tenantId: a.tenantId,
+        locationId: a.locationId,
+        orderId: a.orderId,
+        amountMinor: 1000,
+        methodType: 'card',
+      });
+
+      const after = await db
+        .select()
+        .from(schema.payments)
+        .where(eq(schema.payments.orderId, a.orderId));
+      expect(after).toHaveLength(before.length + 1);
+    });
+
+    it('does not apply a discount to another tenant order', async () => {
+      await expect(
+        payments.applyDiscount({
+          tenantId: a.tenantId,
+          orderId: b.orderId,
+          name: 'Popust',
+          amountMinor: 100,
+        })
+      ).rejects.toBeInstanceOf(NotFoundException);
+
+      const rows = await db
+        .select()
+        .from(schema.discounts)
+        .where(eq(schema.discounts.orderId, b.orderId));
+      expect(rows).toHaveLength(0);
+
+      const untouched = await db
+        .select()
+        .from(schema.orders)
+        .where(eq(schema.orders.id, b.orderId));
+      expect(untouched[0].totalMinor).toBe(5000);
+    });
+
+    it('still applies a discount to the caller own order', async () => {
+      // Non-vacuity for the test above.
+      await payments.applyDiscount({
+        tenantId: a.tenantId,
+        orderId: a.orderId,
+        name: 'Popust',
+        amountMinor: 100,
+      });
+
+      const rows = await db
+        .select()
+        .from(schema.discounts)
+        .where(eq(schema.discounts.orderId, a.orderId));
+      expect(rows).toHaveLength(1);
+    });
   });
 
   describe('notification deliveries', () => {

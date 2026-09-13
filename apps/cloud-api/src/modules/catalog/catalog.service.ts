@@ -14,20 +14,22 @@ const PG_UNIQUE_VIOLATION = '23505';
 export class CatalogService {
   constructor(@Inject('DRIZZLE_DB') private db: any) {}
 
-  async createTaxProfile(data: {
-    tenantId: string;
-    code: string;
-    name: string;
-    rateBps?: number;
-    rateType?: string;
-    isDefault?: boolean;
-  }) {
+  async createTaxProfile(
+    data: {
+      code: string;
+      name: string;
+      rateBps?: number;
+      rateType?: string;
+      isDefault?: boolean;
+    },
+    tenantId: string
+  ) {
     try {
       const [taxProfile] = await this.db
         .insert(schema.taxProfiles)
         .values({
           id: crypto.randomUUID(),
-          tenantId: data.tenantId,
+          tenantId,
           code: data.code,
           name: data.name,
           rateBps: data.rateBps ?? 0,
@@ -56,22 +58,24 @@ export class CatalogService {
       .orderBy(asc(schema.taxProfiles.name));
   }
 
-  async createCategory(data: {
-    tenantId: string;
-    code: string;
-    name: string;
-    parentId?: string;
-    description?: string;
-    displayOrder?: number;
-    color?: string;
-    icon?: string;
-  }) {
+  async createCategory(
+    data: {
+      code: string;
+      name: string;
+      parentId?: string;
+      description?: string;
+      displayOrder?: number;
+      color?: string;
+      icon?: string;
+    },
+    tenantId: string
+  ) {
     try {
       const [category] = await this.db
         .insert(schema.categories)
         .values({
           id: crypto.randomUUID(),
-          tenantId: data.tenantId,
+          tenantId,
           code: data.code,
           name: data.name,
           parentId: data.parentId,
@@ -102,34 +106,35 @@ export class CatalogService {
       .orderBy(asc(schema.categories.displayOrder), asc(schema.categories.name));
   }
 
-  async createProduct(data: {
-    tenantId: string;
-    categoryId?: string;
-    taxProfileId?: string;
-    sku?: string;
-    barcode?: string;
-    name: string;
-    description?: string;
-    basePriceMinor: number;
-    currency?: string;
-    isSoldByWeight?: boolean;
-    kitchenStation?: string;
-    preparationMinutes?: number;
-    allergens?: string[];
-    tags?: string[];
-    imageUrl?: string;
-    displayOrder?: number;
-    metadata?: Record<string, unknown>;
-  }) {
-    if (data.categoryId) await this.assertCategoryBelongsToTenant(data.categoryId, data.tenantId);
-    if (data.taxProfileId)
-      await this.assertTaxProfileBelongsToTenant(data.taxProfileId, data.tenantId);
+  async createProduct(
+    data: {
+      categoryId?: string;
+      taxProfileId?: string;
+      sku?: string;
+      barcode?: string;
+      name: string;
+      description?: string;
+      basePriceMinor: number;
+      currency?: string;
+      isSoldByWeight?: boolean;
+      kitchenStation?: string;
+      preparationMinutes?: number;
+      allergens?: string[];
+      tags?: string[];
+      imageUrl?: string;
+      displayOrder?: number;
+      metadata?: Record<string, unknown>;
+    },
+    tenantId: string
+  ) {
+    if (data.categoryId) await this.assertCategoryBelongsToTenant(data.categoryId, tenantId);
+    if (data.taxProfileId) await this.assertTaxProfileBelongsToTenant(data.taxProfileId, tenantId);
 
     const [product] = await this.db
       .insert(schema.products)
       .values({
         id: crypto.randomUUID(),
-        tenantId: data.tenantId,
+        tenantId,
         categoryId: data.categoryId,
         taxProfileId: data.taxProfileId,
         sku: data.sku,
@@ -318,27 +323,29 @@ export class CatalogService {
     });
   }
 
-  async createModifierGroup(data: {
-    tenantId: string;
-    code: string;
-    name: string;
-    minSelect?: number;
-    maxSelect?: number;
-    isRequired?: boolean;
-    modifiers?: Array<{
+  async createModifierGroup(
+    data: {
+      code: string;
       name: string;
-      priceDeltaMinor?: number;
-      isDefault?: boolean;
-      displayOrder?: number;
-    }>;
-  }) {
+      minSelect?: number;
+      maxSelect?: number;
+      isRequired?: boolean;
+      modifiers?: Array<{
+        name: string;
+        priceDeltaMinor?: number;
+        isDefault?: boolean;
+        displayOrder?: number;
+      }>;
+    },
+    tenantId: string
+  ) {
     try {
       return await this.db.transaction(async (tx: any) => {
         const [group] = await tx
           .insert(schema.modifierGroups)
           .values({
             id: crypto.randomUUID(),
-            tenantId: data.tenantId,
+            tenantId,
             code: data.code,
             name: data.name,
             minSelect: data.minSelect ?? 0,
@@ -403,22 +410,24 @@ export class CatalogService {
     return link;
   }
 
-  async upsertPriceList(data: {
-    tenantId: string;
-    locationId?: string;
-    code: string;
-    name: string;
-    scope?: string;
-    currency?: string;
-    items?: Array<{ productId: string; variantId?: string; priceMinor: number }>;
-  }) {
+  async upsertPriceList(
+    data: {
+      locationId?: string;
+      code: string;
+      name: string;
+      scope?: string;
+      currency?: string;
+      items?: Array<{ productId: string; variantId?: string; priceMinor: number }>;
+    },
+    tenantId: string
+  ) {
     try {
       return await this.db.transaction(async (tx: any) => {
         const [priceList] = await tx
           .insert(schema.priceLists)
           .values({
             id: crypto.randomUUID(),
-            tenantId: data.tenantId,
+            tenantId,
             locationId: data.locationId,
             code: data.code,
             name: data.name,

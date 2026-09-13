@@ -248,9 +248,10 @@ export class ApplyDiscountDto {
 }
 
 export class ListPaymentMethodsDto {
-  @ApiProperty({ description: 'ID tenanta' })
-  @IsUUID()
-  tenantId!: string;
+  // No tenantId field: the tenant is always the authenticated one
+  // (PaymentController.listMethods reads it from the request). No sibling
+  // list DTO in this file (ListPaymentsDto, ListCashSessionsDto) carries one
+  // either — this one was the exception, not the pattern.
 
   @ApiPropertyOptional({ description: 'Samo aktivni načini plaćanja', default: true })
   @IsOptional()

@@ -346,7 +346,8 @@ function httpCall(
   app: INestApplication,
   method: string,
   path: string,
-  body?: unknown
+  body?: unknown,
+  headers?: Record<string, string>
 ): Promise<HTTPRes> {
   const server = app.getHttpServer();
   const addr = server.address();
@@ -362,6 +363,7 @@ function httpCall(
         headers: {
           'content-type': 'application/json',
           ...(payload !== undefined ? { 'content-length': Buffer.byteLength(payload) } : {}),
+          ...headers,
         },
       },
       (res) => {
@@ -456,7 +458,6 @@ describe('Catalog — e2e (pravi app + in-memory baza)', () => {
   describe('Tax profiles', () => {
     it('POST /tax-profiles — kreira poreski profil sa default vrednostima', async () => {
       const res = await httpCall(app, 'POST', `${BASE}/tax-profiles`, {
-        tenantId: TENANT,
         code: 'VAT20',
         name: 'PDV 20%',
         rateBps: 2000,
@@ -476,16 +477,19 @@ describe('Catalog — e2e (pravi app + in-memory baza)', () => {
 
     it('POST /tax-profiles — dupli (tenant, code) → 409 Conflict', async () => {
       const res = await httpCall(app, 'POST', `${BASE}/tax-profiles`, {
-        tenantId: TENANT,
         code: 'VAT20',
         name: 'Duplikat',
       });
       expect(res.status).toBe(409);
     });
 
-    it('POST /tax-profiles — nevalidan tenantId (nije v4 UUID) → 400', async () => {
+    it('POST /tax-profiles — klijent i dalje šalje tenantId → 400 (whitelist)', async () => {
+      // CreateTaxProfileDto no longer declares tenantId — the tenant comes
+      // from the authenticated request, never the body. A client that still
+      // sends one gets 400 from ValidationPipe's forbidNonWhitelisted, for
+      // free, before any handler code runs.
       const res = await httpCall(app, 'POST', `${BASE}/tax-profiles`, {
-        tenantId: 'nije-uuid',
+        tenantId: TENANT,
         code: 'VAT10',
         name: 'PDV 10%',
       });
@@ -493,7 +497,7 @@ describe('Catalog — e2e (pravi app + in-memory baza)', () => {
     });
 
     it('GET /tax-profiles — lista profila za tenant', async () => {
-      const res = await httpCall(app, 'GET', `${BASE}/tax-profiles?tenantId=${TENANT}`);
+      const res = await httpCall(app, 'GET', `${BASE}/tax-profiles`);
       expect(res.status).toBe(200);
       expect(Array.isArray(res.body)).toBe(true);
       expect(res.body.length).toBe(1);
@@ -501,7 +505,13 @@ describe('Catalog — e2e (pravi app + in-memory baza)', () => {
     });
 
     it('GET /tax-profiles — drugi tenant ne vidi tude profile', async () => {
-      const res = await httpCall(app, 'GET', `${BASE}/tax-profiles?tenantId=${TENANT_2}`);
+      // The tenant is now read from request.tenantId, which this harness's
+      // stand-in middleware derives from x-tenant-id (never from the query
+      // string — that parameter is gone). Simulating "a different tenant"
+      // means presenting as one via the header, not via ?tenantId=.
+      const res = await httpCall(app, 'GET', `${BASE}/tax-profiles`, undefined, {
+        'x-tenant-id': TENANT_2,
+      });
       expect(res.status).toBe(200);
       expect(res.body).toEqual([]);
     });
@@ -510,7 +520,6 @@ describe('Catalog — e2e (pravi app + in-memory baza)', () => {
   describe('Categories', () => {
     it('POST /categories — kreira kategoriju', async () => {
       const res = await httpCall(app, 'POST', `${BASE}/categories`, {
-        tenantId: TENANT,
         code: 'DRINKS',
         name: 'Piće',
         displayOrder: 1,
@@ -527,7 +536,6 @@ describe('Catalog — e2e (pravi app + in-memory baza)', () => {
 
     it('POST /categories — dupli (tenant, code) → 409 Conflict', async () => {
       const res = await httpCall(app, 'POST', `${BASE}/categories`, {
-        tenantId: TENANT,
         code: 'DRINKS',
         name: 'Duplikat',
       });
@@ -535,7 +543,7 @@ describe('Catalog — e2e (pravi app + in-memory baza)', () => {
     });
 
     it('GET /categories — lista kategorija sortirana po displayOrder', async () => {
-      const res = await httpCall(app, 'GET', `${BASE}/categories?tenantId=${TENANT}`);
+      const res = await httpCall(app, 'GET', `${BASE}/categories`);
       expect(res.status).toBe(200);
       expect(Array.isArray(res.body)).toBe(true);
       expect(res.body.length).toBe(1);
@@ -545,7 +553,6 @@ describe('Catalog — e2e (pravi app + in-memory baza)', () => {
   describe('Products', () => {
     it('POST /products — kreira proizvod sa kategorijom i tax profilom iz istog tenanta', async () => {
       const res = await httpCall(app, 'POST', `${BASE}/products`, {
-        tenantId: TENANT,
         categoryId,
         taxProfileId,
         name: 'Pica Margarita',
@@ -574,7 +581,6 @@ describe('Catalog — e2e (pravi app + in-memory baza)', () => {
 
     it('POST /products — odbija kategoriju koja ne pripada tenantu → 400', async () => {
       const res = await httpCall(app, 'POST', `${BASE}/products`, {
-        tenantId: TENANT,
         categoryId: UNKNOWN,
         name: 'X',
         basePriceMinor: 100,
@@ -583,18 +589,22 @@ describe('Catalog — e2e (pravi app + in-memory baza)', () => {
     });
 
     it('POST /products — odbija tax profil drugog tenanta → 400', async () => {
-      const res = await httpCall(app, 'POST', `${BASE}/products`, {
-        tenantId: TENANT_2,
-        taxProfileId,
-        name: 'X',
-        basePriceMinor: 100,
-      });
+      // Presenting as TENANT_2 (via the header the stand-in middleware reads)
+      // and referencing TENANT's real taxProfileId — this is what actually
+      // exercises assertTaxProfileBelongsToTenant now; a body-supplied
+      // tenantId would only prove the whitelist rejects it, not this check.
+      const res = await httpCall(
+        app,
+        'POST',
+        `${BASE}/products`,
+        { taxProfileId, name: 'X', basePriceMinor: 100 },
+        { 'x-tenant-id': TENANT_2 }
+      );
       expect(res.status).toBe(400);
     });
 
     it('POST /products — validacija: bez imena → 400', async () => {
       const res = await httpCall(app, 'POST', `${BASE}/products`, {
-        tenantId: TENANT,
         basePriceMinor: 100,
       });
       expect(res.status).toBe(400);
@@ -602,7 +612,6 @@ describe('Catalog — e2e (pravi app + in-memory baza)', () => {
 
     it('POST /products — validacija: negativna cena → 400', async () => {
       const res = await httpCall(app, 'POST', `${BASE}/products`, {
-        tenantId: TENANT,
         name: 'Negativno',
         basePriceMinor: -5,
       });
@@ -610,7 +619,7 @@ describe('Catalog — e2e (pravi app + in-memory baza)', () => {
     });
 
     it('GET /products — paginirana lista', async () => {
-      const res = await httpCall(app, 'GET', `${BASE}/products?tenantId=${TENANT}&page=1&limit=20`);
+      const res = await httpCall(app, 'GET', `${BASE}/products?page=1&limit=20`);
       expect(res.status).toBe(200);
       expect(res.body).toMatchObject({
         data: [expect.objectContaining({ id: productId })],
@@ -700,7 +709,6 @@ describe('Catalog — e2e (pravi app + in-memory baza)', () => {
 
     it('POST /modifier-groups — kreira grupu sa modifierima u transakciji', async () => {
       const res = await httpCall(app, 'POST', `${BASE}/modifier-groups`, {
-        tenantId: TENANT,
         code: 'SIZE',
         name: 'Velicina',
         minSelect: 1,
@@ -719,7 +727,6 @@ describe('Catalog — e2e (pravi app + in-memory baza)', () => {
 
     it('POST /modifier-groups — dupli (tenant, code) → 409 Conflict', async () => {
       const res = await httpCall(app, 'POST', `${BASE}/modifier-groups`, {
-        tenantId: TENANT,
         code: 'SIZE',
         name: 'Duplikat',
       });
@@ -758,7 +765,6 @@ describe('Catalog — e2e (pravi app + in-memory baza)', () => {
   describe('Price lists', () => {
     it('POST /price-lists — kreira cenovnik sa stavkama', async () => {
       const res = await httpCall(app, 'POST', `${BASE}/price-lists`, {
-        tenantId: TENANT,
         code: 'MAIN',
         name: 'Glavni cenovnik',
         currency: 'RSD',
@@ -781,7 +787,6 @@ describe('Catalog — e2e (pravi app + in-memory baza)', () => {
 
     it('POST /price-lists — upsert: isti (tenant, code) zamenjuje stavke', async () => {
       const first = await httpCall(app, 'POST', `${BASE}/price-lists`, {
-        tenantId: TENANT,
         code: 'MAIN',
         name: 'Glavni cenovnik',
         items: [{ productId, priceMinor: 1200 }],
@@ -789,7 +794,6 @@ describe('Catalog — e2e (pravi app + in-memory baza)', () => {
       const plId = first.body.id;
 
       const res = await httpCall(app, 'POST', `${BASE}/price-lists`, {
-        tenantId: TENANT,
         code: 'MAIN',
         name: 'Glavni cenovnik v2',
         items: [{ productId, priceMinor: 1300 }],

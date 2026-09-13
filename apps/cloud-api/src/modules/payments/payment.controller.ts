@@ -28,15 +28,18 @@ export class PaymentController {
   @RequirePermission('settings.manage')
   @ApiOperation({ summary: 'Kreiraj način plaćanja' })
   @ApiResponse({ status: 201, description: 'Način plaćanja je kreiran' })
-  async createMethod(@Body() data: CreatePaymentMethodDto) {
-    return this.paymentService.createMethod(data);
+  async createMethod(@Body() data: CreatePaymentMethodDto, @Req() request: any) {
+    // CRITICAL: Override body tenantId with authenticated tenantId from TenancyGuard,
+    // same reasoning as capturePayment/openCashSession below — this handler had been
+    // missing it (found while fixing listMethods next to it, same file, same defect).
+    return this.paymentService.createMethod({ ...data, tenantId: request.tenantId });
   }
 
   @Get('methods')
   @ApiOperation({ summary: 'Listaj načine plaćanja' })
   @ApiResponse({ status: 200, description: 'Lista načina plaćanja' })
-  async listMethods(@Query() query: ListPaymentMethodsDto) {
-    return this.paymentService.listMethods(query.tenantId, query.activeOnly ?? true);
+  async listMethods(@Query() query: ListPaymentMethodsDto, @Req() request: any) {
+    return this.paymentService.listMethods(request.tenantId, query.activeOnly ?? true);
   }
 
   // Payments
@@ -191,8 +194,10 @@ export class PaymentController {
   @RequirePermission('orders.discount')
   @ApiOperation({ summary: 'Aplikuj popust' })
   @ApiResponse({ status: 201, description: 'Popust je aplikovan' })
-  async applyDiscount(@Body() data: ApplyDiscountDto) {
-    return this.paymentService.applyDiscount(data);
+  async applyDiscount(@Body() data: ApplyDiscountDto, @Req() request: any) {
+    // CRITICAL: Override body tenantId with authenticated tenantId from TenancyGuard,
+    // same reasoning as capturePayment/openCashSession above.
+    return this.paymentService.applyDiscount({ ...data, tenantId: request.tenantId });
   }
 
   // Parametrizovana ruta MORA biti posle svih statičkih ruta

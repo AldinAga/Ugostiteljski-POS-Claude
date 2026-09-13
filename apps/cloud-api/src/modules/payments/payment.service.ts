@@ -133,7 +133,7 @@ export class PaymentService {
     // Reference integrity: lokacija mora da pripada tenantu (sprečava kreiranje
     // plaćanja za lokaciju drugog tenanta).
     await this.assertLocationBelongsToTenant(this.db, data.locationId, data.tenantId);
-    const order = await this.ensureOrder(data.orderId);
+    const order = await this.ensureOrder(data.orderId, data.tenantId);
     const now = new Date();
 
     const paymentId = await this.db.transaction(async (tx: any) => {
@@ -203,7 +203,7 @@ export class PaymentService {
         );
       }
 
-      await this.applyPaidToOrder(data.orderId, data.amountMinor, data.tipMinor ?? 0, tx);
+      await this.applyPaidToOrder(data.orderId, data.amountMinor, data.tipMinor ?? 0, data.tenantId, tx);
 
       return payment.id;
     });
@@ -711,7 +711,7 @@ export class PaymentService {
 
     let appliedMinor = data.amountMinor ?? 0;
     if (data.orderId) {
-      const order = await this.ensureOrder(data.orderId);
+      const order = await this.ensureOrder(data.orderId, data.tenantId);
       const basisMinor = order.subtotalMinor;
       if (data.percentBps !== undefined) {
         appliedMinor = Math.round((basisMinor * data.percentBps) / 10_000);
@@ -756,8 +756,18 @@ export class PaymentService {
     });
   }
 
-  private async ensureOrder(id: string, db: any = this.db) {
-    const [order] = await db.select().from(schema.orders).where(eq(schema.orders.id, id)).limit(1);
+  // Unscoped until now: capturePayment and applyDiscount both take a
+  // client-supplied orderId and used to hand it here with no tenant check at
+  // all, so a caller could reference — and, via capturePayment, insert a
+  // payment against — an order belonging to a different tenant. tenantId is
+  // now required and part of the predicate itself, not a check bolted on
+  // after the fact.
+  private async ensureOrder(id: string, tenantId: string, db: any = this.db) {
+    const [order] = await db
+      .select()
+      .from(schema.orders)
+      .where(and(eq(schema.orders.id, id), eq(schema.orders.tenantId, tenantId)))
+      .limit(1);
     if (!order) throw new NotFoundException('Narudžba nije pronađena');
     return order;
   }
@@ -793,9 +803,10 @@ export class PaymentService {
     orderId: string,
     amountMinor: number,
     tipMinor: number,
+    tenantId: string,
     db: any = this.db
   ) {
-    const order = await this.ensureOrder(orderId, db);
+    const order = await this.ensureOrder(orderId, tenantId, db);
     // Atomic increment (mirrors applyDiscount's sql`col + literal` pattern):
     // a plain "read order.paidMinor, then write order.paidMinor + amountMinor"
     // is a classic read-modify-write race under concurrent payments on the

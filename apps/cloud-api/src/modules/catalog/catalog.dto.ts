@@ -15,10 +15,6 @@ import { Type } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 export class CreateTaxProfileDto {
-  @ApiProperty()
-  @IsUUID()
-  tenantId!: string;
-
   @ApiProperty({ description: 'Jedinstveni kod (npr. VAT20)' })
   @IsString()
   @IsNotEmpty()
@@ -47,10 +43,6 @@ export class CreateTaxProfileDto {
 }
 
 export class CreateCategoryDto {
-  @ApiProperty()
-  @IsUUID()
-  tenantId!: string;
-
   @ApiProperty()
   @IsString()
   @IsNotEmpty()
@@ -88,10 +80,6 @@ export class CreateCategoryDto {
 }
 
 export class CreateProductDto {
-  @ApiProperty()
-  @IsUUID()
-  tenantId!: string;
-
   @ApiPropertyOptional()
   @IsOptional()
   @IsUUID()
@@ -303,10 +291,6 @@ export class ModifierDto {
 
 export class CreateModifierGroupDto {
   @ApiProperty()
-  @IsUUID()
-  tenantId!: string;
-
-  @ApiProperty()
   @IsString()
   @IsNotEmpty()
   code!: string;
@@ -358,10 +342,6 @@ export class PriceListItemDto {
 }
 
 export class UpsertPriceListDto {
-  @ApiProperty()
-  @IsUUID()
-  tenantId!: string;
-
   @ApiPropertyOptional()
   @IsOptional()
   @IsUUID()

@@ -552,8 +552,11 @@ describe('Payments — e2e (pravi app + in-memory baza)', () => {
     expect(res.status).toBe(400);
   });
 
-  it('GET /payments/methods?tenantId= — lista načina plaćanja (sortirano)', async () => {
-    const res = await httpCall(app, 'GET', `${BASE}/methods?tenantId=${TENANT}`);
+  it('GET /payments/methods — lista načina plaćanja (sortirano), tenant iz autentifikacije', async () => {
+    // ListPaymentMethodsDto no longer carries tenantId — the route takes it
+    // from request.tenantId (the stand-in middleware above), not the query
+    // string. forbidNonWhitelisted would reject a request that still sent it.
+    const res = await httpCall(app, 'GET', `${BASE}/methods`);
     expect(res.status).toBe(200);
     expect(Array.isArray(res.body)).toBe(true);
     expect(res.body).toHaveLength(2);

@@ -4,6 +4,7 @@ import { ApiOperation, ApiParam, ApiQuery, ApiResponse, ApiTags } from '@nestjs/
 import { RequirePermission } from '../../common/guards/permissions.decorator';
 import { RequireModule } from '../../common/guards/module.decorator';
 import { CatalogService } from './catalog.service';
+import { tenantOf } from '../../common/tenant/tenant-of';
 import {
   AddVariantDto,
   CreateCategoryDto,
@@ -22,67 +23,59 @@ export class CatalogController {
 
   @Post('tax-profiles')
   @RequirePermission('catalog.manage')
-  @ApiOperation({ summary: 'Create a tax profile' })
+  @ApiOperation({ summary: 'Create a tax profile for the authenticated tenant' })
   @ApiResponse({ status: 201, description: 'Tax profile created successfully' })
-  async createTaxProfile(@Body() data: CreateTaxProfileDto) {
-    return this.catalogService.createTaxProfile(data);
+  async createTaxProfile(@Req() request: any, @Body() data: CreateTaxProfileDto) {
+    return this.catalogService.createTaxProfile(data, tenantOf(request));
   }
 
   @Get('tax-profiles')
-  @ApiOperation({ summary: 'List tax profiles' })
-  @ApiQuery({ name: 'tenantId', required: true })
+  @ApiOperation({ summary: 'List tax profiles for the authenticated tenant' })
   @ApiQuery({ name: 'activeOnly', required: false, enum: ['true', 'false'], example: 'true' })
   @ApiResponse({ status: 200, description: 'List of tax profiles' })
-  async listTaxProfiles(
-    @Query('tenantId') tenantId: string,
-    @Query('activeOnly') activeOnly?: string
-  ) {
-    return this.catalogService.listTaxProfiles(tenantId, activeOnly !== 'false');
+  async listTaxProfiles(@Req() request: any, @Query('activeOnly') activeOnly?: string) {
+    return this.catalogService.listTaxProfiles(tenantOf(request), activeOnly !== 'false');
   }
 
   @Post('categories')
   @RequirePermission('catalog.manage')
-  @ApiOperation({ summary: 'Create a category' })
+  @ApiOperation({ summary: 'Create a category for the authenticated tenant' })
   @ApiResponse({ status: 201, description: 'Category created successfully' })
-  async createCategory(@Body() data: CreateCategoryDto) {
-    return this.catalogService.createCategory(data);
+  async createCategory(@Req() request: any, @Body() data: CreateCategoryDto) {
+    return this.catalogService.createCategory(data, tenantOf(request));
   }
 
   @Get('categories')
-  @ApiOperation({ summary: 'List categories' })
-  @ApiQuery({ name: 'tenantId', required: true })
+  @ApiOperation({ summary: 'List categories for the authenticated tenant' })
   @ApiQuery({ name: 'activeOnly', required: false, enum: ['true', 'false'], example: 'true' })
   @ApiResponse({ status: 200, description: 'List of categories' })
-  async listCategories(
-    @Query('tenantId') tenantId: string,
-    @Query('activeOnly') activeOnly?: string
-  ) {
-    return this.catalogService.listCategories(tenantId, activeOnly !== 'false');
+  async listCategories(@Req() request: any, @Query('activeOnly') activeOnly?: string) {
+    return this.catalogService.listCategories(tenantOf(request), activeOnly !== 'false');
   }
 
   @Post('products')
   @RequirePermission('catalog.manage')
-  @ApiOperation({ summary: 'Create a product' })
+  @ApiOperation({ summary: 'Create a product for the authenticated tenant' })
   @ApiResponse({ status: 201, description: 'Product created successfully' })
-  async createProduct(@Body() data: CreateProductDto) {
-    return this.catalogService.createProduct(data);
+  async createProduct(@Req() request: any, @Body() data: CreateProductDto) {
+    return this.catalogService.createProduct(data, tenantOf(request));
   }
 
   @Get('products')
-  @ApiOperation({ summary: 'List products (paginated)' })
-  @ApiQuery({ name: 'tenantId', required: true })
+  @ApiOperation({ summary: 'List products for the authenticated tenant (paginated)' })
   @ApiQuery({ name: 'categoryId', required: false })
   @ApiQuery({ name: 'activeOnly', required: false, enum: ['true', 'false'], example: 'true' })
   @ApiQuery({ name: 'page', required: false, example: '1' })
   @ApiQuery({ name: 'limit', required: false, example: '20' })
   @ApiResponse({ status: 200, description: 'Paginated list of products' })
   async listProducts(
-    @Query('tenantId') tenantId: string,
+    @Req() request: any,
     @Query('categoryId') categoryId?: string,
     @Query('activeOnly') activeOnly?: string,
     @Query('page') page?: string,
     @Query('limit') limit?: string
   ) {
+    const tenantId = tenantOf(request);
     const currentPage = Math.max(Number(page ?? '1'), 1);
     const perPage = Math.min(Math.max(Number(limit ?? '20'), 1), 500);
     const offset = (currentPage - 1) * perPage;
@@ -141,10 +134,10 @@ export class CatalogController {
 
   @Post('modifier-groups')
   @RequirePermission('catalog.manage')
-  @ApiOperation({ summary: 'Create a modifier group with optional modifiers' })
+  @ApiOperation({ summary: 'Create a modifier group with optional modifiers, for the authenticated tenant' })
   @ApiResponse({ status: 201, description: 'Modifier group created successfully' })
-  async createModifierGroup(@Body() data: CreateModifierGroupDto) {
-    return this.catalogService.createModifierGroup(data);
+  async createModifierGroup(@Req() request: any, @Body() data: CreateModifierGroupDto) {
+    return this.catalogService.createModifierGroup(data, tenantOf(request));
   }
 
   @Post('products/:id/modifier-groups/:groupId')
@@ -171,9 +164,9 @@ export class CatalogController {
 
   @Post('price-lists')
   @RequirePermission('catalog.manage')
-  @ApiOperation({ summary: 'Create or update a price list with items' })
+  @ApiOperation({ summary: 'Create or update a price list with items, for the authenticated tenant' })
   @ApiResponse({ status: 201, description: 'Price list created/updated successfully' })
-  async upsertPriceList(@Body() data: UpsertPriceListDto) {
-    return this.catalogService.upsertPriceList(data);
+  async upsertPriceList(@Req() request: any, @Body() data: UpsertPriceListDto) {
+    return this.catalogService.upsertPriceList(data, tenantOf(request));
   }
 }
