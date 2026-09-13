@@ -1,21 +1,40 @@
 [
   {
+    "expect": "silent",
+    "label": "LIVE NEGATIVE (was a LIVE positive until the client-supplied-tenant plan): location.controller.findAll now reads tenantOf(request), not the query string",
+    "file": "apps/cloud-api/src/modules/tenant/location.controller.ts"
+  },
+  {
+    "expect": "silent",
+    "label": "LIVE NEGATIVE (was a LIVE positive): legal-entity.controller.findDefault dropped the :tenantId path segment entirely",
+    "file": "apps/cloud-api/src/modules/tenant/legal-entity.controller.ts"
+  },
+  {
+    "expect": "silent",
+    "label": "LIVE NEGATIVE (was a LIVE positive): catalog.controller.listProducts (and its four siblings) now read tenantOf(request)",
+    "file": "apps/cloud-api/src/modules/catalog/catalog.controller.ts"
+  },
+
+  {
     "expect": "warn",
-    "label": "LIVE: location.controller findAll takes tenantId from the query string",
-    "file": "apps/cloud-api/src/modules/tenant/location.controller.ts",
-    "contains": "findAll() takes the TENANT ITSELF from the client"
+    "label": "FIXTURE (was the LIVE case above, before the client-supplied-tenant plan fixed it): findAll(@Query('tenantId')) reading a scoping-free tenant straight off the query string, location.controller's exact pre-fix shape",
+    "relPath": "fixture/pre-fix-location.controller.ts",
+    "contains": "findAll() takes the TENANT ITSELF from the client",
+    "fixture": "@Controller('locations')\nexport class LocationController {\n  @Get()\n  async findAll(@Query('tenantId') tenantId?: string, @Query('activeOnly') activeOnly?: string) {\n    return this.locationService.findByTenant(tenantId, activeOnly === 'true');\n  }\n}\n"
   },
   {
     "expect": "warn",
-    "label": "LIVE: legal-entity.controller findDefault takes tenantId from the path",
-    "file": "apps/cloud-api/src/modules/tenant/legal-entity.controller.ts",
-    "contains": "findDefault() takes the TENANT ITSELF"
+    "label": "FIXTURE (was the LIVE case above): GET default/:tenantId reading the tenant from the PATH, legal-entity.controller's exact pre-fix shape",
+    "relPath": "fixture/pre-fix-legal-entity.controller.ts",
+    "contains": "findDefault() takes the TENANT ITSELF",
+    "fixture": "@Controller('legal-entities')\nexport class LegalEntityController {\n  @Get('default/:tenantId')\n  async findDefault(@Param('tenantId') tenantId: string) {\n    return this.legalEntityService.findDefaultForTenant(tenantId);\n  }\n}\n"
   },
   {
     "expect": "warn",
-    "label": "LIVE: catalog.controller listProducts takes tenantId from the query string",
-    "file": "apps/cloud-api/src/modules/catalog/catalog.controller.ts",
-    "contains": "listProducts() takes the TENANT ITSELF"
+    "label": "FIXTURE (was the LIVE case above): listProducts(@Query('tenantId')), catalog.controller's exact pre-fix shape",
+    "relPath": "fixture/pre-fix-catalog.controller.ts",
+    "contains": "listProducts() takes the TENANT ITSELF",
+    "fixture": "@Controller('catalog')\nexport class CatalogController {\n  @Get('products')\n  async listProducts(\n    @Query('tenantId') tenantId: string,\n    @Query('categoryId') categoryId?: string,\n    @Query('activeOnly') activeOnly?: string\n  ) {\n    return this.catalogService.listProducts({ tenantId, categoryId, activeOnly: activeOnly !== 'false' });\n  }\n}\n"
   },
 
   {
