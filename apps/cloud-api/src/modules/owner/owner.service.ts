@@ -126,11 +126,11 @@ export class OwnerService {
   }
 
   async getRestaurant(tenantId: string, id: string): Promise<RestaurantDetailView> {
-    const location = await this.locationService.findById(id);
-    // Isti obrazac tenant-izolacije kao SubscriptionController.findById: 404 (ne 403)
-    // da ovaj endpoint nikad ne potvrdi postojanje lokacije koja ne pripada
-    // pozivaocevom tenant-u.
-    if (!location || location.tenantId !== tenantId) {
+    // LocationService.findById is now scoped in SQL, so a cross-tenant id
+    // simply matches no row — same 404, same non-existence-leak guarantee as
+    // the JS compare this replaced, without a redundant second check.
+    const location = await this.locationService.findById(id, tenantId);
+    if (!location) {
       throw new NotFoundException(`Restaurant ${id} not found`);
     }
 
@@ -150,8 +150,8 @@ export class OwnerService {
     tenantId: string,
     locationId: string
   ): Promise<DashboardStatsView> {
-    const location = await this.locationService.findById(locationId);
-    if (!location || location.tenantId !== tenantId) {
+    const location = await this.locationService.findById(locationId, tenantId);
+    if (!location) {
       throw new NotFoundException(`Restaurant ${locationId} not found`);
     }
     return this.computeDashboardStats(tenantId, [locationId]);
@@ -161,8 +161,8 @@ export class OwnerService {
     tenantId: string,
     locationId: string
   ): Promise<{ revenue: number; ordersCount: number }> {
-    const location = await this.locationService.findById(locationId);
-    if (!location || location.tenantId !== tenantId) {
+    const location = await this.locationService.findById(locationId, tenantId);
+    if (!location) {
       throw new NotFoundException(`Restaurant ${locationId} not found`);
     }
     const today = this.todayBusinessDate();
@@ -196,8 +196,8 @@ export class OwnerService {
   ): Promise<Array<{ date: string; revenue: number; orders: number }>> {
     let locationIds: string[];
     if (query.restaurantId) {
-      const location = await this.locationService.findById(query.restaurantId);
-      if (!location || location.tenantId !== tenantId) {
+      const location = await this.locationService.findById(query.restaurantId, tenantId);
+      if (!location) {
         throw new NotFoundException(`Restaurant ${query.restaurantId} not found`);
       }
       locationIds = [query.restaurantId];

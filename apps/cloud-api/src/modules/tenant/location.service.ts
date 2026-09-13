@@ -2,27 +2,42 @@ import { Injectable, Inject } from '@nestjs/common';
 import * as schema from '../../database/schema';
 import { eq, and, desc } from 'drizzle-orm';
 
+/**
+ * `findById`, `update` and `delete` used to take ONLY the row id — no tenant
+ * selector at all. That is worse than the client-supplied-tenant shape fixed
+ * elsewhere in R3: there, a mismatched value at least reaches TenancyGuard and
+ * gets a 403. Here there was nothing for the guard to check, so it passed
+ * every request straight through, and any tenant could read, rename or
+ * deactivate any other tenant's location by id alone.
+ *
+ * `tenantId` is REQUIRED everywhere a tenant-owned row is read or written, and
+ * `update`/`delete` carry it INSIDE their own mutating statement's WHERE — a
+ * read-then-write would leave the write itself unguarded (see
+ * PaymentService.closeCashSession for the same claiming-update shape).
+ */
 @Injectable()
 export class LocationService {
   constructor(@Inject('DRIZZLE_DB') private db: any) {}
 
-  async create(data: {
-    tenantId: string;
-    legalEntityId: string;
-    name: string;
-    code: string;
-    type?: string;
-    address?: Record<string, unknown>;
-    timezone?: string;
-    currency?: string;
-    language?: string;
-    settings?: Record<string, unknown>;
-  }) {
+  async create(
+    data: {
+      legalEntityId: string;
+      name: string;
+      code: string;
+      type?: string;
+      address?: Record<string, unknown>;
+      timezone?: string;
+      currency?: string;
+      language?: string;
+      settings?: Record<string, unknown>;
+    },
+    tenantId: string
+  ) {
     const [location] = await this.db
       .insert(schema.locations)
       .values({
         id: crypto.randomUUID(),
-        tenantId: data.tenantId,
+        tenantId,
         legalEntityId: data.legalEntityId,
         name: data.name,
         code: data.code,
@@ -40,11 +55,11 @@ export class LocationService {
     return location;
   }
 
-  async findById(id: string) {
+  async findById(id: string, tenantId: string) {
     const [location] = await this.db
       .select()
       .from(schema.locations)
-      .where(eq(schema.locations.id, id))
+      .where(and(eq(schema.locations.id, id), eq(schema.locations.tenantId, tenantId)))
       .limit(1);
     return location;
   }
@@ -81,21 +96,22 @@ export class LocationService {
       language: string;
       settings: Record<string, unknown>;
       isActive: boolean;
-    }>
+    }>,
+    tenantId: string
   ) {
     const [location] = await this.db
       .update(schema.locations)
       .set({ ...data, updatedAt: new Date() })
-      .where(eq(schema.locations.id, id))
+      .where(and(eq(schema.locations.id, id), eq(schema.locations.tenantId, tenantId)))
       .returning();
     return location;
   }
 
-  async delete(id: string) {
+  async delete(id: string, tenantId: string) {
     // Soft delete via isActive flag
     await this.db
       .update(schema.locations)
       .set({ isActive: false, updatedAt: new Date() })
-      .where(eq(schema.locations.id, id));
+      .where(and(eq(schema.locations.id, id), eq(schema.locations.tenantId, tenantId)));
   }
 }

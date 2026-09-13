@@ -6,7 +6,7 @@ import {
   Delete,
   Param,
   Body,
-  Query,
+  Req,
   HttpCode,
   HttpStatus,
 } from '@nestjs/common';
@@ -14,6 +14,7 @@ import { LegalEntityService } from './legal-entity.service';
 import { ApiTags, ApiOperation, ApiResponse } from '@nestjs/swagger';
 import { CreateLegalEntityDto, UpdateLegalEntityDto } from './tenant.dto';
 import { RequireModule } from '../../common/guards/module.decorator';
+import { tenantOf } from '../../common/tenant/tenant-of';
 
 @ApiTags('legal-entities')
 @Controller('legal-entities')
@@ -22,50 +23,51 @@ export class LegalEntityController {
   constructor(private readonly legalEntityService: LegalEntityService) {}
 
   @Post()
-  @ApiOperation({ summary: 'Create a new legal entity for a tenant' })
+  @ApiOperation({ summary: 'Create a new legal entity for the authenticated tenant' })
   @ApiResponse({ status: 201, description: 'Legal entity created successfully' })
-  async create(@Body() data: CreateLegalEntityDto) {
-    return this.legalEntityService.create(data);
+  async create(@Req() request: any, @Body() data: CreateLegalEntityDto) {
+    return this.legalEntityService.create(data, tenantOf(request));
   }
 
   @Get()
-  @ApiOperation({ summary: 'List legal entities, optionally filtered by tenantId' })
+  @ApiOperation({ summary: 'List legal entities for the authenticated tenant' })
   @ApiResponse({ status: 200, description: 'List of legal entities' })
-  async findAll(@Query('tenantId') tenantId?: string) {
-    if (tenantId) {
-      return this.legalEntityService.findByTenant(tenantId);
-    }
-    throw new Error('tenantId query parameter is required');
+  async findAll(@Req() request: any) {
+    return this.legalEntityService.findByTenant(tenantOf(request));
   }
 
-  @Get('default/:tenantId')
-  @ApiOperation({ summary: 'Get default legal entity for a tenant' })
+  // No :tenantId path segment: the client naming its own tenant here duplicated
+  // a check TenancyGuard already performs, and produced a 403 (via the guard)
+  // instead of anything this route controlled. The tenant is always the
+  // authenticated one.
+  @Get('default')
+  @ApiOperation({ summary: 'Get default legal entity for the authenticated tenant' })
   @ApiResponse({ status: 200, description: 'Default legal entity' })
   @ApiResponse({ status: 404, description: 'No default legal entity found' })
-  async findDefault(@Param('tenantId') tenantId: string) {
-    return this.legalEntityService.findDefaultForTenant(tenantId);
+  async findDefault(@Req() request: any) {
+    return this.legalEntityService.findDefaultForTenant(tenantOf(request));
   }
 
   @Get(':id')
   @ApiOperation({ summary: 'Get legal entity by ID' })
   @ApiResponse({ status: 200, description: 'Legal entity found' })
   @ApiResponse({ status: 404, description: 'Legal entity not found' })
-  async findById(@Param('id') id: string) {
-    return this.legalEntityService.findById(id);
+  async findById(@Req() request: any, @Param('id') id: string) {
+    return this.legalEntityService.findById(id, tenantOf(request));
   }
 
   @Put(':id')
   @ApiOperation({ summary: 'Update legal entity' })
   @ApiResponse({ status: 200, description: 'Legal entity updated successfully' })
-  async update(@Param('id') id: string, @Body() data: UpdateLegalEntityDto) {
-    return this.legalEntityService.update(id, data);
+  async update(@Req() request: any, @Param('id') id: string, @Body() data: UpdateLegalEntityDto) {
+    return this.legalEntityService.update(id, data, tenantOf(request));
   }
 
   @Delete(':id')
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({ summary: 'Delete legal entity (blocked if locations linked)' })
   @ApiResponse({ status: 204, description: 'Legal entity deleted' })
-  async delete(@Param('id') id: string) {
-    await this.legalEntityService.delete(id);
+  async delete(@Req() request: any, @Param('id') id: string) {
+    await this.legalEntityService.delete(id, tenantOf(request));
   }
 }

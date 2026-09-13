@@ -14,6 +14,8 @@ import { PaymentService } from '../../src/modules/payments/payment.service';
 import { KdsService } from '../../src/modules/kds/kds.service';
 import { AreaService } from '../../src/modules/tenant/area.service';
 import { TableService } from '../../src/modules/tenant/table.service';
+import { LocationService } from '../../src/modules/tenant/location.service';
+import { LegalEntityService } from '../../src/modules/tenant/legal-entity.service';
 import { closePostgresTestDb, getPostgresTestDb } from './db';
 
 /**
@@ -59,9 +61,12 @@ describe('Tenant isolation — real SQL', () => {
   let kds: KdsService;
   let areas: AreaService;
   let tablesService: TableService;
+  let locations: LocationService;
+  let legalEntities: LegalEntityService;
 
   interface SeededTenant {
     tenantId: string;
+    legalEntityId: string;
     locationId: string;
     employeeId: string;
     areaId: string;
@@ -278,6 +283,7 @@ describe('Tenant isolation — real SQL', () => {
 
     return {
       tenantId: tenant.id,
+      legalEntityId: legalEntity.id,
       locationId: location.id,
       employeeId: employee.id,
       areaId: area.id,
@@ -315,6 +321,8 @@ describe('Tenant isolation — real SQL', () => {
     kds = new KdsService(db);
     areas = new AreaService(db);
     tablesService = new TableService(db);
+    locations = new LocationService(db);
+    legalEntities = new LegalEntityService(db);
 
     a = await seedTenant('a');
     b = await seedTenant('b');
@@ -1317,6 +1325,69 @@ describe('Tenant isolation — real SQL', () => {
 
       const survivor = await tablesService.findById(b.tableId, b.tenantId);
       expect(survivor.isActive).toBe(true);
+    });
+  });
+
+  describe('locations', () => {
+    // `findById`, `update` and `delete` took ONLY the row id — no tenant
+    // selector at all, so there was nothing for TenancyGuard's client-selector
+    // check to see either. Worse than the client-supplied-tenant shape fixed
+    // elsewhere: there, a mismatch at least reaches the guard and gets a 403.
+    // Here it reached the database unguarded.
+
+    it('does not return another tenant location fetched by its id', async () => {
+      await expect(locations.findById(b.locationId, a.tenantId)).resolves.toBeUndefined();
+      await expect(locations.findById(b.locationId, b.tenantId)).resolves.toMatchObject({
+        id: b.locationId,
+      });
+    });
+
+    it('does not let one tenant rename another tenant location', async () => {
+      await expect(
+        locations.update(b.locationId, { name: 'Preuzeta lokacija' }, a.tenantId)
+      ).resolves.toBeUndefined();
+
+      const untouched = await locations.findById(b.locationId, b.tenantId);
+      expect(untouched.name).toBe('Location b');
+    });
+
+    it('does not let one tenant deactivate another tenant location', async () => {
+      await locations.delete(b.locationId, a.tenantId);
+
+      const survivor = await locations.findById(b.locationId, b.tenantId);
+      expect(survivor.isActive).toBe(true);
+    });
+  });
+
+  describe('legal entities', () => {
+    // Same defect, same shape: `findById`, `update` and `delete` took only the
+    // row id. A legal entity carries the tax identity a fiscal receipt is
+    // issued under.
+
+    it('does not return another tenant legal entity fetched by its id', async () => {
+      await expect(legalEntities.findById(b.legalEntityId, a.tenantId)).resolves.toBeUndefined();
+      await expect(legalEntities.findById(b.legalEntityId, b.tenantId)).resolves.toMatchObject({
+        id: b.legalEntityId,
+      });
+    });
+
+    it('does not let one tenant rename another tenant legal entity', async () => {
+      await expect(
+        legalEntities.update(b.legalEntityId, { name: 'Preuzeto' }, a.tenantId)
+      ).resolves.toBeUndefined();
+
+      const untouched = await legalEntities.findById(b.legalEntityId, b.tenantId);
+      expect(untouched.name).toBe('LE b');
+    });
+
+    it('does not let one tenant delete another tenant legal entity', async () => {
+      await legalEntities.delete(b.legalEntityId, a.tenantId);
+
+      // Still there — the scoped existence check inside delete() returned
+      // early rather than reaching the (unscoped) linked-locations check or
+      // the DELETE statement.
+      const survivor = await legalEntities.findById(b.legalEntityId, b.tenantId);
+      expect(survivor.id).toBe(b.legalEntityId);
     });
   });
 });

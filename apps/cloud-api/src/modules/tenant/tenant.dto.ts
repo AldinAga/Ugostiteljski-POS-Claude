@@ -53,9 +53,9 @@ export class UpdateTenantDto {
 // ---------------------------------------------------------------------------
 
 export class CreateLocationDto {
-  @ApiProperty()
-  @IsUUID()
-  tenantId!: string;
+  // No tenantId field: the tenant is always the authenticated one
+  // (LocationController.create reads it from the request, never the body).
+  // A DTO that can carry a tenant is a tenant the client gets to choose.
 
   @ApiProperty()
   @IsUUID()
@@ -303,9 +303,8 @@ export class UpdateTableDto {
 // ---------------------------------------------------------------------------
 
 export class CreateLegalEntityDto {
-  @ApiProperty()
-  @IsUUID()
-  tenantId!: string;
+  // No tenantId field: the tenant is always the authenticated one
+  // (LegalEntityController.create reads it from the request, never the body).
 
   @ApiProperty()
   @IsString()

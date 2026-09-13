@@ -176,7 +176,11 @@ describe('OwnerService', () => {
     });
 
     it('baca 404 (ne otkriva postojanje) kada lokacija pripada DRUGOM tenant-u', async () => {
-      locationService.findById.mockResolvedValue(makeLocation({ tenantId: 'other-tenant' }));
+      // LocationService.findById(id, tenantId) is scoped in SQL now: a
+      // cross-tenant id resolves to undefined, exactly like a missing one —
+      // there is no "row with the wrong tenantId" outcome the real service can
+      // return, so the mock matches that rather than the old JS-compare shape.
+      locationService.findById.mockResolvedValue(undefined);
       const service = new OwnerService(
         makeDb(() => []),
         locationService,
@@ -184,6 +188,10 @@ describe('OwnerService', () => {
       );
 
       await expect(service.getRestaurant('tenant-1', 'loc-1')).rejects.toThrow(NotFoundException);
+      // Proves the tenant is actually forwarded, not merely that a 404 happens
+      // to come out — a mock that ignores arguments would pass this test even
+      // if the tenant were silently dropped.
+      expect(locationService.findById).toHaveBeenCalledWith('loc-1', 'tenant-1');
     });
   });
 
@@ -212,7 +220,7 @@ describe('OwnerService', () => {
     });
 
     it('tenant-izolacija: 404 kad lokacija ne pripada pozivaocu', async () => {
-      locationService.findById.mockResolvedValue(makeLocation({ tenantId: 'other-tenant' }));
+      locationService.findById.mockResolvedValue(undefined);
       const service = new OwnerService(
         makeDb(() => []),
         locationService,
@@ -220,6 +228,7 @@ describe('OwnerService', () => {
       );
 
       await expect(service.getTodayRevenue('tenant-1', 'loc-1')).rejects.toThrow(NotFoundException);
+      expect(locationService.findById).toHaveBeenCalledWith('loc-1', 'tenant-1');
     });
   });
 
@@ -374,7 +383,7 @@ describe('OwnerService', () => {
     });
 
     it('koristi samo tu lokaciju kad je restaurantId prosleđen, i tenant-izoluje', async () => {
-      locationService.findById.mockResolvedValue(makeLocation({ tenantId: 'other-tenant' }));
+      locationService.findById.mockResolvedValue(undefined);
       const service = new OwnerService(
         makeDb(() => []),
         locationService,
@@ -384,6 +393,7 @@ describe('OwnerService', () => {
       await expect(service.getRevenueSeries('tenant-1', { restaurantId: 'loc-1' })).rejects.toThrow(
         NotFoundException
       );
+      expect(locationService.findById).toHaveBeenCalledWith('loc-1', 'tenant-1');
     });
   });
 });
