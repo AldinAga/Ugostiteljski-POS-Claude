@@ -56,6 +56,22 @@
 
   {
     "expect": "warn",
+    "label": "FIXTURE (path fix regression, observation 0016-shaped): the SAME defective fixture reached via an ABSOLUTE path — this must still warn after the relativeModulePath fix, proving the fix did not change absolute-path behaviour",
+    "relPath": "fixture/relpathcheck.controller.ts",
+    "contains": "reads areaId from the client and never touches the authenticated principal",
+    "fixture": "@Controller('x')\nexport class RelPathCheckController {\n  @Get()\n  async findAll(@Query('areaId') areaId?: string) {\n    return this.svc.findByArea(areaId);\n  }\n}\n"
+  },
+  {
+    "expect": "warn",
+    "label": "FIXTURE (path fix proof): the SAME defective fixture reached via a REPO_ROOT-RELATIVE path with no leading separator before \"apps\" — before this fix, relativeModulePath() required a leading '/apps/cloud-api/...' and returned null for exactly this shape, so the hook exited 0 with EMPTY output on a real defect. Reproduced directly before fixing.",
+    "relPath": "fixture/relpathcheck.controller.ts",
+    "relative": true,
+    "contains": "reads areaId from the client and never touches the authenticated principal",
+    "fixture": "@Controller('x')\nexport class RelPathCheckController {\n  @Get()\n  async findAll(@Query('areaId') areaId?: string) {\n    return this.svc.findByArea(areaId);\n  }\n}\n"
+  },
+
+  {
+    "expect": "warn",
     "label": "FIXTURE: scoping id read from the client, no @Req() parameter at all — the pre-R2 table.controller.findAll shape, which no live file carries any more",
     "relPath": "fixture/legacy.controller.ts",
     "contains": "reads areaId from the client and never touches the authenticated principal",

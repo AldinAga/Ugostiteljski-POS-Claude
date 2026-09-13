@@ -302,12 +302,30 @@ function auditService(relPath, src) {
   };
 }
 
+/**
+ * The harness that invokes this hook always passes an ABSOLUTE
+ * tool_response.filePath/tool_input.file_path (verified by reading the
+ * live-fire probe in this repository's history: the same file with a
+ * relative path never matched). But the marker used to require a LEADING
+ * SLASH before "apps/cloud-api/src/modules/" — which a bare repo-relative
+ * path such as "apps/cloud-api/src/modules/x.ts" does not have, since
+ * nothing precedes "apps" at all. That made the hook exit 0 with empty
+ * output for such a path: not a finding, a silent no-op indistinguishable
+ * from a clean result. Reproduced directly before this fix.
+ *
+ * The marker is now matched at either the START of the (normalized) path or
+ * immediately after a "/", so both "apps/cloud-api/src/modules/x.ts" and
+ * "D:/repo/apps/cloud-api/src/modules/x.ts" resolve the same file. This is
+ * strictly more permissive than before and changes no absolute-path
+ * behaviour — every existing case in check-tenant-scoping.cases.json (all
+ * absolute) still resolves identically.
+ */
 function relativeModulePath(filePath) {
   const normalized = filePath.replace(/\\/g, '/');
-  const marker = '/apps/cloud-api/src/modules/';
-  const at = normalized.indexOf(marker);
-  if (at === -1) return null;
-  return normalized.slice(at + marker.length);
+  const marker = 'apps/cloud-api/src/modules/';
+  const m = normalized.match(new RegExp(`(?:^|/)${marker}`));
+  if (!m) return null;
+  return normalized.slice(m.index + m[0].length);
 }
 
 function warn(lines) {

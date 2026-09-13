@@ -12,7 +12,11 @@
  *             they describe drifts, which is the point of having them.
  *   fixture:  inline source written to a throwaway file under a path shaped
  *             like the real tree, for shapes that must be provable even when
- *             the repository (happily) no longer contains one.
+ *             the repository (happily) no longer contains one. Add
+ *             `relative: true` to send the SAME fixture by a REPO_ROOT-
+ *             relative path instead of an absolute one — proves a hook's
+ *             path-matching handles both forms, not only whichever one the
+ *             harness happens to send today.
  *
  * Verdicts: `deny` (a PreToolUse block), `warn` (any systemMessage), `allow` /
  * `silent` (no output). A case may also carry `contains` — a substring the
@@ -23,8 +27,7 @@
 import { readFileSync, writeFileSync, mkdirSync, rmSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { dirname, join, resolve } from 'node:path';
-import { tmpdir } from 'node:os';
+import { dirname, join, relative, resolve } from 'node:path';
 
 const HOOK = process.argv[2];
 const CASES = process.argv[3];
@@ -34,7 +37,12 @@ if (!HOOK || !CASES) {
 }
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
-const SCRATCH = join(tmpdir(), `hook-cases-${process.pid}`);
+// Scratch lives UNDER the repo root (not the OS tmpdir) specifically so a
+// fixture can be addressed by a path RELATIVE to REPO_ROOT — needed by the
+// `relative: true` fixture flag below, which proves the hook resolves a
+// path without a leading separator before "apps", not only an absolute one.
+// Still fully cleaned up in the `finally` block regardless of where it sits.
+const SCRATCH = join(REPO_ROOT, '.claude/hooks', `.scratch-${process.pid}`);
 
 const cases = JSON.parse(readFileSync(CASES, 'utf8'));
 if (!Array.isArray(cases) || cases.length === 0) {
@@ -61,7 +69,17 @@ function payloadFor(testCase) {
     const path = join(SCRATCH, 'apps/cloud-api/src/modules', testCase.relPath).replace(/\\/g, '/');
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, testCase.fixture, 'utf8');
-    return JSON.stringify({ tool_name: 'Write', tool_input: { file_path: path } });
+    // `relative: true` sends the SAME fixture by a path relative to
+    // REPO_ROOT (no drive letter, no leading separator before "apps" if the
+    // relPath itself starts at "apps"-adjacent — SCRATCH already guarantees
+    // ".../apps/cloud-api/src/modules/..." appears, preceded by "/"). This is
+    // what proves relativeModulePath()'s (?:^|/) anchor actually matches a
+    // non-absolute path, not merely an absolute one that happens to contain
+    // the marker.
+    const filePath = testCase.relative
+      ? relative(REPO_ROOT, path).replace(/\\/g, '/')
+      : path;
+    return JSON.stringify({ tool_name: 'Write', tool_input: { file_path: filePath } });
   }
   throw new Error(`case "${testCase.label}" carries none of: command, file, fixture`);
 }
@@ -82,7 +100,14 @@ function verdictOf(output) {
 let failed = 0;
 try {
   for (const testCase of cases) {
-    const output = execFileSync('node', [HOOK], { input: payloadFor(testCase), encoding: 'utf8' });
+    // cwd is pinned to the repo root explicitly (not inherited) so a
+    // `rawPath` case's resolution does not depend on where run-cases.mjs
+    // itself happened to be invoked from.
+    const output = execFileSync('node', [HOOK], {
+      input: payloadFor(testCase),
+      encoding: 'utf8',
+      cwd: REPO_ROOT,
+    });
     const actual = verdictOf(output);
     const expected = testCase.expect === 'allow' ? 'silent' : testCase.expect;
     let ok = actual === expected;
