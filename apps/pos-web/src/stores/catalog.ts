@@ -53,12 +53,17 @@ export const useCatalogStore = create<CatalogState>((set, get) => ({
 
     set({ isLoading: true, error: null });
     try {
+      // No tenantId in params: the server reads the authenticated tenant from
+      // the request. apiClient's interceptor already sends it as the
+      // x-tenant-id header on every call (see api/client.ts); this was a
+      // redundant second copy. The guard above still protects a terminal
+      // whose VITE_DEFAULT_TENANT_ID is unset from firing a request at all.
       const [categories, productsPage] = await Promise.all([
         apiClient.get<Category[]>('/catalog/categories', {
-          params: { tenantId, activeOnly: 'true' },
+          params: { activeOnly: 'true' },
         }),
         apiClient.get<ProductsPage>('/catalog/products', {
-          params: { tenantId, activeOnly: 'true', limit: 500 },
+          params: { activeOnly: 'true', limit: 500 },
         }),
       ]);
       set({

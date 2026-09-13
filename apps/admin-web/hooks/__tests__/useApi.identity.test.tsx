@@ -61,13 +61,17 @@ describe('useLocations', () => {
     vi.clearAllMocks();
   });
 
-  // LocationController.findAll REQUIRES the tenantId query param and throws
-  // without it, unlike the identity controllers.
-  it('sends tenantId as a query param', async () => {
+  // LocationController.findAll reads the tenant from the authenticated
+  // request now, never the query string — sending tenantId there would just
+  // get silently ignored (and TenancyGuard would 403 a mismatched value, but
+  // that guard isn't exercised at this unit-test layer). `tenantId` is still
+  // this hook's own cache-key/enabled-gate argument, so it still appears in
+  // the query KEY, just not on the wire.
+  it('does not send tenantId as a query param', async () => {
     get().mockResolvedValue([]);
     const { result } = renderHook(() => useLocations('tenant-1'), { wrapper });
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(apiClient.get).toHaveBeenCalledWith('/locations?tenantId=tenant-1');
+    expect(apiClient.get).toHaveBeenCalledWith('/locations');
   });
 
   it('appends activeOnly only when requested', async () => {
@@ -76,7 +80,7 @@ describe('useLocations', () => {
       wrapper,
     });
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(apiClient.get).toHaveBeenCalledWith('/locations?tenantId=tenant-1&activeOnly=true');
+    expect(apiClient.get).toHaveBeenCalledWith('/locations?activeOnly=true');
   });
 
   it('does not fetch without a tenantId', () => {
@@ -90,10 +94,10 @@ describe('useLegalEntities', () => {
     vi.clearAllMocks();
   });
 
-  it('sends tenantId as a query param (required by the controller)', async () => {
+  it('does not send tenantId as a query param — the server reads the authenticated tenant', async () => {
     get().mockResolvedValue([]);
     const { result } = renderHook(() => useLegalEntities('tenant-1'), { wrapper });
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(apiClient.get).toHaveBeenCalledWith('/legal-entities?tenantId=tenant-1');
+    expect(apiClient.get).toHaveBeenCalledWith('/legal-entities');
   });
 });

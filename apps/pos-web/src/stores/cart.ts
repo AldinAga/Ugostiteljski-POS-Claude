@@ -141,11 +141,13 @@ export const useCartStore = create<CartState>((set, get) => {
       const cached = get().locationId;
       if (cached) return cached;
 
-      const tenantId = config.tenant.defaultTenantId;
       set({ isResolvingLocation: true, error: null });
       try {
+        // No tenantId in params: LocationController reads the authenticated
+        // tenant from the request; apiClient's interceptor already sends it
+        // as the x-tenant-id header on every call.
         const locations = await apiClient.get<Location[]>('/locations', {
-          params: { tenantId, activeOnly: 'true' },
+          params: { activeOnly: 'true' },
         });
         const first = locations[0];
         if (!first) {

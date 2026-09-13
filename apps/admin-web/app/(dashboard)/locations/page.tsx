@@ -107,7 +107,6 @@ export default function LocationsPage() {
           return;
         }
         await createLocation.mutateAsync({
-          tenantId,
           legalEntityId,
           name,
           code,

@@ -605,18 +605,23 @@ export function useReorderReport(
 // ============================================
 
 export function useLocations(
+  // `tenantId` stays as this hook's own cache-key/enabled-gate input — this
+  // app is single-tenant-per-session, but the query key still needs SOME
+  // value to key on. It is no longer sent to the server: LocationController
+  // reads the authenticated tenant from the request, never the query string.
   tenantId: string,
   params?: { activeOnly?: boolean },
   options?: { enabled?: boolean }
 ) {
-  const searchParams = new URLSearchParams({ tenantId });
+  const searchParams = new URLSearchParams();
   // LocationController.findAll only narrows to active rows when the query
   // param is the literal string 'true'; anything else lists everything.
   if (params?.activeOnly) searchParams.append('activeOnly', 'true');
+  const qs = searchParams.toString();
 
   return useApiQuery<Location[]>(
     ['locations', tenantId, params?.activeOnly ? 'active' : 'all'],
-    `/locations?${searchParams.toString()}`,
+    qs ? `/locations?${qs}` : '/locations',
     { enabled: (options?.enabled ?? true) && Boolean(tenantId) }
   );
 }
@@ -653,12 +658,14 @@ export function useDeactivateLocation() {
   });
 }
 
-// GET /legal-entities?tenantId=... — required to create a location
-// (CreateLocationDto.legalEntityId is a mandatory UUID).
+// GET /legal-entities — required to create a location (CreateLocationDto's
+// legalEntityId is a mandatory UUID). `tenantId` is kept as this hook's own
+// cache-key/enabled-gate input, same reasoning as useLocations above; the
+// server reads the authenticated tenant, never a query parameter.
 export function useLegalEntities(tenantId: string, options?: { enabled?: boolean }) {
   return useApiQuery<LegalEntity[]>(
     ['legal-entities', tenantId],
-    `/legal-entities?${new URLSearchParams({ tenantId }).toString()}`,
+    '/legal-entities',
     { enabled: (options?.enabled ?? true) && Boolean(tenantId) }
   );
 }

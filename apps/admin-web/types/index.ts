@@ -40,7 +40,8 @@ export interface Location {
 // POST /locations (CreateLocationDto) — `settings.manage`. `legalEntityId` is
 // a required UUID, so the form must pick one from GET /legal-entities.
 export interface CreateLocationDto {
-  tenantId: string;
+  // No tenantId: the server reads it from the authenticated request, never
+  // the body.
   legalEntityId: string;
   name: string;
   code: string;
