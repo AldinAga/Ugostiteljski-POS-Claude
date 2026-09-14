@@ -165,17 +165,21 @@ jobs:
         run: pnpm config set store-dir ~/.pnpm-store && pnpm install --frozen-lockfile --prefer-offline
 
       # Every app imports @pos/module-registry, @pos/contracts and
-      # @pos/entitlement-contracts by their built dist/, not their source --
-      # and turbo.json's "lint" task depends only on "^lint" (sibling
-      # packages' own lint), not "^build". Skip this and every consumer's
-      # ESLint run reports "Cannot find module '@pos/contracts'" for a file
-      # it never actually got to lint. Same three packages CLAUDE.md
-      # documents as required before running cloud-api's tests/tsc locally.
-      - name: Build workspace packages (module-registry, contracts, entitlement-contracts)
-        run: |
-          pnpm --filter @pos/module-registry build
-          pnpm --filter @pos/contracts build
-          pnpm --filter @pos/entitlement-contracts build
+      # every other package's built dist/, not their source -- and
+      # turbo.json's "lint" task depends only on "^lint" (sibling packages'
+      # own lint), not "^build". Skip this and every consumer's ESLint run
+      # reports "Cannot find module '@pos/contracts'" (or '@pos/money', or
+      # any other packages/* dependency) for a file it never actually got
+      # to lint. First attempt at this fix hardcoded only
+      # module-registry/contracts/entitlement-contracts -- the three
+      # CLAUDE.md documents as required before cloud-api's tests/tsc -- and
+      # still failed on '@pos/money' from pos-web's consumers, so this
+      # builds every packages/* workspace instead (turbo resolves the
+      # correct order via each package's own "^build" dependency; apps/*
+      # are deliberately excluded -- they are what gets linted, not a
+      # dependency of it, and building them here would be pure waste).
+      - name: Build workspace packages
+        run: pnpm turbo run build --filter="./packages/*"
 
       - name: Lint
         run: pnpm lint
@@ -228,12 +232,10 @@ jobs:
 
       # See the Lint job's identical comment -- turbo.json's "typecheck" task
       # depends only on "^typecheck", not "^build", so without this every
-      # consumer's tsc run reports "Cannot find module '@pos/contracts'".
-      - name: Build workspace packages (module-registry, contracts, entitlement-contracts)
-        run: |
-          pnpm --filter @pos/module-registry build
-          pnpm --filter @pos/contracts build
-          pnpm --filter @pos/entitlement-contracts build
+      # consumer's tsc run reports "Cannot find module" for whichever
+      # packages/* dependency it imports.
+      - name: Build workspace packages
+        run: pnpm turbo run build --filter="./packages/*"
 
       - name: Typecheck
         run: pnpm typecheck
@@ -807,9 +809,14 @@ jobs:
         # v1.0.6 does not exist (verified against the action's real tags:
         # google/osv-scanner-action's releases start at v2.0.3) -- this job
         # never ran once, failing "unable to resolve action" before pulling
-        # a single line of scan output. This is informational-only and
-        # excluded from ci-gate either way; pinned to the latest stable tag.
-        uses: google/osv-scanner-action@v2.6.0
+        # a single line of scan output. Pinning to @v2.6.0 alone wasn't
+        # enough either: the repo root's action.yml has no `runs:` section
+        # as of v2.x -- the real composite action moved to the
+        # osv-scanner-action/ subdirectory (root README: "Not intended to
+        # be used directly, see .../osv-scanner-unified-workflow.yml"; kept
+        # as a direct step here anyway since that's this job's existing
+        # shape, and it is informational-only either way).
+        uses: google/osv-scanner-action/osv-scanner-action@v2.6.0
 
   #############################################################################
   # ci-gate - single required check for branch protection
