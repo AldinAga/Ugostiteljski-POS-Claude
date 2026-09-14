@@ -215,6 +215,28 @@ export const DEFAULT_RULE_CATALOG: RuleTemplate[] = [
     channels: ['in_app', 'push'],
     cooldownSeconds: 1800,
   },
+  // work_shift.* — employee working-period tracking (C2), deliberately a
+  // different vocabulary than cash.shift_* above, which is about cash
+  // sessions, not employee shifts. See
+  // docs/superpowers/plans/2026-09-14-c2-shifts.md, Open Question 6.
+  {
+    ruleKey: 'work_shift.opened',
+    eventType: 'work_shift.opened',
+    category: 'shifts',
+    name: 'Smena otvorena',
+    severity: 'info',
+    channels: ['in_app'],
+    cooldownSeconds: 0,
+  },
+  {
+    ruleKey: 'work_shift.closed',
+    eventType: 'work_shift.closed',
+    category: 'shifts',
+    name: 'Smena zatvorena',
+    severity: 'info',
+    channels: ['in_app'],
+    cooldownSeconds: 0,
+  },
   {
     ruleKey: 'fiscalization.provider_offline',
     eventType: 'fiscalization.provider_offline',

@@ -222,6 +222,21 @@ const PERMISSION_DEFAULTS: Array<{ key: string; module: string; description: str
     module: 'notifications',
     description: 'Create/update/disable notification rules',
   },
+  // --- Shifts and roster (C2) — deliberately NOT cash_shifts.* / shifts.* to
+  // avoid colliding with the existing cash-session permission vocabulary
+  // (see docs/superpowers/plans/2026-09-14-c2-shifts.md, Open Question 6).
+  {
+    key: 'work_shifts.clock',
+    module: 'payments',
+    description: 'Clock a shift in/out for yourself',
+  },
+  {
+    key: 'work_shifts.manage',
+    module: 'payments',
+    description: 'Clock in/out or force-close shifts on behalf of others; list all shifts',
+  },
+  { key: 'roster.manage', module: 'payments', description: 'Create/cancel roster entries' },
+  { key: 'roster.view', module: 'payments', description: 'View roster entries' },
 ];
 
 const PLANS: Array<{
@@ -1046,6 +1061,8 @@ async function seedRbacAndSubscription(tx: Tx, tenantId: string, locationId: str
         'cash_shifts.open',
         'cash_shifts.close',
         'cash_shifts.cash_in',
+        'work_shifts.clock',
+        'roster.view',
       ],
       desc: 'Kasir — prodaja i plaćanja',
     },
@@ -1053,7 +1070,7 @@ async function seedRbacAndSubscription(tx: Tx, tenantId: string, locationId: str
       key: 'waiter',
       name: 'Konobar',
       isSystem: false,
-      perms: ['orders.create', 'orders.add_item', 'orders.send'],
+      perms: ['orders.create', 'orders.add_item', 'orders.send', 'work_shifts.clock', 'roster.view'],
       desc: 'Konobar — prijem narudžbina',
     },
   ];

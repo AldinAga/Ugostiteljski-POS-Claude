@@ -14,6 +14,7 @@ import { CatalogModule } from './modules/catalog/catalog.module';
 import { OrdersModule } from './modules/orders/orders.module';
 import { PaymentsModule } from './modules/payments/payments.module';
 import { KdsModule } from './modules/kds/kds.module';
+import { ShiftsModule } from './modules/shifts/shifts.module';
 import { InventoryModule } from './modules/inventory/inventory.module';
 import { AnalyticsModule } from './modules/analytics/analytics.module';
 import { NotificationsModule } from './modules/notifications/notifications.module';
@@ -78,6 +79,7 @@ import { CsrfInterceptor, ProxyIdentityGuard, SessionAuthModule } from './common
     OrdersModule,
     PaymentsModule,
     KdsModule,
+    ShiftsModule,
     InventoryModule,
     AnalyticsModule,
     NotificationsModule,

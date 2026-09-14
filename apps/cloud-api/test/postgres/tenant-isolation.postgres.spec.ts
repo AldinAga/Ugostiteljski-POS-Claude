@@ -1,4 +1,4 @@
-import { NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { eq } from 'drizzle-orm';
 import * as schema from '../../src/database/schema';
 import { AnalyticsService } from '../../src/modules/analytics/analytics.service';
@@ -16,6 +16,9 @@ import { AreaService } from '../../src/modules/tenant/area.service';
 import { TableService } from '../../src/modules/tenant/table.service';
 import { LocationService } from '../../src/modules/tenant/location.service';
 import { LegalEntityService } from '../../src/modules/tenant/legal-entity.service';
+import { ShiftService } from '../../src/modules/shifts/shift.service';
+import { RosterService } from '../../src/modules/shifts/shift-roster.service';
+import { ShiftReportingService } from '../../src/modules/shifts/shift-reporting.service';
 import { closePostgresTestDb, getPostgresTestDb } from './db';
 
 /**
@@ -63,6 +66,9 @@ describe('Tenant isolation — real SQL', () => {
   let tablesService: TableService;
   let locations: LocationService;
   let legalEntities: LegalEntityService;
+  let shifts: ShiftService;
+  let roster: RosterService;
+  let shiftReporting: ShiftReportingService;
 
   interface SeededTenant {
     tenantId: string;
@@ -81,6 +87,8 @@ describe('Tenant isolation — real SQL', () => {
     deviceId: string;
     inventoryProductId: string;
     notificationEventId: string;
+    shiftId: string;
+    rosterEntryId: string;
   }
 
   let a: SeededTenant;
@@ -288,6 +296,28 @@ describe('Tenant isolation — real SQL', () => {
       deliveredAt: new Date(),
     });
 
+    const [shift] = await db
+      .insert(schema.shifts)
+      .values({
+        tenantId: tenant.id,
+        locationId: location.id,
+        employeeId: employee.id,
+        status: 'open',
+      })
+      .returning();
+
+    const [rosterEntry] = await db
+      .insert(schema.shiftRosterEntries)
+      .values({
+        tenantId: tenant.id,
+        locationId: location.id,
+        employeeId: employee.id,
+        scheduledStart: new Date('2026-01-01T08:00:00Z'),
+        scheduledEnd: new Date('2026-01-01T16:00:00Z'),
+        status: 'scheduled',
+      })
+      .returning();
+
     return {
       tenantId: tenant.id,
       legalEntityId: legalEntity.id,
@@ -305,6 +335,8 @@ describe('Tenant isolation — real SQL', () => {
       deviceId: device.id,
       inventoryProductId: inventoryProduct.id,
       notificationEventId: notificationEvent.id,
+      shiftId: shift.id,
+      rosterEntryId: rosterEntry.id,
     };
   }
 
@@ -330,6 +362,9 @@ describe('Tenant isolation — real SQL', () => {
     tablesService = new TableService(db);
     locations = new LocationService(db);
     legalEntities = new LegalEntityService(db);
+    roster = new RosterService(db);
+    shifts = new ShiftService(db, roster);
+    shiftReporting = new ShiftReportingService(db, shifts);
 
     a = await seedTenant('a');
     b = await seedTenant('b');
@@ -1591,6 +1626,209 @@ describe('Tenant isolation — real SQL', () => {
       // the DELETE statement.
       const survivor = await legalEntities.findById(b.legalEntityId, b.tenantId);
       expect(survivor.id).toBe(b.legalEntityId);
+    });
+  });
+
+  describe('shifts and roster (C2)', () => {
+    // ShiftService/RosterService are covered only by hand-rolled fake-db unit
+    // specs elsewhere (shift.service.spec.ts, shift-roster.service.spec.ts),
+    // whose `where` mocks ignore their arguments entirely — exactly the
+    // vacuous-pass trap this file's own header comment describes. These cases
+    // are what make the tenant predicates in those services load-bearing.
+
+    it('does not close another tenant shift', async () => {
+      await expect(shifts.clockOut(b.shiftId, {}, a.tenantId)).rejects.toBeInstanceOf(
+        NotFoundException
+      );
+
+      const untouched = await shifts.ensureShift(b.shiftId, b.tenantId);
+      expect(untouched.status).toBe('open');
+      expect(untouched.clockOutAt).toBeNull();
+    });
+
+    it('still closes the caller own shift', async () => {
+      // Non-vacuity for the case above: if clockOut rejected every shift, that
+      // test would pass for the wrong reason.
+      const closed = await shifts.clockOut(a.shiftId, {}, a.tenantId);
+      expect(closed.status).toBe('closed');
+    });
+
+    it('does not return another tenant open shift through getCurrentShift', async () => {
+      await expect(shifts.getCurrentShift(b.employeeId, a.tenantId)).rejects.toBeInstanceOf(
+        NotFoundException
+      );
+      await expect(shifts.getCurrentShift(b.employeeId, b.tenantId)).resolves.toMatchObject({
+        id: b.shiftId,
+      });
+    });
+
+    it('does not list another tenant shifts through their location id', async () => {
+      const leaked = await shifts.listShifts({ tenantId: a.tenantId, locationId: b.locationId });
+      expect(leaked).toEqual([]);
+
+      const own = await shifts.listShifts({ tenantId: b.tenantId, locationId: b.locationId });
+      expect(own.map((s: { id: string }) => s.id)).toEqual([b.shiftId]);
+    });
+
+    it('does not count another tenant shifts through their location id', async () => {
+      // The count feeds the pagination envelope beside the list — scoping one
+      // and not the other leaks the SIZE of another tenant's roster.
+      await expect(
+        shifts.countShifts({ tenantId: a.tenantId, locationId: b.locationId })
+      ).resolves.toBe(0);
+      await expect(
+        shifts.countShifts({ tenantId: b.tenantId, locationId: b.locationId })
+      ).resolves.toBe(1);
+    });
+
+    it('does not let one tenant cancel another tenant roster entry', async () => {
+      await expect(roster.cancelEntry(b.rosterEntryId, a.tenantId)).rejects.toBeInstanceOf(
+        NotFoundException
+      );
+
+      const rows = await db
+        .select()
+        .from(schema.shiftRosterEntries)
+        .where(eq(schema.shiftRosterEntries.id, b.rosterEntryId));
+      expect(rows[0].status).toBe('scheduled');
+    });
+
+    it('still cancels the caller own roster entry', async () => {
+      // Non-vacuity for the case above.
+      const cancelled = await roster.cancelEntry(a.rosterEntryId, a.tenantId);
+      expect(cancelled.status).toBe('cancelled');
+    });
+
+    it('does not list another tenant roster entries through their location id', async () => {
+      const leaked = await roster.listEntries({ tenantId: a.tenantId, locationId: b.locationId });
+      expect(leaked).toEqual([]);
+
+      const own = await roster.listEntries({ tenantId: b.tenantId, locationId: b.locationId });
+      expect(own.map((r: { id: string }) => r.id)).toEqual([b.rosterEntryId]);
+    });
+
+    it('does not let one tenant create a roster entry against another tenant employee', async () => {
+      await expect(
+        roster.createEntry({
+          tenantId: a.tenantId,
+          locationId: a.locationId,
+          employeeId: b.employeeId,
+          scheduledStart: new Date('2026-02-01T08:00:00Z'),
+          scheduledEnd: new Date('2026-02-01T16:00:00Z'),
+        })
+      ).rejects.toBeInstanceOf(BadRequestException);
+    });
+
+    it('does not open a shift for another tenant employee', async () => {
+      await expect(
+        shifts.clockIn({ tenantId: a.tenantId, locationId: a.locationId, employeeId: b.employeeId })
+      ).rejects.toBeInstanceOf(BadRequestException);
+    });
+
+    it('does not report another tenant cash sessions for a shift it does not own', async () => {
+      // ensureShift (tenant-scoped) is both the authorization AND the source
+      // of locationId/clockInAt/clockOutAt for the overlap join — a foreign
+      // shift id must 404 before any cash_sessions row is touched.
+      await expect(
+        shiftReporting.findOverlappingCashSessions(b.shiftId, a.tenantId)
+      ).rejects.toBeInstanceOf(NotFoundException);
+    });
+
+    it('still reports the caller own overlapping cash sessions', async () => {
+      // Non-vacuity: b's own cash session (opened at seed time) overlaps b's
+      // own still-open shift window.
+      const own = await shiftReporting.findOverlappingCashSessions(b.shiftId, b.tenantId);
+      expect(own.map((s: { id: string }) => s.id)).toContain(b.cashSessionId);
+    });
+
+    /*
+     * SELF-SERVICE OWNERSHIP, WITHIN ONE TENANT — a different boundary than
+     * everything above. `clockOut`'s `requestingEmployeeId` predicate is what
+     * stops one employee closing a COLLEAGUE's shift (same tenant, same
+     * location) through the self-service `/shifts/:id/clock-out` route,
+     * where `force-close` intentionally allows it under a different
+     * permission. Covered here because it is a real query predicate — the
+     * fake-db unit spec's cross-employee case only proves the control-flow
+     * branch runs, not that the WHERE clause itself filters on employee_id.
+     */
+    it('does not let one employee close a colleague shift through the self-service route', async () => {
+      const [colleague] = await db
+        .insert(schema.employees)
+        .values({
+          tenantId: a.tenantId,
+          locationId: a.locationId,
+          firstName: 'Kolega',
+          lastName: 'A',
+          email: `colleague-${Date.now()}@example.test`,
+          employeeCode: `colleague-${Date.now()}`,
+        })
+        .returning();
+      const [colleagueShift] = await db
+        .insert(schema.shifts)
+        .values({
+          tenantId: a.tenantId,
+          locationId: a.locationId,
+          employeeId: colleague.id,
+          status: 'open',
+        })
+        .returning();
+
+      await expect(
+        shifts.clockOut(colleagueShift.id, { requestingEmployeeId: a.employeeId }, a.tenantId)
+      ).rejects.toBeInstanceOf(ForbiddenException);
+
+      const [untouched] = await db
+        .select()
+        .from(schema.shifts)
+        .where(eq(schema.shifts.id, colleagueShift.id));
+      expect(untouched.status).toBe('open');
+
+      // Non-vacuity: the colleague closing their OWN shift must still work —
+      // otherwise the rejection above would hold even if the predicate did
+      // nothing at all (requestingEmployeeId simply never matching anyone).
+      const closed = await shifts.clockOut(
+        colleagueShift.id,
+        { requestingEmployeeId: colleague.id },
+        a.tenantId
+      );
+      expect(closed.status).toBe('closed');
+    });
+
+    /*
+     * A DIFFERENT LOCATION, SAME TENANT — the boundary
+     * findOverlappingCashSessions's own location predicate exists for
+     * (Task 3 Step 5's second mutator: tenant and location are two
+     * independent scoping bugs, so one fixture per bug). ensureShift already
+     * proves the tenant boundary above; this proves a tenant's OWN till at a
+     * DIFFERENT location does not bleed into a shift's cash-session report.
+     */
+    it('does not report a same-tenant cash session from a different location', async () => {
+      const [otherLocation] = await db
+        .insert(schema.locations)
+        .values({
+          tenantId: a.tenantId,
+          legalEntityId: a.legalEntityId,
+          name: 'Other location A',
+          code: `other-loc-${Date.now()}`,
+        })
+        .returning();
+      // openedAt explicitly well before the fixture's shift/session rows
+      // and closedAt left null (still open) so this session structurally
+      // OVERLAPS a's shift window on time alone — the only thing that can
+      // exclude it is the location predicate, which is exactly what this
+      // test exists to prove.
+      const [otherSession] = await db
+        .insert(schema.cashSessions)
+        .values({
+          tenantId: a.tenantId,
+          locationId: otherLocation.id,
+          openingFloatMinor: 5000,
+          openedAt: new Date('2020-01-01T00:00:00Z'),
+        })
+        .returning();
+
+      const own = await shiftReporting.findOverlappingCashSessions(a.shiftId, a.tenantId);
+      expect(own.map((s: { id: string }) => s.id)).not.toContain(otherSession.id);
     });
   });
 });
