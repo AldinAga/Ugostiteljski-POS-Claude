@@ -13,6 +13,18 @@
  * Konvencije novca: svi iznosi su u minor jedinicama (RSD para = 1/100 dinara),
  * porez u basis points (2000 bps = 20% PDV). Poklapa se sa `order-pricing.ts`.
  */
+// Unlike the running app (whose ConfigModule loads .env via dotenv), this
+// script is a standalone ts-node entrypoint with no framework bootstrap —
+// nothing else populates process.env from apps/cloud-api/.env. Without this,
+// entitlement snapshot issuance below silently used an empty
+// ENTITLEMENT_PRIVATE_KEY. Node's built-in loader (stable since 20.12/22.6);
+// wrapped because CI/shell-exported-env runs have no .env file to find.
+try {
+  process.loadEnvFile();
+} catch {
+  // No .env in cwd — fine when DATABASE_URL etc. are already exported.
+}
+
 import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { eq, and } from 'drizzle-orm';
@@ -22,6 +34,9 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as schema from './schema';
 import { calculateOrderItemTotals, sumTotals } from '../modules/orders/order-pricing';
+import { Ed25519Service } from '../modules/subscription/crypto/ed25519.service';
+import { EntitlementSignerService } from '../modules/subscription/entitlement-signer.service';
+import { ALL_MODULES } from '@pos/module-registry';
 
 // ---------------------------------------------------------------------------
 // Minimalan .env loader (bez dotenv zavisnosti). .env je gitignored.
@@ -1193,18 +1208,112 @@ async function seedRbacAndSubscription(tx: Tx, tenantId: string, locationId: str
         )
       )
       .limit(1);
-    if (existingSub.length === 0) {
-      await tx.insert(schema.subscriptions).values({
-        id: uuid(),
-        tenantId,
-        planId: plan[0].id,
-        status: 'active',
-        currentPeriodStart: ts,
-        currentPeriodEnd: new Date(ts.getTime() + 30 * 24 * 60 * 60 * 1000),
-        cancelAtPeriodEnd: false,
-        createdAt: ts,
-        updatedAt: ts,
-      });
+    let subscription = existingSub[0];
+    if (!subscription) {
+      const [inserted] = await tx
+        .insert(schema.subscriptions)
+        .values({
+          id: uuid(),
+          tenantId,
+          planId: plan[0].id,
+          status: 'active',
+          currentPeriodStart: ts,
+          currentPeriodEnd: new Date(ts.getTime() + 30 * 24 * 60 * 60 * 1000),
+          cancelAtPeriodEnd: false,
+          createdAt: ts,
+          updatedAt: ts,
+        })
+        .returning();
+      subscription = inserted;
+    }
+
+    // --- Entitlement snapshot ---
+    // SubscriptionSnapshotGuard (subscription.guard.ts) requires a valid,
+    // signed entitlement snapshot on every authenticated request past login
+    // -- the subscription row above is necessary but not sufficient. Without
+    // this, the seeded tenant's first real request after logging in 402s
+    // with "No active subscription. Subscription required." even though a
+    // subscription genuinely exists (this is what admin-web's "Session
+    // bootstrap failed (402)" traced back to). Mirrors
+    // CentralSubscriptionService.issueSnapshotFor's shape, with two
+    // deliberate simplifications: (a) this plan row's `features` predates
+    // the module registry (the object literal above --
+    // `{ locations, devices, kds, fiscal }` -- not the string[] of module
+    // keys `CentralPlanService.findRawById` normalizes to), so rather than
+    // reconciling two incompatible shapes, every module is entitled here --
+    // the right call for a demo 'pro' tenant regardless; (b) no
+    // revision-conflict retry loop, since this is a single-writer seed
+    // script, not a concurrent API path.
+    const existingSnapshot = await tx
+      .select()
+      .from(schema.entitlementSnapshots)
+      .where(eq(schema.entitlementSnapshots.tenantId, tenantId))
+      .limit(1);
+    if (existingSnapshot.length === 0) {
+      const privateKey = process.env.ENTITLEMENT_PRIVATE_KEY;
+      const publicKey = process.env.ENTITLEMENT_KEY_PUBLIC;
+      const keyId = process.env.ENTITLEMENT_KEY_ID || 'default';
+      if (!privateKey || !publicKey) {
+        console.warn(
+          '[seed] ENTITLEMENT_PRIVATE_KEY/ENTITLEMENT_KEY_PUBLIC not set -- skipping ' +
+            'entitlement snapshot; every login for this tenant will 402 until one is issued.'
+        );
+      } else {
+        // EntitlementService.verifySnapshot looks up the signing key in the
+        // entitlement_public_keys TABLE (by key_id + is_active) -- it does
+        // NOT trust config's ENTITLEMENT_KEY_PUBLIC directly at verify time.
+        // That table is normally populated by CentralEntitlementKeyService's
+        // rotate() through a central-admin action; nothing registers it
+        // automatically at boot. Without this insert, a snapshot signed with
+        // the configured key still fails verification with "No active
+        // public key for key_id: <keyId>" -- the second half of the 402
+        // this seed traced through (issueSnapshot succeeding was not
+        // enough). onConflictDoNothing: a second seed run must not clobber
+        // a key an operator has since rotated by hand.
+        await tx
+          .insert(schema.entitlementPublicKeys)
+          .values({
+            id: uuid(),
+            keyId,
+            publicKey,
+            algorithm: 'Ed25519',
+            isActive: true,
+            createdAt: ts,
+          })
+          .onConflictDoNothing({ target: schema.entitlementPublicKeys.keyId });
+
+        const signer = new EntitlementSignerService(new Ed25519Service());
+        const moduleEntitlements = Object.keys(ALL_MODULES).map((moduleId) => ({
+          moduleId,
+          entitled: true,
+        }));
+        const features = moduleEntitlements.map((m) => m.moduleId);
+        const validFrom = subscription.currentPeriodStart ?? ts;
+        const validUntil =
+          subscription.currentPeriodEnd ?? new Date(ts.getTime() + 30 * 24 * 60 * 60 * 1000);
+        const signed = signer.sign(
+          tenantId,
+          subscription.id,
+          'active',
+          validFrom,
+          validUntil,
+          features,
+          moduleEntitlements,
+          { revision: 1, locationsLimit: null, usersLimit: null, privateKey, keyId }
+        );
+        await tx.insert(schema.entitlementSnapshots).values({
+          id: uuid(),
+          tenantId,
+          subscriptionId: subscription.id,
+          snapshotHash: signed.snapshotHash,
+          payload: signed.payload,
+          signature: signed.signature,
+          issuerKeyId: signed.issuerKeyId,
+          issuedAt: signed.issuedAt,
+          expiresAt: signed.expiresAt,
+          createdAt: ts,
+        });
+      }
     }
   }
 
