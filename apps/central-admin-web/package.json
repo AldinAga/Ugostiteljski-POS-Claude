@@ -4,7 +4,7 @@
   "private": true,
   "description": "Central administration web application for Ugostiteljski POS system",
   "scripts": {
-    "dev": "next dev --port 3002",
+    "dev": "next dev --port 3002 --turbopack",
     "build": "next build",
     "start": "next start",
     "lint": "next lint",

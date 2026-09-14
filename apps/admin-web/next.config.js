@@ -119,11 +119,6 @@ const nextConfig = {
 
   // env vars exposed to the browser (NEXT_PUBLIC_*)
   publicRuntimeConfig: {},
-
-  // custom webpack config if needed
-  webpack: (config) => {
-    return config;
-  },
 };
 
 module.exports = nextConfig;
