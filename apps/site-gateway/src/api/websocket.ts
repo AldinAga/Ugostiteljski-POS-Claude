@@ -2,7 +2,6 @@ import { randomUUID } from 'crypto';
 import type { FastifyInstance } from 'fastify';
 import type { WebSocket } from 'ws';
 import type { Logger } from '../core/logger.js';
-import type { DevicePairingService } from '../components/device-pairing.js';
 
 interface WebSocketClient {
   socket: WebSocket;
@@ -11,14 +10,14 @@ interface WebSocketClient {
 
 const clients = new Map<WebSocket, WebSocketClient>();
 
-export function setupWebSocket(
-  gateway: FastifyInstance,
-  logger: Logger,
-  devicePairing?: DevicePairingService
-): void {
+export function setupWebSocket(gateway: FastifyInstance, logger: Logger): void {
   gateway.register(async function (fastify) {
-    fastify.get('/ws', { websocket: true }, (connection: any, req: any) => {
-      const socket = connection.socket as WebSocket;
+    // @fastify/websocket v9+ hands the handler the raw `ws` socket directly as the first
+    // argument (not a `{ socket }` wrapper, which was the shape in v7-era `fastify-websocket`).
+    // Wrapping in `.socket` here was stale and made every /ws connection error out and get
+    // dropped immediately after the upgrade -- silently, since nothing in this codebase calls
+    // this endpoint (see the pairing-removal doc comment below), so it went unnoticed.
+    fastify.get('/ws', { websocket: true }, (socket: WebSocket, req: any) => {
       const correlationId = (req.headers['x-correlation-id'] as string) || randomUUID();
 
       logger.info({ correlationId }, 'WebSocket client connected');
@@ -32,7 +31,7 @@ export function setupWebSocket(
       socket.on('message', (data) => {
         try {
           const message = JSON.parse(data.toString());
-          handleWebSocketMessage(client, message, logger, devicePairing);
+          handleWebSocketMessage(client, message, logger);
         } catch (error) {
           logger.error({ err: error }, 'Failed to parse WebSocket message');
           socket.send(
@@ -65,12 +64,23 @@ export function setupWebSocket(
   });
 }
 
-function handleWebSocketMessage(
-  client: WebSocketClient,
-  message: any,
-  logger: Logger,
-  devicePairing?: DevicePairingService
-): void {
+/**
+ * `pairing:generate` / `pairing:verify` message types used to be handled here too, as a second,
+ * full reimplementation of the HTTP pairing endpoints (api/routes.ts) reachable over this
+ * socket. No POS/KDS/mobile client has ever sent them (grep the monorepo for the string --
+ * pairing goes exclusively through `POST /api/pairing/generate` / `verify`), and the duplicate
+ * had neither of the two controls the HTTP route was deliberately given:
+ *   - `pairing:generate` skipped the admin-token-or-paired-device gate in
+ *     core/device-auth.ts's ADMIN_TOKEN_ROUTES.
+ *   - `pairing:verify` skipped PairingAttemptLimiter entirely, so the 6-digit/5-minute-TTL code
+ *     that route's own comment calls "otherwise enumerable ... in minutes on a LAN" had no rate
+ *     limit here at all -- an already-paired (e.g. compromised) terminal could brute-force a
+ *     pairing code in flight for a DIFFERENT, legitimate new terminal and steal its credential.
+ * Removed rather than re-plumbed with the same gate/limiter: nothing depends on this transport
+ * carrying pairing, and one implementation of a security-sensitive flow is the one that can't
+ * drift out of sync with its own protections.
+ */
+function handleWebSocketMessage(client: WebSocketClient, message: any, logger: Logger): void {
   const { type, payload } = message;
 
   switch (type) {
@@ -102,92 +112,6 @@ function handleWebSocketMessage(
 
     case 'ping':
       client.socket.send(JSON.stringify({ type: 'pong' }));
-      break;
-
-    case 'pairing:generate':
-      if (devicePairing) {
-        (async () => {
-          try {
-            const deviceType = payload?.deviceType ?? 'pos';
-            const name = payload?.name;
-            const code = await devicePairing.generatePairingCode(deviceType, name);
-            client.socket.send(
-              JSON.stringify({
-                type: 'pairing:generated',
-                code: code.code,
-                expiresAt: code.expiresAt,
-                deviceType: code.deviceType,
-              })
-            );
-          } catch (error) {
-            logger.error({ err: error }, 'Failed to generate pairing code');
-            client.socket.send(
-              JSON.stringify({
-                type: 'error',
-                error: 'Failed to generate pairing code',
-              })
-            );
-          }
-        })();
-      } else {
-        client.socket.send(
-          JSON.stringify({
-            type: 'error',
-            error: 'Pairing service not available',
-          })
-        );
-      }
-      break;
-
-    case 'pairing:verify':
-      if (devicePairing) {
-        (async () => {
-          try {
-            const code = payload?.code;
-            const name = payload?.name;
-            if (!code) {
-              client.socket.send(
-                JSON.stringify({
-                  type: 'error',
-                  error: 'Pairing code required',
-                })
-              );
-              return;
-            }
-            const result = await devicePairing.verifyPairingCode(code, name);
-            if (!result.success) {
-              client.socket.send(
-                JSON.stringify({
-                  type: 'pairing:failed',
-                  error: result.error,
-                })
-              );
-            } else {
-              client.socket.send(
-                JSON.stringify({
-                  type: 'pairing:verified',
-                  device: result.device,
-                })
-              );
-            }
-          } catch (error) {
-            logger.error({ err: error }, 'Failed to verify pairing code');
-            client.socket.send(
-              JSON.stringify({
-                type: 'error',
-                error: 'Failed to verify pairing code',
-              })
-            );
-          }
-        })();
-      } else {
-        client.socket.send(
-          JSON.stringify({
-            type: 'error',
-            error: 'Pairing service not available',
-          })
-        );
-      }
       break;
 
     default:

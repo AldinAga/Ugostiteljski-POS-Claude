@@ -106,7 +106,10 @@ async function bootstrap() {
   registerOrderRoutes(gateway, localOrderService, logger);
   registerMetricsRoutes(gateway, metricsService);
 
-  setupWebSocket(gateway, logger, devicePairing);
+  // pairing:generate / pairing:verify are HTTP-only (api/routes.ts) -- see websocket.ts's doc
+  // comment on handleWebSocketMessage for why the WS duplicate of those was removed rather than
+  // wired up with devicePairing here.
+  setupWebSocket(gateway, logger);
 
   const outboxWorker = new OutboxWorker(db, logger, {
     syncEndpointUrl: config.syncEndpointUrl,
