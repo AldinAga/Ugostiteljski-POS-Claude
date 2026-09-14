@@ -12,7 +12,7 @@ import {
   uniqueIndex,
   pgEnum,
 } from 'drizzle-orm/pg-core';
-import { relations } from 'drizzle-orm';
+import { relations, sql } from 'drizzle-orm';
 
 export const tenantStatusEnum = pgEnum('tenant_status', ['active', 'suspended', 'deleted']);
 export const legalEntityTypeEnum = pgEnum('legal_entity_type', [
@@ -1305,6 +1305,139 @@ export const discountRelations = relations(discounts, ({ one }) => ({
 }));
 
 // ----------------------------------------------------------------------------
+// Shifts and roster — employee working-period tracking, deliberately
+// independent of cash_sessions (a cash session is about a till, a shift is
+// about a person's working period). See
+// docs/superpowers/plans/2026-09-14-c2-shifts.md for the full design.
+// ----------------------------------------------------------------------------
+
+export const shiftRosterStatusEnum = pgEnum('shift_roster_status', [
+  'scheduled',
+  'fulfilled',
+  'no_show',
+  'cancelled',
+]);
+export const shiftStatusEnum = pgEnum('shift_status', ['open', 'closed']);
+
+export const shiftRosterEntries = pgTable(
+  'shift_roster_entries',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    tenantId: uuid('tenant_id')
+      .notNull()
+      .references(() => tenants.id, { onDelete: 'cascade' }),
+    locationId: uuid('location_id')
+      .notNull()
+      .references(() => locations.id, { onDelete: 'restrict' }),
+    employeeId: uuid('employee_id')
+      .notNull()
+      .references(() => employees.id, { onDelete: 'cascade' }),
+    roleId: uuid('role_id').references(() => roles.id, { onDelete: 'set null' }),
+    scheduledStart: timestamp('scheduled_start', { withTimezone: true }).notNull(),
+    scheduledEnd: timestamp('scheduled_end', { withTimezone: true }).notNull(),
+    status: shiftRosterStatusEnum('status').notNull().default('scheduled'),
+    note: text('note'),
+    createdByEmployeeId: uuid('created_by_employee_id').references(() => employees.id, {
+      onDelete: 'set null',
+    }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    tenantIdx: index('shift_roster_entries_tenant_idx').on(table.tenantId),
+    locationStartIdx: index('shift_roster_entries_location_start_idx').on(
+      table.locationId,
+      table.scheduledStart
+    ),
+    employeeStartIdx: index('shift_roster_entries_employee_start_idx').on(
+      table.employeeId,
+      table.scheduledStart
+    ),
+  })
+);
+
+export const shifts = pgTable(
+  'shifts',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    tenantId: uuid('tenant_id')
+      .notNull()
+      .references(() => tenants.id, { onDelete: 'cascade' }),
+    locationId: uuid('location_id')
+      .notNull()
+      .references(() => locations.id, { onDelete: 'restrict' }),
+    employeeId: uuid('employee_id')
+      .notNull()
+      .references(() => employees.id, { onDelete: 'restrict' }),
+    rosterEntryId: uuid('roster_entry_id').references(() => shiftRosterEntries.id, {
+      onDelete: 'set null',
+    }),
+    roleId: uuid('role_id').references(() => roles.id, { onDelete: 'set null' }),
+    status: shiftStatusEnum('status').notNull().default('open'),
+    clockInAt: timestamp('clock_in_at', { withTimezone: true }).notNull().defaultNow(),
+    clockOutAt: timestamp('clock_out_at', { withTimezone: true }),
+    openedByEmployeeId: uuid('opened_by_employee_id').references(() => employees.id, {
+      onDelete: 'set null',
+    }),
+    closedByEmployeeId: uuid('closed_by_employee_id').references(() => employees.id, {
+      onDelete: 'set null',
+    }),
+    note: text('note'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    tenantIdx: index('shifts_tenant_idx').on(table.tenantId),
+    locationStatusIdx: index('shifts_location_status_idx').on(table.locationId, table.status),
+    // Enforcement, not documentation: at most one OPEN shift per employee per
+    // tenant. The clock-in INSERT is the concurrency guard — a second
+    // concurrent clock-in for the same employee fails this constraint
+    // instead of racing a read-then-insert check, the same claim idiom
+    // PaymentService.closeCashSession uses for cash sessions.
+    oneOpenPerEmployeeIdx: uniqueIndex('shifts_one_open_per_employee_idx')
+      .on(table.tenantId, table.employeeId)
+      .where(sql`${table.status} = 'open'`),
+  })
+);
+
+export const shiftRosterEntryRelations = relations(shiftRosterEntries, ({ one, many }) => ({
+  tenant: one(tenants, { fields: [shiftRosterEntries.tenantId], references: [tenants.id] }),
+  location: one(locations, {
+    fields: [shiftRosterEntries.locationId],
+    references: [locations.id],
+  }),
+  employee: one(employees, {
+    fields: [shiftRosterEntries.employeeId],
+    references: [employees.id],
+  }),
+  role: one(roles, { fields: [shiftRosterEntries.roleId], references: [roles.id] }),
+  createdByEmployee: one(employees, {
+    fields: [shiftRosterEntries.createdByEmployeeId],
+    references: [employees.id],
+  }),
+  shifts: many(shifts),
+}));
+
+export const shiftRelations = relations(shifts, ({ one }) => ({
+  tenant: one(tenants, { fields: [shifts.tenantId], references: [tenants.id] }),
+  location: one(locations, { fields: [shifts.locationId], references: [locations.id] }),
+  employee: one(employees, { fields: [shifts.employeeId], references: [employees.id] }),
+  rosterEntry: one(shiftRosterEntries, {
+    fields: [shifts.rosterEntryId],
+    references: [shiftRosterEntries.id],
+  }),
+  role: one(roles, { fields: [shifts.roleId], references: [roles.id] }),
+  openedByEmployee: one(employees, {
+    fields: [shifts.openedByEmployeeId],
+    references: [employees.id],
+  }),
+  closedByEmployee: one(employees, {
+    fields: [shifts.closedByEmployeeId],
+    references: [employees.id],
+  }),
+}));
+
+// ----------------------------------------------------------------------------
 // Phase 3 — KDS (Kitchen Display System)
 // ----------------------------------------------------------------------------
 
@@ -2173,6 +2306,10 @@ export type CashMovement = typeof cashMovements.$inferSelect;
 export type NewCashMovement = typeof cashMovements.$inferInsert;
 export type Discount = typeof discounts.$inferSelect;
 export type NewDiscount = typeof discounts.$inferInsert;
+export type ShiftRosterEntry = typeof shiftRosterEntries.$inferSelect;
+export type NewShiftRosterEntry = typeof shiftRosterEntries.$inferInsert;
+export type Shift = typeof shifts.$inferSelect;
+export type NewShift = typeof shifts.$inferInsert;
 export type KitchenStation = typeof kitchenStations.$inferSelect;
 export type NewKitchenStation = typeof kitchenStations.$inferInsert;
 export type ProductionTicket = typeof productionTickets.$inferSelect;
@@ -3003,6 +3140,12 @@ export const schema = {
   pushTokenRelations,
   crashReportAppEnum,
   crashReports,
+  shiftRosterStatusEnum,
+  shiftStatusEnum,
+  shiftRosterEntries,
+  shifts,
+  shiftRosterEntryRelations,
+  shiftRelations,
 };
 
 export type Schema = typeof schema;
