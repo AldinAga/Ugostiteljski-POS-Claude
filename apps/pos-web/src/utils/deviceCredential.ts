@@ -11,9 +11,10 @@
  *
  * WHERE IT LIVES, AND WHY — a deliberate decision, not a default
  * -------------------------------------------------------------
- * `localStorage`. This is NOT "because the cloud JWT is already there". That placement is a
- * documented weakness of this codebase (src/api/client.ts reads `auth_token` from
- * localStorage), and it is not an endorsement to copy. The reasoning here is its own:
+ * `localStorage`. This is NOT "because the cloud JWT is already there" — it no longer is: the
+ * cloud session now lives in an httpOnly cookie (see stores/auth.ts, which actively clears any
+ * legacy `auth_token` left in localStorage by older bundles) and is never readable from page
+ * JavaScript. The reasoning below is this module's own, independent of that history:
  *
  *   - The credential is LONG-LIVED where the JWT is not. It has no expiry: it dies only when an
  *     operator revokes the device (DevicePairingService.removeDevice NULLs credential_hash, so
