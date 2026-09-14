@@ -72,6 +72,11 @@
     "label": "LIVE NEGATIVE: metrics.service is on the tenant-free allowlist",
     "file": "apps/cloud-api/src/modules/metrics/metrics.service.ts"
   },
+  {
+    "expect": "silent",
+    "label": "LIVE NEGATIVE (DTO-binding blind spot, closed): payment.controller.listPayments takes @Query() query: ListPaymentsDto, whose locationId field never appears as a literal on the handler signature — this must now be SEEN via the DTO but stays silent because the body reads request.tenantId. Proves the fix does not manufacture a false positive on the shape it can now see.",
+    "file": "apps/cloud-api/src/modules/payments/payment.controller.ts"
+  },
 
   {
     "expect": "warn",
@@ -95,6 +100,13 @@
     "relPath": "fixture/legacy.controller.ts",
     "contains": "reads areaId from the client and never touches the authenticated principal",
     "fixture": "@Controller('x')\nexport class LegacyController {\n  @Get()\n  async findAll(@Query('areaId') areaId?: string) {\n    return this.svc.findByArea(areaId);\n  }\n}\n"
+  },
+  {
+    "expect": "warn",
+    "label": "FIXTURE (DTO-binding blind spot, observation-shaped like payment.controller.listMethods before it was fixed): @Query() filters: ListFiltersDto, a WHOLE-OBJECT DTO binding where the scoping id (locationId) never appears as a literal on the handler signature — it lives on the DTO class's own field list, which the hook must now resolve and read",
+    "relPath": "fixture/dto-bound.controller.ts",
+    "contains": "reads locationId from the client and never touches the authenticated principal",
+    "fixture": "@Controller('x')\nexport class DtoBoundController {\n  @Get()\n  async findAll(@Query() filters: ListFiltersDto) {\n    return this.svc.findAll(filters);\n  }\n}\n\nclass ListFiltersDto {\n  locationId?: string;\n}\n"
   },
   {
     "expect": "warn",

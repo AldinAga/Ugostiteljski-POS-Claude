@@ -29,6 +29,7 @@
  */
 
 import { readFileSync } from 'node:fs';
+import { dirname, resolve as resolvePath } from 'node:path';
 
 /** Client-supplied identifiers that scope a query but do not authorize it. */
 const SCOPING_IDS = ['locationId', 'areaId', 'tableId', 'warehouseId', 'stationId'];
@@ -239,7 +240,71 @@ const REQ_PARAM = /@(?:Req|Request)\s*\(\s*\)\s*([A-Za-z_$][\w$]*)/;
 const CLIENT_TENANT = /@(?:Query|Param)\s*\(\s*['"]tenantId['"]\s*\)/;
 const BARE_TENANT_PARAM = /(^|[\s,])tenantId\s*[?:]/;
 
-function auditController(relPath, src) {
+/**
+ * A whole-object query binding — `@Query() someName: SomeDtoType` — with no
+ * destructured field name in the decorator. The scoping id, if any, never
+ * appears as a literal string on the handler signature: it lives on the DTO
+ * class instead. This is the blind spot logged after payment.controller.ts's
+ * listMethods (bound via ListPaymentMethodsDto) slipped past the original
+ * audit — caught later by manual review, not by this hook.
+ */
+const QUERY_DTO_PARAM = /@Query\s*\(\s*\)\s*[A-Za-z_$][\w$]*\s*:\s*([A-Za-z_$][\w$]*)/g;
+
+/**
+ * Find `class <className> { ... }` in `src` and return which SCOPING_IDS
+ * appear as its own field declarations (`name?:` / `name:`). Returns null
+ * when the class itself is not declared in this source at all, so the caller
+ * can tell "not this file, try the import" apart from "found it, no fields".
+ */
+function findClassFieldScopingIds(src, className) {
+  const re = new RegExp(`class\\s+${className}\\b[^{]*\\{`);
+  const m = re.exec(src);
+  if (!m) return null;
+  const stripped = stripNoise(src);
+  const openIdx = m.index + m[0].length - 1;
+  const closeIdx = matchDelimiter(stripped, openIdx, '{', '}');
+  if (closeIdx === -1) return [];
+  const body = src.slice(openIdx, closeIdx);
+  // A required DTO field is often written with TypeScript's definite-assignment
+  // assertion (`locationId!: string`), not just `locationId?:` / `locationId:` —
+  // ListPaymentsDto.locationId is exactly this shape. All three must match.
+  return SCOPING_IDS.filter((id) => new RegExp(`\\b${id}\\s*[!?]?\\s*:`).test(body));
+}
+
+/**
+ * Resolve which SCOPING_IDS a DTO class carries as fields: first by looking
+ * in the controller's own source (some DTOs are declared alongside their
+ * controller), then — the common case — by following a local relative
+ * import to the file that actually declares the class and reading THAT file.
+ * Anything that cannot be resolved (a non-relative import, a missing file, a
+ * class this file cannot find) fails open with no ids: this hook only ever
+ * warns, so an unresolved DTO must not manufacture a false positive.
+ */
+function resolveDtoScopingIds(dtoName, filePath, src) {
+  const direct = findClassFieldScopingIds(src, dtoName);
+  if (direct !== null) return direct;
+  if (typeof filePath !== 'string') return [];
+  const importRe = new RegExp(
+    `import\\s*\\{[^}]*\\b${dtoName}\\b[^}]*\\}\\s*from\\s*['"]([^'"]+)['"]`
+  );
+  const im = importRe.exec(src);
+  if (!im || !im[1].startsWith('.')) return [];
+  const base = resolvePath(dirname(filePath), im[1]);
+  const candidates = [`${base}.ts`, `${base}/index.ts`];
+  for (const candidate of candidates) {
+    let dtoSrc;
+    try {
+      dtoSrc = readFileSync(candidate, 'utf8');
+    } catch {
+      continue;
+    }
+    const ids = findClassFieldScopingIds(dtoSrc, dtoName);
+    if (ids !== null) return ids;
+  }
+  return [];
+}
+
+function auditController(relPath, src, filePath) {
   const handlers = extractHandlers(src);
   if (handlers === null) {
     return {
@@ -277,7 +342,16 @@ function auditController(relPath, src) {
       continue;
     }
     const text = handler.params + handler.body;
-    const mentioned = SCOPING_IDS.filter((id) => new RegExp(`\\b${id}\\b`).test(text));
+    const signatureMentioned = SCOPING_IDS.filter((id) => new RegExp(`\\b${id}\\b`).test(text));
+    const dtoMentioned = [];
+    QUERY_DTO_PARAM.lastIndex = 0;
+    let qm;
+    while ((qm = QUERY_DTO_PARAM.exec(handler.params)) !== null) {
+      for (const id of resolveDtoScopingIds(qm[1], filePath, src)) {
+        if (!dtoMentioned.includes(id)) dtoMentioned.push(id);
+      }
+    }
+    const mentioned = [...new Set([...signatureMentioned, ...dtoMentioned])];
     if (mentioned.length === 0) continue;
     const principalUsed = req !== null && new RegExp(`\\b${req[1]}\\b`).test(handler.body);
     if (!principalUsed) {
@@ -367,7 +441,7 @@ try {
 }
 
 let result = null;
-if (/\.controller\.ts$/.test(relPath)) result = auditController(relPath, source);
+if (/\.controller\.ts$/.test(relPath)) result = auditController(relPath, source, filePath);
 else if (/\.service\.ts$/.test(relPath)) result = auditService(relPath, source);
 if (result === null) process.exit(0);
 
