@@ -88,6 +88,13 @@ describe('Shift/roster invariants — real SQL', () => {
 
       // The second insert must fail at the constraint, not merely be
       // rejected by application logic that was never reached.
+      //
+      // drizzle-orm >=0.45 wraps the raw node-postgres driver error in its
+      // own DrizzleQueryError instead of throwing it directly — the
+      // Postgres error code (and thus `.code`) now lives on `.cause`, not
+      // on the thrown error itself. See hasPgErrorCode in
+      // src/common/errors.ts, which every service's unique-violation check
+      // now goes through for exactly this reason.
       await expect(
         db.insert(schema.shifts).values({
           tenantId,
@@ -95,7 +102,7 @@ describe('Shift/roster invariants — real SQL', () => {
           employeeId,
           status: 'open',
         })
-      ).rejects.toMatchObject({ code: '23505' });
+      ).rejects.toMatchObject({ cause: { code: '23505' } });
 
       // Non-vacuity + cleanup for the next case: exactly one open row exists.
       const openRows = await db

@@ -1,4 +1,4 @@
-import { errorMessage } from '../../common/errors';
+import { errorMessage, hasPgErrorCode } from '../../common/errors';
 import {
   BadRequestException,
   ConflictException,
@@ -1422,6 +1422,6 @@ export class KdsService {
   }
 
   private isUniqueViolation(err: any): boolean {
-    return !!err && typeof err === 'object' && err.code === PG_UNIQUE_VIOLATION;
+    return hasPgErrorCode(err, PG_UNIQUE_VIOLATION);
   }
 }

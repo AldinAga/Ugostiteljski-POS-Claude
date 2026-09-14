@@ -7,6 +7,7 @@ import {
 import { Inject } from '@nestjs/common';
 import * as schema from '../../database/schema';
 import { and, asc, count, eq } from 'drizzle-orm';
+import { hasPgErrorCode } from '../../common/errors';
 
 const PG_UNIQUE_VIOLATION = '23505';
 
@@ -517,7 +518,7 @@ export class CatalogService {
   // Re-raises Postgres unique violations (23505) as a friendly 409 Conflict,
   // otherwise rethrows the original error untouched.
   private throwConflictIfUnique(err: any, message: string): never {
-    if (err && typeof err === 'object' && err.code === PG_UNIQUE_VIOLATION) {
+    if (hasPgErrorCode(err, PG_UNIQUE_VIOLATION)) {
       throw new ConflictException(message);
     }
     throw err;

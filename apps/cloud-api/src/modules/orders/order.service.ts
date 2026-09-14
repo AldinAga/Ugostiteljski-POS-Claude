@@ -7,6 +7,7 @@ import {
 import { Inject } from '@nestjs/common';
 import * as schema from '../../database/schema';
 import { eq, and, desc, asc, isNull, inArray, sql, count } from 'drizzle-orm';
+import { hasPgErrorCode } from '../../common/errors';
 import { calculateOrderItemTotals, sumTotals } from './order-pricing';
 import { KdsEventsService } from '../kds/kds-events.service';
 import { deriveTicketStatus } from '../kds/production-ticket-status.util';
@@ -1213,7 +1214,7 @@ export class OrderService {
   // -----------------------------------------------------------------------
 
   private isUniqueViolation(err: any): boolean {
-    return !!err && typeof err === 'object' && err.code === PG_UNIQUE_VIOLATION;
+    return hasPgErrorCode(err, PG_UNIQUE_VIOLATION);
   }
 
   private clampLimit(limit?: number): number {

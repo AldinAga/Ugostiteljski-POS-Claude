@@ -27,7 +27,7 @@
     "@fastify/websocket": "^11.0.1",
     "@sinclair/typebox": "^0.34.13",
     "better-sqlite3": "^12.11.1",
-    "drizzle-orm": "^0.39.1",
+    "drizzle-orm": "^0.45.2",
     "env-schema": "^6.0.0",
     "fastify": "^5.1.0",
     "pino": "^9.5.0",
