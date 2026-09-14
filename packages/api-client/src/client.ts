@@ -113,7 +113,7 @@ export function createApiClient(input: ApiClientConfig): ApiClient {
   async function ensureToken(): Promise<AuthTokens> {
     if (!cfg.getTokens) return { accessToken: '', refreshToken: '' };
 
-    let tokens = await cfg.getTokens();
+    const tokens = await cfg.getTokens();
 
     // No tokens: nothing to do.
     if (!tokens) return { accessToken: '', refreshToken: '' };

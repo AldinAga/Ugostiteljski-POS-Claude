@@ -1,3 +1,4 @@
+import * as http from 'node:http';
 import type { Queue, Worker } from 'bullmq';
 import { databaseConfig, emailConfig, env, pushConfig } from '../config/index.js';
 import type { WorkerHealthStatus, QueueMetrics, ProcessingStats } from '../types/jobs.js';
@@ -151,9 +152,7 @@ export async function getHealthSnapshot(
 export function startHealthServer(
   queues: Queue[],
   workers: Worker[]
-): { server: ReturnType<typeof import('node:http').createServer>; port: number } {
-  const http = require('node:http') as typeof import('node:http');
-
+): { server: ReturnType<typeof http.createServer>; port: number } {
   const server = http.createServer(async (req, res) => {
     res.setHeader('Content-Type', 'application/json');
 

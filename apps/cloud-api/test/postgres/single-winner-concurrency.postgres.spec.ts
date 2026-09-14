@@ -1,3 +1,4 @@
+import * as crypto from 'node:crypto';
 import * as schema from '../../src/database/schema';
 import { PaymentService } from '../../src/modules/payments/payment.service';
 import { DeviceService } from '../../src/modules/devices/device.service';
@@ -166,7 +167,6 @@ describe('Single-winner behaviour under real concurrency', () => {
 
     async function seedPairingCode() {
       const suffix = `redeem-race-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-      const crypto = require('node:crypto');
 
       const [tenant] = await db
         .insert(schema.tenants)
@@ -216,7 +216,7 @@ describe('Single-winner behaviour under real concurrency', () => {
       // orphaned (the insert lives inside the same transaction as the claim,
       // so a rollback undoes it too).
       const winnerDeviceId = fulfilled[0].value.deviceId;
-      const codeHash = require('node:crypto')
+      const codeHash = crypto
         .createHash('sha256')
         .update(plaintextCode)
         .digest('hex');
@@ -324,7 +324,7 @@ describe('Single-winner behaviour under real concurrency', () => {
           stationId: station.id,
           sourceOrderId: order.id,
           sourceOrderNumber: 1,
-          sourceRoundId: require('node:crypto').randomUUID(),
+          sourceRoundId: crypto.randomUUID(),
           orderTypeSnapshot: 'dine_in',
           status: 'queued',
           // Ten seconds ago, well past the 1s critical threshold above.

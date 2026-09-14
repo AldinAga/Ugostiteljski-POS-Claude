@@ -18,7 +18,7 @@ const webStorage = {
       if (typeof window !== 'undefined' && window.localStorage) {
         return window.localStorage.getItem(key);
       }
-    } catch {}
+    } catch { /* ignore */ }
     return null;
   },
 };

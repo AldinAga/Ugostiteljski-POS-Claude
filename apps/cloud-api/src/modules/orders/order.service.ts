@@ -229,7 +229,7 @@ export class OrderService {
     input: AddOrderItemInput,
     opts: { tenantId: string; employeeId?: string; expectedRevision?: number }
   ) {
-    const { tenantId, employeeId, expectedRevision } = opts;
+    const { tenantId, employeeId: _employeeId, expectedRevision } = opts;
     return this.db.transaction(async (tx: any) => {
       const order = await this.ensureOrder(orderId, tx, tenantId);
 

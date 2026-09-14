@@ -16,9 +16,6 @@ function makeUpdateReturning(rows: Row[]) {
 function makeSelectLimit(rows: Row[]) {
   return { from: () => ({ where: () => ({ limit: () => Promise.resolve(rows) }) }) };
 }
-function makeSelectPlain(rows: Row[]) {
-  return { from: () => ({ where: () => Promise.resolve(rows) }) };
-}
 function makeSelectListing(rows: Row[]) {
   return {
     from: () => ({

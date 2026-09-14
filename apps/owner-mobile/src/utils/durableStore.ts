@@ -152,7 +152,7 @@ export class FileSystemDurableStore implements DurableStore {
  */
 export function createDurableStore(): DurableStore {
   try {
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    // eslint-disable-next-line @typescript-eslint/no-require-imports -- dynamic require avoids a hard dependency on the RN-only module in test harnesses
     const fs = require('expo-file-system') as FileSystemLike | undefined;
     if (fs && typeof fs.writeAsStringAsync === 'function' && fs.documentDirectory) {
       return new FileSystemDurableStore(fs);

@@ -238,7 +238,7 @@ export class CatalogService {
     // IDOR-safety reasoning as OrderService.ensureOrder's tenantId param —
     // without this the UPDATE was previously scoped by id only, so a tenant
     // could edit another tenant's product by guessing/knowing its id.
-    const existing = await this.ensureProduct(id, tenantId);
+    const _existing = await this.ensureProduct(id, tenantId);
     if (data.categoryId !== undefined)
       await this.assertCategoryBelongsToTenant(data.categoryId, tenantId);
     if (data.taxProfileId !== undefined)

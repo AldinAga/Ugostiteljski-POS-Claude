@@ -5,6 +5,7 @@ import { validateConfig, ConfigValidationError } from '../validation.js';
 // ─── React Native Config Types ────────────────────────────────────────────────
 
 declare global {
+  // eslint-disable-next-line @typescript-eslint/no-namespace -- ambient global augmentation requires the namespace form
   namespace NodeJS {
     interface ProcessEnv {
       POS_APP_ENV?: string;

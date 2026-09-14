@@ -14,7 +14,7 @@ const webStorage = {
       if (typeof window !== 'undefined' && window.localStorage) {
         return window.localStorage.getItem(key);
       }
-    } catch {}
+    } catch { /* ignore */ }
     return null;
   },
   setItem: (key: string, value: string): void => {
@@ -22,14 +22,14 @@ const webStorage = {
       if (typeof window !== 'undefined' && window.localStorage) {
         window.localStorage.setItem(key, value);
       }
-    } catch {}
+    } catch { /* ignore */ }
   },
   removeItem: (key: string): void => {
     try {
       if (typeof window !== 'undefined' && window.localStorage) {
         window.localStorage.removeItem(key);
       }
-    } catch {}
+    } catch { /* ignore */ }
   },
 };
 

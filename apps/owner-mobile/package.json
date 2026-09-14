@@ -9,7 +9,7 @@
     "android": "expo start --android",
     "ios": "expo start --ios",
     "build": "expo export --platform android",
-    "lint": "eslint src/",
+    "lint": "eslint src/ --ext .ts,.tsx",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "clean": "rm -rf dist node_modules"
