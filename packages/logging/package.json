@@ -2,6 +2,7 @@
   "name": "@pos/logging",
   "version": "0.0.1",
   "description": "Structured logging utilities",
+  "_testScriptOmitted": "No 'test' script on purpose - src/index.ts is still an unimplemented Phase 0 placeholder (`export {}`) with zero runtime behavior, so there is nothing to assert against yet. Add it back once real logging logic lands; do not restore it with --passWithNoTests as a stand-in. See CI ci.yml 'contract' job comments for the house rule this follows.",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
@@ -15,7 +16,6 @@
     "dev": "tsc --watch",
     "lint": "eslint src/ --ext .ts",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run",
     "clean": "rm -rf dist node_modules"
   },
   "devDependencies": {

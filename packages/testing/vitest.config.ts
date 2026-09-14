@@ -1,5 +1,4 @@
-import { defineConfig } from 'vitest/config';
-import { baseVitestConfig } from './src/vitest/config';
+import { defineBaseConfig } from './src/vitest/config';
 
 /**
  * Base Vitest configuration for the @pos/testing package.
@@ -8,4 +7,4 @@ import { baseVitestConfig } from './src/vitest/config';
  * own config on top of `defineBaseConfig` exported from `@pos/testing/vitest`
  * rather than importing this file directly.
  */
-export default defineConfig(baseVitestConfig);
+export default defineBaseConfig();

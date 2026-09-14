@@ -15,7 +15,7 @@ import { resolve } from 'node:path';
  */
 export function defineBaseConfig(overrides: UserConfig = {}): UserConfig {
   const root = resolve(__dirname, '..', '..', '..');
-  const setupFile = resolve(__dirname, '..', 'setup.ts');
+  const setupFile = resolve(__dirname, 'setup.ts');
 
   const base: UserConfig = defineConfig({
     test: {
