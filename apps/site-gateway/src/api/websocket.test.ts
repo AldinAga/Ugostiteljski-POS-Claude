@@ -154,8 +154,9 @@ describe('WebSocket pairing message types are gone (L-3)', () => {
     expect(reply.type).toBe('error');
     expect(reply.error).toContain('Unknown message type');
     // Above all: no code was actually minted via this path.
-    expect(h.db.prepare('SELECT value FROM local_config WHERE key LIKE ?').all('pairing_code_%'))
-      .toHaveLength(0);
+    expect(
+      h.db.prepare('SELECT value FROM local_config WHERE key LIKE ?').all('pairing_code_%')
+    ).toHaveLength(0);
 
     socket.close();
   });

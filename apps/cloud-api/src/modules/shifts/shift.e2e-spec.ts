@@ -279,7 +279,9 @@ describe('Shifts — e2e (real ShiftController + real JwtAuthGuard/PermissionGua
 
     canAccessMock = jest.fn(async (_tenantId: string, employeeId: string, permission: string) => {
       if (permission === 'work_shifts.clock') {
-        return employeeId === EMPLOYEE_A || employeeId === EMPLOYEE_B || employeeId === EMPLOYEE_MANAGER;
+        return (
+          employeeId === EMPLOYEE_A || employeeId === EMPLOYEE_B || employeeId === EMPLOYEE_MANAGER
+        );
       }
       if (permission === 'work_shifts.manage') {
         return employeeId === EMPLOYEE_MANAGER;
@@ -301,7 +303,10 @@ describe('Shifts — e2e (real ShiftController + real JwtAuthGuard/PermissionGua
         // this harness does not import AppModule.
         { provide: SessionCookieService, useValue: new SessionCookieService(new ConfigService()) },
         Reflector,
-        { provide: JwtService, useValue: new JwtService({ secret: 'test-secret-do-not-use-in-prod' }) },
+        {
+          provide: JwtService,
+          useValue: new JwtService({ secret: 'test-secret-do-not-use-in-prod' }),
+        },
         AuthTokenService,
         MetricsService,
         { provide: RbacService, useValue: { canAccess: canAccessMock } },
@@ -360,7 +365,13 @@ describe('Shifts — e2e (real ShiftController + real JwtAuthGuard/PermissionGua
     // Non-vacuity: capture A's actual open shift id via the real endpoint
     // rather than assuming yesterday's insert order — this is the id B will
     // attempt to close.
-    const current = await httpCall(app, 'GET', '/api/v1/shifts/current', undefined, authHeaders(EMPLOYEE_A));
+    const current = await httpCall(
+      app,
+      'GET',
+      '/api/v1/shifts/current',
+      undefined,
+      authHeaders(EMPLOYEE_A)
+    );
     expect(current.status).toBe(200);
     const shiftId = current.body.id;
     expect(shiftId).toBeDefined();
@@ -381,13 +392,25 @@ describe('Shifts — e2e (real ShiftController + real JwtAuthGuard/PermissionGua
     expect(stillOpen.status).toBe('open');
     expect(stillOpen.clockOutAt).toBeUndefined();
 
-    const stillCurrent = await httpCall(app, 'GET', '/api/v1/shifts/current', undefined, authHeaders(EMPLOYEE_A));
+    const stillCurrent = await httpCall(
+      app,
+      'GET',
+      '/api/v1/shifts/current',
+      undefined,
+      authHeaders(EMPLOYEE_A)
+    );
     expect(stillCurrent.status).toBe(200);
     expect(stillCurrent.body.id).toBe(shiftId);
   });
 
   it('a manager (work_shifts.manage) CAN close someone else shift through the force-close route', async () => {
-    const current = await httpCall(app, 'GET', '/api/v1/shifts/current', undefined, authHeaders(EMPLOYEE_A));
+    const current = await httpCall(
+      app,
+      'GET',
+      '/api/v1/shifts/current',
+      undefined,
+      authHeaders(EMPLOYEE_A)
+    );
     expect(current.status).toBe(200);
     const shiftId = current.body.id;
 
@@ -399,7 +422,11 @@ describe('Shifts — e2e (real ShiftController + real JwtAuthGuard/PermissionGua
       authHeaders(EMPLOYEE_MANAGER)
     );
     expect(res.status).toBe(201);
-    expect(res.body).toMatchObject({ id: shiftId, status: 'closed', closedByEmployeeId: EMPLOYEE_MANAGER });
+    expect(res.body).toMatchObject({
+      id: shiftId,
+      status: 'closed',
+      closedByEmployeeId: EMPLOYEE_MANAGER,
+    });
 
     const closed = store._table(schema.shifts).find((s: Row) => s.id === shiftId);
     expect(closed.status).toBe('closed');

@@ -8,7 +8,9 @@ function makeInsertReturning(rows: Row[]) {
 }
 function makeUpdateReturning(rows: Row[]) {
   return {
-    set: jest.fn(() => ({ where: jest.fn(() => ({ returning: jest.fn().mockResolvedValue(rows) })) })),
+    set: jest.fn(() => ({
+      where: jest.fn(() => ({ returning: jest.fn().mockResolvedValue(rows) })),
+    })),
   };
 }
 function makeSelectLimit(rows: Row[]) {
@@ -130,7 +132,9 @@ describe('RosterService', () => {
 
     it('baca ConflictException kada unos više nije u statusu "scheduled"', async () => {
       db.update.mockReturnValueOnce(makeUpdateReturning([]));
-      db.select.mockReturnValueOnce(makeSelectLimit([{ id: 'r1', tenantId: 't1', status: 'fulfilled' }]));
+      db.select.mockReturnValueOnce(
+        makeSelectLimit([{ id: 'r1', tenantId: 't1', status: 'fulfilled' }])
+      );
 
       await expect(service.cancelEntry('r1', 't1')).rejects.toBeInstanceOf(ConflictException);
     });

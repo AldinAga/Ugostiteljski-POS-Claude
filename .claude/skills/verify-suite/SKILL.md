@@ -34,13 +34,13 @@ Do not investigate the branch.
 
 Run each from **inside that app's directory** — not from the repo root.
 
-| App | Runner | Command |
-| --- | --- | --- |
-| `apps/cloud-api` | Jest | `npx jest` (build the three packages first) |
-| `apps/cloud-worker` | Vitest | `npx vitest run` |
-| `apps/admin-web` | Vitest | `npx vitest run` |
-| `apps/central-admin-web` | Vitest | `npx vitest run` |
-| `apps/pos-web` | Vitest + Playwright | `npx vitest run`, then `npm run test:browser` |
+| App                      | Runner              | Command                                       |
+| ------------------------ | ------------------- | --------------------------------------------- |
+| `apps/cloud-api`         | Jest                | `npx jest` (build the three packages first)   |
+| `apps/cloud-worker`      | Vitest              | `npx vitest run`                              |
+| `apps/admin-web`         | Vitest              | `npx vitest run`                              |
+| `apps/central-admin-web` | Vitest              | `npx vitest run`                              |
+| `apps/pos-web`           | Vitest + Playwright | `npx vitest run`, then `npm run test:browser` |
 
 Type checks: `npx tsc --noEmit` from inside the app.
 

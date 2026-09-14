@@ -203,7 +203,13 @@ export class PaymentService {
         );
       }
 
-      await this.applyPaidToOrder(data.orderId, data.amountMinor, data.tipMinor ?? 0, data.tenantId, tx);
+      await this.applyPaidToOrder(
+        data.orderId,
+        data.amountMinor,
+        data.tipMinor ?? 0,
+        data.tenantId,
+        tx
+      );
 
       return payment.id;
     });

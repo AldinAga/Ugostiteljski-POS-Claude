@@ -26,13 +26,13 @@ same reporter and are deduplicated against each other (see "Double capture and
 flood protection" below), so one crash surfacing through both never produces
 two stored reports.
 
-| App               | Boundary                                 | Global handler installed in                                                  | Reporter                                       |
-| ----------------- | ----------------------------------------- | ------------------------------------------------------------------------------ | ----------------------------------------------- |
-| pos-web           | `src/components/ErrorBoundary.tsx`       | `src/components/ErrorBoundary.tsx` (module scope)                            | `src/utils/crashReporter.ts`                   |
-| kds-web           | `src/components/ErrorBoundary.tsx`       | `src/components/ErrorBoundary.tsx` (module scope)                            | `src/utils/crashReporter.ts`                   |
+| App               | Boundary                                 | Global handler installed in                                                   | Reporter                                       |
+| ----------------- | ---------------------------------------- | ----------------------------------------------------------------------------- | ---------------------------------------------- |
+| pos-web           | `src/components/ErrorBoundary.tsx`       | `src/components/ErrorBoundary.tsx` (module scope)                             | `src/utils/crashReporter.ts`                   |
+| kds-web           | `src/components/ErrorBoundary.tsx`       | `src/components/ErrorBoundary.tsx` (module scope)                             | `src/utils/crashReporter.ts`                   |
 | owner-mobile      | `src/components/ErrorBoundary.tsx`       | `src/components/ErrorBoundary.tsx` (RN `ErrorUtils`, chains previous handler) | `src/utils/crashReporter.ts`                   |
-| admin-web         | `app/error.tsx` + `app/global-error.tsx` | `app/providers.tsx` (root client bundle, loads on every page)                | `lib/crash-reporter.ts`, `lib/report-crash.ts` |
-| central-admin-web | `app/error.tsx` + `app/global-error.tsx` | `components/Providers.tsx` (root client bundle, loads on every page)         | `lib/crash-reporter.ts`, `lib/report-crash.ts` |
+| admin-web         | `app/error.tsx` + `app/global-error.tsx` | `app/providers.tsx` (root client bundle, loads on every page)                 | `lib/crash-reporter.ts`, `lib/report-crash.ts` |
+| central-admin-web | `app/error.tsx` + `app/global-error.tsx` | `components/Providers.tsx` (root client bundle, loads on every page)          | `lib/crash-reporter.ts`, `lib/report-crash.ts` |
 
 The two Next apps already had a route-segment `app/error.tsx`. What they lacked
 was `app/global-error.tsx`, the App Router's root boundary — the only thing that
@@ -52,7 +52,7 @@ a silently-swallowed one.
 ### Double capture and flood protection
 
 - **Double-capture suppression**: each report carries a composite `(app,
-  appVersion, fingerprint)` key. If the boundary already reported that key
+appVersion, fingerprint)` key. If the boundary already reported that key
   within the last 5s, a global-handler report for the same key is built (the
   report object itself is always constructed) but never sent or queued — the
   boundary's report (richer: includes `componentStack`) wins. The reverse is
@@ -61,7 +61,7 @@ a silently-swallowed one.
   key is still awaiting its result is skipped before the transport is called
   again — source-agnostic, this applies to both boundary and global reports
   equally.
-- **Flood cooldown (`source: 'global'` only)**: a repeat *global-sourced*
+- **Flood cooldown (`source: 'global'` only)**: a repeat _global-sourced_
   report for the same key within 3s of the last send attempt is skipped
   before the transport is called. This cooldown is deliberately **not**
   applied to boundary reports — a boundary report for a key is never
@@ -160,12 +160,12 @@ rides along and this route cannot become a second way to leak a session.
 
 **Responses:**
 
-| Status                            | Meaning                                              | Client behaviour                                  |
-| --------------------------------- | ---------------------------------------------------- | ------------------------------------------------- |
-| `202 Accepted`                    | stored                                               | settled, dropped from the queue                   |
+| Status                            | Meaning                                              | Client behaviour                                                                              |
+| --------------------------------- | ---------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| `202 Accepted`                    | stored                                               | settled, dropped from the queue                                                               |
 | `429 Too Many Requests`           | rate limited                                         | **transient — queued and retried**, with `Retry-After` (if present) as a floor on the backoff |
-| any other `4xx`                   | rejected permanently (incl. `404` = not implemented) | **settled, dropped** — no retry                   |
-| any `5xx`, timeout, network error | transient                                            | **queued and retried** on `online` and at startup |
+| any other `4xx`                   | rejected permanently (incl. `404` = not implemented) | **settled, dropped** — no retry                                                               |
+| any `5xx`, timeout, network error | transient                                            | **queued and retried** on `online` and at startup                                             |
 
 The settled-4xx rule (429 excluded) is what makes the client safe to ship
 before the route exists: a 404 drains the queue instead of growing it without
@@ -198,7 +198,7 @@ permanently drop a report the server was always willing to store.
   and retried under the same backoff) — a mid-batch 5xx gets the same
   circuit-breaker treatment as a mid-batch 429, not a tighter retry loop.
 - The offline queue's own collision check uses the same composite `(app,
-  appVersion, fingerprint)` key as the server's dedupe index — a queued v1
+appVersion, fingerprint)` key as the server's dedupe index — a queued v1
   report and a newly-queued v2 report for the same fingerprint both survive,
   rather than the older one silently blocking the newer.
 
@@ -379,9 +379,9 @@ today" and "Double capture and flood protection" above for what shipped.
 
 One behavior worth flagging for anyone reading the retry protocol closely: the
 drain-stop rule above is deliberately wider than "stop on the first 429" — it
-stops on the first 429, 5xx, *or* network/timeout error in a batch, since this
+stops on the first 429, 5xx, _or_ network/timeout error in a batch, since this
 contract already retries all three identically. The cost of that choice is
-that a mid-batch 5xx burst delays the *rest* of that batch to the next
+that a mid-batch 5xx burst delays the _rest_ of that batch to the next
 scheduled drain (startup/`online`/backoff timer) instead of continuing to
 attempt them immediately — low severity, self-healing on the next trigger, and
 consistent with (not a widening of) the retry semantics already documented

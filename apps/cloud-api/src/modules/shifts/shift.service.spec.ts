@@ -1,6 +1,11 @@
 import { ShiftService } from './shift.service';
 import { RosterService } from './shift-roster.service';
-import { BadRequestException, ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  NotFoundException,
+} from '@nestjs/common';
 
 type Row = Record<string, any>;
 
@@ -12,7 +17,9 @@ function makeInsertRejecting(err: any) {
 }
 function makeUpdateReturning(rows: Row[]) {
   return {
-    set: jest.fn(() => ({ where: jest.fn(() => ({ returning: jest.fn().mockResolvedValue(rows) })) })),
+    set: jest.fn(() => ({
+      where: jest.fn(() => ({ returning: jest.fn().mockResolvedValue(rows) })),
+    })),
   };
 }
 function makeSelectLimit(rows: Row[]) {
@@ -40,7 +47,13 @@ describe('ShiftService', () => {
 
   describe('clockIn', () => {
     it('otvara smenu za zaposlenog', async () => {
-      const shift = { id: 's1', tenantId: 't1', employeeId: 'e1', locationId: 'l1', status: 'open' };
+      const shift = {
+        id: 's1',
+        tenantId: 't1',
+        employeeId: 'e1',
+        locationId: 'l1',
+        status: 'open',
+      };
       db.insert.mockReturnValueOnce(makeInsertReturning([shift]));
 
       const result = await service.clockIn({ tenantId: 't1', locationId: 'l1', employeeId: 'e1' });

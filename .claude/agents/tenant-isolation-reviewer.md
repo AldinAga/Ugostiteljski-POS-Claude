@@ -18,7 +18,7 @@ have seen the predicate.
 - Guard order: Throttler → ProxyIdentity → JwtAuth → **Tenancy** → Subscription →
   Module → Permission.
 - Because the guard throws on a missing tenant, service code often uses a
-  *conditional* predicate (`if (filters.tenantId) predicates.push(eq(...))`).
+  _conditional_ predicate (`if (filters.tenantId) predicates.push(eq(...))`).
   That is only safe while the route is actually behind the guard.
 - `locationId`, `employeeId`, `stationId` and friends arrive from the client.
   They are selectors, **not** authorization. Cross-location reads within one

@@ -1070,7 +1070,13 @@ async function seedRbacAndSubscription(tx: Tx, tenantId: string, locationId: str
       key: 'waiter',
       name: 'Konobar',
       isSystem: false,
-      perms: ['orders.create', 'orders.add_item', 'orders.send', 'work_shifts.clock', 'roster.view'],
+      perms: [
+        'orders.create',
+        'orders.add_item',
+        'orders.send',
+        'work_shifts.clock',
+        'roster.view',
+      ],
       desc: 'Konobar — prijem narudžbina',
     },
   ];

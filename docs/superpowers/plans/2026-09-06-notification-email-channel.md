@@ -7,7 +7,7 @@ webhook is explicitly out of scope, see below).
 
 `notification_channel` already has three values: `in_app`, `push`, `email`.
 
-- **`in_app`** works: the `notification_deliveries` row *is* the delivery,
+- **`in_app`** works: the `notification_deliveries` row _is_ the delivery,
   marked `delivered` immediately by cloud-api.
 - **`push`** works end to end: cloud-api's `NotificationDispatchService`
   enqueues a job through `NotificationQueueProvider` (BullMQ when `REDIS_URL`

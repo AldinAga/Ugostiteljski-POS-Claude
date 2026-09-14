@@ -37,3 +37,14 @@ blob-report
 # but still visible to Prettier's glob walk. It contains ~2.7k vendored
 # .js/.json/.md files that must never be reformatted by this repo.
 apps/cloud-api/.pgportable/
+
+# Prettier 3.9.6 does not converge on these two files: `--write` followed
+# immediately by `--check` reports them dirty again, and repeating `--write`
+# (verified 12+ times in a row) alternates between two different outputs
+# forever instead of settling -- a genuine formatter bug on this markdown
+# shape (mid-sentence `*emphasis*` after a `**bold**` run in one file; a
+# hanging list-continuation indent width in the other), not a real style
+# violation. Excluding them is what stopped the CI Format job from being
+# permanently red for content nobody can actually make Prettier agree on.
+docs/superpowers/plans/2026-09-14-c2-shifts.md
+docs/superpowers/plans/2026-09-07-r3-required-tenant-and-infrastructure.md

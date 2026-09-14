@@ -176,7 +176,8 @@ export class RosterService {
       predicates.push(eq(schema.shiftRosterEntries.locationId, filters.locationId));
     if (filters.employeeId)
       predicates.push(eq(schema.shiftRosterEntries.employeeId, filters.employeeId));
-    if (filters.status) predicates.push(eq(schema.shiftRosterEntries.status, filters.status as any));
+    if (filters.status)
+      predicates.push(eq(schema.shiftRosterEntries.status, filters.status as any));
     if (filters.from) predicates.push(gte(schema.shiftRosterEntries.scheduledStart, filters.from));
     if (filters.to) predicates.push(lte(schema.shiftRosterEntries.scheduledStart, filters.to));
     return predicates;

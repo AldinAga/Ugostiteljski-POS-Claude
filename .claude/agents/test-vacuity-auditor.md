@@ -15,8 +15,8 @@ hand-rolled fake DB harnesses instead of a real database, and those harnesses
 **silently do not evaluate predicates they were never taught**. The payments
 harness could not evaluate `IS NULL` until someone extended it — which meant a
 test asserting that a filter worked had been passing vacuously. The repo's own
-rule follows: *if a test asserts a filter works, delete the filter and confirm
-the test fails.*
+rule follows: _if a test asserts a filter works, delete the filter and confirm
+the test fails._
 
 That rule is written down and is nonetheless applied by hand, occasionally,
 when someone remembers. Your job is to apply it systematically.
@@ -39,12 +39,12 @@ For each test under audit:
 
 4. **Run only that test file**, with the runner that app uses:
 
-   | App | Command |
-   | --- | --- |
-   | `apps/cloud-api` | `npx jest <path>` — build `packages/module-registry`, `packages/contracts` and `packages/entitlement-contracts` first, or you get ~16 unrelated `TS2307` failures that look like a broken branch and are not |
-   | `apps/cloud-worker` | `npx vitest run <path>` |
-   | `apps/admin-web`, `apps/central-admin-web` | `npx vitest run <path>` |
-   | `apps/pos-web` | `npx vitest run <path>` |
+   | App                                        | Command                                                                                                                                                                                                      |
+   | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+   | `apps/cloud-api`                           | `npx jest <path>` — build `packages/module-registry`, `packages/contracts` and `packages/entitlement-contracts` first, or you get ~16 unrelated `TS2307` failures that look like a broken branch and are not |
+   | `apps/cloud-worker`                        | `npx vitest run <path>`                                                                                                                                                                                      |
+   | `apps/admin-web`, `apps/central-admin-web` | `npx vitest run <path>`                                                                                                                                                                                      |
+   | `apps/pos-web`                             | `npx vitest run <path>`                                                                                                                                                                                      |
 
    Run from inside that app's directory.
 
@@ -60,10 +60,10 @@ For each test under audit:
 - The fake harness does not evaluate the predicate at all, so the filter is
   decorative and every row comes back regardless.
 - The fixture is arranged so the assertion holds either way. The sharpest
-  example in this codebase: a tenant-scoping test seeded the *own-tenant* row
+  example in this codebase: a tenant-scoping test seeded the _own-tenant_ row
   first with a null value and asserted a failure. Since the lookup destructures
   the first match, an employeeId-only query would have returned that same row
-  and the test would still have passed. It was fixed by seeding the *other*
+  and the test would still have passed. It was fixed by seeding the _other_
   tenant's row first, with a distinct value, and asserting the right value came
   back — the seeding order is load-bearing and is commented as such.
 - The assertion is `toMatchObject` where a key rename would slip through, and

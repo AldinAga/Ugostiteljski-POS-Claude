@@ -134,7 +134,9 @@ export class CatalogController {
 
   @Post('modifier-groups')
   @RequirePermission('catalog.manage')
-  @ApiOperation({ summary: 'Create a modifier group with optional modifiers, for the authenticated tenant' })
+  @ApiOperation({
+    summary: 'Create a modifier group with optional modifiers, for the authenticated tenant',
+  })
   @ApiResponse({ status: 201, description: 'Modifier group created successfully' })
   async createModifierGroup(@Req() request: any, @Body() data: CreateModifierGroupDto) {
     return this.catalogService.createModifierGroup(data, tenantOf(request));
@@ -164,7 +166,9 @@ export class CatalogController {
 
   @Post('price-lists')
   @RequirePermission('catalog.manage')
-  @ApiOperation({ summary: 'Create or update a price list with items, for the authenticated tenant' })
+  @ApiOperation({
+    summary: 'Create or update a price list with items, for the authenticated tenant',
+  })
   @ApiResponse({ status: 201, description: 'Price list created/updated successfully' })
   async upsertPriceList(@Req() request: any, @Body() data: UpsertPriceListDto) {
     return this.catalogService.upsertPriceList(data, tenantOf(request));

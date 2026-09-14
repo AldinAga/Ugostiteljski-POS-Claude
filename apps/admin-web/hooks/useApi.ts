@@ -663,11 +663,9 @@ export function useDeactivateLocation() {
 // cache-key/enabled-gate input, same reasoning as useLocations above; the
 // server reads the authenticated tenant, never a query parameter.
 export function useLegalEntities(tenantId: string, options?: { enabled?: boolean }) {
-  return useApiQuery<LegalEntity[]>(
-    ['legal-entities', tenantId],
-    '/legal-entities',
-    { enabled: (options?.enabled ?? true) && Boolean(tenantId) }
-  );
+  return useApiQuery<LegalEntity[]>(['legal-entities', tenantId], '/legal-entities', {
+    enabled: (options?.enabled ?? true) && Boolean(tenantId),
+  });
 }
 
 // ============================================

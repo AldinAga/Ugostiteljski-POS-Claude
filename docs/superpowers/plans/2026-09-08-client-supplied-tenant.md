@@ -156,8 +156,7 @@ new spec files for each service (none currently exist — Sol's objection #8:
       across the whole repo (not just the three controllers — Task 1's audit
       was controller-scoped and Sol's objection #9 is exactly this gap).
       `OwnerService` is confirmed: 4 calls to `findById(id)`, each with its own
-      `tenantId` already in scope. Find any others. List them all before Step
-      1.
+      `tenantId` already in scope. Find any others. List them all before Step 1.
 - [ ] **Step 1: Write failing specs first**, one file per service
       (`location.service.spec.ts`, `legal-entity.service.spec.ts` if they
       don't exist — check first, do not overwrite). Cross-tenant fixture: two

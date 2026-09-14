@@ -17,16 +17,16 @@ Static checks only — no remote, no `gh`, no push. A script extracted every
 `needs:` graph, and the Postgres service block, then checked each against the
 repository as it is today.
 
-| Check | Result |
-| --- | --- |
-| `--filter` targets resolve to real workspace names | all resolve |
-| referenced npm scripts exist in the named package | all exist |
-| `actions/*` pinned to a retired major (`@v1`–`@v3`) | none — all `@v4` |
-| `needs:` naming a job that does not exist | none |
-| `ci-gate` gates every job | 11 of 12; `security-advisory` excluded **with a written reason** (OSV is informational) |
-| Postgres service image | `postgres:16-alpine`, pinned |
-| `DATABASE_URL` reaches the tier | set at job `env:` level, reused |
-| CI invokes `test:postgres`, not only `test:e2e` | it invokes both |
+| Check                                               | Result                                                                                  |
+| --------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| `--filter` targets resolve to real workspace names  | all resolve                                                                             |
+| referenced npm scripts exist in the named package   | all exist                                                                               |
+| `actions/*` pinned to a retired major (`@v1`–`@v3`) | none — all `@v4`                                                                        |
+| `needs:` naming a job that does not exist           | none                                                                                    |
+| `ci-gate` gates every job                           | 11 of 12; `security-advisory` excluded **with a written reason** (OSV is informational) |
+| Postgres service image                              | `postgres:16-alpine`, pinned                                                            |
+| `DATABASE_URL` reaches the tier                     | set at job `env:` level, reused                                                         |
+| CI invokes `test:postgres`, not only `test:e2e`     | it invokes both                                                                         |
 
 ## The one hazard worth naming, already handled
 

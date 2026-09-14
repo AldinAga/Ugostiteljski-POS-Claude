@@ -991,11 +991,9 @@ describe('Tenant isolation — real SQL', () => {
       // every other read-only case in this file — can never reach the UPDATE
       // under test.
       const raiseEvent = jest.fn().mockResolvedValue(undefined);
-      const kdsWithNotifications = new KdsService(
-        db,
-        undefined,
-        { raiseEvent } as unknown as NotificationsService
-      );
+      const kdsWithNotifications = new KdsService(db, undefined, {
+        raiseEvent,
+      } as unknown as NotificationsService);
 
       async function seedTicketItem(tenant: SeededTenant) {
         const [ticket] = await db

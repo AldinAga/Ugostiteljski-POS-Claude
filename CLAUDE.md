@@ -134,6 +134,7 @@ were being broken while written down, and because `ci.yml` has never run here
   carry a guard). The hook gives the faster feedback on the machine it is
   configured on; the spec is the one that gates, in CI and for contributors who
   have no hook.
+
 - `check-tenant-scoping.mjs` — PostToolUse on Write/Edit under
   `apps/cloud-api/src/modules/`. Runs the three audit heuristics from
   `docs/superpowers/plans/2026-09-07-post-task-5-roadmap.md` on the file that

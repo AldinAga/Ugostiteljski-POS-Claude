@@ -33,7 +33,9 @@ export class LocationController {
   }
 
   @Get()
-  @ApiOperation({ summary: 'List locations for the authenticated tenant, optionally filtered by activeOnly' })
+  @ApiOperation({
+    summary: 'List locations for the authenticated tenant, optionally filtered by activeOnly',
+  })
   @ApiResponse({ status: 200, description: 'List of locations' })
   async findAll(@Req() request: any, @Query('activeOnly') activeOnly?: string) {
     const onlyActive = activeOnly === 'true';

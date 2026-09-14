@@ -155,7 +155,10 @@ describe('Shift/roster invariants — real SQL', () => {
 
       // Scan every row this spec's tenant has produced — not just the one
       // just written — the invariant is supposed to hold for ALL of them.
-      const rows = await db.select().from(schema.shifts).where(eq(schema.shifts.tenantId, tenantId));
+      const rows = await db
+        .select()
+        .from(schema.shifts)
+        .where(eq(schema.shifts.tenantId, tenantId));
       expect(rows.length).toBeGreaterThan(0); // non-vacuity
       for (const row of rows) {
         if (row.status === 'open') {

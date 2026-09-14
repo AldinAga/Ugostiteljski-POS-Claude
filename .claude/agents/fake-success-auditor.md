@@ -19,7 +19,7 @@ still passes.
 An unconfigured or failed provider records an honest failure with a
 human-readable reason. It never reports success, and it never drops silently.
 
-Every integration ships a real implementation *and* a Noop one selected by
+Every integration ships a real implementation _and_ a Noop one selected by
 config. The reference pairs are `noop-push.provider.ts`,
 `noop-email.provider.ts`, `NoopNotificationQueueProvider` and
 `MockFiscalProvider`. A Noop provider is not a stub that pretends: it records
@@ -47,8 +47,8 @@ Two real defects from this codebase, both of which passed review once:
 1. A producer enqueued a job the consumer's routing rejected. The job reached
    the worker, hit its unrecoverable branch, and — because that worker had no
    failure override — left the row at `queued` forever. Nothing errored.
-   *So: for any newly enqueued job kind, follow it to a consumer that actually
-   handles it, and to the code that writes the row's terminal state.*
+   _So: for any newly enqueued job kind, follow it to a consumer that actually
+   handles it, and to the code that writes the row's terminal state._
 
 2. `markFailed` was written while BullMQ retries were still pending. The row
    read `failed` through the whole backoff window while the job was alive, and
@@ -56,8 +56,8 @@ Two real defects from this codebase, both of which passed review once:
    path clears `error` but not `failedAt`. The push path refuses to do this —
    see `push-delivery.service.ts` (`isFinalAttempt`, and the comment "Do NOT
    write 'failed' yet, that would be a lie").
-   *So: a failure is written to the row only when it is final — the failure is
-   permanent, or the retry budget is spent.*
+   _So: a failure is written to the row only when it is final — the failure is
+   permanent, or the retry budget is spent._
 
 Check both directions of every transition: can this row be left non-terminal,
 and can it end up carrying two contradictory facts at once?

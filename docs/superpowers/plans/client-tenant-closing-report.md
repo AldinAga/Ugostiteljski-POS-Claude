@@ -80,15 +80,15 @@ setting change, correctly refused when attempted).
 
 ## Every mutation run, and its result
 
-| Predicate | Result |
-| --- | --- |
-| `LocationService.findById` | fails — cross-tenant row returned |
-| `LocationService.update` | fails — witnessed directly: the victim's name became the attacker's payload |
-| `LocationService.delete` | fails — row stayed active |
-| `LegalEntityService.findById` | fails, and took the `delete` test down with it (a real shared dependency, not a test bug) |
-| `LegalEntityService.update` | fails |
+| Predicate                                          | Result                                                                                                                                                                                                                                                                           |
+| -------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `LocationService.findById`                         | fails — cross-tenant row returned                                                                                                                                                                                                                                                |
+| `LocationService.update`                           | fails — witnessed directly: the victim's name became the attacker's payload                                                                                                                                                                                                      |
+| `LocationService.delete`                           | fails — row stayed active                                                                                                                                                                                                                                                        |
+| `LegalEntityService.findById`                      | fails, and took the `delete` test down with it (a real shared dependency, not a test bug)                                                                                                                                                                                        |
+| `LegalEntityService.update`                        | fails                                                                                                                                                                                                                                                                            |
 | `LegalEntityService.delete`'s own DELETE predicate | **survives** — defence in depth: the method's own scoped `findById` existence check already returns early for a cross-tenant id, so the DELETE's predicate is never reached on that path. Kept anyway, same reasoning as every other belt-and-braces predicate in this codebase. |
-| `PaymentService.ensureOrder` | fails — both `capturePayment` and `applyDiscount` succeeded against a foreign order, returning the foreign order's own data tagged with the caller's own tenant id |
+| `PaymentService.ensureOrder`                       | fails — both `capturePayment` and `applyDiscount` succeeded against a foreign order, returning the foreign order's own data tagged with the caller's own tenant id                                                                                                               |
 
 Every mutation and restore ran as separate commands, `git status` scoped to
 the touched files only (the worktree carries an unrelated untracked
@@ -99,7 +99,7 @@ the touched files only (the worktree carries an unrelated untracked
 - `OwnerService`: four calls to `locationService.findById(id)` with no
   tenant argument, each already holding its own `tenantId` in scope via a
   read-then-JS-compare (`if (!location || location.tenantId !== tenantId)
-  throw NotFoundException`). Simplified to pass the tenant into the now-SQL-
+throw NotFoundException`). Simplified to pass the tenant into the now-SQL-
   scoped call and drop the redundant compare — identical observable 404
   behaviour, proven by the three `owner.service.spec.ts` tests that exercised
   it, updated to mock the way the real scoped service now behaves and to
@@ -165,17 +165,17 @@ live file carries the shape any more.
 
 ## Verified (final, consolidated run, all five tasks together)
 
-| | |
-| --- | --- |
-| cloud-api unit | 1107 |
-| cloud-api Postgres-tier | 106 (was 96 at the start of this plan — 4 from Task 3, 4 from Task 4 — before that, R4 had it at 102) |
-| cloud-api e2e | 281 |
-| cloud-api tsc | clean |
-| admin-web unit | 151 |
-| admin-web tsc | clean |
-| pos-web unit | 155 |
-| pos-web tsc (app + `e2e/`) | clean |
-| tenant-scoping hook control suite | 21/21 |
-| drizzle-generate hook control suite (regression) | 16/16 |
+|                                                  |                                                                                                       |
+| ------------------------------------------------ | ----------------------------------------------------------------------------------------------------- |
+| cloud-api unit                                   | 1107                                                                                                  |
+| cloud-api Postgres-tier                          | 106 (was 96 at the start of this plan — 4 from Task 3, 4 from Task 4 — before that, R4 had it at 102) |
+| cloud-api e2e                                    | 281                                                                                                   |
+| cloud-api tsc                                    | clean                                                                                                 |
+| admin-web unit                                   | 151                                                                                                   |
+| admin-web tsc                                    | clean                                                                                                 |
+| pos-web unit                                     | 155                                                                                                   |
+| pos-web tsc (app + `e2e/`)                       | clean                                                                                                 |
+| tenant-scoping hook control suite                | 21/21                                                                                                 |
+| drizzle-generate hook control suite (regression) | 16/16                                                                                                 |
 
 No push, no merge, no remote created or touched.
