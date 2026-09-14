@@ -34,7 +34,9 @@
   "pnpm": {
     "overrides": {
       "@types/react": "18.3.3",
-      "@pos/owner-mobile>@types/react": "~18.2.79"
+      "@pos/owner-mobile>@types/react": "~18.2.79",
+      "multer": ">=2.3.0",
+      "ws": ">=8.21.0"
     }
   }
 }
