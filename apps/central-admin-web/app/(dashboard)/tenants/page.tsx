@@ -58,7 +58,7 @@ export default function TenantsPage() {
             className="w-64 px-4 py-2 bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-600 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-500"
           />
           <Link
-            href="/dashboard/tenants/new"
+            href="/tenants/new"
             className="px-4 py-2 bg-primary-600 text-white press rounded-lg hover:bg-primary-700 transition-colors text-sm font-medium"
           >
             Novi tenant
@@ -94,7 +94,7 @@ export default function TenantsPage() {
                   <tr key={t.id} className="hover:bg-gray-50 dark:hover:bg-gray-700/50">
                     <td className="p-4">
                       <Link
-                        href={`/dashboard/tenants/${t.id}`}
+                        href={`/tenants/${t.id}`}
                         className="font-medium text-gray-900 dark:text-white hover:text-primary-600"
                       >
                         {t.displayName}
@@ -127,7 +127,7 @@ export default function TenantsPage() {
                     <td className="p-4">
                       <div className="flex items-center gap-2">
                         <Link
-                          href={`/dashboard/tenants/${t.id}`}
+                          href={`/tenants/${t.id}`}
                           className="text-sm text-primary-600 hover:underline"
                         >
                           Detalji

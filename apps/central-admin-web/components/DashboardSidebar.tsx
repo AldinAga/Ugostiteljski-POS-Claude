@@ -14,21 +14,21 @@ export default function DashboardSidebar() {
 
   const navigation = [
     { name: 'Dashboard', href: '/dashboard', icon: '📊' },
-    { name: 'Tenanti', href: '/dashboard/tenants', icon: '🏢' },
-    { name: 'Lokacije', href: '/dashboard/locations', icon: '🏪' },
-    { name: 'Planovi', href: '/dashboard/plans', icon: '📋' },
-    { name: 'Pretplate', href: '/dashboard/subscriptions', icon: '🔁' },
-    { name: 'Moduli', href: '/dashboard/modules', icon: '🧩' },
-    { name: 'Entitlements', href: '/dashboard/entitlements', icon: '📄' },
-    { name: 'Uređaji', href: '/dashboard/devices', icon: '🖥️' },
-    { name: 'Health', href: '/dashboard/health', icon: '💓' },
+    { name: 'Tenanti', href: '/tenants', icon: '🏢' },
+    { name: 'Lokacije', href: '/locations', icon: '🏪' },
+    { name: 'Planovi', href: '/plans', icon: '📋' },
+    { name: 'Pretplate', href: '/subscriptions', icon: '🔁' },
+    { name: 'Moduli', href: '/modules', icon: '🧩' },
+    { name: 'Entitlements', href: '/entitlements', icon: '📄' },
+    { name: 'Uređaji', href: '/devices', icon: '🖥️' },
+    { name: 'Health', href: '/health', icon: '💓' },
     // No `GET /central/notifications` exists — the screen is demo fixtures only, and
     // the nav says so rather than presenting it as another live platform view.
-    { name: 'Obavijesti (mock)', href: '/dashboard/notifications', icon: '🔔' },
-    { name: 'Podrška', href: '/dashboard/support', icon: '🎧' },
-    { name: 'Crash izvještaji', href: '/dashboard/crash-reports', icon: '💥' },
-    { name: 'Audit', href: '/dashboard/audit', icon: '📜' },
-    { name: 'Postavke', href: '/dashboard/settings', icon: '⚙️' },
+    { name: 'Obavijesti (mock)', href: '/notifications', icon: '🔔' },
+    { name: 'Podrška', href: '/support', icon: '🎧' },
+    { name: 'Crash izvještaji', href: '/crash-reports', icon: '💥' },
+    { name: 'Audit', href: '/audit', icon: '📜' },
+    { name: 'Postavke', href: '/settings', icon: '⚙️' },
   ];
 
   return (

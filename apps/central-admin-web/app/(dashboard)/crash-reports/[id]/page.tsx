@@ -89,7 +89,7 @@ export default function CrashReportDetailPage() {
   return (
     <div className="space-y-6">
       <div>
-        <Link href="/dashboard/crash-reports" className="text-sm text-primary-600 hover:underline">
+        <Link href="/crash-reports" className="text-sm text-primary-600 hover:underline">
           ← Nazad na listu
         </Link>
         <h1 className="text-2xl font-bold text-gray-900 dark:text-white mt-2">

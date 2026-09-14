@@ -185,7 +185,7 @@ export default function DashboardPage() {
             <h2 className="text-lg font-semibold text-gray-900 dark:text-white">
               Nedavno dodani tenanti
             </h2>
-            <a href="/dashboard/tenants" className="text-sm text-primary-600 hover:underline">
+            <a href="/tenants" className="text-sm text-primary-600 hover:underline">
               Svi →
             </a>
           </div>
@@ -243,7 +243,7 @@ export default function DashboardPage() {
             <h2 className="text-lg font-semibold text-gray-900 dark:text-white">
               Aktivna upozorenja
             </h2>
-            <a href="/dashboard/health" className="text-sm text-primary-600 hover:underline">
+            <a href="/health" className="text-sm text-primary-600 hover:underline">
               Detalji →
             </a>
           </div>
@@ -325,7 +325,7 @@ export default function DashboardPage() {
           <h2 className="text-lg font-semibold text-gray-900 dark:text-white">
             Brzi pregled flote
           </h2>
-          <a href="/dashboard/devices" className="text-sm text-primary-600 hover:underline">
+          <a href="/devices" className="text-sm text-primary-600 hover:underline">
             Svi uređaji →
           </a>
         </div>

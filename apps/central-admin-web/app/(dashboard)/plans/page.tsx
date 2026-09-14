@@ -19,7 +19,7 @@ export default function PlansPage() {
           </p>
         </div>
         <Link
-          href="/dashboard/plans/new"
+          href="/plans/new"
           className="px-4 py-2 bg-primary-600 text-white press rounded-lg hover:bg-primary-700 transition-colors text-sm font-medium"
         >
           Novi plan
@@ -35,7 +35,7 @@ export default function PlansPage() {
           {data?.data?.map((p) => (
             <Link
               key={p.id}
-              href={`/dashboard/plans/${p.id}`}
+              href={`/plans/${p.id}`}
               className="block bg-white dark:bg-gray-800 rounded-lg shadow p-6 hover:shadow-md transition-shadow"
             >
               <div className="flex items-start justify-between mb-4">

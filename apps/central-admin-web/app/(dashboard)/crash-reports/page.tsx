@@ -129,7 +129,7 @@ export default function CrashReportsPage() {
                     </td>
                     <td className="p-4 max-w-md">
                       <Link
-                        href={`/dashboard/crash-reports/${r.id}`}
+                        href={`/crash-reports/${r.id}`}
                         className="text-sm text-primary-600 hover:underline break-words"
                       >
                         {r.message}
