@@ -230,13 +230,22 @@ jobs:
       - name: Enable pnpm store
         run: pnpm config set store-dir ~/.pnpm-store && pnpm install --frozen-lockfile --prefer-offline
 
-      # See the Lint job's identical comment -- turbo.json's "typecheck" task
-      # depends only on "^typecheck", not "^build", so without this every
-      # consumer's tsc run reports "Cannot find module" for whichever
-      # packages/* dependency it imports.
-      - name: Build workspace packages
-        run: pnpm turbo run build --filter="./packages/*"
-
+      # No manual pre-build step here on purpose. turbo.json's "typecheck" task
+      # depends on "^build" (in addition to "^typecheck"), so `pnpm typecheck`
+      # (= `turbo run typecheck`) transitively builds every workspace package
+      # or app that anything actually imports TYPES from -- in correct
+      # dependency order -- before typechecking it. This replaces two earlier,
+      # narrower patches: one that hardcoded building
+      # module-registry/contracts/entitlement-contracts before cloud-api's
+      # tsc, and a follow-up that hardcoded `turbo run build --filter="./packages/*"`
+      # here to fix packages/* consumers. Both were still incomplete --
+      # apps/cloud-worker imports apps/cloud-api's BUILT dist output
+      # (@ugostiteljski-pos/cloud-api/dist/database/schema/index.js), and
+      # neither patch built apps/cloud-api first, so cloud-worker's typecheck
+      # failed with "Cannot find module" / "Property does not exist" errors.
+      # Fixing turbo.json's dependency graph instead of ci.yml means any
+      # future cross-package or cross-app type import is covered automatically,
+      # without enumerating packages by name here again.
       - name: Typecheck
         run: pnpm typecheck
 
