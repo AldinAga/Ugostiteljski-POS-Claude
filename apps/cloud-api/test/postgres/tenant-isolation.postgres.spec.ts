@@ -279,6 +279,13 @@ describe('Tenant isolation — real SQL', () => {
       employeeId: employee.id,
       channel: 'in_app',
       status: 'delivered',
+      // Both real code paths that set status:'delivered' (NotificationDispatchService
+      // and NotificationsService) set deliveredAt in the same statement — a fixture
+      // that skips it produces a row no real code path can produce. Invisible under
+      // PGlite (each file effectively got its own instance); surfaced the moment this
+      // tier ran against one REAL, PERSISTENT server shared across spec files, by
+      // notification-invariants.postgres.spec.ts's table-wide invariant scan.
+      deliveredAt: new Date(),
     });
 
     return {
