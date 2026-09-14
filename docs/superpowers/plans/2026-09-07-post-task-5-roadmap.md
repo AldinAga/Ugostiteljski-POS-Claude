@@ -239,7 +239,10 @@ migration in the hand-written house style, and a decision about what happens to
 an open shift when a cash session closes. Guessing any of those in an
 implementation session is how a migration gets written twice.
 
-- [ ] Brainstorm, then write `docs/superpowers/plans/YYYY-MM-DD-c2-shifts.md`.
+- [x] Brainstorm, then write `docs/superpowers/plans/YYYY-MM-DD-c2-shifts.md`.
+      Done as `docs/superpowers/plans/2026-09-14-c2-shifts.md`. Implementation
+      (the migration, service, controller and Postgres-tier spec that plan's
+      own four tasks describe) is separate and not started.
 
 ---
 
