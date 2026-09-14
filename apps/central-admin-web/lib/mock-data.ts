@@ -431,16 +431,6 @@ export function getModuleOverridesForTenant(tenantId: string): ModuleOverrideVie
       tenantOverride = true;
       reason = 'Courtesy upgrade during PAST_DUE grace';
     }
-    const effective =
-      tenantOverride === null
-        ? planValue
-        : tenantOverride && planValue
-          ? true
-          : !!tenantOverride && planValue
-            ? true
-            : tenantOverride === false
-              ? false
-              : planValue;
     // Effective = plan unless override forces off; override ON cannot exceed plan without special grant (simplified)
     const eff = tenantOverride === false ? false : tenantOverride === true ? true : planValue;
 

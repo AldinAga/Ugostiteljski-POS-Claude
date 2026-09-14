@@ -11,12 +11,12 @@ export function SettingsScreen() {
   const navigation = useNavigation<NativeStackNavigationProp<MainStackParamList>>();
   const [notificationsEnabled, setNotificationsEnabled] = useState(true);
   const [biometricsEnabled, setBiometricsEnabled] = useState(false);
-  const [language, setLanguage] = useState<'sr' | 'en'>('sr');
+  const [language] = useState<'sr' | 'en'>('sr');
 
   const toggleTheme = async () => {
     try {
       await setTheme(!isDark);
-    } catch (error) {
+    } catch {
       Alert.alert('Greska', 'Nije uspelo promeniti temu');
     }
   };

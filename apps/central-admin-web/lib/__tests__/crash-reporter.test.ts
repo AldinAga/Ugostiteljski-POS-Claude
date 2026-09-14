@@ -774,9 +774,9 @@ describe('installGlobalCrashHandlers', () => {
 
   function stubReporter(
     reportImpl: (
-      error: unknown,
-      componentStack?: string,
-      callOptions?: { source?: 'boundary' | 'global' }
+      _error: unknown,
+      _componentStack?: string,
+      _callOptions?: { source?: 'boundary' | 'global' }
     ) => Promise<void>
   ): CrashReporter {
     return { enabled: true, report: reportImpl, flush: async () => {} };

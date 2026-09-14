@@ -7,8 +7,9 @@ import React, {
   useRef,
   useEffect,
 } from 'react';
-import { View, Text, Animated, Pressable, StyleSheet, StatusBar } from 'react-native';
+import { View, Text, Animated, StyleSheet } from 'react-native';
 import { useTheme } from '../../theme';
+import type { Theme } from '../../theme';
 
 export type ToastVariant = 'success' | 'error' | 'warning' | 'info';
 export type ToastPosition = 'top' | 'bottom';
@@ -35,7 +36,7 @@ interface ToastContextValue {
 
 const ToastContext = createContext<ToastContextValue | undefined>(undefined);
 
-const getToastColors = (theme: any, variant: ToastVariant) => {
+const getToastColors = (theme: Theme, variant: ToastVariant) => {
   const map = {
     success: { bg: theme.colors.success, fg: theme.colors.white },
     error: { bg: theme.colors.error, fg: theme.colors.white },

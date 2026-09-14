@@ -37,7 +37,7 @@ export default function ItemsPage() {
   const updateProduct = useUpdateInventoryProduct();
 
   const products = productsQuery.data?.data ?? [];
-  const units = unitsQuery.data ?? [];
+  const units = useMemo(() => unitsQuery.data ?? [], [unitsQuery.data]);
   const unitById = useMemo(() => Object.fromEntries(units.map((u) => [u.id, u])), [units]);
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {

@@ -68,7 +68,7 @@ export default function ProcurementPage() {
   const cancelPo = useCancelPurchaseOrder();
   const createCount = useCreateStockCount();
 
-  const products = productsQuery.data?.data ?? [];
+  const products = useMemo(() => productsQuery.data?.data ?? [], [productsQuery.data]);
   const orders = ordersQuery.data ?? [];
   const suppliers = suppliersQuery.data ?? [];
   const warehouses = warehousesQuery.data ?? [];

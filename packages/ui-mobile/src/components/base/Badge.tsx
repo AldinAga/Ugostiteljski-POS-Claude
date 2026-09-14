@@ -1,6 +1,7 @@
 import React from 'react';
 import { View, Text, ViewStyle, StyleProp, StyleSheet } from 'react-native';
 import { useTheme } from '../../theme';
+import type { Theme } from '../../theme';
 
 export type BadgeVariant =
   'primary' | 'secondary' | 'success' | 'warning' | 'error' | 'info' | 'neutral';
@@ -15,7 +16,7 @@ interface BadgeProps {
   style?: StyleProp<ViewStyle>;
 }
 
-const getVariantColors = (theme: any, variant: BadgeVariant) => {
+const getVariantColors = (theme: Theme, variant: BadgeVariant) => {
   switch (variant) {
     case 'primary':
       return { bg: theme.colors.primary, fg: theme.colors.white };

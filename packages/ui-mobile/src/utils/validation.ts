@@ -7,7 +7,7 @@ export interface ValidationResult {
   error?: string;
 }
 
-export interface Validator<T = any> {
+export interface Validator<T = string> {
   (value: T): ValidationResult;
 }
 
@@ -138,7 +138,7 @@ export const pattern =
  * Numeric validator
  */
 export const numeric =
-  (message: string = 'Please enter a valid number'): Validator =>
+  (message: string = 'Please enter a valid number'): Validator<string | number> =>
   (value) => {
     if (!value && value !== 0) return { isValid: true };
     const valid = !isNaN(Number(value));
@@ -152,7 +152,7 @@ export const numeric =
  * Positive number validator
  */
 export const positive =
-  (message: string = 'Please enter a positive number'): Validator =>
+  (message: string = 'Please enter a positive number'): Validator<string | number> =>
   (value) => {
     if (!value && value !== 0) return { isValid: true };
     const num = Number(value);
@@ -167,7 +167,7 @@ export const positive =
  * Min value validator
  */
 export const min =
-  (minVal: number, message?: string): Validator =>
+  (minVal: number, message?: string): Validator<string | number> =>
   (value) => {
     if (!value && value !== 0) return { isValid: true };
     const num = Number(value);
@@ -182,7 +182,7 @@ export const min =
  * Max value validator
  */
 export const max =
-  (maxVal: number, message?: string): Validator =>
+  (maxVal: number, message?: string): Validator<string | number> =>
   (value) => {
     if (!value && value !== 0) return { isValid: true };
     const num = Number(value);
@@ -251,7 +251,7 @@ export const compose =
 /**
  * Validate an entire form object
  */
-export const validateForm = <T extends Record<string, any>>(
+export const validateForm = <T extends Record<string, unknown>>(
   values: T,
   validators: Partial<Record<keyof T, Validator | Validator[]>>
 ): Partial<Record<keyof T, string>> => {

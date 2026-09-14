@@ -1,8 +1,8 @@
 import React, { createContext, useContext, useMemo, useCallback } from 'react';
 import { useColorScheme } from 'react-native';
 import { Theme, ThemeMode, createTheme } from './theme';
-import { lightColors, darkColors, Colors } from './colors';
-import { typography, typographyDark, Typography } from './typography';
+import { lightColors, darkColors } from './colors';
+import { typography, typographyDark } from './typography';
 
 interface ThemeContextValue {
   theme: Theme;

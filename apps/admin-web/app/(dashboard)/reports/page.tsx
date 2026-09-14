@@ -117,7 +117,7 @@ function ReportsView() {
 
   const enabled = Boolean(tenantId);
   const locationsQuery = useLocations(tenantId, undefined, { enabled });
-  const locations = locationsQuery.data ?? [];
+  const locations = useMemo(() => locationsQuery.data ?? [], [locationsQuery.data]);
 
   // The cloud-api analytics endpoints require a locationId (@IsUUID(),
   // not optional) — default to the first location once the list loads so

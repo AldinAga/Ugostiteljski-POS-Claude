@@ -12,7 +12,9 @@ const webStorage = {
       if (typeof window !== 'undefined' && window.localStorage) {
         window.localStorage.setItem(key, value);
       }
-    } catch { /* ignore */ }
+    } catch {
+      /* ignore */
+    }
   },
 };
 

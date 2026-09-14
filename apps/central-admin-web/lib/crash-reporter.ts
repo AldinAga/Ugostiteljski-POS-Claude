@@ -354,7 +354,7 @@ export function buildCrashReport(input: BuildCrashReportInput): CrashReport {
 export type CrashTransportResult =
   { outcome: 'settled' } | { outcome: 'retry'; retryAfterMs?: number };
 
-export type CrashTransport = (report: CrashReport) => Promise<CrashTransportResult>;
+export type CrashTransport = (_report: CrashReport) => Promise<CrashTransportResult>;
 
 const SETTLED: CrashTransportResult = { outcome: 'settled' };
 const RETRY: CrashTransportResult = { outcome: 'retry' };
@@ -444,7 +444,7 @@ export function httpTransport(
       });
       if (response.status === 429) {
         const retryAfterMs = parseRetryAfterMs(
-          (response as { headers?: { get?: (name: string) => string | null } }).headers?.get?.(
+          (response as { headers?: { get?: (_name: string) => string | null } }).headers?.get?.(
             'Retry-After'
           ) ?? null
         );
@@ -495,9 +495,9 @@ export const CRASH_QUEUE_MAX_ENTRIES = 20;
 
 /** The slice of `Storage` used here — injectable for tests. */
 export interface CrashQueueStorage {
-  getItem(key: string): string | null;
-  setItem(key: string, value: string): void;
-  removeItem(key: string): void;
+  getItem(_key: string): string | null;
+  setItem(_key: string, _value: string): void;
+  removeItem(_key: string): void;
 }
 
 export function readCrashQueue(storage: CrashQueueStorage): CrashReport[] {
@@ -571,9 +571,9 @@ export interface CrashReportCallOptions {
 export interface CrashReporter {
   /** Never rejects. Safe to call from componentDidCatch. */
   report(
-    error: unknown,
-    componentStack?: string,
-    callOptions?: CrashReportCallOptions
+    _error: unknown,
+    _componentStack?: string,
+    _callOptions?: CrashReportCallOptions
   ): Promise<void>;
   /** Attempts to drain queued reports. Call on load and on `online`. */
   flush(): Promise<void>;

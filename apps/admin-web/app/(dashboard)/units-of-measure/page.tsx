@@ -1,6 +1,6 @@
 'use client';
 
-import { FormEvent, useEffect, useState } from 'react';
+import { FormEvent, useState } from 'react';
 import { useAuthStore } from '@/stores/auth-store';
 import {
   useUnitsOfMeasure,

@@ -3,7 +3,6 @@ import {
   TextInput as RNTextInput,
   View,
   Text,
-  StyleSheet,
   TextInputProps as RNTextInputProps,
   ViewStyle,
   TextStyle,

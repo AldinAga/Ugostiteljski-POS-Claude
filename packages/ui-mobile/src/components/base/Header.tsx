@@ -1,8 +1,7 @@
 import React from 'react';
-import { View, Text, Pressable, ViewStyle, StyleProp, StatusBar } from 'react-native';
+import { View, Text, Pressable, ViewStyle, StyleProp } from 'react-native';
 import { useTheme } from '../../theme';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Theme } from '../../theme/theme';
 
 interface HeaderProps {
   title?: string;

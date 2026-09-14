@@ -9,7 +9,7 @@ export default function DashboardHeader() {
   // `theme` is null until mount (see useTheme): the button then renders the
   // icon for the action it performs, not for the current theme.
   const { theme, toggleTheme } = useTheme();
-  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [, setSidebarOpen] = useState(false);
 
   return (
     <header className="fixed top-0 right-0 h-16 bg-white dark:bg-gray-800 border-b border-gray-200 dark:border-gray-700 z-30 flex items-center justify-between px-4">

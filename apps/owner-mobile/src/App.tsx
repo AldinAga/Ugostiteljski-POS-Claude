@@ -3,7 +3,6 @@ import { StatusBar, View, ActivityIndicator, StyleSheet } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import * as SplashScreen from 'expo-splash-screen';
-import * as Linking from 'expo-linking';
 import { NavigationContainer } from '@react-navigation/native';
 
 import { RootNavigator } from './navigation/RootNavigator';

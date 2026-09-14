@@ -216,10 +216,7 @@ describe('Single-winner behaviour under real concurrency', () => {
       // orphaned (the insert lives inside the same transaction as the claim,
       // so a rollback undoes it too).
       const winnerDeviceId = fulfilled[0].value.deviceId;
-      const codeHash = crypto
-        .createHash('sha256')
-        .update(plaintextCode)
-        .digest('hex');
+      const codeHash = crypto.createHash('sha256').update(plaintextCode).digest('hex');
       const [pairingCodeRow] = await db
         .select()
         .from(schema.devicePairingCodes)

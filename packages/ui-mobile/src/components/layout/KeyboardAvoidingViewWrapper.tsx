@@ -1,12 +1,5 @@
 import React from 'react';
-import {
-  KeyboardAvoidingView,
-  View,
-  Platform,
-  ViewStyle,
-  StyleProp,
-  StyleSheet,
-} from 'react-native';
+import { KeyboardAvoidingView, Platform, ViewStyle, StyleProp, StyleSheet } from 'react-native';
 import { useTheme } from '../../theme';
 
 interface KeyboardAvoidingViewWrapperProps {

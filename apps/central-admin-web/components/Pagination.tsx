@@ -9,7 +9,7 @@ interface PaginationProps {
   totalPages: number;
   /** `total` row count from the API envelope. */
   total: number;
-  onPageChange: (page: number) => void;
+  onPageChange: (_page: number) => void;
   /** True while the next page is in flight, so the controls can't be double-fired. */
   isFetching?: boolean;
   /** Accessible name for the <nav>, e.g. "Tenanti". */
