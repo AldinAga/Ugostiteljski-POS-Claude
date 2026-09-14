@@ -928,6 +928,108 @@ describe('Tenant isolation — real SQL', () => {
       const untouched = await kds.findStation(b.stationId, b.tenantId);
       expect(untouched.name).toBe('Stanica b');
     });
+
+    /*
+     * `claimAndRaiseCriticalCrossings` is the SLA-alert claiming UPDATE
+     * (`getBoard`'s doc comment above the call site). `production_ticket_items`
+     * carries no `tenant_id` of its own — the tenant reaches it one hop up,
+     * through the owning `production_tickets` row — and the claiming UPDATE
+     * had no predicate at all over that hop: it claimed (and alerted on) any
+     * item id it was given, regardless of which tenant owned the ticket.
+     *
+     * `getBoard`'s own candidate list happens to already be tenant-scoped
+     * today (the ticket query it reads from is), so this is not reachable
+     * through the public board endpoint right now — but this codebase's rule
+     * ("claim, don't check-then-write", see CLAUDE.md) is that a MUTATING
+     * statement must carry its own tenant predicate rather than trust the
+     * caller to have pre-filtered, exactly like `updateStation`'s UPDATE a few
+     * cases above. This test exercises the private claiming method directly
+     * (bypassing `getBoard`'s own pre-filtering) with tenant B's own ticket
+     * item id, asked for under tenant A's id — proving the UPDATE itself
+     * enforces the boundary rather than relying on an upstream filter.
+     */
+    it('does not let one tenant claim an SLA crossing on another tenant ticket item', async () => {
+      // A dedicated KdsService with a stub notifications collaborator: the
+      // claiming UPDATE early-returns when `this.notifications` is undefined
+      // (see its own doc comment), so the shared `kds` instance from
+      // `beforeAll` — constructed with no notifications collaborator, like
+      // every other read-only case in this file — can never reach the UPDATE
+      // under test.
+      const raiseEvent = jest.fn().mockResolvedValue(undefined);
+      const kdsWithNotifications = new KdsService(
+        db,
+        undefined,
+        { raiseEvent } as unknown as NotificationsService
+      );
+
+      async function seedTicketItem(tenant: SeededTenant) {
+        const [ticket] = await db
+          .insert(schema.productionTickets)
+          .values({
+            tenantId: tenant.tenantId,
+            locationId: tenant.locationId,
+            stationId: tenant.stationId,
+            sourceOrderId: tenant.orderId,
+            sourceOrderNumber: 1,
+            sourceRoundId: crypto.randomUUID(),
+            orderTypeSnapshot: 'dine_in',
+            status: 'queued',
+          })
+          .returning();
+
+        const [item] = await db
+          .insert(schema.productionTicketItems)
+          .values({
+            productionTicketId: ticket.id,
+            sourceOrderItemId: tenant.orderItemId,
+            nameSnapshot: 'Test stavka',
+            quantitySnapshot: 1,
+            status: 'queued',
+          })
+          .returning();
+
+        return item;
+      }
+
+      const itemA = await seedTicketItem(a);
+      const itemB = await seedTicketItem(b);
+
+      async function itemAlertLevel(id: string) {
+        const [row] = await db
+          .select({ slaAlertLevel: schema.productionTicketItems.slaAlertLevel })
+          .from(schema.productionTicketItems)
+          .where(eq(schema.productionTicketItems.id, id));
+        return row.slaAlertLevel;
+      }
+
+      const fakeAlertParams = (item: { id: string }, tenant: SeededTenant) => ({
+        tenantId: tenant.tenantId,
+        locationId: tenant.locationId,
+        itemId: item.id,
+        orderId: tenant.orderId,
+        orderNumber: 1,
+        productName: 'Test stavka',
+        stationCode: 'test',
+        elapsedSeconds: 999,
+      });
+
+      // Tenant A asks the claiming method to claim tenant B's item — B's row
+      // must stay unclaimed.
+      await (kdsWithNotifications as any).claimAndRaiseCriticalCrossings(
+        [{ ticketItemId: itemB.id, params: fakeAlertParams(itemB, b) }],
+        a.tenantId
+      );
+      expect(await itemAlertLevel(itemB.id)).toBeNull();
+
+      // Non-vacuity: the same call, for tenant B's OWN item under B's own
+      // tenantId, must actually claim it — otherwise the assertion above
+      // would pass even if the method claimed nothing at all, ever.
+      await (kdsWithNotifications as any).claimAndRaiseCriticalCrossings(
+        [{ ticketItemId: itemA.id, params: fakeAlertParams(itemA, a) }],
+        a.tenantId
+      );
+      expect(await itemAlertLevel(itemA.id)).toBe('critical');
+    });
   });
 
   describe('analytics filter options', () => {

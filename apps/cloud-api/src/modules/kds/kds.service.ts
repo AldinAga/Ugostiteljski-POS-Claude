@@ -477,7 +477,7 @@ export class KdsService {
     // Best-effort — claimAndRaiseCriticalCrossings swallows its own errors,
     // but the catch is defensive against a future change there. A board read
     // must never fail because the alerting pipeline did.
-    await this.claimAndRaiseCriticalCrossings(criticalCandidates).catch(() => {});
+    await this.claimAndRaiseCriticalCrossings(criticalCandidates, params.tenantId).catch(() => {});
 
     return {
       station: {
@@ -1094,7 +1094,8 @@ export class KdsService {
     candidates: {
       ticketItemId: string;
       params: Parameters<KdsService['raiseTicketCriticalAlert']>[0];
-    }[]
+    }[],
+    tenantId: string
   ): Promise<void> {
     // No notification pipeline (raw `new KdsService(db)` unit tests) → do not
     // burn the crossing marker on an alert that can never be delivered.
@@ -1111,7 +1112,23 @@ export class KdsService {
               schema.productionTicketItems.id,
               candidates.map((c) => c.ticketItemId)
             ),
-            isNull(schema.productionTicketItems.slaAlertLevel)
+            isNull(schema.productionTicketItems.slaAlertLevel),
+            // `production_ticket_items` carries no `tenant_id` of its own — the
+            // tenant reaches it one hop up, through the owning
+            // `production_tickets` row. The caller (getBoard) already scopes
+            // its own reads by tenant, so today's candidates are always this
+            // tenant's own items — but this claiming UPDATE is a mutating
+            // statement in its own right (see this codebase's "claim, don't
+            // check-then-write" rule), and it must not rely on every future
+            // caller re-deriving that guarantee correctly. Same subquery
+            // shape as AreaService.tenantLocationIds.
+            inArray(
+              schema.productionTicketItems.productionTicketId,
+              this.db
+                .select({ id: schema.productionTickets.id })
+                .from(schema.productionTickets)
+                .where(eq(schema.productionTickets.tenantId, tenantId))
+            )
           )
         )
         .returning();
