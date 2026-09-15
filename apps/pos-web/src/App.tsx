@@ -2,7 +2,7 @@ import { useEffect } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { ErrorBoundary, OrderReadyToast } from '@/components';
 import { useAuthStore, useCartStore, usePairingStore } from '@/stores';
-import { useOrderReadyNotifications } from '@/hooks';
+import { useOrderReadyNotifications, useTheme } from '@/hooks';
 import { LoginPage, OrdersPage, PairingPage, PaymentPage, TablesPage } from '@/routes';
 
 /**
@@ -58,6 +58,11 @@ function TableGuard({ children }: { children: React.ReactNode }) {
 
 export function App() {
   const checkAuth = useAuthStore((state) => state.checkAuth);
+  // Applies the 'light'/'dark' class to <html> (see useTheme.ts). No toggle UI exists yet --
+  // this just makes the light theme (already fully specced in index.css) the one that actually
+  // renders, instead of silently falling back to :root's dark palette because nothing ever
+  // called the hook.
+  useTheme();
 
   useEffect(() => {
     void checkAuth();

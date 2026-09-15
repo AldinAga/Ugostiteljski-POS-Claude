@@ -1,9 +1,11 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type CSSProperties } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { TouchButton, QuantityModal } from '@/components';
+import { TouchButton, QuantityModal, CategoryIcon } from '@/components';
 import { useAuthStore, useCatalogStore, useCartStore } from '@/stores';
-import type { Product } from '@/stores';
+import type { Category, Product } from '@/stores';
 import { formatMinor } from '@/utils/money';
+
+const FALLBACK_CATEGORY_COLOR = '#60a5fa';
 
 export function OrdersPage() {
   const navigate = useNavigate();
@@ -50,6 +52,12 @@ export function OrdersPage() {
     () => products.filter((p) => (selectedCategoryId ? p.categoryId === selectedCategoryId : true)),
     [products, selectedCategoryId]
   );
+
+  const categoriesById = useMemo(() => {
+    const map = new Map<string, Category>();
+    for (const category of categories) map.set(category.id, category);
+    return map;
+  }, [categories]);
 
   const pendingCount = items.filter((i) => i.status === 'pending').length;
   const hasSendableItems = pendingCount > 0;
@@ -116,34 +124,49 @@ export function OrdersPage() {
           {catalogLoading && !loaded && <div className="pos-loading">Učitavanje kataloga…</div>}
 
           <div className="category-tabs">
-            {categories.map((category) => (
-              <TouchButton
-                key={category.id}
-                variant={selectedCategoryId === category.id ? 'primary' : 'secondary'}
-                size="lg"
-                onClick={() => setSelectedCategoryId(category.id)}
-                className="category-tab"
-              >
-                {category.name}
-              </TouchButton>
-            ))}
+            {categories.map((category) => {
+              const active = selectedCategoryId === category.id;
+              const color = category.color || FALLBACK_CATEGORY_COLOR;
+              return (
+                <button
+                  key={category.id}
+                  type="button"
+                  className={`category-tab${active ? ' category-tab--active' : ''}`}
+                  style={{ '--category-color': color } as CSSProperties}
+                  onClick={() => setSelectedCategoryId(category.id)}
+                >
+                  <CategoryIcon icon={category.icon} className="category-tab-icon" />
+                  {category.name}
+                </button>
+              );
+            })}
           </div>
 
           <div className="product-grid">
-            {visibleProducts.map((product) => (
-              <TouchButton
-                key={product.id}
-                variant="secondary"
-                size="xl"
-                className="product-tile"
-                onClick={() => setPendingProduct(product)}
-              >
-                <span className="product-tile-name">{product.name}</span>
-                <span className="product-tile-price">
-                  {formatMinor(product.basePriceMinor, product.currency)}
-                </span>
-              </TouchButton>
-            ))}
+            {visibleProducts.map((product) => {
+              const category = product.categoryId ? categoriesById.get(product.categoryId) : null;
+              const color = category?.color || FALLBACK_CATEGORY_COLOR;
+              return (
+                <button
+                  key={product.id}
+                  type="button"
+                  className="product-tile"
+                  onClick={() => setPendingProduct(product)}
+                >
+                  <span className="product-tile-image" style={{ '--category-color': color } as CSSProperties}>
+                    {product.imageUrl ? (
+                      <img src={product.imageUrl} alt="" loading="lazy" />
+                    ) : (
+                      <CategoryIcon icon={category?.icon} />
+                    )}
+                  </span>
+                  <span className="product-tile-name">{product.name}</span>
+                  <span className="product-tile-price">
+                    {formatMinor(product.basePriceMinor, product.currency)}
+                  </span>
+                </button>
+              );
+            })}
             {loaded && visibleProducts.length === 0 && (
               <p className="pos-empty">Nema artikala u ovoj kategoriji.</p>
             )}

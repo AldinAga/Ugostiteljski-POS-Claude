@@ -20,6 +20,7 @@ export interface Product {
   currency: string;
   isActive: boolean;
   displayOrder: number;
+  imageUrl?: string | null;
 }
 
 interface ProductsPage {

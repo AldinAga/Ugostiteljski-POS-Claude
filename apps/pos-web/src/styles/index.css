@@ -617,8 +617,15 @@ body {
   justify-content: space-between;
   padding: var(--spacing-md) var(--spacing-lg);
   background-color: var(--color-bg-secondary);
-  border-bottom: 1px solid var(--color-border);
+  box-shadow: var(--shadow-sm);
   flex-shrink: 0;
+  z-index: 1;
+}
+
+.pos-header h1 {
+  display: flex;
+  align-items: baseline;
+  font-size: var(--font-size-xl);
 }
 
 .pos-header-actions {
@@ -668,25 +675,84 @@ body {
   margin-bottom: var(--spacing-lg);
 }
 
+/*
+ * Pills, not the generic touch-button shape -- category switching reads as
+ * navigation (a segmented control), not as an action, so it gets its own
+ * fully-rounded treatment. --category-color is set inline per category from
+ * the catalog's own colour field (seed.ts), so the accent isn't hardcoded.
+ */
 .category-tab {
-  min-width: 120px;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  min-height: var(--touch-target-min);
+  padding: var(--spacing-sm) var(--spacing-lg);
+  border: none;
+  border-radius: 999px;
+  font-family: inherit;
+  font-size: var(--font-size-md);
+  font-weight: 600;
+  color: var(--color-text-secondary);
+  background-color: var(--color-bg-tertiary);
+  cursor: pointer;
+  transition:
+    transform var(--duration-press) var(--ease-out),
+    background-color var(--duration-fast) ease,
+    color var(--duration-fast) ease;
+}
+
+.category-tab-icon {
+  width: 18px;
+  height: 18px;
+  color: var(--category-color, currentColor);
+  flex-shrink: 0;
+}
+
+.category-tab--active {
+  color: #ffffff;
+  background-color: var(--category-color, var(--color-accent-fill));
+}
+
+.category-tab--active .category-tab-icon {
+  color: #ffffff;
+}
+
+.category-tab:active {
+  transform: scale(0.97);
+}
+
+.category-tab:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .category-tab:not(.category-tab--active):hover {
+    background-color: var(--color-border);
+  }
 }
 
 .product-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
-  gap: var(--spacing-md);
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: var(--spacing-lg);
 }
 
 .product-tile {
+  display: flex;
   flex-direction: column;
-  align-items: flex-start;
-  justify-content: center;
-  gap: var(--spacing-xs);
-  min-height: 96px;
+  align-items: stretch;
   text-align: left;
-  padding: var(--spacing-md);
-  border: 1px solid var(--color-border);
+  border: none;
+  border-radius: var(--radius-xl);
+  background-color: var(--color-bg-secondary);
+  box-shadow: var(--shadow-sm);
+  font-family: inherit;
+  cursor: pointer;
+  overflow: hidden;
+  transition:
+    transform var(--duration-press) var(--ease-out),
+    box-shadow var(--duration-fast) var(--ease-out);
   /*
    * Tiles fade up on catalog load, staggered. This is the one place in the
    * app where a decorative animation is defensible: switching category is
@@ -697,6 +763,15 @@ body {
    */
   opacity: 0;
   animation: tile-in var(--duration-modal) var(--ease-out) forwards;
+}
+
+.product-tile:active {
+  transform: scale(0.97);
+}
+
+.product-tile:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
 }
 
 @keyframes tile-in {
@@ -730,17 +805,48 @@ body {
 
 @media (hover: hover) and (pointer: fine) {
   .product-tile:hover:not(:disabled) {
-    border-color: var(--color-border-strong);
     box-shadow: var(--shadow-md);
   }
 }
 
+/*
+ * The image slot. Real photos (product.imageUrl, set once a tenant uploads
+ * one via admin-web's catalog editor) fill it edge-to-edge; until then a
+ * soft gradient in the category's own colour plus a CategoryIcon keeps every
+ * tile looking designed instead of a blank box -- see OrdersPage.tsx.
+ */
+.product-tile-image {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  aspect-ratio: 4 / 3;
+  background: linear-gradient(
+    155deg,
+    color-mix(in srgb, var(--category-color, var(--color-accent)) 22%, var(--color-bg-tertiary)),
+    color-mix(in srgb, var(--category-color, var(--color-accent)) 8%, var(--color-bg-tertiary))
+  );
+  color: var(--category-color, var(--color-accent));
+}
+
+.product-tile-image img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.product-tile-image svg {
+  width: 34%;
+  height: 34%;
+}
+
 .product-tile-name {
+  padding: var(--spacing-md) var(--spacing-md) 0;
   font-size: var(--font-size-md);
   font-weight: 600;
 }
 
 .product-tile-price {
+  padding: var(--spacing-xs) var(--spacing-md) var(--spacing-md);
   font-size: var(--font-size-sm);
   color: var(--color-text-secondary);
   /* Prices are compared down a column, so the digits must not shift width. */
@@ -767,12 +873,13 @@ body {
   justify-content: center;
   gap: var(--spacing-xs);
   min-height: var(--touch-target-min);
-  padding: var(--spacing-md);
+  padding: var(--spacing-md) var(--spacing-lg);
   text-align: left;
   font-family: inherit;
-  border-radius: var(--radius-lg);
-  border: 1px solid var(--color-border);
-  background-color: var(--color-bg-tertiary);
+  border-radius: var(--radius-xl);
+  border: none;
+  background-color: var(--color-bg-secondary);
+  box-shadow: var(--shadow-sm);
   color: var(--color-text-primary);
   cursor: pointer;
   transition: transform var(--duration-press) var(--ease-out), box-shadow var(--duration-fast) var(--ease-out);
@@ -798,7 +905,6 @@ body {
 
 @media (hover: hover) and (pointer: fine) {
   .table-tile:hover:not(:disabled) {
-    border-color: var(--color-border-strong);
     box-shadow: var(--shadow-md);
   }
 }
@@ -873,7 +979,7 @@ body {
   width: 360px;
   flex-shrink: 0;
   background-color: var(--color-bg-secondary);
-  border-left: 1px solid var(--color-border);
+  box-shadow: var(--shadow-md);
   padding: var(--spacing-lg);
   display: flex;
   flex-direction: column;
@@ -882,6 +988,7 @@ body {
 
 .pos-cart h2 {
   margin-bottom: var(--spacing-md);
+  font-size: var(--font-size-lg);
 }
 
 .cart-items {
@@ -894,7 +1001,7 @@ body {
 
 .cart-item {
   background-color: var(--color-bg-tertiary);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
   padding: var(--spacing-sm) var(--spacing-md);
 }
 
@@ -1171,6 +1278,8 @@ body {
 
   .touch-button:active,
   .table-tile:active,
+  .product-tile:active,
+  .category-tab:active,
   .pin-field--active .pin-field-value {
     transform: none;
   }
