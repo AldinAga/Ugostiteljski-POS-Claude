@@ -3,7 +3,14 @@ import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { ErrorBoundary, OrderReadyToast } from '@/components';
 import { useAuthStore, useCartStore, usePairingStore } from '@/stores';
 import { useOrderReadyNotifications, useTheme } from '@/hooks';
-import { LoginPage, OrdersPage, PairingPage, PaymentPage, TablesPage } from '@/routes';
+import {
+  CustomerDisplayPage,
+  LoginPage,
+  OrdersPage,
+  PairingPage,
+  PaymentPage,
+  TablesPage,
+} from '@/routes';
 
 /**
  * Blocks the whole app until the terminal holds a Site Gateway device credential.
@@ -79,6 +86,13 @@ export function App() {
         <Routes>
           {/* The one route that must stay reachable without a credential. */}
           <Route path="/pairing" element={<PairingPage />} />
+          {/*
+            Second-screen mirror, opened as its own window on the same terminal (see
+            utils/customerDisplayChannel.ts). No guard: it makes no API call and carries no
+            device/employee credential, only a same-origin broadcast of what the guest can
+            already see on the register.
+          */}
+          <Route path="/customer-display" element={<CustomerDisplayPage />} />
           <Route
             path="/login"
             element={

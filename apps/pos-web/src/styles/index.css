@@ -1401,7 +1401,9 @@ body {
 @media (prefers-reduced-motion: reduce) {
   .modal-card,
   .order-ready-toast,
-  .cart-item {
+  .cart-item,
+  .customer-display-item,
+  .customer-display-order {
     animation-name: fade-in-only;
   }
 
@@ -1425,6 +1427,114 @@ body {
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
   }
+}
+
+/*
+ * Customer display. Viewed from across a counter, not held in the hand -- everything here is
+ * sized well past the rest of the app's normal type scale, and the layout is a single column
+ * with generous spacing rather than the dense catalog/cart split the cashier's own screen uses.
+ */
+.customer-display {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  width: 100%;
+  padding: var(--spacing-2xl);
+  background:
+    radial-gradient(120% 90% at 50% 0%, rgba(96, 165, 250, 0.1) 0%, transparent 60%),
+    linear-gradient(180deg, var(--color-bg-secondary) 0%, var(--color-bg-primary) 100%);
+}
+
+.customer-display-idle {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--spacing-md);
+  text-align: center;
+  color: var(--color-text-secondary);
+}
+
+.customer-display-idle .logo-mark {
+  width: 96px;
+  height: 96px;
+}
+
+.customer-display-idle h1 {
+  font-size: 3rem;
+  color: var(--color-text-primary);
+}
+
+.customer-display-idle p {
+  font-size: var(--font-size-xl);
+}
+
+.customer-display-order {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: 720px;
+  height: 100%;
+  max-height: 100%;
+  background-color: var(--color-bg-secondary);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-lg);
+  padding: var(--spacing-2xl);
+  animation: card-in var(--duration-modal) var(--ease-out);
+}
+
+.customer-display-header {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-md);
+  margin-bottom: var(--spacing-xl);
+}
+
+.customer-display-header .logo-mark {
+  width: 44px;
+  height: 44px;
+}
+
+.customer-display-table {
+  font-size: var(--font-size-xl);
+  color: var(--color-text-secondary);
+}
+
+.customer-display-items {
+  flex: 1;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-md);
+}
+
+.customer-display-item {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--spacing-md);
+  font-size: var(--font-size-xl);
+  padding-bottom: var(--spacing-md);
+  border-bottom: 1px solid var(--color-border);
+  /* Same reasoning as .cart-item-in on the cashier's own screen: each item the guest sees
+     land should read as arriving, not as the list silently changing under them. */
+  animation: cart-item-in var(--duration-fast) var(--ease-out);
+}
+
+.customer-display-item-price {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.customer-display-total {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  margin-top: var(--spacing-xl);
+  padding-top: var(--spacing-lg);
+  border-top: 2px solid var(--color-border-strong);
+  font-size: 2.5rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
 }
 
 /*

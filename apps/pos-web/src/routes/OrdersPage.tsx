@@ -122,6 +122,19 @@ export function OrdersPage() {
           <span className="pos-employee">
             {user?.employeeCode || [user?.firstName, user?.lastName].filter(Boolean).join(' ')}
           </span>
+          <TouchButton
+            variant="secondary"
+            size="sm"
+            onClick={() =>
+              window.open(
+                '/customer-display',
+                'pos-customer-display',
+                'noopener,noreferrer'
+              )
+            }
+          >
+            Ekran za gosta
+          </TouchButton>
           <TouchButton variant="secondary" size="sm" onClick={() => void logout()}>
             Odjava
           </TouchButton>

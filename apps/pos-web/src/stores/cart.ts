@@ -4,6 +4,7 @@ import { gatewayClient } from '@/api/gatewayClient';
 import { config } from '@/utils/config';
 import { extractErrorMessage } from '@/utils/errors';
 import { newIdempotencyKey } from '@/utils/idempotency';
+import { publishCustomerDisplaySnapshot } from '@/utils/customerDisplayChannel';
 import type { Product } from './catalog';
 
 export interface CartItem {
@@ -397,4 +398,30 @@ export const useCartStore = create<CartState>((set, get) => {
 
     clearError: () => set({ error: null }),
   };
+});
+
+// Mirrors every cart change to the customer-display channel (see utils/customerDisplayChannel.ts).
+// Subscribing to the store from outside its own body, rather than broadcasting inside each
+// action, means every state change reaches the display exactly once regardless of which action
+// produced it -- addProduct, removeItem, reset, a future action nobody has written yet -- with
+// no risk of a new mutation being added later and silently forgetting to publish.
+useCartStore.subscribe((state, previousState) => {
+  if (
+    state.items === previousState.items &&
+    state.totalMinor === previousState.totalMinor &&
+    state.tableLabel === previousState.tableLabel
+  ) {
+    return;
+  }
+  publishCustomerDisplaySnapshot({
+    tableLabel: state.tableLabel,
+    items: state.items.map((item) => ({
+      id: item.id,
+      productName: item.productName,
+      quantity: item.quantity,
+      lineTotalMinor: item.lineTotalMinor,
+    })),
+    totalMinor: state.totalMinor,
+    currency: state.currency,
+  });
 });
