@@ -556,24 +556,18 @@ export interface StockReceiptLine {
   inventoryProduct?: InventoryProduct;
 }
 
+// POST /inventory/stock-receipts has no line-item endpoint at all -- it inserts one header
+// row (InventoryService.createStockReceipt) with no effect on inventoryLevels/movements, and
+// /:id/post only flips its status flag. The `lines`/`currency`/`receivedByEmployeeId`/`note`
+// fields this used to declare do not exist on the server; `totalMinor` (which the controller
+// requires) was missing entirely. Real stock-in with an actual inventory effect goes through
+// PATCH /inventory/purchase-orders/:id/receive (useReceivePurchaseOrder) instead.
 export interface CreateStockReceiptDto {
-  tenantId: string;
+  warehouseId: string;
   purchaseOrderId?: string;
   supplierId?: string;
-  warehouseId: string;
-  currency?: string;
-  receivedByEmployeeId?: string;
-  note?: string;
-  lines: CreateStockReceiptLineDto[];
-}
-
-export interface CreateStockReceiptLineDto {
-  inventoryProductId?: string;
-  purchaseOrderLineId?: string;
-  quantity: number;
-  unitCostMinor: number;
-  batchRef?: string;
-  expiryDate?: string;
+  status?: string;
+  totalMinor: number;
 }
 
 export interface StockCount {
@@ -628,39 +622,37 @@ export interface ReorderReportItem {
   needsReorder: boolean;
 }
 
+// Field names below match InventoryController's actual inline @Body() types exactly (see
+// inventory.controller.ts) -- NOT the unrelated, unused apps/cloud-api inventory.dto.ts, and
+// not the shape these three DTOs used to have here (quantity/unitCostMinor/note/tenantId),
+// which never matched what the server actually reads and would have silently sent
+// quantityDelta/quantityOnHand/reason as undefined. tenantId is deliberately absent: all three
+// routes take it from the authenticated session (request.tenantId), never from the body.
 export interface SetOpeningBalanceDto {
   warehouseId: string;
-  quantity: number;
-  unitCostMinor?: number;
-  note?: string;
+  quantityOnHand: number;
+  costMinor?: number;
 }
 
 export interface RecordAdjustmentDto {
-  tenantId: string;
   inventoryProductId: string;
   warehouseId: string;
-  quantity: number;
-  unitCostMinor?: number;
-  batchRef?: string;
-  note?: string;
+  quantityDelta: number;
+  reason: string;
 }
 
 export interface RecordWastageDto {
-  tenantId: string;
   inventoryProductId: string;
   warehouseId: string;
-  quantity: number;
-  unitCostMinor?: number;
-  reason?: string;
+  quantityWasted: number;
+  reason: string;
 }
 
 export interface RecordTransferDto {
-  tenantId: string;
   inventoryProductId: string;
   fromWarehouseId: string;
   toWarehouseId: string;
   quantity: number;
-  note?: string;
 }
 
 export interface UpsertProductIngredientsDto {

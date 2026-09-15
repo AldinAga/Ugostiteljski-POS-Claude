@@ -443,7 +443,7 @@ export class InventoryController {
     return this.inventoryService.recordTransfer({ ...data, tenantId: request.tenantId });
   }
 
-  @Post('movements')
+  @Get('movements')
   @ApiQuery({ name: 'inventoryProductId', required: false, type: String })
   @ApiQuery({ name: 'warehouseId', required: false, type: String })
   @ApiQuery({ name: 'type', required: false, type: String })

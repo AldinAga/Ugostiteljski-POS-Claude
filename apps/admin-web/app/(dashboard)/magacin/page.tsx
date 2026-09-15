@@ -1,0 +1,1206 @@
+'use client';
+
+import { FormEvent, useMemo, useState } from 'react';
+import { useAuthStore } from '@/stores/auth-store';
+import {
+  useWarehouses,
+  useCreateWarehouse,
+  useUpdateWarehouse,
+  useSuppliers,
+  useCreateSupplier,
+  useUpdateSupplier,
+  useInventoryProducts,
+  useCreateInventoryProduct,
+  useUpdateInventoryProduct,
+  useSetOpeningBalance,
+  useUnitsOfMeasure,
+  useRecordAdjustment,
+  useRecordWastage,
+  useRecordTransfer,
+  useInventoryMovements,
+  useLocations,
+} from '@/hooks';
+import type { InventoryProduct, Supplier, Warehouse } from '@/types';
+import { PERMISSIONS } from '@/lib/permissions';
+import { useAnyPermission, usePermission } from '@/components/PermissionGate';
+
+const WAREHOUSE_TYPES: Record<string, string> = {
+  storage: 'Skladište',
+  kitchen: 'Kuhinja',
+  bar: 'Šank',
+  kiosk: 'Kiosk',
+  transfer: 'Transfer',
+  other: 'Ostalo',
+};
+
+const inputClass =
+  'rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900 dark:text-white';
+const primaryButtonClass =
+  'rounded-lg bg-primary-600 px-4 py-2 text-sm font-medium text-white hover:bg-primary-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 disabled:opacity-50';
+
+export default function MagacinPage() {
+  const tenantId = useAuthStore((s) => s.user?.tenantId ?? '');
+  const [tab, setTab] = useState<'warehouses' | 'suppliers' | 'products' | 'movements'>(
+    'warehouses'
+  );
+  const enabled = Boolean(tenantId);
+
+  // Shared across tabs (warehouse/product pickers appear in Products and Movements too).
+  const warehousesQuery = useWarehouses(tenantId, { enabled });
+  const warehouses = warehousesQuery.data ?? [];
+  const productsQuery = useInventoryProducts(tenantId, { limit: 500 }, { enabled });
+  const products = useMemo(() => productsQuery.data?.data ?? [], [productsQuery.data]);
+
+  return (
+    <div>
+      <h1 className="mb-6 text-2xl font-bold text-gray-900 dark:text-white">Magacin</h1>
+
+      <div className="mb-6 flex flex-wrap gap-2">
+        {(
+          [
+            ['warehouses', 'Skladišta'],
+            ['suppliers', 'Dobavljači'],
+            ['products', 'Artikli'],
+            ['movements', 'Promet zaliha'],
+          ] as const
+        ).map(([key, label]) => (
+          <button
+            key={key}
+            type="button"
+            onClick={() => setTab(key)}
+            className={`rounded-lg px-3 py-2 text-sm ${tab === key ? 'bg-primary-600 text-white' : 'bg-white text-gray-700 shadow dark:bg-gray-800 dark:text-gray-200'}`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {tab === 'warehouses' && <WarehousesTab tenantId={tenantId} />}
+      {tab === 'suppliers' && <SuppliersTab tenantId={tenantId} />}
+      {tab === 'products' && (
+        <ProductsTab tenantId={tenantId} warehouses={warehouses} products={products} />
+      )}
+      {tab === 'movements' && (
+        <MovementsTab tenantId={tenantId} warehouses={warehouses} products={products} />
+      )}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Skladišta
+// ---------------------------------------------------------------------------
+
+function WarehousesTab({ tenantId }: { tenantId: string }) {
+  const canManage = usePermission(PERMISSIONS.INVENTORY_SETTINGS_MANAGE);
+  const [showForm, setShowForm] = useState(false);
+  const [editing, setEditing] = useState<Warehouse | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const enabled = Boolean(tenantId);
+  const warehousesQuery = useWarehouses(tenantId, { enabled });
+  const locationsQuery = useLocations(tenantId, { activeOnly: true }, { enabled });
+  const createWarehouse = useCreateWarehouse();
+  const updateWarehouse = useUpdateWarehouse();
+
+  const warehouses = warehousesQuery.data ?? [];
+  const locations = locationsQuery.data ?? [];
+
+  async function onSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError(null);
+    const form = new FormData(event.currentTarget);
+    const name = String(form.get('name') ?? '').trim();
+    const code = String(form.get('code') ?? '').trim();
+    const type = String(form.get('type') ?? '') || undefined;
+    const locationId = String(form.get('locationId') ?? '') || undefined;
+
+    if (!editing && (!name || !code)) {
+      setError('Naziv i šifra su obavezni.');
+      return;
+    }
+
+    try {
+      if (editing) {
+        await updateWarehouse.mutateAsync({
+          id: editing.id,
+          tenantId,
+          data: { name: name || undefined, type: type as Warehouse['type'] | undefined },
+        });
+      } else {
+        await createWarehouse.mutateAsync({
+          tenantId,
+          name,
+          code,
+          type: type as Warehouse['type'] | undefined,
+          locationId,
+        });
+      }
+      setShowForm(false);
+      setEditing(null);
+      event.currentTarget.reset();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Čuvanje skladišta nije uspjelo.');
+    }
+  }
+
+  async function toggleActive(warehouse: Warehouse) {
+    try {
+      await updateWarehouse.mutateAsync({
+        id: warehouse.id,
+        tenantId,
+        data: { isActive: !warehouse.isActive },
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Izmjena statusa nije uspjela.');
+    }
+  }
+
+  return (
+    <div>
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <p className="text-sm text-gray-500 dark:text-gray-400">
+          Skladišta su preduslov za sve ostalo u ovoj sekciji — nabavku, popise i promet zaliha.
+        </p>
+        {canManage && (
+          <button
+            type="button"
+            onClick={() => {
+              setEditing(null);
+              setShowForm((open) => !open);
+            }}
+            className={primaryButtonClass}
+          >
+            {showForm ? 'Zatvori' : 'Novo skladište'}
+          </button>
+        )}
+      </div>
+
+      {error && <p className="mb-4 text-sm text-red-600">{error}</p>}
+
+      {canManage && showForm && (
+        <form
+          onSubmit={onSubmit}
+          className="mb-6 grid gap-3 rounded-lg bg-white p-6 shadow dark:bg-gray-800 md:grid-cols-2"
+        >
+          <input
+            name="name"
+            defaultValue={editing?.name ?? ''}
+            required
+            placeholder="Naziv (npr. Centralno skladište)"
+            className={inputClass}
+          />
+          <input
+            name="code"
+            defaultValue={editing?.code ?? ''}
+            required
+            disabled={!!editing}
+            placeholder="Šifra (npr. SKL)"
+            className={`${inputClass} disabled:opacity-60`}
+          />
+          <select name="type" defaultValue={editing?.type ?? 'storage'} className={inputClass}>
+            {Object.entries(WAREHOUSE_TYPES).map(([value, label]) => (
+              <option key={value} value={value}>
+                {label}
+              </option>
+            ))}
+          </select>
+          <select
+            name="locationId"
+            defaultValue={editing?.locationId ?? ''}
+            disabled={!!editing}
+            className={`${inputClass} disabled:opacity-60`}
+          >
+            <option value="">Bez lokacije</option>
+            {locations.map((location) => (
+              <option key={location.id} value={location.id}>
+                {location.name}
+              </option>
+            ))}
+          </select>
+          <div className="md:col-span-2">
+            <button type="submit" className={primaryButtonClass}>
+              {editing ? 'Spremi izmjene' : 'Kreiraj skladište'}
+            </button>
+          </div>
+        </form>
+      )}
+
+      <div className="overflow-x-auto rounded-lg bg-white shadow dark:bg-gray-800">
+        {warehousesQuery.isLoading ? (
+          <p className="p-6 text-center text-gray-500">Učitavanje…</p>
+        ) : warehouses.length === 0 ? (
+          <p className="p-6 text-center text-gray-500">Nema skladišta. Kreirajte prvo.</p>
+        ) : (
+          <table className="min-w-full text-left text-sm">
+            <thead className="border-b border-gray-200 text-gray-500 dark:border-gray-700">
+              <tr>
+                <th className="px-4 py-3">Naziv</th>
+                <th className="px-4 py-3">Šifra</th>
+                <th className="px-4 py-3">Tip</th>
+                <th className="px-4 py-3">Status</th>
+                <th className="px-4 py-3" />
+              </tr>
+            </thead>
+            <tbody>
+              {warehouses.map((warehouse) => (
+                <tr key={warehouse.id} className="border-b border-gray-100 dark:border-gray-700">
+                  <td className="px-4 py-3 font-medium text-gray-900 dark:text-white">
+                    {warehouse.name}
+                  </td>
+                  <td className="px-4 py-3">{warehouse.code}</td>
+                  <td className="px-4 py-3">{WAREHOUSE_TYPES[warehouse.type] ?? warehouse.type}</td>
+                  <td className="px-4 py-3">
+                    <span
+                      className={
+                        warehouse.isActive
+                          ? 'text-green-600'
+                          : 'text-gray-400 dark:text-gray-500'
+                      }
+                    >
+                      {warehouse.isActive ? 'Aktivno' : 'Neaktivno'}
+                    </span>
+                  </td>
+                  <td className="px-4 py-3 text-right">
+                    {canManage && (
+                      <>
+                        <button
+                          type="button"
+                          className="text-primary-600 hover:underline"
+                          onClick={() => {
+                            setEditing(warehouse);
+                            setShowForm(true);
+                          }}
+                        >
+                          Uredi
+                        </button>
+                        <button
+                          type="button"
+                          className="ml-3 text-red-600 hover:underline"
+                          onClick={() => toggleActive(warehouse)}
+                        >
+                          {warehouse.isActive ? 'Deaktiviraj' : 'Aktiviraj'}
+                        </button>
+                      </>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Dobavljači
+// ---------------------------------------------------------------------------
+
+function SuppliersTab({ tenantId }: { tenantId: string }) {
+  const canManage = useAnyPermission([
+    PERMISSIONS.PROCUREMENT_SUPPLIER_CREATE,
+    PERMISSIONS.PROCUREMENT_SUPPLIER_UPDATE,
+  ]);
+  const [showForm, setShowForm] = useState(false);
+  const [editing, setEditing] = useState<Supplier | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const enabled = Boolean(tenantId);
+  const suppliersQuery = useSuppliers(tenantId, { enabled });
+  const createSupplier = useCreateSupplier();
+  const updateSupplier = useUpdateSupplier();
+
+  const suppliers = suppliersQuery.data ?? [];
+
+  async function onSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError(null);
+    const form = new FormData(event.currentTarget);
+    const name = String(form.get('name') ?? '').trim();
+    const code = String(form.get('code') ?? '').trim();
+    const contactName = String(form.get('contactName') ?? '') || undefined;
+    const contactEmail = String(form.get('contactEmail') ?? '') || undefined;
+    const contactPhone = String(form.get('contactPhone') ?? '') || undefined;
+    const taxId = String(form.get('taxId') ?? '') || undefined;
+    const paymentTerms = String(form.get('paymentTerms') ?? '') || undefined;
+    const leadTimeDaysRaw = String(form.get('leadTimeDays') ?? '');
+    const leadTimeDays = leadTimeDaysRaw ? Number(leadTimeDaysRaw) : undefined;
+    const isPreferred = form.get('isPreferred') === 'on';
+
+    if (!editing && (!name || !code)) {
+      setError('Naziv i šifra su obavezni.');
+      return;
+    }
+
+    try {
+      if (editing) {
+        await updateSupplier.mutateAsync({
+          id: editing.id,
+          tenantId,
+          data: {
+            name: name || undefined,
+            contactName,
+            contactEmail,
+            contactPhone,
+            taxId,
+            paymentTerms,
+            leadTimeDays,
+            isPreferred,
+          },
+        });
+      } else {
+        await createSupplier.mutateAsync({
+          tenantId,
+          name,
+          code,
+          contactName,
+          contactEmail,
+          contactPhone,
+          taxId,
+          paymentTerms,
+          leadTimeDays,
+          isPreferred,
+        });
+      }
+      setShowForm(false);
+      setEditing(null);
+      event.currentTarget.reset();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Čuvanje dobavljača nije uspjelo.');
+    }
+  }
+
+  async function toggleActive(supplier: Supplier) {
+    try {
+      await updateSupplier.mutateAsync({
+        id: supplier.id,
+        tenantId,
+        data: { isActive: !supplier.isActive },
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Izmjena statusa nije uspjela.');
+    }
+  }
+
+  return (
+    <div>
+      <div className="mb-4 flex justify-end">
+        {canManage && (
+          <button
+            type="button"
+            onClick={() => {
+              setEditing(null);
+              setShowForm((open) => !open);
+            }}
+            className={primaryButtonClass}
+          >
+            {showForm ? 'Zatvori' : 'Novi dobavljač'}
+          </button>
+        )}
+      </div>
+
+      {error && <p className="mb-4 text-sm text-red-600">{error}</p>}
+
+      {canManage && showForm && (
+        <form
+          onSubmit={onSubmit}
+          className="mb-6 grid gap-3 rounded-lg bg-white p-6 shadow dark:bg-gray-800 md:grid-cols-3"
+        >
+          <input
+            name="name"
+            defaultValue={editing?.name ?? ''}
+            required
+            placeholder="Naziv dobavljača"
+            className={inputClass}
+          />
+          <input
+            name="code"
+            defaultValue={editing?.code ?? ''}
+            required
+            disabled={!!editing}
+            placeholder="Šifra"
+            className={`${inputClass} disabled:opacity-60`}
+          />
+          <input
+            name="taxId"
+            defaultValue={editing?.taxId ?? ''}
+            placeholder="PIB"
+            className={inputClass}
+          />
+          <input
+            name="contactName"
+            defaultValue={editing?.contactName ?? ''}
+            placeholder="Kontakt osoba"
+            className={inputClass}
+          />
+          <input
+            name="contactEmail"
+            type="email"
+            defaultValue={editing?.contactEmail ?? ''}
+            placeholder="Email"
+            className={inputClass}
+          />
+          <input
+            name="contactPhone"
+            defaultValue={editing?.contactPhone ?? ''}
+            placeholder="Telefon"
+            className={inputClass}
+          />
+          <input
+            name="paymentTerms"
+            defaultValue={editing?.paymentTerms ?? ''}
+            placeholder="Uslovi plaćanja (npr. 30 dana)"
+            className={inputClass}
+          />
+          <input
+            name="leadTimeDays"
+            type="number"
+            min="0"
+            defaultValue={editing?.leadTimeDays ?? ''}
+            placeholder="Rok isporuke (dani)"
+            className={inputClass}
+          />
+          <label className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-200">
+            <input
+              type="checkbox"
+              name="isPreferred"
+              defaultChecked={editing?.isPreferred ?? false}
+            />
+            Preferirani dobavljač
+          </label>
+          <div className="md:col-span-3">
+            <button type="submit" className={primaryButtonClass}>
+              {editing ? 'Spremi izmjene' : 'Kreiraj dobavljača'}
+            </button>
+          </div>
+        </form>
+      )}
+
+      <div className="overflow-x-auto rounded-lg bg-white shadow dark:bg-gray-800">
+        {suppliersQuery.isLoading ? (
+          <p className="p-6 text-center text-gray-500">Učitavanje…</p>
+        ) : suppliers.length === 0 ? (
+          <p className="p-6 text-center text-gray-500">Nema dobavljača. Kreirajte prvog.</p>
+        ) : (
+          <table className="min-w-full text-left text-sm">
+            <thead className="border-b border-gray-200 text-gray-500 dark:border-gray-700">
+              <tr>
+                <th className="px-4 py-3">Naziv</th>
+                <th className="px-4 py-3">Šifra</th>
+                <th className="px-4 py-3">Kontakt</th>
+                <th className="px-4 py-3">Rok isporuke</th>
+                <th className="px-4 py-3">Status</th>
+                <th className="px-4 py-3" />
+              </tr>
+            </thead>
+            <tbody>
+              {suppliers.map((supplier) => (
+                <tr key={supplier.id} className="border-b border-gray-100 dark:border-gray-700">
+                  <td className="px-4 py-3 font-medium text-gray-900 dark:text-white">
+                    {supplier.name}
+                    {supplier.isPreferred && (
+                      <span className="ml-2 rounded bg-primary-50 px-1.5 py-0.5 text-xs text-primary-700 dark:bg-primary-900/30 dark:text-primary-300">
+                        preferiran
+                      </span>
+                    )}
+                  </td>
+                  <td className="px-4 py-3">{supplier.code}</td>
+                  <td className="px-4 py-3">
+                    {supplier.contactName || supplier.contactPhone || supplier.contactEmail || '—'}
+                  </td>
+                  <td className="px-4 py-3">
+                    {supplier.leadTimeDays != null ? `${supplier.leadTimeDays} d` : '—'}
+                  </td>
+                  <td className="px-4 py-3">
+                    <span
+                      className={
+                        supplier.isActive ? 'text-green-600' : 'text-gray-400 dark:text-gray-500'
+                      }
+                    >
+                      {supplier.isActive ? 'Aktivan' : 'Neaktivan'}
+                    </span>
+                  </td>
+                  <td className="px-4 py-3 text-right">
+                    {canManage && (
+                      <>
+                        <button
+                          type="button"
+                          className="text-primary-600 hover:underline"
+                          onClick={() => {
+                            setEditing(supplier);
+                            setShowForm(true);
+                          }}
+                        >
+                          Uredi
+                        </button>
+                        <button
+                          type="button"
+                          className="ml-3 text-red-600 hover:underline"
+                          onClick={() => toggleActive(supplier)}
+                        >
+                          {supplier.isActive ? 'Deaktiviraj' : 'Aktiviraj'}
+                        </button>
+                      </>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Artikli
+// ---------------------------------------------------------------------------
+
+function ProductsTab({
+  tenantId,
+  warehouses,
+  products,
+}: {
+  tenantId: string;
+  warehouses: Warehouse[];
+  products: InventoryProduct[];
+}) {
+  const canCreate = usePermission(PERMISSIONS.INVENTORY_ITEM_CREATE);
+  const canUpdate = usePermission(PERMISSIONS.INVENTORY_ITEM_UPDATE);
+  const canSetOpeningBalance = usePermission(PERMISSIONS.INVENTORY_OPENING_BALANCE_CREATE);
+  const [showForm, setShowForm] = useState(false);
+  const [editing, setEditing] = useState<InventoryProduct | null>(null);
+  const [balanceFor, setBalanceFor] = useState<InventoryProduct | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const enabled = Boolean(tenantId);
+  const unitsQuery = useUnitsOfMeasure(tenantId, { enabled });
+  const units = unitsQuery.data ?? [];
+  const createProduct = useCreateInventoryProduct();
+  const updateProduct = useUpdateInventoryProduct();
+  const setOpeningBalance = useSetOpeningBalance();
+
+  async function onSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError(null);
+    const form = new FormData(event.currentTarget);
+    const name = String(form.get('name') ?? '').trim();
+    const unitOfMeasureId = String(form.get('unitOfMeasureId') ?? '');
+    const sku = String(form.get('sku') ?? '') || undefined;
+    const barcode = String(form.get('barcode') ?? '') || undefined;
+    const category = String(form.get('category') ?? '') || undefined;
+    const purchasePriceMinor = Math.round(Number(form.get('purchasePriceMinor') ?? 0));
+    const defaultCostMinor = Math.round(Number(form.get('defaultCostMinor') ?? 0));
+    const reorderLevelRaw = String(form.get('reorderLevel') ?? '');
+    const reorderLevel = reorderLevelRaw ? Number(reorderLevelRaw) : undefined;
+    const reorderQuantityRaw = String(form.get('reorderQuantity') ?? '');
+    const reorderQuantity = reorderQuantityRaw ? Number(reorderQuantityRaw) : undefined;
+    const isPerishable = form.get('isPerishable') === 'on';
+    const isTracked = form.get('isTracked') !== 'off';
+
+    if (!editing && (!name || !unitOfMeasureId)) {
+      setError('Naziv i jedinica mjere su obavezni.');
+      return;
+    }
+
+    try {
+      if (editing) {
+        await updateProduct.mutateAsync({
+          id: editing.id,
+          tenantId,
+          data: {
+            name: name || undefined,
+            unitOfMeasureId: unitOfMeasureId || undefined,
+            barcode,
+            category,
+            purchasePriceMinor,
+            defaultCostMinor,
+            reorderLevel,
+            reorderQuantity,
+            isPerishable,
+            isTracked,
+          },
+        });
+      } else {
+        await createProduct.mutateAsync({
+          tenantId,
+          name,
+          unitOfMeasureId,
+          sku,
+          barcode,
+          category,
+          purchasePriceMinor,
+          defaultCostMinor,
+          reorderLevel,
+          reorderQuantity,
+          isPerishable,
+          isTracked,
+        });
+      }
+      setShowForm(false);
+      setEditing(null);
+      event.currentTarget.reset();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Čuvanje artikla nije uspjelo.');
+    }
+  }
+
+  async function onSetOpeningBalance(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!balanceFor) return;
+    setError(null);
+    const form = new FormData(event.currentTarget);
+    const warehouseId = String(form.get('warehouseId') ?? '');
+    const quantityOnHand = Number(form.get('quantityOnHand') ?? 0);
+    const costMinorRaw = String(form.get('costMinor') ?? '');
+    const costMinor = costMinorRaw ? Math.round(Number(costMinorRaw)) : undefined;
+
+    if (!warehouseId) {
+      setError('Izaberite skladište za početno stanje.');
+      return;
+    }
+
+    try {
+      await setOpeningBalance.mutateAsync({
+        inventoryProductId: balanceFor.id,
+        tenantId,
+        data: { warehouseId, quantityOnHand, costMinor },
+      });
+      setBalanceFor(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unos početnog stanja nije uspio.');
+    }
+  }
+
+  return (
+    <div>
+      <div className="mb-4 flex justify-end">
+        {canCreate && (
+          <button
+            type="button"
+            onClick={() => {
+              setEditing(null);
+              setShowForm((open) => !open);
+            }}
+            className={primaryButtonClass}
+          >
+            {showForm ? 'Zatvori' : 'Novi artikal'}
+          </button>
+        )}
+      </div>
+
+      {error && <p className="mb-4 text-sm text-red-600">{error}</p>}
+
+      {(canCreate || canUpdate) && showForm && (
+        <form
+          onSubmit={onSubmit}
+          className="mb-6 grid gap-3 rounded-lg bg-white p-6 shadow dark:bg-gray-800 md:grid-cols-3"
+        >
+          <input
+            name="name"
+            defaultValue={editing?.name ?? ''}
+            required
+            placeholder="Naziv artikla (sirovina)"
+            className={inputClass}
+          />
+          <input
+            name="sku"
+            defaultValue={editing?.sku ?? ''}
+            disabled={!!editing}
+            placeholder="Šifra (SKU)"
+            className={`${inputClass} disabled:opacity-60`}
+          />
+          <input
+            name="barcode"
+            defaultValue={editing?.barcode ?? ''}
+            placeholder="Barkod"
+            className={inputClass}
+          />
+          <input
+            name="category"
+            defaultValue={editing?.category ?? ''}
+            placeholder="Kategorija"
+            className={inputClass}
+          />
+          <select
+            name="unitOfMeasureId"
+            defaultValue={editing?.unitOfMeasureId ?? ''}
+            required
+            className={inputClass}
+          >
+            <option value="">Jedinica mjere</option>
+            {units.map((unit) => (
+              <option key={unit.id} value={unit.id}>
+                {unit.name} ({unit.abbreviation})
+              </option>
+            ))}
+          </select>
+          <input
+            name="purchasePriceMinor"
+            type="number"
+            min="0"
+            step="1"
+            defaultValue={editing?.purchasePriceMinor ?? 0}
+            placeholder="Nabavna cena (para)"
+            className={inputClass}
+          />
+          <input
+            name="defaultCostMinor"
+            type="number"
+            min="0"
+            step="1"
+            defaultValue={editing?.defaultCostMinor ?? 0}
+            placeholder="Podrazumevana cena koštanja (para)"
+            className={inputClass}
+          />
+          <input
+            name="reorderLevel"
+            type="number"
+            min="0"
+            step="any"
+            defaultValue={editing?.reorderLevel ?? ''}
+            placeholder="Prag za porudžbinu"
+            className={inputClass}
+          />
+          <input
+            name="reorderQuantity"
+            type="number"
+            min="0"
+            step="any"
+            defaultValue={editing?.reorderQuantity ?? ''}
+            placeholder="Predložena količina porudžbine"
+            className={inputClass}
+          />
+          <div className="flex items-center gap-4 text-sm text-gray-700 dark:text-gray-200">
+            <label className="flex items-center gap-2">
+              <input
+                type="checkbox"
+                name="isPerishable"
+                defaultChecked={editing?.isPerishable ?? false}
+              />
+              Kvarljivo
+            </label>
+            <label className="flex items-center gap-2">
+              <input
+                type="checkbox"
+                name="isTracked"
+                defaultChecked={editing?.isTracked ?? true}
+              />
+              Prati se na stanju
+            </label>
+          </div>
+          <div className="md:col-span-3">
+            <button type="submit" className={primaryButtonClass}>
+              {editing ? 'Spremi izmjene' : 'Kreiraj artikal'}
+            </button>
+          </div>
+        </form>
+      )}
+
+      <div className="overflow-x-auto rounded-lg bg-white shadow dark:bg-gray-800">
+        {products.length === 0 ? (
+          <p className="p-6 text-center text-gray-500">Nema artikala. Kreirajte prvi.</p>
+        ) : (
+          <table className="min-w-full text-left text-sm">
+            <thead className="border-b border-gray-200 text-gray-500 dark:border-gray-700">
+              <tr>
+                <th className="px-4 py-3">Naziv</th>
+                <th className="px-4 py-3">Šifra</th>
+                <th className="px-4 py-3">JM</th>
+                <th className="px-4 py-3">Nabavna cena</th>
+                <th className="px-4 py-3">Prag porudžbine</th>
+                <th className="px-4 py-3">Status</th>
+                <th className="px-4 py-3" />
+              </tr>
+            </thead>
+            <tbody>
+              {products.map((product) => (
+                <tr key={product.id} className="border-b border-gray-100 dark:border-gray-700">
+                  <td className="px-4 py-3 font-medium text-gray-900 dark:text-white">
+                    {product.name}
+                  </td>
+                  <td className="px-4 py-3">{product.sku ?? '—'}</td>
+                  <td className="px-4 py-3">
+                    {product.unitOfMeasure?.abbreviation ??
+                      units.find((u) => u.id === product.unitOfMeasureId)?.abbreviation ??
+                      '—'}
+                  </td>
+                  <td className="px-4 py-3">{(product.purchasePriceMinor / 100).toFixed(2)}</td>
+                  <td className="px-4 py-3">{product.reorderLevel ?? '—'}</td>
+                  <td className="px-4 py-3">
+                    <span
+                      className={
+                        product.isActive ? 'text-green-600' : 'text-gray-400 dark:text-gray-500'
+                      }
+                    >
+                      {product.isActive ? 'Aktivan' : 'Neaktivan'}
+                    </span>
+                  </td>
+                  <td className="px-4 py-3 text-right">
+                    {canUpdate && (
+                      <button
+                        type="button"
+                        className="text-primary-600 hover:underline"
+                        onClick={() => {
+                          setEditing(product);
+                          setShowForm(true);
+                        }}
+                      >
+                        Uredi
+                      </button>
+                    )}
+                    {canSetOpeningBalance && (
+                      <button
+                        type="button"
+                        className="ml-3 text-primary-600 hover:underline"
+                        onClick={() => setBalanceFor(product)}
+                      >
+                        Početno stanje
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+
+      {balanceFor && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <form
+            onSubmit={onSetOpeningBalance}
+            className="w-full max-w-sm space-y-3 rounded-lg bg-white p-6 shadow-xl dark:bg-gray-800"
+          >
+            <h2 className="font-semibold text-gray-900 dark:text-white">
+              Početno stanje — {balanceFor.name}
+            </h2>
+            <select name="warehouseId" required className={`${inputClass} w-full`}>
+              <option value="">Skladište</option>
+              {warehouses.map((w) => (
+                <option key={w.id} value={w.id}>
+                  {w.name}
+                </option>
+              ))}
+            </select>
+            <input
+              name="quantityOnHand"
+              type="number"
+              min="0"
+              step="any"
+              required
+              placeholder="Količina na stanju"
+              className={`${inputClass} w-full`}
+            />
+            <input
+              name="costMinor"
+              type="number"
+              min="0"
+              step="1"
+              placeholder="Cena koštanja (para, opciono)"
+              className={`${inputClass} w-full`}
+            />
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setBalanceFor(null)}
+                className="rounded border px-4 py-2 text-sm dark:border-gray-600"
+              >
+                Otkaži
+              </button>
+              <button type="submit" className={primaryButtonClass}>
+                Sačuvaj
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Promet zaliha
+// ---------------------------------------------------------------------------
+
+const MOVEMENT_TYPE_LABELS: Record<string, string> = {
+  adjustment: 'Korekcija',
+  wastage: 'Otpis',
+  transfer: 'Transfer',
+  opening_balance: 'Početno stanje',
+  sale: 'Prodaja',
+  purchase: 'Nabavka',
+};
+
+function MovementsTab({
+  tenantId,
+  warehouses,
+  products,
+}: {
+  tenantId: string;
+  warehouses: Warehouse[];
+  products: InventoryProduct[];
+}) {
+  const canRecord = usePermission(PERMISSIONS.INVENTORY_ADJUSTMENT_CREATE);
+  const [error, setError] = useState<string | null>(null);
+  const [filterWarehouse, setFilterWarehouse] = useState('');
+  const [filterProduct, setFilterProduct] = useState('');
+
+  const enabled = Boolean(tenantId);
+  const recordAdjustment = useRecordAdjustment();
+  const recordWastage = useRecordWastage();
+  const recordTransfer = useRecordTransfer();
+  const movementsQuery = useInventoryMovements(
+    tenantId,
+    { warehouseId: filterWarehouse || undefined, inventoryProductId: filterProduct || undefined },
+    { enabled }
+  );
+  const movements = movementsQuery.data ?? [];
+
+  const productName = (id: string) => products.find((p) => p.id === id)?.name ?? id.slice(0, 8);
+  const warehouseName = (id: string) => warehouses.find((w) => w.id === id)?.name ?? id.slice(0, 8);
+
+  async function onAdjustment(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError(null);
+    const form = new FormData(event.currentTarget);
+    const inventoryProductId = String(form.get('inventoryProductId') ?? '');
+    const warehouseId = String(form.get('warehouseId') ?? '');
+    const quantityDelta = Number(form.get('quantityDelta') ?? 0);
+    const reason = String(form.get('reason') ?? '').trim();
+    if (!inventoryProductId || !warehouseId || !quantityDelta || !reason) {
+      setError('Artikal, skladište, količina i razlog su obavezni za korekciju.');
+      return;
+    }
+    try {
+      await recordAdjustment.mutateAsync({ inventoryProductId, warehouseId, quantityDelta, reason });
+      event.currentTarget.reset();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Korekcija nije uspjela.');
+    }
+  }
+
+  async function onWastage(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError(null);
+    const form = new FormData(event.currentTarget);
+    const inventoryProductId = String(form.get('inventoryProductId') ?? '');
+    const warehouseId = String(form.get('warehouseId') ?? '');
+    const quantityWasted = Number(form.get('quantityWasted') ?? 0);
+    const reason = String(form.get('reason') ?? '').trim();
+    if (!inventoryProductId || !warehouseId || !quantityWasted || !reason) {
+      setError('Artikal, skladište, količina i razlog su obavezni za otpis.');
+      return;
+    }
+    try {
+      await recordWastage.mutateAsync({ inventoryProductId, warehouseId, quantityWasted, reason });
+      event.currentTarget.reset();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Otpis nije uspio.');
+    }
+  }
+
+  async function onTransfer(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError(null);
+    const form = new FormData(event.currentTarget);
+    const inventoryProductId = String(form.get('inventoryProductId') ?? '');
+    const fromWarehouseId = String(form.get('fromWarehouseId') ?? '');
+    const toWarehouseId = String(form.get('toWarehouseId') ?? '');
+    const quantity = Number(form.get('quantity') ?? 0);
+    if (!inventoryProductId || !fromWarehouseId || !toWarehouseId || !quantity) {
+      setError('Artikal, oba skladišta i količina su obavezni za transfer.');
+      return;
+    }
+    if (fromWarehouseId === toWarehouseId) {
+      setError('Izvorno i odredišno skladište moraju biti različiti.');
+      return;
+    }
+    try {
+      await recordTransfer.mutateAsync({ inventoryProductId, fromWarehouseId, toWarehouseId, quantity });
+      event.currentTarget.reset();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Transfer nije uspio.');
+    }
+  }
+
+  const productOptions = (
+    <>
+      <option value="">Artikal</option>
+      {products.map((p) => (
+        <option key={p.id} value={p.id}>
+          {p.name}
+        </option>
+      ))}
+    </>
+  );
+
+  const warehouseOptions = (
+    <>
+      <option value="">Skladište</option>
+      {warehouses.map((w) => (
+        <option key={w.id} value={w.id}>
+          {w.name}
+        </option>
+      ))}
+    </>
+  );
+
+  return (
+    <div>
+      {error && <p className="mb-4 text-sm text-red-600">{error}</p>}
+
+      {canRecord && (
+        <div className="mb-6 grid gap-4 md:grid-cols-3">
+          <form
+            onSubmit={onAdjustment}
+            className="space-y-2 rounded-lg bg-white p-4 shadow dark:bg-gray-800"
+          >
+            <h2 className="font-semibold text-gray-900 dark:text-white">Korekcija stanja</h2>
+            <select name="inventoryProductId" required className={`${inputClass} w-full`}>
+              {productOptions}
+            </select>
+            <select name="warehouseId" required className={`${inputClass} w-full`}>
+              {warehouseOptions}
+            </select>
+            <input
+              name="quantityDelta"
+              type="number"
+              step="any"
+              required
+              placeholder="Promena (+ ili -)"
+              className={`${inputClass} w-full`}
+            />
+            <input
+              name="reason"
+              required
+              placeholder="Razlog"
+              className={`${inputClass} w-full`}
+            />
+            <button type="submit" className={`${primaryButtonClass} w-full`}>
+              Zabeleži korekciju
+            </button>
+          </form>
+
+          <form
+            onSubmit={onWastage}
+            className="space-y-2 rounded-lg bg-white p-4 shadow dark:bg-gray-800"
+          >
+            <h2 className="font-semibold text-gray-900 dark:text-white">Otpis</h2>
+            <select name="inventoryProductId" required className={`${inputClass} w-full`}>
+              {productOptions}
+            </select>
+            <select name="warehouseId" required className={`${inputClass} w-full`}>
+              {warehouseOptions}
+            </select>
+            <input
+              name="quantityWasted"
+              type="number"
+              min="0"
+              step="any"
+              required
+              placeholder="Otpisana količina"
+              className={`${inputClass} w-full`}
+            />
+            <input
+              name="reason"
+              required
+              placeholder="Razlog (kvar, lom…)"
+              className={`${inputClass} w-full`}
+            />
+            <button type="submit" className={`${primaryButtonClass} w-full bg-red-600 hover:bg-red-700`}>
+              Zabeleži otpis
+            </button>
+          </form>
+
+          <form
+            onSubmit={onTransfer}
+            className="space-y-2 rounded-lg bg-white p-4 shadow dark:bg-gray-800"
+          >
+            <h2 className="font-semibold text-gray-900 dark:text-white">Transfer između skladišta</h2>
+            <select name="inventoryProductId" required className={`${inputClass} w-full`}>
+              {productOptions}
+            </select>
+            <select name="fromWarehouseId" required className={`${inputClass} w-full`}>
+              {warehouseOptions}
+            </select>
+            <select name="toWarehouseId" required className={`${inputClass} w-full`}>
+              {warehouseOptions}
+            </select>
+            <input
+              name="quantity"
+              type="number"
+              min="0"
+              step="any"
+              required
+              placeholder="Količina"
+              className={`${inputClass} w-full`}
+            />
+            <button type="submit" className={`${primaryButtonClass} w-full`}>
+              Zabeleži transfer
+            </button>
+          </form>
+        </div>
+      )}
+
+      <div className="rounded-lg bg-white p-4 shadow dark:bg-gray-800">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <h2 className="font-semibold text-gray-900 dark:text-white">Istorija prometa</h2>
+          <div className="flex gap-2">
+            <select
+              value={filterWarehouse}
+              onChange={(e) => setFilterWarehouse(e.target.value)}
+              className={inputClass}
+            >
+              {warehouseOptions}
+            </select>
+            <select
+              value={filterProduct}
+              onChange={(e) => setFilterProduct(e.target.value)}
+              className={inputClass}
+            >
+              {productOptions}
+            </select>
+          </div>
+        </div>
+        {movementsQuery.isLoading ? (
+          <p className="py-6 text-center text-gray-500">Učitavanje…</p>
+        ) : movements.length === 0 ? (
+          <p className="py-6 text-center text-gray-500">Nema zabeleženog prometa.</p>
+        ) : (
+          <table className="min-w-full text-left text-sm">
+            <thead>
+              <tr className="border-b text-gray-500">
+                <th className="py-2">Datum</th>
+                <th>Tip</th>
+                <th>Artikal</th>
+                <th>Skladište</th>
+                <th>Količina</th>
+                <th>Napomena</th>
+              </tr>
+            </thead>
+            <tbody>
+              {movements.map((movement) => (
+                <tr key={movement.id} className="border-b border-gray-100 dark:border-gray-700">
+                  <td className="py-2">{new Date(movement.occurredAt).toLocaleString('sr-RS')}</td>
+                  <td>{MOVEMENT_TYPE_LABELS[movement.type] ?? movement.type}</td>
+                  <td>{productName(movement.inventoryProductId)}</td>
+                  <td>
+                    {movement.fromWarehouseId && movement.toWarehouseId
+                      ? `${warehouseName(movement.fromWarehouseId)} → ${warehouseName(movement.toWarehouseId)}`
+                      : warehouseName(movement.warehouseId)}
+                  </td>
+                  <td>{movement.quantity}</td>
+                  <td>{movement.note ?? movement.batchRef ?? '—'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+    </div>
+  );
+}
