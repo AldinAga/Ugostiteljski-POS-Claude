@@ -5,7 +5,7 @@
   "type": "module",
   "description": "POS terminal touchscreen web application (React + Vite + PWA)",
   "scripts": {
-    "dev": "vite --port 3000",
+    "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "lint": "eslint .",

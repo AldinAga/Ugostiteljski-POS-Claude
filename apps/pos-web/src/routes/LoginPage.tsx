@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { NumericKeypad, TouchButton } from '@/components';
 import { useAuthStore } from '@/stores';
@@ -17,32 +17,35 @@ export function LoginPage() {
 
   const maxLength = activeField === 'code' ? MAX_CODE_LENGTH : MAX_PIN_LENGTH;
 
-  function handleDigit(digit: string) {
-    if (error) clearError();
-    if (activeField === 'code') {
-      setCode((prev) => (prev.length < maxLength ? prev + digit : prev));
-    } else {
-      setPin((prev) => (prev.length < maxLength ? prev + digit : prev));
-    }
-  }
+  const handleDigit = useCallback(
+    (digit: string) => {
+      if (error) clearError();
+      if (activeField === 'code') {
+        setCode((prev) => (prev.length < maxLength ? prev + digit : prev));
+      } else {
+        setPin((prev) => (prev.length < maxLength ? prev + digit : prev));
+      }
+    },
+    [error, clearError, activeField, maxLength]
+  );
 
-  function handleBackspace() {
+  const handleBackspace = useCallback(() => {
     if (activeField === 'code') {
       setCode((prev) => prev.slice(0, -1));
     } else {
       setPin((prev) => prev.slice(0, -1));
     }
-  }
+  }, [activeField]);
 
-  function handleClear() {
+  const handleClear = useCallback(() => {
     if (activeField === 'code') {
       setCode('');
     } else {
       setPin('');
     }
-  }
+  }, [activeField]);
 
-  async function handleSubmit() {
+  const handleSubmit = useCallback(async () => {
     if (!code || !pin || isLoading) return;
     try {
       await loginWithPin(code, pin);
@@ -50,7 +53,46 @@ export function LoginPage() {
     } catch {
       // Error is already surfaced via the store's `error` field.
     }
-  }
+  }, [code, pin, isLoading, loginWithPin, navigate]);
+
+  // The on-screen NumericKeypad is digit-only, built for a touchscreen
+  // terminal with no physical keyboard. Employee codes are alphanumeric
+  // (seed.ts issues e.g. "EMP003"), so a terminal that DOES have a
+  // keyboard attached (or this screen being driven for testing/support)
+  // needs a way to enter one -- this listener is additive only, changes
+  // nothing about the touch UI, and uppercases letters to match the
+  // seeded code format.
+  useEffect(() => {
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      if (event.key === 'Backspace') {
+        event.preventDefault();
+        handleBackspace();
+        return;
+      }
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        handleSubmit();
+        return;
+      }
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        handleClear();
+        return;
+      }
+      if (event.key === 'Tab') {
+        event.preventDefault();
+        setActiveField((prev) => (prev === 'code' ? 'pin' : 'code'));
+        return;
+      }
+      if (event.key.length === 1 && /[a-zA-Z0-9]/.test(event.key)) {
+        event.preventDefault();
+        handleDigit(event.key.toUpperCase());
+      }
+    }
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [handleBackspace, handleSubmit, handleClear, handleDigit]);
 
   return (
     <div className="login-page">

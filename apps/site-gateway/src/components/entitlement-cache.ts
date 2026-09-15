@@ -200,8 +200,7 @@ export class EntitlementCacheService {
       return null;
     }
 
-    const base = this.config.CLOUD_API_URL.replace(/\/$/, '');
-    const url = `${base}/entitlements/current/${encodeURIComponent(this.config.TENANT_ID)}`;
+    const url = `${this.config.cloudApiBaseUrl}/entitlements/current/${encodeURIComponent(this.config.TENANT_ID)}`;
 
     const response = await fetch(url, {
       method: 'GET',

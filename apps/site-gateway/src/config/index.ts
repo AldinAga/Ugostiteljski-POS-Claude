@@ -78,9 +78,22 @@ export type Config = EnvConfig & {
   database: DatabaseConfig;
   corsOrigins: string[];
   dataDir: string;
-  /** Fully-resolved sync endpoint (SYNC_ENDPOINT_URL, or `${CLOUD_API_URL}/sync/events`). */
+  /**
+   * `CLOUD_API_URL` (trailing slash stripped) plus cloud-api's global route
+   * prefix. cloud-api mounts every route -- including /health/live,
+   * /entitlements/*, /sync/events and /devices/:id/heartbeat -- under
+   * `api/v1` via `app.setGlobalPrefix('api/v1')` in its own main.ts, with no
+   * exceptions. Every consumer here (entitlement-cache.ts, hard-lock.ts,
+   * syncEndpointUrl, heartbeatEndpointUrl below) must build its URL from
+   * THIS, not the raw CLOUD_API_URL -- omitting the prefix 404s every one
+   * of those calls, which is exactly what silently happened before this
+   * field existed: sync/heartbeat/entitlement-refresh/cloud-reachability
+   * all built their own un-prefixed URLs by hand and none of them worked.
+   */
+  cloudApiBaseUrl: string;
+  /** Fully-resolved sync endpoint (SYNC_ENDPOINT_URL, or `${cloudApiBaseUrl}/sync/events`). */
   syncEndpointUrl: string;
-  /** Fully-resolved heartbeat endpoint (HEARTBEAT_ENDPOINT_URL, or `${CLOUD_API_URL}/devices/${DEVICE_ID}/heartbeat`). */
+  /** Fully-resolved heartbeat endpoint (HEARTBEAT_ENDPOINT_URL, or `${cloudApiBaseUrl}/devices/${DEVICE_ID}/heartbeat`). */
   heartbeatEndpointUrl?: string;
   /** Fully-resolved snapshot directory (SNAPSHOT_DIR, or `${dataDir}/snapshots`). */
   snapshotDir: string;
@@ -114,6 +127,7 @@ export function loadConfig(): Config {
   ensureDataDir(dataDir);
 
   const dbFilename = path.join(dataDir, 'site-gateway.db');
+  const cloudApiBaseUrl = `${(env.CLOUD_API_URL ?? 'http://localhost:3000').replace(/\/$/, '')}/api/v1`;
 
   return {
     ...env,
@@ -124,13 +138,12 @@ export function loadConfig(): Config {
     },
     corsOrigins: (env.CORS_ORIGINS ?? 'http://localhost:3000').split(',').map((s) => s.trim()),
     LOG_LEVEL: env.LOG_LEVEL ?? (env.NODE_ENV === 'production' ? 'info' : 'debug'),
-    syncEndpointUrl:
-      env.SYNC_ENDPOINT_URL ??
-      `${(env.CLOUD_API_URL ?? 'http://localhost:3000').replace(/\/$/, '')}/sync/events`,
+    cloudApiBaseUrl,
+    syncEndpointUrl: env.SYNC_ENDPOINT_URL ?? `${cloudApiBaseUrl}/sync/events`,
     heartbeatEndpointUrl:
       env.HEARTBEAT_ENDPOINT_URL ??
       (env.DEVICE_ID
-        ? `${(env.CLOUD_API_URL ?? 'http://localhost:3000').replace(/\/$/, '')}/devices/${encodeURIComponent(env.DEVICE_ID)}/heartbeat`
+        ? `${cloudApiBaseUrl}/devices/${encodeURIComponent(env.DEVICE_ID)}/heartbeat`
         : undefined),
     snapshotDir: env.SNAPSHOT_DIR ?? path.join(dataDir, 'snapshots'),
   };

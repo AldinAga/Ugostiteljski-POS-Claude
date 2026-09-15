@@ -66,19 +66,20 @@ export class HardLockManager {
       return false;
     }
 
+    // cloud-api's real health routes (health.controller.ts): /health/live
+    // and /health/ready, both under its global api/v1 prefix -- a bare
+    // /health or /live 404s regardless of prefix, which is what this used
+    // to request, so checkCloudReachable() could never actually return
+    // true even when cloud-api was up.
     try {
-      const base = this.config.CLOUD_API_URL.replace(/\/$/, '');
-      const url = `${base}/health`;
-      const response = await fetch(url, {
+      const response = await fetch(`${this.config.cloudApiBaseUrl}/health/live`, {
         method: 'GET',
         signal: AbortSignal.timeout(5000),
       });
       return response.ok;
     } catch {
-      // Try liveness path used by some services
       try {
-        const base = this.config.CLOUD_API_URL.replace(/\/$/, '');
-        const response = await fetch(`${base}/live`, {
+        const response = await fetch(`${this.config.cloudApiBaseUrl}/health/ready`, {
           method: 'GET',
           signal: AbortSignal.timeout(3000),
         });
