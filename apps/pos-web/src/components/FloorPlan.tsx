@@ -1,0 +1,81 @@
+import type { VenueTable } from '@/stores';
+
+const STATUS_LABELS: Record<VenueTable['status'], string> = {
+  available: 'Slobodan',
+  occupied: 'Zauzet',
+  reserved: 'Rezervisan',
+  cleaning: 'Čišćenje',
+  maintenance: 'Održavanje',
+  closed: 'Zatvoren',
+};
+
+/** Bigger tables get a bigger, squarer footprint -- a round two-top and a rectangular
+ *  six-top should not look the same size on the plan. */
+function shapeForCapacity(capacity: number): 'round' | 'square' {
+  return capacity > 4 ? 'square' : 'round';
+}
+
+interface FloorPlanProps {
+  tables: VenueTable[];
+  onSelect: (table: VenueTable) => void;
+}
+
+/**
+ * Renders tables at their real x/y position (tables.position, set by cloud-api's seed/admin
+ * catalog) scaled into the plan's own box, instead of a generic grid -- this is the point of a
+ * floor plan: a cashier recognises "the corner table" by where it sits, not by reading a label.
+ *
+ * Positions are normalised to the bounding box of the CURRENT area's tables (not the whole
+ * venue), so each area fills the plan regardless of what raw coordinate range its tables happen
+ * to use, and are expressed as percentages -- so the plan is responsive with zero JS
+ * measurement: it just scales with its container's width via `aspect-ratio`.
+ */
+export function FloorPlan({ tables, onSelect }: FloorPlanProps) {
+  if (tables.length === 0) return null;
+
+  const xs = tables.map((t) => t.position?.x ?? 0);
+  const ys = tables.map((t) => t.position?.y ?? 0);
+  const minX = Math.min(...xs);
+  const maxX = Math.max(...xs);
+  const minY = Math.min(...ys);
+  const maxY = Math.max(...ys);
+  // A single table, or every table sharing an axis, would divide by zero -- fall back to
+  // centering instead of collapsing everything onto one edge.
+  const spanX = maxX - minX;
+  const spanY = maxY - minY;
+  const PAD = 14;
+  const USABLE = 100 - PAD * 2;
+
+  return (
+    <div className="floor-plan">
+      {tables.map((table) => {
+        const x = table.position?.x ?? 0;
+        const y = table.position?.y ?? 0;
+        const px = spanX === 0 ? 50 : PAD + ((x - minX) / spanX) * USABLE;
+        const py = spanY === 0 ? 50 : PAD + ((y - minY) / spanY) * USABLE;
+        const shape = shapeForCapacity(table.capacity);
+        const label = table.name?.trim() || `Sto ${table.number}`;
+
+        return (
+          <div
+            key={table.id}
+            className="floor-table-wrap"
+            style={{ left: `${px}%`, top: `${py}%` }}
+          >
+            <button
+              type="button"
+              className={`floor-table floor-table--${shape} floor-table--${table.status}`}
+              disabled={table.status !== 'available'}
+              onClick={() => onSelect(table)}
+              aria-label={`${label}, ${table.capacity} mesta, ${STATUS_LABELS[table.status]}`}
+            >
+              <span className="floor-table-number">{table.number}</span>
+              <span className="floor-table-capacity">{table.capacity}</span>
+            </button>
+            <span className="floor-table-label">{label}</span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}

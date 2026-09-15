@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { NumericKeypad, TouchButton } from '@/components';
+import { Logo, NumericKeypad, TouchButton } from '@/components';
 import { useAuthStore } from '@/stores';
 
 type ActiveField = 'code' | 'pin';
@@ -97,6 +97,7 @@ export function LoginPage() {
   return (
     <div className="login-page">
       <div className="login-card">
+        <Logo className="login-logo" wordmark={false} />
         <h1>Ugostiteljski POS</h1>
         <p>Unesite šifru zaposlenog i PIN</p>
 

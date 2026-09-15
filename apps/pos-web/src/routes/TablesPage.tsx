@@ -1,17 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { TouchButton } from '@/components';
+import { FloorPlan, Logo, TouchButton } from '@/components';
 import { useAuthStore, useCartStore, useTablesStore } from '@/stores';
 import type { VenueTable } from '@/stores';
-
-const STATUS_LABELS: Record<VenueTable['status'], string> = {
-  available: 'Slobodan',
-  occupied: 'Zauzet',
-  reserved: 'Rezervisan',
-  cleaning: 'Čišćenje',
-  maintenance: 'Održavanje',
-  closed: 'Zatvoren',
-};
 
 export function TablesPage() {
   const navigate = useNavigate();
@@ -67,7 +58,10 @@ export function TablesPage() {
   return (
     <div className="pos-screen">
       <header className="pos-header">
-        <h1>Izbor stola</h1>
+        <div className="pos-header-brand">
+          <Logo wordmark={false} />
+          <h1>Izbor stola</h1>
+        </div>
         <div className="pos-header-actions">
           <span className="pos-employee">
             {user?.employeeCode || [user?.firstName, user?.lastName].filter(Boolean).join(' ')}
@@ -91,41 +85,25 @@ export function TablesPage() {
         {areas.length > 1 && (
           <div className="category-tabs">
             {areas.map((area) => (
-              <TouchButton
+              <button
                 key={area.id}
-                variant={selectedAreaId === area.id ? 'primary' : 'secondary'}
-                size="lg"
+                type="button"
+                className={`category-tab${selectedAreaId === area.id ? ' category-tab--active' : ''}`}
                 onClick={() => setSelectedAreaId(area.id)}
-                className="category-tab"
               >
                 {area.name}
-              </TouchButton>
+              </button>
             ))}
           </div>
         )}
 
         {isLoading && !loaded && <div className="pos-loading">Učitavanje stolova…</div>}
 
-        <div className="table-grid">
-          {visibleTables.map((table) => (
-            <button
-              key={table.id}
-              type="button"
-              className={`table-tile table-tile--${table.status}`}
-              disabled={table.status !== 'available'}
-              onClick={() => handleSelect(table)}
-            >
-              <span className="table-tile-number">
-                {table.name?.trim() || `Sto ${table.number}`}
-              </span>
-              <span className="table-tile-capacity">{table.capacity} mesta</span>
-              <span className="table-tile-status">{STATUS_LABELS[table.status]}</span>
-            </button>
-          ))}
-          {loaded && visibleTables.length === 0 && (
-            <p className="pos-empty">Nema stolova u ovoj prostoriji.</p>
-          )}
-        </div>
+        {loaded && visibleTables.length === 0 && (
+          <p className="pos-empty">Nema stolova u ovoj prostoriji.</p>
+        )}
+
+        <FloorPlan tables={visibleTables} onSelect={handleSelect} />
       </div>
     </div>
   );

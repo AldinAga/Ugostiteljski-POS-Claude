@@ -463,8 +463,20 @@ async function seedTenantGraph(tx: Tx) {
     );
     created.areas += 1;
 
-    for (const t of spec.tables) {
-      await getOrCreate(
+    // Simple grid layout per area (4 columns, generous spacing) so the floor-plan screen
+    // shows an actual room instead of a straight line -- the previous `{x: t.n * 40, y:
+    // spec.order * 40}` put every table in one area on the same Y, differing only by
+    // table number on X.
+    const FLOOR_PLAN_COLUMNS = 4;
+    const FLOOR_PLAN_SPACING = 170;
+    const FLOOR_PLAN_OFFSET = 90;
+
+    for (const [index, t] of spec.tables.entries()) {
+      const position = {
+        x: FLOOR_PLAN_OFFSET + (index % FLOOR_PLAN_COLUMNS) * FLOOR_PLAN_SPACING,
+        y: FLOOR_PLAN_OFFSET + Math.floor(index / FLOOR_PLAN_COLUMNS) * FLOOR_PLAN_SPACING,
+      };
+      const table = await getOrCreate(
         () =>
           tx
             .select()
@@ -481,7 +493,7 @@ async function seedTenantGraph(tx: Tx) {
               name: `${spec.name} — sto ${t.n}`,
               capacity: t.cap,
               status: 'available',
-              position: { x: t.n * 40, y: spec.order * 40 },
+              position,
               settings: {},
               isActive: true,
               createdAt: ts,
@@ -489,6 +501,13 @@ async function seedTenantGraph(tx: Tx) {
             })
             .returning()
       );
+      // Presentation-only field, safe to always keep in sync with the layout above even on
+      // a re-run against an already-seeded database (getOrCreate itself only finds-or-creates
+      // the row; it never updates an existing one).
+      await tx
+        .update(schema.tables)
+        .set({ position, updatedAt: ts })
+        .where(eq(schema.tables.id, table.id));
       created.tables += 1;
     }
   }

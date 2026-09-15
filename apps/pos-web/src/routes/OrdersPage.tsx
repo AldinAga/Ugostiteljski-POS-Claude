@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState, type CSSProperties } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { TouchButton, QuantityModal, CategoryIcon } from '@/components';
+import { TouchButton, QuantityModal, CategoryIcon, Logo } from '@/components';
 import { useAuthStore, useCatalogStore, useCartStore } from '@/stores';
 import type { Category, Product } from '@/stores';
 import { formatMinor } from '@/utils/money';
+import { readableTextColor } from '@/utils/color';
 
 const FALLBACK_CATEGORY_COLOR = '#60a5fa';
 
@@ -78,11 +79,12 @@ export function OrdersPage() {
     navigate('/payment');
   }
 
-  function handleChangeTable() {
+  function handleBackToTables() {
     // The order itself isn't deleted by reset() -- it stays on the server under the
     // table it was opened for. This only abandons the CLIENT's reference to it, so a
     // cashier who already added items needs an explicit confirmation before that happens
-    // by accident.
+    // by accident -- an empty cart (e.g. a table tapped by mistake, nothing ordered yet)
+    // goes back in one tap with no interruption.
     if (items.length > 0 && !window.confirm('Napustiti ovu narudžbu i izabrati drugi sto?')) {
       return;
     }
@@ -93,17 +95,33 @@ export function OrdersPage() {
   return (
     <div className="pos-screen">
       <header className="pos-header">
-        <h1>
-          Narudžba
-          {tableLabel && <span className="pos-header-table">{tableLabel}</span>}
-        </h1>
+        <div className="pos-header-brand">
+          <button
+            type="button"
+            className="back-button"
+            onClick={handleBackToTables}
+            aria-label="Nazad na izbor stola"
+          >
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path
+                d="M15 6l-6 6 6 6"
+                stroke="currentColor"
+                strokeWidth="2.2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+          </button>
+          <Logo wordmark={false} />
+          <h1>
+            Narudžba
+            {tableLabel && <span className="pos-header-table">{tableLabel}</span>}
+          </h1>
+        </div>
         <div className="pos-header-actions">
           <span className="pos-employee">
             {user?.employeeCode || [user?.firstName, user?.lastName].filter(Boolean).join(' ')}
           </span>
-          <TouchButton variant="secondary" size="sm" onClick={handleChangeTable}>
-            Promeni sto
-          </TouchButton>
           <TouchButton variant="secondary" size="sm" onClick={() => void logout()}>
             Odjava
           </TouchButton>
@@ -132,7 +150,12 @@ export function OrdersPage() {
                   key={category.id}
                   type="button"
                   className={`category-tab${active ? ' category-tab--active' : ''}`}
-                  style={{ '--category-color': color } as CSSProperties}
+                  style={
+                    {
+                      '--category-color': color,
+                      '--category-text-color': readableTextColor(color),
+                    } as CSSProperties
+                  }
                   onClick={() => setSelectedCategoryId(category.id)}
                 >
                   <CategoryIcon icon={category.icon} className="category-tab-icon" />

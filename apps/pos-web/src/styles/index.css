@@ -327,9 +327,18 @@ body {
 /* Login Page */
 .login-page {
   display: flex;
-  align-items: center;
-  justify-content: center;
   height: 100%;
+  /*
+   * The card (title + PIN fields + keypad + submit, now also the logo) can end up taller
+   * than a short/landscape viewport. `align-items/justify-content: center` centers fine
+   * when it fits, but browsers cannot scroll a flex-centered child INTO view once it
+   * overflows -- the overflowing edges are simply unreachable, not just clipped. `margin:
+   * auto` on the card itself (see .login-card) gives the same centering without that trap:
+   * once content is taller than the container, the browser resolves it as ordinary flow
+   * content the overflow-y below can actually scroll to both ends of.
+   */
+  overflow-y: auto;
+  padding: var(--spacing-lg) 0;
   /*
    * A flat diagonal gradient between two near-identical navies reads as a
    * rendering artefact rather than as depth. A soft radial glow behind the
@@ -348,6 +357,9 @@ body {
   padding: var(--spacing-2xl);
   width: 100%;
   max-width: 400px;
+  /* See .login-page's comment: margin auto (not the parent's align/justify-content) is what
+     makes an overflowing card reachable by scroll instead of clipped at both ends. */
+  margin: auto;
   text-align: center;
   /* Separates the card from a background it otherwise shares a value with. */
   box-shadow: var(--shadow-lg);
@@ -369,6 +381,36 @@ body {
 .login-card p {
   color: var(--color-text-secondary);
   margin-bottom: var(--spacing-xl);
+}
+
+/* Logo -- see components/Logo.tsx for why this is a designed placeholder, not a guess at a
+   real brand asset. */
+.logo {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+}
+
+.logo-mark {
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+}
+
+.logo-wordmark {
+  font-size: var(--font-size-lg);
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.login-logo {
+  justify-content: center;
+  margin-bottom: var(--spacing-lg);
+}
+
+.login-logo .logo-mark {
+  width: 48px;
+  height: 48px;
 }
 
 .login-form {
@@ -628,6 +670,54 @@ body {
   font-size: var(--font-size-xl);
 }
 
+.pos-header-brand {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-md);
+  min-width: 0;
+}
+
+/*
+ * A dedicated back CONTROL, not a text button in the actions cluster -- top-left, its own
+ * circular target, reads immediately as "go back" the way a text label buried among other
+ * buttons does not. Matters here specifically because the one thing it undoes (a table tapped
+ * by mistake) needs to be found without reading anything.
+ */
+.back-button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--touch-target-min);
+  height: var(--touch-target-min);
+  flex-shrink: 0;
+  border: none;
+  border-radius: 50%;
+  background: none;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  transition: transform var(--duration-press) var(--ease-out), background-color var(--duration-fast) ease;
+}
+
+.back-button svg {
+  width: 22px;
+  height: 22px;
+}
+
+.back-button:active {
+  transform: scale(0.9);
+}
+
+.back-button:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .back-button:hover {
+    background-color: var(--color-bg-tertiary);
+  }
+}
+
 .pos-header-actions {
   display: flex;
   align-items: center;
@@ -708,13 +798,20 @@ body {
   flex-shrink: 0;
 }
 
+/*
+ * Text colour is set per-tab from JS (utils/color.ts), not hardcoded white: category.color
+ * is an arbitrary per-tenant value (admin-web, no gamut restriction), and roughly a third of
+ * the hue wheel -- bright blue, orange, yellow -- fails WCAG AA for white text. `#ffffff`
+ * here is only the fallback for the area-selection tabs on TablesPage, which have no
+ * category colour and always sit on --color-accent-fill (already white-safe by design).
+ */
 .category-tab--active {
-  color: #ffffff;
+  color: var(--category-text-color, #ffffff);
   background-color: var(--category-color, var(--color-accent-fill));
 }
 
 .category-tab--active .category-tab-icon {
-  color: #ffffff;
+  color: var(--category-text-color, #ffffff);
 }
 
 .category-tab:active {
@@ -860,118 +957,136 @@ body {
   padding: var(--spacing-lg);
 }
 
-.table-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-  gap: var(--spacing-md);
+/*
+ * Floor plan. Tables render at their real position (tables.position, normalised into
+ * percentages by FloorPlan.tsx) instead of a generic grid -- the plan is a scaled map of the
+ * actual room, so `aspect-ratio` + percentage coordinates is what makes it responsive with no
+ * JS measurement: the whole thing scales with its own container width.
+ */
+.floor-plan {
+  position: relative;
+  width: 100%;
+  min-height: 360px;
+  aspect-ratio: 4 / 3;
+  background-color: var(--color-bg-secondary);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-sm);
+  /*
+   * A faint grid reads as "floor", giving the tables something to sit ON rather than
+   * floating on a blank card -- cheap (two repeating-gradients, no images) and static (no
+   * animation cost).
+   */
+  background-image:
+    repeating-linear-gradient(0deg, var(--color-border) 0 1px, transparent 1px 40px),
+    repeating-linear-gradient(90deg, var(--color-border) 0 1px, transparent 1px 40px);
 }
 
-.table-tile {
+.floor-table-wrap {
+  position: absolute;
+  transform: translate(-50%, -50%);
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
-  justify-content: center;
+  align-items: center;
   gap: var(--spacing-xs);
-  min-height: var(--touch-target-min);
-  padding: var(--spacing-md) var(--spacing-lg);
-  text-align: left;
-  font-family: inherit;
-  border-radius: var(--radius-xl);
-  border: none;
-  background-color: var(--color-bg-secondary);
-  box-shadow: var(--shadow-sm);
+  /* Tables fade/scale in together rather than staggered -- unlike the product grid, the
+     floor plan is read as one map, not a scanned list, so a stagger would just look like
+     lag. */
+  opacity: 0;
+  animation: floor-table-in var(--duration-modal) var(--ease-out) forwards;
+}
+
+@keyframes floor-table-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.9);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
+  }
+}
+
+.floor-table {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  width: clamp(56px, 9vw, 92px);
+  height: clamp(56px, 9vw, 92px);
+  border: 3px solid var(--color-border-strong);
+  border-radius: 50%;
+  background-color: var(--color-bg-primary);
   color: var(--color-text-primary);
   cursor: pointer;
   transition: transform var(--duration-press) var(--ease-out), box-shadow var(--duration-fast) var(--ease-out);
-  /* Same entrance treatment as .product-tile -- see its comment for why a stagger is
-     defensible here (occasional screen, largest visual change, never blocks input). */
-  opacity: 0;
-  animation: tile-in var(--duration-modal) var(--ease-out) forwards;
 }
 
-.table-tile:active:not(:disabled) {
-  transform: scale(0.97);
+.floor-table--square {
+  width: clamp(64px, 11vw, 108px);
+  height: clamp(56px, 9vw, 92px);
+  border-radius: var(--radius-lg);
 }
 
-.table-tile:focus-visible {
+.floor-table-number {
+  font-size: var(--font-size-lg);
+  font-weight: 700;
+  line-height: 1;
+}
+
+.floor-table-capacity {
+  font-size: var(--font-size-xs);
+  color: var(--color-text-secondary);
+}
+
+.floor-table-label {
+  font-size: var(--font-size-xs);
+  color: var(--color-text-secondary);
+  text-align: center;
+  max-width: 110px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.floor-table:active:not(:disabled) {
+  transform: scale(0.93);
+}
+
+.floor-table:focus-visible {
   outline: none;
   box-shadow: var(--focus-ring);
 }
 
-.table-tile:disabled {
+.floor-table:disabled {
   cursor: not-allowed;
-  opacity: 0.55;
+  opacity: 0.6;
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .table-tile:hover:not(:disabled) {
+  .floor-table:hover:not(:disabled) {
     box-shadow: var(--shadow-md);
   }
 }
 
-.table-tile:nth-child(1) { animation-delay: 0ms; }
-.table-tile:nth-child(2) { animation-delay: 25ms; }
-.table-tile:nth-child(3) { animation-delay: 50ms; }
-.table-tile:nth-child(4) { animation-delay: 75ms; }
-.table-tile:nth-child(5) { animation-delay: 100ms; }
-.table-tile:nth-child(6) { animation-delay: 125ms; }
-.table-tile:nth-child(7) { animation-delay: 150ms; }
-.table-tile:nth-child(8) { animation-delay: 175ms; }
-.table-tile:nth-child(9) { animation-delay: 200ms; }
-.table-tile:nth-child(10) { animation-delay: 225ms; }
-.table-tile:nth-child(11) { animation-delay: 250ms; }
-.table-tile:nth-child(n + 12) { animation-delay: 275ms; }
-
-.table-tile-number {
-  font-size: var(--font-size-lg);
-  font-weight: 600;
+/* Status colour: the ring, not the fill -- keeps the number legible against every status
+   without needing a second text colour per state. */
+.floor-table--available {
+  border-color: var(--color-success);
 }
-
-.table-tile-capacity {
-  font-size: var(--font-size-sm);
-  color: var(--color-text-secondary);
+.floor-table--occupied {
+  border-color: var(--color-danger);
+  background-color: color-mix(in srgb, var(--color-danger) 8%, var(--color-bg-primary));
 }
-
-.table-tile-status {
-  font-size: var(--font-size-xs);
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.03em;
+.floor-table--reserved {
+  border-color: var(--color-warning);
+  background-color: color-mix(in srgb, var(--color-warning) 8%, var(--color-bg-primary));
 }
-
-/* Status colour: a left border reads clearly at a glance across a whole floor plan,
-   without needing the tile's whole background recoloured (which would fight the same
-   press/hover treatment every other tile uses). */
-.table-tile--available {
-  border-left: 4px solid var(--color-success);
-}
-.table-tile--available .table-tile-status {
-  color: var(--color-success);
-}
-
-.table-tile--occupied {
-  border-left: 4px solid var(--color-danger);
-}
-.table-tile--occupied .table-tile-status {
-  color: var(--color-danger);
-}
-
-.table-tile--reserved {
-  border-left: 4px solid var(--color-warning);
-}
-.table-tile--reserved .table-tile-status {
-  color: var(--color-warning);
-}
-
-.table-tile--cleaning,
-.table-tile--maintenance,
-.table-tile--closed {
-  border-left: 4px solid var(--color-text-muted);
-}
-.table-tile--cleaning .table-tile-status,
-.table-tile--maintenance .table-tile-status,
-.table-tile--closed .table-tile-status {
-  color: var(--color-text-muted);
+.floor-table--cleaning,
+.floor-table--maintenance,
+.floor-table--closed {
+  border-color: var(--color-text-muted);
+  border-style: dashed;
 }
 
 /* Cart panel */
@@ -1271,15 +1386,16 @@ body {
   }
 
   .product-tile,
-  .table-tile {
+  .floor-table-wrap {
     animation: fade-in-only var(--duration-fast) ease forwards;
     animation-delay: 0ms !important;
   }
 
   .touch-button:active,
-  .table-tile:active,
+  .floor-table:active,
   .product-tile:active,
   .category-tab:active,
+  .back-button:active,
   .pin-field--active .pin-field-value {
     transform: none;
   }
@@ -1287,6 +1403,63 @@ body {
   .modal-overlay {
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
+  }
+}
+
+/*
+ * Responsive. The app's documented minimum is a 1024x768 tablet, but that is the terminal it
+ * ships to, not a hard floor for every screen this code runs on during development, on a
+ * smaller front-of-house tablet, or in portrait -- these rules are what keeps the catalog/cart
+ * split, the header, and the floor plan usable rather than clipped or squeezed to nothing
+ * below that width.
+ */
+@media (max-width: 900px) {
+  /* Below tablet-landscape width the cart no longer fits as a fixed 360px sidebar next to a
+     usable product grid -- stack it under the catalog instead, and let the screen itself
+     scroll rather than clipping the cart's own internal scroll area to nothing. */
+  .pos-body {
+    flex-direction: column;
+    overflow-y: auto;
+  }
+
+  .pos-catalog {
+    flex: none;
+    overflow-y: visible;
+  }
+
+  .pos-cart {
+    width: 100%;
+    flex: none;
+    box-shadow: none;
+    border-top: 1px solid var(--color-border);
+  }
+
+  .cart-items {
+    max-height: 45vh;
+  }
+}
+
+@media (max-width: 640px) {
+  .pos-header {
+    flex-wrap: wrap;
+    row-gap: var(--spacing-sm);
+  }
+
+  .pos-header-actions {
+    flex-wrap: wrap;
+  }
+
+  .logo-wordmark {
+    display: none;
+  }
+
+  .pos-catalog,
+  .tables-body {
+    padding: var(--spacing-md);
+  }
+
+  .pos-cart {
+    padding: var(--spacing-md);
   }
 }
 
