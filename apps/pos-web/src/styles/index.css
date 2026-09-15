@@ -234,20 +234,20 @@ body {
  * important rule on this file for a POS.
  */
 @media (hover: hover) and (pointer: fine) {
-  .touch-button:hover:not(:disabled) {
-    background-color: var(--color-accent-fill-hover);
+  /*
+   * The filled variants are a gradient (see below), so hover can't swap in a flat
+   * hover-colour without killing it — brightness() keeps the gradient intact while
+   * still giving a visible hover response.
+   */
+  .touch-button--primary:hover:not(:disabled),
+  .touch-button--danger:hover:not(:disabled),
+  .touch-button--success:hover:not(:disabled),
+  .touch-button--warning:hover:not(:disabled) {
+    filter: brightness(1.08);
   }
 
   .touch-button--secondary:hover:not(:disabled) {
     background-color: var(--color-border);
-  }
-
-  .touch-button--danger:hover:not(:disabled) {
-    background-color: var(--color-danger-fill-hover);
-  }
-
-  .touch-button--success:hover:not(:disabled) {
-    background-color: var(--color-success-fill-hover);
   }
 }
 
@@ -271,8 +271,14 @@ body {
   transform: none;
 }
 
+/*
+ * Filled variants take a subtle top-to-bottom gradient (base -> hover shade) instead of a
+ * flat fill -- the same "lit from above" treatment as the floor-plan tables and editor
+ * tokens, so a pressable surface and a placed object read as the same visual material
+ * throughout the app.
+ */
 .touch-button--primary {
-  background-color: var(--color-accent-fill);
+  background-image: linear-gradient(180deg, var(--color-accent-fill), var(--color-accent-fill-hover));
   color: #ffffff;
   box-shadow: var(--shadow-sm);
 }
@@ -283,19 +289,19 @@ body {
 }
 
 .touch-button--danger {
-  background-color: var(--color-danger-fill);
+  background-image: linear-gradient(180deg, var(--color-danger-fill), var(--color-danger-fill-hover));
   color: #ffffff;
   box-shadow: var(--shadow-sm);
 }
 
 .touch-button--success {
-  background-color: var(--color-success-fill);
+  background-image: linear-gradient(180deg, var(--color-success-fill), var(--color-success-fill-hover));
   color: #ffffff;
   box-shadow: var(--shadow-sm);
 }
 
 .touch-button--warning {
-  background-color: var(--color-warning-fill);
+  background-image: linear-gradient(180deg, var(--color-warning-fill), var(--color-warning-fill-hover));
   color: var(--color-on-warning);
   box-shadow: var(--shadow-sm);
 }
@@ -817,9 +823,12 @@ body {
   flex-direction: column;
   align-items: stretch;
   text-align: left;
-  border: none;
+  border: 1px solid var(--color-border);
   border-radius: var(--radius-xl);
-  background-color: var(--color-bg-secondary);
+  /* A faint top-lit gradient rather than a flat card fill -- consistent with the
+     buttons and floor-plan tokens, and just enough to stop a wall of tiles from
+     reading as identical grey rectangles. */
+  background-image: linear-gradient(165deg, var(--color-bg-tertiary) 0%, var(--color-bg-secondary) 40%);
   box-shadow: var(--shadow-sm);
   font-family: inherit;
   cursor: pointer;
@@ -1090,7 +1099,8 @@ body {
 .pos-cart {
   width: 360px;
   flex-shrink: 0;
-  background-color: var(--color-bg-secondary);
+  border-left: 1px solid var(--color-border);
+  background-image: linear-gradient(180deg, var(--color-bg-tertiary) 0%, var(--color-bg-secondary) 240px);
   box-shadow: var(--shadow-md);
   padding: var(--spacing-lg);
   display: flex;
@@ -1291,9 +1301,10 @@ body {
 }
 
 .payment-card {
-  background-color: var(--color-bg-secondary);
+  border: 1px solid var(--color-border);
+  background-image: linear-gradient(165deg, var(--color-bg-tertiary) 0%, var(--color-bg-secondary) 55%);
   border-radius: var(--radius-xl);
-  box-shadow: var(--shadow-sm);
+  box-shadow: var(--shadow-md);
   margin: var(--spacing-lg);
   padding: var(--spacing-lg);
   display: flex;

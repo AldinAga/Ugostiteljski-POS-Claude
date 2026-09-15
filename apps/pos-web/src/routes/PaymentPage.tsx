@@ -243,7 +243,7 @@ export function PaymentPage() {
       <header className="pos-header">
         <div className="pos-header-brand">
           <Logo wordmark={false} />
-          <h1>Naplata</h1>
+          <h1 className="gradient-heading">Naplata</h1>
         </div>
         <TouchButton
           variant="secondary"

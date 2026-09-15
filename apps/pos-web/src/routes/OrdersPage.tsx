@@ -120,7 +120,7 @@ export function OrdersPage() {
           </button>
           <Logo wordmark={false} />
           <h1>
-            Narudžba
+            <span className="gradient-heading">Narudžba</span>
             {tableLabel && <span className="pos-header-table">{tableLabel}</span>}
           </h1>
         </div>
