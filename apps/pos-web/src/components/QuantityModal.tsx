@@ -19,6 +19,17 @@ export function QuantityModal({
 }: QuantityModalProps) {
   const [digits, setDigits] = useState('');
   const quantity = digits === '' ? 1 : Math.max(1, Number(digits));
+  const maxQuantity = 10 ** MAX_QUANTITY_DIGITS - 1;
+
+  function handleDecrement() {
+    if (quantity <= 1) return;
+    setDigits(String(quantity - 1));
+  }
+
+  function handleIncrement() {
+    if (quantity >= maxQuantity) return;
+    setDigits(String(quantity + 1));
+  }
 
   /**
    * Re-entrancy latch for the confirm button. `disabled={isSubmitting}` is only a visual /
@@ -44,7 +55,31 @@ export function QuantityModal({
       <div className="modal-card quantity-modal">
         <h2 className="modal-title">{productName}</h2>
         <p className="modal-subtitle">Unesite količinu (podrazumevano 1)</p>
-        <div className="quantity-display">{digits === '' ? '1' : digits}</div>
+        <div className="quantity-stepper">
+          {quantity >= 2 ? (
+            <button
+              type="button"
+              className="quantity-step-button"
+              onClick={handleDecrement}
+              disabled={isSubmitting}
+              aria-label="Umanji količinu"
+            >
+              −
+            </button>
+          ) : (
+            <span className="quantity-step-button quantity-step-button--placeholder" aria-hidden="true" />
+          )}
+          <div className="quantity-display">{digits === '' ? '1' : digits}</div>
+          <button
+            type="button"
+            className="quantity-step-button"
+            onClick={handleIncrement}
+            disabled={isSubmitting || quantity >= maxQuantity}
+            aria-label="Uvećaj količinu"
+          >
+            +
+          </button>
+        </div>
 
         <NumericKeypad
           disabled={isSubmitting}

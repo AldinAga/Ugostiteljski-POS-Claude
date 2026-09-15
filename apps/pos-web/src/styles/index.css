@@ -1168,14 +1168,68 @@ body {
   margin-bottom: var(--spacing-md);
 }
 
+.quantity-stepper {
+  display: flex;
+  align-items: stretch;
+  gap: var(--spacing-sm);
+  margin-bottom: var(--spacing-sm);
+}
+
 .quantity-display {
+  flex: 1;
   text-align: center;
   font-size: var(--font-size-2xl);
   font-weight: 700;
   padding: var(--spacing-md);
   background-color: var(--color-bg-tertiary);
   border-radius: var(--radius-md);
-  margin-bottom: var(--spacing-sm);
+}
+
+/*
+ * Minus/plus flank the number instead of living only on the keypad below -- the two most
+ * common adjustments (one more, one fewer) get a one-tap control at the point the cashier is
+ * already looking at, instead of routing every +/-1 through the digit pad. The minus button
+ * doesn't exist in the DOM at quantity 1 (see QuantityModal.tsx) rather than rendering
+ * disabled -- going below 1 isn't "temporarily unavailable", it's not an action this control
+ * offers. `.quantity-step-button--placeholder` keeps the number from jumping sideways while
+ * it's gone.
+ */
+.quantity-step-button {
+  width: var(--touch-target-min);
+  flex-shrink: 0;
+  border: none;
+  border-radius: var(--radius-md);
+  background-color: var(--color-bg-tertiary);
+  color: var(--color-text-primary);
+  font-size: var(--font-size-xl);
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  transition: transform var(--duration-press) var(--ease-out), background-color var(--duration-fast) ease;
+}
+
+.quantity-step-button--placeholder {
+  visibility: hidden;
+}
+
+.quantity-step-button:active:not(:disabled) {
+  transform: scale(0.93);
+}
+
+.quantity-step-button:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.quantity-step-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .quantity-step-button:not(:disabled):hover {
+    background-color: var(--color-border);
+  }
 }
 
 .modal-actions {
@@ -1362,6 +1416,7 @@ body {
   .product-tile:active,
   .category-tab:active,
   .back-button:active,
+  .quantity-step-button:active,
   .pin-field--active .pin-field-value {
     transform: none;
   }
