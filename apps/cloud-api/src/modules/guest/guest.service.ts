@@ -26,6 +26,12 @@ export interface GuestSession {
   currency: string;
   tableId: string;
   tableLabel: string;
+  // Lets the guest client attribute its own order-create/add-item/send-to-kitchen calls to
+  // the "QR Gost" identity explicitly (order.controller.ts's routes trust employeeId from the
+  // body, not from the token) -- without it, orders placed via a guest session carry no
+  // employeeId at all, which is honest (nothing is faked) but useless for reporting: there'd
+  // be no way to tell a self-service order apart from any other unattributed row.
+  employeeId: string;
 }
 
 @Injectable()
@@ -79,6 +85,7 @@ export class GuestService {
       currency: row.currency,
       tableId: row.tableId,
       tableLabel: row.tableName?.trim() || `Sto ${row.tableNumber}`,
+      employeeId: guestEmployeeId,
     };
   }
 

@@ -8,6 +8,7 @@ export interface GuestSession {
   currency: string;
   tableId: string;
   tableLabel: string;
+  employeeId: string;
 }
 
 interface SessionState {

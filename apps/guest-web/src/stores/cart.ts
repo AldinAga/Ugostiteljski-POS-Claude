@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { apiClient } from '@/api/client';
 import { useSessionStore } from '@/stores/session';
+import { newIdempotencyKey } from '@/utils/idempotency';
 import type { Product } from '@/stores/catalog';
 
 export interface GuestCartItem {
@@ -83,9 +84,13 @@ export const useCartStore = create<CartState>((set, get) => ({
   // device to write to and no offline case to cover (see api/client.ts). A failure partway
   // through (e.g. the order was created but one item failed to add) is surfaced as an error
   // with the cart left intact, not silently retried or dropped -- the guest can just tap
-  // "Pošalji" again, and a fresh order is created rather than resuming a half-built one, which
-  // is the honest behaviour here: there is no idempotency key threading the three calls
-  // together the way a single local transaction would.
+  // "Pošalji" again, and a fresh order is created rather than resuming a half-built one.
+  //
+  // create and send-to-kitchen are both @Idempotent() on cloud-api (order.controller.ts) and
+  // 400 without an Idempotency-Key header -- confirmed live against the real endpoint, not
+  // assumed. add-item carries no such decorator, so it gets none; sending one on a route that
+  // doesn't expect it would be harmless, but matching the server's actual contract exactly
+  // (not "every write gets a key, just in case") is the point.
   submitOrder: async () => {
     const { items } = get();
     const session = useSessionStore.getState().session;
@@ -93,11 +98,16 @@ export const useCartStore = create<CartState>((set, get) => ({
 
     set({ isSubmitting: true, error: null });
     try {
-      const order = await apiClient.post<OrderCreateResponse>('/orders', {
-        locationId: session.locationId,
-        tableId: session.tableId,
-        type: 'dine_in',
-      });
+      const order = await apiClient.post<OrderCreateResponse>(
+        '/orders',
+        {
+          locationId: session.locationId,
+          tableId: session.tableId,
+          type: 'dine_in',
+          employeeId: session.employeeId,
+        },
+        { headers: { 'Idempotency-Key': newIdempotencyKey() } }
+      );
 
       for (const item of items) {
         await apiClient.post(`/orders/${order.id}/items`, {
@@ -105,10 +115,15 @@ export const useCartStore = create<CartState>((set, get) => ({
           productName: item.productName,
           quantity: item.quantity,
           unitPriceMinor: item.unitPriceMinor,
+          employeeId: session.employeeId,
         });
       }
 
-      await apiClient.post(`/orders/${order.id}/send-to-kitchen`, {});
+      await apiClient.post(
+        `/orders/${order.id}/send-to-kitchen`,
+        { employeeId: session.employeeId },
+        { headers: { 'Idempotency-Key': newIdempotencyKey() } }
+      );
 
       set({ items: [], isSubmitting: false, lastOrderId: order.id });
     } catch (err) {
