@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { NumericKeypad, TouchButton } from '@/components';
+import { Logo, NumericKeypad, TouchButton } from '@/components';
 import { gatewayClient } from '@/api/gatewayClient';
 import { config } from '@/utils/config';
 import { extractErrorMessage } from '@/utils/errors';
@@ -241,7 +241,10 @@ export function PaymentPage() {
   return (
     <div className="payment-page">
       <header className="pos-header">
-        <h1>Naplata</h1>
+        <div className="pos-header-brand">
+          <Logo wordmark={false} />
+          <h1>Naplata</h1>
+        </div>
         <TouchButton
           variant="secondary"
           size="sm"
@@ -258,7 +261,7 @@ export function PaymentPage() {
         </div>
       )}
 
-      <div className="payment-summary">
+      <div className="payment-card">
         <div className="payment-row">
           <span>Za naplatu</span>
           <span>{formatMinor(totalMinor, currency)}</span>
@@ -320,7 +323,7 @@ export function PaymentPage() {
           )}
         </div>
       ) : (
-        <>
+        <div className="payment-actions">
           <NumericKeypad
             disabled={isSubmitting}
             onDigit={(digit) =>
@@ -336,11 +339,10 @@ export function PaymentPage() {
             fullWidth
             disabled={!canPay}
             onClick={handlePay}
-            className="payment-submit"
           >
             {isSubmitting ? 'Obrada plaćanja…' : 'Naplati gotovinom'}
           </TouchButton>
-        </>
+        </div>
       )}
     </div>
   );
