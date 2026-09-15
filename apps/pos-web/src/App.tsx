@@ -1,9 +1,9 @@
 import { useEffect } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { ErrorBoundary, OrderReadyToast } from '@/components';
-import { useAuthStore, usePairingStore } from '@/stores';
+import { useAuthStore, useCartStore, usePairingStore } from '@/stores';
 import { useOrderReadyNotifications } from '@/hooks';
-import { LoginPage, OrdersPage, PairingPage, PaymentPage } from '@/routes';
+import { LoginPage, OrdersPage, PairingPage, PaymentPage, TablesPage } from '@/routes';
 
 /**
  * Blocks the whole app until the terminal holds a Site Gateway device credential.
@@ -40,6 +40,22 @@ function AuthGuard({ children }: { children: React.ReactNode }) {
   return <>{children}</>;
 }
 
+/**
+ * Guards the ordering/payment screens against being reached without a table selected first
+ * — a direct URL, a stale bookmark, or a browser-back after the cart's reset() already
+ * cleared `tableId`. Sits inside AuthGuard: whether a table is picked is shift state, not
+ * credential state.
+ */
+function TableGuard({ children }: { children: React.ReactNode }) {
+  const tableId = useCartStore((state) => state.tableId);
+
+  if (!tableId) {
+    return <Navigate to="/tables" replace />;
+  }
+
+  return <>{children}</>;
+}
+
 export function App() {
   const checkAuth = useAuthStore((state) => state.checkAuth);
 
@@ -71,7 +87,17 @@ export function App() {
             element={
               <PairingGuard>
                 <AuthGuard>
-                  <Navigate to="/orders" replace />
+                  <Navigate to="/tables" replace />
+                </AuthGuard>
+              </PairingGuard>
+            }
+          />
+          <Route
+            path="/tables"
+            element={
+              <PairingGuard>
+                <AuthGuard>
+                  <TablesPage />
                 </AuthGuard>
               </PairingGuard>
             }
@@ -81,7 +107,9 @@ export function App() {
             element={
               <PairingGuard>
                 <AuthGuard>
-                  <OrdersPage />
+                  <TableGuard>
+                    <OrdersPage />
+                  </TableGuard>
                 </AuthGuard>
               </PairingGuard>
             }
@@ -91,7 +119,9 @@ export function App() {
             element={
               <PairingGuard>
                 <AuthGuard>
-                  <PaymentPage />
+                  <TableGuard>
+                    <PaymentPage />
+                  </TableGuard>
                 </AuthGuard>
               </PairingGuard>
             }

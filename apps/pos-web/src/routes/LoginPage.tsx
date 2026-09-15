@@ -49,7 +49,7 @@ export function LoginPage() {
     if (!code || !pin || isLoading) return;
     try {
       await loginWithPin(code, pin);
-      navigate('/orders', { replace: true });
+      navigate('/tables', { replace: true });
     } catch {
       // Error is already surfaced via the store's `error` field.
     }

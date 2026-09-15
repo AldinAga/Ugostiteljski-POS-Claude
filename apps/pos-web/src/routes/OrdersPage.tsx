@@ -17,6 +17,7 @@ export function OrdersPage() {
     fetchCatalog,
   } = useCatalogStore();
   const {
+    tableLabel,
     items,
     totalMinor,
     currency,
@@ -69,14 +70,32 @@ export function OrdersPage() {
     navigate('/payment');
   }
 
+  function handleChangeTable() {
+    // The order itself isn't deleted by reset() -- it stays on the server under the
+    // table it was opened for. This only abandons the CLIENT's reference to it, so a
+    // cashier who already added items needs an explicit confirmation before that happens
+    // by accident.
+    if (items.length > 0 && !window.confirm('Napustiti ovu narudžbu i izabrati drugi sto?')) {
+      return;
+    }
+    useCartStore.getState().reset();
+    navigate('/tables');
+  }
+
   return (
     <div className="pos-screen">
       <header className="pos-header">
-        <h1>Narudžba</h1>
+        <h1>
+          Narudžba
+          {tableLabel && <span className="pos-header-table">{tableLabel}</span>}
+        </h1>
         <div className="pos-header-actions">
           <span className="pos-employee">
             {user?.employeeCode || [user?.firstName, user?.lastName].filter(Boolean).join(' ')}
           </span>
+          <TouchButton variant="secondary" size="sm" onClick={handleChangeTable}>
+            Promeni sto
+          </TouchButton>
           <TouchButton variant="secondary" size="sm" onClick={() => void logout()}>
             Odjava
           </TouchButton>

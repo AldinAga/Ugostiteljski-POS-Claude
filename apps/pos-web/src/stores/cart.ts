@@ -41,6 +41,8 @@ type OrderStatus = 'idle' | 'open' | 'sent';
 
 interface CartState {
   locationId: string | null;
+  tableId: string | null;
+  tableLabel: string | null;
   orderId: string | null;
   revision: number | null;
   status: OrderStatus;
@@ -55,6 +57,7 @@ interface CartState {
   error: string | null;
 
   resolveLocationId: () => Promise<string>;
+  selectTable: (tableId: string, tableLabel: string) => void;
   ensureOrder: (employeeId: string) => Promise<{ orderId: string; revision: number }>;
   addProduct: (product: Product, quantity: number, employeeId: string) => Promise<void>;
   removeItem: (itemId: string, employeeId: string) => Promise<void>;
@@ -121,6 +124,8 @@ export const useCartStore = create<CartState>((set, get) => {
 
   return {
     locationId: null,
+    tableId: null,
+    tableLabel: null,
     orderId: null,
     revision: null,
     status: 'idle',
@@ -162,6 +167,16 @@ export const useCartStore = create<CartState>((set, get) => {
       }
     },
 
+    // Table-select screen (TablesPage) calls this once a table is tapped, before ever
+    // touching /orders. Routes through reset() so a cashier switching tables mid-shift
+    // (table 5's cart still on screen, taps table 8) gets a clean cart for the new table
+    // instead of table 5's items bleeding into table 8's order — see reset()'s own comment
+    // for why a generation bump, not just clearing fields, is required for that to be safe.
+    selectTable: (tableId: string, tableLabel: string) => {
+      get().reset();
+      set({ tableId, tableLabel });
+    },
+
     ensureOrder: async (employeeId: string) => {
       const generation = cartGeneration;
       const existing = get().orderId;
@@ -201,6 +216,7 @@ export const useCartStore = create<CartState>((set, get) => {
             id: newIdempotencyKey(),
             tenantId,
             locationId,
+            tableId: get().tableId ?? undefined,
             employeeId,
             type: 'dine_in',
             currency: 'RSD',
@@ -362,6 +378,8 @@ export const useCartStore = create<CartState>((set, get) => {
       cartGeneration += 1;
       inFlightOrderCreation = null;
       set({
+        tableId: null,
+        tableLabel: null,
         orderId: null,
         revision: null,
         status: 'idle',

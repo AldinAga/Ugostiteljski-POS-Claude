@@ -92,7 +92,10 @@ export function PaymentPage() {
   function handleContinue() {
     if (autoContinueTimer.current) clearTimeout(autoContinueTimer.current);
     reset();
-    navigate('/orders', { replace: true });
+    // reset() clears tableId (the table's order is closed and paid) -- back to table
+    // selection for the next party, not to an /orders screen TableGuard would immediately
+    // bounce out of.
+    navigate('/tables', { replace: true });
   }
 
   /**

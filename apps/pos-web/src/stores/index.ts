@@ -4,3 +4,5 @@ export type { Category, Product } from './catalog';
 export { useCartStore } from './cart';
 export type { CartItem } from './cart';
 export { usePairingStore } from './pairing';
+export { useTablesStore } from './tables';
+export type { Area, VenueTable, TableStatus } from './tables';
