@@ -56,6 +56,10 @@ import type {
   UpdateTenantDto,
   SetTenantModuleLocalDisableDto,
   TenantModuleSetting,
+  Area,
+  VenueTable,
+  CreateTableDto,
+  UpdateTableDto,
 } from '@/types';
 
 // Base generic hooks
@@ -665,6 +669,70 @@ export function useDeactivateLocation() {
 export function useLegalEntities(tenantId: string, options?: { enabled?: boolean }) {
   return useApiQuery<LegalEntity[]>(['legal-entities', tenantId], '/legal-entities', {
     enabled: (options?.enabled ?? true) && Boolean(tenantId),
+  });
+}
+
+// ============================================
+// Areas & Tables (floor plan)
+// ============================================
+
+// GET /areas?locationId=... carries no @RequirePermission — read-only for any
+// authenticated employee, same as GET /locations.
+export function useAreas(locationId: string, options?: { enabled?: boolean }) {
+  return useApiQuery<Area[]>(
+    ['areas', locationId],
+    `/areas?locationId=${encodeURIComponent(locationId)}`,
+    { enabled: (options?.enabled ?? true) && Boolean(locationId) }
+  );
+}
+
+// GET /tables?areaId=... — activeOnly defaults to false here (unlike
+// pos-web's own table picker) because the editor needs to show and let a
+// manager re-enable a deactivated table, not just the ones a cashier can
+// currently seat a party at.
+export function useTables(
+  areaId: string,
+  params?: { activeOnly?: boolean },
+  options?: { enabled?: boolean }
+) {
+  const qs = new URLSearchParams({ areaId });
+  if (params?.activeOnly) qs.set('activeOnly', 'true');
+
+  return useApiQuery<VenueTable[]>(['tables', areaId, params?.activeOnly ? 'active' : 'all'], `/tables?${qs}`, {
+    enabled: (options?.enabled ?? true) && Boolean(areaId),
+  });
+}
+
+function invalidateTables(queryClient: ReturnType<typeof useQueryClient>, areaId?: string) {
+  queryClient.invalidateQueries({ queryKey: areaId ? ['tables', areaId] : ['tables'] });
+}
+
+// POST /tables — @RequirePermission('settings.manage')
+export function useCreateTable() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (data: CreateTableDto) => apiClient.post<VenueTable>('/tables', data),
+    onSuccess: (table) => invalidateTables(queryClient, table.areaId),
+  });
+}
+
+// PUT /tables/:id — @RequirePermission('settings.manage'). Used both for the
+// name/capacity edit form and for a drag-to-reposition drop (position only).
+export function useUpdateTable() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, data }: { id: string; data: UpdateTableDto }) =>
+      apiClient.put<VenueTable>(`/tables/${id}`, data),
+    onSuccess: (table) => invalidateTables(queryClient, table.areaId),
+  });
+}
+
+// DELETE /tables/:id — deactivates (isActive = false), does not hard-delete.
+export function useDeactivateTable() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id }: { id: string; areaId: string }) => apiClient.delete<void>(`/tables/${id}`),
+    onSuccess: (_data, variables) => invalidateTables(queryClient, variables.areaId),
   });
 }
 

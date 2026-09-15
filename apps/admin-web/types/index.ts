@@ -782,3 +782,57 @@ export interface AnalyticsKdsStationOption {
   id: string;
   name: string;
 }
+
+// ============================================
+// Tables & floor plan (schema.areas / schema.tables)
+// ============================================
+
+// Mirrors `schema.areas` as returned by GET /areas?locationId=...
+export interface Area {
+  id: string;
+  locationId: string;
+  name: string;
+  code: string;
+  displayOrder: number;
+  isActive: boolean;
+}
+
+export type TableStatus =
+  | 'available'
+  | 'occupied'
+  | 'reserved'
+  | 'cleaning'
+  | 'maintenance'
+  | 'closed';
+
+// Mirrors `schema.tables` as returned by GET /tables?areaId=...
+export interface VenueTable {
+  id: string;
+  areaId: string;
+  number: number;
+  name: string | null;
+  capacity: number;
+  status: TableStatus;
+  // Free-form canvas coordinates (design units, not pixels or percentages —
+  // pos-web's FloorPlan.tsx normalises them into a percentage box per area).
+  position: { x?: number; y?: number };
+  isActive: boolean;
+}
+
+// POST /tables (CreateTableDto) — `settings.manage`.
+export interface CreateTableDto {
+  areaId: string;
+  number: number;
+  name?: string;
+  capacity?: number;
+  status?: TableStatus;
+  position?: { x: number; y: number };
+}
+
+// PUT /tables/:id (UpdateTableDto) — `settings.manage`.
+export interface UpdateTableDto {
+  number?: number;
+  name?: string;
+  capacity?: number;
+  position?: { x: number; y: number };
+}
