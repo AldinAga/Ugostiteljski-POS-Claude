@@ -1,0 +1,63 @@
+import { create } from 'zustand';
+import { apiClient } from '@/api/client';
+
+export interface Category {
+  id: string;
+  name: string;
+  displayOrder: number;
+  color?: string | null;
+  icon?: string | null;
+  isActive: boolean;
+}
+
+export interface Product {
+  id: string;
+  categoryId: string | null;
+  name: string;
+  basePriceMinor: number;
+  currency: string;
+  isActive: boolean;
+  displayOrder: number;
+  imageUrl?: string | null;
+}
+
+interface ProductsPage {
+  data: Product[];
+  meta: { page: number; limit: number; total: number };
+}
+
+interface CatalogState {
+  categories: Category[];
+  products: Product[];
+  isLoading: boolean;
+  error: string | null;
+  loaded: boolean;
+  fetchCatalog: () => Promise<void>;
+}
+
+export const useCatalogStore = create<CatalogState>((set, get) => ({
+  categories: [],
+  products: [],
+  isLoading: false,
+  error: null,
+  loaded: false,
+
+  fetchCatalog: async () => {
+    if (get().isLoading) return;
+    set({ isLoading: true, error: null });
+    try {
+      const [categories, productsPage] = await Promise.all([
+        apiClient.get<Category[]>('/catalog/categories', { params: { activeOnly: 'true' } }),
+        apiClient.get<ProductsPage>('/catalog/products', {
+          params: { activeOnly: 'true', limit: 500 },
+        }),
+      ]);
+      set({ categories, products: productsPage.data, isLoading: false, loaded: true });
+    } catch (err) {
+      set({
+        isLoading: false,
+        error: err instanceof Error ? err.message : 'Neuspešno učitavanje menija.',
+      });
+    }
+  },
+}));

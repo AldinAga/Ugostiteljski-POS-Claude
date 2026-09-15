@@ -12,6 +12,7 @@ import { AuditModule } from './modules/audit/audit.module';
 import { SubscriptionModule } from './modules/subscription/subscription.module';
 import { CatalogModule } from './modules/catalog/catalog.module';
 import { OrdersModule } from './modules/orders/orders.module';
+import { GuestModule } from './modules/guest/guest.module';
 import { PaymentsModule } from './modules/payments/payments.module';
 import { KdsModule } from './modules/kds/kds.module';
 import { ShiftsModule } from './modules/shifts/shifts.module';
@@ -77,6 +78,7 @@ import { CsrfInterceptor, ProxyIdentityGuard, SessionAuthModule } from './common
     SubscriptionModule,
     CatalogModule,
     OrdersModule,
+    GuestModule,
     PaymentsModule,
     KdsModule,
     ShiftsModule,

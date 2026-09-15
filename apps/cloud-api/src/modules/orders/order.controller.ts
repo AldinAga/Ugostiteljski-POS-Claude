@@ -37,12 +37,21 @@ export class OrderController {
   }
 
   @Get()
+  @RequirePermission('orders.read')
   @ApiOperation({ summary: 'Listaj narudžbe za lokaciju' })
   @ApiResponse({ status: 200, description: 'Lista narudžbi' })
   async list(@Query() query: ListOrdersDto, @Req() request: any) {
     return this.orderService.list({ ...query, tenantId: request.tenantId });
   }
 
+  // Deliberately NOT @RequirePermission('orders.read') here: a QR-guest session
+  // (orders.create/add_item/send only, see seed.ts's 'qr_guest' role) must still
+  // be able to fetch the ONE order it just created to render its own confirmation
+  // screen. list() above stays gated -- that's the endpoint that would otherwise
+  // let a guest enumerate every order at the location, not this single-id fetch.
+  // findById() already scopes to request.tenantId, so a guest still cannot reach
+  // another tenant's order; reaching another table's order at the SAME tenant by
+  // guessing its UUID is the accepted residual risk noted in guest.service.ts.
   @Get(':id')
   @ApiOperation({ summary: 'Detalj narudžbe sa stavkama' })
   @ApiResponse({ status: 200, description: 'Detalj narudžbe' })

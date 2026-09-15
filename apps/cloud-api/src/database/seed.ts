@@ -149,6 +149,7 @@ const PERMISSION_DEFAULTS: Array<{ key: string; module: string; description: str
     description: 'Manage catalog (tax profiles, categories, products, modifiers, price lists)',
   },
   { key: 'orders.create', module: 'orders', description: 'Create orders' },
+  { key: 'orders.read', module: 'orders', description: 'List orders and view order detail' },
   { key: 'orders.add_item', module: 'orders', description: 'Add items to an order' },
   {
     key: 'orders.send',
@@ -1086,6 +1087,7 @@ async function seedRbacAndSubscription(tx: Tx, tenantId: string, locationId: str
       isSystem: false,
       perms: [
         'orders.create',
+        'orders.read',
         'orders.add_item',
         'orders.send',
         'orders.cancel_sent_item',
@@ -1106,12 +1108,25 @@ async function seedRbacAndSubscription(tx: Tx, tenantId: string, locationId: str
       isSystem: false,
       perms: [
         'orders.create',
+        'orders.read',
         'orders.add_item',
         'orders.send',
         'work_shifts.clock',
         'roster.view',
       ],
       desc: 'Konobar — prijem narudžbina',
+    },
+    {
+      // Assigned only to the per-tenant "QR Gost" pseudo-employee GuestService
+      // mints (get-or-create, not seeded here so it also exists for tenants
+      // created after this file last ran) -- see guest.service.ts. Deliberately
+      // excludes orders.read: a guest session must be able to place ITS OWN
+      // order without being able to list every order at the location.
+      key: 'qr_guest',
+      name: 'QR Gost',
+      isSystem: false,
+      perms: ['orders.create', 'orders.add_item', 'orders.send'],
+      desc: 'Samostalno naručivanje putem QR koda — bez pristupa tuđim narudžbama',
     },
   ];
   for (const r of roleSpecs) {

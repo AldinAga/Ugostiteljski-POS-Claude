@@ -12,6 +12,7 @@ import { TableService } from './table.service';
 import { TableController } from './table.controller';
 import { TenantModuleService } from './tenant-module.service';
 import { TenantModuleController } from './tenant-module.controller';
+import { GuestQrTokenService } from '../../common/guest-qr-token.service';
 
 @Module({
   providers: [
@@ -21,6 +22,7 @@ import { TenantModuleController } from './tenant-module.controller';
     AreaService,
     TableService,
     TenantModuleService,
+    GuestQrTokenService,
   ],
   controllers: [
     TenantController,

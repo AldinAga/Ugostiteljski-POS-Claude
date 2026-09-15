@@ -35,8 +35,16 @@ export class AuthTokenService {
     @Optional() private readonly wsTicketStore?: WsTicketStore
   ) {}
 
-  issueAccessToken(employeeId: string, tenantId: string): { token: string; expiresIn: number } {
-    const expiresIn = Number(process.env.JWT_ACCESS_TTL_SECONDS ?? DEFAULT_ACCESS_TTL_SECONDS);
+  issueAccessToken(
+    employeeId: string,
+    tenantId: string,
+    ttlSecondsOverride?: number
+  ): { token: string; expiresIn: number } {
+    // Override exists for QR-guest sessions (guest.service.ts), whose realistic lifetime is
+    // "one dining visit," not the short staff-shift TTL JWT_ACCESS_TTL_SECONDS is tuned for --
+    // every other caller is unaffected since the param is optional and env behaviour unchanged.
+    const expiresIn =
+      ttlSecondsOverride ?? Number(process.env.JWT_ACCESS_TTL_SECONDS ?? DEFAULT_ACCESS_TTL_SECONDS);
     const token = this.jwtService.sign(
       {
         employeeId,

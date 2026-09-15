@@ -37,11 +37,17 @@ export function OrdersPage() {
   const [selectedCategoryId, setSelectedCategoryId] = useState<string | null>(null);
   const [pendingProduct, setPendingProduct] = useState<Product | null>(null);
 
+  // Deliberately NOT gated on `!loaded && !catalogLoading` in the dependency array: `loaded`
+  // stays false forever on a failed fetch, and catalogLoading flips back to false once that
+  // failed request settles -- re-evaluating "should I fetch?" on every state change this call
+  // itself produces retries in a tight loop with no backoff until the server rate-limits it
+  // (confirmed against guest-web's identical copy of this effect: hundreds of requests in a
+  // couple seconds against an unreachable backend). fetchCatalog() already no-ops via its own
+  // isLoading guard if called while in flight, so calling it once here, on mount only, is both
+  // sufficient and safe -- the "Pokušaj ponovo" banner button covers a deliberate retry.
   useEffect(() => {
-    if (!loaded && !catalogLoading) {
-      void fetchCatalog();
-    }
-  }, [loaded, catalogLoading, fetchCatalog]);
+    void fetchCatalog();
+  }, [fetchCatalog]);
 
   useEffect(() => {
     if (!selectedCategoryId && categories.length > 0) {

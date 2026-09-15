@@ -17,12 +17,16 @@ import { ApiTags, ApiOperation, ApiResponse } from '@nestjs/swagger';
 import { CreateTableDto, UpdateTableDto, UpdateTableStatusDto } from './tenant.dto';
 import { RequirePermission } from '../../common/guards/permissions.decorator';
 import { RequireModule } from '../../common/guards/module.decorator';
+import { GuestQrTokenService } from '../../common/guest-qr-token.service';
 
 @ApiTags('tables')
 @Controller('tables')
 @RequireModule('tenancy')
 export class TableController {
-  constructor(private readonly tableService: TableService) {}
+  constructor(
+    private readonly tableService: TableService,
+    private readonly guestQrToken: GuestQrTokenService
+  ) {}
 
   @Post()
   @RequirePermission('settings.manage')
@@ -53,6 +57,18 @@ export class TableController {
   @ApiResponse({ status: 404, description: 'Table not found' })
   async findById(@Param('id') id: string, @Req() request: any) {
     return this.tableService.findById(id, request.tenantId);
+  }
+
+  // Confirms the table belongs to the caller's own tenant before signing anything for it --
+  // the token itself only ever encodes the id (see GuestQrTokenService), but a staff member
+  // must not be able to print a working QR code for a table that isn't theirs.
+  @Get(':id/qr-token')
+  @ApiOperation({ summary: 'Get the signed QR token for printing this table\'s guest-order code' })
+  @ApiResponse({ status: 200, description: 'Signed token for POST /guest/session' })
+  @ApiResponse({ status: 404, description: 'Table not found' })
+  async getQrToken(@Param('id') id: string, @Req() request: any) {
+    await this.tableService.findById(id, request.tenantId);
+    return { token: this.guestQrToken.signTableToken(id) };
   }
 
   @Put(':id/status')

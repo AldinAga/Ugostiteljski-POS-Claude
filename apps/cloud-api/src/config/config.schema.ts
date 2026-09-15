@@ -78,6 +78,15 @@ export const configSchema = z.object({
     secret: z.string().min(1),
   }),
 
+  // Signs the table token embedded in a printed QR code (GET /tables/:id/qr-token) and verifies
+  // it on redemption (POST /guest/session) -- see guest.service.ts. Deliberately its own secret,
+  // not csrf.secret: the two protect different things (CSRF defends an authenticated session's
+  // cookie; this proves "this request really came from scanning THIS table's QR code"), and
+  // rotating one must not silently invalidate the other.
+  guestQr: z.object({
+    secret: z.string().min(1),
+  }),
+
   auth: z.object({
     omitTokenFromLoginBodyEnabled: z.boolean().default(false),
   }),
@@ -187,6 +196,7 @@ export interface EnvConfig {
   JWT_SECRET?: string;
   JWT_ACCESS_TTL_SECONDS?: string;
   CSRF_SECRET?: string;
+  GUEST_QR_SECRET?: string;
   AUTH_OMIT_TOKEN_FROM_LOGIN_BODY_ENABLED?: string;
   PROXY_IDENTITY_ENFORCEMENT_ENABLED?: string;
   PROXY_IDENTITY_POS_WEB?: string;
@@ -253,6 +263,13 @@ export function parseConfig(env: EnvConfig): AppConfig {
     csrf: {
       secret:
         env.CSRF_SECRET || env.JWT_SECRET || 'dev-only-insecure-csrf-secret-change-in-production',
+    },
+
+    guestQr: {
+      secret:
+        env.GUEST_QR_SECRET ||
+        env.JWT_SECRET ||
+        'dev-only-insecure-guest-qr-secret-change-in-production',
     },
 
     auth: {
