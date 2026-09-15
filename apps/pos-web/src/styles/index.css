@@ -473,6 +473,13 @@ body {
   color: var(--color-text-primary);
 }
 
+.banner--info {
+  background-color: rgba(33, 150, 243, 0.12);
+  border: 1px solid var(--color-accent);
+  color: var(--color-text-primary);
+  justify-content: flex-start;
+}
+
 .banner--warning {
   background-color: rgba(255, 152, 0, 0.15);
   border: 1px solid var(--color-warning, #ff9800);
@@ -1591,6 +1598,82 @@ body {
 
   .pos-cart {
     padding: var(--spacing-md);
+  }
+}
+
+/* Table QR code modal */
+.qr-modal {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+}
+
+.qr-print-area {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--spacing-sm);
+}
+
+.qr-modal-image {
+  width: 240px;
+  height: 240px;
+  background-color: #ffffff;
+  border-radius: var(--radius-md);
+  padding: var(--spacing-md);
+}
+
+.qr-modal-table-label {
+  font-size: var(--font-size-xl);
+  font-weight: 700;
+}
+
+.qr-modal-hint {
+  color: var(--color-text-secondary);
+}
+
+.qr-modal-url {
+  font-size: var(--font-size-sm);
+  color: var(--color-text-secondary);
+  word-break: break-all;
+  margin-top: var(--spacing-sm);
+}
+
+/*
+ * Printing hands the guest a table tent card, not a screenshot of the app: everything except
+ * the code itself, the table's label and the scan hint is stripped, so the printed page is not
+ * fighting the overlay's own backdrop, buttons or dark theme.
+ */
+@media print {
+  body * {
+    visibility: hidden;
+  }
+
+  .qr-print-area,
+  .qr-print-area * {
+    visibility: visible;
+  }
+
+  .modal-overlay {
+    position: static;
+    background: none;
+    backdrop-filter: none;
+  }
+
+  .modal-card {
+    box-shadow: none;
+    animation: none;
+  }
+
+  .qr-print-area {
+    position: fixed;
+    inset: 0;
+    justify-content: center;
+  }
+
+  .qr-modal-screen-only {
+    display: none;
   }
 }
 

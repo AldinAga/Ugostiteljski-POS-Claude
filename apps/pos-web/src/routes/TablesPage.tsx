@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { FloorPlan, Logo, TouchButton } from '@/components';
+import { FloorPlan, Logo, TableQrModal, TouchButton } from '@/components';
 import { useAuthStore, useCartStore, useTablesStore } from '@/stores';
 import type { VenueTable } from '@/stores';
 
@@ -12,6 +12,12 @@ export function TablesPage() {
   const { areas, tables, isLoading, error, loaded, fetchTables } = useTablesStore();
 
   const [selectedAreaId, setSelectedAreaId] = useState<string | null>(null);
+  // QR mode repurposes the same floor plan for a different action: tapping a table opens its
+  // printable guest-ordering code instead of seating a party there. A separate mode (rather
+  // than always showing both actions per table) keeps the plan's tiles as uncluttered as the
+  // seating view they already are.
+  const [qrMode, setQrMode] = useState(false);
+  const [qrTable, setQrTable] = useState<VenueTable | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -49,10 +55,18 @@ export function TablesPage() {
   }
 
   function handleSelect(table: VenueTable) {
+    if (qrMode) {
+      setQrTable(table);
+      return;
+    }
     if (table.status !== 'available') return;
     const label = table.name?.trim() || `Sto ${table.number}`;
     selectTable(table.id, label);
     navigate('/orders');
+  }
+
+  function tableLabel(table: VenueTable) {
+    return table.name?.trim() || `Sto ${table.number}`;
   }
 
   return (
@@ -66,11 +80,24 @@ export function TablesPage() {
           <span className="pos-employee">
             {user?.employeeCode || [user?.firstName, user?.lastName].filter(Boolean).join(' ')}
           </span>
+          <TouchButton
+            variant={qrMode ? 'primary' : 'secondary'}
+            size="sm"
+            onClick={() => setQrMode((prev) => !prev)}
+          >
+            QR kodovi
+          </TouchButton>
           <TouchButton variant="secondary" size="sm" onClick={() => void logout()}>
             Odjava
           </TouchButton>
         </div>
       </header>
+
+      {qrMode && (
+        <div className="banner banner--info" role="status">
+          Dodirnite sto da prikažete i odštampate njegov QR kod za samostalno naručivanje.
+        </div>
+      )}
 
       {error && (
         <div className="banner banner--error" role="alert">
@@ -103,8 +130,20 @@ export function TablesPage() {
           <p className="pos-empty">Nema stolova u ovoj prostoriji.</p>
         )}
 
-        <FloorPlan tables={visibleTables} onSelect={handleSelect} />
+        <FloorPlan
+          tables={visibleTables}
+          onSelect={handleSelect}
+          isSelectable={qrMode ? () => true : undefined}
+        />
       </div>
+
+      {qrTable && (
+        <TableQrModal
+          tableId={qrTable.id}
+          tableLabel={tableLabel(qrTable)}
+          onClose={() => setQrTable(null)}
+        />
+      )}
     </div>
   );
 }

@@ -19,6 +19,12 @@ export const config = {
     // selection UI exists yet. See VITE_DEFAULT_TENANT_ID in .env.example.
     defaultTenantId: import.meta.env.VITE_DEFAULT_TENANT_ID || '',
   },
+  guest: {
+    // Where a table's printed QR code points a guest's phone (apps/guest-web,
+    // see /t/:token in its App.tsx). Not proxied through nginx like the API --
+    // it's a separate origin the guest's own device loads directly.
+    baseUrl: import.meta.env.VITE_GUEST_WEB_URL || 'http://localhost:3005',
+  },
   fiscal: {
     // Placeholder tax label applied to every item on fiscal invoices until
     // real per-product tax categories exist in the catalog (assigning real

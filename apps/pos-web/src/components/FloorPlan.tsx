@@ -18,6 +18,10 @@ function shapeForCapacity(capacity: number): 'round' | 'square' {
 interface FloorPlanProps {
   tables: VenueTable[];
   onSelect: (table: VenueTable) => void;
+  // Overrides which tables are tappable. Defaults to "available only" (seating a party).
+  // QR-code mode passes () => true: a table's printed code is worth reprinting regardless
+  // of whether it's currently occupied, reserved, or being cleaned.
+  isSelectable?: (table: VenueTable) => boolean;
 }
 
 /**
@@ -30,7 +34,9 @@ interface FloorPlanProps {
  * to use, and are expressed as percentages -- so the plan is responsive with zero JS
  * measurement: it just scales with its container's width via `aspect-ratio`.
  */
-export function FloorPlan({ tables, onSelect }: FloorPlanProps) {
+const defaultIsSelectable = (table: VenueTable) => table.status === 'available';
+
+export function FloorPlan({ tables, onSelect, isSelectable = defaultIsSelectable }: FloorPlanProps) {
   if (tables.length === 0) return null;
 
   const xs = tables.map((t) => t.position?.x ?? 0);
@@ -55,6 +61,7 @@ export function FloorPlan({ tables, onSelect }: FloorPlanProps) {
         const py = spanY === 0 ? 50 : PAD + ((y - minY) / spanY) * USABLE;
         const shape = shapeForCapacity(table.capacity);
         const label = table.name?.trim() || `Sto ${table.number}`;
+        const selectable = isSelectable(table);
 
         return (
           <div
@@ -65,7 +72,7 @@ export function FloorPlan({ tables, onSelect }: FloorPlanProps) {
             <button
               type="button"
               className={`floor-table floor-table--${shape} floor-table--${table.status}`}
-              disabled={table.status !== 'available'}
+              disabled={!selectable}
               onClick={() => onSelect(table)}
               aria-label={`${label}, ${table.capacity} mesta, ${STATUS_LABELS[table.status]}`}
             >
