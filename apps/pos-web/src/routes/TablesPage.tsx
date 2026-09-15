@@ -74,7 +74,7 @@ export function TablesPage() {
       <header className="pos-header">
         <div className="pos-header-brand">
           <Logo wordmark={false} />
-          <h1>Izbor stola</h1>
+          <h1 className="gradient-heading">Izbor stola</h1>
         </div>
         <div className="pos-header-actions">
           <span className="pos-employee">

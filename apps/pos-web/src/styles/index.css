@@ -632,6 +632,21 @@ body {
   font-size: var(--font-size-xl);
 }
 
+/*
+ * Gradient heading -- same treatment as admin-web's page titles (bg-clip-text over a
+ * two-stop gradient) so the two apps read as one product instead of two different
+ * default-Tailwind-vs-default-system-font looks. Falls back to a solid colour on
+ * browsers without background-clip: text support (very old WebKit/Firefox) rather
+ * than rendering invisible text.
+ */
+.gradient-heading {
+  color: var(--color-accent);
+  background: linear-gradient(90deg, var(--color-accent) 0%, var(--color-accent-fill) 100%);
+  background-clip: text;
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
 .pos-header-brand {
   display: flex;
   align-items: center;
@@ -930,17 +945,24 @@ body {
   width: 100%;
   min-height: 360px;
   aspect-ratio: 4 / 3;
-  background-color: var(--color-bg-secondary);
   border-radius: var(--radius-xl);
-  box-shadow: var(--shadow-sm);
+  border: 1px solid var(--color-border);
   /*
-   * A faint grid reads as "floor", giving the tables something to sit ON rather than
-   * floating on a blank card -- cheap (two repeating-gradients, no images) and static (no
-   * animation cost).
+   * Same "tabletop" treatment as admin-web's floor plan editor: a soft diagonal gradient
+   * card (not a flat fill) plus a dot grid instead of ruled lines -- dots read as a
+   * surface with texture, gridlines read as graph paper. Cheap (one radial-gradient tile,
+   * no images) and static (no animation cost).
    */
+  background-color: var(--color-bg-secondary);
   background-image:
-    repeating-linear-gradient(0deg, var(--color-border) 0 1px, transparent 1px 40px),
-    repeating-linear-gradient(90deg, var(--color-border) 0 1px, transparent 1px 40px);
+    linear-gradient(135deg, var(--color-bg-tertiary) 0%, var(--color-bg-secondary) 60%),
+    radial-gradient(
+      circle,
+      color-mix(in srgb, var(--color-border-strong) 45%, transparent) 1px,
+      transparent 1px
+    );
+  background-size: 100% 100%, 28px 28px;
+  box-shadow: var(--shadow-md), inset 0 1px 0 rgba(255, 255, 255, 0.02);
 }
 
 .floor-table-wrap {
@@ -978,9 +1000,22 @@ body {
   height: clamp(56px, 9vw, 92px);
   border: 3px solid var(--color-border-strong);
   border-radius: 50%;
-  background-color: var(--color-bg-primary);
+  /*
+   * Lit from the top-left, like the token sitting on the tabletop above -- matches
+   * admin-web's floor plan editor tokens, rather than a flat single-colour fill.
+   * --floor-table-tint (transparent by default, set per status below) blends into
+   * both gradient stops so a status tint and the "lit" shading combine instead of
+   * one flatly overriding the other.
+   */
+  --floor-table-tint: transparent;
+  background-image: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--floor-table-tint) 14%, var(--color-bg-tertiary)) 0%,
+    color-mix(in srgb, var(--floor-table-tint) 14%, var(--color-bg-primary)) 75%
+  );
   color: var(--color-text-primary);
   cursor: pointer;
+  box-shadow: var(--shadow-sm);
   transition: transform var(--duration-press) var(--ease-out), box-shadow var(--duration-fast) var(--ease-out);
 }
 
@@ -1038,11 +1073,11 @@ body {
 }
 .floor-table--occupied {
   border-color: var(--color-danger);
-  background-color: color-mix(in srgb, var(--color-danger) 8%, var(--color-bg-primary));
+  --floor-table-tint: var(--color-danger);
 }
 .floor-table--reserved {
   border-color: var(--color-warning);
-  background-color: color-mix(in srgb, var(--color-warning) 8%, var(--color-bg-primary));
+  --floor-table-tint: var(--color-warning);
 }
 .floor-table--cleaning,
 .floor-table--maintenance,
