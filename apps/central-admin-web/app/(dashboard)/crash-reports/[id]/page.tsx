@@ -16,7 +16,7 @@ import { formatDateTime } from '@/lib/format';
  */
 function SampleCard({ title, sample }: { title: string; sample: CrashReportSample }) {
   return (
-    <section className="bg-white dark:bg-gray-800 rounded-lg shadow p-6 space-y-4">
+    <section className="admin-card p-6 space-y-4">
       <h2 className="text-lg font-semibold text-gray-900 dark:text-white">{title}</h2>
 
       <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-3 text-sm">
@@ -92,9 +92,7 @@ export default function CrashReportDetailPage() {
         <Link href="/crash-reports" className="text-sm text-primary-600 hover:underline">
           ← Nazad na listu
         </Link>
-        <h1 className="text-2xl font-bold text-gray-900 dark:text-white mt-2">
-          Detalji crash izvještaja
-        </h1>
+        <h1 className="text-2xl font-bold admin-heading mt-2">Detalji crash izvještaja</h1>
       </div>
 
       {isLoading ? (
@@ -113,7 +111,7 @@ export default function CrashReportDetailPage() {
         />
       ) : (
         <>
-          <section className="bg-white dark:bg-gray-800 rounded-lg shadow p-6">
+          <section className="admin-card p-6">
             <dl className="grid grid-cols-2 sm:grid-cols-4 gap-x-6 gap-y-3 text-sm">
               <div>
                 <dt className="text-gray-500 dark:text-gray-400">Aplikacija</dt>

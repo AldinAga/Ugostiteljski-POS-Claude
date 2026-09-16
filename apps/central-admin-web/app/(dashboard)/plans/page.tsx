@@ -13,15 +13,12 @@ export default function PlansPage() {
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-gray-900 dark:text-white">Planovi</h1>
+          <h1 className="text-2xl font-bold admin-heading">Planovi</h1>
           <p className="text-gray-500 dark:text-gray-400">
             Upravljanje planovima i njihovim entitlement-ima
           </p>
         </div>
-        <Link
-          href="/plans/new"
-          className="px-4 py-2 bg-primary-600 text-white press rounded-lg hover:bg-primary-700 transition-colors text-sm font-medium"
-        >
+        <Link href="/plans/new" className="btn-primary press text-sm font-medium">
           Novi plan
         </Link>
       </div>
@@ -36,7 +33,7 @@ export default function PlansPage() {
             <Link
               key={p.id}
               href={`/plans/${p.id}`}
-              className="block bg-white dark:bg-gray-800 rounded-lg shadow p-6 hover:shadow-md transition-shadow"
+              className="block admin-card p-6 hover:shadow-md transition-shadow"
             >
               <div className="flex items-start justify-between mb-4">
                 <div>

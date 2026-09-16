@@ -6,10 +6,7 @@ export default function NotFound() {
       <div className="max-w-md w-full text-center p-8">
         <h1 className="text-6xl font-bold text-primary-600 mb-4">404</h1>
         <p className="text-xl text-gray-600 dark:text-gray-300 mb-6">Stranica nije pronađena</p>
-        <Link
-          href="/dashboard"
-          className="inline-block px-4 py-2 bg-primary-600 text-white press rounded-md hover:bg-primary-700 transition-colors"
-        >
+        <Link href="/dashboard" className="inline-block btn-primary press">
           Natrag na dashboard
         </Link>
       </div>

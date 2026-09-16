@@ -56,7 +56,7 @@ export default function CrashReportsPage() {
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-gray-900 dark:text-white">Crash izvještaji</h1>
+          <h1 className="text-2xl font-bold admin-heading">Crash izvještaji</h1>
           <p className="text-gray-500 dark:text-gray-400">
             Greške koje su klijentske aplikacije prijavile serveru
           </p>
@@ -105,7 +105,7 @@ export default function CrashReportsPage() {
         // an operator the fleet is healthy when in fact we never heard back from the API.
         <DataErrorState error={error} onRetry={() => refetch()} testId="crash-reports-error" />
       ) : (
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow overflow-hidden">
+        <div className="admin-card overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full">
               <thead>

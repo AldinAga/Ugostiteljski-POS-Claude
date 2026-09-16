@@ -1,5 +1,15 @@
 'use client';
 
+import type { LucideIcon } from 'lucide-react';
+import {
+  AlertTriangle,
+  Building2,
+  ClipboardList,
+  Monitor,
+  RefreshCw,
+  Search,
+  Store,
+} from 'lucide-react';
 import { useHealthSummary } from '@/hooks/useApi';
 import { DataErrorState, DataLoadingState } from '@/components/DataState';
 import { cn } from '@/lib/utils';
@@ -7,25 +17,25 @@ import { cn } from '@/lib/utils';
 function StatCard({
   title,
   value,
-  icon,
+  icon: Icon,
   color = 'primary',
   warning = false,
 }: {
   title: string;
   value: string | number;
-  icon: string;
+  icon: LucideIcon;
   color?: 'primary' | 'green' | 'amber' | 'red' | 'blue';
   warning?: boolean;
 }) {
   const colors = {
-    primary: 'bg-primary-100 text-primary-700 dark:bg-primary-900/30 dark:text-primary-300',
-    green: 'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-300',
-    amber: 'bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300',
-    red: 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-300',
-    blue: 'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300',
+    primary: 'bg-gradient-to-br from-primary-500 to-primary-700',
+    green: 'bg-gradient-to-br from-emerald-400 to-emerald-600',
+    amber: 'bg-gradient-to-br from-amber-400 to-amber-600',
+    red: 'bg-gradient-to-br from-red-400 to-red-600',
+    blue: 'bg-gradient-to-br from-blue-400 to-blue-600',
   };
   return (
-    <div className="bg-white dark:bg-gray-800 rounded-lg shadow p-6">
+    <div className="admin-card p-6">
       <div className="flex items-start justify-between">
         <div>
           <p className="text-sm text-gray-500 dark:text-gray-400 mb-1">{title}</p>
@@ -38,8 +48,13 @@ function StatCard({
             {value}
           </p>
         </div>
-        <div className={cn('w-12 h-12 rounded-lg flex items-center justify-center', colors[color])}>
-          <span className="text-xl">{icon}</span>
+        <div
+          className={cn(
+            'w-12 h-12 rounded-xl flex items-center justify-center text-white shadow-md',
+            colors[color]
+          )}
+        >
+          <Icon className="w-5 h-5" strokeWidth={2.25} />
         </div>
       </div>
     </div>
@@ -74,7 +89,7 @@ export default function HealthPage() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-bold text-gray-900 dark:text-white">Fleet Health</h1>
+        <h1 className="text-2xl font-bold admin-heading">Fleet Health</h1>
         <p className="text-gray-500 dark:text-gray-400">
           Pregled stanja cijele flote i ključnih metrika
         </p>
@@ -94,26 +109,26 @@ export default function HealthPage() {
             <StatCard
               title="Aktivni tenanti"
               value={health?.activeTenants ?? 0}
-              icon="🏢"
+              icon={Building2}
               color="blue"
             />
             <StatCard
               title="Aktivne lokacije"
               value={health?.activeLocations ?? 0}
-              icon="🏪"
+              icon={Store}
               color="green"
             />
             <StatCard
               title="Online gateways"
               value={`${health?.onlineGateways ?? 0} / ${(health?.onlineGateways ?? 0) + (health?.offlineGateways ?? 0)}`}
-              icon="🖥️"
+              icon={Monitor}
               color={(health?.offlineGateways ?? 0) > 0 ? 'amber' : 'green'}
               warning={(health?.offlineGateways ?? 0) > 0}
             />
             <StatCard
               title="Kritična upozorenja"
               value={health?.criticalFleetWarnings ?? 0}
-              icon="⚠️"
+              icon={AlertTriangle}
               color={(health?.criticalFleetWarnings ?? 0) > 0 ? 'red' : 'green'}
               warning={(health?.criticalFleetWarnings ?? 0) > 0}
             />
@@ -121,7 +136,7 @@ export default function HealthPage() {
 
           {/* Detailed breakdown */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            <div className="bg-white dark:bg-gray-800 rounded-lg shadow p-6">
+            <div className="admin-card p-6">
               <h2 className="text-lg font-semibold text-gray-900 dark:text-white mb-4">
                 Pretplate
               </h2>
@@ -140,7 +155,7 @@ export default function HealthPage() {
               />
             </div>
 
-            <div className="bg-white dark:bg-gray-800 rounded-lg shadow p-6">
+            <div className="admin-card p-6">
               <h2 className="text-lg font-semibold text-gray-900 dark:text-white mb-4">Uređaji</h2>
               <HealthRow label="POS uređaji" value={String(health?.posDevices ?? 0)} />
               <HealthRow label="KDS uređaji" value={String(health?.kdsDevices ?? 0)} />
@@ -151,13 +166,13 @@ export default function HealthPage() {
               />
             </div>
 
-            <div className="bg-white dark:bg-gray-800 rounded-lg shadow p-6">
+            <div className="admin-card p-6">
               <h2 className="text-lg font-semibold text-gray-900 dark:text-white mb-4">
                 Brzine akcije
               </h2>
               <div className="space-y-2">
                 <button className="w-full text-left px-4 py-3 bg-amber-50 dark:bg-amber-900/20 rounded-lg hover:bg-amber-100 dark:hover:bg-amber-900/30 transition-colors flex items-center gap-3">
-                  <span className="text-xl">🔄</span>
+                  <RefreshCw className="w-5 h-5 text-amber-600 dark:text-amber-400 flex-shrink-0" />
                   <div>
                     <p className="font-medium text-amber-800 dark:text-amber-200">
                       Prisilni entitlement pull
@@ -168,7 +183,7 @@ export default function HealthPage() {
                   </div>
                 </button>
                 <button className="w-full text-left px-4 py-3 bg-blue-50 dark:bg-blue-900/20 rounded-lg hover:bg-blue-100 dark:hover:bg-blue-900/30 transition-colors flex items-center gap-3">
-                  <span className="text-xl">📋</span>
+                  <ClipboardList className="w-5 h-5 text-blue-600 dark:text-blue-400 flex-shrink-0" />
                   <div>
                     <p className="font-medium text-blue-800 dark:text-blue-200">
                       Generiši health report
@@ -179,7 +194,7 @@ export default function HealthPage() {
                   </div>
                 </button>
                 <button className="w-full text-left px-4 py-3 bg-red-50 dark:bg-red-900/20 rounded-lg hover:bg-red-100 dark:hover:bg-red-900/30 transition-colors flex items-center gap-3">
-                  <span className="text-xl">🔍</span>
+                  <Search className="w-5 h-5 text-red-600 dark:text-red-400 flex-shrink-0" />
                   <div>
                     <p className="font-medium text-red-800 dark:text-red-200">
                       Provjeri stale revisions
@@ -192,7 +207,7 @@ export default function HealthPage() {
               </div>
             </div>
 
-            <div className="bg-white dark:bg-gray-800 rounded-lg shadow p-6">
+            <div className="admin-card p-6">
               <h2 className="text-lg font-semibold text-gray-900 dark:text-white mb-4">
                 Status distribucije verzija (placeholder)
               </h2>

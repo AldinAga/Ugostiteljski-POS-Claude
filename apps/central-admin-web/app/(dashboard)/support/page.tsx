@@ -62,7 +62,7 @@ export default function SupportPage() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-bold text-gray-900 dark:text-white">
+        <h1 className="text-2xl font-bold admin-heading">
           Podrška{' '}
           <span className="align-middle ml-2 inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold bg-amber-200 text-amber-900 dark:bg-amber-700 dark:text-amber-100">
             MOCK
@@ -112,7 +112,7 @@ export default function SupportPage() {
       )}
 
       {activeTab === 'tickets' && !ticketsIsError && (
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow overflow-hidden opacity-90">
+        <div className="admin-card overflow-hidden opacity-90">
           {ticketsLoading ? (
             <DataLoadingState />
           ) : (
@@ -184,7 +184,7 @@ export default function SupportPage() {
       )}
 
       {activeTab === 'notes' && !notesIsError && (
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow overflow-hidden opacity-90">
+        <div className="admin-card overflow-hidden opacity-90">
           {notesLoading ? (
             <DataLoadingState />
           ) : (

@@ -1,5 +1,6 @@
 'use client';
 
+import { Bell, Link2, Mail, type LucideIcon } from 'lucide-react';
 import { NOTIFICATIONS_BACKEND_AVAILABLE } from '@/api/client';
 import { DataErrorState, DataLoadingState, UnavailableBanner } from '@/components/DataState';
 import { useNotifications } from '@/hooks/useApi';
@@ -7,10 +8,10 @@ import { useMockApi } from '@/lib/env';
 import { formatDateTime, formatRelative } from '@/lib/format';
 import { cn } from '@/lib/utils';
 
-const CHANNEL_ICONS = {
-  EMAIL: '📧',
-  IN_APP: '🔔',
-  WEBHOOK: '🔗',
+const CHANNEL_ICONS: Record<string, LucideIcon> = {
+  EMAIL: Mail,
+  IN_APP: Bell,
+  WEBHOOK: Link2,
 };
 
 const STATUS_CLASSES: Record<string, string> = {
@@ -54,7 +55,7 @@ export default function NotificationsPage() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-bold text-gray-900 dark:text-white">
+        <h1 className="text-2xl font-bold admin-heading">
           Obavijesti{' '}
           <span className="align-middle ml-2 inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold bg-amber-200 text-amber-900 dark:bg-amber-700 dark:text-amber-100">
             MOCK
@@ -72,7 +73,7 @@ export default function NotificationsPage() {
       ) : isError ? (
         <DataErrorState error={error} onRetry={() => refetch()} testId="notifications-error" />
       ) : (
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow overflow-hidden opacity-90">
+        <div className="admin-card overflow-hidden opacity-90">
           <div className="overflow-x-auto">
             <table className="w-full">
               <thead>
@@ -96,7 +97,10 @@ export default function NotificationsPage() {
                       {n.type}
                     </td>
                     <td className="p-4 flex items-center gap-2">
-                      <span>{CHANNEL_ICONS[n.channel]}</span>
+                      {(() => {
+                        const ChannelIcon = CHANNEL_ICONS[n.channel] ?? Bell;
+                        return <ChannelIcon className="w-4 h-4 text-gray-500 dark:text-gray-400" />;
+                      })()}
                       <span className="text-sm text-gray-600 dark:text-gray-300">{n.channel}</span>
                     </td>
                     <td className="p-4 text-sm text-gray-600 dark:text-gray-300">

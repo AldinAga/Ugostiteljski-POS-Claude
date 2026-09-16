@@ -1,5 +1,15 @@
 'use client';
 
+import {
+  AlertTriangle,
+  Building2,
+  CheckCircle2,
+  Headphones,
+  Monitor,
+  RefreshCw,
+  Repeat,
+  type LucideIcon,
+} from 'lucide-react';
 import { useHealthSummary, useTenants, useDevices, useSupportTickets } from '@/hooks/useApi';
 import { DataErrorState } from '@/components/DataState';
 import { formatDateTime, formatRelative } from '@/lib/format';
@@ -37,32 +47,37 @@ function StatCard({
   title,
   value,
   trend,
-  icon,
+  icon: Icon,
   color = 'primary',
 }: {
   title: string;
   value: string | number;
   trend?: string;
-  icon: string;
+  icon: LucideIcon;
   color?: 'primary' | 'green' | 'amber' | 'red' | 'blue';
 }) {
   const colors = {
-    primary: 'bg-primary-100 text-primary-700 dark:bg-primary-900/30 dark:text-primary-300',
-    green: 'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-300',
-    amber: 'bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300',
-    red: 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-300',
-    blue: 'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300',
+    primary: 'bg-gradient-to-br from-primary-500 to-primary-700',
+    green: 'bg-gradient-to-br from-emerald-400 to-emerald-600',
+    amber: 'bg-gradient-to-br from-amber-400 to-amber-600',
+    red: 'bg-gradient-to-br from-red-400 to-red-600',
+    blue: 'bg-gradient-to-br from-blue-400 to-blue-600',
   };
   return (
-    <div className="bg-white dark:bg-gray-800 rounded-lg shadow p-6">
+    <div className="admin-card p-6">
       <div className="flex items-start justify-between">
         <div>
           <p className="text-sm text-gray-500 dark:text-gray-400 mb-1">{title}</p>
           <p className="text-2xl font-bold text-gray-900 dark:text-white">{value}</p>
           {trend && <p className="text-xs text-green-600 dark:text-green-400 mt-1">{trend}</p>}
         </div>
-        <div className={cn('w-12 h-12 rounded-lg flex items-center justify-center', colors[color])}>
-          <span className="text-xl">{icon}</span>
+        <div
+          className={cn(
+            'w-12 h-12 rounded-xl flex items-center justify-center text-white shadow-md',
+            colors[color]
+          )}
+        >
+          <Icon className="w-5 h-5" strokeWidth={2.25} />
         </div>
       </div>
     </div>
@@ -128,7 +143,7 @@ export default function DashboardPage() {
   return (
     <div className="space-y-8">
       <div>
-        <h1 className="text-2xl font-bold text-gray-900 dark:text-white mb-2">Dashboard</h1>
+        <h1 className="text-2xl font-bold admin-heading mb-2">Dashboard</h1>
         <p className="text-gray-500 dark:text-gray-400">Pregled stanja centralne platforme</p>
       </div>
 
@@ -146,21 +161,21 @@ export default function DashboardPage() {
             title="Aktivni tenanti"
             value={health?.activeTenants ?? 0}
             trend={`+${health?.trialTenants ?? 0} probnih`}
-            icon="🏢"
+            icon={Building2}
             color="blue"
           />
           <StatCard
             title="Pretplate na isteku"
             value={health?.subscriptionsExpiring ?? 0}
             trend={`${expiringSubs} tražite pažnju`}
-            icon="🔁"
+            icon={Repeat}
             color="amber"
           />
           <StatCard
             title="Online gateways"
             value={`${onlineGateways} / ${totalGateways}`}
             trend={offlineGateways > 0 ? `${offlineGateways} offline` : 'Svi online'}
-            icon="🖥️"
+            icon={Monitor}
             color={offlineGateways > 0 ? 'amber' : 'green'}
           />
           <StatCard
@@ -171,7 +186,7 @@ export default function DashboardPage() {
                 ? `${health.entitlementSyncFailures} sync grešaka`
                 : 'OK'
             }
-            icon="⚠️"
+            icon={AlertTriangle}
             color={health && health.criticalFleetWarnings > 0 ? 'red' : 'green'}
           />
         </div>
@@ -180,7 +195,7 @@ export default function DashboardPage() {
       {/* Quick tables */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Recent tenants */}
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow">
+        <div className="admin-card">
           <div className="p-4 border-b border-gray-200 dark:border-gray-700 flex items-center justify-between">
             <h2 className="text-lg font-semibold text-gray-900 dark:text-white">
               Nedavno dodani tenanti
@@ -238,7 +253,7 @@ export default function DashboardPage() {
         </div>
 
         {/* Active alerts */}
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow">
+        <div className="admin-card">
           <div className="p-4 border-b border-gray-200 dark:border-gray-700 flex items-center justify-between">
             <h2 className="text-lg font-semibold text-gray-900 dark:text-white">
               Aktivna upozorenja
@@ -262,7 +277,7 @@ export default function DashboardPage() {
             )}
             {health && health.criticalFleetWarnings > 0 && (
               <div className="flex items-start gap-3 p-3 bg-red-50 dark:bg-red-900/20 rounded-lg">
-                <span className="text-xl">⚠️</span>
+                <AlertTriangle className="w-5 h-5 text-red-600 dark:text-red-400 flex-shrink-0" />
                 <div>
                   <p className="font-medium text-red-800 dark:text-red-200">
                     Kritična upozorenja flote
@@ -275,7 +290,7 @@ export default function DashboardPage() {
             )}
             {health && health.entitlementSyncFailures > 0 && (
               <div className="flex items-start gap-3 p-3 bg-amber-50 dark:bg-amber-900/20 rounded-lg">
-                <span className="text-xl">🔄</span>
+                <RefreshCw className="w-5 h-5 text-amber-600 dark:text-amber-400 flex-shrink-0" />
                 <div>
                   <p className="font-medium text-amber-800 dark:text-amber-200">
                     Entitlement sinkronizacija
@@ -288,7 +303,7 @@ export default function DashboardPage() {
             )}
             {tickets && tickets.data && tickets.data.length > 0 && (
               <div className="flex items-start gap-3 p-3 bg-blue-50 dark:bg-blue-900/20 rounded-lg">
-                <span className="text-xl">🎧</span>
+                <Headphones className="w-5 h-5 text-blue-600 dark:text-blue-400 flex-shrink-0" />
                 <div>
                   <p className="font-medium text-blue-800 dark:text-blue-200">
                     Otvorena support tiketa{' '}
@@ -311,7 +326,7 @@ export default function DashboardPage() {
                 (health.criticalFleetWarnings === 0 && health.entitlementSyncFailures === 0)) &&
               (!tickets || !tickets.data || tickets.data.length === 0) && (
                 <div className="text-center py-8 text-gray-500 dark:text-gray-400">
-                  <span className="text-3xl">✅</span>
+                  <CheckCircle2 className="w-9 h-9 mx-auto text-emerald-500" />
                   <p className="mt-2">Nema aktivnih upozorenja</p>
                 </div>
               )}
@@ -320,7 +335,7 @@ export default function DashboardPage() {
       </div>
 
       {/* Fleet snapshot */}
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow">
+      <div className="admin-card">
         <div className="p-4 border-b border-gray-200 dark:border-gray-700 flex items-center justify-between">
           <h2 className="text-lg font-semibold text-gray-900 dark:text-white">
             Brzi pregled flote

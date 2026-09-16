@@ -49,7 +49,7 @@ export default function EntitlementsPage() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-bold text-gray-900 dark:text-white">Entitlement Revizije</h1>
+        <h1 className="text-2xl font-bold admin-heading">Entitlement Revizije</h1>
         <p className="text-gray-500 dark:text-gray-400">
           Pregled potpisanih entitlement snapshot-a i ACK statusa
         </p>
@@ -74,7 +74,7 @@ export default function EntitlementsPage() {
           testId="entitlements-error"
         />
       ) : (
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow overflow-hidden">
+        <div className="admin-card overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full">
               <thead>

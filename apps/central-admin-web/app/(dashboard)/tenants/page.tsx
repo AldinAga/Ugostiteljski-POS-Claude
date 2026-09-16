@@ -43,7 +43,7 @@ export default function TenantsPage() {
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-gray-900 dark:text-white">Tenanti</h1>
+          <h1 className="text-2xl font-bold admin-heading">Tenanti</h1>
           <p className="text-gray-500 dark:text-gray-400">
             Upravljanje tenantima i njihovim statusima
           </p>
@@ -57,10 +57,7 @@ export default function TenantsPage() {
             onKeyDown={(e) => e.key === 'Enter' && refetch()}
             className="w-64 px-4 py-2 bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-600 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-500"
           />
-          <Link
-            href="/tenants/new"
-            className="px-4 py-2 bg-primary-600 text-white press rounded-lg hover:bg-primary-700 transition-colors text-sm font-medium"
-          >
+          <Link href="/tenants/new" className="btn-primary press text-sm font-medium">
             Novi tenant
           </Link>
         </div>
@@ -74,7 +71,7 @@ export default function TenantsPage() {
         // fact we never heard back from the API.
         <DataErrorState error={error} onRetry={() => refetch()} testId="tenants-error" />
       ) : (
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow overflow-hidden">
+        <div className="admin-card overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full">
               <thead>

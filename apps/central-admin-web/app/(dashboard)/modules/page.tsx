@@ -26,7 +26,7 @@ export default function ModulesPage() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-bold text-gray-900 dark:text-white">Katalog modula</h1>
+        <h1 className="text-2xl font-bold admin-heading">Katalog modula</h1>
         <p className="text-gray-500 dark:text-gray-400">
           Definicija dostupnih modula i njihovih zavisnosti
         </p>
@@ -37,7 +37,7 @@ export default function ModulesPage() {
       ) : isError ? (
         <DataErrorState error={error} onRetry={() => refetch()} testId="modules-error" />
       ) : (
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow overflow-hidden">
+        <div className="admin-card overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full">
               <thead>

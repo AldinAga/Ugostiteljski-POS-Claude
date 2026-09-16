@@ -1,5 +1,6 @@
 'use client';
 
+import { Moon, Sun } from 'lucide-react';
 import { useAuthStore } from '@/stores/auth-store';
 import { useTheme } from '@/components/ThemeProvider';
 import { cn } from '@/lib/utils';
@@ -11,14 +12,14 @@ export default function SettingsPage() {
   return (
     <div className="space-y-8 max-w-3xl">
       <div>
-        <h1 className="text-2xl font-bold text-gray-900 dark:text-white">Postavke</h1>
+        <h1 className="text-2xl font-bold admin-heading">Postavke</h1>
         <p className="text-gray-500 dark:text-gray-400">
           Upravljanje vašim računom i preferencijama
         </p>
       </div>
 
       {/* Profile */}
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow p-6">
+      <div className="admin-card p-6">
         <h2 className="text-lg font-semibold text-gray-900 dark:text-white mb-4">Profil</h2>
         <div className="grid gap-4 md:grid-cols-2">
           <div>
@@ -71,7 +72,7 @@ export default function SettingsPage() {
       </div>
 
       {/* Appearance */}
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow p-6">
+      <div className="admin-card p-6">
         <h2 className="text-lg font-semibold text-gray-900 dark:text-white mb-4">Izgled</h2>
         <div className="space-y-4">
           <div>
@@ -89,7 +90,11 @@ export default function SettingsPage() {
                       : 'border-gray-200 dark:border-gray-600 hover:border-gray-300 dark:hover:border-gray-500'
                   }`}
                 >
-                  <span className="text-2xl">{t === 'light' ? '☀️' : '🌙'}</span>
+                  {t === 'light' ? (
+                    <Sun className="w-6 h-6 text-amber-500" />
+                  ) : (
+                    <Moon className="w-6 h-6 text-indigo-400" />
+                  )}
                   <div>
                     <p className="font-medium text-gray-900 dark:text-white capitalize">{t}</p>
                     <p className="text-xs text-gray-500 dark:text-gray-400">
@@ -104,7 +109,7 @@ export default function SettingsPage() {
       </div>
 
       {/* API Info */}
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow p-6">
+      <div className="admin-card p-6">
         <h2 className="text-lg font-semibold text-gray-900 dark:text-white mb-4">API konekcija</h2>
         <div className="space-y-2 text-sm">
           <div className="flex justify-between text-gray-600 dark:text-gray-300">
@@ -123,7 +128,7 @@ export default function SettingsPage() {
       </div>
 
       {/* Feature flags */}
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow p-6">
+      <div className="admin-card p-6">
         <h2 className="text-lg font-semibold text-gray-900 dark:text-white mb-4">Feature flags</h2>
         <div className="space-y-3">
           {(['ENABLE_TENANT_MANAGEMENT', 'ENABLE_ANALYTICS', 'ENABLE_BILLING'] as const).map(

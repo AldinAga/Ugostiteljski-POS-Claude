@@ -41,7 +41,7 @@ export default function SubscriptionsPage() {
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-gray-900 dark:text-white">Pretplate</h1>
+          <h1 className="text-2xl font-bold admin-heading">Pretplate</h1>
           <p className="text-gray-500 dark:text-gray-400">
             Upravljanje statusom pretplata i periodima naplate
           </p>
@@ -60,7 +60,7 @@ export default function SubscriptionsPage() {
       ) : isError ? (
         <DataErrorState error={error} onRetry={() => refetch()} testId="subscriptions-error" />
       ) : (
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow overflow-hidden">
+        <div className="admin-card overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full">
               <thead>

@@ -62,7 +62,7 @@ export default function LoginPage() {
 
   if (mfaStep) {
     return (
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow-md p-8">
+      <div className="admin-card-md p-8">
         <h2 className="text-xl font-semibold text-gray-900 dark:text-white mb-2">
           Dvofaktorska verifikacija
         </h2>
@@ -99,7 +99,7 @@ export default function LoginPage() {
           <button
             type="submit"
             disabled={loading || code.length !== 6}
-            className="w-full px-4 py-2 bg-primary-600 text-white press rounded-md hover:bg-primary-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+            className="w-full btn-primary press disabled:cursor-not-allowed"
           >
             {loading ? 'Provera...' : 'Potvrdi'}
           </button>
@@ -117,7 +117,7 @@ export default function LoginPage() {
   }
 
   return (
-    <div className="bg-white dark:bg-gray-800 rounded-lg shadow-md p-8">
+    <div className="admin-card-md p-8">
       <h2 className="text-xl font-semibold text-gray-900 dark:text-white mb-6">Prijava</h2>
 
       <form onSubmit={handleSubmit} className="space-y-4">
@@ -162,7 +162,7 @@ export default function LoginPage() {
         <button
           type="submit"
           disabled={loading}
-          className="w-full px-4 py-2 bg-primary-600 text-white press rounded-md hover:bg-primary-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+          className="w-full btn-primary press disabled:cursor-not-allowed"
         >
           {loading ? 'Prijava...' : 'Prijavi se'}
         </button>

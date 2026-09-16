@@ -131,6 +131,82 @@ body {
       transform: translateY(6px);
     }
   }
+
+  /*
+   * Mesh-gradient backdrop: a handful of large, softly-blurred colour blobs fixed
+   * behind the whole app. On its own it would be a distraction; it exists to give
+   * the glass panels (.glass-panel, .admin-card below) something translucent to
+   * actually show through -- glassmorphism over a flat single-colour background
+   * is indistinguishable from a flat single-colour background. Opacity is low and
+   * blur is heavy so it reads as ambient light, not as decoration competing with
+   * content; --mesh-* variables carry the same colours in both themes; only their
+   * opacity drops in dark mode; where the strength differs.
+   */
+  .mesh-bg {
+    position: fixed;
+    inset: 0;
+    z-index: 0;
+    overflow: hidden;
+    pointer-events: none;
+    background: var(--background);
+  }
+  .mesh-bg::before,
+  .mesh-bg::after {
+    content: '';
+    position: absolute;
+    width: 60vmax;
+    height: 60vmax;
+    border-radius: 50%;
+    filter: blur(120px);
+  }
+  .mesh-bg::before {
+    top: -20vmax;
+    left: -10vmax;
+    background: radial-gradient(circle, theme('colors.primary.400') 0%, transparent 70%);
+    opacity: 0.22;
+  }
+  .mesh-bg::after {
+    bottom: -25vmax;
+    right: -15vmax;
+    background: radial-gradient(circle, theme('colors.fuchsia.400') 0%, transparent 70%);
+    opacity: 0.16;
+  }
+  .dark .mesh-bg::before {
+    opacity: 0.14;
+  }
+  .dark .mesh-bg::after {
+    opacity: 0.1;
+  }
+
+  /* Frosted-glass chrome (sidebar, header) -- sits above .mesh-bg's blobs. */
+  .glass-panel {
+    @apply bg-white/70 dark:bg-gray-900/60 backdrop-blur-xl border-white/60 dark:border-white/10;
+  }
+
+  /*
+   * Shared "premium" surface for cards/tables/forms -- a translucent glass panel
+   * with a gradient sheen, replacing both the old flat white/gray-800 rectangle
+   * and this app's copy of it. Drop-in: callers add their own padding/layout
+   * utilities alongside it, same convention as admin-web's own .admin-card.
+   */
+  .admin-card {
+    @apply rounded-xl border border-white/60 dark:border-white/10 bg-white/75 dark:bg-gray-800/60 backdrop-blur-xl shadow-lg shadow-gray-900/5 dark:shadow-black/20;
+  }
+
+  /* Gradient page-title treatment. */
+  .admin-heading {
+    @apply bg-gradient-to-r from-primary-700 via-fuchsia-600 to-primary-500 bg-clip-text text-transparent dark:from-primary-300 dark:via-fuchsia-300 dark:to-primary-500;
+  }
+
+  /* Primary call-to-action button -- gradient fill instead of a flat bg-primary-600. */
+  .btn-primary {
+    @apply rounded-lg bg-gradient-to-b from-primary-500 to-primary-700 px-4 py-2 text-sm font-medium text-white shadow-md shadow-primary-900/25 transition hover:from-primary-400 hover:to-primary-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-400 disabled:opacity-50;
+  }
+
+  /* Icon chip -- the little rounded-square backdrop behind a Lucide nav/brand icon. */
+  .icon-chip {
+    @apply flex items-center justify-center rounded-lg bg-gradient-to-br from-primary-500 to-primary-700 text-white shadow-sm shadow-primary-900/20;
+  }
 }
 
 /*
