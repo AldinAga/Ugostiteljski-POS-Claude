@@ -115,6 +115,9 @@ button {
   gap: var(--spacing-md);
   text-align: center;
   padding: var(--spacing-2xl) var(--spacing-lg);
+  /* Same soft glow as pos-web/kds-web's own login screens -- a guest's very first
+     screen should read as the same product as the staff-facing ones. */
+  background: radial-gradient(120% 60% at 50% 0%, rgba(37, 99, 235, 0.08) 0%, transparent 60%);
 }
 
 .redeem-page .logo-mark {
@@ -128,6 +131,10 @@ button {
 
 .confirmation-title {
   font-size: var(--font-size-2xl);
+  background: linear-gradient(90deg, var(--color-accent), var(--color-success-fill));
+  background-clip: text;
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
 }
 
 /* Guest ordering screen */
@@ -228,9 +235,11 @@ button {
   flex-direction: column;
   align-items: stretch;
   text-align: left;
-  border: none;
+  border: 1px solid var(--color-border);
   border-radius: var(--radius-xl);
-  background-color: var(--color-bg-secondary);
+  /* Faint top-lit gradient instead of a flat card fill -- same treatment as
+     pos-web's own product tiles, so the two apps' menus read as one product. */
+  background-image: linear-gradient(165deg, var(--color-bg-secondary) 0%, var(--color-bg-tertiary) 130%);
   box-shadow: var(--shadow-sm);
   overflow: hidden;
   transition: transform var(--duration-press) var(--ease-out), box-shadow var(--duration-fast) var(--ease-out);
@@ -295,7 +304,8 @@ button {
   left: 0;
   right: 0;
   bottom: 0;
-  background-color: var(--color-bg-secondary);
+  border-top: 1px solid var(--color-border);
+  background-image: linear-gradient(180deg, var(--color-bg-tertiary) 0%, var(--color-bg-secondary) 96px);
   box-shadow: var(--shadow-lg);
   border-top-left-radius: var(--radius-xl);
   border-top-right-radius: var(--radius-xl);
@@ -346,7 +356,8 @@ button {
   min-height: var(--touch-target-min);
   border: none;
   border-radius: var(--radius-lg);
-  background-color: var(--color-success-fill);
+  background-image: linear-gradient(180deg, color-mix(in srgb, var(--color-success-fill) 80%, white), var(--color-success-fill));
+  box-shadow: 0 3px 10px rgba(22, 101, 52, 0.25);
   color: #ffffff;
   font-size: var(--font-size-lg);
   font-weight: 700;
