@@ -139,11 +139,11 @@ function StaffView() {
   return (
     <div>
       <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-2xl font-bold text-gray-900 dark:text-white">Zaposlenici</h1>
+        <h1 className="text-2xl font-bold admin-heading">Zaposlenici</h1>
         <button
           type="button"
           onClick={() => (showForm ? setShowForm(false) : openCreate())}
-          className="rounded-lg bg-primary-600 px-4 py-2 text-sm font-medium text-white hover:bg-primary-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
+          className="btn-primary"
         >
           {showForm ? 'Zatvori' : 'Novi zaposlenik'}
         </button>
@@ -169,7 +169,7 @@ function StaffView() {
       {showForm && (
         <form
           onSubmit={onSubmit}
-          className="mb-6 grid gap-3 rounded-lg bg-white p-6 shadow dark:bg-gray-800 md:grid-cols-2"
+          className="mb-6 grid gap-3 admin-card p-6 md:grid-cols-2"
           aria-label={editing ? 'Uredi zaposlenika' : 'Novi zaposlenik'}
         >
           <div className="flex flex-col">
@@ -275,7 +275,7 @@ function StaffView() {
             <button
               type="submit"
               disabled={saving}
-              className="rounded-lg bg-primary-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
+              className="btn-primary"
             >
               {saving ? 'Spremanje…' : editing ? 'Spremi izmjene' : 'Kreiraj zaposlenika'}
             </button>
@@ -283,7 +283,7 @@ function StaffView() {
         </form>
       )}
 
-      <div className="overflow-x-auto rounded-lg bg-white shadow dark:bg-gray-800">
+      <div className="overflow-x-auto admin-card">
         {employeesQuery.isLoading ? (
           <p role="status" className="p-6 text-center text-gray-500">
             Učitavanje…
@@ -409,7 +409,7 @@ function EmployeeRolesPanel({ employee, onClose }: { employee: Employee; onClose
 
   return (
     <section
-      className="mt-6 rounded-lg bg-white p-6 shadow dark:bg-gray-800"
+      className="mt-6 admin-card p-6"
       aria-label={`Uloge — ${fullName(employee)}`}
     >
       <div className="mb-4 flex items-center justify-between">

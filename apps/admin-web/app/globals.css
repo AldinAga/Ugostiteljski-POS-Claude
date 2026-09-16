@@ -137,6 +137,29 @@ body {
       transform: translateY(6px);
     }
   }
+
+  /*
+   * Shared "premium" surface treatment -- a diagonal gradient + hairline border
+   * instead of every panel across the app being the exact same flat white/gray-800
+   * rectangle. Matches the floor-plan editor's own card and tables/tokens, so this
+   * app and pos-web read as the same product. Drop-in replacement for the old
+   * `rounded-lg bg-white ... shadow dark:bg-gray-800` literal that used to be
+   * copy-pasted onto every card in this app -- callers still add their own padding/
+   * layout utilities alongside it.
+   */
+  .admin-card {
+    @apply rounded-lg border border-gray-200/70 bg-gradient-to-br from-white to-gray-50 shadow-sm dark:border-gray-700/70 dark:from-gray-800 dark:to-gray-900;
+  }
+
+  /* Gradient page-title treatment, same as pos-web's .gradient-heading. */
+  .admin-heading {
+    @apply bg-gradient-to-r from-primary-700 to-primary-500 bg-clip-text text-transparent dark:from-primary-300 dark:to-primary-500;
+  }
+
+  /* Primary call-to-action button -- gradient fill instead of a flat bg-primary-600. */
+  .btn-primary {
+    @apply rounded-lg bg-gradient-to-b from-primary-500 to-primary-700 px-4 py-2 text-sm font-medium text-white shadow-sm shadow-primary-900/20 transition hover:from-primary-400 hover:to-primary-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-400 disabled:opacity-50;
+  }
 }
 
 /*

@@ -127,7 +127,7 @@ export default function ProcurementPage() {
 
   return (
     <div>
-      <h1 className="mb-6 text-2xl font-bold text-gray-900 dark:text-white">Nabava</h1>
+      <h1 className="mb-6 text-2xl font-bold admin-heading">Nabava</h1>
 
       <div className="mb-6 flex flex-wrap gap-2">
         {(
@@ -156,7 +156,7 @@ export default function ProcurementPage() {
           {canCreatePo && (
             <form
               onSubmit={onCreateOrder}
-              className="space-y-3 rounded-lg bg-white p-6 shadow dark:bg-gray-800"
+              className="space-y-3 admin-card p-6"
             >
               <h2 className="font-semibold text-gray-900 dark:text-white">Nova narudžbenica</h2>
               <div className="grid gap-3 md:grid-cols-3">
@@ -246,7 +246,7 @@ export default function ProcurementPage() {
                 </button>
                 <button
                   type="submit"
-                  className="rounded bg-primary-600 px-4 py-2 text-sm text-white"
+                  className="btn-primary"
                 >
                   Kreiraj nacrt
                 </button>
@@ -259,7 +259,7 @@ export default function ProcurementPage() {
             </form>
           )}
 
-          <div className="rounded-lg bg-white p-4 shadow dark:bg-gray-800">
+          <div className="admin-card p-4">
             <div className="mb-3 flex items-center justify-between">
               <h2 className="font-semibold">Narudžbenice</h2>
               <select
@@ -339,7 +339,7 @@ export default function ProcurementPage() {
       )}
 
       {tab === 'receipts' && (
-        <div className="rounded-lg bg-white p-6 shadow dark:bg-gray-800">
+        <div className="admin-card p-6">
           {receiptsQuery.isLoading ? (
             <p className="text-center text-gray-500">Učitavanje…</p>
           ) : (receiptsQuery.data ?? []).length === 0 ? (
@@ -363,7 +363,7 @@ export default function ProcurementPage() {
       )}
 
       {tab === 'counts' && (
-        <div className="space-y-4 rounded-lg bg-white p-6 shadow dark:bg-gray-800">
+        <div className="space-y-4 admin-card p-6">
           {canCreateCount && (
             <form
               className="flex flex-wrap gap-2"
@@ -386,7 +386,7 @@ export default function ProcurementPage() {
                   </option>
                 ))}
               </select>
-              <button type="submit" className="rounded bg-primary-600 px-4 py-2 text-sm text-white">
+              <button type="submit" className="btn-primary">
                 Novi popis
               </button>
             </form>
@@ -406,7 +406,7 @@ export default function ProcurementPage() {
       )}
 
       {tab === 'reorder' && (
-        <div className="rounded-lg bg-white p-6 shadow dark:bg-gray-800">
+        <div className="admin-card p-6">
           {reorderQuery.isLoading ? (
             <p className="text-center text-gray-500">Učitavanje…</p>
           ) : (reorderQuery.data ?? []).filter((item) => item.needsReorder).length === 0 ? (

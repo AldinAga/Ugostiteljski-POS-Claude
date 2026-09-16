@@ -36,7 +36,7 @@ const WAREHOUSE_TYPES: Record<string, string> = {
 const inputClass =
   'rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900 dark:text-white';
 const primaryButtonClass =
-  'rounded-lg bg-primary-600 px-4 py-2 text-sm font-medium text-white hover:bg-primary-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 disabled:opacity-50';
+  'btn-primary';
 
 export default function MagacinPage() {
   const tenantId = useAuthStore((s) => s.user?.tenantId ?? '');
@@ -53,7 +53,7 @@ export default function MagacinPage() {
 
   return (
     <div>
-      <h1 className="mb-6 text-2xl font-bold text-gray-900 dark:text-white">Magacin</h1>
+      <h1 className="mb-6 text-2xl font-bold admin-heading">Magacin</h1>
 
       <div className="mb-6 flex flex-wrap gap-2">
         {(
@@ -181,7 +181,7 @@ function WarehousesTab({ tenantId }: { tenantId: string }) {
       {canManage && showForm && (
         <form
           onSubmit={onSubmit}
-          className="mb-6 grid gap-3 rounded-lg bg-white p-6 shadow dark:bg-gray-800 md:grid-cols-2"
+          className="mb-6 grid gap-3 admin-card p-6 md:grid-cols-2"
         >
           <input
             name="name"
@@ -226,7 +226,7 @@ function WarehousesTab({ tenantId }: { tenantId: string }) {
         </form>
       )}
 
-      <div className="overflow-x-auto rounded-lg bg-white shadow dark:bg-gray-800">
+      <div className="overflow-x-auto admin-card">
         {warehousesQuery.isLoading ? (
           <p className="p-6 text-center text-gray-500">Učitavanje…</p>
         ) : warehouses.length === 0 ? (
@@ -406,7 +406,7 @@ function SuppliersTab({ tenantId }: { tenantId: string }) {
       {canManage && showForm && (
         <form
           onSubmit={onSubmit}
-          className="mb-6 grid gap-3 rounded-lg bg-white p-6 shadow dark:bg-gray-800 md:grid-cols-3"
+          className="mb-6 grid gap-3 admin-card p-6 md:grid-cols-3"
         >
           <input
             name="name"
@@ -478,7 +478,7 @@ function SuppliersTab({ tenantId }: { tenantId: string }) {
         </form>
       )}
 
-      <div className="overflow-x-auto rounded-lg bg-white shadow dark:bg-gray-800">
+      <div className="overflow-x-auto admin-card">
         {suppliersQuery.isLoading ? (
           <p className="p-6 text-center text-gray-500">Učitavanje…</p>
         ) : suppliers.length === 0 ? (
@@ -697,7 +697,7 @@ function ProductsTab({
       {(canCreate || canUpdate) && showForm && (
         <form
           onSubmit={onSubmit}
-          className="mb-6 grid gap-3 rounded-lg bg-white p-6 shadow dark:bg-gray-800 md:grid-cols-3"
+          className="mb-6 grid gap-3 admin-card p-6 md:grid-cols-3"
         >
           <input
             name="name"
@@ -800,7 +800,7 @@ function ProductsTab({
         </form>
       )}
 
-      <div className="overflow-x-auto rounded-lg bg-white shadow dark:bg-gray-800">
+      <div className="overflow-x-auto admin-card">
         {products.length === 0 ? (
           <p className="p-6 text-center text-gray-500">Nema artikala. Kreirajte prvi.</p>
         ) : (
@@ -1057,7 +1057,7 @@ function MovementsTab({
         <div className="mb-6 grid gap-4 md:grid-cols-3">
           <form
             onSubmit={onAdjustment}
-            className="space-y-2 rounded-lg bg-white p-4 shadow dark:bg-gray-800"
+            className="space-y-2 admin-card p-4"
           >
             <h2 className="font-semibold text-gray-900 dark:text-white">Korekcija stanja</h2>
             <select name="inventoryProductId" required className={`${inputClass} w-full`}>
@@ -1087,7 +1087,7 @@ function MovementsTab({
 
           <form
             onSubmit={onWastage}
-            className="space-y-2 rounded-lg bg-white p-4 shadow dark:bg-gray-800"
+            className="space-y-2 admin-card p-4"
           >
             <h2 className="font-semibold text-gray-900 dark:text-white">Otpis</h2>
             <select name="inventoryProductId" required className={`${inputClass} w-full`}>
@@ -1118,7 +1118,7 @@ function MovementsTab({
 
           <form
             onSubmit={onTransfer}
-            className="space-y-2 rounded-lg bg-white p-4 shadow dark:bg-gray-800"
+            className="space-y-2 admin-card p-4"
           >
             <h2 className="font-semibold text-gray-900 dark:text-white">Transfer između skladišta</h2>
             <select name="inventoryProductId" required className={`${inputClass} w-full`}>
@@ -1146,7 +1146,7 @@ function MovementsTab({
         </div>
       )}
 
-      <div className="rounded-lg bg-white p-4 shadow dark:bg-gray-800">
+      <div className="admin-card p-4">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <h2 className="font-semibold text-gray-900 dark:text-white">Istorija prometa</h2>
           <div className="flex gap-2">

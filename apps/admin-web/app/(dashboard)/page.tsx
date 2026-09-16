@@ -68,7 +68,7 @@ export default function DashboardPage() {
 
   return (
     <div>
-      <h1 className="mb-6 text-2xl font-bold text-gray-900 dark:text-white">
+      <h1 className="mb-6 text-2xl font-bold admin-heading">
         Dobrodošli, {user?.name || 'Korisnik'}!
       </h1>
 
@@ -142,7 +142,7 @@ export default function DashboardPage() {
       </div>
 
       <section
-        className="rounded-lg bg-white p-6 shadow dark:bg-gray-800"
+        className="admin-card p-6"
         aria-label="Prodaja zadnjih 7 dana"
       >
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
@@ -233,7 +233,7 @@ function StatCard({
   unavailable?: string | null;
 }) {
   return (
-    <div className="rounded-lg bg-white p-6 shadow dark:bg-gray-800">
+    <div className="admin-card p-6">
       <p className="mb-1 text-sm text-gray-500 dark:text-gray-400">{title}</p>
       {unavailable ? (
         <p className="text-sm text-gray-500 dark:text-gray-400">{unavailable}</p>

@@ -141,7 +141,7 @@ export default function LocationsPage() {
   return (
     <div>
       <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-2xl font-bold text-gray-900 dark:text-white">Lokacije</h1>
+        <h1 className="text-2xl font-bold admin-heading">Lokacije</h1>
         {canManage && (
           <button
             type="button"
@@ -154,7 +154,7 @@ export default function LocationsPage() {
                 setShowForm(true);
               }
             }}
-            className="rounded-lg bg-primary-600 px-4 py-2 text-sm font-medium text-white hover:bg-primary-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
+            className="btn-primary"
           >
             {showForm ? 'Zatvori' : 'Nova lokacija'}
           </button>
@@ -181,7 +181,7 @@ export default function LocationsPage() {
       {canManage && showForm && (
         <form
           onSubmit={onSubmit}
-          className="mb-6 grid gap-3 rounded-lg bg-white p-6 shadow dark:bg-gray-800 md:grid-cols-2"
+          className="mb-6 grid gap-3 admin-card p-6 md:grid-cols-2"
           aria-label={editing ? 'Uredi lokaciju' : 'Nova lokacija'}
         >
           <div className="flex flex-col">
@@ -336,7 +336,7 @@ export default function LocationsPage() {
             <button
               type="submit"
               disabled={saving}
-              className="rounded-lg bg-primary-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
+              className="btn-primary"
             >
               {saving ? 'Spremanje…' : editing ? 'Spremi izmjene' : 'Kreiraj lokaciju'}
             </button>
@@ -344,7 +344,7 @@ export default function LocationsPage() {
         </form>
       )}
 
-      <div className="overflow-x-auto rounded-lg bg-white shadow dark:bg-gray-800">
+      <div className="overflow-x-auto admin-card">
         {locationsQuery.isLoading ? (
           <p role="status" className="p-6 text-center text-gray-500">
             Učitavanje…

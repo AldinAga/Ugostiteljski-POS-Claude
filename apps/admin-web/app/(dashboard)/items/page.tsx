@@ -82,7 +82,7 @@ export default function ItemsPage() {
   return (
     <div>
       <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-2xl font-bold text-gray-900 dark:text-white">Zalihe artikala</h1>
+        <h1 className="text-2xl font-bold admin-heading">Zalihe artikala</h1>
         {canCreate && (
           <button
             type="button"
@@ -90,7 +90,7 @@ export default function ItemsPage() {
               setEditing(null);
               setShowForm((open) => !open);
             }}
-            className="rounded-lg bg-primary-600 px-4 py-2 text-sm font-medium text-white hover:bg-primary-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
+            className="btn-primary"
           >
             {showForm ? 'Zatvori' : 'Novi artikl'}
           </button>
@@ -109,7 +109,7 @@ export default function ItemsPage() {
       {showForm && (canCreate || (editing && canUpdate)) && (
         <form
           onSubmit={onSubmit}
-          className="mb-6 grid gap-3 rounded-lg bg-white p-6 shadow dark:bg-gray-800 md:grid-cols-2"
+          className="mb-6 grid gap-3 admin-card p-6 md:grid-cols-2"
         >
           <input
             name="name"
@@ -187,7 +187,7 @@ export default function ItemsPage() {
           <div className="md:col-span-2">
             <button
               type="submit"
-              className="rounded-lg bg-primary-600 px-4 py-2 text-sm font-medium text-white"
+              className="btn-primary"
             >
               {editing ? 'Spremi izmjene' : 'Kreiraj artikl'}
             </button>
@@ -195,7 +195,7 @@ export default function ItemsPage() {
         </form>
       )}
 
-      <div className="overflow-x-auto rounded-lg bg-white shadow dark:bg-gray-800">
+      <div className="overflow-x-auto admin-card">
         {productsQuery.isLoading ? (
           <p className="p-6 text-center text-gray-500">Učitavanje…</p>
         ) : productsQuery.isError ? (

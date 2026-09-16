@@ -229,9 +229,9 @@ function ReportsView() {
 
   return (
     <div>
-      <h1 className="mb-6 text-2xl font-bold text-gray-900 dark:text-white">Izvještaji</h1>
+      <h1 className="mb-6 text-2xl font-bold admin-heading">Izvještaji</h1>
 
-      <div className="mb-6 flex flex-wrap items-end gap-3 rounded-lg bg-white p-4 shadow dark:bg-gray-800">
+      <div className="mb-6 flex flex-wrap items-end gap-3 admin-card p-4">
         <div className="flex flex-col">
           <label className="mb-1 text-xs text-gray-500 dark:text-gray-400">Lokacija</label>
           <select
@@ -337,7 +337,7 @@ function ReportsView() {
       )}
 
       {tab === 'daily' && (
-        <div className="rounded-lg bg-white p-4 shadow dark:bg-gray-800">
+        <div className="admin-card p-4">
           <div className="mb-3 flex items-center justify-between">
             <h2 className="font-semibold text-gray-900 dark:text-white">Dnevna prodaja</h2>
             <PermissionGate permission={PERMISSIONS.ANALYTICS_REPORTS_EXPORT}>
@@ -392,7 +392,7 @@ function ReportsView() {
       )}
 
       {tab === 'by-item' && (
-        <div className="rounded-lg bg-white p-4 shadow dark:bg-gray-800">
+        <div className="admin-card p-4">
           <div className="mb-3 flex items-center justify-between">
             <h2 className="font-semibold text-gray-900 dark:text-white">Prodaja po artiklu</h2>
             <PermissionGate permission={PERMISSIONS.ANALYTICS_REPORTS_EXPORT}>
@@ -448,7 +448,7 @@ function ReportsView() {
       )}
 
       {tab === 'by-employee' && (
-        <div className="rounded-lg bg-white p-4 shadow dark:bg-gray-800">
+        <div className="admin-card p-4">
           <div className="mb-3 flex items-center justify-between">
             <h2 className="font-semibold text-gray-900 dark:text-white">Prodaja po zaposleniku</h2>
             <PermissionGate permission={PERMISSIONS.ANALYTICS_REPORTS_EXPORT}>
@@ -500,7 +500,7 @@ function ReportsView() {
 
       {tab === 'cash' && (
         <div className="space-y-6">
-          <div className="rounded-lg bg-white p-4 shadow dark:bg-gray-800">
+          <div className="admin-card p-4">
             <div className="mb-3 flex items-center justify-between">
               <h2 className="font-semibold text-gray-900 dark:text-white">
                 Gotovinske sesije (varijansa)
@@ -574,7 +574,7 @@ function ReportsView() {
             )}
           </div>
 
-          <div className="rounded-lg bg-white p-4 shadow dark:bg-gray-800">
+          <div className="admin-card p-4">
             <div className="mb-3 flex items-center justify-between">
               <h2 className="font-semibold text-gray-900 dark:text-white">
                 Dnevni trend varijanse
@@ -626,7 +626,7 @@ function ReportsView() {
 
       {tab === 'kds' && (
         <div className="space-y-6">
-          <div className="rounded-lg bg-white p-4 shadow dark:bg-gray-800">
+          <div className="admin-card p-4">
             <div className="mb-3 flex items-center justify-between">
               <h2 className="font-semibold text-gray-900 dark:text-white">
                 KDS performanse (item-level ready-latency)
@@ -684,7 +684,7 @@ function ReportsView() {
             )}
           </div>
 
-          <div className="rounded-lg bg-white p-4 shadow dark:bg-gray-800">
+          <div className="admin-card p-4">
             <div className="mb-3 flex items-center justify-between">
               <h2 className="font-semibold text-gray-900 dark:text-white">
                 SLA breach rate (pod trenutnim podešavanjima stanice)

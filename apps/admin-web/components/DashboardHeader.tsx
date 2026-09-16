@@ -12,7 +12,7 @@ export default function DashboardHeader() {
   const [, setSidebarOpen] = useState(false);
 
   return (
-    <header className="fixed top-0 right-0 h-16 bg-white dark:bg-gray-800 border-b border-gray-200 dark:border-gray-700 z-30 flex items-center justify-between px-4">
+    <header className="fixed top-0 right-0 h-16 bg-gradient-to-r from-white to-gray-50 dark:from-gray-800 dark:to-gray-900 border-b border-gray-200 dark:border-gray-700 z-30 flex items-center justify-between px-4">
       <div className="flex items-center gap-4">
         <button
           onClick={() => setSidebarOpen(true)}
@@ -123,8 +123,8 @@ export default function DashboardHeader() {
             className="flex items-center gap-2 p-1.5 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors"
             aria-label="Korisnički meni"
           >
-            <div className="w-8 h-8 rounded-full bg-primary-100 dark:bg-primary-900 flex items-center justify-center">
-              <span className="text-sm font-medium text-primary-700 dark:text-primary-300">
+            <div className="w-8 h-8 rounded-full bg-gradient-to-br from-primary-400 to-primary-700 shadow-sm shadow-primary-900/20 flex items-center justify-center">
+              <span className="text-sm font-medium text-white">
                 {user?.name?.charAt(0) || 'U'}
               </span>
             </div>

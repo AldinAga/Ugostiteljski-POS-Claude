@@ -48,12 +48,12 @@ export default function SettingsPage() {
 
   return (
     <div>
-      <h1 className="mb-6 text-2xl font-bold text-gray-900 dark:text-white">Postavke</h1>
+      <h1 className="mb-6 text-2xl font-bold admin-heading">Postavke</h1>
       <TenantProfileSection canEdit={canManageSettings} />
       {canManageModules ? (
         <ModuleTogglesSection />
       ) : (
-        <section className="mt-6 rounded-lg bg-white p-6 shadow dark:bg-gray-800">
+        <section className="mt-6 admin-card p-6">
           <h2 className="mb-2 text-lg font-semibold text-gray-900 dark:text-white">Moduli</h2>
           <p className="text-sm text-gray-500 dark:text-gray-400">
             Za upravljanje modulima potrebno je ovlaštenje <code>tenancy.modules.manage</code>.
@@ -95,7 +95,7 @@ function TenantProfileSection({ canEdit }: { canEdit: boolean }) {
 
   return (
     <section
-      className="rounded-lg bg-white p-6 shadow dark:bg-gray-800"
+      className="admin-card p-6"
       aria-label="Podaci o organizaciji"
     >
       <h2 className="mb-4 text-lg font-semibold text-gray-900 dark:text-white">Organizacija</h2>
@@ -157,7 +157,7 @@ function TenantProfileSection({ canEdit }: { canEdit: boolean }) {
               <button
                 type="submit"
                 disabled={updateTenant.isPending}
-                className="rounded-lg bg-primary-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
+                className="btn-primary"
               >
                 {updateTenant.isPending ? 'Spremanje…' : 'Spremi'}
               </button>
@@ -207,7 +207,7 @@ function ModuleTogglesSection() {
   }
 
   return (
-    <section className="mt-6 rounded-lg bg-white p-6 shadow dark:bg-gray-800" aria-label="Moduli">
+    <section className="mt-6 admin-card p-6" aria-label="Moduli">
       <h2 className="mb-2 text-lg font-semibold text-gray-900 dark:text-white">Moduli</h2>
       <p className="mb-4 text-sm text-gray-500 dark:text-gray-400">
         Ovdje možete dobrovoljno isključiti modul koji vaš paket omogućuje. Ova postavka nikada ne

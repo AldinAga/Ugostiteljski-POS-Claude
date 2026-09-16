@@ -57,7 +57,7 @@ export default function DashboardSidebar() {
 
   return (
     <aside
-      className={`fixed left-0 top-0 h-full bg-white dark:bg-gray-800 border-r border-gray-200 dark:border-gray-700 transition-all duration-200 z-40 ${collapsed ? 'w-16' : 'w-64'}`}
+      className={`fixed left-0 top-0 h-full bg-gradient-to-b from-white to-gray-50 dark:from-gray-800 dark:to-gray-900 border-r border-gray-200 dark:border-gray-700 transition-all duration-200 z-40 ${collapsed ? 'w-16' : 'w-64'}`}
       aria-label="Glavno navigacijsko meni"
     >
       <div className="flex flex-col h-full">
@@ -65,8 +65,10 @@ export default function DashboardSidebar() {
         <div className="flex items-center justify-between h-16 px-4 border-b border-gray-200 dark:border-gray-700">
           {!collapsed && (
             <Link href="/" className="flex items-center gap-2">
-              <span className="text-2xl">🍽️</span>
-              <span className="font-bold text-lg text-gray-900 dark:text-white">POS Admin</span>
+              <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-gradient-to-br from-primary-500 to-primary-700 text-lg shadow-sm shadow-primary-900/20">
+                🍽️
+              </span>
+              <span className="font-bold text-lg admin-heading">POS Admin</span>
             </Link>
           )}
           <button
@@ -113,7 +115,7 @@ export default function DashboardSidebar() {
                     href={item.href}
                     className={`flex items-center gap-3 px-3 py-2.5 rounded-lg transition-colors ${
                       isActive
-                        ? 'bg-primary-50 dark:bg-primary-900/30 text-primary-700 dark:text-primary-300'
+                        ? 'bg-gradient-to-r from-primary-500 to-primary-700 text-white shadow-sm shadow-primary-900/20'
                         : 'text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700'
                     }`}
                     aria-current={isActive ? 'page' : undefined}
