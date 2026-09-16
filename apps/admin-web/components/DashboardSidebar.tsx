@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 import { useAuthStore } from '@/stores/auth-store';
 import { PERMISSIONS, hasAnyPermission } from '@/lib/permissions';
+import { useTenant } from '@/hooks';
 
 /**
  * `anyOf: []` (or omitted) means the route's data is readable by any
@@ -78,6 +79,9 @@ export default function DashboardSidebar() {
   const [collapsed, setCollapsed] = useState(false);
   const { user, logout } = useAuthStore();
   const items = visibleNavigation(user?.permissions);
+  const tenantId = user?.tenantId ?? '';
+  const tenantQuery = useTenant(tenantId, { enabled: Boolean(tenantId) });
+  const logoUrl = tenantQuery.data?.branding?.logoUrl as string | undefined;
 
   return (
     <aside
@@ -89,9 +93,18 @@ export default function DashboardSidebar() {
         <div className="flex items-center justify-between h-16 px-4 border-b border-white/60 dark:border-white/10">
           {!collapsed && (
             <Link href="/" className="flex items-center gap-2.5">
-              <span className="icon-chip h-9 w-9">
-                <UtensilsCrossed className="h-5 w-5" strokeWidth={2.25} />
-              </span>
+              {logoUrl ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={logoUrl}
+                  alt="Logo restorana"
+                  className="h-9 w-9 flex-shrink-0 rounded-lg object-cover shadow"
+                />
+              ) : (
+                <span className="icon-chip h-9 w-9">
+                  <UtensilsCrossed className="h-5 w-5" strokeWidth={2.25} />
+                </span>
+              )}
               <span className="font-bold text-lg admin-heading">POS Admin</span>
             </Link>
           )}

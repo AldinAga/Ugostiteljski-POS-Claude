@@ -112,4 +112,36 @@ export class TenantController {
 
     return this.tenantService.uploadBrandingLogo(id, file);
   }
+
+  @Post(':id/branding/background')
+  @RequirePermission('settings.manage')
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: MAX_LOGO_SIZE_BYTES } }))
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({
+    schema: {
+      type: 'object',
+      properties: { file: { type: 'string', format: 'binary' } },
+    },
+  })
+  @ApiOperation({ summary: "Upload a tenant's guest-web menu background photo" })
+  @ApiResponse({
+    status: 200,
+    description: 'Background uploaded; tenant.branding updated with the new key/URL',
+  })
+  @ApiResponse({ status: 400, description: 'Missing file, wrong content type, or file too large' })
+  async uploadBackground(
+    @Param('id') id: string,
+    @UploadedFile() file?: { buffer: Buffer; mimetype: string; originalname: string; size: number }
+  ) {
+    if (!file) {
+      throw new BadRequestException('No file uploaded (expected multipart field "file")');
+    }
+    if (!ALLOWED_LOGO_MIME_TYPES.has(file.mimetype)) {
+      throw new BadRequestException(
+        `Unsupported content type "${file.mimetype}". Allowed: ${[...ALLOWED_LOGO_MIME_TYPES].join(', ')}`
+      );
+    }
+
+    return this.tenantService.uploadBrandingBackground(id, file);
+  }
 }

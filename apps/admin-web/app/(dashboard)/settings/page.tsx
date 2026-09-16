@@ -9,6 +9,8 @@ import {
   useLocations,
   useDeliverySettings,
   useUpsertDeliverySettings,
+  useUploadTenantLogo,
+  useUploadTenantBackground,
 } from '@/hooks';
 import { PERMISSIONS } from '@/lib/permissions';
 import { usePermission } from '@/components/PermissionGate';
@@ -59,6 +61,7 @@ export default function SettingsPage() {
     <div>
       <h1 className="mb-6 text-2xl font-bold admin-heading">Postavke</h1>
       <TenantProfileSection canEdit={canManageSettings} />
+      <BrandingSection canEdit={canManageSettings} />
       {canManageModules ? (
         <ModuleTogglesSection />
       ) : (
@@ -178,6 +181,175 @@ function TenantProfileSection({ canEdit }: { canEdit: boolean }) {
             </p>
           )}
         </form>
+      )}
+    </section>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Brendiranje (logo, akcentna boja, pozadina u guest-web meniju)
+// ---------------------------------------------------------------------------
+
+const DEFAULT_ACCENT = '#00a876'; // guest-web's own default --color-accent, shown as the picker's starting point
+
+/**
+ * PUT /tenants/:id REPLACES the whole `branding` jsonb column (TenantService.update, no
+ * merge) — every save here must therefore send the FULL branding object, spreading the
+ * tenant's existing branding first, not just the one field being changed. Logo/background
+ * uploads go through their own dedicated endpoints (POST .../branding/logo|background),
+ * which DO merge server-side (TenantService.uploadBrandingLogo/-Background) — only the
+ * accent colour goes through the general PUT.
+ */
+function BrandingSection({ canEdit }: { canEdit: boolean }) {
+  const tenantId = useAuthStore((s) => s.user?.tenantId ?? '');
+  const tenantQuery = useTenant(tenantId, { enabled: Boolean(tenantId) });
+  const updateTenant = useUpdateTenant();
+  const uploadLogo = useUploadTenantLogo();
+  const uploadBackground = useUploadTenantBackground();
+
+  const [error, setError] = useState<string | null>(null);
+  const [saved, setSaved] = useState(false);
+
+  const tenant = tenantQuery.data;
+  const branding = (tenant?.branding ?? {}) as {
+    logoUrl?: string;
+    primaryColor?: string;
+    backgroundImageUrl?: string;
+  };
+
+  async function handleLogoChange(file: File | undefined) {
+    if (!file || !tenantId) return;
+    setError(null);
+    try {
+      await uploadLogo.mutateAsync({ tenantId, file });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Otpremanje loga nije uspjelo.');
+    }
+  }
+
+  async function handleBackgroundChange(file: File | undefined) {
+    if (!file || !tenantId) return;
+    setError(null);
+    try {
+      await uploadBackground.mutateAsync({ tenantId, file });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Otpremanje pozadine nije uspjelo.');
+    }
+  }
+
+  async function handleColorChange(color: string) {
+    if (!tenantId) return;
+    setError(null);
+    setSaved(false);
+    try {
+      // Spread the EXISTING branding object first -- see the function doc comment above.
+      await updateTenant.mutateAsync({
+        id: tenantId,
+        data: { branding: { ...branding, primaryColor: color } },
+      });
+      setSaved(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Spremanje boje nije uspjelo.');
+    }
+  }
+
+  if (tenantQuery.isLoading || !tenant) return null;
+
+  return (
+    <section className="mt-6 admin-card p-6" aria-label="Brendiranje">
+      <h2 className="mb-1 text-lg font-semibold text-gray-900 dark:text-white">
+        Brendiranje restorana
+      </h2>
+      <p className="mb-4 text-sm text-gray-500 dark:text-gray-400">
+        Vaš logo, boja i naslovna fotografija prikazuju se gostu u meniju kojeg otvara skeniranjem
+        QR koda, kao i ovdje u administraciji.
+      </p>
+
+      <div className="grid gap-6 sm:grid-cols-2">
+        <div>
+          <p className="mb-2 text-xs text-gray-500 dark:text-gray-400">Logo</p>
+          <label
+            className={`group relative flex h-24 w-24 items-center justify-center overflow-hidden rounded-2xl bg-gradient-to-br from-gray-100 to-gray-200 ring-1 ring-gray-200 dark:from-gray-700 dark:to-gray-900 dark:ring-gray-700 ${canEdit ? 'cursor-pointer' : ''}`}
+          >
+            {branding.logoUrl ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={branding.logoUrl} alt="Logo restorana" className="h-full w-full object-cover" />
+            ) : (
+              <span className="text-xs text-gray-400">Nema loga</span>
+            )}
+            {canEdit && (
+              <input
+                type="file"
+                accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                className="hidden"
+                onChange={(e) => handleLogoChange(e.target.files?.[0])}
+              />
+            )}
+          </label>
+          {uploadLogo.isPending && <p className="mt-2 text-xs text-gray-500">Otpremanje…</p>}
+        </div>
+
+        <div>
+          <p className="mb-2 text-xs text-gray-500 dark:text-gray-400">
+            Naslovna fotografija (guest-web meni)
+          </p>
+          <label
+            className={`group relative flex aspect-[16/9] w-full items-center justify-center overflow-hidden rounded-xl bg-gradient-to-br from-gray-100 to-gray-200 ring-1 ring-gray-200 dark:from-gray-700 dark:to-gray-900 dark:ring-gray-700 ${canEdit ? 'cursor-pointer' : ''}`}
+          >
+            {branding.backgroundImageUrl ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={branding.backgroundImageUrl}
+                alt="Naslovna fotografija"
+                className="h-full w-full object-cover"
+              />
+            ) : (
+              <span className="text-xs text-gray-400">Nema fotografije</span>
+            )}
+            {canEdit && (
+              <input
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                className="hidden"
+                onChange={(e) => handleBackgroundChange(e.target.files?.[0])}
+              />
+            )}
+          </label>
+          {uploadBackground.isPending && <p className="mt-2 text-xs text-gray-500">Otpremanje…</p>}
+        </div>
+      </div>
+
+      <div className="mt-6 flex items-center gap-3">
+        <label htmlFor="tenant-accent-color" className="text-xs text-gray-500 dark:text-gray-400">
+          Akcentna boja
+        </label>
+        <input
+          id="tenant-accent-color"
+          type="color"
+          disabled={!canEdit}
+          defaultValue={branding.primaryColor ?? DEFAULT_ACCENT}
+          onChange={(e) => handleColorChange(e.target.value)}
+          className="h-9 w-14 cursor-pointer rounded border disabled:cursor-not-allowed dark:border-gray-600"
+        />
+        <span className="text-xs text-gray-400">
+          {branding.primaryColor ?? `${DEFAULT_ACCENT} (podrazumijevana)`}
+        </span>
+      </div>
+
+      {error && (
+        <p role="alert" className="mt-3 text-sm text-red-600">
+          {error}
+        </p>
+      )}
+      {saved && (
+        <p role="status" className="mt-3 text-sm text-green-600">
+          Spremljeno.
+        </p>
+      )}
+      {!canEdit && (
+        <p className="mt-3 text-sm text-gray-500 dark:text-gray-400">
+          Za izmjenu brendiranja potrebno je ovlaštenje <code>settings.manage</code>.
+        </p>
       )}
     </section>
   );

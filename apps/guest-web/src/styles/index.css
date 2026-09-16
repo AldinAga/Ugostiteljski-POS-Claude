@@ -115,6 +115,11 @@ button {
   height: 32px;
   flex-shrink: 0;
 }
+.logo-mark-image {
+  border-radius: 9px;
+  object-fit: cover;
+  background: var(--color-bg-secondary);
+}
 .logo-wordmark {
   font-size: var(--font-size-lg);
   font-weight: 700;
@@ -156,6 +161,44 @@ button {
   min-height: 100%;
   padding: var(--spacing-lg) var(--spacing-lg) 0;
   padding-bottom: calc(var(--spacing-2xl) + 110px); /* room for the floating cart pill */
+}
+
+/* Tenant's own cover photo -- full-bleed relative to .guest-screen's own padding via negative
+   margins, so it reaches the viewport edges even though the page itself is padded. */
+.guest-hero {
+  position: relative;
+  margin: calc(var(--spacing-lg) * -1) calc(var(--spacing-lg) * -1) var(--spacing-lg);
+  height: 180px;
+  background-size: cover;
+  background-position: center;
+  display: flex;
+  align-items: flex-end;
+  overflow: hidden;
+}
+.guest-hero-scrim {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(to top, rgba(0, 0, 0, 0.75) 0%, rgba(0, 0, 0, 0.15) 55%, rgba(0, 0, 0, 0) 100%);
+}
+.guest-hero-content {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  padding: var(--spacing-md) var(--spacing-lg);
+}
+.guest-hero-content .logo-mark,
+.guest-hero-content .logo-mark-image {
+  width: 44px;
+  height: 44px;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
+}
+.guest-hero-name {
+  color: #ffffff;
+  font-size: var(--font-size-lg);
+  font-weight: 700;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
 }
 
 .guest-header {

@@ -1,7 +1,12 @@
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { ConfirmationPage, LandingPage, MenuPage, RedeemPage } from '@/routes';
+import { useApplyBranding } from '@/hooks/useApplyBranding';
 
 export function App() {
+  // Applies the active session's tenant accent colour as CSS custom-property overrides --
+  // called once here (not per-route) so it reacts to session changes anywhere in the app.
+  useApplyBranding();
+
   return (
     <BrowserRouter>
       <Routes>

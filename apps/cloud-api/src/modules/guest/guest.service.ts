@@ -32,6 +32,15 @@ export interface GuestSession {
   // employeeId at all, which is honest (nothing is faked) but useless for reporting: there'd
   // be no way to tell a self-service order apart from any other unattributed row.
   employeeId: string;
+  // Per-tenant branding for the guest menu (logo/accent colour/background photo), set by the
+  // restaurant owner through admin-web's Settings page (tenants.branding jsonb). Every field is
+  // optional -- an unbranded tenant simply gets guest-web's own default look, never a broken one.
+  branding: {
+    tenantName: string;
+    logoUrl?: string;
+    primaryColor?: string;
+    backgroundImageUrl?: string;
+  };
 }
 
 @Injectable()
@@ -77,6 +86,13 @@ export class GuestService {
       GUEST_SESSION_TTL_SECONDS
     );
 
+    const [tenant] = await this.db
+      .select({ name: schema.tenants.name, branding: schema.tenants.branding })
+      .from(schema.tenants)
+      .where(eq(schema.tenants.id, row.tenantId))
+      .limit(1);
+    const brandingRaw = (tenant?.branding ?? {}) as Record<string, unknown>;
+
     return {
       accessToken,
       expiresIn,
@@ -86,6 +102,16 @@ export class GuestService {
       tableId: row.tableId,
       tableLabel: row.tableName?.trim() || `Sto ${row.tableNumber}`,
       employeeId: guestEmployeeId,
+      branding: {
+        tenantName: tenant?.name ?? '',
+        logoUrl: typeof brandingRaw.logoUrl === 'string' ? brandingRaw.logoUrl : undefined,
+        primaryColor:
+          typeof brandingRaw.primaryColor === 'string' ? brandingRaw.primaryColor : undefined,
+        backgroundImageUrl:
+          typeof brandingRaw.backgroundImageUrl === 'string'
+            ? brandingRaw.backgroundImageUrl
+            : undefined,
+      },
     };
   }
 

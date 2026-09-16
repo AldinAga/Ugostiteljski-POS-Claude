@@ -111,4 +111,36 @@ export class TenantService {
 
     return updated;
   }
+
+  /** Same shape as uploadBrandingLogo, for the per-tenant guest-web menu background image. */
+  async uploadBrandingBackground(
+    id: string,
+    file: { buffer: Buffer; mimetype: string; originalname: string }
+  ) {
+    const tenant = await this.findById(id);
+    if (!tenant) {
+      throw new NotFoundException(`Tenant ${id} not found`);
+    }
+
+    const extension = file.originalname.includes('.')
+      ? file.originalname.slice(file.originalname.lastIndexOf('.'))
+      : '';
+    const key = `tenants/${id}/branding/background-${randomUUID()}${extension}`;
+
+    const uploaded = await this.objectStorage.uploadObject(key, file.buffer, file.mimetype);
+
+    const branding = {
+      ...(tenant.branding ?? {}),
+      backgroundImageKey: uploaded.key,
+      backgroundImageUrl: uploaded.url,
+    };
+
+    const [updated] = await this.db
+      .update(schema.tenants)
+      .set({ branding, updatedAt: new Date() })
+      .where(eq(schema.tenants.id, id))
+      .returning();
+
+    return updated;
+  }
 }

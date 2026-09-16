@@ -1164,3 +1164,25 @@ export function useUpsertDeliverySettings() {
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['delivery'] }),
   });
 }
+
+// ============================================
+// Tenant Branding Hooks (logo / accent colour / guest-web hero photo)
+// ============================================
+
+export function useUploadTenantLogo() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ tenantId, file }: { tenantId: string; file: File }) =>
+      apiClient.postFile<Tenant>(`/tenants/${tenantId}/branding/logo`, file),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['tenants'] }),
+  });
+}
+
+export function useUploadTenantBackground() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ tenantId, file }: { tenantId: string; file: File }) =>
+      apiClient.postFile<Tenant>(`/tenants/${tenantId}/branding/background`, file),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['tenants'] }),
+  });
+}

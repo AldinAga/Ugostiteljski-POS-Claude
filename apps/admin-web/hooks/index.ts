@@ -79,4 +79,6 @@ export {
   useUploadProductImage,
   useDeliverySettings,
   useUpsertDeliverySettings,
+  useUploadTenantLogo,
+  useUploadTenantBackground,
 } from './useApi';

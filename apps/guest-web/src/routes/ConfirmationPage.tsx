@@ -20,7 +20,7 @@ export function ConfirmationPage() {
 
   return (
     <div className="redeem-page">
-      <Logo wordmark={false} />
+      <Logo wordmark={false} logoUrl={session.branding?.logoUrl} tenantName={session.branding?.tenantName} />
       <h1 className="confirmation-title">Poslato u kuhinju!</h1>
       <p>{session.tableLabel} — vaša narudžbina stiže uskoro.</p>
       <button type="button" className="guest-submit-button" onClick={handleOrderMore}>

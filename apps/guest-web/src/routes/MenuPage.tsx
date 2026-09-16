@@ -130,10 +130,30 @@ export function MenuPage() {
 
   if (!session) return null;
 
+  const branding = session.branding;
+  const hasHeroPhoto = Boolean(branding?.backgroundImageUrl);
+
   return (
     <div className="guest-screen">
+      {/* Restaurant's own cover photo (admin-web Settings > Organizacija), Wolt/Glovo-style --
+          shown as a hero banner above the menu rather than tiled behind the whole scrollable
+          page, which would fight with card/text legibility further down. Absent for a tenant
+          who hasn't uploaded one -- the plain header below still renders either way. */}
+      {hasHeroPhoto && (
+        <div
+          className="guest-hero"
+          style={{ backgroundImage: `url('${branding!.backgroundImageUrl}')` }}
+        >
+          <div className="guest-hero-scrim" />
+          <div className="guest-hero-content">
+            <Logo wordmark={false} logoUrl={branding?.logoUrl} tenantName={branding?.tenantName} />
+            {branding?.tenantName && <span className="guest-hero-name">{branding.tenantName}</span>}
+          </div>
+        </div>
+      )}
+
       <header className="guest-header">
-        <Logo wordmark={false} />
+        <Logo wordmark={!hasHeroPhoto} logoUrl={branding?.logoUrl} tenantName={branding?.tenantName} />
         <span className="guest-header-table">{session.tableLabel}</span>
       </header>
 

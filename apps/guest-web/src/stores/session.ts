@@ -1,6 +1,13 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 
+export interface GuestBranding {
+  tenantName: string;
+  logoUrl?: string;
+  primaryColor?: string;
+  backgroundImageUrl?: string;
+}
+
 export interface GuestSession {
   accessToken: string;
   tenantId: string;
@@ -9,6 +16,7 @@ export interface GuestSession {
   tableId: string;
   tableLabel: string;
   employeeId: string;
+  branding?: GuestBranding;
 }
 
 interface SessionState {
