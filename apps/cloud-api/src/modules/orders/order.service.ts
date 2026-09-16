@@ -267,7 +267,7 @@ export class OrderService {
       }
 
       // Reference integrity: proizvod/varijanta moraju da pripadaju istom tenantu.
-      await this.assertProductBelongsToTenant(tx, input.productId, order.tenantId);
+      const product = await this.assertProductBelongsToTenant(tx, input.productId, order.tenantId);
       if (input.variantId)
         await this.assertVariantBelongsToProduct(tx, input.variantId, input.productId);
 
@@ -300,7 +300,12 @@ export class OrderService {
         discountMinor: totals.discountMinor,
         lineTotalMinor: totals.totalMinor,
         status: 'pending',
-        kitchenStation: input.kitchenStation,
+        // No client (pos-web, guest-web) actually sends kitchenStation on add-item -- every
+        // caller relies on the catalog's own default routing. Falling back to the product's
+        // own `kitchenStation` here (rather than requiring the client to echo it back) is what
+        // makes createProductionTickets' routableItems filter ever see a non-null value for a
+        // real order; an explicit client-supplied value (if one is ever sent) still wins.
+        kitchenStation: input.kitchenStation ?? product?.kitchenStation ?? null,
         note: input.note,
         seatNumber: input.seatNumber,
         course: input.course ?? 1,
@@ -1167,17 +1172,23 @@ export class OrderService {
   // Reference integrity
   // -----------------------------------------------------------------------
 
+  /**
+   * Returns the product row (used by addItem to fall back to its catalog
+   * `kitchenStation` — see that call site's comment) so this validation
+   * doesn't have to fetch the same row twice.
+   */
   private async assertProductBelongsToTenant(
     client: any,
     productId: string | undefined,
     tenantId: string
-  ) {
-    if (!productId) return;
+  ): Promise<{ kitchenStation: string | null } | undefined> {
+    if (!productId) return undefined;
     const product = await client.query.products.findFirst({
       where: (fields: any, { and, eq }: any) =>
         and(eq(fields.id, productId), eq(fields.tenantId, tenantId)),
     });
     if (!product) throw new BadRequestException('Proizvod ne pripada ovom tenantu');
+    return product;
   }
 
   private async assertVariantBelongsToProduct(client: any, variantId: string, productId?: string) {

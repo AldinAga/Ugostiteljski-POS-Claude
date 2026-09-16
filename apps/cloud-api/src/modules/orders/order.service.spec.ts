@@ -322,6 +322,75 @@ describe('OrderService', () => {
       expect(tx.insert).not.toHaveBeenCalledWith(schema.orderItems);
       expect(result.items).toEqual([{ id: 'client-item-1', modifiers: [] }]);
     });
+
+    it('falls back to the product catalog kitchenStation when the caller never sends one -- no client (pos-web, guest-web) actually does', async () => {
+      const tx = makeTx();
+      tx.query.products.findFirst.mockResolvedValue({
+        id: 'p-1',
+        tenantId: 't1',
+        kitchenStation: 'Kitchen',
+      });
+      let insertedOrderItem: Row | undefined;
+      tx.insert = jest.fn((table: any) => {
+        if (table === schema.orderItems) {
+          return {
+            values: jest.fn((values: Row) => {
+              insertedOrderItem = values;
+              return Promise.resolve(undefined);
+            }),
+          };
+        }
+        return table === schema.orderItemModifiers ? makeInsertVoid() : makeInsertReturning([]);
+      });
+      db = makeDb(tx);
+      service = new OrderService(db);
+
+      await service.addItem(
+        'order-1',
+        { productId: 'p-1', productName: 'Ćevapi (10)', quantity: 1, unitPriceMinor: 690 },
+        { tenantId: 't1' }
+        // Deliberately NOT passing kitchenStation, matching every real caller.
+      );
+
+      expect(insertedOrderItem?.kitchenStation).toBe('Kitchen');
+    });
+
+    it('an explicit client-supplied kitchenStation still wins over the catalog default', async () => {
+      const tx = makeTx();
+      tx.query.products.findFirst.mockResolvedValue({
+        id: 'p-1',
+        tenantId: 't1',
+        kitchenStation: 'Kitchen',
+      });
+      let insertedOrderItem: Row | undefined;
+      tx.insert = jest.fn((table: any) => {
+        if (table === schema.orderItems) {
+          return {
+            values: jest.fn((values: Row) => {
+              insertedOrderItem = values;
+              return Promise.resolve(undefined);
+            }),
+          };
+        }
+        return table === schema.orderItemModifiers ? makeInsertVoid() : makeInsertReturning([]);
+      });
+      db = makeDb(tx);
+      service = new OrderService(db);
+
+      await service.addItem(
+        'order-1',
+        {
+          productId: 'p-1',
+          productName: 'Ćevapi (10)',
+          quantity: 1,
+          unitPriceMinor: 690,
+          kitchenStation: 'Grill',
+        },
+        { tenantId: 't1' }
+      );
+
+      expect(insertedOrderItem?.kitchenStation).toBe('Grill');
+    });
   });
 
   describe('changeStatus', () => {
