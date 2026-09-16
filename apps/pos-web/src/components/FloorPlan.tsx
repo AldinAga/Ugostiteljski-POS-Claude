@@ -9,10 +9,14 @@ const STATUS_LABELS: Record<VenueTable['status'], string> = {
   closed: 'Zatvoren',
 };
 
-/** Bigger tables get a bigger, squarer footprint -- a round two-top and a rectangular
- *  six-top should not look the same size on the plan. */
-function shapeForCapacity(capacity: number): 'round' | 'square' {
-  return capacity > 4 ? 'square' : 'round';
+/**
+ * Explicit shape (set in admin-web's floor-plan editor, `settings.shape`) always wins.
+ * Tables created before that feature existed carry no such value, so they fall back to
+ * the original capacity-based guess -- bigger tables get a bigger, squarer footprint,
+ * since a round two-top and a rectangular six-top should not look the same on the plan.
+ */
+function resolveShape(table: VenueTable): 'round' | 'square' | 'rectangle' {
+  return table.settings?.shape ?? (table.capacity > 4 ? 'square' : 'round');
 }
 
 interface FloorPlanProps {
@@ -59,7 +63,7 @@ export function FloorPlan({ tables, onSelect, isSelectable = defaultIsSelectable
         const y = table.position?.y ?? 0;
         const px = spanX === 0 ? 50 : PAD + ((x - minX) / spanX) * USABLE;
         const py = spanY === 0 ? 50 : PAD + ((y - minY) / spanY) * USABLE;
-        const shape = shapeForCapacity(table.capacity);
+        const shape = resolveShape(table);
         const label = table.name?.trim() || `Sto ${table.number}`;
         const selectable = isSelectable(table);
 

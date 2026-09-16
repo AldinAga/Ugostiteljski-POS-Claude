@@ -1034,8 +1034,14 @@ body {
 }
 
 .floor-table--square {
-  width: clamp(64px, 11vw, 108px);
-  height: clamp(56px, 9vw, 92px);
+  /* Same footprint as the default round table -- only the corners change -- so a
+     square/round choice reads purely as shape, not as a size difference too. */
+  border-radius: var(--radius-lg);
+}
+
+.floor-table--rectangle {
+  width: clamp(76px, 12vw, 128px);
+  height: clamp(48px, 7vw, 76px);
   border-radius: var(--radius-lg);
 }
 

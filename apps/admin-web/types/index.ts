@@ -805,6 +805,12 @@ export type TableStatus =
   | 'maintenance'
   | 'closed';
 
+// Visual shape on the floor plan. Not its own DB column -- schema.tables has no
+// `shape` field, so this rides in the existing free-form `settings` jsonb column
+// (settings.shape) the same way other per-table display flags would. Absent means
+// 'round' (the historical default, before this was ever choosable).
+export type TableShape = 'round' | 'square' | 'rectangle';
+
 // Mirrors `schema.tables` as returned by GET /tables?areaId=...
 export interface VenueTable {
   id: string;
@@ -816,6 +822,7 @@ export interface VenueTable {
   // Free-form canvas coordinates (design units, not pixels or percentages —
   // pos-web's FloorPlan.tsx normalises them into a percentage box per area).
   position: { x?: number; y?: number };
+  settings: { shape?: TableShape } & Record<string, unknown>;
   isActive: boolean;
 }
 
@@ -827,6 +834,7 @@ export interface CreateTableDto {
   capacity?: number;
   status?: TableStatus;
   position?: { x: number; y: number };
+  settings?: { shape?: TableShape } & Record<string, unknown>;
 }
 
 // PUT /tables/:id (UpdateTableDto) — `settings.manage`.
@@ -835,4 +843,5 @@ export interface UpdateTableDto {
   name?: string;
   capacity?: number;
   position?: { x: number; y: number };
+  settings?: { shape?: TableShape } & Record<string, unknown>;
 }

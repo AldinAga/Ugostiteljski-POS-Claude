@@ -19,6 +19,8 @@ export type TableStatus =
   | 'maintenance'
   | 'closed';
 
+export type TableShape = 'round' | 'square' | 'rectangle';
+
 export interface VenueTable {
   id: string;
   areaId: string;
@@ -27,6 +29,9 @@ export interface VenueTable {
   capacity: number;
   status: TableStatus;
   position: { x?: number; y?: number };
+  // Not a real DB column -- rides in schema.tables' free-form `settings` jsonb
+  // (settings.shape), same as admin-web's floor-plan editor writes it.
+  settings?: { shape?: TableShape } & Record<string, unknown>;
   isActive: boolean;
 }
 

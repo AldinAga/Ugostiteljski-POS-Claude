@@ -12,7 +12,7 @@ import {
 } from '@/hooks';
 import { PERMISSIONS } from '@/lib/permissions';
 import { usePermission } from '@/components/PermissionGate';
-import type { VenueTable } from '@/types';
+import type { TableShape, VenueTable } from '@/types';
 
 // The editor's own logical coordinate space. Chosen to match the grid
 // seed.ts already lays tables out in (FLOOR_PLAN_SPACING=170, 4 columns,
@@ -244,6 +244,7 @@ function FloorPlanEditor({ areaId, tables, canManage }: FloorPlanEditorProps) {
         {visibleTables.map((table) => {
           const pos = positionOf(table);
           const isDragging = draggingId.current === table.id;
+          const shape = table.settings?.shape ?? 'round';
           return (
             <button
               key={table.id}
@@ -251,14 +252,13 @@ function FloorPlanEditor({ areaId, tables, canManage }: FloorPlanEditorProps) {
               onPointerDown={(e) => handlePointerDown(table, e)}
               onPointerMove={handlePointerMove}
               onPointerUp={(e) => handlePointerUp(table, e)}
-              className={`group absolute flex -translate-x-1/2 -translate-y-1/2 flex-col items-center justify-center rounded-full border-2 bg-gradient-to-br from-white to-slate-200 text-center transition-shadow dark:from-slate-500 dark:to-slate-700 ${
+              className={`group absolute flex -translate-x-1/2 -translate-y-1/2 flex-col items-center justify-center border-2 bg-gradient-to-br from-white to-slate-200 text-center transition-shadow dark:from-slate-500 dark:to-slate-700 ${SHAPE_CLASS[shape]} ${
                 isDragging ? 'z-10 scale-110 cursor-grabbing shadow-xl' : 'cursor-grab shadow-md hover:shadow-lg'
               } ${STATUS_RING[table.status]}`}
               style={{
                 left: `${(pos.x / CANVAS_W) * 100}%`,
                 top: `${(pos.y / CANVAS_H) * 100}%`,
-                width: 'clamp(52px, 8vw, 84px)',
-                height: 'clamp(52px, 8vw, 84px)',
+                ...SHAPE_SIZE[shape],
               }}
             >
               <span className="bg-gradient-to-b from-gray-800 to-gray-600 bg-clip-text text-lg font-bold text-transparent dark:from-white dark:to-gray-300">
@@ -295,6 +295,26 @@ function FloorPlanEditor({ areaId, tables, canManage }: FloorPlanEditorProps) {
     </div>
   );
 }
+
+const SHAPE_CLASS: Record<TableShape, string> = {
+  round: 'rounded-full',
+  square: 'rounded-lg',
+  rectangle: 'rounded-lg',
+};
+
+// Fixed pixel sizes rather than the old one-size clamp(): a shape choice should be
+// visually obvious on the plan, not just a corner-radius change on the same circle.
+const SHAPE_SIZE: Record<TableShape, { width: string; height: string }> = {
+  round: { width: 'clamp(52px, 8vw, 84px)', height: 'clamp(52px, 8vw, 84px)' },
+  square: { width: 'clamp(52px, 8vw, 84px)', height: 'clamp(52px, 8vw, 84px)' },
+  rectangle: { width: 'clamp(76px, 12vw, 128px)', height: 'clamp(44px, 6vw, 64px)' },
+};
+
+const SHAPE_LABEL: Record<TableShape, string> = {
+  round: 'Okrugli',
+  square: 'Kvadratni',
+  rectangle: 'Pravougaoni',
+};
 
 const STATUS_RING: Record<VenueTable['status'], string> = {
   available: 'border-emerald-500',
@@ -333,14 +353,24 @@ interface TableFormModalProps {
   areaId: string;
   table: VenueTable | null;
   onClose: () => void;
-  onCreate: (data: { areaId: string; number: number; name?: string; capacity?: number }) => Promise<unknown>;
-  onUpdate: (id: string, data: { number?: number; name?: string; capacity?: number }) => Promise<unknown>;
+  onCreate: (data: {
+    areaId: string;
+    number: number;
+    name?: string;
+    capacity?: number;
+    settings?: { shape?: TableShape };
+  }) => Promise<unknown>;
+  onUpdate: (
+    id: string,
+    data: { number?: number; name?: string; capacity?: number; settings?: { shape?: TableShape } }
+  ) => Promise<unknown>;
   onDeactivate: (id: string) => Promise<unknown>;
 }
 
 function TableFormModal({ areaId, table, onClose, onCreate, onUpdate, onDeactivate }: TableFormModalProps) {
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [shape, setShape] = useState<TableShape>(table?.settings?.shape ?? 'round');
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -355,12 +385,28 @@ function TableFormModal({ areaId, table, onClose, onCreate, onUpdate, onDeactiva
       return;
     }
 
+    // Spread the table's existing settings first so this save never clobbers some
+    // other settings key a future feature might add there -- shape is the only one
+    // this form knows about, but it isn't necessarily the only one that exists.
+    const settings = { ...table?.settings, shape };
+
     setSaving(true);
     try {
       if (table) {
-        await onUpdate(table.id, { number, name: name || undefined, capacity: capacity || undefined });
+        await onUpdate(table.id, {
+          number,
+          name: name || undefined,
+          capacity: capacity || undefined,
+          settings,
+        });
       } else {
-        await onCreate({ areaId, number, name: name || undefined, capacity: capacity || undefined });
+        await onCreate({
+          areaId,
+          number,
+          name: name || undefined,
+          capacity: capacity || undefined,
+          settings,
+        });
       }
       onClose();
     } catch (err) {
@@ -430,6 +476,36 @@ function TableFormModal({ areaId, table, onClose, onCreate, onUpdate, onDeactiva
               defaultValue={table?.capacity ?? 4}
               className={inputClass}
             />
+          </div>
+          <div className="flex flex-col">
+            <span className="mb-1 text-xs text-gray-500 dark:text-gray-400">Oblik stola</span>
+            <div className="grid grid-cols-3 gap-2">
+              {(Object.keys(SHAPE_LABEL) as TableShape[]).map((option) => (
+                <button
+                  key={option}
+                  type="button"
+                  onClick={() => setShape(option)}
+                  aria-pressed={shape === option}
+                  className={`flex flex-col items-center gap-1.5 rounded-lg border-2 py-2.5 text-xs transition ${
+                    shape === option
+                      ? 'border-primary-500 bg-primary-50 text-primary-700 dark:bg-primary-900/30 dark:text-primary-300'
+                      : 'border-transparent bg-gray-100 text-gray-600 hover:bg-gray-200 dark:bg-slate-700 dark:text-gray-300 dark:hover:bg-slate-600'
+                  }`}
+                >
+                  <span
+                    aria-hidden="true"
+                    className={`border-2 border-current ${
+                      option === 'round'
+                        ? 'h-6 w-6 rounded-full'
+                        : option === 'square'
+                          ? 'h-6 w-6 rounded-md'
+                          : 'h-5 w-8 rounded-md'
+                    }`}
+                  />
+                  {SHAPE_LABEL[option]}
+                </button>
+              ))}
+            </div>
           </div>
         </div>
 
