@@ -87,6 +87,10 @@ export class OrderService {
     currency?: string;
     note?: string;
     businessDate?: string;
+    /** Set only by DeliveryService for a Wolt/Glovo-originated order (see
+     *  schema/index.ts's comment on orders.externalPlatform). Both or neither. */
+    externalPlatform?: string;
+    externalRef?: string;
   }) {
     if (data.id) {
       const [existing] = await this.db
@@ -119,6 +123,8 @@ export class OrderService {
               employeeId: data.employeeId,
               orderNumber,
               type: (data.type ?? 'dine_in') as any,
+              externalPlatform: data.externalPlatform,
+              externalRef: data.externalRef,
               status: 'open',
               guestCount: data.guestCount ?? 1,
               currency: data.currency ?? 'RSD',

@@ -188,6 +188,21 @@ export const ALL_MODULES: Record<ModuleKey, ModuleConfig> = {
     tenant_toggle_allowed: false,
     location_override_allowed: false,
   },
+
+  // Third-party delivery marketplace integrations (Wolt, Glovo). Depends on `orders` because
+  // an inbound platform order is created through OrderService exactly like a QR/staff order --
+  // this module only maps and authenticates the inbound webhook, never re-implements order
+  // creation. Off by default per tenant (tenant_toggle_allowed) until real platform credentials
+  // exist for that tenant.
+  delivery: {
+    key: 'delivery',
+    name: 'Delivery Platforms (Wolt/Glovo)',
+    dependencies: ['orders', 'catalog'],
+    surfaces: ['web', 'edge'],
+    central_control_allowed: true,
+    tenant_toggle_allowed: true,
+    location_override_allowed: true,
+  },
 };
 
 /**

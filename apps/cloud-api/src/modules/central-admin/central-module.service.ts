@@ -32,6 +32,7 @@ const MODULE_CATEGORY: Record<ModuleKey, ModuleCategory> = {
   analytics: 'commercial',
   fiscalization: 'compliance',
   notifications: 'integration',
+  delivery: 'integration',
 };
 
 /**

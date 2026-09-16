@@ -40,6 +40,7 @@ describe('module registry catalogue', () => {
       'analytics',
       'notifications',
       'audit',
+      'delivery',
     ];
     expect(MODULE_KEYS).toEqual(expected);
   });

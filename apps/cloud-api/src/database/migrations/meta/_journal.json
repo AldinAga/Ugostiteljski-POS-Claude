@@ -162,6 +162,13 @@
       "when": 1787923000000,
       "tag": "0022_shifts_and_roster",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1788010000000,
+      "tag": "0023_delivery_platform_integration",
+      "breakpoints": true
     }
   ]
 }

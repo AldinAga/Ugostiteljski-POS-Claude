@@ -29,7 +29,8 @@ export type ModuleKey =
   | 'fiscalization'
   | 'analytics'
   | 'notifications'
-  | 'audit';
+  | 'audit'
+  | 'delivery';
 
 /**
  * Surface where a module can be rendered / executed.

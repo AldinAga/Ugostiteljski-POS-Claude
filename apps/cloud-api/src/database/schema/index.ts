@@ -869,6 +869,10 @@ export const orders = pgTable(
     employeeId: uuid('employee_id').references(() => employees.id, { onDelete: 'set null' }),
     orderNumber: integer('order_number').notNull(),
     externalRef: varchar('external_ref', { length: 100 }),
+    // 'wolt' | 'glovo' | null -- set only for an order created from that platform's inbound
+    // webhook (see modules/delivery). externalRef (above, pre-existing) carries the
+    // platform's own order id in that case; ordinary QR/staff orders leave both null.
+    externalPlatform: varchar('external_platform', { length: 20 }),
     type: orderTypeEnum('type').notNull().default('dine_in'),
     status: orderStatusEnum('status').notNull().default('draft'),
     guestCount: integer('guest_count').notNull().default(1),
@@ -900,6 +904,12 @@ export const orders = pgTable(
     ),
     businessDateIdx: index('orders_business_date_idx').on(table.locationId, table.businessDate),
     openIdx: index('orders_open_idx').on(table.locationId, table.status, table.openedAt),
+    // Partial: only platform-originated orders need this uniqueness (dedupes a redelivered
+    // webhook into a no-op) -- ordinary QR/staff orders (externalPlatform IS NULL) are never
+    // compared against each other by this index.
+    externalPlatformRefIdx: uniqueIndex('orders_external_platform_ref_idx')
+      .on(table.tenantId, table.externalPlatform, table.externalRef)
+      .where(sql`${table.externalPlatform} IS NOT NULL`),
   })
 );
 
@@ -2830,6 +2840,40 @@ export const notificationWebhookEndpoints = pgTable(
     // per dispatched event. Tenant first: it is the equality predicate, and
     // `enabled` only narrows it.
     tenantIdx: index('notification_webhook_endpoints_tenant_idx').on(table.tenantId, table.enabled),
+  })
+);
+
+/**
+ * Per-location mapping to a third-party delivery marketplace (Wolt, Glovo). See
+ * src/modules/delivery -- this table holds only routing/config, never the real credential:
+ * `apiKeyEnvVar`/`webhookSecretEnvVar` are the NAME of an env var read at runtime, the same
+ * `*_ref, not the raw value` convention apps/site-gateway's fiscal_profiles table already uses
+ * (FiscalProfileRow.api_key_ref) so a leaked business-data row can never itself leak a secret.
+ */
+export const deliveryPlatformConfigs = pgTable(
+  'delivery_platform_configs',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    tenantId: uuid('tenant_id')
+      .notNull()
+      .references(() => tenants.id, { onDelete: 'cascade' }),
+    locationId: uuid('location_id')
+      .notNull()
+      .references(() => locations.id, { onDelete: 'cascade' }),
+    platform: varchar('platform', { length: 20 }).notNull(),
+    enabled: boolean('enabled').notNull().default(false),
+    externalVenueId: varchar('external_venue_id', { length: 100 }),
+    apiKeyEnvVar: varchar('api_key_env_var', { length: 100 }),
+    webhookSecretEnvVar: varchar('webhook_secret_env_var', { length: 100 }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    tenantIdx: index('delivery_platform_configs_tenant_idx').on(table.tenantId),
+    locationPlatformIdx: uniqueIndex('delivery_platform_configs_location_platform_idx').on(
+      table.locationId,
+      table.platform
+    ),
   })
 );
 
