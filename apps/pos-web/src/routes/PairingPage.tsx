@@ -71,7 +71,7 @@ export function PairingPage() {
     <div className="login-page">
       <div className="login-card">
         <Logo className="login-logo" wordmark={false} />
-        <h1>Povezivanje terminala</h1>
+        <h1 className="gradient-heading">Povezivanje terminala</h1>
         <p>Unesite šestocifreni kod sa Gateway uređaja</p>
 
         <div className="pin-fields">

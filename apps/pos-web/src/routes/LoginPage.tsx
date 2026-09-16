@@ -98,7 +98,7 @@ export function LoginPage() {
     <div className="login-page">
       <div className="login-card">
         <Logo className="login-logo" wordmark={false} />
-        <h1>Ugostiteljski POS</h1>
+        <h1 className="gradient-heading">Ugostiteljski POS</h1>
         <p>Unesite šifru zaposlenog i PIN</p>
 
         <div className="pin-fields">
