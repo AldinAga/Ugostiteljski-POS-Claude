@@ -1,10 +1,18 @@
 'use client';
 
-import { FormEvent, useState } from 'react';
+import { FormEvent, useMemo, useState } from 'react';
 import { useAuthStore } from '@/stores/auth-store';
-import { useSetTenantModuleEnabled, useTenant, useUpdateTenant } from '@/hooks';
+import {
+  useSetTenantModuleEnabled,
+  useTenant,
+  useUpdateTenant,
+  useLocations,
+  useDeliverySettings,
+  useUpsertDeliverySettings,
+} from '@/hooks';
 import { PERMISSIONS } from '@/lib/permissions';
 import { usePermission } from '@/components/PermissionGate';
+import type { DeliverySettings } from '@/types';
 
 /**
  * Modules a tenant's own admin is allowed to switch off locally, i.e. every
@@ -31,6 +39,7 @@ const TENANT_TOGGLEABLE_MODULES: { key: string; name: string; warning?: string }
   { key: 'procurement', name: 'Nabava' },
   { key: 'analytics', name: 'Analitika i izvještaji' },
   { key: 'notifications', name: 'Obavijesti' },
+  { key: 'delivery', name: 'Dostava (Wolt/Glovo)' },
 ];
 
 export default function SettingsPage() {
@@ -60,6 +69,7 @@ export default function SettingsPage() {
           </p>
         </section>
       )}
+      {canManageSettings && <DeliverySettingsSection />}
     </div>
   );
 }
@@ -257,5 +267,250 @@ function ModuleTogglesSection() {
         ))}
       </ul>
     </section>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Dostava (Wolt/Glovo)
+// ---------------------------------------------------------------------------
+
+const PLATFORMS: { key: 'wolt' | 'glovo'; name: string }[] = [
+  { key: 'wolt', name: 'Wolt' },
+  { key: 'glovo', name: 'Glovo' },
+];
+
+/**
+ * PUT /delivery/settings — `settings.manage`. Secrets (apiKey/webhookSecret)
+ * su write-only: server ih nikad ne vraća, samo hasApiKey/hasWebhookSecret
+ * boolean. Polja za unos su uvijek prazna; prazan string briše sačuvanu
+ * vrijednost, a izostavljeno polje je ostavlja netaknutom.
+ */
+function DeliverySettingsSection() {
+  const tenantId = useAuthStore((s) => s.user?.tenantId ?? '');
+  const locationsQuery = useLocations(tenantId, { activeOnly: true }, { enabled: Boolean(tenantId) });
+  const locations = locationsQuery.data ?? [];
+
+  const [locationId, setLocationId] = useState<string>('');
+  const activeLocationId = locationId || locations[0]?.id || '';
+
+  const settingsQuery = useDeliverySettings({ enabled: true });
+
+  const settingsForLocation = useMemo(
+    () => (settingsQuery.data ?? []).filter((s) => s.locationId === activeLocationId),
+    [settingsQuery.data, activeLocationId]
+  );
+
+  return (
+    <section className="mt-6 admin-card p-6" aria-label="Dostava">
+      <h2 className="mb-2 text-lg font-semibold text-gray-900 dark:text-white">
+        Dostava (Wolt/Glovo)
+      </h2>
+      <p className="mb-1 text-sm text-gray-500 dark:text-gray-400">
+        Unesite ovde API ključ i webhook secret koje dobijete od Wolt/Glovo partner portala kada se
+        prijavite kao njihov partner restoran. Sistem ih čuva enkriptovano — jednom sačuvani, ovi
+        podaci se više nigdje ne prikazuju u cijelosti, samo oznaka da su podešeni.
+      </p>
+      <p className="mb-4 text-sm text-gray-500 dark:text-gray-400">
+        Webhook URL koji treba dati Wolt/Glovo timu je adresa vašeg cloud-api servera + <code>
+        /api/v1/delivery/wolt/webhook</code> (za Wolt) odnosno <code>/api/v1/delivery/glovo/webhook</code>{' '}
+        (za Glovo).
+      </p>
+
+      {locations.length > 1 && (
+        <div className="mb-4 flex flex-col">
+          <label htmlFor="delivery-location" className="mb-1 text-xs text-gray-500 dark:text-gray-400">
+            Lokacija
+          </label>
+          <select
+            id="delivery-location"
+            value={activeLocationId}
+            onChange={(e) => setLocationId(e.target.value)}
+            className="max-w-xs rounded border px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-900 dark:text-white"
+          >
+            {locations.map((loc) => (
+              <option key={loc.id} value={loc.id}>
+                {loc.name}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+
+      {locationsQuery.isLoading ? (
+        <p role="status" className="py-4 text-center text-sm text-gray-500">
+          Učitavanje…
+        </p>
+      ) : !activeLocationId ? (
+        <p className="py-4 text-center text-sm text-gray-500">Nema lokacija.</p>
+      ) : (
+        <div className="grid gap-4 md:grid-cols-2">
+          {PLATFORMS.map((platform) => (
+            <DeliveryPlatformForm
+              key={platform.key}
+              locationId={activeLocationId}
+              platform={platform.key}
+              platformName={platform.name}
+              existing={settingsForLocation.find((s) => s.platform === platform.key)}
+            />
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
+function DeliveryPlatformForm({
+  locationId,
+  platform,
+  platformName,
+  existing,
+}: {
+  locationId: string;
+  platform: 'wolt' | 'glovo';
+  platformName: string;
+  existing: DeliverySettings | undefined;
+}) {
+  const upsert = useUpsertDeliverySettings();
+  const [enabled, setEnabled] = useState(existing?.enabled ?? false);
+  const [error, setError] = useState<string | null>(null);
+  const [saved, setSaved] = useState(false);
+
+  async function onSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    // React nulls out event.currentTarget by the time an async handler resumes after an
+    // await (the SyntheticEvent is pooled/released as soon as this handler returns
+    // control) -- capture the real DOM element up front, not through the event, or the
+    // post-save field reset below throws "Cannot read properties of null" every time.
+    const formEl = event.currentTarget;
+    setError(null);
+    setSaved(false);
+    const form = new FormData(formEl);
+    const externalVenueId = String(form.get('externalVenueId') ?? '').trim();
+    const apiKey = String(form.get('apiKey') ?? '');
+    const webhookSecret = String(form.get('webhookSecret') ?? '');
+
+    try {
+      await upsert.mutateAsync({
+        locationId,
+        platform,
+        enabled,
+        // Prazno polje ostavljamo neposlatim (ne mijenja se); apiKey/webhookSecret
+        // se šalju samo ako je korisnik nešto upisao, jer prazan string BRIŠE
+        // sačuvanu vrijednost na serveru.
+        externalVenueId: externalVenueId || undefined,
+        ...(apiKey ? { apiKey } : {}),
+        ...(webhookSecret ? { webhookSecret } : {}),
+      });
+      setSaved(true);
+      // Sekretna polja se prazne nakon uspješnog spremanja -- vrijednost je već
+      // poslana, a nikad se ne prikazuje natrag.
+      const apiKeyInput = formEl.elements.namedItem('apiKey') as HTMLInputElement | null;
+      const webhookInput = formEl.elements.namedItem('webhookSecret') as HTMLInputElement | null;
+      if (apiKeyInput) apiKeyInput.value = '';
+      if (webhookInput) webhookInput.value = '';
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Spremanje nije uspjelo.');
+    }
+  }
+
+  return (
+    <form
+      onSubmit={onSubmit}
+      className="rounded-xl border border-gray-200 p-4 dark:border-gray-700"
+      aria-label={`Podešavanja za ${platformName}`}
+    >
+      <div className="mb-3 flex items-center justify-between">
+        <h3 className="font-medium text-gray-900 dark:text-white">{platformName}</h3>
+        <label className="flex items-center gap-2 text-sm text-gray-600 dark:text-gray-300">
+          <input
+            type="checkbox"
+            checked={enabled}
+            onChange={(e) => setEnabled(e.target.checked)}
+            className="h-4 w-4 rounded"
+          />
+          Uključeno
+        </label>
+      </div>
+
+      <div className="grid gap-3">
+        <div className="flex flex-col">
+          <label
+            htmlFor={`${platform}-venue`}
+            className="mb-1 text-xs text-gray-500 dark:text-gray-400"
+          >
+            Venue/Store ID
+          </label>
+          <input
+            id={`${platform}-venue`}
+            name="externalVenueId"
+            defaultValue={existing?.externalVenueId ?? ''}
+            className="rounded border px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-900 dark:text-white"
+          />
+        </div>
+        <div className="flex flex-col">
+          <label
+            htmlFor={`${platform}-apikey`}
+            className="mb-1 text-xs text-gray-500 dark:text-gray-400"
+          >
+            API ključ
+          </label>
+          <input
+            id={`${platform}-apikey`}
+            name="apiKey"
+            type="password"
+            autoComplete="new-password"
+            placeholder={
+              existing?.hasApiKey
+                ? '•••••••• (već podešeno, ostavi prazno da zadržiš)'
+                : 'Unesite API ključ'
+            }
+            className="rounded border px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-900 dark:text-white"
+          />
+          <span className="mt-1 text-xs text-gray-400">
+            {existing?.hasApiKey ? 'Podešeno ✓' : 'Nije podešeno'}
+          </span>
+        </div>
+        <div className="flex flex-col">
+          <label
+            htmlFor={`${platform}-webhook`}
+            className="mb-1 text-xs text-gray-500 dark:text-gray-400"
+          >
+            Webhook secret
+          </label>
+          <input
+            id={`${platform}-webhook`}
+            name="webhookSecret"
+            type="password"
+            autoComplete="new-password"
+            placeholder={
+              existing?.hasWebhookSecret
+                ? '•••••••• (već podešeno, ostavi prazno da zadržiš)'
+                : 'Unesite webhook secret'
+            }
+            className="rounded border px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-900 dark:text-white"
+          />
+          <span className="mt-1 text-xs text-gray-400">
+            {existing?.hasWebhookSecret ? 'Podešeno ✓' : 'Nije podešeno'}
+          </span>
+        </div>
+      </div>
+
+      {error && (
+        <p role="alert" className="mt-3 text-sm text-red-600">
+          {error}
+        </p>
+      )}
+      {saved && (
+        <p role="status" className="mt-3 text-sm text-green-600">
+          Spremljeno.
+        </p>
+      )}
+
+      <div className="mt-4">
+        <button type="submit" disabled={upsert.isPending} className="btn-primary press">
+          {upsert.isPending ? 'Čuvanje…' : 'Sačuvaj'}
+        </button>
+      </div>
+    </form>
   );
 }

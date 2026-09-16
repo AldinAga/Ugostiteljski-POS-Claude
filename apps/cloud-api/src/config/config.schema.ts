@@ -87,18 +87,13 @@ export const configSchema = z.object({
     secret: z.string().min(1),
   }),
 
-  // Wolt/Glovo integration (modules/delivery). Every field optional and undefined by default --
-  // absent means "not configured", which the providers must surface honestly (never a faked
-  // success) rather than silently accepting webhooks they cannot actually verify. These are the
-  // GLOBAL fallback credential per platform; delivery_platform_configs rows can name a different
-  // env var per location (apiKeyEnvVar/webhookSecretEnvVar) for a future multi-account setup,
-  // falling back to these when a row doesn't override them.
-  delivery: z.object({
-    woltApiKey: z.string().min(1).optional(),
-    woltWebhookSecret: z.string().min(1).optional(),
-    glovoApiKey: z.string().min(1).optional(),
-    glovoWebhookSecret: z.string().min(1).optional(),
-  }),
+  // Wolt/Glovo credentials themselves are NOT here: each restaurant owner enters their own
+  // through admin-web's Settings page (modules/delivery/delivery-settings.*), encrypted at
+  // rest with DeliverySecretEncryptionService — there is no global fallback credential,
+  // since every tenant has its own separate contract with each platform. The only
+  // delivery-related env var is DELIVERY_SECRET_ENCRYPTION_KEY, read directly from
+  // process.env by that service (same pattern as CENTRAL_MFA_ENCRYPTION_KEY), not through
+  // this schema.
 
   auth: z.object({
     omitTokenFromLoginBodyEnabled: z.boolean().default(false),
@@ -210,10 +205,6 @@ export interface EnvConfig {
   JWT_ACCESS_TTL_SECONDS?: string;
   CSRF_SECRET?: string;
   GUEST_QR_SECRET?: string;
-  WOLT_API_KEY?: string;
-  WOLT_WEBHOOK_SECRET?: string;
-  GLOVO_API_KEY?: string;
-  GLOVO_WEBHOOK_SECRET?: string;
   AUTH_OMIT_TOKEN_FROM_LOGIN_BODY_ENABLED?: string;
   PROXY_IDENTITY_ENFORCEMENT_ENABLED?: string;
   PROXY_IDENTITY_POS_WEB?: string;
@@ -287,16 +278,6 @@ export function parseConfig(env: EnvConfig): AppConfig {
         env.GUEST_QR_SECRET ||
         env.JWT_SECRET ||
         'dev-only-insecure-guest-qr-secret-change-in-production',
-    },
-
-    // No fallback chain here (unlike csrf/guestQr above): an unconfigured platform must read as
-    // genuinely unconfigured, not silently inherit JWT_SECRET as a usable-looking value that was
-    // never actually issued by Wolt/Glovo.
-    delivery: {
-      woltApiKey: env.WOLT_API_KEY || undefined,
-      woltWebhookSecret: env.WOLT_WEBHOOK_SECRET || undefined,
-      glovoApiKey: env.GLOVO_API_KEY || undefined,
-      glovoWebhookSecret: env.GLOVO_WEBHOOK_SECRET || undefined,
     },
 
     auth: {

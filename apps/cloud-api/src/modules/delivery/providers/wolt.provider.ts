@@ -1,5 +1,4 @@
 import { Injectable } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
 import {
   DeliveryProvider,
   DeliveryProviderError,
@@ -14,49 +13,39 @@ import {
  * this environment. Treat `parseOrder`'s field mapping as a strong starting skeleton, the same
  * "dev-safe, not production-certified" caveat apps/site-gateway's own fiscal integration
  * carries (see FiscalizationProvider's own class doc) -- verify every field name against a real
- * sandbox delivery once WOLT_API_KEY/WOLT_WEBHOOK_SECRET are set and a test order can actually
- * be triggered from Wolt's own merchant test tools.
+ * sandbox delivery once a restaurant owner has entered real Wolt credentials through admin-web
+ * and a test order can actually be triggered from Wolt's own merchant test tools.
  *
  * Auth model: Wolt issues an OAuth 2.0 bearer token (self-service or Wolt-led onboarding flow,
  * see developer.wolt.com/docs/getting-started/restaurant); the inbound webhook itself is
  * authenticated by comparing the configured secret against a bearer/shared value Wolt sends,
  * not by re-deriving an HMAC over the body the way this project's OWN outbound webhooks do
  * (notification_webhook_endpoints) -- do not conflate the two schemes when implementing this.
+ *
+ * Stateless by design: unlike the earlier version of this class, it holds no credentials of its
+ * own (no ConfigService) -- every restaurant has its own Wolt contract, so the secret to verify
+ * against is passed in per call by DeliveryService, resolved from that specific location's row.
  */
 @Injectable()
 export class WoltDeliveryProvider implements DeliveryProvider {
   readonly platform: DeliveryPlatform = 'wolt';
 
-  constructor(private readonly configService: ConfigService) {}
-
-  private get apiKey(): string | undefined {
-    return this.configService.get<string>('delivery.woltApiKey');
-  }
-
-  private get webhookSecret(): string | undefined {
-    return this.configService.get<string>('delivery.woltWebhookSecret');
-  }
-
-  isConfigured(): boolean {
-    return Boolean(this.apiKey && this.webhookSecret);
-  }
-
-  verifyWebhook(headers: Record<string, string | string[] | undefined>): boolean {
-    if (!this.isConfigured()) return false;
+  verifyWebhook(
+    headers: Record<string, string | string[] | undefined>,
+    _rawBody: Buffer,
+    webhookSecret: string
+  ): boolean {
     // TODO(wolt-integration): replace with Wolt's actual documented verification once a
     // sandbox delivery has been inspected -- this is deliberately a strict equality check
-    // against a single configured value, not a guessed HMAC scheme, so it fails closed
-    // (rejects everything) rather than failing open by "verifying" against an invented
-    // algorithm that happens to always pass.
+    // against the configured secret, not a guessed HMAC scheme, so it fails closed (rejects
+    // everything) rather than failing open by "verifying" against an invented algorithm that
+    // happens to always pass.
     const provided = headers['authorization'];
     const bearer = Array.isArray(provided) ? provided[0] : provided;
-    return bearer === `Bearer ${this.webhookSecret}`;
+    return bearer === `Bearer ${webhookSecret}`;
   }
 
   parseOrder(payload: unknown): IncomingDeliveryOrder {
-    if (!this.isConfigured()) {
-      throw new DeliveryProviderError('Wolt integration is not configured.', false, 503);
-    }
     if (typeof payload !== 'object' || payload === null) {
       throw new DeliveryProviderError('Wolt webhook payload was not an object.', false);
     }

@@ -62,22 +62,27 @@ export interface IncomingDeliveryOrder {
 export interface DeliveryProvider {
   readonly platform: DeliveryPlatform;
 
-  /** True only when real credentials exist for this platform (env var set — see
-   *  config.schema.ts's `delivery` section). The webhook controller must refuse the request
-   *  (503, not a faked 200) when this is false, rather than let parseOrder/verifySignature run
-   *  against undefined secrets. */
-  isConfigured(): boolean;
-
   /**
    * Verifies the inbound webhook actually came from the platform, using whatever scheme that
    * platform documents (Wolt: OAuth bearer token in the Authorization header; Glovo: a static
    * Authorization header value issued per store via their integration portal). Must be checked
-   * BEFORE parseOrder touches the body -- an unverified payload must never reach OrderService.
+   * BEFORE the parsed payload is trusted for anything past finding which location it's for.
+   *
+   * `webhookSecret` is THIS LOCATION's own secret (decrypted from
+   * delivery_platform_configs.webhookSecretEncrypted, entered by that restaurant's owner
+   * through admin-web) — credentials are per tenant/location, not a single global value, since
+   * every restaurant has its own Wolt/Glovo partner contract.
    */
-  verifyWebhook(headers: Record<string, string | string[] | undefined>, rawBody: Buffer): boolean;
+  verifyWebhook(
+    headers: Record<string, string | string[] | undefined>,
+    rawBody: Buffer,
+    webhookSecret: string
+  ): boolean;
 
   /** Maps the platform's own webhook payload into the normalized shape above. Throws
    *  DeliveryProviderError(retryable: false) for a payload shape this provider doesn't
-   *  recognise, rather than guessing at missing fields. */
+   *  recognise, rather than guessing at missing fields. Does not need credentials — it only
+   *  extracts enough (order id, venue id, items) to know what to do next; DeliveryService
+   *  resolves the venue id to a location BEFORE trusting anything else in the payload. */
   parseOrder(payload: unknown): IncomingDeliveryOrder;
 }

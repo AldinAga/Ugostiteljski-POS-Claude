@@ -1,5 +1,4 @@
 import { Injectable } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
 import {
   DeliveryProvider,
   DeliveryProviderError,
@@ -12,45 +11,34 @@ import {
  * wolt.provider.ts: field names below follow Glovo's published integration-portal
  * documentation, not a live payload this codebase has received -- there is no Glovo partner
  * account/sandbox access in this environment. Verify every field name against a real test
- * order once GLOVO_API_KEY/GLOVO_WEBHOOK_SECRET are set and Glovo's own portal can trigger one.
+ * order once a restaurant owner has entered real Glovo credentials through admin-web and
+ * Glovo's own portal can trigger one.
  *
  * Auth model: Glovo issues a static Authorization header value per store through their
  * integration portal (not a per-request signature) -- the Store ID that identifies which of
  * our locations a webhook is for is provided by us during activation and is the same value
  * stored in delivery_platform_configs.externalVenueId.
+ *
+ * Stateless by design -- see WoltDeliveryProvider's doc comment for why.
  */
 @Injectable()
 export class GlovoDeliveryProvider implements DeliveryProvider {
   readonly platform: DeliveryPlatform = 'glovo';
 
-  constructor(private readonly configService: ConfigService) {}
-
-  private get apiKey(): string | undefined {
-    return this.configService.get<string>('delivery.glovoApiKey');
-  }
-
-  private get webhookSecret(): string | undefined {
-    return this.configService.get<string>('delivery.glovoWebhookSecret');
-  }
-
-  isConfigured(): boolean {
-    return Boolean(this.apiKey && this.webhookSecret);
-  }
-
-  verifyWebhook(headers: Record<string, string | string[] | undefined>): boolean {
-    if (!this.isConfigured()) return false;
+  verifyWebhook(
+    headers: Record<string, string | string[] | undefined>,
+    _rawBody: Buffer,
+    webhookSecret: string
+  ): boolean {
     // TODO(glovo-integration): replace with Glovo's actual documented header name/format once
-    // a sandbox delivery has been inspected. Deliberately a strict equality check against a
-    // single configured value (fails closed), not a guessed scheme.
+    // a sandbox delivery has been inspected. Deliberately a strict equality check against the
+    // configured secret (fails closed), not a guessed scheme.
     const provided = headers['authorization'];
     const value = Array.isArray(provided) ? provided[0] : provided;
-    return value === this.webhookSecret;
+    return value === webhookSecret;
   }
 
   parseOrder(payload: unknown): IncomingDeliveryOrder {
-    if (!this.isConfigured()) {
-      throw new DeliveryProviderError('Glovo integration is not configured.', false, 503);
-    }
     if (typeof payload !== 'object' || payload === null) {
       throw new DeliveryProviderError('Glovo webhook payload was not an object.', false);
     }

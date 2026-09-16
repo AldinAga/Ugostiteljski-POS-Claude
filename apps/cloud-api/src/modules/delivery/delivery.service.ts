@@ -6,7 +6,7 @@ import { DRIZZLE_DB } from '../../database/database.module';
 import { OrderService } from '../orders/order.service';
 import { WoltDeliveryProvider } from './providers/wolt.provider';
 import { GlovoDeliveryProvider } from './providers/glovo.provider';
-import { NoopDeliveryProvider } from './providers/noop-delivery.provider';
+import { DeliverySecretEncryptionService } from './delivery-secret-encryption.service';
 import {
   DeliveryPlatform,
   DeliveryProvider,
@@ -26,15 +26,12 @@ export class DeliveryService {
     @Inject(DRIZZLE_DB) private readonly db: NodePgDatabase<typeof schema>,
     private readonly orderService: OrderService,
     private readonly woltProvider: WoltDeliveryProvider,
-    private readonly glovoProvider: GlovoDeliveryProvider
+    private readonly glovoProvider: GlovoDeliveryProvider,
+    private readonly secretEncryption: DeliverySecretEncryptionService
   ) {}
 
-  /** Real provider if that platform's credentials are set, otherwise a Noop that refuses
-   *  every call honestly (see NoopDeliveryProvider's own doc comment for why there is no
-   *  dev-safe "mock webhook" the way MockFiscalizationProvider gets to be for fiscal). */
   providerFor(platform: DeliveryPlatform): DeliveryProvider {
-    const real = platform === 'wolt' ? this.woltProvider : this.glovoProvider;
-    return real.isConfigured() ? real : new NoopDeliveryProvider(platform);
+    return platform === 'wolt' ? this.woltProvider : this.glovoProvider;
   }
 
   async handleWebhook(
@@ -43,15 +40,8 @@ export class DeliveryService {
     rawBody: Buffer | undefined
   ): Promise<{ orderId: string; deduped: boolean }> {
     const provider = this.providerFor(platform);
-    if (!provider.isConfigured()) {
-      throw new DeliveryProviderError(
-        `${platform} integracija nije podešena za ovaj sistem (nedostaje API ključ/webhook secret).`,
-        false,
-        503
-      );
-    }
-    if (!rawBody || !provider.verifyWebhook(headers, rawBody)) {
-      throw new DeliveryProviderError('Webhook potpis nije validan.', false, 401);
+    if (!rawBody) {
+      throw new DeliveryProviderError('Webhook telo nedostaje.', false, 401);
     }
 
     let payload: unknown;
@@ -63,8 +53,11 @@ export class DeliveryService {
     const incoming = provider.parseOrder(payload);
 
     // Which of OUR locations is this? Resolved from the platform's own venue/store id, set up
-    // during that platform's onboarding (delivery_platform_configs.externalVenueId) -- a
-    // webhook naming an id we don't recognise is refused, not guessed at.
+    // by that location's owner through admin-web's Settings page
+    // (delivery_platform_configs.externalVenueId) -- a webhook naming an id we don't recognise
+    // is refused, not guessed at. The webhook signature is verified using THIS location's own
+    // secret (below) -- every restaurant has its own Wolt/Glovo contract, so there is no single
+    // global secret to check against before knowing which location this is.
     const [config] = await this.db
       .select()
       .from(schema.deliveryPlatformConfigs)
@@ -78,10 +71,22 @@ export class DeliveryService {
       .limit(1);
     if (!config) {
       throw new DeliveryProviderError(
-        `Nepoznat ${platform} venue/store id: ${incoming.externalVenueId}. Podesi ga u delivery_platform_configs pre puštanja u rad.`,
+        `Nepoznat ${platform} venue/store id: ${incoming.externalVenueId}. Podesi ga u Postavke > Dostava.`,
         false,
         404
       );
+    }
+    if (!config.webhookSecretEncrypted) {
+      throw new DeliveryProviderError(
+        `${platform} integracija nije podešena za ovu lokaciju (nedostaje webhook secret). Podesi je u Postavke > Dostava.`,
+        false,
+        503
+      );
+    }
+
+    const webhookSecret = this.secretEncryption.decrypt(config.webhookSecretEncrypted);
+    if (!provider.verifyWebhook(headers, rawBody, webhookSecret)) {
+      throw new DeliveryProviderError('Webhook potpis nije validan.', false, 401);
     }
 
     // Idempotency: both platforms document at-least-once webhook delivery. A redelivered

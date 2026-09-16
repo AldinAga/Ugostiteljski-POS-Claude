@@ -169,6 +169,20 @@
       "when": 1788010000000,
       "tag": "0023_delivery_platform_integration",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1788020000000,
+      "tag": "0024_delivery_platform_configs_encrypted_secrets",
+      "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1788030000000,
+      "tag": "0025_catalog_category_image",
+      "breakpoints": true
     }
   ]
 }
