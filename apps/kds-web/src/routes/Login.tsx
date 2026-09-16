@@ -49,7 +49,8 @@ export function Login() {
         alignItems: 'center',
         justifyContent: 'center',
         height: '100vh',
-        background: 'var(--color-bg-primary)',
+        background:
+          'radial-gradient(140% 70% at 50% 0%, rgba(33, 150, 243, 0.1) 0%, transparent 60%), var(--color-bg-primary)',
       }}
     >
       <form
@@ -59,7 +60,10 @@ export function Login() {
           flexDirection: 'column',
           gap: 'var(--spacing-lg)',
           padding: 'var(--spacing-2xl)',
-          background: 'var(--color-bg-secondary)',
+          background:
+            'linear-gradient(165deg, color-mix(in srgb, var(--color-bg-secondary) 80%, var(--color-bg-highlight)), var(--color-bg-secondary))',
+          border: '1px solid var(--color-bg-highlight)',
+          boxShadow: '0 12px 32px rgba(0, 0, 0, 0.4)',
           borderRadius: '1.5rem',
           minWidth: '400px',
           maxWidth: '90vw',
@@ -70,7 +74,10 @@ export function Login() {
             fontSize: 'var(--font-size-3xl)',
             textAlign: 'center',
             margin: 0,
-            color: 'var(--color-in-progress)',
+            background: 'linear-gradient(90deg, var(--color-text-primary), var(--color-in-progress))',
+            backgroundClip: 'text',
+            WebkitBackgroundClip: 'text',
+            WebkitTextFillColor: 'transparent',
           }}
         >
           KDS
@@ -134,7 +141,8 @@ export function Login() {
             padding: 'var(--spacing-lg)',
             fontSize: 'var(--font-size-xl)',
             fontWeight: 600,
-            background: 'var(--color-in-progress)',
+            background:
+              'linear-gradient(180deg, color-mix(in srgb, var(--color-in-progress) 75%, white), var(--color-in-progress))',
             color: 'white',
             border: 'none',
             borderRadius: '0.75rem',

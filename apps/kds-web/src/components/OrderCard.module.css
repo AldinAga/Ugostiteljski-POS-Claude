@@ -1,9 +1,18 @@
 .card {
   display: flex;
   flex-direction: column;
+  /*
+   * Background itself stays flat, deliberately: .area/.orderNote render directly on
+   * it using --color-text-muted, tuned to the documented minimum against this exact
+   * colour (see the --color-text-muted comment in index.css) -- even a small gradient
+   * lightening here would need re-measuring that pairing. The "lifted" look instead
+   * comes from a resting shadow plus a 1px inset top highlight, neither of which sits
+   * under any text.
+   */
   background: var(--color-bg-card);
   border-radius: 1rem;
   border: 2px solid var(--color-bg-highlight);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.05);
   overflow: hidden;
   min-width: 0;
   animation: fadeIn var(--transition-normal);
@@ -34,7 +43,10 @@
   justify-content: space-between;
   gap: var(--spacing-md);
   padding: var(--spacing-md) var(--spacing-lg);
-  background: var(--color-bg-secondary);
+  /* Same reasoning as Header.module.css's app bar: every label here (.orderNumber,
+     .table, .elapsed) uses text-primary/text-secondary/the blue accent, none of them
+     the near-minimum text-muted pairing, so the small lift is safe. */
+  background: linear-gradient(120deg, var(--color-bg-secondary) 0%, color-mix(in srgb, var(--color-bg-secondary) 78%, var(--color-bg-highlight)) 100%);
   border-bottom: 1px solid var(--color-bg-highlight);
 }
 
@@ -233,7 +245,10 @@
   font-size: var(--font-size-lg);
   font-weight: 800;
   color: #fff;
-  background: var(--color-in-progress);
+  /* White on this fill already clears contrast with room to spare (unlike the amber
+     buttons elsewhere in this file), so a top-lit gradient is safe here. */
+  background: linear-gradient(180deg, color-mix(in srgb, var(--color-in-progress) 75%, white), var(--color-in-progress));
+  box-shadow: 0 3px 10px rgba(33, 150, 243, 0.35);
   transition:
     transform var(--transition-fast),
     background-color var(--transition-fast);
@@ -260,7 +275,8 @@
 }
 
 .done {
-  background: var(--color-ready);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--color-ready) 75%, white), var(--color-ready));
+  box-shadow: 0 3px 10px rgba(76, 175, 80, 0.35);
 }
 
 /* Recall lane (FAZA 3 §27) — visually separated from `.items` (border-top +

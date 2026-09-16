@@ -3,7 +3,14 @@
   align-items: center;
   justify-content: space-between;
   padding: var(--spacing-md) var(--spacing-lg);
-  background: var(--color-bg-secondary);
+  /*
+   * Subtle lit gradient instead of a flat fill. Every label in this bar (.logo,
+   * .stationName, .conn) uses high-headroom colours (white, the blue accent, or a
+   * pill with its own solid background) -- none of the near-minimum-contrast pairs
+   * documented elsewhere in this app sit directly on this background, so the small
+   * lightness shift toward --color-bg-highlight is safe.
+   */
+  background: linear-gradient(120deg, var(--color-bg-secondary) 0%, color-mix(in srgb, var(--color-bg-secondary) 78%, var(--color-bg-highlight)) 100%);
   border-bottom: 2px solid var(--color-bg-highlight);
   min-height: 64px;
 }

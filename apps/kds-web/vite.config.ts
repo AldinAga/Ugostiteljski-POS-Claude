@@ -1,81 +1,109 @@
-import { defineConfig } from 'vite';
+import { defineConfig, loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
 import { resolve } from 'path';
 
-export default defineConfig({
-  plugins: [
-    react(),
-    VitePWA({
-      registerType: 'autoUpdate',
-      includeAssets: ['favicon.svg', 'apple-touch-icon.png'],
-      manifest: {
-        name: 'KDS - Kitchen Display System',
-        short_name: 'KDS',
-        description: 'Kitchen Display System for restaurant order management',
-        theme_color: '#1a1a2e',
-        background_color: '#0f0f1a',
-        display: 'standalone',
-        orientation: 'landscape',
-        scope: '/',
-        start_url: '/',
-        icons: [
-          {
-            src: 'pwa-192x192.png',
-            sizes: '192x192',
-            type: 'image/png',
-          },
-          {
-            src: 'pwa-512x512.png',
-            sizes: '512x512',
-            type: 'image/png',
-          },
-          {
-            src: 'pwa-512x512.png',
-            sizes: '512x512',
-            type: 'image/png',
-            purpose: 'any maskable',
-          },
-        ],
-      },
-      workbox: {
-        cacheId: 'kds-web-cookie-session-v2',
-        cleanupOutdatedCaches: true,
-        globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
-        runtimeCaching: [
-          {
-            // Auth responses are session-bound and must never enter Cache Storage.
-            urlPattern: ({ url }) =>
-              /^\/api\/backend\/(?:auth\/(?:login|me|logout|ws-ticket|mfa(?:\/.*)?|csrf)|employees\/verify-pin)\/?$/.test(
-                url.pathname
-              ),
-            handler: 'NetworkOnly',
-          },
-          {
-            urlPattern: /^https?:\/\/.*\/api\/.*/i,
-            handler: 'NetworkFirst',
-            options: {
-              cacheName: 'kds-session-api-v2',
-              expiration: {
-                maxEntries: 100,
-                maxAgeSeconds: 60 * 60,
+export default defineConfig(({ mode }) => {
+  // loadEnv (not import.meta.env) -- this file runs in plain Node before
+  // Vite's own env injection exists.
+  const env = loadEnv(mode, process.cwd(), '');
+  return {
+    plugins: [
+      react(),
+      VitePWA({
+        registerType: 'autoUpdate',
+        includeAssets: ['favicon.svg', 'apple-touch-icon.png'],
+        manifest: {
+          name: 'KDS - Kitchen Display System',
+          short_name: 'KDS',
+          description: 'Kitchen Display System for restaurant order management',
+          theme_color: '#1a1a2e',
+          background_color: '#0f0f1a',
+          display: 'standalone',
+          orientation: 'landscape',
+          scope: '/',
+          start_url: '/',
+          icons: [
+            {
+              src: 'pwa-192x192.png',
+              sizes: '192x192',
+              type: 'image/png',
+            },
+            {
+              src: 'pwa-512x512.png',
+              sizes: '512x512',
+              type: 'image/png',
+            },
+            {
+              src: 'pwa-512x512.png',
+              sizes: '512x512',
+              type: 'image/png',
+              purpose: 'any maskable',
+            },
+          ],
+        },
+        workbox: {
+          cacheId: 'kds-web-cookie-session-v2',
+          cleanupOutdatedCaches: true,
+          globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
+          runtimeCaching: [
+            {
+              // Auth responses are session-bound and must never enter Cache Storage.
+              urlPattern: ({ url }) =>
+                /^\/api\/backend\/(?:auth\/(?:login|me|logout|ws-ticket|mfa(?:\/.*)?|csrf)|employees\/verify-pin)\/?$/.test(
+                  url.pathname
+                ),
+              handler: 'NetworkOnly',
+            },
+            {
+              urlPattern: /^https?:\/\/.*\/api\/.*/i,
+              handler: 'NetworkFirst',
+              options: {
+                cacheName: 'kds-session-api-v2',
+                expiration: {
+                  maxEntries: 100,
+                  maxAgeSeconds: 60 * 60,
+                },
               },
             },
-          },
-        ],
+          ],
+        },
+      }),
+    ],
+    resolve: {
+      alias: {
+        '@': resolve(__dirname, './src'),
       },
-    }),
-  ],
-  resolve: {
-    alias: {
-      '@': resolve(__dirname, './src'),
     },
-  },
-  server: {
-    port: 3003,
-    host: true,
-  },
-  preview: {
-    port: 4173,
-  },
+    server: {
+      port: 3003,
+      host: true,
+      proxy: {
+        // Same-origin /api/backend, mirroring pos-web's own vite.config.ts proxy --
+        // production's nginx does this rewrite; dev had no equivalent, so every API
+        // call 404'd against kds-web's own dev server with nothing to catch it.
+        '/api/backend': {
+          target: env.CLOUD_API_INTERNAL_URL || 'http://localhost:3000',
+          changeOrigin: true,
+          rewrite: (path) => path.replace(/^\/api\/backend/, '/api/v1'),
+          configure: (proxy) => {
+            proxy.on('proxyReq', (proxyReq) => {
+              if (env.PROXY_IDENTITY_KDS_WEB) {
+                proxyReq.setHeader('x-proxy-identity', env.PROXY_IDENTITY_KDS_WEB);
+              }
+              proxyReq.setHeader('x-client-cookie-capable', '1');
+            });
+          },
+        },
+        '/ws/kds': {
+          target: env.CLOUD_API_INTERNAL_URL || 'http://localhost:3000',
+          ws: true,
+          changeOrigin: true,
+        },
+      },
+    },
+    preview: {
+      port: 4173,
+    },
+  };
 });

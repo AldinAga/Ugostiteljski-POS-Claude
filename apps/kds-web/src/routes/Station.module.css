@@ -12,7 +12,10 @@
   justify-content: space-between;
   gap: var(--spacing-md);
   padding: var(--spacing-sm) var(--spacing-lg);
-  background: var(--color-bg-secondary);
+  /* .stationTitle/.clock/.backLink all use text-primary/text-secondary, not the
+     near-minimum text-muted pairing, so this bar can take the same lit gradient
+     as the rest of the app's chrome. */
+  background: linear-gradient(120deg, var(--color-bg-secondary) 0%, color-mix(in srgb, var(--color-bg-secondary) 78%, var(--color-bg-highlight)) 100%);
   border-radius: 1rem;
   border: 2px solid var(--color-bg-highlight);
 }
