@@ -49,13 +49,12 @@ describe('phone (Croatian mobile)', () => {
     expect(phone()('0911234567').isValid).toBe(true);
   });
 
-  it('does NOT accept an international +385-prefixed number', () => {
-    // Known bug, not a spec: the regex checks for a literal "+385" prefix,
-    // but `value.replace(/\D/g, '')` strips the "+" before testing, so the
-    // "+385" branch of croatianRegex can never match. Only the local "0..."
-    // form validates. Documented here rather than silently masked so this
-    // is discoverable instead of assumed to be intentional.
-    expect(phone()('+385911234567').isValid).toBe(false);
+  it('accepts an international +385-prefixed number', () => {
+    expect(phone()('+385911234567').isValid).toBe(true);
+  });
+
+  it('accepts a +385-prefixed number with spaces', () => {
+    expect(phone()('+385 91 123 4567').isValid).toBe(true);
   });
 
   it('rejects a landline-shaped or too-short number', () => {

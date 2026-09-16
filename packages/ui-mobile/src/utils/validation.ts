@@ -53,7 +53,9 @@ export const phone =
   (message: string = 'Please enter a valid phone number'): Validator =>
   (value) => {
     if (!value) return { isValid: true };
-    const cleaned = value.replace(/\D/g, '');
+    // Strip everything except digits and a leading '+' so the international
+    // prefix survives cleaning (a bare \D strip would remove it too).
+    const cleaned = value.replace(/[^\d+]/g, '');
     // Croatian mobile numbers: 09X XXXXXXX or +385 9X XXXXXXX
     const croatianRegex = /^(\+385|0)9[1-9]\d{7}$/;
     return {
