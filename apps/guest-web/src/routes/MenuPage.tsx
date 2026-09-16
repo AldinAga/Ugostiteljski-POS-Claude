@@ -1,13 +1,34 @@
-import { useEffect, useMemo, useState, type CSSProperties } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { CategoryIcon, Logo } from '@/components';
 import { useSessionStore } from '@/stores/session';
-import { useCatalogStore, type Category } from '@/stores/catalog';
+import { useCatalogStore, type Category, type Product } from '@/stores/catalog';
 import { useCartStore } from '@/stores/cart';
 import { formatMinor } from '@/utils/money';
-import { readableTextColor } from '@/utils/color';
 
-const FALLBACK_CATEGORY_COLOR = '#60a5fa';
+function PlusIcon() {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round">
+      <path d="M12 5v14M5 12h14" />
+    </svg>
+  );
+}
+
+function ChevronUpIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.4"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+    >
+      <path d="M6 15l6-6 6 6" />
+    </svg>
+  );
+}
 
 export function MenuPage() {
   const navigate = useNavigate();
@@ -32,6 +53,15 @@ export function MenuPage() {
   } = useCartStore();
 
   const [selectedCategoryId, setSelectedCategoryId] = useState<string | null>(null);
+  const [cartOpen, setCartOpen] = useState(false);
+  // Transient "just happened" flags, cleared on a timer -- not cart state, so they don't
+  // belong in the store. bumpedProductId re-plays the add-button's squash animation even if
+  // the same product is tapped twice in a row (a plain CSS class toggle wouldn't re-trigger
+  // without a key change); cartBump does the same for the floating pill.
+  const [bumpedProductId, setBumpedProductId] = useState<string | null>(null);
+  const [cartBump, setCartBump] = useState(false);
+  const bumpTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const cartBumpTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     if (!session) navigate('/', { replace: true });
@@ -57,11 +87,24 @@ export function MenuPage() {
     if (lastOrderId) navigate('/poslato', { replace: true });
   }, [lastOrderId, navigate]);
 
+  useEffect(() => {
+    return () => {
+      if (bumpTimer.current) clearTimeout(bumpTimer.current);
+      if (cartBumpTimer.current) clearTimeout(cartBumpTimer.current);
+    };
+  }, []);
+
   const categoriesById = useMemo(() => {
     const map = new Map<string, Category>();
     for (const category of categories) map.set(category.id, category);
     return map;
   }, [categories]);
+
+  const itemsByProductId = useMemo(() => {
+    const map = new Map<string, (typeof items)[number]>();
+    for (const item of items) map.set(item.productId, item);
+    return map;
+  }, [items]);
 
   const visibleProducts = useMemo(
     () => products.filter((p) => (selectedCategoryId ? p.categoryId === selectedCategoryId : true)),
@@ -74,6 +117,16 @@ export function MenuPage() {
   );
   const itemCount = items.reduce((sum, item) => sum + item.quantity, 0);
   const currency = session?.currency ?? 'RSD';
+
+  function handleAdd(product: Product) {
+    addProduct(product);
+    setBumpedProductId(product.id);
+    setCartBump(true);
+    if (bumpTimer.current) clearTimeout(bumpTimer.current);
+    if (cartBumpTimer.current) clearTimeout(cartBumpTimer.current);
+    bumpTimer.current = setTimeout(() => setBumpedProductId(null), 420);
+    cartBumpTimer.current = setTimeout(() => setCartBump(false), 420);
+  }
 
   if (!session) return null;
 
@@ -98,21 +151,21 @@ export function MenuPage() {
         </div>
       )}
 
-      <div className="category-tabs">
+      <div className="category-scroll" role="tablist" aria-label="Kategorije menija">
         {categories.map((category) => {
           const active = selectedCategoryId === category.id;
-          const color = category.color || FALLBACK_CATEGORY_COLOR;
           return (
             <button
               key={category.id}
               type="button"
-              className={`category-tab${active ? ' category-tab--active' : ''}`}
-              style={
-                { '--category-color': color, '--category-text-color': readableTextColor(color) } as CSSProperties
-              }
+              role="tab"
+              aria-selected={active}
+              className={`category-pill${active ? ' category-pill--active' : ''}`}
               onClick={() => setSelectedCategoryId(category.id)}
             >
-              <CategoryIcon icon={category.icon} className="category-tab-icon" />
+              <span className="category-pill-icon">
+                <CategoryIcon icon={category.icon} />
+              </span>
               {category.name}
             </button>
           );
@@ -123,27 +176,48 @@ export function MenuPage() {
         {catalogLoading && !loaded && <p className="guest-empty">Učitavanje menija…</p>}
         {visibleProducts.map((product) => {
           const category = product.categoryId ? categoriesById.get(product.categoryId) : null;
-          const color = category?.color || FALLBACK_CATEGORY_COLOR;
+          const cartItem = itemsByProductId.get(product.id);
           return (
-            <button
-              key={product.id}
-              type="button"
-              className="product-tile"
-              onClick={() => addProduct(product)}
-            >
-              <span
-                className="product-tile-image"
-                style={{ '--category-color': color } as CSSProperties}
-              >
-                {product.imageUrl ? (
-                  <img src={product.imageUrl} alt="" loading="lazy" />
+            <div key={product.id} className="product-card">
+              <div className="product-card-image-wrap">
+                <span className="product-card-image">
+                  {product.imageUrl ? (
+                    <img src={product.imageUrl} alt="" loading="lazy" />
+                  ) : (
+                    <CategoryIcon icon={category?.icon} />
+                  )}
+                </span>
+
+                {cartItem ? (
+                  <div className="product-card-stepper">
+                    <button
+                      type="button"
+                      onClick={() => changeQuantity(cartItem.id, -1)}
+                      aria-label={`Umanji ${product.name}`}
+                    >
+                      −
+                    </button>
+                    <span className="product-card-stepper-qty">{cartItem.quantity}</span>
+                    <button type="button" onClick={() => handleAdd(product)} aria-label={`Uvećaj ${product.name}`}>
+                      +
+                    </button>
+                  </div>
                 ) : (
-                  <CategoryIcon icon={category?.icon} />
+                  <button
+                    type="button"
+                    className={`product-card-add${bumpedProductId === product.id ? ' product-card-add--bump' : ''}`}
+                    onClick={() => handleAdd(product)}
+                    aria-label={`Dodaj ${product.name}`}
+                  >
+                    <PlusIcon />
+                  </button>
                 )}
-              </span>
-              <span className="product-tile-name">{product.name}</span>
-              <span className="product-tile-price">{formatMinor(product.basePriceMinor, currency)}</span>
-            </button>
+              </div>
+              <div className="product-card-body">
+                <p className="product-card-name">{product.name}</p>
+                <p className="product-card-price">{formatMinor(product.basePriceMinor, currency)}</p>
+              </div>
+            </div>
           );
         })}
         {loaded && visibleProducts.length === 0 && (
@@ -151,48 +225,68 @@ export function MenuPage() {
         )}
       </div>
 
-      {items.length > 0 && (
-        <div className="guest-cart">
-          <div className="guest-cart-items">
-            {items.map((item) => (
-              <div key={item.id} className="guest-cart-item">
-                <span className="guest-cart-item-name">{item.productName}</span>
-                <div className="guest-cart-item-controls">
-                  <button
-                    type="button"
-                    className="quantity-step-button"
-                    onClick={() => changeQuantity(item.id, -1)}
-                    aria-label={`Umanji ${item.productName}`}
-                  >
-                    −
-                  </button>
-                  <span className="guest-cart-item-qty">{item.quantity}</span>
-                  <button
-                    type="button"
-                    className="quantity-step-button"
-                    onClick={() => changeQuantity(item.id, 1)}
-                    aria-label={`Uvećaj ${item.productName}`}
-                  >
-                    +
-                  </button>
+      {itemCount > 0 && (
+        <button
+          type="button"
+          className={`cart-pill${cartBump ? ' cart-pill--bump' : ''}`}
+          onClick={() => setCartOpen(true)}
+        >
+          <span className="cart-pill-badge">{itemCount}</span>
+          <span className="cart-pill-label">Vaša korpa</span>
+          <span className="cart-pill-total">{formatMinor(totalMinor, currency)}</span>
+          <ChevronUpIcon className="cart-pill-chevron" />
+        </button>
+      )}
+
+      {cartOpen && (
+        <>
+          <div className="cart-sheet-backdrop" onClick={() => setCartOpen(false)} />
+          <div className="cart-sheet" role="dialog" aria-modal="true" aria-label="Korpa">
+            <div className="cart-sheet-handle" />
+            <h2 className="cart-sheet-title">Vaša narudžbina</h2>
+
+            <div className="guest-cart-items">
+              {items.map((item) => (
+                <div key={item.id} className="guest-cart-item">
+                  <span className="guest-cart-item-name">{item.productName}</span>
+                  <div className="guest-cart-item-controls">
+                    <button
+                      type="button"
+                      className="quantity-step-button"
+                      onClick={() => changeQuantity(item.id, -1)}
+                      aria-label={`Umanji ${item.productName}`}
+                    >
+                      −
+                    </button>
+                    <span className="guest-cart-item-qty">{item.quantity}</span>
+                    <button
+                      type="button"
+                      className="quantity-step-button"
+                      onClick={() => changeQuantity(item.id, 1)}
+                      aria-label={`Uvećaj ${item.productName}`}
+                    >
+                      +
+                    </button>
+                  </div>
+                  <span className="guest-cart-item-price">
+                    {formatMinor(item.quantity * item.unitPriceMinor, currency)}
+                  </span>
                 </div>
-                <span className="guest-cart-item-price">
-                  {formatMinor(item.quantity * item.unitPriceMinor, currency)}
-                </span>
-              </div>
-            ))}
+              ))}
+            </div>
+
+            <button
+              type="button"
+              className="guest-submit-button"
+              disabled={isSubmitting}
+              onClick={() => void submitOrder()}
+            >
+              {isSubmitting
+                ? 'Slanje…'
+                : `Pošalji narudžbinu (${itemCount}) · ${formatMinor(totalMinor, currency)}`}
+            </button>
           </div>
-          <button
-            type="button"
-            className="guest-submit-button"
-            disabled={isSubmitting}
-            onClick={() => void submitOrder()}
-          >
-            {isSubmitting
-              ? 'Slanje…'
-              : `Pošalji narudžbinu (${itemCount}) · ${formatMinor(totalMinor, currency)}`}
-          </button>
-        </div>
+        </>
       )}
     </div>
   );
