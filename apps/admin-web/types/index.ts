@@ -1,3 +1,135 @@
+// Mirrors `schema.categories` as returned by GET /catalog/categories.
+export interface Category {
+  id: string;
+  tenantId: string;
+  parentId: string | null;
+  name: string;
+  code: string;
+  description: string | null;
+  displayOrder: number;
+  color: string | null;
+  icon: string | null;
+  imageUrl: string | null;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+// POST /catalog/categories — `catalog.manage`.
+export interface CreateCategoryDto {
+  code: string;
+  name: string;
+  parentId?: string;
+  description?: string;
+  displayOrder?: number;
+  color?: string;
+  icon?: string;
+  imageUrl?: string;
+}
+
+// PATCH /catalog/categories/:id — `catalog.manage`.
+export interface UpdateCategoryDto {
+  name?: string;
+  parentId?: string;
+  description?: string;
+  displayOrder?: number;
+  color?: string;
+  icon?: string;
+  imageUrl?: string;
+  isActive?: boolean;
+}
+
+// Mirrors `schema.products` as returned by GET /catalog/products.
+export interface Product {
+  id: string;
+  tenantId: string;
+  categoryId: string | null;
+  taxProfileId: string | null;
+  sku: string | null;
+  barcode: string | null;
+  name: string;
+  description: string | null;
+  status: string;
+  basePriceMinor: number;
+  currency: string;
+  isSoldByWeight: boolean;
+  kitchenStation: string | null;
+  preparationMinutes: number | null;
+  allergens: string[];
+  tags: string[];
+  imageUrl: string | null;
+  displayOrder: number;
+  metadata: Record<string, unknown>;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+// POST /catalog/products — `catalog.manage`.
+export interface CreateProductDto {
+  categoryId?: string;
+  taxProfileId?: string;
+  sku?: string;
+  barcode?: string;
+  name: string;
+  description?: string;
+  basePriceMinor: number;
+  currency?: string;
+  isSoldByWeight?: boolean;
+  kitchenStation?: string;
+  preparationMinutes?: number;
+  allergens?: string[];
+  tags?: string[];
+  imageUrl?: string;
+  displayOrder?: number;
+}
+
+// PUT /catalog/products/:id — `catalog.manage`.
+export interface UpdateProductDto {
+  name?: string;
+  description?: string;
+  basePriceMinor?: number;
+  categoryId?: string;
+  taxProfileId?: string;
+  isSoldByWeight?: boolean;
+  kitchenStation?: string;
+  preparationMinutes?: number;
+  allergens?: string[];
+  tags?: string[];
+  imageUrl?: string;
+  displayOrder?: number;
+  isActive?: boolean;
+}
+
+export interface ProductListResponse {
+  data: Product[];
+  meta: { page: number; limit: number; total: number };
+}
+
+// Mirrors DeliverySettingsView from GET/PUT /delivery/settings — secrets are write-only,
+// never returned; hasApiKey/hasWebhookSecret just say whether one is currently stored.
+export interface DeliverySettings {
+  id: string;
+  locationId: string;
+  platform: 'wolt' | 'glovo';
+  enabled: boolean;
+  externalVenueId: string | null;
+  hasApiKey: boolean;
+  hasWebhookSecret: boolean;
+  updatedAt: string;
+}
+
+// PUT /delivery/settings — `settings.manage`. Omit apiKey/webhookSecret to leave them
+// unchanged; pass an empty string to clear a previously-saved one.
+export interface UpsertDeliverySettingsDto {
+  locationId: string;
+  platform: 'wolt' | 'glovo';
+  enabled?: boolean;
+  externalVenueId?: string;
+  apiKey?: string;
+  webhookSecret?: string;
+}
+
 // Mirrors `schema.tenants` as returned by GET /tenants/:id.
 export interface Tenant {
   id: string;
@@ -160,36 +292,9 @@ export interface TenantModuleSetting {
   reason?: string | null;
 }
 
-export interface Item {
-  id: string;
-  tenantId: string;
-  locationId?: string;
-  name: string;
-  description?: string;
-  sku?: string;
-  barcode?: string;
-  categoryId?: string;
-  price: number;
-  cost?: number;
-  taxRate: number;
-  unit: string;
-  isActive: boolean;
-  isAvailable: boolean;
-  createdAt: string;
-  updatedAt: string;
-}
-
-export interface Category {
-  id: string;
-  tenantId: string;
-  name: string;
-  description?: string;
-  parentId?: string;
-  sortOrder: number;
-  isActive: boolean;
-  createdAt: string;
-  updatedAt: string;
-}
+// NOTE: legacy unused `Item`/`Category` placeholder types that lived here (matching no
+// real cloud-api schema — the actual product entity is `Product`/`Category` above,
+// mirroring `schema.products`/`schema.categories`) were removed as dead code.
 
 export interface Order {
   id: string;

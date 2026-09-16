@@ -60,6 +60,15 @@ import type {
   VenueTable,
   CreateTableDto,
   UpdateTableDto,
+  Category,
+  CreateCategoryDto,
+  UpdateCategoryDto,
+  Product,
+  CreateProductDto,
+  UpdateProductDto,
+  ProductListResponse,
+  DeliverySettings,
+  UpsertDeliverySettingsDto,
 } from '@/types';
 
 // Base generic hooks
@@ -1042,4 +1051,116 @@ export function useAnalyticsKdsStations(
     `/analytics/filters/kds-stations?${new URLSearchParams({ locationId }).toString()}`,
     { enabled: (options?.enabled ?? true) && Boolean(tenantId) && Boolean(locationId) }
   );
+}
+
+// ============================================
+// Catalog Hooks (kategorije i jela/pica — meni)
+// ============================================
+
+function invalidateCatalog(queryClient: ReturnType<typeof useQueryClient>) {
+  queryClient.invalidateQueries({ queryKey: ['catalog'] });
+}
+
+export function useCategories(options?: { activeOnly?: boolean; enabled?: boolean }) {
+  const qs =
+    options?.activeOnly === false ? '?activeOnly=false' : '';
+  return useApiQuery<Category[]>(
+    ['catalog', 'categories', String(options?.activeOnly ?? true)],
+    `/catalog/categories${qs}`,
+    { enabled: options?.enabled }
+  );
+}
+
+export function useCreateCategory() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (data: CreateCategoryDto) => apiClient.post<Category>('/catalog/categories', data),
+    onSuccess: () => invalidateCatalog(queryClient),
+  });
+}
+
+export function useUpdateCategory() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, data }: { id: string; data: UpdateCategoryDto }) =>
+      apiClient.patch<Category>(`/catalog/categories/${id}`, data),
+    onSuccess: () => invalidateCatalog(queryClient),
+  });
+}
+
+export function useDeactivateCategory() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => apiClient.post<Category>(`/catalog/categories/${id}/deactivate`, {}),
+    onSuccess: () => invalidateCatalog(queryClient),
+  });
+}
+
+export function useUploadCategoryImage() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, file }: { id: string; file: File }) =>
+      apiClient.postFile<Category>(`/catalog/categories/${id}/image`, file),
+    onSuccess: () => invalidateCatalog(queryClient),
+  });
+}
+
+export function useProducts(
+  params?: { categoryId?: string; activeOnly?: boolean; page?: number; limit?: number },
+  options?: { enabled?: boolean }
+) {
+  const searchParams = new URLSearchParams();
+  if (params?.categoryId) searchParams.append('categoryId', params.categoryId);
+  if (params?.activeOnly !== undefined) searchParams.append('activeOnly', String(params.activeOnly));
+  if (params?.page) searchParams.append('page', String(params.page));
+  if (params?.limit) searchParams.append('limit', String(params.limit));
+
+  return useApiQuery<ProductListResponse>(
+    ['catalog', 'products', JSON.stringify(params ?? {})],
+    `/catalog/products?${searchParams.toString()}`,
+    options
+  );
+}
+
+export function useCreateProduct() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (data: CreateProductDto) => apiClient.post<Product>('/catalog/products', data),
+    onSuccess: () => invalidateCatalog(queryClient),
+  });
+}
+
+export function useUpdateProduct() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, data }: { id: string; data: UpdateProductDto }) =>
+      apiClient.put<Product>(`/catalog/products/${id}`, data),
+    onSuccess: () => invalidateCatalog(queryClient),
+  });
+}
+
+export function useUploadProductImage() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, file }: { id: string; file: File }) =>
+      apiClient.postFile<Product>(`/catalog/products/${id}/image`, file),
+    onSuccess: () => invalidateCatalog(queryClient),
+  });
+}
+
+// ============================================
+// Delivery (Wolt/Glovo) Settings Hooks
+// ============================================
+
+export function useDeliverySettings(options?: { enabled?: boolean }) {
+  return useApiQuery<DeliverySettings[]>(['delivery', 'settings'], '/delivery/settings', options);
+}
+
+export function useUpsertDeliverySettings() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (data: UpsertDeliverySettingsDto) =>
+      apiClient.put<DeliverySettings>('/delivery/settings', data),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['delivery'] }),
+  });
 }

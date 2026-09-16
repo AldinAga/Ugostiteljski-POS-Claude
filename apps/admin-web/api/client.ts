@@ -68,6 +68,34 @@ class ApiClient {
     return this.request<T>(endpoint, { method: 'DELETE' });
   }
 
+  /** Multipart file upload (product/category photos, tenant logo, ...). Deliberately does
+   *  NOT go through request()'s JSON path — no Content-Type is set here so the browser can
+   *  add its own multipart boundary, and the body is FormData, not a JSON string. */
+  async postFile<T>(endpoint: string, file: File): Promise<T> {
+    await bootstrapSession();
+    const headers = new Headers();
+    headers.set(COOKIE_CAPABLE_HEADER, '1');
+    const csrfToken = getCsrfToken();
+    if (csrfToken) headers.set(CSRF_HEADER, csrfToken);
+
+    const body = new FormData();
+    body.append('file', file);
+
+    const response = await fetch(`${this.baseUrl}${endpoint}`, {
+      method: 'POST',
+      headers,
+      body,
+      credentials: 'include',
+    });
+
+    if (response.status === 401) notifyUnauthorized();
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ message: 'API Error' }));
+      throw new Error(error.message || `HTTP ${response.status}`);
+    }
+    return response.json();
+  }
+
   async getBlob(endpoint: string): Promise<Blob> {
     await bootstrapSession();
     const response = await fetch(`${this.baseUrl}${endpoint}`, {

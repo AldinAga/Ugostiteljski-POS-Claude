@@ -650,6 +650,7 @@ export const categories = pgTable(
     displayOrder: integer('display_order').notNull().default(0),
     color: varchar('color', { length: 20 }),
     icon: varchar('icon', { length: 50 }),
+    imageUrl: text('image_url'),
     isActive: boolean('is_active').notNull().default(true),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
@@ -2845,10 +2846,12 @@ export const notificationWebhookEndpoints = pgTable(
 
 /**
  * Per-location mapping to a third-party delivery marketplace (Wolt, Glovo). See
- * src/modules/delivery -- this table holds only routing/config, never the real credential:
- * `apiKeyEnvVar`/`webhookSecretEnvVar` are the NAME of an env var read at runtime, the same
- * `*_ref, not the raw value` convention apps/site-gateway's fiscal_profiles table already uses
- * (FiscalProfileRow.api_key_ref) so a leaked business-data row can never itself leak a secret.
+ * src/modules/delivery -- the restaurant owner enters their own credentials through
+ * admin-web's Settings page, so this table stores the credential itself, encrypted at
+ * rest (DeliverySecretEncryptionService, AES-256-GCM) rather than a reference to an env
+ * var -- unlike apps/site-gateway's fiscal_profiles (a platform-operator-provisioned
+ * secret, appropriately an env-var reference), this is tenant-supplied and has nowhere
+ * else to live.
  */
 export const deliveryPlatformConfigs = pgTable(
   'delivery_platform_configs',
@@ -2863,8 +2866,12 @@ export const deliveryPlatformConfigs = pgTable(
     platform: varchar('platform', { length: 20 }).notNull(),
     enabled: boolean('enabled').notNull().default(false),
     externalVenueId: varchar('external_venue_id', { length: 100 }),
-    apiKeyEnvVar: varchar('api_key_env_var', { length: 100 }),
-    webhookSecretEnvVar: varchar('webhook_secret_env_var', { length: 100 }),
+    // "<iv hex>:<authTag hex>:<ciphertext hex>" -- see DeliverySecretEncryptionService.
+    // apiKeyEncrypted is stored for future outbound calls (order-status updates back to
+    // the platform) which this codebase does not make yet; webhookSecretEncrypted is the
+    // one actively used today, to verify an incoming webhook's signature.
+    apiKeyEncrypted: text('api_key_encrypted'),
+    webhookSecretEncrypted: text('webhook_secret_encrypted'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },

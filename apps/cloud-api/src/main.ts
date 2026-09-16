@@ -14,6 +14,7 @@ import { AppModule } from './app.module';
 import { ConfigService } from '@nestjs/config';
 import { createNestLogger } from './common/logging';
 import { crashIngestBodyLimit } from './common/middleware/crash-ingest-body-limit.middleware';
+import { join } from 'path';
 
 async function bootstrap() {
   const logger = new Logger('Bootstrap');
@@ -139,6 +140,14 @@ async function bootstrap() {
       next();
     });
   }
+
+  // Serves ObjectStorageService's local-disk fallback (see object-storage.service.ts) —
+  // only reached when OBJECT_STORAGE_* is unset, i.e. no S3-compatible backend configured.
+  // Mounted at the wire root (NOT under the api/v1 prefix below), matching the plain
+  // "${publicBaseUrl}/uploads/${key}" URL that service returns.
+  app.useStaticAssets(process.env.UPLOADS_DIR || join(process.cwd(), 'uploads'), {
+    prefix: '/uploads/',
+  });
 
   // Global prefix
   app.setGlobalPrefix('api/v1');

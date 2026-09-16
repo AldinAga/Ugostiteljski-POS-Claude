@@ -107,6 +107,60 @@ export class CatalogService {
       .orderBy(asc(schema.categories.displayOrder), asc(schema.categories.name));
   }
 
+  private static readonly UPDATABLE_CATEGORY_FIELDS: ReadonlyArray<string> = [
+    'name',
+    'parentId',
+    'description',
+    'displayOrder',
+    'color',
+    'icon',
+    'imageUrl',
+    'isActive',
+  ];
+
+  async updateCategory(id: string, data: Record<string, unknown>, tenantId: string) {
+    if (data.parentId !== undefined)
+      await this.assertCategoryBelongsToTenant(data.parentId as string | undefined, tenantId);
+
+    const allowed: Record<string, unknown> = {};
+    for (const key of CatalogService.UPDATABLE_CATEGORY_FIELDS) {
+      if (data[key] !== undefined) allowed[key] = data[key];
+    }
+
+    const [category] = await this.db
+      .update(schema.categories)
+      .set({ ...allowed, updatedAt: new Date() })
+      .where(and(eq(schema.categories.id, id), eq(schema.categories.tenantId, tenantId)))
+      .returning();
+
+    if (!category) throw new NotFoundException('Category not found');
+    return category;
+  }
+
+  // Soft-delete: a category may already be referenced by products/orders, so this
+  // deactivates rather than removes the row — same reasoning as products.isActive.
+  async deactivateCategory(id: string, tenantId: string) {
+    const [category] = await this.db
+      .update(schema.categories)
+      .set({ isActive: false, updatedAt: new Date() })
+      .where(and(eq(schema.categories.id, id), eq(schema.categories.tenantId, tenantId)))
+      .returning();
+
+    if (!category) throw new NotFoundException('Category not found');
+    return category;
+  }
+
+  async setCategoryImage(id: string, imageUrl: string, tenantId: string) {
+    const [category] = await this.db
+      .update(schema.categories)
+      .set({ imageUrl, updatedAt: new Date() })
+      .where(and(eq(schema.categories.id, id), eq(schema.categories.tenantId, tenantId)))
+      .returning();
+
+    if (!category) throw new NotFoundException('Category not found');
+    return category;
+  }
+
   async createProduct(
     data: {
       categoryId?: string;
@@ -254,6 +308,17 @@ export class CatalogService {
     const [product] = await this.db
       .update(schema.products)
       .set({ ...allowed, updatedAt: new Date() })
+      .where(and(eq(schema.products.id, id), eq(schema.products.tenantId, tenantId)))
+      .returning();
+
+    if (!product) throw new NotFoundException('Product not found');
+    return product;
+  }
+
+  async setProductImage(id: string, imageUrl: string, tenantId: string) {
+    const [product] = await this.db
+      .update(schema.products)
+      .set({ imageUrl, updatedAt: new Date() })
       .where(and(eq(schema.products.id, id), eq(schema.products.tenantId, tenantId)))
       .returning();
 

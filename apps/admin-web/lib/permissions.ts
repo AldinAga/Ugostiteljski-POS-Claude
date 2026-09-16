@@ -27,6 +27,8 @@ export const PERMISSIONS = {
   // (NOT `tenancy.locations.manage`, which exists in the catalog but is not
   // referenced by any controller).
   SETTINGS_MANAGE: 'settings.manage',
+  // catalog module — CatalogController guards every write with this key.
+  CATALOG_MANAGE: 'catalog.manage',
   // inventory module
   INVENTORY_SETTINGS_MANAGE: 'inventory.settings.manage',
   INVENTORY_ITEM_CREATE: 'inventory.item.create',

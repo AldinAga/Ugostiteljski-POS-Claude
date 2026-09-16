@@ -17,6 +17,7 @@ import {
   ShoppingCart,
   Store,
   UtensilsCrossed,
+  BookOpen,
   Users,
   type LucideIcon,
 } from 'lucide-react';
@@ -43,6 +44,7 @@ export interface NavItem {
 export const navigation: readonly NavItem[] = [
   { name: 'Nadzorna ploča', href: '/', icon: LayoutDashboard },
   { name: 'Lokacije', href: '/locations', icon: Store },
+  { name: 'Katalog', href: '/catalog', icon: BookOpen },
   { name: 'Artikli', href: '/items', icon: Package },
   { name: 'Jedinice mjere', href: '/units-of-measure', icon: Scale },
   { name: 'Magacin', href: '/magacin', icon: Boxes },

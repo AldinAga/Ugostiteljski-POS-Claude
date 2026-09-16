@@ -1,5 +1,27 @@
-import { Body, Controller, Get, Post, Put, Param, Query, Req } from '@nestjs/common';
-import { ApiOperation, ApiParam, ApiQuery, ApiResponse, ApiTags } from '@nestjs/swagger';
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Get,
+  Post,
+  Put,
+  Patch,
+  Param,
+  Query,
+  Req,
+  UploadedFile,
+  UseInterceptors,
+} from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import {
+  ApiBody,
+  ApiConsumes,
+  ApiOperation,
+  ApiParam,
+  ApiQuery,
+  ApiResponse,
+  ApiTags,
+} from '@nestjs/swagger';
 
 import { RequirePermission } from '../../common/guards/permissions.decorator';
 import { RequireModule } from '../../common/guards/module.decorator';
@@ -11,15 +33,40 @@ import {
   CreateModifierGroupDto,
   CreateProductDto,
   CreateTaxProfileDto,
+  UpdateCategoryDto,
   UpdateProductDto,
   UpsertPriceListDto,
 } from './catalog.dto';
+import { ObjectStorageService } from '../storage/object-storage.service';
+
+// Menu/category photos only — generous but bounded (8 MB), image-only. Same reasoning
+// as TenantController's branding-logo upload (apps/cloud-api/src/modules/tenant/tenant.controller.ts).
+const MAX_IMAGE_SIZE_BYTES = 8 * 1024 * 1024;
+const ALLOWED_IMAGE_MIME_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp']);
+
+function assertImageFile(file?: {
+  buffer: Buffer;
+  mimetype: string;
+  originalname: string;
+}): asserts file is { buffer: Buffer; mimetype: string; originalname: string } {
+  if (!file) {
+    throw new BadRequestException('No file uploaded (expected multipart field "file")');
+  }
+  if (!ALLOWED_IMAGE_MIME_TYPES.has(file.mimetype)) {
+    throw new BadRequestException(
+      `Unsupported content type "${file.mimetype}". Allowed: ${[...ALLOWED_IMAGE_MIME_TYPES].join(', ')}`
+    );
+  }
+}
 
 @ApiTags('catalog')
 @Controller('catalog')
 @RequireModule('catalog')
 export class CatalogController {
-  constructor(private readonly catalogService: CatalogService) {}
+  constructor(
+    private readonly catalogService: CatalogService,
+    private readonly objectStorage: ObjectStorageService
+  ) {}
 
   @Post('tax-profiles')
   @RequirePermission('catalog.manage')
@@ -51,6 +98,51 @@ export class CatalogController {
   @ApiResponse({ status: 200, description: 'List of categories' })
   async listCategories(@Req() request: any, @Query('activeOnly') activeOnly?: string) {
     return this.catalogService.listCategories(tenantOf(request), activeOnly !== 'false');
+  }
+
+  @Patch('categories/:id')
+  @RequirePermission('catalog.manage')
+  @ApiOperation({ summary: 'Update a category' })
+  @ApiParam({ name: 'id' })
+  @ApiResponse({ status: 200, description: 'Category updated successfully' })
+  async updateCategory(
+    @Param('id') id: string,
+    @Body() data: UpdateCategoryDto,
+    @Req() request: any
+  ) {
+    return this.catalogService.updateCategory(id, data as Record<string, unknown>, tenantOf(request));
+  }
+
+  @Post('categories/:id/image')
+  @RequirePermission('catalog.manage')
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: MAX_IMAGE_SIZE_BYTES } }))
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({ schema: { type: 'object', properties: { file: { type: 'string', format: 'binary' } } } })
+  @ApiOperation({ summary: 'Upload a category photo' })
+  @ApiParam({ name: 'id' })
+  @ApiResponse({ status: 200, description: 'Category updated with the new image URL' })
+  async uploadCategoryImage(
+    @Param('id') id: string,
+    @Req() request: any,
+    @UploadedFile() file?: { buffer: Buffer; mimetype: string; originalname: string }
+  ) {
+    assertImageFile(file);
+    const tenantId = tenantOf(request);
+    const extension = file.originalname.includes('.')
+      ? file.originalname.slice(file.originalname.lastIndexOf('.'))
+      : '';
+    const key = `tenants/${tenantId}/catalog/categories/${id}-${Date.now()}${extension}`;
+    const uploaded = await this.objectStorage.uploadObject(key, file.buffer, file.mimetype);
+    return this.catalogService.setCategoryImage(id, uploaded.url, tenantId);
+  }
+
+  @Post('categories/:id/deactivate')
+  @RequirePermission('catalog.manage')
+  @ApiOperation({ summary: 'Deactivate a category (soft delete)' })
+  @ApiParam({ name: 'id' })
+  @ApiResponse({ status: 200, description: 'Category deactivated' })
+  async deactivateCategory(@Param('id') id: string, @Req() request: any) {
+    return this.catalogService.deactivateCategory(id, tenantOf(request));
   }
 
   @Post('products')
@@ -121,6 +213,29 @@ export class CatalogController {
     @Req() request: any
   ) {
     return this.catalogService.updateProduct(id, data, request.tenantId);
+  }
+
+  @Post('products/:id/image')
+  @RequirePermission('catalog.manage')
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: MAX_IMAGE_SIZE_BYTES } }))
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({ schema: { type: 'object', properties: { file: { type: 'string', format: 'binary' } } } })
+  @ApiOperation({ summary: 'Upload a product (jelo/pice) photo' })
+  @ApiParam({ name: 'id' })
+  @ApiResponse({ status: 200, description: 'Product updated with the new image URL' })
+  async uploadProductImage(
+    @Param('id') id: string,
+    @Req() request: any,
+    @UploadedFile() file?: { buffer: Buffer; mimetype: string; originalname: string }
+  ) {
+    assertImageFile(file);
+    const tenantId = tenantOf(request);
+    const extension = file.originalname.includes('.')
+      ? file.originalname.slice(file.originalname.lastIndexOf('.'))
+      : '';
+    const key = `tenants/${tenantId}/catalog/products/${id}-${Date.now()}${extension}`;
+    const uploaded = await this.objectStorage.uploadObject(key, file.buffer, file.mimetype);
+    return this.catalogService.setProductImage(id, uploaded.url, tenantId);
   }
 
   @Post('products/:id/variants')

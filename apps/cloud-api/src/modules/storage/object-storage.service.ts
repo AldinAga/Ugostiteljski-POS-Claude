@@ -7,6 +7,8 @@ import {
   GetObjectCommand,
 } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
+import { mkdir, writeFile, unlink } from 'fs/promises';
+import { dirname, join, normalize, sep } from 'path';
 
 export interface ObjectStorageConfig {
   endpoint: string;
@@ -35,21 +37,33 @@ export interface UploadObjectResult {
  * DigitalOcean Spaces, Cloudflare R2, ...) per the provider-neutral
  * requirement in docs/architecture/deployment-topology.md §2.1.
  *
- * Object storage is an OPTIONAL external dependency (see
- * config.schema.ts `objectStorage`, mirroring the `redis.enabled`
- * pattern) — cloud-api must still boot without it configured. Every
- * public method here therefore checks isConfigured() first and throws a
- * clear 503 rather than letting the SDK fail with a confusing error, or
- * (worse) crashing the process at boot/DI-resolution time.
+ * When OBJECT_STORAGE_* is unset, this falls back to a REAL local-disk
+ * implementation (writes under UPLOADS_DIR, served back via
+ * NestExpressApplication.useStaticAssets in main.ts) rather than the
+ * 503-always-unconfigured stance this class used to take. That older
+ * stance was correct for something genuinely optional like FCM push,
+ * but product/category photos are a feature every tenant expects to
+ * work out of the box, including on this machine where there is no
+ * Docker/MinIO to run S3 against (see repo CLAUDE.md) — a single-node
+ * deployment with a persistent disk is a legitimate permanent
+ * configuration, not just a dev stopgap. This is still "never fake
+ * success": local-disk mode really writes the file and really serves
+ * it back, it is not a mock. Set OBJECT_STORAGE_* to move to S3 for a
+ * multi-instance deployment (the local disk is not shared across
+ * replicas).
  */
 @Injectable()
 export class ObjectStorageService {
   private readonly logger = new Logger(ObjectStorageService.name);
   private readonly client: S3Client | null;
   private readonly storageConfig: ObjectStorageConfig | undefined;
+  private readonly localUploadsDir: string;
+  private readonly localPublicBaseUrl: string;
 
   constructor(private readonly configService: ConfigService) {
     this.storageConfig = this.configService.get<ObjectStorageConfig>('objectStorage');
+    this.localUploadsDir = process.env.UPLOADS_DIR || join(process.cwd(), 'uploads');
+    this.localPublicBaseUrl = this.configService.get<string>('publicBaseUrl') || '';
 
     if (this.storageConfig) {
       this.client = new S3Client({
@@ -63,27 +77,26 @@ export class ObjectStorageService {
       });
     } else {
       this.client = null;
-      this.logger.warn(
-        'Object storage is not configured (OBJECT_STORAGE_* env vars unset) — ' +
-          'ObjectStorageService will reject calls with 503 until configured.'
+      this.logger.log(
+        'Object storage (OBJECT_STORAGE_* env vars) is not configured — falling back to ' +
+          `local-disk storage under ${this.localUploadsDir}. Fine for a single-instance ` +
+          'deployment; set OBJECT_STORAGE_* for multi-instance/production.'
       );
     }
   }
 
-  /** Whether object storage is configured and usable. */
+  /** True when using a real S3-compatible backend; false in local-disk mode (still functional). */
   isConfigured(): boolean {
     return this.client !== null && this.storageConfig !== undefined;
   }
 
-  private assertConfigured(): { client: S3Client; config: ObjectStorageConfig } {
-    if (!this.client || !this.storageConfig) {
-      throw new ServiceUnavailableException(
-        'Object storage is not configured. Set OBJECT_STORAGE_ENDPOINT, ' +
-          'OBJECT_STORAGE_REGION, OBJECT_STORAGE_BUCKET, ' +
-          'OBJECT_STORAGE_ACCESS_KEY_ID and OBJECT_STORAGE_SECRET_ACCESS_KEY.'
-      );
+  /** Rejects any key that would escape localUploadsDir via '..' or an absolute path segment. */
+  private resolveLocalPath(key: string): string {
+    const resolved = normalize(join(this.localUploadsDir, key));
+    if (!resolved.startsWith(normalize(this.localUploadsDir) + sep) && resolved !== normalize(this.localUploadsDir)) {
+      throw new ServiceUnavailableException('Invalid object key');
     }
-    return { client: this.client, config: this.storageConfig };
+    return resolved;
   }
 
   async uploadObject(
@@ -91,11 +104,20 @@ export class ObjectStorageService {
     buffer: Buffer,
     contentType: string
   ): Promise<UploadObjectResult> {
-    const { client, config } = this.assertConfigured();
+    if (!this.client || !this.storageConfig) {
+      const path = this.resolveLocalPath(key);
+      await mkdir(dirname(path), { recursive: true });
+      await writeFile(path, buffer);
+      return {
+        key,
+        bucket: 'local',
+        url: `${this.localPublicBaseUrl.replace(/\/+$/, '')}/uploads/${key}`,
+      };
+    }
 
-    await client.send(
+    await this.client.send(
       new PutObjectCommand({
-        Bucket: config.bucket,
+        Bucket: this.storageConfig.bucket,
         Key: key,
         Body: buffer,
         ContentType: contentType,
@@ -104,28 +126,37 @@ export class ObjectStorageService {
 
     return {
       key,
-      bucket: config.bucket,
-      url: `${config.endpoint.replace(/\/+$/, '')}/${config.bucket}/${key}`,
+      bucket: this.storageConfig.bucket,
+      url: `${this.storageConfig.endpoint.replace(/\/+$/, '')}/${this.storageConfig.bucket}/${key}`,
     };
   }
 
+  /** Local-disk mode serves a plain static URL, so there is no time-limited variant — same URL is returned. */
   async getSignedDownloadUrl(key: string, expiresInSeconds = 3600): Promise<string> {
-    const { client, config } = this.assertConfigured();
+    if (!this.client || !this.storageConfig) {
+      return `${this.localPublicBaseUrl.replace(/\/+$/, '')}/uploads/${key}`;
+    }
 
     const command = new GetObjectCommand({
-      Bucket: config.bucket,
+      Bucket: this.storageConfig.bucket,
       Key: key,
     });
 
-    return getSignedUrl(client, command, { expiresIn: expiresInSeconds });
+    return getSignedUrl(this.client, command, { expiresIn: expiresInSeconds });
   }
 
   async deleteObject(key: string): Promise<void> {
-    const { client, config } = this.assertConfigured();
+    if (!this.client || !this.storageConfig) {
+      const path = this.resolveLocalPath(key);
+      await unlink(path).catch((err) => {
+        if (err?.code !== 'ENOENT') throw err;
+      });
+      return;
+    }
 
-    await client.send(
+    await this.client.send(
       new DeleteObjectCommand({
-        Bucket: config.bucket,
+        Bucket: this.storageConfig.bucket,
         Key: key,
       })
     );
