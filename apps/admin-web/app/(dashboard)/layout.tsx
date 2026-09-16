@@ -20,10 +20,11 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   }
 
   return (
-    <div className="min-h-screen bg-gray-50 dark:bg-gray-900">
+    <div className="min-h-screen relative">
+      <div className="mesh-bg" aria-hidden="true" />
       <DashboardSidebar />
       <DashboardHeader />
-      <main className="lg:pl-64 pt-16 min-h-[calc(100vh-4rem)]">
+      <main className="relative z-10 lg:pl-64 pt-16 min-h-[calc(100vh-4rem)]">
         <div className="p-6 lg:p-8 page-enter">{children}</div>
       </main>
     </div>

@@ -156,7 +156,15 @@ describe('visibleNavigation', () => {
 
   it('always shows routes whose cloud-api GET carries no @RequirePermission', () => {
     const names = visibleNavigation([]).map((item) => item.name);
-    expect(names).toEqual(['Nadzorna ploča', 'Lokacije', 'Artikli', 'Jedinice mjere', 'Nabava']);
+    expect(names).toEqual([
+      'Nadzorna ploča',
+      'Lokacije',
+      'Artikli',
+      'Jedinice mjere',
+      'Magacin',
+      'Raspored stolova',
+      'Nabava',
+    ]);
   });
 
   it('shows everything for a full permission set', () => {
