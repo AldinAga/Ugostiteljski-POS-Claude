@@ -1,5 +1,15 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
-import { ArrayMaxSize, IsArray, IsIn, IsOptional, IsString, IsUrl } from 'class-validator';
+import {
+  ArrayMaxSize,
+  IsArray,
+  IsBoolean,
+  IsIn,
+  IsInt,
+  IsOptional,
+  IsString,
+  IsUrl,
+  Min,
+} from 'class-validator';
 
 // require_tld: false -- ObjectStorageService's local-disk fallback (see modules/storage)
 // returns plain http://localhost:PORT/uploads/... URLs when no S3-compatible backend is
@@ -22,4 +32,40 @@ export class UpdateLoginBackgroundDto {
   @IsOptional()
   @IsString()
   youtubeVideoId?: string;
+
+  @ApiPropertyOptional({ description: 'Where playback starts, in seconds' })
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  youtubeStartSeconds?: number;
+
+  @ApiPropertyOptional({
+    description: 'Where playback loops back to the start, in seconds (omit to play to the end)',
+  })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  youtubeEndSeconds?: number;
+
+  @ApiPropertyOptional({ description: 'Restart automatically when it reaches the end' })
+  @IsOptional()
+  @IsBoolean()
+  youtubeLoop?: boolean;
+
+  @ApiPropertyOptional({ description: "Show YouTube's own play/pause/seek bar" })
+  @IsOptional()
+  @IsBoolean()
+  youtubeControls?: boolean;
+
+  @ApiPropertyOptional({
+    description: 'Muted playback -- most browsers refuse to autoplay video with sound at all',
+  })
+  @IsOptional()
+  @IsBoolean()
+  youtubeMuted?: boolean;
+
+  @ApiPropertyOptional({ description: 'Start playing without a click' })
+  @IsOptional()
+  @IsBoolean()
+  youtubeAutoplay?: boolean;
 }

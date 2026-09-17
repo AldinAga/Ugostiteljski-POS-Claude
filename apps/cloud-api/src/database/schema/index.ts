@@ -2896,6 +2896,14 @@ export const platformLoginBackground = pgTable('platform_login_background', {
   mode: varchar('mode', { length: 20 }).notNull().default('image'), // 'image' | 'slideshow' | 'youtube'
   images: jsonb('images').notNull().default([]), // string[] of uploaded photo URLs
   youtubeVideoId: varchar('youtube_video_id', { length: 50 }),
+  // Playback controls for the youtube mode's embed -- see modules/platform/platform.dto.ts
+  // for the accepted ranges/defaults each maps to on the embed URL.
+  youtubeStartSeconds: integer('youtube_start_seconds').notNull().default(0),
+  youtubeEndSeconds: integer('youtube_end_seconds'), // null = play to the end, then loop
+  youtubeLoop: boolean('youtube_loop').notNull().default(true),
+  youtubeControls: boolean('youtube_controls').notNull().default(false),
+  youtubeMuted: boolean('youtube_muted').notNull().default(true),
+  youtubeAutoplay: boolean('youtube_autoplay').notNull().default(true),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });
 

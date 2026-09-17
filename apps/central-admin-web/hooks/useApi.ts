@@ -235,6 +235,24 @@ export interface LoginBackgroundConfig {
   mode: LoginBackgroundMode;
   images: string[];
   youtubeVideoId: string | null;
+  youtubeStartSeconds: number;
+  youtubeEndSeconds: number | null;
+  youtubeLoop: boolean;
+  youtubeControls: boolean;
+  youtubeMuted: boolean;
+  youtubeAutoplay: boolean;
+}
+
+export interface UpdateLoginBackgroundInput {
+  mode: LoginBackgroundMode;
+  images?: string[];
+  youtubeVideoId?: string;
+  youtubeStartSeconds?: number;
+  youtubeEndSeconds?: number;
+  youtubeLoop?: boolean;
+  youtubeControls?: boolean;
+  youtubeMuted?: boolean;
+  youtubeAutoplay?: boolean;
 }
 
 /**
@@ -259,11 +277,8 @@ export function useLoginBackground() {
 export function useUpdateLoginBackground() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (data: {
-      mode: LoginBackgroundMode;
-      images?: string[];
-      youtubeVideoId?: string;
-    }) => centralApiClient.put<LoginBackgroundConfig>('/platform/login-background', data),
+    mutationFn: (data: UpdateLoginBackgroundInput) =>
+      centralApiClient.put<LoginBackgroundConfig>('/platform/login-background', data),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['platform', 'login-background'] }),
   });
 }

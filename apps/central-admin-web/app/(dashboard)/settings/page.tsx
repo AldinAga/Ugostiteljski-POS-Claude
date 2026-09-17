@@ -232,7 +232,8 @@ function LoginBackgroundSection() {
     event.preventDefault();
     setError(null);
     setSaved(false);
-    const raw = String(new FormData(event.currentTarget).get('youtubeVideoId') ?? '').trim();
+    const form = new FormData(event.currentTarget);
+    const raw = String(form.get('youtubeVideoId') ?? '').trim();
     // Accept either a bare video id or a full URL (youtube.com/watch?v=, youtu.be/, /embed/).
     const match = raw.match(/(?:v=|youtu\.be\/|embed\/)([A-Za-z0-9_-]{6,})/);
     const videoId = match ? match[1] : raw;
@@ -240,8 +241,24 @@ function LoginBackgroundSection() {
       setError('Unesite YouTube video ID ili link.');
       return;
     }
+    const startSeconds = Number(form.get('youtubeStartSeconds') ?? 0) || 0;
+    const endRaw = String(form.get('youtubeEndSeconds') ?? '').trim();
+    const endSeconds = endRaw ? Number(endRaw) : undefined;
+    if (endSeconds !== undefined && endSeconds <= startSeconds) {
+      setError('Vrijeme kraja mora biti veće od vremena početka.');
+      return;
+    }
     try {
-      await updateBackground.mutateAsync({ mode: 'youtube', youtubeVideoId: videoId });
+      await updateBackground.mutateAsync({
+        mode: 'youtube',
+        youtubeVideoId: videoId,
+        youtubeStartSeconds: startSeconds,
+        youtubeEndSeconds: endSeconds,
+        youtubeLoop: form.get('youtubeLoop') === 'on',
+        youtubeControls: form.get('youtubeControls') === 'on',
+        youtubeMuted: form.get('youtubeMuted') === 'on',
+        youtubeAutoplay: form.get('youtubeAutoplay') === 'on',
+      });
       setSaved(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Spremanje nije uspjelo.');
@@ -323,7 +340,7 @@ function LoginBackgroundSection() {
           )}
 
           {activeMode === 'youtube' && (
-            <form onSubmit={handleYoutubeSubmit} className="flex flex-wrap items-end gap-3">
+            <form onSubmit={handleYoutubeSubmit} className="space-y-4">
               <div className="flex flex-col">
                 <label
                   htmlFor="youtube-video-id"
@@ -339,6 +356,91 @@ function LoginBackgroundSection() {
                   className="w-80 rounded border px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-900 dark:text-white"
                 />
               </div>
+
+              <div className="flex flex-wrap gap-4">
+                <div className="flex flex-col">
+                  <label
+                    htmlFor="youtube-start"
+                    className="mb-1 text-xs text-gray-500 dark:text-gray-400"
+                  >
+                    Početak (sekunde)
+                  </label>
+                  <input
+                    id="youtube-start"
+                    name="youtubeStartSeconds"
+                    type="number"
+                    min={0}
+                    defaultValue={config?.youtubeStartSeconds ?? 0}
+                    className="w-32 rounded border px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-900 dark:text-white"
+                  />
+                </div>
+                <div className="flex flex-col">
+                  <label
+                    htmlFor="youtube-end"
+                    className="mb-1 text-xs text-gray-500 dark:text-gray-400"
+                  >
+                    Kraj (sekunde, opciono)
+                  </label>
+                  <input
+                    id="youtube-end"
+                    name="youtubeEndSeconds"
+                    type="number"
+                    min={1}
+                    placeholder="do kraja videa"
+                    defaultValue={config?.youtubeEndSeconds ?? ''}
+                    className="w-40 rounded border px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-900 dark:text-white"
+                  />
+                </div>
+              </div>
+              <p className="text-xs text-gray-400">
+                Ako je postavljen i početak i kraj, video svira samo taj isječak — a kad je
+                &quot;Ponavljaj&quot; uključeno, isječak se ponavlja u krug.
+              </p>
+
+              <div className="flex flex-wrap gap-x-6 gap-y-2">
+                <label className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
+                  <input
+                    type="checkbox"
+                    name="youtubeAutoplay"
+                    defaultChecked={config?.youtubeAutoplay ?? true}
+                    className="h-4 w-4 rounded"
+                  />
+                  Autoplay (kreni odmah, bez klika)
+                </label>
+                <label className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
+                  <input
+                    type="checkbox"
+                    name="youtubeLoop"
+                    defaultChecked={config?.youtubeLoop ?? true}
+                    className="h-4 w-4 rounded"
+                  />
+                  Ponavljaj (loop)
+                </label>
+                <label className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
+                  <input
+                    type="checkbox"
+                    name="youtubeMuted"
+                    defaultChecked={config?.youtubeMuted ?? true}
+                    className="h-4 w-4 rounded"
+                  />
+                  Bez zvuka (mute)
+                </label>
+                <label className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
+                  <input
+                    type="checkbox"
+                    name="youtubeControls"
+                    defaultChecked={config?.youtubeControls ?? false}
+                    className="h-4 w-4 rounded"
+                  />
+                  Prikaži komande za video
+                </label>
+              </div>
+              <p className="text-xs text-amber-600 dark:text-amber-400">
+                Napomena: većina browsera blokira autoplay sa uključenim zvukom. Ako isključite
+                &quot;Bez zvuka&quot;, video se najvjerovatnije neće sam pokrenuti — posjetilac će
+                morati sam kliknuti na play.
+              </p>
+
               <button type="submit" disabled={updateBackground.isPending} className="btn-primary">
                 {updateBackground.isPending ? 'Spremanje…' : 'Sačuvaj'}
               </button>
