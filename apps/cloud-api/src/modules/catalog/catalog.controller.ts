@@ -2,6 +2,7 @@ import {
   BadRequestException,
   Body,
   Controller,
+  Delete,
   Get,
   Post,
   Put,
@@ -11,6 +12,8 @@ import {
   Req,
   UploadedFile,
   UseInterceptors,
+  HttpCode,
+  HttpStatus,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import {
@@ -145,6 +148,18 @@ export class CatalogController {
     return this.catalogService.deactivateCategory(id, tenantOf(request));
   }
 
+  @Delete('categories/:id')
+  @RequirePermission('catalog.manage')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({
+    summary: 'Permanently delete a category (its products lose the category assignment, not deleted)',
+  })
+  @ApiParam({ name: 'id' })
+  @ApiResponse({ status: 204, description: 'Category deleted' })
+  async deleteCategory(@Param('id') id: string, @Req() request: any) {
+    await this.catalogService.deleteCategory(id, tenantOf(request));
+  }
+
   @Post('products')
   @RequirePermission('catalog.manage')
   @ApiOperation({ summary: 'Create a product for the authenticated tenant' })
@@ -236,6 +251,18 @@ export class CatalogController {
     const key = `tenants/${tenantId}/catalog/products/${id}-${Date.now()}${extension}`;
     const uploaded = await this.objectStorage.uploadObject(key, file.buffer, file.mimetype);
     return this.catalogService.setProductImage(id, uploaded.url, tenantId);
+  }
+
+  @Delete('products/:id')
+  @RequirePermission('catalog.manage')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({
+    summary: 'Permanently delete a product (use PUT .../:id { isActive: false } to only hide it)',
+  })
+  @ApiParam({ name: 'id' })
+  @ApiResponse({ status: 204, description: 'Product deleted' })
+  async deleteProduct(@Param('id') id: string, @Req() request: any) {
+    await this.catalogService.deleteProduct(id, tenantOf(request));
   }
 
   @Post('products/:id/variants')

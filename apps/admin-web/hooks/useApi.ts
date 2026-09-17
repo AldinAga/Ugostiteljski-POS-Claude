@@ -1096,6 +1096,14 @@ export function useDeactivateCategory() {
   });
 }
 
+export function useDeleteCategory() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => apiClient.delete<void>(`/catalog/categories/${id}`),
+    onSuccess: () => invalidateCatalog(queryClient),
+  });
+}
+
 export function useUploadCategoryImage() {
   const queryClient = useQueryClient();
   return useMutation({
@@ -1135,6 +1143,14 @@ export function useUpdateProduct() {
   return useMutation({
     mutationFn: ({ id, data }: { id: string; data: UpdateProductDto }) =>
       apiClient.put<Product>(`/catalog/products/${id}`, data),
+    onSuccess: () => invalidateCatalog(queryClient),
+  });
+}
+
+export function useDeleteProduct() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => apiClient.delete<void>(`/catalog/products/${id}`),
     onSuccess: () => invalidateCatalog(queryClient),
   });
 }

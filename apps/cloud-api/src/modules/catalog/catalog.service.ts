@@ -150,6 +150,35 @@ export class CatalogService {
     return category;
   }
 
+  // Real delete, unlike deactivateCategory above. Safe at the DB level: the only FK pointing
+  // at categories (products.categoryId) is ON DELETE SET NULL (see schema/index.ts), and
+  // categories.parentId carries no FK constraint at all -- so this can never fail with a
+  // foreign-key violation, only with "not found". A deleted category's products simply lose
+  // their category assignment (categoryId -> null), same as deactivating a category already
+  // implied ("proizvodi ostaju, kategorija se sakriva") -- deleting goes one step further and
+  // removes the row itself rather than leaving an inactive one behind.
+  async deleteCategory(id: string, tenantId: string) {
+    const [deleted] = await this.db
+      .delete(schema.categories)
+      .where(and(eq(schema.categories.id, id), eq(schema.categories.tenantId, tenantId)))
+      .returning({ id: schema.categories.id });
+    if (!deleted) throw new NotFoundException('Category not found');
+  }
+
+  // Real delete, unlike UpdateProductDto's isActive flag. Safe at the DB level: every FK
+  // pointing at products (productVariants, productModifierGroups, priceListItems,
+  // productIngredients) is ON DELETE CASCADE, and the two that must survive a deleted product
+  // for historical/reporting reasons (orderItems.productId, inventoryProducts.productId) are
+  // ON DELETE SET NULL -- a past order's line item keeps its own productName snapshot, it
+  // does not disappear. So this can only fail with "not found", never a FK violation.
+  async deleteProduct(id: string, tenantId: string) {
+    const [deleted] = await this.db
+      .delete(schema.products)
+      .where(and(eq(schema.products.id, id), eq(schema.products.tenantId, tenantId)))
+      .returning({ id: schema.products.id });
+    if (!deleted) throw new NotFoundException('Product not found');
+  }
+
   async setCategoryImage(id: string, imageUrl: string, tenantId: string) {
     const [category] = await this.db
       .update(schema.categories)

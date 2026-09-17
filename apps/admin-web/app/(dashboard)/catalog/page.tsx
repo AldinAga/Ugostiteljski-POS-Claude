@@ -2,6 +2,7 @@
 
 import { FormEvent, useMemo, useRef, useState } from 'react';
 import {
+  Archive,
   ImagePlus,
   Pencil,
   Plus,
@@ -15,10 +16,12 @@ import {
   useCreateCategory,
   useUpdateCategory,
   useDeactivateCategory,
+  useDeleteCategory,
   useUploadCategoryImage,
   useProducts,
   useCreateProduct,
   useUpdateProduct,
+  useDeleteProduct,
   useUploadProductImage,
 } from '@/hooks';
 import { PERMISSIONS } from '@/lib/permissions';
@@ -66,17 +69,52 @@ export default function CatalogPage() {
   const createCategory = useCreateCategory();
   const updateCategory = useUpdateCategory();
   const deactivateCategory = useDeactivateCategory();
+  const deleteCategory = useDeleteCategory();
   const uploadCategoryImage = useUploadCategoryImage();
 
   const createProduct = useCreateProduct();
   const updateProduct = useUpdateProduct();
+  const deleteProduct = useDeleteProduct();
   const uploadProductImage = useUploadProductImage();
+
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   async function handleDeactivateCategory(category: Category) {
     if (!confirm(`Deaktivirati kategoriju "${category.name}"? Proizvodi ostaju, ali kategorija se sakriva.`))
       return;
-    await deactivateCategory.mutateAsync(category.id);
-    if (selectedCategoryId === category.id) setSelectedCategoryId(null);
+    setDeleteError(null);
+    try {
+      await deactivateCategory.mutateAsync(category.id);
+      if (selectedCategoryId === category.id) setSelectedCategoryId(null);
+    } catch (err) {
+      setDeleteError(err instanceof Error ? err.message : 'Deaktivacija nije uspjela.');
+    }
+  }
+
+  async function handleDeleteCategory(category: Category) {
+    if (
+      !confirm(
+        `TRAJNO obrisati kategoriju "${category.name}"? Ovo se ne može poništiti. Proizvodi u ovoj kategoriji NEĆE biti obrisani, samo će izgubiti kategoriju.`
+      )
+    )
+      return;
+    setDeleteError(null);
+    try {
+      await deleteCategory.mutateAsync(category.id);
+      if (selectedCategoryId === category.id) setSelectedCategoryId(null);
+    } catch (err) {
+      setDeleteError(err instanceof Error ? err.message : 'Brisanje nije uspjelo.');
+    }
+  }
+
+  async function handleDeleteProduct(product: Product) {
+    if (!confirm(`TRAJNO obrisati proizvod "${product.name}"? Ovo se ne može poništiti.`)) return;
+    setDeleteError(null);
+    try {
+      await deleteProduct.mutateAsync(product.id);
+    } catch (err) {
+      setDeleteError(err instanceof Error ? err.message : 'Brisanje nije uspjelo.');
+    }
   }
 
   return (
@@ -176,7 +214,17 @@ export default function CatalogPage() {
                     <button
                       type="button"
                       aria-label={`Deaktiviraj kategoriju ${category.name}`}
+                      title="Deaktiviraj (sakrij, može se vratiti iz baze po potrebi)"
                       onClick={() => handleDeactivateCategory(category)}
+                      className="flex h-5 w-5 items-center justify-center rounded-full bg-white text-gray-600 shadow ring-1 ring-gray-200 dark:bg-gray-700 dark:text-gray-200"
+                    >
+                      <Archive className="h-3 w-3" />
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={`Trajno obriši kategoriju ${category.name}`}
+                      title="Trajno obriši"
+                      onClick={() => handleDeleteCategory(category)}
                       className="flex h-5 w-5 items-center justify-center rounded-full bg-white text-red-600 shadow ring-1 ring-gray-200 dark:bg-gray-700"
                     >
                       <Trash2 className="h-3 w-3" />
@@ -222,6 +270,11 @@ export default function CatalogPage() {
             Nije moguće učitati proizvode.
           </p>
         )}
+        {deleteError && (
+          <p role="alert" className="mb-3 text-sm text-red-600">
+            {deleteError}
+          </p>
+        )}
 
         {!productsQuery.isLoading && !productsQuery.isError && (
           <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4">
@@ -231,6 +284,7 @@ export default function CatalogPage() {
                 product={product}
                 canManage={canManage}
                 onEdit={() => setEditingProduct(product)}
+                onDelete={() => handleDeleteProduct(product)}
               />
             ))}
             {products.length === 0 && (
@@ -275,10 +329,12 @@ function ProductCard({
   product,
   canManage,
   onEdit,
+  onDelete,
 }: {
   product: Product;
   canManage: boolean;
   onEdit: () => void;
+  onDelete: () => void;
 }) {
   return (
     <div className="admin-card group overflow-hidden">
@@ -297,14 +353,25 @@ function ProductCard({
           </div>
         )}
         {canManage && (
-          <button
-            type="button"
-            onClick={onEdit}
-            aria-label={`Uredi ${product.name}`}
-            className="absolute right-2 top-2 flex h-8 w-8 items-center justify-center rounded-full bg-white/90 text-gray-700 shadow backdrop-blur-sm transition hover:bg-white dark:bg-gray-900/80 dark:text-gray-200"
-          >
-            <Pencil className="h-4 w-4" />
-          </button>
+          <div className="absolute right-2 top-2 flex gap-1.5">
+            <button
+              type="button"
+              onClick={onEdit}
+              aria-label={`Uredi ${product.name}`}
+              className="flex h-8 w-8 items-center justify-center rounded-full bg-white/90 text-gray-700 shadow backdrop-blur-sm transition hover:bg-white dark:bg-gray-900/80 dark:text-gray-200"
+            >
+              <Pencil className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              onClick={onDelete}
+              aria-label={`Trajno obriši ${product.name}`}
+              title="Trajno obriši"
+              className="flex h-8 w-8 items-center justify-center rounded-full bg-white/90 text-red-600 shadow backdrop-blur-sm transition hover:bg-white dark:bg-gray-900/80"
+            >
+              <Trash2 className="h-4 w-4" />
+            </button>
+          </div>
         )}
       </div>
       <div className="p-3">
