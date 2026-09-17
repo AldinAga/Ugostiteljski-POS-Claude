@@ -224,3 +224,66 @@ export function useApiMutation<TData, TVariables>(
     },
   });
 }
+
+// ============================================
+// Login background (admin-web + central-admin-web login screen)
+// ============================================
+
+export type LoginBackgroundMode = 'image' | 'slideshow' | 'youtube';
+
+export interface LoginBackgroundConfig {
+  mode: LoginBackgroundMode;
+  images: string[];
+  youtubeVideoId: string | null;
+}
+
+/**
+ * Reads via `/api/public/...` (see next.config.js), NOT `centralApiClient.get()` -- that
+ * client's own proxy always prepends `/central`, which the genuinely-public GET route this
+ * hits does not live under (see cloud-api's PlatformController doc comment). Writes DO go
+ * through centralApiClient, since PUT/POST/DELETE live under the authenticated
+ * `/central/platform/...` routes.
+ */
+export function useLoginBackground() {
+  return useQuery<LoginBackgroundConfig>({
+    queryKey: ['platform', 'login-background'],
+    queryFn: async () => {
+      const res = await fetch('/api/public/platform/login-background');
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return res.json();
+    },
+    staleTime: STALE_TIME,
+  });
+}
+
+export function useUpdateLoginBackground() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (data: {
+      mode: LoginBackgroundMode;
+      images?: string[];
+      youtubeVideoId?: string;
+    }) => centralApiClient.put<LoginBackgroundConfig>('/platform/login-background', data),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['platform', 'login-background'] }),
+  });
+}
+
+export function useUploadLoginBackgroundImage() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (file: File) =>
+      centralApiClient.postFile<LoginBackgroundConfig>('/platform/login-background/image', file),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['platform', 'login-background'] }),
+  });
+}
+
+export function useRemoveLoginBackgroundImage() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (url: string) =>
+      centralApiClient.delete<LoginBackgroundConfig>(
+        `/platform/login-background/image?url=${encodeURIComponent(url)}`
+      ),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['platform', 'login-background'] }),
+  });
+}

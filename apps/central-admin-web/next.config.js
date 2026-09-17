@@ -36,7 +36,10 @@ const contentSecurityPolicy = [
   "object-src 'none'",
   "base-uri 'none'",
   "form-action 'self'",
-  "frame-src 'none'",
+  // Was 'none'. Central-admin can configure a YouTube video as the login-screen background
+  // (Postavke > Login pozadina, LoginBackground.tsx) -- youtube-nocookie.com is the ONLY
+  // origin allowed to be framed, not a broad relaxation of this policy.
+  "frame-src https://www.youtube-nocookie.com",
   "frame-ancestors 'none'",
 ]
   .join('; ')
@@ -71,6 +74,15 @@ const nextConfig = {
       {
         source: '/api/backend/:path*',
         destination: `${cloudApi}/api/v1/central/:path*`,
+      },
+      // Separate from /api/backend on purpose: that one always prepends /central and every
+      // route behind it expects an authenticated central-admin session. This app's own login
+      // screen needs to read the platform login-background config BEFORE any session exists
+      // (PlatformController's GET route is genuinely public, unprefixed) -- routed here
+      // instead of adding an exception to the authenticated proxy above.
+      {
+        source: '/api/public/:path*',
+        destination: `${cloudApi}/api/v1/:path*`,
       },
     ];
   },

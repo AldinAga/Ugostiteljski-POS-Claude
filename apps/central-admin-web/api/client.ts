@@ -136,6 +136,38 @@ class CentralApiClient {
     return this.request<T>(endpoint, { method: 'DELETE' });
   }
 
+  /** Multipart file upload -- mirrors admin-web's apiClient.postFile(). No Content-Type set
+   *  here so the browser adds its own multipart boundary; body is FormData, not JSON. */
+  async postFile<T>(endpoint: string, file: File): Promise<T> {
+    await bootstrapSession();
+    const headers = new Headers();
+    headers.set(COOKIE_CAPABLE_HEADER, '1');
+    const csrfToken = getCsrfToken();
+    if (csrfToken) headers.set(CSRF_HEADER, csrfToken);
+
+    const body = new FormData();
+    body.append('file', file);
+
+    let response: Response;
+    try {
+      response = await fetch(`${this.baseUrl}${endpoint}`, {
+        method: 'POST',
+        headers,
+        body,
+        credentials: 'include',
+      });
+    } catch (cause) {
+      throw ApiError.network(endpoint, cause);
+    }
+
+    if (response.status === 401) notifyUnauthorized();
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ message: null }));
+      throw new ApiError(error?.message || `HTTP ${response.status}`, response.status, endpoint);
+    }
+    return response.json();
+  }
+
   // ── Auth (real API only — mock login is handled by the auth store) ──────
 
   /**

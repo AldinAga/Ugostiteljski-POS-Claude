@@ -183,6 +183,13 @@
       "when": 1788030000000,
       "tag": "0025_catalog_category_image",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1788040000000,
+      "tag": "0026_platform_login_background",
+      "breakpoints": true
     }
   ]
 }

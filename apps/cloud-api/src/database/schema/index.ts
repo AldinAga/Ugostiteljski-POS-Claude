@@ -2884,6 +2884,21 @@ export const deliveryPlatformConfigs = pgTable(
   })
 );
 
+/**
+ * Singleton row (id is always the literal 'default') holding the LOGIN SCREEN background for
+ * admin-web and central-admin-web -- platform-level presentation, not tenant branding (see
+ * `tenants.branding` for the per-restaurant guest-web theme). Configured by a central-admin
+ * operator (src/modules/platform), read publicly by both apps' (auth)/layout.tsx BEFORE any
+ * login happens, so this table intentionally carries no tenantId.
+ */
+export const platformLoginBackground = pgTable('platform_login_background', {
+  id: varchar('id', { length: 20 }).primaryKey().default('default'),
+  mode: varchar('mode', { length: 20 }).notNull().default('image'), // 'image' | 'slideshow' | 'youtube'
+  images: jsonb('images').notNull().default([]), // string[] of uploaded photo URLs
+  youtubeVideoId: varchar('youtube_video_id', { length: 50 }),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
 export const notificationRuleRelations = relations(notificationRules, ({ one, many }) => ({
   tenant: one(tenants, { fields: [notificationRules.tenantId], references: [tenants.id] }),
   events: many(notificationEvents),

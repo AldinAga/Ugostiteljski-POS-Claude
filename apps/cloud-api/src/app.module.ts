@@ -26,6 +26,7 @@ import { SyncModule } from './modules/sync/sync.module';
 import { TelemetryModule } from './modules/telemetry/telemetry.module';
 import { CentralAuthModule } from './modules/central-auth/central-auth.module';
 import { CentralAdminModule } from './modules/central-admin/central-admin.module';
+import { PlatformModule } from './modules/platform/platform.module';
 import { CorrelationIdMiddleware } from './common/middleware/correlation-id.middleware';
 import { RequestLoggingMiddleware } from './common/middleware/request-logging.middleware';
 import { ErrorFilter } from './common/filters/error.filter';
@@ -98,6 +99,7 @@ import { CsrfInterceptor, ProxyIdentityGuard, SessionAuthModule } from './common
     IdempotencyModule,
     CentralAuthModule,
     CentralAdminModule,
+    PlatformModule,
     MetricsModule,
   ],
   providers: [

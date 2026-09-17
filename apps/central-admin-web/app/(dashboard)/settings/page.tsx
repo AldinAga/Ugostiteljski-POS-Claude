@@ -1,9 +1,17 @@
 'use client';
 
-import { Moon, Sun } from 'lucide-react';
+import { FormEvent, useRef, useState } from 'react';
+import { Image as ImageIcon, Images, Moon, Sun, Trash2, Youtube } from 'lucide-react';
 import { useAuthStore } from '@/stores/auth-store';
 import { useTheme } from '@/components/ThemeProvider';
 import { cn } from '@/lib/utils';
+import {
+  type LoginBackgroundMode,
+  useLoginBackground,
+  useRemoveLoginBackgroundImage,
+  useUpdateLoginBackground,
+  useUploadLoginBackgroundImage,
+} from '@/hooks/useApi';
 
 export default function SettingsPage() {
   const { user } = useAuthStore();
@@ -108,6 +116,8 @@ export default function SettingsPage() {
         </div>
       </div>
 
+      <LoginBackgroundSection />
+
       {/* API Info */}
       <div className="admin-card p-6">
         <h2 className="text-lg font-semibold text-gray-900 dark:text-white mb-4">API konekcija</h2>
@@ -150,6 +160,195 @@ export default function SettingsPage() {
           )}
         </div>
       </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Login pozadina (admin-web + central-admin-web login ekran)
+// ---------------------------------------------------------------------------
+
+const MODE_OPTIONS: { key: LoginBackgroundMode; label: string; icon: typeof ImageIcon }[] = [
+  { key: 'image', label: 'Jedna slika', icon: ImageIcon },
+  { key: 'slideshow', label: 'Više slika (slideshow)', icon: Images },
+  { key: 'youtube', label: 'YouTube video (autoplay)', icon: Youtube },
+];
+
+function LoginBackgroundSection() {
+  const { data: config, isLoading } = useLoginBackground();
+  const updateBackground = useUpdateLoginBackground();
+  const uploadImage = useUploadLoginBackgroundImage();
+  const removeImage = useRemoveLoginBackgroundImage();
+
+  const [mode, setMode] = useState<LoginBackgroundMode | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [saved, setSaved] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const activeMode = mode ?? config?.mode ?? 'image';
+  const images = config?.images ?? [];
+
+  async function changeMode(next: LoginBackgroundMode) {
+    setMode(next);
+    setError(null);
+    setSaved(false);
+    try {
+      await updateBackground.mutateAsync({ mode: next });
+      setSaved(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Spremanje nije uspjelo.');
+    }
+  }
+
+  async function handleFilesSelected(files: FileList | null) {
+    if (!files || files.length === 0) return;
+    setError(null);
+    try {
+      // "Jedna slika" mode replaces rather than accumulates -- clear whatever was there
+      // before adding the new one, or a second upload here would silently do nothing
+      // visible (the login screen only ever shows images[0]).
+      if (activeMode === 'image') {
+        for (const url of images) await removeImage.mutateAsync(url);
+      }
+      for (const file of Array.from(files)) {
+        await uploadImage.mutateAsync(file);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Otpremanje slike nije uspjelo.');
+    }
+  }
+
+  async function handleRemoveImage(url: string) {
+    if (!confirm('Ukloniti ovu sliku iz login pozadine?')) return;
+    setError(null);
+    try {
+      await removeImage.mutateAsync(url);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Uklanjanje nije uspjelo.');
+    }
+  }
+
+  async function handleYoutubeSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError(null);
+    setSaved(false);
+    const raw = String(new FormData(event.currentTarget).get('youtubeVideoId') ?? '').trim();
+    // Accept either a bare video id or a full URL (youtube.com/watch?v=, youtu.be/, /embed/).
+    const match = raw.match(/(?:v=|youtu\.be\/|embed\/)([A-Za-z0-9_-]{6,})/);
+    const videoId = match ? match[1] : raw;
+    if (!videoId) {
+      setError('Unesite YouTube video ID ili link.');
+      return;
+    }
+    try {
+      await updateBackground.mutateAsync({ mode: 'youtube', youtubeVideoId: videoId });
+      setSaved(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Spremanje nije uspjelo.');
+    }
+  }
+
+  return (
+    <div className="admin-card p-6">
+      <h2 className="text-lg font-semibold text-gray-900 dark:text-white mb-1">Login pozadina</h2>
+      <p className="text-sm text-gray-500 dark:text-gray-400 mb-4">
+        Pozadina koja se prikazuje na ekranu za prijavu u admin-web i central-admin-web (prije
+        prijave, ista za sve). Bira se između jedne slike, slideshow-a od više slika, ili
+        YouTube videa sa autoplay-om.
+      </p>
+
+      {isLoading ? (
+        <p className="py-4 text-center text-sm text-gray-500">Učitavanje…</p>
+      ) : (
+        <>
+          <div className="mb-5 grid gap-3 sm:grid-cols-3">
+            {MODE_OPTIONS.map(({ key, label, icon: Icon }) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => changeMode(key)}
+                disabled={updateBackground.isPending}
+                className={cn(
+                  'flex items-center gap-3 rounded-lg border-2 p-4 text-left transition-colors',
+                  activeMode === key
+                    ? 'border-primary-500 bg-primary-50 dark:bg-primary-900/20'
+                    : 'border-gray-200 dark:border-gray-600 hover:border-gray-300 dark:hover:border-gray-500'
+                )}
+              >
+                <Icon className="h-5 w-5 flex-shrink-0 text-primary-600 dark:text-primary-400" />
+                <span className="text-sm font-medium text-gray-900 dark:text-white">{label}</span>
+              </button>
+            ))}
+          </div>
+
+          {(activeMode === 'image' || activeMode === 'slideshow') && (
+            <div>
+              <p className="mb-2 text-xs text-gray-500 dark:text-gray-400">
+                {activeMode === 'image'
+                  ? 'Otpremite jednu fotografiju.'
+                  : 'Otpremite dvije ili više fotografija — smjenjuju se automatski.'}
+              </p>
+              <div className="flex flex-wrap gap-3">
+                {images.map((url) => (
+                  <div key={url} className="group relative h-20 w-32 overflow-hidden rounded-lg ring-1 ring-gray-200 dark:ring-gray-700">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={url} alt="" className="h-full w-full object-cover" />
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveImage(url)}
+                      aria-label="Ukloni sliku"
+                      className="absolute right-1 top-1 flex h-6 w-6 items-center justify-center rounded-full bg-white/90 text-red-600 opacity-0 shadow transition-opacity group-hover:opacity-100"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                ))}
+                <label className="flex h-20 w-32 cursor-pointer flex-col items-center justify-center gap-1 rounded-lg border-2 border-dashed border-gray-300 text-gray-400 hover:border-primary-400 hover:text-primary-500 dark:border-gray-600">
+                  <ImageIcon className="h-5 w-5" />
+                  <span className="text-xs">Dodaj</span>
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    multiple={activeMode === 'slideshow'}
+                    className="hidden"
+                    onChange={(e) => handleFilesSelected(e.target.files)}
+                  />
+                </label>
+              </div>
+              {uploadImage.isPending && (
+                <p className="mt-2 text-xs text-gray-500">Otpremanje…</p>
+              )}
+            </div>
+          )}
+
+          {activeMode === 'youtube' && (
+            <form onSubmit={handleYoutubeSubmit} className="flex flex-wrap items-end gap-3">
+              <div className="flex flex-col">
+                <label
+                  htmlFor="youtube-video-id"
+                  className="mb-1 text-xs text-gray-500 dark:text-gray-400"
+                >
+                  YouTube video ID ili link
+                </label>
+                <input
+                  id="youtube-video-id"
+                  name="youtubeVideoId"
+                  defaultValue={config?.youtubeVideoId ?? ''}
+                  placeholder="npr. https://youtu.be/dQw4w9WgXcQ"
+                  className="w-80 rounded border px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-900 dark:text-white"
+                />
+              </div>
+              <button type="submit" disabled={updateBackground.isPending} className="btn-primary">
+                {updateBackground.isPending ? 'Spremanje…' : 'Sačuvaj'}
+              </button>
+            </form>
+          )}
+
+          {error && <p role="alert" className="mt-3 text-sm text-red-600">{error}</p>}
+          {saved && <p role="status" className="mt-3 text-sm text-green-600">Spremljeno.</p>}
+        </>
+      )}
     </div>
   );
 }
