@@ -83,4 +83,9 @@ export {
   useUpsertDeliverySettings,
   useUploadTenantLogo,
   useUploadTenantBackground,
+  useLoginBackground,
+  useUpdateLoginBackground,
+  useUploadLoginBackgroundImage,
+  useRemoveLoginBackgroundImage,
 } from './useApi';
+export type { LoginBackgroundMode, LoginBackgroundConfig, UpdateLoginBackgroundInput } from './useApi';
