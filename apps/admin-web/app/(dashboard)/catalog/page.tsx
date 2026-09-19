@@ -1,9 +1,14 @@
 'use client';
 
-import { FormEvent, useMemo, useRef, useState } from 'react';
+import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Archive,
+  ChevronLeft,
+  ChevronRight,
+  Grid2x2,
+  Grid3x3,
   ImagePlus,
+  LayoutGrid,
   Pencil,
   Plus,
   Trash2,
@@ -49,6 +54,44 @@ function displayToMinor(display: string): number {
   return Math.round((Number.isFinite(n) ? n : 0) * 100);
 }
 
+// ---------------------------------------------------------------------------
+// Prikaz: veličina kartica + broj po stranici -- perzistirano po uređaju
+// ---------------------------------------------------------------------------
+
+type CardDensity = 'compact' | 'comfortable' | 'spacious';
+
+const DENSITY_OPTIONS: { key: CardDensity; label: string; icon: typeof Grid3x3 }[] = [
+  { key: 'compact', label: 'Malo', icon: Grid3x3 },
+  { key: 'comfortable', label: 'Srednje', icon: Grid2x2 },
+  { key: 'spacious', label: 'Veliko', icon: LayoutGrid },
+];
+
+const DENSITY_GRID_CLASS: Record<CardDensity, string> = {
+  compact: 'grid-cols-3 sm:grid-cols-4 lg:grid-cols-6 xl:grid-cols-8',
+  comfortable: 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-4',
+  spacious: 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3',
+};
+
+const PAGE_SIZE_OPTIONS = [12, 24, 48, 96] as const;
+
+const VIEW_PREFS_STORAGE_KEY = 'catalog-view-prefs';
+
+function loadViewPrefs(): { density: CardDensity; pageSize: number } {
+  if (typeof window === 'undefined') return { density: 'comfortable', pageSize: 24 };
+  try {
+    const raw = window.localStorage.getItem(VIEW_PREFS_STORAGE_KEY);
+    if (!raw) return { density: 'comfortable', pageSize: 24 };
+    const parsed = JSON.parse(raw);
+    const density: CardDensity = ['compact', 'comfortable', 'spacious'].includes(parsed.density)
+      ? parsed.density
+      : 'comfortable';
+    const pageSize = PAGE_SIZE_OPTIONS.includes(parsed.pageSize) ? parsed.pageSize : 24;
+    return { density, pageSize };
+  } catch {
+    return { density: 'comfortable', pageSize: 24 };
+  }
+}
+
 export default function CatalogPage() {
   const canManage = usePermission(PERMISSIONS.CATALOG_MANAGE);
 
@@ -56,15 +99,57 @@ export default function CatalogPage() {
   const [editingCategory, setEditingCategory] = useState<Category | 'new' | null>(null);
   const [editingProduct, setEditingProduct] = useState<Product | 'new' | null>(null);
 
+  // Učitano samo jednom, na klijentu (SSR nema pristup localStorage) -- prazno
+  // podrazumijevano stanje na serveru se odmah zamijeni pravom vrijednošću odmah nakon
+  // hidratacije, prije nego korisnik uopšte vidi grid.
+  const [density, setDensity] = useState<CardDensity>('comfortable');
+  const [pageSize, setPageSize] = useState<number>(24);
+  const [page, setPage] = useState(1);
+
+  useEffect(() => {
+    const prefs = loadViewPrefs();
+    setDensity(prefs.density);
+    setPageSize(prefs.pageSize);
+  }, []);
+
+  function changeDensity(next: CardDensity) {
+    setDensity(next);
+    window.localStorage.setItem(
+      VIEW_PREFS_STORAGE_KEY,
+      JSON.stringify({ density: next, pageSize })
+    );
+  }
+
+  function changePageSize(next: number) {
+    setPageSize(next);
+    setPage(1);
+    window.localStorage.setItem(
+      VIEW_PREFS_STORAGE_KEY,
+      JSON.stringify({ density, pageSize: next })
+    );
+  }
+
+  // Promjena kategorije vraća na prvu stranicu -- ostajanje na npr. strani 3 dok filter
+  // odsiječe rezultate na 1 stranicu bi ostavilo grid prazan bez objašnjenja.
+  function changeCategory(id: string | null) {
+    setSelectedCategoryId(id);
+    setPage(1);
+  }
+
   const categoriesQuery = useCategories({ activeOnly: true });
   const categories = categoriesQuery.data ?? [];
 
   const productsQuery = useProducts({
     categoryId: selectedCategoryId ?? undefined,
     activeOnly: true,
-    limit: 100,
+    limit: pageSize,
+    page,
   });
   const products = productsQuery.data?.data ?? [];
+  const total = productsQuery.data?.meta?.total ?? 0;
+  const pageCount = Math.max(1, Math.ceil(total / pageSize));
+  const rangeStart = total === 0 ? 0 : (page - 1) * pageSize + 1;
+  const rangeEnd = Math.min(page * pageSize, total);
 
   const createCategory = useCreateCategory();
   const updateCategory = useUpdateCategory();
@@ -168,7 +253,7 @@ export default function CatalogPage() {
           <div className="flex flex-wrap gap-2">
             <button
               type="button"
-              onClick={() => setSelectedCategoryId(null)}
+              onClick={() => changeCategory(null)}
               className={`rounded-full px-4 py-2 text-sm font-medium transition ${
                 selectedCategoryId === null
                   ? 'bg-gradient-to-b from-primary-500 to-primary-700 text-white shadow-sm'
@@ -181,7 +266,7 @@ export default function CatalogPage() {
               <div key={category.id} className="group relative">
                 <button
                   type="button"
-                  onClick={() => setSelectedCategoryId(category.id)}
+                  onClick={() => changeCategory(category.id)}
                   className={`flex items-center gap-2 rounded-full py-2 pl-2 pr-4 text-sm font-medium transition ${
                     selectedCategoryId === category.id
                       ? 'bg-gradient-to-b from-primary-500 to-primary-700 text-white shadow-sm'
@@ -244,7 +329,7 @@ export default function CatalogPage() {
       {/* Proizvodi */}
       {/* ------------------------------------------------------------------ */}
       <section className="mt-6" aria-label="Proizvodi">
-        <div className="mb-3 flex items-center justify-between">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
           <h2 className="text-lg font-semibold text-gray-900 dark:text-white">
             Proizvodi {selectedCategoryId && '— filtrirano po kategoriji'}
           </h2>
@@ -258,6 +343,49 @@ export default function CatalogPage() {
               Novi proizvod
             </button>
           )}
+        </div>
+
+        {/* Prikaz: veličina kartica (segmentirani kontroler) + broj po stranici. Perzistira
+            se po uređaju (localStorage), ne po tenantu -- svaki radnik radi u prikazu koji
+            njemu odgovara. */}
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/60 bg-white/60 px-3 py-2 backdrop-blur-sm dark:border-white/10 dark:bg-gray-800/40">
+          <div className="flex items-center gap-1 rounded-lg bg-gray-100/80 p-1 dark:bg-gray-900/60">
+            {DENSITY_OPTIONS.map(({ key, label, icon: Icon }) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => changeDensity(key)}
+                aria-pressed={density === key}
+                title={`Veličina kartica: ${label}`}
+                className={`flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition ${
+                  density === key
+                    ? 'bg-white text-primary-600 shadow-sm dark:bg-gray-700 dark:text-primary-300'
+                    : 'text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200'
+                }`}
+              >
+                <Icon className="h-3.5 w-3.5" strokeWidth={2.25} />
+                {label}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex items-center gap-2">
+            <label htmlFor="catalog-page-size" className="text-xs text-gray-500 dark:text-gray-400">
+              Po stranici
+            </label>
+            <select
+              id="catalog-page-size"
+              value={pageSize}
+              onChange={(e) => changePageSize(Number(e.target.value))}
+              className="rounded-lg border bg-white px-2 py-1.5 text-xs dark:border-gray-600 dark:bg-gray-900 dark:text-white"
+            >
+              {PAGE_SIZE_OPTIONS.map((size) => (
+                <option key={size} value={size}>
+                  {size}
+                </option>
+              ))}
+            </select>
+          </div>
         </div>
 
         {productsQuery.isLoading && (
@@ -277,22 +405,56 @@ export default function CatalogPage() {
         )}
 
         {!productsQuery.isLoading && !productsQuery.isError && (
-          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4">
-            {products.map((product) => (
-              <ProductCard
-                key={product.id}
-                product={product}
-                canManage={canManage}
-                onEdit={() => setEditingProduct(product)}
-                onDelete={() => handleDeleteProduct(product)}
-              />
-            ))}
-            {products.length === 0 && (
-              <p className="col-span-full py-8 text-center text-sm text-gray-400">
-                Nema proizvoda{selectedCategoryId ? ' u ovoj kategoriji' : ''}.
-              </p>
+          <>
+            <div className={`grid gap-4 transition-all duration-300 ${DENSITY_GRID_CLASS[density]}`}>
+              {products.map((product) => (
+                <ProductCard
+                  key={product.id}
+                  product={product}
+                  density={density}
+                  canManage={canManage}
+                  onEdit={() => setEditingProduct(product)}
+                  onDelete={() => handleDeleteProduct(product)}
+                />
+              ))}
+              {products.length === 0 && (
+                <p className="col-span-full py-8 text-center text-sm text-gray-400">
+                  Nema proizvoda{selectedCategoryId ? ' u ovoj kategoriji' : ''}.
+                </p>
+              )}
+            </div>
+
+            {total > 0 && (
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-3 text-sm text-gray-500 dark:text-gray-400">
+                <span>
+                  {rangeStart}–{rangeEnd} od {total}
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setPage((p) => Math.max(1, p - 1))}
+                    disabled={page <= 1}
+                    className="press flex h-8 w-8 items-center justify-center rounded-lg border bg-white disabled:cursor-not-allowed disabled:opacity-40 dark:border-gray-600 dark:bg-gray-800"
+                    aria-label="Prethodna stranica"
+                  >
+                    <ChevronLeft className="h-4 w-4" />
+                  </button>
+                  <span className="min-w-[4.5rem] text-center">
+                    Strana {page} / {pageCount}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setPage((p) => Math.min(pageCount, p + 1))}
+                    disabled={page >= pageCount}
+                    className="press flex h-8 w-8 items-center justify-center rounded-lg border bg-white disabled:cursor-not-allowed disabled:opacity-40 dark:border-gray-600 dark:bg-gray-800"
+                    aria-label="Sledeća stranica"
+                  >
+                    <ChevronRight className="h-4 w-4" />
+                  </button>
+                </div>
+              </div>
             )}
-          </div>
+          </>
         )}
       </section>
 
@@ -327,15 +489,20 @@ export default function CatalogPage() {
 
 function ProductCard({
   product,
+  density,
   canManage,
   onEdit,
   onDelete,
 }: {
   product: Product;
+  density: CardDensity;
   canManage: boolean;
   onEdit: () => void;
   onDelete: () => void;
 }) {
+  const compact = density === 'compact';
+  const spacious = density === 'spacious';
+
   return (
     <div className="admin-card group overflow-hidden">
       <div className="relative aspect-[4/3] w-full overflow-hidden bg-gradient-to-br from-gray-100 to-gray-200 dark:from-gray-700 dark:to-gray-800">
@@ -348,12 +515,12 @@ function ProductCard({
           />
         ) : (
           <div className="flex h-full w-full flex-col items-center justify-center gap-1.5 text-gray-400 dark:text-gray-500">
-            <ImagePlus className="h-8 w-8" strokeWidth={1.5} />
-            <span className="text-xs">Bez slike</span>
+            <ImagePlus className={compact ? 'h-5 w-5' : 'h-8 w-8'} strokeWidth={1.5} />
+            {!compact && <span className="text-xs">Bez slike</span>}
           </div>
         )}
         {canManage && (
-          <div className="absolute right-2 top-2 flex gap-1.5">
+          <div className={`absolute right-2 top-2 flex gap-1.5 ${compact ? 'scale-75 origin-top-right' : ''}`}>
             <button
               type="button"
               onClick={onEdit}
@@ -374,13 +541,20 @@ function ProductCard({
           </div>
         )}
       </div>
-      <div className="p-3">
-        <p className="truncate text-sm font-medium text-gray-900 dark:text-white">{product.name}</p>
+      <div className={compact ? 'p-2' : spacious ? 'p-4' : 'p-3'}>
+        <p
+          className={`truncate font-medium text-gray-900 dark:text-white ${spacious ? 'text-base' : 'text-sm'}`}
+        >
+          {product.name}
+        </p>
         <div className="mt-1 flex items-center justify-between">
-          <span className="text-sm font-semibold text-primary-600 dark:text-primary-400" data-numeric>
+          <span
+            className={`font-semibold text-primary-600 dark:text-primary-400 ${spacious ? 'text-base' : 'text-sm'}`}
+            data-numeric
+          >
             {minorToDisplay(product.basePriceMinor)} {product.currency}
           </span>
-          {!product.isActive && (
+          {!product.isActive && !compact && (
             <span className="text-xs text-gray-400">Neaktivan</span>
           )}
         </div>
