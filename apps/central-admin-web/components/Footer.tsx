@@ -1,15 +1,18 @@
-// Diskretan fiksni footer, prikazan na svim stranicama (ubacen u root layout,
-// van {children}). Sadrzaj je namerno hardkodovan - ne cita se iz baze/env.
+// Docked footer bar, pinned to the bottom-right corner of the VIEWPORT (not the page
+// flow) but as its own small chrome pill with a background+border, so it reads as a
+// deliberate UI element sitting above content -- not raw text that visually collides
+// with cards scrolling underneath it (the old bare-text version did). Sadrzaj je
+// namerno hardkodovan - ne cita se iz baze/env.
 export default function Footer() {
   return (
-    <footer className="fixed bottom-1 right-2 z-40 pointer-events-none select-none text-xs text-gray-400 dark:text-gray-500">
-      <span className="pointer-events-auto">
+    <footer className="pointer-events-none fixed bottom-3 right-3 z-40 select-none">
+      <span className="pointer-events-auto flex items-center gap-1 rounded-full border border-white/60 bg-white/80 px-3 py-1 text-xs text-gray-500 shadow-sm backdrop-blur-md dark:border-white/10 dark:bg-gray-900/70 dark:text-gray-400">
         Developed by:{' '}
         <a
           href="https://ald1n.com"
           target="_blank"
           rel="noopener noreferrer"
-          className="hover:text-primary-500 transition-colors"
+          className="font-semibold text-primary-600 transition-colors hover:text-primary-500 dark:text-primary-400"
         >
           Ald1n
         </a>

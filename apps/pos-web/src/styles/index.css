@@ -889,12 +889,22 @@ body {
   right: var(--spacing-sm);
   bottom: var(--spacing-sm);
   z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.3rem 0.7rem;
+  border-radius: 999px;
+  border: 1px solid var(--color-border);
+  background-color: color-mix(in srgb, var(--color-bg-secondary) 85%, transparent);
+  backdrop-filter: blur(8px);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.2);
   font-size: var(--font-size-xs);
   color: var(--color-text-muted);
   pointer-events: none;
 }
 .app-footer-link {
   color: inherit;
+  font-weight: 600;
   text-decoration: none;
   pointer-events: auto;
 }
