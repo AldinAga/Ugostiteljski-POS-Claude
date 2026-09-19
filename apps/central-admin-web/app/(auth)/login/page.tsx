@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { KeyRound, Lock, LogIn, Mail, ShieldCheck } from 'lucide-react';
 import { useAuthStore } from '@/stores/auth-store';
 
 export default function LoginPage() {
@@ -62,36 +63,44 @@ export default function LoginPage() {
 
   if (mfaStep) {
     return (
-      <div className="admin-card-md p-8">
-        <h2 className="text-xl font-semibold text-gray-900 dark:text-white mb-2">
-          Dvofaktorska verifikacija
-        </h2>
-        <p className="text-sm text-gray-500 dark:text-gray-400 mb-6">
-          Unesite 6-cifreni kod iz vaše aplikacije za autentifikaciju ({pendingMfaEmail}).
-        </p>
+      <div className="login-card">
+        <div className="mb-6 flex flex-col items-center text-center">
+          <span className="login-logo-glow mb-3">
+            <ShieldCheck className="h-5 w-5" strokeWidth={2.25} />
+          </span>
+          <h2 className="text-xl font-semibold text-gray-900 dark:text-white">
+            Dvofaktorska verifikacija
+          </h2>
+          <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">
+            Unesite 6-cifreni kod iz vaše aplikacije za autentifikaciju ({pendingMfaEmail}).
+          </p>
+        </div>
 
         <form onSubmit={handleVerifyMfa} className="space-y-4">
-          <div>
+          <div className="login-field relative">
             <label
               htmlFor="mfa-code"
               className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
             >
               Kod
             </label>
-            <input
-              id="mfa-code"
-              type="text"
-              inputMode="numeric"
-              pattern="[0-9]{6}"
-              maxLength={6}
-              autoComplete="one-time-code"
-              value={code}
-              onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
-              required
-              autoFocus
-              className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md focus:outline-none focus:ring-2 focus:ring-primary-500 dark:bg-gray-700 dark:text-white tracking-widest text-center text-lg"
-              placeholder="000000"
-            />
+            <div className="relative">
+              <KeyRound className="login-input-icon" />
+              <input
+                id="mfa-code"
+                type="text"
+                inputMode="numeric"
+                pattern="[0-9]{6}"
+                maxLength={6}
+                autoComplete="one-time-code"
+                value={code}
+                onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                required
+                autoFocus
+                className="login-input tracking-widest text-center text-lg"
+                placeholder="000000"
+              />
+            </div>
           </div>
 
           {error && <p className="text-sm text-red-600 dark:text-red-400">{error}</p>}
@@ -99,7 +108,7 @@ export default function LoginPage() {
           <button
             type="submit"
             disabled={loading || code.length !== 6}
-            className="w-full btn-primary press disabled:cursor-not-allowed"
+            className="btn-primary btn-shine press flex w-full items-center justify-center gap-2 disabled:cursor-not-allowed"
           >
             {loading ? 'Provera...' : 'Potvrdi'}
           </button>
@@ -117,44 +126,55 @@ export default function LoginPage() {
   }
 
   return (
-    <div className="admin-card-md p-8">
-      <h2 className="text-xl font-semibold text-gray-900 dark:text-white mb-6">Prijava</h2>
+    <div className="login-card">
+      <div className="mb-6 flex flex-col items-center text-center">
+        <span className="login-logo-glow mb-3">
+          <ShieldCheck className="h-5 w-5" strokeWidth={2.25} />
+        </span>
+        <h2 className="text-xl font-semibold text-gray-900 dark:text-white">Prijava</h2>
+      </div>
 
       <form onSubmit={handleSubmit} className="space-y-4">
-        <div>
+        <div className="login-field relative">
           <label
             htmlFor="email"
             className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
           >
             Email
           </label>
-          <input
-            id="email"
-            type="email"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            required
-            className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md focus:outline-none focus:ring-2 focus:ring-primary-500 dark:bg-gray-700 dark:text-white"
-            placeholder="admin@central.pos"
-          />
+          <div className="relative">
+            <Mail className="login-input-icon" />
+            <input
+              id="email"
+              type="email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              required
+              className="login-input"
+              placeholder="admin@central.pos"
+            />
+          </div>
         </div>
 
-        <div>
+        <div className="login-field relative">
           <label
             htmlFor="password"
             className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
           >
             Lozinka
           </label>
-          <input
-            id="password"
-            type="password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            required
-            className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md focus:outline-none focus:ring-2 focus:ring-primary-500 dark:bg-gray-700 dark:text-white"
-            placeholder="********"
-          />
+          <div className="relative">
+            <Lock className="login-input-icon" />
+            <input
+              id="password"
+              type="password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              required
+              className="login-input"
+              placeholder="********"
+            />
+          </div>
         </div>
 
         {error && <p className="text-sm text-red-600 dark:text-red-400">{error}</p>}
@@ -162,8 +182,9 @@ export default function LoginPage() {
         <button
           type="submit"
           disabled={loading}
-          className="w-full btn-primary press disabled:cursor-not-allowed"
+          className="btn-primary btn-shine press flex w-full items-center justify-center gap-2 disabled:cursor-not-allowed"
         >
+          <LogIn className="h-4 w-4" strokeWidth={2.25} />
           {loading ? 'Prijava...' : 'Prijavi se'}
         </button>
       </form>

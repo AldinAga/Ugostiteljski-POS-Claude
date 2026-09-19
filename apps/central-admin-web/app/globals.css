@@ -207,6 +207,116 @@ body {
   .icon-chip {
     @apply flex items-center justify-center rounded-lg bg-gradient-to-br from-primary-500 to-primary-700 text-white shadow-sm shadow-primary-900/20;
   }
+
+  /*
+   * Login card: mirrors apps/admin-web's own .login-card 1:1 (same keyframes/
+   * naming) so the two admin surfaces don't drift -- see that file for the
+   * full rationale. This app's login previously used an `.admin-card-md`
+   * class that was never actually defined anywhere in this stylesheet, so
+   * the card rendered with NO background/border/shadow at all -- fixed here,
+   * not just "improved".
+   */
+  .login-card {
+    @apply admin-card relative p-8;
+    animation: login-card-in 0.55s var(--ease-out) both;
+  }
+  .login-card::before {
+    content: '';
+    position: absolute;
+    inset: -1px;
+    z-index: -1;
+    border-radius: inherit;
+    padding: 1px;
+    background: conic-gradient(
+      from var(--login-glow-angle, 0deg),
+      theme('colors.primary.400'),
+      theme('colors.fuchsia.400'),
+      theme('colors.primary.400')
+    );
+    -webkit-mask:
+      linear-gradient(#fff 0 0) content-box,
+      linear-gradient(#fff 0 0);
+    -webkit-mask-composite: xor;
+    mask-composite: exclude;
+    opacity: 0.55;
+    animation: login-glow-spin 7s linear infinite;
+    pointer-events: none;
+  }
+
+  .login-logo-glow {
+    @apply icon-chip relative h-12 w-12;
+  }
+  .login-logo-glow::after {
+    content: '';
+    position: absolute;
+    inset: -6px;
+    border-radius: inherit;
+    background: inherit;
+    filter: blur(14px);
+    opacity: 0.55;
+    z-index: -1;
+    animation: login-logo-pulse 2.6s var(--ease-in-out, ease-in-out) infinite;
+  }
+
+  .login-input {
+    @apply w-full rounded-md border border-gray-300 bg-white/80 py-2 pl-10 pr-3 text-sm text-gray-900 shadow-sm transition-all duration-200 placeholder:text-gray-400 focus:-translate-y-0.5 focus:border-primary-400 focus:shadow-md focus:outline-none focus:ring-2 focus:ring-primary-500 dark:border-gray-600 dark:bg-gray-900/60 dark:text-white;
+  }
+  .login-input-icon {
+    @apply pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400 transition-colors;
+  }
+  .login-field:focus-within .login-input-icon {
+    @apply text-primary-500;
+  }
+
+  .btn-shine {
+    position: relative;
+    overflow: hidden;
+  }
+  .btn-shine::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    left: -60%;
+    width: 40%;
+    background: linear-gradient(115deg, transparent, rgba(255, 255, 255, 0.45), transparent);
+    transform: skewX(-20deg);
+    transition: left 0.6s var(--ease-out);
+    pointer-events: none;
+  }
+  .btn-shine:hover::after {
+    left: 130%;
+  }
+}
+
+@property --login-glow-angle {
+  syntax: '<angle>';
+  inherits: false;
+  initial-value: 0deg;
+}
+
+@keyframes login-card-in {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.97);
+  }
+}
+
+@keyframes login-glow-spin {
+  to {
+    --login-glow-angle: 360deg;
+  }
+}
+
+@keyframes login-logo-pulse {
+  0%,
+  100% {
+    opacity: 0.45;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.7;
+    transform: scale(1.12);
+  }
 }
 
 /*
@@ -220,6 +330,17 @@ body {
   }
 
   .press:active:not(:disabled) {
+    transform: none;
+  }
+
+  .login-card {
+    animation: login-card-in var(--duration-fast) ease;
+  }
+  .login-card::before,
+  .login-logo-glow::after {
+    animation: none;
+  }
+  .login-input:focus {
     transform: none;
   }
 
