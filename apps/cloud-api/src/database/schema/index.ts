@@ -2907,6 +2907,24 @@ export const platformLoginBackground = pgTable('platform_login_background', {
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });
 
+/**
+ * Singleton row (id is always the literal 'default') holding Cloudflare Turnstile
+ * credentials for the staff login forms (admin-web + central-admin-web) -- platform-wide,
+ * central-admin-only (see modules/platform/central-platform.controller.ts): unlike
+ * platform_login_background this protects the login flow itself, so it is deliberately NOT
+ * tenant-writable the way the background is. `secretKeyEncrypted` follows the same
+ * "*_encrypted, never the raw value" convention as delivery_platform_configs
+ * (TurnstileSecretEncryptionService, its own key/domain). Turnstile is only actually active
+ * when BOTH keys are set AND the file-based kill switch (see turnstile.service.ts) is absent
+ * -- see that service for the "never fake success" reasoning.
+ */
+export const platformTurnstileSettings = pgTable('platform_turnstile_settings', {
+  id: varchar('id', { length: 20 }).primaryKey().default('default'),
+  siteKey: varchar('site_key', { length: 200 }),
+  secretKeyEncrypted: text('secret_key_encrypted'),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
 export const notificationRuleRelations = relations(notificationRules, ({ one, many }) => ({
   tenant: one(tenants, { fields: [notificationRules.tenantId], references: [tenants.id] }),
   events: many(notificationEvents),

@@ -4,6 +4,11 @@
 describe('AuthModule bootstrap (fail-closed JWT_SECRET check)', () => {
   const originalSecret = process.env.JWT_SECRET;
   const originalAppEnv = process.env.APP_ENV;
+  // AuthModule now imports PlatformModule, which imports CentralAuthModule (for
+  // TurnstileService/CentralAuthGuard respectively) -- CentralAuthModule carries its OWN
+  // APP_ENV=production fail-closed check on CENTRAL_JWT_SECRET, so a production-mode import
+  // of AuthModule transitively requires that variable too now.
+  const originalCentralSecret = process.env.CENTRAL_JWT_SECRET;
 
   afterEach(() => {
     if (originalSecret === undefined) {
@@ -15,6 +20,11 @@ describe('AuthModule bootstrap (fail-closed JWT_SECRET check)', () => {
       delete process.env.APP_ENV;
     } else {
       process.env.APP_ENV = originalAppEnv;
+    }
+    if (originalCentralSecret === undefined) {
+      delete process.env.CENTRAL_JWT_SECRET;
+    } else {
+      process.env.CENTRAL_JWT_SECRET = originalCentralSecret;
     }
     jest.resetModules();
   });
@@ -45,6 +55,7 @@ describe('AuthModule bootstrap (fail-closed JWT_SECRET check)', () => {
 
   it('imports fine in production when a real secret IS set', async () => {
     process.env.JWT_SECRET = 'a-real-production-secret';
+    process.env.CENTRAL_JWT_SECRET = 'a-real-central-secret';
     process.env.APP_ENV = 'production';
     jest.resetModules();
 

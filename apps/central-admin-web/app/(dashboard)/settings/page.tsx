@@ -1,7 +1,7 @@
 'use client';
 
 import { FormEvent, useRef, useState } from 'react';
-import { Image as ImageIcon, Images, Moon, Sun, Trash2, Youtube } from 'lucide-react';
+import { Image as ImageIcon, Images, Moon, ShieldAlert, Sun, Trash2, Youtube } from 'lucide-react';
 import { useAuthStore } from '@/stores/auth-store';
 import { useTheme } from '@/components/ThemeProvider';
 import { cn } from '@/lib/utils';
@@ -9,7 +9,9 @@ import {
   type LoginBackgroundMode,
   useLoginBackground,
   useRemoveLoginBackgroundImage,
+  useTurnstileConfig,
   useUpdateLoginBackground,
+  useUpdateTurnstileConfig,
   useUploadLoginBackgroundImage,
 } from '@/hooks/useApi';
 
@@ -117,6 +119,8 @@ export default function SettingsPage() {
       </div>
 
       <LoginBackgroundSection />
+
+      <TurnstileSecuritySection />
 
       {/* API Info */}
       <div className="admin-card p-6">
@@ -449,6 +453,130 @@ function LoginBackgroundSection() {
 
           {error && <p role="alert" className="mt-3 text-sm text-red-600">{error}</p>}
           {saved && <p role="status" className="mt-3 text-sm text-green-600">Spremljeno.</p>}
+        </>
+      )}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Sigurnost — Cloudflare Turnstile (bot-check na login formama)
+// ---------------------------------------------------------------------------
+
+function TurnstileSecuritySection() {
+  const { data: config, isLoading } = useTurnstileConfig();
+  const updateConfig = useUpdateTurnstileConfig();
+
+  const [siteKey, setSiteKey] = useState<string | null>(null);
+  const [secretKey, setSecretKey] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [saved, setSaved] = useState(false);
+
+  // `siteKey` mirrors the server value once loaded (editable from there);
+  // `secretKey` starts, and stays, empty until the operator types a new one --
+  // the server never returns the real secret, only `hasSecretKey`.
+  const currentSiteKey = siteKey ?? config?.siteKey ?? '';
+  const active = Boolean(config?.siteKey && config?.hasSecretKey && !config?.killSwitchActive);
+
+  async function handleSave(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError(null);
+    setSaved(false);
+    try {
+      await updateConfig.mutateAsync({
+        siteKey: currentSiteKey,
+        // Empty input = "don't touch the stored secret". Non-empty = replace it.
+        ...(secretKey ? { secretKey } : {}),
+      });
+      setSecretKey('');
+      setSaved(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Spremanje nije uspjelo.');
+    }
+  }
+
+  return (
+    <div className="admin-card p-6">
+      <h2 className="text-lg font-semibold text-gray-900 dark:text-white mb-1">Sigurnost</h2>
+      <p className="text-sm text-gray-500 dark:text-gray-400 mb-4">
+        Cloudflare Turnstile štiti login forme (admin-web i central-admin-web) od botova.
+        Aktivira se automatski čim unesete oba ključa ispod. Ključeve dobijate na
+        dash.cloudflare.com → Turnstile.
+      </p>
+      <p className="mb-5 text-xs text-gray-400">
+        Napomena o kill-switchu: u slučaju problema, moze se hitno isključiti bez pristupa
+        ovom panelu — kreiranjem praznog fajla na serveru (FTP) na putanji prikazanoj ispod
+        ako je aktivan.
+      </p>
+
+      {isLoading ? (
+        <p className="py-4 text-center text-sm text-gray-500">Učitavanje…</p>
+      ) : (
+        <>
+          <div className="mb-4 flex items-center gap-2">
+            {active ? (
+              <span className="rounded-full bg-green-100 px-2 py-1 text-xs font-medium text-green-800">
+                Aktivno ✓
+              </span>
+            ) : (
+              <span className="rounded-full bg-gray-100 px-2 py-1 text-xs font-medium text-gray-700">
+                Nije podešeno
+              </span>
+            )}
+          </div>
+
+          {config?.killSwitchActive && (
+            <div className="mb-4 flex items-start gap-2 rounded-lg border border-red-300 bg-red-50 p-3 text-sm text-red-700 dark:border-red-800 dark:bg-red-900/20 dark:text-red-300">
+              <ShieldAlert className="h-4 w-4 flex-shrink-0 mt-0.5" />
+              <span>
+                Prinudno onemogućeno preko kill-switch fajla:{' '}
+                <span className="font-mono">{config.killSwitchPath}</span>
+              </span>
+            </div>
+          )}
+
+          <form onSubmit={handleSave} className="space-y-4">
+            <div className="flex flex-col">
+              <label
+                htmlFor="turnstile-site-key"
+                className="mb-1 text-xs text-gray-500 dark:text-gray-400"
+              >
+                Site Key
+              </label>
+              <input
+                id="turnstile-site-key"
+                type="text"
+                value={currentSiteKey}
+                onChange={(e) => setSiteKey(e.target.value)}
+                placeholder="0x4AAAAAAA..."
+                className="w-96 max-w-full rounded border px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-900 dark:text-white"
+              />
+            </div>
+
+            <div className="flex flex-col">
+              <label
+                htmlFor="turnstile-secret-key"
+                className="mb-1 text-xs text-gray-500 dark:text-gray-400"
+              >
+                Secret Key
+              </label>
+              <input
+                id="turnstile-secret-key"
+                type="password"
+                value={secretKey}
+                onChange={(e) => setSecretKey(e.target.value)}
+                placeholder={config?.hasSecretKey ? '•••••••• (već podešeno)' : ''}
+                className="w-96 max-w-full rounded border px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-900 dark:text-white"
+              />
+            </div>
+
+            {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
+            {saved && <p role="status" className="text-sm text-green-600">Spremljeno.</p>}
+
+            <button type="submit" disabled={updateConfig.isPending} className="btn-primary">
+              {updateConfig.isPending ? 'Spremanje…' : 'Sačuvaj'}
+            </button>
+          </form>
         </>
       )}
     </div>

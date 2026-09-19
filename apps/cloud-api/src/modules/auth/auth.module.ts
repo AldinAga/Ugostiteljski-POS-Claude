@@ -15,6 +15,7 @@ import { ConfigService } from '@nestjs/config';
 import Redis from 'ioredis';
 import { WS_TICKET_REDIS, WsTicketStore } from './ws-ticket.store';
 import { SessionAuthModule } from '../../common/auth';
+import { PlatformModule } from '../platform/platform.module';
 
 // Fail closed in production: unlike dev/test/staging, there is no acceptable fallback
 // here — the dev secret below is checked into source control, so signing/verifying
@@ -35,6 +36,7 @@ if (!process.env.JWT_SECRET && process.env.APP_ENV === 'production') {
   imports: [
     ConfigModule,
     SessionAuthModule,
+    PlatformModule,
     // NOTE: JWT_SECRET is required in any real deployment. The fallback below is
     // acceptable for local dev/test/staging only (production is refused above),
     // matching this codebase's existing env-var-with-dev-fallback convention

@@ -1,0 +1,195 @@
+.page {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100vh;
+  background:
+    radial-gradient(140% 70% at 50% 0%, rgba(33, 150, 243, 0.1) 0%, transparent 60%),
+    var(--color-bg-primary);
+}
+
+.card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-lg);
+  padding: var(--spacing-2xl);
+  background: linear-gradient(
+    165deg,
+    color-mix(in srgb, var(--color-bg-secondary) 80%, var(--color-bg-highlight)),
+    var(--color-bg-secondary)
+  );
+  border: 1px solid var(--color-bg-highlight);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.4);
+  border-radius: 1.5rem;
+  min-width: 400px;
+  max-width: 90vw;
+  animation: cardIn var(--transition-normal, 250ms ease) both;
+}
+
+/* Slow-rotating glow ring, same technique used on every other login screen this session --
+   subtle since a KDS terminal stays logged in for a whole shift, not seen once a day. */
+.card::before {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  z-index: -1;
+  border-radius: inherit;
+  padding: 1px;
+  background: conic-gradient(
+    from var(--login-glow-angle, 0deg),
+    var(--color-in-progress),
+    var(--color-bg-highlight),
+    var(--color-in-progress)
+  );
+  -webkit-mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  opacity: 0.4;
+  animation: glowSpin 9s linear infinite;
+  pointer-events: none;
+}
+
+@property --login-glow-angle {
+  syntax: '<angle>';
+  inherits: false;
+  initial-value: 0deg;
+}
+
+@keyframes glowSpin {
+  to {
+    --login-glow-angle: 360deg;
+  }
+}
+
+@keyframes cardIn {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.99);
+  }
+}
+
+.title {
+  font-size: var(--font-size-3xl);
+  text-align: center;
+  margin: 0;
+  background: linear-gradient(90deg, var(--color-text-primary), var(--color-in-progress));
+  background-clip: text;
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+.subtitle {
+  font-size: var(--font-size-lg);
+  text-align: center;
+  margin: 0;
+  color: var(--color-text-secondary);
+}
+
+.field {
+  position: relative;
+}
+
+.fieldIcon {
+  position: absolute;
+  left: var(--spacing-md);
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--color-text-secondary);
+  pointer-events: none;
+  width: 18px;
+  height: 18px;
+}
+
+.input {
+  width: 100%;
+  padding: var(--spacing-md) var(--spacing-md) var(--spacing-md) calc(var(--spacing-md) * 2 + 18px);
+  font-size: var(--font-size-lg);
+  background: var(--color-bg-primary);
+  border: 2px solid var(--color-bg-highlight);
+  border-radius: 0.75rem;
+  color: var(--color-text-primary);
+  outline: none;
+  transition:
+    border-color var(--transition-fast),
+    transform var(--transition-fast),
+    box-shadow var(--transition-fast);
+}
+
+.input:focus {
+  border-color: var(--color-in-progress);
+  transform: translateY(-1px);
+  box-shadow: 0 4px 14px rgba(33, 150, 243, 0.25);
+}
+
+.error {
+  margin: 0;
+  padding: var(--spacing-sm);
+  background: rgba(244, 67, 54, 0.2);
+  color: var(--color-urgent);
+  border-radius: 0.5rem;
+  font-size: var(--font-size-md);
+  text-align: center;
+}
+
+.submit {
+  position: relative;
+  overflow: hidden;
+  padding: var(--spacing-lg);
+  font-size: var(--font-size-xl);
+  font-weight: 600;
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--color-in-progress) 75%, white),
+    var(--color-in-progress)
+  );
+  color: white;
+  border: none;
+  border-radius: 0.75rem;
+  cursor: pointer;
+  min-height: var(--touch-target-min);
+  transition: transform 120ms var(--ease-out);
+}
+
+.submit:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.submit:disabled {
+  opacity: 0.7;
+  cursor: default;
+}
+
+/* Diagonal light sweep on hover -- same trick as admin-web/central-admin-web's .btn-shine. */
+.submit::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  left: -60%;
+  width: 40%;
+  background: linear-gradient(115deg, transparent, rgba(255, 255, 255, 0.45), transparent);
+  transform: skewX(-20deg);
+  transition: left 0.6s var(--ease-out);
+  pointer-events: none;
+}
+
+.submit:hover::after {
+  left: 130%;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .card {
+    animation-duration: 1ms;
+  }
+  .card::before {
+    animation: none;
+  }
+  .input:focus {
+    transform: none;
+  }
+  .submit::after {
+    display: none;
+  }
+}

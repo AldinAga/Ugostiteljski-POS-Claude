@@ -40,7 +40,7 @@ interface AuthState {
   hasBootstrapped: boolean;
   permissionsLoaded: boolean;
   permissionsError: string | null;
-  login: (email: string, password: string) => Promise<void>;
+  login: (email: string, password: string, turnstileToken?: string) => Promise<void>;
   logout: () => Promise<void>;
   bootstrap: () => Promise<void>;
   clearSession: () => void;
@@ -105,7 +105,7 @@ export const useAuthStore = create<AuthState>()((set, get) => ({
     }
   },
 
-  login: async (email: string, password: string) => {
+  login: async (email: string, password: string, turnstileToken?: string) => {
     set({ isLoading: true, error: null });
     const tenantId = getDefaultTenantId();
     if (!tenantId) {
@@ -120,6 +120,7 @@ export const useAuthStore = create<AuthState>()((set, get) => ({
         tenantId,
         email,
         password,
+        ...(turnstileToken ? { turnstileToken } : {}),
       });
       // accessToken is intentionally ignored. Browser identity is the httpOnly cookie.
       acceptSession(response.csrfToken);

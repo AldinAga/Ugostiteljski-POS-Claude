@@ -708,3 +708,24 @@ button {
     animation: none;
   }
 }
+
+/* Discreet fixed footer, bottom-right. z-index kept below .cart-pill (20) /
+   .cart-sheet-backdrop (30) so it never sits on top of cart UI; the bottom
+   offset clears the pill's own height so it isn't visually covered by it. */
+.app-footer {
+  position: fixed;
+  right: var(--spacing-lg);
+  bottom: calc(var(--spacing-lg) + 3.25rem);
+  z-index: 10;
+  font-size: var(--font-size-xs);
+  color: var(--color-text-muted);
+  pointer-events: none;
+}
+.app-footer-link {
+  color: inherit;
+  text-decoration: none;
+  pointer-events: auto;
+}
+.app-footer-link:hover {
+  color: var(--color-accent-fill);
+}

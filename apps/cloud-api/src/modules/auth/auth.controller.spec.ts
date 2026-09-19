@@ -4,6 +4,11 @@ import { EmployeeService } from './employee.service';
 import { AuthTokenService } from './auth-token.service';
 import { RbacService } from './rbac.service';
 import { CsrfService, ProxyIdentityService, SessionCookieService } from '../../common/auth';
+import { TurnstileService } from '../platform/turnstile.service';
+
+const disabledTurnstile = {
+  isEnabled: jest.fn().mockResolvedValue(false),
+} as unknown as TurnstileService;
 
 describe('AuthController.login', () => {
   it('returns an access token for valid credentials', async () => {
@@ -27,7 +32,8 @@ describe('AuthController.login', () => {
       rbacService,
       {} as ProxyIdentityService,
       {} as SessionCookieService,
-      {} as CsrfService
+      {} as CsrfService,
+      disabledTurnstile
     );
 
     const result = await controller.login({
@@ -57,7 +63,8 @@ describe('AuthController.login', () => {
       rbacService,
       {} as ProxyIdentityService,
       {} as SessionCookieService,
-      {} as CsrfService
+      {} as CsrfService,
+      disabledTurnstile
     );
 
     await expect(

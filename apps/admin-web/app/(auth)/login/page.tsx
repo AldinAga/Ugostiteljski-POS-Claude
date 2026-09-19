@@ -4,12 +4,14 @@ import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Lock, LogIn, Mail, UtensilsCrossed } from 'lucide-react';
 import { useAuthStore } from '@/stores/auth-store';
+import TurnstileWidget from '@/components/TurnstileWidget';
 
 export default function LoginPage() {
   const router = useRouter();
   const login = useAuthStore((s) => s.login);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [turnstileToken, setTurnstileToken] = useState<string | undefined>();
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -19,7 +21,7 @@ export default function LoginPage() {
     setLoading(true);
 
     try {
-      await login(email, password);
+      await login(email, password, turnstileToken);
       // `(dashboard)` is a route group, so the dashboard home lives at '/',
       // not '/dashboard'.
       router.push('/');
@@ -80,6 +82,10 @@ export default function LoginPage() {
               placeholder="••••••••"
             />
           </div>
+        </div>
+
+        <div className="login-field">
+          <TurnstileWidget onToken={(token) => setTurnstileToken(token ?? undefined)} />
         </div>
 
         {error && <p className="text-sm text-red-600 dark:text-red-400">{error}</p>}

@@ -3,6 +3,7 @@
 import './globals.css';
 import { Providers } from '@/components/Providers';
 import ThemeScript from './theme-script';
+import Footer from '@/components/Footer';
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
@@ -12,6 +13,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       </head>
       <body className="min-h-screen bg-gray-50 dark:bg-gray-900">
         <Providers>{children}</Providers>
+        <Footer />
       </body>
     </html>
   );

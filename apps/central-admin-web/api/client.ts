@@ -181,12 +181,17 @@ class CentralApiClient {
    */
   async login(
     email: string,
-    password: string
+    password: string,
+    turnstileToken?: string
   ): Promise<
     | { token?: string; expiresIn: number; csrfToken?: string; mfaRequired?: false }
     | { mfaRequired: true; pendingToken: string; expiresIn: number }
   > {
-    return this.post('/auth/login', { email, password });
+    return this.post('/auth/login', {
+      email,
+      password,
+      ...(turnstileToken ? { turnstileToken } : {}),
+    });
   }
 
   /**

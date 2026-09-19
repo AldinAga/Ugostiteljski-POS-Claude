@@ -69,3 +69,17 @@ export class UpdateLoginBackgroundDto {
   @IsBoolean()
   youtubeAutoplay?: boolean;
 }
+
+export class UpdateTurnstileDto {
+  // undefined = leave unchanged, '' = clear, anything else = save. Mirrors
+  // DeliverySettingsService's own resolveSecret convention (delivery module).
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  siteKey?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  secretKey?: string;
+}

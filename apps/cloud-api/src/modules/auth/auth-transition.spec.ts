@@ -12,6 +12,11 @@ import {
 import { AuthController } from './auth.controller';
 import { EmployeeController } from './employee.controller';
 import { CentralAuthController } from '../central-auth/central-auth.controller';
+import { TurnstileService } from '../platform/turnstile.service';
+
+const disabledTurnstile = {
+  isEnabled: jest.fn().mockResolvedValue(false),
+} as unknown as TurnstileService;
 
 function testConfig(omitTokenFromLoginBodyEnabled?: boolean): ConfigService {
   return new ConfigService({
@@ -77,7 +82,8 @@ describe('independent cookie-issuance and body-token gates', () => {
       {} as any,
       proxyIdentity,
       new SessionCookieService(localConfig),
-      new CsrfService(localConfig)
+      new CsrfService(localConfig),
+      disabledTurnstile
     );
   }
 
@@ -216,7 +222,8 @@ describe('independent cookie-issuance and body-token gates', () => {
       centralService as any,
       new ProxyIdentityService(localConfig),
       new SessionCookieService(localConfig),
-      new CsrfService(localConfig)
+      new CsrfService(localConfig),
+      disabledTurnstile
     );
   }
 
@@ -328,7 +335,8 @@ describe('independent cookie-issuance and body-token gates', () => {
       centralService as any,
       proxyIdentity,
       cookies,
-      csrf
+      csrf,
+      disabledTurnstile
     );
     const result = await controller.me({ centralAdminId: 'admin-1', jti: 'central-jti' });
     expect(result).toEqual({
@@ -361,7 +369,8 @@ describe('logout CSRF and cookie clearing semantics', () => {
         {} as any,
         proxyIdentity,
         cookieService as any,
-        csrf
+        csrf,
+        disabledTurnstile
       ),
     };
   }
@@ -422,7 +431,8 @@ describe('logout CSRF and cookie clearing semantics', () => {
       centralService as any,
       proxyIdentity,
       cookieService as any,
-      csrf
+      csrf,
+      disabledTurnstile
     );
     const request = requestFor('/api/v1/central/auth/logout', 'central-secret');
     request.headers[CSRF_HEADER] = csrf.issue('central-jti');

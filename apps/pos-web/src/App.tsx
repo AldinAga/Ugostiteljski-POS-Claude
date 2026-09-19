@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { ErrorBoundary, OrderReadyToast } from '@/components';
+import { Footer } from '@/components/Footer';
 import { useAuthStore, useCartStore, usePairingStore } from '@/stores';
 import { useOrderReadyNotifications, useTheme } from '@/hooks';
 import {
@@ -82,6 +83,7 @@ export function App() {
   return (
     <ErrorBoundary>
       <OrderReadyToast />
+      <Footer />
       <BrowserRouter>
         <Routes>
           {/* The one route that must stay reachable without a credential. */}

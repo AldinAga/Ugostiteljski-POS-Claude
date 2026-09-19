@@ -28,7 +28,9 @@ const contentSecurityPolicy = [
   "default-src 'self'",
   // 'unsafe-eval' is dev-only (webpack HMR + React refresh); headers() applies
   // to `next dev` too.
-  `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ''}`,
+  // https://challenges.cloudflare.com is added here for the Cloudflare Turnstile
+  // bot-check widget on the login form (its script tag loads from there).
+  `script-src 'self' 'unsafe-inline' https://challenges.cloudflare.com${isDev ? " 'unsafe-eval'" : ''}`,
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob: https: http:",
   "font-src 'self' data:",
@@ -39,7 +41,10 @@ const contentSecurityPolicy = [
   // Was 'none'. Central-admin can configure a YouTube video as the login-screen background
   // (Postavke > Login pozadina, LoginBackground.tsx) -- youtube-nocookie.com is the ONLY
   // origin allowed to be framed, not a broad relaxation of this policy.
-  "frame-src https://www.youtube-nocookie.com",
+  // https://challenges.cloudflare.com added alongside youtube-nocookie.com: the
+  // Turnstile bot-check widget on the login form renders its (visible or
+  // invisible) challenge in an iframe from that origin.
+  "frame-src https://www.youtube-nocookie.com https://challenges.cloudflare.com",
   "frame-ancestors 'none'",
 ]
   .join('; ')

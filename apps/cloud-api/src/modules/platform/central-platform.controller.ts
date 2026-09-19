@@ -3,6 +3,7 @@ import {
   Body,
   Controller,
   Delete,
+  Get,
   Post,
   Put,
   Query,
@@ -17,7 +18,8 @@ import { SkipTenancy } from '../../common/guards/tenancy.decorator';
 import { CentralAuthGuard } from '../central-auth/central-auth.guard';
 import { ObjectStorageService } from '../storage/object-storage.service';
 import { PlatformService } from './platform.service';
-import { UpdateLoginBackgroundDto } from './platform.dto';
+import { TurnstileService } from './turnstile.service';
+import { UpdateLoginBackgroundDto, UpdateTurnstileDto } from './platform.dto';
 
 const MAX_IMAGE_SIZE_BYTES = 8 * 1024 * 1024;
 const ALLOWED_IMAGE_MIME_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp']);
@@ -36,7 +38,8 @@ const ALLOWED_IMAGE_MIME_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp
 export class CentralPlatformController {
   constructor(
     private readonly platformService: PlatformService,
-    private readonly objectStorage: ObjectStorageService
+    private readonly objectStorage: ObjectStorageService,
+    private readonly turnstileService: TurnstileService
   ) {}
 
   @Put('login-background')
@@ -77,5 +80,19 @@ export class CentralPlatformController {
   async removeImage(@Query('url') url: string) {
     if (!url) throw new BadRequestException('Missing required query param "url"');
     return this.platformService.removeImage(url);
+  }
+
+  @Get('turnstile')
+  @ApiOperation({ summary: 'Admin view of Turnstile config (secret key never returned)' })
+  @ApiResponse({ status: 200, description: '{ siteKey, hasSecretKey, killSwitchActive, killSwitchPath }' })
+  async getTurnstileConfig() {
+    return this.turnstileService.getAdminConfig();
+  }
+
+  @Put('turnstile')
+  @ApiOperation({ summary: 'Set Cloudflare Turnstile site/secret key' })
+  @ApiResponse({ status: 200, description: 'Saved (secret key never returned)' })
+  async updateTurnstile(@Body() data: UpdateTurnstileDto) {
+    return this.turnstileService.update(data);
   }
 }

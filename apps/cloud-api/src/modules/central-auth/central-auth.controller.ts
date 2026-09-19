@@ -19,6 +19,7 @@ import { CentralAuthService, CentralLoginResult } from './central-auth.service';
 import { CentralAuthGuard } from './central-auth.guard';
 import { CentralAdminId } from './central-auth.decorator';
 import { CsrfService, ProxyIdentityService, SessionCookieService } from '../../common/auth';
+import { TurnstileService } from '../platform/turnstile.service';
 
 @Controller('central/auth')
 @SkipTenancy()
@@ -27,7 +28,8 @@ export class CentralAuthController {
     private readonly centralAuthService: CentralAuthService,
     private readonly proxyIdentity: ProxyIdentityService,
     private readonly sessionCookies: SessionCookieService,
-    private readonly csrfService: CsrfService
+    private readonly csrfService: CsrfService,
+    private readonly turnstileService: TurnstileService
   ) {}
 
   @Post('login')
@@ -38,12 +40,18 @@ export class CentralAuthController {
   // limit as the tenant-scoped login endpoints: 5 attempts / 60s.
   @Throttle({ default: { limit: 5, ttl: 60_000 } })
   async login(
-    @Body() body: { email?: string; password?: string },
+    @Body() body: { email?: string; password?: string; turnstileToken?: string },
     @Req() request?: Request,
     @Res({ passthrough: true }) response?: Response
   ) {
     if (!body?.email || !body?.password) {
       throw new UnauthorizedException('email and password are required');
+    }
+    // Same "only active when both keys are configured, and never fake a pass" reasoning as
+    // AuthController.login — see TurnstileService's own doc comment.
+    if (await this.turnstileService.isEnabled()) {
+      const ok = await this.turnstileService.verify(body.turnstileToken, request?.ip);
+      if (!ok) throw new UnauthorizedException('Turnstile verifikacija nije uspela.');
     }
     const result = await this.centralAuthService.login(body.email, body.password);
     return this.maybeStartBrowserSession(result, request, response);

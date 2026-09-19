@@ -28,7 +28,7 @@ interface AuthState {
   pendingMfaToken: string | null;
   pendingMfaEmail: string | null;
   bootstrap: () => Promise<void>;
-  login: (email: string, password: string) => Promise<LoginOutcome>;
+  login: (email: string, password: string, turnstileToken?: string) => Promise<LoginOutcome>;
   verifyMfa: (code: string) => Promise<void>;
   cancelMfa: () => void;
   logout: () => Promise<void>;
@@ -88,10 +88,14 @@ export const useAuthStore = create<AuthState>()((set, get) => ({
     }
   },
 
-  login: async (email: string, password: string): Promise<LoginOutcome> => {
+  login: async (
+    email: string,
+    password: string,
+    turnstileToken?: string
+  ): Promise<LoginOutcome> => {
     set({ isLoading: true, error: null });
     try {
-      const result = await centralApiClient.login(email, password);
+      const result = await centralApiClient.login(email, password, turnstileToken);
       if (result.mfaRequired) {
         set({
           ...emptySessionState,

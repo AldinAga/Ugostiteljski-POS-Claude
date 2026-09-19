@@ -36,6 +36,13 @@ export class LoginDto {
   @IsString()
   @IsNotEmpty()
   password!: string;
+
+  // Only required when TurnstileService reports the widget as enabled (site key + secret
+  // key both configured, kill switch absent) -- see AuthController.login.
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  turnstileToken?: string;
 }
 
 // ---------------------------------------------------------------------------

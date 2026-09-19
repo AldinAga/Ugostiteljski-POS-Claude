@@ -1,0 +1,24 @@
+/* Discreet fixed footer, bottom-right corner. Fixed px font size on purpose
+   (does not scale with --font-size-xs, which the "large fonts" a11y setting
+   doubles) so it always stays small and never competes with the kitchen
+   station UI. The footer itself never captures clicks/touches -- only the
+   link inside it does. */
+.footer {
+  position: fixed;
+  right: 0.5rem;
+  bottom: 0.5rem;
+  z-index: 5;
+  font-size: 11px;
+  color: var(--color-text-muted);
+  pointer-events: none;
+}
+
+.link {
+  color: inherit;
+  text-decoration: none;
+  pointer-events: auto;
+}
+
+.link:hover {
+  color: var(--color-in-progress);
+}

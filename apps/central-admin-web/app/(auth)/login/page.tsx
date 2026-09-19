@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { KeyRound, Lock, LogIn, Mail, ShieldCheck } from 'lucide-react';
 import { useAuthStore } from '@/stores/auth-store';
+import TurnstileWidget from '@/components/TurnstileWidget';
 
 export default function LoginPage() {
   const router = useRouter();
@@ -15,6 +16,7 @@ export default function LoginPage() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [code, setCode] = useState('');
+  const [turnstileToken, setTurnstileToken] = useState<string | undefined>();
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -26,7 +28,7 @@ export default function LoginPage() {
     setLoading(true);
 
     try {
-      const result = await login(email, password);
+      const result = await login(email, password, turnstileToken);
       if (result.mfaRequired) {
         // Stay on this page — the store now holds a pending MFA token and
         // the form below switches to the 6-digit code prompt.
@@ -175,6 +177,10 @@ export default function LoginPage() {
               placeholder="********"
             />
           </div>
+        </div>
+
+        <div className="login-field">
+          <TurnstileWidget onToken={(token) => setTurnstileToken(token ?? undefined)} />
         </div>
 
         {error && <p className="text-sm text-red-600 dark:text-red-400">{error}</p>}

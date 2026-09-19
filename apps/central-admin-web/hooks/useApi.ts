@@ -302,3 +302,44 @@ export function useRemoveLoginBackgroundImage() {
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['platform', 'login-background'] }),
   });
 }
+
+// ============================================
+// Cloudflare Turnstile config (Sigurnost settings section)
+// ============================================
+
+export interface TurnstileConfig {
+  siteKey: string | null;
+  hasSecretKey: boolean;
+  killSwitchActive: boolean;
+  killSwitchPath: string;
+}
+
+export interface UpdateTurnstileConfigInput {
+  siteKey?: string;
+  secretKey?: string;
+}
+
+/**
+ * `centralApiClient.get('/platform/turnstile')` hits the authenticated
+ * `/central/platform/turnstile` route (that client's proxy always prepends
+ * `/central`) -- distinct from the public `GET /platform/turnstile` the login
+ * screens read through `/api/public/...` / `/api/backend/...` (see
+ * components/TurnstileWidget.tsx). This one also returns `hasSecretKey` and
+ * kill-switch state, which the public route never does.
+ */
+export function useTurnstileConfig() {
+  return useQuery<TurnstileConfig>({
+    queryKey: ['platform', 'turnstile'],
+    queryFn: () => centralApiClient.get<TurnstileConfig>('/platform/turnstile'),
+    staleTime: STALE_TIME,
+  });
+}
+
+export function useUpdateTurnstileConfig() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (data: UpdateTurnstileConfigInput) =>
+      centralApiClient.put<TurnstileConfig>('/platform/turnstile', data),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['platform', 'turnstile'] }),
+  });
+}

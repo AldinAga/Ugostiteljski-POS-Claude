@@ -357,6 +357,7 @@ body {
 }
 
 .login-card {
+  position: relative;
   background-image: linear-gradient(165deg, var(--color-bg-tertiary) 0%, var(--color-bg-secondary) 45%);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-xl);
@@ -370,6 +371,44 @@ body {
   /* Separates the card from a background it otherwise shares a value with. */
   box-shadow: var(--shadow-lg);
   animation: card-in var(--duration-modal) var(--ease-out);
+}
+
+/* Slow-rotating glow ring behind the glass, same technique as admin-web/central-admin-web's
+   own .login-card -- kept subtle (low opacity, ~9s revolution) since this screen is a
+   touchscreen terminal seen all shift, not a once-a-day login. */
+.login-card::before {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  z-index: -1;
+  border-radius: inherit;
+  padding: 1px;
+  background: conic-gradient(
+    from var(--login-glow-angle, 0deg),
+    var(--color-accent),
+    var(--color-accent-fill-hover),
+    var(--color-accent)
+  );
+  -webkit-mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  opacity: 0.4;
+  animation: login-glow-spin 9s linear infinite;
+  pointer-events: none;
+}
+
+@property --login-glow-angle {
+  syntax: '<angle>';
+  inherits: false;
+  initial-value: 0deg;
+}
+
+@keyframes login-glow-spin {
+  to {
+    --login-glow-angle: 360deg;
+  }
 }
 
 @keyframes card-in {
@@ -417,6 +456,46 @@ body {
 .login-logo .logo-mark {
   width: 48px;
   height: 48px;
+  position: relative;
+}
+
+.login-logo .logo-mark::after {
+  content: '';
+  position: absolute;
+  inset: -6px;
+  border-radius: inherit;
+  background: var(--color-accent-fill);
+  filter: blur(14px);
+  opacity: 0.4;
+  z-index: -1;
+  animation: login-logo-pulse 2.6s ease-in-out infinite;
+}
+
+@keyframes login-logo-pulse {
+  0%,
+  100% {
+    opacity: 0.3;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.55;
+    transform: scale(1.1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .login-card {
+    animation: card-in-fade var(--duration-fast) ease;
+  }
+  .login-card::before,
+  .login-logo .logo-mark::after {
+    animation: none;
+  }
+  @keyframes card-in-fade {
+    from {
+      opacity: 0;
+    }
+  }
 }
 
 /* Dashboard */
@@ -800,6 +879,27 @@ body {
 
 .category-tab--active .category-tab-icon {
   color: var(--category-text-color, #ffffff);
+}
+
+/* Discreet fixed footer, bottom-right corner. This is a staff-facing screen
+   (register), so the footer itself never captures clicks/touches -- only the
+   link inside it does -- and it stays small/out of the way of controls. */
+.app-footer {
+  position: fixed;
+  right: var(--spacing-sm);
+  bottom: var(--spacing-sm);
+  z-index: 5;
+  font-size: var(--font-size-xs);
+  color: var(--color-text-muted);
+  pointer-events: none;
+}
+.app-footer-link {
+  color: inherit;
+  text-decoration: none;
+  pointer-events: auto;
+}
+.app-footer-link:hover {
+  color: var(--color-accent);
 }
 
 .category-tab:active {

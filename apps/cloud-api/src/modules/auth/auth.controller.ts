@@ -21,6 +21,7 @@ import { AuthTokenService } from './auth-token.service';
 import { RbacService } from './rbac.service';
 import { LoginDto, RegisterDto } from './auth.dto';
 import { CsrfService, ProxyIdentityService, SessionCookieService } from '../../common/auth';
+import { TurnstileService } from '../platform/turnstile.service';
 
 @ApiTags('auth')
 @Controller('auth')
@@ -46,7 +47,8 @@ export class AuthController {
     private readonly rbacService: RbacService,
     private readonly proxyIdentity: ProxyIdentityService,
     private readonly sessionCookies: SessionCookieService,
-    private readonly csrfService: CsrfService
+    private readonly csrfService: CsrfService,
+    private readonly turnstileService: TurnstileService
   ) {}
 
   @Post('register')
@@ -75,6 +77,15 @@ export class AuthController {
     @Req() request?: Request,
     @Res({ passthrough: true }) response?: Response
   ) {
+    // Only active when an operator has actually configured BOTH keys (and the FTP kill
+    // switch isn't dropped) -- see TurnstileService's own doc comment. Checked before
+    // touching credentials at all, so a bot can't burn through password guesses just
+    // because it skips sending a token.
+    if (await this.turnstileService.isEnabled()) {
+      const ok = await this.turnstileService.verify(body.turnstileToken, request?.ip);
+      if (!ok) throw new UnauthorizedException('Turnstile verifikacija nije uspela.');
+    }
+
     const employee = await this.employeeService.verifyPassword(
       body.tenantId,
       body.email,

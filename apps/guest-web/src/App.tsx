@@ -1,6 +1,7 @@
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { ConfirmationPage, LandingPage, MenuPage, RedeemPage } from '@/routes';
 import { useApplyBranding } from '@/hooks/useApplyBranding';
+import { Footer } from '@/components/Footer';
 
 export function App() {
   // Applies the active session's tenant accent colour as CSS custom-property overrides --
@@ -16,6 +17,7 @@ export function App() {
         <Route path="/poslato" element={<ConfirmationPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
+      <Footer />
     </BrowserRouter>
   );
 }

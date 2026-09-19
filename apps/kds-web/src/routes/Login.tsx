@@ -1,16 +1,34 @@
 import { useState } from 'react';
 import { Navigate, useNavigate } from 'react-router-dom';
 import { useAuth } from '@/components/AuthProvider';
+import styles from './Login.module.css';
 
-const inputStyle = {
-  padding: 'var(--spacing-md)',
-  fontSize: 'var(--font-size-lg)',
-  background: 'var(--color-bg-primary)',
-  border: '2px solid var(--color-bg-highlight)',
-  borderRadius: '0.75rem',
-  color: 'var(--color-text-primary)',
-  outline: 'none',
-} as const;
+// kds-web has no lucide-react dependency -- small inline SVGs (same visual style) rather
+// than pulling in a new package for three icons.
+function BuildingIcon(props: React.SVGProps<SVGSVGElement>) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" {...props}>
+      <rect x="4" y="2" width="16" height="20" rx="1" />
+      <path d="M9 22v-4h6v4M8 6h.01M12 6h.01M16 6h.01M8 10h.01M12 10h.01M16 10h.01M8 14h.01M12 14h.01M16 14h.01" />
+    </svg>
+  );
+}
+function MailIcon(props: React.SVGProps<SVGSVGElement>) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" {...props}>
+      <rect x="2" y="4" width="20" height="16" rx="2" />
+      <path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7" />
+    </svg>
+  );
+}
+function LockIcon(props: React.SVGProps<SVGSVGElement>) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" {...props}>
+      <rect x="3" y="11" width="18" height="11" rx="2" />
+      <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+    </svg>
+  );
+}
 
 export function Login() {
   const [tenantId, setTenantId] = useState('');
@@ -43,115 +61,52 @@ export function Login() {
   };
 
   return (
-    <div
-      style={{
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        height: '100vh',
-        background:
-          'radial-gradient(140% 70% at 50% 0%, rgba(33, 150, 243, 0.1) 0%, transparent 60%), var(--color-bg-primary)',
-      }}
-    >
-      <form
-        onSubmit={handleSubmit}
-        style={{
-          display: 'flex',
-          flexDirection: 'column',
-          gap: 'var(--spacing-lg)',
-          padding: 'var(--spacing-2xl)',
-          background:
-            'linear-gradient(165deg, color-mix(in srgb, var(--color-bg-secondary) 80%, var(--color-bg-highlight)), var(--color-bg-secondary))',
-          border: '1px solid var(--color-bg-highlight)',
-          boxShadow: '0 12px 32px rgba(0, 0, 0, 0.4)',
-          borderRadius: '1.5rem',
-          minWidth: '400px',
-          maxWidth: '90vw',
-        }}
-      >
-        <h1
-          style={{
-            fontSize: 'var(--font-size-3xl)',
-            textAlign: 'center',
-            margin: 0,
-            background: 'linear-gradient(90deg, var(--color-text-primary), var(--color-in-progress))',
-            backgroundClip: 'text',
-            WebkitBackgroundClip: 'text',
-            WebkitTextFillColor: 'transparent',
-          }}
-        >
-          KDS
-        </h1>
-        <h2
-          style={{
-            fontSize: 'var(--font-size-lg)',
-            textAlign: 'center',
-            margin: 0,
-            color: 'var(--color-text-secondary)',
-          }}
-        >
-          Kitchen Display System
-        </h2>
+    <div className={styles.page}>
+      <form onSubmit={handleSubmit} className={styles.card}>
+        <h1 className={styles.title}>KDS</h1>
+        <h2 className={styles.subtitle}>Kitchen Display System</h2>
 
-        <input
-          type="text"
-          value={tenantId}
-          onChange={(event) => setTenantId(event.target.value)}
-          placeholder="Tenant ID"
-          autoComplete="organization"
-          style={inputStyle}
-        />
-        <input
-          type="email"
-          value={email}
-          onChange={(event) => setEmail(event.target.value)}
-          placeholder="Email"
-          autoComplete="username"
-          style={inputStyle}
-        />
-        <input
-          type="password"
-          value={password}
-          onChange={(event) => setPassword(event.target.value)}
-          placeholder="Lozinka"
-          autoComplete="current-password"
-          style={inputStyle}
-        />
+        <div className={styles.field}>
+          <BuildingIcon className={styles.fieldIcon} />
+          <input
+            type="text"
+            value={tenantId}
+            onChange={(event) => setTenantId(event.target.value)}
+            placeholder="Tenant ID"
+            autoComplete="organization"
+            className={styles.input}
+          />
+        </div>
+        <div className={styles.field}>
+          <MailIcon className={styles.fieldIcon} />
+          <input
+            type="email"
+            value={email}
+            onChange={(event) => setEmail(event.target.value)}
+            placeholder="Email"
+            autoComplete="username"
+            className={styles.input}
+          />
+        </div>
+        <div className={styles.field}>
+          <LockIcon className={styles.fieldIcon} />
+          <input
+            type="password"
+            value={password}
+            onChange={(event) => setPassword(event.target.value)}
+            placeholder="Lozinka"
+            autoComplete="current-password"
+            className={styles.input}
+          />
+        </div>
 
         {(error || authError) && (
-          <p
-            role="alert"
-            style={{
-              margin: 0,
-              padding: 'var(--spacing-sm)',
-              background: 'rgba(244, 67, 54, 0.2)',
-              color: 'var(--color-urgent)',
-              borderRadius: '0.5rem',
-              fontSize: 'var(--font-size-md)',
-              textAlign: 'center',
-            }}
-          >
+          <p role="alert" className={styles.error}>
             {error || authError}
           </p>
         )}
 
-        <button
-          type="submit"
-          style={{
-            padding: 'var(--spacing-lg)',
-            fontSize: 'var(--font-size-xl)',
-            fontWeight: 600,
-            background:
-              'linear-gradient(180deg, color-mix(in srgb, var(--color-in-progress) 75%, white), var(--color-in-progress))',
-            color: 'white',
-            border: 'none',
-            borderRadius: '0.75rem',
-            cursor: 'pointer',
-            minHeight: 'var(--touch-target-min)',
-            opacity: isSubmitting ? 0.7 : 1,
-          }}
-          disabled={isSubmitting}
-        >
+        <button type="submit" className={styles.submit} disabled={isSubmitting}>
           {isSubmitting ? 'Prijava…' : 'Prijava'}
         </button>
       </form>

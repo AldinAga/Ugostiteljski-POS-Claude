@@ -1,6 +1,7 @@
 import { Routes, Route, Navigate } from 'react-router-dom';
 import { AuthProvider } from './components/AuthProvider';
 import { Layout } from './components/Layout';
+import { Footer } from './components/Footer';
 import { Dashboard } from './routes/Dashboard';
 import { Station } from './routes/Station';
 import { Settings } from './routes/Settings';
@@ -22,6 +23,7 @@ export function App() {
 
   return (
     <AuthProvider>
+      <Footer />
       <Routes>
         {/* Public routes */}
         <Route path="/login" element={<Login />} />
