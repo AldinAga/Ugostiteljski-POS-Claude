@@ -9,6 +9,7 @@ import {
   Boxes,
   ChevronLeft,
   ChevronRight,
+  GitCompareArrows,
   LayoutDashboard,
   LogOut,
   Package,
@@ -46,6 +47,16 @@ export interface NavItem {
 export const navigation: readonly NavItem[] = [
   { name: 'Nadzorna ploča', href: '/', icon: LayoutDashboard },
   { name: 'Lokacije', href: '/locations', icon: Store },
+  // Vidljivo samo uz owner.dashboard.view — sam ekran dodatno prikazuje
+  // prazno stanje "Samo jedna lokacija" kad tenant ima manje od dvije, jer
+  // broj lokacija dolazi iz podataka (server-side), a ovaj filter je samo
+  // po permisiji.
+  {
+    name: 'Poređenje lokacija',
+    href: '/locations/compare',
+    icon: GitCompareArrows,
+    anyOf: [PERMISSIONS.OWNER_DASHBOARD_VIEW],
+  },
   { name: 'Katalog', href: '/catalog', icon: BookOpen },
   { name: 'Artikli', href: '/items', icon: Package },
   { name: 'Jedinice mjere', href: '/units-of-measure', icon: Scale },

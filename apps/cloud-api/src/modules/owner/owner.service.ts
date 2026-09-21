@@ -46,10 +46,28 @@ export interface ActivityItemView {
   restaurantId?: string;
 }
 
+export interface LocationMetricsView {
+  locationId: string;
+  locationName: string;
+  revenue: number;
+  orderCount: number;
+  averageTicket: number;
+  // Promet danas naspram juče, isti poslovni-dan poredak kao `revenueChange`
+  // na tenant nivou (vidi `percentChange`). Format je isti string sa
+  // predznakom ('+12%'/'-3%'/'0%') radi doslednosti sa ostatkom response-a.
+  revenueChangePct: string;
+}
+
 export interface OwnerDashboardView {
   stats: DashboardStatsView;
   restaurants: RestaurantListItemView[];
   recentActivity: ActivityItemView[];
+  // Per-lokacija razbijanje istih danas/juče agregata koji već ulaze u
+  // `stats` (samo tenant-wide zbir). Dodato radi admin-web "uporedi
+  // lokacije" ekrana — ne uvodi novu izvorišnu logiku, samo eksponira
+  // `computeDashboardStats`-ov međurezultat po lokaciji umesto da ga
+  // odbaci nakon sabiranja.
+  byLocation: LocationMetricsView[];
 }
 
 interface LocationDateAgg {
@@ -154,7 +172,10 @@ export class OwnerService {
     if (!location) {
       throw new NotFoundException(`Restaurant ${locationId} not found`);
     }
-    return this.computeDashboardStats(tenantId, [locationId]);
+    const { stats } = await this.computeDashboardStats(tenantId, [
+      { id: locationId, name: location.name },
+    ]);
+    return stats;
   }
 
   async getTodayRevenue(
@@ -181,13 +202,16 @@ export class OwnerService {
     const locations = await this.locationService.findByTenant(tenantId);
     const locationIds = locations.map((l: any) => l.id);
 
-    const [stats, restaurants, recentActivity] = await Promise.all([
-      this.computeDashboardStats(tenantId, locationIds),
+    const [{ stats, byLocation }, restaurants, recentActivity] = await Promise.all([
+      this.computeDashboardStats(
+        tenantId,
+        locations.map((l: any) => ({ id: l.id, name: l.name }))
+      ),
       this.toRestaurantListItems(tenantId, locations),
       this.buildRecentActivity(locations),
     ]);
 
-    return { stats, restaurants, recentActivity };
+    return { stats, restaurants, recentActivity, byLocation };
   }
 
   async getRevenueSeries(
@@ -239,8 +263,9 @@ export class OwnerService {
 
   private async computeDashboardStats(
     tenantId: string,
-    locationIds: string[]
-  ): Promise<DashboardStatsView> {
+    locations: Array<{ id: string; name: string }>
+  ): Promise<{ stats: DashboardStatsView; byLocation: LocationMetricsView[] }> {
+    const locationIds = locations.map((l) => l.id);
     const today = this.todayBusinessDate();
     const yesterday = this.addDays(today, -1);
 
@@ -269,21 +294,38 @@ export class OwnerService {
       totalTables += t?.total ?? 0;
     }
 
+    const byLocation: LocationMetricsView[] = locations.map(({ id, name }) => {
+      const t = todayAgg.get(id) ?? { revenueMinor: 0, orderCount: 0 };
+      const y = yesterdayAgg.get(id) ?? { revenueMinor: 0, orderCount: 0 };
+      const avgTicketMinor = t.orderCount > 0 ? t.revenueMinor / t.orderCount : 0;
+      return {
+        locationId: id,
+        locationName: name,
+        revenue: this.minorToMajor(t.revenueMinor),
+        orderCount: t.orderCount,
+        averageTicket: this.minorToMajor(avgTicketMinor),
+        revenueChangePct: this.percentChange(y.revenueMinor, t.revenueMinor),
+      };
+    });
+
     return {
-      totalRevenue: this.minorToMajor(revenueMinorToday),
-      ordersToday,
-      activeTables: { active: activeTables, total: totalTables },
-      // Nema reviews/ratings tabele u šemi — vidi napomenu na klasi. Vraćamo 0
-      // umesto izmišljene "verovatne" ocene.
-      averageRating: 0,
-      // Poređenje: danas naspram juče (po `orders.businessDate`). Odabrano
-      // umesto npr. "ova nedelja vs prošla" jer je najjednostavnije objašnjivo
-      // i dosledno sa "today's revenue" konceptom koji owner-mobile UI već
-      // prikazuje odvojeno.
-      revenueChange: this.percentChange(revenueMinorYesterday, revenueMinorToday),
-      ordersChange: this.percentChange(ordersYesterday, ordersToday),
-      // Isti razlog kao averageRating — nema podataka za promenu ocene.
-      ratingChange: '0%',
+      stats: {
+        totalRevenue: this.minorToMajor(revenueMinorToday),
+        ordersToday,
+        activeTables: { active: activeTables, total: totalTables },
+        // Nema reviews/ratings tabele u šemi — vidi napomenu na klasi. Vraćamo 0
+        // umesto izmišljene "verovatne" ocene.
+        averageRating: 0,
+        // Poređenje: danas naspram juče (po `orders.businessDate`). Odabrano
+        // umesto npr. "ova nedelja vs prošla" jer je najjednostavnije objašnjivo
+        // i dosledno sa "today's revenue" konceptom koji owner-mobile UI već
+        // prikazuje odvojeno.
+        revenueChange: this.percentChange(revenueMinorYesterday, revenueMinorToday),
+        ordersChange: this.percentChange(ordersYesterday, ordersToday),
+        // Isti razlog kao averageRating — nema podataka za promenu ocene.
+        ratingChange: '0%',
+      },
+      byLocation,
     };
   }
 

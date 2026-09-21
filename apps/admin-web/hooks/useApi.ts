@@ -70,6 +70,7 @@ import type {
   ProductListResponse,
   DeliverySettings,
   UpsertDeliverySettingsDto,
+  OwnerDashboard,
 } from '@/types';
 
 // Base generic hooks
@@ -663,6 +664,19 @@ export function useLocations(
 
 function invalidateLocations(queryClient: ReturnType<typeof useQueryClient>) {
   queryClient.invalidateQueries({ queryKey: ['locations'] });
+}
+
+// ============================================
+// Owner dashboard (cross-location aggregation)
+// ============================================
+
+// GET /owner/dashboard — @RequirePermission('owner.dashboard.view'),
+// tenant-scoped server-side via request.tenantId (OwnerController never
+// takes a tenant/location id from the client for this route).
+export function useOwnerDashboard(tenantId: string, options?: { enabled?: boolean }) {
+  return useApiQuery<OwnerDashboard>(['owner', 'dashboard', tenantId], '/owner/dashboard', {
+    enabled: (options?.enabled ?? true) && Boolean(tenantId),
+  });
 }
 
 // POST /locations — @RequirePermission('settings.manage')

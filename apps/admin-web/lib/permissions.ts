@@ -19,6 +19,9 @@ export const PERMISSIONS = {
   // analytics module
   ANALYTICS_REPORTS_VIEW: 'analytics.reports.view',
   ANALYTICS_REPORTS_EXPORT: 'analytics.reports.export',
+  // owner module — OwnerController (/owner/dashboard, /owner/analytics/revenue)
+  // guards both routes with this key, under `@RequireModule('analytics')`.
+  OWNER_DASHBOARD_VIEW: 'owner.dashboard.view',
   // tenancy module
   TENANCY_USERS_MANAGE: 'tenancy.users.manage',
   TENANCY_ROLES_MANAGE: 'tenancy.roles.manage',
