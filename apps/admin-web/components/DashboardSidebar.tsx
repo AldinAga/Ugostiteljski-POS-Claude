@@ -19,6 +19,7 @@ import {
   UtensilsCrossed,
   BookOpen,
   Users,
+  Warehouse,
   type LucideIcon,
 } from 'lucide-react';
 import { useAuthStore } from '@/stores/auth-store';
@@ -48,6 +49,7 @@ export const navigation: readonly NavItem[] = [
   { name: 'Katalog', href: '/catalog', icon: BookOpen },
   { name: 'Artikli', href: '/items', icon: Package },
   { name: 'Jedinice mjere', href: '/units-of-measure', icon: Scale },
+  { name: 'Lager', href: '/inventory', icon: Warehouse },
   { name: 'Magacin', href: '/magacin', icon: Boxes },
   { name: 'Raspored stolova', href: '/tables', icon: Armchair },
   { name: 'Nabava', href: '/procurement', icon: ShoppingCart },

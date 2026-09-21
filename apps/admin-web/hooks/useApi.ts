@@ -25,6 +25,7 @@ import type {
   CreateStockCountDto,
   SetStockCountLineDto,
   ReorderReportItem,
+  StockLevelItem,
   SetOpeningBalanceDto,
   RecordAdjustmentDto,
   RecordWastageDto,
@@ -609,6 +610,27 @@ export function useReorderReport(
   return useApiQuery<ReorderReportItem[]>(
     ['inventory', 'reorder-report', tenantId, warehouseId ?? ''],
     `/inventory/reorder-report?${searchParams.toString()}`,
+    options
+  );
+}
+
+// GET /inventory/stock-levels — every product with aggregated on-hand
+// quantity, unlike useReorderReport which the server pre-filters to only
+// items needing reorder. Backs the Lager dashboard (summary cards, full
+// table with status badges).
+export function useStockLevels(
+  tenantId: string,
+  params?: { warehouseId?: string; category?: string; activeOnly?: boolean },
+  options?: { enabled?: boolean }
+) {
+  const searchParams = new URLSearchParams({ tenantId });
+  if (params?.warehouseId) searchParams.append('warehouseId', params.warehouseId);
+  if (params?.category) searchParams.append('category', params.category);
+  if (params?.activeOnly !== undefined) searchParams.append('activeOnly', String(params.activeOnly));
+
+  return useApiQuery<StockLevelItem[]>(
+    ['inventory', 'stock-levels', tenantId, JSON.stringify(params ?? {})],
+    `/inventory/stock-levels?${searchParams.toString()}`,
     options
   );
 }

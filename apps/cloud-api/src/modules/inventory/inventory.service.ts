@@ -1839,4 +1839,63 @@ export class InventoryService {
 
     return results.filter((item: any) => item.needsReorder);
   }
+
+  // -------------------------------------------------------------------------
+  // Stock Levels (Lager dashboard) — unlike getReorderReport, this returns
+  // EVERY product (including ones with healthy stock), aggregated across
+  // warehouses unless a specific warehouseId is given. The admin-web Lager
+  // screen (spec UGOSTITELJSKI_POS_PHASE_4 §23) needs the full picture — total
+  // active items, items below minimum, at zero, negative — which the
+  // pre-filtered reorder report can't provide.
+  // -------------------------------------------------------------------------
+
+  async getStockLevels(
+    tenantId: string,
+    params?: { warehouseId?: string; category?: string; activeOnly?: boolean }
+  ) {
+    const where = and(
+      eq(schema.inventoryProducts.tenantId, tenantId),
+      params?.category ? eq(schema.inventoryProducts.category, params.category) : undefined,
+      params?.activeOnly === false ? undefined : eq(schema.inventoryProducts.isActive, true),
+      params?.warehouseId ? eq(schema.inventoryLevels.warehouseId, params.warehouseId) : undefined
+    );
+
+    const results = await this.db
+      .select({
+        inventoryProductId: schema.inventoryProducts.id,
+        name: schema.inventoryProducts.name,
+        sku: schema.inventoryProducts.sku,
+        barcode: schema.inventoryProducts.barcode,
+        category: schema.inventoryProducts.category,
+        unitOfMeasureId: schema.inventoryProducts.unitOfMeasureId,
+        isActive: schema.inventoryProducts.isActive,
+        reorderLevel: schema.inventoryProducts.reorderLevel,
+        // COALESCE handles products with no inventoryLevels row yet (never
+        // received an opening balance) -- those must read as 0, not NULL.
+        onHand: sql<string>`COALESCE(SUM(${schema.inventoryLevels.quantityOnHand}), 0)`,
+        averageCostMinor: sql<string | null>`
+          CASE WHEN COALESCE(SUM(${schema.inventoryLevels.quantityOnHand}), 0) > 0
+            THEN SUM(${schema.inventoryLevels.quantityOnHand} * COALESCE(${schema.inventoryLevels.averageCostMinor}, 0)) / SUM(${schema.inventoryLevels.quantityOnHand})
+            ELSE NULL END`,
+      })
+      .from(schema.inventoryProducts)
+      .leftJoin(
+        schema.inventoryLevels,
+        eq(schema.inventoryProducts.id, schema.inventoryLevels.inventoryProductId)
+      )
+      .where(where)
+      .groupBy(
+        schema.inventoryProducts.id,
+        schema.inventoryProducts.name,
+        schema.inventoryProducts.sku,
+        schema.inventoryProducts.barcode,
+        schema.inventoryProducts.category,
+        schema.inventoryProducts.unitOfMeasureId,
+        schema.inventoryProducts.isActive,
+        schema.inventoryProducts.reorderLevel
+      )
+      .orderBy(asc(schema.inventoryProducts.name));
+
+    return results;
+  }
 }

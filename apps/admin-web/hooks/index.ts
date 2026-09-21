@@ -36,6 +36,7 @@ export {
   useCompleteStockCount,
   usePostStockCount,
   useReorderReport,
+  useStockLevels,
   useLocations,
   useCreateLocation,
   useUpdateLocation,

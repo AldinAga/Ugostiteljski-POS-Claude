@@ -159,8 +159,10 @@ describe('visibleNavigation', () => {
     expect(names).toEqual([
       'Nadzorna ploča',
       'Lokacije',
+      'Katalog',
       'Artikli',
       'Jedinice mjere',
+      'Lager',
       'Magacin',
       'Raspored stolova',
       'Nabava',

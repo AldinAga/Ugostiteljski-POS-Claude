@@ -64,6 +64,7 @@ describe('PERMISSIONS catalog', () => {
   const CATALOG = new Set([
     'analytics.reports.view',
     'analytics.reports.export',
+    'catalog.manage',
     'tenancy.users.manage',
     'tenancy.roles.manage',
     'tenancy.modules.manage',

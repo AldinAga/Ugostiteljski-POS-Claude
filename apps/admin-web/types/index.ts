@@ -727,6 +727,22 @@ export interface ReorderReportItem {
   needsReorder: boolean;
 }
 
+// GET /inventory/stock-levels — unlike ReorderReportItem (pre-filtered to
+// only items needing reorder), this covers every product, aggregated across
+// warehouses unless warehouseId is passed. Backs the Lager dashboard.
+export interface StockLevelItem {
+  inventoryProductId: string;
+  name: string;
+  sku?: string | null;
+  barcode?: string | null;
+  category?: string | null;
+  unitOfMeasureId: string;
+  isActive: boolean;
+  reorderLevel: string | number | null;
+  onHand: string | number;
+  averageCostMinor: string | number | null;
+}
+
 // Field names below match InventoryController's actual inline @Body() types exactly (see
 // inventory.controller.ts) -- NOT the unrelated, unused apps/cloud-api inventory.dto.ts, and
 // not the shape these three DTOs used to have here (quantity/unitCostMinor/note/tenantId),
