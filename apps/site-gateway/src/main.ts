@@ -10,6 +10,7 @@ import { MetricsService } from './components/metrics.service.js';
 import { OutboxWorker } from './components/outbox-worker.js';
 import { SnapshotWorker } from './components/snapshot-worker.js';
 import { HeartbeatWorker } from './components/heartbeat-worker.js';
+import { UpdateWorker, defaultInstallsRoot, hasTrustedPublicKey } from './update/update-worker.js';
 import { InboxProcessor } from './components/inbox-processor.js';
 import { EntitlementCacheService } from './components/entitlement-cache.js';
 import { HardLockManager } from './components/hard-lock.js';
@@ -149,6 +150,29 @@ async function bootstrap() {
         })
       : null;
 
+  // ADR-0021 field-device updates. Same fail-safe gating as heartbeatWorker
+  // above (unpaired device or missing/malformed trusted key => stays off,
+  // loudly) plus its own requirement: a syntactically valid Ed25519 public
+  // key, checked once at startup rather than discovered as a verify()
+  // failure on every tick.
+  const updateWorker =
+    config.updateChannelEndpointUrl &&
+    config.DEVICE_CREDENTIAL &&
+    hasTrustedPublicKey(config.UPDATE_TRUSTED_PUBLIC_KEY)
+      ? new UpdateWorker(logger, {
+          deviceId: config.DEVICE_ID!,
+          credential: config.DEVICE_CREDENTIAL,
+          updateChannelEndpointUrl: config.updateChannelEndpointUrl,
+          trustedPublicKey: config.UPDATE_TRUSTED_PUBLIC_KEY,
+          installsRoot: config.UPDATE_INSTALLS_ROOT ?? defaultInstallsRoot(config.dataDir),
+          currentVersion: config.UPDATE_CURRENT_VERSION ?? '0.0.0',
+          intervalMs: config.UPDATE_CHECK_INTERVAL_MS,
+          requestTimeoutMs: config.UPDATE_REQUEST_TIMEOUT_MS,
+          serviceName: 'ugostiteljski-pos-site-gateway',
+          serviceScriptPath: process.argv[1],
+        })
+      : null;
+
   outboxWorker.start();
   inboxProcessor.start();
   printQueue.start();
@@ -159,6 +183,13 @@ async function bootstrap() {
   } else {
     logger.warn(
       'Heartbeat worker not started: DEVICE_ID/DEVICE_CREDENTIAL not configured (device not yet paired)'
+    );
+  }
+  if (updateWorker) {
+    updateWorker.start();
+  } else {
+    logger.warn(
+      'Update worker not started: device not paired, or UPDATE_TRUSTED_PUBLIC_KEY unset/invalid'
     );
   }
 
@@ -197,6 +228,7 @@ async function bootstrap() {
     fiscalService.stop();
     snapshotWorker.stop();
     heartbeatWorker?.stop();
+    updateWorker?.stop();
     devicePairing.stop();
     await gateway.close();
     db.close();

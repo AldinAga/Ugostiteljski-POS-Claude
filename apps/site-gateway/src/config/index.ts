@@ -65,6 +65,18 @@ const ConfigSchema = Type.Object({
   SNAPSHOT_DIR: Type.Optional(Type.String()),
   SNAPSHOT_INTERVAL_MS: Type.Optional(Type.Number({ default: 6 * 60 * 60 * 1000 })),
   SNAPSHOT_RETENTION_COUNT: Type.Optional(Type.Number({ default: 14 })),
+
+  // ADR-0021 field-device updates. UPDATE_TRUSTED_PUBLIC_KEY follows the exact same
+  // pattern as ENTITLEMENT_PUBLIC_KEY above (Ed25519, base64 SPKI DER) — a DIFFERENT
+  // keypair than entitlement signing, since a compromised update-signing key and a
+  // compromised entitlement-signing key should not be the same blast radius. Both
+  // unset means the update worker stays off, same fail-safe posture as
+  // HeartbeatWorker's DEVICE_CREDENTIAL check above.
+  UPDATE_TRUSTED_PUBLIC_KEY: Type.Optional(Type.String()),
+  UPDATE_CHECK_INTERVAL_MS: Type.Optional(Type.Number({ default: 6 * 60 * 60 * 1000 })),
+  UPDATE_REQUEST_TIMEOUT_MS: Type.Optional(Type.Number({ default: 30000 })),
+  UPDATE_INSTALLS_ROOT: Type.Optional(Type.String()),
+  UPDATE_CURRENT_VERSION: Type.Optional(Type.String({ default: '0.0.0' })),
 });
 
 type EnvConfig = Static<typeof ConfigSchema>;
@@ -95,6 +107,8 @@ export type Config = EnvConfig & {
   syncEndpointUrl: string;
   /** Fully-resolved heartbeat endpoint (HEARTBEAT_ENDPOINT_URL, or `${cloudApiBaseUrl}/devices/${DEVICE_ID}/heartbeat`). */
   heartbeatEndpointUrl?: string;
+  /** Fully-resolved ADR-0021 update-channel endpoint (`${cloudApiBaseUrl}/devices/${DEVICE_ID}/update-channel`). */
+  updateChannelEndpointUrl?: string;
   /** Fully-resolved snapshot directory (SNAPSHOT_DIR, or `${dataDir}/snapshots`). */
   snapshotDir: string;
 };
@@ -145,6 +159,9 @@ export function loadConfig(): Config {
       (env.DEVICE_ID
         ? `${cloudApiBaseUrl}/devices/${encodeURIComponent(env.DEVICE_ID)}/heartbeat`
         : undefined),
+    updateChannelEndpointUrl: env.DEVICE_ID
+      ? `${cloudApiBaseUrl}/devices/${encodeURIComponent(env.DEVICE_ID)}/update-channel`
+      : undefined,
     snapshotDir: env.SNAPSHOT_DIR ?? path.join(dataDir, 'snapshots'),
   };
 }

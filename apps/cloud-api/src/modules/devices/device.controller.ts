@@ -74,6 +74,21 @@ export class DeviceController {
     return this.deviceService.heartbeat(id, data);
   }
 
+  @Post(':id/update-channel')
+  @SkipAuth()
+  @SkipTenancy()
+  @Throttle({ default: { limit: 12, ttl: 60_000 } })
+  @ApiOperation({
+    summary:
+      'ADR-0021 — device-credential-authenticated read of assigned update channel + latest version',
+  })
+  @ApiResponse({ status: 200, description: 'Channel + latest known version for it' })
+  @ApiResponse({ status: 401, description: 'Unknown/revoked device or invalid credential' })
+  @HttpCode(HttpStatus.OK)
+  async getUpdateChannel(@Param('id') id: string, @Body() data: DeviceHeartbeatDto) {
+    return this.deviceService.getUpdateChannel(id, data.credential);
+  }
+
   @Post(':id/revoke')
   @RequirePermission('settings.manage')
   @ApiOperation({ summary: 'Revoke a device (admin only)' })

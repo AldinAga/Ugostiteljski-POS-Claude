@@ -207,6 +207,45 @@ export class DeviceService {
   }
 
   /**
+   * ADR-0021 — device-credential-authenticated read of "what channel am I on,
+   * what's the latest version for it". Deliberately NOT the central-admin
+   * `GET /central/devices/:id/update-channel` route (CentralDeviceService) —
+   * that one sits behind CentralAuthGuard for OPERATORS; a Site Gateway has
+   * only its pairing-issued device credential, never a central-admin JWT, so
+   * it needs this device-facing counterpart. Same credential-check shape as
+   * heartbeat() above (this file has no extracted helper for it yet).
+   */
+  async getUpdateChannel(id: string, credential: string) {
+    const device = await this.findByIdForCredentialAuth(id);
+    if (!device) {
+      throw new NotFoundException('Device not found');
+    }
+    if (device.status === 'revoked') {
+      throw new UnauthorizedException('Device is revoked');
+    }
+
+    const providedHash = sha256Hex(credential);
+    const expected = Buffer.from(device.credentialHash, 'hex');
+    const provided = Buffer.from(providedHash, 'hex');
+    const credentialValid =
+      expected.length === provided.length && crypto.timingSafeEqual(expected, provided);
+    if (!credentialValid) {
+      throw new UnauthorizedException('Invalid device credential');
+    }
+
+    const [versionRow] = await this.db
+      .select({ latestVersion: schema.deviceUpdateChannelVersions.latestVersion })
+      .from(schema.deviceUpdateChannelVersions)
+      .where(eq(schema.deviceUpdateChannelVersions.channel, device.updateChannel))
+      .limit(1);
+
+    return {
+      channel: device.updateChannel,
+      latestVersion: versionRow?.latestVersion ?? null,
+    };
+  }
+
+  /**
    * `tenantId`, when supplied, scopes the revoke to devices owned by that
    * tenant — without it, `findById(id)` resolves by id alone, so an admin
    * authorized (via settings.manage) only within their OWN tenant could revoke

@@ -331,6 +331,89 @@ describe('DeviceService', () => {
     });
   });
 
+  describe('getUpdateChannel', () => {
+    const plaintextCredential = 'super-secret-device-credential';
+    const credentialHash = sha256Hex(plaintextCredential);
+
+    it('throws NotFoundException when the device does not exist', async () => {
+      db.select.mockReturnValueOnce({
+        from: () => ({ where: () => ({ limit: jest.fn().mockResolvedValue([]) }) }),
+      });
+
+      await expect(
+        service.getUpdateChannel('missing', plaintextCredential)
+      ).rejects.toBeInstanceOf(NotFoundException);
+    });
+
+    it('throws UnauthorizedException on a spoofed credential', async () => {
+      db.select.mockReturnValueOnce({
+        from: () => ({
+          where: () => ({
+            limit: jest
+              .fn()
+              .mockResolvedValue([
+                { id: 'dev-1', status: 'active', credentialHash, updateChannel: 'stable' },
+              ]),
+          }),
+        }),
+      });
+
+      await expect(
+        service.getUpdateChannel('dev-1', 'totally-wrong-credential')
+      ).rejects.toBeInstanceOf(UnauthorizedException);
+    });
+
+    it('returns the channel + latest known version for a valid credential', async () => {
+      db.select
+        .mockReturnValueOnce({
+          from: () => ({
+            where: () => ({
+              limit: jest
+                .fn()
+                .mockResolvedValue([
+                  { id: 'dev-1', status: 'active', credentialHash, updateChannel: 'pilot' },
+                ]),
+            }),
+          }),
+        })
+        .mockReturnValueOnce({
+          from: () => ({
+            where: () => ({
+              limit: jest.fn().mockResolvedValue([{ latestVersion: '1.7.0' }]),
+            }),
+          }),
+        });
+
+      const result = await service.getUpdateChannel('dev-1', plaintextCredential);
+      expect(result).toEqual({ channel: 'pilot', latestVersion: '1.7.0' });
+    });
+
+    it('returns null latestVersion when no reference row exists for the channel yet', async () => {
+      db.select
+        .mockReturnValueOnce({
+          from: () => ({
+            where: () => ({
+              limit: jest
+                .fn()
+                .mockResolvedValue([
+                  { id: 'dev-1', status: 'active', credentialHash, updateChannel: 'internal' },
+                ]),
+            }),
+          }),
+        })
+        .mockReturnValueOnce({
+          from: () => ({
+            where: () => ({
+              limit: jest.fn().mockResolvedValue([]),
+            }),
+          }),
+        });
+
+      const result = await service.getUpdateChannel('dev-1', plaintextCredential);
+      expect(result).toEqual({ channel: 'internal', latestVersion: null });
+    });
+  });
+
   describe('revoke', () => {
     it('throws NotFoundException when the device does not exist', async () => {
       db.select.mockReturnValue({
