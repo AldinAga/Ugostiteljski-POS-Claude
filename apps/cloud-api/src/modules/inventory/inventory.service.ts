@@ -762,6 +762,125 @@ export class InventoryService {
     return result.row;
   }
 
+  /**
+   * Connects a closed POS sale to the stock ledger — the "direct POS deduction"
+   * link Phase 4 §25 describes, implemented via `product_ingredients` (already
+   * shared with the recipe/BOM model) rather than inventing a second linking
+   * table: a simple 1-item-to-1-stock-item link is just a recipe with one line.
+   *
+   * MUST be called with the SAME `tx` the caller is closing the order/payment
+   * in — sale and stock deduction close together atomically, so a rolled-back
+   * payment can never leave a phantom stock deduction behind. Idempotent per
+   * order: skips entirely if a `sale_out` movement already references this
+   * `orderId`, so a retried/duplicate call (e.g. a payment-capture retry) never
+   * double-deducts.
+   *
+   * Silently no-ops (not an error) when:
+   *  - a sold product has no `product_ingredients` rows (most catalog items —
+   *    inventory linkage is opt-in per spec §25, not every sale is stock-tracked);
+   *  - the location has no active warehouse configured yet (inventory module
+   *    simply isn't set up there).
+   * Neither case should ever fail a payment — a missing recipe link or missing
+   * warehouse is a configuration gap, not a reason to block the sale (spec §20:
+   * stock state is never a hard POS availability gate).
+   *
+   * Threshold notifications are intentionally NOT raised here: this runs inside
+   * the payment's own transaction, and raiseStockThresholdEvents must only ever
+   * fire after a commit (see its doc comment) — wiring that through the
+   * payment-close call chain is left for a follow-up pass.
+   */
+  async consumeForOrder(
+    tx: any,
+    params: { tenantId: string; orderId: string; locationId: string }
+  ): Promise<void> {
+    const { tenantId, orderId, locationId } = params;
+
+    const [alreadyConsumed] = await tx
+      .select({ id: schema.inventoryMovements.id })
+      .from(schema.inventoryMovements)
+      .where(
+        and(
+          eq(schema.inventoryMovements.tenantId, tenantId),
+          eq(schema.inventoryMovements.referenceType, 'order'),
+          eq(schema.inventoryMovements.referenceId, orderId)
+        )
+      )
+      .limit(1);
+    if (alreadyConsumed) return;
+
+    const [warehouse] = await tx
+      .select()
+      .from(schema.warehouses)
+      .where(
+        and(
+          eq(schema.warehouses.tenantId, tenantId),
+          eq(schema.warehouses.isActive, true),
+          eq(schema.warehouses.locationId, locationId)
+        )
+      )
+      .limit(1);
+    if (!warehouse) return;
+
+    const items = await tx
+      .select({
+        orderItemId: schema.orderItems.id,
+        productId: schema.orderItems.productId,
+        quantity: schema.orderItems.quantity,
+      })
+      .from(schema.orderItems)
+      .where(
+        and(eq(schema.orderItems.orderId, orderId), sql`${schema.orderItems.productId} IS NOT NULL`)
+      );
+    if (items.length === 0) return;
+
+    for (const item of items) {
+      const ingredients = await tx
+        .select({
+          inventoryProductId: schema.productIngredients.inventoryProductId,
+          quantityPerUnit: schema.productIngredients.quantityPerUnit,
+          defaultCostMinor: schema.inventoryProducts.defaultCostMinor,
+        })
+        .from(schema.productIngredients)
+        .innerJoin(
+          schema.inventoryProducts,
+          eq(schema.inventoryProducts.id, schema.productIngredients.inventoryProductId)
+        )
+        .where(
+          and(
+            eq(schema.productIngredients.tenantId, tenantId),
+            eq(schema.productIngredients.productId, item.productId)
+          )
+        );
+
+      for (const ingredient of ingredients) {
+        const delta = -(this.num(ingredient.quantityPerUnit) * item.quantity);
+        if (delta === 0) continue;
+
+        await tx.insert(schema.inventoryMovements).values({
+          id: crypto.randomUUID(),
+          tenantId,
+          inventoryProductId: ingredient.inventoryProductId,
+          warehouseId: warehouse.id,
+          type: 'sale_out',
+          quantity: String(delta),
+          unitCostMinor: ingredient.defaultCostMinor,
+          referenceType: 'order',
+          referenceId: orderId,
+          note: `Order item ${item.orderItemId}`,
+          occurredAt: new Date(),
+        });
+
+        await this.applyLevelDelta(tx, {
+          tenantId,
+          inventoryProductId: ingredient.inventoryProductId,
+          warehouseId: warehouse.id,
+          delta,
+          costMinor: ingredient.defaultCostMinor,
+        });
+      }
+    }
+  }
+
   async recordWastage(data: {
     tenantId: string;
     inventoryProductId: string;

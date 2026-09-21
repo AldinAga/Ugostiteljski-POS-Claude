@@ -10,6 +10,7 @@ import { Inject } from '@nestjs/common';
 import * as schema from '../../database/schema';
 import { and, count, desc, eq, isNull, sql } from 'drizzle-orm';
 import { NotificationsService } from '../notifications/notifications.service';
+import { InventoryService } from '../inventory/inventory.service';
 
 const DEFAULT_PAGE_SIZE = 50;
 const MAX_PAGE_SIZE = 200;
@@ -24,7 +25,10 @@ export class PaymentService {
     // that don't care about notifications; Nest DI always supplies the real
     // singleton via PaymentsModule's NotificationsModule import. The single
     // call site guards with `this.notifications?.`.
-    private readonly notifications?: NotificationsService
+    private readonly notifications?: NotificationsService,
+    // Same optionality reasoning as `notifications` — Nest DI supplies the
+    // real singleton via PaymentsModule's InventoryModule import.
+    private readonly inventory?: InventoryService
   ) {}
 
   async createMethod(data: {
@@ -834,6 +838,15 @@ export class PaymentService {
           .set({ status: 'available', updatedAt: new Date() })
           .where(eq(schema.tables.id, order.tableId));
       }
+      // Phase 4 §25 direct POS deduction — inside the SAME transaction as the
+      // order close, so a rolled-back payment never leaves a stock deduction
+      // behind. See InventoryService.consumeForOrder's doc comment for why a
+      // missing recipe link / warehouse is a silent no-op, not a thrown error.
+      await this.inventory?.consumeForOrder(db, {
+        tenantId,
+        orderId,
+        locationId: order.locationId,
+      });
     }
     await db.update(schema.orders).set(set).where(eq(schema.orders.id, orderId));
   }
