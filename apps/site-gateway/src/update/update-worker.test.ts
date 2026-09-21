@@ -12,6 +12,19 @@ function makeLogger() {
   } as any;
 }
 
+/** Fake better-sqlite3 handle — enough for ReconciliationPreconditionGate's
+ *  `.prepare(...).get()` call. No `fiscal_documents` table -> caught and
+ *  treated as "nothing pending", per that gate's own doc comment. */
+function makeFakeDb() {
+  return {
+    prepare: () => ({
+      get: () => {
+        throw new Error('no such table: fiscal_documents');
+      },
+    }),
+  } as any;
+}
+
 function generateKeyPairB64() {
   const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
   return {
@@ -53,6 +66,7 @@ describe('UpdateWorker', () => {
         installsRoot: '/tmp/does-not-matter-for-this-test',
         currentVersion: '1.0.0',
         intervalMs: 1000,
+        db: makeFakeDb(),
       },
       fetchFn as any
     );
@@ -86,6 +100,7 @@ describe('UpdateWorker', () => {
         trustedPublicKey: generateKeyPairB64().publicKeyB64,
         installsRoot: '/tmp/does-not-matter-for-this-test',
         currentVersion: '1.0.0',
+        db: makeFakeDb(),
       },
       fetchFn as any
     );
@@ -139,6 +154,7 @@ describe('UpdateWorker', () => {
         trustedPublicKey: publicKeyB64, // does NOT match wrongSigner
         installsRoot: '/tmp/does-not-matter-for-this-test',
         currentVersion: '1.0.0',
+        db: makeFakeDb(),
       },
       fetchFn as any
     );

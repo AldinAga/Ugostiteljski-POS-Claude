@@ -12,10 +12,12 @@ import type {
   UpdateInfoProvider,
   UpdateOutcome,
 } from './update-manager.service.js';
-import { AlwaysAllowPreconditionGate, UpdateManagerService } from './update-manager.service.js';
+import { UpdateManagerService, type PreconditionGate } from './update-manager.service.js';
 import type { InstallLayout, ServiceController } from './update-installer.js';
 import { NodeWindowsServiceController, NoopServiceController } from './update-installer.js';
 import type { UpdateChannel, UpdateManifest } from './update-manifest.js';
+import { ReconciliationPreconditionGate } from './reconciliation-precondition-gate.js';
+import type Database from 'better-sqlite3';
 
 /**
  * ADR-0021 field-device update mechanism — the periodic `setInterval` wiring
@@ -42,6 +44,10 @@ export interface UpdateWorkerConfig {
   requestTimeoutMs?: number;
   serviceName?: string;
   serviceScriptPath?: string;
+  /** Backs the real ReconciliationPreconditionGate (step 6) — the same handle main.ts's
+   *  other components already share, not a second connection to the same file. */
+  db: Database.Database;
+  minFreeBytesForUpdate?: number;
 }
 
 export type FetchLike = typeof fetch;
@@ -197,10 +203,11 @@ export class UpdateWorker {
       manifestFetcher: new HttpManifestFetcher(this.cfg.requestTimeoutMs, fetchFn),
       bundleDownloader: new HttpBundleDownloader(this.cfg.requestTimeoutMs, fetchFn, logger),
       trustedPublicKey: config.trustedPublicKey,
-      // TODO(ADR-0021 step 6): AlwaysAllowPreconditionGate stub — see
-      // update-manager.service.ts's doc comment on what a real gate needs
-      // (reconciliation state, disk space, maintenance window).
-      preconditionGate: new AlwaysAllowPreconditionGate(),
+      preconditionGate: new ReconciliationPreconditionGate(
+        config.db,
+        config.installsRoot,
+        config.minFreeBytesForUpdate
+      ) as PreconditionGate,
       serviceController,
       healthChecker: {
         checkReady: async () => {

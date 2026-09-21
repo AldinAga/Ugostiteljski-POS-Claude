@@ -170,6 +170,7 @@ async function bootstrap() {
           requestTimeoutMs: config.UPDATE_REQUEST_TIMEOUT_MS,
           serviceName: 'ugostiteljski-pos-site-gateway',
           serviceScriptPath: process.argv[1],
+          db,
         })
       : null;
 
