@@ -1,0 +1,129 @@
+# Scheduled PostgreSQL backup for Ugostiteljski POS.
+#
+# HONESTY NOTE (matches this repo's convention, see
+# docs/runbooks/production-deployment.md and .github/workflows/release.yml):
+# this workflow has been written and structurally reviewed (YAML parses, the
+# script it calls — infrastructure/backup/backup-postgres.sh — already has
+# its own real Postgres-tier coverage for the things that can be tested
+# without live secrets) but has NEVER executed against a real production
+# database, because none exists in the environment this was authored in.
+# Closes docs/architecture/deployment-topology.md §7.1 "automatski DB
+# backup" and the gap flagged in the Phase 8 audit: the backup script
+# existed but was not wired to any scheduler, so backups only ran if someone
+# remembered to run it by hand.
+#
+# What this does NOT change: infrastructure/backup/backup-postgres.sh itself
+# is untouched. This workflow is purely the "run it on a schedule" piece the
+# script's own header comment names as one of three valid options
+# (cron/systemd timer/CI cron job) — CI cron is the one that needs zero
+# infrastructure beyond secrets already living in this repo's GitHub
+# settings.
+#
+# Configuration required before this can produce a real backup: repository
+# secrets BACKUP_DATABASE_URL, OBJECT_STORAGE_ENDPOINT,
+# OBJECT_STORAGE_REGION, OBJECT_STORAGE_BUCKET,
+# OBJECT_STORAGE_ACCESS_KEY_ID, OBJECT_STORAGE_SECRET_ACCESS_KEY, and either
+# BACKUP_GPG_RECIPIENT or BACKUP_GPG_PASSPHRASE. Until those are set, the
+# `run-backup` job below intentionally reports NOT_CONFIGURED and exits 0 —
+# per this repo's "never fake success" rule, a cron job silently no-op'ing
+# forever is exactly the failure mode that rule exists to prevent, so it is
+# surfaced in the job summary on every run instead of hidden. It does not
+# fail the run, because "backups aren't set up yet" in an environment that
+# was never given credentials is a configuration gap, not a broken backup.
+
+name: Backup PostgreSQL
+
+on:
+  schedule:
+    # 03:15 UTC daily — outside the peak dinner-service window for every
+    # timezone this platform currently targets (RS is UTC+1/+2), and staggered
+    # a few minutes off the hour so it doesn't contend with other providers'
+    # top-of-hour cron jobs on shared infrastructure.
+    - cron: '15 3 * * *'
+  workflow_dispatch:
+    inputs:
+      skip_retention:
+        description: 'Skip deleting old backups this run'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  run-backup:
+    name: Run backup-postgres.sh
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check required secrets are configured
+        id: config
+        run: |
+          missing=()
+          [ -n "${{ secrets.BACKUP_DATABASE_URL }}" ] || missing+=("BACKUP_DATABASE_URL")
+          [ -n "${{ secrets.OBJECT_STORAGE_ENDPOINT }}" ] || missing+=("OBJECT_STORAGE_ENDPOINT")
+          [ -n "${{ secrets.OBJECT_STORAGE_BUCKET }}" ] || missing+=("OBJECT_STORAGE_BUCKET")
+          [ -n "${{ secrets.OBJECT_STORAGE_ACCESS_KEY_ID }}" ] || missing+=("OBJECT_STORAGE_ACCESS_KEY_ID")
+          [ -n "${{ secrets.OBJECT_STORAGE_SECRET_ACCESS_KEY }}" ] || missing+=("OBJECT_STORAGE_SECRET_ACCESS_KEY")
+          if [ -z "${{ secrets.BACKUP_GPG_RECIPIENT }}" ] && [ -z "${{ secrets.BACKUP_GPG_PASSPHRASE }}" ]; then
+            missing+=("BACKUP_GPG_RECIPIENT or BACKUP_GPG_PASSPHRASE")
+          fi
+
+          if [ "${#missing[@]}" -gt 0 ]; then
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            {
+              echo "### :warning: Backup NOT run — repository secrets not configured"
+              echo ""
+              echo "Missing: ${missing[*]}"
+              echo ""
+              echo "This is expected until a production database and object-storage"
+              echo "bucket actually exist. See \`infrastructure/backup/backup-postgres.sh\`"
+              echo "and \`docs/architecture/deployment-topology.md\` §7.1."
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install gpg + aws CLI
+        if: steps.config.outputs.configured == 'true'
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y --no-install-recommends gnupg postgresql-client
+          # awscli v2 is not in apt by default on ubuntu-latest runners as a
+          # recent-enough version; the official installer is the documented
+          # provider-neutral path (works against any S3-compatible endpoint
+          # via --endpoint-url, same as the backup script itself uses).
+          curl -sSL "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o awscliv2.zip
+          unzip -q awscliv2.zip
+          sudo ./aws/install --update
+
+      - name: Run backup-postgres.sh
+        if: steps.config.outputs.configured == 'true'
+        env:
+          DATABASE_URL: ${{ secrets.BACKUP_DATABASE_URL }}
+          OBJECT_STORAGE_ENDPOINT: ${{ secrets.OBJECT_STORAGE_ENDPOINT }}
+          OBJECT_STORAGE_REGION: ${{ secrets.OBJECT_STORAGE_REGION }}
+          OBJECT_STORAGE_BUCKET: ${{ secrets.OBJECT_STORAGE_BUCKET }}
+          OBJECT_STORAGE_ACCESS_KEY_ID: ${{ secrets.OBJECT_STORAGE_ACCESS_KEY_ID }}
+          OBJECT_STORAGE_SECRET_ACCESS_KEY: ${{ secrets.OBJECT_STORAGE_SECRET_ACCESS_KEY }}
+          OBJECT_STORAGE_FORCE_PATH_STYLE: ${{ vars.OBJECT_STORAGE_FORCE_PATH_STYLE || 'false' }}
+          GPG_RECIPIENT: ${{ secrets.BACKUP_GPG_RECIPIENT }}
+        run: |
+          extra_args=()
+          if [ -n "${{ secrets.BACKUP_GPG_PASSPHRASE }}" ] && [ -z "${{ secrets.BACKUP_GPG_RECIPIENT }}" ]; then
+            passphrase_file="$(mktemp)"
+            printf '%s' "${{ secrets.BACKUP_GPG_PASSPHRASE }}" > "$passphrase_file"
+            export GPG_PASSPHRASE_FILE="$passphrase_file"
+          fi
+          if [ "${{ inputs.skip_retention }}" = "true" ]; then
+            extra_args+=(--skip-retention)
+          fi
+          chmod +x infrastructure/backup/backup-postgres.sh
+          ./infrastructure/backup/backup-postgres.sh "${extra_args[@]}"
+
+      - name: Summary
+        if: steps.config.outputs.configured == 'true' && always()
+        run: |
+          echo "### :white_check_mark: Backup job ran — see logs above for the object key" >> "$GITHUB_STEP_SUMMARY"

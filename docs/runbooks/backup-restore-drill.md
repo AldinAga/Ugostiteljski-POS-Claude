@@ -1,11 +1,20 @@
 # Backup Restore Drill Runbook
 
-**Status:** Draft, describes a procedure that has been written and reviewed
-but not yet executed against a real managed Postgres instance (no live
-database/object storage available in the environment this was authored in
-— see `docs/runbooks/production-deployment.md` for the project's
-honesty-first convention). Do not treat "this document exists" as
-equivalent to "this has been run" — run it for real before relying on it.
+**Status:** The manual procedure below is now also automated as
+`.github/workflows/restore-drill.yml` (weekly, Monday 04:00 UTC — one hour
+after `.github/workflows/backup-postgres.yml`'s daily 03:15 UTC run), which
+implements exactly the steps in §4. Both workflows have been written and
+structurally reviewed but not yet executed against a real managed Postgres
+instance (no live database/object storage available in the environment this
+was authored in — see `docs/runbooks/production-deployment.md` for the
+project's honesty-first convention), and both report `NOT_CONFIGURED` in
+their job summary rather than silently no-op'ing until the required
+repository secrets exist (see the workflow files' own header comments for
+the exact list). Do not treat "this document exists" or "this workflow
+exists" as equivalent to "this has been run" — run it for real, with real
+secrets, before relying on it. The manual procedure in §4 remains useful for
+local debugging when a scheduled run fails and you need to reproduce it by
+hand.
 
 **Closes:** `docs/architecture/deployment-topology.md` §7.1 "Periodični
 restore test" and §8 "Backup restore drill pre Phase 8".

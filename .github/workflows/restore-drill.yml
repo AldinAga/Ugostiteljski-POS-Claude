@@ -1,0 +1,147 @@
+# Weekly restore drill for Ugostiteljski POS's PostgreSQL backups.
+#
+# HONESTY NOTE (matches this repo's convention — see backup-postgres.yml and
+# docs/runbooks/backup-restore-drill.md, which this workflow implements):
+# written and structurally reviewed, never executed against a real backup,
+# because no production backup exists in the environment this was authored
+# in. The first real weekly run against real secrets is this drill's actual
+# first test.
+#
+# WHY THIS EXISTS: a backup job that "ran without error" proves almost
+# nothing (see docs/runbooks/backup-restore-drill.md §1 for the full
+# rationale — schema drift, expired encryption keys, aggressive lifecycle
+# rules, pg_restore flag mismatches all pass a green backup job and only
+# surface when someone actually tries to restore). This automates exactly
+# the procedure that runbook documents by hand: restore the latest backup
+# into a throwaway Postgres container and run the same sanity queries.
+#
+# Configuration required: the same OBJECT_STORAGE_* secrets as
+# backup-postgres.yml, plus BACKUP_GPG_RECIPIENT's matching PRIVATE key
+# (GPG_PRIVATE_KEY, armored, base64 is fine too — imported below) if backups
+# use asymmetric encryption, or BACKUP_GPG_PASSPHRASE for symmetric. Until
+# those exist, this reports NOT_CONFIGURED in the job summary and exits 0,
+# same reasoning as backup-postgres.yml.
+
+name: Backup Restore Drill
+
+on:
+  schedule:
+    # Weekly per docs/runbooks/backup-restore-drill.md §2 — Monday 04:00 UTC,
+    # after the daily backup job (03:15 UTC) has had time to produce a fresh
+    # backup to restore.
+    - cron: '0 4 * * 1'
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  restore-drill:
+    name: Restore latest backup into a scratch Postgres and verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    # postgres:16-alpine matches the version CI's own `migrations` job in
+    # ci.yml pins, per the runbook's explicit "apples-to-apples" note.
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: drill
+          POSTGRES_DB: pos_restore_drill
+        ports:
+          - 55432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check required secrets are configured
+        id: config
+        run: |
+          missing=()
+          [ -n "${{ secrets.OBJECT_STORAGE_ENDPOINT }}" ] || missing+=("OBJECT_STORAGE_ENDPOINT")
+          [ -n "${{ secrets.OBJECT_STORAGE_BUCKET }}" ] || missing+=("OBJECT_STORAGE_BUCKET")
+          [ -n "${{ secrets.OBJECT_STORAGE_ACCESS_KEY_ID }}" ] || missing+=("OBJECT_STORAGE_ACCESS_KEY_ID")
+          [ -n "${{ secrets.OBJECT_STORAGE_SECRET_ACCESS_KEY }}" ] || missing+=("OBJECT_STORAGE_SECRET_ACCESS_KEY")
+          if [ -z "${{ secrets.BACKUP_GPG_PRIVATE_KEY }}" ] && [ -z "${{ secrets.BACKUP_GPG_PASSPHRASE }}" ]; then
+            missing+=("BACKUP_GPG_PRIVATE_KEY or BACKUP_GPG_PASSPHRASE")
+          fi
+
+          if [ "${#missing[@]}" -gt 0 ]; then
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            {
+              echo "### :warning: Restore drill NOT run — repository secrets not configured"
+              echo ""
+              echo "Missing: ${missing[*]}"
+              echo ""
+              echo "Expected until backup-postgres.yml has produced at least one real"
+              echo "backup to restore. See docs/runbooks/backup-restore-drill.md."
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install gpg + aws + psql
+        if: steps.config.outputs.configured == 'true'
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y --no-install-recommends gnupg postgresql-client
+          curl -sSL "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o awscliv2.zip
+          unzip -q awscliv2.zip
+          sudo ./aws/install --update
+
+      - name: Import GPG private key (asymmetric backups only)
+        if: steps.config.outputs.configured == 'true' && secrets.BACKUP_GPG_PRIVATE_KEY != ''
+        run: echo "${{ secrets.BACKUP_GPG_PRIVATE_KEY }}" | gpg --batch --import
+
+      - name: Wait for scratch Postgres
+        if: steps.config.outputs.configured == 'true'
+        run: |
+          until pg_isready -h localhost -p 55432 -U postgres; do sleep 1; done
+
+      - name: Restore latest backup
+        if: steps.config.outputs.configured == 'true'
+        env:
+          TARGET_DATABASE_URL: postgresql://postgres:drill@localhost:55432/pos_restore_drill
+          OBJECT_STORAGE_ENDPOINT: ${{ secrets.OBJECT_STORAGE_ENDPOINT }}
+          OBJECT_STORAGE_REGION: ${{ secrets.OBJECT_STORAGE_REGION }}
+          OBJECT_STORAGE_BUCKET: ${{ secrets.OBJECT_STORAGE_BUCKET }}
+          OBJECT_STORAGE_ACCESS_KEY_ID: ${{ secrets.OBJECT_STORAGE_ACCESS_KEY_ID }}
+          OBJECT_STORAGE_SECRET_ACCESS_KEY: ${{ secrets.OBJECT_STORAGE_SECRET_ACCESS_KEY }}
+          OBJECT_STORAGE_FORCE_PATH_STYLE: ${{ vars.OBJECT_STORAGE_FORCE_PATH_STYLE || 'false' }}
+        run: |
+          if [ -n "${{ secrets.BACKUP_GPG_PASSPHRASE }}" ] && [ -z "${{ secrets.BACKUP_GPG_PRIVATE_KEY }}" ]; then
+            passphrase_file="$(mktemp)"
+            printf '%s' "${{ secrets.BACKUP_GPG_PASSPHRASE }}" > "$passphrase_file"
+            export GPG_PASSPHRASE_FILE="$passphrase_file"
+          fi
+          chmod +x infrastructure/backup/restore-postgres.sh
+          ./infrastructure/backup/restore-postgres.sh \
+            --backup=latest \
+            --confirm-target=pos_restore_drill
+
+      # Runbook §4.3's four sanity checks, made pass/fail instead of
+      # eyeballed: any zero-row table that should have data, a migrations
+      # table that's empty, or a query that errors outright fails the job —
+      # exactly the "drill found a bug, don't hide it" outcome §4.2 describes.
+      - name: Run sanity checks (runbook §4.3)
+        if: steps.config.outputs.configured == 'true'
+        run: |
+          export PGPASSWORD=drill
+          psql -h localhost -p 55432 -U postgres -d pos_restore_drill -v ON_ERROR_STOP=1 \
+            -f infrastructure/backup/restore-drill-checks.sql
+
+      - name: Summary
+        if: steps.config.outputs.configured == 'true' && success()
+        run: |
+          echo "### :white_check_mark: Restore drill passed — see logs for row-count/referential-integrity detail" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Summary (failure)
+        if: steps.config.outputs.configured == 'true' && failure()
+        run: |
+          echo "### :x: Restore drill FAILED — the backup chain is broken, see logs above (this is the drill catching a real bug, not a flake)" >> "$GITHUB_STEP_SUMMARY"
