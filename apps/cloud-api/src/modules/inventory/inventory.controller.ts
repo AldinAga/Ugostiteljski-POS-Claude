@@ -757,4 +757,29 @@ export class InventoryController {
   getReorderReport(@Req() request: any, @Query('warehouseId') warehouseId?: string) {
     return this.inventoryService.getReorderReport(request.tenantId, warehouseId);
   }
+
+  // ============================================
+  // Stock Levels (Lager dashboard)
+  // ============================================
+
+  @Get('stock-levels')
+  @ApiQuery({ name: 'warehouseId', required: false, type: String })
+  @ApiQuery({ name: 'category', required: false, type: String })
+  @ApiQuery({ name: 'activeOnly', required: false, type: Boolean })
+  @ApiOperation({
+    summary: 'Get stock levels for every product (aggregated across warehouses unless warehouseId is given)',
+  })
+  @ApiResponse({ status: 200, description: 'Stock levels retrieved successfully' })
+  getStockLevels(
+    @Req() request: any,
+    @Query('warehouseId') warehouseId?: string,
+    @Query('category') category?: string,
+    @Query('activeOnly') activeOnly?: string
+  ) {
+    return this.inventoryService.getStockLevels(request.tenantId, {
+      warehouseId,
+      category,
+      activeOnly: activeOnly === undefined ? undefined : activeOnly !== 'false',
+    });
+  }
 }
