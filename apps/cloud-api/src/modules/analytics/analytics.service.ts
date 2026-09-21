@@ -68,6 +68,11 @@ export interface KdsTicketPerformanceRow {
   ticketItemCount: number;
   avgElapsedSeconds: number | null;
   medianElapsedSeconds: number | null;
+  /** Phase 6 §14 — the outlier percentiles median alone hides: a station whose
+   *  P50 looks fine can still have a P90/P95 tail bad enough to be the thing
+   *  guests actually notice. */
+  p90ElapsedSeconds: number | null;
+  p95ElapsedSeconds: number | null;
 }
 
 export interface KdsSlaBreachRow {
@@ -453,7 +458,13 @@ export class AnalyticsService {
         avg(extract(epoch from (pti.ready_at - coalesce(pti.queued_at, pt.sent_at)))) AS avg_elapsed_seconds,
         percentile_cont(0.5) WITHIN GROUP (
           ORDER BY extract(epoch from (pti.ready_at - coalesce(pti.queued_at, pt.sent_at)))
-        ) AS median_elapsed_seconds
+        ) AS median_elapsed_seconds,
+        percentile_cont(0.9) WITHIN GROUP (
+          ORDER BY extract(epoch from (pti.ready_at - coalesce(pti.queued_at, pt.sent_at)))
+        ) AS p90_elapsed_seconds,
+        percentile_cont(0.95) WITHIN GROUP (
+          ORDER BY extract(epoch from (pti.ready_at - coalesce(pti.queued_at, pt.sent_at)))
+        ) AS p95_elapsed_seconds
       FROM production_ticket_items pti
       INNER JOIN production_tickets pt ON pt.id = pti.production_ticket_id
       INNER JOIN orders o ON o.id = pt.source_order_id
@@ -477,6 +488,10 @@ export class AnalyticsService {
       avgElapsedSeconds: row.avg_elapsed_seconds === null ? null : Number(row.avg_elapsed_seconds),
       medianElapsedSeconds:
         row.median_elapsed_seconds === null ? null : Number(row.median_elapsed_seconds),
+      p90ElapsedSeconds:
+        row.p90_elapsed_seconds === null ? null : Number(row.p90_elapsed_seconds),
+      p95ElapsedSeconds:
+        row.p95_elapsed_seconds === null ? null : Number(row.p95_elapsed_seconds),
     }));
   }
 
@@ -766,6 +781,8 @@ export class AnalyticsService {
             'ticketItemCount',
             'avgElapsedSeconds',
             'medianElapsedSeconds',
+            'p90ElapsedSeconds',
+            'p95ElapsedSeconds',
           ],
           rows.map((r) => [
             r.stationId,
@@ -774,6 +791,8 @@ export class AnalyticsService {
             r.ticketItemCount,
             r.avgElapsedSeconds ?? '',
             r.medianElapsedSeconds ?? '',
+            r.p90ElapsedSeconds ?? '',
+            r.p95ElapsedSeconds ?? '',
           ])
         ),
       };

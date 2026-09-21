@@ -867,6 +867,8 @@ export interface KdsTicketPerformanceRow {
   ticketItemCount: number;
   avgElapsedSeconds: number | null;
   medianElapsedSeconds: number | null;
+  p90ElapsedSeconds: number | null;
+  p95ElapsedSeconds: number | null;
 }
 
 export interface KdsSlaBreachRow {

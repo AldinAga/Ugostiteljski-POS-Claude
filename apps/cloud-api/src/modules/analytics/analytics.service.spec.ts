@@ -610,6 +610,8 @@ describe('AnalyticsService — cash/KDS analitika', () => {
           ticket_item_count: '5',
           avg_elapsed_seconds: '120.5',
           median_elapsed_seconds: '110',
+          p90_elapsed_seconds: '180',
+          p95_elapsed_seconds: '195',
         },
       ]);
       const service = new AnalyticsService(db);
@@ -629,8 +631,54 @@ describe('AnalyticsService — cash/KDS analitika', () => {
           ticketItemCount: 5,
           avgElapsedSeconds: 120.5,
           medianElapsedSeconds: 110,
+          p90ElapsedSeconds: 180,
+          p95ElapsedSeconds: 195,
         },
       ]);
+    });
+
+    it('mapira p90/p95 u null kada ih baza vrati kao null (npr. samo jedna stavka u grupi)', async () => {
+      const db = makeExecDb([
+        {
+          station_id: 'st-2',
+          station_name: 'Salata',
+          ticket_count: '1',
+          ticket_item_count: '1',
+          avg_elapsed_seconds: '60',
+          median_elapsed_seconds: '60',
+          p90_elapsed_seconds: null,
+          p95_elapsed_seconds: null,
+        },
+      ]);
+      const service = new AnalyticsService(db);
+
+      const rows = await service.kdsTicketPerformance({
+        locationId: 'loc-1',
+        tenantId: 't1',
+        from: '2026-01-01',
+        to: '2026-01-31',
+      });
+
+      expect(rows[0].p90ElapsedSeconds).toBeNull();
+      expect(rows[0].p95ElapsedSeconds).toBeNull();
+    });
+
+    it('SQL sadrži percentile_cont(0.9) i percentile_cont(0.95) pored postojećeg percentile_cont(0.5)', async () => {
+      const db = makeExecDb([]);
+      const service = new AnalyticsService(db);
+
+      await service.kdsTicketPerformance({
+        locationId: 'loc-1',
+        tenantId: 't1',
+        from: '2026-01-01',
+        to: '2026-01-31',
+      });
+
+      const queryArg = (db.execute as jest.Mock).mock.calls[0][0];
+      const serialized = JSON.stringify(queryArg);
+      expect(serialized).toContain('percentile_cont(0.5)');
+      expect(serialized).toContain('percentile_cont(0.9)');
+      expect(serialized).toContain('percentile_cont(0.95)');
     });
   });
 

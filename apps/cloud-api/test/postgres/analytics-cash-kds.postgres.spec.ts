@@ -300,4 +300,79 @@ describe('Cash/KDS analytics — real Postgres', () => {
       expect(rows[0].breachRatePercent).toBeCloseTo(50, 5);
     });
   });
+
+  describe('kdsTicketPerformance', () => {
+    it('računa P50/P90/P95 preko percentile_cont — provereno ručno na 10 ravnomerno raspoređenih vrednosti', async () => {
+      const [station] = await db
+        .insert(schema.kitchenStations)
+        .values({
+          tenantId,
+          locationId,
+          code: `pg-station-perf-${Date.now()}`,
+          name: 'PG Performance Station',
+        })
+        .returning();
+
+      const [order] = await db
+        .insert(schema.orders)
+        .values({
+          tenantId,
+          locationId,
+          orderNumber: Math.floor(Math.random() * 1_000_000),
+          businessDate: '2026-03-02',
+        })
+        .returning();
+
+      const [ticket] = await db
+        .insert(schema.productionTickets)
+        .values({
+          tenantId,
+          locationId,
+          stationId: station.id,
+          sourceOrderId: order.id,
+          sourceOrderNumber: order.orderNumber,
+          sourceRoundId: crypto.randomUUID(),
+          orderTypeSnapshot: 'dine_in',
+          sentAt: new Date('2026-03-02T10:00:00Z'),
+        })
+        .returning();
+
+      // 10 stavki sa elapsed vremenima 10s, 20s, ..., 100s (queuedAt fiksan,
+      // readyAt pomeren). Ravnomeran razmak čini percentile_cont ručno
+      // proverljivim linearnom interpolacijom:
+      //   P50: rank = 0.5*(10-1) = 4.5  -> (arr[4]+arr[5])/2 = (50+60)/2 = 55
+      //   P90: rank = 0.9*9 = 8.1       -> arr[8] + 0.1*(arr[9]-arr[8]) = 90 + 1 = 91
+      //   P95: rank = 0.95*9 = 8.55     -> arr[8] + 0.55*(arr[9]-arr[8]) = 90 + 5.5 = 95.5
+      // (0-indexed arr = [10,20,...,100])
+      for (let i = 1; i <= 10; i++) {
+        const [item] = await db
+          .insert(schema.orderItems)
+          .values({ orderId: order.id, productName: `Item ${i}` })
+          .returning();
+        await db.insert(schema.productionTicketItems).values({
+          productionTicketId: ticket.id,
+          sourceOrderItemId: item.id,
+          nameSnapshot: `Item ${i}`,
+          queuedAt: new Date('2026-03-02T10:00:00.000Z'),
+          readyAt: new Date(new Date('2026-03-02T10:00:00.000Z').getTime() + i * 10_000),
+        });
+      }
+
+      const rows = await service.kdsTicketPerformance({
+        locationId,
+        tenantId,
+        stationId: station.id,
+        from: '2026-03-02',
+        to: '2026-03-02',
+      });
+
+      expect(rows).toHaveLength(1);
+      expect(rows[0].ticketCount).toBe(1);
+      expect(rows[0].ticketItemCount).toBe(10);
+      expect(rows[0].avgElapsedSeconds).toBeCloseTo(55, 5);
+      expect(rows[0].medianElapsedSeconds).toBeCloseTo(55, 5);
+      expect(rows[0].p90ElapsedSeconds).toBeCloseTo(91, 5);
+      expect(rows[0].p95ElapsedSeconds).toBeCloseTo(95.5, 5);
+    });
+  });
 });

@@ -661,6 +661,8 @@ function ReportsView() {
                       <th className="px-4 py-3">Broj stavki</th>
                       <th className="px-4 py-3">Prosek (stavka)</th>
                       <th className="px-4 py-3">Medijana (stavka)</th>
+                      <th className="px-4 py-3">P90 (stavka)</th>
+                      <th className="px-4 py-3">P95 (stavka)</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -676,6 +678,8 @@ function ReportsView() {
                         <td className="px-4 py-3">{row.ticketItemCount}</td>
                         <td className="px-4 py-3">{formatSeconds(row.avgElapsedSeconds)}</td>
                         <td className="px-4 py-3">{formatSeconds(row.medianElapsedSeconds)}</td>
+                        <td className="px-4 py-3">{formatSeconds(row.p90ElapsedSeconds)}</td>
+                        <td className="px-4 py-3">{formatSeconds(row.p95ElapsedSeconds)}</td>
                       </tr>
                     ))}
                   </tbody>
