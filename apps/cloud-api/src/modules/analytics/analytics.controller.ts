@@ -178,11 +178,23 @@ export class AnalyticsController {
   @RequirePermission('analytics.reports.export')
   @ApiOperation({
     summary:
-      'Izvezi izveštaj (daily | by-item | by-employee | cash-sessions | cash-trend | kds-performance | kds-sla-breach) kao CSV',
+      'Izvezi izveštaj (daily | by-item | by-employee | cash-sessions | cash-trend | kds-performance | kds-sla-breach) kao CSV ili XLSX (?format=csv|xlsx, podrazumevano csv)',
   })
-  @ApiResponse({ status: 200, description: 'CSV fajl' })
+  @ApiResponse({ status: 200, description: 'CSV ili XLSX fajl' })
   async exportCsv(@Query() query: AnalyticsExportDto, @Req() request: any, @Res() res: Response) {
     const filters = this.buildExportFilters(query, request);
+
+    if (query.format === 'xlsx') {
+      const { filename, buffer } = await this.analyticsService.toXlsx(query.report, filters);
+      res.setHeader(
+        'Content-Type',
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+      );
+      res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+      res.send(buffer);
+      return;
+    }
+
     const { filename, csv } = await this.analyticsService.toCsv(query.report, filters);
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);

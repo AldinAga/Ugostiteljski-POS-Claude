@@ -234,11 +234,22 @@ function RequiredRangeForNewReports(validationOptions?: ValidationOptions) {
   };
 }
 
+export const ANALYTICS_EXPORT_FORMATS = ['csv', 'xlsx'] as const;
+export type AnalyticsExportFormat = (typeof ANALYTICS_EXPORT_FORMATS)[number];
+
 export class AnalyticsExportDto extends AnalyticsRangeDto {
   @ApiProperty({ enum: ANALYTICS_EXPORT_REPORTS })
   @IsIn(ANALYTICS_EXPORT_REPORTS)
   @RequiredRangeForNewReports()
   report!: AnalyticsExportReport;
+
+  @ApiPropertyOptional({
+    enum: ANALYTICS_EXPORT_FORMATS,
+    description: 'Format izvoza — podrazumevano csv',
+  })
+  @IsOptional()
+  @IsIn(ANALYTICS_EXPORT_FORMATS)
+  format?: AnalyticsExportFormat;
 
   @ApiPropertyOptional({
     description: 'Samo za report=cash-sessions/cash-trend: filtrira po zaposlenom',

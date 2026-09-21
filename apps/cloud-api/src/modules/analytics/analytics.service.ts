@@ -6,9 +6,22 @@ import {
 } from '@nestjs/common';
 import * as schema from '../../database/schema';
 import { and, asc, eq, gte, inArray, lte, sql } from 'drizzle-orm';
+import ExcelJS from 'exceljs';
 import { getStationSlaThresholds } from '../kds/kds-sla.util';
 import type { AnalyticsExportReport } from './analytics.dto';
 import { lineCogsMinor, unitCostFromRecipe, type RecipeLine } from './standard-cost';
+
+/**
+ * Već-oblikovani redovi jednog izveštaja, deljeni između CSV i XLSX
+ * formatera — jedini izvor "šta znači ovaj izveštaj" ostaje ovde, oba
+ * formata samo drugačije serijalizuju iste podatke. `filenameBase` je bez
+ * ekstenzije; svaki formater dodaje svoju.
+ */
+interface ExportTable {
+  filenameBase: string;
+  header: string[];
+  rows: Array<Array<string | number>>;
+}
 
 export interface AnalyticsRangeFilters {
   locationId: string;
@@ -659,55 +672,98 @@ export class AnalyticsService {
     report: AnalyticsExportReport,
     filters: AnalyticsRangeFilters & { employeeId?: string; stationId?: string }
   ): Promise<{ filename: string; csv: string }> {
+    const table = await this.buildExportTable(report, filters);
+    return {
+      filename: `${table.filenameBase}.csv`,
+      csv: this.buildCsv(table.header, table.rows),
+    };
+  }
+
+  /**
+   * XLSX rendering of the same already-computed rows `toCsv` uses — see
+   * `buildExportTable`, the single place report shape is decided. Money
+   * columns (`*Minor` suffix) stay in raw integer minor units, matching
+   * `toCsv` exactly: this is an export of the same numbers, not a
+   * display-formatted view, so no /100 conversion happens here either.
+   * Every cell is written as its native type (number stays a number) so a
+   * user can sum a column directly in Excel without a text-to-columns step.
+   */
+  async toXlsx(
+    report: AnalyticsExportReport,
+    filters: AnalyticsRangeFilters & { employeeId?: string; stationId?: string }
+  ): Promise<{ filename: string; buffer: Buffer }> {
+    const table = await this.buildExportTable(report, filters);
+
+    const workbook = new ExcelJS.Workbook();
+    const sheet = workbook.addWorksheet('Report');
+    sheet.addRow(table.header);
+    sheet.getRow(1).font = { bold: true };
+    for (const row of table.rows) {
+      // Cells are added in their native JS type — number | string — so
+      // ExcelJS types them as numeric vs text cells accordingly, unlike the
+      // CSV path where everything is necessarily a string on the wire.
+      sheet.addRow(row);
+    }
+
+    const arrayBuffer = await workbook.xlsx.writeBuffer();
+    return {
+      filename: `${table.filenameBase}.xlsx`,
+      buffer: Buffer.from(arrayBuffer),
+    };
+  }
+
+  /**
+   * Single source of "what this report contains" for the export formats.
+   * `toCsv`/`toXlsx` both call this and only differ in how they serialize
+   * `header`/`rows` — moving or renaming a column happens here once.
+   */
+  private async buildExportTable(
+    report: AnalyticsExportReport,
+    filters: AnalyticsRangeFilters & { employeeId?: string; stationId?: string }
+  ): Promise<ExportTable> {
     if (report === 'daily') {
       const rows = await this.dailySales(filters);
       return {
-        filename: `sales-daily-${filters.locationId}.csv`,
-        csv: this.buildCsv(
-          [
-            'businessDate',
-            'orderCount',
-            'grossRevenueMinor',
-            'taxMinor',
-            'discountMinor',
-            'tipMinor',
-          ],
-          rows.map((r) => [
-            r.businessDate,
-            r.orderCount,
-            r.grossRevenueMinor,
-            r.taxMinor,
-            r.discountMinor,
-            r.tipMinor,
-          ])
-        ),
+        filenameBase: `sales-daily-${filters.locationId}`,
+        header: [
+          'businessDate',
+          'orderCount',
+          'grossRevenueMinor',
+          'taxMinor',
+          'discountMinor',
+          'tipMinor',
+        ],
+        rows: rows.map((r) => [
+          r.businessDate,
+          r.orderCount,
+          r.grossRevenueMinor,
+          r.taxMinor,
+          r.discountMinor,
+          r.tipMinor,
+        ]),
       };
     }
 
     if (report === 'by-item') {
       const rows = await this.salesByItem(filters);
       return {
-        filename: `sales-by-item-${filters.locationId}.csv`,
-        csv: this.buildCsv(
-          ['productId', 'productName', 'quantitySold', 'revenueMinor'],
-          rows.map((r) => [r.productId ?? '', r.productName, r.quantitySold, r.revenueMinor])
-        ),
+        filenameBase: `sales-by-item-${filters.locationId}`,
+        header: ['productId', 'productName', 'quantitySold', 'revenueMinor'],
+        rows: rows.map((r) => [r.productId ?? '', r.productName, r.quantitySold, r.revenueMinor]),
       };
     }
 
     if (report === 'by-employee') {
       const rows = await this.salesByEmployee(filters);
       return {
-        filename: `sales-by-employee-${filters.locationId}.csv`,
-        csv: this.buildCsv(
-          ['employeeId', 'employeeName', 'transactionCount', 'totalCapturedMinor'],
-          rows.map((r) => [
-            r.employeeId ?? '',
-            r.employeeName ?? '',
-            r.transactionCount,
-            r.totalCapturedMinor,
-          ])
-        ),
+        filenameBase: `sales-by-employee-${filters.locationId}`,
+        header: ['employeeId', 'employeeName', 'transactionCount', 'totalCapturedMinor'],
+        rows: rows.map((r) => [
+          r.employeeId ?? '',
+          r.employeeName ?? '',
+          r.transactionCount,
+          r.totalCapturedMinor,
+        ]),
       };
     }
 
@@ -719,50 +775,46 @@ export class AnalyticsService {
         employeeId: filters.employeeId,
       });
       return {
-        filename: `cash-sessions-${filters.locationId}.csv`,
-        csv: this.buildCsv(
-          [
-            'sessionId',
-            'status',
-            'openedByEmployeeId',
-            'openedByEmployeeName',
-            'latestCloseCountByEmployeeId',
-            'latestCloseCountByEmployeeName',
-            'openedAt',
-            'closedAt',
-            'openingFloatMinor',
-            'closingCountMinor',
-            'expectedCashMinor',
-            'varianceMinor',
-            'reconciliationStaleAt',
-          ],
-          rows.map((r) => [
-            r.sessionId,
-            r.status,
-            r.openedByEmployeeId ?? '',
-            r.openedByEmployeeName ?? '',
-            r.latestCloseCountByEmployeeId ?? '',
-            r.latestCloseCountByEmployeeName ?? '',
-            r.openedAt,
-            r.closedAt ?? '',
-            r.openingFloatMinor,
-            r.closingCountMinor ?? '',
-            r.expectedCashMinor ?? '',
-            r.varianceMinor ?? '',
-            r.reconciliationStaleAt ?? '',
-          ])
-        ),
+        filenameBase: `cash-sessions-${filters.locationId}`,
+        header: [
+          'sessionId',
+          'status',
+          'openedByEmployeeId',
+          'openedByEmployeeName',
+          'latestCloseCountByEmployeeId',
+          'latestCloseCountByEmployeeName',
+          'openedAt',
+          'closedAt',
+          'openingFloatMinor',
+          'closingCountMinor',
+          'expectedCashMinor',
+          'varianceMinor',
+          'reconciliationStaleAt',
+        ],
+        rows: rows.map((r) => [
+          r.sessionId,
+          r.status,
+          r.openedByEmployeeId ?? '',
+          r.openedByEmployeeName ?? '',
+          r.latestCloseCountByEmployeeId ?? '',
+          r.latestCloseCountByEmployeeName ?? '',
+          r.openedAt,
+          r.closedAt ?? '',
+          r.openingFloatMinor,
+          r.closingCountMinor ?? '',
+          r.expectedCashMinor ?? '',
+          r.varianceMinor ?? '',
+          r.reconciliationStaleAt ?? '',
+        ]),
       };
     }
 
     if (report === 'cash-trend') {
       const rows = await this.cashVarianceTrend(cashKdsFilters);
       return {
-        filename: `cash-trend-${filters.locationId}.csv`,
-        csv: this.buildCsv(
-          ['date', 'sessionCount', 'totalVarianceMinor', 'avgVarianceMinor'],
-          rows.map((r) => [r.date, r.sessionCount, r.totalVarianceMinor, r.avgVarianceMinor])
-        ),
+        filenameBase: `cash-trend-${filters.locationId}`,
+        header: ['date', 'sessionCount', 'totalVarianceMinor', 'avgVarianceMinor'],
+        rows: rows.map((r) => [r.date, r.sessionCount, r.totalVarianceMinor, r.avgVarianceMinor]),
       };
     }
 
@@ -772,46 +824,42 @@ export class AnalyticsService {
         stationId: filters.stationId,
       });
       return {
-        filename: `kds-performance-${filters.locationId}.csv`,
-        csv: this.buildCsv(
-          [
-            'stationId',
-            'stationName',
-            'ticketCount',
-            'ticketItemCount',
-            'avgElapsedSeconds',
-            'medianElapsedSeconds',
-            'p90ElapsedSeconds',
-            'p95ElapsedSeconds',
-          ],
-          rows.map((r) => [
-            r.stationId,
-            r.stationName,
-            r.ticketCount,
-            r.ticketItemCount,
-            r.avgElapsedSeconds ?? '',
-            r.medianElapsedSeconds ?? '',
-            r.p90ElapsedSeconds ?? '',
-            r.p95ElapsedSeconds ?? '',
-          ])
-        ),
+        filenameBase: `kds-performance-${filters.locationId}`,
+        header: [
+          'stationId',
+          'stationName',
+          'ticketCount',
+          'ticketItemCount',
+          'avgElapsedSeconds',
+          'medianElapsedSeconds',
+          'p90ElapsedSeconds',
+          'p95ElapsedSeconds',
+        ],
+        rows: rows.map((r) => [
+          r.stationId,
+          r.stationName,
+          r.ticketCount,
+          r.ticketItemCount,
+          r.avgElapsedSeconds ?? '',
+          r.medianElapsedSeconds ?? '',
+          r.p90ElapsedSeconds ?? '',
+          r.p95ElapsedSeconds ?? '',
+        ]),
       };
     }
 
     // report === 'kds-sla-breach' (poslednji preostali slučaj iz AnalyticsExportReport unije)
     const rows = await this.kdsSlaBreachRate({ ...cashKdsFilters, stationId: filters.stationId });
     return {
-      filename: `kds-sla-breach-${filters.locationId}.csv`,
-      csv: this.buildCsv(
-        ['stationId', 'stationName', 'breachCount', 'totalCount', 'breachRatePercent'],
-        rows.map((r) => [
-          r.stationId,
-          r.stationName,
-          r.breachCount,
-          r.totalCount,
-          r.breachRatePercent,
-        ])
-      ),
+      filenameBase: `kds-sla-breach-${filters.locationId}`,
+      header: ['stationId', 'stationName', 'breachCount', 'totalCount', 'breachRatePercent'],
+      rows: rows.map((r) => [
+        r.stationId,
+        r.stationName,
+        r.breachCount,
+        r.totalCount,
+        r.breachRatePercent,
+      ]),
     };
   }
 
