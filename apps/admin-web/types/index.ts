@@ -950,3 +950,50 @@ export interface UpdateTableDto {
   position?: { x: number; y: number };
   settings?: { shape?: TableShape } & Record<string, unknown>;
 }
+
+// GET /owner/dashboard response shapes (OwnerController/OwnerService,
+// apps/cloud-api/src/modules/owner/owner.service.ts). `owner.dashboard.view`
+// permission, tenant-scoped via request.tenantId server-side.
+export interface OwnerDashboardStats {
+  totalRevenue: number;
+  ordersToday: number;
+  activeTables: { active: number; total: number };
+  averageRating: number;
+  revenueChange: string;
+  ordersChange: string;
+  ratingChange: string;
+}
+
+export interface OwnerRestaurantListItem {
+  id: string;
+  name: string;
+  address: string;
+  status: 'active' | 'inactive' | 'suspended';
+  tablesCount: number;
+  todayRevenue: number;
+}
+
+export interface OwnerActivityItem {
+  id: string;
+  type: 'order' | 'payment' | 'alert' | 'review';
+  title: string;
+  description: string;
+  timestamp: string;
+  restaurantId?: string;
+}
+
+export interface OwnerLocationMetrics {
+  locationId: string;
+  locationName: string;
+  revenue: number;
+  orderCount: number;
+  averageTicket: number;
+  revenueChangePct: string;
+}
+
+export interface OwnerDashboard {
+  stats: OwnerDashboardStats;
+  restaurants: OwnerRestaurantListItem[];
+  recentActivity: OwnerActivityItem[];
+  byLocation: OwnerLocationMetrics[];
+}

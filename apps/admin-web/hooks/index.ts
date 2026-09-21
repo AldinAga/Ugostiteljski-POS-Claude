@@ -87,5 +87,6 @@ export {
   useUpdateLoginBackground,
   useUploadLoginBackgroundImage,
   useRemoveLoginBackgroundImage,
+  useOwnerDashboard,
 } from './useApi';
 export type { LoginBackgroundMode, LoginBackgroundConfig, UpdateLoginBackgroundInput } from './useApi';

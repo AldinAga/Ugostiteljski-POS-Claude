@@ -339,6 +339,58 @@ describe('OwnerService', () => {
       // Sortirano opadajuće po timestamp-u: payment (10:00) pre order (09:00).
       expect(dashboard.recentActivity[0].type).toBe('payment');
     });
+
+    it('getOwnerDashboard vraća byLocation razbijanje samo za lokacije POZIVAOCEVOG tenant-a', async () => {
+      // Tenant-izolacija: findByTenant je već tenant-scoped (LocationService),
+      // pa byLocation ne sme sadržati ništa van onoga što findByTenant vrati —
+      // ovaj test proverava da agregacija po lokaciji ne "curi" van tog skupa
+      // dodavanjem druge lokacije koja bi bila vidljiva samo greškom.
+      locationService.findByTenant.mockResolvedValue([
+        makeLocation({ id: 'loc-1', name: 'Kod Milana' }),
+        makeLocation({ id: 'loc-2', name: 'Kod Pere' }),
+      ]);
+      let call = 0;
+      analyticsService.dailySales.mockImplementation(({ locationId }: any) => {
+        call += 1;
+        // Prvih dva poziva su "danas" (revenueByLocationForDate za today),
+        // redosled prati locationIds iz getOwnerDashboard.
+        const isToday = call <= 2;
+        if (locationId === 'loc-1') {
+          return Promise.resolve(
+            isToday
+              ? [
+                  {
+                    businessDate: 'today',
+                    orderCount: 4,
+                    grossRevenueMinor: 40000,
+                    taxMinor: 0,
+                    discountMinor: 0,
+                    tipMinor: 0,
+                  },
+                ]
+              : []
+          );
+        }
+        return Promise.resolve([]);
+      });
+      const db = makeDb(() => []);
+      const service = new OwnerService(db, locationService, analyticsService);
+
+      const dashboard = await service.getOwnerDashboard('tenant-1');
+
+      expect(dashboard.byLocation.map((b) => b.locationId).sort()).toEqual(['loc-1', 'loc-2']);
+      const loc1 = dashboard.byLocation.find((b) => b.locationId === 'loc-1')!;
+      expect(loc1.locationName).toBe('Kod Milana');
+      expect(loc1.revenue).toBe(400);
+      expect(loc1.orderCount).toBe(4);
+      expect(loc1.averageTicket).toBe(100);
+      const loc2 = dashboard.byLocation.find((b) => b.locationId === 'loc-2')!;
+      expect(loc2.revenue).toBe(0);
+      expect(loc2.orderCount).toBe(0);
+      // Nikakva treća lokacija (npr. iz drugog tenant-a) se ne pojavljuje —
+      // byLocation je striktno ograničen na ono što findByTenant('tenant-1') vrati.
+      expect(dashboard.byLocation).toHaveLength(2);
+    });
   });
 
   describe('getRevenueSeries', () => {
