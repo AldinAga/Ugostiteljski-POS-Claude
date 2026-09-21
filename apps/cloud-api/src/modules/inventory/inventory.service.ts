@@ -559,6 +559,26 @@ export class InventoryService {
         target: [schema.inventoryLevels.warehouseId, schema.inventoryLevels.inventoryProductId],
         set: {
           quantityOnHand: sql`${schema.inventoryLevels.quantityOnHand} + ${params.delta}`,
+          // Phase 4 §51 weighted average — was previously never touched here (only
+          // set on the row's first INSERT), so it went stale after the very next
+          // receipt. Recompute only for an INCOMING movement that actually carries a
+          // cost (delta > 0 and costMinor given) — an outgoing movement (sale,
+          // adjustment_out, wastage, transfer_out) never changes what the remaining
+          // stock cost to acquire, so its `costMinor` argument (whatever the caller
+          // passed for the movement row) must not leak into this average.
+          // `old_qty <= 0` uses the new incoming cost outright (spec §51) instead of
+          // averaging against a meaningless negative/zero basis.
+          averageCostMinor:
+            params.delta > 0 && params.costMinor !== undefined
+              ? sql`CASE
+                  WHEN ${schema.inventoryLevels.quantityOnHand} <= 0 THEN ${Math.round(params.costMinor)}::integer
+                  ELSE ROUND(
+                    (${schema.inventoryLevels.quantityOnHand} * ${schema.inventoryLevels.averageCostMinor}::numeric
+                      + ${params.delta}::numeric * ${Math.round(params.costMinor)}::numeric)
+                    / (${schema.inventoryLevels.quantityOnHand} + ${params.delta}::numeric)
+                  )::integer
+                END`
+              : schema.inventoryLevels.averageCostMinor,
           lastMovementAt: new Date(),
           updatedAt: new Date(),
         },
