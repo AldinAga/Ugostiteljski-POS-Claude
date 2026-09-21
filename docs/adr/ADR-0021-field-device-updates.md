@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed
+Accepted (2026-09-21) — implementation in progress: Site Gateway `UpdateManager` core mechanics and the central `update_channel`/staged-rollout data model exist; end-to-end wiring (periodic scheduling, real precondition gate, release-manifest feed) is tracked as follow-up work per this document's own scoping notes.
 
 ## Date
 

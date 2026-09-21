@@ -19,7 +19,7 @@ describe('CentralDeviceService', () => {
   };
 
   beforeEach(() => {
-    db = { select: jest.fn() };
+    db = { select: jest.fn(), update: jest.fn() };
     service = new CentralDeviceService(db);
   });
 
@@ -117,6 +117,47 @@ describe('CentralDeviceService', () => {
 
       const result = await service.list({});
       expect(result.data[0].type).toBe('OTHER');
+    });
+  });
+
+  describe('getUpdateChannel', () => {
+    it('returns the device channel plus the latest known version for that channel', async () => {
+      db.select
+        .mockReturnValueOnce(chain([{ id: 'dev-1', updateChannel: 'pilot' }]))
+        .mockReturnValueOnce(chain([{ latestVersion: '1.7.0' }]));
+
+      const result = await service.getUpdateChannel('dev-1');
+      expect(result).toEqual({ channel: 'pilot', latestVersionForChannel: '1.7.0' });
+    });
+
+    it('returns null latestVersionForChannel when no reference row exists yet for that channel', async () => {
+      db.select
+        .mockReturnValueOnce(chain([{ id: 'dev-1', updateChannel: 'internal' }]))
+        .mockReturnValueOnce(chain([]));
+
+      const result = await service.getUpdateChannel('dev-1');
+      expect(result).toEqual({ channel: 'internal', latestVersionForChannel: null });
+    });
+
+    it('throws NotFoundException for an unknown device id', async () => {
+      db.select.mockReturnValueOnce(chain([]));
+      await expect(service.getUpdateChannel('missing')).rejects.toThrow('Device not found');
+    });
+  });
+
+  describe('setUpdateChannel', () => {
+    it('updates the device channel and returns the new value', async () => {
+      db.update = jest.fn().mockReturnValueOnce(chain([{ id: 'dev-1', updateChannel: 'stable' }]));
+
+      const result = await service.setUpdateChannel('dev-1', 'stable');
+      expect(result).toEqual({ id: 'dev-1', channel: 'stable' });
+    });
+
+    it('throws NotFoundException for an unknown device id', async () => {
+      db.update = jest.fn().mockReturnValueOnce(chain([]));
+      await expect(service.setUpdateChannel('missing', 'stable')).rejects.toThrow(
+        'Device not found'
+      );
     });
   });
 });

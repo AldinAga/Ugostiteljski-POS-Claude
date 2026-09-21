@@ -270,6 +270,15 @@ export class RenewCentralSubscriptionDto {
   periodEnd!: string;
 }
 
+/** ADR-0021 — a device's assigned release/rollout channel. */
+const DEVICE_UPDATE_CHANNEL_VALUES = ['internal', 'pilot', 'stable'] as const;
+
+export class SetDeviceUpdateChannelDto {
+  @ApiProperty({ enum: DEVICE_UPDATE_CHANNEL_VALUES })
+  @IsIn(DEVICE_UPDATE_CHANNEL_VALUES as unknown as string[])
+  channel!: (typeof DEVICE_UPDATE_CHANNEL_VALUES)[number];
+}
+
 export class SetTenantModuleOverrideDto {
   @ApiProperty({
     description: 'Force the module on (within plan entitlement) or off for this tenant',

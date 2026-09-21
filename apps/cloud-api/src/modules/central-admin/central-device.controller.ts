@@ -1,10 +1,10 @@
-import { Controller, Get, Query, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, Patch, Query, UseGuards } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import { SkipAuth } from '../../common/guards/jwt-auth.decorator';
 import { SkipTenancy } from '../../common/guards/tenancy.decorator';
 import { CentralAuthGuard } from '../central-auth/central-auth.guard';
 import { CentralDeviceService } from './central-device.service';
-import { ListCentralDevicesDto } from './central-admin.dto';
+import { ListCentralDevicesDto, SetDeviceUpdateChannelDto } from './central-admin.dto';
 
 /**
  * `/central/devices?tenantId=&q=&type=` — central-admin only, cross-tenant paginated
@@ -30,5 +30,17 @@ export class CentralDeviceController {
       page: query.page,
       pageSize: query.pageSize,
     });
+  }
+
+  /** ADR-0021 — what channel this device is on, and the latest known version for it. */
+  @Get(':id/update-channel')
+  async getUpdateChannel(@Param('id') id: string) {
+    return this.deviceService.getUpdateChannel(id);
+  }
+
+  /** ADR-0021 — move a device between rollout cohorts (internal/pilot/stable). */
+  @Patch(':id/channel')
+  async setUpdateChannel(@Param('id') id: string, @Body() body: SetDeviceUpdateChannelDto) {
+    return this.deviceService.setUpdateChannel(id, body.channel);
   }
 }

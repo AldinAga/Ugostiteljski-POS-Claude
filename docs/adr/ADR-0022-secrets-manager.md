@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed
+Accepted (2026-09-21) — implementation in progress: `SecretsProvider` abstraction (env/SSM) built and wired into `cloud-api`'s bootstrap; `cloud-worker`/`site-gateway` wiring and logger-redaction integration are tracked as follow-up work per this document's own scoping notes.
 
 ## Date
 

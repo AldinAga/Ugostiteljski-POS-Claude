@@ -2367,6 +2367,15 @@ export const deviceTypeEnum = pgEnum('device_type', [
   'owner_mobile',
 ]);
 export const deviceStatusEnum = pgEnum('device_status', ['active', 'revoked']);
+// ADR-0021 §"staged rollout is a central-admin-web concern" — which release
+// channel this device's Gateway/POS/KDS build pulls from. Default 'stable' so
+// every existing/newly-registered device is conservative until a central
+// admin deliberately moves it into 'pilot'/'internal' for early rollout.
+export const deviceUpdateChannelEnum = pgEnum('device_update_channel', [
+  'internal',
+  'pilot',
+  'stable',
+]);
 
 export const devices = pgTable(
   'devices',
@@ -2385,6 +2394,7 @@ export const devices = pgTable(
     // not a password hash — see docs/superpowers/specs/2026-08-17-device-registry-design.md §3).
     credentialHash: varchar('credential_hash', { length: 128 }).notNull(),
     status: deviceStatusEnum('status').notNull().default('active'),
+    updateChannel: deviceUpdateChannelEnum('update_channel').notNull().default('stable'),
     lastSeenAt: timestamp('last_seen_at', { withTimezone: true }),
     registeredAt: timestamp('registered_at', { withTimezone: true }).notNull().defaultNow(),
     revokedAt: timestamp('revoked_at', { withTimezone: true }),
@@ -2425,6 +2435,20 @@ export const devicePairingCodes = pgTable(
     expiresIdx: index('device_pairing_codes_expires_idx').on(table.expiresAt),
   })
 );
+
+// ADR-0021 — platform-wide (NOT per-tenant) reference of "what's the latest
+// site-gateway version for this channel". A stand-in for a real release
+// manifest feed (ADR-0021's UpdateManager fetches a per-device manifest URL
+// from object storage, not this table directly) — this is only what backs
+// GET /central/devices/:id/update-channel's `latestVersionForChannel` until
+// that manifest feed exists. `channel` is both PK and FK-shaped (references
+// the same 3 enum values as devices.update_channel) by construction, not by
+// a DB constraint, since Postgres enums don't support cross-table FK syntax.
+export const deviceUpdateChannelVersions = pgTable('device_update_channel_versions', {
+  channel: deviceUpdateChannelEnum('channel').primaryKey(),
+  latestVersion: varchar('latest_version', { length: 50 }).notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
 
 export const deviceRelations = relations(devices, ({ one, many }) => ({
   tenant: one(tenants, { fields: [devices.tenantId], references: [tenants.id] }),
@@ -3207,6 +3231,8 @@ export const schema = {
   devicePairingCodes,
   deviceTypeEnum,
   deviceStatusEnum,
+  deviceUpdateChannelEnum,
+  deviceUpdateChannelVersions,
   deviceRelations,
   devicePairingCodeRelations,
   tenantModuleSettings,

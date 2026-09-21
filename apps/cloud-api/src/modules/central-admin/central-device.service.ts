@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, NotFoundException } from '@nestjs/common';
 import * as schema from '../../database/schema';
 import { and, count, desc, eq, ilike, inArray, or } from 'drizzle-orm';
 
@@ -191,5 +191,48 @@ export class CentralDeviceService {
       lastSeenAt instanceof Date ? lastSeenAt.getTime() : new Date(lastSeenAt).getTime();
     if (Number.isNaN(seenAt)) return 'OFFLINE';
     return Date.now() - seenAt <= DEVICE_ONLINE_THRESHOLD_MS ? 'ONLINE' : 'OFFLINE';
+  }
+
+  /**
+   * `GET /central/devices/:id/update-channel` (ADR-0021). `latestVersionForChannel`
+   * reads `device_update_channel_versions`, a stand-in reference table until a real
+   * release-manifest feed exists (ADR-0021's Migration/Reversal notes) — this method
+   * is the one place that stand-in should be swapped out later, callers never see
+   * the difference. Scoped by device id ONLY, not tenant, matching this whole
+   * controller's central-admin cross-tenant authority (see DeviceListParams's doc
+   * comment above on why tenantId is a filter here, not an authorization boundary).
+   */
+  async getUpdateChannel(deviceId: string) {
+    const [device] = await this.db
+      .select({
+        id: schema.devices.id,
+        updateChannel: schema.devices.updateChannel,
+      })
+      .from(schema.devices)
+      .where(eq(schema.devices.id, deviceId))
+      .limit(1);
+    if (!device) throw new NotFoundException('Device not found');
+
+    const [versionRow] = await this.db
+      .select({ latestVersion: schema.deviceUpdateChannelVersions.latestVersion })
+      .from(schema.deviceUpdateChannelVersions)
+      .where(eq(schema.deviceUpdateChannelVersions.channel, device.updateChannel))
+      .limit(1);
+
+    return {
+      channel: device.updateChannel,
+      latestVersionForChannel: versionRow?.latestVersion ?? null,
+    };
+  }
+
+  /** `PATCH /central/devices/:id/channel` — central-admin moves a device between rollout cohorts. */
+  async setUpdateChannel(deviceId: string, channel: 'internal' | 'pilot' | 'stable') {
+    const [device] = await this.db
+      .update(schema.devices)
+      .set({ updateChannel: channel, updatedAt: new Date() })
+      .where(eq(schema.devices.id, deviceId))
+      .returning();
+    if (!device) throw new NotFoundException('Device not found');
+    return { id: device.id, channel: device.updateChannel };
   }
 }
