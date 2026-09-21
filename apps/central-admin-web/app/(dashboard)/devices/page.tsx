@@ -1,7 +1,7 @@
 'use client';
 
 import { HelpCircle, Monitor, Smartphone, type LucideIcon } from 'lucide-react';
-import { useDevices } from '@/hooks/useApi';
+import { useDevices, useSetDeviceUpdateChannel } from '@/hooks/useApi';
 import { useState } from 'react';
 import { Pagination } from '@/components/Pagination';
 import { DataErrorState, DataLoadingState } from '@/components/DataState';
@@ -9,6 +9,37 @@ import { LIST_PAGE_SIZE } from '@/lib/pagination';
 import { formatRelative } from '@/lib/format';
 import { fleetStatusClass } from '@/lib/status-styles';
 import { cn } from '@/lib/utils';
+import type { DeviceUpdateChannel } from '@/types';
+
+const CHANNEL_LABELS: Record<DeviceUpdateChannel, string> = {
+  internal: 'Internal',
+  pilot: 'Pilot',
+  stable: 'Stable',
+};
+
+/** ADR-0021 — per-row rollout-cohort dropdown. Own component so its pending/error
+ *  state (from the mutation) doesn't re-render the whole devices table on every keystroke
+ *  elsewhere on the page. */
+function ChannelSelect({ deviceId, channel }: { deviceId: string; channel?: DeviceUpdateChannel }) {
+  const setChannel = useSetDeviceUpdateChannel();
+  return (
+    <select
+      value={channel ?? 'stable'}
+      disabled={setChannel.isPending}
+      onChange={(e) =>
+        setChannel.mutate({ id: deviceId, channel: e.target.value as DeviceUpdateChannel })
+      }
+      className="px-2 py-1 bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-600 rounded-md text-xs focus:outline-none focus:ring-2 focus:ring-primary-500 disabled:opacity-50"
+      aria-label="Update channel"
+    >
+      {(Object.keys(CHANNEL_LABELS) as DeviceUpdateChannel[]).map((c) => (
+        <option key={c} value={c}>
+          {CHANNEL_LABELS[c]}
+        </option>
+      ))}
+    </select>
+  );
+}
 
 function StatusBadge({ status, classes }: { status: string; classes?: string }) {
   return (
@@ -103,6 +134,7 @@ export default function DevicesPage() {
                   <th className="p-4 font-medium">Ent. Rev.</th>
                   <th className="p-4 font-medium">Status</th>
                   <th className="p-4 font-medium">Zadnji heartbeat</th>
+                  <th className="p-4 font-medium">Update kanal</th>
                   <th className="p-4 font-medium">Akcije</th>
                 </tr>
               </thead>
@@ -137,6 +169,9 @@ export default function DevicesPage() {
                       {d.lastHeartbeatAt ? formatRelative(d.lastHeartbeatAt) : 'nikada'}
                     </td>
                     <td className="p-4">
+                      <ChannelSelect deviceId={d.id} channel={d.updateChannel} />
+                    </td>
+                    <td className="p-4">
                       <div className="flex items-center gap-2">
                         {d.status !== 'REVOKED' && (
                           <button className="text-sm text-red-600 hover:underline">Revoke</button>
@@ -151,7 +186,7 @@ export default function DevicesPage() {
                 {filtered.length === 0 && (
                   <tr>
                     <td
-                      colSpan={8}
+                      colSpan={9}
                       className="px-4 py-12 text-center text-gray-500 dark:text-gray-400"
                     >
                       Nema pronađenih uređaja

@@ -171,6 +171,9 @@ export class CentralDeviceService {
       // so a stale-or-never-seen timestamp genuinely means the device hasn't reported in.
       status: device.status === 'revoked' ? 'REVOKED' : this.deriveOnlineStatus(device.lastSeenAt),
       appVersion: device.appVersion ?? null,
+      // ADR-0021 — surfaced on the list row so central-admin-web can offer the
+      // channel dropdown inline without an extra per-row GET.
+      updateChannel: device.updateChannel,
       protocolVersion: null, // no backing column
       entitlementRevision: null, // no per-device entitlement-ack tracking
       // `devices.last_seen_at` is refreshed on every accepted heartbeat (see

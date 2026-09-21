@@ -150,7 +150,12 @@ export interface Device {
   connectedKds?: number | null;
   createdAt: string;
   revokedAt?: string | null;
+  /** ADR-0021 — which release channel this device pulls Site Gateway/POS/KDS updates from. */
+  updateChannel?: DeviceUpdateChannel;
 }
+
+/** ADR-0021 staged rollout cohorts. */
+export type DeviceUpdateChannel = 'internal' | 'pilot' | 'stable';
 
 export interface HealthSummary {
   activeTenants: number;

@@ -187,6 +187,16 @@ export function useDevices(tenantId?: string, params: PaginationParams = {}) {
   });
 }
 
+/** ADR-0021 — move a device between rollout cohorts. */
+export function useSetDeviceUpdateChannel() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, channel }: { id: string; channel: import('@/types').DeviceUpdateChannel }) =>
+      centralApiClient.patch<Device>(`/devices/${id}/channel`, { channel }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['devices'] }),
+  });
+}
+
 export function useNotifications() {
   return useQuery<PaginatedResponse<NotificationItem>>({
     queryKey: ['notifications', 'list'],
