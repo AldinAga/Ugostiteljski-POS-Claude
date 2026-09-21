@@ -105,6 +105,28 @@ export class SubscriptionService {
     return subscription;
   }
 
+  /**
+   * Extends/renews a subscription to a new `currentPeriodEnd` — the central-admin
+   * "Produži" action. Also clears `cancelAtPeriodEnd` and forces `status` back to
+   * `active`: renewing a subscription that was mid-cancellation or already expired
+   * is exactly how an operator overrides both of those states, so leaving either
+   * one in place after a manual renewal would silently undo the renewal at the
+   * next expiry/cancellation check.
+   */
+  async renewPeriod(id: string, periodEnd: Date) {
+    const [subscription] = await this.db
+      .update(schema.subscriptions)
+      .set({
+        currentPeriodEnd: periodEnd,
+        cancelAtPeriodEnd: false,
+        status: 'active' as any,
+        updatedAt: new Date(),
+      })
+      .where(eq(schema.subscriptions.id, id))
+      .returning();
+    return subscription;
+  }
+
   async setStatus(id: string, status: string) {
     // Prior status is read only so the producer below fires on an actual
     // status CROSSING into/out of `suspended`, never on a re-save of the same

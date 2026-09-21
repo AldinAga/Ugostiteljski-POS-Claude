@@ -124,6 +124,14 @@ export class CentralSubscriptionService {
     return this.toView(subscription);
   }
 
+  /** "Produži" — extends the current period and re-issues a snapshot, since renewal can flip status back to active. */
+  async renew(id: string, periodEnd: Date) {
+    await this.findOrThrow(id);
+    const subscription = await this.subscriptionService.renewPeriod(id, periodEnd);
+    await this.issueSnapshotFor(subscription);
+    return this.toView(subscription);
+  }
+
   /**
    * Not exposed on its own route by the frontend today, but used by
    * CentralTenantController's status-update path (`subscriptionStatus` has no

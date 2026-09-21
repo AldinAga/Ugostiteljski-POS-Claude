@@ -7,6 +7,7 @@ import { CentralSubscriptionService } from './central-subscription.service';
 import {
   CreateCentralSubscriptionDto,
   ListCentralSubscriptionsDto,
+  RenewCentralSubscriptionDto,
   UpdateCentralSubscriptionPlanDto,
 } from './central-admin.dto';
 
@@ -48,5 +49,20 @@ export class CentralSubscriptionController {
   @Post(':id/cancel')
   async cancel(@Param('id') id: string) {
     return this.subscriptionService.cancel(id);
+  }
+
+  @Post(':id/renew')
+  async renew(@Param('id') id: string, @Body() data: RenewCentralSubscriptionDto) {
+    return this.subscriptionService.renew(id, new Date(data.periodEnd));
+  }
+
+  @Post(':id/suspend')
+  async suspend(@Param('id') id: string) {
+    return this.subscriptionService.setStatus(id, 'suspended');
+  }
+
+  @Post(':id/reactivate')
+  async reactivate(@Param('id') id: string) {
+    return this.subscriptionService.setStatus(id, 'active');
   }
 }

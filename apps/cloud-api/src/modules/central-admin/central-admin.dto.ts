@@ -264,6 +264,12 @@ export class UpdateCentralSubscriptionPlanDto {
   planId!: string;
 }
 
+export class RenewCentralSubscriptionDto {
+  @ApiProperty({ description: 'New currentPeriodEnd, ISO 8601' })
+  @IsISO8601({ strict: true })
+  periodEnd!: string;
+}
+
 export class SetTenantModuleOverrideDto {
   @ApiProperty({
     description: 'Force the module on (within plan entitlement) or off for this tenant',

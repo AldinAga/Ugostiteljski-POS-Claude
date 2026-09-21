@@ -101,6 +101,55 @@ export function useSubscriptions(params: PaginationParams = {}) {
   });
 }
 
+/**
+ * Subscription management mutations (Pretplate table row actions) — plan change,
+ * suspend/reactivate, renew, cancel-at-period-end. All hit `/central/subscriptions/:id/*`,
+ * which re-issue a signed entitlement snapshot server-side, so invalidating the
+ * subscriptions list is enough for the UI to reflect the new state.
+ */
+export function useChangeSubscriptionPlan() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, planId }: { id: string; planId: string }) =>
+      centralApiClient.patch<Subscription>(`/subscriptions/${id}/plan`, { planId }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['subscriptions'] }),
+  });
+}
+
+export function useSuspendSubscription() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => centralApiClient.post<Subscription>(`/subscriptions/${id}/suspend`, {}),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['subscriptions'] }),
+  });
+}
+
+export function useReactivateSubscription() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) =>
+      centralApiClient.post<Subscription>(`/subscriptions/${id}/reactivate`, {}),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['subscriptions'] }),
+  });
+}
+
+export function useRenewSubscription() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, periodEnd }: { id: string; periodEnd: string }) =>
+      centralApiClient.post<Subscription>(`/subscriptions/${id}/renew`, { periodEnd }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['subscriptions'] }),
+  });
+}
+
+export function useCancelSubscription() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => centralApiClient.post<Subscription>(`/subscriptions/${id}/cancel`, {}),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['subscriptions'] }),
+  });
+}
+
 export function useModules() {
   return useQuery<PaginatedResponse<ModuleCatalogItem>>({
     queryKey: ['modules', 'list'],
