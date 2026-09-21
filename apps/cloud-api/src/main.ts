@@ -15,9 +15,21 @@ import { ConfigService } from '@nestjs/config';
 import { createNestLogger } from './common/logging';
 import { crashIngestBodyLimit } from './common/middleware/crash-ingest-body-limit.middleware';
 import { join } from 'path';
+import { resolveRequiredSecrets } from './bootstrap/resolve-secrets';
 
 async function bootstrap() {
   const logger = new Logger('Bootstrap');
+
+  // ─── ADR-0022: resolve runtime secrets BEFORE the Nest app is constructed ──
+  // ConfigModule.forRoot's `validate` (app.module.ts) runs during
+  // NestFactory.create() and reads straight from process.env, so the values
+  // fetched here must be merged into process.env strictly before that call —
+  // this is the SAME reason the OTel `./tracing` import above must be first
+  // (a downstream consumer reads process.env before this function's own body
+  // would otherwise get a chance to populate it). The existing Zod-backed
+  // config.schema.ts stays the single source of truth for shape; this step
+  // only decides WHERE the values come from before that validation runs.
+  await resolveRequiredSecrets(logger);
 
   // rawBody: true attaches req.rawBody (Buffer) on every request alongside
   // the normal parsed req.body — needed by SubscriptionWebhookSignatureService

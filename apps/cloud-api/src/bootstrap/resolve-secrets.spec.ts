@@ -1,0 +1,93 @@
+import { resolveRequiredSecrets } from './resolve-secrets';
+
+const getMany = jest.fn();
+
+jest.mock('@pos/config', () => ({
+  createSecretsProvider: jest.fn(() => ({ getMany })),
+}));
+
+const logger = { log: jest.fn(), error: jest.fn() };
+
+describe('resolveRequiredSecrets', () => {
+  const originalEnv = { ...process.env };
+
+  beforeEach(() => {
+    getMany.mockReset();
+    logger.log.mockReset();
+    logger.error.mockReset();
+    // Reset to a clean slate so keys set by one test don't leak into another.
+    for (const key of Object.keys(process.env)) {
+      if (!(key in originalEnv)) delete process.env[key];
+    }
+    Object.assign(process.env, originalEnv);
+    delete process.env.DATABASE_URL;
+    delete process.env.JWT_SECRET;
+    delete process.env.CSRF_SECRET;
+    delete process.env.GUEST_QR_SECRET;
+    delete process.env.ENTITLEMENT_PRIVATE_KEY;
+    delete process.env.SUBSCRIPTION_WEBHOOK_SECRET;
+    delete process.env.APP_ENV;
+    delete process.env.SECRETS_PROVIDER;
+  });
+
+  afterAll(() => {
+    process.env = originalEnv;
+  });
+
+  it('merges resolved secrets into process.env', async () => {
+    getMany.mockResolvedValue({
+      DATABASE_URL: 'postgres://resolved',
+      JWT_SECRET: 'resolved-jwt',
+    });
+
+    await resolveRequiredSecrets(logger as any);
+
+    expect(process.env.DATABASE_URL).toBe('postgres://resolved');
+    expect(process.env.JWT_SECRET).toBe('resolved-jwt');
+  });
+
+  it('does not override an env var already set (operator override wins)', async () => {
+    process.env.DATABASE_URL = 'postgres://already-set';
+    getMany.mockResolvedValue({ DATABASE_URL: 'postgres://from-provider' });
+
+    await resolveRequiredSecrets(logger as any);
+
+    expect(process.env.DATABASE_URL).toBe('postgres://already-set');
+  });
+
+  it('throws and refuses to proceed when DATABASE_URL is missing (always required)', async () => {
+    getMany.mockResolvedValue({});
+
+    await expect(resolveRequiredSecrets(logger as any)).rejects.toThrow(/DATABASE_URL/);
+    expect(logger.error).toHaveBeenCalled();
+  });
+
+  it('does not require JWT_SECRET/CSRF_SECRET in non-production when DATABASE_URL is present', async () => {
+    getMany.mockResolvedValue({ DATABASE_URL: 'postgres://dev' });
+
+    await expect(resolveRequiredSecrets(logger as any)).resolves.toBeUndefined();
+  });
+
+  it('requires JWT_SECRET/CSRF_SECRET/GUEST_QR_SECRET/ENTITLEMENT_PRIVATE_KEY in production', async () => {
+    process.env.APP_ENV = 'production';
+    getMany.mockResolvedValue({ DATABASE_URL: 'postgres://prod' });
+
+    await expect(resolveRequiredSecrets(logger as any)).rejects.toThrow(
+      /JWT_SECRET.*CSRF_SECRET.*GUEST_QR_SECRET.*ENTITLEMENT_PRIVATE_KEY|ENTITLEMENT_PRIVATE_KEY/
+    );
+  });
+
+  it('succeeds in production when all required secrets resolve', async () => {
+    process.env.APP_ENV = 'production';
+    getMany.mockResolvedValue({
+      DATABASE_URL: 'postgres://prod',
+      JWT_SECRET: 'prod-jwt',
+      CSRF_SECRET: 'prod-csrf',
+      GUEST_QR_SECRET: 'prod-guest-qr',
+      ENTITLEMENT_PRIVATE_KEY: 'prod-entitlement-key',
+    });
+
+    await expect(resolveRequiredSecrets(logger as any)).resolves.toBeUndefined();
+    expect(logger.log).toHaveBeenCalled();
+  });
+});
