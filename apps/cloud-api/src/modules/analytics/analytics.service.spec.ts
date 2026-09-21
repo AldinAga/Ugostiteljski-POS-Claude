@@ -459,6 +459,106 @@ describe('AnalyticsService', () => {
       }
     );
   });
+
+  describe('toXlsx', () => {
+    it('generiše XLSX radnu svesku sa zaglavljem, tačnim brojem redova i numerički tipiziranim ćelijama', async () => {
+      const db = makeDb((table: any) =>
+        table === schema.orders
+          ? [
+              {
+                businessDate: '2026-08-10',
+                orderCount: 1,
+                taxMinor: 10,
+                discountMinor: 0,
+                tipMinor: 0,
+              },
+              {
+                businessDate: '2026-08-11',
+                orderCount: 2,
+                taxMinor: 20,
+                discountMinor: 5,
+                tipMinor: 3,
+              },
+            ]
+          : table === schema.payments
+            ? [
+                { businessDate: '2026-08-10', grossRevenueMinor: 100 },
+                { businessDate: '2026-08-11', grossRevenueMinor: 200 },
+              ]
+            : []
+      );
+      const service = new AnalyticsService(db);
+
+      const { filename, buffer } = await service.toXlsx('daily', {
+        locationId: 'loc-1',
+        tenantId: 't1',
+      });
+
+      expect(filename).toBe('sales-daily-loc-1.xlsx');
+      expect(Buffer.isBuffer(buffer)).toBe(true);
+
+      // Round-trip: re-parse with the same library (ExcelJS) to prove the
+      // buffer is a real, readable workbook and not just bytes shaped like one.
+      const ExcelJS = await import('exceljs');
+      const workbook = new ExcelJS.Workbook();
+      // exceljs's bundled Buffer type predates Node's current lib.dom-derived
+      // Buffer<ArrayBufferLike> generic; the value is a real Buffer at runtime.
+      await workbook.xlsx.load(buffer as any);
+      const sheet = workbook.worksheets[0];
+
+      expect(sheet.name).toBe('Report');
+      // Header row + 2 data rows.
+      expect(sheet.rowCount).toBe(3);
+
+      const headerRow = sheet.getRow(1).values as any[];
+      // ExcelJS row.values is 1-indexed (index 0 is unused/undefined).
+      expect(headerRow.slice(1)).toEqual([
+        'businessDate',
+        'orderCount',
+        'grossRevenueMinor',
+        'taxMinor',
+        'discountMinor',
+        'tipMinor',
+      ]);
+
+      const dataRow1 = sheet.getRow(2);
+      expect(dataRow1.getCell(1).value).toBe('2026-08-10');
+      expect(dataRow1.getCell(2).value).toBe(1);
+      expect(dataRow1.getCell(3).value).toBe(100);
+      // Money/number columns must be numeric-typed, not strings, so Excel
+      // can sum them directly.
+      expect(typeof dataRow1.getCell(3).value).toBe('number');
+      expect(typeof dataRow1.getCell(2).value).toBe('number');
+
+      const dataRow2 = sheet.getRow(3);
+      expect(dataRow2.getCell(1).value).toBe('2026-08-11');
+      expect(dataRow2.getCell(3).value).toBe(200);
+    });
+
+    it('koristi iste (već izračunate) redove kao toCsv — isti izvor podataka, drugačija serijalizacija', async () => {
+      const db = makeDb((table: any) =>
+        table === schema.orderItems
+          ? [{ productId: 'p1', productName: 'Pizza', quantitySold: 2, revenueMinor: 1000 }]
+          : []
+      );
+      const service = new AnalyticsService(db);
+
+      const { buffer } = await service.toXlsx('by-item', { locationId: 'loc-1', tenantId: 't1' });
+
+      const ExcelJS = await import('exceljs');
+      const workbook = new ExcelJS.Workbook();
+      await workbook.xlsx.load(buffer as any);
+      const sheet = workbook.worksheets[0];
+
+      expect(sheet.rowCount).toBe(2);
+      const row = sheet.getRow(2);
+      expect(row.getCell(1).value).toBe('p1');
+      expect(row.getCell(2).value).toBe('Pizza');
+      expect(row.getCell(3).value).toBe(2);
+      expect(row.getCell(4).value).toBe(1000);
+      expect(typeof row.getCell(4).value).toBe('number');
+    });
+  });
 });
 
 describe('AnalyticsService — cash/KDS analitika', () => {
