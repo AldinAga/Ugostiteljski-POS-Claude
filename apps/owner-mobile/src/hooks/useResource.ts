@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { AppState, type AppStateStatus } from 'react-native';
 import { readSnapshot } from '../utils/snapshotCache';
 import { CommitGate, runResource } from '../utils/resourceRun';
 
@@ -43,6 +44,16 @@ export interface UseResourceOptions<T> {
   errorMessage: string;
   /** When false the loader is not run (e.g. no location picked yet). */
   enabled?: boolean;
+  /**
+   * Phase 6 §5 polling fallback — re-fetch on this interval while the app is
+   * foregrounded, silently (see runResource's 'background' mode doc comment).
+   * Undefined/0 = no auto-refresh, the pre-existing pull-to-refresh-only
+   * behaviour. Paused while the app is backgrounded (no point burning battery
+   * refreshing a screen nobody can see) and fires one immediate background
+   * refresh the moment the app returns to foreground, since "was away 20
+   * minutes" is exactly the case DataFreshnessBar's staleness label exists for.
+   */
+  refreshIntervalMs?: number;
 }
 
 export function useResource<T>({
@@ -50,6 +61,7 @@ export function useResource<T>({
   load,
   errorMessage,
   enabled = true,
+  refreshIntervalMs,
 }: UseResourceOptions<T>): UseResourceResult<T> {
   const cached = enabled ? readSnapshot<T>(key) : null;
 
@@ -86,7 +98,7 @@ export function useResource<T>({
   }, []);
 
   const run = useCallback(
-    async (mode: 'initial' | 'refresh') => {
+    async (mode: 'initial' | 'refresh' | 'background') => {
       if (!enabled) return;
       await runResource<T>({
         key,
@@ -117,6 +129,47 @@ export function useResource<T>({
     }
     void run('initial');
   }, [enabled, key, run]);
+
+  // Phase 6 §5 polling fallback. Ticks only while AppState is 'active' — a
+  // plain setInterval would keep firing (and burning battery/data) while the
+  // app is backgrounded, since RN timers are not automatically suspended.
+  // On the transition BACK to 'active' it fires one immediate background
+  // refresh rather than waiting up to a full interval, so returning to the
+  // app after being away shows fresh data (or an honest "Podaci kasne") right
+  // away instead of a silently stale one.
+  useEffect(() => {
+    if (!enabled || !refreshIntervalMs) return;
+
+    let intervalId: ReturnType<typeof setInterval> | null = null;
+    const startTicking = () => {
+      if (intervalId !== null) return;
+      intervalId = setInterval(() => void run('background'), refreshIntervalMs);
+    };
+    const stopTicking = () => {
+      if (intervalId === null) return;
+      clearInterval(intervalId);
+      intervalId = null;
+    };
+
+    if (AppState.currentState === 'active') startTicking();
+
+    const subscription = AppState.addEventListener(
+      'change',
+      (nextState: AppStateStatus) => {
+        if (nextState === 'active') {
+          void run('background');
+          startTicking();
+        } else {
+          stopTicking();
+        }
+      }
+    );
+
+    return () => {
+      stopTicking();
+      subscription.remove();
+    };
+  }, [enabled, refreshIntervalMs, run]);
 
   const reload = useCallback(async () => {
     setLoading(true);

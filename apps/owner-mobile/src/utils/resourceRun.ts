@@ -80,7 +80,15 @@ export interface RunResourceOptions<T> {
    * on. Read at call time; these are per-screen constants, not per-render.
    */
   errorMessage: string;
-  mode: 'initial' | 'refresh';
+  /**
+   * 'background' is a periodic auto-refresh tick (Phase 6 §5's "polling
+   * fallback"): it must update data/lastUpdatedAt/offline exactly like
+   * 'refresh' so the freshness bar stays honest, but must NOT toggle
+   * `setRefreshing` — that drives RefreshControl's native spinner, and
+   * flashing it every poll interval (e.g. every 30s) reads as broken, not
+   * "live". Only an explicit pull-to-refresh should show that spinner.
+   */
+  mode: 'initial' | 'refresh' | 'background';
   gate: CommitGate;
   sink: ResourceSink<T>;
   /** Injectable clock for tests. */

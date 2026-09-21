@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback } from 'react';
 import {
   View,
   Text,
@@ -7,7 +7,6 @@ import {
   ScrollView,
   TouchableOpacity,
   Alert,
-  ActivityIndicator,
 } from 'react-native';
 import { useNavigation, CompositeNavigationProp } from '@react-navigation/native';
 import type { BottomTabNavigationProp } from '@react-navigation/bottom-tabs';
@@ -17,9 +16,24 @@ import { useTheme } from '../stores/ThemeContext';
 import { useAuth } from '../stores/AuthContext';
 import { Card } from '../components/Card';
 import { StatCard } from '../components/StatCard';
-import { dashboardApi, ActivityItem } from '../api/dashboardApi';
+import { DataFreshnessBar } from '../components/DataFreshnessBar';
+import { LoadingState, ErrorState } from '../components/ScreenState';
+import { useResource } from '../hooks/useResource';
+import { dashboardApi, ActivityItem, OwnerDashboardResponse } from '../api/dashboardApi';
 import { formatCurrency, formatDate } from '../utils';
-import { DashboardStats, MainStackParamList, MainTabParamList } from '../types';
+import { MainStackParamList, MainTabParamList } from '../types';
+
+/**
+ * Phase 6 §5 polling fallback for the owner dashboard: the previous version
+ * only ever refetched on mount or an explicit pull-to-refresh, so a screen
+ * left open during service showed the exact same numbers until manually
+ * pulled — the "live" claim was purely visual (a RefreshControl exists),
+ * never actually kept the data current. 30s balances "feels live" against
+ * hammering GET /owner/dashboard from every owner's phone simultaneously;
+ * see useResource's refreshIntervalMs doc comment for the foreground-only /
+ * silent-tick behaviour this relies on.
+ */
+const AUTO_REFRESH_INTERVAL_MS = 30_000;
 
 /**
  * The dashboard sits inside the tab navigator, which itself sits inside the
@@ -36,35 +50,17 @@ export function DashboardScreen() {
   const { theme } = useTheme();
   const navigation = useNavigation<DashboardNavigation>();
   const { user, logout } = useAuth();
-  const [refreshing, setRefreshing] = useState(false);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [stats, setStats] = useState<DashboardStats | null>(null);
-  const [activity, setActivity] = useState<ActivityItem[]>([]);
 
-  const loadDashboard = useCallback(async () => {
-    try {
-      setError(null);
-      const data = await dashboardApi.getOwnerDashboard();
-      setStats(data.stats);
-      setActivity(data.recentActivity);
-    } catch (err) {
-      console.error('Failed to load dashboard:', err);
-      setError('Nije moguce ucitati podatke. Povucite nadole za ponovni pokusaj.');
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  }, []);
+  const loadDashboard = useCallback(() => dashboardApi.getOwnerDashboard(), []);
+  const dashboard = useResource<OwnerDashboardResponse>({
+    key: 'owner:dashboard',
+    load: loadDashboard,
+    errorMessage: 'Nije moguce ucitati podatke. Povucite nadole za ponovni pokusaj.',
+    refreshIntervalMs: AUTO_REFRESH_INTERVAL_MS,
+  });
 
-  useEffect(() => {
-    void loadDashboard();
-  }, [loadDashboard]);
-
-  const onRefresh = useCallback(async () => {
-    setRefreshing(true);
-    await loadDashboard();
-  }, [loadDashboard]);
+  const stats = dashboard.data?.stats ?? null;
+  const activity: ActivityItem[] = dashboard.data?.recentActivity ?? [];
 
   const handleLogout = () => {
     Alert.alert('Odjava', 'Da li ste sigurni da zelite da se odjavite?', [
@@ -146,17 +142,12 @@ export function DashboardScreen() {
       ]
     : [];
 
-  if (loading && !stats) {
-    return (
-      <View
-        style={[styles.container, styles.centered, { backgroundColor: theme.colors.background }]}
-      >
-        <ActivityIndicator size="large" color={theme.colors.primary} />
-        <Text style={[styles.loadingText, { color: theme.colors.textSecondary }]}>
-          Ucitavanje...
-        </Text>
-      </View>
-    );
+  if (dashboard.loading && !dashboard.data) {
+    return <LoadingState message="Ucitavanje..." />;
+  }
+
+  if (dashboard.error && !dashboard.data) {
+    return <ErrorState message={dashboard.error} onRetry={() => void dashboard.reload()} />;
   }
 
   return (
@@ -165,8 +156,8 @@ export function DashboardScreen() {
         style={styles.scrollView}
         refreshControl={
           <RefreshControl
-            refreshing={refreshing}
-            onRefresh={onRefresh}
+            refreshing={dashboard.refreshing}
+            onRefresh={() => void dashboard.refresh()}
             colors={[theme.colors.primary]}
             tintColor={theme.colors.primary}
           />
@@ -193,21 +184,7 @@ export function DashboardScreen() {
           </TouchableOpacity>
         </View>
 
-        {error ? (
-          <Card style={styles.errorCard}>
-            <Text style={[styles.errorText, { color: theme.colors.error }]}>{error}</Text>
-            <TouchableOpacity
-              onPress={() => void loadDashboard()}
-              accessibilityRole="button"
-              accessibilityLabel="Pokusaj ponovo"
-              accessibilityHint="Ponovo ucitava podatke kontrolne table"
-            >
-              <Text style={[styles.retryText, { color: theme.colors.primary }]}>
-                Pokusaj ponovo
-              </Text>
-            </TouchableOpacity>
-          </Card>
-        ) : null}
+        <DataFreshnessBar lastUpdatedAt={dashboard.lastUpdatedAt} offline={dashboard.offline} />
 
         <View style={styles.section}>
           <Text style={[styles.sectionTitle, { color: theme.colors.text }]}>
@@ -285,14 +262,6 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
   },
-  centered: {
-    justifyContent: 'center',
-    alignItems: 'center',
-    gap: 12,
-  },
-  loadingText: {
-    fontSize: 14,
-  },
   scrollView: {
     flex: 1,
   },
@@ -362,18 +331,6 @@ const styles = StyleSheet.create({
     padding: 32,
     fontSize: 14,
     lineHeight: 20,
-  },
-  errorCard: {
-    gap: 8,
-    alignItems: 'center',
-  },
-  errorText: {
-    fontSize: 14,
-    textAlign: 'center',
-  },
-  retryText: {
-    fontSize: 14,
-    fontWeight: '600',
   },
   activityCard: {
     gap: 4,

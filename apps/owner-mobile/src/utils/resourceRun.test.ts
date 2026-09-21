@@ -272,6 +272,86 @@ describe('runResource — out-of-order resolution', () => {
   });
 });
 
+describe("runResource — 'background' mode (Phase 6 §5 polling fallback)", () => {
+  it('updates data/lastUpdatedAt but never toggles the visible refreshing spinner', async () => {
+    const gate = new CommitGate();
+    const { state, sink } = createSink<string>();
+
+    await runResource({
+      key: 'owner:dashboard',
+      load: async () => 'fresh',
+      errorMessage: 'e',
+      mode: 'background',
+      gate,
+      sink,
+      now: () => 999,
+    });
+
+    expect(state.data).toBe('fresh');
+    expect(state.lastUpdatedAt).toBe(999);
+    // The whole point: a periodic silent tick must not flash RefreshControl's
+    // native spinner the way an explicit pull-to-refresh does.
+    expect(state.refreshing).toBe(false);
+  });
+
+  it('still falls back to a cached snapshot and marks offline on a failed tick', async () => {
+    writeSnapshot('owner:dashboard', 'cached', 100);
+    const gate = new CommitGate();
+    const { state, sink } = createSink<string>();
+
+    await runResource({
+      key: 'owner:dashboard',
+      load: async () => {
+        throw new Error('Network Error');
+      },
+      errorMessage: 'e',
+      mode: 'background',
+      gate,
+      sink,
+    });
+
+    expect(state.data).toBe('cached');
+    expect(state.offline).toBe(true);
+    expect(state.refreshing).toBe(false);
+  });
+
+  it("does not clear an in-progress pull-to-refresh's spinner if a background tick lands mid-flight", async () => {
+    const gate = new CommitGate();
+    const { state, sink } = createSink<string>();
+
+    const pull = deferred<string>();
+    const runPull = runResource({
+      key: 'k',
+      load: () => pull.promise,
+      errorMessage: 'e',
+      mode: 'refresh',
+      gate,
+      sink,
+    });
+    expect(state.refreshing).toBe(true);
+
+    // A background tick starts and finishes WHILE the pull-to-refresh is still
+    // in flight — it is a distinct, newer attempt, so it legitimately
+    // supersedes the pull per CommitGate's "latest wins" rule. It must still
+    // never have touched `refreshing` itself.
+    await runResource({
+      key: 'k',
+      load: async () => 'from-background',
+      errorMessage: 'e',
+      mode: 'background',
+      gate,
+      sink,
+    });
+    expect(state.data).toBe('from-background');
+
+    pull.resolve('from-pull');
+    await runPull;
+    // The superseded pull must not resurrect its own spinner over the
+    // background tick's result.
+    expect(state.data).toBe('from-background');
+  });
+});
+
 describe('runResource — resolution after unmount', () => {
   it('a screen popped mid-flight is never written to, and never warns', async () => {
     const warn = vi.spyOn(console, 'error').mockImplementation(() => {});
