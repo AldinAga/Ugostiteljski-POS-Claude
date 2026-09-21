@@ -1,5 +1,6 @@
 import { createGateway } from './core/gateway.js';
 import { loadConfig } from './config/index.js';
+import { resolveGatewaySecrets } from './bootstrap/resolve-secrets.js';
 import { createLogger } from './core/logger.js';
 import { createDatabase } from './database/connection.js';
 import { registerHealthRoutes } from './api/health.js';
@@ -29,6 +30,12 @@ import cors from '@fastify/cors';
 import websocket from '@fastify/websocket';
 
 async function bootstrap() {
+  // ADR-0022 secrets wiring (site-gateway side — cloud-api is the reference
+  // implementation, this follows the same four-step pattern unchanged). Must
+  // run BEFORE loadConfig(), same constraint as cloud-api's resolveRequiredSecrets:
+  // loadConfig() reads process.env synchronously at call time, not later.
+  await resolveGatewaySecrets();
+
   const config = loadConfig();
   const logger = createLogger(config);
 
