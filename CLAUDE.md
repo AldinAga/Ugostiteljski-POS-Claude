@@ -29,20 +29,29 @@ Run each app's suite from inside that app's directory:
 
 ## What this machine can and cannot do
 
-There is no Docker, Postgres or Redis installed here — but that no longer means
-no database. So:
+There is no Docker or Redis installed here, but as of 2026-09-22 a real local
+PostgreSQL 16 server IS installed and running (Windows service
+`postgresql-x64-16`, port 5432, default `postgres`/`postgres` credentials) —
+that no longer means no database. So:
 
 - `apps/cloud-api/test/postgres/` (`npm run test:postgres`) is the ONLY tier
   that touches a database, and it now runs HERE as well as in CI. Without
   `DATABASE_URL` it falls back to PGlite — PostgreSQL compiled to WebAssembly,
   in-process, no Docker — and applies every migration to it first. With
-  `DATABASE_URL` set it uses that real server, which is what CI does.
+  `DATABASE_URL` set to the local server above (pointed at a database that has
+  had every migration applied — `drizzle-kit migrate` on this machine exits 1
+  with no useful error for reasons not yet diagnosed; applying
+  `test/postgres/db.ts`'s own `readMigrationFiles()`/statement-splitting logic
+  directly against a `pg.Client` works and is what proved this tier green on
+  2026-09-22), it uses that real server, which is what CI does.
 - So SQL migrations ARE verified locally now, with two caveats that matter:
-  PGlite is PostgreSQL 18 while CI pins `postgres:16-alpine`, so a green local
-  run is a fast check and CI stays the authority; and PGlite is
-  single-connection in a way that does not fail loudly (a second instance opens
-  a diverging snapshot), so concurrency specs are refused by
-  `requireRealConcurrency()` rather than allowed to produce meaningless passes.
+  PGlite is PostgreSQL 18 while the local server and CI both pin/run Postgres
+  16, so a PGlite-only run is a fast check, never a full substitute; and PGlite
+  is single-connection in a way that does not fail loudly (a second instance
+  opens a diverging snapshot), so concurrency specs are refused by
+  `requireRealConcurrency()` on PGlite rather than allowed to produce
+  meaningless passes — those three specs (`single-winner-concurrency.postgres.spec.ts`)
+  DO run, and have been proven to pass, against the local real server.
 - `npm run test:e2e` does NOT touch a database, despite the name: every
   `*.e2e-spec.ts` either overrides the Drizzle providers with in-memory doubles
   or never imports `DatabaseModule`. `test:analytics:postgres` still works as an
