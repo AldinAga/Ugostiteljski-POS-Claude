@@ -29,10 +29,14 @@ Run each app's suite from inside that app's directory:
 
 ## What this machine can and cannot do
 
-There is no Docker or Redis installed here, but as of 2026-09-22 a real local
-PostgreSQL 16 server IS installed and running (Windows service
-`postgresql-x64-16`, port 5432, default `postgres`/`postgres` credentials) —
-that no longer means no database. So:
+As of 2026-09-22 this machine has: a real local PostgreSQL 16 server (Windows
+service `postgresql-x64-16`, port 5432, default `postgres`/`postgres`
+credentials), Docker Desktop (WSL2 backend, must be started manually from the
+Start menu or `docker info` fails with "Docker Desktop is unable to start" —
+there is no CLI-only way to bring the backend up), and a Redis 7 container
+(`docker run -d --name pos-redis -p 6379:6379 redis:7-alpine`, matching CI's
+image — start it if `docker ps` does not show it running). None of that means
+no database or no queue, the way it used to:
 
 - `apps/cloud-api/test/postgres/` (`npm run test:postgres`) is the ONLY tier
   that touches a database, and it now runs HERE as well as in CI. Without
@@ -52,6 +56,16 @@ that no longer means no database. So:
   `requireRealConcurrency()` on PGlite rather than allowed to produce
   meaningless passes — those three specs (`single-winner-concurrency.postgres.spec.ts`)
   DO run, and have been proven to pass, against the local real server.
+- `apps/cloud-worker/src/workers/notification-worker.redis.test.ts` is the
+  equivalent real-Redis tier: a real BullMQ `Queue`/`Worker` pair against
+  the local Redis container, proving a job survives an actual Redis round
+  trip, that BullMQ's own attempts/backoff really retry a transient failure,
+  and that `UnrecoverableError` really stops retries at attempt 1 rather
+  than burning the full budget — none of which the mocked
+  `NotificationWorker.test.ts` can misrepresent, since a mock only ever does
+  what the test told it to. It pings Redis in `beforeAll` and calls
+  `ctx.skip()` per-test when unreachable, so it runs wherever the container
+  does and degrades cleanly (not silently) where it does not.
 - `npm run test:e2e` does NOT touch a database, despite the name: every
   `*.e2e-spec.ts` either overrides the Drizzle providers with in-memory doubles
   or never imports `DatabaseModule`. `test:analytics:postgres` still works as an
