@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted (2026-09-21) — implementation in progress: `SecretsProvider` abstraction (env/SSM) built and wired into `cloud-api`'s bootstrap; `cloud-worker`/`site-gateway` wiring and logger-redaction integration are tracked as follow-up work per this document's own scoping notes.
+Accepted (2026-09-21) — implemented: `SecretsProvider` abstraction (env/SSM) built and wired into all three services' bootstraps (`cloud-api`, `site-gateway`, `cloud-worker`), and `site-gateway`/`cloud-worker`'s pino loggers carry an explicit `redact` list covering every key each service resolves through the provider (`core/logger.ts`, `config/logger.ts`). `cloud-api` uses Nest's default logger, which is not given structured objects to log at startup, so no equivalent redact list was needed there. `@pos/logging` (the shared logging package) is still an empty Phase-0 placeholder — each service configures its own pino instance directly.
 
 ## Date
 

@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted (2026-09-21) — implementation in progress: Site Gateway `UpdateManager` core mechanics and the central `update_channel`/staged-rollout data model exist; end-to-end wiring (periodic scheduling, real precondition gate, release-manifest feed) is tracked as follow-up work per this document's own scoping notes.
+Accepted (2026-09-21) — implemented: Site Gateway `UpdateManager` core mechanics, the central `update_channel`/staged-rollout data model, the periodic `UpdateWorker` scheduler, and a real `ReconciliationPreconditionGate` (blocks on pending fiscal documents and low disk space) are all wired end-to-end and committed. Remaining follow-up: `deviceUpdateChannelVersions` is still a manually-set stand-in for "latest version per channel" — a real release-manifest feed (build pipeline publishes signed bundles + manifests to object storage, updates this table automatically) has not been built.
 
 ## Date
 
