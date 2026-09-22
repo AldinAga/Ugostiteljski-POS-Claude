@@ -3,6 +3,23 @@
 // first required by anything else, including AppModule below).
 import './tracing';
 
+// ADR-0022's resolveRequiredSecrets() (below) reads process.env.DATABASE_URL
+// etc. BEFORE NestFactory.create(AppModule) ever runs — which is also when
+// ConfigModule.forRoot's `envFilePath: ['.env.local', '.env']` (app.module.ts)
+// would otherwise load those files via dotenv. Without this, a plain local
+// .env with DATABASE_URL in it is invisible to resolveRequiredSecrets(),
+// which then refuses to start with "required secret(s) missing: DATABASE_URL"
+// even though the file is right there — this loads the same two files, in
+// the same precedence order, before that check runs. `override: false`
+// matches dotenv's own default and ConfigModule's: a real environment
+// variable already set (CI, a container's env) always wins over the file.
+// dotenv never overwrites a key process.env already has, so load order IS
+// precedence order: .env.local first (so it wins), matching envFilePath's
+// own array order in app.module.ts.
+import { config as loadDotenv } from 'dotenv';
+loadDotenv({ path: '.env.local' });
+loadDotenv({ path: '.env' });
+
 import helmet from 'helmet';
 import { NestFactory } from '@nestjs/core';
 import { ValidationPipe, Logger } from '@nestjs/common';
