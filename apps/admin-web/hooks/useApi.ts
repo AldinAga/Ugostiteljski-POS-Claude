@@ -44,6 +44,10 @@ import type {
   KdsSlaBreachRow,
   AnalyticsEmployeeOption,
   AnalyticsKdsStationOption,
+  MarginByItemEnvelope,
+  PurchasePriceVarianceEnvelope,
+  LaborSummaryParams,
+  LaborSummaryEnvelope,
   Location,
   CreateLocationDto,
   UpdateLocationDto,
@@ -937,6 +941,55 @@ export function useItemSalesReport(
     ['analytics', 'sales-by-item', tenantId, JSON.stringify(params)],
     `/analytics/sales/by-item?${qs}`,
     { enabled: (options?.enabled ?? true) && Boolean(tenantId) && Boolean(params.locationId) }
+  );
+}
+
+export function useMarginByItemReport(
+  tenantId: string,
+  params: AnalyticsReportParams,
+  options?: { enabled?: boolean }
+) {
+  const qs = buildAnalyticsQuery(params);
+  return useApiQuery<MarginByItemEnvelope>(
+    ['analytics', 'margin-by-item', tenantId, JSON.stringify(params)],
+    `/analytics/margin-by-item?${qs}`,
+    { enabled: (options?.enabled ?? true) && Boolean(tenantId) && Boolean(params.locationId) }
+  );
+}
+
+export function usePurchasePriceVarianceReport(
+  tenantId: string,
+  params: AnalyticsReportParams,
+  options?: { enabled?: boolean }
+) {
+  const qs = buildAnalyticsQuery(params);
+  return useApiQuery<PurchasePriceVarianceEnvelope>(
+    ['analytics', 'purchase-price-variance', tenantId, JSON.stringify(params)],
+    `/analytics/purchase-price-variance?${qs}`,
+    { enabled: (options?.enabled ?? true) && Boolean(tenantId) && Boolean(params.locationId) }
+  );
+}
+
+export function useLaborSummaryReport(
+  tenantId: string,
+  params: LaborSummaryParams,
+  options?: { enabled?: boolean }
+) {
+  const searchParams = new URLSearchParams();
+  searchParams.append('from', params.from);
+  searchParams.append('to', params.to);
+  if (params.locationId) searchParams.append('locationId', params.locationId);
+  if (params.employeeId) searchParams.append('employeeId', params.employeeId);
+  return useApiQuery<LaborSummaryEnvelope>(
+    ['shifts', 'labor-summary', tenantId, JSON.stringify(params)],
+    `/shifts/reports/labor-summary?${searchParams.toString()}`,
+    {
+      enabled:
+        (options?.enabled ?? true) &&
+        Boolean(tenantId) &&
+        Boolean(params.from) &&
+        Boolean(params.to),
+    }
   );
 }
 

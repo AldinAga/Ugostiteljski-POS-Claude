@@ -83,6 +83,7 @@ describe('PERMISSIONS catalog', () => {
     'procurement.po.cancel',
     'procurement.goods_receipt.create',
     'procurement.goods_receipt.post',
+    'work_shifts.manage',
   ]);
 
   it('contains only real cloud-api permission keys', () => {

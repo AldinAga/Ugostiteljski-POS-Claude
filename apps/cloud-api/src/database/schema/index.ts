@@ -509,6 +509,9 @@ export const employees = pgTable(
     passwordHash: varchar('password_hash', { length: 255 }),
     isActive: boolean('is_active').notNull().default(true),
     hiredAt: timestamp('hired_at', { withTimezone: true }),
+    // Null = no wage on file. The labor report must show "unknown", not treat
+    // this as a free-of-cost hour — see shift-reporting.service.ts.
+    hourlyRateMinor: integer('hourly_rate_minor'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },

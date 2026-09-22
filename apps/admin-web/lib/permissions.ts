@@ -47,6 +47,9 @@ export const PERMISSIONS = {
   PROCUREMENT_PO_CANCEL: 'procurement.po.cancel',
   PROCUREMENT_GOODS_RECEIPT_CREATE: 'procurement.goods_receipt.create',
   PROCUREMENT_GOODS_RECEIPT_POST: 'procurement.goods_receipt.post',
+  // shifts module — ShiftController guards manager-facing routes
+  // (list/labor-summary/force-close/cash-sessions) with this key.
+  WORK_SHIFTS_MANAGE: 'work_shifts.manage',
 } as const;
 
 export type PermissionKey = (typeof PERMISSIONS)[keyof typeof PERMISSIONS];

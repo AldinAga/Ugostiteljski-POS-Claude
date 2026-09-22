@@ -89,6 +89,26 @@ export class ListShiftsDto {
   pageSize?: number;
 }
 
+export class LaborSummaryDto {
+  @ApiProperty()
+  @IsDateString()
+  from!: string;
+
+  @ApiProperty()
+  @IsDateString()
+  to!: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsUUID()
+  locationId?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsUUID()
+  employeeId?: string;
+}
+
 export class CreateRosterEntryDto {
   @ApiProperty()
   @IsUUID()

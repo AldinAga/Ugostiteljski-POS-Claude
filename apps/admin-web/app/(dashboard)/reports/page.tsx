@@ -6,6 +6,9 @@ import {
   useDailySalesReport,
   useEmployeeSalesReport,
   useItemSalesReport,
+  useMarginByItemReport,
+  usePurchasePriceVarianceReport,
+  useLaborSummaryReport,
   useCashSessionsReport,
   useCashTrendReport,
   useKdsPerformanceReport,
@@ -86,7 +89,19 @@ const ALL_TABS: { key: ReportTab; label: string }[] = [
   { key: 'by-employee', label: 'Po zaposleniku' },
   { key: 'cash', label: 'Gotovinska rekonsilijacija' },
   { key: 'kds', label: 'KDS performanse' },
+  { key: 'margin', label: 'Margina i nabavna varijansa' },
+  { key: 'labor', label: 'Rad (sati, kašnjenje, trošak)' },
 ];
+
+function formatMinorSigned(minor: number | undefined | null) {
+  const value = (minor ?? 0) / 100;
+  const sign = value > 0 ? '+' : '';
+  return `${sign}${value.toFixed(2)}`;
+}
+
+function formatMinutesAsHours(minutes: number | undefined | null) {
+  return ((minutes ?? 0) / 60).toFixed(1);
+}
 
 // Every /analytics/* read is behind @RequirePermission('analytics.reports.view')
 // server-side; mirror that here so the page states the reason instead of
@@ -184,6 +199,17 @@ function ReportsView() {
   const kdsSlaBreachQuery = useKdsSlaBreachReport(tenantId, kdsParams, {
     enabled: enabled && hasLocation && rangeReady && tab === 'kds',
   });
+  const marginQuery = useMarginByItemReport(tenantId, params, {
+    enabled: enabled && hasLocation && rangeReady && tab === 'margin',
+  });
+  const varianceQuery = usePurchasePriceVarianceReport(tenantId, params, {
+    enabled: enabled && hasLocation && rangeReady && tab === 'margin',
+  });
+  const laborQuery = useLaborSummaryReport(
+    tenantId,
+    { locationId: effectiveLocationId, from, to },
+    { enabled: enabled && rangeReady && tab === 'labor' }
+  );
 
   const analyticsEmployeesQuery = useAnalyticsEmployees(tenantId, {
     enabled: enabled && tab === 'cash',
@@ -199,6 +225,9 @@ function ReportsView() {
   const cashTrendRows = cashTrendQuery.data?.rows ?? [];
   const kdsPerformanceRows = kdsPerformanceQuery.data?.rows ?? [];
   const kdsSlaBreachRows = kdsSlaBreachQuery.data?.rows ?? [];
+  const marginRows = marginQuery.data?.rows ?? [];
+  const varianceRows = varianceQuery.data?.rows ?? [];
+  const laborRows = laborQuery.data?.rows ?? [];
   const analyticsEmployees = analyticsEmployeesQuery.data ?? [];
   const analyticsStations = analyticsStationsQuery.data ?? [];
 
@@ -744,6 +773,192 @@ function ReportsView() {
               </div>
             )}
           </div>
+        </div>
+      )}
+
+      {tab === 'margin' && (
+        <div className="space-y-6">
+          <div className="admin-card p-4">
+            <div className="mb-3 flex items-center justify-between">
+              <h2 className="font-semibold text-gray-900 dark:text-white">
+                Margina po artiklu (standardni trošak)
+              </h2>
+            </div>
+            {marginQuery.data && (
+              <p className="mb-3 text-xs text-gray-500 dark:text-gray-400">
+                Poznat trošak: {marginQuery.data.coverage.itemsWithKnownCost} od{' '}
+                {marginQuery.data.coverage.itemsWithKnownCost +
+                  marginQuery.data.coverage.itemsWithUnknownCost}{' '}
+                stavki (
+                {formatMinor(marginQuery.data.coverage.revenueWithKnownCostMinor)} od{' '}
+                {formatMinor(marginQuery.data.coverage.totalRevenueMinor)} prometa).
+              </p>
+            )}
+            {!hasLocation ? null : marginQuery.isLoading ? (
+              <p className="py-6 text-center text-gray-500">Učitavanje…</p>
+            ) : marginQuery.isError ? (
+              <p className="py-6 text-center text-red-600">Nije moguće učitati izvještaj.</p>
+            ) : marginRows.length === 0 ? (
+              <p className="py-6 text-center text-gray-500">Nema podataka za odabrani period.</p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="min-w-full text-left text-sm">
+                  <thead className="border-b border-gray-200 text-gray-500 dark:border-gray-700">
+                    <tr>
+                      <th className="px-4 py-3">Artikl</th>
+                      <th className="px-4 py-3">Prodano kom.</th>
+                      <th className="px-4 py-3">Prihod</th>
+                      <th className="px-4 py-3">COGS</th>
+                      <th className="px-4 py-3">Margina</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {marginRows.map((row, index) => (
+                      <tr
+                        key={row.productId ?? `unknown-${index}`}
+                        className="border-b border-gray-100 dark:border-gray-700"
+                      >
+                        <td className="px-4 py-3 font-medium text-gray-900 dark:text-white">
+                          {row.productName}
+                        </td>
+                        <td className="px-4 py-3">{row.quantitySold}</td>
+                        <td className="px-4 py-3">{formatMinor(row.revenueMinor)}</td>
+                        <td className="px-4 py-3">
+                          {row.cogsMinor === null ? (
+                            <span
+                              className="text-xs text-amber-600"
+                              title={row.missingIngredients?.join(', ')}
+                            >
+                              nepoznato ({row.costUnknownReason})
+                            </span>
+                          ) : (
+                            formatMinor(row.cogsMinor)
+                          )}
+                        </td>
+                        <td className="px-4 py-3">
+                          {row.marginMinor === null ? '—' : formatMinor(row.marginMinor)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+
+          <div className="admin-card p-4">
+            <div className="mb-3 flex items-center justify-between">
+              <h2 className="font-semibold text-gray-900 dark:text-white">
+                Nabavna varijansa (standardni vs stvarno plaćen trošak)
+              </h2>
+            </div>
+            {!hasLocation ? null : varianceQuery.isLoading ? (
+              <p className="py-6 text-center text-gray-500">Učitavanje…</p>
+            ) : varianceQuery.isError ? (
+              <p className="py-6 text-center text-red-600">Nije moguće učitati izvještaj.</p>
+            ) : varianceRows.length === 0 ? (
+              <p className="py-6 text-center text-gray-500">
+                Nema prijema robe za odabrani period.
+              </p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="min-w-full text-left text-sm">
+                  <thead className="border-b border-gray-200 text-gray-500 dark:border-gray-700">
+                    <tr>
+                      <th className="px-4 py-3">Artikl</th>
+                      <th className="px-4 py-3">Broj prijema</th>
+                      <th className="px-4 py-3">Primljena količina</th>
+                      <th className="px-4 py-3">Standardni trošak</th>
+                      <th className="px-4 py-3">Stvarni trošak</th>
+                      <th className="px-4 py-3">Varijansa (po jed.)</th>
+                      <th className="px-4 py-3">Ukupna varijansa</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {varianceRows.map((row) => (
+                      <tr
+                        key={row.inventoryProductId}
+                        className="border-b border-gray-100 dark:border-gray-700"
+                      >
+                        <td className="px-4 py-3 font-medium text-gray-900 dark:text-white">
+                          {row.inventoryProductName}
+                        </td>
+                        <td className="px-4 py-3">{row.receiptsCount}</td>
+                        <td className="px-4 py-3">{row.quantityReceived}</td>
+                        <td className="px-4 py-3">{formatMinor(row.standardCostMinor)}</td>
+                        <td className="px-4 py-3">{formatMinor(row.actualCostMinor)}</td>
+                        <td className="px-4 py-3">{formatMinorSigned(row.varianceMinor)}</td>
+                        <td className="px-4 py-3">{formatMinorSigned(row.totalVarianceMinor)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {tab === 'labor' && (
+        <div className="admin-card p-4">
+          <div className="mb-3 flex items-center justify-between">
+            <h2 className="font-semibold text-gray-900 dark:text-white">
+              Rad po zaposlenom (sati, kašnjenje, prekovremeni, trošak)
+            </h2>
+          </div>
+          {laborQuery.data && (
+            <p className="mb-3 text-xs text-gray-500 dark:text-gray-400">
+              Poznata satnica: {laborQuery.data.coverage.employeesWithKnownRate} od{' '}
+              {laborQuery.data.coverage.employeesWithKnownRate +
+                laborQuery.data.coverage.employeesWithUnknownRate}{' '}
+              zaposlenih. Kašnjenje/prekovremeni rad se računaju samo za smene povezane sa
+              rasporedom.
+            </p>
+          )}
+          {laborQuery.isLoading ? (
+            <p className="py-6 text-center text-gray-500">Učitavanje…</p>
+          ) : laborQuery.isError ? (
+            <p className="py-6 text-center text-red-600">Nije moguće učitati izvještaj.</p>
+          ) : laborRows.length === 0 ? (
+            <p className="py-6 text-center text-gray-500">Nema zatvorenih smena u periodu.</p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="min-w-full text-left text-sm">
+                <thead className="border-b border-gray-200 text-gray-500 dark:border-gray-700">
+                  <tr>
+                    <th className="px-4 py-3">Zaposlenik</th>
+                    <th className="px-4 py-3">Broj smena</th>
+                    <th className="px-4 py-3">Sati</th>
+                    <th className="px-4 py-3">Kašnjenje (min)</th>
+                    <th className="px-4 py-3">Prekovremeni (min)</th>
+                    <th className="px-4 py-3">Trošak rada</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {laborRows.map((row) => (
+                    <tr key={row.employeeId} className="border-b border-gray-100 dark:border-gray-700">
+                      <td className="px-4 py-3 font-medium text-gray-900 dark:text-white">
+                        {row.employeeName}
+                      </td>
+                      <td className="px-4 py-3">
+                        {row.shiftsCount} ({row.scheduledShiftsCount} po rasporedu)
+                      </td>
+                      <td className="px-4 py-3">{formatMinutesAsHours(row.workedMinutes)}</td>
+                      <td className="px-4 py-3">{row.lateMinutes.toFixed(0)}</td>
+                      <td className="px-4 py-3">{row.overtimeMinutes.toFixed(0)}</td>
+                      <td className="px-4 py-3">
+                        {row.laborCostMinor === null ? (
+                          <span className="text-xs text-amber-600">nepoznata satnica</span>
+                        ) : (
+                          formatMinor(row.laborCostMinor)
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
       )}
     </div>

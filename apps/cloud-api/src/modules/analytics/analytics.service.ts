@@ -133,6 +133,29 @@ export interface SalesByItemRow {
  * that surface. The existing `AnalyticsRangeFilters` is converged separately.
  */
 export type MarginByItemFilters = AnalyticsRangeFilters & { tenantId: string };
+export type PurchasePriceVarianceFilters = AnalyticsRangeFilters & { tenantId: string };
+
+export interface PurchasePriceVarianceRow {
+  inventoryProductId: string;
+  inventoryProductName: string;
+  receiptsCount: number;
+  quantityReceived: number;
+  standardCostMinor: number;
+  /** Quantity-weighted average of what was actually paid across receipts. */
+  actualCostMinor: number;
+  /** actualCostMinor - standardCostMinor, per unit. Positive = paid more
+   *  than standard (unfavorable); negative = paid less (favorable). */
+  varianceMinor: number;
+  /** varianceMinor * quantityReceived — the total money the variance is
+   *  worth over the period, which is what a manager actually needs to see:
+   *  a large per-unit variance on a rarely-bought item costs less than a
+   *  small one on a high-volume staple. */
+  totalVarianceMinor: number;
+}
+
+export interface PurchasePriceVarianceResponse {
+  rows: PurchasePriceVarianceRow[];
+}
 
 export interface MarginByItemRow {
   productId: string | null;
@@ -1012,6 +1035,64 @@ export class AnalyticsService {
         totalRevenueMinor,
       },
     };
+  }
+
+  /**
+   * Purchase price variance: standard cost (`inventoryProducts.defaultCostMinor`)
+   * vs what was actually paid on `purchase_in` receipts, quantity-weighted
+   * per inventory product over the range.
+   *
+   * Only `purchase_in` movements count — `return_in`/`adjustment_in`/etc.
+   * are not purchases and would pull the "actual cost paid" figure toward a
+   * price nobody was ever charged. Date bucketing follows the
+   * `cashSessionVariance` pattern: a receipt's calendar day is computed in
+   * the location's own timezone, not the server's.
+   */
+  async purchasePriceVariance(
+    filters: PurchasePriceVarianceFilters
+  ): Promise<PurchasePriceVarianceResponse> {
+    const rows = await this.runWithTimezoneErrorHandling(async () => {
+      const result = await this.db.execute(sql`
+        SELECT
+          ip.id AS inventory_product_id,
+          ip.name AS inventory_product_name,
+          ip.default_cost_minor AS standard_cost_minor,
+          COUNT(*) AS receipts_count,
+          SUM(im.quantity) AS quantity_received,
+          SUM(im.quantity * im.unit_cost_minor) / NULLIF(SUM(im.quantity), 0) AS actual_cost_minor
+        FROM inventory_movements im
+        INNER JOIN inventory_products ip ON ip.id = im.inventory_product_id
+        INNER JOIN warehouses w ON w.id = im.warehouse_id
+        INNER JOIN locations loc ON loc.id = w.location_id
+        WHERE im.tenant_id = ${filters.tenantId}
+          AND im.type = 'purchase_in'
+          AND w.location_id = ${filters.locationId}
+          AND (im.occurred_at AT TIME ZONE loc.timezone)::date >= ${filters.from}::date
+          AND (im.occurred_at AT TIME ZONE loc.timezone)::date <= ${filters.to}::date
+        GROUP BY ip.id, ip.name, ip.default_cost_minor
+        ORDER BY ip.name
+      `);
+      return result.rows as any[];
+    });
+
+    const mapped: PurchasePriceVarianceRow[] = rows.map((row) => {
+      const standardCostMinor = Number(row.standard_cost_minor);
+      const actualCostMinor = Math.round(Number(row.actual_cost_minor));
+      const quantityReceived = Number(row.quantity_received);
+      const varianceMinor = actualCostMinor - standardCostMinor;
+      return {
+        inventoryProductId: row.inventory_product_id,
+        inventoryProductName: row.inventory_product_name,
+        receiptsCount: Number(row.receipts_count),
+        quantityReceived,
+        standardCostMinor,
+        actualCostMinor,
+        varianceMinor,
+        totalVarianceMinor: Math.round(varianceMinor * quantityReceived),
+      };
+    });
+
+    return { rows: mapped };
   }
 
   private orderPredicates(filters: AnalyticsRangeFilters, excludeVoidedOrders: boolean) {

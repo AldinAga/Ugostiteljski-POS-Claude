@@ -834,7 +834,8 @@ export interface AnalyticsReportEnvelope<T> {
 
 // CSV export ključevi (/analytics/export/csv?report=) — sedam ukupno: tri
 // postojeća sales + četiri nova cash/KDS. NE meša se sa `ReportTab` (UI tab
-// ključevi) — 'cash'/'kds' NIKAD nisu export vrednosti.
+// ključevi) — 'cash'/'kds' NIKAD nisu export vrednosti. Margina/varijansa/rad
+// nemaju CSV export (backend ga ne nudi za ta tri), pa nisu ovde.
 export type AnalyticsReportType =
   | 'daily'
   | 'by-item'
@@ -845,7 +846,75 @@ export type AnalyticsReportType =
   | 'kds-sla-breach';
 
 /** UI tab state — odvojen od `AnalyticsReportType` (export ključevi). */
-export type ReportTab = 'daily' | 'by-item' | 'by-employee' | 'cash' | 'kds';
+export type ReportTab = 'daily' | 'by-item' | 'by-employee' | 'cash' | 'kds' | 'margin' | 'labor';
+
+export interface MarginByItemRow {
+  productId: string | null;
+  productName: string;
+  quantitySold: number;
+  revenueMinor: number;
+  cogsMinor: number | null;
+  marginMinor: number | null;
+  costUnknownReason?: 'no-recipe' | 'ingredient-without-cost';
+  missingIngredients?: string[];
+}
+
+export interface MarginByItemEnvelope {
+  locationId: string;
+  from: string | null;
+  to: string | null;
+  rows: MarginByItemRow[];
+  coverage: {
+    itemsWithKnownCost: number;
+    itemsWithUnknownCost: number;
+    revenueWithKnownCostMinor: number;
+    totalRevenueMinor: number;
+  };
+}
+
+export interface PurchasePriceVarianceRow {
+  inventoryProductId: string;
+  inventoryProductName: string;
+  receiptsCount: number;
+  quantityReceived: number;
+  standardCostMinor: number;
+  actualCostMinor: number;
+  varianceMinor: number;
+  totalVarianceMinor: number;
+}
+
+export interface PurchasePriceVarianceEnvelope {
+  locationId: string;
+  from: string | null;
+  to: string | null;
+  rows: PurchasePriceVarianceRow[];
+}
+
+export interface LaborSummaryParams {
+  from: string;
+  to: string;
+  locationId?: string;
+  employeeId?: string;
+}
+
+export interface LaborSummaryRow {
+  employeeId: string;
+  employeeName: string;
+  shiftsCount: number;
+  workedMinutes: number;
+  scheduledShiftsCount: number;
+  lateMinutes: number;
+  overtimeMinutes: number;
+  laborCostMinor: number | null;
+}
+
+export interface LaborSummaryEnvelope {
+  rows: LaborSummaryRow[];
+  coverage: {
+    employeesWithKnownRate: number;
+    employeesWithUnknownRate: number;
+  };
+}
 
 export interface CashKdsAnalyticsReportParams extends AnalyticsReportParams {
   employeeId?: string;

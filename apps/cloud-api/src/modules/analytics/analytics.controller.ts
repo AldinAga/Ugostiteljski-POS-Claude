@@ -75,6 +75,23 @@ export class AnalyticsController {
     };
   }
 
+  @Get('purchase-price-variance')
+  @RequirePermission('analytics.reports.view')
+  @ApiOperation({
+    summary: 'Standardni trošak vs stvarno plaćena cena na prijemu robe, po artiklu',
+  })
+  @ApiResponse({ status: 200, description: 'Redovi varijanse nabavne cene' })
+  async purchasePriceVariance(@Query() query: AnalyticsRangeDto, @Req() request: any) {
+    const filters = this.buildFilters(query, request);
+    const report = await this.analyticsService.purchasePriceVariance(filters);
+    return {
+      locationId: filters.locationId,
+      from: filters.from ?? null,
+      to: filters.to ?? null,
+      ...report,
+    };
+  }
+
   @Get('sales/by-employee')
   @RequirePermission('analytics.reports.view')
   @ApiOperation({ summary: 'Prodaja po zaposlenom (broj transakcija, naplaćen iznos)' })

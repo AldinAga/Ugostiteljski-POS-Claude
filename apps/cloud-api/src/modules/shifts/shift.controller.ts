@@ -4,7 +4,13 @@ import { RequirePermission } from '../../common/guards/permissions.decorator';
 import { tenantOf } from '../../common/tenant/tenant-of';
 import { ShiftService } from './shift.service';
 import { ShiftReportingService } from './shift-reporting.service';
-import { ClockInDto, ClockOutDto, ForceCloseShiftDto, ListShiftsDto } from './shift.dto';
+import {
+  ClockInDto,
+  ClockOutDto,
+  ForceCloseShiftDto,
+  LaborSummaryDto,
+  ListShiftsDto,
+} from './shift.dto';
 
 @ApiTags('smene')
 @Controller('shifts')
@@ -94,6 +100,20 @@ export class ShiftController {
       query.page,
       query.pageSize
     );
+  }
+
+  @Get('reports/labor-summary')
+  @RequirePermission('work_shifts.manage')
+  @ApiOperation({ summary: 'Sati, kašnjenje, prekovremeni rad i trošak rada po zaposlenom' })
+  @ApiResponse({ status: 200, description: 'Izveštaj o radu' })
+  async laborSummary(@Query() query: LaborSummaryDto, @Req() request: any) {
+    return this.reportingService.laborSummary({
+      tenantId: tenantOf(request),
+      from: new Date(query.from),
+      to: new Date(query.to),
+      locationId: query.locationId,
+      employeeId: query.employeeId,
+    });
   }
 
   @Get(':id/cash-sessions')

@@ -867,6 +867,61 @@ describe('AnalyticsService — cash/KDS analitika', () => {
       ]);
     });
   });
+
+  describe('purchasePriceVariance', () => {
+    it('računa varijansu kao ponderisan prosek stvarne cene minus standardni trošak', async () => {
+      const db = makeExecDb([
+        {
+          inventory_product_id: 'ip1',
+          inventory_product_name: 'Brašno',
+          standard_cost_minor: '100',
+          receipts_count: '2',
+          quantity_received: '30',
+          // (10 * 90 + 20 * 120) / 30 = 110
+          actual_cost_minor: '110',
+        },
+      ]);
+      const service = new AnalyticsService(db);
+
+      const report = await service.purchasePriceVariance({
+        locationId: 'loc-1',
+        tenantId: 't1',
+        from: '2026-01-01',
+        to: '2026-01-31',
+      });
+
+      expect(report.rows).toEqual([
+        {
+          inventoryProductId: 'ip1',
+          inventoryProductName: 'Brašno',
+          receiptsCount: 2,
+          quantityReceived: 30,
+          standardCostMinor: 100,
+          actualCostMinor: 110,
+          varianceMinor: 10,
+          totalVarianceMinor: 300,
+        },
+      ]);
+      expect(db.execute).toHaveBeenCalledTimes(1);
+    });
+
+    it('prevodi Postgres grešku nevažeće vremenske zone (22023) u InternalServerErrorException', async () => {
+      const db: any = makeDb(() => []);
+      const pgError: any = new Error('invalid input syntax for type ...');
+      pgError.code = '22023';
+      db.execute = jest.fn().mockRejectedValue(pgError);
+      const service = new AnalyticsService(db);
+
+      await expect(
+        service.purchasePriceVariance({
+          locationId: 'loc-1',
+          tenantId: 't1',
+          from: '2026-01-01',
+          to: '2026-01-31',
+        })
+      ).rejects.toThrow(/vremensku zonu/);
+    });
+  });
 });
 
 describe('AnalyticsService.cashSessionVariance — reconciliation staleness', () => {
