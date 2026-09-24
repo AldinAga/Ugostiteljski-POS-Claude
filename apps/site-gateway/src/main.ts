@@ -5,6 +5,7 @@ import { createLogger } from './core/logger.js';
 import { createDatabase } from './database/connection.js';
 import { registerHealthRoutes } from './api/health.js';
 import { registerApiRoutes } from './api/routes.js';
+import { registerAdminPage } from './api/admin-page.js';
 import { registerMetricsRoutes } from './api/metrics-routes.js';
 import { setupWebSocket } from './api/websocket.js';
 import { MetricsService } from './components/metrics.service.js';
@@ -108,6 +109,7 @@ async function bootstrap() {
     moduleAccess,
     { pairingLimiter }
   );
+  registerAdminPage(gateway);
 
   registerPrintRoutes(gateway, printQueue, logger);
   registerFiscalRoutes(gateway, fiscalService, logger);

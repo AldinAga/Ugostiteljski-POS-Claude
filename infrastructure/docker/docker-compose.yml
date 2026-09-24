@@ -372,6 +372,10 @@ services:
       TENANT_ID: ${SITE_GATEWAY_TENANT_ID:-}
       LOCATION_ID: ${SITE_GATEWAY_LOCATION_ID:-}
       ENTITLEMENT_PUBLIC_KEY: ${ENTITLEMENT_KEY_PUBLIC:-}
+      # Operator token for minting pairing codes (the /admin page and
+      # POST /api/pairing/generate). Without it a fresh gateway can never
+      # pair its first terminal.
+      GATEWAY_ADMIN_TOKEN: ${SITE_GATEWAY_ADMIN_TOKEN:?SITE_GATEWAY_ADMIN_TOKEN must be set in .env}
     volumes:
       - site_gateway_data:/data
     networks:

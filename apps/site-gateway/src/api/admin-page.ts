@@ -1,0 +1,284 @@
+import type { FastifyInstance } from 'fastify';
+
+/**
+ * Local operator page for minting pairing codes: GET /admin on the gateway.
+ *
+ * Why here and not in admin-web: pairing codes are issued by THIS gateway, which in
+ * production sits behind the restaurant's router — the cloud admin panel cannot reach it.
+ * Whoever sets up a terminal is on the restaurant LAN anyway, so the page lives next to the
+ * thing it controls.
+ *
+ * The page itself carries no data and no secret, so it is exempt from device auth (see
+ * core/device-auth.ts EXEMPT_ROUTES). Every action it performs goes through the existing,
+ * protected API with the operator's GATEWAY_ADMIN_TOKEN, which the operator types once and
+ * the browser keeps in localStorage.
+ *
+ * The script is served as a separate same-origin file because helmet's default CSP
+ * (`script-src 'self'`) blocks inline scripts — deliberately left strict.
+ */
+
+const PAGE_HTML = `<!doctype html>
+<html lang="sr">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Gateway — povezivanje uređaja</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #f5f5f7; --card: rgba(255,255,255,0.72); --text: #1a1a1a; --muted: #5c5c68;
+    --border: rgba(16,16,32,0.12); --accent: #2563eb; --accent-2: #c026d3; --ok: #166534; --err: #b91c1c;
+    --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #0f0f1a; --card: rgba(26,26,46,0.66); --text: #fff; --muted: #b0b0b0;
+      --border: rgba(255,255,255,0.1); --accent: #60a5fa; --ok: #4ade80; --err: #f87171; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: var(--bg); color: var(--text); display: grid; place-items: start center; padding: 2.5rem 1rem;
+    position: relative; overflow-x: hidden; }
+  body::before, body::after { content: ""; position: fixed; z-index: -1; width: 50vmax; height: 50vmax;
+    border-radius: 50%; filter: blur(90px); pointer-events: none; }
+  body::before { top: -20vmax; left: -10vmax; background: radial-gradient(circle, #2563eb 0%, transparent 70%); opacity: .3; }
+  body::after { bottom: -24vmax; right: -12vmax; background: radial-gradient(circle, #c026d3 0%, transparent 70%); opacity: .2; }
+  main { width: 100%; max-width: 560px; display: grid; gap: 1.25rem; }
+  h1 { margin: 0; font-size: 1.6rem; background: linear-gradient(90deg, var(--accent), var(--accent-2));
+    -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; }
+  .sub { margin: .25rem 0 0; color: var(--muted); }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 18px; padding: 1.5rem;
+    -webkit-backdrop-filter: blur(20px) saturate(150%); backdrop-filter: blur(20px) saturate(150%);
+    box-shadow: 0 12px 32px rgba(0,0,0,.18), inset 0 1px 0 rgba(255,255,255,.08); }
+  label { display: block; font-size: .85rem; color: var(--muted); margin-bottom: .35rem; }
+  input, select { width: 100%; font: inherit; padding: .7rem .85rem; border-radius: 10px; border: 1px solid var(--border);
+    background: rgba(127,127,127,.08); color: var(--text); }
+  input:focus-visible, select:focus-visible, button:focus-visible { outline: 3px solid color-mix(in srgb, var(--accent) 55%, transparent); outline-offset: 2px; }
+  .row { display: grid; grid-template-columns: 1fr 1fr; gap: .75rem; }
+  .field { margin-bottom: 1rem; }
+  .seg { display: grid; grid-template-columns: repeat(3, 1fr); gap: .4rem; }
+  .seg button { padding: .65rem; border-radius: 10px; border: 1px solid var(--border); background: transparent;
+    color: var(--text); font: inherit; font-weight: 600; cursor: pointer; transition: background-color 160ms ease, transform 120ms var(--ease-out); }
+  .seg button[aria-pressed="true"] { background: var(--accent); color: #fff; border-color: transparent; }
+  .seg button:active, .btn:active { transform: scale(.97); }
+  .btn { width: 100%; padding: .9rem; border: 0; border-radius: 12px; font: inherit; font-weight: 700; font-size: 1.05rem; color: #fff;
+    background: linear-gradient(180deg, #3b82f6, #1d4ed8); cursor: pointer; display: inline-flex; gap: .5rem;
+    align-items: center; justify-content: center; transition: transform 120ms var(--ease-out), box-shadow 160ms var(--ease-out); }
+  .btn:disabled { opacity: .6; cursor: default; }
+  @media (hover: hover) and (pointer: fine) { .btn:hover:not(:disabled) { transform: translateY(-1px); box-shadow: 0 10px 24px -8px #2563eb; } }
+  .btn-ghost { background: transparent; color: var(--accent); border: 1px solid var(--border); font-size: .95rem; padding: .6rem; }
+  .spinner { width: 1em; height: 1em; border-radius: 50%; border: 2px solid rgba(255,255,255,.35); border-top-color: #fff; animation: spin 700ms linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .code-box { text-align: center; }
+  .code { font: 700 clamp(2.6rem, 11vw, 4rem) ui-monospace, "Cascadia Mono", Consolas, monospace; letter-spacing: .18em;
+    margin: .25rem 0; font-variant-numeric: tabular-nums; animation: code-in 260ms var(--ease-out); }
+  @keyframes code-in { from { opacity: 0; transform: translateY(6px) scale(.98); } }
+  .timer { color: var(--muted); font-variant-numeric: tabular-nums; }
+  .timer.expired { color: var(--err); font-weight: 600; }
+  .bar { height: 4px; border-radius: 999px; background: rgba(127,127,127,.2); overflow: hidden; margin: .75rem 0 1rem; }
+  .bar > span { display: block; height: 100%; background: linear-gradient(90deg, var(--accent), var(--accent-2)); transform-origin: left; }
+  .actions { display: grid; grid-template-columns: 1fr 1fr; gap: .6rem; }
+  .msg { margin: .75rem 0 0; font-size: .9rem; }
+  .msg.err { color: var(--err); }
+  .msg.ok { color: var(--ok); }
+  ul { list-style: none; margin: 0; padding: 0; display: grid; gap: .5rem; }
+  li { display: flex; justify-content: space-between; gap: 1rem; padding: .7rem .85rem; border-radius: 10px; background: rgba(127,127,127,.08); font-size: .92rem; }
+  li small { color: var(--muted); }
+  .hint { font-size: .85rem; color: var(--muted); margin: .5rem 0 0; }
+  [hidden] { display: none !important; }
+  @media (prefers-reduced-motion: reduce) {
+    .code { animation: none; }
+    .spinner { animation: none; opacity: .7; }
+    .btn:hover:not(:disabled), .btn:active, .seg button:active { transform: none; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Povezivanje uređaja</h1>
+    <p class="sub">Generišite kod i unesite ga na POS kasi ili kuhinjskom ekranu (KDS).</p>
+  </header>
+
+  <section class="card" aria-labelledby="gen-title">
+    <h2 id="gen-title" hidden>Novi kod</h2>
+    <div class="field">
+      <label for="token">Administratorski token gateway-a</label>
+      <input id="token" type="password" autocomplete="off" placeholder="GATEWAY_ADMIN_TOKEN" />
+      <p class="hint">Pamti se u ovom pregledaču. Nalazi se u pristupnim podacima (GATEWAY_ADMIN_TOKEN).</p>
+    </div>
+    <div class="field">
+      <span id="type-label" style="display:block;font-size:.85rem;color:var(--muted);margin-bottom:.35rem">Tip uređaja</span>
+      <div class="seg" role="group" aria-labelledby="type-label">
+        <button type="button" data-type="pos" aria-pressed="true">POS kasa</button>
+        <button type="button" data-type="kds" aria-pressed="false">Kuhinja (KDS)</button>
+        <button type="button" data-type="mobile" aria-pressed="false">Mobilni</button>
+      </div>
+    </div>
+    <div class="field">
+      <label for="name">Naziv uređaja (opciono)</label>
+      <input id="name" type="text" maxlength="60" placeholder="npr. Kasa šank" />
+    </div>
+    <button id="generate" class="btn" type="button">Generiši kod</button>
+    <p id="gen-msg" class="msg" role="status"></p>
+  </section>
+
+  <section id="result" class="card code-box" hidden aria-live="polite">
+    <label>Kod za povezivanje</label>
+    <div id="code" class="code"></div>
+    <div id="timer" class="timer"></div>
+    <div class="bar" aria-hidden="true"><span id="bar"></span></div>
+    <div class="actions">
+      <button id="copy" class="btn btn-ghost" type="button">Kopiraj</button>
+      <button id="again" class="btn btn-ghost" type="button">Novi kod</button>
+    </div>
+  </section>
+
+  <section class="card" aria-labelledby="dev-title">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:.75rem">
+      <h2 id="dev-title" style="margin:0;font-size:1.05rem">Povezani uređaji</h2>
+      <button id="refresh" class="btn btn-ghost" type="button" style="width:auto;padding:.4rem .8rem">Osveži</button>
+    </div>
+    <ul id="devices"><li><small>Unesite token da vidite listu.</small></li></ul>
+  </section>
+</main>
+<script src="/admin/app.js"></script>
+</body>
+</html>`;
+
+const PAGE_JS = `(() => {
+  const $ = (id) => document.getElementById(id);
+  const tokenInput = $('token');
+  const nameInput = $('name');
+  const genBtn = $('generate');
+  const genMsg = $('gen-msg');
+  const result = $('result');
+  const codeEl = $('code');
+  const timerEl = $('timer');
+  const barEl = $('bar');
+  const devicesEl = $('devices');
+  let deviceType = 'pos';
+  let countdown = null;
+
+  try { tokenInput.value = localStorage.getItem('gatewayAdminToken') || ''; } catch (e) {}
+  tokenInput.addEventListener('change', () => {
+    try { localStorage.setItem('gatewayAdminToken', tokenInput.value.trim()); } catch (e) {}
+    loadDevices();
+  });
+
+  document.querySelectorAll('.seg button').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      deviceType = btn.dataset.type;
+      document.querySelectorAll('.seg button').forEach((b) => b.setAttribute('aria-pressed', String(b === btn)));
+    });
+  });
+
+  function headers() {
+    return { 'content-type': 'application/json', 'x-gateway-admin-token': tokenInput.value.trim() };
+  }
+
+  function setMsg(text, kind) {
+    genMsg.textContent = text || '';
+    genMsg.className = 'msg' + (kind ? ' ' + kind : '');
+  }
+
+  function startCountdown(expiresAt) {
+    clearInterval(countdown);
+    const end = new Date(expiresAt).getTime();
+    const total = Math.max(1, end - Date.now());
+    const tick = () => {
+      const left = Math.max(0, end - Date.now());
+      const m = Math.floor(left / 60000);
+      const s = Math.floor((left % 60000) / 1000);
+      barEl.style.transform = 'scaleX(' + (left / total) + ')';
+      if (left <= 0) {
+        timerEl.textContent = 'Kod je istekao — generišite novi.';
+        timerEl.classList.add('expired');
+        codeEl.style.opacity = '0.35';
+        clearInterval(countdown);
+        return;
+      }
+      timerEl.textContent = 'Važi još ' + m + ':' + String(s).padStart(2, '0');
+      timerEl.classList.remove('expired');
+    };
+    tick();
+    countdown = setInterval(tick, 1000);
+  }
+
+  async function generate() {
+    const token = tokenInput.value.trim();
+    if (!token) { setMsg('Unesite administratorski token.', 'err'); tokenInput.focus(); return; }
+    try { localStorage.setItem('gatewayAdminToken', token); } catch (e) {}
+    genBtn.disabled = true;
+    genBtn.innerHTML = '<span class="spinner" aria-hidden="true"></span> Generišem…';
+    setMsg('');
+    try {
+      const body = { deviceType };
+      const name = nameInput.value.trim();
+      if (name) body.name = name;
+      const res = await fetch('/api/pairing/generate', { method: 'POST', headers: headers(), body: JSON.stringify(body) });
+      if (res.status === 401) throw new Error('Pogrešan administratorski token.');
+      if (!res.ok) throw new Error('Gateway je odbio zahtev (' + res.status + ').');
+      const data = await res.json();
+      codeEl.textContent = data.code;
+      codeEl.style.opacity = '1';
+      // Re-trigger the entrance animation for each new code.
+      codeEl.style.animation = 'none'; void codeEl.offsetWidth; codeEl.style.animation = '';
+      result.hidden = false;
+      startCountdown(data.expiresAt);
+      setMsg('Kod je spreman. Unesite ga na uređaju u roku od 5 minuta.', 'ok');
+    } catch (err) {
+      setMsg(err.message || 'Greška pri generisanju koda.', 'err');
+    } finally {
+      genBtn.disabled = false;
+      genBtn.textContent = 'Generiši kod';
+    }
+  }
+
+  async function loadDevices() {
+    if (!tokenInput.value.trim()) return;
+    try {
+      const res = await fetch('/api/pairing/devices', { headers: headers() });
+      if (!res.ok) { devicesEl.innerHTML = '<li><small>Lista nije dostupna (' + res.status + ').</small></li>'; return; }
+      const data = await res.json();
+      const devices = data.devices || [];
+      devicesEl.innerHTML = '';
+      if (devices.length === 0) {
+        devicesEl.innerHTML = '<li><small>Još nema povezanih uređaja.</small></li>';
+        return;
+      }
+      for (const d of devices) {
+        const li = document.createElement('li');
+        const name = document.createElement('span');
+        name.textContent = d.name || d.id;
+        const meta = document.createElement('small');
+        meta.textContent = new Date(d.createdAt).toLocaleString('sr-Latn-RS');
+        li.append(name, meta);
+        devicesEl.append(li);
+      }
+    } catch (e) {
+      devicesEl.innerHTML = '<li><small>Gateway nije dostupan.</small></li>';
+    }
+  }
+
+  genBtn.addEventListener('click', generate);
+  $('again').addEventListener('click', generate);
+  $('refresh').addEventListener('click', loadDevices);
+  $('copy').addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(codeEl.textContent); setMsg('Kod je kopiran.', 'ok'); }
+    catch (e) { setMsg('Kopiranje nije uspelo — prepišite kod ručno.', 'err'); }
+  });
+  loadDevices();
+})();`;
+
+export function registerAdminPage(gateway: FastifyInstance): void {
+  gateway.get('/admin', async (_request, reply) => {
+    return reply.type('text/html; charset=utf-8').header('cache-control', 'no-store').send(PAGE_HTML);
+  });
+
+  gateway.get('/admin/app.js', async (_request, reply) => {
+    return reply
+      .type('application/javascript; charset=utf-8')
+      .header('cache-control', 'no-store')
+      .send(PAGE_JS);
+  });
+}

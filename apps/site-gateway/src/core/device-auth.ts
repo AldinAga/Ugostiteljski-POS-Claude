@@ -192,6 +192,10 @@ const EXEMPT_ROUTES = new Set<string>([
   // and would fall to a brute force in minutes on a LAN, this route is additionally rate
   // limited (see PairingAttemptLimiter) -- the code alone is NOT sufficient protection.
   'POST /api/pairing/verify',
+  // The local operator page (api/admin-page.ts): static markup and its script, no data and no
+  // secret. Everything the page DOES goes through the protected API with the admin token.
+  'GET /admin',
+  'GET /admin/app.js',
 ]);
 
 /**
@@ -202,7 +206,11 @@ const EXEMPT_ROUTES = new Set<string>([
  * failure for a gateway whose operator never configured the token, and is loudly logged at
  * startup rather than silently degrading to "anyone on the LAN may mint pairing codes".
  */
-const ADMIN_TOKEN_ROUTES = new Set<string>(['POST /api/pairing/generate']);
+const ADMIN_TOKEN_ROUTES = new Set<string>([
+  'POST /api/pairing/generate',
+  // Read-only list of paired devices for the operator page — same trust level as minting.
+  'GET /api/pairing/devices',
+]);
 
 function readHeader(value: unknown): string | undefined {
   const raw = Array.isArray(value) ? value[0] : value;

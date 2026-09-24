@@ -12,6 +12,7 @@ import {
 import { PairingAttemptLimiter } from '../core/pairing-rate-limit.js';
 import { GATEWAY_AJV_OPTIONS } from '../core/gateway.js';
 import { registerApiRoutes } from './routes.js';
+import { registerAdminPage } from './admin-page.js';
 import { registerHealthRoutes } from './health.js';
 import { registerMetricsRoutes } from './metrics-routes.js';
 import { MetricsService } from '../components/metrics.service.js';
@@ -104,6 +105,7 @@ async function buildHarness(options: { config?: Partial<Config> } = {}): Promise
   registerApiRoutes(app, db, logger, entitlementCache, hardLock, pairing, undefined, {
     pairingLimiter: limiter,
   });
+  registerAdminPage(app);
   registerOrderRoutes(app, localOrders, logger);
   registerFiscalRoutes(app, fiscal, logger);
   registerPrintRoutes(app, printQueue, logger);
@@ -433,6 +435,52 @@ describe('pairing bootstrap', () => {
       url: '/api/pairing/generate',
       headers: { 'x-gateway-admin-token': 'not-the-token' },
       payload: { deviceType: 'pos' },
+    });
+
+    expect(res.statusCode).toBe(401);
+  });
+
+  it('serves the operator page and its script without any credential (they carry no data)', async () => {
+    const page = await h.app.inject({ method: 'GET', url: '/admin' });
+    const script = await h.app.inject({ method: 'GET', url: '/admin/app.js' });
+
+    expect(page.statusCode).toBe(200);
+    expect(page.headers['content-type']).toContain('text/html');
+    expect(page.body).toContain('/admin/app.js');
+    expect(script.statusCode).toBe(200);
+    expect(script.headers['content-type']).toContain('javascript');
+  });
+
+  it('lets the operator admin token list paired devices', async () => {
+    pairDevice(h.db, { id: 'dev-pos-listed', tenantId: TENANT_A, locationId: LOCATION_A });
+
+    const res = await h.app.inject({
+      method: 'GET',
+      url: '/api/pairing/devices',
+      headers: { 'x-gateway-admin-token': ADMIN_TOKEN },
+    });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json().devices.map((d: { id: string }) => d.id)).toContain('dev-pos-listed');
+  });
+
+  it('does not list paired devices for a wrong admin token', async () => {
+    const res = await h.app.inject({
+      method: 'GET',
+      url: '/api/pairing/devices',
+      headers: { 'x-gateway-admin-token': 'not-the-token' },
+    });
+
+    expect(res.statusCode).toBe(401);
+  });
+
+  it('keeps the admin token scoped: it cannot delete a device', async () => {
+    const victim = pairDevice(h.db, { id: 'dev-keep', tenantId: TENANT_A, locationId: LOCATION_A });
+
+    const res = await h.app.inject({
+      method: 'DELETE',
+      url: `/api/pairing/devices/${victim.id}`,
+      headers: { 'x-gateway-admin-token': ADMIN_TOKEN },
     });
 
     expect(res.statusCode).toBe(401);
