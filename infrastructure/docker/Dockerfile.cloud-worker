@@ -34,11 +34,14 @@ RUN pnpm config set store-dir /pnpm/store
 FROM base AS fetch
 WORKDIR /app
 COPY pnpm-lock.yaml ./
-RUN pnpm fetch
+RUN pnpm fetch --ignore-scripts
 
 # ─── Build Stage ────────────────────────────────────────────────────────────
 FROM base AS build
 WORKDIR /app
+
+# cloud-worker pulls in @ugostiteljski-pos/cloud-api (argon2, native) - needs a toolchain.
+RUN apk add --no-cache python3 make g++
 
 # Reuse the pnpm store populated by the fetch stage.
 COPY --from=fetch /pnpm/store /pnpm/store
@@ -56,7 +59,7 @@ RUN rm -rf node_modules .git \
     packages/*/node_modules packages/*/dist \
     infrastructure/*/node_modules
 
-RUN pnpm install --offline --frozen-lockfile
+RUN pnpm install --offline --frozen-lockfile --filter "@pos/cloud-worker..."
 
 # Build @pos/contracts, @pos/event-contracts, @pos/logging, @pos/config
 # first, then cloud-worker itself — pnpm's "<pkg>..." filter selects the
@@ -85,7 +88,7 @@ COPY --from=build /out/package.json ./
 # Health check — see apps/cloud-worker/src/health/index.ts (GET /healthz).
 # HEALTH_PORT must match EXPOSE/ENV below if overridden at runtime.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-  CMD wget -qO- http://localhost:8081/healthz || exit 1
+  CMD wget -qO- http://127.0.0.1:8081/healthz || exit 1
 
 USER ugpos
 
@@ -94,4 +97,4 @@ EXPOSE 8081
 ENV NODE_ENV=production
 ENV HEALTH_PORT=8081
 
-CMD ["node", "dist/index.js"]
+CMD ["node", "dist/bootstrap.js"]

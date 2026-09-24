@@ -26,7 +26,10 @@ RUN pnpm config set store-dir /pnpm/store
 FROM base AS fetch
 WORKDIR /app
 COPY pnpm-lock.yaml ./
-RUN pnpm fetch
+# --ignore-scripts: pnpm fetch/install would otherwise try to compile the
+# lockfile's native modules (argon2, better-sqlite3 - cloud-api/site-gateway
+# deps) and fail for lack of python/make/g++. No frontend needs them.
+RUN pnpm fetch --ignore-scripts
 
 # ─── Build Stage ────────────────────────────────────────────────────────────
 FROM base AS build
@@ -43,7 +46,7 @@ RUN rm -rf node_modules .git \
     packages/*/node_modules packages/*/dist \
     infrastructure/*/node_modules
 
-RUN pnpm install --offline --frozen-lockfile
+RUN pnpm install --offline --frozen-lockfile --ignore-scripts --filter "@pos/kds-web..."
 
 # apps/kds-web's build script is `tsc -b && vite build`. No workspace
 # package dependencies, so no other packages need to build first, but the
@@ -94,8 +97,10 @@ COPY --from=build /app/apps/kds-web/dist /usr/share/nginx/html
 # already drop to the stock nginx:alpine `nginx` user via the base image's
 # default `user nginx;` directive.
 
+# 127.0.0.1, not localhost: busybox wget resolves localhost to ::1 first and
+# the server listens on IPv4 only, so the check was always failing.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
-  CMD wget -qO- http://localhost:80/healthz || exit 1
+  CMD wget -qO- http://127.0.0.1:80/healthz || exit 1
 
 EXPOSE 80
 

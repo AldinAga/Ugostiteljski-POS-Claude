@@ -38,7 +38,10 @@ RUN pnpm config set store-dir /pnpm/store
 FROM base AS fetch
 WORKDIR /app
 COPY pnpm-lock.yaml ./
-RUN pnpm fetch
+# --ignore-scripts: pnpm fetch/install would otherwise try to compile the
+# lockfile's native modules (argon2, better-sqlite3 - cloud-api/site-gateway
+# deps) and fail for lack of python/make/g++. No frontend needs them.
+RUN pnpm fetch --ignore-scripts
 
 # ─── Build Stage ────────────────────────────────────────────────────────────
 FROM base AS build
@@ -55,7 +58,7 @@ RUN rm -rf node_modules .git \
     packages/*/node_modules packages/*/dist \
     infrastructure/*/node_modules
 
-RUN pnpm install --offline --frozen-lockfile
+RUN pnpm install --offline --frozen-lockfile --ignore-scripts --filter "@pos/admin-web..."
 
 # NEXT_PUBLIC_* are inlined into the client bundle at build time.
 ARG NEXT_PUBLIC_API_URL
@@ -64,7 +67,14 @@ ARG NEXT_PUBLIC_APP_NAME="Ugostiteljski POS - Admin"
 ARG NEXT_PUBLIC_AUTH_PROVIDER=local
 ARG NEXT_PUBLIC_ENABLE_ANALYTICS=false
 ARG NEXT_PUBLIC_ENABLE_MULTI_TENANT=true
+# Tenant the login form signs into (lib/env.ts). Inlined at build time, so
+# an empty value here means the login screen has no tenant in the image.
+ARG NEXT_PUBLIC_DEFAULT_TENANT_ID=""
+# CLOUD_API_INTERNAL_URL is consumed by next.config.js rewrites(), which
+# `next build` evaluates once and freezes into routes-manifest.json - the
+# runtime env var of the same name does NOT change the proxy target.
 ENV CLOUD_API_INTERNAL_URL=${CLOUD_API_INTERNAL_URL} \
+    NEXT_PUBLIC_DEFAULT_TENANT_ID=${NEXT_PUBLIC_DEFAULT_TENANT_ID} \
     NEXT_PUBLIC_API_URL=${NEXT_PUBLIC_API_URL} \
     NEXT_PUBLIC_APP_NAME=${NEXT_PUBLIC_APP_NAME} \
     NEXT_PUBLIC_AUTH_PROVIDER=${NEXT_PUBLIC_AUTH_PROVIDER} \
@@ -112,7 +122,9 @@ EXPOSE 3000
 
 # No dedicated /api/health route exists yet; "/" redirects to /dashboard
 # (see apps/admin-web/app/page.tsx) and returns 200/30x either way.
+# 127.0.0.1, not localhost: busybox wget resolves localhost to ::1 first and
+# the server listens on IPv4 only, so the check was always failing.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
-  CMD wget -qO- http://localhost:3000/ || exit 1
+  CMD wget -qO- http://127.0.0.1:3000/ || exit 1
 
 CMD ["node", "apps/admin-web/server.js"]

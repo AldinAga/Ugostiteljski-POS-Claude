@@ -220,6 +220,9 @@ services:
         # here since no such server-side fetch exists yet.)
         NEXT_PUBLIC_API_URL: ${ADMIN_WEB_PUBLIC_API_URL:-http://localhost:3000/api/v1}
         CLOUD_API_INTERNAL_URL: ${CLOUD_API_INTERNAL_URL:-http://cloud-api:3000}
+        # LoginDto requires a UUID tenantId and admin-web inlines it at build
+        # time; defaults to the seeded demo tenant.
+        NEXT_PUBLIC_DEFAULT_TENANT_ID: ${ADMIN_WEB_DEFAULT_TENANT_ID:-36e8ac79-262f-4ded-adb3-7952dcf7feb4}
     container_name: ugpos-admin-web
     restart: unless-stopped
     depends_on:
@@ -306,6 +309,23 @@ services:
       - '${KDS_WEB_PORT:-8082}:80'
     environment:
       PROXY_IDENTITY_KDS_WEB: ${PROXY_IDENTITY_KDS_WEB:?PROXY_IDENTITY_KDS_WEB must be set in .env}
+    networks:
+      - ugpos-net
+
+  # ─── guest-web (Vite SPA, guest QR ordering) ─────────────────────────────
+  # No proxy identity: guest requests are anonymous by design, and the shared
+  # nginx config blanks the identity header so a browser can't forge one.
+  guest-web:
+    build:
+      context: ../..
+      dockerfile: infrastructure/docker/Dockerfile.guest-web
+    container_name: ugpos-guest-web
+    restart: unless-stopped
+    depends_on:
+      cloud-api:
+        condition: service_healthy
+    ports:
+      - '${GUEST_WEB_PORT:-8085}:80'
     networks:
       - ugpos-net
 

@@ -1,0 +1,67 @@
+# ═══════════════════════════════════════════════════════════════════════════
+# guest-web — pnpm workspace aware multi-stage build (Vite static SPA)
+#
+# Guest-facing QR menu / self-service ordering app. Depends on @pos/money
+# (workspace package), so the build context MUST be the REPO ROOT:
+#
+#   docker build -f infrastructure/docker/Dockerfile.guest-web -t pos-guest-web .
+#
+# The app calls the API same-origin at /api/backend/* (src/api/client.ts);
+# nginx-spa.conf rewrites that to cloud-api's /api/v1/*, exactly as the dev
+# server's vite proxy does. Unlike pos-web/kds-web there is NO proxy-identity
+# credential: guests authenticate with a plain Bearer guest-session token, so
+# the x-proxy-identity header is set to an empty value (nginx then strips any
+# browser-supplied one rather than forwarding it).
+# ═══════════════════════════════════════════════════════════════════════════
+
+FROM node:20-alpine AS base
+RUN corepack enable && corepack prepare pnpm@9.6.0 --activate
+ENV PNPM_HOME="/pnpm"
+ENV PATH="$PNPM_HOME:$PATH"
+RUN pnpm config set store-dir /pnpm/store
+
+FROM base AS fetch
+WORKDIR /app
+COPY pnpm-lock.yaml ./
+# --ignore-scripts: skip compiling the lockfile's backend-only native modules
+# (argon2, better-sqlite3), which would fail without python/make/g++.
+RUN pnpm fetch --ignore-scripts
+
+FROM base AS build
+WORKDIR /app
+
+COPY --from=fetch /pnpm/store /pnpm/store
+COPY . .
+
+RUN rm -rf node_modules .git \
+    apps/*/node_modules apps/*/dist apps/*/coverage \
+    packages/*/node_modules packages/*/dist \
+    infrastructure/*/node_modules
+
+RUN pnpm install --offline --frozen-lockfile --ignore-scripts --filter "@pos/guest-web..."
+
+# VITE_* are inlined at build time.
+ARG VITE_API_TIMEOUT
+ENV VITE_API_TIMEOUT=${VITE_API_TIMEOUT}
+
+RUN pnpm --filter "@pos/guest-web..." run build
+
+FROM nginx:1.27-alpine AS production
+
+RUN rm -rf /usr/share/nginx/html/* && \
+    rm -f /etc/nginx/conf.d/default.conf
+
+# Shared SPA config, installed directly (not as an envsubst template): the
+# identity placeholder is blanked at build time, so there is no runtime env.
+COPY infrastructure/docker/nginx-spa.conf /etc/nginx/conf.d/default.conf
+RUN sed -i 's/${PROXY_IDENTITY}//g' /etc/nginx/conf.d/default.conf
+COPY --from=build /app/apps/guest-web/dist /usr/share/nginx/html
+
+# 127.0.0.1, not localhost: busybox wget resolves localhost to ::1 first and
+# the server listens on IPv4 only, so the check was always failing.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
+  CMD wget -qO- http://127.0.0.1:80/healthz || exit 1
+
+EXPOSE 80
+
+CMD ["nginx", "-g", "daemon off;"]

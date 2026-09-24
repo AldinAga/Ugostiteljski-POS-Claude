@@ -4,8 +4,8 @@
 # site-gateway is a plain Node/Fastify ESM service (NOT Next.js — the
 # previous version of this Dockerfile was copy-pasted from a Next.js
 # template and copied .next/, next.config.*, and ran `next start`, none of
-# which apply here). It has no @pos/* workspace dependencies of its own, but
-# it still lives inside the pnpm workspace and must be installed/built from
+# which apply here). It depends on the workspace package @pos/config (built first via the
+# "<pkg>..." filter) and it lives inside the pnpm workspace and must be installed/built from
 # the repo root so the workspace lockfile resolves correctly.
 #
 # The build context MUST be the REPO ROOT. Build it like this from the repo
@@ -30,7 +30,7 @@ RUN pnpm config set store-dir /pnpm/store
 FROM base AS fetch
 WORKDIR /app
 COPY pnpm-lock.yaml ./
-RUN pnpm fetch
+RUN pnpm fetch --ignore-scripts
 
 # ─── Build Stage ────────────────────────────────────────────────────────────
 FROM base AS build
@@ -58,11 +58,10 @@ RUN rm -rf node_modules .git \
     packages/*/node_modules packages/*/dist \
     infrastructure/*/node_modules
 
-# Only install what site-gateway needs (it has no @pos/* workspace deps, so
-# this is effectively just its own dependency tree).
+# Only install what site-gateway needs (itself + @pos/config).
 RUN pnpm install --offline --frozen-lockfile --filter "@ugostiteljski-pos/site-gateway..."
 
-RUN pnpm --filter @ugostiteljski-pos/site-gateway run build
+RUN pnpm --filter "@ugostiteljski-pos/site-gateway..." run build
 
 # Produce a pruned, standalone production bundle. `pnpm deploy` performs its
 # own isolated install for the target package (including re-running
@@ -87,6 +86,17 @@ COPY --from=build /out/dist ./dist
 COPY --from=build /out/node_modules ./node_modules
 COPY --from=build /out/package.json ./
 
+# tsc does not copy non-TS assets; runMigrations() reads schema.sql next to
+# dist/database/migrate.js at boot.
+COPY --from=build /app/apps/site-gateway/src/database/schema.sql ./dist/database/schema.sql
+
+# Writable SQLite/snapshot location for the non-root user. Matches compose's
+# DATA_DIR=/data + site_gateway_data:/data; a fresh named volume copies this
+# directory's ugpos ownership, so the non-root process can write to it.
+RUN mkdir -p /data && chown ugpos:ugpos /data
+ENV DATA_DIR=/data
+VOLUME ["/data"]
+
 # Health check (site-gateway registers its health route at GET /health, see
 # apps/site-gateway/src/api/health.ts — the previous Dockerfile incorrectly
 # probed /api/health, a Next.js-ism that doesn't exist in this app). The
@@ -94,7 +104,7 @@ COPY --from=build /out/package.json ./
 # also what infrastructure/docker/docker-compose.yml sets via PORT=3100) —
 # the previous Dockerfile incorrectly assumed 3000, cloud-api's port.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
-  CMD wget -qO- http://localhost:3100/health || exit 1
+  CMD wget -qO- http://127.0.0.1:3100/health || exit 1
 
 USER ugpos
 

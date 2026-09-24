@@ -28,8 +28,13 @@
 apps/cloud-api/.pgportable
 
 # Environment and secrets
+# The **/ forms matter: apps/*/.env.local (dev secrets such as AUTH_SECRET and
+# PROXY_IDENTITY_*) otherwise enter the build context, and `next build` loads
+# .env.local, silently baking dev NEXT_PUBLIC_* values into production images.
 .env
 .env.*
+**/.env
+**/.env.*
 !.env.example
 !**/.env.example
 

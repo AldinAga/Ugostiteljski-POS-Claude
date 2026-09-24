@@ -1,0 +1,27 @@
+# Per-Dockerfile ignore (BuildKit picks <Dockerfile>.dockerignore over the root one).
+**/node_modules
+**/dist
+**/.next
+**/out
+**/.turbo
+**/*.tsbuildinfo
+**/coverage
+apps/cloud-api/.pgportable
+.git
+.github
+.husky
+.claude
+.serena
+.superpowers
+.codex*
+docs
+*.html
+**/.env
+**/.env.*
+!**/.env.example
+**/*.md
+**/*.test.*
+**/*.spec.*
+**/__tests__
+.DS_Store
+Thumbs.db
