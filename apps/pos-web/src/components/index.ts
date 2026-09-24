@@ -8,3 +8,4 @@ export { NumericKeypad } from './NumericKeypad';
 export { QuantityModal } from './QuantityModal';
 export { OrderReadyToast } from './OrderReadyToast';
 export { TableQrModal } from './TableQrModal';
+export { ThemeToggle } from './ThemeToggle';

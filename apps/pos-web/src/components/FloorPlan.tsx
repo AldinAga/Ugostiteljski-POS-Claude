@@ -26,6 +26,9 @@ interface FloorPlanProps {
   // QR-code mode passes () => true: a table's printed code is worth reprinting regardless
   // of whether it's currently occupied, reserved, or being cleaned.
   isSelectable?: (table: VenueTable) => boolean;
+  // When set, tables it rejects recede so the matching ones stand out at a glance
+  // ("where are my free tables?") without hiding the rest of the room.
+  isHighlighted?: ((table: VenueTable) => boolean) | null;
 }
 
 /**
@@ -40,7 +43,12 @@ interface FloorPlanProps {
  */
 const defaultIsSelectable = (table: VenueTable) => table.status === 'available';
 
-export function FloorPlan({ tables, onSelect, isSelectable = defaultIsSelectable }: FloorPlanProps) {
+export function FloorPlan({
+  tables,
+  onSelect,
+  isSelectable = defaultIsSelectable,
+  isHighlighted = null,
+}: FloorPlanProps) {
   if (tables.length === 0) return null;
 
   const xs = tables.map((t) => t.position?.x ?? 0);
@@ -66,11 +74,12 @@ export function FloorPlan({ tables, onSelect, isSelectable = defaultIsSelectable
         const shape = resolveShape(table);
         const label = table.name?.trim() || `Sto ${table.number}`;
         const selectable = isSelectable(table);
+        const dimmed = isHighlighted !== null && !isHighlighted(table);
 
         return (
           <div
             key={table.id}
-            className="floor-table-wrap"
+            className={`floor-table-wrap${dimmed ? ' floor-table-wrap--dimmed' : ''}`}
             style={{ left: `${px}%`, top: `${py}%` }}
           >
             <button

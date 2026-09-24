@@ -1,8 +1,31 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { FloorPlan, Logo, TableQrModal, TouchButton } from '@/components';
+import { FloorPlan, Logo, TableQrModal, ThemeToggle, TouchButton } from '@/components';
+import { useNow } from '@/hooks';
 import { useAuthStore, useCartStore, useTablesStore } from '@/stores';
 import type { VenueTable } from '@/stores';
+
+type SummaryStatus = 'available' | 'occupied' | 'reserved' | 'other';
+
+const SUMMARY: { key: SummaryStatus; label: string }[] = [
+  { key: 'available', label: 'Slobodno' },
+  { key: 'occupied', label: 'Zauzeto' },
+  { key: 'reserved', label: 'Rezervisano' },
+  { key: 'other', label: 'Nedostupno' },
+];
+
+function summaryKey(status: VenueTable['status']): SummaryStatus {
+  return status === 'available' || status === 'occupied' || status === 'reserved' ? status : 'other';
+}
+
+function greeting(hour: number) {
+  if (hour >= 5 && hour < 12) return 'Dobro jutro';
+  if (hour >= 12 && hour < 18) return 'Dobar dan';
+  return 'Dobro veče';
+}
+
+const timeFormat = new Intl.DateTimeFormat('sr-Latn-RS', { hour: '2-digit', minute: '2-digit' });
+const dateFormat = new Intl.DateTimeFormat('sr-Latn-RS', { weekday: 'long', day: 'numeric', month: 'long' });
 
 export function TablesPage() {
   const navigate = useNavigate();
@@ -18,6 +41,9 @@ export function TablesPage() {
   // seating view they already are.
   const [qrMode, setQrMode] = useState(false);
   const [qrTable, setQrTable] = useState<VenueTable | null>(null);
+  // Tapping a summary chip spotlights that status on the plan; tapping it again clears it.
+  const [highlight, setHighlight] = useState<SummaryStatus | null>(null);
+  const now = useNow(60_000);
 
   useEffect(() => {
     let cancelled = false;
@@ -48,6 +74,26 @@ export function TablesPage() {
     [tables, selectedAreaId]
   );
 
+  // Counts cover the whole venue, not just the open area: "how full are we" is a venue question.
+  const counts = useMemo(() => {
+    const result: Record<SummaryStatus, number> = { available: 0, occupied: 0, reserved: 0, other: 0 };
+    for (const table of tables) result[summaryKey(table.status)] += 1;
+    return result;
+  }, [tables]);
+
+  const freeByArea = useMemo(() => {
+    const result = new Map<string, number>();
+    for (const table of tables) {
+      if (table.status === 'available') result.set(table.areaId, (result.get(table.areaId) ?? 0) + 1);
+    }
+    return result;
+  }, [tables]);
+
+  const isHighlighted = useMemo(
+    () => (highlight === null ? null : (table: VenueTable) => summaryKey(table.status) === highlight),
+    [highlight]
+  );
+
   function handleRetry() {
     resolveLocationId()
       .then((locationId) => fetchTables(locationId))
@@ -70,16 +116,27 @@ export function TablesPage() {
   }
 
   return (
-    <div className="pos-screen">
-      <header className="pos-header">
+    <div className="pos-screen pos-screen--ambient">
+      <header className="pos-header pos-header--glass">
         <div className="pos-header-brand">
           <Logo wordmark={false} />
-          <h1 className="gradient-heading">Izbor stola</h1>
+          <div className="pos-header-titles">
+            <h1 className="gradient-heading">Izbor stola</h1>
+            <span className="pos-greeting">
+              {greeting(now.getHours())}
+              {user?.firstName ? `, ${user.firstName}` : ''}
+            </span>
+          </div>
         </div>
         <div className="pos-header-actions">
+          <div className="pos-clock" aria-label={`${dateFormat.format(now)}, ${timeFormat.format(now)}`}>
+            <span className="pos-clock-time">{timeFormat.format(now)}</span>
+            <span className="pos-clock-date">{dateFormat.format(now)}</span>
+          </div>
           <span className="pos-employee">
             {user?.employeeCode || [user?.firstName, user?.lastName].filter(Boolean).join(' ')}
           </span>
+          <ThemeToggle />
           <TouchButton
             variant={qrMode ? 'primary' : 'secondary'}
             size="sm"
@@ -109,18 +166,44 @@ export function TablesPage() {
       )}
 
       <div className="tables-body">
-        {areas.length > 1 && (
-          <div className="category-tabs">
-            {areas.map((area) => (
+        {loaded && tables.length > 0 && (
+          <div className="table-summary" role="group" aria-label="Pregled stolova po statusu">
+            {SUMMARY.map(({ key, label }) => (
               <button
-                key={area.id}
+                key={key}
                 type="button"
-                className={`category-tab${selectedAreaId === area.id ? ' category-tab--active' : ''}`}
-                onClick={() => setSelectedAreaId(area.id)}
+                className={`table-summary-chip table-summary-chip--${key}${
+                  highlight === key ? ' table-summary-chip--active' : ''
+                }`}
+                aria-pressed={highlight === key}
+                onClick={() => setHighlight((prev) => (prev === key ? null : key))}
               >
-                {area.name}
+                <span className="table-summary-dot" aria-hidden="true" />
+                <span className="table-summary-count">{counts[key]}</span>
+                <span className="table-summary-label">{label}</span>
               </button>
             ))}
+          </div>
+        )}
+
+        {areas.length > 1 && (
+          <div className="category-tabs">
+            {areas.map((area) => {
+              const free = freeByArea.get(area.id) ?? 0;
+              return (
+                <button
+                  key={area.id}
+                  type="button"
+                  className={`category-tab${selectedAreaId === area.id ? ' category-tab--active' : ''}`}
+                  onClick={() => setSelectedAreaId(area.id)}
+                >
+                  {area.name}
+                  <span className="category-tab-badge" aria-label={`${free} slobodnih`}>
+                    {free}
+                  </span>
+                </button>
+              );
+            })}
           </div>
         )}
 
@@ -134,6 +217,7 @@ export function TablesPage() {
           tables={visibleTables}
           onSelect={handleSelect}
           isSelectable={qrMode ? () => true : undefined}
+          isHighlighted={isHighlighted}
         />
       </div>
 

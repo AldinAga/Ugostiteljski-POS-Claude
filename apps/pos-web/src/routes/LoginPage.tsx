@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Logo, NumericKeypad, TouchButton } from '@/components';
 import { useAuthStore } from '@/stores';
+import { useShake } from '@/hooks/useShake';
 
 type ActiveField = 'code' | 'pin';
 
@@ -14,6 +15,7 @@ export function LoginPage() {
   const [code, setCode] = useState('');
   const [pin, setPin] = useState('');
   const [activeField, setActiveField] = useState<ActiveField>('code');
+  const [cardRef, shake] = useShake<HTMLDivElement>();
 
   const maxLength = activeField === 'code' ? MAX_CODE_LENGTH : MAX_PIN_LENGTH;
 
@@ -52,8 +54,9 @@ export function LoginPage() {
       navigate('/tables', { replace: true });
     } catch {
       // Error is already surfaced via the store's `error` field.
+      shake();
     }
-  }, [code, pin, isLoading, loginWithPin, navigate]);
+  }, [code, pin, isLoading, loginWithPin, navigate, shake]);
 
   // The on-screen NumericKeypad is digit-only, built for a touchscreen
   // terminal with no physical keyboard. Employee codes are alphanumeric
@@ -96,7 +99,7 @@ export function LoginPage() {
 
   return (
     <div className="login-page">
-      <div className="login-card">
+      <div ref={cardRef} className="login-card">
         <Logo className="login-logo" wordmark={false} />
         <h1 className="gradient-heading">Ugostiteljski POS</h1>
         <p>Unesite šifru zaposlenog i PIN</p>
@@ -141,6 +144,7 @@ export function LoginPage() {
           onClick={handleSubmit}
           className="login-submit"
         >
+          {isLoading && <span className="btn-spinner" aria-hidden="true" />}
           {isLoading ? 'Prijavljivanje…' : 'Prijava'}
         </TouchButton>
       </div>

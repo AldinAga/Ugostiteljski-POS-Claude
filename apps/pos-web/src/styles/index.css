@@ -356,10 +356,52 @@ body {
     linear-gradient(180deg, var(--color-bg-secondary) 0%, var(--color-bg-primary) 100%);
 }
 
+/*
+ * Two soft colour fields behind the login card. Glass over a flat background is
+ * indistinguishable from a flat background — these are what the card's blur
+ * actually has to show through. Static on purpose: a terminal sits on this
+ * screen for long stretches, and drifting blobs would be motion with no job.
+ */
+.login-page {
+  position: relative;
+  isolation: isolate;
+}
+
+.login-page::before,
+.login-page::after {
+  content: '';
+  position: fixed;
+  z-index: -1;
+  width: 42vmax;
+  height: 42vmax;
+  border-radius: 50%;
+  filter: blur(70px);
+  pointer-events: none;
+}
+
+/* Placed to straddle the card's edges (the card is centred), so its glass has
+   colour behind it rather than only in the far corners of the screen. */
+.login-page::before {
+  top: 8%;
+  left: calc(50% - 38vmax);
+  background: radial-gradient(circle, var(--color-accent-fill) 0%, transparent 70%);
+  opacity: 0.45;
+}
+
+.login-page::after {
+  bottom: 4%;
+  left: calc(50% - 6vmax);
+  background: radial-gradient(circle, #c026d3 0%, transparent 70%);
+  opacity: 0.3;
+}
+
 .login-card {
   position: relative;
-  background-image: linear-gradient(165deg, var(--color-bg-tertiary) 0%, var(--color-bg-secondary) 45%);
-  border: 1px solid var(--color-border);
+  /* Frosted glass: translucent fill + backdrop blur over the colour fields above. */
+  background-color: color-mix(in srgb, var(--color-bg-secondary) 66%, transparent);
+  -webkit-backdrop-filter: blur(22px) saturate(150%);
+  backdrop-filter: blur(22px) saturate(150%);
+  border: 1px solid color-mix(in srgb, var(--color-border) 70%, transparent);
   border-radius: var(--radius-xl);
   padding: var(--spacing-2xl);
   width: 100%;
@@ -368,9 +410,18 @@ body {
      makes an overflowing card reachable by scroll instead of clipped at both ends. */
   margin: auto;
   text-align: center;
-  /* Separates the card from a background it otherwise shares a value with. */
-  box-shadow: var(--shadow-lg);
+  /* Lift off the background, plus a 1px top highlight — the edge light catches on real glass. */
+  box-shadow:
+    var(--shadow-lg),
+    inset 0 1px 0 rgba(255, 255, 255, 0.12);
   animation: card-in var(--duration-modal) var(--ease-out);
+}
+
+/* No backdrop-filter support: fall back to the old opaque card instead of an unreadable one. */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .login-card {
+    background-color: var(--color-bg-secondary);
+  }
 }
 
 /* Slow-rotating glow ring behind the glass, same technique as admin-web/central-admin-web's
@@ -677,6 +728,66 @@ body {
 
 .login-submit {
   margin-top: var(--spacing-md);
+  gap: var(--spacing-sm);
+}
+
+.login-card .pairing-hint {
+  margin: var(--spacing-md) 0 0;
+  font-size: var(--font-size-sm);
+  color: var(--color-text-muted);
+}
+
+.login-card .pairing-hint a {
+  color: var(--color-accent);
+  font-weight: 600;
+  text-decoration: none;
+  /* The URL can be long on a narrow terminal — let it wrap instead of overflowing the card. */
+  overflow-wrap: anywhere;
+}
+
+/* Lift + deeper shadow on hover, real pointers only (a finger would leave it stuck). */
+@media (hover: hover) and (pointer: fine) {
+  .login-submit:hover:not(:disabled) {
+    transform: translateY(-1px);
+    box-shadow: 0 10px 24px -6px color-mix(in srgb, var(--color-accent-fill) 60%, transparent);
+  }
+}
+
+.login-submit:active:not(:disabled) {
+  transform: translateY(0) scale(0.97);
+}
+
+/* In-button spinner while a submit is in flight — constant motion, so linear. */
+.btn-spinner {
+  display: inline-block;
+  width: 1.1em;
+  height: 1.1em;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.35);
+  border-top-color: #fff;
+  animation: btn-spin 700ms linear infinite;
+}
+
+@keyframes btn-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes btn-spinner-pulse {
+  50% {
+    opacity: 0.4;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .login-submit:hover:not(:disabled),
+  .login-submit:active:not(:disabled) {
+    transform: none;
+  }
+  .btn-spinner {
+    animation: btn-spinner-pulse 1s ease infinite;
+  }
 }
 
 /* Numeric keypad */
@@ -1850,5 +1961,362 @@ body {
   }
   to {
     opacity: 1;
+  }
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+ * Tables screen polish: ambient backdrop, glass chrome, theme toggle, status
+ * summary, table glow. Appended last on purpose — several rules here refine
+ * earlier ones with the same specificity and must win the cascade.
+ * ═══════════════════════════════════════════════════════════════════════════ */
+
+/* Theme swap uses a clip-path reveal driven from useTheme.ts — turn off the
+   default cross-fade so the two snapshots don't also blend. */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+
+/* Ambient colour fields behind the whole screen, so the glass header, chips and
+   floor plan have something to frost. Static: this screen is open all shift. */
+.pos-screen--ambient {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  background-color: var(--color-bg-primary);
+}
+
+.pos-screen--ambient::before,
+.pos-screen--ambient::after {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  width: 55vmax;
+  height: 55vmax;
+  border-radius: 50%;
+  filter: blur(90px);
+  pointer-events: none;
+}
+
+.pos-screen--ambient::before {
+  top: -22vmax;
+  left: -12vmax;
+  background: radial-gradient(circle, var(--color-accent-fill) 0%, transparent 70%);
+  opacity: 0.22;
+}
+
+.pos-screen--ambient::after {
+  bottom: -26vmax;
+  right: -14vmax;
+  background: radial-gradient(circle, #c026d3 0%, transparent 70%);
+  opacity: 0.14;
+}
+
+.light .pos-screen--ambient::before {
+  opacity: 0.3;
+}
+
+.light .pos-screen--ambient::after {
+  opacity: 0.2;
+}
+
+.pos-header--glass {
+  background-color: color-mix(in srgb, var(--color-bg-secondary) 68%, transparent);
+  -webkit-backdrop-filter: blur(18px) saturate(150%);
+  backdrop-filter: blur(18px) saturate(150%);
+  border-bottom: 1px solid color-mix(in srgb, var(--color-border) 60%, transparent);
+}
+
+.pos-header-titles {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.pos-header-titles h1 {
+  line-height: 1.15;
+}
+
+.pos-greeting {
+  font-size: var(--font-size-sm);
+  color: var(--color-text-secondary);
+}
+
+.pos-clock {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  line-height: 1.15;
+}
+
+.pos-clock-time {
+  font-size: var(--font-size-lg);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.pos-clock-date {
+  font-size: var(--font-size-xs);
+  color: var(--color-text-muted);
+}
+
+@media (max-width: 760px) {
+  .pos-clock-date,
+  .pos-greeting,
+  .pos-employee {
+    display: none;
+  }
+}
+
+/* ── Theme toggle ─────────────────────────────────────────────────────────── */
+.theme-toggle {
+  display: grid;
+  place-items: center;
+  width: var(--touch-target-min);
+  height: var(--touch-target-min);
+  flex-shrink: 0;
+  padding: 0;
+  border: 1px solid var(--color-border);
+  border-radius: 50%;
+  background-color: color-mix(in srgb, var(--color-bg-tertiary) 75%, transparent);
+  color: var(--color-text-primary);
+  cursor: pointer;
+  overflow: hidden;
+  transition:
+    transform var(--duration-press) var(--ease-out),
+    background-color var(--duration-fast) ease;
+}
+
+.theme-toggle:active {
+  transform: scale(0.92);
+}
+
+.theme-toggle:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .theme-toggle:hover {
+    background-color: var(--color-border);
+  }
+}
+
+/* Both icons share one grid cell; the inactive one turns away and fades. */
+.theme-toggle-icon {
+  grid-area: 1 / 1;
+  width: 22px;
+  height: 22px;
+  transition:
+    transform 240ms var(--ease-out),
+    opacity var(--duration-fast) ease;
+}
+
+.theme-toggle-icon svg {
+  width: 100%;
+  height: 100%;
+}
+
+.theme-toggle-icon--sun {
+  color: #f59e0b;
+}
+
+.theme-toggle-icon--moon {
+  color: var(--color-accent);
+}
+
+.theme-toggle[data-theme-state='light'] .theme-toggle-icon--moon {
+  opacity: 0;
+  transform: rotate(-90deg) scale(0.6);
+}
+
+.theme-toggle[data-theme-state='dark'] .theme-toggle-icon--sun {
+  opacity: 0;
+  transform: rotate(90deg) scale(0.6);
+}
+
+/* ── Status summary chips ─────────────────────────────────────────────────── */
+.table-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-sm);
+  margin-bottom: var(--spacing-md);
+}
+
+.table-summary-chip {
+  --chip-color: var(--color-text-muted);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  min-height: var(--touch-target-min);
+  padding: 0 var(--spacing-md);
+  border: 1px solid color-mix(in srgb, var(--chip-color) 35%, transparent);
+  border-radius: 999px;
+  background-color: color-mix(
+    in srgb,
+    var(--chip-color) 8%,
+    color-mix(in srgb, var(--color-bg-secondary) 72%, transparent)
+  );
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  color: var(--color-text-primary);
+  font-family: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    transform var(--duration-press) var(--ease-out),
+    background-color var(--duration-fast) ease,
+    border-color var(--duration-fast) ease,
+    box-shadow var(--duration-fast) ease;
+}
+
+.table-summary-chip--available {
+  --chip-color: var(--color-success);
+}
+
+.table-summary-chip--occupied {
+  --chip-color: var(--color-danger);
+}
+
+.table-summary-chip--reserved {
+  --chip-color: var(--color-warning);
+}
+
+.table-summary-dot {
+  width: 0.6rem;
+  height: 0.6rem;
+  border-radius: 50%;
+  background-color: var(--chip-color);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--chip-color) 25%, transparent);
+}
+
+.table-summary-count {
+  font-size: var(--font-size-lg);
+  font-variant-numeric: tabular-nums;
+}
+
+.table-summary-label {
+  font-size: var(--font-size-sm);
+  font-weight: 500;
+  color: var(--color-text-secondary);
+}
+
+.table-summary-chip--active {
+  border-color: var(--chip-color);
+  background-color: color-mix(in srgb, var(--chip-color) 20%, var(--color-bg-secondary));
+  box-shadow: 0 8px 20px -10px var(--chip-color);
+}
+
+.table-summary-chip:active {
+  transform: scale(0.97);
+}
+
+.table-summary-chip:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+/* Free-table count on each area pill. */
+.category-tab-badge {
+  display: inline-grid;
+  place-items: center;
+  min-width: 1.5rem;
+  height: 1.5rem;
+  padding: 0 0.4rem;
+  border-radius: 999px;
+  font-size: var(--font-size-xs);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  background-color: color-mix(in srgb, var(--color-success) 18%, transparent);
+  color: var(--color-success);
+}
+
+.category-tab--active .category-tab-badge {
+  background-color: rgba(255, 255, 255, 0.22);
+  color: inherit;
+}
+
+/* ── Floor plan as a frosted tabletop ─────────────────────────────────────── */
+.pos-screen--ambient .floor-plan {
+  background-color: color-mix(in srgb, var(--color-bg-secondary) 55%, transparent);
+  background-image:
+    radial-gradient(
+      ellipse at 50% 0%,
+      color-mix(in srgb, var(--color-accent) 9%, transparent) 0%,
+      transparent 60%
+    ),
+    radial-gradient(
+      circle,
+      color-mix(in srgb, var(--color-border-strong) 40%, transparent) 1px,
+      transparent 1px
+    );
+  background-size: 100% 100%, 28px 28px;
+  -webkit-backdrop-filter: blur(16px) saturate(140%);
+  backdrop-filter: blur(16px) saturate(140%);
+  border: 1px solid color-mix(in srgb, var(--color-border) 70%, transparent);
+  box-shadow:
+    var(--shadow-lg),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+/* Status reads twice over: the ring colour (existing) plus a soft glow of the same
+   colour around the table, so a free table is findable from across the room. */
+.floor-table {
+  --table-glow: 0 0 0 0 transparent;
+  box-shadow: var(--shadow-sm), var(--table-glow);
+  transition:
+    transform var(--duration-press) var(--ease-out),
+    box-shadow var(--duration-fast) var(--ease-out),
+    opacity var(--duration-fast) ease;
+}
+
+.floor-table--available {
+  --table-glow: 0 0 0 4px color-mix(in srgb, var(--color-success) 14%, transparent),
+    0 8px 22px -8px color-mix(in srgb, var(--color-success) 60%, transparent);
+}
+
+.floor-table--occupied {
+  --table-glow: 0 0 0 4px color-mix(in srgb, var(--color-danger) 12%, transparent),
+    0 8px 22px -10px color-mix(in srgb, var(--color-danger) 50%, transparent);
+}
+
+.floor-table--reserved {
+  --table-glow: 0 0 0 4px color-mix(in srgb, var(--color-warning) 14%, transparent),
+    0 8px 22px -10px color-mix(in srgb, var(--color-warning) 55%, transparent);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .floor-table:hover:not(:disabled) {
+    transform: translateY(-2px);
+    box-shadow: var(--shadow-md), var(--table-glow);
+  }
+}
+
+.floor-table:active:not(:disabled) {
+  transform: translateY(0) scale(0.93);
+}
+
+.floor-table-label {
+  transition: opacity var(--duration-fast) ease;
+}
+
+/* Spotlight from the summary chips: the rest of the room recedes, nothing moves. */
+.floor-table-wrap--dimmed .floor-table,
+.floor-table-wrap--dimmed .floor-table-label {
+  opacity: 0.25;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .floor-table:hover:not(:disabled),
+  .floor-table:active:not(:disabled) {
+    transform: none;
+  }
+  .theme-toggle-icon {
+    transition: opacity var(--duration-fast) ease;
+  }
+  .theme-toggle[data-theme-state='light'] .theme-toggle-icon--moon,
+  .theme-toggle[data-theme-state='dark'] .theme-toggle-icon--sun {
+    transform: none;
   }
 }

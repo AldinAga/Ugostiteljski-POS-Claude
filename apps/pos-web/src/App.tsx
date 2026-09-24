@@ -66,10 +66,8 @@ function TableGuard({ children }: { children: React.ReactNode }) {
 
 export function App() {
   const checkAuth = useAuthStore((state) => state.checkAuth);
-  // Applies the 'light'/'dark' class to <html> (see useTheme.ts). No toggle UI exists yet --
-  // this just makes the light theme (already fully specced in index.css) the one that actually
-  // renders, instead of silently falling back to :root's dark palette because nothing ever
-  // called the hook.
+  // Applies the stored 'light'/'dark' class to <html> on boot (see useTheme.ts); the
+  // ThemeToggle in the screen headers flips the same shared store.
   useTheme();
 
   useEffect(() => {

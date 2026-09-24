@@ -2,6 +2,11 @@ import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Logo, NumericKeypad, TouchButton } from '@/components';
 import { usePairingStore } from '@/stores';
+import { useShake } from '@/hooks/useShake';
+import { config } from '@/utils/config';
+
+// Where an operator mints the code this screen asks for (site-gateway's /admin page).
+const PAIRING_ADMIN_URL = `${config.gateway.baseUrl.replace(/\/+$/, '')}/admin`;
 
 /**
  * Terminal pairing — the screen BEFORE the front door.
@@ -24,6 +29,7 @@ export function PairingPage() {
   const { pair, isPaired, isSubmitting, error, errorKind, retryAfterSeconds, clearError } =
     usePairingStore();
   const [code, setCode] = useState('');
+  const [cardRef, shake] = useShake<HTMLDivElement>();
   // Counts down a 429 so the button re-enables on its own. A cashier must never be left
   // guessing whether the terminal is broken or just waiting.
   const [waitSeconds, setWaitSeconds] = useState(0);
@@ -64,12 +70,13 @@ export function PairingPage() {
       // half-remembered code re-submitted is just another rate-limit slot spent. Clear it so the
       // next attempt is a deliberate re-entry of a freshly issued code.
       setCode('');
+      shake();
     }
   }
 
   return (
     <div className="login-page">
-      <div className="login-card">
+      <div ref={cardRef} className="login-card">
         <Logo className="login-logo" wordmark={false} />
         <h1 className="gradient-heading">Povezivanje terminala</h1>
         <p>Unesite šestocifreni kod sa Gateway uređaja</p>
@@ -105,8 +112,16 @@ export function PairingPage() {
           onClick={handleSubmit}
           className="login-submit"
         >
+          {isSubmitting && <span className="btn-spinner" aria-hidden="true" />}
           {isSubmitting ? 'Povezivanje…' : 'Poveži terminal'}
         </TouchButton>
+
+        <p className="pairing-hint">
+          Nemate kod? Administrator ga generiše na{' '}
+          <a href={PAIRING_ADMIN_URL} target="_blank" rel="noreferrer">
+            {PAIRING_ADMIN_URL.replace(/^https?:\/\//, '')}
+          </a>
+        </p>
       </div>
     </div>
   );
