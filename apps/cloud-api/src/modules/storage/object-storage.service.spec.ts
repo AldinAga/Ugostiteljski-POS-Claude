@@ -1,5 +1,8 @@
 import { ServiceUnavailableException } from '@nestjs/common';
 import { ObjectStorageService } from './object-storage.service';
+import { mkdtemp, readFile, rm } from 'fs/promises';
+import { tmpdir } from 'os';
+import { join } from 'path';
 
 // Hand-rolled S3Client mock (matches this repo's existing convention of
 // mocking the injected `db`/client object directly in service specs, e.g.
@@ -42,32 +45,67 @@ describe('ObjectStorageService', () => {
     getSignedUrlMock.mockReset();
   });
 
-  describe('when object storage is not configured', () => {
+  describe('when object storage is not configured (local-disk fallback)', () => {
+    // This tier used to be a hard 503 -- ObjectStorageService's class doc
+    // explains why it is now a REAL local-disk implementation instead (a
+    // single-instance deployment with a persistent disk is a legitimate
+    // permanent configuration, not just a dev stopgap). These specs prove
+    // that fallback actually writes/reads/deletes real files, per this
+    // repo's "never fake success" convention -- a passing 503 expectation
+    // here would now be testing behavior the service no longer has.
     let service: ObjectStorageService;
+    let uploadsDir: string;
+    let originalUploadsDir: string | undefined;
 
-    beforeEach(() => {
+    beforeEach(async () => {
+      originalUploadsDir = process.env.UPLOADS_DIR;
+      uploadsDir = await mkdtemp(join(tmpdir(), 'object-storage-spec-'));
+      process.env.UPLOADS_DIR = uploadsDir;
       service = new ObjectStorageService(makeConfigService(undefined));
+    });
+
+    afterEach(async () => {
+      if (originalUploadsDir === undefined) delete process.env.UPLOADS_DIR;
+      else process.env.UPLOADS_DIR = originalUploadsDir;
+      await rm(uploadsDir, { recursive: true, force: true });
     });
 
     it('reports isConfigured() as false', () => {
       expect(service.isConfigured()).toBe(false);
     });
 
-    it('uploadObject() throws ServiceUnavailableException rather than crashing', async () => {
-      await expect(
-        service.uploadObject('k', Buffer.from('x'), 'text/plain')
-      ).rejects.toBeInstanceOf(ServiceUnavailableException);
+    it('uploadObject() writes the buffer to disk under UPLOADS_DIR and returns a /uploads/ URL', async () => {
+      const result = await service.uploadObject('logos/a.png', Buffer.from('binarydata'), 'image/png');
+
+      expect(result).toEqual({ key: 'logos/a.png', bucket: 'local', url: '/uploads/logos/a.png' });
+      expect(await readFile(join(uploadsDir, 'logos', 'a.png'), 'utf8')).toBe('binarydata');
       expect(sendMock).not.toHaveBeenCalled();
     });
 
-    it('getSignedDownloadUrl() throws ServiceUnavailableException', async () => {
-      await expect(service.getSignedDownloadUrl('k')).rejects.toBeInstanceOf(
-        ServiceUnavailableException
-      );
+    it('getSignedDownloadUrl() returns the same plain /uploads/ URL every time (no time limit in local mode)', async () => {
+      const url = await service.getSignedDownloadUrl('logos/a.png');
+      expect(url).toBe('/uploads/logos/a.png');
     });
 
-    it('deleteObject() throws ServiceUnavailableException', async () => {
-      await expect(service.deleteObject('k')).rejects.toBeInstanceOf(ServiceUnavailableException);
+    it('deleteObject() removes the file from disk', async () => {
+      await service.uploadObject('logos/a.png', Buffer.from('x'), 'image/png');
+
+      await service.deleteObject('logos/a.png');
+
+      await expect(readFile(join(uploadsDir, 'logos', 'a.png'))).rejects.toMatchObject({
+        code: 'ENOENT',
+      });
+      expect(sendMock).not.toHaveBeenCalled();
+    });
+
+    it('deleteObject() on a key that was never written is a no-op, not an error', async () => {
+      await expect(service.deleteObject('never-existed.png')).resolves.toBeUndefined();
+    });
+
+    it('rejects a key that attempts path traversal out of UPLOADS_DIR', async () => {
+      await expect(
+        service.uploadObject('../../etc/passwd', Buffer.from('x'), 'text/plain')
+      ).rejects.toBeInstanceOf(ServiceUnavailableException);
       expect(sendMock).not.toHaveBeenCalled();
     });
   });
