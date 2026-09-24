@@ -247,6 +247,17 @@ export function createNotificationsTestStore() {
       }),
     }),
 
+    delete: (table: any) => ({
+      where: (cond: any) => {
+        const list = data.get(table) ?? [];
+        const constraints = collectConstraints(cond);
+        const matched = list.filter((r) => constraints.every((c) => matchRow(r, c)));
+        const remaining = list.filter((r) => !matched.includes(r));
+        data.set(table, remaining);
+        return thenable(matched);
+      },
+    }),
+
     select: (cols?: Record<string, any>) => ({
       from: (table: any) => {
         let joined: any = null;

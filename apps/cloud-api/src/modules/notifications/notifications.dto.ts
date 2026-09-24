@@ -7,8 +7,10 @@ import {
   IsObject,
   IsOptional,
   IsString,
+  IsUrl,
   IsUUID,
   Max,
+  MaxLength,
   Min,
 } from 'class-validator';
 import { Type } from 'class-transformer';
@@ -73,6 +75,58 @@ export class SetNotificationPreferenceDto {
   @IsOptional()
   @IsIn(SEVERITIES)
   minSeverity?: (typeof SEVERITIES)[number];
+}
+
+// ---------------------------------------------------------------------------
+// Outbound webhook endpoints — where cloud-api POSTs signed business events
+// for a tenant that wants to receive them (see notification-dispatch.service.ts
+// deliverWebhook()). Only ONE enabled endpoint per tenant is actually read at
+// dispatch time (deliverWebhook's `.limit(1)`), so a tenant with several rows
+// enabled has one used and the rest silently ignored — the UI surfaces that,
+// this DTO layer does not enforce it, matching how the table itself has no
+// uniqueness constraint on (tenant_id, enabled).
+// ---------------------------------------------------------------------------
+
+export class CreateWebhookEndpointDto {
+  @ApiProperty({ description: 'Endpoint that receives the signed POST' })
+  // require_tld: false allows http://localhost:*/... for local dev receivers.
+  // require_protocol: true is what actually rejects a bare non-URL string
+  // like "not-a-url" -- isURL() treats a protocol-less hostname as valid by
+  // default, which would accept garbage input here.
+  @IsUrl({ require_tld: false, require_protocol: true })
+  url!: string;
+
+  @ApiPropertyOptional({ description: 'Operator-facing label to tell endpoints apart' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(255)
+  description?: string;
+}
+
+export class UpdateWebhookEndpointDto {
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsUrl({ require_tld: false, require_protocol: true })
+  url?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsBoolean()
+  enabled?: boolean;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(255)
+  description?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'Issue a new signing secret, invalidating the old one immediately. The new value is returned exactly once, in this response.',
+  })
+  @IsOptional()
+  @IsBoolean()
+  regenerateSecret?: boolean;
 }
 
 // ---------------------------------------------------------------------------

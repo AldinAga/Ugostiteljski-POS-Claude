@@ -1,4 +1,5 @@
 import { BadRequestException, Inject, Injectable, NotFoundException } from '@nestjs/common';
+import * as crypto from 'node:crypto';
 import { and, count, desc, eq, inArray, isNull, type SQL } from 'drizzle-orm';
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import * as schema from '../../database/schema';
@@ -14,7 +15,21 @@ import type {
   SetNotificationPreferenceDto,
   RegisterPushTokenDto,
   ListNotificationsQueryDto,
+  CreateWebhookEndpointDto,
+  UpdateWebhookEndpointDto,
 } from './notifications.dto';
+
+const WEBHOOK_SECRET_BYTES = 32;
+
+function generateWebhookSecret(): string {
+  return crypto.randomBytes(WEBHOOK_SECRET_BYTES).toString('hex');
+}
+
+/** Strips `secret` before a webhook endpoint row is ever returned to a caller. */
+function toPublicWebhookEndpoint<T extends { secret: string }>(row: T): Omit<T, 'secret'> {
+  const { secret: _secret, ...rest } = row;
+  return rest;
+}
 
 const SEVERITY_ORDER = ['info', 'warning', 'high', 'critical'] as const;
 
@@ -246,6 +261,79 @@ export class NotificationsService {
       })
       .returning();
     return row;
+  }
+
+  // -------------------------------------------------------------------------
+  // Outbound webhook endpoints — see notifications.dto.ts's comment block
+  // above CreateWebhookEndpointDto for what this configures and its one
+  // real limitation (only one enabled endpoint per tenant is dispatched to).
+  // `secret` never leaves this service after creation/regeneration; every
+  // list/update read goes through toPublicWebhookEndpoint() first.
+  // -------------------------------------------------------------------------
+
+  async listWebhookEndpoints(tenantId: string) {
+    const rows = await this.db
+      .select()
+      .from(schema.notificationWebhookEndpoints)
+      .where(eq(schema.notificationWebhookEndpoints.tenantId, tenantId))
+      .orderBy(desc(schema.notificationWebhookEndpoints.createdAt));
+    return rows.map(toPublicWebhookEndpoint);
+  }
+
+  /** Secret is generated here, never client-supplied, and returned exactly once in this response. */
+  async createWebhookEndpoint(tenantId: string, dto: CreateWebhookEndpointDto) {
+    const secret = generateWebhookSecret();
+    const [row] = await this.db
+      .insert(schema.notificationWebhookEndpoints)
+      .values({
+        id: crypto.randomUUID(),
+        tenantId,
+        url: dto.url,
+        secret,
+        enabled: true,
+        description: dto.description,
+      })
+      .returning();
+    // The one response that DOES include the real secret -- the only chance
+    // the caller gets to see it, mirroring device pairing-code issuance.
+    return { ...toPublicWebhookEndpoint(row), secret };
+  }
+
+  async updateWebhookEndpoint(tenantId: string, id: string, dto: UpdateWebhookEndpointDto) {
+    const nextSecret = dto.regenerateSecret ? generateWebhookSecret() : undefined;
+    const [row] = await this.db
+      .update(schema.notificationWebhookEndpoints)
+      .set({
+        ...(dto.url !== undefined ? { url: dto.url } : {}),
+        ...(dto.enabled !== undefined ? { enabled: dto.enabled } : {}),
+        ...(dto.description !== undefined ? { description: dto.description } : {}),
+        ...(nextSecret !== undefined ? { secret: nextSecret } : {}),
+        updatedAt: new Date(),
+      })
+      .where(
+        and(
+          eq(schema.notificationWebhookEndpoints.id, id),
+          eq(schema.notificationWebhookEndpoints.tenantId, tenantId)
+        )
+      )
+      .returning();
+    if (!row) throw new NotFoundException('Webhook endpoint not found');
+    return nextSecret !== undefined
+      ? { ...toPublicWebhookEndpoint(row), secret: nextSecret }
+      : toPublicWebhookEndpoint(row);
+  }
+
+  async deleteWebhookEndpoint(tenantId: string, id: string) {
+    const [row] = await this.db
+      .delete(schema.notificationWebhookEndpoints)
+      .where(
+        and(
+          eq(schema.notificationWebhookEndpoints.id, id),
+          eq(schema.notificationWebhookEndpoints.tenantId, tenantId)
+        )
+      )
+      .returning();
+    if (!row) throw new NotFoundException('Webhook endpoint not found');
   }
 
   // -------------------------------------------------------------------------

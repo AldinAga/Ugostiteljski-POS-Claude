@@ -15,11 +15,15 @@ import {
   useUpdateLoginBackground,
   useUploadLoginBackgroundImage,
   useRemoveLoginBackgroundImage,
+  useWebhookEndpoints,
+  useCreateWebhookEndpoint,
+  useUpdateWebhookEndpoint,
+  useDeleteWebhookEndpoint,
   type LoginBackgroundMode,
 } from '@/hooks';
 import { PERMISSIONS } from '@/lib/permissions';
 import { usePermission } from '@/components/PermissionGate';
-import type { DeliverySettings } from '@/types';
+import type { DeliverySettings, WebhookEndpoint } from '@/types';
 
 /**
  * Modules a tenant's own admin is allowed to switch off locally, i.e. every
@@ -52,6 +56,7 @@ const TENANT_TOGGLEABLE_MODULES: { key: string; name: string; warning?: string }
 export default function SettingsPage() {
   const canManageSettings = usePermission(PERMISSIONS.SETTINGS_MANAGE);
   const canManageModules = usePermission(PERMISSIONS.TENANCY_MODULES_MANAGE);
+  const canManageWebhooks = usePermission(PERMISSIONS.NOTIFICATIONS_RULES_MANAGE);
   const permissionsLoaded = useAuthStore((s) => s.permissionsLoaded);
 
   if (!permissionsLoaded && !canManageSettings && !canManageModules) {
@@ -79,6 +84,7 @@ export default function SettingsPage() {
         </section>
       )}
       {canManageSettings && <DeliverySettingsSection />}
+      {canManageWebhooks && <WebhookEndpointsSection />}
     </div>
   );
 }
@@ -1018,5 +1024,204 @@ function DeliveryPlatformForm({
         </button>
       </div>
     </form>
+  );
+}
+
+/**
+ * Outbound webhook endpoints — where cloud-api POSTs signed business events
+ * (see apps/cloud-api's notification-dispatch.service.ts deliverWebhook()).
+ * Only ONE enabled endpoint per tenant is actually dispatched to, so this UI
+ * says so rather than implying several can run side by side. The signing
+ * secret is write-only server-side (never returned by GET) — it is shown
+ * here exactly once, right after create or after "regeneriši", the same
+ * reveal-once pattern as device pairing codes.
+ */
+function WebhookEndpointsSection() {
+  const tenantId = useAuthStore((s) => s.user?.tenantId ?? '');
+  const endpointsQuery = useWebhookEndpoints(tenantId, { enabled: Boolean(tenantId) });
+  const createEndpoint = useCreateWebhookEndpoint();
+  const updateEndpoint = useUpdateWebhookEndpoint();
+  const deleteEndpoint = useDeleteWebhookEndpoint();
+
+  const [formError, setFormError] = useState<string | null>(null);
+  const [revealedSecret, setRevealedSecret] = useState<{ id: string; secret: string } | null>(null);
+  const formRef = useRef<HTMLFormElement>(null);
+
+  const endpoints = endpointsQuery.data ?? [];
+  const enabledCount = endpoints.filter((e) => e.enabled).length;
+
+  async function onCreate(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setFormError(null);
+    const data = new FormData(event.currentTarget);
+    const url = String(data.get('url') ?? '').trim();
+    const description = String(data.get('description') ?? '').trim();
+    try {
+      const created = await createEndpoint.mutateAsync({
+        url,
+        ...(description ? { description } : {}),
+      });
+      setRevealedSecret({ id: created.id, secret: created.secret });
+      formRef.current?.reset();
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Kreiranje nije uspjelo.');
+    }
+  }
+
+  async function onToggleEnabled(endpoint: WebhookEndpoint) {
+    await updateEndpoint.mutateAsync({ id: endpoint.id, data: { enabled: !endpoint.enabled } });
+  }
+
+  async function onRegenerateSecret(endpoint: WebhookEndpoint) {
+    const result = await updateEndpoint.mutateAsync({
+      id: endpoint.id,
+      data: { regenerateSecret: true },
+    });
+    if ('secret' in result) {
+      setRevealedSecret({ id: result.id, secret: result.secret });
+    }
+  }
+
+  async function onDelete(endpoint: WebhookEndpoint) {
+    if (!confirm(`Ukloniti webhook endpoint "${endpoint.url}"?`)) return;
+    await deleteEndpoint.mutateAsync(endpoint.id);
+    if (revealedSecret?.id === endpoint.id) setRevealedSecret(null);
+  }
+
+  return (
+    <section className="mt-6 admin-card p-6" aria-label="Webhook integracije">
+      <h2 className="mb-1 text-lg font-semibold text-gray-900 dark:text-white">
+        Webhook integracije
+      </h2>
+      <p className="mb-4 text-sm text-gray-500 dark:text-gray-400">
+        Sistem šalje potpisan POST zahtjev na jedan aktivan endpoint kada se dogodi poslovni događaj
+        (npr. nova narudžba). Ako imate više uključenih endpoint-a, koristi se samo prvi — isključite
+        neiskorišćene da izbjegnete zabunu.
+        {enabledCount > 1 && (
+          <span className="ml-1 font-medium text-amber-600 dark:text-amber-400">
+            Trenutno je uključeno {enabledCount} endpoint-a — samo jedan se stvarno koristi.
+          </span>
+        )}
+      </p>
+
+      {revealedSecret && (
+        <div
+          role="alert"
+          className="mb-4 rounded border border-amber-400 bg-amber-50 p-4 text-sm dark:border-amber-600 dark:bg-amber-950"
+        >
+          <p className="mb-2 font-semibold text-amber-800 dark:text-amber-200">
+            Novi potpisujući ključ (secret) — zapišite ga sada, više se neće prikazati:
+          </p>
+          <code className="block break-all rounded bg-white px-2 py-1.5 text-xs dark:bg-gray-900 dark:text-amber-100">
+            {revealedSecret.secret}
+          </code>
+          <button
+            type="button"
+            onClick={() => setRevealedSecret(null)}
+            className="mt-2 text-xs text-amber-700 underline dark:text-amber-300"
+          >
+            Sakrij
+          </button>
+        </div>
+      )}
+
+      {endpointsQuery.isLoading ? (
+        <p className="py-4 text-sm text-gray-500">Učitavanje…</p>
+      ) : endpoints.length === 0 ? (
+        <p className="mb-4 text-sm text-gray-500 dark:text-gray-400">Nema podešenih endpoint-a.</p>
+      ) : (
+        <div className="mb-6 overflow-x-auto">
+          <table className="min-w-full text-left text-sm">
+            <thead className="border-b border-gray-200 text-gray-500 dark:border-gray-700">
+              <tr>
+                <th className="px-3 py-2">URL</th>
+                <th className="px-3 py-2">Opis</th>
+                <th className="px-3 py-2">Status</th>
+                <th className="px-3 py-2">Akcije</th>
+              </tr>
+            </thead>
+            <tbody>
+              {endpoints.map((endpoint) => (
+                <tr key={endpoint.id} className="border-b border-gray-100 dark:border-gray-700">
+                  <td className="px-3 py-2 font-mono text-xs">{endpoint.url}</td>
+                  <td className="px-3 py-2 text-gray-500 dark:text-gray-400">
+                    {endpoint.description ?? '—'}
+                  </td>
+                  <td className="px-3 py-2">
+                    <button
+                      type="button"
+                      onClick={() => onToggleEnabled(endpoint)}
+                      disabled={updateEndpoint.isPending}
+                      className={`rounded px-2 py-1 text-xs font-medium ${
+                        endpoint.enabled
+                          ? 'bg-green-100 text-green-700 dark:bg-green-900 dark:text-green-200'
+                          : 'bg-gray-100 text-gray-500 dark:bg-gray-800 dark:text-gray-400'
+                      }`}
+                    >
+                      {endpoint.enabled ? 'Uključen' : 'Isključen'}
+                    </button>
+                  </td>
+                  <td className="px-3 py-2 space-x-2 whitespace-nowrap">
+                    <button
+                      type="button"
+                      onClick={() => onRegenerateSecret(endpoint)}
+                      disabled={updateEndpoint.isPending}
+                      className="text-xs text-blue-600 hover:underline dark:text-blue-400"
+                    >
+                      Regeneriši secret
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onDelete(endpoint)}
+                      disabled={deleteEndpoint.isPending}
+                      className="text-xs text-red-600 hover:underline dark:text-red-400"
+                    >
+                      Ukloni
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      <form ref={formRef} onSubmit={onCreate} className="flex flex-wrap items-end gap-3">
+        <div className="flex flex-1 min-w-[220px] flex-col">
+          <label htmlFor="webhook-url" className="mb-1 text-xs text-gray-500 dark:text-gray-400">
+            URL
+          </label>
+          <input
+            id="webhook-url"
+            name="url"
+            type="url"
+            required
+            placeholder="https://vas-server.rs/hooks/pos"
+            className="rounded border px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-900 dark:text-white"
+          />
+        </div>
+        <div className="flex flex-1 min-w-[180px] flex-col">
+          <label htmlFor="webhook-description" className="mb-1 text-xs text-gray-500 dark:text-gray-400">
+            Opis (opciono)
+          </label>
+          <input
+            id="webhook-description"
+            name="description"
+            type="text"
+            maxLength={255}
+            placeholder="npr. ERP integracija"
+            className="rounded border px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-900 dark:text-white"
+          />
+        </div>
+        <button type="submit" disabled={createEndpoint.isPending} className="btn-primary press">
+          {createEndpoint.isPending ? 'Dodavanje…' : 'Dodaj endpoint'}
+        </button>
+      </form>
+      {formError && (
+        <p role="alert" className="mt-3 text-sm text-red-600">
+          {formError}
+        </p>
+      )}
+    </section>
   );
 }

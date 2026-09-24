@@ -48,6 +48,10 @@ import type {
   PurchasePriceVarianceEnvelope,
   LaborSummaryParams,
   LaborSummaryEnvelope,
+  WebhookEndpoint,
+  WebhookEndpointWithSecret,
+  CreateWebhookEndpointDto,
+  UpdateWebhookEndpointDto,
   Location,
   CreateLocationDto,
   UpdateLocationDto,
@@ -991,6 +995,47 @@ export function useLaborSummaryReport(
         Boolean(params.to),
     }
   );
+}
+
+// ---------------------------------------------------------------------------
+// Outbound webhook endpoints (notifications module)
+// ---------------------------------------------------------------------------
+
+export function useWebhookEndpoints(tenantId: string, options?: { enabled?: boolean }) {
+  return useApiQuery<WebhookEndpoint[]>(
+    ['webhook-endpoints', tenantId],
+    '/notification-webhook-endpoints',
+    { enabled: (options?.enabled ?? true) && Boolean(tenantId) }
+  );
+}
+
+export function useCreateWebhookEndpoint() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (data: CreateWebhookEndpointDto) =>
+      apiClient.post<WebhookEndpointWithSecret>('/notification-webhook-endpoints', data),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['webhook-endpoints'] }),
+  });
+}
+
+export function useUpdateWebhookEndpoint() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, data }: { id: string; data: UpdateWebhookEndpointDto }) =>
+      apiClient.patch<WebhookEndpointWithSecret | WebhookEndpoint>(
+        `/notification-webhook-endpoints/${id}`,
+        data
+      ),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['webhook-endpoints'] }),
+  });
+}
+
+export function useDeleteWebhookEndpoint() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => apiClient.delete<void>(`/notification-webhook-endpoints/${id}`),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['webhook-endpoints'] }),
+  });
 }
 
 export function useEmployeeSalesReport(

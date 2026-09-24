@@ -272,6 +272,129 @@ describe('Notifications — e2e (pravi app + in-memory baza)', () => {
     expect(res.status).toBe(400);
   });
 
+  it('POST /notification-webhook-endpoints — creates an endpoint and returns the secret exactly once', async () => {
+    const res = await httpCall(
+      app,
+      'POST',
+      `${BASE}/notification-webhook-endpoints`,
+      { url: 'https://receiver.example.com/hooks', description: 'ERP integracija' },
+      AUTH
+    );
+    expect(res.status).toBe(201);
+    expect(res.body).toMatchObject({
+      url: 'https://receiver.example.com/hooks',
+      description: 'ERP integracija',
+      enabled: true,
+    });
+    expect(typeof res.body.secret).toBe('string');
+    expect(res.body.secret.length).toBeGreaterThanOrEqual(32);
+  });
+
+  it('POST /notification-webhook-endpoints — validation: not a URL → 400', async () => {
+    const res = await httpCall(
+      app,
+      'POST',
+      `${BASE}/notification-webhook-endpoints`,
+      { url: 'not-a-url' },
+      AUTH
+    );
+    expect(res.status).toBe(400);
+  });
+
+  it('GET /notification-webhook-endpoints — lists endpoints WITHOUT the secret field', async () => {
+    const res = await httpCall(app, 'GET', `${BASE}/notification-webhook-endpoints`, undefined, AUTH);
+    expect(res.status).toBe(200);
+    expect(res.body.length).toBeGreaterThan(0);
+    for (const row of res.body) {
+      expect(row).not.toHaveProperty('secret');
+    }
+  });
+
+  it('PATCH /notification-webhook-endpoints/:id — disables an endpoint, without changing its secret', async () => {
+    const created = await httpCall(
+      app,
+      'POST',
+      `${BASE}/notification-webhook-endpoints`,
+      { url: 'https://receiver.example.com/toggle-me' },
+      AUTH
+    );
+    const res = await httpCall(
+      app,
+      'PATCH',
+      `${BASE}/notification-webhook-endpoints/${created.body.id}`,
+      { enabled: false },
+      AUTH
+    );
+    expect(res.status).toBe(200);
+    expect(res.body.enabled).toBe(false);
+    expect(res.body).not.toHaveProperty('secret');
+  });
+
+  it('PATCH /notification-webhook-endpoints/:id with regenerateSecret — returns a NEW secret, once', async () => {
+    const created = await httpCall(
+      app,
+      'POST',
+      `${BASE}/notification-webhook-endpoints`,
+      { url: 'https://receiver.example.com/rotate-me' },
+      AUTH
+    );
+    const res = await httpCall(
+      app,
+      'PATCH',
+      `${BASE}/notification-webhook-endpoints/${created.body.id}`,
+      { regenerateSecret: true },
+      AUTH
+    );
+    expect(res.status).toBe(200);
+    expect(typeof res.body.secret).toBe('string');
+    expect(res.body.secret).not.toBe(created.body.secret);
+  });
+
+  it('PATCH /notification-webhook-endpoints/:id — another tenant\'s id → 404, never leaks whether it exists', async () => {
+    const created = await httpCall(
+      app,
+      'POST',
+      `${BASE}/notification-webhook-endpoints`,
+      { url: 'https://receiver.example.com/cross-tenant' },
+      AUTH
+    );
+    const res = await httpCall(
+      app,
+      'PATCH',
+      `${BASE}/notification-webhook-endpoints/${created.body.id}`,
+      { enabled: false },
+      { 'x-tenant-id': OTHER_TENANT, 'x-employee-id': OTHER_EMPLOYEE }
+    );
+    expect(res.status).toBe(404);
+  });
+
+  it('DELETE /notification-webhook-endpoints/:id — removes it; a second delete 404s', async () => {
+    const created = await httpCall(
+      app,
+      'POST',
+      `${BASE}/notification-webhook-endpoints`,
+      { url: 'https://receiver.example.com/delete-me' },
+      AUTH
+    );
+    const first = await httpCall(
+      app,
+      'DELETE',
+      `${BASE}/notification-webhook-endpoints/${created.body.id}`,
+      undefined,
+      AUTH
+    );
+    expect(first.status).toBe(200);
+
+    const second = await httpCall(
+      app,
+      'DELETE',
+      `${BASE}/notification-webhook-endpoints/${created.body.id}`,
+      undefined,
+      AUTH
+    );
+    expect(second.status).toBe(404);
+  });
+
   it('raiseEvent (service) → GET /notifications shows the resulting in-app delivery for the recipient', async () => {
     const service = app.get(NotificationsService);
     await service.raiseEvent({

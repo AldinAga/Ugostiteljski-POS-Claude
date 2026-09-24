@@ -50,6 +50,9 @@ export const PERMISSIONS = {
   // shifts module — ShiftController guards manager-facing routes
   // (list/labor-summary/force-close/cash-sessions) with this key.
   WORK_SHIFTS_MANAGE: 'work_shifts.manage',
+  // notifications module — NotificationsController guards notification-rules
+  // AND notification-webhook-endpoints (outbound webhook CRUD) with this key.
+  NOTIFICATIONS_RULES_MANAGE: 'notifications.rules.manage',
 } as const;
 
 export type PermissionKey = (typeof PERMISSIONS)[keyof typeof PERMISSIONS];

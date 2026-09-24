@@ -4,10 +4,12 @@ import { RequirePermission } from '../../common/guards/permissions.decorator';
 import { RequireModule } from '../../common/guards/module.decorator';
 import { NotificationsService } from './notifications.service';
 import {
+  CreateWebhookEndpointDto,
   ListNotificationsQueryDto,
   RegisterPushTokenDto,
   SetNotificationPreferenceDto,
   UpdateNotificationRuleDto,
+  UpdateWebhookEndpointDto,
 } from './notifications.dto';
 
 @ApiTags('notifications')
@@ -69,6 +71,43 @@ export class NotificationsController {
     @Req() request: any
   ) {
     return this.notificationsService.updateRule(request.tenantId, ruleId, dto);
+  }
+
+  @Get('notification-webhook-endpoints')
+  @RequirePermission('notifications.rules.manage')
+  @ApiOperation({ summary: 'List this tenant\'s outbound webhook endpoints (secret never included)' })
+  listWebhookEndpoints(@Req() request: any) {
+    return this.notificationsService.listWebhookEndpoints(request.tenantId);
+  }
+
+  @Post('notification-webhook-endpoints')
+  @RequirePermission('notifications.rules.manage')
+  @ApiOperation({
+    summary: 'Register a new webhook endpoint — the response is the ONLY time the signing secret is returned',
+  })
+  createWebhookEndpoint(@Body() dto: CreateWebhookEndpointDto, @Req() request: any) {
+    return this.notificationsService.createWebhookEndpoint(request.tenantId, dto);
+  }
+
+  @Patch('notification-webhook-endpoints/:id')
+  @RequirePermission('notifications.rules.manage')
+  @ApiOperation({
+    summary:
+      'Update url/enabled/description, or set regenerateSecret to issue a new secret (returned once, in this response)',
+  })
+  updateWebhookEndpoint(
+    @Param('id') id: string,
+    @Body() dto: UpdateWebhookEndpointDto,
+    @Req() request: any
+  ) {
+    return this.notificationsService.updateWebhookEndpoint(request.tenantId, id, dto);
+  }
+
+  @Delete('notification-webhook-endpoints/:id')
+  @RequirePermission('notifications.rules.manage')
+  @ApiOperation({ summary: 'Remove a webhook endpoint' })
+  deleteWebhookEndpoint(@Param('id') id: string, @Req() request: any) {
+    return this.notificationsService.deleteWebhookEndpoint(request.tenantId, id);
   }
 
   @Get('notification-preferences')

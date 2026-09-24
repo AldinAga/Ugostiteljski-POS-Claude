@@ -916,6 +916,37 @@ export interface LaborSummaryEnvelope {
   };
 }
 
+// ---------------------------------------------------------------------------
+// Outbound webhook endpoints (notifications module)
+// ---------------------------------------------------------------------------
+
+export interface WebhookEndpoint {
+  id: string;
+  tenantId: string;
+  url: string;
+  enabled: boolean;
+  description: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** Only present in the create response, and in an update response when regenerateSecret was set. */
+export interface WebhookEndpointWithSecret extends WebhookEndpoint {
+  secret: string;
+}
+
+export interface CreateWebhookEndpointDto {
+  url: string;
+  description?: string;
+}
+
+export interface UpdateWebhookEndpointDto {
+  url?: string;
+  enabled?: boolean;
+  description?: string;
+  regenerateSecret?: boolean;
+}
+
 export interface CashKdsAnalyticsReportParams extends AnalyticsReportParams {
   employeeId?: string;
   stationId?: string;
