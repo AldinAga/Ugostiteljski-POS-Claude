@@ -1,4 +1,7 @@
 .page {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -8,19 +11,51 @@
     var(--color-bg-primary);
 }
 
+/*
+ * Two soft colour fields for the glass card to blur. Static on purpose: a
+ * kitchen screen sits on this page, and drifting blobs would be motion with
+ * no job.
+ */
+.page::before,
+.page::after {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  width: 55vmax;
+  height: 55vmax;
+  border-radius: 50%;
+  filter: blur(90px);
+  pointer-events: none;
+}
+
+.page::before {
+  top: -18vmax;
+  left: -14vmax;
+  background: radial-gradient(circle, var(--color-in-progress) 0%, transparent 70%);
+  opacity: 0.3;
+}
+
+.page::after {
+  bottom: -22vmax;
+  right: -16vmax;
+  background: radial-gradient(circle, #c026d3 0%, transparent 70%);
+  opacity: 0.2;
+}
+
 .card {
   position: relative;
   display: flex;
   flex-direction: column;
   gap: var(--spacing-lg);
   padding: var(--spacing-2xl);
-  background: linear-gradient(
-    165deg,
-    color-mix(in srgb, var(--color-bg-secondary) 80%, var(--color-bg-highlight)),
-    var(--color-bg-secondary)
-  );
-  border: 1px solid var(--color-bg-highlight);
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.4);
+  /* Frosted glass over the colour fields above. */
+  background: color-mix(in srgb, var(--color-bg-secondary) 64%, transparent);
+  -webkit-backdrop-filter: blur(22px) saturate(150%);
+  backdrop-filter: blur(22px) saturate(150%);
+  border: 1px solid color-mix(in srgb, var(--color-bg-highlight) 70%, transparent);
+  box-shadow:
+    0 12px 32px rgba(0, 0, 0, 0.4),
+    inset 0 1px 0 rgba(255, 255, 255, 0.1);
   border-radius: 1.5rem;
   min-width: 400px;
   max-width: 90vw;
@@ -150,11 +185,54 @@
   border-radius: 0.75rem;
   cursor: pointer;
   min-height: var(--touch-target-min);
-  transition: transform 120ms var(--ease-out);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--spacing-sm);
+  transition:
+    transform 120ms var(--ease-out),
+    box-shadow var(--transition-fast);
+}
+
+/* Lift + deeper shadow on hover, real pointers only (a finger would leave it stuck). */
+@media (hover: hover) and (pointer: fine) {
+  .submit:hover:not(:disabled) {
+    transform: translateY(-1px);
+    box-shadow: 0 10px 24px -6px color-mix(in srgb, var(--color-in-progress) 60%, transparent);
+  }
 }
 
 .submit:active:not(:disabled) {
-  transform: scale(0.98);
+  transform: translateY(0) scale(0.97);
+}
+
+/* In-button spinner while a submit is in flight — constant motion, so linear. */
+.spinner {
+  width: 1em;
+  height: 1em;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.35);
+  border-top-color: #fff;
+  animation: spin 700ms linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes spinnerPulse {
+  50% {
+    opacity: 0.4;
+  }
+}
+
+/* No backdrop-filter support: fall back to an opaque card instead of an unreadable one. */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .card {
+    background: var(--color-bg-secondary);
+  }
 }
 
 .submit:disabled {
@@ -191,5 +269,13 @@
   }
   .submit::after {
     display: none;
+  }
+  .submit:hover:not(:disabled),
+  .submit:active:not(:disabled) {
+    transform: none;
+  }
+  /* Still signals "working", without rotation. */
+  .spinner {
+    animation: spinnerPulse 1s ease infinite;
   }
 }

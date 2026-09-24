@@ -66,7 +66,8 @@ describe('LoginPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Prijavi se' }));
 
     await waitFor(() => expect(mockPush).toHaveBeenCalledWith('/dashboard'));
-    expect(mockLogin).toHaveBeenCalledWith('admin@central.pos', 'secret');
+    // Third arg is the Turnstile token — undefined when the widget is disabled.
+    expect(mockLogin).toHaveBeenCalledWith('admin@central.pos', 'secret', undefined);
   });
 
   it('switches to the MFA code prompt instead of navigating when MFA is required', async () => {

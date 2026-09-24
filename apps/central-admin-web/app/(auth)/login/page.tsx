@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { KeyRound, Lock, LogIn, Mail, ShieldCheck } from 'lucide-react';
 import { useAuthStore } from '@/stores/auth-store';
 import TurnstileWidget from '@/components/TurnstileWidget';
+import { useShake } from '@/hooks/useShake';
 
 export default function LoginPage() {
   const router = useRouter();
@@ -19,6 +20,7 @@ export default function LoginPage() {
   const [turnstileToken, setTurnstileToken] = useState<string | undefined>();
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [cardRef, shake] = useShake<HTMLDivElement>();
 
   const mfaStep = pendingMfaEmail !== null;
 
@@ -37,6 +39,7 @@ export default function LoginPage() {
       router.push('/dashboard');
     } catch {
       setError('Neispravan email ili lozinka.');
+      shake();
     } finally {
       setLoading(false);
     }
@@ -52,6 +55,7 @@ export default function LoginPage() {
       router.push('/dashboard');
     } catch {
       setError('Neispravan kod. Pokušajte ponovo.');
+      shake();
     } finally {
       setLoading(false);
     }
@@ -65,7 +69,7 @@ export default function LoginPage() {
 
   if (mfaStep) {
     return (
-      <div className="login-card">
+      <div ref={cardRef} className="login-card">
         <div className="mb-6 flex flex-col items-center text-center">
           <span className="login-logo-glow mb-3">
             <ShieldCheck className="h-5 w-5" strokeWidth={2.25} />
@@ -110,9 +114,11 @@ export default function LoginPage() {
           <button
             type="submit"
             disabled={loading || code.length !== 6}
-            className="btn-primary btn-shine press flex w-full items-center justify-center gap-2 disabled:cursor-not-allowed"
+            aria-busy={loading}
+            className="btn-primary btn-shine press login-submit flex w-full items-center justify-center gap-2 disabled:cursor-not-allowed"
           >
-            {loading ? 'Provera...' : 'Potvrdi'}
+            {loading && <span className="btn-spinner" aria-hidden="true" />}
+            {loading ? 'Provjera…' : 'Potvrdi'}
           </button>
 
           <button
@@ -128,7 +134,7 @@ export default function LoginPage() {
   }
 
   return (
-    <div className="login-card">
+    <div ref={cardRef} className="login-card">
       <div className="mb-6 flex flex-col items-center text-center">
         <span className="login-logo-glow mb-3">
           <ShieldCheck className="h-5 w-5" strokeWidth={2.25} />
@@ -188,10 +194,15 @@ export default function LoginPage() {
         <button
           type="submit"
           disabled={loading}
-          className="btn-primary btn-shine press flex w-full items-center justify-center gap-2 disabled:cursor-not-allowed"
+          aria-busy={loading}
+          className="btn-primary btn-shine press login-submit flex w-full items-center justify-center gap-2 disabled:cursor-not-allowed"
         >
-          <LogIn className="h-4 w-4" strokeWidth={2.25} />
-          {loading ? 'Prijava...' : 'Prijavi se'}
+          {loading ? (
+            <span className="btn-spinner" aria-hidden="true" />
+          ) : (
+            <LogIn className="h-4 w-4" strokeWidth={2.25} />
+          )}
+          {loading ? 'Prijava…' : 'Prijavi se'}
         </button>
       </form>
     </div>

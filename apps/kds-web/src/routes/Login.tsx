@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Navigate, useNavigate } from 'react-router-dom';
 import { useAuth } from '@/components/AuthProvider';
+import { useShake } from '@/hooks/useShake';
 import styles from './Login.module.css';
 
 // kds-web has no lucide-react dependency -- small inline SVGs (same visual style) rather
@@ -38,6 +39,7 @@ export function Login() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const { login, isAuthenticated, error: authError } = useAuth();
   const navigate = useNavigate();
+  const [cardRef, shake] = useShake<HTMLFormElement>();
 
   if (isAuthenticated) return <Navigate to="/dashboard" replace />;
 
@@ -45,7 +47,8 @@ export function Login() {
     event.preventDefault();
     setError(null);
     if (!tenantId || !email || !password) {
-      setError('Molimo unesite tenant ID, email i lozinku');
+      setError('Molimo unesite ID klijenta, email i lozinku');
+      shake();
       return;
     }
 
@@ -55,6 +58,7 @@ export function Login() {
       navigate('/dashboard');
     } catch {
       // The store exposes the real-login failure through authError.
+      shake();
     } finally {
       setIsSubmitting(false);
     }
@@ -62,9 +66,9 @@ export function Login() {
 
   return (
     <div className={styles.page}>
-      <form onSubmit={handleSubmit} className={styles.card}>
+      <form ref={cardRef} onSubmit={handleSubmit} className={styles.card}>
         <h1 className={styles.title}>KDS</h1>
-        <h2 className={styles.subtitle}>Kitchen Display System</h2>
+        <h2 className={styles.subtitle}>Kuhinjski ekran</h2>
 
         <div className={styles.field}>
           <BuildingIcon className={styles.fieldIcon} />
@@ -72,7 +76,7 @@ export function Login() {
             type="text"
             value={tenantId}
             onChange={(event) => setTenantId(event.target.value)}
-            placeholder="Tenant ID"
+            placeholder="ID klijenta"
             autoComplete="organization"
             className={styles.input}
           />
@@ -106,7 +110,8 @@ export function Login() {
           </p>
         )}
 
-        <button type="submit" className={styles.submit} disabled={isSubmitting}>
+        <button type="submit" className={styles.submit} disabled={isSubmitting} aria-busy={isSubmitting}>
+          {isSubmitting && <span className={styles.spinner} aria-hidden="true" />}
           {isSubmitting ? 'Prijava…' : 'Prijava'}
         </button>
       </form>

@@ -119,6 +119,31 @@ body {
   .press:active:not(:disabled) {
     transform: scale(0.97);
   }
+
+  /*
+   * Login submit: lifts toward the pointer on hover (real pointers only —
+   * touch fires sticky hovers), and its shadow grows with it so the lift
+   * reads as elevation, not a nudge. Declared after .press in the same layer
+   * so it wins the transition-property list and the :active rule below
+   * wins over :hover while pressed.
+   */
+  .login-submit {
+    transition-property: transform, box-shadow, color, background-color, border-color;
+    transition-duration: var(--duration-fast);
+    transition-timing-function: var(--ease-out);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .login-submit:hover:not(:disabled) {
+      transform: translateY(-1px);
+      box-shadow: 0 10px 24px -6px theme('colors.primary.600 / 55%');
+    }
+  }
+
+  .login-submit:active:not(:disabled) {
+    transform: translateY(0) scale(0.97);
+    transition-duration: var(--duration-press);
+  }
 }
 
 @layer components {
@@ -296,6 +321,29 @@ body {
   .btn-shine:hover::after {
     left: 130%;
   }
+
+  /* In-button spinner while a submit is in flight — constant motion, so linear. */
+  .btn-spinner {
+    display: inline-block;
+    width: 1rem;
+    height: 1rem;
+    border-radius: 9999px;
+    border: 2px solid rgb(255 255 255 / 0.35);
+    border-top-color: #fff;
+    animation: btn-spin 700ms linear infinite;
+  }
+}
+
+@keyframes btn-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes btn-spinner-pulse {
+  50% {
+    opacity: 0.4;
+  }
 }
 
 @property --login-glow-angle {
@@ -352,6 +400,14 @@ body {
   }
   .login-input:focus {
     transform: none;
+  }
+  .login-submit:hover:not(:disabled),
+  .login-submit:active:not(:disabled) {
+    transform: none;
+  }
+  /* Still signals "working", without rotation. */
+  .btn-spinner {
+    animation: btn-spinner-pulse 1s ease infinite;
   }
 
   /*

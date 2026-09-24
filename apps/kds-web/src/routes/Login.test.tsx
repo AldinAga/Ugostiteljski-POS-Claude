@@ -42,7 +42,7 @@ describe('KDS login', () => {
     const setItem = vi.spyOn(Storage.prototype, 'setItem');
     renderApp();
 
-    fireEvent.change(await screen.findByPlaceholderText('Tenant ID'), {
+    fireEvent.change(await screen.findByPlaceholderText('ID klijenta'), {
       target: { value: '11111111-1111-4111-8111-111111111111' },
     });
     fireEvent.change(screen.getByPlaceholderText('Email'), {

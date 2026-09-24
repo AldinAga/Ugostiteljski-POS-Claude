@@ -78,7 +78,8 @@ describe('central auth store', () => {
       mfaRequired: false,
     });
 
-    expect(loginMock).toHaveBeenCalledWith('support@central.pos', 'secret');
+    // Third arg is the Turnstile token — undefined when none was supplied.
+    expect(loginMock).toHaveBeenCalledWith('support@central.pos', 'secret', undefined);
     expect(acceptSessionMock).toHaveBeenCalledWith('central-csrf');
     expect(useAuthStore.getState().user).toEqual({
       id: 'central-1',
