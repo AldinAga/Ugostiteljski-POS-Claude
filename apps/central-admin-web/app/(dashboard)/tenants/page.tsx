@@ -7,6 +7,7 @@ import { DataErrorState, DataLoadingState } from '@/components/DataState';
 import { LIST_PAGE_SIZE } from '@/lib/pagination';
 import { formatDateTime } from '@/lib/format';
 import { subscriptionStatusClass, technicalStatusClass } from '@/lib/status-styles';
+import { subscriptionStatusLabel, technicalStatusLabel } from '@/lib/status-labels';
 import { cn } from '@/lib/utils';
 import Link from 'next/link';
 
@@ -43,23 +44,20 @@ export default function TenantsPage() {
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold admin-heading">Tenanti</h1>
+          <h1 className="text-2xl font-bold admin-heading">Klijenti</h1>
           <p className="text-gray-500 dark:text-gray-400">
-            Upravljanje tenantima i njihovim statusima
+            Firme (restorani, kafići) koje koriste platformu i njihovi statusi
           </p>
         </div>
         <div className="flex gap-2">
           <input
             type="search"
-            placeholder="Pretraži tenante..."
+            placeholder="Pretraži klijente..."
             value={search}
             onChange={(e) => applySearch(e.target.value)}
             onKeyDown={(e) => e.key === 'Enter' && refetch()}
             className="w-64 px-4 py-2 bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-600 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-500"
           />
-          <Link href="/tenants/new" className="btn-primary press text-sm font-medium">
-            Novi tenant
-          </Link>
         </div>
       </div>
 
@@ -76,13 +74,13 @@ export default function TenantsPage() {
             <table className="w-full">
               <thead>
                 <tr className="bg-gray-50 dark:bg-gray-700/50 text-left text-sm text-gray-500 dark:text-gray-400">
-                  <th className="p-4 font-medium">Tenants</th>
+                  <th className="p-4 font-medium">Klijent</th>
                   <th className="p-4 font-medium">Plan</th>
                   <th className="p-4 font-medium">Lokacije</th>
                   <th className="p-4 font-medium">Uređaji</th>
-                  <th className="p-4 font-medium">Subskripcija</th>
-                  <th className="p-4 font-medium">Tehnički</th>
-                  <th className="p-4 font-medium">Valid until</th>
+                  <th className="p-4 font-medium">Pretplata</th>
+                  <th className="p-4 font-medium">Tehnički status</th>
+                  <th className="p-4 font-medium">Važi do</th>
                   <th className="p-4 font-medium">Akcije</th>
                 </tr>
               </thead>
@@ -108,13 +106,13 @@ export default function TenantsPage() {
                     </td>
                     <td className="p-4">
                       <StatusBadge
-                        status={t.subscriptionStatus}
+                        status={subscriptionStatusLabel(t.subscriptionStatus)}
                         classes={subscriptionStatusClass(t.subscriptionStatus)}
                       />
                     </td>
                     <td className="p-4">
                       <StatusBadge
-                        status={t.technicalStatus}
+                        status={technicalStatusLabel(t.technicalStatus)}
                         classes={technicalStatusClass(t.technicalStatus)}
                       />
                     </td>
@@ -139,7 +137,7 @@ export default function TenantsPage() {
                       colSpan={8}
                       className="px-4 py-12 text-center text-gray-500 dark:text-gray-400"
                     >
-                      Nema pronađenih tenanta
+                      Nema pronađenih klijenata
                     </td>
                   </tr>
                 )}
@@ -149,7 +147,7 @@ export default function TenantsPage() {
 
           {data && (
             <Pagination
-              label="Tenanti"
+              label="Klijenti"
               page={data.page}
               totalPages={data.totalPages}
               total={data.total}

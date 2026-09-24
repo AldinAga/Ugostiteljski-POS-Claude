@@ -47,7 +47,7 @@ describe('TenantsPage failure vs. emptiness', () => {
     mockListTenants.mockResolvedValue(EMPTY);
     renderPage();
 
-    expect(await screen.findByText('Nema pronađenih tenanta')).toBeInTheDocument();
+    expect(await screen.findByText('Nema pronađenih klijenata')).toBeInTheDocument();
     expect(screen.queryByTestId('tenants-error')).not.toBeInTheDocument();
   });
 
@@ -58,7 +58,7 @@ describe('TenantsPage failure vs. emptiness', () => {
     const box = await screen.findByTestId('tenants-error');
     expect(box).toHaveAttribute('role', 'alert');
     expect(box).toHaveAttribute('data-error-kind', 'server');
-    expect(screen.queryByText('Nema pronađenih tenanta')).not.toBeInTheDocument();
+    expect(screen.queryByText('Nema pronađenih klijenata')).not.toBeInTheDocument();
   });
 
   it('retries the request when the operator asks it to', async () => {

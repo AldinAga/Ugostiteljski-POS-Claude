@@ -129,7 +129,7 @@ export default function DevicesPage() {
                 <tr className="bg-gray-50 dark:bg-gray-700/50 text-left text-sm text-gray-500 dark:text-gray-400">
                   <th className="p-4 font-medium">Uređaj</th>
                   <th className="p-4 font-medium">Tip</th>
-                  <th className="p-4 font-medium">Tenant / Lokacija</th>
+                  <th className="p-4 font-medium">Klijent / Lokacija</th>
                   <th className="p-4 font-medium">Verzija</th>
                   <th className="p-4 font-medium">Ent. Rev.</th>
                   <th className="p-4 font-medium">Status</th>

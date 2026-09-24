@@ -139,7 +139,7 @@ describe('TenantsPage pagination', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Sljedeća stranica' }));
     await screen.findByText(/Stranica 2 od 3/);
 
-    fireEvent.change(screen.getByPlaceholderText('Pretraži tenante...'), {
+    fireEvent.change(screen.getByPlaceholderText('Pretraži klijente...'), {
       target: { value: 'kafic' },
     });
 

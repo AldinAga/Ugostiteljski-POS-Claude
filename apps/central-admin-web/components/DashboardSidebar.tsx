@@ -32,21 +32,21 @@ interface NavItem {
 }
 
 const navigation: NavItem[] = [
-  { name: 'Dashboard', href: '/dashboard', icon: LayoutDashboard },
-  { name: 'Tenanti', href: '/tenants', icon: Building2 },
+  { name: 'Nadzorna ploča', href: '/dashboard', icon: LayoutDashboard },
+  { name: 'Klijenti', href: '/tenants', icon: Building2 },
   { name: 'Lokacije', href: '/locations', icon: Store },
   { name: 'Planovi', href: '/plans', icon: ClipboardList },
   { name: 'Pretplate', href: '/subscriptions', icon: Repeat },
   { name: 'Moduli', href: '/modules', icon: Puzzle },
-  { name: 'Entitlements', href: '/entitlements', icon: FileText },
+  { name: 'Licence', href: '/entitlements', icon: FileText },
   { name: 'Uređaji', href: '/devices', icon: Monitor },
-  { name: 'Health', href: '/health', icon: HeartPulse },
+  { name: 'Stanje sistema', href: '/health', icon: HeartPulse },
   // No `GET /central/notifications` exists — the screen is demo fixtures only, and
   // the nav says so rather than presenting it as another live platform view.
   { name: 'Obavijesti (mock)', href: '/notifications', icon: Bell },
   { name: 'Podrška', href: '/support', icon: Headphones },
-  { name: 'Crash izvještaji', href: '/crash-reports', icon: Bug },
-  { name: 'Audit', href: '/audit', icon: ScrollText },
+  { name: 'Izvještaji o padovima', href: '/crash-reports', icon: Bug },
+  { name: 'Dnevnik aktivnosti', href: '/audit', icon: ScrollText },
   { name: 'Postavke', href: '/settings', icon: Settings },
 ];
 

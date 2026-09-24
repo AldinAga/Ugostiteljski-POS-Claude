@@ -80,7 +80,7 @@ export default function NotificationsPage() {
                 <tr className="bg-gray-50 dark:bg-gray-700/50 text-left text-sm text-gray-500 dark:text-gray-400">
                   <th className="p-4 font-medium">Tip</th>
                   <th className="p-4 font-medium">Kanal</th>
-                  <th className="p-4 font-medium">Tenant</th>
+                  <th className="p-4 font-medium">Klijent</th>
                   <th className="p-4 font-medium">Naslov</th>
                   <th className="p-4 font-medium">Status</th>
                   <th className="p-4 font-medium">Zakazano</th>

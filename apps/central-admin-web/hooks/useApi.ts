@@ -73,6 +73,15 @@ export function useTenant(id: string) {
   });
 }
 
+export function useUpdateTenantTechnicalStatus() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, technicalStatus }: { id: string; technicalStatus: Tenant['technicalStatus'] }) =>
+      centralApiClient.updateTenantStatus(id, { technicalStatus }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['tenants'] }),
+  });
+}
+
 export function useLocations(tenantId?: string, q?: string, params: PaginationParams = {}) {
   const [page, pageSize] = paginationKey(params);
   return useQuery<PaginatedResponse<Location>>({

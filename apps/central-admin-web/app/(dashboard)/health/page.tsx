@@ -89,7 +89,7 @@ export default function HealthPage() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-bold admin-heading">Fleet Health</h1>
+        <h1 className="text-2xl font-bold admin-heading">Stanje sistema</h1>
         <p className="text-gray-500 dark:text-gray-400">
           Pregled stanja cijele flote i ključnih metrika
         </p>
@@ -107,7 +107,7 @@ export default function HealthPage() {
           {/* Key Metrics */}
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
             <StatCard
-              title="Aktivni tenanti"
+              title="Aktivni klijenti"
               value={health?.activeTenants ?? 0}
               icon={Building2}
               color="blue"
@@ -160,7 +160,7 @@ export default function HealthPage() {
               <HealthRow label="POS uređaji" value={String(health?.posDevices ?? 0)} />
               <HealthRow label="KDS uređaji" value={String(health?.kdsDevices ?? 0)} />
               <HealthRow
-                label="Entitlement sync greške"
+                label="Greške sinhronizacije licenci"
                 value={String(health?.entitlementSyncFailures ?? 0)}
                 status={health && health.entitlementSyncFailures > 0 ? 'critical' : 'ok'}
               />

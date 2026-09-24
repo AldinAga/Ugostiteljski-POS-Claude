@@ -109,7 +109,7 @@ describe('AuditPage', () => {
     fireEvent.click(screen.getByLabelText('Sljedeća stranica'));
     await waitFor(() => expect(lastCall()[2].page).toBe(2));
 
-    fireEvent.change(screen.getByPlaceholderText('Pretraži audit log...'), {
+    fireEvent.change(screen.getByPlaceholderText('Pretraži dnevnik...'), {
       target: { value: 'order.void' },
     });
 

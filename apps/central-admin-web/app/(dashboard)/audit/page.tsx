@@ -13,24 +13,24 @@ import { formatRelative } from '@/lib/format';
  * dropped or relabelled into something the row does not actually say.
  */
 const ACTION_LABELS: Record<string, string> = {
-  TenantCreated: 'Tenant kreiran',
-  TenantSuspended: 'Tenant suspendiran',
-  TenantReactivated: 'Tenant reaktiviran',
+  TenantCreated: 'Klijent kreiran',
+  TenantSuspended: 'Klijent suspendovan',
+  TenantReactivated: 'Klijent reaktiviran',
   PlanChanged: 'Plan promijenjen',
   SubscriptionActivated: 'Pretplata aktivirana',
   SubscriptionRenewed: 'Pretplata obnovljena',
   SubscriptionExpired: 'Pretplata istekla',
   SubscriptionSuspended: 'Pretplata suspendirana',
   SubscriptionReactivated: 'Pretplata reaktivirana',
-  EntitlementChanged: 'Entitlement promijenjen',
-  ModuleOverrideAdded: 'Modul override dodan',
-  ModuleOverrideRemoved: 'Modul override uklonjen',
-  LocationOverrideChanged: 'Lokacijski override promijenjen',
+  EntitlementChanged: 'Licenca promijenjena',
+  ModuleOverrideAdded: 'Ručna izmjena modula dodana',
+  ModuleOverrideRemoved: 'Ručna izmjena modula uklonjena',
+  LocationOverrideChanged: 'Izmjena modula za lokaciju',
   DeviceRegistered: 'Uređaj registriran',
   DeviceRevoked: 'Uređaj povučen',
   ManualBillingConfirmed: 'Ručno naplaćeno potvrđeno',
-  SupportAccessGranted: 'Support pristup odobren',
-  SigningKeyRotated: 'Signing key rotiran',
+  SupportAccessGranted: 'Pristup podrške odobren',
+  SigningKeyRotated: 'Ključ za potpisivanje zamijenjen',
 };
 
 export default function AuditPage() {
@@ -58,14 +58,14 @@ export default function AuditPage() {
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold admin-heading">Audit Log</h1>
+          <h1 className="text-2xl font-bold admin-heading">Dnevnik aktivnosti</h1>
           <p className="text-gray-500 dark:text-gray-400">
             Pregled svih administrativnih akcija u centralnom sistemu
           </p>
         </div>
         <input
           type="search"
-          placeholder="Pretraži audit log..."
+          placeholder="Pretraži dnevnik..."
           value={search}
           onChange={(e) => applySearch(e.target.value)}
           className="w-64 px-4 py-2 bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-600 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-500"
@@ -86,8 +86,8 @@ export default function AuditPage() {
                 <tr className="bg-gray-50 dark:bg-gray-700/50 text-left text-sm text-gray-500 dark:text-gray-400">
                   <th className="p-4 font-medium">Vrijeme</th>
                   <th className="p-4 font-medium">Akcija</th>
-                  <th className="p-4 font-medium">Aktor</th>
-                  <th className="p-4 font-medium">Tenant</th>
+                  <th className="p-4 font-medium">Izvršio</th>
+                  <th className="p-4 font-medium">Klijent</th>
                   <th className="p-4 font-medium">Entitet</th>
                   <th className="p-4 font-medium">Razlog</th>
                   <th className="p-4 font-medium">IP</th>

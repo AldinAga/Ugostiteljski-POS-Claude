@@ -143,7 +143,7 @@ export default function DashboardPage() {
   return (
     <div className="space-y-8">
       <div>
-        <h1 className="text-2xl font-bold admin-heading mb-2">Dashboard</h1>
+        <h1 className="text-2xl font-bold admin-heading mb-2">Nadzorna ploča</h1>
         <p className="text-gray-500 dark:text-gray-400">Pregled stanja centralne platforme</p>
       </div>
 
@@ -158,7 +158,7 @@ export default function DashboardPage() {
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
           <StatCard
-            title="Aktivni tenanti"
+            title="Aktivni klijenti"
             value={health?.activeTenants ?? 0}
             trend={`+${health?.trialTenants ?? 0} probnih`}
             icon={Building2}
@@ -183,7 +183,7 @@ export default function DashboardPage() {
             value={health?.criticalFleetWarnings ?? 0}
             trend={
               health?.entitlementSyncFailures
-                ? `${health.entitlementSyncFailures} sync grešaka`
+                ? `${health.entitlementSyncFailures} grešaka sinhronizacije`
                 : 'OK'
             }
             icon={AlertTriangle}
@@ -217,10 +217,10 @@ export default function DashboardPage() {
               <table className="w-full">
                 <thead>
                   <tr className="text-left text-sm text-gray-500 dark:text-gray-400">
-                    <th className="p-4 font-medium">Tenants</th>
+                    <th className="p-4 font-medium">Klijent</th>
                     <th className="p-4 font-medium">Plan</th>
                     <th className="p-4 font-medium">Status</th>
-                    <th className="p-4 font-medium">Valid until</th>
+                    <th className="p-4 font-medium">Važi do</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-200 dark:divide-gray-700">
@@ -358,7 +358,7 @@ export default function DashboardPage() {
               <thead>
                 <tr className="text-left text-sm text-gray-500 dark:text-gray-400">
                   <th className="p-4 font-medium">Uređaj</th>
-                  <th className="p-4 font-medium">Tenant / Lokacija</th>
+                  <th className="p-4 font-medium">Klijent / Lokacija</th>
                   <th className="p-4 font-medium">Tip</th>
                   <th className="p-4 font-medium">Verzija</th>
                   <th className="p-4 font-medium">Status</th>

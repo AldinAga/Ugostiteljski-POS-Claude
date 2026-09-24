@@ -50,7 +50,7 @@ export default function LocationsPage() {
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold admin-heading">Lokacije</h1>
-          <p className="text-gray-500 dark:text-gray-400">Pregled svih lokacija po tenantima</p>
+          <p className="text-gray-500 dark:text-gray-400">Pregled svih lokacija po klijentima</p>
         </div>
         <input
           type="search"
@@ -72,7 +72,7 @@ export default function LocationsPage() {
               <thead>
                 <tr className="bg-gray-50 dark:bg-gray-700/50 text-left text-sm text-gray-500 dark:text-gray-400">
                   <th className="p-4 font-medium">Lokacija</th>
-                  <th className="p-4 font-medium">Tenant</th>
+                  <th className="p-4 font-medium">Klijent</th>
                   <th className="p-4 font-medium">Grad</th>
                   <th className="p-4 font-medium">Tehnički status</th>
                   <th className="p-4 font-medium">Gateway</th>

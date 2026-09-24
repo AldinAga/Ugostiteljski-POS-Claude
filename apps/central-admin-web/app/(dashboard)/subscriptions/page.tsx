@@ -185,11 +185,11 @@ export default function SubscriptionsPage() {
             <table className="w-full">
               <thead>
                 <tr className="bg-gray-50 dark:bg-gray-700/50 text-left text-sm text-gray-500 dark:text-gray-400">
-                  <th className="p-4 font-medium">Tenant</th>
+                  <th className="p-4 font-medium">Klijent</th>
                   <th className="p-4 font-medium">Plan</th>
                   <th className="p-4 font-medium">Status</th>
                   <th className="p-4 font-medium">Trenutni period</th>
-                  <th className="p-4 font-medium">Valid until</th>
+                  <th className="p-4 font-medium">Važi do</th>
                   <th className="p-4 font-medium">Auto-renew</th>
                   <th className="p-4 font-medium">Napomena</th>
                   <th className="p-4 font-medium">Akcije</th>

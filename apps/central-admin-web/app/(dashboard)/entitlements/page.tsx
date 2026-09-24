@@ -7,6 +7,7 @@ import { DataErrorState, DataLoadingState } from '@/components/DataState';
 import { LIST_PAGE_SIZE } from '@/lib/pagination';
 import { formatDateTime } from '@/lib/format';
 import { subscriptionStatusClass } from '@/lib/status-styles';
+import { subscriptionStatusLabel } from '@/lib/status-labels';
 import { cn } from '@/lib/utils';
 
 function StatusBadge({ status, classes }: { status: string; classes?: string }) {
@@ -29,6 +30,13 @@ const ACK_CLASSES: Record<string, string> = {
   FAILED: 'bg-red-100 text-red-800 dark:bg-red-900/40 dark:text-red-300',
 };
 
+const ACK_LABEL: Record<string, string> = {
+  ACKED: 'Potvrđena',
+  PENDING: 'Čeka potvrdu',
+  STALE: 'Zastarjela',
+  FAILED: 'Neuspjela',
+};
+
 export default function EntitlementsPage() {
   const [page, setPage] = useState(1);
   const {
@@ -49,9 +57,10 @@ export default function EntitlementsPage() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-bold admin-heading">Entitlement Revizije</h1>
+        <h1 className="text-2xl font-bold admin-heading">Licence (revizije)</h1>
         <p className="text-gray-500 dark:text-gray-400">
-          Pregled potpisanih entitlement snapshot-a i ACK statusa
+          Potpisane licence — koje module i limite svaki klijent smije koristiti — i da li
+          su ih uređaji na lokaciji potvrdili
         </p>
       </div>
 
@@ -61,7 +70,7 @@ export default function EntitlementsPage() {
           className="text-sm text-amber-800 dark:text-amber-300"
           data-testid="entitlements-tenant-names-degraded"
         >
-          Imena tenanta nisu dohvaćena — prikazani su ID-evi.
+          Imena klijenata nisu dohvaćena — prikazani su ID-evi.
         </p>
       )}
 
@@ -79,15 +88,15 @@ export default function EntitlementsPage() {
             <table className="w-full">
               <thead>
                 <tr className="bg-gray-50 dark:bg-gray-700/50 text-left text-sm text-gray-500 dark:text-gray-400">
-                  <th className="p-4 font-medium">Tenant</th>
+                  <th className="p-4 font-medium">Klijent</th>
                   <th className="p-4 font-medium">Revizija</th>
                   <th className="p-4 font-medium">Status</th>
-                  <th className="p-4 font-medium">Valid from</th>
-                  <th className="p-4 font-medium">Valid until</th>
-                  <th className="p-4 font-medium">Issued</th>
-                  <th className="p-4 font-medium">Key ID</th>
+                  <th className="p-4 font-medium">Važi od</th>
+                  <th className="p-4 font-medium">Važi do</th>
+                  <th className="p-4 font-medium">Izdata</th>
+                  <th className="p-4 font-medium">ID ključa</th>
                   <th className="p-4 font-medium">Modula</th>
-                  <th className="p-4 font-medium">ACK</th>
+                  <th className="p-4 font-medium">Potvrda</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-200 dark:divide-gray-700">
@@ -101,7 +110,7 @@ export default function EntitlementsPage() {
                     </td>
                     <td className="p-4">
                       <StatusBadge
-                        status={e.status}
+                        status={subscriptionStatusLabel(e.status)}
                         classes={subscriptionStatusClass(e.status as any)}
                       />
                     </td>
@@ -127,7 +136,7 @@ export default function EntitlementsPage() {
                           ACK_CLASSES[e.ackStatus]
                         )}
                       >
-                        {e.ackStatus}
+                        {ACK_LABEL[e.ackStatus] ?? e.ackStatus}
                       </span>
                     </td>
                   </tr>
@@ -138,7 +147,7 @@ export default function EntitlementsPage() {
                       colSpan={9}
                       className="px-4 py-12 text-center text-gray-500 dark:text-gray-400"
                     >
-                      Nema entitlement revizija
+                      Nema izdatih licenci
                     </td>
                   </tr>
                 )}
@@ -148,7 +157,7 @@ export default function EntitlementsPage() {
 
           {entitlements && (
             <Pagination
-              label="Entitlement revizije"
+              label="Revizije licenci"
               page={entitlements.page}
               totalPages={entitlements.totalPages}
               total={entitlements.total}
