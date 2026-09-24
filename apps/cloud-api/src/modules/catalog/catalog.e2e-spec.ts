@@ -23,7 +23,9 @@ import { Test } from '@nestjs/testing';
 import * as http from 'http';
 import { and, eq } from 'drizzle-orm';
 import * as schema from '../../database/schema';
+import { ConfigModule } from '@nestjs/config';
 import { CatalogModule } from './catalog.module';
+import { StorageModule } from '../storage/storage.module';
 import { DatabaseModule, DRIZZLE_DB, DATABASE_CONNECTION } from '../../database/database.module';
 
 type Row = Record<string, any>;
@@ -410,7 +412,9 @@ describe('Catalog — e2e (pravi app + in-memory baza)', () => {
     store._seed(schema.priceLists, []);
     store._seed(schema.priceListItems, []);
 
-    const moduleRef = await Test.createTestingModule({ imports: [DatabaseModule, CatalogModule] })
+    const moduleRef = await Test.createTestingModule({
+      imports: [DatabaseModule, ConfigModule.forRoot({ isGlobal: true }), StorageModule, CatalogModule],
+    })
       .overrideProvider(DRIZZLE_DB)
       .useValue(store)
       .overrideProvider(DATABASE_CONNECTION)

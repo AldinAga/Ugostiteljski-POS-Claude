@@ -28,6 +28,9 @@ import { WsAdapter } from '@nestjs/platform-ws';
 import * as http from 'http';
 import * as schema from '../../database/schema';
 import { KdsModule } from './kds.module';
+import { ConfigModule } from '@nestjs/config';
+import { MetricsModule } from '../metrics/metrics.module';
+import { StorageModule } from '../storage/storage.module';
 import { DatabaseModule, DRIZZLE_DB, DATABASE_CONNECTION } from '../../database/database.module';
 import { ErrorFilter } from '../../common/filters/error.filter';
 
@@ -552,7 +555,7 @@ describe('KDS — e2e (pravi app + in-memory baza)', () => {
     store.query.locations.findFirst.mockResolvedValue({ id: LOCATION, tenantId: TENANT });
 
     const moduleRef = await Test.createTestingModule({
-      imports: [DatabaseModule, KdsModule],
+      imports: [DatabaseModule, ConfigModule.forRoot({ isGlobal: true }), MetricsModule, StorageModule, KdsModule],
       providers: [{ provide: APP_FILTER, useClass: ErrorFilter }],
     })
       .overrideProvider(DRIZZLE_DB)

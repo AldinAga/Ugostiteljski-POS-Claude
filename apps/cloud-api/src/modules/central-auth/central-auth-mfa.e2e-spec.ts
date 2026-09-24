@@ -22,8 +22,10 @@ import * as http from 'http';
 import { authenticator } from 'otplib';
 import * as argon2 from 'argon2';
 import * as schema from '../../database/schema';
+import { ConfigModule } from '@nestjs/config';
 import { CentralAuthModule } from './central-auth.module';
 import { MetricsModule } from '../metrics/metrics.module';
+import { StorageModule } from '../storage/storage.module';
 import { DatabaseModule, DRIZZLE_DB, DATABASE_CONNECTION } from '../../database/database.module';
 
 type Row = Record<string, any>;
@@ -242,7 +244,9 @@ async function buildApp(): Promise<{ app: INestApplication; store: any }> {
   const moduleRef = await Test.createTestingModule({
     imports: [
       DatabaseModule,
+      ConfigModule.forRoot({ isGlobal: true }),
       MetricsModule,
+      StorageModule,
       CentralAuthModule,
       // Real ThrottlerModule + guard, same shape as app.module.ts, so
       // @Throttle() on mfa/verify (and login) is actually enforced here.

@@ -37,6 +37,9 @@ import { and, eq } from 'drizzle-orm';
 import * as schema from '../../database/schema';
 import { OrdersModule } from './orders.module';
 import { OrderService } from './order.service';
+import { ConfigModule } from '@nestjs/config';
+import { MetricsModule } from '../metrics/metrics.module';
+import { StorageModule } from '../storage/storage.module';
 import { DatabaseModule, DRIZZLE_DB, DATABASE_CONNECTION } from '../../database/database.module';
 import { ErrorFilter } from '../../common/filters/error.filter';
 
@@ -456,7 +459,7 @@ describe('sendItemsToKitchen — concurrency (pravi app + in-memory baza sa row 
     seedStore(store);
 
     const moduleRef = await Test.createTestingModule({
-      imports: [DatabaseModule, OrdersModule],
+      imports: [DatabaseModule, ConfigModule.forRoot({ isGlobal: true }), MetricsModule, StorageModule, OrdersModule],
       providers: [{ provide: APP_FILTER, useClass: ErrorFilter }],
     })
       .overrideProvider(DRIZZLE_DB)
