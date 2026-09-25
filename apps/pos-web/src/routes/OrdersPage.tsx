@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState, type CSSProperties } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { TouchButton, QuantityModal, CategoryIcon, Logo } from '@/components';
+import { TouchButton, QuantityModal, ItemOptionsModal, CategoryIcon, Logo } from '@/components';
 import { useAuthStore, useCatalogStore, useCartStore } from '@/stores';
 import type { Category, Product } from '@/stores';
 import { formatMinor } from '@/utils/money';
+import type { SelectedModifier } from '@/utils/modifierSelection';
 import { readableTextColor } from '@/utils/color';
 
 const FALLBACK_CATEGORY_COLOR = '#60a5fa';
@@ -70,9 +71,12 @@ export function OrdersPage() {
   const hasSendableItems = pendingCount > 0;
   const canPay = items.length > 0 && orderStatus !== 'idle';
 
-  async function handleConfirmQuantity(quantity: number) {
+  async function handleConfirmItem(
+    quantity: number,
+    options?: { modifiers?: SelectedModifier[]; note?: string }
+  ) {
     if (!pendingProduct || !user) return;
-    await addProduct(pendingProduct, quantity, user.id);
+    await addProduct(pendingProduct, quantity, user.id, options);
     setPendingProduct(null);
   }
 
@@ -132,11 +136,7 @@ export function OrdersPage() {
             variant="secondary"
             size="sm"
             onClick={() =>
-              window.open(
-                '/customer-display',
-                'pos-customer-display',
-                'noopener,noreferrer'
-              )
+              window.open('/customer-display', 'pos-customer-display', 'noopener,noreferrer')
             }
           >
             Ekran za gosta
@@ -195,7 +195,10 @@ export function OrdersPage() {
                   className="product-tile"
                   onClick={() => setPendingProduct(product)}
                 >
-                  <span className="product-tile-image" style={{ '--category-color': color } as CSSProperties}>
+                  <span
+                    className="product-tile-image"
+                    style={{ '--category-color': color } as CSSProperties}
+                  >
                     {product.imageUrl ? (
                       <img src={product.imageUrl} alt="" loading="lazy" />
                     ) : (
@@ -239,6 +242,13 @@ export function OrdersPage() {
                     {formatMinor(item.lineTotalMinor, currency)}
                   </span>
                 </div>
+                {/* Own row rather than inside .cart-item-main, so the name/price row keeps its layout. */}
+                {(item.modifiers.length > 0 || item.note) && (
+                  <span className="cart-item-extras">
+                    {item.modifiers.map((m) => m.name).join(', ')}
+                    {item.note && <em> „{item.note}“</em>}
+                  </span>
+                )}
                 <div className="cart-item-meta">
                   <span className={`cart-item-status cart-item-status--${item.status}`}>
                     {item.status === 'pending'
@@ -292,14 +302,22 @@ export function OrdersPage() {
         </aside>
       </div>
 
-      {pendingProduct && (
-        <QuantityModal
-          productName={pendingProduct.name}
-          isSubmitting={isAddingItem}
-          onConfirm={handleConfirmQuantity}
-          onCancel={() => setPendingProduct(null)}
-        />
-      )}
+      {pendingProduct &&
+        (pendingProduct.modifierGroups?.length ? (
+          <ItemOptionsModal
+            product={pendingProduct}
+            isSubmitting={isAddingItem}
+            onConfirm={(quantity, options) => handleConfirmItem(quantity, options)}
+            onCancel={() => setPendingProduct(null)}
+          />
+        ) : (
+          <QuantityModal
+            productName={pendingProduct.name}
+            isSubmitting={isAddingItem}
+            onConfirm={(quantity, note) => handleConfirmItem(quantity, { note })}
+            onCancel={() => setPendingProduct(null)}
+          />
+        ))}
     </div>
   );
 }

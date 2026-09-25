@@ -6,6 +6,8 @@ export { Logo } from './Logo';
 export { FloorPlan } from './FloorPlan';
 export { NumericKeypad } from './NumericKeypad';
 export { QuantityModal } from './QuantityModal';
+export { ItemNoteField } from './ItemNoteField';
+export { ItemOptionsModal } from './ItemOptionsModal';
 export { OrderReadyToast } from './OrderReadyToast';
 export { TableQrModal } from './TableQrModal';
 export { ThemeToggle } from './ThemeToggle';

@@ -1,10 +1,12 @@
 import { useRef, useState } from 'react';
+import { normalizeNote } from '@/utils/modifierSelection';
+import { ItemNoteField } from './ItemNoteField';
 import { NumericKeypad } from './NumericKeypad';
 import { TouchButton } from './TouchButton';
 
 interface QuantityModalProps {
   productName: string;
-  onConfirm: (quantity: number) => void | Promise<void>;
+  onConfirm: (quantity: number, note?: string) => void | Promise<void>;
   onCancel: () => void;
   isSubmitting?: boolean;
 }
@@ -18,6 +20,7 @@ export function QuantityModal({
   isSubmitting,
 }: QuantityModalProps) {
   const [digits, setDigits] = useState('');
+  const [note, setNote] = useState('');
   const quantity = digits === '' ? 1 : Math.max(1, Number(digits));
   const maxQuantity = 10 ** MAX_QUANTITY_DIGITS - 1;
 
@@ -45,14 +48,14 @@ export function QuantityModal({
     confirming.current = true;
     // Release only once the caller's work settles; releasing synchronously would let the
     // second tap of the same double-tap through again.
-    void Promise.resolve(onConfirm(quantity)).finally(() => {
+    void Promise.resolve(onConfirm(quantity, normalizeNote(note))).finally(() => {
       confirming.current = false;
     });
   }
 
   return (
     <div className="modal-overlay" role="dialog" aria-modal="true">
-      <div className="modal-card quantity-modal">
+      <div className="modal-card quantity-modal item-dialog-scroll">
         <h2 className="modal-title">{productName}</h2>
         <p className="modal-subtitle">Unesite količinu (podrazumevano 1)</p>
         <div className="quantity-stepper">
@@ -67,7 +70,10 @@ export function QuantityModal({
               −
             </button>
           ) : (
-            <span className="quantity-step-button quantity-step-button--placeholder" aria-hidden="true" />
+            <span
+              className="quantity-step-button quantity-step-button--placeholder"
+              aria-hidden="true"
+            />
           )}
           <div className="quantity-display">{digits === '' ? '1' : digits}</div>
           <button
@@ -89,6 +95,8 @@ export function QuantityModal({
           onBackspace={() => setDigits((prev) => prev.slice(0, -1))}
           onClear={() => setDigits('')}
         />
+
+        <ItemNoteField value={note} onChange={setNote} disabled={isSubmitting} />
 
         <div className="modal-actions">
           <TouchButton variant="secondary" size="lg" onClick={onCancel} disabled={isSubmitting}>

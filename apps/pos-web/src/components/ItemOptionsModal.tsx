@@ -1,0 +1,148 @@
+import { useMemo, useRef, useState } from 'react';
+import type { Product } from '@/stores';
+import { formatMinor } from '@/utils/money';
+import {
+  initialSelection,
+  isSelectionComplete,
+  normalizeNote,
+  selectedModifiers,
+  toggleModifier,
+  unitPriceWithModifiers,
+  unmetGroups,
+  type SelectedModifier,
+} from '@/utils/modifierSelection';
+import { ItemNoteField } from './ItemNoteField';
+import { TouchButton } from './TouchButton';
+
+interface ItemOptionsModalProps {
+  product: Product;
+  onConfirm: (
+    quantity: number,
+    options: { modifiers: SelectedModifier[]; note?: string }
+  ) => void | Promise<void>;
+  onCancel: () => void;
+  isSubmitting?: boolean;
+}
+
+const MAX_QUANTITY = 999;
+
+export function ItemOptionsModal({
+  product,
+  onConfirm,
+  onCancel,
+  isSubmitting,
+}: ItemOptionsModalProps) {
+  const groups = useMemo(() => product.modifierGroups ?? [], [product.modifierGroups]);
+  const [selection, setSelection] = useState(() => initialSelection(groups));
+  const [quantity, setQuantity] = useState(1);
+  const [note, setNote] = useState('');
+  const [triedConfirm, setTriedConfirm] = useState(false);
+
+  const selected = useMemo(() => selectedModifiers(groups, selection), [groups, selection]);
+  const unmet = unmetGroups(groups, selection);
+  const complete = isSelectionComplete(groups, selection);
+  const total = unitPriceWithModifiers(product.basePriceMinor, selected) * quantity;
+
+  // Same double-tap latch as QuantityModal (see its comment).
+  const confirming = useRef(false);
+  function handleConfirm() {
+    if (!complete) {
+      setTriedConfirm(true);
+      return;
+    }
+    if (confirming.current) return;
+    confirming.current = true;
+    void Promise.resolve(
+      onConfirm(quantity, { modifiers: selected, note: normalizeNote(note) })
+    ).finally(() => {
+      confirming.current = false;
+    });
+  }
+
+  return (
+    <div className="modal-overlay" role="dialog" aria-modal="true" aria-label={product.name}>
+      <div className="modal-card item-options-modal">
+        <h2 className="modal-title">{product.name}</h2>
+
+        <div className="quantity-stepper">
+          <button
+            type="button"
+            className="quantity-step-button"
+            aria-label="Umanji količinu"
+            disabled={isSubmitting || quantity <= 1}
+            onClick={() => setQuantity((q) => Math.max(1, q - 1))}
+          >
+            −
+          </button>
+          <div className="quantity-display">{quantity}</div>
+          <button
+            type="button"
+            className="quantity-step-button"
+            aria-label="Uvećaj količinu"
+            disabled={isSubmitting || quantity >= MAX_QUANTITY}
+            onClick={() => setQuantity((q) => Math.min(MAX_QUANTITY, q + 1))}
+          >
+            +
+          </button>
+        </div>
+
+        {groups.map((group) => {
+          const missing = triedConfirm && unmet.includes(group.id);
+          return (
+            <section
+              key={group.id}
+              className={`item-group${missing ? ' item-group--missing' : ''}`}
+            >
+              <span className="item-section-title">
+                {group.name}
+                {group.isRequired || group.minSelect > 0
+                  ? ' · obavezno'
+                  : group.maxSelect > 1
+                    ? ` · do ${group.maxSelect}`
+                    : ''}
+              </span>
+              <div className="item-chips" role="group" aria-label={group.name}>
+                {group.modifiers.map((modifier) => {
+                  const on = selection[group.id]?.includes(modifier.id) ?? false;
+                  return (
+                    <button
+                      key={modifier.id}
+                      type="button"
+                      aria-pressed={on}
+                      disabled={isSubmitting}
+                      className={`item-chip${on ? ' item-chip--on' : ''}`}
+                      onClick={() =>
+                        setSelection((s) => toggleModifier(groups, s, group.id, modifier.id))
+                      }
+                    >
+                      {modifier.name}
+                      {modifier.priceDeltaMinor > 0 && (
+                        <small> +{formatMinor(modifier.priceDeltaMinor, product.currency)}</small>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+              {missing && (
+                <span className="item-group-hint" role="alert">
+                  Izaberite opciju
+                </span>
+              )}
+            </section>
+          );
+        })}
+
+        <ItemNoteField value={note} onChange={setNote} disabled={isSubmitting} />
+
+        <div className="modal-actions">
+          <TouchButton variant="secondary" size="lg" onClick={onCancel} disabled={isSubmitting}>
+            Otkaži
+          </TouchButton>
+          <TouchButton variant="primary" size="lg" onClick={handleConfirm} disabled={isSubmitting}>
+            {isSubmitting ? 'Dodavanje…' : `Dodaj · ${formatMinor(total, product.currency)}`}
+          </TouchButton>
+        </div>
+      </div>
+    </div>
+  );
+}
