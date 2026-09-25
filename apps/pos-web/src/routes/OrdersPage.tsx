@@ -76,8 +76,10 @@ export function OrdersPage() {
     options?: { modifiers?: SelectedModifier[]; note?: string }
   ) {
     if (!pendingProduct || !user) return;
-    await addProduct(pendingProduct, quantity, user.id, options);
-    setPendingProduct(null);
+    // Close only on success: a failed add keeps the dialog (and its choices) open for a retry.
+    if (await addProduct(pendingProduct, quantity, user.id, options)) {
+      setPendingProduct(null);
+    }
   }
 
   async function handleSend() {
@@ -307,6 +309,7 @@ export function OrdersPage() {
           <ItemOptionsModal
             product={pendingProduct}
             isSubmitting={isAddingItem}
+            error={cartError}
             onConfirm={(quantity, options) => handleConfirmItem(quantity, options)}
             onCancel={() => setPendingProduct(null)}
           />
@@ -314,6 +317,7 @@ export function OrdersPage() {
           <QuantityModal
             productName={pendingProduct.name}
             isSubmitting={isAddingItem}
+            error={cartError}
             onConfirm={(quantity, note) => handleConfirmItem(quantity, { note })}
             onCancel={() => setPendingProduct(null)}
           />

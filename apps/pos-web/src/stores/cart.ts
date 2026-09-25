@@ -70,7 +70,7 @@ interface CartState {
     quantity: number,
     employeeId: string,
     options?: { modifiers?: SelectedModifier[]; note?: string }
-  ) => Promise<void>;
+  ) => Promise<boolean>;
   removeItem: (itemId: string, employeeId: string) => Promise<void>;
   sendToKitchen: (employeeId: string) => Promise<void>;
   reset: () => void;
@@ -308,11 +308,15 @@ export const useCartStore = create<CartState>((set, get) => {
           currency: mapped.currency,
           isAddingItem: false,
         });
+        return true;
       } catch (err) {
         setIfCurrent(generation, {
           isAddingItem: false,
           error: extractErrorMessage(err, 'Neuspešno dodavanje artikla u narudžbu.'),
         });
+        // Errors are surfaced via `error`, not thrown; the boolean lets the item dialog stay
+        // open on failure so the cashier's modifiers and note are not lost.
+        return false;
       }
     },
 

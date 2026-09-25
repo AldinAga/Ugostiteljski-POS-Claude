@@ -22,6 +22,8 @@ interface ItemOptionsModalProps {
   ) => void | Promise<void>;
   onCancel: () => void;
   isSubmitting?: boolean;
+  /** Shown inside the dialog: after a failed add it stays open, above the page's own banner. */
+  error?: string | null;
 }
 
 const MAX_QUANTITY = 999;
@@ -31,6 +33,7 @@ export function ItemOptionsModal({
   onConfirm,
   onCancel,
   isSubmitting,
+  error,
 }: ItemOptionsModalProps) {
   const groups = useMemo(() => product.modifierGroups ?? [], [product.modifierGroups]);
   const [selection, setSelection] = useState(() => initialSelection(groups));
@@ -133,6 +136,12 @@ export function ItemOptionsModal({
         })}
 
         <ItemNoteField value={note} onChange={setNote} disabled={isSubmitting} />
+
+        {error && (
+          <div className="banner banner--error item-dialog-error" role="alert">
+            {error}
+          </div>
+        )}
 
         <div className="modal-actions">
           <TouchButton variant="secondary" size="lg" onClick={onCancel} disabled={isSubmitting}>

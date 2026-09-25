@@ -436,18 +436,24 @@ describe('useCartStore', () => {
       ],
     });
 
-    await useCartStore.getState().addProduct(product, 1, 'emp-1', {
+    const ok = await useCartStore.getState().addProduct(product, 1, 'emp-1', {
       modifiers: [{ modifierId: 'm-oat', name: 'Ovseno', priceDeltaMinor: 5000, quantity: 1 }],
       note: 'Bez šećera',
     });
 
-    expect(gatewayPostMock).toHaveBeenCalledWith(
-      '/orders/order-1/items',
-      expect.objectContaining({
-        modifiers: [{ modifierId: 'm-oat', name: 'Ovseno', priceDeltaMinor: 5000, quantity: 1 }],
-        note: 'Bez šećera',
-      })
-    );
+    expect(ok).toBe(true);
+    // Full body, not objectContaining: the gateway schema is additionalProperties:false, so
+    // any extra field would be rejected there and must fail here too.
+    expect(gatewayPostMock).toHaveBeenCalledWith('/orders/order-1/items', {
+      id: expect.any(String),
+      productId: product.id,
+      productName: product.name,
+      quantity: 1,
+      unitPriceMinor: product.basePriceMinor,
+      employeeId: 'emp-1',
+      modifiers: [{ modifierId: 'm-oat', name: 'Ovseno', priceDeltaMinor: 5000, quantity: 1 }],
+      note: 'Bez šećera',
+    });
     const line = useCartStore.getState().items[0];
     expect(line.modifiers).toEqual([{ name: 'Ovseno', priceDeltaMinor: 5000 }]);
     expect(line.note).toBe('Bez šećera');
@@ -473,7 +479,8 @@ describe('useCartStore', () => {
     useCartStore.setState({ locationId: 'loc-1', orderId: 'order-1', revision: 3, status: 'open' });
     gatewayPostMock.mockRejectedValueOnce(new Error('boom'));
 
-    await useCartStore.getState().addProduct(product, 1, 'emp-1');
+    // false lets the item dialog stay open so modifiers and note survive a failed add.
+    await expect(useCartStore.getState().addProduct(product, 1, 'emp-1')).resolves.toBe(false);
 
     const state = useCartStore.getState();
     expect(state.isAddingItem).toBe(false);

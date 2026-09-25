@@ -63,6 +63,11 @@ describe('modifierSelection', () => {
     expect(s['g-x']).toEqual(['m-b']);
   });
 
+  it('keeps the choice when the selected option of a required single-select group is tapped again', () => {
+    const s = toggleModifier([milk], { 'g-milk': ['m-none'] }, 'g-milk', 'm-none');
+    expect(s['g-milk']).toEqual(['m-none']);
+  });
+
   it('reports unmet required/min groups and completeness', () => {
     const empty = { 'g-milk': [], 'g-x': [] };
     expect(unmetGroups([milk, extras], empty)).toEqual(['g-milk']);

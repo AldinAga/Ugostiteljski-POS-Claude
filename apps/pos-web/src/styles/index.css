@@ -2492,6 +2492,9 @@ body {
   color: var(--color-text-primary);
   font: inherit;
 }
+.item-dialog-error {
+  margin-top: var(--spacing-md);
+}
 .cart-item-extras {
   display: block;
   font-size: 0.82rem;
