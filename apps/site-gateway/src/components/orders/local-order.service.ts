@@ -45,8 +45,18 @@ export interface LocalOrderItemRow {
   status: string;
   kitchen_station: string | null;
   employee_id: string | null;
+  modifiers_json: string;
+  note: string | null;
   created_at: string;
   updated_at: string;
+}
+
+/** A single applied modifier on an order item (v12 — see task-4-brief.md). */
+export interface LocalItemModifier {
+  modifierId: string;
+  name: string;
+  priceDeltaMinor: number;
+  quantity: number;
 }
 
 export interface AddLocalOrderItemInput {
@@ -58,6 +68,8 @@ export interface AddLocalOrderItemInput {
   unitPriceMinor: number;
   kitchenStation?: string;
   employeeId?: string;
+  modifiers?: LocalItemModifier[];
+  note?: string;
 }
 
 export interface SendLocalOrderToKitchenInput {
@@ -283,7 +295,15 @@ export class LocalOrderService {
       return { order, items: this.getItems(orderId) };
     }
 
-    const lineTotalMinor = input.quantity * input.unitPriceMinor;
+    const modifiers = input.modifiers ?? [];
+    const note = input.note?.trim() ? input.note.trim() : null;
+    // Same formula as cloud-api's calculateOrderItemTotals (minus tax/discount, which the till
+    // never sends): the total the cashier sees offline must equal what the cloud computes.
+    const modifierDeltaMinor = modifiers.reduce(
+      (sum, m) => sum + m.priceDeltaMinor * m.quantity,
+      0
+    );
+    const lineTotalMinor = input.quantity * (input.unitPriceMinor + modifierDeltaMinor);
     const outboxPayload = {
       clientOrderId: orderId,
       clientItemId: id,
@@ -293,6 +313,8 @@ export class LocalOrderService {
       unitPriceMinor: input.unitPriceMinor,
       kitchenStation: input.kitchenStation ?? null,
       employeeId: input.employeeId ?? null,
+      modifiers,
+      note,
     };
 
     const runInTransaction = this.db.transaction(() => {
@@ -300,8 +322,8 @@ export class LocalOrderService {
         .prepare(
           `INSERT INTO local_order_items (
              id, local_order_id, product_id, product_name, quantity, unit_price_minor,
-             line_total_minor, status, kitchen_station, employee_id
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`
+             line_total_minor, status, kitchen_station, employee_id, modifiers_json, note
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?)`
         )
         .run(
           id,
@@ -312,7 +334,9 @@ export class LocalOrderService {
           input.unitPriceMinor,
           lineTotalMinor,
           input.kitchenStation ?? null,
-          input.employeeId ?? null
+          input.employeeId ?? null,
+          JSON.stringify(modifiers),
+          note
         );
 
       this.db

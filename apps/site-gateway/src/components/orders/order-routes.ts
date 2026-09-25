@@ -7,6 +7,7 @@ import type {
   LocalOrderItemRow,
   LocalPaymentRow,
   LocalOrderService,
+  LocalItemModifier,
 } from './local-order.service.js';
 
 /**
@@ -154,6 +155,21 @@ export function registerOrderRoutes(
             unitPriceMinor: Type.Integer({ minimum: 0 }),
             kitchenStation: Type.Optional(Type.String({ maxLength: 64 })),
             employeeId: Type.Optional(Type.String({ maxLength: 64 })),
+            modifiers: Type.Optional(
+              Type.Array(
+                Type.Object(
+                  {
+                    modifierId: Type.String({ minLength: 1, maxLength: 64 }),
+                    name: Type.String({ minLength: 1, maxLength: 150 }),
+                    priceDeltaMinor: Type.Integer({ minimum: 0 }),
+                    quantity: Type.Integer({ minimum: 1, maximum: 10 }),
+                  },
+                  { additionalProperties: false }
+                ),
+                { maxItems: 20 }
+              )
+            ),
+            note: Type.Optional(Type.String({ maxLength: 200 })),
           },
           { additionalProperties: false }
         ),
@@ -169,6 +185,8 @@ export function registerOrderRoutes(
         unitPriceMinor: number;
         kitchenStation?: string;
         employeeId?: string;
+        modifiers?: LocalItemModifier[];
+        note?: string;
       };
 
       // Ownership is checked before the write: an order belonging to another tenant is
@@ -186,6 +204,8 @@ export function registerOrderRoutes(
           unitPriceMinor: body.unitPriceMinor as number,
           kitchenStation: body.kitchenStation,
           employeeId: body.employeeId,
+          modifiers: body.modifiers,
+          note: body.note,
         });
 
         if (!result) {
@@ -352,6 +372,8 @@ function toOrderResponse(
       unitPriceMinor: item.unit_price_minor,
       lineTotalMinor: item.line_total_minor,
       status: item.status,
+      modifiers: JSON.parse(item.modifiers_json || '[]'),
+      note: item.note,
     })),
     localSequence: order.local_sequence,
     synced: localOrderService.isSynced(order.id),

@@ -228,6 +228,66 @@ describe('LocalOrderService', () => {
     });
   });
 
+  describe('addItem — modifiers and note (v12)', () => {
+    it('stores modifiers and note and prices the line like the cloud: (unit + Σ delta×qty) × quantity', () => {
+      const service = new LocalOrderService(db, logger);
+      service.createOrder(baseInput({ id: 'order-mod-1' }));
+      const result = service.addItem('order-mod-1', {
+        productId: 'p-cap',
+        productName: 'Kapučino',
+        quantity: 2,
+        unitPriceMinor: 25000,
+        modifiers: [
+          { modifierId: 'm-oat', name: 'Ovseno', priceDeltaMinor: 5000, quantity: 1 },
+          { modifierId: 'm-m', name: 'Srednja', priceDeltaMinor: 10000, quantity: 1 },
+        ],
+        note: 'Bez šećera',
+      })!;
+      const item = result.items[0];
+      expect(item.line_total_minor).toBe((25000 + 5000 + 10000) * 2);
+      expect(JSON.parse(item.modifiers_json)).toEqual([
+        { modifierId: 'm-oat', name: 'Ovseno', priceDeltaMinor: 5000, quantity: 1 },
+        { modifierId: 'm-m', name: 'Srednja', priceDeltaMinor: 10000, quantity: 1 },
+      ]);
+      expect(item.note).toBe('Bez šećera');
+    });
+
+    it('carries modifiers and note in the order.item_added.offline outbox payload', () => {
+      const service = new LocalOrderService(db, logger);
+      service.createOrder(baseInput({ id: 'order-mod-2' }));
+      service.addItem('order-mod-2', {
+        productName: 'Kapučino',
+        quantity: 1,
+        unitPriceMinor: 25000,
+        modifiers: [{ modifierId: 'm-oat', name: 'Ovseno', priceDeltaMinor: 5000, quantity: 1 }],
+        note: 'Bez šećera',
+      });
+      const row = db
+        .prepare(
+          `SELECT payload FROM outbox WHERE event_type = 'order.item_added.offline' AND aggregate_id = ?`
+        )
+        .get('order-mod-2') as { payload: string };
+      const payload = JSON.parse(row.payload);
+      expect(payload.modifiers).toEqual([
+        { modifierId: 'm-oat', name: 'Ovseno', priceDeltaMinor: 5000, quantity: 1 },
+      ]);
+      expect(payload.note).toBe('Bez šećera');
+    });
+
+    it('keeps an item without modifiers exactly as before (empty list, null note, plain total)', () => {
+      const service = new LocalOrderService(db, logger);
+      service.createOrder(baseInput({ id: 'order-mod-3' }));
+      const item = service.addItem('order-mod-3', {
+        productName: 'Espresso',
+        quantity: 3,
+        unitPriceMinor: 18000,
+      })!.items[0];
+      expect(item.line_total_minor).toBe(54000);
+      expect(item.modifiers_json).toBe('[]');
+      expect(item.note).toBeNull();
+    });
+  });
+
   describe('sendToKitchen', () => {
     it('marks pending items sent and writes an order.sent_to_kitchen.offline outbox row with the pending item ids', () => {
       const service = new LocalOrderService(db, logger);
