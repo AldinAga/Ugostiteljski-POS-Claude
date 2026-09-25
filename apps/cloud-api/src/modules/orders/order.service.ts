@@ -290,6 +290,12 @@ export class OrderService {
       if (!Number.isInteger(input.quantity) || input.quantity <= 0) {
         throw new BadRequestException('Količina mora biti pozitivan ceo broj');
       }
+      // Applied for every priceSource/caller (not just 'catalog' modifiers below): a note is
+      // free text from any client — the cloud-direct request body as much as an offline sync
+      // event's JSON payload — and neither is bounded upstream.
+      if (input.note !== undefined && input.note !== null && input.note.length > 200) {
+        throw new BadRequestException('Napomena može imati najviše 200 znakova');
+      }
 
       // Reference integrity: proizvod/varijanta moraju da pripadaju istom tenantu.
       const product = await this.assertProductBelongsToTenant(tx, input.productId, order.tenantId);
@@ -1302,6 +1308,20 @@ export class OrderService {
     // got none takes its default: the QR guest menu sends no modifiers and every seeded coffee /
     // pizza has a required group (see the spec's §4.4 note).
     const requested = input.modifiers ?? [];
+    // Bounds on an otherwise-untyped list: this is the JSON payload of an offline sync event as
+    // much as it is a cloud-direct request body, so nothing here can be trusted to already be a
+    // small positive integer count of a reasonable-sized list — see the review finding that a
+    // negative quantity lowers Σquantity below maxSelect while making Σdelta×quantity negative.
+    if (requested.length > 20) {
+      throw new BadRequestException('Najviše 20 modifikatora po stavci');
+    }
+    if (
+      requested.some(
+        (m) => !Number.isInteger(m.quantity ?? 1) || (m.quantity ?? 1) < 1 || (m.quantity ?? 1) > 10
+      )
+    ) {
+      throw new BadRequestException('Količina modifikatora mora biti ceo broj od 1 do 10');
+    }
     if (requested.some((m) => !m.modifierId)) {
       throw new BadRequestException('Modifikator mora postojati u katalogu (nedostaje modifierId)');
     }

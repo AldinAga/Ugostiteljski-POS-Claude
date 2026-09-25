@@ -803,6 +803,138 @@ describe('OrderService', () => {
       expect(captured.item?.productName).toBe('Pica'); // stored — the assertion above is not vacuous
     });
 
+    // Bounds on the modifier list and quantity: a QR guest order and an offline sync event's
+    // JSON payload are both untyped as far as this method is concerned, so a negative or
+    // fractional quantity, or an oversized list, must be rejected here rather than trusted.
+    // Review finding: [{m-oat,5},{m-none,-4}] gives Σquantity=1 (passes a max-1 group) while
+    // Σdelta×quantity is negative (lowers the line total) — each bound below is isolated so a
+    // mutation removing just that bound is caught by exactly one test.
+    it('rejects a negative modifier quantity', async () => {
+      const { tx } = capturingTx({
+        modifierGroupsOfProduct: [{ productId: 'p-1', groupId: 'g-milk' }],
+        groupRows: [MILK],
+        modifierRows: milkRows,
+      });
+      service = new OrderService(makeDb(tx));
+      await expect(
+        service.addItem(
+          'order-1',
+          {
+            productId: 'p-1',
+            productName: 'x',
+            quantity: 1,
+            unitPriceMinor: 1,
+            modifiers: [
+              { modifierId: 'm-oat', name: 'a', quantity: 5 },
+              { modifierId: 'm-none', name: 'b', quantity: -4 },
+            ],
+          },
+          opts
+        )
+      ).rejects.toThrow(/Količina modifikatora mora biti ceo broj od 1 do 10/);
+    });
+
+    it('rejects a fractional modifier quantity', async () => {
+      const { tx } = capturingTx({
+        modifierGroupsOfProduct: [{ productId: 'p-1', groupId: 'g-milk' }],
+        groupRows: [MILK],
+        modifierRows: milkRows,
+      });
+      service = new OrderService(makeDb(tx));
+      await expect(
+        service.addItem(
+          'order-1',
+          {
+            productId: 'p-1',
+            productName: 'x',
+            quantity: 1,
+            unitPriceMinor: 1,
+            modifiers: [{ modifierId: 'm-oat', name: 'a', quantity: 1.5 }],
+          },
+          opts
+        )
+      ).rejects.toThrow(/Količina modifikatora mora biti ceo broj od 1 do 10/);
+    });
+
+    it('rejects a zero modifier quantity', async () => {
+      const { tx } = capturingTx({
+        modifierGroupsOfProduct: [{ productId: 'p-1', groupId: 'g-milk' }],
+        groupRows: [MILK],
+        modifierRows: milkRows,
+      });
+      service = new OrderService(makeDb(tx));
+      await expect(
+        service.addItem(
+          'order-1',
+          {
+            productId: 'p-1',
+            productName: 'x',
+            quantity: 1,
+            unitPriceMinor: 1,
+            modifiers: [{ modifierId: 'm-oat', name: 'a', quantity: 0 }],
+          },
+          opts
+        )
+      ).rejects.toThrow(/Količina modifikatora mora biti ceo broj od 1 do 10/);
+    });
+
+    it('rejects a modifier quantity above 10', async () => {
+      const { tx } = capturingTx({
+        modifierGroupsOfProduct: [{ productId: 'p-1', groupId: 'g-milk' }],
+        groupRows: [MILK],
+        modifierRows: milkRows,
+      });
+      service = new OrderService(makeDb(tx));
+      await expect(
+        service.addItem(
+          'order-1',
+          {
+            productId: 'p-1',
+            productName: 'x',
+            quantity: 1,
+            unitPriceMinor: 1,
+            modifiers: [{ modifierId: 'm-oat', name: 'a', quantity: 11 }],
+          },
+          opts
+        )
+      ).rejects.toThrow(/Količina modifikatora mora biti ceo broj od 1 do 10/);
+    });
+
+    it('rejects more than 20 modifiers on one item', async () => {
+      const { tx } = capturingTx();
+      service = new OrderService(makeDb(tx));
+      const modifiers = Array.from({ length: 21 }, (_, i) => ({
+        modifierId: `m-${i}`,
+        name: `m${i}`,
+        quantity: 1,
+      }));
+      await expect(
+        service.addItem(
+          'order-1',
+          { productId: 'p-1', productName: 'x', quantity: 1, unitPriceMinor: 1, modifiers },
+          opts
+        )
+      ).rejects.toThrow(/Najviše 20 modifikatora po stavci/);
+    });
+
+    it('rejects a kitchen note over 200 characters', async () => {
+      const { tx } = capturingTx();
+      service = new OrderService(makeDb(tx));
+      await expect(
+        service.addItem(
+          'order-1',
+          {
+            productId: 'p-1',
+            productName: 'x',
+            quantity: 1,
+            unitPriceMinor: 1,
+            note: 'x'.repeat(201),
+          },
+          opts
+        )
+      ).rejects.toThrow(/Napomena može imati najviše 200 znakova/);
+    });
+
     it("'catalog' validates the discount against the catalog price, not the client's", async () => {
       const { tx } = capturingTx();
       service = new OrderService(makeDb(tx));
