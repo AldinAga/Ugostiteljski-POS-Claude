@@ -195,7 +195,12 @@ export function OrdersPage() {
                   key={product.id}
                   type="button"
                   className="product-tile"
-                  onClick={() => setPendingProduct(product)}
+                  onClick={() => {
+                    // The dialog shows the cart error; one left over from an earlier action
+                    // must not greet a freshly opened dialog.
+                    clearError();
+                    setPendingProduct(product);
+                  }}
                 >
                   <span
                     className="product-tile-image"
