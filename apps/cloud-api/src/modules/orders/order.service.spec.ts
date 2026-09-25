@@ -935,6 +935,24 @@ describe('OrderService', () => {
       ).rejects.toThrow(/Napomena može imati najviše 200 znakova/);
     });
 
+    it("'caller' truncates an over-long note to 200 characters instead of rejecting the item (Wolt/Glovo platform note)", async () => {
+      const { tx, captured } = capturingTx();
+      service = new OrderService(makeDb(tx));
+      const longNote = 'y'.repeat(250);
+      await service.addItem(
+        'order-1',
+        {
+          productName: 'x',
+          quantity: 1,
+          unitPriceMinor: 1,
+          note: longNote,
+        },
+        { tenantId: 't1', priceSource: 'caller' }
+      );
+      expect(captured.item?.note).toBe(longNote.slice(0, 200));
+      expect(captured.item?.note?.length).toBe(200);
+    });
+
     it("'catalog' validates the discount against the catalog price, not the client's", async () => {
       const { tx } = capturingTx();
       service = new OrderService(makeDb(tx));

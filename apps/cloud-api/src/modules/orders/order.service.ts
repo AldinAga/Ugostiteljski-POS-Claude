@@ -290,12 +290,21 @@ export class OrderService {
       if (!Number.isInteger(input.quantity) || input.quantity <= 0) {
         throw new BadRequestException('Količina mora biti pozitivan ceo broj');
       }
-      // Applied for every priceSource/caller (not just 'catalog' modifiers below): a note is
-      // free text from any client — the cloud-direct request body as much as an offline sync
-      // event's JSON payload — and neither is bounded upstream.
-      if (input.note !== undefined && input.note !== null && input.note.length > 200) {
+      // A note is free text from any client — the cloud-direct request body as much as an
+      // offline sync event's JSON payload — and neither is bounded upstream. For 'catalog'
+      // callers (POS/QR/sync) an oversized note is rejected outright. 'caller' is different:
+      // it is DeliveryService's Wolt/Glovo integration, whose note is the PLATFORM's customer
+      // note — already accepted by the platform, arrives after the order exists there, and is
+      // not something the guest or the restaurant can shorten. Failing the whole item add would
+      // mean a paid delivery order cannot be created at all over a note length; truncating (not
+      // rejecting) is the only option that keeps the order flowing.
+      const noteTooLong =
+        input.note !== undefined && input.note !== null && input.note.length > 200;
+      if (noteTooLong && priceSource === 'catalog') {
         throw new BadRequestException('Napomena može imati najviše 200 znakova');
       }
+      const effectiveNote =
+        noteTooLong && priceSource === 'caller' ? input.note!.slice(0, 200) : input.note;
 
       // Reference integrity: proizvod/varijanta moraju da pripadaju istom tenantu.
       const product = await this.assertProductBelongsToTenant(tx, input.productId, order.tenantId);
@@ -373,7 +382,7 @@ export class OrderService {
         // makes createProductionTickets' routableItems filter ever see a non-null value for a
         // real order; an explicit client-supplied value (if one is ever sent) still wins.
         kitchenStation: input.kitchenStation ?? product?.kitchenStation ?? null,
-        note: input.note,
+        note: effectiveNote,
         seatNumber: input.seatNumber,
         course: input.course ?? 1,
         displayOrder: input.displayOrder ?? maxDisplay + 1,
