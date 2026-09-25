@@ -84,10 +84,19 @@ POS already caches the catalog, so the picker works offline once the catalog has
   forwards them to `addItem` (still `priceSource: 'catalog'`, so deltas and names are re-derived
   from the database; the payload's numbers are informational).
 - `priceFromCatalog` enforces group rules for the product's groups: for each attached ACTIVE
-  group count the selected modifiers (Σ quantity); reject with 400 when `isRequired` and the
-  count is 0, when count < `minSelect`, or when count > `maxSelect`. Message names the group
+  group count the selected modifiers (Σ quantity). A group that needs a choice (`isRequired` or
+  `minSelect > 0`) with NOTHING selected gets its `isDefault` modifier(s) applied server-side
+  (up to `max(minSelect, 1)`); only a group with no default is rejected with 400. Otherwise
+  reject with 400 when count < `minSelect` or count > `maxSelect`. Message names the group
   (`„Mleko“: obavezan izbor`). Applies to every 'catalog' caller, so a bypassed till cannot send
   an invalid combination.
+  *Why defaults instead of rejecting (added while planning, 2026-09-25):* every seeded coffee
+  has a required „Mleko“ group and every pizza a required „Vrsta kore“, and the QR guest menu
+  sends no modifiers (modifiers there are out of scope) — strict rejection would stop guests
+  ordering any coffee or pizza. Every seeded required group has a default, which is exactly
+  what the POS pre-selects, so applying it keeps guest orders working and priced correctly.
+  The group rules run for every catalog product that has groups, even when the request carries
+  no modifiers — otherwise a request with no modifiers would bypass them entirely.
 
 ## 5. Error handling
 
