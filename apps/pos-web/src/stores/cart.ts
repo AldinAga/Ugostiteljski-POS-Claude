@@ -5,6 +5,7 @@ import { config } from '@/utils/config';
 import { extractErrorMessage } from '@/utils/errors';
 import { newIdempotencyKey } from '@/utils/idempotency';
 import { publishCustomerDisplaySnapshot } from '@/utils/customerDisplayChannel';
+import type { SelectedModifier } from '@/utils/modifierSelection';
 import type { Product } from './catalog';
 
 export interface CartItem {
@@ -15,6 +16,8 @@ export interface CartItem {
   unitPriceMinor: number;
   lineTotalMinor: number;
   status: string;
+  modifiers: Array<{ name: string; priceDeltaMinor: number }>;
+  note: string | null;
 }
 
 interface Location {
@@ -35,6 +38,8 @@ interface OrderResponse {
     unitPriceMinor: number;
     lineTotalMinor: number;
     status: string;
+    modifiers?: Array<{ name: string; priceDeltaMinor: number }>;
+    note?: string | null;
   }>;
 }
 
@@ -60,7 +65,12 @@ interface CartState {
   resolveLocationId: () => Promise<string>;
   selectTable: (tableId: string, tableLabel: string) => void;
   ensureOrder: (employeeId: string) => Promise<{ orderId: string; revision: number }>;
-  addProduct: (product: Product, quantity: number, employeeId: string) => Promise<void>;
+  addProduct: (
+    product: Product,
+    quantity: number,
+    employeeId: string,
+    options?: { modifiers?: SelectedModifier[]; note?: string }
+  ) => Promise<void>;
   removeItem: (itemId: string, employeeId: string) => Promise<void>;
   sendToKitchen: (employeeId: string) => Promise<void>;
   reset: () => void;
@@ -84,6 +94,11 @@ function mapOrder(order: OrderResponse) {
         unitPriceMinor: item.unitPriceMinor,
         lineTotalMinor: item.lineTotalMinor,
         status: item.status,
+        modifiers: (item.modifiers ?? []).map((m) => ({
+          name: m.name,
+          priceDeltaMinor: m.priceDeltaMinor,
+        })),
+        note: item.note ?? null,
       })),
   };
 }
@@ -257,7 +272,12 @@ export const useCartStore = create<CartState>((set, get) => {
       }
     },
 
-    addProduct: async (product: Product, quantity: number, employeeId: string) => {
+    addProduct: async (
+      product: Product,
+      quantity: number,
+      employeeId: string,
+      options?: { modifiers?: SelectedModifier[]; note?: string }
+    ) => {
       const generation = cartGeneration;
       setIfCurrent(generation, { isAddingItem: true, error: null });
       try {
@@ -275,6 +295,9 @@ export const useCartStore = create<CartState>((set, get) => {
           quantity,
           unitPriceMinor: product.basePriceMinor,
           employeeId,
+          // Omitted (not sent empty) for plain items so their request is byte-for-byte unchanged.
+          ...(options?.modifiers?.length ? { modifiers: options.modifiers } : {}),
+          ...(options?.note ? { note: options.note } : {}),
         });
         const mapped = mapOrder(order);
         setIfCurrent(generation, {

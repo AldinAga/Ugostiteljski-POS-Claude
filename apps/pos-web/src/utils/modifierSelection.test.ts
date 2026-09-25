@@ -1,0 +1,106 @@
+import { describe, expect, it } from 'vitest';
+import {
+  QUICK_NOTES,
+  initialSelection,
+  isSelectionComplete,
+  normalizeNote,
+  selectedModifiers,
+  toggleModifier,
+  toggleQuickNote,
+  unitPriceWithModifiers,
+  unmetGroups,
+} from './modifierSelection';
+import type { ProductModifierGroup } from '@/stores/catalog';
+
+const milk: ProductModifierGroup = {
+  id: 'g-milk',
+  name: 'Mleko',
+  minSelect: 1,
+  maxSelect: 1,
+  isRequired: true,
+  displayOrder: 2,
+  modifiers: [
+    { id: 'm-none', name: 'Bez mleka', priceDeltaMinor: 0, isDefault: true, displayOrder: 1 },
+    { id: 'm-oat', name: 'Ovseno', priceDeltaMinor: 5000, isDefault: false, displayOrder: 3 },
+  ],
+};
+const extras: ProductModifierGroup = {
+  id: 'g-x',
+  name: 'Dodaci',
+  minSelect: 0,
+  maxSelect: 2,
+  isRequired: false,
+  displayOrder: 4,
+  modifiers: [
+    { id: 'm-a', name: 'Kačkavalj', priceDeltaMinor: 15000, isDefault: false, displayOrder: 1 },
+    { id: 'm-b', name: 'Šunka', priceDeltaMinor: 12000, isDefault: false, displayOrder: 2 },
+    { id: 'm-c', name: 'Masline', priceDeltaMinor: 8000, isDefault: false, displayOrder: 3 },
+  ],
+};
+
+describe('modifierSelection', () => {
+  it('pre-selects the default of a required group and nothing in optional groups', () => {
+    expect(initialSelection([milk, extras])).toEqual({ 'g-milk': ['m-none'], 'g-x': [] });
+  });
+
+  it('falls back to the first modifier when a required group has no default', () => {
+    const noDefault = {
+      ...milk,
+      modifiers: milk.modifiers.map((m) => ({ ...m, isDefault: false })),
+    };
+    expect(initialSelection([noDefault])).toEqual({ 'g-milk': ['m-none'] });
+  });
+
+  it('single-select groups replace the choice; multi-select toggles up to maxSelect', () => {
+    let s = initialSelection([milk, extras]);
+    s = toggleModifier([milk, extras], s, 'g-milk', 'm-oat');
+    expect(s['g-milk']).toEqual(['m-oat']);
+    s = toggleModifier([milk, extras], s, 'g-x', 'm-a');
+    s = toggleModifier([milk, extras], s, 'g-x', 'm-b');
+    s = toggleModifier([milk, extras], s, 'g-x', 'm-c'); // over max — ignored
+    expect(s['g-x']).toEqual(['m-a', 'm-b']);
+    s = toggleModifier([milk, extras], s, 'g-x', 'm-a'); // toggle off
+    expect(s['g-x']).toEqual(['m-b']);
+  });
+
+  it('reports unmet required/min groups and completeness', () => {
+    const empty = { 'g-milk': [], 'g-x': [] };
+    expect(unmetGroups([milk, extras], empty)).toEqual(['g-milk']);
+    expect(isSelectionComplete([milk, extras], empty)).toBe(false);
+    expect(isSelectionComplete([milk, extras], initialSelection([milk, extras]))).toBe(true);
+    expect(isSelectionComplete([], {})).toBe(true); // product without groups never blocks "Dodaj"
+  });
+
+  it('treats isRequired as needing one choice even when minSelect is 0', () => {
+    const requiredNoMin = { ...milk, minSelect: 0 };
+    expect(unmetGroups([requiredNoMin], { 'g-milk': [] })).toEqual(['g-milk']);
+  });
+
+  it('builds the selected modifiers in group order and prices the unit', () => {
+    let s = initialSelection([milk, extras]);
+    s = toggleModifier([milk, extras], s, 'g-milk', 'm-oat');
+    s = toggleModifier([milk, extras], s, 'g-x', 'm-a');
+    const selected = selectedModifiers([milk, extras], s);
+    expect(selected.map((m) => m.name)).toEqual(['Ovseno', 'Kačkavalj']);
+    expect(unitPriceWithModifiers(25000, selected)).toBe(25000 + 5000 + 15000);
+  });
+
+  it('quick notes toggle in and out of the note text; the note is trimmed and capped at 200', () => {
+    expect(QUICK_NOTES).toEqual([
+      'Bez luka',
+      'Bez leda',
+      'Ljuto',
+      'Blago',
+      'Dobro pečeno',
+      'Alergija',
+      'Za poneti',
+    ]);
+    let note = toggleQuickNote('', 'Bez luka');
+    note = toggleQuickNote(note, 'Ljuto');
+    expect(note).toBe('Bez luka, Ljuto');
+    expect(toggleQuickNote(note, 'Bez luka')).toBe('Ljuto');
+    expect(normalizeNote('   ')).toBeUndefined();
+    expect(normalizeNote('  Bez šećera ')).toBe('Bez šećera');
+    expect(normalizeNote('x'.repeat(250))).toHaveLength(200);
+  });
+});

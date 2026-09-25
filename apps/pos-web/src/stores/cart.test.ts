@@ -413,6 +413,62 @@ describe('useCartStore', () => {
     );
   });
 
+  it('sends selected modifiers and the note to the gateway and maps them onto the cart line', async () => {
+    useCartStore.setState({ locationId: 'loc-1', orderId: 'order-1', revision: 3, status: 'open' });
+    gatewayPostMock.mockResolvedValueOnce({
+      id: 'order-1',
+      revision: 4,
+      status: 'open',
+      currency: 'RSD',
+      totalMinor: 30000,
+      items: [
+        {
+          id: 'item-9',
+          productId: 'prod-1',
+          productName: 'Espresso',
+          quantity: 1,
+          unitPriceMinor: 25000,
+          lineTotalMinor: 30000,
+          status: 'pending',
+          modifiers: [{ modifierId: 'm-oat', name: 'Ovseno', priceDeltaMinor: 5000, quantity: 1 }],
+          note: 'Bez šećera',
+        },
+      ],
+    });
+
+    await useCartStore.getState().addProduct(product, 1, 'emp-1', {
+      modifiers: [{ modifierId: 'm-oat', name: 'Ovseno', priceDeltaMinor: 5000, quantity: 1 }],
+      note: 'Bez šećera',
+    });
+
+    expect(gatewayPostMock).toHaveBeenCalledWith(
+      '/orders/order-1/items',
+      expect.objectContaining({
+        modifiers: [{ modifierId: 'm-oat', name: 'Ovseno', priceDeltaMinor: 5000, quantity: 1 }],
+        note: 'Bez šećera',
+      })
+    );
+    const line = useCartStore.getState().items[0];
+    expect(line.modifiers).toEqual([{ name: 'Ovseno', priceDeltaMinor: 5000 }]);
+    expect(line.note).toBe('Bez šećera');
+  });
+
+  it('omits modifiers and note entirely when none were chosen (payload unchanged for plain items)', async () => {
+    useCartStore.setState({ locationId: 'loc-1', orderId: 'order-1', revision: 3, status: 'open' });
+    gatewayPostMock.mockResolvedValueOnce({
+      id: 'order-1',
+      revision: 4,
+      status: 'open',
+      currency: 'RSD',
+      totalMinor: 0,
+      items: [],
+    });
+    await useCartStore.getState().addProduct(product, 1, 'emp-1');
+    const body = gatewayPostMock.mock.calls.at(-1)![1];
+    expect(body).not.toHaveProperty('modifiers');
+    expect(body).not.toHaveProperty('note');
+  });
+
   it('surfaces an error and does not hang when adding an item fails', async () => {
     useCartStore.setState({ locationId: 'loc-1', orderId: 'order-1', revision: 3, status: 'open' });
     gatewayPostMock.mockRejectedValueOnce(new Error('boom'));
@@ -447,6 +503,8 @@ describe('useCartStore', () => {
           unitPriceMinor: 25000,
           lineTotalMinor: 25000,
           status: 'pending',
+          modifiers: [],
+          note: null,
         },
       ],
       error: null,
@@ -496,6 +554,8 @@ describe('useCartStore', () => {
           unitPriceMinor: 25000,
           lineTotalMinor: 25000,
           status: 'sent',
+          modifiers: [],
+          note: null,
         },
       ],
       totalMinor: 25000,
