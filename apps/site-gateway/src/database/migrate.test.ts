@@ -36,14 +36,35 @@ describe('runMigrations v12 — local_order_items modifiers/note', () => {
     expect(row.product_name).toBe('Espresso');
     expect(row.modifiers_json).toBe('[]');
     expect(row.note).toBeNull();
-    // schema_version's PRIMARY KEY is `version` itself, so INSERT OR REPLACE only replaces a
-    // row whose version matches exactly -- bumping from 11 to 12 inserts a second row rather
-    // than replacing the first. Read the highest version reached, which is what "migrated to
-    // 12" actually means; this is a pre-existing quirk of the versioning table, not something
-    // this task's migration step should paper over.
-    expect(
-      (db.prepare('SELECT MAX(version) AS version FROM schema_version').get() as any).version
-    ).toBe(12);
+    expect((db.prepare('SELECT version FROM schema_version').get() as any).version).toBe(12);
+    expect((db.prepare('SELECT COUNT(*) AS c FROM schema_version').get() as any).c).toBe(1);
+    db.close();
+  });
+
+  it('reads a legacy double-row schema_version (11 and 12 both present) as 12 and collapses it to one row', () => {
+    const db = new Database(':memory:');
+    // Simulates a gateway that already hit the INSERT OR REPLACE bug pre-fix: two rows survive
+    // because `version` is the table's own PRIMARY KEY, so replacing 11 with 12 inserted a
+    // second row instead of overwriting the first.
+    db.exec(`CREATE TABLE schema_version (version INTEGER PRIMARY KEY);
+             INSERT INTO schema_version (version) VALUES (11);
+             INSERT INTO schema_version (version) VALUES (12);
+             CREATE TABLE local_order_items (
+               id TEXT PRIMARY KEY, local_order_id TEXT NOT NULL, product_id TEXT,
+               product_name TEXT NOT NULL, quantity INTEGER NOT NULL,
+               unit_price_minor INTEGER NOT NULL, line_total_minor INTEGER NOT NULL,
+               status TEXT NOT NULL DEFAULT 'pending', kitchen_station TEXT, employee_id TEXT,
+               modifiers_json TEXT NOT NULL DEFAULT '[]', note TEXT,
+               created_at TEXT NOT NULL DEFAULT (datetime('now')),
+               updated_at TEXT NOT NULL DEFAULT (datetime('now')));`);
+
+    runMigrations(db);
+
+    // Already at 12 (read as MAX(version) = 12), so no re-migration work should have happened --
+    // but the row count must still collapse to exactly one, proving the fix self-heals a
+    // database that already carries the pre-fix double-row state.
+    expect((db.prepare('SELECT version FROM schema_version').get() as any).version).toBe(12);
+    expect((db.prepare('SELECT COUNT(*) AS c FROM schema_version').get() as any).c).toBe(1);
     db.close();
   });
 });

@@ -140,10 +140,30 @@ export function runMigrations(db: Database.Database): void {
     .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='schema_version'")
     .get();
 
+  // MAX(version) defensively: a gateway that already hit the INSERT OR REPLACE bug below (fixed
+  // here, but pre-existing databases may already carry two rows since `version` is the table's
+  // own PRIMARY KEY, so replacing 11 with 12 inserted a second row instead of overwriting the
+  // first) must still read its true, highest-reached version rather than an arbitrary row.
   const currentVersion = tableExists
-    ? (db.prepare('SELECT version FROM schema_version').get() as { version: number } | undefined)
-        ?.version || 0
+    ? (
+        db.prepare('SELECT MAX(version) AS version FROM schema_version').get() as
+          { version: number | null } | undefined
+      )?.version || 0
     : 0;
+
+  // Self-heal a database that already carries the pre-fix double-row state (see the comment on
+  // the DELETE below) even when it's already at SCHEMA_VERSION and the `if` below never runs --
+  // otherwise a gateway that hit the bug once stays multi-row forever.
+  if (tableExists) {
+    const rowCount = (db.prepare('SELECT COUNT(*) AS c FROM schema_version').get() as { c: number })
+      .c;
+    if (rowCount > 1) {
+      db.transaction(() => {
+        db.exec('DELETE FROM schema_version');
+        db.prepare('INSERT INTO schema_version (version) VALUES (?)').run(currentVersion);
+      })();
+    }
+  }
 
   if (currentVersion < SCHEMA_VERSION) {
     const schemaPath = path.join(__dirname, 'schema.sql');
@@ -172,8 +192,14 @@ export function runMigrations(db: Database.Database): void {
         db.exec(statement + ';');
       }
 
-      // Update schema version
-      db.prepare('INSERT OR REPLACE INTO schema_version (version) VALUES (?)').run(SCHEMA_VERSION);
+      // Update schema version. `version` is schema_version's own PRIMARY KEY, so INSERT OR
+      // REPLACE only overwrites a row whose version already equals SCHEMA_VERSION -- bumping
+      // from e.g. 11 to 12 does NOT replace the old row, it inserts a second one. That left a
+      // gateway with two rows (11 and 12) whose unordered SELECT could read back 11 forever,
+      // re-running every ALTER step and the full schema.sql on every single boot. Collapse to
+      // exactly one row on every migration instead of relying on REPLACE's per-key semantics.
+      db.exec('DELETE FROM schema_version');
+      db.prepare('INSERT INTO schema_version (version) VALUES (?)').run(SCHEMA_VERSION);
     })();
 
     console.log(`Migrated database from version ${currentVersion} to ${SCHEMA_VERSION}`);
