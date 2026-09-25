@@ -1,0 +1,127 @@
+# POS modifiers and kitchen notes — design (feature #1, step 2)
+
+**Status:** approved in chat 2026-09-25 · **Depends on:** step 1, commit `951480e`
+("Price order items on the server, not from the client").
+
+## 1. Goal
+
+A cashier can pick a product's modifiers ("Velika", "Ovseno mleko", "Extra kačkavalj") and write
+a kitchen note ("Bez luka") on the POS, and the kitchen sees them — including when the order was
+taken while the internet was down (Site Gateway local-first path). Success = one real order taken
+on the Docker stack with a modifier and a note, visible on the KDS board and priced by the cloud
+exactly as the till showed it.
+
+## 2. What already exists (do not rebuild)
+
+- Schema: `modifier_groups` (min/max/isRequired), `modifiers` (priceDeltaMinor), 
+  `product_modifier_groups`, `order_item_modifiers`, `order_items.note`,
+  `production_ticket_items.modifier_snapshot` / `note_snapshot`.
+- Seed groups: Veličina (0–1), Mleko (1–1, required), Vrsta kore (1–1, required), Dodaci (0–3).
+- `OrderService.addItem` accepts `modifiers[]` + `note`; since step 1 it prices modifiers from the
+  database (`priceSource: 'catalog'`) and refuses modifiers outside the product's groups.
+- KDS (`kds-web/src/components/OrderCard.tsx`) already renders modifiers and the note on the board
+  and the expo view. **No KDS change is planned**; it is verified end to end.
+
+## 3. Gaps this closes
+
+| Gap | Where |
+|---|---|
+| POS catalog has no modifier groups (`listProducts` returns bare products) | cloud-api `CatalogService.listProducts` |
+| POS has no UI to choose modifiers or write a note (only `QuantityModal`) | pos-web |
+| Site Gateway drops modifiers and note: `local_order_items` has no columns, the add-item route and the `order.item_added.offline` payload carry neither | site-gateway |
+| Sync does not forward modifiers/note to `addItem` | cloud-api `SyncService.applyOrderItemAddedOffline` |
+| Group rules (required, min, max) are not enforced server-side (noted out of scope in step 1) | cloud-api `OrderService.priceFromCatalog` |
+
+## 4. Design
+
+### 4.1 Catalog → POS (cloud-api)
+
+`GET /catalog/products` (list) adds, per product, `modifierGroups: Array<{ id, name, minSelect,
+maxSelect, isRequired, displayOrder, modifiers: Array<{ id, name, priceDeltaMinor, isDefault,
+displayOrder }> }>` — **active** groups and **active** modifiers only, ordered by `displayOrder`.
+Loaded with ONE extra query for the whole page (join `product_modifier_groups` →
+`modifier_groups` → `modifiers` filtered by the page's product ids), never one per product. The
+POS already caches the catalog, so the picker works offline once the catalog has loaded.
+
+### 4.2 POS — "Stavka" dialog (pos-web)
+
+- A product WITHOUT groups keeps today's `QuantityModal` flow, which gains only the note
+  section below (so every product can carry a kitchen note).
+- A product WITH groups opens `ItemOptionsModal`: quantity stepper (same as today), then one
+  section per group:
+  - `maxSelect === 1` → single-select chips; a required group pre-selects its `isDefault`
+    modifier (or the first one if none is default).
+  - `maxSelect > 1` → multi-select chips, further chips disabled once `maxSelect` is reached.
+  - live price: `(basePriceMinor + Σ selected deltas) × quantity`, formatted like the cart.
+  - "Dodaj" disabled until every required / `minSelect` group is satisfied; the unmet group is
+    highlighted.
+- Note section (shared component `ItemNoteField`, used by BOTH `ItemOptionsModal` and
+  `QuantityModal`): quick-note chips `Bez luka`, `Bez leda`, `Ljuto`, `Blago`,
+  `Dobro pečeno`, `Alergija`, `Za poneti` (fixed list in pos-web for now) that append/remove
+  their text, plus a free-text input (device keyboard). Max 200 characters.
+- Cart line shows selected modifiers (small, secondary text) and the note in quotes under the
+  product name; line price includes modifier deltas.
+- `cart.addProduct(product, quantity, employeeId, options?: { modifiers, note })` sends to the
+  gateway `modifiers: [{ modifierId, name, priceDeltaMinor, quantity: 1 }]` and `note`.
+
+### 4.3 Site Gateway (local-first)
+
+- **Migration v11 → v12** (`migrate.ts` `applyAlterSteps` + `SCHEMA_VERSION = 12`, and the
+  columns in `schema.sql` for fresh installs): `local_order_items.modifiers_json TEXT NOT NULL
+  DEFAULT '[]'`, `local_order_items.note TEXT`.
+- `POST /orders/:localOrderId/items` body gains optional `modifiers` (max 20 entries:
+  `modifierId` string ≤64, `name` string ≤150, `priceDeltaMinor` int ≥0, `quantity` int 1–10)
+  and optional `note` (string ≤200). `additionalProperties: false` stays.
+- `LocalOrderService.addItem`: `lineTotalMinor = (unitPriceMinor + Σ delta×qty) × quantity` — the
+  same formula as cloud `calculateOrderItemTotals` without tax/discount, so the offline total the
+  till shows equals the cloud total. Stores `modifiers_json` / `note`; the outbox payload
+  `order.item_added.offline` gains `modifiers` and `note`.
+- Local order detail returned to the POS includes each item's `modifiers` and `note`.
+
+### 4.4 cloud-api
+
+- `OrderItemAddedOfflinePayload` gains `modifiers?` and `note?`; `applyOrderItemAddedOffline`
+  forwards them to `addItem` (still `priceSource: 'catalog'`, so deltas and names are re-derived
+  from the database; the payload's numbers are informational).
+- `priceFromCatalog` enforces group rules for the product's groups: for each attached ACTIVE
+  group count the selected modifiers (Σ quantity); reject with 400 when `isRequired` and the
+  count is 0, when count < `minSelect`, or when count > `maxSelect`. Message names the group
+  (`„Mleko“: obavezan izbor`). Applies to every 'catalog' caller, so a bypassed till cannot send
+  an invalid combination.
+
+## 5. Error handling
+
+- Gateway validation errors → 400 with the existing error shape; the POS shows the existing
+  cart error banner.
+- A sync event refused by the cloud (e.g. a group rule changed while offline) follows the existing
+  outbox retry/"held for manual review" path — unchanged, and logged with the group name.
+- A product whose groups fail to load simply has none in the picker (today's behaviour).
+
+## 6. Testing
+
+- **cloud-api (Jest):** `listProducts` returns groups/modifiers, one query per page (assert call
+  count), inactive ones filtered; `priceFromCatalog` group rules — one case per rule
+  (required / min / max), each rejected by that rule ALONE (tdd-extras #4); sync forwards
+  modifiers + note. Mutation-check each rule.
+- **site-gateway (Vitest):** v11 → v12 migration on an existing DB keeps rows and adds columns;
+  add-item stores modifiers/note and computes the line total with deltas; outbox payload carries
+  them; body validation rejects >20 modifiers / >200-char note.
+- **pos-web (Vitest + RTL):** `ItemOptionsModal` — default pre-selection, "Dodaj" disabled until
+  required groups are met, max-select limit, live price, quick-note chips toggle text; cart line
+  renders modifiers and note; product without groups still uses `QuantityModal`, now with the
+  note field, and its note reaches `addProduct`.
+- **End to end (Docker):** till → gateway → cloud → KDS with "Kapučino, Ovseno, Srednja" +
+  note "Bez šećera"; cloud line total equals the till's; KDS card shows modifiers and note.
+  Screenshot kept for the docs refresh.
+
+## 7. Out of scope
+
+Admin UI to create/edit modifier groups; modifier selection in the QR guest menu; tenant-editable
+quick notes; editing modifiers of an item already added (void + re-add as today); modifier
+quantities > 1 in the UI.
+
+## 8. Follow-up owed
+
+After features #1, #4, #9 and #2 ship: refresh `materijali/prezentacija.html` and
+`materijali/uputstvo.html` with screenshots of every new capability (user requirement,
+2026-09-25).
