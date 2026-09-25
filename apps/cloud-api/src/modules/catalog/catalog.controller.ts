@@ -113,14 +113,20 @@ export class CatalogController {
     @Body() data: UpdateCategoryDto,
     @Req() request: any
   ) {
-    return this.catalogService.updateCategory(id, data as Record<string, unknown>, tenantOf(request));
+    return this.catalogService.updateCategory(
+      id,
+      data as Record<string, unknown>,
+      tenantOf(request)
+    );
   }
 
   @Post('categories/:id/image')
   @RequirePermission('catalog.manage')
   @UseInterceptors(FileInterceptor('file', { limits: { fileSize: MAX_IMAGE_SIZE_BYTES } }))
   @ApiConsumes('multipart/form-data')
-  @ApiBody({ schema: { type: 'object', properties: { file: { type: 'string', format: 'binary' } } } })
+  @ApiBody({
+    schema: { type: 'object', properties: { file: { type: 'string', format: 'binary' } } },
+  })
   @ApiOperation({ summary: 'Upload a category photo' })
   @ApiParam({ name: 'id' })
   @ApiResponse({ status: 200, description: 'Category updated with the new image URL' })
@@ -152,7 +158,8 @@ export class CatalogController {
   @RequirePermission('catalog.manage')
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({
-    summary: 'Permanently delete a category (its products lose the category assignment, not deleted)',
+    summary:
+      'Permanently delete a category (its products lose the category assignment, not deleted)',
   })
   @ApiParam({ name: 'id' })
   @ApiResponse({ status: 204, description: 'Category deleted' })
@@ -202,7 +209,10 @@ export class CatalogController {
       }),
     ]);
 
-    return { data, meta: { page: currentPage, limit: perPage, total } };
+    // The POS renders its modifier picker from this list (and caches it for offline use), so the
+    // groups travel with the page instead of costing one product-detail request per tap.
+    const withGroups = await this.catalogService.attachModifierGroups(tenantId, data);
+    return { data: withGroups, meta: { page: currentPage, limit: perPage, total } };
   }
 
   @Get('products/:id')
@@ -234,7 +244,9 @@ export class CatalogController {
   @RequirePermission('catalog.manage')
   @UseInterceptors(FileInterceptor('file', { limits: { fileSize: MAX_IMAGE_SIZE_BYTES } }))
   @ApiConsumes('multipart/form-data')
-  @ApiBody({ schema: { type: 'object', properties: { file: { type: 'string', format: 'binary' } } } })
+  @ApiBody({
+    schema: { type: 'object', properties: { file: { type: 'string', format: 'binary' } } },
+  })
   @ApiOperation({ summary: 'Upload a product (jelo/pice) photo' })
   @ApiParam({ name: 'id' })
   @ApiResponse({ status: 200, description: 'Product updated with the new image URL' })

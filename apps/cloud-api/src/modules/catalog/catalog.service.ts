@@ -6,10 +6,27 @@ import {
 } from '@nestjs/common';
 import { Inject } from '@nestjs/common';
 import * as schema from '../../database/schema';
-import { and, asc, count, eq } from 'drizzle-orm';
+import { and, asc, count, eq, inArray } from 'drizzle-orm';
 import { hasPgErrorCode } from '../../common/errors';
 
 const PG_UNIQUE_VIOLATION = '23505';
+
+/** One modifier group as the POS needs it to render the "Stavka" picker. */
+export interface CatalogModifierGroup {
+  id: string;
+  name: string;
+  minSelect: number;
+  maxSelect: number;
+  isRequired: boolean;
+  displayOrder: number;
+  modifiers: Array<{
+    id: string;
+    name: string;
+    priceDeltaMinor: number;
+    isDefault: boolean;
+    displayOrder: number;
+  }>;
+}
 
 @Injectable()
 export class CatalogService {
@@ -265,6 +282,79 @@ export class CatalogService {
       .orderBy(asc(schema.products.displayOrder), asc(schema.products.name))
       .limit(limit)
       .offset(offset);
+  }
+
+  /**
+   * Adds each product's ACTIVE modifier groups (with ACTIVE modifiers) for the POS picker, in one
+   * query for the whole page — never one per product. Filtering happens in code rather than in
+   * SQL so the unit harness (which ignores predicates) can prove it; the sets are tiny.
+   */
+  async attachModifierGroups<T extends { id: string }>(
+    tenantId: string,
+    products: T[]
+  ): Promise<Array<T & { modifierGroups: CatalogModifierGroup[] }>> {
+    if (products.length === 0) return [];
+    const rows: any[] = await this.db
+      .select({
+        productId: schema.productModifierGroups.productId,
+        linkOrder: schema.productModifierGroups.displayOrder,
+        group: schema.modifierGroups,
+        modifier: schema.modifiers,
+      })
+      .from(schema.productModifierGroups)
+      .innerJoin(
+        schema.modifierGroups,
+        eq(schema.modifierGroups.id, schema.productModifierGroups.groupId)
+      )
+      .leftJoin(schema.modifiers, eq(schema.modifiers.groupId, schema.modifierGroups.id))
+      .where(
+        and(
+          inArray(
+            schema.productModifierGroups.productId,
+            products.map((p) => p.id)
+          ),
+          eq(schema.modifierGroups.tenantId, tenantId)
+        )
+      );
+
+    const byProduct = new Map<string, Map<string, CatalogModifierGroup & { linkOrder: number }>>();
+    for (const row of rows) {
+      if (!row.group || row.group.isActive === false) continue;
+      if (!row.modifier || row.modifier.isActive === false) continue;
+      const groups = byProduct.get(row.productId) ?? new Map();
+      byProduct.set(row.productId, groups);
+      let group = groups.get(row.group.id);
+      if (!group) {
+        group = {
+          id: row.group.id,
+          name: row.group.name,
+          minSelect: row.group.minSelect,
+          maxSelect: row.group.maxSelect,
+          isRequired: row.group.isRequired,
+          displayOrder: row.group.displayOrder,
+          linkOrder: row.linkOrder ?? 0,
+          modifiers: [],
+        };
+        groups.set(row.group.id, group);
+      }
+      group.modifiers.push({
+        id: row.modifier.id,
+        name: row.modifier.name,
+        priceDeltaMinor: row.modifier.priceDeltaMinor,
+        isDefault: row.modifier.isDefault,
+        displayOrder: row.modifier.displayOrder,
+      });
+    }
+
+    return products.map((product) => {
+      const groups = [...(byProduct.get(product.id)?.values() ?? [])]
+        .sort((a, b) => a.linkOrder - b.linkOrder || a.displayOrder - b.displayOrder)
+        .map(({ linkOrder: _linkOrder, ...group }) => ({
+          ...group,
+          modifiers: [...group.modifiers].sort((a, b) => a.displayOrder - b.displayOrder),
+        }));
+      return { ...product, modifierGroups: groups };
+    });
   }
 
   async countProducts(filters: { tenantId: string; categoryId?: string; activeOnly?: boolean }) {

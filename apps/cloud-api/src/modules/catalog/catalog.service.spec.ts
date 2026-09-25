@@ -398,6 +398,130 @@ describe('CatalogService', () => {
     });
   });
 
+  describe('attachModifierGroups', () => {
+    // select().from().innerJoin().leftJoin().where() -> rows. The harness ignores predicates,
+    // which is why active-filtering is done in code (and asserted here), not in SQL.
+    function joinDb(rows: Row[]) {
+      const chain: any = {
+        from: jest.fn(() => chain),
+        innerJoin: jest.fn(() => chain),
+        leftJoin: jest.fn(() => chain),
+        where: jest.fn(() => Promise.resolve(rows)),
+      };
+      return makeDb({ select: jest.fn(() => chain) });
+    }
+    const g = (over: Row = {}) => ({
+      id: 'g-milk',
+      name: 'Mleko',
+      minSelect: 1,
+      maxSelect: 1,
+      isRequired: true,
+      displayOrder: 2,
+      isActive: true,
+      tenantId: 't1',
+      ...over,
+    });
+    const m = (over: Row = {}) => ({
+      id: 'm-oat',
+      groupId: 'g-milk',
+      name: 'Ovseno',
+      priceDeltaMinor: 5000,
+      isDefault: false,
+      displayOrder: 3,
+      isActive: true,
+      ...over,
+    });
+
+    it('attaches active groups with active modifiers, ordered, using ONE query', async () => {
+      db = joinDb([
+        { productId: 'p1', linkOrder: 2, group: g(), modifier: m() },
+        {
+          productId: 'p1',
+          linkOrder: 2,
+          group: g(),
+          modifier: m({
+            id: 'm-none',
+            name: 'Bez mleka',
+            priceDeltaMinor: 0,
+            isDefault: true,
+            displayOrder: 1,
+          }),
+        },
+        {
+          productId: 'p1',
+          linkOrder: 1,
+          group: g({
+            id: 'g-size',
+            name: 'Veličina',
+            minSelect: 0,
+            isRequired: false,
+            displayOrder: 1,
+          }),
+          modifier: m({
+            id: 'm-l',
+            groupId: 'g-size',
+            name: 'Velika',
+            priceDeltaMinor: 20000,
+            displayOrder: 3,
+          }),
+        },
+      ]);
+      service = new CatalogService(db);
+
+      const [p] = await service.attachModifierGroups('t1', [{ id: 'p1' }]);
+
+      expect(db.select).toHaveBeenCalledTimes(1);
+      expect(p.modifierGroups.map((x) => x.id)).toEqual(['g-size', 'g-milk']);
+      expect(p.modifierGroups[1].modifiers.map((x) => x.name)).toEqual(['Bez mleka', 'Ovseno']);
+      expect(p.modifierGroups[1]).toMatchObject({ isRequired: true, minSelect: 1, maxSelect: 1 });
+    });
+
+    it('drops inactive groups and inactive modifiers', async () => {
+      db = joinDb([
+        { productId: 'p1', linkOrder: 1, group: g({ isActive: false }), modifier: m() },
+        {
+          productId: 'p1',
+          linkOrder: 2,
+          group: g({ id: 'g-x', name: 'Dodaci' }),
+          modifier: m({ id: 'm-off', groupId: 'g-x', isActive: false }),
+        },
+        {
+          productId: 'p1',
+          linkOrder: 2,
+          group: g({ id: 'g-x', name: 'Dodaci' }),
+          modifier: m({ id: 'm-on', groupId: 'g-x' }),
+        },
+      ]);
+      service = new CatalogService(db);
+
+      const [p] = await service.attachModifierGroups('t1', [{ id: 'p1' }]);
+
+      expect(p.modifierGroups.map((x) => x.id)).toEqual(['g-x']);
+      expect(p.modifierGroups[0].modifiers.map((x) => x.id)).toEqual(['m-on']);
+    });
+
+    it('gives a product without groups an empty list and skips the query for an empty page', async () => {
+      db = joinDb([]);
+      service = new CatalogService(db);
+
+      const [p] = await service.attachModifierGroups('t1', [{ id: 'p-plain' }]);
+      expect(p.modifierGroups).toEqual([]);
+
+      db.select.mockClear();
+      expect(await service.attachModifierGroups('t1', [])).toEqual([]);
+      expect(db.select).not.toHaveBeenCalled();
+    });
+
+    it('keeps a group whose only modifiers are inactive out of the list (nothing to choose)', async () => {
+      db = joinDb([
+        { productId: 'p1', linkOrder: 1, group: g(), modifier: m({ isActive: false }) },
+      ]);
+      service = new CatalogService(db);
+      const [p] = await service.attachModifierGroups('t1', [{ id: 'p1' }]);
+      expect(p.modifierGroups).toEqual([]);
+    });
+  });
+
   describe('pagination', () => {
     it('primenjuje limit i offset na listProducts', async () => {
       const rows = [{ id: 'p-1' }];
