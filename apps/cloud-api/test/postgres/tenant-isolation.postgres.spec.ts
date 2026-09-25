@@ -444,7 +444,7 @@ describe('Tenant isolation — real SQL', () => {
         orders.addItem(
           b.orderId,
           { productName: 'Ubačeno', quantity: 1, unitPriceMinor: 100 },
-          { tenantId: a.tenantId }
+          { tenantId: a.tenantId, priceSource: 'catalog', discountAllowed: false }
         )
       ).rejects.toBeInstanceOf(NotFoundException);
 

@@ -25,6 +25,7 @@ import * as http from 'http';
 import { and, eq } from 'drizzle-orm';
 import * as schema from '../../database/schema';
 import { OrdersModule } from './orders.module';
+import { RbacService } from '../auth/rbac.service';
 import { ConfigModule } from '@nestjs/config';
 import { MetricsModule } from '../metrics/metrics.module';
 import { StorageModule } from '../storage/storage.module';
@@ -45,6 +46,8 @@ const TABLE = '44444444-4444-4444-8444-444444444444';
 const PRODUCT = '55555555-5555-4555-8555-555555555555';
 const VARIANT = '66666666-6666-4666-8666-666666666666';
 const EMPLOYEE = '77777777-7777-4777-8777-777777777777';
+/** An authenticated employee that holds orders.discount (see the RbacService stand-in below). */
+const MANAGER = '99999999-9999-4999-8999-999999999999';
 /** Validan v4 UUID koji NIJE u in-memory bazi (za negativne slučajeve). */
 const UNKNOWN = '88888888-8888-4888-8888-888888888888';
 
@@ -316,7 +319,8 @@ function httpCall(
   app: INestApplication,
   method: string,
   path: string,
-  body?: unknown
+  body?: unknown,
+  extraHeaders: Record<string, string> = {}
 ): Promise<HTTPRes> {
   const server = app.getHttpServer();
   const addr = server.address();
@@ -332,6 +336,7 @@ function httpCall(
         headers: {
           'content-type': 'application/json',
           ...(payload !== undefined ? { 'content-length': Buffer.byteLength(payload) } : {}),
+          ...extraHeaders,
         },
       },
       (res) => {
@@ -361,6 +366,12 @@ describe('Orders — e2e (pravi app + in-memory baza)', () => {
   let app: INestApplication;
   let store: any;
   let orderId: string;
+  const rbac = {
+    canAccess: jest.fn(
+      async (_tenantId: string, employeeId: string, permission: string) =>
+        employeeId === MANAGER && permission === 'orders.discount'
+    ),
+  };
 
   const BASE = '/api/v1/orders';
 
@@ -370,13 +381,23 @@ describe('Orders — e2e (pravi app + in-memory baza)', () => {
     seedStore(store);
 
     const moduleRef = await Test.createTestingModule({
-      imports: [DatabaseModule, ConfigModule.forRoot({ isGlobal: true }), MetricsModule, StorageModule, OrdersModule],
+      imports: [
+        DatabaseModule,
+        ConfigModule.forRoot({ isGlobal: true }),
+        MetricsModule,
+        StorageModule,
+        OrdersModule,
+      ],
       providers: [{ provide: APP_FILTER, useClass: ErrorFilter }],
     })
       .overrideProvider(DRIZZLE_DB)
       .useValue(store)
       .overrideProvider(DATABASE_CONNECTION)
       .useValue(store)
+      // Stand-in for role lookups: only MANAGER holds orders.discount. The real RbacService is
+      // covered by its own specs; here the point is WHICH principal the controller asks about.
+      .overrideProvider(RbacService)
+      .useValue(rbac)
       .compile();
 
     app = moduleRef.createNestApplication();
@@ -412,6 +433,9 @@ describe('Orders — e2e (pravi app + in-memory baza)', () => {
       const header = req.headers['x-tenant-id'];
       const resolved = Array.isArray(header) ? header[0] : header;
       req.tenantId = resolved || TENANT;
+      // Same stand-in for the authenticated employee (production: JwtAuthGuard from the session).
+      const employee = req.headers['x-test-employee-id'];
+      if (employee) req.employeeId = Array.isArray(employee) ? employee[0] : employee;
       next();
     });
     app.setGlobalPrefix('api/v1');
@@ -518,11 +542,13 @@ describe('Orders — e2e (pravi app + in-memory baza)', () => {
   });
 
   it('POST /orders/:id/items — dodaje stavku i prebrojava total (sa porezom)', async () => {
+    // The client sends a forged price and name — the route every client uses (pos-web and the
+    // public QR guest session) must store the catalog's instead (seeded: 'Pica', 850).
     const res = await httpCall(app, 'POST', `${BASE}/${orderId}/items`, {
       productId: PRODUCT,
-      productName: 'Pica Margarita',
+      productName: 'Pica za 1 dinar',
       quantity: 2,
-      unitPriceMinor: 850,
+      unitPriceMinor: 1,
       taxRateBps: 1000, // 10%
       employeeId: EMPLOYEE,
     });
@@ -531,15 +557,17 @@ describe('Orders — e2e (pravi app + in-memory baza)', () => {
     expect(res.body.items).toHaveLength(1);
     const item = res.body.items[0];
     expect(item).toMatchObject({
-      productName: 'Pica Margarita',
+      productName: 'Pica',
+      unitPriceMinor: 850,
       quantity: 2,
       status: 'pending',
       course: 1,
     });
-    // subtotal = 1700, tax = 170, total = 1870
+    // The forged taxRateBps (1000) is ignored too — no client sends one, so it stays 0:
+    // subtotal = 1700, tax = 0, total = 1700.
     expect(res.body.subtotalMinor).toBe(1700);
-    expect(res.body.taxMinor).toBe(170);
-    expect(res.body.totalMinor).toBe(1870);
+    expect(res.body.taxMinor).toBe(0);
+    expect(res.body.totalMinor).toBe(1700);
     expect(res.body.revision).toBe(2);
   });
 
@@ -558,7 +586,77 @@ describe('Orders — e2e (pravi app + in-memory baza)', () => {
     const res = await httpCall(app, 'PATCH', `${BASE}/${orderId}/tip`, { tipMinor: 500 });
     expect(res.status).toBe(200);
     expect(res.body.tipMinor).toBe(500);
-    expect(res.body.totalMinor).toBe(1870 + 500); // total + napojnica
+    expect(res.body.totalMinor).toBe(1700 + 500); // total + napojnica
+  });
+
+  describe('POST /orders/:id/items — discount needs orders.discount', () => {
+    async function freshOrder(): Promise<string> {
+      const res = await httpCall(app, 'POST', BASE, { locationId: LOCATION, employeeId: EMPLOYEE });
+      expect(res.status).toBe(201);
+      return res.body.id;
+    }
+
+    it('refuses a discount (403) when the AUTHENTICATED employee lacks it — even if body.employeeId names a manager', async () => {
+      const id = await freshOrder();
+      rbac.canAccess.mockClear();
+
+      const res = await httpCall(
+        app,
+        'POST',
+        `${BASE}/${id}/items`,
+        // body.employeeId is caller-written; it must not be the identity the permission is checked for
+        {
+          productId: PRODUCT,
+          productName: 'Pica',
+          quantity: 1,
+          unitPriceMinor: 850,
+          discountMinor: 850,
+          employeeId: MANAGER,
+        },
+        { 'x-test-employee-id': EMPLOYEE }
+      );
+
+      expect(res.status).toBe(403);
+      expect(JSON.stringify(res.body)).toContain('orders.discount');
+      expect(rbac.canAccess).toHaveBeenCalledWith(TENANT, EMPLOYEE, 'orders.discount');
+    });
+
+    it('applies the discount when the authenticated employee holds orders.discount', async () => {
+      const id = await freshOrder();
+
+      const res = await httpCall(
+        app,
+        'POST',
+        `${BASE}/${id}/items`,
+        {
+          productId: PRODUCT,
+          productName: 'Pica',
+          quantity: 1,
+          unitPriceMinor: 850,
+          discountMinor: 100,
+        },
+        { 'x-test-employee-id': MANAGER }
+      );
+
+      expect(res.status).toBe(201);
+      expect(res.body.totalMinor).toBe(750);
+    });
+
+    it('does not consult roles at all for an item without a discount', async () => {
+      const id = await freshOrder();
+      rbac.canAccess.mockClear();
+
+      const res = await httpCall(
+        app,
+        'POST',
+        `${BASE}/${id}/items`,
+        { productId: PRODUCT, productName: 'Pica', quantity: 1, unitPriceMinor: 850 },
+        { 'x-test-employee-id': EMPLOYEE }
+      );
+
+      expect(res.status).toBe(201);
+      expect(rbac.canAccess).not.toHaveBeenCalled();
+    });
   });
 
   it('PATCH /orders/:id/tip — negativna napojnica → 400 (validation)', async () => {
@@ -615,5 +713,8 @@ describe('Orders — e2e (pravi app + in-memory baza)', () => {
       unitPriceMinor: 100,
     });
     expect(res.status).toBe(400);
+    // Must be the closed-order guard, not the catalog-pricing check this body (no productId)
+    // would also fail — a 400 from the wrong layer would leave the closed-order rule untested.
+    expect(JSON.stringify(res.body)).toContain('nije moguće dodavati stavke');
   });
 });

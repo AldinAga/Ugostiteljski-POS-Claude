@@ -4,6 +4,7 @@ import { RequirePermission } from '../../common/guards/permissions.decorator';
 import { RequireModule } from '../../common/guards/module.decorator';
 import { Idempotent } from '../../common/idempotency/idempotency.decorator';
 import { OrderService } from './order.service';
+import { RbacService } from '../auth/rbac.service';
 import {
   AddOrderItemDto,
   CancelOrderDto,
@@ -21,7 +22,10 @@ import {
 @Controller('orders')
 @RequireModule('orders')
 export class OrderController {
-  constructor(private readonly orderService: OrderService) {}
+  constructor(
+    private readonly orderService: OrderService,
+    private readonly rbacService: RbacService
+  ) {}
 
   @Post()
   @RequirePermission('orders.create')
@@ -69,10 +73,24 @@ export class OrderController {
   @ApiResponse({ status: 201, description: 'Stavka je dodata' })
   async addItem(@Param('id') id: string, @Body() body: AddOrderItemDto, @Req() request: any) {
     const { employeeId, expectedRevision, ...item } = body;
+    // A discount needs orders.discount, checked for the AUTHENTICATED employee (set by the auth
+    // guard chain) — never body.employeeId, which the caller writes. @RequirePermission cannot
+    // express "only when the body carries a discount", so the check lives here, the same way
+    // ShiftRosterController resolves its conditional permission. Skipped when there is no
+    // discount, so the common add-item costs no extra query.
+    // Same resolution PermissionGuard uses for the principal.
+    const principalId: string | undefined = request.employeeId ?? request.employee?.id;
+    const discountAllowed =
+      !!item.discountMinor && !!principalId
+        ? await this.rbacService.canAccess(request.tenantId, principalId, 'orders.discount')
+        : false;
     return this.orderService.addItem(id, item, {
       tenantId: request.tenantId,
       employeeId,
       expectedRevision,
+      // pos-web AND the public QR guest session both land here; neither may set its own price.
+      priceSource: 'catalog',
+      discountAllowed,
     });
   }
 

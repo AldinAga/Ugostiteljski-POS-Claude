@@ -117,7 +117,9 @@ export class DeliveryService {
       ? await this.db
           .select()
           .from(schema.products)
-          .where(and(eq(schema.products.tenantId, config.tenantId), inArray(schema.products.sku, skus)))
+          .where(
+            and(eq(schema.products.tenantId, config.tenantId), inArray(schema.products.sku, skus))
+          )
       : [];
     const productBySku = new Map(products.map((p) => [p.sku, p]));
 
@@ -150,7 +152,9 @@ export class DeliveryService {
           unitPriceMinor: item.unitPriceMinor,
           note: item.note,
         },
-        { tenantId: config.tenantId }
+        // The platform price is what the customer actually paid at Wolt/Glovo — it is the
+        // authoritative price for this order, not our catalog's.
+        { tenantId: config.tenantId, priceSource: 'caller' }
       );
     }
 

@@ -371,6 +371,9 @@ describe('SyncService', () => {
           tenantId: itemEventDto.tenantId,
           employeeId: 'emp-1',
           expectedRevision: undefined,
+          // An offline-added item is re-priced from the catalog like any client-facing add.
+          priceSource: 'catalog',
+          discountAllowed: false,
         }
       );
     });

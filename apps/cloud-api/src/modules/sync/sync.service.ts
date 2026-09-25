@@ -273,6 +273,13 @@ export class SyncService {
           // No expectedRevision: there is no meaningful cloud-side revision to optimistically
           // lock against when applying an offline-queued event — see the class doc.
           expectedRevision: undefined,
+          // The price in the payload came from the till via the gateway; it is re-derived from
+          // the catalog exactly as a cloud-direct add-item would be (see priceFromCatalog for
+          // the queued-while-the-price-changed caveat).
+          priceSource: 'catalog',
+          // The gateway's offline add-item has no discount field at all; an event claiming one
+          // is refused rather than trusted (there is no authenticated employee to check here).
+          discountAllowed: false,
         }
       );
     } catch (error) {

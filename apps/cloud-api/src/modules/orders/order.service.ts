@@ -3,6 +3,7 @@ import {
   NotFoundException,
   BadRequestException,
   ConflictException,
+  ForbiddenException,
 } from '@nestjs/common';
 import { Inject } from '@nestjs/common';
 import * as schema from '../../database/schema';
@@ -47,6 +48,31 @@ export interface AddOrderItemInput {
     quantity?: number;
   }>;
 }
+
+/**
+ * Where `addItem` takes an item's money from. REQUIRED on every call, deliberately: before this
+ * existed, addItem stored whatever `unitPriceMinor` / modifier `priceDeltaMinor` the client sent,
+ * and the public QR guest menu is one of those clients — a guest could order a pizza for 1 para
+ * by editing the request. An optional flag would let the next caller silently reopen that.
+ *
+ * - `'catalog'` — unit price (base + variant delta), product/variant name and every modifier's
+ *   price, name and group are read from the database; the client's numbers are ignored. Every
+ *   client-facing path uses it: pos-web and the QR guest menu (OrderController) and Site Gateway
+ *   offline sync (SyncService).
+ * - `'caller'` — stored as sent. Only for trusted server-side integrations whose price is
+ *   authoritative: a Wolt/Glovo order was already paid at the platform's price (DeliveryService).
+ *
+ * `'catalog'` also decides the other two money fields a client could otherwise set:
+ * - `discountMinor` is accepted only when `discountAllowed` — the caller holds `orders.discount`
+ *   (resolved by OrderController from the AUTHENTICATED employee, never the body). A QR guest
+ *   does not hold it, so it can no longer send "discount = full price".
+ * - `taxRateBps` from the client is ignored (stored as 0). No client sends one today, so this
+ *   keeps every real order's tax exactly as it is while closing "send tax 0".
+ */
+export type AddItemPriceSource = 'catalog' | 'caller';
+
+export type AddItemPricing =
+  { priceSource: 'catalog'; discountAllowed: boolean } | { priceSource: 'caller' };
 
 @Injectable()
 export class OrderService {
@@ -234,9 +260,13 @@ export class OrderService {
   async addItem(
     orderId: string,
     input: AddOrderItemInput,
-    opts: { tenantId: string; employeeId?: string; expectedRevision?: number }
+    opts: {
+      tenantId: string;
+      employeeId?: string;
+      expectedRevision?: number;
+    } & AddItemPricing
   ) {
-    const { tenantId, employeeId: _employeeId, expectedRevision } = opts;
+    const { tenantId, employeeId: _employeeId, expectedRevision, priceSource } = opts;
     return this.db.transaction(async (tx: any) => {
       const order = await this.ensureOrder(orderId, tx, tenantId);
 
@@ -260,29 +290,54 @@ export class OrderService {
       if (!Number.isInteger(input.quantity) || input.quantity <= 0) {
         throw new BadRequestException('Količina mora biti pozitivan ceo broj');
       }
-      if (!Number.isInteger(input.unitPriceMinor) || input.unitPriceMinor < 0) {
+
+      // Reference integrity: proizvod/varijanta moraju da pripadaju istom tenantu.
+      const product = await this.assertProductBelongsToTenant(tx, input.productId, order.tenantId);
+      const variant = input.variantId
+        ? await this.assertVariantBelongsToProduct(tx, input.variantId, input.productId)
+        : undefined;
+
+      // Resolved AFTER the order-status guard above, so a closed order still answers "closed"
+      // rather than a pricing error, and BEFORE the price/discount checks below, so those run
+      // against the price that will actually be stored.
+      const priced =
+        priceSource === 'catalog'
+          ? await this.priceFromCatalog(tx, input, product, variant)
+          : {
+              unitPriceMinor: input.unitPriceMinor,
+              productName: input.productName,
+              variantName: input.variantName,
+              modifiers: input.modifiers,
+            };
+
+      if (!Number.isInteger(priced.unitPriceMinor) || priced.unitPriceMinor < 0) {
         throw new BadRequestException('Jedinična cena mora biti nenegativan ceo broj');
       }
       if (
+        opts.priceSource === 'catalog' &&
         input.discountMinor !== undefined &&
-        (input.discountMinor < 0 || input.discountMinor > input.unitPriceMinor * input.quantity)
+        input.discountMinor !== 0 &&
+        !opts.discountAllowed
+      ) {
+        throw new ForbiddenException('Popust na stavci zahteva dozvolu orders.discount');
+      }
+      if (
+        input.discountMinor !== undefined &&
+        (input.discountMinor < 0 || input.discountMinor > priced.unitPriceMinor * input.quantity)
       ) {
         throw new BadRequestException(
           'Popust ne može biti negativan niti veći od vrednosti stavke'
         );
       }
-
-      // Reference integrity: proizvod/varijanta moraju da pripadaju istom tenantu.
-      const product = await this.assertProductBelongsToTenant(tx, input.productId, order.tenantId);
-      if (input.variantId)
-        await this.assertVariantBelongsToProduct(tx, input.variantId, input.productId);
+      // See AddItemPriceSource: a client-supplied tax rate is not a catalog fact.
+      const taxRateBps = priceSource === 'catalog' ? 0 : input.taxRateBps;
 
       const totals = calculateOrderItemTotals({
         quantity: input.quantity,
-        unitPriceMinor: input.unitPriceMinor,
-        taxRateBps: input.taxRateBps,
+        unitPriceMinor: priced.unitPriceMinor,
+        taxRateBps,
         discountMinor: input.discountMinor,
-        modifiers: input.modifiers?.map((m) => ({
+        modifiers: priced.modifiers?.map((m) => ({
           priceDeltaMinor: m.priceDeltaMinor ?? 0,
           quantity: m.quantity ?? 1,
         })),
@@ -297,11 +352,11 @@ export class OrderService {
         orderId,
         productId: input.productId,
         variantId: input.variantId,
-        productName: input.productName,
-        variantName: input.variantName,
+        productName: priced.productName,
+        variantName: priced.variantName,
         quantity: input.quantity,
-        unitPriceMinor: input.unitPriceMinor,
-        taxRateBps: input.taxRateBps ?? 0,
+        unitPriceMinor: priced.unitPriceMinor,
+        taxRateBps: taxRateBps ?? 0,
         taxMinor: totals.taxMinor,
         discountMinor: totals.discountMinor,
         lineTotalMinor: totals.totalMinor,
@@ -320,9 +375,9 @@ export class OrderService {
         updatedAt: now,
       });
 
-      if (input.modifiers?.length) {
+      if (priced.modifiers?.length) {
         await tx.insert(schema.orderItemModifiers).values(
-          input.modifiers.map((modifier) => ({
+          priced.modifiers.map((modifier) => ({
             id: crypto.randomUUID(),
             orderItemId: itemId,
             modifierId: modifier.modifierId,
@@ -1205,6 +1260,94 @@ export class OrderService {
     if (productId && variant.productId !== productId) {
       throw new BadRequestException('Varijanta ne pripada ovom proizvodu');
     }
+    return variant as { name: string; priceDeltaMinor: number };
+  }
+
+  /**
+   * The `'catalog'` half of AddItemPriceSource: everything that decides what the guest pays is
+   * read from the database. The product has already been checked to belong to the order's tenant
+   * (assertProductBelongsToTenant), and modifiers are looked up ONLY among the groups attached to
+   * that product — so a modifier id from another product, or from another tenant, is simply not
+   * found and rejected, never priced.
+   *
+   * Out of scope, knowingly: price lists (none of the clients use them — every app shows
+   * basePriceMinor, so honouring a price list here would change prices behind the cashier's
+   * back) and modifier-group min/max rules. Sync of an item added offline is priced here too, so
+   * if the catalog price changed while the event was queued, the cloud stores the NEW price and a
+   * cash payment recorded offline against the old total can differ from the order total.
+   */
+  private async priceFromCatalog(
+    tx: any,
+    input: AddOrderItemInput,
+    product: any,
+    variant: { name: string; priceDeltaMinor: number } | undefined
+  ): Promise<{
+    unitPriceMinor: number;
+    productName: string;
+    variantName: string | undefined;
+    modifiers: AddOrderItemInput['modifiers'];
+  }> {
+    if (!product) {
+      throw new BadRequestException('Stavka mora biti artikal iz kataloga (nedostaje productId)');
+    }
+    if (product.isActive === false) {
+      throw new BadRequestException('Artikal nije aktivan i ne može se naručiti');
+    }
+    if (variant && (variant as { isActive?: boolean }).isActive === false) {
+      throw new BadRequestException('Varijanta nije aktivna i ne može se naručiti');
+    }
+
+    let modifiers: AddOrderItemInput['modifiers'];
+    if (input.modifiers?.length) {
+      if (input.modifiers.some((m) => !m.modifierId)) {
+        throw new BadRequestException(
+          'Modifikator mora postojati u katalogu (nedostaje modifierId)'
+        );
+      }
+      const links = await tx
+        .select()
+        .from(schema.productModifierGroups)
+        .where(eq(schema.productModifierGroups.productId, product.id));
+      const groupIds = links.map((link: any) => link.groupId);
+      const modifierIds = [...new Set(input.modifiers.map((m) => m.modifierId as string))];
+      const rows: any[] = groupIds.length
+        ? await tx
+            .select()
+            .from(schema.modifiers)
+            .where(
+              and(
+                inArray(schema.modifiers.id, modifierIds),
+                inArray(schema.modifiers.groupId, groupIds)
+              )
+            )
+        : [];
+      const byId = new Map(rows.map((row) => [row.id, row]));
+
+      modifiers = input.modifiers.map((m) => {
+        const row = byId.get(m.modifierId);
+        if (!row || row.isActive === false) {
+          throw new BadRequestException(
+            `Modifikator ${m.modifierId} ne postoji za artikal „${product.name}“`
+          );
+        }
+        return {
+          modifierId: row.id,
+          groupId: row.groupId,
+          name: row.name,
+          priceDeltaMinor: row.priceDeltaMinor,
+          quantity: m.quantity ?? 1,
+        };
+      });
+    }
+
+    return {
+      unitPriceMinor: product.basePriceMinor + (variant?.priceDeltaMinor ?? 0),
+      productName: product.name,
+      // No fallback to input.variantName: it is free text printed on the receipt and the kitchen
+      // ticket, so without a real variant there is no variant label at all.
+      variantName: variant?.name,
+      modifiers,
+    };
   }
 
   private async assertLocationBelongsToTenant(client: any, locationId: string, tenantId: string) {

@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { OrderController } from './order.controller';
 import { OrderService } from './order.service';
 import { KdsModule } from '../kds/kds.module';
+import { RbacService } from '../auth/rbac.service';
 
 /**
  * Imports `KdsModule` (not just `KdsEventsService` as a bare provider) so
@@ -14,7 +15,10 @@ import { KdsModule } from '../kds/kds.module';
 @Module({
   imports: [KdsModule],
   controllers: [OrderController],
-  providers: [OrderService],
+  // RbacService is provided locally rather than by importing AuthModule: it is stateless and
+  // needs only the global DRIZZLE_DB, while AuthModule registers JwtModule at import time and
+  // would drag token configuration into every module (and test harness) that imports orders.
+  providers: [OrderService, RbacService],
   exports: [OrderService],
 })
 export class OrdersModule {}

@@ -248,7 +248,7 @@ describe('OrderService', () => {
           unitPriceMinor: 500,
           taxRateBps: 1000,
         },
-        { tenantId: 't1' }
+        { tenantId: 't1', priceSource: 'caller' }
       );
       expect(db.transaction).toHaveBeenCalledTimes(1);
       expect(result.items).toEqual([]);
@@ -269,7 +269,7 @@ describe('OrderService', () => {
             quantity: 1,
             unitPriceMinor: 100,
           },
-          { tenantId: 't1' }
+          { tenantId: 't1', priceSource: 'caller' }
         )
       ).rejects.toBeInstanceOf(BadRequestException);
     });
@@ -285,7 +285,7 @@ describe('OrderService', () => {
         service.addItem(
           'order-1',
           { productName: 'X', quantity: 1, unitPriceMinor: 100 },
-          { tenantId: 't1', expectedRevision: 6 }
+          { tenantId: 't1', expectedRevision: 6, priceSource: 'caller' }
         )
       ).rejects.toBeInstanceOf(ConflictException);
     });
@@ -311,7 +311,7 @@ describe('OrderService', () => {
           quantity: 1,
           unitPriceMinor: 500,
         },
-        { tenantId: 't1' }
+        { tenantId: 't1', priceSource: 'caller' }
       );
 
       // No new item row inserted, no BadRequestException for the closed order -- the dedup
@@ -348,7 +348,7 @@ describe('OrderService', () => {
       await service.addItem(
         'order-1',
         { productId: 'p-1', productName: 'Ćevapi (10)', quantity: 1, unitPriceMinor: 690 },
-        { tenantId: 't1' }
+        { tenantId: 't1', priceSource: 'caller' }
         // Deliberately NOT passing kitchenStation, matching every real caller.
       );
 
@@ -386,10 +386,354 @@ describe('OrderService', () => {
           unitPriceMinor: 690,
           kitchenStation: 'Grill',
         },
-        { tenantId: 't1' }
+        { tenantId: 't1', priceSource: 'caller' }
       );
 
       expect(insertedOrderItem?.kitchenStation).toBe('Grill');
+    });
+  });
+
+  // Server-side pricing. Before this, addItem stored whatever unitPriceMinor / modifier
+  // priceDeltaMinor the client sent — and the public QR guest menu is one of those clients, so a
+  // guest could order a pizza for 1 para by editing the request. With priceSource 'catalog' the
+  // price, product name and modifier price/name come from the database; the client's numbers are
+  // ignored. 'caller' is kept only for trusted integrations (Wolt/Glovo) whose platform price is
+  // what the customer actually paid.
+  describe('addItem — server-side pricing (priceSource)', () => {
+    const PRODUCT = {
+      id: 'p-1',
+      tenantId: 't1',
+      name: 'Pica',
+      basePriceMinor: 850,
+      kitchenStation: null,
+    };
+
+    function capturingTx(opts: { modifierGroupsOfProduct?: Row[]; modifierRows?: Row[] } = {}) {
+      const tx = makeTx();
+      const captured: { item?: Row; modifiers?: Row[] } = {};
+      tx.insert = jest.fn((table: any) => {
+        if (table === schema.orderItems) {
+          return {
+            values: jest.fn((values: Row) => {
+              captured.item = values;
+              return Promise.resolve(undefined);
+            }),
+          };
+        }
+        if (table === schema.orderItemModifiers) {
+          return {
+            values: jest.fn((values: Row[]) => {
+              captured.modifiers = values;
+              return Promise.resolve(undefined);
+            }),
+          };
+        }
+        return makeInsertReturning([]);
+      });
+      tx.select = makeSelect((table: any) => {
+        if (table === schema.orders) return [tx.orderRow];
+        if (table === schema.productModifierGroups) return opts.modifierGroupsOfProduct ?? [];
+        if (table === schema.modifiers) return opts.modifierRows ?? [];
+        return [];
+      });
+      tx.query.products.findFirst.mockResolvedValue(PRODUCT);
+      return { tx, captured };
+    }
+
+    it("'catalog' ignores the client's unit price and product name and stores the catalog's", async () => {
+      const { tx, captured } = capturingTx();
+      service = new OrderService(makeDb(tx));
+
+      await service.addItem(
+        'order-1',
+        { productId: 'p-1', productName: 'Pica za 1 dinar', quantity: 2, unitPriceMinor: 1 },
+        { tenantId: 't1', priceSource: 'catalog', discountAllowed: false }
+      );
+
+      expect(captured.item?.unitPriceMinor).toBe(850);
+      expect(captured.item?.productName).toBe('Pica');
+      expect(captured.item?.lineTotalMinor).toBe(1700);
+    });
+
+    it("'catalog' adds the variant's price delta to the base price", async () => {
+      const { tx, captured } = capturingTx();
+      tx.query.productVariants.findFirst.mockResolvedValue({
+        id: 'v-1',
+        productId: 'p-1',
+        name: 'Velika',
+        priceDeltaMinor: 200,
+      });
+      service = new OrderService(makeDb(tx));
+
+      await service.addItem(
+        'order-1',
+        { productId: 'p-1', variantId: 'v-1', productName: 'x', quantity: 1, unitPriceMinor: 1 },
+        { tenantId: 't1', priceSource: 'catalog', discountAllowed: false }
+      );
+
+      expect(captured.item?.unitPriceMinor).toBe(1050);
+      expect(captured.item?.variantName).toBe('Velika');
+    });
+
+    it("'catalog' rejects a deactivated variant", async () => {
+      const { tx } = capturingTx();
+      tx.query.productVariants.findFirst.mockResolvedValue({
+        id: 'v-1',
+        productId: 'p-1',
+        name: 'Velika',
+        priceDeltaMinor: 200,
+        isActive: false,
+      });
+      service = new OrderService(makeDb(tx));
+
+      await expect(
+        service.addItem(
+          'order-1',
+          { productId: 'p-1', variantId: 'v-1', productName: 'x', quantity: 1, unitPriceMinor: 1 },
+          { tenantId: 't1', priceSource: 'catalog', discountAllowed: false }
+        )
+      ).rejects.toThrow(/Varijanta nije aktivna/);
+    });
+
+    it("'catalog' does not store a client-supplied variant name when there is no variant", async () => {
+      const { tx, captured } = capturingTx();
+      service = new OrderService(makeDb(tx));
+
+      await service.addItem(
+        'order-1',
+        {
+          productId: 'p-1',
+          productName: 'Pica',
+          variantName: 'GRATIS',
+          quantity: 1,
+          unitPriceMinor: 850,
+        },
+        { tenantId: 't1', priceSource: 'catalog', discountAllowed: false }
+      );
+
+      expect(captured.item?.variantName).toBeUndefined();
+      expect(captured.item?.productName).toBe('Pica'); // the item was stored — the assertion above is not vacuous
+    });
+
+    it("'catalog' rejects an item that is not a catalog product (no productId)", async () => {
+      const { tx } = capturingTx();
+      service = new OrderService(makeDb(tx));
+
+      await expect(
+        service.addItem(
+          'order-1',
+          { productName: 'Bilo šta', quantity: 1, unitPriceMinor: 1 },
+          { tenantId: 't1', priceSource: 'catalog', discountAllowed: false }
+        )
+      ).rejects.toThrow(/iz kataloga/);
+    });
+
+    it("'catalog' rejects a deactivated product", async () => {
+      const { tx } = capturingTx();
+      tx.query.products.findFirst.mockResolvedValue({ ...PRODUCT, isActive: false });
+      service = new OrderService(makeDb(tx));
+
+      await expect(
+        service.addItem(
+          'order-1',
+          { productId: 'p-1', productName: 'Pica', quantity: 1, unitPriceMinor: 850 },
+          { tenantId: 't1', priceSource: 'catalog', discountAllowed: false }
+        )
+      ).rejects.toThrow(/nije aktivan/);
+    });
+
+    it("'catalog' takes a modifier's price, name and group from the database, not the client", async () => {
+      const { tx, captured } = capturingTx({
+        modifierGroupsOfProduct: [{ productId: 'p-1', groupId: 'g-extras' }],
+        modifierRows: [
+          {
+            id: 'm-cheese',
+            groupId: 'g-extras',
+            name: 'Extra kačkavalj',
+            priceDeltaMinor: 150,
+            isActive: true,
+          },
+        ],
+      });
+      service = new OrderService(makeDb(tx));
+
+      await service.addItem(
+        'order-1',
+        {
+          productId: 'p-1',
+          productName: 'Pica',
+          quantity: 1,
+          unitPriceMinor: 850,
+          modifiers: [
+            { modifierId: 'm-cheese', groupId: 'g-other', name: 'Besplatno', priceDeltaMinor: 0 },
+          ],
+        },
+        { tenantId: 't1', priceSource: 'catalog', discountAllowed: false }
+      );
+
+      expect(captured.modifiers).toEqual([
+        expect.objectContaining({
+          modifierId: 'm-cheese',
+          groupId: 'g-extras',
+          name: 'Extra kačkavalj',
+          priceDeltaMinor: 150,
+          quantity: 1,
+        }),
+      ]);
+      expect(captured.item?.lineTotalMinor).toBe(1000);
+    });
+
+    it("'catalog' rejects a modifier that does not belong to one of the product's groups", async () => {
+      const { tx } = capturingTx({
+        modifierGroupsOfProduct: [{ productId: 'p-1', groupId: 'g-extras' }],
+        // The lookup is restricted to the product's groups, so a modifier from another group
+        // (another product's, or another tenant's) simply is not returned.
+        modifierRows: [],
+      });
+      service = new OrderService(makeDb(tx));
+
+      await expect(
+        service.addItem(
+          'order-1',
+          {
+            productId: 'p-1',
+            productName: 'Pica',
+            quantity: 1,
+            unitPriceMinor: 850,
+            modifiers: [{ modifierId: 'm-foreign', name: 'Tuđi', priceDeltaMinor: 0 }],
+          },
+          { tenantId: 't1', priceSource: 'catalog', discountAllowed: false }
+        )
+      ).rejects.toThrow(/Modifikator/);
+    });
+
+    it("'catalog' rejects a modifier sent without a modifierId (free-text, client-priced)", async () => {
+      const { tx } = capturingTx({
+        modifierGroupsOfProduct: [{ productId: 'p-1', groupId: 'g-extras' }],
+      });
+      service = new OrderService(makeDb(tx));
+
+      await expect(
+        service.addItem(
+          'order-1',
+          {
+            productId: 'p-1',
+            productName: 'Pica',
+            quantity: 1,
+            unitPriceMinor: 850,
+            modifiers: [{ name: 'Popust od kuće', priceDeltaMinor: 0 }],
+          },
+          { tenantId: 't1', priceSource: 'catalog', discountAllowed: false }
+        )
+        // The specific message, not just /Modifikator/: without this guard the unknown-modifier
+        // lookup below would ALSO reject it, and a generic match would pass either way.
+      ).rejects.toThrow(/nedostaje modifierId/);
+    });
+
+    it("'catalog' validates the discount against the catalog price, not the client's", async () => {
+      const { tx } = capturingTx();
+      service = new OrderService(makeDb(tx));
+
+      // 900 would be allowed against a forged unit price of 1000, but not against the real 850.
+      // discountAllowed: true so the request reaches the value check at all.
+      await expect(
+        service.addItem(
+          'order-1',
+          {
+            productId: 'p-1',
+            productName: 'Pica',
+            quantity: 1,
+            unitPriceMinor: 1000,
+            discountMinor: 900,
+          },
+          { tenantId: 't1', priceSource: 'catalog', discountAllowed: true }
+        )
+      ).rejects.toThrow(/Popust ne može biti negativan niti veći/);
+    });
+
+    it("'catalog' refuses a discount from a caller without the orders.discount permission", async () => {
+      const { tx, captured } = capturingTx();
+      service = new OrderService(makeDb(tx));
+
+      await expect(
+        service.addItem(
+          'order-1',
+          {
+            productId: 'p-1',
+            productName: 'Pica',
+            quantity: 1,
+            unitPriceMinor: 850,
+            discountMinor: 850,
+          },
+          { tenantId: 't1', priceSource: 'catalog', discountAllowed: false }
+        )
+      ).rejects.toThrow(/orders\.discount/);
+      expect(captured.item).toBeUndefined();
+    });
+
+    it("'catalog' applies a discount from a caller that holds orders.discount", async () => {
+      const { tx, captured } = capturingTx();
+      service = new OrderService(makeDb(tx));
+
+      await service.addItem(
+        'order-1',
+        {
+          productId: 'p-1',
+          productName: 'Pica',
+          quantity: 1,
+          unitPriceMinor: 850,
+          discountMinor: 100,
+        },
+        { tenantId: 't1', priceSource: 'catalog', discountAllowed: true }
+      );
+
+      expect(captured.item?.discountMinor).toBe(100);
+      expect(captured.item?.lineTotalMinor).toBe(750);
+    });
+
+    it("'catalog' ignores a client-supplied tax rate", async () => {
+      const { tx, captured } = capturingTx();
+      service = new OrderService(makeDb(tx));
+
+      await service.addItem(
+        'order-1',
+        {
+          productId: 'p-1',
+          productName: 'Pica',
+          quantity: 1,
+          unitPriceMinor: 850,
+          taxRateBps: 5000,
+        },
+        { tenantId: 't1', priceSource: 'catalog', discountAllowed: false }
+      );
+
+      // No client sends a tax rate today, so the stored rate stays what every real order has now.
+      expect(captured.item?.taxRateBps).toBe(0);
+      expect(captured.item?.taxMinor).toBe(0);
+      expect(captured.item?.lineTotalMinor).toBe(850);
+    });
+
+    it("'caller' keeps the caller's price, name and modifier price (trusted integrations only)", async () => {
+      const { tx, captured } = capturingTx();
+      service = new OrderService(makeDb(tx));
+
+      await service.addItem(
+        'order-1',
+        {
+          productId: 'p-1',
+          productName: 'Pizza (Wolt)',
+          quantity: 1,
+          unitPriceMinor: 990,
+          modifiers: [{ name: 'Extra sir', priceDeltaMinor: 120 }],
+        },
+        { tenantId: 't1', priceSource: 'caller' }
+      );
+
+      expect(captured.item?.unitPriceMinor).toBe(990);
+      expect(captured.item?.productName).toBe('Pizza (Wolt)');
+      expect(captured.modifiers?.[0]).toEqual(
+        expect.objectContaining({ name: 'Extra sir', priceDeltaMinor: 120 })
+      );
     });
   });
 
@@ -910,7 +1254,7 @@ describe('OrderService', () => {
         service.addItem(
           'order-1',
           { productName: 'X', quantity: 0, unitPriceMinor: 100 },
-          { tenantId: 't1' }
+          { tenantId: 't1', priceSource: 'caller' }
         )
       ).rejects.toBeInstanceOf(BadRequestException);
     });
@@ -923,7 +1267,7 @@ describe('OrderService', () => {
         service.addItem(
           'order-1',
           { productName: 'X', quantity: 1, unitPriceMinor: -5 },
-          { tenantId: 't1' }
+          { tenantId: 't1', priceSource: 'caller' }
         )
       ).rejects.toBeInstanceOf(BadRequestException);
     });
@@ -941,7 +1285,7 @@ describe('OrderService', () => {
             unitPriceMinor: 100,
             discountMinor: 300,
           },
-          { tenantId: 't1' }
+          { tenantId: 't1', priceSource: 'caller' }
         )
       ).rejects.toBeInstanceOf(BadRequestException);
     });
@@ -965,7 +1309,7 @@ describe('OrderService', () => {
             quantity: 1,
             unitPriceMinor: 100,
           },
-          { tenantId: 't1' }
+          { tenantId: 't1', priceSource: 'caller' }
         )
       ).rejects.toBeInstanceOf(BadRequestException);
     });
@@ -983,7 +1327,7 @@ describe('OrderService', () => {
           unitPriceMinor: 500,
           modifiers: [{ name: 'Extra sir', priceDeltaMinor: 100 }],
         },
-        { tenantId: 't1' }
+        { tenantId: 't1', priceSource: 'caller' }
       );
       expect(tx.insert).toHaveBeenCalledWith(schema.orderItemModifiers);
     });
