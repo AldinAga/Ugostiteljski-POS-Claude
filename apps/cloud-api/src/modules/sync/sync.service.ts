@@ -41,6 +41,15 @@ interface OrderItemAddedOfflinePayload {
   unitPriceMinor: number;
   kitchenStation?: string | null;
   employeeId?: string | null;
+  /** Since v12 of the Site Gateway (POS modifiers): informational numbers — addItem re-prices
+   * every modifier from the catalog (priceSource 'catalog'). */
+  modifiers?: Array<{
+    modifierId: string;
+    name: string;
+    priceDeltaMinor?: number;
+    quantity?: number;
+  }>;
+  note?: string | null;
 }
 
 /** Shape of the payload sent for `order.sent_to_kitchen.offline` events (see Site Gateway's
@@ -266,6 +275,12 @@ export class SyncService {
           quantity: payload.quantity,
           unitPriceMinor: payload.unitPriceMinor,
           kitchenStation: payload.kitchenStation ?? undefined,
+          modifiers: payload.modifiers?.map((m) => ({
+            modifierId: m.modifierId,
+            name: m.name,
+            quantity: m.quantity ?? 1,
+          })),
+          note: payload.note ?? undefined,
         },
         {
           tenantId,

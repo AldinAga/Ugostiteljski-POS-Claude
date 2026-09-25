@@ -1272,7 +1272,7 @@ export class OrderService {
    *
    * Out of scope, knowingly: price lists (none of the clients use them — every app shows
    * basePriceMinor, so honouring a price list here would change prices behind the cashier's
-   * back) and modifier-group min/max rules. Sync of an item added offline is priced here too, so
+   * back). Sync of an item added offline is priced here too, so
    * if the catalog price changed while the event was queued, the cloud stores the NEW price and a
    * cash payment recorded offline against the old total can differ from the order total.
    */
@@ -1297,47 +1297,80 @@ export class OrderService {
       throw new BadRequestException('Varijanta nije aktivna i ne može se naručiti');
     }
 
-    let modifiers: AddOrderItemInput['modifiers'];
-    if (input.modifiers?.length) {
-      if (input.modifiers.some((m) => !m.modifierId)) {
-        throw new BadRequestException(
-          'Modifikator mora postojati u katalogu (nedostaje modifierId)'
-        );
-      }
-      const links = await tx
-        .select()
-        .from(schema.productModifierGroups)
-        .where(eq(schema.productModifierGroups.productId, product.id));
-      const groupIds = links.map((link: any) => link.groupId);
-      const modifierIds = [...new Set(input.modifiers.map((m) => m.modifierId as string))];
-      const rows: any[] = groupIds.length
-        ? await tx
+    // Group rules run for EVERY catalog product that has groups, even when the request carries
+    // no modifiers — otherwise sending nothing would bypass them. A group that needs a choice and
+    // got none takes its default: the QR guest menu sends no modifiers and every seeded coffee /
+    // pizza has a required group (see the spec's §4.4 note).
+    const requested = input.modifiers ?? [];
+    if (requested.some((m) => !m.modifierId)) {
+      throw new BadRequestException('Modifikator mora postojati u katalogu (nedostaje modifierId)');
+    }
+    const links = await tx
+      .select()
+      .from(schema.productModifierGroups)
+      .where(eq(schema.productModifierGroups.productId, product.id));
+    const groupIds: string[] = links.map((link: any) => link.groupId);
+    const groups: any[] = groupIds.length
+      ? (
+          await tx
+            .select()
+            .from(schema.modifierGroups)
+            .where(inArray(schema.modifierGroups.id, groupIds))
+        ).filter((g: any) => g.isActive !== false)
+      : [];
+    const activeGroupIds = groups.map((g) => g.id);
+    const rows: any[] = activeGroupIds.length
+      ? (
+          await tx
             .select()
             .from(schema.modifiers)
-            .where(
-              and(
-                inArray(schema.modifiers.id, modifierIds),
-                inArray(schema.modifiers.groupId, groupIds)
-              )
-            )
-        : [];
-      const byId = new Map(rows.map((row) => [row.id, row]));
+            .where(inArray(schema.modifiers.groupId, activeGroupIds))
+        ).filter((row: any) => row.isActive !== false)
+      : [];
+    const byId = new Map(rows.map((row) => [row.id, row]));
 
-      modifiers = input.modifiers.map((m) => {
-        const row = byId.get(m.modifierId);
-        if (!row || row.isActive === false) {
-          throw new BadRequestException(
-            `Modifikator ${m.modifierId} ne postoji za artikal „${product.name}“`
-          );
+    const picked = new Map<string, Array<{ row: any; quantity: number }>>();
+    for (const m of requested) {
+      const row = byId.get(m.modifierId as string);
+      if (!row) {
+        throw new BadRequestException(
+          `Modifikator ${m.modifierId} ne postoji za artikal „${product.name}“`
+        );
+      }
+      const list = picked.get(row.groupId) ?? [];
+      list.push({ row, quantity: m.quantity ?? 1 });
+      picked.set(row.groupId, list);
+    }
+
+    const modifiers: NonNullable<AddOrderItemInput['modifiers']> = [];
+    for (const group of groups) {
+      let choices = picked.get(group.id) ?? [];
+      const needsChoice = group.isRequired || group.minSelect > 0;
+      if (choices.length === 0 && needsChoice) {
+        const defaults = rows
+          .filter((row) => row.groupId === group.id && row.isDefault)
+          .slice(0, Math.max(group.minSelect, 1));
+        if (defaults.length === 0) {
+          throw new BadRequestException(`„${group.name}“: obavezan izbor`);
         }
-        return {
+        choices = defaults.map((row) => ({ row, quantity: 1 }));
+      }
+      const count = choices.reduce((sum, c) => sum + c.quantity, 0);
+      if (count < group.minSelect) {
+        throw new BadRequestException(`„${group.name}“: izaberite najmanje ${group.minSelect}`);
+      }
+      if (count > group.maxSelect) {
+        throw new BadRequestException(`„${group.name}“: najviše ${group.maxSelect}`);
+      }
+      for (const { row, quantity } of choices) {
+        modifiers.push({
           modifierId: row.id,
           groupId: row.groupId,
           name: row.name,
           priceDeltaMinor: row.priceDeltaMinor,
-          quantity: m.quantity ?? 1,
-        };
-      });
+          quantity,
+        });
+      }
     }
 
     return {
@@ -1346,7 +1379,7 @@ export class OrderService {
       // No fallback to input.variantName: it is free text printed on the receipt and the kitchen
       // ticket, so without a real variant there is no variant label at all.
       variantName: variant?.name,
-      modifiers,
+      modifiers: modifiers.length ? modifiers : undefined,
     };
   }
 

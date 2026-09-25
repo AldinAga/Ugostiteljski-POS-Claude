@@ -408,7 +408,9 @@ describe('OrderService', () => {
       kitchenStation: null,
     };
 
-    function capturingTx(opts: { modifierGroupsOfProduct?: Row[]; modifierRows?: Row[] } = {}) {
+    function capturingTx(
+      opts: { modifierGroupsOfProduct?: Row[]; groupRows?: Row[]; modifierRows?: Row[] } = {}
+    ) {
       const tx = makeTx();
       const captured: { item?: Row; modifiers?: Row[] } = {};
       tx.insert = jest.fn((table: any) => {
@@ -433,6 +435,7 @@ describe('OrderService', () => {
       tx.select = makeSelect((table: any) => {
         if (table === schema.orders) return [tx.orderRow];
         if (table === schema.productModifierGroups) return opts.modifierGroupsOfProduct ?? [];
+        if (table === schema.modifierGroups) return opts.groupRows ?? [];
         if (table === schema.modifiers) return opts.modifierRows ?? [];
         return [];
       });
@@ -545,6 +548,16 @@ describe('OrderService', () => {
     it("'catalog' takes a modifier's price, name and group from the database, not the client", async () => {
       const { tx, captured } = capturingTx({
         modifierGroupsOfProduct: [{ productId: 'p-1', groupId: 'g-extras' }],
+        groupRows: [
+          {
+            id: 'g-extras',
+            name: 'Dodaci',
+            minSelect: 0,
+            maxSelect: 3,
+            isRequired: false,
+            isActive: true,
+          },
+        ],
         modifierRows: [
           {
             id: 'm-cheese',
@@ -586,6 +599,16 @@ describe('OrderService', () => {
     it("'catalog' rejects a modifier that does not belong to one of the product's groups", async () => {
       const { tx } = capturingTx({
         modifierGroupsOfProduct: [{ productId: 'p-1', groupId: 'g-extras' }],
+        groupRows: [
+          {
+            id: 'g-extras',
+            name: 'Dodaci',
+            minSelect: 0,
+            maxSelect: 3,
+            isRequired: false,
+            isActive: true,
+          },
+        ],
         // The lookup is restricted to the product's groups, so a modifier from another group
         // (another product's, or another tenant's) simply is not returned.
         modifierRows: [],
@@ -628,6 +651,156 @@ describe('OrderService', () => {
         // The specific message, not just /Modifikator/: without this guard the unknown-modifier
         // lookup below would ALSO reject it, and a generic match would pass either way.
       ).rejects.toThrow(/nedostaje modifierId/);
+    });
+
+    const MILK = {
+      id: 'g-milk',
+      name: 'Mleko',
+      minSelect: 1,
+      maxSelect: 1,
+      isRequired: true,
+      isActive: true,
+    };
+    const milkRows = [
+      {
+        id: 'm-none',
+        groupId: 'g-milk',
+        name: 'Bez mleka',
+        priceDeltaMinor: 0,
+        isDefault: true,
+        isActive: true,
+      },
+      {
+        id: 'm-oat',
+        groupId: 'g-milk',
+        name: 'Ovseno',
+        priceDeltaMinor: 50,
+        isDefault: false,
+        isActive: true,
+      },
+    ];
+    const opts = { tenantId: 't1', priceSource: 'catalog' as const, discountAllowed: false };
+
+    it('applies the default of a required group when nothing is selected (QR guest sends no modifiers)', async () => {
+      const { tx, captured } = capturingTx({
+        modifierGroupsOfProduct: [{ productId: 'p-1', groupId: 'g-milk' }],
+        groupRows: [MILK],
+        modifierRows: milkRows,
+      });
+      service = new OrderService(makeDb(tx));
+      await service.addItem(
+        'order-1',
+        { productId: 'p-1', productName: 'x', quantity: 1, unitPriceMinor: 1 },
+        opts
+      );
+      expect(captured.modifiers).toEqual([
+        expect.objectContaining({ modifierId: 'm-none', name: 'Bez mleka' }),
+      ]);
+    });
+
+    it('rejects a required group that has no default when nothing is selected', async () => {
+      const { tx } = capturingTx({
+        modifierGroupsOfProduct: [{ productId: 'p-1', groupId: 'g-milk' }],
+        groupRows: [MILK],
+        modifierRows: milkRows.map((r) => ({ ...r, isDefault: false })),
+      });
+      service = new OrderService(makeDb(tx));
+      await expect(
+        service.addItem(
+          'order-1',
+          { productId: 'p-1', productName: 'x', quantity: 1, unitPriceMinor: 1 },
+          opts
+        )
+      ).rejects.toThrow(/„Mleko“: obavezan izbor/);
+    });
+
+    it('rejects fewer than minSelect (min rule alone: group not required, has no default)', async () => {
+      const { tx } = capturingTx({
+        modifierGroupsOfProduct: [{ productId: 'p-1', groupId: 'g-x' }],
+        groupRows: [
+          {
+            id: 'g-x',
+            name: 'Dodaci',
+            minSelect: 2,
+            maxSelect: 3,
+            isRequired: false,
+            isActive: true,
+          },
+        ],
+        modifierRows: [
+          {
+            id: 'm-a',
+            groupId: 'g-x',
+            name: 'A',
+            priceDeltaMinor: 0,
+            isDefault: false,
+            isActive: true,
+          },
+          {
+            id: 'm-b',
+            groupId: 'g-x',
+            name: 'B',
+            priceDeltaMinor: 0,
+            isDefault: false,
+            isActive: true,
+          },
+        ],
+      });
+      service = new OrderService(makeDb(tx));
+      await expect(
+        service.addItem(
+          'order-1',
+          {
+            productId: 'p-1',
+            productName: 'x',
+            quantity: 1,
+            unitPriceMinor: 1,
+            modifiers: [{ modifierId: 'm-a', name: 'A' }],
+          },
+          opts
+        )
+      ).rejects.toThrow(/„Dodaci“: izaberite najmanje 2/);
+    });
+
+    it('rejects more than maxSelect', async () => {
+      const { tx } = capturingTx({
+        modifierGroupsOfProduct: [{ productId: 'p-1', groupId: 'g-milk' }],
+        groupRows: [MILK],
+        modifierRows: milkRows,
+      });
+      service = new OrderService(makeDb(tx));
+      await expect(
+        service.addItem(
+          'order-1',
+          {
+            productId: 'p-1',
+            productName: 'x',
+            quantity: 1,
+            unitPriceMinor: 1,
+            modifiers: [
+              { modifierId: 'm-none', name: 'a' },
+              { modifierId: 'm-oat', name: 'b' },
+            ],
+          },
+          opts
+        )
+      ).rejects.toThrow(/„Mleko“: najviše 1/);
+    });
+
+    it('ignores an inactive required group (no default applied, no rejection)', async () => {
+      const { tx, captured } = capturingTx({
+        modifierGroupsOfProduct: [{ productId: 'p-1', groupId: 'g-milk' }],
+        groupRows: [{ ...MILK, isActive: false }],
+        modifierRows: milkRows,
+      });
+      service = new OrderService(makeDb(tx));
+      await service.addItem(
+        'order-1',
+        { productId: 'p-1', productName: 'x', quantity: 1, unitPriceMinor: 1 },
+        opts
+      );
+      expect(captured.modifiers).toBeUndefined();
+      expect(captured.item?.productName).toBe('Pica'); // stored — the assertion above is not vacuous
     });
 
     it("'catalog' validates the discount against the catalog price, not the client's", async () => {

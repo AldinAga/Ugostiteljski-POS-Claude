@@ -378,6 +378,29 @@ describe('SyncService', () => {
       );
     });
 
+    it('forwards modifiers and the kitchen note to OrderService.addItem', async () => {
+      const chain = makeInsertChain([{ id: 'row-1' }]);
+      db.insert.mockReturnValueOnce({ values: chain.values });
+      const dto = {
+        ...itemEventDto,
+        eventId: '0f1c6d3a-9d0e-4b0b-9b1e-000000000077',
+        payload: {
+          ...(itemEventDto.payload as any),
+          modifiers: [{ modifierId: 'm-oat', name: 'Ovseno', priceDeltaMinor: 50, quantity: 1 }],
+          note: 'Bez šećera',
+        },
+      };
+      await service.ingestEvent(AUTHENTICATED_TENANT, dto as any);
+      expect(orderService.addItem).toHaveBeenCalledWith(
+        'client-order-uuid-1',
+        expect.objectContaining({
+          modifiers: [{ modifierId: 'm-oat', name: 'Ovseno', quantity: 1 }],
+          note: 'Bez šećera',
+        }),
+        expect.objectContaining({ priceSource: 'catalog' })
+      );
+    });
+
     it('is idempotent end-to-end: a redelivery applies OrderService.addItem again, which itself de-dupes on the item id', async () => {
       const addItemMock = jest
         .fn()
