@@ -12,9 +12,14 @@
   background: var(--color-bg-card);
   border-radius: 1rem;
   border: 2px solid var(--color-bg-highlight);
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.05);
-  overflow: hidden;
+  box-shadow:
+    0 6px 20px rgba(0, 0, 0, 0.35),
+    inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  /* `clip` (not `hidden`) only trims the rounded corners; together with the
+     flex-shrink:0 children below the card always grows to fit its content. */
+  overflow: clip;
   min-width: 0;
+  height: auto;
   animation: fadeIn var(--transition-normal);
 }
 
@@ -46,15 +51,36 @@
   /* Same reasoning as Header.module.css's app bar: every label here (.orderNumber,
      .table, .elapsed) uses text-primary/text-secondary/the blue accent, none of them
      the near-minimum text-muted pairing, so the small lift is safe. */
-  background: linear-gradient(120deg, var(--color-bg-secondary) 0%, color-mix(in srgb, var(--color-bg-secondary) 78%, var(--color-bg-highlight)) 100%);
+  background: linear-gradient(
+    120deg,
+    var(--color-bg-secondary) 0%,
+    color-mix(in srgb, var(--color-bg-secondary) 78%, var(--color-bg-highlight)) 100%
+  );
   border-bottom: 1px solid var(--color-bg-highlight);
+  flex-wrap: wrap;
+}
+
+/* Every direct child of the card keeps its content height; a flex column would
+   otherwise shrink them and the card's overflow would cut the last lines. */
+.card > * {
+  flex-shrink: 0;
 }
 
 .headerLeft,
 .headerRight {
   display: flex;
   align-items: center;
-  gap: var(--spacing-md);
+  flex-wrap: wrap;
+  gap: var(--spacing-xs) var(--spacing-md);
+  min-width: 0;
+}
+
+.headerRight {
+  margin-left: auto;
+}
+
+.table {
+  overflow-wrap: anywhere;
 }
 
 .orderNumber {
@@ -116,11 +142,15 @@
   gap: var(--spacing-sm);
 }
 
+/* The row wraps: title/modifiers/note take the first line(s) and the badge,
+   timer and bump button drop onto their own line when the card is too narrow,
+   instead of squeezing the product name down to nothing underneath them. */
 .item {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: var(--spacing-md);
+  gap: var(--spacing-sm) var(--spacing-md);
   padding: var(--spacing-md);
   border-radius: 0.75rem;
   background: var(--color-bg-highlight);
@@ -175,13 +205,30 @@
   flex-direction: column;
   gap: var(--spacing-xs);
   min-width: 0;
+  flex: 1 1 14rem;
 }
 
 .itemTitle {
   display: flex;
   align-items: baseline;
-  flex-wrap: wrap;
   gap: var(--spacing-sm);
+  min-width: 0;
+}
+
+.qty {
+  flex-shrink: 0;
+}
+
+.name,
+.variant,
+.note,
+.modifier {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.itemTitle .variant {
+  flex-shrink: 1;
 }
 
 .qty {
@@ -226,6 +273,7 @@
   align-items: center;
   gap: var(--spacing-md);
   flex-shrink: 0;
+  margin-left: auto;
 }
 
 .itemElapsed {
@@ -247,7 +295,11 @@
   color: #fff;
   /* White on this fill already clears contrast with room to spare (unlike the amber
      buttons elsewhere in this file), so a top-lit gradient is safe here. */
-  background: linear-gradient(180deg, color-mix(in srgb, var(--color-in-progress) 75%, white), var(--color-in-progress));
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--color-in-progress) 75%, white),
+    var(--color-in-progress)
+  );
   box-shadow: 0 3px 10px rgba(33, 150, 243, 0.35);
   transition:
     transform var(--transition-fast),
@@ -275,7 +327,11 @@
 }
 
 .done {
-  background: linear-gradient(180deg, color-mix(in srgb, var(--color-ready) 75%, white), var(--color-ready));
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--color-ready) 75%, white),
+    var(--color-ready)
+  );
   box-shadow: 0 3px 10px rgba(76, 175, 80, 0.35);
 }
 

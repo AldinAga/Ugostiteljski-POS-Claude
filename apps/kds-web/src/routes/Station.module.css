@@ -15,7 +15,11 @@
   /* .stationTitle/.clock/.backLink all use text-primary/text-secondary, not the
      near-minimum text-muted pairing, so this bar can take the same lit gradient
      as the rest of the app's chrome. */
-  background: linear-gradient(120deg, var(--color-bg-secondary) 0%, color-mix(in srgb, var(--color-bg-secondary) 78%, var(--color-bg-highlight)) 100%);
+  background: linear-gradient(
+    120deg,
+    var(--color-bg-secondary) 0%,
+    color-mix(in srgb, var(--color-bg-secondary) 78%, var(--color-bg-highlight)) 100%
+  );
   border-radius: 1rem;
   border: 2px solid var(--color-bg-highlight);
 }
@@ -34,7 +38,9 @@
   line-height: 1;
   padding: var(--spacing-xs) var(--spacing-sm);
   border-radius: 0.5rem;
-  transition: background-color var(--transition-fast), color var(--transition-fast);
+  transition:
+    background-color var(--transition-fast),
+    color var(--transition-fast);
 }
 
 .backLink:hover,
@@ -81,7 +87,9 @@
   border-radius: 0.75rem;
   font-size: var(--font-size-xl);
   color: var(--color-text-primary);
-  transition: transform var(--transition-fast), background-color var(--transition-fast);
+  transition:
+    transform var(--transition-fast),
+    background-color var(--transition-fast);
 }
 
 .fullscreenButton:hover {
@@ -114,6 +122,10 @@
   min-height: 0;
   overflow-y: auto;
   align-content: start;
+  /* Cards size to their own content: a stretched sibling row must never set, or cap,
+     a card's height -- a kitchen has to see every item, modifier and note. */
+  align-items: start;
+  grid-auto-rows: max-content;
   padding-bottom: var(--spacing-lg);
 }
 
