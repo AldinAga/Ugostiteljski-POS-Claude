@@ -318,6 +318,8 @@ CREATE TABLE IF NOT EXISTS local_order_items (
   status TEXT NOT NULL DEFAULT 'pending', -- pending | sent (mirrors order_items.status subset used offline)
   kitchen_station TEXT,
   employee_id TEXT,
+  modifiers_json TEXT NOT NULL DEFAULT '[]', -- [{modifierId,name,priceDeltaMinor,quantity}] (v12)
+  note TEXT,                                 -- kitchen note from the till (v12)
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );

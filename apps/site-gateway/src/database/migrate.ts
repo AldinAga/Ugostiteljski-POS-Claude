@@ -6,7 +6,7 @@ import type Database from 'better-sqlite3';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const SCHEMA_VERSION = 11;
+const SCHEMA_VERSION = 12;
 
 /**
  * Add a column to an existing table if it isn't already there.
@@ -113,6 +113,19 @@ function applyAlterSteps(db: Database.Database, fromVersion: number): void {
         );
       }
     }
+  }
+
+  if (fromVersion > 0 && fromVersion < 12 && tableExistsSync(db, 'local_order_items')) {
+    // v11 -> v12: POS modifiers and kitchen notes travel through the local-first add-item path
+    // (docs/superpowers/specs/2026-09-25-pos-modifiers-and-notes-design.md). Existing items had
+    // none, so '[]' is their true value, not a placeholder.
+    addColumnIfMissing(
+      db,
+      'local_order_items',
+      'modifiers_json',
+      `modifiers_json TEXT NOT NULL DEFAULT '[]'`
+    );
+    addColumnIfMissing(db, 'local_order_items', 'note', 'note TEXT');
   }
 }
 
