@@ -278,7 +278,11 @@ body {
  * throughout the app.
  */
 .touch-button--primary {
-  background-image: linear-gradient(180deg, var(--color-accent-fill), var(--color-accent-fill-hover));
+  background-image: linear-gradient(
+    180deg,
+    var(--color-accent-fill),
+    var(--color-accent-fill-hover)
+  );
   color: #ffffff;
   box-shadow: var(--shadow-sm);
 }
@@ -289,19 +293,31 @@ body {
 }
 
 .touch-button--danger {
-  background-image: linear-gradient(180deg, var(--color-danger-fill), var(--color-danger-fill-hover));
+  background-image: linear-gradient(
+    180deg,
+    var(--color-danger-fill),
+    var(--color-danger-fill-hover)
+  );
   color: #ffffff;
   box-shadow: var(--shadow-sm);
 }
 
 .touch-button--success {
-  background-image: linear-gradient(180deg, var(--color-success-fill), var(--color-success-fill-hover));
+  background-image: linear-gradient(
+    180deg,
+    var(--color-success-fill),
+    var(--color-success-fill-hover)
+  );
   color: #ffffff;
   box-shadow: var(--shadow-sm);
 }
 
 .touch-button--warning {
-  background-image: linear-gradient(180deg, var(--color-warning-fill), var(--color-warning-fill-hover));
+  background-image: linear-gradient(
+    180deg,
+    var(--color-warning-fill),
+    var(--color-warning-fill-hover)
+  );
   color: var(--color-on-warning);
   box-shadow: var(--shadow-sm);
 }
@@ -873,7 +889,9 @@ body {
   background: none;
   color: var(--color-text-secondary);
   cursor: pointer;
-  transition: transform var(--duration-press) var(--ease-out), background-color var(--duration-fast) ease;
+  transition:
+    transform var(--duration-press) var(--ease-out),
+    background-color var(--duration-fast) ease;
 }
 
 .back-button svg {
@@ -1054,7 +1072,11 @@ body {
   /* A faint top-lit gradient rather than a flat card fill -- consistent with the
      buttons and floor-plan tokens, and just enough to stop a wall of tiles from
      reading as identical grey rectangles. */
-  background-image: linear-gradient(165deg, var(--color-bg-tertiary) 0%, var(--color-bg-secondary) 40%);
+  background-image: linear-gradient(
+    165deg,
+    var(--color-bg-tertiary) 0%,
+    var(--color-bg-secondary) 40%
+  );
   box-shadow: var(--shadow-sm);
   font-family: inherit;
   cursor: pointer;
@@ -1099,18 +1121,42 @@ body {
  * one, tile 60 of a large menu would wait 60 x 25ms = 1.5s before appearing,
  * and the stagger would have turned into a loading delay.
  */
-.product-tile:nth-child(1) { animation-delay: 0ms; }
-.product-tile:nth-child(2) { animation-delay: 25ms; }
-.product-tile:nth-child(3) { animation-delay: 50ms; }
-.product-tile:nth-child(4) { animation-delay: 75ms; }
-.product-tile:nth-child(5) { animation-delay: 100ms; }
-.product-tile:nth-child(6) { animation-delay: 125ms; }
-.product-tile:nth-child(7) { animation-delay: 150ms; }
-.product-tile:nth-child(8) { animation-delay: 175ms; }
-.product-tile:nth-child(9) { animation-delay: 200ms; }
-.product-tile:nth-child(10) { animation-delay: 225ms; }
-.product-tile:nth-child(11) { animation-delay: 250ms; }
-.product-tile:nth-child(n + 12) { animation-delay: 275ms; }
+.product-tile:nth-child(1) {
+  animation-delay: 0ms;
+}
+.product-tile:nth-child(2) {
+  animation-delay: 25ms;
+}
+.product-tile:nth-child(3) {
+  animation-delay: 50ms;
+}
+.product-tile:nth-child(4) {
+  animation-delay: 75ms;
+}
+.product-tile:nth-child(5) {
+  animation-delay: 100ms;
+}
+.product-tile:nth-child(6) {
+  animation-delay: 125ms;
+}
+.product-tile:nth-child(7) {
+  animation-delay: 150ms;
+}
+.product-tile:nth-child(8) {
+  animation-delay: 175ms;
+}
+.product-tile:nth-child(9) {
+  animation-delay: 200ms;
+}
+.product-tile:nth-child(10) {
+  animation-delay: 225ms;
+}
+.product-tile:nth-child(11) {
+  animation-delay: 250ms;
+}
+.product-tile:nth-child(n + 12) {
+  animation-delay: 275ms;
+}
 
 @media (hover: hover) and (pointer: fine) {
   .product-tile:hover:not(:disabled) {
@@ -1180,6 +1226,13 @@ body {
   width: 100%;
   min-height: 360px;
   aspect-ratio: 4 / 3;
+  /*
+   * On a landscape till (1440x900) a full-width 4:3 box is taller than the viewport, so the
+   * back half of the room sat below the fold and a cashier had to scroll to find a table.
+   * Capping the height to what is left under the header/chips/tabs keeps the whole room on
+   * one screen; coordinates are percentages, so the layout just compresses vertically.
+   */
+  max-height: max(360px, calc(100dvh - 320px));
   border-radius: var(--radius-xl);
   border: 1px solid var(--color-border);
   /*
@@ -1196,8 +1249,12 @@ body {
       color-mix(in srgb, var(--color-border-strong) 45%, transparent) 1px,
       transparent 1px
     );
-  background-size: 100% 100%, 28px 28px;
-  box-shadow: var(--shadow-md), inset 0 1px 0 rgba(255, 255, 255, 0.02);
+  background-size:
+    100% 100%,
+    28px 28px;
+  box-shadow:
+    var(--shadow-md),
+    inset 0 1px 0 rgba(255, 255, 255, 0.02);
 }
 
 .floor-table-wrap {
@@ -1251,7 +1308,9 @@ body {
   color: var(--color-text-primary);
   cursor: pointer;
   box-shadow: var(--shadow-sm);
-  transition: transform var(--duration-press) var(--ease-out), box-shadow var(--duration-fast) var(--ease-out);
+  transition:
+    transform var(--duration-press) var(--ease-out),
+    box-shadow var(--duration-fast) var(--ease-out);
 }
 
 .floor-table--square {
@@ -1332,7 +1391,11 @@ body {
   width: 360px;
   flex-shrink: 0;
   border-left: 1px solid var(--color-border);
-  background-image: linear-gradient(180deg, var(--color-bg-tertiary) 0%, var(--color-bg-secondary) 240px);
+  background-image: linear-gradient(
+    180deg,
+    var(--color-bg-tertiary) 0%,
+    var(--color-bg-secondary) 240px
+  );
   box-shadow: var(--shadow-md);
   padding: var(--spacing-lg);
   display: flex;
@@ -1489,7 +1552,9 @@ body {
   font-weight: 700;
   line-height: 1;
   cursor: pointer;
-  transition: transform var(--duration-press) var(--ease-out), background-color var(--duration-fast) ease;
+  transition:
+    transform var(--duration-press) var(--ease-out),
+    background-color var(--duration-fast) ease;
 }
 
 .quantity-step-button--placeholder {
@@ -1534,7 +1599,11 @@ body {
 
 .payment-card {
   border: 1px solid var(--color-border);
-  background-image: linear-gradient(165deg, var(--color-bg-tertiary) 0%, var(--color-bg-secondary) 55%);
+  background-image: linear-gradient(
+    165deg,
+    var(--color-bg-tertiary) 0%,
+    var(--color-bg-secondary) 55%
+  );
   border-radius: var(--radius-xl);
   box-shadow: var(--shadow-md);
   margin: var(--spacing-lg);
@@ -2251,7 +2320,9 @@ body {
       color-mix(in srgb, var(--color-border-strong) 40%, transparent) 1px,
       transparent 1px
     );
-  background-size: 100% 100%, 28px 28px;
+  background-size:
+    100% 100%,
+    28px 28px;
   -webkit-backdrop-filter: blur(16px) saturate(140%);
   backdrop-filter: blur(16px) saturate(140%);
   border: 1px solid color-mix(in srgb, var(--color-border) 70%, transparent);
@@ -2272,17 +2343,20 @@ body {
 }
 
 .floor-table--available {
-  --table-glow: 0 0 0 4px color-mix(in srgb, var(--color-success) 14%, transparent),
+  --table-glow:
+    0 0 0 4px color-mix(in srgb, var(--color-success) 14%, transparent),
     0 8px 22px -8px color-mix(in srgb, var(--color-success) 60%, transparent);
 }
 
 .floor-table--occupied {
-  --table-glow: 0 0 0 4px color-mix(in srgb, var(--color-danger) 12%, transparent),
+  --table-glow:
+    0 0 0 4px color-mix(in srgb, var(--color-danger) 12%, transparent),
     0 8px 22px -10px color-mix(in srgb, var(--color-danger) 50%, transparent);
 }
 
 .floor-table--reserved {
-  --table-glow: 0 0 0 4px color-mix(in srgb, var(--color-warning) 14%, transparent),
+  --table-glow:
+    0 0 0 4px color-mix(in srgb, var(--color-warning) 14%, transparent),
     0 8px 22px -10px color-mix(in srgb, var(--color-warning) 55%, transparent);
 }
 
