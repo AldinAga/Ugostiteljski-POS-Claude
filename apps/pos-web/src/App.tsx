@@ -4,6 +4,7 @@ import { ErrorBoundary, OrderReadyToast } from '@/components';
 import { Footer } from '@/components/Footer';
 import { useAuthStore, useCartStore, usePairingStore } from '@/stores';
 import { useOrderReadyNotifications, useTheme } from '@/hooks';
+import { useGuestRequestsRefresh } from '@/hooks/useGuestRequestsRefresh';
 import {
   CustomerDisplayPage,
   LoginPage,
@@ -74,9 +75,11 @@ export function App() {
     void checkAuth();
   }, [checkAuth]);
 
-  // KDS "order ready for pickup" toast (FAZA 3 §56) — connects/subscribes
-  // only once authenticated (the hook itself no-ops otherwise).
+  // KDS "order ready for pickup" toast (FAZA 3 §56) and guest-request pushes share
+  // one socket; both no-op until authenticated.
   useOrderReadyNotifications();
+  // 15 s REST safety net for guest requests (feature #4).
+  useGuestRequestsRefresh();
 
   return (
     <ErrorBoundary>

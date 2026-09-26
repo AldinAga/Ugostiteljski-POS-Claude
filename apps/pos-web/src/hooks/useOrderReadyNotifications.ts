@@ -2,6 +2,12 @@ import { useEffect, useRef } from 'react';
 import { useAuthStore } from '@/stores';
 import { useCartStore } from '@/stores/cart';
 import { useNotificationStore } from '@/stores/notifications';
+import {
+  announceGuestRequest,
+  retractGuestRequest,
+  useGuestRequestsStore,
+  type GuestRequest,
+} from '@/stores/guestRequests';
 import { buildAuthMessage, openAuthenticatedWebSocket } from '@/utils/wsAuth';
 import { proxiedWsUrl } from '@/utils/sessionAuth';
 
@@ -47,6 +53,8 @@ export function useOrderReadyNotifications(): void {
         ws.onopen = () => {
           ws.send(buildAuthMessage(ticket));
           ws.send(JSON.stringify({ type: 'order-ready:subscribe', payload: { locationId } }));
+          // Same socket, independent subscription (KdsGateway ClientState).
+          ws.send(JSON.stringify({ type: 'guest-requests:subscribe', payload: { locationId } }));
         };
         ws.onmessage = (event) => {
           try {
@@ -54,6 +62,17 @@ export function useOrderReadyNotifications(): void {
               type?: string;
               payload?: unknown;
             };
+            if (message.type === 'guest-request:created') {
+              const request = message.payload as GuestRequest;
+              if (useGuestRequestsStore.getState().receiveCreated(request)) {
+                announceGuestRequest(request);
+              }
+              return;
+            }
+            if (message.type === 'guest-request:acknowledged') {
+              retractGuestRequest((message.payload as GuestRequest).id);
+              return;
+            }
             if (message.type !== 'order:ready') return;
             const payload = (message.payload ?? {}) as Partial<OrderReadyPayload>;
             const where = payload.tableDisplayName ? `${payload.tableDisplayName} — ` : '';

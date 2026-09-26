@@ -42,4 +42,16 @@ describe('useNotificationStore', () => {
 
     expect(useNotificationStore.getState().toasts).toHaveLength(0);
   });
+
+  it('toast sa ključem i akcijom; removeToastsByKey uklanja samo taj ključ', () => {
+    const run = vi.fn();
+    useNotificationStore
+      .getState()
+      .addToast('Sto 4 — traži račun', { key: 'k1', action: { label: 'Preuzeto', run } });
+    useNotificationStore.getState().addToast('Drugi');
+    const [first] = useNotificationStore.getState().toasts;
+    expect(first.action?.label).toBe('Preuzeto');
+    useNotificationStore.getState().removeToastsByKey('k1');
+    expect(useNotificationStore.getState().toasts.map((t) => t.message)).toEqual(['Drugi']);
+  });
 });
