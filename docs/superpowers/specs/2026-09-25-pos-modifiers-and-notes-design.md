@@ -13,7 +13,7 @@ exactly as the till showed it.
 
 ## 2. What already exists (do not rebuild)
 
-- Schema: `modifier_groups` (min/max/isRequired), `modifiers` (priceDeltaMinor), 
+- Schema: `modifier_groups` (min/max/isRequired), `modifiers` (priceDeltaMinor),
   `product_modifier_groups`, `order_item_modifiers`, `order_items.note`,
   `production_ticket_items.modifier_snapshot` / `note_snapshot`.
 - Seed groups: Veličina (0–1), Mleko (1–1, required), Vrsta kore (1–1, required), Dodaci (0–3).
@@ -24,13 +24,13 @@ exactly as the till showed it.
 
 ## 3. Gaps this closes
 
-| Gap | Where |
-|---|---|
-| POS catalog has no modifier groups (`listProducts` returns bare products) | cloud-api `CatalogService.listProducts` |
-| POS has no UI to choose modifiers or write a note (only `QuantityModal`) | pos-web |
-| Site Gateway drops modifiers and note: `local_order_items` has no columns, the add-item route and the `order.item_added.offline` payload carry neither | site-gateway |
-| Sync does not forward modifiers/note to `addItem` | cloud-api `SyncService.applyOrderItemAddedOffline` |
-| Group rules (required, min, max) are not enforced server-side (noted out of scope in step 1) | cloud-api `OrderService.priceFromCatalog` |
+| Gap                                                                                                                                                    | Where                                              |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------- |
+| POS catalog has no modifier groups (`listProducts` returns bare products)                                                                              | cloud-api `CatalogService.listProducts`            |
+| POS has no UI to choose modifiers or write a note (only `QuantityModal`)                                                                               | pos-web                                            |
+| Site Gateway drops modifiers and note: `local_order_items` has no columns, the add-item route and the `order.item_added.offline` payload carry neither | site-gateway                                       |
+| Sync does not forward modifiers/note to `addItem`                                                                                                      | cloud-api `SyncService.applyOrderItemAddedOffline` |
+| Group rules (required, min, max) are not enforced server-side (noted out of scope in step 1)                                                           | cloud-api `OrderService.priceFromCatalog`          |
 
 ## 4. Design
 
@@ -68,7 +68,7 @@ POS already caches the catalog, so the picker works offline once the catalog has
 
 - **Migration v11 → v12** (`migrate.ts` `applyAlterSteps` + `SCHEMA_VERSION = 12`, and the
   columns in `schema.sql` for fresh installs): `local_order_items.modifiers_json TEXT NOT NULL
-  DEFAULT '[]'`, `local_order_items.note TEXT`.
+DEFAULT '[]'`, `local_order_items.note TEXT`.
 - `POST /orders/:localOrderId/items` body gains optional `modifiers` (max 20 entries:
   `modifierId` string ≤64, `name` string ≤150, `priceDeltaMinor` int ≥0, `quantity` int 1–10)
   and optional `note` (string ≤200). `additionalProperties: false` stays.
@@ -90,7 +90,7 @@ POS already caches the catalog, so the picker works offline once the catalog has
   reject with 400 when count < `minSelect` or count > `maxSelect`. Message names the group
   (`„Mleko“: obavezan izbor`). Applies to every 'catalog' caller, so a bypassed till cannot send
   an invalid combination.
-  *Why defaults instead of rejecting (added while planning, 2026-09-25):* every seeded coffee
+  _Why defaults instead of rejecting (added while planning, 2026-09-25):_ every seeded coffee
   has a required „Mleko“ group and every pizza a required „Vrsta kore“, and the QR guest menu
   sends no modifiers (modifiers there are out of scope) — strict rejection would stop guests
   ordering any coffee or pizza. Every seeded required group has a default, which is exactly
@@ -122,6 +122,41 @@ POS already caches the catalog, so the picker works offline once the catalog has
 - **End to end (Docker):** till → gateway → cloud → KDS with "Kapučino, Ovseno, Srednja" +
   note "Bez šećera"; cloud line total equals the till's; KDS card shows modifiers and note.
   Screenshot kept for the docs refresh.
+
+## 6a. Risks and rollout
+
+- **Offline item events can be rejected permanently at sync time, and the gateway outbox has
+  no dead-letter or attempt cap.** An item added at the till while WAN is down is priced and
+  accepted locally against whatever modifier-group rules the gateway last cached. If a group's
+  rules change, or a modifier/group is deactivated, before that event reaches cloud-api, sync
+  re-runs the same catalog validation (`OrderService.priceFromCatalog`) and now rejects it —
+  permanently, since the till already served the item and there is no "fix and resubmit" path
+  for an outbox event. The outbox has no dead-letter queue and no attempt cap today, so a
+  rejected event is retried forever, and because outbox delivery for an order is sequential,
+  a permanently-failing event blocks every later event for that same order from ever syncing.
+  Follow-up owed: poison-event handling (cap attempts, move to a dead-letter table, unblock
+  later events of the same order once one is quarantined).
+- **A stale till catalog can make the offline total differ from the cloud re-price.** The
+  gateway prices modifiers offline using its own cached catalog snapshot (§4.3); if a modifier's
+  `priceDeltaMinor` changes on the server after that snapshot was taken, the offline total shown
+  to the guest/cashier and printed on the ticket can disagree with the total cloud-api computes
+  once the order syncs. This is the same class of risk as any offline-first pricing cache and is
+  not new to this feature, but negative deltas make a stale cache more visible: a "Bez sira"
+  discount the till still thinks is -5000 but the server has since changed to -3000 changes the
+  printed total by a difference a guest can notice, not just a rounding difference.
+- **Deploy order is load-bearing: cloud-api → site-gateway (v12) → pos-web.**
+  - `cloud-api` first, because `OrderService.priceFromCatalog`'s negative-price guard and the
+    modifier group/rule validation it runs must be live before anything sends it modifiers with
+    negative deltas — otherwise a sync event validated against an old cloud-api could either be
+    rejected by rules the till never saw, or accepted in a shape the new gateway schema (below)
+    assumes exists.
+  - `site-gateway` (schema v12) second, because its `/orders/:localOrderId/items` route is what
+    now accepts a negative `priceDeltaMinor` and stores `modifiers_json`/`note` at all — a
+    pos-web build that sends negative deltas or a note field to an un-upgraded gateway gets
+    schema-validation 400s from the older route.
+  - `pos-web` last, because its `ItemOptionsModal` is the thing that actually lets a cashier pick
+    a modifier with a negative delta or type a note; shipping it before the gateway is upgraded
+    would surface those 400s to the till mid-shift instead of at deploy time.
 
 ## 7. Out of scope
 
