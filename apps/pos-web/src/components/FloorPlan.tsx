@@ -1,4 +1,11 @@
 import type { VenueTable } from '@/stores';
+import type { GuestRequestType } from '@/stores/guestRequests';
+
+const REQUEST_TEXT: Record<GuestRequestType, string> = {
+  call_waiter: 'poziva konobara',
+  request_bill: 'traži račun',
+};
+const REQUEST_ICON: Record<GuestRequestType, string> = { call_waiter: '🔔', request_bill: '🧾' };
 
 const STATUS_LABELS: Record<VenueTable['status'], string> = {
   available: 'Slobodan',
@@ -29,6 +36,10 @@ interface FloorPlanProps {
   // When set, tables it rejects recede so the matching ones stand out at a glance
   // ("where are my free tables?") without hiding the rest of the room.
   isHighlighted?: ((table: VenueTable) => boolean) | null;
+  // Open guest requests per table id (feature #4). A table with any gets a pulsing badge
+  // that is its own button, because the table button itself is disabled when occupied.
+  requestTypesByTable?: Record<string, GuestRequestType[]>;
+  onRequestsTap?: (tableId: string) => void;
 }
 
 /**
@@ -48,6 +59,8 @@ export function FloorPlan({
   onSelect,
   isSelectable = defaultIsSelectable,
   isHighlighted = null,
+  requestTypesByTable = {},
+  onRequestsTap,
 }: FloorPlanProps) {
   if (tables.length === 0) return null;
 
@@ -75,6 +88,7 @@ export function FloorPlan({
         const label = table.name?.trim() || `Sto ${table.number}`;
         const selectable = isSelectable(table);
         const dimmed = isHighlighted !== null && !isHighlighted(table);
+        const requestTypes = requestTypesByTable[table.id] ?? [];
 
         return (
           <div
@@ -93,6 +107,20 @@ export function FloorPlan({
               <span className="floor-table-capacity">{table.capacity}</span>
             </button>
             <span className="floor-table-label">{label}</span>
+            {requestTypes.length > 0 && (
+              <button
+                type="button"
+                className="floor-table-request"
+                onClick={() => onRequestsTap?.(table.id)}
+                aria-label={`${label}: ${requestTypes.map((t) => REQUEST_TEXT[t]).join(', ')}`}
+              >
+                {requestTypes.map((t) => (
+                  <span key={t} aria-hidden="true">
+                    {REQUEST_ICON[t]}
+                  </span>
+                ))}
+              </button>
+            )}
           </div>
         );
       })}

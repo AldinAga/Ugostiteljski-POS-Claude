@@ -1,8 +1,16 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { FloorPlan, Logo, TableQrModal, ThemeToggle, TouchButton } from '@/components';
+import {
+  FloorPlan,
+  GuestRequestsPanel,
+  Logo,
+  TableQrModal,
+  ThemeToggle,
+  TouchButton,
+} from '@/components';
 import { useNow } from '@/hooks';
 import { useAuthStore, useCartStore, useTablesStore } from '@/stores';
+import { useGuestRequestsStore, type GuestRequestType } from '@/stores/guestRequests';
 import type { VenueTable } from '@/stores';
 
 type SummaryStatus = 'available' | 'occupied' | 'reserved' | 'other';
@@ -15,7 +23,9 @@ const SUMMARY: { key: SummaryStatus; label: string }[] = [
 ];
 
 function summaryKey(status: VenueTable['status']): SummaryStatus {
-  return status === 'available' || status === 'occupied' || status === 'reserved' ? status : 'other';
+  return status === 'available' || status === 'occupied' || status === 'reserved'
+    ? status
+    : 'other';
 }
 
 function greeting(hour: number) {
@@ -25,7 +35,11 @@ function greeting(hour: number) {
 }
 
 const timeFormat = new Intl.DateTimeFormat('sr-Latn-RS', { hour: '2-digit', minute: '2-digit' });
-const dateFormat = new Intl.DateTimeFormat('sr-Latn-RS', { weekday: 'long', day: 'numeric', month: 'long' });
+const dateFormat = new Intl.DateTimeFormat('sr-Latn-RS', {
+  weekday: 'long',
+  day: 'numeric',
+  month: 'long',
+});
 
 export function TablesPage() {
   const navigate = useNavigate();
@@ -44,6 +58,20 @@ export function TablesPage() {
   // Tapping a summary chip spotlights that status on the plan; tapping it again clears it.
   const [highlight, setHighlight] = useState<SummaryStatus | null>(null);
   const now = useNow(60_000);
+  const openRequests = useGuestRequestsStore((s) => s.open);
+  // undefined = panel closed; null = all requests; string = one table's requests.
+  const [requestsPanel, setRequestsPanel] = useState<string | null | undefined>(undefined);
+  const closeRequestsPanel = useCallback(() => setRequestsPanel(undefined), []);
+  const requestCount = Object.keys(openRequests).length;
+  const requestTypesByTable = useMemo(() => {
+    const map: Record<string, GuestRequestType[]> = {};
+    for (const r of Object.values(openRequests)) {
+      const types = (map[r.tableId] ??= []);
+      // One icon per type: two "call waiter" taps on one table are still one badge glyph.
+      if (!types.includes(r.type)) types.push(r.type);
+    }
+    return map;
+  }, [openRequests]);
 
   useEffect(() => {
     let cancelled = false;
@@ -76,7 +104,12 @@ export function TablesPage() {
 
   // Counts cover the whole venue, not just the open area: "how full are we" is a venue question.
   const counts = useMemo(() => {
-    const result: Record<SummaryStatus, number> = { available: 0, occupied: 0, reserved: 0, other: 0 };
+    const result: Record<SummaryStatus, number> = {
+      available: 0,
+      occupied: 0,
+      reserved: 0,
+      other: 0,
+    };
     for (const table of tables) result[summaryKey(table.status)] += 1;
     return result;
   }, [tables]);
@@ -84,13 +117,15 @@ export function TablesPage() {
   const freeByArea = useMemo(() => {
     const result = new Map<string, number>();
     for (const table of tables) {
-      if (table.status === 'available') result.set(table.areaId, (result.get(table.areaId) ?? 0) + 1);
+      if (table.status === 'available')
+        result.set(table.areaId, (result.get(table.areaId) ?? 0) + 1);
     }
     return result;
   }, [tables]);
 
   const isHighlighted = useMemo(
-    () => (highlight === null ? null : (table: VenueTable) => summaryKey(table.status) === highlight),
+    () =>
+      highlight === null ? null : (table: VenueTable) => summaryKey(table.status) === highlight,
     [highlight]
   );
 
@@ -129,13 +164,29 @@ export function TablesPage() {
           </div>
         </div>
         <div className="pos-header-actions">
-          <div className="pos-clock" aria-label={`${dateFormat.format(now)}, ${timeFormat.format(now)}`}>
+          <div
+            className="pos-clock"
+            aria-label={`${dateFormat.format(now)}, ${timeFormat.format(now)}`}
+          >
             <span className="pos-clock-time">{timeFormat.format(now)}</span>
             <span className="pos-clock-date">{dateFormat.format(now)}</span>
           </div>
           <span className="pos-employee">
             {user?.employeeCode || [user?.firstName, user?.lastName].filter(Boolean).join(' ')}
           </span>
+          {requestCount > 0 && (
+            <button
+              type="button"
+              className="guest-requests-counter"
+              onClick={() => setRequestsPanel(null)}
+              aria-label={`Zahtevi gostiju: ${requestCount}`}
+            >
+              <span aria-hidden="true">🔔</span>
+              <span className="guest-requests-counter-count" aria-live="polite">
+                {requestCount}
+              </span>
+            </button>
+          )}
           <ThemeToggle />
           <TouchButton
             variant={qrMode ? 'primary' : 'secondary'}
@@ -218,8 +269,14 @@ export function TablesPage() {
           onSelect={handleSelect}
           isSelectable={qrMode ? () => true : undefined}
           isHighlighted={isHighlighted}
+          requestTypesByTable={requestTypesByTable}
+          onRequestsTap={(tableId) => setRequestsPanel(tableId)}
         />
       </div>
+
+      {requestsPanel !== undefined && (
+        <GuestRequestsPanel tableId={requestsPanel} onClose={closeRequestsPanel} />
+      )}
 
       {qrTable && (
         <TableQrModal

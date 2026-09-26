@@ -4,6 +4,7 @@ export { TouchButton } from './TouchButton';
 export { CategoryIcon } from './CategoryIcon';
 export { Logo } from './Logo';
 export { FloorPlan } from './FloorPlan';
+export { GuestRequestsPanel } from './GuestRequestsPanel';
 export { NumericKeypad } from './NumericKeypad';
 export { QuantityModal } from './QuantityModal';
 export { ItemNoteField } from './ItemNoteField';
