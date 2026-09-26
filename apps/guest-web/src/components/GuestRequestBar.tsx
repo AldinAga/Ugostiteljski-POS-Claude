@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
 import {
   buttonLabel,
   hasOpenRequest,
@@ -18,6 +18,26 @@ const POLL_MS = 10_000;
 export function GuestRequestBar() {
   const state = useGuestRequestStore();
   const anyOpen = hasOpenRequest(state);
+  const barRef = useRef<HTMLDivElement>(null);
+
+  // Publish the bar's real height (error line and bottom inset included) so the page padding,
+  // the cart pill and the "powered by" chip reserve exactly that much and never sit under it.
+  useLayoutEffect(() => {
+    const bar = barRef.current;
+    if (!bar) return;
+    const root = document.documentElement;
+    const publish = () =>
+      root.style.setProperty('--guest-request-bar-h', `${bar.getBoundingClientRect().height}px`);
+    publish();
+    root.classList.add('has-guest-request-bar');
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(publish);
+    observer?.observe(bar);
+    return () => {
+      observer?.disconnect();
+      root.classList.remove('has-guest-request-bar');
+      root.style.removeProperty('--guest-request-bar-h');
+    };
+  }, []);
 
   useEffect(() => {
     void useGuestRequestStore.getState().refresh();
@@ -30,7 +50,7 @@ export function GuestRequestBar() {
   }, [anyOpen]);
 
   return (
-    <div className="guest-request-bar" role="group" aria-label="Pozovite osoblje">
+    <div ref={barRef} className="guest-request-bar" role="group" aria-label="Pozovite osoblje">
       {TYPES.map((type) => {
         const phase = phaseOf(state, type);
         const error = state.errors[type];
