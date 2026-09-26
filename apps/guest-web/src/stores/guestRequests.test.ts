@@ -46,13 +46,13 @@ describe('guest request store', () => {
     post.mockResolvedValue(row({}));
     expect(
       buttonLabel('call_waiter', phaseOf(useGuestRequestStore.getState(), 'call_waiter'))
-    ).toBe('🔔 Pozovi konobara');
+    ).toBe('Pozovi konobara');
     await useGuestRequestStore.getState().send('call_waiter');
     const s = useGuestRequestStore.getState();
     expect(post).toHaveBeenCalledWith('/guest/requests', { type: 'call_waiter' });
     expect(phaseOf(s, 'call_waiter')).toBe('open');
-    expect(buttonLabel('call_waiter', 'open')).toBe('Konobar je pozvan ✓');
-    expect(buttonLabel('request_bill', 'open')).toBe('Račun je zatražen ✓');
+    expect(buttonLabel('call_waiter', 'open')).toBe('Konobar je pozvan');
+    expect(buttonLabel('request_bill', 'open')).toBe('Račun je zatražen');
     expect(phaseOf(s, 'request_bill')).toBe('idle');
     expect(hasOpenRequest(s)).toBe(true);
   });

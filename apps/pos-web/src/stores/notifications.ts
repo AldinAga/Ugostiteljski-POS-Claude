@@ -26,6 +26,15 @@ interface NotificationState {
   addToast: (message: string, options?: ToastOptions) => void;
   removeToast: (id: string) => void;
   removeToastsByKey: (key: string) => void;
+  /** Key prefixes whose toasts are kept but not shown (e.g. while a panel covers the same requests). */
+  suppressedPrefixes: string[];
+  /** Hides toasts whose key starts with `prefix`; returns the undo, for use as an effect cleanup. */
+  suppressKeyPrefix: (prefix: string) => () => void;
+}
+
+export function visibleToasts(toasts: Toast[], suppressedPrefixes: string[]): Toast[] {
+  if (suppressedPrefixes.length === 0) return toasts;
+  return toasts.filter((t) => !t.key || !suppressedPrefixes.some((p) => t.key!.startsWith(p)));
 }
 
 /** How long a toast stays visible before it auto-dismisses. */
@@ -51,4 +60,20 @@ export const useNotificationStore = create<NotificationState>((set, get) => ({
   removeToast: (id) => set({ toasts: get().toasts.filter((t) => t.id !== id) }),
 
   removeToastsByKey: (key) => set({ toasts: get().toasts.filter((t) => t.key !== key) }),
+
+  suppressedPrefixes: [],
+
+  suppressKeyPrefix: (prefix) => {
+    set({ suppressedPrefixes: [...get().suppressedPrefixes, prefix] });
+    let undone = false;
+    return () => {
+      if (undone) return;
+      undone = true;
+      // Remove one occurrence only, so two overlapping suppressors do not cancel each other.
+      const list = [...get().suppressedPrefixes];
+      const at = list.indexOf(prefix);
+      if (at !== -1) list.splice(at, 1);
+      set({ suppressedPrefixes: list });
+    };
+  },
 }));

@@ -1,5 +1,8 @@
 import { useEffect, useState } from 'react';
+import { useNotificationStore } from '@/stores/notifications';
+import { GuestRequestIcon } from './GuestRequestIcon';
 import {
+  GUEST_REQUEST_TOAST_PREFIX,
   guestRequestMessage,
   openRequestsSorted,
   retractGuestRequest,
@@ -21,6 +24,13 @@ export function GuestRequestsPanel({ tableId, onClose }: GuestRequestsPanelProps
   const acknowledge = useGuestRequestsStore((s) => s.acknowledge);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [failedId, setFailedId] = useState<string | null>(null);
+
+  // While the panel is open its own „Preuzeto“ buttons are the way to act, so the
+  // guest-request toasts are hidden rather than floating above the backdrop as duplicates.
+  useEffect(() => {
+    const { suppressKeyPrefix } = useNotificationStore.getState();
+    return suppressKeyPrefix(GUEST_REQUEST_TOAST_PREFIX);
+  }, []);
 
   const list = openRequestsSorted(open).filter((r) => tableId === null || r.tableId === tableId);
 
@@ -52,7 +62,7 @@ export function GuestRequestsPanel({ tableId, onClose }: GuestRequestsPanelProps
           {list.map((r) => (
             <li key={r.id} className="guest-requests-item">
               <span className="guest-requests-item-icon" aria-hidden="true">
-                {r.type === 'request_bill' ? '🧾' : '🔔'}
+                <GuestRequestIcon type={r.type} size={24} />
               </span>
               <span className="guest-requests-item-text">
                 {guestRequestMessage(r)}

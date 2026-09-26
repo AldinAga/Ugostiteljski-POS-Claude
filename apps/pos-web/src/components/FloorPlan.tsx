@@ -1,11 +1,11 @@
 import type { VenueTable } from '@/stores';
 import type { GuestRequestType } from '@/stores/guestRequests';
+import { GuestRequestIcon } from './GuestRequestIcon';
 
 const REQUEST_TEXT: Record<GuestRequestType, string> = {
   call_waiter: 'poziva konobara',
   request_bill: 'traži račun',
 };
-const REQUEST_ICON: Record<GuestRequestType, string> = { call_waiter: '🔔', request_bill: '🧾' };
 
 const STATUS_LABELS: Record<VenueTable['status'], string> = {
   available: 'Slobodan',
@@ -114,11 +114,11 @@ export function FloorPlan({
                 onClick={() => onRequestsTap?.(table.id)}
                 aria-label={`${label}: ${requestTypes.map((t) => REQUEST_TEXT[t]).join(', ')}`}
               >
-                {/* The button is the 48px hit area; this ~32px pill is all that is drawn,
+                {/* The button is the 48px hit area; this ~36px pill is all that is drawn,
                     so the badge does not cover neighbouring tables. */}
                 <span className="floor-table-request-pill" aria-hidden="true">
                   {requestTypes.map((t) => (
-                    <span key={t}>{REQUEST_ICON[t]}</span>
+                    <GuestRequestIcon key={t} type={t} size={20} />
                   ))}
                 </span>
               </button>

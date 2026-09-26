@@ -87,8 +87,7 @@ export function hasOpenRequest(state: Pick<GuestRequestState, 'latest'>): boolea
 
 export function buttonLabel(type: GuestRequestType, phase: ButtonPhase): string {
   if (phase === 'sending') return 'Šaljem…';
-  if (phase === 'open')
-    return type === 'call_waiter' ? 'Konobar je pozvan ✓' : 'Račun je zatražen ✓';
+  if (phase === 'open') return type === 'call_waiter' ? 'Konobar je pozvan' : 'Račun je zatražen';
   if (phase === 'acknowledged') return 'Konobar dolazi';
-  return type === 'call_waiter' ? '🔔 Pozovi konobara' : '🧾 Zatraži račun';
+  return type === 'call_waiter' ? 'Pozovi konobara' : 'Zatraži račun';
 }

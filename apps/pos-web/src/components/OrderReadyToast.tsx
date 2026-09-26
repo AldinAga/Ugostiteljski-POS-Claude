@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { useNotificationStore, type Toast } from '@/stores/notifications';
+import { useLayoutEffect, useState } from 'react';
+import { useNotificationStore, visibleToasts, type Toast } from '@/stores/notifications';
 
 function ToastItem({ toast, onDismiss }: { toast: Toast; onDismiss: () => void }) {
   const [busy, setBusy] = useState(false);
@@ -50,13 +50,38 @@ function ToastItem({ toast, onDismiss }: { toast: Toast; onDismiss: () => void }
  * which carry a „Preuzeto“ action that acknowledges straight from the toast.
  */
 export function OrderReadyToast() {
-  const toasts = useNotificationStore((s) => s.toasts);
+  const allToasts = useNotificationStore((s) => s.toasts);
+  const suppressed = useNotificationStore((s) => s.suppressedPrefixes);
   const removeToast = useNotificationStore((s) => s.removeToast);
+  const toasts = visibleToasts(allToasts, suppressed);
+  const [top, setTop] = useState<number | null>(null);
+
+  // Toasts sit just below the page header, never over its controls (counter, theme,
+  // logout). The header wraps to two rows on narrow screens, so its real bottom edge is
+  // measured whenever toasts are shown and whenever the header resizes.
+  useLayoutEffect(() => {
+    if (toasts.length === 0) return;
+    const header = document.querySelector('.pos-header');
+    if (!header) {
+      setTop(null);
+      return;
+    }
+    const measure = () => setTop(Math.max(0, header.getBoundingClientRect().bottom));
+    measure();
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
+    observer?.observe(header);
+    return () => observer?.disconnect();
+  }, [toasts.length]);
 
   if (toasts.length === 0) return null;
 
   return (
-    <div className="order-ready-toasts" role="status" aria-live="polite">
+    <div
+      className="order-ready-toasts"
+      role="status"
+      aria-live="polite"
+      style={top === null ? undefined : { top: `calc(${top}px + var(--spacing-sm))` }}
+    >
       {toasts.map((toast) => (
         <ToastItem key={toast.id} toast={toast} onDismiss={() => removeToast(toast.id)} />
       ))}

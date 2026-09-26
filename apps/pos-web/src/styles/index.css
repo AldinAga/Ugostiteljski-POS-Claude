@@ -1660,7 +1660,10 @@ body {
   display: flex;
   flex-direction: column;
   gap: var(--spacing-sm);
-  max-width: 360px;
+  /* Wide enough that a one-line request plus its action stays on one line. */
+  width: max-content;
+  min-width: min(320px, calc(100vw - 2 * var(--spacing-lg)));
+  max-width: min(520px, calc(100vw - 2 * var(--spacing-lg)));
 }
 
 .order-ready-toast {
@@ -2545,13 +2548,13 @@ body {
 }
 
 .floor-table-request-pill {
-  min-width: 32px;
-  height: 32px;
-  padding: 0 6px;
+  min-width: 36px;
+  height: 36px;
+  padding: 0 7px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 1px;
+  gap: 2px;
   border-radius: 999px;
   border: 2px solid var(--color-bg-primary);
   background: var(--color-warning-fill);

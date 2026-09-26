@@ -42,8 +42,10 @@ export function guestRequestMessage(r: Pick<GuestRequest, 'tableLabel' | 'type'>
     : `${r.tableLabel} — poziva konobara`;
 }
 
+export const GUEST_REQUEST_TOAST_PREFIX = 'guest-request:';
+
 export function guestRequestToastKey(id: string): string {
-  return `guest-request:${id}`;
+  return `${GUEST_REQUEST_TOAST_PREFIX}${id}`;
 }
 
 export function openRequestsSorted(open: Record<string, GuestRequest>): GuestRequest[] {

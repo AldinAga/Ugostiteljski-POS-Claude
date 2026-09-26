@@ -21,6 +21,22 @@ describe('OrderReadyToast action', () => {
     host.remove();
   });
 
+  it('hides only suppressed-prefix toasts while suppressed, and shows them again after', () => {
+    useNotificationStore.setState({ toasts: [], suppressedPrefixes: [] });
+    const store = useNotificationStore.getState();
+    store.addToast('Sto 4 — poziva konobara', { key: 'guest-request:a', persistent: true });
+    store.addToast('Porudžbina spremna', { persistent: true });
+    act(() => root.render(<OrderReadyToast />));
+    let undo!: () => void;
+    act(() => {
+      undo = useNotificationStore.getState().suppressKeyPrefix('guest-request:');
+    });
+    expect(host.textContent).not.toContain('poziva konobara');
+    expect(host.textContent).toContain('Porudžbina spremna');
+    act(() => undo());
+    expect(host.textContent).toContain('poziva konobara');
+  });
+
   async function tapAction(result: unknown) {
     useNotificationStore.getState().addToast('Sto 4 — traži račun', {
       persistent: true,

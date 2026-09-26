@@ -217,8 +217,30 @@ button {
   margin-bottom: var(--spacing-lg);
 }
 
+/* On a 390px phone the venue name and the table label must share one row: the name
+   truncates, the table label is a compact chip that never wraps. */
+.guest-header .logo {
+  flex: 1;
+  min-width: 0;
+}
+.guest-header .logo-wordmark {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .guest-header-table {
-  font-size: var(--font-size-lg);
+  flex-shrink: 0;
+  max-width: 50%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background-color: var(--color-bg-secondary);
+  border: 1px solid var(--color-border);
+  font-size: var(--font-size-sm);
   font-weight: 700;
   color: var(--color-text-primary);
 }
@@ -265,6 +287,8 @@ button {
   padding: var(--spacing-xs) var(--spacing-xs) var(--spacing-md);
   margin: 0 calc(var(--spacing-lg) * -1) var(--spacing-sm);
   padding-inline: var(--spacing-lg);
+  /* Without this, snap-align: start pulls the first pill flush to the screen edge. */
+  scroll-padding-inline: var(--spacing-lg);
   -ms-overflow-style: none;
   scrollbar-width: none;
 }
@@ -403,11 +427,13 @@ button {
    Glovo/Wolt "+" affordance. */
 .product-card-add {
   position: absolute;
+  /* Inside the image's bottom-right corner: the image wrap clips overflow, so a button
+     pushed past its edge was cut in half. */
   right: var(--spacing-sm);
-  bottom: calc(100% - 22px);
+  bottom: var(--spacing-sm);
   transform: translateY(0);
-  width: 36px;
-  height: 36px;
+  width: 44px;
+  height: 44px;
   border: none;
   border-radius: 50%;
   display: flex;
@@ -455,7 +481,7 @@ button {
 .product-card-stepper {
   position: absolute;
   right: var(--spacing-sm);
-  bottom: calc(100% - 22px);
+  bottom: var(--spacing-sm);
   display: flex;
   align-items: center;
   gap: 2px;
@@ -786,6 +812,11 @@ button {
 
 .guest-request-button {
   min-height: 48px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 0 var(--spacing-sm);
   border-radius: var(--radius-lg);
   border: 1px solid var(--color-border-strong);
   background: var(--color-bg-primary);
@@ -798,6 +829,12 @@ button {
 
 .guest-request-button:active:not(:disabled) {
   transform: scale(0.97);
+}
+
+.guest-request-icon {
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
 }
 
 .guest-request-button--open,
