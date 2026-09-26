@@ -3,6 +3,7 @@ import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import { IsIn } from 'class-validator';
 import type { Response } from 'express';
+import { GuestAllowed } from '../../common/guards/guest-allowed.decorator';
 import { GuestRequestThrottleGuard, GuestThrottle } from './guest-request-throttle.guard';
 import { AuthenticatedRequest, requireGuestTable } from './guest-principal';
 import { GuestRequestsService } from './guest-requests.service';
@@ -37,6 +38,8 @@ class CreateGuestRequestDto {
 @Controller('guest/requests')
 @Throttle({ default: { limit: 300, ttl: 60_000 } })
 @UseGuards(GuestRequestThrottleGuard)
+// Both routes exist for the guest (requireGuestTable refuses staff tokens).
+@GuestAllowed()
 export class GuestRequestsGuestController {
   constructor(private readonly service: GuestRequestsService) {}
 

@@ -29,8 +29,9 @@ export function requireGuestTable(request: AuthenticatedRequest): {
  * The QR guest is a real employee of the tenant ("QR-GUEST"), so its token
  * passes every tenant guard; the guestTableId claim is what tells it apart.
  * Staff-only routes call this so a guest cannot list or acknowledge every
- * table's requests. It is not enforced globally because the guest token must
- * keep working on the menu and order routes of the guest-ordering flow.
+ * table's requests. GuestTokenGuard now refuses guest tokens globally on any
+ * route without @GuestAllowed(); this check stays as defence in depth on the
+ * staff routes in case one is ever marked by mistake.
  */
 export function requireStaffPrincipal(request: AuthenticatedRequest): {
   tenantId: string;

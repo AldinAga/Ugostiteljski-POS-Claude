@@ -2,6 +2,7 @@ import { Body, Controller, Get, Param, Patch, Post, Query, Req } from '@nestjs/c
 import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { RequirePermission } from '../../common/guards/permissions.decorator';
 import { RequireModule } from '../../common/guards/module.decorator';
+import { GuestAllowed } from '../../common/guards/guest-allowed.decorator';
 import { Idempotent } from '../../common/idempotency/idempotency.decorator';
 import { OrderService } from './order.service';
 import { RbacService } from '../auth/rbac.service';
@@ -29,6 +30,8 @@ export class OrderController {
 
   @Post()
   @RequirePermission('orders.create')
+  // guest-web cart submit (1/3): the QR guest opens its own order.
+  @GuestAllowed()
   @Idempotent('order.create')
   @ApiOperation({ summary: 'Kreiraj novu narudžbu' })
   @ApiResponse({ status: 201, description: 'Narudžba je uspešno kreirana' })
@@ -48,14 +51,12 @@ export class OrderController {
     return this.orderService.list({ ...query, tenantId: request.tenantId });
   }
 
-  // Deliberately NOT @RequirePermission('orders.read') here: a QR-guest session
-  // (orders.create/add_item/send only, see seed.ts's 'qr_guest' role) must still
-  // be able to fetch the ONE order it just created to render its own confirmation
-  // screen. list() above stays gated -- that's the endpoint that would otherwise
-  // let a guest enumerate every order at the location, not this single-id fetch.
-  // findById() already scopes to request.tenantId, so a guest still cannot reach
-  // another tenant's order; reaching another table's order at the SAME tenant by
-  // guessing its UUID is the accepted residual risk noted in guest.service.ts.
+  // No @RequirePermission('orders.read') here, historically so a QR guest could
+  // fetch its own order. guest-web never calls it, so it is NOT @GuestAllowed():
+  // GuestTokenGuard refuses a guest token here, which also closes reading another
+  // table's order at the same tenant by guessing its UUID. Staff behaviour is
+  // unchanged. Mark it only together with a table-scoped check if guest-web ever
+  // needs it (guest-allowed-routes.spec.ts will demand the marker).
   @Get(':id')
   @ApiOperation({ summary: 'Detalj narudžbe sa stavkama' })
   @ApiResponse({ status: 200, description: 'Detalj narudžbe' })
@@ -69,6 +70,8 @@ export class OrderController {
 
   @Post(':id/items')
   @RequirePermission('orders.add_item')
+  // guest-web cart submit (2/3).
+  @GuestAllowed()
   @ApiOperation({ summary: 'Dodaj stavku u narudžbu' })
   @ApiResponse({ status: 201, description: 'Stavka je dodata' })
   async addItem(@Param('id') id: string, @Body() body: AddOrderItemDto, @Req() request: any) {
@@ -96,6 +99,9 @@ export class OrderController {
 
   @Post(':id/send-to-kitchen')
   @RequirePermission('orders.send')
+  // guest-web cart submit (3/3). The other orders.send routes (status, close...)
+  // stay closed to the guest even though its role carries the permission.
+  @GuestAllowed()
   @Idempotent('order.send')
   @ApiOperation({ summary: 'Pošalji stavke u kuhinju' })
   @ApiResponse({ status: 200, description: 'Stavke su poslate u kuhinju' })

@@ -33,6 +33,7 @@ import { RequestLoggingMiddleware } from './common/middleware/request-logging.mi
 import { ErrorFilter } from './common/filters/error.filter';
 import { TenancyGuard } from './common/guards/tenancy.guard';
 import { JwtAuthGuard } from './common/guards/jwt-auth.guard';
+import { GuestTokenGuard } from './common/guards/guest-token.guard';
 import { PermissionGuard } from './common/guards/permission.guard';
 import { ModuleGuard } from './common/guards/module.guard';
 import { SubscriptionSnapshotGuard } from './modules/subscription/subscription.guard';
@@ -132,6 +133,13 @@ import { CsrfInterceptor, ProxyIdentityGuard, SessionAuthModule } from './common
     {
       provide: APP_GUARD,
       useClass: JwtAuthGuard,
+    },
+    // QR-guest containment, directly after JwtAuthGuard (which sets guestTableId):
+    // a guest session token is refused on every route not marked @GuestAllowed(),
+    // before any tenancy/subscription/permission work. See guest-token.guard.ts.
+    {
+      provide: APP_GUARD,
+      useClass: GuestTokenGuard,
     },
     // Global tenancy guard
     {

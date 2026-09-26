@@ -28,6 +28,7 @@ import {
 
 import { RequirePermission } from '../../common/guards/permissions.decorator';
 import { RequireModule } from '../../common/guards/module.decorator';
+import { GuestAllowed } from '../../common/guards/guest-allowed.decorator';
 import { CatalogService } from './catalog.service';
 import { tenantOf } from '../../common/tenant/tenant-of';
 import {
@@ -96,6 +97,8 @@ export class CatalogController {
   }
 
   @Get('categories')
+  // The QR menu (guest-web catalog store) renders from this list.
+  @GuestAllowed()
   @ApiOperation({ summary: 'List categories for the authenticated tenant' })
   @ApiQuery({ name: 'activeOnly', required: false, enum: ['true', 'false'], example: 'true' })
   @ApiResponse({ status: 200, description: 'List of categories' })
@@ -176,6 +179,8 @@ export class CatalogController {
   }
 
   @Get('products')
+  // The QR menu (guest-web catalog store) renders from this list.
+  @GuestAllowed()
   @ApiOperation({ summary: 'List products for the authenticated tenant (paginated)' })
   @ApiQuery({ name: 'categoryId', required: false })
   @ApiQuery({ name: 'activeOnly', required: false, enum: ['true', 'false'], example: 'true' })
