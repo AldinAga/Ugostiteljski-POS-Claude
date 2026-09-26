@@ -178,7 +178,12 @@ button {
 .guest-hero-scrim {
   position: absolute;
   inset: 0;
-  background: linear-gradient(to top, rgba(0, 0, 0, 0.75) 0%, rgba(0, 0, 0, 0.15) 55%, rgba(0, 0, 0, 0) 100%);
+  background: linear-gradient(
+    to top,
+    rgba(0, 0, 0, 0.75) 0%,
+    rgba(0, 0, 0, 0.15) 55%,
+    rgba(0, 0, 0, 0) 100%
+  );
 }
 .guest-hero-content {
   position: relative;
@@ -407,7 +412,9 @@ button {
   background-color: var(--color-bg-secondary);
   color: var(--color-accent-fill);
   box-shadow: var(--shadow-md);
-  transition: transform var(--duration-press) var(--ease-out), background-color var(--duration-fast) ease;
+  transition:
+    transform var(--duration-press) var(--ease-out),
+    background-color var(--duration-fast) ease;
 }
 .product-card-add svg {
   width: 18px;
@@ -467,7 +474,9 @@ button {
   font-size: var(--font-size-md);
   font-weight: 700;
   line-height: 1;
-  transition: background-color var(--duration-fast) ease, transform var(--duration-press) var(--ease-out);
+  transition:
+    background-color var(--duration-fast) ease,
+    transform var(--duration-press) var(--ease-out);
 }
 .product-card-stepper button:active {
   transform: scale(0.85);
@@ -520,7 +529,11 @@ button {
   border: none;
   border-radius: 999px;
   padding: var(--spacing-md) var(--spacing-lg);
-  background-image: linear-gradient(180deg, color-mix(in srgb, var(--color-accent-fill) 85%, white), var(--color-accent-fill));
+  background-image: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--color-accent-fill) 85%, white),
+    var(--color-accent-fill)
+  );
   color: #ffffff;
   box-shadow: 0 10px 30px rgba(0, 135, 95, 0.4);
   font-weight: 700;
@@ -675,7 +688,11 @@ button {
   min-height: var(--touch-target-min);
   border: none;
   border-radius: var(--radius-lg);
-  background-image: linear-gradient(180deg, color-mix(in srgb, var(--color-accent-fill) 80%, white), var(--color-accent-fill));
+  background-image: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--color-accent-fill) 80%, white),
+    var(--color-accent-fill)
+  );
   box-shadow: 0 6px 18px rgba(0, 135, 95, 0.3);
   color: #ffffff;
   font-size: var(--font-size-lg);
@@ -738,4 +755,86 @@ button {
 }
 .app-footer-link:hover {
   color: var(--color-accent-fill);
+}
+
+/* ── Guest requests: sticky footer (feature #4) ─────────────────────────── */
+.guest-request-bar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 20;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--spacing-sm);
+  padding: var(--spacing-sm) calc(var(--spacing-md) + env(safe-area-inset-right))
+    calc(var(--spacing-sm) + env(safe-area-inset-bottom))
+    calc(var(--spacing-md) + env(safe-area-inset-left));
+  background: var(--color-bg-secondary);
+  border-top: 1px solid var(--color-border);
+}
+
+.guest-request-slot {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xs);
+}
+
+.guest-request-button {
+  min-height: 48px;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--color-border-strong);
+  background: var(--color-bg-primary);
+  color: var(--color-text-primary);
+  font: 600 var(--font-size-sm) var(--font-family);
+  transition:
+    transform var(--duration-press) var(--ease-out),
+    background-color var(--duration-fast) var(--ease-out);
+}
+
+.guest-request-button:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.guest-request-button--open,
+.guest-request-button--sending {
+  background: var(--color-accent-soft);
+  border-color: var(--color-accent);
+  color: var(--color-accent-fill);
+}
+
+.guest-request-button--acknowledged {
+  background: var(--color-accent-fill);
+  border-color: var(--color-accent-fill);
+  color: #fff;
+}
+
+.guest-request-error {
+  margin: 0;
+  font-size: var(--font-size-xs);
+  color: var(--color-danger);
+  text-align: center;
+}
+
+/* Lift the floating cart pill, the "powered by" chip and the scroll padding above the footer
+   (the bar is ~64px plus the device's bottom inset). */
+.guest-screen--with-requests {
+  padding-bottom: calc(var(--spacing-2xl) + 110px + 72px + env(safe-area-inset-bottom));
+}
+
+.guest-screen--with-requests .cart-pill {
+  bottom: calc(var(--spacing-lg) + 72px + env(safe-area-inset-bottom));
+}
+
+body:has(.guest-request-bar) .app-footer {
+  bottom: calc(var(--spacing-lg) + 3.25rem + 72px + env(safe-area-inset-bottom));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .guest-request-button {
+    transition: none;
+  }
+  .guest-request-button:active:not(:disabled) {
+    transform: none;
+  }
 }

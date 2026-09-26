@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { CategoryIcon, Logo } from '@/components';
+import { CategoryIcon, GuestRequestBar, Logo } from '@/components';
 import { useSessionStore } from '@/stores/session';
 import { useCatalogStore, type Category, type Product } from '@/stores/catalog';
 import { useCartStore } from '@/stores/cart';
@@ -8,7 +8,13 @@ import { formatMinor } from '@/utils/money';
 
 function PlusIcon() {
   return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round">
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.4"
+      strokeLinecap="round"
+    >
       <path d="M12 5v14M5 12h14" />
     </svg>
   );
@@ -134,7 +140,7 @@ export function MenuPage() {
   const hasHeroPhoto = Boolean(branding?.backgroundImageUrl);
 
   return (
-    <div className="guest-screen">
+    <div className="guest-screen guest-screen--with-requests">
       {/* Restaurant's own cover photo (admin-web Settings > Organizacija), Wolt/Glovo-style --
           shown as a hero banner above the menu rather than tiled behind the whole scrollable
           page, which would fight with card/text legibility further down. Absent for a tenant
@@ -153,7 +159,11 @@ export function MenuPage() {
       )}
 
       <header className="guest-header">
-        <Logo wordmark={!hasHeroPhoto} logoUrl={branding?.logoUrl} tenantName={branding?.tenantName} />
+        <Logo
+          wordmark={!hasHeroPhoto}
+          logoUrl={branding?.logoUrl}
+          tenantName={branding?.tenantName}
+        />
         <span className="guest-header-table">{session.tableLabel}</span>
       </header>
 
@@ -218,7 +228,11 @@ export function MenuPage() {
                       −
                     </button>
                     <span className="product-card-stepper-qty">{cartItem.quantity}</span>
-                    <button type="button" onClick={() => handleAdd(product)} aria-label={`Uvećaj ${product.name}`}>
+                    <button
+                      type="button"
+                      onClick={() => handleAdd(product)}
+                      aria-label={`Uvećaj ${product.name}`}
+                    >
                       +
                     </button>
                   </div>
@@ -235,7 +249,9 @@ export function MenuPage() {
               </div>
               <div className="product-card-body">
                 <p className="product-card-name">{product.name}</p>
-                <p className="product-card-price">{formatMinor(product.basePriceMinor, currency)}</p>
+                <p className="product-card-price">
+                  {formatMinor(product.basePriceMinor, currency)}
+                </p>
               </div>
             </div>
           );
@@ -308,6 +324,7 @@ export function MenuPage() {
           </div>
         </>
       )}
+      <GuestRequestBar />
     </div>
   );
 }
