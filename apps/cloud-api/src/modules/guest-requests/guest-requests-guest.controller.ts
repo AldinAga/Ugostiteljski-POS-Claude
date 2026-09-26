@@ -1,6 +1,6 @@
 import { Body, Controller, Get, Post, Req, Res, UseGuards } from '@nestjs/common';
 import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
-import { SkipThrottle } from '@nestjs/throttler';
+import { Throttle } from '@nestjs/throttler';
 import { IsIn } from 'class-validator';
 import type { Response } from 'express';
 import { GuestRequestThrottleGuard, GuestThrottle } from './guest-request-throttle.guard';
@@ -18,14 +18,24 @@ class CreateGuestRequestDto {
  * session token. The table is the token's `guestTableId` claim, so the body
  * carries only the request type. The DTO has no table/tenant field at all.
  *
- * `@SkipThrottle()` opts both routes out of the global IP-keyed ThrottlerGuard
- * (app.module.ts) -- a venue's guests share one Wi-Fi NAT address, so an
- * IP-keyed limit would let one table's activity 429 every other table.
- * `GuestRequestThrottleGuard` replaces it, keyed per (tenant, table) instead.
+ * Two independent limits stack on both routes:
+ *  - The global IP-keyed ThrottlerGuard (app.module.ts, APP_GUARD, runs
+ *    before JwtAuthGuard) still applies, but with a coarse per-route
+ *    override here (300/min) instead of the app-wide 100/min default: a
+ *    venue's guests share one Wi-Fi NAT address, so the tight default would
+ *    let one busy table's traffic 429 every other table. This override is a
+ *    flood backstop for invalid/forged tokens hitting the route before
+ *    JwtAuthGuard/TenancyGuard ever run -- it must NOT be skipped, or an
+ *    unauthenticated flood has no limit at all ahead of auth.
+ *  - `GuestRequestThrottleGuard` (below, per-route @GuestThrottle()) is the
+ *    REAL per-table limit (5/min create, 30/min list), keyed by
+ *    (tenantId, guestTableId) once JwtAuthGuard has set it, so two tables on
+ *    the same IP are limited independently of each other and of the coarse
+ *    IP backstop above.
  */
 @ApiTags('guest')
 @Controller('guest/requests')
-@SkipThrottle()
+@Throttle({ default: { limit: 300, ttl: 60_000 } })
 @UseGuards(GuestRequestThrottleGuard)
 export class GuestRequestsGuestController {
   constructor(private readonly service: GuestRequestsService) {}

@@ -1,5 +1,10 @@
+import 'reflect-metadata';
 import { ForbiddenException } from '@nestjs/common';
 import { GuestRequestsGuestController } from './guest-requests-guest.controller';
+
+const THROTTLER_SKIP = 'THROTTLER:SKIP';
+const THROTTLER_LIMIT = 'THROTTLER:LIMIT';
+const THROTTLER_TTL = 'THROTTLER:TTL';
 
 describe('GuestRequestsGuestController', () => {
   const view = { id: 'r1', tableId: 'table-token' } as any;
@@ -50,5 +55,20 @@ describe('GuestRequestsGuestController', () => {
     await expect(controller.list({ tenantId: 't1' })).rejects.toBeInstanceOf(ForbiddenException);
     expect(service.createForTable).not.toHaveBeenCalled();
     expect(service.listForTable).not.toHaveBeenCalled();
+  });
+
+  it('does not @SkipThrottle() the global IP-keyed guard -- an unauthenticated flood must still be capped before JwtAuthGuard runs', () => {
+    expect(
+      Reflect.getMetadata(THROTTLER_SKIP + 'default', GuestRequestsGuestController)
+    ).toBeUndefined();
+  });
+
+  it('carries a coarse 300/min IP-keyed override instead of the app-wide 100/min default', () => {
+    expect(Reflect.getMetadata(THROTTLER_LIMIT + 'default', GuestRequestsGuestController)).toBe(
+      300
+    );
+    expect(Reflect.getMetadata(THROTTLER_TTL + 'default', GuestRequestsGuestController)).toBe(
+      60_000
+    );
   });
 });
