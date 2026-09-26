@@ -166,7 +166,11 @@ export class GuestRequestsService {
     return request;
   }
 
-  /** Table -> area -> location, filtered on the TOKEN's tenant: a foreign table is a 404. */
+  /**
+   * Table -> area -> location, filtered on the TOKEN's tenant: a foreign table is a 404.
+   * Same active-table/active-area filter as GuestService.redeemTableToken -- a table or
+   * area deactivated after the guest token was issued must not go on accepting requests.
+   */
   private async resolveTable(
     tenantId: string,
     tableId: string
@@ -175,6 +179,8 @@ export class GuestRequestsService {
       .select({
         number: schema.tables.number,
         name: schema.tables.name,
+        tableActive: schema.tables.isActive,
+        areaActive: schema.areas.isActive,
         locationId: schema.locations.id,
       })
       .from(schema.tables)
@@ -182,7 +188,9 @@ export class GuestRequestsService {
       .innerJoin(schema.locations, eq(schema.areas.locationId, schema.locations.id))
       .where(and(eq(schema.tables.id, tableId), eq(schema.locations.tenantId, tenantId)))
       .limit(1);
-    if (!row) throw new NotFoundException('Sto nije pronađen.');
+    if (!row || !row.tableActive || !row.areaActive) {
+      throw new NotFoundException('Sto nije pronađen.');
+    }
     return { locationId: row.locationId, label: labelOf(row) };
   }
 

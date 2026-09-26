@@ -85,4 +85,35 @@ describe('JwtAuthGuard', () => {
     const result = await guard.canActivate(mockContext(request));
     expect(result).toBe(true);
   });
+
+  it('sets request.guestTableId from a QR-guest token claim', async () => {
+    tokenService.verifyAccessToken.mockReturnValue({
+      employeeId: 'emp-guest',
+      tenantId: 'tenant-1',
+      tokenType: 'access',
+      jti: 'jti-guest',
+      guestTableId: 'table-42',
+    });
+    const request: any = { headers: { authorization: 'Bearer guest-token' } };
+    jest.spyOn(reflector, 'getAllAndOverride').mockReturnValue(false);
+
+    await guard.canActivate(mockContext(request));
+
+    expect(request.guestTableId).toBe('table-42');
+  });
+
+  it('leaves request.guestTableId undefined for a staff token', async () => {
+    tokenService.verifyAccessToken.mockReturnValue({
+      employeeId: 'emp-staff',
+      tenantId: 'tenant-1',
+      tokenType: 'access',
+      jti: 'jti-staff',
+    });
+    const request: any = { headers: { authorization: 'Bearer staff-token' } };
+    jest.spyOn(reflector, 'getAllAndOverride').mockReturnValue(false);
+
+    await guard.canActivate(mockContext(request));
+
+    expect(request.guestTableId).toBeUndefined();
+  });
 });
