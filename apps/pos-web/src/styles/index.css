@@ -2520,25 +2520,44 @@ body {
  * Absolutely positioned inside .floor-table-wrap (itself absolute), so the badge
  * appearing or disappearing never moves a table or its label.
  */
+/*
+ * The button is an invisible 48px hit area; only the ~32px pill inside is drawn,
+ * so a busy floor plan keeps neighbouring tables visible. Dimming (.floor-table-wrap--dimmed)
+ * targets the table and label only, so the badge never fades with a dimmed table.
+ */
 .floor-table-request {
   position: absolute;
-  top: -18px;
-  right: -18px;
+  top: -16px;
+  right: -16px;
   min-width: 48px;
   min-height: 48px;
-  padding: 0 10px;
+  padding: 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 2px;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  cursor: pointer;
+  z-index: 2;
+  -webkit-tap-highlight-color: transparent;
+  transition: transform var(--duration-press) var(--ease-out);
+}
+
+.floor-table-request-pill {
+  min-width: 32px;
+  height: 32px;
+  padding: 0 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
   border-radius: 999px;
   border: 2px solid var(--color-bg-primary);
   background: var(--color-warning-fill);
   color: var(--color-on-warning);
-  font-size: var(--font-size-lg);
+  font-size: var(--font-size-sm);
   line-height: 1;
-  cursor: pointer;
-  z-index: 2;
   box-shadow: var(--shadow-sm);
   /* Transform/opacity only: composited, no layout or paint per frame. */
   animation: guest-request-pulse 1.6s ease-in-out infinite;
@@ -2606,6 +2625,15 @@ body {
 
 .order-ready-toast-message {
   flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.order-ready-toast-error {
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+  color: var(--color-danger);
 }
 
 .order-ready-toast-action {
@@ -2696,7 +2724,7 @@ body {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .floor-table-request {
+  .floor-table-request-pill {
     animation: none;
   }
   .floor-table-request:active,

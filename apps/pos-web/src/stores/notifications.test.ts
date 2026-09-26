@@ -54,4 +54,13 @@ describe('useNotificationStore', () => {
     useNotificationStore.getState().removeToastsByKey('k1');
     expect(useNotificationStore.getState().toasts.map((t) => t.message)).toEqual(['Drugi']);
   });
+
+  it('persistent toast ne nestaje sam; običan i dalje nestaje', () => {
+    useNotificationStore.getState().addToast('Sto 4 — poziva konobara', { persistent: true });
+    useNotificationStore.getState().addToast('Porudžbina spremna');
+    vi.advanceTimersByTime(60_000);
+    expect(useNotificationStore.getState().toasts.map((t) => t.message)).toEqual([
+      'Sto 4 — poziva konobara',
+    ]);
+  });
 });

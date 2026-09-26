@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { useAuthStore } from '@/stores';
 import { useCartStore } from '@/stores/cart';
 import { announceGuestRequest, useGuestRequestsStore } from '@/stores/guestRequests';
+import { installChimeUnlock } from '@/utils/chime';
 
 const REFRESH_MS = 15_000;
 
@@ -15,6 +16,8 @@ export function useGuestRequestsRefresh(): void {
   const resolveLocationId = useCartStore((s) => s.resolveLocationId);
 
   useEffect(() => {
+    // Idempotent; lets the first tap on the till unlock audio for later chimes.
+    installChimeUnlock();
     if (!isAuthenticated) {
       useGuestRequestsStore.getState().reset();
       return;

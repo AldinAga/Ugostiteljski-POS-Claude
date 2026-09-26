@@ -93,10 +93,20 @@ export const useGuestRequestsStore = create<GuestRequestsState>((set, get) => ({
         fresh.push(r);
       }
     }
+    const closed = { ...s.closed };
     for (const [id, r] of Object.entries(s.open)) {
-      if (!open[id] && !s.closed[id] && (s.receivedAt[id] ?? 0) >= startedAt) open[id] = r;
+      if (open[id] || s.closed[id]) continue;
+      if ((s.receivedAt[id] ?? 0) >= startedAt) {
+        open[id] = r;
+      } else {
+        // Known before the refresh started and absent from it: taken elsewhere while
+        // this till missed the WS push. Close it so a late push cannot revive it,
+        // and pull its toast.
+        closed[id] = true;
+        useNotificationStore.getState().removeToastsByKey(guestRequestToastKey(id));
+      }
     }
-    set({ open, announced, receivedAt });
+    set({ open, announced, receivedAt, closed });
     return fresh;
   },
 
@@ -133,15 +143,18 @@ export function announceGuestRequest(request: GuestRequest): void {
   playChime();
   useNotificationStore.getState().addToast(guestRequestMessage(request), {
     key: guestRequestToastKey(request.id),
+    // A guest is waiting: the toast stays until someone takes the request.
+    persistent: true,
     action: {
       label: 'Preuzeto',
       run: async () => {
         const result = await useGuestRequestsStore.getState().acknowledge(request.id);
-        // A failed acknowledge keeps the toast so the tap does not look like it worked;
-        // the badge stays too, and the panel offers a retry.
+        // A failed acknowledge keeps the toast (which then shows a retry hint) so the
+        // tap does not look like it worked; the badge stays too.
         if (result !== 'failed') {
           useNotificationStore.getState().removeToastsByKey(guestRequestToastKey(request.id));
         }
+        return result;
       },
     },
   });

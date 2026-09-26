@@ -114,11 +114,13 @@ export function FloorPlan({
                 onClick={() => onRequestsTap?.(table.id)}
                 aria-label={`${label}: ${requestTypes.map((t) => REQUEST_TEXT[t]).join(', ')}`}
               >
-                {requestTypes.map((t) => (
-                  <span key={t} aria-hidden="true">
-                    {REQUEST_ICON[t]}
-                  </span>
-                ))}
+                {/* The button is the 48px hit area; this ~32px pill is all that is drawn,
+                    so the badge does not cover neighbouring tables. */}
+                <span className="floor-table-request-pill" aria-hidden="true">
+                  {requestTypes.map((t) => (
+                    <span key={t}>{REQUEST_ICON[t]}</span>
+                  ))}
+                </span>
               </button>
             )}
           </div>

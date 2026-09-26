@@ -2,7 +2,15 @@ import { create } from 'zustand';
 
 export interface ToastAction {
   label: string;
+  /** Resolving to 'failed' (or throwing) makes the toast show an inline retry hint. */
   run: () => Promise<unknown> | void;
+}
+
+export interface ToastOptions {
+  key?: string;
+  action?: ToastAction;
+  /** Stays until removed (action taken, retracted by key, or tapped away); no auto-dismiss. */
+  persistent?: boolean;
 }
 
 export interface Toast {
@@ -15,7 +23,7 @@ export interface Toast {
 
 interface NotificationState {
   toasts: Toast[];
-  addToast: (message: string, options?: { key?: string; action?: ToastAction }) => void;
+  addToast: (message: string, options?: ToastOptions) => void;
   removeToast: (id: string) => void;
   removeToastsByKey: (key: string) => void;
 }
@@ -37,7 +45,7 @@ export const useNotificationStore = create<NotificationState>((set, get) => ({
         ? crypto.randomUUID()
         : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
     set({ toasts: [...get().toasts, { id, message, key: options?.key, action: options?.action }] });
-    setTimeout(() => get().removeToast(id), AUTO_DISMISS_MS);
+    if (!options?.persistent) setTimeout(() => get().removeToast(id), AUTO_DISMISS_MS);
   },
 
   removeToast: (id) => set({ toasts: get().toasts.filter((t) => t.id !== id) }),

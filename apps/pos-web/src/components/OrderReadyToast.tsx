@@ -3,12 +3,20 @@ import { useNotificationStore, type Toast } from '@/stores/notifications';
 
 function ToastItem({ toast, onDismiss }: { toast: Toast; onDismiss: () => void }) {
   const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
   return (
     <div
       className={`order-ready-toast${toast.action ? ' order-ready-toast--action' : ''}`}
       onClick={onDismiss}
     >
-      <span className="order-ready-toast-message">{toast.message}</span>
+      <span className="order-ready-toast-message">
+        {toast.message}
+        {failed && (
+          <span className="order-ready-toast-error" role="alert">
+            Nije uspelo — pokušajte ponovo
+          </span>
+        )}
+      </span>
       {toast.action && (
         <button
           type="button"
@@ -18,8 +26,13 @@ function ToastItem({ toast, onDismiss }: { toast: Toast; onDismiss: () => void }
             // The toast body dismisses on tap; the action must not also dismiss before it runs.
             event.stopPropagation();
             setBusy(true);
+            setFailed(false);
             try {
-              await toast.action!.run();
+              // An offline or 5xx acknowledge must be visible, not a silent no-op.
+              const result = await toast.action!.run();
+              if (result === 'failed') setFailed(true);
+            } catch {
+              setFailed(true);
             } finally {
               setBusy(false);
             }

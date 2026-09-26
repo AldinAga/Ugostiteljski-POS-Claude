@@ -4,7 +4,9 @@ import { AxiosError, AxiosHeaders } from 'axios';
 vi.mock('@/api/client', () => ({ apiClient: { get: vi.fn(), post: vi.fn() } }));
 
 import { apiClient } from '@/api/client';
+import { useNotificationStore } from './notifications';
 import {
+  announceGuestRequest,
   guestRequestMessage,
   openRequestsSorted,
   useGuestRequestsStore,
@@ -38,6 +40,7 @@ function httpError(status: number) {
 describe('guest requests store (pos-web)', () => {
   beforeEach(() => {
     useGuestRequestsStore.getState().reset();
+    useNotificationStore.setState({ toasts: [] });
     get.mockReset();
     post.mockReset();
   });
@@ -99,6 +102,37 @@ describe('guest requests store (pos-web)', () => {
     expect(await useGuestRequestsStore.getState().acknowledge('c')).toBe('failed');
     expect(Object.keys(useGuestRequestsStore.getState().open)).toEqual(['c']);
     expect(post).toHaveBeenCalledWith('/guest-requests/a/acknowledge');
+  });
+
+  it('a request missing from a later snapshot is closed and its toast retracted', () => {
+    const r = req('gone');
+    useGuestRequestsStore.getState().receiveCreated(r);
+    announceGuestRequest(r);
+    useGuestRequestsStore.getState().applySnapshot([], Date.now() + 1);
+    expect(useNotificationStore.getState().toasts).toEqual([]);
+    // A late WS push of the same request must not bring it back.
+    expect(useGuestRequestsStore.getState().receiveCreated(r)).toBe(false);
+    expect(useGuestRequestsStore.getState().open).toEqual({});
+  });
+
+  it('the announce toast stays up and reports a failed acknowledge instead of vanishing', async () => {
+    vi.useFakeTimers();
+    try {
+      const r = req('a');
+      useGuestRequestsStore.getState().receiveCreated(r);
+      announceGuestRequest(r);
+      vi.advanceTimersByTime(60_000);
+      const [toast] = useNotificationStore.getState().toasts;
+      expect(toast?.message).toBe('Sto 4 — poziva konobara');
+      post.mockRejectedValueOnce(httpError(503));
+      expect(await toast.action!.run()).toBe('failed');
+      expect(useNotificationStore.getState().toasts).toHaveLength(1);
+      post.mockResolvedValueOnce({});
+      expect(await toast.action!.run()).toBe('acknowledged');
+      expect(useNotificationStore.getState().toasts).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('openRequestsSorted lists oldest first', () => {
