@@ -83,7 +83,8 @@ export class GuestService {
     const { token: accessToken, expiresIn } = this.authTokens.issueAccessToken(
       guestEmployeeId,
       row.tenantId,
-      GUEST_SESSION_TTL_SECONDS
+      GUEST_SESSION_TTL_SECONDS,
+      { guestTableId: row.tableId }
     );
 
     const [tenant] = await this.db

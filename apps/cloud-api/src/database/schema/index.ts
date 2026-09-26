@@ -3270,3 +3270,44 @@ export const schema = {
 };
 
 export type Schema = typeof schema;
+
+// Guest requests from the QR menu (migration 0031). `type`/`status` are text + CHECK in SQL,
+// narrowed here with $type so the service cannot write a value the CHECK would reject.
+export const guestRequests = pgTable(
+  'guest_requests',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    tenantId: uuid('tenant_id')
+      .notNull()
+      .references(() => tenants.id, { onDelete: 'cascade' }),
+    locationId: uuid('location_id')
+      .notNull()
+      .references(() => locations.id, { onDelete: 'cascade' }),
+    tableId: uuid('table_id')
+      .notNull()
+      .references(() => tables.id, { onDelete: 'cascade' }),
+    type: text('type').$type<'call_waiter' | 'request_bill'>().notNull(),
+    status: text('status').$type<'open' | 'acknowledged'>().notNull().default('open'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    acknowledgedAt: timestamp('acknowledged_at', { withTimezone: true }),
+    acknowledgedBy: uuid('acknowledged_by').references(() => employees.id, {
+      onDelete: 'set null',
+    }),
+  },
+  (table) => ({
+    openUniqueIdx: uniqueIndex('guest_requests_open_unique_idx')
+      .on(table.tenantId, table.tableId, table.type)
+      .where(sql`${table.status} = 'open'`),
+    locationStatusIdx: index('guest_requests_location_status_idx').on(
+      table.tenantId,
+      table.locationId,
+      table.status,
+      table.createdAt
+    ),
+    tableCreatedIdx: index('guest_requests_table_created_idx').on(
+      table.tenantId,
+      table.tableId,
+      table.createdAt
+    ),
+  })
+);

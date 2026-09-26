@@ -12,6 +12,10 @@ export interface AccessTokenPayload {
   tokenType: 'access';
   jti: string;
   legacy?: boolean;
+  // Present only on QR-guest session tokens (GuestService.redeemTableToken): the one table
+  // this guest is sitting at. Guest-request routes read the table from here and never from
+  // the request body, and staff routes refuse any token that carries it.
+  guestTableId?: string;
 }
 
 export interface WsTicketPayload {
@@ -38,22 +42,23 @@ export class AuthTokenService {
   issueAccessToken(
     employeeId: string,
     tenantId: string,
-    ttlSecondsOverride?: number
+    ttlSecondsOverride?: number,
+    claims?: { guestTableId?: string }
   ): { token: string; expiresIn: number } {
     // Override exists for QR-guest sessions (guest.service.ts), whose realistic lifetime is
     // "one dining visit," not the short staff-shift TTL JWT_ACCESS_TTL_SECONDS is tuned for --
     // every other caller is unaffected since the param is optional and env behaviour unchanged.
     const expiresIn =
-      ttlSecondsOverride ?? Number(process.env.JWT_ACCESS_TTL_SECONDS ?? DEFAULT_ACCESS_TTL_SECONDS);
-    const token = this.jwtService.sign(
-      {
-        employeeId,
-        tenantId,
-        tokenType: 'access',
-        jti: randomUUID(),
-      } satisfies AccessTokenPayload,
-      { expiresIn }
-    );
+      ttlSecondsOverride ??
+      Number(process.env.JWT_ACCESS_TTL_SECONDS ?? DEFAULT_ACCESS_TTL_SECONDS);
+    const payload: AccessTokenPayload = {
+      employeeId,
+      tenantId,
+      tokenType: 'access',
+      jti: randomUUID(),
+      ...(claims?.guestTableId ? { guestTableId: claims.guestTableId } : {}),
+    };
+    const token = this.jwtService.sign(payload, { expiresIn });
     return { token, expiresIn };
   }
 
@@ -69,6 +74,7 @@ export class AuthTokenService {
         tokenType: 'access',
         jti: decoded.jti ?? this.legacySessionId(token),
         ...(decoded.tokenType === undefined ? { legacy: true } : {}),
+        ...(typeof decoded.guestTableId === 'string' ? { guestTableId: decoded.guestTableId } : {}),
       };
     } catch {
       return null;

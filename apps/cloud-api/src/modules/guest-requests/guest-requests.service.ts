@@ -1,0 +1,161 @@
+import {
+  BadRequestException,
+  ConflictException,
+  Inject,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { and, asc, desc, eq, gte } from 'drizzle-orm';
+import { NodePgDatabase } from 'drizzle-orm/node-postgres';
+import * as schema from '../../database/schema';
+import { DRIZZLE_DB } from '../../database/database.module';
+import { GuestRequestsEventsService } from './guest-requests-events.service';
+import type { GuestRequestType, GuestRequestView } from './guest-requests.types';
+
+/** How far back a guest sees its own requests: one dining visit, not the whole day. */
+const GUEST_HISTORY_MS = 2 * 60 * 60 * 1000;
+
+type GuestRequestRow = typeof schema.guestRequests.$inferSelect;
+
+function labelOf(table: { number: number; name: string | null }): string {
+  // Same rule as GuestService.redeemTableToken and pos-web's FloorPlan.
+  return table.name?.trim() || `Sto ${table.number}`;
+}
+
+function toView(row: GuestRequestRow, tableLabel: string): GuestRequestView {
+  return {
+    id: row.id,
+    locationId: row.locationId,
+    tableId: row.tableId,
+    tableLabel,
+    type: row.type,
+    status: row.status,
+    createdAt: row.createdAt,
+    acknowledgedAt: row.acknowledgedAt ?? null,
+    acknowledgedBy: row.acknowledgedBy ?? null,
+  };
+}
+
+@Injectable()
+export class GuestRequestsService {
+  constructor(
+    @Inject(DRIZZLE_DB) private readonly db: NodePgDatabase<typeof schema>,
+    private readonly events: GuestRequestsEventsService
+  ) {}
+
+  /**
+   * Idempotent per (table, type): the partial unique index on open rows is the
+   * guard, not a prior SELECT. A losing insert (someone else's open row already
+   * exists) falls through to reading that row. If that row was acknowledged in
+   * the gap between our conflict and our read, the next attempt inserts a fresh
+   * one, so two attempts always settle.
+   */
+  async createForTable(input: {
+    tenantId: string;
+    tableId: string;
+    type: GuestRequestType;
+  }): Promise<{ request: GuestRequestView; created: boolean }> {
+    const table = await this.resolveTable(input.tenantId, input.tableId);
+
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const [inserted] = await this.db
+        .insert(schema.guestRequests)
+        .values({
+          tenantId: input.tenantId,
+          locationId: table.locationId,
+          tableId: input.tableId,
+          type: input.type,
+        })
+        .onConflictDoNothing()
+        .returning();
+      if (inserted) {
+        const request = toView(inserted, table.label);
+        this.events.emitCreated({ tenantId: input.tenantId, request });
+        return { request, created: true };
+      }
+
+      const [existing] = await this.db
+        .select()
+        .from(schema.guestRequests)
+        .where(
+          and(
+            eq(schema.guestRequests.tenantId, input.tenantId),
+            eq(schema.guestRequests.tableId, input.tableId),
+            eq(schema.guestRequests.type, input.type),
+            eq(schema.guestRequests.status, 'open')
+          )
+        )
+        .limit(1);
+      if (existing) return { request: toView(existing, table.label), created: false };
+    }
+    throw new ConflictException('Zahtev trenutno nije moguće zabeležiti, pokušajte ponovo.');
+  }
+
+  async listForTable(tenantId: string, tableId: string): Promise<GuestRequestView[]> {
+    const table = await this.resolveTable(tenantId, tableId);
+    const rows = await this.db
+      .select()
+      .from(schema.guestRequests)
+      .where(
+        and(
+          eq(schema.guestRequests.tenantId, tenantId),
+          eq(schema.guestRequests.tableId, tableId),
+          gte(schema.guestRequests.createdAt, new Date(Date.now() - GUEST_HISTORY_MS))
+        )
+      )
+      .orderBy(desc(schema.guestRequests.createdAt));
+    return rows.map((row) => toView(row, table.label));
+  }
+
+  async listOpenForLocation(tenantId: string, locationId: string): Promise<GuestRequestView[]> {
+    await this.assertLocationBelongsToTenant(locationId, tenantId);
+    const rows = await this.db
+      .select({
+        request: schema.guestRequests,
+        tableNumber: schema.tables.number,
+        tableName: schema.tables.name,
+      })
+      .from(schema.guestRequests)
+      .innerJoin(schema.tables, eq(schema.guestRequests.tableId, schema.tables.id))
+      .where(
+        and(
+          eq(schema.guestRequests.tenantId, tenantId),
+          eq(schema.guestRequests.locationId, locationId),
+          eq(schema.guestRequests.status, 'open')
+        )
+      )
+      .orderBy(asc(schema.guestRequests.createdAt));
+    return rows.map((r) =>
+      toView(r.request, labelOf({ number: r.tableNumber, name: r.tableName }))
+    );
+  }
+
+  /** Table -> area -> location, filtered on the TOKEN's tenant: a foreign table is a 404. */
+  private async resolveTable(
+    tenantId: string,
+    tableId: string
+  ): Promise<{ locationId: string; label: string }> {
+    const [row] = await this.db
+      .select({
+        number: schema.tables.number,
+        name: schema.tables.name,
+        locationId: schema.locations.id,
+      })
+      .from(schema.tables)
+      .innerJoin(schema.areas, eq(schema.tables.areaId, schema.areas.id))
+      .innerJoin(schema.locations, eq(schema.areas.locationId, schema.locations.id))
+      .where(and(eq(schema.tables.id, tableId), eq(schema.locations.tenantId, tenantId)))
+      .limit(1);
+    if (!row) throw new NotFoundException('Sto nije pronađen.');
+    return { locationId: row.locationId, label: labelOf(row) };
+  }
+
+  private async assertLocationBelongsToTenant(locationId: string, tenantId: string) {
+    const [location] = await this.db
+      .select({ id: schema.locations.id })
+      .from(schema.locations)
+      .where(and(eq(schema.locations.id, locationId), eq(schema.locations.tenantId, tenantId)))
+      .limit(1);
+    if (!location) throw new BadRequestException('Lokacija ne pripada ovom tenantu');
+  }
+}
