@@ -596,6 +596,92 @@ describe('OrderService', () => {
       expect(captured.item?.lineTotalMinor).toBe(1000);
     });
 
+    it("'catalog' rejects a modifier whose negative delta would push the line price negative", async () => {
+      const { tx } = capturingTx({
+        modifierGroupsOfProduct: [{ productId: 'p-1', groupId: 'g-extras' }],
+        groupRows: [
+          {
+            id: 'g-extras',
+            name: 'Dodaci',
+            minSelect: 0,
+            maxSelect: 3,
+            isRequired: false,
+            isActive: true,
+          },
+        ],
+        modifierRows: [
+          {
+            id: 'm-nosir',
+            groupId: 'g-extras',
+            name: 'Bez sira',
+            priceDeltaMinor: -5000,
+            isActive: true,
+          },
+        ],
+      });
+      service = new OrderService(makeDb(tx));
+
+      await expect(
+        service.addItem(
+          'order-1',
+          {
+            productId: 'p-1',
+            productName: 'Pica',
+            quantity: 1,
+            unitPriceMinor: 3000,
+            modifiers: [{ modifierId: 'm-nosir', name: 'Bez sira', priceDeltaMinor: -5000 }],
+          },
+          { tenantId: 't1', priceSource: 'catalog', discountAllowed: false }
+        )
+      ).rejects.toThrow(/Cena stavke ne može biti negativna/);
+    });
+
+    it("'catalog' accepts a negative modifier delta that keeps the line price at or above zero", async () => {
+      const { tx, captured } = capturingTx({
+        modifierGroupsOfProduct: [{ productId: 'p-1', groupId: 'g-extras' }],
+        groupRows: [
+          {
+            id: 'g-extras',
+            name: 'Dodaci',
+            minSelect: 0,
+            maxSelect: 3,
+            isRequired: false,
+            isActive: true,
+          },
+        ],
+        modifierRows: [
+          {
+            id: 'm-nosir',
+            groupId: 'g-extras',
+            name: 'Bez sira',
+            priceDeltaMinor: -500,
+            isActive: true,
+          },
+        ],
+      });
+      service = new OrderService(makeDb(tx));
+
+      // PRODUCT.basePriceMinor is 850 (see capturingTx's fixed PRODUCT above) -- priceSource
+      // 'catalog' ignores the client's unitPriceMinor entirely, so the guard is exercised
+      // against 850 + (-500) = 350, still >= 0.
+      await service.addItem(
+        'order-1',
+        {
+          productId: 'p-1',
+          productName: 'Pica',
+          quantity: 1,
+          unitPriceMinor: 8000,
+          modifiers: [{ modifierId: 'm-nosir', name: 'Bez sira', priceDeltaMinor: -500 }],
+        },
+        { tenantId: 't1', priceSource: 'catalog', discountAllowed: false }
+      );
+
+      expect(captured.modifiers).toEqual([
+        expect.objectContaining({ modifierId: 'm-nosir', priceDeltaMinor: -500 }),
+      ]);
+      expect(captured.item?.lineTotalMinor).toBe(350);
+    });
+
     it("'catalog' rejects a modifier that does not belong to one of the product's groups", async () => {
       const { tx } = capturingTx({
         modifierGroupsOfProduct: [{ productId: 'p-1', groupId: 'g-extras' }],

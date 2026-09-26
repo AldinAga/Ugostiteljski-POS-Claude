@@ -1402,8 +1402,21 @@ export class OrderService {
       }
     }
 
+    const unitPriceMinor = product.basePriceMinor + (variant?.priceDeltaMinor ?? 0);
+    // Catalog modifiers allow any integer delta (e.g. "Bez sira" as -5000), but the resulting
+    // line price must not go negative. Mirrors the same guard in site-gateway's order-routes.ts
+    // so an offline-priced item and its cloud re-price never disagree on whether it was
+    // rejected.
+    const modifierDeltaMinor = modifiers.reduce(
+      (sum, m) => sum + (m.priceDeltaMinor ?? 0) * (m.quantity ?? 1),
+      0
+    );
+    if (unitPriceMinor + modifierDeltaMinor < 0) {
+      throw new BadRequestException('Cena stavke ne može biti negativna');
+    }
+
     return {
-      unitPriceMinor: product.basePriceMinor + (variant?.priceDeltaMinor ?? 0),
+      unitPriceMinor,
       productName: product.name,
       // No fallback to input.variantName: it is free text printed on the receipt and the kitchen
       // ticket, so without a real variant there is no variant label at all.

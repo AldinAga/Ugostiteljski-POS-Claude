@@ -143,4 +143,78 @@ describe('POST /orders/:localOrderId/items — modifiers and note (v12)', () => 
 
     expect(res.statusCode).toBe(400);
   });
+
+  it('accepts a negative modifier delta (e.g. "Bez sira") and totals it correctly', async () => {
+    const res = await app.inject({
+      method: 'POST',
+      url: `/orders/${orderId}/items`,
+      headers: authHeaders,
+      payload: {
+        productName: 'Pica',
+        quantity: 2,
+        unitPriceMinor: 80000,
+        modifiers: [
+          { modifierId: 'm-nosir', name: 'Bez sira', priceDeltaMinor: -5000, quantity: 1 },
+        ],
+      },
+    });
+
+    expect(res.statusCode).toBe(201);
+    const body = res.json();
+    const item = body.items[0];
+    expect(item.modifiers).toEqual([
+      { modifierId: 'm-nosir', name: 'Bez sira', priceDeltaMinor: -5000, quantity: 1 },
+    ]);
+    // (unit + Σdelta×qty) × quantity
+    expect(item.lineTotalMinor).toBe((80000 + -5000 * 1) * 2);
+  });
+
+  it('rejects a negative modifier delta that would push the line total negative', async () => {
+    const res = await app.inject({
+      method: 'POST',
+      url: `/orders/${orderId}/items`,
+      headers: authHeaders,
+      payload: {
+        productName: 'Pica',
+        quantity: 1,
+        unitPriceMinor: 3000,
+        modifiers: [
+          { modifierId: 'm-nosir', name: 'Bez sira', priceDeltaMinor: -5000, quantity: 1 },
+        ],
+      },
+    });
+
+    expect(res.statusCode).toBe(400);
+    expect(res.json()).toEqual({ error: 'Cena stavke ne može biti negativna' });
+  });
+
+  it('falls back to [] instead of 500ing when modifiers_json is corrupt', async () => {
+    const addRes = await app.inject({
+      method: 'POST',
+      url: `/orders/${orderId}/items`,
+      headers: authHeaders,
+      payload: { productName: 'Kapučino', quantity: 1, unitPriceMinor: 25000 },
+    });
+    expect(addRes.statusCode).toBe(201);
+    const itemId = addRes.json().items[0].id;
+
+    // Simulate a corrupt row -- e.g. written by a path that bypassed addItem's JSON.stringify.
+    db.prepare(`UPDATE local_order_items SET modifiers_json = ? WHERE id = ?`).run(
+      'not valid json{{',
+      itemId
+    );
+
+    // send-to-kitchen re-serializes all items through toOrderResponse -- this is where a
+    // corrupt modifiers_json used to throw and 500 the whole order.
+    const sendRes = await app.inject({
+      method: 'POST',
+      url: `/orders/${orderId}/send-to-kitchen`,
+      headers: authHeaders,
+      payload: {},
+    });
+
+    expect(sendRes.statusCode).toBe(200);
+    const item = sendRes.json().items.find((i: { id: string }) => i.id === itemId);
+    expect(item.modifiers).toEqual([]);
+  });
 });

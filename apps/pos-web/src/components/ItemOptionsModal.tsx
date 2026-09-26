@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from 'react';
 import type { Product } from '@/stores';
-import { formatMinor } from '@/utils/money';
+import { formatMinor, formatModifierDelta } from '@/utils/money';
 import {
   initialSelection,
   isSelectionComplete,
@@ -119,8 +119,11 @@ export function ItemOptionsModal({
                       }
                     >
                       {modifier.name}
-                      {modifier.priceDeltaMinor > 0 && (
-                        <small> +{formatMinor(modifier.priceDeltaMinor, product.currency)}</small>
+                      {modifier.priceDeltaMinor !== 0 && (
+                        <small>
+                          {' '}
+                          {formatModifierDelta(modifier.priceDeltaMinor, product.currency)}
+                        </small>
                       )}
                     </button>
                   );

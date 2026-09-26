@@ -161,7 +161,10 @@ export function registerOrderRoutes(
                   {
                     modifierId: Type.String({ minLength: 1, maxLength: 64 }),
                     name: Type.String({ minLength: 1, maxLength: 150 }),
-                    priceDeltaMinor: Type.Integer({ minimum: 0 }),
+                    // Negative deltas are legal (e.g. "Bez sira" discounts); the catalog DTO
+                    // allows any integer here. The combined line total is still guarded against
+                    // going negative below.
+                    priceDeltaMinor: Type.Integer(),
                     quantity: Type.Integer({ minimum: 1, maximum: 10 }),
                   },
                   { additionalProperties: false }
@@ -195,6 +198,17 @@ export function registerOrderRoutes(
         return reply.status(404).send({ error: 'Order not found' });
       }
 
+      // Modifier deltas may be negative (e.g. "Bez sira -5000"), but the resulting unit price
+      // must not go negative -- mirrors cloud-api's OrderService.priceFromCatalog guard so an
+      // offline-priced item and its cloud re-price never disagree on whether it was rejected.
+      const modifierDeltaMinor = (body.modifiers ?? []).reduce(
+        (sum, m) => sum + m.priceDeltaMinor * m.quantity,
+        0
+      );
+      if (body.unitPriceMinor + modifierDeltaMinor < 0) {
+        return reply.status(400).send({ error: 'Cena stavke ne može biti negativna' });
+      }
+
       try {
         const result = localOrderService.addItem(localOrderId, {
           id: body.id,
@@ -214,7 +228,7 @@ export function registerOrderRoutes(
 
         return reply
           .status(201)
-          .send(toOrderResponse(localOrderService, result.order, result.items));
+          .send(toOrderResponse(localOrderService, result.order, result.items, logger));
       } catch (error) {
         logger.error({ err: error }, 'Failed to add item to local order');
         return reply.status(500).send({ error: 'Failed to add item to order' });
@@ -255,7 +269,7 @@ export function registerOrderRoutes(
           return reply.status(404).send({ error: 'Order not found' });
         }
 
-        return reply.send(toOrderResponse(localOrderService, result.order, result.items));
+        return reply.send(toOrderResponse(localOrderService, result.order, result.items, logger));
       } catch (error) {
         logger.error({ err: error }, 'Failed to send local order to kitchen');
         return reply.status(500).send({ error: 'Failed to send order to kitchen' });
@@ -353,7 +367,8 @@ export function registerOrderRoutes(
 function toOrderResponse(
   localOrderService: LocalOrderService,
   order: LocalOrderRow,
-  items: LocalOrderItemRow[]
+  items: LocalOrderItemRow[],
+  logger?: Logger
 ) {
   const anySent = items.some((item) => item.status === 'sent');
   const totalMinor = items.reduce((sum, item) => sum + item.line_total_minor, 0);
@@ -372,12 +387,37 @@ function toOrderResponse(
       unitPriceMinor: item.unit_price_minor,
       lineTotalMinor: item.line_total_minor,
       status: item.status,
-      modifiers: JSON.parse(item.modifiers_json || '[]'),
+      modifiers: parseModifiersJson(item.modifiers_json, item.id, logger),
       note: item.note,
     })),
     localSequence: order.local_sequence,
     synced: localOrderService.isSynced(order.id),
   };
+}
+
+/**
+ * Safe-parses a stored item's `modifiers_json` column. A corrupt row (bad JSON, or JSON that
+ * is not an array -- neither should happen through the normal addItem path, but this column is
+ * read back on every GET/POST response, including after an offline sync event may have written
+ * it some other way) used to 500 the whole order response via an uncaught JSON.parse throw.
+ * Falls back to `[]` and logs a warning instead, so one bad item can't take the order down.
+ */
+function parseModifiersJson(raw: string | null | undefined, itemId: string, logger?: Logger) {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) {
+      logger?.warn({ itemId, modifiersJson: raw }, 'modifiers_json is not an array; using []');
+      return [];
+    }
+    return parsed;
+  } catch (error) {
+    logger?.warn(
+      { itemId, err: error, modifiersJson: raw },
+      'Failed to parse modifiers_json; using []'
+    );
+    return [];
+  }
 }
 
 /**
