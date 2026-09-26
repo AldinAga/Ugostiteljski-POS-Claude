@@ -140,9 +140,12 @@ export const useGuestRequestsStore = create<GuestRequestsState>((set, get) => ({
   reset: () => set({ open: {}, announced: {}, closed: {}, receivedAt: {} }),
 }));
 
-/** Toast + chime for a newly seen request. The toast's action is the confirm step. */
-export function announceGuestRequest(request: GuestRequest): void {
-  playChime();
+/**
+ * Toast only, no chime -- used when a caller wants one chime for a whole batch of
+ * requests instead of one per request (see useGuestRequestsRefresh). The toast's
+ * action is the confirm step.
+ */
+export function addGuestRequestToast(request: GuestRequest): void {
   useNotificationStore.getState().addToast(guestRequestMessage(request), {
     key: guestRequestToastKey(request.id),
     // A guest is waiting: the toast stays until someone takes the request.
@@ -160,6 +163,12 @@ export function announceGuestRequest(request: GuestRequest): void {
       },
     },
   });
+}
+
+/** Chime + toast for a single newly seen request (a WS push arrives one at a time). */
+export function announceGuestRequest(request: GuestRequest): void {
+  playChime();
+  addGuestRequestToast(request);
 }
 
 /** Called for a WS "acknowledged" push and after a local acknowledge. */

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   FloorPlan,
+  GuestRequestIcon,
   GuestRequestsPanel,
   Logo,
   TableQrModal,
@@ -181,7 +182,7 @@ export function TablesPage() {
               onClick={() => setRequestsPanel(null)}
               aria-label={`Zahtevi gostiju: ${requestCount}`}
             >
-              <span aria-hidden="true">🔔</span>
+              <GuestRequestIcon type="call_waiter" size={18} />
               <span className="guest-requests-counter-count" aria-live="polite">
                 {requestCount}
               </span>

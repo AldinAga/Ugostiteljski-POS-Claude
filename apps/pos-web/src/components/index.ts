@@ -2,6 +2,7 @@ export { ErrorBoundary } from './ErrorBoundary';
 export { Layout } from './Layout';
 export { TouchButton } from './TouchButton';
 export { CategoryIcon } from './CategoryIcon';
+export { GuestRequestIcon } from './GuestRequestIcon';
 export { Logo } from './Logo';
 export { FloorPlan } from './FloorPlan';
 export { GuestRequestsPanel } from './GuestRequestsPanel';
