@@ -6,6 +6,9 @@ import { AuthTokenService } from '../auth/auth-token.service';
 import { KdsService } from './kds.service';
 import { KdsEventsService, KdsOrderReadyEvent } from './kds-events.service';
 import { PROXY_IDENTITY_HEADER, ProxyIdentityService } from '../../common/auth';
+import { GuestRequestsEventsService } from '../guest-requests/guest-requests-events.service';
+import type { GuestRequestEvent } from '../guest-requests/guest-requests.types';
+import type { AccessTokenPayload, WsTicketPayload } from '../auth/auth-token.service';
 
 const OPEN_STATE = 1;
 
@@ -43,6 +46,18 @@ interface ClientState {
    * ever sets `stationId` and a POS terminal only ever sets this.
    */
   orderReadyLocationId?: string;
+  /**
+   * Set by `guest-requests:subscribe` — a POS till that wants "guest calls the
+   * waiter / asks for the bill" pushes for its location. Independent of the two
+   * subscriptions above.
+   */
+  guestRequestsLocationId?: string;
+  /**
+   * True when the socket authenticated with a QR-guest session token (it carries
+   * guestTableId). A guest is a real employee of the tenant, so without this flag
+   * it could subscribe to every table's requests at the location.
+   */
+  isGuest: boolean;
 }
 
 /**
@@ -65,6 +80,8 @@ interface ClientState {
  * not the full KDS board protocol:
  *   client -> server: { type: 'order-ready:subscribe', payload: { locationId } }
  *   server -> client: { type: 'order:ready', payload: { orderId, orderNumber, tableId, tableDisplayName, locationId } }
+ *   client -> server: { type: 'guest-requests:subscribe', payload: { locationId } }   (staff only)
+ *   server -> client: { type: 'guest-request:created' | 'guest-request:acknowledged', payload: <GuestRequestView> }
  *
  * Auth: TWO modes, both live simultaneously.
  *
@@ -110,7 +127,8 @@ export class KdsGateway implements OnGatewayConnection, OnGatewayDisconnect, OnM
     private readonly authTokenService: AuthTokenService,
     private readonly kdsService: KdsService,
     private readonly kdsEvents: KdsEventsService,
-    private readonly proxyIdentity: ProxyIdentityService
+    private readonly proxyIdentity: ProxyIdentityService,
+    private readonly guestRequestEvents: GuestRequestsEventsService
   ) {}
 
   onModuleInit(): void {
@@ -119,6 +137,12 @@ export class KdsGateway implements OnGatewayConnection, OnGatewayDisconnect, OnM
     });
     this.kdsEvents.onOrderReady((event) => {
       this.broadcastOrderReady(event);
+    });
+    this.guestRequestEvents.onCreated((event) => {
+      this.broadcastGuestRequest('guest-request:created', event);
+    });
+    this.guestRequestEvents.onAcknowledged((event) => {
+      this.broadcastGuestRequest('guest-request:acknowledged', event);
     });
   }
 
@@ -149,7 +173,7 @@ export class KdsGateway implements OnGatewayConnection, OnGatewayDisconnect, OnM
         client.close(1008, 'unauthorized');
         return;
       }
-      this.clients.set(client, { tenantId: decoded.tenantId, employeeId: decoded.employeeId });
+      this.clients.set(client, this.stateFor(decoded));
     } else {
       // `message` mode — no credential on the URL. Hold the socket
       // unauthenticated until the `auth` frame arrives, or close it 1008.
@@ -251,7 +275,7 @@ export class KdsGateway implements OnGatewayConnection, OnGatewayDisconnect, OnM
       if (!this.pending.has(client)) return;
 
       this.clearPending(client);
-      this.clients.set(client, { tenantId: decoded.tenantId, employeeId: decoded.employeeId });
+      this.clients.set(client, this.stateFor(decoded));
       return;
     }
 
@@ -277,6 +301,16 @@ export class KdsGateway implements OnGatewayConnection, OnGatewayDisconnect, OnM
       const payload = (msg.payload ?? {}) as { locationId?: unknown };
       if (typeof payload.locationId !== 'string') return;
       state.orderReadyLocationId = payload.locationId;
+      return;
+    }
+
+    if (msg.type === 'guest-requests:subscribe') {
+      // Staff only. The locationId is client-chosen, but broadcasts also match on
+      // the token's tenantId, so naming another tenant's location yields nothing.
+      if (state.isGuest) return;
+      const payload = (msg.payload ?? {}) as { locationId?: unknown };
+      if (typeof payload.locationId !== 'string') return;
+      state.guestRequestsLocationId = payload.locationId;
     }
   }
 
@@ -294,6 +328,14 @@ export class KdsGateway implements OnGatewayConnection, OnGatewayDisconnect, OnM
       // doesn't belong to this client's tenant/location — no snapshot leaks.
       this.logger.warn(`KDS snapshot dispatch failed: ${(err as Error)?.message ?? err}`);
     }
+  }
+
+  private stateFor(decoded: AccessTokenPayload | WsTicketPayload): ClientState {
+    return {
+      tenantId: decoded.tenantId,
+      employeeId: decoded.employeeId,
+      isGuest: 'guestTableId' in decoded && typeof decoded.guestTableId === 'string',
+    };
   }
 
   private sendTo(client: WebSocket, type: string, payload: unknown): void {
@@ -363,6 +405,27 @@ export class KdsGateway implements OnGatewayConnection, OnGatewayDisconnect, OnM
     };
     for (const [client] of targets) {
       this.sendTo(client, 'order:ready', payload);
+    }
+  }
+
+  /**
+   * Push a guest request change to every staff socket subscribed to its tenant +
+   * location. Best-effort like broadcastOrderReady. pos-web also re-reads
+   * GET /guest-requests every 15 s, so a push lost to a dropped socket is
+   * recovered within that interval.
+   */
+  broadcastGuestRequest(
+    type: 'guest-request:created' | 'guest-request:acknowledged',
+    event: GuestRequestEvent
+  ): void {
+    for (const [client, state] of this.clients.entries()) {
+      if (
+        !state.isGuest &&
+        state.tenantId === event.tenantId &&
+        state.guestRequestsLocationId === event.request.locationId
+      ) {
+        this.sendTo(client, type, event.request);
+      }
     }
   }
 }

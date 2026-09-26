@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  ForbiddenException,
   Get,
   Header,
   HttpCode,
@@ -149,6 +150,12 @@ export class AuthController {
   @HttpCode(HttpStatus.OK)
   @Header('Cache-Control', 'no-store')
   async issueWsTicket(@Req() request: any) {
+    // A ticket carries only employee + tenant, so exchanging a QR-guest token for
+    // one would launder away the guestTableId claim and let the guest pass as staff
+    // on /ws/kds. Guests have no WebSocket use at all (they poll).
+    if (request.guestTableId) {
+      throw new ForbiddenException('Gost ne može otvoriti vezu osoblja.');
+    }
     return this.authTokenService.issueWsTicket(request.employeeId, request.tenantId);
   }
 

@@ -5,13 +5,14 @@ import { KdsGateway } from './kds.gateway';
 import { KdsEventsService } from './kds-events.service';
 import { AuthModule } from '../auth/auth.module';
 import { NotificationsModule } from '../notifications/notifications.module';
+import { GuestRequestsModule } from '../guest-requests/guest-requests.module';
 
 // NotificationsModule only imports ConfigModule — it does not import
 // KdsModule/AuthModule (directly or transitively) — so this is a plain DAG
 // edge, not a cycle; no forwardRef() needed (same reasoning as
 // InventoryModule's identical import).
 @Module({
-  imports: [AuthModule, NotificationsModule],
+  imports: [AuthModule, NotificationsModule, GuestRequestsModule],
   controllers: [KdsController],
   providers: [KdsService, KdsGateway, KdsEventsService],
   exports: [KdsService, KdsEventsService],
