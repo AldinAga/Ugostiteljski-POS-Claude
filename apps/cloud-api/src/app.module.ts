@@ -13,6 +13,7 @@ import { SubscriptionModule } from './modules/subscription/subscription.module';
 import { CatalogModule } from './modules/catalog/catalog.module';
 import { OrdersModule } from './modules/orders/orders.module';
 import { GuestModule } from './modules/guest/guest.module';
+import { GuestRequestsModule } from './modules/guest-requests/guest-requests.module';
 import { DeliveryModule } from './modules/delivery/delivery.module';
 import { PaymentsModule } from './modules/payments/payments.module';
 import { KdsModule } from './modules/kds/kds.module';
@@ -81,6 +82,7 @@ import { CsrfInterceptor, ProxyIdentityGuard, SessionAuthModule } from './common
     CatalogModule,
     OrdersModule,
     GuestModule,
+    GuestRequestsModule,
     DeliveryModule,
     PaymentsModule,
     KdsModule,

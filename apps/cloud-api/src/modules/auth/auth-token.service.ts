@@ -14,7 +14,9 @@ export interface AccessTokenPayload {
   legacy?: boolean;
   // Present only on QR-guest session tokens (GuestService.redeemTableToken): the one table
   // this guest is sitting at. Guest-request routes read the table from here and never from
-  // the request body, and staff routes refuse any token that carries it.
+  // the request body, and staff-only guest-request routes refuse any token that carries it
+  // (requireStaffPrincipal in guest-requests/guest-principal.ts). Not refused globally: the
+  // guest-ordering flow uses this same token on the menu and order routes.
   guestTableId?: string;
 }
 

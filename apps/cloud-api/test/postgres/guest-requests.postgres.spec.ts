@@ -1,9 +1,10 @@
-import { BadRequestException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import { and, eq } from 'drizzle-orm';
 import * as schema from '../../src/database/schema';
 import { GuestRequestsService } from '../../src/modules/guest-requests/guest-requests.service';
 import { GuestRequestsEventsService } from '../../src/modules/guest-requests/guest-requests-events.service';
 import type { GuestRequestEvent } from '../../src/modules/guest-requests/guest-requests.types';
+import { requireRealConcurrency } from './concurrency-guard';
 import { closePostgresTestDb, getPostgresTestDb } from './db';
 
 /**
@@ -250,5 +251,92 @@ describe('GuestRequestsService (Postgres)', () => {
     await expect(
       service.listOpenForLocation(mine.tenantId, theirs.locationId)
     ).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  describe('acknowledge', () => {
+    const acked: GuestRequestEvent[] = [];
+    beforeAll(() => events.onAcknowledged((e) => acked.push(e)));
+
+    it('claims the open request, stamps who and when, emits once', async () => {
+      const v = await seedVenue();
+      const { request } = await service.createForTable({
+        tenantId: v.tenantId,
+        tableId: v.table4,
+        type: 'call_waiter',
+      });
+      const result = await service.acknowledge(v.tenantId, request.id, v.employeeId);
+      expect(result).toMatchObject({
+        id: request.id,
+        status: 'acknowledged',
+        acknowledgedBy: v.employeeId,
+        tableLabel: 'Sto 4',
+      });
+      expect(result.acknowledgedAt).toBeInstanceOf(Date);
+      expect(acked.filter((e) => e.request.id === request.id)).toHaveLength(1);
+    });
+
+    it('a second acknowledge gets 409 "Zahtev je već preuzet"', async () => {
+      const v = await seedVenue();
+      const { request } = await service.createForTable({
+        tenantId: v.tenantId,
+        tableId: v.table4,
+        type: 'call_waiter',
+      });
+      await service.acknowledge(v.tenantId, request.id, v.employeeId);
+      await expect(service.acknowledge(v.tenantId, request.id, v.employeeId)).rejects.toThrow(
+        'Zahtev je već preuzet'
+      );
+    });
+
+    it("another tenant's id is a 404 and the row stays open", async () => {
+      const mine = await seedVenue('mine');
+      const theirs = await seedVenue('theirs');
+      const { request } = await service.createForTable({
+        tenantId: theirs.tenantId,
+        tableId: theirs.table4,
+        type: 'call_waiter',
+      });
+      await expect(
+        service.acknowledge(mine.tenantId, request.id, mine.employeeId)
+      ).rejects.toBeInstanceOf(NotFoundException);
+      const [row] = await db
+        .select()
+        .from(schema.guestRequests)
+        .where(eq(schema.guestRequests.id, request.id));
+      expect(row.status).toBe('open');
+    });
+  });
+
+  describe('acknowledge under real concurrency', () => {
+    beforeAll(() => {
+      requireRealConcurrency();
+    });
+
+    it('exactly one of two simultaneous acknowledges wins; the loser gets 409', async () => {
+      const v = await seedVenue();
+      const { request } = await service.createForTable({
+        tenantId: v.tenantId,
+        tableId: v.table4,
+        type: 'request_bill',
+      });
+      const results = await Promise.allSettled([
+        service.acknowledge(v.tenantId, request.id, v.employeeId),
+        service.acknowledge(v.tenantId, request.id, v.employeeId),
+      ]);
+      expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+      const rejected = results.filter((r) => r.status === 'rejected') as PromiseRejectedResult[];
+      expect(rejected).toHaveLength(1);
+      expect(rejected[0].reason).toBeInstanceOf(ConflictException);
+    });
+
+    it('two simultaneous creates for one table and type leave exactly one open row', async () => {
+      const v = await seedVenue();
+      const results = await Promise.all([
+        service.createForTable({ tenantId: v.tenantId, tableId: v.table4, type: 'call_waiter' }),
+        service.createForTable({ tenantId: v.tenantId, tableId: v.table4, type: 'call_waiter' }),
+      ]);
+      expect(new Set(results.map((r) => r.request.id)).size).toBe(1);
+      expect(results.filter((r) => r.created)).toHaveLength(1);
+    });
   });
 });

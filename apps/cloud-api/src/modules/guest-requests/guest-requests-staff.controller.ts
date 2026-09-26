@@ -1,0 +1,49 @@
+import {
+  Controller,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Param,
+  ParseUUIDPipe,
+  Post,
+  Query,
+  Req,
+} from '@nestjs/common';
+import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { IsIn, IsOptional, IsUUID } from 'class-validator';
+import { AuthenticatedRequest, requireStaffPrincipal } from './guest-principal';
+import { GuestRequestsService } from './guest-requests.service';
+
+class ListGuestRequestsQueryDto {
+  @IsUUID()
+  locationId!: string;
+
+  // Only open requests are listed; the param is accepted so the documented
+  // `?status=open` URL validates.
+  @IsOptional()
+  @IsIn(['open'])
+  status?: 'open';
+}
+
+/** Staff side. Every handler goes through requireStaffPrincipal, which refuses the QR-guest token. */
+@ApiTags('guest-requests')
+@Controller('guest-requests')
+export class GuestRequestsStaffController {
+  constructor(private readonly service: GuestRequestsService) {}
+
+  @Get()
+  @ApiOperation({ summary: 'Open guest requests at a location, oldest first' })
+  async list(@Query() query: ListGuestRequestsQueryDto, @Req() request: AuthenticatedRequest) {
+    const { tenantId } = requireStaffPrincipal(request);
+    return this.service.listOpenForLocation(tenantId, query.locationId);
+  }
+
+  @Post(':id/acknowledge')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Take a guest request (single winner)' })
+  @ApiResponse({ status: 409, description: 'Zahtev je već preuzet' })
+  async acknowledge(@Param('id', ParseUUIDPipe) id: string, @Req() request: AuthenticatedRequest) {
+    const { tenantId, employeeId } = requireStaffPrincipal(request);
+    return this.service.acknowledge(tenantId, id, employeeId);
+  }
+}

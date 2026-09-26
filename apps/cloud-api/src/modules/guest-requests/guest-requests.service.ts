@@ -130,6 +130,42 @@ export class GuestRequestsService {
     );
   }
 
+  /**
+   * The UPDATE is the claim: conditional on status='open' and on the caller's
+   * tenant, with the returned row checked. Two waiters racing both run it, and
+   * Postgres row locking lets exactly one match. The loser sees zero rows and is
+   * told why with one follow-up read (404 when the id is not this tenant's, 409
+   * when someone else already took it). No read-then-write status check.
+   */
+  async acknowledge(tenantId: string, id: string, employeeId: string): Promise<GuestRequestView> {
+    const [claimed] = await this.db
+      .update(schema.guestRequests)
+      .set({ status: 'acknowledged', acknowledgedAt: new Date(), acknowledgedBy: employeeId })
+      .where(
+        and(
+          eq(schema.guestRequests.id, id),
+          eq(schema.guestRequests.tenantId, tenantId),
+          eq(schema.guestRequests.status, 'open')
+        )
+      )
+      .returning();
+
+    if (!claimed) {
+      const [existing] = await this.db
+        .select({ id: schema.guestRequests.id })
+        .from(schema.guestRequests)
+        .where(and(eq(schema.guestRequests.id, id), eq(schema.guestRequests.tenantId, tenantId)))
+        .limit(1);
+      if (!existing) throw new NotFoundException('Zahtev nije pronađen.');
+      throw new ConflictException('Zahtev je već preuzet');
+    }
+
+    const table = await this.resolveTable(tenantId, claimed.tableId);
+    const request = toView(claimed, table.label);
+    this.events.emitAcknowledged({ tenantId, request });
+    return request;
+  }
+
   /** Table -> area -> location, filtered on the TOKEN's tenant: a foreign table is a 404. */
   private async resolveTable(
     tenantId: string,
