@@ -23,7 +23,14 @@ export const QUICK_NOTES = [
 const NOTE_MAX = 200;
 const needsChoice = (g: ProductModifierGroup) => g.isRequired || g.minSelect > 0;
 
-/** Mirrors the server: a group that needs a choice starts on its default (else its first option). */
+/**
+ * Does NOT mirror the server: the server (OrderService.priceFromCatalog) rejects a required
+ * group with no default when nothing is sent at all -- it never falls back to "first option" on
+ * its own. The till pre-selects a fallback (default, else first option) so it always sends an
+ * explicit choice and that server-side rejection path is never actually exercised from the POS;
+ * it only fires for a caller that skips this picker (e.g. the QR guest flow sending no
+ * modifiers), where the server's own default-application logic takes over instead.
+ */
 export function initialSelection(groups: ProductModifierGroup[]): Selection {
   const selection: Selection = {};
   for (const group of groups) {
