@@ -283,9 +283,22 @@ function createStore() {
     }),
 
     select: (projection?: any) => ({
-      from: (table: any) => ({
-        where: (cond: any) => selectResult(table, cond, projection),
-      }),
+      from: (table: any) => {
+        // Joined selects (CatalogService.attachModifierGroups) are NOT evaluated:
+        // no join matcher exists here, so they resolve to no rows. Every list
+        // therefore comes back with `modifierGroups: []`; the join itself is
+        // covered by catalog.service.spec.ts, not by this suite.
+        const joined = {
+          innerJoin: () => joined,
+          leftJoin: () => joined,
+          where: () => Promise.resolve([] as Row[]),
+        };
+        return {
+          where: (cond: any) => selectResult(table, cond, projection),
+          innerJoin: joined.innerJoin,
+          leftJoin: joined.leftJoin,
+        };
+      },
     }),
 
     delete: (table: any) => ({
@@ -413,7 +426,12 @@ describe('Catalog — e2e (pravi app + in-memory baza)', () => {
     store._seed(schema.priceListItems, []);
 
     const moduleRef = await Test.createTestingModule({
-      imports: [DatabaseModule, ConfigModule.forRoot({ isGlobal: true }), StorageModule, CatalogModule],
+      imports: [
+        DatabaseModule,
+        ConfigModule.forRoot({ isGlobal: true }),
+        StorageModule,
+        CatalogModule,
+      ],
     })
       .overrideProvider(DRIZZLE_DB)
       .useValue(store)
@@ -629,6 +647,8 @@ describe('Catalog — e2e (pravi app + in-memory baza)', () => {
         data: [expect.objectContaining({ id: productId })],
         meta: { page: 1, limit: 20, total: 1 },
       });
+      // The list attaches modifier groups (empty: this product has no links).
+      expect(res.body.data[0].modifierGroups).toEqual([]);
     });
 
     it('GET /products/:id — vraća proizvod sa varijantama i grupama', async () => {
