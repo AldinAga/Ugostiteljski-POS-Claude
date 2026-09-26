@@ -83,6 +83,37 @@ describe('KdsGateway guest-request push', () => {
     expect(guest.send).not.toHaveBeenCalled();
   });
 
+  it('refuses board and order-ready subscriptions from a QR-guest socket', async () => {
+    // guest-web opens no socket at all, so a guest socket is only ever a token
+    // replayed by hand; the guest's session hands it its locationId, which is all
+    // order-ready:subscribe needs to hear every table's "order ready" pushes.
+    const getBoard = jest.fn(async () => ({ tickets: [] }));
+    (gateway as any).kdsService = { getBoard };
+    const send = async (socket: any, type: string, payload: unknown) =>
+      (gateway as any).onMessage(socket, JSON.stringify({ type, payload }));
+
+    const guest = connect({ tenantId: 't1', employeeId: 'qr', isGuest: true });
+    await send(guest, 'board:subscribe', { locationId: 'loc-1', stationId: 'st-1' });
+    await send(guest, 'board:snapshot:request', {});
+    await send(guest, 'order-ready:subscribe', { locationId: 'loc-1' });
+    const state = (gateway as any).clients.get(guest);
+    expect(state.locationId).toBeUndefined();
+    expect(state.stationId).toBeUndefined();
+    expect(state.orderReadyLocationId).toBeUndefined();
+    expect(getBoard).not.toHaveBeenCalled();
+
+    // Control: the same frames from a staff socket are honoured.
+    const staff = connect({ tenantId: 't1', employeeId: 'w1', isGuest: false });
+    await send(staff, 'board:subscribe', { locationId: 'loc-1', stationId: 'st-1' });
+    await send(staff, 'order-ready:subscribe', { locationId: 'loc-1' });
+    expect((gateway as any).clients.get(staff)).toMatchObject({
+      locationId: 'loc-1',
+      stationId: 'st-1',
+      orderReadyLocationId: 'loc-1',
+    });
+    expect(getBoard).toHaveBeenCalledTimes(1);
+  });
+
   it('never broadcasts to a guest socket even if it holds a subscription', () => {
     const guest = connect({
       tenantId: 't1',

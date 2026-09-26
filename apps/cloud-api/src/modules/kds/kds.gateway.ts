@@ -283,6 +283,11 @@ export class KdsGateway implements OnGatewayConnection, OnGatewayDisconnect, OnM
     // mode too, so it is an intentional no-op rather than an error.
     if (msg.type === 'auth') return;
 
+    // Deny-by-default for QR-guest sockets, the WS twin of GuestTokenGuard:
+    // guest-web opens no socket, and every subscription below would otherwise
+    // hand a guest other tables' orders (board) or "order ready" pushes.
+    if (state.isGuest) return;
+
     if (msg.type === 'board:subscribe') {
       const payload = (msg.payload ?? {}) as { locationId?: unknown; stationId?: unknown };
       if (typeof payload.locationId !== 'string' || typeof payload.stationId !== 'string') return;
@@ -307,7 +312,7 @@ export class KdsGateway implements OnGatewayConnection, OnGatewayDisconnect, OnM
     if (msg.type === 'guest-requests:subscribe') {
       // Staff only. The locationId is client-chosen, but broadcasts also match on
       // the token's tenantId, so naming another tenant's location yields nothing.
-      if (state.isGuest) return;
+      // (Guest sockets were already refused above.)
       const payload = (msg.payload ?? {}) as { locationId?: unknown };
       if (typeof payload.locationId !== 'string') return;
       state.guestRequestsLocationId = payload.locationId;
