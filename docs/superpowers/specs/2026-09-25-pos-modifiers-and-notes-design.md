@@ -70,7 +70,7 @@ POS already caches the catalog, so the picker works offline once the catalog has
   columns in `schema.sql` for fresh installs): `local_order_items.modifiers_json TEXT NOT NULL
 DEFAULT '[]'`, `local_order_items.note TEXT`.
 - `POST /orders/:localOrderId/items` body gains optional `modifiers` (max 20 entries:
-  `modifierId` string ≤64, `name` string ≤150, `priceDeltaMinor` int ≥0, `quantity` int 1–10)
+  `modifierId` string ≤64, `name` string ≤150, `priceDeltaMinor` int (may be negative, e.g. „Bez sira“; a negative unit total is rejected — see §6a), `quantity` int 1–10)
   and optional `note` (string ≤200). `additionalProperties: false` stays.
 - `LocalOrderService.addItem`: `lineTotalMinor = (unitPriceMinor + Σ delta×qty) × quantity` — the
   same formula as cloud `calculateOrderItemTotals` without tax/discount, so the offline total the
