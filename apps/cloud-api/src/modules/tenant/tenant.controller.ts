@@ -17,7 +17,7 @@ import {
 import { FileInterceptor } from '@nestjs/platform-express';
 import { TenantService } from './tenant.service';
 import { ApiTags, ApiOperation, ApiResponse, ApiConsumes, ApiBody } from '@nestjs/swagger';
-import { CreateTenantDto, UpdateTenantDto } from './tenant.dto';
+import { UpdateTenantDto } from './tenant.dto';
 import { SkipTenancy } from '../../common/guards';
 import { RequirePermission } from '../../common/guards/permissions.decorator';
 import { RequireModule } from '../../common/guards/module.decorator';
@@ -55,13 +55,9 @@ function assertOwnTenant(id: string, request: TenantRequest): string {
 export class TenantController {
   constructor(private readonly tenantService: TenantService) {}
 
-  @Post()
-  @RequirePermission('settings.manage')
-  @ApiOperation({ summary: 'Create a new tenant' })
-  @ApiResponse({ status: 201, description: 'Tenant created successfully' })
-  async create(@Body() data: CreateTenantDto) {
-    return this.tenantService.create(data);
-  }
+  // No POST /tenants. A tenant token belongs to one tenant, so minting another
+  // tenant from it is a platform act: it lives at POST /central/tenants behind
+  // CentralAuthGuard.
 
   @Get()
   @RequirePermission('settings.manage')

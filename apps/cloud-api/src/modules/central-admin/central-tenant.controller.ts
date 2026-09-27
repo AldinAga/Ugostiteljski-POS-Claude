@@ -1,4 +1,6 @@
-import { Body, Controller, Get, Param, Patch, Query, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
+import { TenantService } from '../tenant/tenant.service';
+import { CreateTenantDto } from '../tenant/tenant.dto';
 import { ApiTags } from '@nestjs/swagger';
 import { SkipAuth } from '../../common/guards/jwt-auth.decorator';
 import { SkipTenancy } from '../../common/guards/tenancy.decorator';
@@ -28,8 +30,19 @@ export class CentralTenantController {
   constructor(
     private readonly tenantService: CentralTenantService,
     private readonly subscriptionService: CentralSubscriptionService,
-    private readonly moduleService: CentralModuleService
+    private readonly moduleService: CentralModuleService,
+    private readonly tenants: TenantService
   ) {}
+
+  /**
+   * Create a tenant. Moved here from the tenant-token `POST /tenants`, where any
+   * tenant owner holding settings.manage could mint new tenants: creating one is
+   * the platform operator's act, so it takes the central-admin principal.
+   */
+  @Post()
+  async create(@Body() data: CreateTenantDto) {
+    return this.tenants.create(data);
+  }
 
   @Get()
   async list(@Query() query: ListCentralTenantsDto) {

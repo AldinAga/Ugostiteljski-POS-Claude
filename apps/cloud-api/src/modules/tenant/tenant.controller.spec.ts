@@ -1,4 +1,5 @@
-import { BadRequestException, ForbiddenException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, RequestMethod } from '@nestjs/common';
+import { METHOD_METADATA, PATH_METADATA } from '@nestjs/common/constants';
 import { TenantController } from './tenant.controller';
 
 // TenantController carries @SkipTenancy() (its :id is not a `tenantId` selector
@@ -24,6 +25,27 @@ describe('TenantController — own tenant only', () => {
   });
 
   const png = { buffer: Buffer.from('x'), mimetype: 'image/png', originalname: 'l.png', size: 1 };
+
+  it('exposes no POST /tenants: creating a tenant is not a tenant-token act', () => {
+    // Read from the routing metadata, not from the method name, so a renamed
+    // handler still counts. A tenant owner calling POST /tenants now gets 404.
+    const posts = Object.getOwnPropertyNames(TenantController.prototype)
+      .map((name) => (TenantController.prototype as any)[name])
+      .filter(
+        (fn) =>
+          typeof fn === 'function' &&
+          Reflect.getMetadata(METHOD_METADATA, fn) === RequestMethod.POST &&
+          ['', '/'].includes(String(Reflect.getMetadata(PATH_METADATA, fn)))
+      );
+    expect(posts).toEqual([]);
+    // Non-vacuity: the POST branding routes are still found by the same probe shape.
+    const brandingPosts = Object.getOwnPropertyNames(TenantController.prototype).filter(
+      (name) =>
+        Reflect.getMetadata(METHOD_METADATA, (TenantController.prototype as any)[name]) ===
+        RequestMethod.POST
+    );
+    expect(brandingPosts.sort()).toEqual(['uploadBackground', 'uploadLogo']);
+  });
 
   it('lists only the caller tenant, never every tenant', async () => {
     await expect(controller.findAll(own)).resolves.toEqual([{ id: 'tenant-1', slug: 'a' }]);

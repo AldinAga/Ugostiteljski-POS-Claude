@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { CentralAuthModule } from '../central-auth/central-auth.module';
 import { SubscriptionModule } from '../subscription/subscription.module';
+import { TenantModule } from '../tenant/tenant.module';
 import { CentralTenantController } from './central-tenant.controller';
 import { CentralTenantService } from './central-tenant.service';
 import { CentralPlanController } from './central-plan.controller';
@@ -39,7 +40,7 @@ import { CentralCrashReportService } from './central-crash-report.service';
  * validation logic.
  */
 @Module({
-  imports: [CentralAuthModule, SubscriptionModule],
+  imports: [CentralAuthModule, SubscriptionModule, TenantModule],
   controllers: [
     CentralTenantController,
     CentralPlanController,
