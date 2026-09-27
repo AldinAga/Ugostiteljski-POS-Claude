@@ -1,16 +1,17 @@
-import { ConflictException, Inject, Injectable, NotFoundException } from '@nestjs/common';
+import { ConflictException, Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { randomBytes, randomInt } from 'node:crypto';
-import { and, desc, eq } from 'drizzle-orm';
+import { and, asc, desc, eq, sql } from 'drizzle-orm';
 import * as schema from '../../database/schema';
-import { DEMO_EMPLOYEE_PASSWORD } from '../../database/seed-credentials';
+import { hashPassword, hashPin } from '../../database/seed-credentials';
 import { CentralSubscriptionService } from '../central-admin/central-subscription.service';
 import {
   NOT_A_DEMO_TENANT_MESSAGE,
   purgeDemoBusinessData,
   teardownDemoTenant,
 } from './demo-data-purger';
-import { hashDemoSecrets, writeDemoScenario, type DemoTx } from './demo-scenario.writer';
+import { writeDemoScenario, type DemoSecrets, type DemoTx } from './demo-scenario.writer';
 import { buildDemoScenario, DEMO_SEED_VERSION } from './scenario/build-demo-scenario';
+import type { DemoScenario } from './scenario/demo-scenario.types';
 import { DEMO_EMPLOYEES, DEMO_ROLES } from './scenario/demo-menu';
 
 const DEFAULT_NAME = 'Demo Restoran & Bar';
@@ -37,6 +38,39 @@ export interface DemoCredentials {
   employees: Array<{ code: string; name: string; role: string; pin: string }>;
 }
 
+/** Plaintext secrets of one demo tenant: returned once in the response, never stored or logged. */
+interface DemoPlainSecrets {
+  password: string;
+  pins: Record<string, string>;
+}
+
+/**
+ * Fresh credentials per demo tenant and per reset. The fixed seed password/PINs
+ * would make every demo tenant share one login, so anyone who ever saw one demo
+ * could open all of them, including after a reset meant to revoke that access.
+ */
+async function generateDemoSecrets(
+  scenario: DemoScenario
+): Promise<{ plain: DemoPlainSecrets; secrets: DemoSecrets }> {
+  const password = `Demo-${randomBytes(9).toString('base64url')}`;
+  const pins: Record<string, string> = {};
+  const used = new Set<string>();
+  for (const e of scenario.employees) {
+    // Unique within the tenant: PIN login identifies the employee by the PIN.
+    let pin: string;
+    do pin = String(randomInt(0, 10_000)).padStart(4, '0');
+    while (used.has(pin));
+    used.add(pin);
+    pins[e.key] = pin;
+  }
+  const pinHashes: Record<string, string> = {};
+  for (const [key, pin] of Object.entries(pins)) pinHashes[key] = hashPin(pin);
+  return {
+    plain: { password, pins },
+    secrets: { pinHashes, passwordHash: await hashPassword(password) },
+  };
+}
+
 /**
  * Central-admin-only lifecycle of demo tenants (feature #9). The safety property
  * is that reset/remove can never touch a real tenant. That guard is owned by the
@@ -49,18 +83,28 @@ export interface DemoCredentials {
  */
 @Injectable()
 export class DemoTenantService {
+  private readonly logger = new Logger(DemoTenantService.name);
+
   constructor(
     @Inject('DRIZZLE_DB') private readonly db: DemoTx,
     private readonly subscriptions: CentralSubscriptionService
   ) {}
 
   async list(): Promise<DemoTenantView[]> {
+    // One row per tenant: a demo tenant may gain a second location, and a join
+    // would list it twice. The oldest location is the one create() made.
+    // Raw aliases on purpose: drizzle renders column refs inside a select-field
+    // sql`` unqualified, which turned the correlation into locations.id = locations.tenant_id.
+    const firstLocation = sql<string | null>`(
+      select l.id from locations l
+      where l.tenant_id = "tenants"."id"
+      order by l.created_at asc, l.id asc
+      limit 1)`;
     const rows = await this.db
-      .select({ tenant: schema.tenants, locationId: schema.locations.id })
+      .select({ tenant: schema.tenants, locationId: firstLocation })
       .from(schema.tenants)
-      .leftJoin(schema.locations, eq(schema.locations.tenantId, schema.tenants.id))
       .where(eq(schema.tenants.isDemo, true))
-      .orderBy(desc(schema.tenants.createdAt));
+      .orderBy(desc(schema.tenants.createdAt), asc(schema.tenants.id));
     return rows.map(({ tenant, locationId }) => ({
       id: tenant.id,
       name: tenant.name,
@@ -84,7 +128,7 @@ export class DemoTenantService {
     const name = input.name?.trim() || DEFAULT_NAME;
     const now = new Date();
     const scenario = buildDemoScenario(now, randomInt(1, 2 ** 31), TIMEZONE);
-    const secrets = await hashDemoSecrets(scenario);
+    const { plain, secrets } = await generateDemoSecrets(scenario);
 
     const { tenantId, locationId } = await this.db.transaction(async (tx) => {
       const [tenant] = await tx
@@ -144,11 +188,21 @@ export class DemoTenantService {
     try {
       await this.subscriptions.create({ tenantId, planId: plan.id });
     } catch (error) {
-      await this.db.transaction((tx) => teardownDemoTenant(tx as DemoTx, tenantId));
+      try {
+        await this.db.transaction((tx) => teardownDemoTenant(tx as DemoTx, tenantId));
+      } catch (teardownError) {
+        // The caller needs the subscription error (the cause); the orphaned demo
+        // is recorded here so an operator can delete it from the list.
+        this.logger.error(
+          `Demo tenant ${tenantId} left behind: teardown after failed subscription failed: ${
+            (teardownError as Error)?.message ?? teardownError
+          }`
+        );
+      }
       throw error;
     }
 
-    return this.credentials(tenantId, name, locationId, now);
+    return this.credentials(tenantId, name, locationId, now, plain);
   }
 
   async reset(
@@ -157,7 +211,7 @@ export class DemoTenantService {
   ): Promise<DemoCredentials> {
     const now = new Date();
     const scenario = buildDemoScenario(now, opts.rngSeed ?? randomInt(1, 2 ** 31), TIMEZONE);
-    const secrets = await hashDemoSecrets(scenario);
+    const { plain, secrets } = await generateDemoSecrets(scenario);
     const writer = opts.writer ?? writeDemoScenario;
 
     const { name, locationId } = await this.db.transaction(async (tx) => {
@@ -168,6 +222,7 @@ export class DemoTenantService {
         .select({ id: schema.locations.id })
         .from(schema.locations)
         .where(eq(schema.locations.tenantId, tenantId))
+        .orderBy(asc(schema.locations.createdAt), asc(schema.locations.id))
         .limit(1);
       if (!location) throw new ConflictException('Demo restoran nema lokaciju.');
       await writer(tx as DemoTx, { tenantId, locationId: location.id, scenario, secrets });
@@ -182,7 +237,7 @@ export class DemoTenantService {
       return { name: tenant.name, locationId: location.id };
     });
 
-    return this.credentials(tenantId, name, locationId, now);
+    return this.credentials(tenantId, name, locationId, now, plain);
   }
 
   async remove(tenantId: string): Promise<void> {
@@ -206,7 +261,8 @@ export class DemoTenantService {
     tenantId: string,
     name: string,
     locationId: string,
-    seededAt: Date
+    seededAt: Date,
+    plain: DemoPlainSecrets
   ): DemoCredentials {
     const owner = DEMO_EMPLOYEES.find((e) => e.roleKey === 'owner')!;
     return {
@@ -214,13 +270,13 @@ export class DemoTenantService {
       name,
       locationId,
       ownerEmail: owner.email,
-      password: DEMO_EMPLOYEE_PASSWORD,
+      password: plain.password,
       demoSeededAt: seededAt.toISOString(),
       employees: DEMO_EMPLOYEES.map((e) => ({
         code: e.code,
         name: `${e.firstName} ${e.lastName}`,
         role: DEMO_ROLES.find((r) => r.key === e.roleKey)!.name,
-        pin: e.pin,
+        pin: plain.pins[e.key],
       })),
     };
   }

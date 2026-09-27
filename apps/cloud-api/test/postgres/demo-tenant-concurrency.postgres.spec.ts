@@ -1,3 +1,5 @@
+import { ConflictException } from '@nestjs/common';
+import { Client } from 'pg';
 import { DemoTenantService } from '../../src/modules/demo-tenant/demo-tenant.service';
 import {
   hashDemoSecrets,
@@ -7,6 +9,9 @@ import { buildDemoScenario } from '../../src/modules/demo-tenant/scenario/build-
 import { requireRealConcurrency } from './concurrency-guard';
 import { closePostgresTestDb, getPostgresTestDb } from './db';
 import { countTenantRows, createTenantShell } from './demo-fixtures';
+
+// Each case hashes argon2 secrets and writes a full scenario, sometimes twice.
+jest.setTimeout(60_000);
 
 /** Real server only: two concurrent resets must serialize on the tenant row lock. */
 describe('DemoTenantService concurrent reset (Postgres, real server)', () => {
@@ -36,5 +41,86 @@ describe('DemoTenantService concurrent reset (Postgres, real server)', () => {
     ]);
     expect(results.map((r) => r.status)).toEqual(['fulfilled', 'fulfilled']);
     expect(await countTenantRows(db, demo.tenantId)).toEqual(single);
+  });
+
+  /**
+   * is_demo flipped to false by another transaction that holds the tenant row
+   * while reset/delete is already running. The service's own lookup passes (the
+   * row exists); only the lock query's `is_demo = true`, re-evaluated by Postgres
+   * after the lock wait, can refuse. Delete has no later conditional UPDATE, so
+   * without that predicate it would tear down what is now a real tenant.
+   */
+  describe('is_demo flipped while the operation waits for the row lock', () => {
+    async function seeded(label: string) {
+      const shell = await createTenantShell(db, label, true);
+      const scenario = buildDemoScenario(new Date(), 3);
+      await db.transaction(async (tx) =>
+        writeDemoScenario(tx as any, {
+          ...shell,
+          scenario,
+          secrets: await hashDemoSecrets(scenario),
+        })
+      );
+      return { ...shell, counts: await countTenantRows(db, shell.tenantId) };
+    }
+
+    async function raceAgainstFlip(tenantId: string, op: () => Promise<unknown>) {
+      const other = new Client({ connectionString: process.env.DATABASE_URL });
+      await other.connect();
+      try {
+        await other.query('begin');
+        await other.query('update tenants set is_demo = false where id = $1', [tenantId]);
+        let settled = false;
+        const outcome = op().then(
+          () => 'fulfilled' as const,
+          (e: unknown) => e
+        );
+        void outcome.then(() => (settled = true));
+        // Wait until the operation is actually blocked on the row lock.
+        const deadline = Date.now() + 10_000;
+        for (;;) {
+          // Inside a transaction pg_stat_activity is a snapshot taken at first read;
+          // without clearing it every poll would see the same (pre-wait) state.
+          await other.query('select pg_stat_clear_snapshot()');
+          const { rows } = await other.query(
+            `select count(*)::int as n from pg_stat_activity
+             where wait_event_type = 'Lock' and query ilike '%for update%'`
+          );
+          if (rows[0].n > 0) break;
+          if (settled) {
+            throw new Error(`operation finished before waiting for the lock: ${await outcome}`);
+          }
+          if (Date.now() > deadline) {
+            const { rows: act } = await other.query(
+              `select state, wait_event_type, left(query, 120) as q from pg_stat_activity where datname = current_database()`
+            );
+            throw new Error('operation never waited for the lock ' + JSON.stringify(act));
+          }
+          await new Promise((r) => setTimeout(r, 25));
+        }
+        await other.query('commit');
+        return await outcome;
+      } finally {
+        await other.end();
+      }
+    }
+
+    it('delete ends in 409 and deletes nothing', async () => {
+      const service = new DemoTenantService(db as any, { create: jest.fn() } as any);
+      const t = await seeded('flip-delete');
+      const outcome = await raceAgainstFlip(t.tenantId, () => service.remove(t.tenantId));
+      expect(outcome).toBeInstanceOf(ConflictException);
+      expect(await countTenantRows(db, t.tenantId)).toEqual(t.counts);
+    });
+
+    it('reset ends in 409 and deletes nothing', async () => {
+      const service = new DemoTenantService(db as any, { create: jest.fn() } as any);
+      const t = await seeded('flip-reset');
+      const outcome = await raceAgainstFlip(t.tenantId, () =>
+        service.reset(t.tenantId, { rngSeed: 3 })
+      );
+      expect(outcome).toBeInstanceOf(ConflictException);
+      expect(await countTenantRows(db, t.tenantId)).toEqual(t.counts);
+    });
   });
 });

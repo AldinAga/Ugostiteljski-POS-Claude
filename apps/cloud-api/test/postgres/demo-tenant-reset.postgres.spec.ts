@@ -7,7 +7,11 @@ import {
   writeDemoScenario,
 } from '../../src/modules/demo-tenant/demo-scenario.writer';
 import { buildDemoScenario } from '../../src/modules/demo-tenant/scenario/build-demo-scenario';
-import { DemoTenantService } from '../../src/modules/demo-tenant/demo-tenant.service';
+import {
+  DemoTenantService,
+  type DemoCredentials,
+} from '../../src/modules/demo-tenant/demo-tenant.service';
+import { PasswordHasherService } from '../../src/common/security/password-hasher.service';
 import { closePostgresTestDb, getPostgresTestDb } from './db';
 import { countTenantRows, createTenantShell, fillEveryTenantTable } from './demo-fixtures';
 
@@ -186,6 +190,70 @@ describe('DemoTenantService reset/delete (Postgres)', () => {
       await expect(service.create({})).rejects.toThrow('no subscription');
       expect((await service.list()).length).toBe(before);
     });
+  });
+
+  describe('credentials', () => {
+    const hasher = new PasswordHasherService();
+    async function stored(tenantId: string) {
+      return db
+        .select({
+          code: schema.employees.employeeCode,
+          pinHash: schema.employees.pinHash,
+          passwordHash: schema.employees.passwordHash,
+          email: schema.employees.email,
+        })
+        .from(schema.employees)
+        .where(eq(schema.employees.tenantId, tenantId));
+    }
+    async function assertLoginWorks(creds: DemoCredentials) {
+      const rows = await stored(creds.tenantId);
+      const owner = rows.find((r) => r.email === creds.ownerEmail)!;
+      expect(await hasher.verify(creds.password, owner.passwordHash!)).toBe(true);
+      for (const e of creds.employees) {
+        const row = rows.find((r) => r.code === e.code)!;
+        expect({ code: e.code, ok: await hasher.verify(e.pin, row.pinHash!) }).toEqual({
+          code: e.code,
+          ok: true,
+        });
+      }
+    }
+
+    it('gives each demo tenant its own random password and PINs, rotated on reset', async () => {
+      const a = await service.create({ name: 'Kred A' });
+      const b = await service.create({ name: 'Kred B' });
+      expect(a.password).not.toBe(b.password);
+      expect(a.employees.map((e) => e.pin)).not.toEqual(b.employees.map((e) => e.pin));
+      for (const c of [a, b]) {
+        expect(c.password).not.toBe('Demo!1234');
+        for (const e of c.employees) expect(e.pin).toMatch(/^\d{4}$/);
+        expect(new Set(c.employees.map((e) => e.pin)).size).toBe(c.employees.length);
+      }
+      await assertLoginWorks(a);
+
+      const after = await service.reset(a.tenantId);
+      expect(after.password).not.toBe(a.password);
+      expect(after.employees.map((e) => e.pin)).not.toEqual(a.employees.map((e) => e.pin));
+      await assertLoginWorks(after);
+      const owner = (await stored(a.tenantId)).find((r) => r.email === a.ownerEmail)!;
+      expect(await hasher.verify(a.password, owner.passwordHash!)).toBe(false);
+    });
+  });
+
+  it('lists a demo tenant with two locations once', async () => {
+    const demo = await populated('two-loc', true);
+    const [le] = await db
+      .select()
+      .from(schema.legalEntities)
+      .where(eq(schema.legalEntities.tenantId, demo.tenantId));
+    await db.insert(schema.locations).values({
+      tenantId: demo.tenantId,
+      legalEntityId: le.id,
+      name: 'Druga',
+      code: `L2-${demo.tenantId.slice(0, 8)}`,
+    });
+    const views = (await service.list()).filter((t) => t.id === demo.tenantId);
+    expect(views).toHaveLength(1);
+    expect(views[0].locationId).toBe(demo.locationId);
   });
 
   it('lists demo tenants only', async () => {
