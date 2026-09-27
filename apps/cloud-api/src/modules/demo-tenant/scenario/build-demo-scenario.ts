@@ -293,7 +293,10 @@ export function buildDemoScenario(
     },
   ];
 
-  return {
+  // Deep copy at the boundary: the menu constants are module-level singletons,
+  // and a caller (the writer, a test) mutating the returned scenario must never
+  // change what the next build — for another tenant — produces.
+  return structuredClone({
     seedVersion: DEMO_SEED_VERSION,
     businessDate: localBusinessDate(now, timezone),
     generatedAt: now,
@@ -311,5 +314,5 @@ export function buildDemoScenario(
     productionTickets,
     guestRequests,
     inventory: DEMO_INVENTORY,
-  };
+  });
 }

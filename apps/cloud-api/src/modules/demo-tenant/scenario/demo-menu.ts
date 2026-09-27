@@ -145,7 +145,7 @@ export const DEMO_MODIFIER_GROUPS: DemoModifierGroup[] = [
       },
       {
         key: 'EX-MUSH',
-        name: 'Pecurke',
+        name: 'Pečurke',
         priceDeltaMinor: rsd(100),
         isDefault: false,
         displayOrder: 2,

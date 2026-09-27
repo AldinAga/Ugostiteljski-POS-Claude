@@ -10,6 +10,26 @@ describe('buildDemoScenario', () => {
     expect(buildDemoScenario(NOW, SEED)).toEqual(buildDemoScenario(NOW, SEED));
   });
 
+  it('returns a private copy: mutating one scenario never leaks into the next build', () => {
+    const first = buildDemoScenario(NOW, SEED);
+    first.products[0].name = 'MUTATED';
+    first.products[0].variants.push({ ...first.products[0].variants[0], key: 'x' } as never);
+    first.modifierGroups[0].modifiers[0].priceDeltaMinor = -1;
+    first.areas[0].tables[0].position.x = -999;
+    first.roles[0].permissions.push('mutated.key');
+    first.inventory.items[0].onHand = -1;
+    first.employees[0].pin = '0000';
+
+    const second = buildDemoScenario(NOW, SEED);
+    expect(second.products[0].name).not.toBe('MUTATED');
+    expect(second.products[0].variants).not.toContainEqual(expect.objectContaining({ key: 'x' }));
+    expect(second.modifierGroups[0].modifiers[0].priceDeltaMinor).not.toBe(-1);
+    expect(second.areas[0].tables[0].position.x).not.toBe(-999);
+    expect(second.roles[0].permissions).not.toContain('mutated.key');
+    expect(second.inventory.items[0].onHand).not.toBe(-1);
+    expect(second.employees[0].pin).not.toBe('0000');
+  });
+
   it('changes with the seed (the seed is actually used)', () => {
     const a = buildDemoScenario(NOW, 1).orders.map((o) => o.items.map((i) => i.productKey));
     const b = buildDemoScenario(NOW, 2).orders.map((o) => o.items.map((i) => i.productKey));
