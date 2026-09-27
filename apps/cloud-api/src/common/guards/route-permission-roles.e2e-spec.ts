@@ -34,6 +34,8 @@ import { OrderController } from '../../modules/orders/order.controller';
 import { OrderService } from '../../modules/orders/order.service';
 import { KdsController } from '../../modules/kds/kds.controller';
 import { KdsService } from '../../modules/kds/kds.service';
+import { TenantController } from '../../modules/tenant/tenant.controller';
+import { TenantService } from '../../modules/tenant/tenant.service';
 
 const TENANT = '11111111-1111-4111-8111-111111111111';
 
@@ -108,11 +110,21 @@ describe('Fail-closed route permissions by role (e2e)', () => {
     },
     orders: { create: jest.fn().mockResolvedValue({ id: 'o-1' }) },
     kds: { getBoard: jest.fn().mockResolvedValue({ tickets: [] }) },
+    tenant: {
+      findById: jest.fn(async (id: string) => ({ id, name: 'Demo', branding: {} })),
+      update: jest.fn().mockResolvedValue({ id: TENANT }),
+    },
   };
 
   beforeAll(async () => {
     const moduleRef = await Test.createTestingModule({
-      controllers: [AuditController, LegalEntityController, OrderController, KdsController],
+      controllers: [
+        AuditController,
+        LegalEntityController,
+        OrderController,
+        KdsController,
+        TenantController,
+      ],
       providers: [
         Reflector,
         { provide: SessionCookieService, useValue: new SessionCookieService(new ConfigService()) },
@@ -134,6 +146,7 @@ describe('Fail-closed route permissions by role (e2e)', () => {
         { provide: LegalEntityService, useValue: services.legal },
         { provide: OrderService, useValue: services.orders },
         { provide: KdsService, useValue: services.kds },
+        { provide: TenantService, useValue: services.tenant },
         { provide: APP_GUARD, useClass: JwtAuthGuard },
         { provide: APP_GUARD, useClass: TenancyGuard },
         { provide: APP_GUARD, useClass: PermissionGuard },
@@ -188,6 +201,30 @@ describe('Fail-closed route permissions by role (e2e)', () => {
     it('a kitchen login is refused the audit log too', async () => {
       const res = await call(app, 'GET', '/audit/logs', tokens.kitchen);
       expect(res.status).toBe(403);
+    });
+  });
+
+  describe('own tenant header (admin-web sidebar)', () => {
+    it('a waiter reads its own tenant (200) but cannot update it (403)', async () => {
+      const read = await call(app, 'GET', `/tenants/${TENANT}`, tokens.waiter);
+      expect(read.status).toBe(200);
+      expect(read.body).toMatchObject({ id: TENANT, name: 'Demo' });
+
+      const write = await call(app, 'PUT', `/tenants/${TENANT}`, tokens.waiter, { name: 'x' });
+      expect(write.status).toBe(403);
+      expect(String(write.body?.message)).toMatch(/settings\.manage/);
+      expect(services.tenant.update).not.toHaveBeenCalled();
+    });
+
+    it("a waiter cannot read another tenant's header (403)", async () => {
+      const res = await call(
+        app,
+        'GET',
+        '/tenants/99999999-9999-4999-8999-999999999999',
+        tokens.waiter
+      );
+      expect(res.status).toBe(403);
+      expect(services.tenant.findById).not.toHaveBeenCalled();
     });
   });
 

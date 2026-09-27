@@ -12,6 +12,7 @@ import {
   UploadedFile,
   BadRequestException,
   ForbiddenException,
+  NotFoundException,
   Req,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
@@ -68,8 +69,12 @@ export class TenantController {
     return tenant ? [tenant] : [];
   }
 
+  // No @RequirePermission: every admin-web login reads its own tenant's name and
+  // branding (DashboardSidebar -> useTenant), whatever its role. The id is pinned
+  // to the caller's tenant below, so this is "read my own company header", not a
+  // lookup. Writes keep settings.manage. Allowlisted in
+  // require-permission-coverage.spec.ts.
   @Get(':id')
-  @RequirePermission('settings.manage')
   @ApiOperation({ summary: 'Get tenant by ID' })
   @ApiResponse({ status: 200, description: 'Tenant found' })
   @ApiResponse({ status: 404, description: 'Tenant not found' })
@@ -84,9 +89,12 @@ export class TenantController {
   @ApiResponse({ status: 404, description: 'Tenant not found' })
   async findBySlug(@Param('slug') slug: string, @Req() request: TenantRequest) {
     const tenant = await this.tenantService.findBySlug(slug);
-    // The slug is only known after the lookup, so the check follows it; a
-    // foreign tenant is refused, never returned.
-    if (tenant) assertOwnTenant(tenant.id, request);
+    // The slug is only known after the lookup, so the check follows it. A
+    // foreign slug answers exactly like an unknown one (404), so the route is
+    // not an oracle for which slugs other tenants use.
+    if (!tenant || tenant.id !== ownTenantId(request)) {
+      throw new NotFoundException('Tenant not found');
+    }
     return tenant;
   }
 

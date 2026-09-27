@@ -1,4 +1,9 @@
-import { BadRequestException, ForbiddenException, RequestMethod } from '@nestjs/common';
+import {
+  BadRequestException,
+  ForbiddenException,
+  NotFoundException,
+  RequestMethod,
+} from '@nestjs/common';
 import { METHOD_METADATA, PATH_METADATA } from '@nestjs/common/constants';
 import { TenantController } from './tenant.controller';
 
@@ -75,7 +80,10 @@ describe('TenantController — own tenant only', () => {
   });
 
   it('findBySlug refuses a slug that resolves to another tenant', async () => {
-    await expect(controller.findBySlug('b', own)).rejects.toBeInstanceOf(ForbiddenException);
+    // 404, same as an unknown slug: no oracle for which slugs other tenants use.
+    await expect(controller.findBySlug('b', own)).rejects.toBeInstanceOf(NotFoundException);
+    tenantService.findBySlug.mockResolvedValueOnce(undefined);
+    await expect(controller.findBySlug('nope', own)).rejects.toBeInstanceOf(NotFoundException);
     await expect(controller.findBySlug('a', own)).resolves.toEqual({ id: 'tenant-1' });
   });
 });

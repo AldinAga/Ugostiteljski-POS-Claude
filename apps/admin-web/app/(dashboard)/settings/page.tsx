@@ -89,7 +89,10 @@ export default function SettingsPage() {
   );
 }
 
-/** GET /tenants/:id is open to any authenticated caller; PUT needs `settings.manage`. */
+/**
+ * GET /tenants/:id needs no permission but only answers for the caller's own
+ * tenant (any other id is 403); PUT needs `settings.manage`.
+ */
 function TenantProfileSection({ canEdit }: { canEdit: boolean }) {
   const tenantId = useAuthStore((s) => s.user?.tenantId ?? '');
   const tenantQuery = useTenant(tenantId, { enabled: Boolean(tenantId) });
@@ -119,10 +122,7 @@ function TenantProfileSection({ canEdit }: { canEdit: boolean }) {
   }
 
   return (
-    <section
-      className="admin-card p-6"
-      aria-label="Podaci o organizaciji"
-    >
+    <section className="admin-card p-6" aria-label="Podaci o organizaciji">
       <h2 className="mb-4 text-lg font-semibold text-gray-900 dark:text-white">Organizacija</h2>
 
       {tenantQuery.isLoading ? (
@@ -179,11 +179,7 @@ function TenantProfileSection({ canEdit }: { canEdit: boolean }) {
 
           {canEdit ? (
             <div className="md:col-span-2">
-              <button
-                type="submit"
-                disabled={updateTenant.isPending}
-                className="btn-primary"
-              >
+              <button type="submit" disabled={updateTenant.isPending} className="btn-primary">
                 {updateTenant.isPending ? 'Spremanje…' : 'Spremi'}
               </button>
             </div>
@@ -285,7 +281,11 @@ function BrandingSection({ canEdit }: { canEdit: boolean }) {
           >
             {branding.logoUrl ? (
               // eslint-disable-next-line @next/next/no-img-element
-              <img src={branding.logoUrl} alt="Logo restorana" className="h-full w-full object-cover" />
+              <img
+                src={branding.logoUrl}
+                alt="Logo restorana"
+                className="h-full w-full object-cover"
+              />
             ) : (
               <span className="text-xs text-gray-400">Nema loga</span>
             )}
@@ -799,7 +799,11 @@ const PLATFORMS: { key: 'wolt' | 'glovo'; name: string }[] = [
  */
 function DeliverySettingsSection() {
   const tenantId = useAuthStore((s) => s.user?.tenantId ?? '');
-  const locationsQuery = useLocations(tenantId, { activeOnly: true }, { enabled: Boolean(tenantId) });
+  const locationsQuery = useLocations(
+    tenantId,
+    { activeOnly: true },
+    { enabled: Boolean(tenantId) }
+  );
   const locations = locationsQuery.data ?? [];
 
   const [locationId, setLocationId] = useState<string>('');
@@ -823,14 +827,17 @@ function DeliverySettingsSection() {
         podaci se više nigdje ne prikazuju u cijelosti, samo oznaka da su podešeni.
       </p>
       <p className="mb-4 text-sm text-gray-500 dark:text-gray-400">
-        Webhook URL koji treba dati Wolt/Glovo timu je adresa vašeg cloud-api servera + <code>
-        /api/v1/delivery/wolt/webhook</code> (za Wolt) odnosno <code>/api/v1/delivery/glovo/webhook</code>{' '}
-        (za Glovo).
+        Webhook URL koji treba dati Wolt/Glovo timu je adresa vašeg cloud-api servera +{' '}
+        <code>/api/v1/delivery/wolt/webhook</code> (za Wolt) odnosno{' '}
+        <code>/api/v1/delivery/glovo/webhook</code> (za Glovo).
       </p>
 
       {locations.length > 1 && (
         <div className="mb-4 flex flex-col">
-          <label htmlFor="delivery-location" className="mb-1 text-xs text-gray-500 dark:text-gray-400">
+          <label
+            htmlFor="delivery-location"
+            className="mb-1 text-xs text-gray-500 dark:text-gray-400"
+          >
             Lokacija
           </label>
           <select
@@ -1095,8 +1102,8 @@ function WebhookEndpointsSection() {
       </h2>
       <p className="mb-4 text-sm text-gray-500 dark:text-gray-400">
         Sistem šalje potpisan POST zahtjev na jedan aktivan endpoint kada se dogodi poslovni događaj
-        (npr. nova narudžba). Ako imate više uključenih endpoint-a, koristi se samo prvi — isključite
-        neiskorišćene da izbjegnete zabunu.
+        (npr. nova narudžba). Ako imate više uključenih endpoint-a, koristi se samo prvi —
+        isključite neiskorišćene da izbjegnete zabunu.
         {enabledCount > 1 && (
           <span className="ml-1 font-medium text-amber-600 dark:text-amber-400">
             Trenutno je uključeno {enabledCount} endpoint-a — samo jedan se stvarno koristi.
@@ -1201,7 +1208,10 @@ function WebhookEndpointsSection() {
           />
         </div>
         <div className="flex flex-1 min-w-[180px] flex-col">
-          <label htmlFor="webhook-description" className="mb-1 text-xs text-gray-500 dark:text-gray-400">
+          <label
+            htmlFor="webhook-description"
+            className="mb-1 text-xs text-gray-500 dark:text-gray-400"
+          >
             Opis (opciono)
           </label>
           <input
