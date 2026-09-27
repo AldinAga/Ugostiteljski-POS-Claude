@@ -147,8 +147,12 @@ export class AuthController {
     };
   }
 
+  // No @RequirePermission: two different staff apps need a ticket -- kds-web
+  // (board, kds.orders.view) and pos-web (order-ready / guest-request pushes,
+  // orders.read) -- and a route can name only one key. The ticket merely
+  // authenticates the socket; KdsGateway checks the matching permission on every
+  // subscription frame. Allowlisted in require-permission-coverage.spec.ts.
   @Post('ws-ticket')
-  @RequirePermission('kds.orders.view')
   @HttpCode(HttpStatus.OK)
   @Header('Cache-Control', 'no-store')
   async issueWsTicket(@Req() request: any) {

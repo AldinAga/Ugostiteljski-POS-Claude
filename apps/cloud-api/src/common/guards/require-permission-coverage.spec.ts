@@ -40,6 +40,10 @@ export const ALLOWLIST: Record<string, string> = {
     'the caller reads its own identity and effective permissions; every client calls it ' +
     'right after login to decide what to show, so gating it on a permission would lock out ' +
     'exactly the roles it exists to describe',
+  'POST /auth/ws-ticket':
+    'only authenticates a /ws/kds socket for kds-web and pos-web, which need different keys; ' +
+    'KdsGateway checks kds.orders.view / orders.read on every subscription frame ' +
+    '(kds.gateway.permissions.spec.ts)',
 };
 
 const METHOD_NAMES: Record<number, string> = {
