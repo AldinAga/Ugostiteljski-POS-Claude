@@ -132,10 +132,10 @@ export class AuthController {
   @Header('Cache-Control', 'no-store')
   async me(@Req() request: any) {
     const employee = await this.employeeService.findById(request.employeeId, request.tenantId);
-    const permissions = await this.rbacService.getEffectivePermissions(
-      request.tenantId,
-      request.employeeId
-    );
+    const [permissions, isDemo] = await Promise.all([
+      this.rbacService.getEffectivePermissions(request.tenantId, request.employeeId),
+      this.employeeService.isDemoTenant(request.tenantId),
+    ]);
     return {
       id: employee.id,
       firstName: employee.firstName,
@@ -143,6 +143,8 @@ export class AuthController {
       email: employee.email,
       tenantId: employee.tenantId,
       permissions,
+      // pos-web, kds-web and admin-web render the DEMO chip from this.
+      tenant: { isDemo },
       csrfToken: this.csrfService.issue(request.jti),
     };
   }

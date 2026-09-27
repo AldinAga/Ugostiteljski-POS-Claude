@@ -42,6 +42,8 @@ export interface GuestSession {
     primaryColor?: string;
     backgroundImageUrl?: string;
   };
+  // Central-admin demo tenant (feature #9): guest-web shows a DEMO chip. Server-derived.
+  isDemo: boolean;
 }
 
 @Injectable()
@@ -89,7 +91,11 @@ export class GuestService {
     );
 
     const [tenant] = await this.db
-      .select({ name: schema.tenants.name, branding: schema.tenants.branding })
+      .select({
+        name: schema.tenants.name,
+        branding: schema.tenants.branding,
+        isDemo: schema.tenants.isDemo,
+      })
       .from(schema.tenants)
       .where(eq(schema.tenants.id, row.tenantId))
       .limit(1);
@@ -114,6 +120,7 @@ export class GuestService {
             ? brandingRaw.backgroundImageUrl
             : undefined,
       },
+      isDemo: tenant?.isDemo === true,
     };
   }
 

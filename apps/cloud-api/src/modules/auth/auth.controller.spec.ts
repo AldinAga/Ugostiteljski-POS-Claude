@@ -72,3 +72,47 @@ describe('AuthController.login', () => {
     ).rejects.toThrow(UnauthorizedException);
   });
 });
+
+describe('AuthController.me', () => {
+  function controllerWith(isDemo: boolean) {
+    const employeeService = {
+      findById: jest
+        .fn()
+        .mockResolvedValue({
+          id: 'e1',
+          tenantId: 't1',
+          firstName: 'A',
+          lastName: 'B',
+          email: 'a@b',
+        }),
+      isDemoTenant: jest.fn().mockResolvedValue(isDemo),
+    } as unknown as EmployeeService;
+    const rbac = {
+      getEffectivePermissions: jest.fn().mockResolvedValue([]),
+    } as unknown as RbacService;
+    const csrf = { issue: jest.fn().mockReturnValue('csrf') } as unknown as CsrfService;
+    const controller = new AuthController(
+      employeeService,
+      {} as AuthTokenService,
+      rbac,
+      {} as ProxyIdentityService,
+      {} as SessionCookieService,
+      csrf,
+      disabledTurnstile
+    );
+    return { controller, employeeService };
+  }
+
+  it('reports tenant.isDemo = true for a demo tenant, looked up by the authenticated tenant', async () => {
+    const { controller, employeeService } = controllerWith(true);
+    const res = await controller.me({ employeeId: 'e1', tenantId: 't1', jti: 'j' });
+    expect(res.tenant).toEqual({ isDemo: true });
+    expect(employeeService.isDemoTenant).toHaveBeenCalledWith('t1');
+  });
+
+  it('reports tenant.isDemo = false for a real tenant', async () => {
+    const { controller } = controllerWith(false);
+    const res = await controller.me({ employeeId: 'e1', tenantId: 't1', jti: 'j' });
+    expect(res.tenant).toEqual({ isDemo: false });
+  });
+});

@@ -68,6 +68,19 @@ export class EmployeeService {
     return employee;
   }
 
+  /**
+   * Whether the tenant is a central-admin demo (feature #9). Read from the
+   * authenticated tenant id only, so the DEMO chip can never be toggled by a client.
+   */
+  async isDemoTenant(tenantId: string): Promise<boolean> {
+    const [row] = await this.db
+      .select({ isDemo: schema.tenants.isDemo })
+      .from(schema.tenants)
+      .where(eq(schema.tenants.id, tenantId))
+      .limit(1);
+    return row?.isDemo === true;
+  }
+
   /** Interno: proverava da zaposleni pripada tenantu, bez izlaganja punog objekta. */
   private async ensureEmployee(id: string, tenantId: string) {
     return this.findById(id, tenantId);
