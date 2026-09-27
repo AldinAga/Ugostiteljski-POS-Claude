@@ -1,7 +1,64 @@
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException } from '@nestjs/common';
 import { TenantController } from './tenant.controller';
 
-describe('TenantController — POST :id/branding/logo', () => {
+// TenantController carries @SkipTenancy() (its :id is not a `tenantId` selector
+// TenancyGuard would compare), so the controller itself must pin every :id to the
+// caller's authenticated tenant. Before this, any tenant's owner could read,
+// rename, suspend or re-brand another tenant by id, and list every tenant.
+describe('TenantController — own tenant only', () => {
+  const own = { tenantId: 'tenant-1' };
+  let tenantService: any;
+  let controller: TenantController;
+
+  beforeEach(() => {
+    tenantService = {
+      findAll: jest.fn().mockResolvedValue([{ id: 'tenant-1' }, { id: 'tenant-2' }]),
+      findById: jest.fn(async (id: string) => ({ id, slug: id === 'tenant-1' ? 'a' : 'b' })),
+      findBySlug: jest.fn(async (slug: string) => ({ id: slug === 'a' ? 'tenant-1' : 'tenant-2' })),
+      update: jest.fn(),
+      delete: jest.fn(),
+      uploadBrandingLogo: jest.fn(),
+      uploadBrandingBackground: jest.fn(),
+    };
+    controller = new TenantController(tenantService);
+  });
+
+  const png = { buffer: Buffer.from('x'), mimetype: 'image/png', originalname: 'l.png', size: 1 };
+
+  it('lists only the caller tenant, never every tenant', async () => {
+    await expect(controller.findAll(own)).resolves.toEqual([{ id: 'tenant-1', slug: 'a' }]);
+    expect(tenantService.findAll).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['findById', (c: TenantController) => c.findById('tenant-2', own)],
+    ['update', (c: TenantController) => c.update('tenant-2', { name: 'x' }, own)],
+    ['delete', (c: TenantController) => c.delete('tenant-2', own)],
+    ['uploadLogo', (c: TenantController) => c.uploadLogo('tenant-2', png, own)],
+    ['uploadBackground', (c: TenantController) => c.uploadBackground('tenant-2', png, own)],
+  ])('%s refuses another tenant id with 403 and never calls the service', async (_n, call) => {
+    await expect(call(controller)).rejects.toBeInstanceOf(ForbiddenException);
+    expect(tenantService.findById).not.toHaveBeenCalled();
+    expect(tenantService.update).not.toHaveBeenCalled();
+    expect(tenantService.delete).not.toHaveBeenCalled();
+    expect(tenantService.uploadBrandingLogo).not.toHaveBeenCalled();
+    expect(tenantService.uploadBrandingBackground).not.toHaveBeenCalled();
+  });
+
+  it('findById still serves the caller tenant', async () => {
+    await expect(controller.findById('tenant-1', own)).resolves.toEqual({
+      id: 'tenant-1',
+      slug: 'a',
+    });
+  });
+
+  it('findBySlug refuses a slug that resolves to another tenant', async () => {
+    await expect(controller.findBySlug('b', own)).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(controller.findBySlug('a', own)).resolves.toEqual({ id: 'tenant-1' });
+  });
+});
+
+describe('TenantController — POST :id/branding/logo', () => {
   let tenantService: any;
   let controller: TenantController;
 
@@ -18,15 +75,19 @@ describe('TenantController — POST :id/branding/logo', () => {
   };
 
   it('rejects when no file is uploaded', async () => {
-    await expect(controller.uploadLogo('tenant-1', undefined)).rejects.toBeInstanceOf(
-      BadRequestException
-    );
+    await expect(
+      controller.uploadLogo('tenant-1', undefined, { tenantId: 'tenant-1' })
+    ).rejects.toBeInstanceOf(BadRequestException);
     expect(tenantService.uploadBrandingLogo).not.toHaveBeenCalled();
   });
 
   it('rejects an unsupported mime type (e.g. application/pdf) without calling the service', async () => {
     await expect(
-      controller.uploadLogo('tenant-1', { ...pngFile, mimetype: 'application/pdf' })
+      controller.uploadLogo(
+        'tenant-1',
+        { ...pngFile, mimetype: 'application/pdf' },
+        { tenantId: 'tenant-1' }
+      )
     ).rejects.toBeInstanceOf(BadRequestException);
     expect(tenantService.uploadBrandingLogo).not.toHaveBeenCalled();
   });
@@ -35,7 +96,7 @@ describe('TenantController — POST :id/branding/logo', () => {
     const updatedTenant = { id: 'tenant-1', branding: { logoKey: 'k', logoUrl: 'u' } };
     tenantService.uploadBrandingLogo.mockResolvedValueOnce(updatedTenant);
 
-    const result = await controller.uploadLogo('tenant-1', pngFile);
+    const result = await controller.uploadLogo('tenant-1', pngFile, { tenantId: 'tenant-1' });
 
     expect(tenantService.uploadBrandingLogo).toHaveBeenCalledWith('tenant-1', pngFile);
     expect(result).toBe(updatedTenant);
@@ -46,7 +107,7 @@ describe('TenantController — POST :id/branding/logo', () => {
     async (mimetype) => {
       tenantService.uploadBrandingLogo.mockResolvedValueOnce({ id: 'tenant-1' });
 
-      await controller.uploadLogo('tenant-1', { ...pngFile, mimetype });
+      await controller.uploadLogo('tenant-1', { ...pngFile, mimetype }, { tenantId: 'tenant-1' });
 
       expect(tenantService.uploadBrandingLogo).toHaveBeenCalled();
     }

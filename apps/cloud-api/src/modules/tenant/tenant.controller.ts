@@ -11,6 +11,8 @@ import {
   UseInterceptors,
   UploadedFile,
   BadRequestException,
+  ForbiddenException,
+  Req,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { TenantService } from './tenant.service';
@@ -24,6 +26,27 @@ import { RequireModule } from '../../common/guards/module.decorator';
 // generic file-upload endpoint.
 const MAX_LOGO_SIZE_BYTES = 5 * 1024 * 1024;
 const ALLOWED_LOGO_MIME_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/svg+xml']);
+
+type TenantRequest = { tenantId?: string };
+type UploadedLogo = { buffer: Buffer; mimetype: string; originalname: string; size: number };
+
+// This controller is @SkipTenancy(): its :id is not a `tenantId` selector, so
+// TenancyGuard never compares it. Every handler therefore pins the id to the
+// caller's authenticated tenant here, or any tenant owner could read, rename,
+// suspend or re-brand another tenant by guessing its id. The cross-tenant
+// operator views live under /central/tenants behind CentralAuthGuard.
+function ownTenantId(request: TenantRequest): string {
+  const tenantId = String(request?.tenantId ?? '').trim();
+  if (!tenantId) throw new ForbiddenException('Authenticated tenant required');
+  return tenantId;
+}
+
+function assertOwnTenant(id: string, request: TenantRequest): string {
+  if (id !== ownTenantId(request)) {
+    throw new ForbiddenException('Tenant does not match authenticated tenant');
+  }
+  return id;
+}
 
 @ApiTags('tenants')
 @Controller('tenants')
@@ -41,34 +64,46 @@ export class TenantController {
   }
 
   @Get()
-  @ApiOperation({ summary: 'List all tenants' })
+  @RequirePermission('settings.manage')
+  @ApiOperation({ summary: "List the caller's own tenant (cross-tenant list: /central/tenants)" })
   @ApiResponse({ status: 200, description: 'List of tenants' })
-  async findAll() {
-    return this.tenantService.findAll();
+  async findAll(@Req() request: TenantRequest) {
+    const tenant = await this.tenantService.findById(ownTenantId(request));
+    return tenant ? [tenant] : [];
   }
 
   @Get(':id')
+  @RequirePermission('settings.manage')
   @ApiOperation({ summary: 'Get tenant by ID' })
   @ApiResponse({ status: 200, description: 'Tenant found' })
   @ApiResponse({ status: 404, description: 'Tenant not found' })
-  async findById(@Param('id') id: string) {
-    return this.tenantService.findById(id);
+  async findById(@Param('id') id: string, @Req() request: TenantRequest) {
+    return this.tenantService.findById(assertOwnTenant(id, request));
   }
 
   @Get('slug/:slug')
+  @RequirePermission('settings.manage')
   @ApiOperation({ summary: 'Get tenant by slug' })
   @ApiResponse({ status: 200, description: 'Tenant found' })
   @ApiResponse({ status: 404, description: 'Tenant not found' })
-  async findBySlug(@Param('slug') slug: string) {
-    return this.tenantService.findBySlug(slug);
+  async findBySlug(@Param('slug') slug: string, @Req() request: TenantRequest) {
+    const tenant = await this.tenantService.findBySlug(slug);
+    // The slug is only known after the lookup, so the check follows it; a
+    // foreign tenant is refused, never returned.
+    if (tenant) assertOwnTenant(tenant.id, request);
+    return tenant;
   }
 
   @Put(':id')
   @RequirePermission('settings.manage')
   @ApiOperation({ summary: 'Update tenant' })
   @ApiResponse({ status: 200, description: 'Tenant updated successfully' })
-  async update(@Param('id') id: string, @Body() data: UpdateTenantDto) {
-    return this.tenantService.update(id, data);
+  async update(
+    @Param('id') id: string,
+    @Body() data: UpdateTenantDto,
+    @Req() request: TenantRequest
+  ) {
+    return this.tenantService.update(assertOwnTenant(id, request), data);
   }
 
   @Delete(':id')
@@ -76,8 +111,8 @@ export class TenantController {
   @RequirePermission('settings.manage')
   @ApiOperation({ summary: 'Delete (suspend) tenant' })
   @ApiResponse({ status: 204, description: 'Tenant suspended' })
-  async delete(@Param('id') id: string) {
-    await this.tenantService.delete(id);
+  async delete(@Param('id') id: string, @Req() request: TenantRequest) {
+    await this.tenantService.delete(assertOwnTenant(id, request));
   }
 
   @Post(':id/branding/logo')
@@ -99,8 +134,10 @@ export class TenantController {
   @ApiResponse({ status: 503, description: 'Object storage is not configured' })
   async uploadLogo(
     @Param('id') id: string,
-    @UploadedFile() file?: { buffer: Buffer; mimetype: string; originalname: string; size: number }
+    @UploadedFile() file: UploadedLogo | undefined,
+    @Req() request: TenantRequest
   ) {
+    assertOwnTenant(id, request);
     if (!file) {
       throw new BadRequestException('No file uploaded (expected multipart field "file")');
     }
@@ -131,8 +168,10 @@ export class TenantController {
   @ApiResponse({ status: 400, description: 'Missing file, wrong content type, or file too large' })
   async uploadBackground(
     @Param('id') id: string,
-    @UploadedFile() file?: { buffer: Buffer; mimetype: string; originalname: string; size: number }
+    @UploadedFile() file: UploadedLogo | undefined,
+    @Req() request: TenantRequest
   ) {
+    assertOwnTenant(id, request);
     if (!file) {
       throw new BadRequestException('No file uploaded (expected multipart field "file")');
     }

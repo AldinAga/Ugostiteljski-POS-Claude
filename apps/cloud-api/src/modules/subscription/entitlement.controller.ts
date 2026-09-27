@@ -17,6 +17,7 @@ import { ApiTags, ApiOperation, ApiResponse, ApiHeader } from '@nestjs/swagger';
 import { VerifyEntitlementDto } from './subscription.dto';
 import { SkipAuth } from '../../common/guards/jwt-auth.decorator';
 import { SkipTenancy } from '../../common/guards/tenancy.decorator';
+import { RequirePermission } from '../../common/guards/permissions.decorator';
 
 @ApiTags('entitlements')
 @Controller('entitlements')
@@ -59,6 +60,7 @@ export class EntitlementController {
   }
 
   @Post('verify')
+  @RequirePermission('settings.manage')
   @ApiOperation({ summary: 'Verify a signed entitlement snapshot' })
   @ApiResponse({ status: 200, description: 'Verification result' })
   async verify(@Body() body: VerifyEntitlementDto) {
@@ -66,13 +68,8 @@ export class EntitlementController {
     return result;
   }
 
-  @Post('revoke/:id')
-  @HttpCode(HttpStatus.NO_CONTENT)
-  @ApiOperation({ summary: 'Revoke an entitlement snapshot (central admin remote control)' })
-  @ApiResponse({ status: 204, description: 'Snapshot revoked' })
-  async revoke(@Param('id') id: string) {
-    await this.entitlementService.revokeSnapshot(id);
-  }
+  // Revocation moved to POST /central/entitlements/:id/revoke (CentralAuthGuard):
+  // on a tenant token it let any employee revoke any tenant's snapshot.
 
   @Post('webhooks/subscription')
   @ApiOperation({
