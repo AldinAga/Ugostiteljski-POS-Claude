@@ -1,0 +1,239 @@
+import { ConflictException, Inject, Injectable, NotFoundException } from '@nestjs/common';
+import { randomBytes, randomInt } from 'node:crypto';
+import { and, desc, eq } from 'drizzle-orm';
+import * as schema from '../../database/schema';
+import { DEMO_EMPLOYEE_PASSWORD } from '../../database/seed-credentials';
+import { CentralSubscriptionService } from '../central-admin/central-subscription.service';
+import {
+  NOT_A_DEMO_TENANT_MESSAGE,
+  purgeDemoBusinessData,
+  teardownDemoTenant,
+} from './demo-data-purger';
+import { hashDemoSecrets, writeDemoScenario, type DemoTx } from './demo-scenario.writer';
+import { buildDemoScenario, DEMO_SEED_VERSION } from './scenario/build-demo-scenario';
+import { DEMO_EMPLOYEES, DEMO_ROLES } from './scenario/demo-menu';
+
+const DEFAULT_NAME = 'Demo Restoran & Bar';
+const TIMEZONE = 'Europe/Belgrade';
+const RESET_REFUSAL = 'Samo demo restoran može da se resetuje.';
+const DELETE_REFUSAL = 'Samo demo restoran može da se obriše.';
+
+export interface DemoTenantView {
+  id: string;
+  name: string;
+  slug: string;
+  locationId: string | null;
+  demoSeededAt: string | null;
+  demoSeedVersion: number | null;
+  createdAt: string;
+}
+export interface DemoCredentials {
+  tenantId: string;
+  name: string;
+  locationId: string;
+  ownerEmail: string;
+  password: string;
+  demoSeededAt: string;
+  employees: Array<{ code: string; name: string; role: string; pin: string }>;
+}
+
+/**
+ * Central-admin-only lifecycle of demo tenants (feature #9). The safety property
+ * is that reset/remove can never touch a real tenant. That guard is owned by the
+ * purger: purgeDemoBusinessData / teardownDemoTenant open with
+ * `SELECT … WHERE is_demo FOR UPDATE` inside the transaction that deletes, so a
+ * concurrent flip of is_demo or a second reset waits on the row lock instead of
+ * racing a separate check ("claim, don't check-then-write"). This service only
+ * runs them inside its transaction and translates their refusal into a 409; the
+ * plain lookup before it exists to tell "unknown id" (404) from "real tenant" (409).
+ */
+@Injectable()
+export class DemoTenantService {
+  constructor(
+    @Inject('DRIZZLE_DB') private readonly db: DemoTx,
+    private readonly subscriptions: CentralSubscriptionService
+  ) {}
+
+  async list(): Promise<DemoTenantView[]> {
+    const rows = await this.db
+      .select({ tenant: schema.tenants, locationId: schema.locations.id })
+      .from(schema.tenants)
+      .leftJoin(schema.locations, eq(schema.locations.tenantId, schema.tenants.id))
+      .where(eq(schema.tenants.isDemo, true))
+      .orderBy(desc(schema.tenants.createdAt));
+    return rows.map(({ tenant, locationId }) => ({
+      id: tenant.id,
+      name: tenant.name,
+      slug: tenant.slug,
+      locationId: locationId ?? null,
+      demoSeededAt: tenant.demoSeededAt?.toISOString() ?? null,
+      demoSeedVersion: tenant.demoSeedVersion ?? null,
+      createdAt: tenant.createdAt.toISOString(),
+    }));
+  }
+
+  async create(input: { name?: string }): Promise<DemoCredentials> {
+    const [plan] = await this.db
+      .select()
+      .from(schema.plans)
+      .where(eq(schema.plans.isActive, true))
+      .orderBy(desc(schema.plans.priceMonthlyCents))
+      .limit(1);
+    if (!plan) throw new ConflictException('Nema aktivnog plana za demo restoran.');
+
+    const name = input.name?.trim() || DEFAULT_NAME;
+    const now = new Date();
+    const scenario = buildDemoScenario(now, randomInt(1, 2 ** 31), TIMEZONE);
+    const secrets = await hashDemoSecrets(scenario);
+
+    const { tenantId, locationId } = await this.db.transaction(async (tx) => {
+      const [tenant] = await tx
+        .insert(schema.tenants)
+        .values({
+          name,
+          slug: `demo-${randomBytes(4).toString('hex')}`,
+          status: 'active',
+          isDemo: true,
+          demoSeededAt: now,
+          demoSeedVersion: DEMO_SEED_VERSION,
+          branding: {
+            primaryColor: '#C0392B',
+            secondaryColor: '#2C3E50',
+            accentColor: '#E67E22',
+            logoUrl: '',
+          },
+        })
+        .returning();
+      const [legalEntity] = await tx
+        .insert(schema.legalEntities)
+        .values({
+          tenantId: tenant.id,
+          name: `${name} d.o.o.`,
+          type: 'llc',
+          isDefault: true,
+          address: { street: 'Terazije 23', city: 'Beograd', zip: '11000', country: 'RS' },
+        })
+        .returning();
+      const [location] = await tx
+        .insert(schema.locations)
+        .values({
+          tenantId: tenant.id,
+          legalEntityId: legalEntity.id,
+          name: `${name} — Terazije`,
+          code: 'LOC1',
+          type: 'restaurant',
+          timezone: TIMEZONE,
+          currency: 'RSD',
+          language: 'sr-Latn',
+          address: { street: 'Terazije 23', city: 'Beograd', zip: '11000', country: 'RS' },
+          settings: { receiptFooter: 'Hvala na poseti!', autoSendToKitchen: true },
+        })
+        .returning();
+      await writeDemoScenario(tx as DemoTx, {
+        tenantId: tenant.id,
+        locationId: location.id,
+        scenario,
+        secrets,
+      });
+      return { tenantId: tenant.id, locationId: location.id };
+    });
+
+    // CentralSubscriptionService owns its own writes (no tx handle), so it runs
+    // after commit. If it fails the tenant would exist without entitlements and
+    // every login would 402 — remove it instead of leaving a half-made demo.
+    try {
+      await this.subscriptions.create({ tenantId, planId: plan.id });
+    } catch (error) {
+      await this.db.transaction((tx) => teardownDemoTenant(tx as DemoTx, tenantId));
+      throw error;
+    }
+
+    return this.credentials(tenantId, name, locationId, now);
+  }
+
+  async reset(
+    tenantId: string,
+    opts: { rngSeed?: number; writer?: typeof writeDemoScenario } = {}
+  ): Promise<DemoCredentials> {
+    const now = new Date();
+    const scenario = buildDemoScenario(now, opts.rngSeed ?? randomInt(1, 2 ** 31), TIMEZONE);
+    const secrets = await hashDemoSecrets(scenario);
+    const writer = opts.writer ?? writeDemoScenario;
+
+    const { name, locationId } = await this.db.transaction(async (tx) => {
+      const tenant = await this.findTenant(tx as DemoTx, tenantId);
+      // Takes the FOR UPDATE lock and refuses a non-demo tenant before deleting.
+      await refuseUnlessDemo(purgeDemoBusinessData(tx as DemoTx, tenantId), RESET_REFUSAL);
+      const [location] = await tx
+        .select({ id: schema.locations.id })
+        .from(schema.locations)
+        .where(eq(schema.locations.tenantId, tenantId))
+        .limit(1);
+      if (!location) throw new ConflictException('Demo restoran nema lokaciju.');
+      await writer(tx as DemoTx, { tenantId, locationId: location.id, scenario, secrets });
+      // Conditional on is_demo again: the lock already guarantees it, the predicate
+      // makes the statement itself unable to stamp a real tenant.
+      const stamped = await tx
+        .update(schema.tenants)
+        .set({ demoSeededAt: now, demoSeedVersion: DEMO_SEED_VERSION, updatedAt: now })
+        .where(and(eq(schema.tenants.id, tenantId), eq(schema.tenants.isDemo, true)))
+        .returning({ id: schema.tenants.id });
+      if (stamped.length !== 1) throw new ConflictException(RESET_REFUSAL);
+      return { name: tenant.name, locationId: location.id };
+    });
+
+    return this.credentials(tenantId, name, locationId, now);
+  }
+
+  async remove(tenantId: string): Promise<void> {
+    await this.db.transaction(async (tx) => {
+      await this.findTenant(tx as DemoTx, tenantId);
+      await refuseUnlessDemo(teardownDemoTenant(tx as DemoTx, tenantId), DELETE_REFUSAL);
+    });
+  }
+
+  /** Existence only (404). Not a guard: is_demo is decided under the purger's lock. */
+  private async findTenant(tx: DemoTx, tenantId: string) {
+    const [tenant] = await tx
+      .select({ id: schema.tenants.id, name: schema.tenants.name })
+      .from(schema.tenants)
+      .where(eq(schema.tenants.id, tenantId));
+    if (!tenant) throw new NotFoundException('Restoran nije pronađen.');
+    return tenant;
+  }
+
+  private credentials(
+    tenantId: string,
+    name: string,
+    locationId: string,
+    seededAt: Date
+  ): DemoCredentials {
+    const owner = DEMO_EMPLOYEES.find((e) => e.roleKey === 'owner')!;
+    return {
+      tenantId,
+      name,
+      locationId,
+      ownerEmail: owner.email,
+      password: DEMO_EMPLOYEE_PASSWORD,
+      demoSeededAt: seededAt.toISOString(),
+      employees: DEMO_EMPLOYEES.map((e) => ({
+        code: e.code,
+        name: `${e.firstName} ${e.lastName}`,
+        role: DEMO_ROLES.find((r) => r.key === e.roleKey)!.name,
+        pin: e.pin,
+      })),
+    };
+  }
+}
+
+/** Maps the purger's plain-Error refusal to a 409 carrying the route's own message. */
+async function refuseUnlessDemo(work: Promise<void>, refusal: string): Promise<void> {
+  try {
+    await work;
+  } catch (error) {
+    if (error instanceof Error && error.message === NOT_A_DEMO_TENANT_MESSAGE) {
+      throw new ConflictException(refusal);
+    }
+    throw error;
+  }
+}
