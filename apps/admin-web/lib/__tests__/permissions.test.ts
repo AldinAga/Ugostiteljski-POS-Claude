@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { PERMISSIONS, hasAnyPermission, hasPermission } from '../permissions';
+import { PERMISSIONS, PERMISSION_LABELS, hasAnyPermission, hasPermission } from '../permissions';
 
 describe('hasPermission', () => {
   it('grants when the exact key is present', () => {
@@ -85,7 +85,26 @@ describe('PERMISSIONS catalog', () => {
     'procurement.goods_receipt.post',
     'work_shifts.manage',
     'notifications.rules.manage',
+    'catalog.view',
+    'venue.view',
+    'audit.view',
+    'kds.orders.view',
+    'inventory.stock.read',
+    'pos.tables.manage',
   ]);
+
+  it('labels every fail-closed read key in Serbian', () => {
+    for (const key of [
+      PERMISSIONS.CATALOG_VIEW,
+      PERMISSIONS.VENUE_VIEW,
+      PERMISSIONS.AUDIT_VIEW,
+      PERMISSIONS.KDS_ORDERS_VIEW,
+      PERMISSIONS.INVENTORY_STOCK_READ,
+      PERMISSIONS.POS_TABLES_MANAGE,
+    ]) {
+      expect(PERMISSION_LABELS[key]?.label, key).toBeTruthy();
+    }
+  });
 
   it('contains only real cloud-api permission keys', () => {
     for (const key of Object.values(PERMISSIONS)) {

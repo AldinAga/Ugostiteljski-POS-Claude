@@ -53,7 +53,26 @@ export const PERMISSIONS = {
   // notifications module — NotificationsController guards notification-rules
   // AND notification-webhook-endpoints (outbound webhook CRUD) with this key.
   NOTIFICATIONS_RULES_MANAGE: 'notifications.rules.manage',
+  // Read keys from the fail-closed round (cloud-api migration 0032). Custom roles
+  // get them implicitly from related keys (cloud-api implied-permissions.ts);
+  // they are listed here so an owner can see and grant them.
+  CATALOG_VIEW: 'catalog.view',
+  VENUE_VIEW: 'venue.view',
+  AUDIT_VIEW: 'audit.view',
+  KDS_ORDERS_VIEW: 'kds.orders.view',
+  INVENTORY_STOCK_READ: 'inventory.stock.read',
+  POS_TABLES_MANAGE: 'pos.tables.manage',
 } as const;
+
+/** Serbian labels and groups for the read keys above, for role editing UIs. */
+export const PERMISSION_LABELS: Partial<Record<PermissionKey, { group: string; label: string }>> = {
+  'catalog.view': { group: 'Katalog', label: 'Pregled menija (kategorije, proizvodi)' },
+  'venue.view': { group: 'Objekat', label: 'Pregled lokacija, sala i stolova' },
+  'pos.tables.manage': { group: 'Objekat', label: 'Status stola i QR kod za goste' },
+  'kds.orders.view': { group: 'Kuhinja', label: 'Pregled KDS table i porudžbina' },
+  'inventory.stock.read': { group: 'Magacin', label: 'Pregled stanja zaliha' },
+  'audit.view': { group: 'Administracija', label: 'Pregled i izvoz dnevnika aktivnosti' },
+};
 
 export type PermissionKey = (typeof PERMISSIONS)[keyof typeof PERMISSIONS];
 

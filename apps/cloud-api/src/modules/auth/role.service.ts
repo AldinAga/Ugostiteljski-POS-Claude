@@ -1,6 +1,7 @@
 import { ConflictException, Injectable, Inject, NotFoundException } from '@nestjs/common';
 import * as schema from '../../database/schema';
 import { eq, and, desc } from 'drizzle-orm';
+import { impliedBy, withImpliedPermissions } from './implied-permissions';
 
 @Injectable()
 export class RoleService {
@@ -21,7 +22,9 @@ export class RoleService {
         name: data.name,
         description: data.description,
         isSystem: data.isSystem ?? false,
-        permissions: data.permissions ?? {},
+        // See implied-permissions.ts: a role that can take orders must also be
+        // able to read the menu and floor plan the POS needs to take them.
+        permissions: withImpliedPermissions(data.permissions ?? {}),
         createdAt: new Date(),
         updatedAt: new Date(),
       })
@@ -61,7 +64,11 @@ export class RoleService {
   ) {
     const [role] = await this.db
       .update(schema.roles)
-      .set({ ...data, updatedAt: new Date() })
+      .set({
+        ...data,
+        ...(data.permissions ? { permissions: withImpliedPermissions(data.permissions) } : {}),
+        updatedAt: new Date(),
+      })
       .where(and(eq(schema.roles.id, id), eq(schema.roles.tenantId, tenantId)))
       .returning();
     if (!role) throw new NotFoundException('Role not found');
@@ -106,13 +113,11 @@ export class RoleService {
 
   async assignPermission(roleId: string, permissionKey: string, tenantId: string) {
     await this.findById(roleId, tenantId);
+    // The key plus the read keys it implies (implied-permissions.ts).
+    const keys = [permissionKey, ...impliedBy(permissionKey)];
     await this.db
       .insert(schema.rolePermissions)
-      .values({
-        roleId,
-        permissionKey,
-        grantedAt: new Date(),
-      })
+      .values(keys.map((key) => ({ roleId, permissionKey: key, grantedAt: new Date() })))
       .onConflictDoNothing({
         target: [schema.rolePermissions.roleId, schema.rolePermissions.permissionKey],
       });

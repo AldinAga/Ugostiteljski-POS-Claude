@@ -89,6 +89,15 @@ export class PermissionService {
       { key: 'tenancy.users.manage', module: 'tenancy', description: 'Manage employees' },
       { key: 'tenancy.roles.manage', module: 'tenancy', description: 'Manage roles' },
       { key: 'tenancy.locations.manage', module: 'tenancy', description: 'Manage locations' },
+      // Read keys from the fail-closed round (migration 0032); implied for custom
+      // roles by implied-permissions.ts, listed here so an owner can grant them.
+      {
+        key: 'catalog.view',
+        module: 'catalog',
+        description: 'Read the menu: categories, products, tax profiles',
+      },
+      { key: 'venue.view', module: 'tenancy', description: 'Read locations, areas and tables' },
+      { key: 'audit.view', module: 'tenancy', description: 'Read and export the audit log' },
     ];
 
     for (const p of defaults) {
