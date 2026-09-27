@@ -57,6 +57,11 @@ export const tenants = pgTable(
     slug: varchar('slug', { length: 100 }).notNull().unique(),
     branding: jsonb('branding').notNull().default({}),
     status: tenantStatusEnum('status').notNull().default('active'),
+    // Feature #9 (migration 0033). Only a demo tenant may be reset/deleted by
+    // DemoTenantService, and that check happens under a row lock.
+    isDemo: boolean('is_demo').notNull().default(false),
+    demoSeededAt: timestamp('demo_seeded_at', { withTimezone: true }),
+    demoSeedVersion: integer('demo_seed_version'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },

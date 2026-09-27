@@ -232,6 +232,13 @@
       "when": 1788100000000,
       "tag": "0032_fail_closed_route_permissions",
       "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1788110000000,
+      "tag": "0033_demo_tenant_flag",
+      "breakpoints": true
     }
   ]
 }
