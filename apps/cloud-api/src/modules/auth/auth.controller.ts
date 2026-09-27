@@ -23,6 +23,7 @@ import { RbacService } from './rbac.service';
 import { LoginDto, RegisterDto } from './auth.dto';
 import { CsrfService, ProxyIdentityService, SessionCookieService } from '../../common/auth';
 import { TurnstileService } from '../platform/turnstile.service';
+import { RequirePermission } from '../../common/guards/permissions.decorator';
 
 @ApiTags('auth')
 @Controller('auth')
@@ -147,6 +148,7 @@ export class AuthController {
   }
 
   @Post('ws-ticket')
+  @RequirePermission('kds.orders.view')
   @HttpCode(HttpStatus.OK)
   @Header('Cache-Control', 'no-store')
   async issueWsTicket(@Req() request: any) {

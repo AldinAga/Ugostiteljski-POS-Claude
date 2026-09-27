@@ -2,6 +2,7 @@ import { Controller, ForbiddenException, Get, NotFoundException, Param, Req } fr
 import { SubscriptionService } from './subscription.service';
 import { ApiTags, ApiOperation } from '@nestjs/swagger';
 import { RequireModule } from '../../common/guards/module.decorator';
+import { RequirePermission } from '../../common/guards/permissions.decorator';
 
 /**
  * Tenant-facing, READ-ONLY view of a tenant's own subscription.
@@ -35,6 +36,7 @@ export class SubscriptionController {
   constructor(private readonly subscriptionService: SubscriptionService) {}
 
   @Get('tenant/:tenantId')
+  @RequirePermission('settings.manage')
   @ApiOperation({ summary: "Get the caller's own tenant's current subscription" })
   async getCurrent(@Param('tenantId') tenantId: string, @Req() request: any) {
     if (tenantId !== request.tenantId) {
@@ -44,6 +46,7 @@ export class SubscriptionController {
   }
 
   @Get(':id')
+  @RequirePermission('settings.manage')
   @ApiOperation({ summary: "Get subscription by ID (scoped to the caller's own tenant)" })
   async findById(@Param('id') id: string, @Req() request: any) {
     const subscription = await this.subscriptionService.findById(id);

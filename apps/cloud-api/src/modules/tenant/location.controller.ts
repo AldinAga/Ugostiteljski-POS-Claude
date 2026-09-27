@@ -33,6 +33,7 @@ export class LocationController {
   }
 
   @Get()
+  @RequirePermission('venue.view')
   @ApiOperation({
     summary: 'List locations for the authenticated tenant, optionally filtered by activeOnly',
   })
@@ -43,6 +44,7 @@ export class LocationController {
   }
 
   @Get(':id')
+  @RequirePermission('venue.view')
   @ApiOperation({ summary: 'Get location by ID' })
   @ApiResponse({ status: 200, description: 'Location found' })
   @ApiResponse({ status: 404, description: 'Location not found' })

@@ -13,6 +13,7 @@ import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { IsIn, IsOptional, IsUUID } from 'class-validator';
 import { AuthenticatedRequest, requireStaffPrincipal } from './guest-principal';
 import { GuestRequestsService } from './guest-requests.service';
+import { RequirePermission } from '../../common/guards/permissions.decorator';
 
 class ListGuestRequestsQueryDto {
   @IsUUID()
@@ -32,6 +33,7 @@ export class GuestRequestsStaffController {
   constructor(private readonly service: GuestRequestsService) {}
 
   @Get()
+  @RequirePermission('orders.read')
   @ApiOperation({ summary: 'Open guest requests at a location, oldest first' })
   async list(@Query() query: ListGuestRequestsQueryDto, @Req() request: AuthenticatedRequest) {
     const { tenantId } = requireStaffPrincipal(request);
@@ -39,6 +41,7 @@ export class GuestRequestsStaffController {
   }
 
   @Post(':id/acknowledge')
+  @RequirePermission('orders.read')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Take a guest request (single winner)' })
   @ApiResponse({ status: 409, description: 'Zahtev je već preuzet' })

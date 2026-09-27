@@ -107,6 +107,7 @@ export class DeviceController {
   }
 
   @Get()
+  @RequirePermission('settings.manage')
   @ApiOperation({ summary: 'List devices for a tenant' })
   @ApiResponse({ status: 200, description: 'List of devices' })
   async findAll(@Req() request: any) {
@@ -117,6 +118,7 @@ export class DeviceController {
   }
 
   @Get(':id')
+  @RequirePermission('settings.manage')
   @ApiOperation({ summary: 'Get device by ID' })
   @ApiResponse({ status: 200, description: 'Device found' })
   @ApiResponse({

@@ -71,6 +71,7 @@ export class KdsController {
   // ---------------------------------------------------------------------------
 
   @Get('stations')
+  @RequirePermission('kds.orders.view')
   @ApiOperation({ summary: 'Lista kuhinjskih stanica za lokaciju' })
   @ApiResponse({ status: 200, description: 'Lista stanica' })
   listStations(@Query() query: ListStationsQueryDto, @Req() request: any) {
@@ -106,6 +107,7 @@ export class KdsController {
   // ---------------------------------------------------------------------------
 
   @Get('board')
+  @RequirePermission('kds.orders.view')
   @ApiOperation({ summary: 'KDS board za stanicu' })
   @ApiResponse({ status: 200, description: 'Board sa aktivnim narudžbama' })
   getBoard(@Query() query: BoardQueryDto, @Req() request: any) {
@@ -118,6 +120,7 @@ export class KdsController {
   }
 
   @Get('expo')
+  @RequirePermission('kds.orders.view')
   @ApiOperation({ summary: 'Expo — agregirano stanje svih stanica po narudžbini (FAZA 3 §52-56)' })
   @ApiResponse({
     status: 200,
@@ -133,6 +136,7 @@ export class KdsController {
   }
 
   @Get('items')
+  @RequirePermission('kds.orders.view')
   @ApiOperation({ summary: 'Lista stavki na stanici' })
   @ApiResponse({ status: 200, description: 'Lista stavki' })
   listItems(@Query() query: ListItemsDto, @Req() request: any) {

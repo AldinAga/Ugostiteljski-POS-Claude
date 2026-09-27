@@ -15,10 +15,15 @@ import { ApiTags, ApiOperation, ApiResponse } from '@nestjs/swagger';
 import { CreateLegalEntityDto, UpdateLegalEntityDto } from './tenant.dto';
 import { RequireModule } from '../../common/guards/module.decorator';
 import { tenantOf } from '../../common/tenant/tenant-of';
+import { RequirePermission } from '../../common/guards/permissions.decorator';
 
+// Class-level: a legal entity (tax id, registration number, fiscal identity) is
+// company administration in every one of its routes, reads included -- the same
+// settings.manage that guards location writes, which need an entity picked.
 @ApiTags('legal-entities')
 @Controller('legal-entities')
 @RequireModule('tenancy')
+@RequirePermission('settings.manage')
 export class LegalEntityController {
   constructor(private readonly legalEntityService: LegalEntityService) {}
 

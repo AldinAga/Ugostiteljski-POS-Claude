@@ -51,6 +51,7 @@ export class ShiftRosterController {
    * directly rather than inventing a decorator for a single call site.
    */
   @Get()
+  @RequirePermission('roster.view')
   @ApiOperation({ summary: 'Listaj raspored (menadžerski ili sopstveni pregled)' })
   @ApiResponse({ status: 200, description: 'Lista unosa u rasporedu' })
   async list(@Query() query: ListRosterEntriesDto, @Req() request: any) {

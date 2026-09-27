@@ -21,6 +21,7 @@ export class DeliverySettingsController {
   constructor(private readonly deliverySettingsService: DeliverySettingsService) {}
 
   @Get()
+  @RequirePermission('settings.manage')
   @ApiOperation({ summary: 'List this tenant delivery-platform settings (secrets never returned)' })
   @ApiResponse({ status: 200, description: 'Per-location Wolt/Glovo configuration status' })
   async list(@Req() request: any) {

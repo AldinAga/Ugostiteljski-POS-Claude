@@ -81,6 +81,7 @@ export class CatalogController {
   }
 
   @Get('tax-profiles')
+  @RequirePermission('catalog.view')
   @ApiOperation({ summary: 'List tax profiles for the authenticated tenant' })
   @ApiQuery({ name: 'activeOnly', required: false, enum: ['true', 'false'], example: 'true' })
   @ApiResponse({ status: 200, description: 'List of tax profiles' })
@@ -97,6 +98,7 @@ export class CatalogController {
   }
 
   @Get('categories')
+  @RequirePermission('catalog.view')
   // The QR menu (guest-web catalog store) renders from this list.
   @GuestAllowed()
   @ApiOperation({ summary: 'List categories for the authenticated tenant' })
@@ -179,6 +181,7 @@ export class CatalogController {
   }
 
   @Get('products')
+  @RequirePermission('catalog.view')
   // The QR menu (guest-web catalog store) renders from this list.
   @GuestAllowed()
   @ApiOperation({ summary: 'List products for the authenticated tenant (paginated)' })
@@ -221,6 +224,7 @@ export class CatalogController {
   }
 
   @Get('products/:id')
+  @RequirePermission('catalog.view')
   @ApiOperation({ summary: 'Get product with variants and modifier groups' })
   @ApiParam({ name: 'id' })
   @ApiResponse({ status: 200, description: 'Product details' })

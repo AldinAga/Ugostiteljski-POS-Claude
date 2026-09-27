@@ -47,6 +47,7 @@ export class InventoryController {
   }
 
   @Get('units-of-measure')
+  @RequirePermission('inventory.stock.read')
   @ApiQuery({ name: 'activeOnly', required: false, type: Boolean })
   // Deliberately NOT paginated, and deliberately no longer claiming to be.
   // This endpoint used to declare `page` and `limit` in its OpenAPI contract and
@@ -66,6 +67,7 @@ export class InventoryController {
   }
 
   @Get('units-of-measure/:id')
+  @RequirePermission('inventory.stock.read')
   @ApiOperation({ summary: 'Get a unit of measure by ID' })
   @ApiResponse({ status: 200, description: 'Unit of measure found' })
   @ApiResponse({
@@ -133,6 +135,7 @@ export class InventoryController {
   }
 
   @Get('warehouses')
+  @RequirePermission('inventory.stock.read')
   @ApiOperation({ summary: 'List warehouses' })
   @ApiResponse({ status: 200, description: 'List of warehouses' })
   listWarehouses(@Req() request: any) {
@@ -140,6 +143,7 @@ export class InventoryController {
   }
 
   @Get('warehouses/:id')
+  @RequirePermission('inventory.stock.read')
   @ApiOperation({ summary: 'Get a warehouse by ID' })
   @ApiResponse({ status: 200, description: 'Warehouse found' })
   @ApiResponse({
@@ -207,6 +211,7 @@ export class InventoryController {
   }
 
   @Get('suppliers')
+  @RequirePermission('inventory.stock.read')
   @ApiOperation({ summary: 'List suppliers' })
   @ApiResponse({ status: 200, description: 'List of suppliers' })
   listSuppliers(@Req() request: any) {
@@ -214,6 +219,7 @@ export class InventoryController {
   }
 
   @Get('suppliers/:id')
+  @RequirePermission('inventory.stock.read')
   @ApiOperation({ summary: 'Get a supplier by ID' })
   @ApiResponse({ status: 200, description: 'Supplier found' })
   @ApiResponse({
@@ -289,6 +295,7 @@ export class InventoryController {
   }
 
   @Get('products')
+  @RequirePermission('inventory.stock.read')
   @ApiQuery({ name: 'category', required: false, type: String })
   @ApiQuery({ name: 'activeOnly', required: false, type: Boolean })
   @ApiQuery({ name: 'page', required: false, type: Number })
@@ -311,6 +318,7 @@ export class InventoryController {
   }
 
   @Get('products/:id')
+  @RequirePermission('inventory.stock.read')
   @ApiOperation({ summary: 'Get an inventory product by ID' })
   @ApiResponse({ status: 200, description: 'Inventory product found' })
   @ApiResponse({
@@ -444,6 +452,7 @@ export class InventoryController {
   }
 
   @Get('movements')
+  @RequirePermission('inventory.stock.read')
   @ApiQuery({ name: 'inventoryProductId', required: false, type: String })
   @ApiQuery({ name: 'warehouseId', required: false, type: String })
   @ApiQuery({ name: 'type', required: false, type: String })
@@ -516,6 +525,7 @@ export class InventoryController {
   }
 
   @Get('purchase-orders')
+  @RequirePermission('inventory.stock.read')
   @ApiQuery({ name: 'status', required: false, type: String })
   @ApiQuery({ name: 'supplierId', required: false, type: String })
   @ApiOperation({ summary: 'List purchase orders' })
@@ -529,6 +539,7 @@ export class InventoryController {
   }
 
   @Get('purchase-orders/:id')
+  @RequirePermission('inventory.stock.read')
   @ApiOperation({ summary: 'Get a purchase order by ID' })
   @ApiResponse({ status: 200, description: 'Purchase order found' })
   @ApiResponse({
@@ -653,6 +664,7 @@ export class InventoryController {
   }
 
   @Get('stock-receipts')
+  @RequirePermission('inventory.stock.read')
   @ApiQuery({ name: 'status', required: false, type: String })
   @ApiOperation({ summary: 'List stock receipts' })
   @ApiResponse({ status: 200, description: 'List of stock receipts' })
@@ -673,6 +685,7 @@ export class InventoryController {
   }
 
   @Get('stock-counts/:id')
+  @RequirePermission('inventory.stock.read')
   @ApiOperation({ summary: 'Get a stock count by ID' })
   @ApiResponse({ status: 200, description: 'Stock count found' })
   @ApiResponse({
@@ -684,6 +697,7 @@ export class InventoryController {
   }
 
   @Get('stock-counts')
+  @RequirePermission('inventory.stock.read')
   @ApiQuery({ name: 'warehouseId', required: false, type: String })
   @ApiQuery({ name: 'status', required: false, type: String })
   @ApiOperation({ summary: 'List stock counts' })
@@ -751,6 +765,7 @@ export class InventoryController {
   // ============================================
 
   @Get('reorder-report')
+  @RequirePermission('inventory.stock.read')
   @ApiQuery({ name: 'warehouseId', required: false, type: String })
   @ApiOperation({ summary: 'Get reorder report' })
   @ApiResponse({ status: 200, description: 'Reorder report retrieved successfully' })
@@ -763,11 +778,13 @@ export class InventoryController {
   // ============================================
 
   @Get('stock-levels')
+  @RequirePermission('inventory.stock.read')
   @ApiQuery({ name: 'warehouseId', required: false, type: String })
   @ApiQuery({ name: 'category', required: false, type: String })
   @ApiQuery({ name: 'activeOnly', required: false, type: Boolean })
   @ApiOperation({
-    summary: 'Get stock levels for every product (aggregated across warehouses unless warehouseId is given)',
+    summary:
+      'Get stock levels for every product (aggregated across warehouses unless warehouseId is given)',
   })
   @ApiResponse({ status: 200, description: 'Stock levels retrieved successfully' })
   getStockLevels(

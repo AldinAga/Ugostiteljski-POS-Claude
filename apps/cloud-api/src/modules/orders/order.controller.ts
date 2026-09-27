@@ -51,13 +51,15 @@ export class OrderController {
     return this.orderService.list({ ...query, tenantId: request.tenantId });
   }
 
-  // No @RequirePermission('orders.read') here, historically so a QR guest could
-  // fetch its own order. guest-web never calls it, so it is NOT @GuestAllowed():
+  // Historically left without @RequirePermission so a QR guest could fetch its
+  // own order; it now requires orders.read like the list above (the guest role
+  // does not hold it). guest-web never calls it, so it is NOT @GuestAllowed():
   // GuestTokenGuard refuses a guest token here, which also closes reading another
   // table's order at the same tenant by guessing its UUID. Staff behaviour is
   // unchanged. Mark it only together with a table-scoped check if guest-web ever
   // needs it (guest-allowed-routes.spec.ts will demand the marker).
   @Get(':id')
+  @RequirePermission('orders.read')
   @ApiOperation({ summary: 'Detalj narudžbe sa stavkama' })
   @ApiResponse({ status: 200, description: 'Detalj narudžbe' })
   @ApiResponse({

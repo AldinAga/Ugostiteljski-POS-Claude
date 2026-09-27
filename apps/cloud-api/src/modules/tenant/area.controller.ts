@@ -34,6 +34,7 @@ export class AreaController {
   }
 
   @Get()
+  @RequirePermission('venue.view')
   @ApiOperation({ summary: 'List areas, optionally filtered by locationId' })
   @ApiResponse({ status: 200, description: 'List of areas' })
   async findAll(@Req() request: any, @Query('locationId') locationId?: string) {
@@ -44,6 +45,7 @@ export class AreaController {
   }
 
   @Get(':id')
+  @RequirePermission('venue.view')
   @ApiOperation({ summary: 'Get area by ID' })
   @ApiResponse({ status: 200, description: 'Area found' })
   @ApiResponse({ status: 404, description: 'Area not found' })

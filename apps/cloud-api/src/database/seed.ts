@@ -253,6 +253,20 @@ const PERMISSION_DEFAULTS: Array<{ key: string; module: string; description: str
   },
   { key: 'roster.manage', module: 'payments', description: 'Create/cancel roster entries' },
   { key: 'roster.view', module: 'payments', description: 'View roster entries' },
+  // --- Fail-closed round (2026-09-27): every authenticated route now names a
+  // permission (require-permission-coverage.spec.ts). Migration 0032 inserts these
+  // for deployed databases and grants them to the roles that already used the routes.
+  {
+    key: 'catalog.view',
+    module: 'catalog',
+    description: 'Read the menu: categories, products, tax profiles',
+  },
+  {
+    key: 'venue.view',
+    module: 'tenancy',
+    description: 'Read locations, areas and tables',
+  },
+  { key: 'audit.view', module: 'tenancy', description: 'Read and export the audit log' },
 ];
 
 const PLANS: Array<{
@@ -1099,6 +1113,9 @@ async function seedRbacAndSubscription(tx: Tx, tenantId: string, locationId: str
         'cash_shifts.cash_in',
         'work_shifts.clock',
         'roster.view',
+        'catalog.view',
+        'venue.view',
+        'pos.tables.manage',
       ],
       desc: 'Kasir — prodaja i plaćanja',
     },
@@ -1113,6 +1130,9 @@ async function seedRbacAndSubscription(tx: Tx, tenantId: string, locationId: str
         'orders.send',
         'work_shifts.clock',
         'roster.view',
+        'catalog.view',
+        'venue.view',
+        'pos.tables.manage',
       ],
       desc: 'Konobar — prijem narudžbina',
     },
@@ -1125,7 +1145,7 @@ async function seedRbacAndSubscription(tx: Tx, tenantId: string, locationId: str
       key: 'qr_guest',
       name: 'QR Gost',
       isSystem: false,
-      perms: ['orders.create', 'orders.add_item', 'orders.send'],
+      perms: ['orders.create', 'orders.add_item', 'orders.send', 'catalog.view'],
       desc: 'Samostalno naručivanje putem QR koda — bez pristupa tuđim narudžbama',
     },
   ];

@@ -15,8 +15,9 @@ const GUEST_ROLE_NAME = 'QR Gost';
 const GUEST_EMPLOYEE_CODE = 'QR-GUEST';
 // Deliberately excludes orders.read -- see order.controller.ts's comment on GET /orders. A
 // guest may create, extend and send ITS OWN order; it must not be able to list every order
-// at the location.
-const GUEST_PERMISSIONS = ['orders.create', 'orders.add_item', 'orders.send'];
+// at the location. catalog.view lets guest-web read the menu (GET /catalog/categories and
+// /catalog/products); migration 0032 grants it to "QR Gost" roles created before it existed.
+const GUEST_PERMISSIONS = ['orders.create', 'orders.add_item', 'orders.send', 'catalog.view'];
 
 export interface GuestSession {
   accessToken: string;

@@ -1,0 +1,175 @@
+import { Controller, Get, Post, RequestMethod } from '@nestjs/common';
+import { METHOD_METADATA, PATH_METADATA } from '@nestjs/common/constants';
+import * as fs from 'fs';
+import * as path from 'path';
+import { SKIP_AUTH_KEY } from './jwt-auth.decorator';
+import { PERMISSION_KEY, RequirePermission } from './permissions.decorator';
+
+/**
+ * Fail-closed coverage for PermissionGuard.
+ *
+ * PermissionGuard lets a request through when the handler carries no
+ * @RequirePermission() — so a route that forgets the decorator is open to every
+ * authenticated employee of the tenant, including the QR-guest employee and a
+ * freshly hired waiter. An audit on 2026-09-27 found 64 such handlers. This spec
+ * reads the metadata of every controller under src/modules and fails, naming the
+ * route, when an authenticated handler has no permission requirement and is not
+ * on ALLOWLIST below with a written reason.
+ *
+ * @SkipAuth() routes are out of scope: they either carry no tenant principal at
+ * all (public, webhook, device-pairing, site-gateway) or are guarded by a
+ * different principal (CentralAuthGuard for /central/*), so PermissionGuard has
+ * nothing to check on them.
+ */
+
+type ControllerClass = new (...args: never[]) => unknown;
+
+export type RouteInfo = {
+  id: string;
+  skipAuth: boolean;
+  permission: string | undefined;
+};
+
+/**
+ * Deliberate exceptions: authenticated routes every principal of the tenant may
+ * call, whatever its role. Each entry needs a reason; an entry whose route no
+ * longer exists fails the spec so the list cannot rot.
+ */
+export const ALLOWLIST: Record<string, string> = {
+  'GET /auth/me':
+    'the caller reads its own identity and effective permissions; every client calls it ' +
+    'right after login to decide what to show, so gating it on a permission would lock out ' +
+    'exactly the roles it exists to describe',
+};
+
+const METHOD_NAMES: Record<number, string> = {
+  [RequestMethod.GET]: 'GET',
+  [RequestMethod.POST]: 'POST',
+  [RequestMethod.PUT]: 'PUT',
+  [RequestMethod.PATCH]: 'PATCH',
+  [RequestMethod.DELETE]: 'DELETE',
+  [RequestMethod.ALL]: 'ALL',
+  [RequestMethod.OPTIONS]: 'OPTIONS',
+  [RequestMethod.HEAD]: 'HEAD',
+};
+
+function joinPath(base: string, sub: string): string {
+  const joined = ['', base, sub]
+    .map((p) => p.replace(/^\/+|\/+$/g, ''))
+    .filter(Boolean)
+    .join('/');
+  return '/' + joined;
+}
+
+export function routesOf(ctrl: ControllerClass): RouteInfo[] {
+  const base = String(Reflect.getMetadata(PATH_METADATA, ctrl) ?? '');
+  const classSkip = Reflect.getMetadata(SKIP_AUTH_KEY, ctrl) === true;
+  const classPerm = Reflect.getMetadata(PERMISSION_KEY, ctrl) as string | undefined;
+  const proto = ctrl.prototype as unknown as Record<string, unknown>;
+  return Object.getOwnPropertyNames(proto)
+    .filter((name) => name !== 'constructor')
+    .map((name) => proto[name])
+    .filter((fn): fn is object => typeof fn === 'function')
+    .filter((fn) => Reflect.getMetadata(PATH_METADATA, fn) !== undefined)
+    .flatMap((fn) => {
+      const subs = Reflect.getMetadata(PATH_METADATA, fn) as string | string[];
+      const method = METHOD_NAMES[Reflect.getMetadata(METHOD_METADATA, fn) as number] ?? '?';
+      // Same precedence as PermissionGuard: handler first, then class.
+      const permission =
+        (Reflect.getMetadata(PERMISSION_KEY, fn) as string | undefined) ?? classPerm;
+      const skipAuth = Reflect.getMetadata(SKIP_AUTH_KEY, fn) === true || classSkip;
+      return (Array.isArray(subs) ? subs : [subs]).map((sub) => ({
+        id: `${method} ${joinPath(base, String(sub))}`,
+        skipAuth,
+        permission,
+      }));
+    });
+}
+
+export function unguarded(routes: RouteInfo[], allow: Record<string, string>): string[] {
+  return routes
+    .filter((r) => !r.skipAuth && !r.permission && !(r.id in allow))
+    .map((r) => r.id)
+    .sort();
+}
+
+function listControllerFiles(dir: string): string[] {
+  return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) return listControllerFiles(full);
+    return entry.name.endsWith('.controller.ts') ? [full] : [];
+  });
+}
+
+const MODULES_DIR = path.resolve(__dirname, '../../modules');
+
+function allControllers(): ControllerClass[] {
+  return listControllerFiles(MODULES_DIR).flatMap((file) => {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const exported = require(file) as Record<string, unknown>;
+    return Object.values(exported).filter(
+      (v): v is ControllerClass =>
+        typeof v === 'function' && Reflect.getMetadata(PATH_METADATA, v) !== undefined
+    );
+  });
+}
+
+describe('@RequirePermission coverage (fail-closed PermissionGuard)', () => {
+  const controllerFiles = listControllerFiles(MODULES_DIR);
+  const routes = allControllers().flatMap(routesOf);
+
+  it('actually found the controllers (guards against an empty scan)', () => {
+    // Independent count by a different means: file names on disk, not metadata.
+    expect(controllerFiles.length).toBeGreaterThanOrEqual(45);
+    expect(routes.length).toBeGreaterThanOrEqual(250);
+    expect(routes.filter((r) => !r.skipAuth).length).toBeGreaterThanOrEqual(200);
+  });
+
+  it('every authenticated handler requires a permission or is allowlisted with a reason', () => {
+    expect(unguarded(routes, ALLOWLIST)).toEqual([]);
+  });
+
+  it('every allowlist entry names a live, authenticated, permission-less route', () => {
+    const live = new Map(routes.map((r) => [r.id, r]));
+    const stale = Object.keys(ALLOWLIST).filter((id) => {
+      const r = live.get(id);
+      return !r || r.skipAuth || !!r.permission;
+    });
+    expect(stale).toEqual([]);
+    for (const reason of Object.values(ALLOWLIST)) expect(reason.length).toBeGreaterThan(20);
+  });
+
+  describe('detector positive controls (independent of the current tree)', () => {
+    @Controller('specimen')
+    class Specimen {
+      @Get('open')
+      open() {}
+
+      @Post('guarded')
+      @RequirePermission('specimen.write')
+      guarded() {}
+    }
+
+    @Controller('specimen-class')
+    @RequirePermission('specimen.read')
+    class ClassGuarded {
+      @Get()
+      list() {}
+    }
+
+    it('flags a handler with no permission and names it', () => {
+      expect(unguarded(routesOf(Specimen), {})).toEqual(['GET /specimen/open']);
+    });
+
+    it('counts a class-level @RequirePermission', () => {
+      expect(unguarded(routesOf(ClassGuarded), {})).toEqual([]);
+    });
+
+    it('honours the allowlist only for the exact route', () => {
+      expect(unguarded(routesOf(Specimen), { 'GET /specimen/open': 'x' })).toEqual([]);
+      expect(unguarded(routesOf(Specimen), { 'GET /specimen': 'x' })).toEqual([
+        'GET /specimen/open',
+      ]);
+    });
+  });
+});

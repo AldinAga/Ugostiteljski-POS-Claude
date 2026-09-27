@@ -225,6 +225,13 @@
       "when": 1788090000000,
       "tag": "0031_guest_requests",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1788100000000,
+      "tag": "0032_fail_closed_route_permissions",
+      "breakpoints": true
     }
   ]
 }

@@ -39,6 +39,7 @@ export class TableController {
   }
 
   @Get()
+  @RequirePermission('venue.view')
   @ApiOperation({ summary: 'List tables, optionally filtered by areaId and activeOnly' })
   @ApiResponse({ status: 200, description: 'List of tables' })
   async findAll(
@@ -52,6 +53,7 @@ export class TableController {
   }
 
   @Get(':id')
+  @RequirePermission('venue.view')
   @ApiOperation({ summary: 'Get table by ID' })
   @ApiResponse({ status: 200, description: 'Table found' })
   @ApiResponse({ status: 404, description: 'Table not found' })
@@ -63,7 +65,8 @@ export class TableController {
   // the token itself only ever encodes the id (see GuestQrTokenService), but a staff member
   // must not be able to print a working QR code for a table that isn't theirs.
   @Get(':id/qr-token')
-  @ApiOperation({ summary: 'Get the signed QR token for printing this table\'s guest-order code' })
+  @RequirePermission('pos.tables.manage')
+  @ApiOperation({ summary: "Get the signed QR token for printing this table's guest-order code" })
   @ApiResponse({ status: 200, description: 'Signed token for POST /guest/session' })
   @ApiResponse({ status: 404, description: 'Table not found' })
   async getQrToken(@Param('id') id: string, @Req() request: any) {
@@ -72,6 +75,7 @@ export class TableController {
   }
 
   @Put(':id/status')
+  @RequirePermission('pos.tables.manage')
   @ApiOperation({ summary: 'Update table status' })
   @ApiResponse({ status: 200, description: 'Table status updated' })
   async updateStatus(

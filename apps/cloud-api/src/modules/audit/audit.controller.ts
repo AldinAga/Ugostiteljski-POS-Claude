@@ -1,6 +1,7 @@
 import { BadRequestException, Controller, Get, Query, Param, Req } from '@nestjs/common';
 import { AuditService } from './audit.service';
 import { ApiTags, ApiOperation, ApiResponse, ApiQuery } from '@nestjs/swagger';
+import { RequirePermission } from '../../common/guards/permissions.decorator';
 
 @ApiTags('audit')
 @Controller('audit')
@@ -24,6 +25,7 @@ export class AuditController {
   }
 
   @Get('logs')
+  @RequirePermission('audit.view')
   @ApiOperation({ summary: 'List audit logs (tenant-scoped)' })
   @ApiResponse({ status: 200, description: 'Paginated audit logs' })
   @ApiQuery({ name: 'limit', required: false, type: Number })
@@ -61,6 +63,7 @@ export class AuditController {
   }
 
   @Get('logs/export')
+  @RequirePermission('audit.view')
   @ApiOperation({ summary: 'Export audit logs for compliance (tenant-scoped)' })
   @ApiResponse({ status: 200, description: 'All audit logs in range' })
   @ApiQuery({ name: 'fromDate', required: true, type: String })
@@ -83,6 +86,7 @@ export class AuditController {
   }
 
   @Get('correlation/:id')
+  @RequirePermission('audit.view')
   @ApiOperation({ summary: 'Trace events by correlation ID (tenant-scoped)' })
   @ApiResponse({ status: 200, description: 'All events with this correlation ID' })
   async findByCorrelation(@Param('id') id: string, @Req() request: any) {

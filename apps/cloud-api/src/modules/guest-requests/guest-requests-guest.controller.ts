@@ -8,6 +8,7 @@ import { GuestRequestThrottleGuard, GuestThrottle } from './guest-request-thrott
 import { AuthenticatedRequest, requireGuestTable } from './guest-principal';
 import { GuestRequestsService } from './guest-requests.service';
 import { GUEST_REQUEST_TYPES, GuestRequestType } from './guest-requests.types';
+import { RequirePermission } from '../../common/guards/permissions.decorator';
 
 class CreateGuestRequestDto {
   @IsIn(GUEST_REQUEST_TYPES as unknown as string[])
@@ -44,6 +45,7 @@ export class GuestRequestsGuestController {
   constructor(private readonly service: GuestRequestsService) {}
 
   @Post()
+  @RequirePermission('orders.create')
   // A person tapping a button, not a script: 5/min is plenty, and the idempotent
   // create already makes the extra taps free. Keyed per table (see class doc),
   // so this cannot be exhausted by a neighbouring table on the same Wi-Fi.
@@ -63,6 +65,7 @@ export class GuestRequestsGuestController {
   }
 
   @Get()
+  @RequirePermission('orders.create')
   // Polling runs every 15s (~4/min) from pos-web's/guest client's own refresh
   // loop; 30/min per table leaves headroom without opening the door to a
   // scripted hammer, and -- being table-keyed, not IP-keyed -- one table

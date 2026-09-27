@@ -36,6 +36,7 @@ export class PaymentController {
   }
 
   @Get('methods')
+  @RequirePermission('payments.view')
   @ApiOperation({ summary: 'Listaj načine plaćanja' })
   @ApiResponse({ status: 200, description: 'Lista načina plaćanja' })
   async listMethods(@Query() query: ListPaymentMethodsDto, @Req() request: any) {
@@ -56,6 +57,7 @@ export class PaymentController {
   }
 
   @Get()
+  @RequirePermission('payments.view')
   @ApiOperation({ summary: 'Listaj plaćanja (pagirano)' })
   @ApiResponse({ status: 200, description: 'Lista plaćanja' })
   async listPayments(@Query() query: ListPaymentsDto, @Req() request: any) {
@@ -94,6 +96,7 @@ export class PaymentController {
   }
 
   @Get('cash-sessions')
+  @RequirePermission('payments.view')
   @ApiOperation({ summary: 'Listaj kase (pagirano)' })
   @ApiResponse({ status: 200, description: 'Lista kasa' })
   async listCashSessions(@Query() query: ListCashSessionsDto, @Req() request: any) {
@@ -166,6 +169,7 @@ export class PaymentController {
   }
 
   @Get('cash-sessions/:id/movements')
+  @RequirePermission('payments.view')
   @ApiOperation({ summary: 'Listaj kretanja kase (pagirano)' })
   @ApiResponse({ status: 200, description: 'Lista kretanja' })
   @ApiResponse({
