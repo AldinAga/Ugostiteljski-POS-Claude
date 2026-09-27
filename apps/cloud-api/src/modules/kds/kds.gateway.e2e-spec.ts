@@ -33,6 +33,7 @@ import { StorageModule } from '../storage/storage.module';
 import { DatabaseModule, DRIZZLE_DB, DATABASE_CONNECTION } from '../../database/database.module';
 import { ErrorFilter } from '../../common/filters/error.filter';
 import { AuthTokenService } from '../auth/auth-token.service';
+import { RbacService } from '../auth/rbac.service';
 
 type Row = Record<string, any>;
 
@@ -457,13 +458,24 @@ describe('KDS Gateway — WebSocket e2e (pravi app + in-memory baza)', () => {
     seedStore(store);
 
     const moduleRef = await Test.createTestingModule({
-      imports: [DatabaseModule, ConfigModule.forRoot({ isGlobal: true }), MetricsModule, StorageModule, KdsModule],
+      imports: [
+        DatabaseModule,
+        ConfigModule.forRoot({ isGlobal: true }),
+        MetricsModule,
+        StorageModule,
+        KdsModule,
+      ],
       providers: [{ provide: APP_FILTER, useClass: ErrorFilter }],
     })
       .overrideProvider(DRIZZLE_DB)
       .useValue(store)
       .overrideProvider(DATABASE_CONNECTION)
       .useValue(store)
+      // This spec is about transport, auth modes and tenant isolation; the
+      // in-memory store has no roles, so every test employee is granted its
+      // subscriptions here. Refusals are pinned in kds.gateway.permissions.spec.ts.
+      .overrideProvider(RbacService)
+      .useValue({ canAccess: async () => true })
       .compile();
 
     app = moduleRef.createNestApplication();

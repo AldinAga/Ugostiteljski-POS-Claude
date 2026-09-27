@@ -3,6 +3,7 @@ import { OnGatewayConnection, OnGatewayDisconnect, WebSocketGateway } from '@nes
 import type { IncomingMessage } from 'http';
 import type { WebSocket } from 'ws';
 import { AuthTokenService } from '../auth/auth-token.service';
+import { RbacService } from '../auth/rbac.service';
 import { KdsService } from './kds.service';
 import { KdsEventsService, KdsOrderReadyEvent } from './kds-events.service';
 import { PROXY_IDENTITY_HEADER, ProxyIdentityService } from '../../common/auth';
@@ -27,6 +28,19 @@ const OPEN_STATE = 1;
  * keep the timeout test fast).
  */
 const DEFAULT_AUTH_TIMEOUT_MS = 5_000;
+
+/**
+ * Permission each client frame needs, matching the REST route it mirrors:
+ * the board is GET /kds/board (kds.orders.view); "order ready" and guest
+ * requests are POS-till streams, gated like GET /orders and GET /guest-requests
+ * (orders.read). A frame type not listed here carries no subscription.
+ */
+const SUBSCRIPTION_PERMISSIONS: Record<string, string> = {
+  'board:subscribe': 'kds.orders.view',
+  'board:snapshot:request': 'kds.orders.view',
+  'order-ready:subscribe': 'orders.read',
+  'guest-requests:subscribe': 'orders.read',
+};
 
 function resolveAuthTimeoutMs(): number {
   const raw = Number(process.env.KDS_WS_AUTH_TIMEOUT_MS);
@@ -128,8 +142,26 @@ export class KdsGateway implements OnGatewayConnection, OnGatewayDisconnect, OnM
     private readonly kdsService: KdsService,
     private readonly kdsEvents: KdsEventsService,
     private readonly proxyIdentity: ProxyIdentityService,
-    private readonly guestRequestEvents: GuestRequestsEventsService
+    private readonly guestRequestEvents: GuestRequestsEventsService,
+    private readonly rbacService: RbacService
   ) {}
+
+  /**
+   * The WS twin of PermissionGuard. A valid token (either mode) only proves who
+   * the socket is; before this check any employee -- a waiter, a freshly hired
+   * cashier -- could subscribe to the kitchen board or the tills' push streams.
+   * Each subscription now needs the permission its REST counterpart needs, read
+   * through the same RbacService, so a role that may GET /kds/board may also
+   * watch it live and nobody else can. A refused subscribe is ignored exactly
+   * like a malformed one: no state is recorded and nothing is sent.
+   */
+  private async permits(state: ClientState, type: string): Promise<boolean> {
+    const permission = SUBSCRIPTION_PERMISSIONS[type];
+    if (!permission) return true;
+    const allowed = await this.rbacService.canAccess(state.tenantId, state.employeeId, permission);
+    if (!allowed) this.logger.warn(`KDS WS ${type} refused: missing ${permission}`);
+    return allowed;
+  }
 
   onModuleInit(): void {
     this.kdsEvents.onBoardChanged((event) => {
@@ -287,6 +319,8 @@ export class KdsGateway implements OnGatewayConnection, OnGatewayDisconnect, OnM
     // guest-web opens no socket, and every subscription below would otherwise
     // hand a guest other tables' orders (board) or "order ready" pushes.
     if (state.isGuest) return;
+
+    if (typeof msg.type !== 'string' || !(await this.permits(state, msg.type))) return;
 
     if (msg.type === 'board:subscribe') {
       const payload = (msg.payload ?? {}) as { locationId?: unknown; stationId?: unknown };

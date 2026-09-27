@@ -30,6 +30,7 @@ import { StorageModule } from '../storage/storage.module';
 import { DatabaseModule, DRIZZLE_DB, DATABASE_CONNECTION } from '../../database/database.module';
 import { ErrorFilter } from '../../common/filters/error.filter';
 import { AuthTokenService } from '../auth/auth-token.service';
+import { RbacService } from '../auth/rbac.service';
 
 type Row = Record<string, any>;
 
@@ -414,13 +415,23 @@ describe('Orders → KDS delta events — e2e (pravi app + in-memory baza)', () 
     seedStore(store);
 
     const moduleRef = await Test.createTestingModule({
-      imports: [DatabaseModule, ConfigModule.forRoot({ isGlobal: true }), MetricsModule, StorageModule, OrdersModule],
+      imports: [
+        DatabaseModule,
+        ConfigModule.forRoot({ isGlobal: true }),
+        MetricsModule,
+        StorageModule,
+        OrdersModule,
+      ],
       providers: [{ provide: APP_FILTER, useClass: ErrorFilter }],
     })
       .overrideProvider(DRIZZLE_DB)
       .useValue(store)
       .overrideProvider(DATABASE_CONNECTION)
       .useValue(store)
+      // The in-memory store has no roles; this spec's WS client is a kitchen
+      // screen that holds kds.orders.view. Refusals: kds.gateway.permissions.spec.ts.
+      .overrideProvider(RbacService)
+      .useValue({ canAccess: async () => true })
       .compile();
 
     app = moduleRef.createNestApplication();
