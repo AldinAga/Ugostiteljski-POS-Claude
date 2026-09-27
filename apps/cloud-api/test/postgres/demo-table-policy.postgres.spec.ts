@@ -3,6 +3,7 @@ import {
   DEMO_RESET_DELETE_ORDER,
   DEMO_TABLE_POLICY,
   DEMO_TEARDOWN_DELETE_ORDER,
+  DEMO_TEARDOWN_RETAINED,
 } from '../../src/modules/demo-tenant/demo-table-policy';
 import { closePostgresTestDb, getPostgresTestDb } from './db';
 
@@ -84,19 +85,38 @@ describe('demo tenant schema (Postgres)', () => {
       `)) as unknown as { rows: unknown[] };
       expect({ table, found: rows.length }).toEqual({ table, found: 1 });
       expect(DEMO_TABLE_POLICY[policy.scope.parent]?.kind).not.toBe('global');
+
+      // A same-named column is not enough: it must be a declared FK to the
+      // parent's id, or the scope subquery could match an unrelated value.
+      const fk = (await db.execute(sql`
+        select 1
+        from information_schema.table_constraints tc
+        join information_schema.key_column_usage kcu
+          on kcu.constraint_name = tc.constraint_name and kcu.constraint_schema = tc.constraint_schema
+        join information_schema.constraint_column_usage ccu
+          on ccu.constraint_name = tc.constraint_name and ccu.constraint_schema = tc.constraint_schema
+        where tc.constraint_type = 'FOREIGN KEY' and tc.table_schema = 'public'
+          and tc.table_name = ${table} and kcu.column_name = ${policy.scope.column}
+          and ccu.table_name = ${policy.scope.parent} and ccu.column_name = 'id'
+      `)) as unknown as { rows: unknown[] };
+      expect({ table, fk: fk.rows.length > 0 }).toEqual({ table, fk: true });
     }
   });
 
-  it('deletes every reset table exactly once and tears down every preserve table except tenants', () => {
+  it('deletes every reset table exactly once and tears down every preserve table except tenants and retained history', () => {
     const reset = Object.entries(DEMO_TABLE_POLICY)
       .filter(([, p]) => p.kind === 'reset')
       .map(([t]) => t);
     const preserve = Object.entries(DEMO_TABLE_POLICY)
-      .filter(([t, p]) => p.kind === 'preserve' && t !== 'tenants')
+      .filter(
+        ([t, p]) => p.kind === 'preserve' && t !== 'tenants' && !DEMO_TEARDOWN_RETAINED.includes(t)
+      )
       .map(([t]) => t);
     expect([...DEMO_RESET_DELETE_ORDER].sort()).toEqual(reset.sort());
     expect(new Set(DEMO_RESET_DELETE_ORDER).size).toBe(DEMO_RESET_DELETE_ORDER.length);
     expect([...DEMO_TEARDOWN_DELETE_ORDER].sort()).toEqual(preserve.sort());
+    expect(DEMO_TEARDOWN_RETAINED).toEqual(['audit_logs']);
+    expect(DEMO_TEARDOWN_DELETE_ORDER).not.toContain('audit_logs');
   });
 
   it('keeps devices and pairing codes out of reset (spec §3.3)', () => {

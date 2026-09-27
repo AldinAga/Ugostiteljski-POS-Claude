@@ -61,7 +61,9 @@ export const DEMO_TABLE_POLICY: Readonly<Record<string, DemoTablePolicy>> = {
   delivery_platform_configs: preserve('integration config, not demo content'),
   notification_rules: preserve('alert configuration, not demo content'),
   notification_webhook_endpoints: preserve('integration config, not demo content'),
-  audit_logs: preserve('history of what operators did, incl. resets'),
+  audit_logs: preserve(
+    'history of what operators did, incl. resets; kept even by teardown (FK is SET NULL)'
+  ),
 
   // --- reset, scoped by tenant_id ---
   idempotency_keys: reset(),
@@ -94,8 +96,10 @@ export const DEMO_TABLE_POLICY: Readonly<Record<string, DemoTablePolicy>> = {
   product_ingredients: reset(),
   notification_events: reset(),
   notification_deliveries: reset(),
-  notification_preferences: reset(), // employee-bound (cascade from employees)
-  push_tokens: reset(), // employee-bound (cascade from employees)
+  // Both FK employees ON DELETE CASCADE, but reset deletes them explicitly by
+  // their own tenant_id (before employees) rather than relying on the cascade.
+  notification_preferences: reset(),
+  push_tokens: reset(),
   guest_requests: reset(),
 
   // --- reset, scoped through the parent FK ---
@@ -189,25 +193,36 @@ export const DEMO_TEARDOWN_DELETE_ORDER: readonly string[] = [
   'notification_webhook_endpoints',
   'entitlement_snapshots',
   'subscriptions',
-  'audit_logs',
   'locations',
   'legal_entities',
 ];
 
 /**
+ * Preserve-class tables teardown deliberately leaves behind. audit_logs records
+ * who reset and who deleted the demo — including the teardown itself — and its
+ * tenant_id/location_id FKs are ON DELETE SET NULL, so the rows outlive the tenant.
+ */
+export const DEMO_TEARDOWN_RETAINED: readonly string[] = ['audit_logs'];
+
+/**
  * The WHERE predicate that confines a statement on `table` to one tenant. Table
  * and column names come only from DEMO_TABLE_POLICY (compile-time constants),
- * never from a request; the tenant id is always a bound parameter.
+ * never from a request; the tenant id is always a bound parameter. Every column
+ * is qualified with its table name so a nested subquery can never resolve an
+ * unqualified `id`/`tenant_id` against the outer table.
  */
 export function tenantScopeSql(table: string, tenantId: string): SQL {
   const policy = DEMO_TABLE_POLICY[table];
   if (!policy || policy.kind === 'global') {
     throw new Error(`Table ${table} has no tenant scope`);
   }
+  const col = (c: string) => sql`${sql.identifier(table)}.${sql.identifier(c)}`;
   const scope = policy.scope;
-  if (scope.via === 'self') return sql`${sql.identifier('id')} = ${tenantId}`;
-  if (scope.via === 'tenant_id') return sql`${sql.identifier('tenant_id')} = ${tenantId}`;
-  return sql`${sql.identifier(scope.column)} in (select ${sql.identifier('id')} from ${sql.identifier(
-    scope.parent
-  )} where ${tenantScopeSql(scope.parent, tenantId)})`;
+  if (scope.via === 'self') return sql`${col('id')} = ${tenantId}`;
+  if (scope.via === 'tenant_id') return sql`${col('tenant_id')} = ${tenantId}`;
+  const parent = sql.identifier(scope.parent);
+  return sql`${col(scope.column)} in (select ${parent}.${sql.identifier('id')} from ${parent} where ${tenantScopeSql(
+    scope.parent,
+    tenantId
+  )})`;
 }
