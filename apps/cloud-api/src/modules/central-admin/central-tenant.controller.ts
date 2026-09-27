@@ -1,6 +1,8 @@
 import { Body, Controller, Get, Param, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { TenantService } from '../tenant/tenant.service';
 import { CreateTenantDto } from '../tenant/tenant.dto';
+import { AuditService } from '../audit/audit.service';
+import { centralAuditActor } from './central-audit-actor';
 import { ApiTags } from '@nestjs/swagger';
 import { SkipAuth } from '../../common/guards/jwt-auth.decorator';
 import { SkipTenancy } from '../../common/guards/tenancy.decorator';
@@ -31,17 +33,28 @@ export class CentralTenantController {
     private readonly tenantService: CentralTenantService,
     private readonly subscriptionService: CentralSubscriptionService,
     private readonly moduleService: CentralModuleService,
-    private readonly tenants: TenantService
+    private readonly tenants: TenantService,
+    private readonly audit: AuditService
   ) {}
 
   /**
    * Create a tenant. Moved here from the tenant-token `POST /tenants`, where any
    * tenant owner holding settings.manage could mint new tenants: creating one is
-   * the platform operator's act, so it takes the central-admin principal.
+   * the platform operator's act, so it takes the central-admin principal, and it
+   * is recorded in the new tenant's audit log with that admin as actor.
    */
   @Post()
-  async create(@Body() data: CreateTenantDto) {
-    return this.tenants.create(data);
+  async create(@Body() data: CreateTenantDto, @Req() request: any) {
+    const tenant = await this.tenants.create(data);
+    await this.audit.log({
+      ...centralAuditActor(request),
+      tenantId: tenant.id,
+      action: 'tenant.created',
+      resourceType: 'tenant',
+      resourceId: tenant.id,
+      after: { name: tenant.name, slug: tenant.slug },
+    });
+    return tenant;
   }
 
   @Get()

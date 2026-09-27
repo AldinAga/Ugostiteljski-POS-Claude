@@ -239,11 +239,18 @@ export class EntitlementService {
   /**
    * Revoke a snapshot by id (used for remote control / disable modules).
    */
-  async revokeSnapshot(id: string): Promise<void> {
-    await this.db
+  /**
+   * Returns the revoked snapshot's tenant, or null when no snapshot has that id,
+   * so the caller can answer 404 instead of reporting a revocation that never
+   * happened.
+   */
+  async revokeSnapshot(id: string): Promise<{ tenantId: string } | null> {
+    const [row] = await this.db
       .update(schema.entitlementSnapshots)
       .set({ revokedAt: new Date() })
-      .where(eq(schema.entitlementSnapshots.id, id));
+      .where(eq(schema.entitlementSnapshots.id, id))
+      .returning({ tenantId: schema.entitlementSnapshots.tenantId });
+    return row ?? null;
   }
 
   private snapshotHashOf(payload: EntitlementPayload): string {

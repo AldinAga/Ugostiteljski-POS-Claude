@@ -102,6 +102,44 @@ describe('KdsGateway subscription permissions', () => {
     expect(state(kitchen).guestRequestsLocationId).toBeUndefined();
   });
 
+  it('revoking orders.read stops order:ready pushes within the 30 s cache window', async () => {
+    const now = jest.spyOn(Date, 'now').mockReturnValue(1_000_000);
+    try {
+      const waiter = connect('waiter');
+      await send(waiter, 'order-ready:subscribe', { locationId: 'loc-1' });
+      const ready = {
+        tenantId: 't1',
+        locationId: 'loc-1',
+        orderId: 'o1',
+        orderNumber: 7,
+        tableId: 'tb1',
+        tableDisplayName: 'Sto 1',
+      } as any;
+
+      kdsEvents.emitOrderReady(ready);
+      expect(waiter.send).toHaveBeenCalledTimes(1);
+
+      // The owner removes orders.read from the waiter's role.
+      GRANTS.waiter = [];
+      now.mockReturnValue(1_000_000 + 29_000);
+      kdsEvents.emitOrderReady(ready); // still inside the cache window
+      expect(waiter.send).toHaveBeenCalledTimes(2);
+
+      now.mockReturnValue(1_000_000 + 31_000);
+      kdsEvents.emitOrderReady(ready);
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(waiter.send).toHaveBeenCalledTimes(2);
+      expect(state(waiter).orderReadyLocationId).toBeUndefined();
+
+      kdsEvents.emitOrderReady(ready); // subscription dropped: not even re-checked
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(waiter.send).toHaveBeenCalledTimes(2);
+    } finally {
+      GRANTS.waiter = ['orders.read'];
+      now.mockRestore();
+    }
+  });
+
   it('an employee with no grants is refused every subscription', async () => {
     const nobody = connect('nobody');
     await send(nobody, 'board:subscribe', { locationId: 'loc-1', stationId: 'st-1' });

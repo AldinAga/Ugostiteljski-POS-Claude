@@ -42,6 +42,13 @@ const SUBSCRIPTION_PERMISSIONS: Record<string, string> = {
   'guest-requests:subscribe': 'orders.read',
 };
 
+/** How long a broadcast-time permission answer is trusted (see pushIfPermitted). */
+const PERMISSION_CACHE_MS = 30_000;
+
+function cacheKey(state: { tenantId: string; employeeId: string }, permission: string): string {
+  return `${state.tenantId}:${state.employeeId}:${permission}`;
+}
+
 function resolveAuthTimeoutMs(): number {
   const raw = Number(process.env.KDS_WS_AUTH_TIMEOUT_MS);
   return Number.isFinite(raw) && raw > 0 ? raw : DEFAULT_AUTH_TIMEOUT_MS;
@@ -136,6 +143,8 @@ export class KdsGateway implements OnGatewayConnection, OnGatewayDisconnect, OnM
   /** Per-socket tail promise: incoming frames are processed strictly in order. */
   private readonly messageQueues = new Map<WebSocket, Promise<void>>();
   private readonly authTimeoutMs = resolveAuthTimeoutMs();
+  /** tenant:employee:permission -> last RbacService answer and when it was read. */
+  private readonly permissionCache = new Map<string, { allowed: boolean; at: number }>();
 
   constructor(
     private readonly authTokenService: AuthTokenService,
@@ -158,9 +167,49 @@ export class KdsGateway implements OnGatewayConnection, OnGatewayDisconnect, OnM
   private async permits(state: ClientState, type: string): Promise<boolean> {
     const permission = SUBSCRIPTION_PERMISSIONS[type];
     if (!permission) return true;
-    const allowed = await this.rbacService.canAccess(state.tenantId, state.employeeId, permission);
+    const allowed = await this.checkPermission(state, permission);
     if (!allowed) this.logger.warn(`KDS WS ${type} refused: missing ${permission}`);
     return allowed;
+  }
+
+  /** Fresh RbacService answer, remembered for PERMISSION_CACHE_MS. */
+  private async checkPermission(state: ClientState, permission: string): Promise<boolean> {
+    const allowed = await this.rbacService.canAccess(state.tenantId, state.employeeId, permission);
+    this.permissionCache.set(cacheKey(state, permission), { allowed, at: Date.now() });
+    return allowed;
+  }
+
+  /**
+   * Broadcast-time re-check. A subscription is checked once, when it is made, but
+   * a socket can stay open for a whole shift: without this, removing a role's
+   * permission would not stop pushes until the socket reconnected. Each push is
+   * re-authorized against a cached answer no older than PERMISSION_CACHE_MS, so
+   * a revocation takes effect within that window without a database round trip
+   * per push. A fresh cached answer sends synchronously; a stale one re-asks
+   * RbacService first. A refusal also drops that subscription from the socket.
+   */
+  private pushIfPermitted(
+    client: WebSocket,
+    state: ClientState,
+    permission: string,
+    type: string,
+    payload: unknown,
+    onRefused: () => void
+  ): void {
+    const cached = this.permissionCache.get(cacheKey(state, permission));
+    const deliver = (allowed: boolean) => {
+      if (allowed) this.sendTo(client, type, payload);
+      else onRefused();
+    };
+    if (cached && Date.now() - cached.at < PERMISSION_CACHE_MS) {
+      deliver(cached.allowed);
+      return;
+    }
+    void this.checkPermission(state, permission)
+      .then(deliver)
+      .catch((err) =>
+        this.logger.warn(`KDS WS permission re-check failed: ${(err as Error)?.message ?? err}`)
+      );
   }
 
   onModuleInit(): void {
@@ -416,8 +465,11 @@ export class KdsGateway implements OnGatewayConnection, OnGatewayDisconnect, OnM
       return;
     }
 
-    for (const [client] of targets) {
-      this.sendTo(client, 'board:sync', board);
+    for (const [client, state] of targets) {
+      this.pushIfPermitted(client, state, 'kds.orders.view', 'board:sync', board, () => {
+        state.locationId = undefined;
+        state.stationId = undefined;
+      });
     }
   }
 
@@ -442,8 +494,10 @@ export class KdsGateway implements OnGatewayConnection, OnGatewayDisconnect, OnM
       tableId: event.tableId,
       tableDisplayName: event.tableDisplayName,
     };
-    for (const [client] of targets) {
-      this.sendTo(client, 'order:ready', payload);
+    for (const [client, state] of targets) {
+      this.pushIfPermitted(client, state, 'orders.read', 'order:ready', payload, () => {
+        state.orderReadyLocationId = undefined;
+      });
     }
   }
 
@@ -463,7 +517,9 @@ export class KdsGateway implements OnGatewayConnection, OnGatewayDisconnect, OnM
         state.tenantId === event.tenantId &&
         state.guestRequestsLocationId === event.request.locationId
       ) {
-        this.sendTo(client, type, event.request);
+        this.pushIfPermitted(client, state, 'orders.read', type, event.request, () => {
+          state.guestRequestsLocationId = undefined;
+        });
       }
     }
   }
