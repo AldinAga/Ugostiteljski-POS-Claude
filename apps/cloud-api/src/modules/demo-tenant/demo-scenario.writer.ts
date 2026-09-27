@@ -1,0 +1,695 @@
+import { randomUUID } from 'node:crypto';
+import { getTableColumns } from 'drizzle-orm';
+import { NodePgDatabase } from 'drizzle-orm/node-postgres';
+import type { PgTable } from 'drizzle-orm/pg-core';
+import * as schema from '../../database/schema';
+import { DEMO_EMPLOYEE_PASSWORD, hashPassword, hashPin } from '../../database/seed-credentials';
+import type { DemoScenario } from './scenario/demo-scenario.types';
+
+export type DemoTx = NodePgDatabase<typeof schema>;
+export interface DemoSecrets {
+  pinHashes: Record<string, string>;
+  passwordHash: string;
+}
+export interface DemoWriteResult {
+  counts: Record<string, number>;
+}
+
+/** Hashing is slow (argon2) — done once, before the transaction opens, so the row lock is held briefly. */
+export async function hashDemoSecrets(scenario: DemoScenario): Promise<DemoSecrets> {
+  const pinHashes: Record<string, string> = {};
+  for (const e of scenario.employees) pinHashes[e.key] = hashPin(e.pin);
+  return { pinHashes, passwordHash: await hashPassword(DEMO_EMPLOYEE_PASSWORD) };
+}
+
+/**
+ * Inserts one scenario for one tenant using the caller's transaction. It never
+ * reads or writes a row of any other tenant: every insert carries `tenantId`
+ * (or a parent id minted here), and the only UPDATE is on this tenant's tables.
+ * UUIDs are minted here, not in the builder, because the same scenario is
+ * written for many tenants and primary keys are global.
+ */
+export async function writeDemoScenario(
+  tx: DemoTx,
+  input: { tenantId: string; locationId: string; scenario: DemoScenario; secrets: DemoSecrets }
+): Promise<DemoWriteResult> {
+  const { tenantId, locationId, scenario: s, secrets } = input;
+  const ts = s.generatedAt;
+  const id = new Map<string, string>();
+  const key = (ns: string, k: string) => {
+    const full = `${ns}:${k}`;
+    if (!id.has(full)) id.set(full, randomUUID());
+    return id.get(full)!;
+  };
+  const counts: Record<string, number> = {};
+  const insert = async (table: PgTable, name: string, rows: Array<Record<string, unknown>>) => {
+    // Drizzle silently drops a property that is not a column, so a renamed
+    // column would turn into a quietly missing value. Refuse it instead.
+    const columns = getTableColumns(table);
+    for (const row of rows) {
+      const unknown = Object.keys(row).filter((k) => !(k in columns));
+      if (unknown.length)
+        throw new Error(`Demo writer: ${name} has no column(s) ${unknown.join(', ')}`);
+    }
+    counts[name] = (counts[name] ?? 0) + rows.length;
+    // Chunked: 60+ orders with items and modifiers can exceed the bind-parameter limit in one statement.
+    for (let i = 0; i < rows.length; i += 500)
+      await tx.insert(table).values(rows.slice(i, i + 500));
+  };
+
+  // --- catalog ---
+  await insert(
+    schema.taxProfiles,
+    'tax_profiles',
+    s.taxProfiles.map((t) => ({
+      id: key('tax', t.key),
+      tenantId,
+      code: t.code,
+      name: t.name,
+      rateBps: t.rateBps,
+      rateType: t.rateType,
+      isDefault: t.isDefault,
+      isActive: true,
+      createdAt: ts,
+      updatedAt: ts,
+    }))
+  );
+  await insert(
+    schema.categories,
+    'categories',
+    s.categories.map((c) => ({
+      id: key('cat', c.key),
+      tenantId,
+      code: c.code,
+      name: c.name,
+      displayOrder: c.displayOrder,
+      color: c.color,
+      icon: c.icon,
+      isActive: true,
+      createdAt: ts,
+      updatedAt: ts,
+    }))
+  );
+  await insert(
+    schema.modifierGroups,
+    'modifier_groups',
+    s.modifierGroups.map((g) => ({
+      id: key('mg', g.key),
+      tenantId,
+      code: g.code,
+      name: g.name,
+      minSelect: g.minSelect,
+      maxSelect: g.maxSelect,
+      isRequired: g.isRequired,
+      displayOrder: g.displayOrder,
+      isActive: true,
+      createdAt: ts,
+      updatedAt: ts,
+    }))
+  );
+  await insert(
+    schema.modifiers,
+    'modifiers',
+    s.modifierGroups.flatMap((g) =>
+      g.modifiers.map((m) => ({
+        id: key('mod', m.key),
+        groupId: key('mg', g.key),
+        name: m.name,
+        priceDeltaMinor: m.priceDeltaMinor,
+        isDefault: m.isDefault,
+        displayOrder: m.displayOrder,
+        isActive: true,
+        createdAt: ts,
+        updatedAt: ts,
+      }))
+    )
+  );
+  await insert(
+    schema.products,
+    'products',
+    s.products.map((p) => ({
+      id: key('prod', p.key),
+      tenantId,
+      categoryId: key('cat', p.categoryKey),
+      taxProfileId: key('tax', p.taxKey),
+      sku: p.sku,
+      name: p.name,
+      status: 'active',
+      basePriceMinor: p.basePriceMinor,
+      currency: 'RSD',
+      isSoldByWeight: false,
+      kitchenStation: p.kitchenStation,
+      preparationMinutes: p.preparationMinutes,
+      allergens: p.allergens,
+      tags: p.tags,
+      displayOrder: p.displayOrder,
+      metadata: {},
+      isActive: true,
+      createdAt: ts,
+      updatedAt: ts,
+    }))
+  );
+  await insert(
+    schema.productVariants,
+    'product_variants',
+    s.products.flatMap((p) =>
+      p.variants.map((v) => ({
+        id: key('var', v.key),
+        productId: key('prod', p.key),
+        name: v.name,
+        sku: v.sku,
+        priceDeltaMinor: v.priceDeltaMinor,
+        isDefault: v.isDefault,
+        displayOrder: v.displayOrder,
+        isActive: true,
+        createdAt: ts,
+        updatedAt: ts,
+      }))
+    )
+  );
+  await insert(
+    schema.productModifierGroups,
+    'product_modifier_groups',
+    s.products.flatMap((p) =>
+      p.modifierGroupKeys.map((g, i) => ({
+        productId: key('prod', p.key),
+        groupId: key('mg', g),
+        displayOrder: i + 1,
+      }))
+    )
+  );
+  const priceListId = key('pl', 'STANDARD');
+  await insert(schema.priceLists, 'price_lists', [
+    {
+      id: priceListId,
+      tenantId,
+      locationId,
+      code: 'STANDARD',
+      name: 'Standardna cena',
+      scope: 'location',
+      currency: 'RSD',
+      isActive: true,
+      createdAt: ts,
+      updatedAt: ts,
+    },
+  ]);
+  await insert(
+    schema.priceListItems,
+    'price_list_items',
+    s.products.map((p) => ({
+      id: randomUUID(),
+      priceListId,
+      productId: key('prod', p.key),
+      priceMinor: p.basePriceMinor,
+      createdAt: ts,
+      updatedAt: ts,
+    }))
+  );
+  await insert(
+    schema.paymentMethods,
+    'payment_methods',
+    s.paymentMethods.map((m) => ({
+      id: key('pm', m.key),
+      tenantId,
+      code: m.key,
+      name: m.name,
+      type: m.type,
+      isActive: true,
+      requiresReference: m.requiresReference,
+      displayOrder: m.displayOrder,
+      settings: {},
+      createdAt: ts,
+      updatedAt: ts,
+    }))
+  );
+
+  // --- people ---
+  await insert(
+    schema.roles,
+    'roles',
+    s.roles.map((r) => ({
+      id: key('role', r.key),
+      tenantId,
+      name: r.name,
+      description: r.description,
+      isSystem: r.isSystem,
+      permissions: Object.fromEntries(r.permissions.map((p) => [p, true])),
+      createdAt: ts,
+      updatedAt: ts,
+    }))
+  );
+  await insert(
+    schema.rolePermissions,
+    'role_permissions',
+    s.roles.flatMap((r) =>
+      r.permissions.map((permissionKey) => ({
+        roleId: key('role', r.key),
+        permissionKey,
+        grantedAt: ts,
+      }))
+    )
+  );
+  await insert(
+    schema.employees,
+    'employees',
+    s.employees.map((e) => ({
+      id: key('emp', e.key),
+      tenantId,
+      locationId,
+      email: e.email,
+      firstName: e.firstName,
+      lastName: e.lastName,
+      employeeCode: e.code,
+      pinHash: secrets.pinHashes[e.key],
+      passwordHash: e.hasPassword ? secrets.passwordHash : null,
+      isActive: true,
+      hiredAt: ts,
+      createdAt: ts,
+      updatedAt: ts,
+    }))
+  );
+  await insert(
+    schema.employeeRoles,
+    'employee_roles',
+    s.employees.map((e) => ({
+      employeeId: key('emp', e.key),
+      roleId: key('role', e.roleKey),
+      assignedAt: ts,
+    }))
+  );
+
+  // --- venue ---
+  await insert(
+    schema.kitchenStations,
+    'kitchen_stations',
+    s.stations.map((st) => ({
+      id: key('st', st.key),
+      tenantId,
+      locationId,
+      code: st.code,
+      name: st.name,
+      displayOrder: st.displayOrder,
+      settings: st.settings,
+      isActive: true,
+      createdAt: ts,
+      updatedAt: ts,
+    }))
+  );
+  await insert(
+    schema.areas,
+    'areas',
+    s.areas.map((a) => ({
+      id: key('area', a.key),
+      locationId,
+      name: a.name,
+      code: a.code,
+      type: a.type,
+      displayOrder: a.displayOrder,
+      settings: {},
+      isActive: true,
+      createdAt: ts,
+      updatedAt: ts,
+    }))
+  );
+  const openTableKeys = new Set(
+    s.orders.filter((o) => o.status !== 'closed').map((o) => o.tableKey)
+  );
+  const tableArea = new Map<string, { areaKey: string; name: string }>();
+  await insert(
+    schema.tables,
+    'tables',
+    s.areas.flatMap((a) =>
+      a.tables.map((t) => {
+        tableArea.set(t.key, { areaKey: a.key, name: `${a.name} — sto ${t.number}` });
+        return {
+          id: key('table', t.key),
+          areaId: key('area', a.key),
+          number: t.number,
+          name: `${a.name} — sto ${t.number}`,
+          capacity: t.capacity,
+          status: openTableKeys.has(t.key) ? 'occupied' : 'available',
+          position: t.position,
+          settings: {},
+          isActive: true,
+          createdAt: ts,
+          updatedAt: ts,
+        };
+      })
+    )
+  );
+
+  // --- orders ---
+  const businessDate = s.businessDate;
+  await insert(
+    schema.orders,
+    'orders',
+    s.orders.map((o) => ({
+      id: key('order', o.key),
+      tenantId,
+      locationId,
+      tableId: o.tableKey ? key('table', o.tableKey) : null,
+      areaId: o.tableKey ? key('area', tableArea.get(o.tableKey)!.areaKey) : null,
+      employeeId: key('emp', o.employeeKey),
+      orderNumber: o.orderNumber,
+      type: 'dine_in',
+      status: o.status,
+      guestCount: o.guestCount,
+      currency: 'RSD',
+      subtotalMinor: o.totals.subtotalMinor,
+      taxMinor: o.totals.taxMinor,
+      discountMinor: o.totals.discountMinor,
+      tipMinor: 0,
+      totalMinor: o.totals.totalMinor,
+      paidMinor: o.payments.reduce((sum, p) => sum + p.amountMinor, 0),
+      openedAt: o.openedAt,
+      closedAt: o.closedAt,
+      businessDate,
+      revision: o.status === 'closed' ? 3 : 2,
+      metadata: { demo: true },
+      createdAt: o.openedAt,
+      updatedAt: o.closedAt ?? o.openedAt,
+    }))
+  );
+  await insert(
+    schema.orderItems,
+    'order_items',
+    s.orders.flatMap((o) =>
+      o.items.map((it, idx) => ({
+        id: key('item', it.key),
+        orderId: key('order', o.key),
+        productId: key('prod', it.productKey),
+        productName: it.productName,
+        quantity: it.quantity,
+        unitPriceMinor: it.unitPriceMinor,
+        taxRateBps: it.taxRateBps,
+        taxMinor: it.totals.taxMinor,
+        discountMinor: it.totals.discountMinor,
+        lineTotalMinor: it.totals.totalMinor,
+        status: it.status,
+        kitchenStation: it.kitchenStation,
+        course: 1,
+        displayOrder: idx + 1,
+        note: it.note,
+        sentAt: o.openedAt,
+        servedAt: it.status === 'served' ? o.closedAt : null,
+        createdAt: o.openedAt,
+        updatedAt: o.openedAt,
+      }))
+    )
+  );
+  await insert(
+    schema.orderItemModifiers,
+    'order_item_modifiers',
+    s.orders.flatMap((o) =>
+      o.items.flatMap((it) =>
+        it.modifiers.map((m) => ({
+          id: randomUUID(),
+          orderItemId: key('item', it.key),
+          modifierId: key('mod', m.modifierKey),
+          groupId: key('mg', m.groupKey),
+          name: m.name,
+          priceDeltaMinor: m.priceDeltaMinor,
+          quantity: 1,
+          createdAt: o.openedAt,
+        }))
+      )
+    )
+  );
+  await insert(
+    schema.orderStatusHistory,
+    'order_status_history',
+    s.orders.flatMap((o) => {
+      const rows = [
+        {
+          id: randomUUID(),
+          orderId: key('order', o.key),
+          fromStatus: null as string | null,
+          toStatus: 'open',
+          employeeId: key('emp', o.employeeKey),
+          createdAt: o.openedAt,
+        },
+        {
+          id: randomUUID(),
+          orderId: key('order', o.key),
+          fromStatus: 'open',
+          toStatus: 'sent',
+          employeeId: key('emp', o.employeeKey),
+          createdAt: o.openedAt,
+        },
+      ];
+      if (o.closedAt)
+        rows.push({
+          id: randomUUID(),
+          orderId: key('order', o.key),
+          fromStatus: 'sent',
+          toStatus: 'closed',
+          employeeId: key('emp', 'cashier'),
+          createdAt: o.closedAt,
+        });
+      return rows;
+    })
+  );
+
+  // --- cash & payments ---
+  await insert(
+    schema.cashSessions,
+    'cash_sessions',
+    s.cashSessions.map((c) => ({
+      id: key('cs', c.key),
+      tenantId,
+      locationId,
+      employeeId: key('emp', c.employeeKey),
+      status: c.status,
+      openingFloatMinor: c.openingFloatMinor,
+      closingCountMinor: c.closingCountMinor,
+      expectedCashMinor: c.expectedCashMinor,
+      varianceMinor: c.varianceMinor,
+      currency: 'RSD',
+      openedAt: c.openedAt,
+      closedAt: c.closedAt,
+      note: c.note,
+      createdAt: c.openedAt,
+      updatedAt: c.closedAt ?? c.openedAt,
+    }))
+  );
+  const payments = s.orders.flatMap((o) =>
+    o.payments.map((p, i) => ({ o, p, paymentId: key('pay', `${o.key}-${i}`) }))
+  );
+  await insert(
+    schema.payments,
+    'payments',
+    payments.map(({ o, p, paymentId }) => ({
+      id: paymentId,
+      tenantId,
+      locationId,
+      orderId: key('order', o.key),
+      paymentMethodId: key('pm', p.method),
+      methodType: p.method === 'CASH' ? 'cash' : 'card',
+      status: 'captured',
+      amountMinor: p.amountMinor,
+      tipMinor: 0,
+      currency: 'RSD',
+      reference: p.reference,
+      employeeId: key('emp', 'cashier'),
+      cashSessionId: p.cashSessionKey ? key('cs', p.cashSessionKey) : null,
+      capturedAt: p.capturedAt,
+      metadata: { demo: true },
+      createdAt: p.capturedAt,
+      updatedAt: p.capturedAt,
+    }))
+  );
+  await insert(
+    schema.paymentAllocations,
+    'payment_allocations',
+    payments.map(({ o, p, paymentId }) => ({
+      id: randomUUID(),
+      paymentId,
+      orderId: key('order', o.key),
+      amountMinor: p.amountMinor,
+      createdAt: p.capturedAt,
+    }))
+  );
+  await insert(schema.cashMovements, 'cash_movements', [
+    ...s.cashSessions.map((c) => ({
+      id: randomUUID(),
+      cashSessionId: key('cs', c.key),
+      type: 'open_float',
+      amountMinor: c.openingFloatMinor,
+      employeeId: key('emp', c.employeeKey),
+      createdAt: c.openedAt,
+    })),
+    ...payments
+      .filter(({ p }) => p.cashSessionKey)
+      .map(({ p, paymentId }) => ({
+        id: randomUUID(),
+        cashSessionId: key('cs', p.cashSessionKey!),
+        type: 'sale',
+        amountMinor: p.amountMinor,
+        paymentId,
+        employeeId: key('emp', 'cashier'),
+        createdAt: p.capturedAt,
+      })),
+  ]);
+
+  // --- KDS ---
+  await insert(
+    schema.productionTickets,
+    'production_tickets',
+    s.productionTickets.map((t) => {
+      const o = s.orders.find((x) => x.key === t.orderKey)!;
+      return {
+        id: key('ticket', t.key),
+        tenantId,
+        locationId,
+        stationId: key('st', t.stationKey),
+        sourceOrderId: key('order', o.key),
+        sourceOrderNumber: o.orderNumber,
+        sourceRoundId: randomUUID(),
+        orderTypeSnapshot: 'dine_in',
+        tableId: o.tableKey ? key('table', o.tableKey) : null,
+        tableDisplayNameSnapshot: o.tableKey ? tableArea.get(o.tableKey)!.name : null,
+        operatorId: key('emp', o.employeeKey),
+        priority: 'normal',
+        status: t.status,
+        sentAt: t.sentAt,
+        firstStartedAt: t.firstStartedAt,
+        readyAt: t.readyAt,
+        createdAt: t.sentAt,
+        updatedAt: t.readyAt ?? t.firstStartedAt ?? t.sentAt,
+      };
+    })
+  );
+  await insert(
+    schema.productionTicketItems,
+    'production_ticket_items',
+    s.productionTickets.flatMap((t) => {
+      const o = s.orders.find((x) => x.key === t.orderKey)!;
+      return t.itemKeys.map((ik, idx) => {
+        const it = o.items.find((x) => x.key === ik)!;
+        return {
+          id: randomUUID(),
+          productionTicketId: key('ticket', t.key),
+          sourceOrderItemId: key('item', it.key),
+          catalogItemId: key('prod', it.productKey),
+          nameSnapshot: it.productName,
+          quantitySnapshot: it.quantity,
+          modifierSnapshot: it.modifiers.map((m) => ({
+            name: m.name,
+            priceDeltaMinor: m.priceDeltaMinor,
+            quantity: 1,
+          })),
+          noteSnapshot: it.note,
+          courseSnapshot: 1,
+          displayOrderSnapshot: idx + 1,
+          status: t.status,
+          queuedAt: t.sentAt,
+          startedAt: t.firstStartedAt,
+          readyAt: t.readyAt,
+          createdAt: t.sentAt,
+          updatedAt: t.sentAt,
+        };
+      });
+    })
+  );
+
+  // --- guest requests ---
+  await insert(
+    schema.guestRequests,
+    'guest_requests',
+    s.guestRequests.map((g) => ({
+      id: randomUUID(),
+      tenantId,
+      locationId,
+      tableId: key('table', g.tableKey),
+      type: g.type,
+      status: 'open',
+      createdAt: g.createdAt,
+    }))
+  );
+
+  // --- inventory ---
+  const warehouseId = randomUUID();
+  await insert(
+    schema.unitsOfMeasure,
+    'units_of_measure',
+    s.inventory.units.map((u) => ({
+      id: key('uom', u.code),
+      tenantId,
+      code: u.code,
+      name: u.name,
+      abbreviation: u.abbreviation,
+      type: u.type,
+      isBaseUnit: true,
+      isActive: true,
+      createdAt: ts,
+      updatedAt: ts,
+    }))
+  );
+  await insert(schema.warehouses, 'warehouses', [
+    {
+      id: warehouseId,
+      tenantId,
+      locationId,
+      name: s.inventory.warehouse.name,
+      code: s.inventory.warehouse.code,
+      type: 'storage',
+      isActive: true,
+      createdAt: ts,
+      updatedAt: ts,
+    },
+  ]);
+  await insert(
+    schema.inventoryProducts,
+    'inventory_products',
+    s.inventory.items.map((i) => ({
+      id: key('inv', i.key),
+      tenantId,
+      unitOfMeasureId: key('uom', i.unitCode),
+      name: i.name,
+      sku: i.sku,
+      category: i.category,
+      purchasePriceMinor: i.costMinor,
+      defaultCostMinor: i.costMinor,
+      reorderLevel: String(i.reorderLevel),
+      reorderQuantity: String(i.reorderLevel * 2),
+      isTracked: true,
+      isActive: true,
+      createdAt: ts,
+      updatedAt: ts,
+    }))
+  );
+  await insert(
+    schema.inventoryLevels,
+    'inventory_levels',
+    s.inventory.items.map((i) => ({
+      id: randomUUID(),
+      tenantId,
+      warehouseId,
+      inventoryProductId: key('inv', i.key),
+      quantityOnHand: String(i.onHand),
+      averageCostMinor: i.costMinor,
+      lastMovementAt: ts,
+      createdAt: ts,
+      updatedAt: ts,
+    }))
+  );
+  // One opening-balance movement per item so the level equals the movement ledger.
+  await insert(
+    schema.inventoryMovements,
+    'inventory_movements',
+    s.inventory.items.map((i) => ({
+      id: randomUUID(),
+      tenantId,
+      inventoryProductId: key('inv', i.key),
+      warehouseId,
+      type: 'opening_balance',
+      quantity: String(i.onHand),
+      unitCostMinor: i.costMinor,
+      note: 'Demo početno stanje',
+      occurredAt: ts,
+      createdAt: ts,
+    }))
+  );
+
+  return { counts };
+}
