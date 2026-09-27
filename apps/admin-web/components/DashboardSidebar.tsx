@@ -28,10 +28,10 @@ import { PERMISSIONS, hasAnyPermission } from '@/lib/permissions';
 import { useTenant } from '@/hooks';
 
 /**
- * `anyOf: []` (or omitted) means the route's data is readable by any
- * authenticated employee — the matching cloud-api GET carries no
- * `@RequirePermission`. Everything else lists the real key(s) the server
- * enforces on that route's primary endpoint.
+ * Every item lists the real key(s) the server enforces on its page's primary
+ * read. Since the fail-closed round every cloud-api route names a permission,
+ * so only the dashboard (whose widgets gate themselves) is ungated;
+ * DashboardSidebar.nav.test.ts pins that.
  *
  * Hrefs are the actual App Router paths: `(dashboard)` is a route *group*, so
  * it contributes no URL segment — these pages live at `/`, `/locations`, … not
@@ -44,9 +44,14 @@ export interface NavItem {
   anyOf?: readonly string[];
 }
 
+// Every inventory/procurement page opens with GET /inventory/* reads, which need
+// inventory.stock.read (cloud-api migration 0032); their write buttons gate on
+// the finer keys inside each page.
+const STOCK = PERMISSIONS.INVENTORY_STOCK_READ;
+
 export const navigation: readonly NavItem[] = [
   { name: 'Nadzorna ploča', href: '/', icon: LayoutDashboard },
-  { name: 'Lokacije', href: '/locations', icon: Store },
+  { name: 'Lokacije', href: '/locations', icon: Store, anyOf: [PERMISSIONS.VENUE_VIEW] },
   // Vidljivo samo uz owner.dashboard.view — sam ekran dodatno prikazuje
   // prazno stanje "Samo jedna lokacija" kad tenant ima manje od dvije, jer
   // broj lokacija dolazi iz podataka (server-side), a ovaj filter je samo
@@ -57,13 +62,13 @@ export const navigation: readonly NavItem[] = [
     icon: GitCompareArrows,
     anyOf: [PERMISSIONS.OWNER_DASHBOARD_VIEW],
   },
-  { name: 'Katalog', href: '/catalog', icon: BookOpen },
-  { name: 'Artikli', href: '/items', icon: Package },
-  { name: 'Jedinice mjere', href: '/units-of-measure', icon: Scale },
-  { name: 'Lager', href: '/inventory', icon: Warehouse },
-  { name: 'Magacin', href: '/magacin', icon: Boxes },
-  { name: 'Raspored stolova', href: '/tables', icon: Armchair },
-  { name: 'Nabava', href: '/procurement', icon: ShoppingCart },
+  { name: 'Katalog', href: '/catalog', icon: BookOpen, anyOf: [PERMISSIONS.CATALOG_VIEW] },
+  { name: 'Artikli', href: '/items', icon: Package, anyOf: [STOCK] },
+  { name: 'Jedinice mjere', href: '/units-of-measure', icon: Scale, anyOf: [STOCK] },
+  { name: 'Lager', href: '/inventory', icon: Warehouse, anyOf: [STOCK] },
+  { name: 'Magacin', href: '/magacin', icon: Boxes, anyOf: [STOCK] },
+  { name: 'Raspored stolova', href: '/tables', icon: Armchair, anyOf: [PERMISSIONS.VENUE_VIEW] },
+  { name: 'Nabava', href: '/procurement', icon: ShoppingCart, anyOf: [STOCK] },
   { name: 'Zaposlenici', href: '/staff', icon: Users, anyOf: [PERMISSIONS.TENANCY_USERS_MANAGE] },
   {
     name: 'Izvještaji',

@@ -154,19 +154,10 @@ describe('visibleNavigation', () => {
     );
   });
 
-  it('always shows routes whose cloud-api GET carries no @RequirePermission', () => {
-    const names = visibleNavigation([]).map((item) => item.name);
-    expect(names).toEqual([
-      'Nadzorna ploča',
-      'Lokacije',
-      'Katalog',
-      'Artikli',
-      'Jedinice mjere',
-      'Lager',
-      'Magacin',
-      'Raspored stolova',
-      'Nabava',
-    ]);
+  it('shows only the dashboard to an employee with no permissions', () => {
+    // Every cloud-api read now names a permission (fail-closed round), so no
+    // page but the self-gating dashboard is open to an empty permission set.
+    expect(visibleNavigation([]).map((item) => item.name)).toEqual(['Nadzorna ploča']);
   });
 
   it('shows everything for a full permission set', () => {
