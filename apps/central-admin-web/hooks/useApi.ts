@@ -10,6 +10,8 @@ import { clampPage, clampPageSize, LIST_PAGE_SIZE, type PaginationParams } from 
 import type { CrashReportApp, CrashReportListResponse } from '@pos/contracts';
 import type {
   AuditEvent,
+  DemoCredentials,
+  DemoTenant,
   Device,
   EntitlementRevisionSummary,
   HealthSummary,
@@ -76,8 +78,13 @@ export function useTenant(id: string) {
 export function useUpdateTenantTechnicalStatus() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, technicalStatus }: { id: string; technicalStatus: Tenant['technicalStatus'] }) =>
-      centralApiClient.updateTenantStatus(id, { technicalStatus }),
+    mutationFn: ({
+      id,
+      technicalStatus,
+    }: {
+      id: string;
+      technicalStatus: Tenant['technicalStatus'];
+    }) => centralApiClient.updateTenantStatus(id, { technicalStatus }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['tenants'] }),
   });
 }
@@ -128,7 +135,8 @@ export function useChangeSubscriptionPlan() {
 export function useSuspendSubscription() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (id: string) => centralApiClient.post<Subscription>(`/subscriptions/${id}/suspend`, {}),
+    mutationFn: (id: string) =>
+      centralApiClient.post<Subscription>(`/subscriptions/${id}/suspend`, {}),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['subscriptions'] }),
   });
 }
@@ -154,7 +162,8 @@ export function useRenewSubscription() {
 export function useCancelSubscription() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (id: string) => centralApiClient.post<Subscription>(`/subscriptions/${id}/cancel`, {}),
+    mutationFn: (id: string) =>
+      centralApiClient.post<Subscription>(`/subscriptions/${id}/cancel`, {}),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['subscriptions'] }),
   });
 }
@@ -411,3 +420,35 @@ export function useUpdateTurnstileConfig() {
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['platform', 'turnstile'] }),
   });
 }
+
+export function useDemoTenants() {
+  return useQuery<DemoTenant[]>({
+    queryKey: ['demo-tenants'],
+    queryFn: () => centralApiClient.listDemoTenants(),
+    staleTime: STALE_TIME,
+  });
+}
+
+/**
+ * Credentials come back only as the mutation's return value; the caller holds
+ * them in component state. They are never written into the query cache.
+ */
+function useDemoMutation<TArg, TResult>(fn: (arg: TArg) => Promise<TResult>) {
+  const queryClient = useQueryClient();
+  return useMutation<TResult, Error, TArg>({
+    mutationFn: fn,
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['demo-tenants'] });
+      queryClient.invalidateQueries({ queryKey: ['tenants'] });
+    },
+  });
+}
+
+export const useCreateDemoTenant = () =>
+  useDemoMutation<string | undefined, DemoCredentials>((name) =>
+    centralApiClient.createDemoTenant(name)
+  );
+export const useResetDemoTenant = () =>
+  useDemoMutation<string, DemoCredentials>((id) => centralApiClient.resetDemoTenant(id));
+export const useDeleteDemoTenant = () =>
+  useDemoMutation<string, void>((id) => centralApiClient.deleteDemoTenant(id));

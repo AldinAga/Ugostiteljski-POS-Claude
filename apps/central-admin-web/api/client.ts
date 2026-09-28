@@ -28,6 +28,8 @@ import { mockGetCrashReport, mockListCrashReports } from '@/lib/mock-crash-repor
 import type { CrashReportApp, CrashReportDetail, CrashReportListResponse } from '@pos/contracts';
 import type {
   AuditEvent,
+  DemoCredentials,
+  DemoTenant,
   Device,
   EntitlementRevisionSummary,
   HealthSummary,
@@ -535,8 +537,31 @@ class CentralApiClient {
     );
   }
 
+  // ── Demo tenants — real API only ────────────────────────────────────────
+  // No mock-mode demo: a fake one would be exactly the invented rows this file warns against.
+
+  /** GET /central/demo-tenants */
+  listDemoTenants(): Promise<DemoTenant[]> {
+    return this.get<DemoTenant[]>('/demo-tenants');
+  }
+
+  /** POST /central/demo-tenants — returns credentials shown once in the UI. */
+  createDemoTenant(name?: string): Promise<DemoCredentials> {
+    return this.post<DemoCredentials>('/demo-tenants', name ? { name } : {});
+  }
+
+  /** POST /central/demo-tenants/:id/reset — fresh credentials; 409 for a non-demo tenant. */
+  resetDemoTenant(id: string): Promise<DemoCredentials> {
+    return this.post<DemoCredentials>(`/demo-tenants/${encodeURIComponent(id)}/reset`, {});
+  }
+
+  /** DELETE /central/demo-tenants/:id — 409 for a non-demo tenant. */
+  deleteDemoTenant(id: string): Promise<void> {
+    return this.delete<void>(`/demo-tenants/${encodeURIComponent(id)}`);
+  }
+
   /**
-   * GET /central/crash-reports — keyset-paginated (`{ items, pagination }` from
+   * GET /central/crash-reports— keyset-paginated (`{ items, pagination }` from
    * `@pos/contracts`, NOT this file's offset `PaginatedResponse<T>`). `crash_reports`
    * is inserted into continuously by the anonymous ingest route, so offset paging
    * would skip/repeat rows — see `packages/contracts/src/crash-report.ts` and

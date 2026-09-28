@@ -19,6 +19,7 @@ import {
   Repeat,
   ScrollText,
   Settings,
+  Sparkles,
   Store,
   type LucideIcon,
 } from 'lucide-react';
@@ -35,6 +36,7 @@ const navigation: NavItem[] = [
   { name: 'Nadzorna ploča', href: '/dashboard', icon: LayoutDashboard },
   { name: 'Klijenti', href: '/tenants', icon: Building2 },
   { name: 'Lokacije', href: '/locations', icon: Store },
+  { name: 'Demo restorani', href: '/demo-tenants', icon: Sparkles },
   { name: 'Planovi', href: '/plans', icon: ClipboardList },
   { name: 'Pretplate', href: '/subscriptions', icon: Repeat },
   { name: 'Moduli', href: '/modules', icon: Puzzle },

@@ -1,4 +1,5 @@
 import type { Config } from 'tailwindcss';
+import plugin from 'tailwindcss/plugin';
 
 const config: Config = {
   content: ['./app/**/*.{ts,tsx}', './components/**/*.{ts,tsx}'],
@@ -33,7 +34,12 @@ const config: Config = {
       },
     },
   },
-  plugins: [],
+  plugins: [
+    // `hover-fine:` — hover styles for real pointers only; touch fires sticky hovers.
+    plugin(({ addVariant }) => {
+      addVariant('hover-fine', '@media (hover: hover) and (pointer: fine) { &:hover }');
+    }),
+  ],
 };
 
 export default config;

@@ -248,3 +248,23 @@ export interface BillingEvent {
   data: Record<string, unknown>;
   createdAt: string;
 }
+
+export interface DemoTenant {
+  id: string;
+  name: string;
+  slug: string;
+  locationId: string | null;
+  demoSeededAt: string | null;
+  demoSeedVersion: number | null;
+  createdAt: string;
+}
+
+export interface DemoCredentials {
+  tenantId: string;
+  name: string;
+  locationId: string;
+  ownerEmail: string;
+  password: string;
+  demoSeededAt: string;
+  employees: Array<{ code: string; name: string; role: string; pin: string }>;
+}
