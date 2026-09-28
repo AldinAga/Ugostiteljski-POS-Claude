@@ -144,6 +144,9 @@ services:
       BUILD_VERSION: ${BUILD_VERSION:-0.0.1}
       BUILD_COMMIT: ${BUILD_COMMIT:-local}
       BUILD_TIMESTAMP: ${BUILD_TIMESTAMP:-}
+      # Shared secret for cloud-worker -> cloud-api scheduled triggers
+      # (POST /internal/jobs/*). Empty = those routes answer 503.
+      INTERNAL_JOB_TOKEN: ${INTERNAL_JOB_TOKEN:-}
     healthcheck:
       test: ['CMD', 'wget', '-qO-', 'http://localhost:3000/api/v1/health/live']
       interval: 15s
@@ -197,6 +200,10 @@ services:
       # unconfigured stack boots exactly as before.
       WEBHOOK_PROVIDER: ${WEBHOOK_PROVIDER:-noop}
       WEBHOOK_REQUEST_TIMEOUT_MS: ${WEBHOOK_REQUEST_TIMEOUT_MS:-10000}
+      # Daily owner summary trigger. Empty values make the job fail loudly
+      # (UnrecoverableError) rather than report a run that did nothing.
+      CLOUD_API_INTERNAL_URL: http://cloud-api:3000
+      INTERNAL_JOB_TOKEN: ${INTERNAL_JOB_TOKEN:-}
     networks:
       - ugpos-net
 

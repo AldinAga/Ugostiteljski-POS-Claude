@@ -275,6 +275,7 @@ export const QUEUE_NAMES = {
   ANALYTICS: 'analytics',
   // Its own queue for the same reason as NOTIFICATION_RECEIPTS above.
   CRASH_REPORT_PRUNE: 'crash-report-prune',
+  DAILY_SUMMARY: 'daily-summary',
   DEAD_LETTER: 'dead-letter',
 } as const;
 
@@ -297,6 +298,7 @@ export const JOB_TYPES = {
   ANALYTICS_SALES_OVERVIEW: 'analytics:sales-overview',
   ANALYTICS_CATEGORY_SALES: 'analytics:category-sales',
   CRASH_REPORT_PRUNE: 'crash-report:prune',
+  DAILY_SUMMARY: 'owner:daily-summary',
 } as const;
 
 /**
@@ -304,4 +306,15 @@ export const JOB_TYPES = {
  */
 export const crashReportRetentionConfig = {
   retentionDays: env.CRASH_REPORT_RETENTION_DAYS,
+};
+
+/**
+ * Scheduled owner digest. cloud-worker only triggers it; cloud-api owns the
+ * rule engine and the data. Empty values are allowed at boot so an operator
+ * who does not want the digest is not forced to set them - the job then fails
+ * loudly on every run instead of pretending to succeed.
+ */
+export const internalJobsConfig = {
+  apiUrl: process.env.CLOUD_API_INTERNAL_URL ?? '',
+  token: process.env.INTERNAL_JOB_TOKEN ?? '',
 };

@@ -15,6 +15,7 @@ import { NotificationWorker } from './NotificationWorker.js';
 import { NotificationReceiptWorker } from './NotificationReceiptWorker.js';
 import { AnalyticsWorker } from './AnalyticsWorker.js';
 import { CrashReportPruneWorker, type CrashReportPrunePayload } from './CrashReportPruneWorker.js';
+import { DailySummaryWorker, type DailySummaryPayload } from './DailySummaryWorker.js';
 import { BullMqReceiptScheduler, type ReceiptCheckPayload } from '../notifications/index.js';
 import type { JobData } from '../types/jobs.js';
 
@@ -25,6 +26,7 @@ export * from './NotificationWorker.js';
 export * from './NotificationReceiptWorker.js';
 export * from './AnalyticsWorker.js';
 export * from './CrashReportPruneWorker.js';
+export * from './DailySummaryWorker.js';
 
 /**
  * Registry of queues consumed by this worker process.
@@ -62,6 +64,7 @@ export async function buildWorkerRegistry(): Promise<WorkerRegistry> {
   const crashReportPruneQueue = createQueue<JobData<CrashReportPrunePayload>>(
     QUEUE_NAMES.CRASH_REPORT_PRUNE
   );
+  const dailySummaryQueue = createQueue<JobData<DailySummaryPayload>>(QUEUE_NAMES.DAILY_SUMMARY);
 
   const queues = [
     outboxQueue,
@@ -71,6 +74,7 @@ export async function buildWorkerRegistry(): Promise<WorkerRegistry> {
     notificationReceiptsQueue,
     analyticsQueue,
     crashReportPruneQueue,
+    dailySummaryQueue,
   ];
   const byName: Record<string, Queue> = {
     [QUEUE_NAMES.OUTBOX_PUBLISHER]: outboxQueue,
@@ -80,6 +84,7 @@ export async function buildWorkerRegistry(): Promise<WorkerRegistry> {
     [QUEUE_NAMES.NOTIFICATION_RECEIPTS]: notificationReceiptsQueue,
     [QUEUE_NAMES.ANALYTICS]: analyticsQueue,
     [QUEUE_NAMES.CRASH_REPORT_PRUNE]: crashReportPruneQueue,
+    [QUEUE_NAMES.DAILY_SUMMARY]: dailySummaryQueue,
   };
 
   // Processors + workers
@@ -106,6 +111,7 @@ export async function buildWorkerRegistry(): Promise<WorkerRegistry> {
     QUEUE_NAMES.CRASH_REPORT_PRUNE,
     new CrashReportPruneWorker()
   );
+  const dailySummaryWorker = createWorker(QUEUE_NAMES.DAILY_SUMMARY, new DailySummaryWorker());
 
   const workers = [
     outboxWorker,
@@ -115,6 +121,7 @@ export async function buildWorkerRegistry(): Promise<WorkerRegistry> {
     notificationReceiptWorker,
     analyticsWorker,
     crashReportPruneWorker,
+    dailySummaryWorker,
   ];
 
   // Register (or re-affirm) the daily prune schedule. BullMQ repeatable jobs
@@ -157,6 +164,24 @@ export async function buildWorkerRegistry(): Promise<WorkerRegistry> {
     });
   } catch (error) {
     logger.error({ error }, 'Failed to register the daily crash_reports prune schedule');
+    throw error;
+  }
+
+  // Every 15 minutes; OwnerDigestService decides per location whether it is
+  // that location's 23:00 hour. Awaited for the same reason as the prune
+  // schedule: a failed registration must crash-loop, not silently disable it.
+  const dailySummaryJob: JobData<DailySummaryPayload> = {
+    type: JOB_TYPES.DAILY_SUMMARY,
+    payload: {},
+    metadata: createJobMetadata(),
+  };
+  try {
+    await dailySummaryQueue.add(JOB_TYPES.DAILY_SUMMARY, dailySummaryJob, {
+      repeat: { pattern: '*/15 * * * *' },
+      jobId: 'owner-daily-summary',
+    });
+  } catch (error) {
+    logger.error({ error }, 'Failed to register the owner daily-summary schedule');
     throw error;
   }
 
