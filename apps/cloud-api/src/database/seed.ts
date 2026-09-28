@@ -37,6 +37,8 @@ import { calculateOrderItemTotals, sumTotals } from '../modules/orders/order-pri
 import { Ed25519Service } from '../modules/subscription/crypto/ed25519.service';
 import { EntitlementSignerService } from '../modules/subscription/entitlement-signer.service';
 import { ALL_MODULES } from '@pos/module-registry';
+import { PLAN_TIER_MODULES } from '../modules/subscription/plan-tiers';
+import { entitledModuleKeys } from '../modules/subscription/plan-features';
 import { roleSpecs as ROLE_SPECS } from './seed-role-specs';
 
 // ---------------------------------------------------------------------------
@@ -274,31 +276,23 @@ const PLANS: Array<{
   code: string;
   name: string;
   priceMonthlyCents: number;
-  features: Record<string, unknown>;
+  features: string[];
 }> = [
-  {
-    code: 'free',
-    name: 'Besplatni',
-    priceMonthlyCents: 0,
-    features: { locations: 1, devices: 1, kds: false, fiscal: false },
-  },
+  // Module lists come from PLAN_TIER_MODULES, shared with migration 0034's spec so the
+  // seeded and the migrated plans cannot drift.
+  { code: 'free', name: 'Besplatni', priceMonthlyCents: 0, features: [...PLAN_TIER_MODULES.free] },
   {
     code: 'starter',
     name: 'Start',
     priceMonthlyCents: 1990,
-    features: { locations: 1, devices: 2, kds: false, fiscal: true },
+    features: [...PLAN_TIER_MODULES.starter],
   },
-  {
-    code: 'pro',
-    name: 'Pro',
-    priceMonthlyCents: 4990,
-    features: { locations: 3, devices: 5, kds: true, fiscal: true },
-  },
+  { code: 'pro', name: 'Pro', priceMonthlyCents: 4990, features: [...PLAN_TIER_MODULES.pro] },
   {
     code: 'enterprise',
     name: 'Enterprise',
     priceMonthlyCents: 12990,
-    features: { locations: 0, devices: 0, kds: true, fiscal: true, unlimited: true },
+    features: [...PLAN_TIER_MODULES.enterprise],
   },
 ];
 
@@ -1230,15 +1224,10 @@ async function seedRbacAndSubscription(tx: Tx, tenantId: string, locationId: str
     // with "No active subscription. Subscription required." even though a
     // subscription genuinely exists (this is what admin-web's "Session
     // bootstrap failed (402)" traced back to). Mirrors
-    // CentralSubscriptionService.issueSnapshotFor's shape, with two
-    // deliberate simplifications: (a) this plan row's `features` predates
-    // the module registry (the object literal above --
-    // `{ locations, devices, kds, fiscal }` -- not the string[] of module
-    // keys `CentralPlanService.findRawById` normalizes to), so rather than
-    // reconciling two incompatible shapes, every module is entitled here --
-    // the right call for a demo 'pro' tenant regardless; (b) no
-    // revision-conflict retry loop, since this is a single-writer seed
-    // script, not a concurrent API path.
+    // CentralSubscriptionService.issueSnapshotFor's shape (entitled = the
+    // 'pro' plan's modules plus core, from PLAN_TIER_MODULES), with one
+    // deliberate simplification: no revision-conflict retry loop, since this
+    // is a single-writer seed script, not a concurrent API path.
     const existingSnapshot = await tx
       .select()
       .from(schema.entitlementSnapshots)
@@ -1278,11 +1267,14 @@ async function seedRbacAndSubscription(tx: Tx, tenantId: string, locationId: str
           .onConflictDoNothing({ target: schema.entitlementPublicKeys.keyId });
 
         const signer = new EntitlementSignerService(new Ed25519Service());
+        // Same derivation as CentralSubscriptionService.issueSnapshotFor: the pro plan's
+        // modules plus the always-on core set.
+        const entitled = new Set<string>(entitledModuleKeys(PLAN_TIER_MODULES.pro));
         const moduleEntitlements = Object.keys(ALL_MODULES).map((moduleId) => ({
           moduleId,
-          entitled: true,
+          entitled: entitled.has(moduleId),
         }));
-        const features = moduleEntitlements.map((m) => m.moduleId);
+        const features = [...entitled];
         const validFrom = subscription.currentPeriodStart ?? ts;
         const validUntil =
           subscription.currentPeriodEnd ?? new Date(ts.getTime() + 30 * 24 * 60 * 60 * 1000);

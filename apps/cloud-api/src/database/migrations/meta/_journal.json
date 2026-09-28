@@ -239,6 +239,13 @@
       "when": 1788110000000,
       "tag": "0033_demo_tenant_flag",
       "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1788200000000,
+      "tag": "0034_explicit_plan_modules",
+      "breakpoints": true
     }
   ]
 }
