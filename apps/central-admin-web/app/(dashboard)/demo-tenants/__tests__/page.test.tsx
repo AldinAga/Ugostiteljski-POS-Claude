@@ -17,6 +17,7 @@ vi.mock('@/api/client', () => ({
 }));
 
 import DemoTenantsPage from '../page';
+import { ApiError } from '@/lib/api-error';
 
 const creds = {
   tenantId: 't1',
@@ -41,11 +42,12 @@ function renderPage() {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
-  return render(
+  const utils = render(
     <QueryClientProvider client={client}>
       <DemoTenantsPage />
     </QueryClientProvider>
   );
+  return { ...utils, client };
 }
 
 describe('DemoTenantsPage', () => {
@@ -124,7 +126,9 @@ describe('DemoTenantsPage', () => {
   });
 
   it('shows the server refusal message when a reset is rejected', async () => {
-    reset.mockRejectedValue(new Error('Samo demo restoran može da se resetuje.'));
+    reset.mockRejectedValue(
+      new ApiError('Samo demo restoran može da se resetuje.', 409, '/demo-tenants/t1/reset')
+    );
     renderPage();
     await screen.findByText('Demo Restoran & Bar');
     fireEvent.click(screen.getByRole('button', { name: 'Resetuj Demo Restoran & Bar' }));
@@ -132,5 +136,41 @@ describe('DemoTenantsPage', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'Samo demo restoran može da se resetuje.'
     );
+  });
+
+  it.each([
+    [
+      'network',
+      ApiError.network('/demo-tenants', new TypeError('Failed to fetch')),
+      /Server nije dostupan/,
+      /Failed to fetch/,
+    ],
+    ['401', new ApiError('HTTP 401', 401, '/demo-tenants'), /Prijavite se ponovo/, /HTTP 401$/],
+    [
+      '500',
+      new ApiError('HTTP 500', 500, '/demo-tenants'),
+      /Greška na serveru \(HTTP 500\)/,
+      /^HTTP 500$/,
+    ],
+  ])(
+    'shows Serbian text, not the raw message, for a %s failure',
+    async (_k, err, shown, hidden) => {
+      create.mockRejectedValue(err);
+      renderPage();
+      await screen.findByText('Demo Restoran & Bar');
+      fireEvent.click(screen.getByRole('button', { name: 'Napravi demo restoran' }));
+      const alert = await screen.findByRole('alert');
+      expect(alert).toHaveTextContent(shown);
+      expect(alert.textContent).not.toMatch(hidden);
+    }
+  );
+
+  it('does not keep the credential response in the mutation cache', async () => {
+    create.mockResolvedValue(creds);
+    const { client } = renderPage();
+    await screen.findByText('Demo Restoran & Bar');
+    fireEvent.click(screen.getByRole('button', { name: 'Napravi demo restoran' }));
+    await screen.findByText('marko@demo.rs');
+    await waitFor(() => expect(client.getMutationCache().getAll()).toHaveLength(0));
   });
 });

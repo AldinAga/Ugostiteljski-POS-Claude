@@ -20,6 +20,7 @@ import {
   useDemoTenants,
   useResetDemoTenant,
 } from '@/hooks/useApi';
+import { classifyApiFailure } from '@/lib/api-error';
 import { formatDateTime } from '@/lib/format';
 import { adminWebUrl, posWebUrl } from '@/lib/env';
 import { cn } from '@/lib/utils';
@@ -31,6 +32,38 @@ const BTN_SECONDARY =
   'press inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-gray-300 bg-white/70 px-4 text-sm font-medium text-gray-700 hover-fine:bg-gray-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-400 disabled:opacity-50 dark:border-gray-600 dark:bg-gray-800/60 dark:text-gray-200';
 const BTN_DANGER =
   'press inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-red-600 px-4 text-sm font-medium text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-red-400 disabled:cursor-not-allowed disabled:opacity-50';
+
+/**
+ * Serbian text for a failed create/reset/delete. Only a 4xx refusal carries a
+ * message written for the operator (the 409 "Samo demo restoran…"); network
+ * failures ("Failed to fetch"), auth and 5xx would otherwise leak raw English
+ * or a bare "HTTP 500", so those go through classifyApiFailure.
+ */
+function actionErrorMessage(e: unknown): string {
+  const failure = classifyApiFailure(e);
+  const status = failure.status;
+  const serverText = e instanceof Error ? e.message : '';
+  if (
+    status !== null &&
+    status >= 400 &&
+    status < 500 &&
+    !failure.requiresLogin &&
+    serverText &&
+    !/^HTTP \d+$/.test(serverText)
+  ) {
+    return serverText;
+  }
+  switch (failure.kind) {
+    case 'auth':
+      return `${failure.title}. Prijavite se ponovo i pokušajte još jednom.`;
+    case 'network':
+      return 'Server nije dostupan — akcija nije izvršena. Proverite vezu i pokušajte ponovo.';
+    case 'unimplemented':
+      return 'Server ne podržava ovu akciju (HTTP 404) — akcija nije izvršena.';
+    default:
+      return `Greška na serveru${status ? ` (HTTP ${status})` : ''} — akcija nije izvršena. Pokušajte ponovo.`;
+  }
+}
 
 function credentialsText(c: DemoCredentials): string {
   return [
@@ -248,8 +281,13 @@ export default function DemoTenantsPage() {
     try {
       onDone(await fn());
     } catch (e) {
-      setActionError(e instanceof Error && e.message ? e.message : 'Akcija nije uspela.');
+      setActionError(actionErrorMessage(e));
     } finally {
+      // Detach the observers so gcTime 0 can drop the credential payload immediately;
+      // the only copy left is the panel's state.
+      create.reset();
+      reset.reset();
+      remove.reset();
       closeDialog();
     }
   }

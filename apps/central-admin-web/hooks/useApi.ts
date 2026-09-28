@@ -437,6 +437,8 @@ function useDemoMutation<TArg, TResult>(fn: (arg: TArg) => Promise<TResult>) {
   const queryClient = useQueryClient();
   return useMutation<TResult, Error, TArg>({
     mutationFn: fn,
+    // Drop the finished mutation (and its credential payload) from the mutation cache at once.
+    gcTime: 0,
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['demo-tenants'] });
       queryClient.invalidateQueries({ queryKey: ['tenants'] });
