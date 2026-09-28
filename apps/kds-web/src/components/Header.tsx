@@ -1,6 +1,7 @@
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from './AuthProvider';
 import { useKDSStore } from '@/stores/kdsStore';
+import { DemoChip } from './DemoChip';
 import styles from './Header.module.css';
 
 export function Header() {
@@ -21,6 +22,7 @@ export function Header() {
           KDS
         </Link>
         <span className={styles.stationName}>{stationName ? stationName : 'Kitchen Display'}</span>
+        <DemoChip />
       </div>
 
       <div className={styles.center}>

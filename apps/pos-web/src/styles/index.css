@@ -2110,6 +2110,27 @@ body {
   line-height: 1.15;
 }
 
+/*
+ * Feature #9: marks a central-admin demo tenant. Token colours only; amber fill
+ * with --color-on-warning is the same readable pair in light and dark. A row
+ * sibling in .pos-header-brand (not inside the column .pos-header-titles), so
+ * it appearing after the /auth/me probe adds width, never header height.
+ */
+.demo-chip {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  padding: 0.125rem 0.5rem;
+  border-radius: 999px;
+  font-size: 0.6875rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  line-height: 1.4;
+  background: var(--color-warning-fill, var(--color-warning));
+  color: var(--color-on-warning, #12121c);
+  user-select: none;
+}
+
 .pos-greeting {
   font-size: var(--font-size-sm);
   color: var(--color-text-secondary);

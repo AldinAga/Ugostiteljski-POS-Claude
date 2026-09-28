@@ -39,6 +39,31 @@
  * which reads as the interface being slow to respond even at identical
  * duration.
  */
+/*
+ * Warning fill for the DEMO chip (feature #9): amber with near-black text,
+ * 9.9:1 and identical in light and dark -- amber is too light to carry white.
+ */
+:root {
+  --color-warning-fill: #f59e0b;
+  --color-on-warning: #12121c;
+}
+
+/* Feature #9: marks a central-admin demo tenant. Token colours only. */
+.demo-chip {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  padding: 0.125rem 0.5rem;
+  border-radius: 999px;
+  font-size: 0.6875rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  line-height: 1.4;
+  background: var(--color-warning-fill, var(--color-warning));
+  color: var(--color-on-warning, #12121c);
+  user-select: none;
+}
+
 :root {
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);

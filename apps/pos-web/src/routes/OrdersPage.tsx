@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type CSSProperties } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { TouchButton, QuantityModal, ItemOptionsModal, CategoryIcon, Logo } from '@/components';
+import { DemoChip } from '@/components/DemoChip';
 import { useAuthStore, useCatalogStore, useCartStore } from '@/stores';
 import type { Category, Product } from '@/stores';
 import { formatMinor } from '@/utils/money';
@@ -129,6 +130,7 @@ export function OrdersPage() {
             <span className="gradient-heading">Narudžba</span>
             {tableLabel && <span className="pos-header-table">{tableLabel}</span>}
           </h1>
+          <DemoChip />
         </div>
         <div className="pos-header-actions">
           <span className="pos-employee">

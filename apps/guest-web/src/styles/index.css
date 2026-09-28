@@ -33,6 +33,9 @@
   --color-success: #166534;
   --color-success-fill: #167c3c;
   --color-warning: #92400e;
+  /* Amber fill + near-black text (9.9:1): the DEMO chip. Amber is too light to carry white. */
+  --color-warning-fill: #f59e0b;
+  --color-on-warning: #12121c;
   --color-danger: #b91c1c;
   --color-danger-fill: #c62828;
 
@@ -228,6 +231,22 @@ button {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* Feature #9: marks a central-admin demo tenant. Token colours only. */
+.demo-chip {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  padding: 0.125rem 0.5rem;
+  border-radius: 999px;
+  font-size: 0.6875rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  line-height: 1.4;
+  background: var(--color-warning-fill, var(--color-warning));
+  color: var(--color-on-warning, #12121c);
+  user-select: none;
 }
 
 .guest-header-table {

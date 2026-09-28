@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { CategoryIcon, GuestRequestBar, Logo } from '@/components';
+import { CategoryIcon, DemoChip, GuestRequestBar, Logo } from '@/components';
 import { useSessionStore } from '@/stores/session';
 import { useCatalogStore, type Category, type Product } from '@/stores/catalog';
 import { useCartStore } from '@/stores/cart';
@@ -164,6 +164,7 @@ export function MenuPage() {
           logoUrl={branding?.logoUrl}
           tenantName={branding?.tenantName}
         />
+        <DemoChip isDemo={session.isDemo} />
         <span className="guest-header-table">{session.tableLabel}</span>
       </header>
 

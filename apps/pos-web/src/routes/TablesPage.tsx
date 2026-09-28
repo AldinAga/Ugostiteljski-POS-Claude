@@ -9,6 +9,7 @@ import {
   ThemeToggle,
   TouchButton,
 } from '@/components';
+import { DemoChip } from '@/components/DemoChip';
 import { useNow } from '@/hooks';
 import { useAuthStore, useCartStore, useTablesStore } from '@/stores';
 import { useGuestRequestsStore, type GuestRequestType } from '@/stores/guestRequests';
@@ -163,6 +164,7 @@ export function TablesPage() {
               {user?.firstName ? `, ${user.firstName}` : ''}
             </span>
           </div>
+          <DemoChip />
         </div>
         <div className="pos-header-actions">
           <div

@@ -17,6 +17,8 @@ export interface GuestSession {
   tableLabel: string;
   employeeId: string;
   branding?: GuestBranding;
+  /** Central-admin demo tenant. Optional: sessions stored before this field lack it. */
+  isDemo?: boolean;
 }
 
 interface SessionState {

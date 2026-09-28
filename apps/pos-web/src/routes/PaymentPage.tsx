@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Logo, NumericKeypad, TouchButton } from '@/components';
+import { DemoChip } from '@/components/DemoChip';
 import { gatewayClient } from '@/api/gatewayClient';
 import { config } from '@/utils/config';
 import { extractErrorMessage } from '@/utils/errors';
@@ -244,6 +245,7 @@ export function PaymentPage() {
         <div className="pos-header-brand">
           <Logo wordmark={false} />
           <h1 className="gradient-heading">Naplata</h1>
+          <DemoChip />
         </div>
         <TouchButton
           variant="secondary"
@@ -333,13 +335,7 @@ export function PaymentPage() {
             onClear={() => setDigits('')}
           />
 
-          <TouchButton
-            variant="success"
-            size="xl"
-            fullWidth
-            disabled={!canPay}
-            onClick={handlePay}
-          >
+          <TouchButton variant="success" size="xl" fullWidth disabled={!canPay} onClick={handlePay}>
             {isSubmitting ? 'Obrada plaćanja…' : 'Naplati gotovinom'}
           </TouchButton>
         </div>

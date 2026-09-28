@@ -10,6 +10,12 @@ export interface SessionUser {
   tenantId: string;
   permissions: string[];
   csrfToken: string;
+  /** From GET /auth/me — true only for a central-admin demo tenant. */
+  tenant?: { isDemo: boolean };
+}
+
+export function isDemoSession(session: SessionUser | null | undefined): boolean {
+  return session?.tenant?.isDemo === true;
 }
 
 interface WsTicketResponse {

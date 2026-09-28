@@ -10,7 +10,11 @@
    * documented elsewhere in this app sit directly on this background, so the small
    * lightness shift toward --color-bg-highlight is safe.
    */
-  background: linear-gradient(120deg, var(--color-bg-secondary) 0%, color-mix(in srgb, var(--color-bg-secondary) 78%, var(--color-bg-highlight)) 100%);
+  background: linear-gradient(
+    120deg,
+    var(--color-bg-secondary) 0%,
+    color-mix(in srgb, var(--color-bg-secondary) 78%, var(--color-bg-highlight)) 100%
+  );
   border-bottom: 2px solid var(--color-bg-highlight);
   min-height: 64px;
 }
@@ -32,6 +36,26 @@
 .stationName {
   font-size: var(--font-size-md);
   color: var(--color-text-secondary);
+}
+
+/*
+ * Feature #9: marks a central-admin demo tenant. Token colours only -- amber
+ * (--color-pending) carries dark text, never white (see OrderCard.module.css's
+ * .slaBadge_warning). Sized off the KDS type scale so it reads across a kitchen.
+ */
+.demoChip {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  padding: 0.125rem 0.625rem;
+  border-radius: 999px;
+  font-size: var(--font-size-xs);
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  line-height: 1.4;
+  background: var(--color-warning-fill, var(--color-pending));
+  color: var(--color-on-warning, #12121c);
+  user-select: none;
 }
 
 .center {

@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { Bell, Menu, Moon, Search, Sun } from 'lucide-react';
 import { useAuthStore } from '@/stores/auth-store';
 import { useTheme } from '@/hooks/useTheme';
+import { DemoChip } from './DemoChip';
 
 export default function DashboardHeader() {
   const { user } = useAuthStore();
@@ -15,6 +16,7 @@ export default function DashboardHeader() {
   return (
     <header className="glass-panel fixed top-0 right-0 h-16 border-b z-30 flex items-center justify-between px-4">
       <div className="flex items-center gap-4">
+        <DemoChip />
         <button
           onClick={() => setSidebarOpen(true)}
           className="lg:hidden p-2 rounded-md hover:bg-white/60 dark:hover:bg-white/10"
@@ -65,9 +67,7 @@ export default function DashboardHeader() {
             aria-label="Korisnički meni"
           >
             <div className="icon-chip w-8 h-8 rounded-full">
-              <span className="text-sm font-medium text-white">
-                {user?.name?.charAt(0) || 'U'}
-              </span>
+              <span className="text-sm font-medium text-white">{user?.name?.charAt(0) || 'U'}</span>
             </div>
             <span className="hidden md:block text-sm font-medium text-gray-700 dark:text-gray-200">
               {user?.name || 'Korisnik'}
