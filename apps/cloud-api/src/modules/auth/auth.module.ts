@@ -16,6 +16,8 @@ import Redis from 'ioredis';
 import { WS_TICKET_REDIS, WsTicketStore } from './ws-ticket.store';
 import { SessionAuthModule } from '../../common/auth';
 import { PlatformModule } from '../platform/platform.module';
+import { LoginDiscoveryController } from './login-discovery.controller';
+import { LoginDiscoveryService } from './login-discovery.service';
 
 // Fail closed in production: unlike dev/test/staging, there is no acceptable fallback
 // here — the dev secret below is checked into source control, so signing/verifying
@@ -75,8 +77,9 @@ if (!process.env.JWT_SECRET && process.env.APP_ENV === 'production') {
     },
     WsTicketStore,
     AuthTokenService,
+    LoginDiscoveryService,
   ],
-  controllers: [AuthController, RoleController, EmployeeController],
+  controllers: [AuthController, LoginDiscoveryController, RoleController, EmployeeController],
   exports: [
     RoleService,
     PermissionService,

@@ -1,4 +1,14 @@
-import { IsBoolean, IsNotEmpty, IsObject, IsOptional, IsString, IsUUID } from 'class-validator';
+import {
+  IsBoolean,
+  IsEmail,
+  IsNotEmpty,
+  IsObject,
+  IsOptional,
+  IsString,
+  IsUUID,
+  MaxLength,
+  MinLength,
+} from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 // ---------------------------------------------------------------------------
@@ -201,4 +211,26 @@ export class AssignPermissionDto {
   @IsString()
   @IsNotEmpty()
   permissionKey!: string;
+}
+
+/**
+ * Tenant discovery for apps that cannot know the tenant up front (owner-mobile).
+ * Same credential fields as LoginDto minus tenantId.
+ */
+export class DiscoverTenantsDto {
+  @ApiProperty({ example: 'vlasnik@restoran.rs' })
+  @IsEmail()
+  @MaxLength(255)
+  email!: string;
+
+  @ApiProperty()
+  @IsString()
+  @MinLength(1)
+  @MaxLength(200)
+  password!: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  turnstileToken?: string;
 }
