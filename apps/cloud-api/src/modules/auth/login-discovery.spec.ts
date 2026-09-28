@@ -1,5 +1,9 @@
 import { UnauthorizedException } from '@nestjs/common';
-import { LoginCandidate, selectVerifiedTenants } from './login-discovery.service';
+import {
+  LoginCandidate,
+  MAX_DISCOVERY_CANDIDATES,
+  selectVerifiedTenants,
+} from './login-discovery.service';
 import { LoginDiscoveryController } from './login-discovery.controller';
 
 const cand = (tenantId: string, tenantName: string, passwordHash: string): LoginCandidate => ({
@@ -42,7 +46,8 @@ describe('selectVerifiedTenants', () => {
       verify,
       dummy
     );
-    expect(verify).toHaveBeenCalledTimes(3);
+    const real = verify.mock.calls.filter(([, stored]) => stored === 'ok:pw');
+    expect(real).toHaveLength(3);
   });
 
   it('verifies against the dummy hash when there are no candidates', async () => {
@@ -51,6 +56,15 @@ describe('selectVerifiedTenants', () => {
     expect(dummy).toHaveBeenCalledTimes(1);
     expect(verify).toHaveBeenCalledWith('pw', 'dummy-hash');
   });
+
+  it.each([0, 1, 3, 10, 12])(
+    'always performs exactly MAX_DISCOVERY_CANDIDATES verifies (%i candidates)',
+    async (n) => {
+      const candidates = Array.from({ length: n }, (_, i) => cand(`t${i}`, `N${i}`, 'ok:pw'));
+      await selectVerifiedTenants(candidates, 'bad', verify, dummy);
+      expect(verify).toHaveBeenCalledTimes(MAX_DISCOVERY_CANDIDATES);
+    }
+  );
 });
 
 describe('LoginDiscoveryController', () => {

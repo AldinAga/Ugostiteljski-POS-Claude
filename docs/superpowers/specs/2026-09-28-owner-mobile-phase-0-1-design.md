@@ -6,24 +6,24 @@ refined against the code as of `master` @ `9458671`). Input audit:
 
 ## 0. Facts this design is built on (grep-verified 2026-09-28)
 
-| Fact | Where |
-|---|---|
-| `POST /auth/login` needs `{tenantId,email,password}`; `@SkipAuth @SkipTenancy`, `@Throttle 5/60s`, generic `401 'Invalid email or password'` | `apps/cloud-api/src/modules/auth/auth.controller.ts:68-128` |
-| Email is unique **per tenant** only (`employees_email_tenant_idx`) — one email can exist in N tenants | `schema/index.ts:526` |
-| `PasswordHasherService.verify(plain, stored)` (argon2id, legacy PBKDF2) | `common/security/password-hasher.service.ts:43` |
-| Owner/admin = system role named `owner`/`admin` → full permission set | `modules/auth/rbac.service.ts:86-90`, `database/seed-role-specs.ts` |
-| Plan tiers: Free = devices,catalog,orders,payments,receipts; Starter += cash,production,**analytics**,**notifications**; Pro += **inventory**,procurement,delivery; Enterprise += fiscalization,audit | `modules/subscription/plan-tiers.ts` |
-| `ModuleGuard` 403 message: `Module '<key>' is not entitled for this tenant` (or `... requires dependency ...`, or `... disabled for this tenant by central override`) | `common/guards/module.guard.ts:118-184` |
-| `/owner/*` and `/restaurants/*` are `@RequireModule('analytics')` → **a Free tenant's owner gets 403 on the dashboard itself** | `modules/owner/*.controller.ts` |
-| `/notifications/push-tokens` POST/GET/DELETE `:tokenId` exist, `notifications.manage_preferences`, module `notifications` (Starter+) | `notifications.controller.ts:127-145` |
-| `cash.difference_above_limit` (in_app+push) is already raised on every non-zero close variance; `inventory.low_stock` (in_app+push) already raised | `payment.service.ts:524-555`, `inventory.service.ts:646` |
-| Guest requests: `GuestRequestsService.createForTable` returns `created:true` only on a real insert; module imports nothing | `modules/guest-requests/*` |
-| Pipeline: `NotificationsService.raiseEvent` → rule engine (dedupKey + cooldown) → dispatch → BullMQ `notification` queue → cloud-worker `NotificationWorker` → `ExpoPushProvider` / `NoopPushProvider` (honest `failed`) | `notifications/*`, `cloud-worker/src/notifications/*` |
-| cloud-api has **no scheduler** (`@nestjs/schedule` absent); cloud-worker registers repeatable BullMQ jobs | `kds.service.ts:1083-1091`, `cloud-worker/src/workers/index.ts:155` |
+| Fact                                                                                                                                                                                                                                                                | Where                                                                             |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| `POST /auth/login` needs `{tenantId,email,password}`; `@SkipAuth @SkipTenancy`, `@Throttle 5/60s`, generic `401 'Invalid email or password'`                                                                                                                        | `apps/cloud-api/src/modules/auth/auth.controller.ts:68-128`                       |
+| Email is unique **per tenant** only (`employees_email_tenant_idx`) — one email can exist in N tenants                                                                                                                                                               | `schema/index.ts:526`                                                             |
+| `PasswordHasherService.verify(plain, stored)` (argon2id, legacy PBKDF2)                                                                                                                                                                                             | `common/security/password-hasher.service.ts:43`                                   |
+| Owner/admin = system role named `owner`/`admin` → full permission set                                                                                                                                                                                               | `modules/auth/rbac.service.ts:86-90`, `database/seed-role-specs.ts`               |
+| Plan tiers: Free = devices,catalog,orders,payments,receipts; Starter += cash,production,**analytics**,**notifications**; Pro += **inventory**,procurement,delivery; Enterprise += fiscalization,audit                                                               | `modules/subscription/plan-tiers.ts`                                              |
+| `ModuleGuard` 403 message: `Module '<key>' is not entitled for this tenant` (or `... requires dependency ...`, or `... disabled for this tenant by central override`)                                                                                               | `common/guards/module.guard.ts:118-184`                                           |
+| `/owner/*` and `/restaurants/*` are `@RequireModule('analytics')` → **a Free tenant's owner gets 403 on the dashboard itself**                                                                                                                                      | `modules/owner/*.controller.ts`                                                   |
+| `/notifications/push-tokens` POST/GET/DELETE `:tokenId` exist, `notifications.manage_preferences`, module `notifications` (Starter+)                                                                                                                                | `notifications.controller.ts:127-145`                                             |
+| `cash.difference_above_limit` (in_app+push) is already raised on every non-zero close variance; `inventory.low_stock` (in_app+push) already raised                                                                                                                  | `payment.service.ts:524-555`, `inventory.service.ts:646`                          |
+| Guest requests: `GuestRequestsService.createForTable` returns `created:true` only on a real insert; module imports nothing                                                                                                                                          | `modules/guest-requests/*`                                                        |
+| Pipeline: `NotificationsService.raiseEvent` → rule engine (dedupKey + cooldown) → dispatch → BullMQ `notification` queue → cloud-worker `NotificationWorker` → `ExpoPushProvider` / `NoopPushProvider` (honest `failed`)                                            | `notifications/*`, `cloud-worker/src/notifications/*`                             |
+| cloud-api has **no scheduler** (`@nestjs/schedule` absent); cloud-worker registers repeatable BullMQ jobs                                                                                                                                                           | `kds.service.ts:1083-1091`, `cloud-worker/src/workers/index.ts:155`               |
 | Open cash sessions: `GET /payments/cash-sessions?locationId&status=open` (`payments.view`, module `payments`, Free+). Closed with variance: `GET /analytics/cash/sessions?locationId&from&to` (`analytics.reports.view`, Starter+) — returns closed/reconciled only | `payment.controller.ts:98`, `analytics.controller.ts:110`, `analytics.service.ts` |
-| `locations.timezone` (default `Europe/Belgrade`) | `schema/index.ts:112` |
-| owner-mobile: Expo SDK 51, platforms `ios`,`android` only; `react-native-web` / `@expo/metro-runtime` **not** in the pnpm store (react-dom 18.3.1 is) | `apps/owner-mobile/app.json`, `node_modules/.pnpm` |
-| Local stack ports in use: 13000 api, 13001 admin, 13002 central, 13005 guest, 18081 pos, 18082 kds, 13100 gateway, 15432, 16379, 18080, 15540 → **13006 is free** | `infrastructure/docker/.env` |
+| `locations.timezone` (default `Europe/Belgrade`)                                                                                                                                                                                                                    | `schema/index.ts:112`                                                             |
+| owner-mobile: Expo SDK 51, platforms `ios`,`android` only; `react-native-web` / `@expo/metro-runtime` **not** in the pnpm store (react-dom 18.3.1 is)                                                                                                               | `apps/owner-mobile/app.json`, `node_modules/.pnpm`                                |
+| Local stack ports in use: 13000 api, 13001 admin, 13002 central, 13005 guest, 18081 pos, 18082 kds, 13100 gateway, 15432, 16379, 18080, 15540 → **13006 is free**                                                                                                   | `infrastructure/docker/.env`                                                      |
 
 ## Phase 0
 
@@ -63,8 +63,10 @@ bucket size as `/auth/login`, `Cache-Control: no-store`).
 Request `{ email, password }` (`@IsEmail`, `@IsString @MinLength(1) @MaxLength(200)`).
 
 Algorithm (`LoginDiscoveryService.discover`):
-1. Normalise email (trim, lowercase — matches how employees are stored; the
-   query uses `lower(email) = $1`).
+
+1. Normalise email by trimming only, then match it exactly — the same rule
+   `/auth/login` applies (`EmployeeService.findByEmail`). Lowercasing here would
+   "discover" tenants that `/auth/login` then rejects for the same email.
 2. Select up to **10** candidate rows: active employees with that email and a
    non-null `password_hash`, joined to tenants with `status = 'active'`.
    Cap is a DoS bound (each verify is ~50 ms argon2).
@@ -72,7 +74,7 @@ Algorithm (`LoginDiscoveryService.discover`):
    there are zero candidates verify once against a process-lifetime dummy
    argon2 hash — so response time does not reveal whether the email exists.
 4. Keep only tenants whose verify succeeded. Zero → `401 'Invalid email or
-   password'` (byte-identical to `/auth/login`). ≥1 → `200 { tenants: [{ tenantId, tenantName }] }`
+password'` (byte-identical to `/auth/login`). ≥1 → `200 { tenants: [{ tenantId, tenantName }] }`
    sorted by name.
 
 Security properties: a wrong password yields exactly the same 401 whether
@@ -97,15 +99,16 @@ deleted.
 ### P0.3 Push
 
 Client (`src/push/pushRegistration.ts`, pure, injectable deps):
+
 - After a successful login (AuthContext `persistSession`), `registerPush()`:
   permission → if `projectId` missing → `{ status: 'unavailable', reason:
-  'EAS projectId nije podešen' }`; if not a device (web/simulator) →
+'EAS projectId nije podešen' }`; if not a device (web/simulator) →
   `unavailable`; if denied → `denied`; else `getExpoPushToken` → `POST
-  /notifications/push-tokens {token, platform}` → store returned `id` in
+/notifications/push-tokens {token, platform}` → store returned `id` in
   SecureStore (`@pos/push_token_id`). 403 not-entitled → `not_entitled`
   (Free plan: push silently unavailable, Settings says why).
 - On logout, **before** clearing the bearer: `DELETE
-  /notifications/push-tokens/:id` (best effort, 2 s timeout), then delete
+/notifications/push-tokens/:id` (best effort, 2 s timeout), then delete
   the stored id. On 401-driven expiry the token cannot be revoked (no
   bearer) — documented; server-side the delivery path already drops
   tokens Expo reports as `DeviceNotRegistered`.
@@ -120,14 +123,15 @@ Server events (all via existing `NotificationsService.raiseEvent`; delivery
 by cloud-worker's existing push provider — Noop when `EXPO_ACCESS_TOKEN`
 etc. unconfigured, which records `failed` with a reason):
 
-| Event | Status | Change |
-|---|---|---|
-| `cash.difference_above_limit` (close with shortage/overage) | exists, in_app+push | none. Owner recipients via default (all active employees filtered by preferences) is kept — changing recipients is out of scope |
-| `inventory.low_stock` | exists, in_app+push | none |
-| `guest.request_created` | **new** | catalog entry (category `guest`, severity `info`, `in_app`+`push`, cooldown 0, dedupKey `guest.request_created:<requestId>`); raised from `GuestRequestsService.createForTable` only when `created === true`; recipients = owners/admins of the tenant (`OwnerRecipientsService`) so waiters' phones are not spammed; failure to raise never fails the guest's request (try/catch + warn, like `raiseCashDifferenceEvent`) |
-| `sales.daily_summary` | **new** | catalog entry (category `sales`, `info`, `in_app`+`push`, cooldown 72000 s); dedupKey `sales.daily_summary:<locationId>:<YYYY-MM-DD local>`; body `Promet <date>: <revenue> RSD, <n> porudžbina` from `OwnerService.getDashboardStatsForRestaurant`; recipients = owners/admins |
+| Event                                                       | Status              | Change                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| ----------------------------------------------------------- | ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `cash.difference_above_limit` (close with shortage/overage) | exists, in_app+push | none. Owner recipients via default (all active employees filtered by preferences) is kept — changing recipients is out of scope                                                                                                                                                                                                                                                                                            |
+| `inventory.low_stock`                                       | exists, in_app+push | none                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `guest.request_created`                                     | **new**             | catalog entry (category `guest`, severity `info`, `in_app`+`push`, cooldown 0, dedupKey `guest.request_created:<requestId>`); raised from `GuestRequestsService.createForTable` only when `created === true`; recipients = owners/admins of the tenant (`OwnerRecipientsService`) so waiters' phones are not spammed; failure to raise never fails the guest's request (try/catch + warn, like `raiseCashDifferenceEvent`) |
+| `sales.daily_summary`                                       | **new**             | catalog entry (category `sales`, `info`, `in_app`+`push`, cooldown 72000 s); dedupKey `sales.daily_summary:<locationId>:<YYYY-MM-DD local>`; body `Promet <date>: <revenue> RSD, <n> porudžbina` from `OwnerService.getDashboardStatsForRestaurant`; recipients = owners/admins                                                                                                                                            |
 
 Daily summary scheduling (cloud-api has no scheduler):
+
 - cloud-worker registers repeatable job `owner-daily-summary` every 15 min
   (`*/15 * * * *`), job name `DAILY_SUMMARY`.
 - The job `POST`s `${CLOUD_API_INTERNAL_URL}/api/v1/internal/jobs/daily-summary`
@@ -135,7 +139,7 @@ Daily summary scheduling (cloud-api has no scheduler):
 - cloud-api `InternalJobsController` (`@SkipAuth @SkipTenancy`, excluded from
   proxy identity like other server-to-server routes): constant-time compare of
   the header against `INTERNAL_JOB_TOKEN`; env unset → `503 'Interni poslovi
-  nisu podešeni'`; mismatch → `401`. Returns `{ raised, skipped }`.
+nisu podešeni'`; mismatch → `401`. Returns `{ raised, skipped }`.
 - `OwnerDigestService.raiseDue(now)`: for every active location of every
   active tenant **entitled to `notifications`** whose local time is 23:00–23:59
   (`isDailySummaryDue(now, tz)`), raise the event. Idempotency: the rule
@@ -147,6 +151,7 @@ Daily summary scheduling (cloud-api has no scheduler):
   cloud-api and cloud-worker.
 
 ### P0.4 Remove fake UI
+
 - ProfileScreen: remove the entire "coming soon" menu (the audit counted 4;
   the file has 5 — Lični podaci, Obaveštenja, Pomoć i podrška, Uslovi
   korišćenja, Privatnost). Keep avatar/name/email/role + logout.
@@ -162,8 +167,10 @@ Daily summary scheduling (cloud-api has no scheduler):
 ## Phase 1
 
 ### P1.1 Smene i kasa (Shifts & cash)
+
 New stack screen `CashSessions` (reached from Dashboard quick action
 "Smene i kasa") + detail `CashSessionDetail`.
+
 - Otvorene: `GET /payments/cash-sessions?locationId=<id>&status=open&pageSize=50`
   per location in scope (Free+ — works on every plan).
 - Zatvorene: `GET /analytics/cash/sessions?locationId&from&to` (default last 7
@@ -175,12 +182,13 @@ New stack screen `CashSessions` (reached from Dashboard quick action
   label, > 0 warning color "Višak", 0 success "Tačno"** (color never the sole
   signal).
 - Detail: all fields + `reconciliationStaleAt` warning; movements via `GET
-  /payments/cash-sessions/:id/movements` (payments.view).
+/payments/cash-sessions/:id/movements` (payments.view).
 - "Sve lokacije" → one request per location (`Promise.allSettled`), merged,
   sorted open-first then `closedAt desc`; a failed location shows a per-location
   error line, not a blank screen.
 
 ### P1.2 Global location switcher
+
 - `LocationScopeContext` (`src/stores/LocationScopeContext.tsx`):
   `{ scope: 'all' | <locationId>, setScope, locations }`; persisted via the
   existing preference store under key `global.location` (ends in `.location`
@@ -199,9 +207,11 @@ New stack screen `CashSessions` (reached from Dashboard quick action
   global scope (Alerts keeps its severity/status chips).
 
 ### P1.3 Dashboard live (read-only)
+
 New endpoint `GET /owner/live?locationId=<uuid optional>` in `OwnerController`
 (`@RequirePermission('owner.dashboard.view')`, module `analytics` inherited):
 `{ generatedAt, locations: [{ locationId, locationName, openTables, openGuestRequests }], totals: { openTables, openGuestRequests } }`.
+
 - `openTables` = count of distinct `orders.table_id` with status in
   (`open`,`sent`,`in_progress`,`ready`,`served`) and non-null table.
 - `openGuestRequests` = `guest_requests.status = 'open'`.
@@ -211,6 +221,7 @@ New endpoint `GET /owner/live?locationId=<uuid optional>` in `OwnerController`
   the existing 30 s `useResource` interval; read-only (no acknowledge).
 
 ### P1.4 Entitlement-aware UI
+
 `classifyApiError(err)` → `'not_entitled' | 'forbidden' | 'unauthorized' |
 'offline' | 'server' | 'unknown'`. `not_entitled` = HTTP 403 whose message
 matches `/is not entitled for this tenant|requires dependency .* not entitled|disabled for this tenant by central override/`.
@@ -223,14 +234,14 @@ a not-entitled result as a snapshot and does not show the offline bar for it.
 Current call matrix after this design (owner holds every permission; the
 only gate that bites is the plan):
 
-| Call | Permission | Module | Lowest plan |
-|---|---|---|---|
-| POST /auth/login/discover, /auth/login | — (SkipAuth) | identity | Free |
-| GET /owner/dashboard, /owner/live, /restaurants | owner.dashboard.view / owner.restaurants.view | analytics | Starter |
-| GET /analytics/sales/*, /analytics/cash/sessions | analytics.reports.view | analytics | Starter |
-| GET /notifications, PATCH ack, POST/DELETE push-tokens | notifications.view / manage_preferences | notifications | Starter |
-| GET /inventory/reorder-report, /inventory/warehouses | inventory.* | inventory | Pro |
-| GET /payments/cash-sessions(+movements) | payments.view | payments | Free |
+| Call                                                   | Permission                                    | Module        | Lowest plan |
+| ------------------------------------------------------ | --------------------------------------------- | ------------- | ----------- |
+| POST /auth/login/discover, /auth/login                 | — (SkipAuth)                                  | identity      | Free        |
+| GET /owner/dashboard, /owner/live, /restaurants        | owner.dashboard.view / owner.restaurants.view | analytics     | Starter     |
+| GET /analytics/sales/*, /analytics/cash/sessions       | analytics.reports.view                        | analytics     | Starter     |
+| GET /notifications, PATCH ack, POST/DELETE push-tokens | notifications.view / manage_preferences       | notifications | Starter     |
+| GET /inventory/reorder-report, /inventory/warehouses   | inventory.*                                   | inventory     | Pro         |
+| GET /payments/cash-sessions(+movements)                | payments.view                                 | payments      | Free        |
 
 Consequence (ruling): on **Free** the location list (`/restaurants`) is
 403, so the switcher cannot list locations. Free owners see Dashboard as
@@ -257,5 +268,6 @@ switched to `GET /locations` for that reason (all plans).
   `failed` with the Noop reason when Expo is unconfigured — the honest result).
 
 ## Out of scope
+
 Native EAS builds; Expo SDK upgrade; biometric lock; discount approvals;
 guest-request acknowledge from mobile; server-side bearer revocation.
