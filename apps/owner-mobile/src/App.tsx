@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { StatusBar, View, ActivityIndicator, StyleSheet } from 'react-native';
+import { StatusBar, View, ActivityIndicator, StyleSheet, Platform } from 'react-native';
+import { purgeLegacyWebKeys } from './utils/legacyKeys';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import * as SplashScreen from 'expo-splash-screen';
@@ -42,6 +43,15 @@ function AppContent() {
         // empty cache that is about to become non-empty, and no filter flashes
         // its default before the stored value arrives. Neither call rejects.
         await Promise.all([hydrateSnapshots(), hydratePreferences()]);
+        if (Platform.OS === 'web') {
+          let storage: Storage | null = null;
+          try {
+            storage = typeof window !== 'undefined' ? window.localStorage : null;
+          } catch {
+            storage = null;
+          }
+          purgeLegacyWebKeys(storage);
+        }
       } catch (e) {
         console.warn('Error during app preparation:', e);
       } finally {

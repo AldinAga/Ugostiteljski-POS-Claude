@@ -44,6 +44,9 @@ export function LoginScreen() {
 
     try {
       const result = await login(email.trim(), password);
+      // The screen stays mounted under the picker (and briefly under the main
+      // navigator); don't keep the plaintext password around once it is used.
+      setPassword('');
       if (result && 'pickTenant' in result) {
         navigation.navigate('TenantPicker', { tenants: result.pickTenant });
       }

@@ -8,6 +8,7 @@ import { clearSessionData } from '../utils/sessionReset';
 import { registerPush, unregisterPush } from '../push/pushRegistration';
 import { expoPushDeps } from '../push/expoPushDeps';
 import { usePushStatus } from './PushStatusContext';
+import { createAuthFlow, type AuthFlow } from './authFlow';
 
 /**
  * Session lifecycle notes (see src/api/authApi.ts for the full contract map):
@@ -72,9 +73,8 @@ export function AuthProvider({ children }: AuthProviderProps) {
         isLoading: false,
         sessionExpired: false,
       });
-      startPushRegistration();
     },
-    [setItem, startPushRegistration]
+    [setItem]
   );
 
   /**
@@ -109,74 +109,65 @@ export function AuthProvider({ children }: AuthProviderProps) {
     [removeItem]
   );
 
-  // Held only between discover and the picker's choice; cleared on every exit
-  // and never persisted.
-  const pendingRef = useRef<{ email: string; password: string } | null>(null);
-
-  const finishLogin = useCallback(
-    async (email: string, password: string, tenantId: string) => {
-      const { tokens, user } = await authApi.login({ email, password, tenantId });
-      await persistSession(tokens, user);
-    },
-    [persistSession]
-  );
+  // The ordering rules (credentials held only while the picker is open, push
+  // after persist, unregister before clear) live in authFlow.ts, where they
+  // are tested. The refs keep one flow instance while its deps stay current.
+  const persistRef = useRef(persistSession);
+  persistRef.current = persistSession;
+  const clearRef = useRef(clearSession);
+  clearRef.current = clearSession;
+  const pushRef = useRef(startPushRegistration);
+  pushRef.current = startPushRegistration;
+  const flowRef = useRef<AuthFlow | null>(null);
+  if (flowRef.current === null) {
+    flowRef.current = createAuthFlow({
+      discover: (c) => authApi.discoverTenants(c),
+      login: (c) => authApi.login(c),
+      persistSession: ({ tokens, user }) => persistRef.current(tokens, user),
+      startPushRegistration: () => pushRef.current(),
+      // The bearer token cannot be revoked (cloud-api's /auth/logout is the
+      // web cookie-session logout). The push token CAN be removed, and must
+      // be while the bearer token still authenticates the DELETE.
+      unregisterPush: () => unregisterPush(expoPushDeps()),
+      clearSession: () => clearRef.current(),
+    });
+  }
+  const flow = flowRef.current;
 
   const login = useCallback(
     async (email: string, password: string) => {
       setState((prev) => ({ ...prev, isLoading: true, sessionExpired: false }));
       try {
-        const tenants = await authApi.discoverTenants({ email, password });
-        if (tenants.length === 1) {
-          await finishLogin(email, password, tenants[0].tenantId);
-          return;
-        }
-        pendingRef.current = { email, password };
-        setState((prev) => ({ ...prev, isLoading: false }));
-        return { pickTenant: tenants };
+        const result = await flow.login(email, password);
+        if (result) setState((prev) => ({ ...prev, isLoading: false }));
+        return result;
       } catch (error) {
         setState((prev) => ({ ...prev, isLoading: false }));
         throw error;
       }
     },
-    [finishLogin]
+    [flow]
   );
 
   const loginToTenant = useCallback(
     async (tenantId: string) => {
-      const pending = pendingRef.current;
-      if (!pending) throw new Error('Prijava je istekla, pokušajte ponovo.');
       setState((prev) => ({ ...prev, isLoading: true }));
       try {
-        await finishLogin(pending.email, pending.password, tenantId);
+        await flow.loginToTenant(tenantId);
       } catch (error) {
         setState((prev) => ({ ...prev, isLoading: false }));
         throw error;
-      } finally {
-        pendingRef.current = null;
       }
     },
-    [finishLogin]
+    [flow]
   );
 
-  const cancelTenantPick = useCallback(() => {
-    pendingRef.current = null;
-  }, []);
+  const cancelTenantPick = useCallback(() => flow.cancelTenantPick(), [flow]);
 
-  // The bearer token cannot be revoked (cloud-api's /auth/logout is the web
-  // cookie-session logout), so it stays valid until it expires. The push token
-  // CAN be removed, and must be, while the bearer token still authenticates the
-  // DELETE — otherwise this phone keeps receiving the previous owner's alerts.
   const logout = useCallback(async () => {
-    try {
-      await unregisterPush(expoPushDeps());
-    } catch (error) {
-      // Keychain errors included: nothing here may keep someone signed in.
-      console.warn('Push unregister failed during logout:', error);
-    }
     setPushStatus(null);
-    await authApi.logout(); // no-op network-wise, kept as the single entry point
-    await clearSession();
-  }, [clearSession, setPushStatus]);
+    await flow.logout();
+  }, [flow, setPushStatus]);
 
   const clearSessionExpired = useCallback(() => {
     setState((prev) => ({ ...prev, sessionExpired: false }));
