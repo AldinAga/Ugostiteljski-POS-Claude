@@ -146,6 +146,17 @@ export class CentralSubscriptionService {
     return this.toView(subscription);
   }
 
+  /**
+   * Re-signs the tenant's current subscription against its plan as it is now. Used by demo
+   * reset: a snapshot issued before a plan/entitlement fix (or before the plan changed)
+   * would otherwise survive the reset and keep 403-ing every request.
+   */
+  async reissueSnapshotForTenant(tenantId: string) {
+    const subscription = await this.subscriptionService.getCurrentForTenant(tenantId);
+    if (!subscription) throw new NotFoundException(`Tenant ${tenantId} has no subscription`);
+    return this.issueSnapshotFor(subscription);
+  }
+
   /** Raw current-subscription lookup for a tenant (no view mapping) — used by CentralTenantController. */
   async findCurrentForTenant(tenantId: string) {
     return this.subscriptionService.getCurrentForTenant(tenantId);

@@ -1,4 +1,4 @@
-import { desc, eq } from 'drizzle-orm';
+import { desc, eq, sql } from 'drizzle-orm';
 import * as schema from '../../src/database/schema';
 import { DemoTenantService } from '../../src/modules/demo-tenant/demo-tenant.service';
 import { CentralSubscriptionService } from '../../src/modules/central-admin/central-subscription.service';
@@ -81,5 +81,39 @@ describe('Demo tenant entitlement snapshot from a legacy-shaped plan (Postgres)'
     expect(entitled('fiscalization')).toBe(false);
     // ModuleGuard reads `features`, not module_entitlements.
     expect(payload.features).toContain('identity');
+
+    // Reset must re-issue: plant a stale all-false snapshot (what pre-fix tenants carry)
+    // as the latest, then reset and read the latest again.
+    const stale = {
+      ...payload,
+      revision: payload.revision + 1,
+      features: [],
+      module_entitlements: payload.module_entitlements.map((m: any) => ({ ...m, entitled: false })),
+    };
+    await db.insert(schema.entitlementSnapshots).values({
+      tenantId: creds.tenantId,
+      subscriptionId: snap.subscriptionId,
+      snapshotHash: 'stale',
+      payload: stale,
+      signature: 'stale',
+      issuerKeyId: 'pg-test',
+      issuedAt: new Date(Date.now() + 1000),
+      expiresAt: snap.expiresAt,
+    });
+
+    await demo.reset(creds.tenantId);
+
+    const [afterReset] = await db
+      .select()
+      .from(schema.entitlementSnapshots)
+      .where(eq(schema.entitlementSnapshots.tenantId, creds.tenantId))
+      .orderBy(desc(sql`(${schema.entitlementSnapshots.payload} ->> 'revision')::int`))
+      .limit(1);
+    const resetPayload = afterReset.payload as any;
+    expect(resetPayload.revision).toBe(stale.revision + 1);
+    expect(resetPayload.features).toEqual(
+      expect.arrayContaining(['identity', 'orders', 'production'])
+    );
+    expect(resetPayload.features).not.toContain('fiscalization');
   });
 });

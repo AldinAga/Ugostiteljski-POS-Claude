@@ -25,7 +25,10 @@ import { countTenantRows, createTenantShell, fillEveryTenantTable } from './demo
 describe('DemoTenantService reset/delete (Postgres)', () => {
   let db: Awaited<ReturnType<typeof getPostgresTestDb>>;
   let service: DemoTenantService;
-  const subscriptions = { create: jest.fn().mockResolvedValue({}) };
+  const subscriptions = {
+    create: jest.fn().mockResolvedValue({}),
+    reissueSnapshotForTenant: jest.fn().mockResolvedValue({}),
+  };
 
   const nonGlobal = Object.entries(DEMO_TABLE_POLICY)
     .filter(([, p]) => p.kind !== 'global')

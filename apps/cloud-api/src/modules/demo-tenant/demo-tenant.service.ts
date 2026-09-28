@@ -237,6 +237,10 @@ export class DemoTenantService {
       return { name: tenant.name, locationId: location.id };
     });
 
+    // After commit (the subscription service owns its own writes): a reset must always
+    // leave a currently-valid snapshot, never whatever stale one the tenant had before.
+    await this.subscriptions.reissueSnapshotForTenant(tenantId);
+
     return this.credentials(tenantId, name, locationId, now, plain);
   }
 
