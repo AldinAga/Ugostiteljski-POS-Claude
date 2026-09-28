@@ -6,6 +6,7 @@ import { OwnerController } from './owner.controller';
 import { RestaurantsController } from './restaurants.controller';
 import { OwnerService } from './owner.service';
 import { OwnerDigestService } from './owner-digest.service';
+import { OwnerLiveService } from './owner-live.service';
 import { InternalJobsController, INTERNAL_JOB_TOKEN } from './internal-jobs.controller';
 
 @Module({
@@ -14,6 +15,7 @@ import { InternalJobsController, INTERNAL_JOB_TOKEN } from './internal-jobs.cont
   providers: [
     OwnerService,
     OwnerDigestService,
+    OwnerLiveService,
     { provide: INTERNAL_JOB_TOKEN, useFactory: () => process.env.INTERNAL_JOB_TOKEN ?? '' },
   ],
   exports: [OwnerService],

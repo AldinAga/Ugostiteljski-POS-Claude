@@ -58,3 +58,10 @@ export class OwnerRevenueQueryDto {
   @IsUUID()
   restaurantId?: string;
 }
+
+export class OwnerLiveQueryDto {
+  @ApiPropertyOptional({ description: 'Ograniči na jednu lokaciju tenant-a' })
+  @IsOptional()
+  @IsUUID()
+  locationId?: string;
+}

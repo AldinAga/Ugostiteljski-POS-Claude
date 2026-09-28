@@ -3,7 +3,8 @@ import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { RequirePermission } from '../../common/guards/permissions.decorator';
 import { RequireModule } from '../../common/guards/module.decorator';
 import { OwnerService } from './owner.service';
-import { OwnerRevenueQueryDto } from './owner.dto';
+import { OwnerLiveQueryDto, OwnerRevenueQueryDto } from './owner.dto';
+import { OwnerLiveService } from './owner-live.service';
 
 /**
  * `/owner/*` — cross-location owner dashboard for the CALLER'S OWN tenant
@@ -18,7 +19,17 @@ import { OwnerRevenueQueryDto } from './owner.dto';
 @Controller('owner')
 @RequireModule('analytics')
 export class OwnerController {
-  constructor(private readonly ownerService: OwnerService) {}
+  constructor(
+    private readonly ownerService: OwnerService,
+    private readonly ownerLive: OwnerLiveService
+  ) {}
+
+  @Get('live')
+  @RequirePermission('owner.dashboard.view')
+  @ApiOperation({ summary: 'Zauzeti stolovi i otvoreni zahtevi gostiju, sada' })
+  async getLive(@Query() query: OwnerLiveQueryDto, @Req() request: any) {
+    return this.ownerLive.getLive(request.tenantId, query.locationId);
+  }
 
   @Get('dashboard')
   @RequirePermission('owner.dashboard.view')
