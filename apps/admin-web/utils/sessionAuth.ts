@@ -19,6 +19,31 @@ export function isDemoSession(session: TenantSessionUser | null | undefined): bo
   return session?.tenant?.isDemo === true;
 }
 
+/**
+ * A non-401 failure of the page-load /auth/me probe. Carries the HTTP status so the UI
+ * can react, and a Serbian message fit to show the owner as-is — the raw
+ * "Session bootstrap failed (403)" used to be rendered verbatim.
+ */
+export class SessionBootstrapError extends Error {
+  constructor(readonly status: number) {
+    super(sessionBootstrapMessage(status));
+    this.name = 'SessionBootstrapError';
+  }
+}
+
+export function sessionBootstrapMessage(status: number): string {
+  if (status === 403) {
+    return 'Nalog je prijavljen, ali restoran trenutno nema pristup administraciji (pretplata ne uključuje potreban modul). Obratite se podršci.';
+  }
+  if (status === 402) {
+    return 'Pretplata za ovaj restoran nije aktivna. Obratite se podršci da biste nastavili.';
+  }
+  if (status >= 500) {
+    return 'Server trenutno nije dostupan. Pokušajte ponovo za nekoliko trenutaka.';
+  }
+  return `Nije moguće učitati sesiju (greška ${status}). Pokušajte ponovo.`;
+}
+
 let csrfToken: string | null = null;
 let bootstrapResult: TenantSessionUser | null | undefined;
 let bootstrapPromise: Promise<TenantSessionUser | null> | null = null;
@@ -79,7 +104,7 @@ export function bootstrapSession(): Promise<TenantSessionUser | null> {
         notifyUnauthorized();
         return null;
       }
-      if (!response.ok) throw new Error(`Session bootstrap failed (${response.status})`);
+      if (!response.ok) throw new SessionBootstrapError(response.status);
 
       const session = (await response.json()) as TenantSessionUser;
       csrfToken = session.csrfToken;

@@ -17,6 +17,11 @@ vi.mock('@/utils/sessionAuth', () => ({
   clearSessionMemory: (...args: unknown[]) => clearSessionMemoryMock(...args),
   markSessionUnauthenticated: (...args: unknown[]) => markSessionUnauthenticatedMock(...args),
   notifyUnauthorized: (...args: unknown[]) => notifyUnauthorizedMock(...args),
+  SessionBootstrapError: class SessionBootstrapError extends Error {
+    constructor(readonly status: number) {
+      super(`poruka ${status}`);
+    }
+  },
 }));
 
 vi.mock('@/lib/env', () => ({ getDefaultTenantId: () => 'tenant-1' }));
@@ -106,8 +111,18 @@ describe('admin auth store', () => {
       user: null,
       isAuthenticated: false,
       hasBootstrapped: true,
-      error: 'offline',
+      // Browser/network error text is English; the store substitutes Serbian.
+      error: expect.stringMatching(/^Nije moguće proveriti sesiju/),
     });
+  });
+
+  it('shows the typed bootstrap error message as-is', async () => {
+    const { SessionBootstrapError } = await import('@/utils/sessionAuth');
+    bootstrapSessionMock.mockRejectedValue(new SessionBootstrapError(403));
+
+    await useAuthStore.getState().bootstrap();
+
+    expect(useAuthStore.getState().error).toBe('poruka 403');
   });
 
   it('calls server logout before clearing local session state', async () => {

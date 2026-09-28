@@ -8,6 +8,7 @@ import {
   clearSessionMemory,
   markSessionUnauthenticated,
   notifyUnauthorized,
+  SessionBootstrapError,
   type TenantSessionUser,
 } from '@/utils/sessionAuth';
 
@@ -95,7 +96,12 @@ export const useAuthStore = create<AuthState>()((set, get) => ({
         permissionsError: null,
       });
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'Nije moguće provjeriti sesiju.';
+      // Only our own typed error carries a user-facing message; anything else (a
+      // network TypeError "Failed to fetch") is English browser text.
+      const message =
+        error instanceof SessionBootstrapError
+          ? error.message
+          : 'Nije moguće proveriti sesiju. Proverite internet vezu i pokušajte ponovo.';
       set({
         ...emptySessionState,
         isLoading: false,
