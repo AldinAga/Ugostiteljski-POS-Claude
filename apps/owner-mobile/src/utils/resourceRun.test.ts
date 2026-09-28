@@ -512,3 +512,81 @@ describe('runResource — behaviour preserved from before the fix', () => {
     expect(state.error).toBe('Nema internet konekcije i nema sacuvanih podataka.');
   });
 });
+
+describe('runResource not-entitled', () => {
+  const planError = () => ({
+    isAxiosError: true,
+    response: {
+      status: 403,
+      data: { message: "Module 'analytics' is not entitled for this tenant" },
+    },
+  });
+
+  function recordingSink() {
+    const calls: Record<string, unknown[]> = {};
+    const rec = (k: string) => (v: unknown) => {
+      (calls[k] ??= []).push(v);
+    };
+    const sink: ResourceSink<unknown> = {
+      setData: rec('data'),
+      setLastUpdatedAt: rec('at'),
+      setError: rec('error'),
+      setOffline: rec('offline'),
+      setLoading: rec('loading'),
+      setRefreshing: rec('refreshing'),
+      setNotEntitled: rec('notEntitled'),
+    };
+    return { calls, sink };
+  }
+
+  it('does not serve a cached snapshot or an error for a plan 403', async () => {
+    // A snapshot exists, so the ordinary failure path WOULD serve it.
+    writeSnapshot('ne:test', { revenue: 1 }, 1000);
+    const { calls, sink } = recordingSink();
+    await runResource({
+      key: 'ne:test',
+      mode: 'initial',
+      gate: new CommitGate(),
+      errorMessage: 'x',
+      load: async () => {
+        throw planError();
+      },
+      sink,
+    });
+    expect(calls.notEntitled).toEqual([true]);
+    expect(calls.data).toEqual([null]);
+    expect(calls.error).toEqual([null]);
+  });
+
+  it('clears the flag again on a later success', async () => {
+    const { calls, sink } = recordingSink();
+    await runResource({
+      key: 'ne:ok',
+      mode: 'initial',
+      gate: new CommitGate(),
+      errorMessage: 'x',
+      load: async () => 42,
+      sink,
+    });
+    expect(calls.notEntitled).toEqual([false]);
+  });
+
+  it('treats a permission 403 as an ordinary error, not a plan gate', async () => {
+    const { calls, sink } = recordingSink();
+    await runResource({
+      key: 'ne:perm',
+      mode: 'initial',
+      gate: new CommitGate(),
+      errorMessage: 'Greska',
+      load: async () => {
+        throw {
+          isAxiosError: true,
+          response: { status: 403, data: { message: 'Missing permission' } },
+        };
+      },
+      sink,
+    });
+    expect(calls.notEntitled).toBeUndefined();
+    expect(calls.error).toEqual(['Greska']);
+  });
+});

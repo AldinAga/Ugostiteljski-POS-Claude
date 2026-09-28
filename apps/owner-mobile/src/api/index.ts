@@ -1,12 +1,13 @@
 export { apiClient, type ApiRequestConfig } from './client';
 export {
   authApi,
-  TenantNotConfiguredError,
+  type DiscoveredTenant,
   type LoginInput,
   type LoginResponse,
   type LoginApiResponse,
 } from './authApi';
 export { dashboardApi, type OwnerDashboardResponse, type ActivityItem } from './dashboardApi';
+export { classifyApiError, type ApiErrorKind } from './apiErrors';
 export { restaurantsApi, type RestaurantQuery } from './restaurantsApi';
 export {
   notificationsApi,

@@ -14,6 +14,8 @@ import { useTheme } from '../stores/ThemeContext';
 import { restaurantsApi } from '../api/restaurantsApi';
 import { RestaurantListItem } from '../types';
 import { formatCurrency } from '../utils';
+import { classifyApiError } from '../api/apiErrors';
+import { NotEntitledState } from '../components/ScreenState';
 
 export function RestaurantsScreen() {
   const { theme } = useTheme();
@@ -22,6 +24,7 @@ export function RestaurantsScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
+  const [notEntitled, setNotEntitled] = useState(false);
 
   const loadRestaurants = useCallback(async (searchTerm?: string) => {
     try {
@@ -31,7 +34,15 @@ export function RestaurantsScreen() {
         pageSize: 50,
       });
       setRestaurants(result.items);
+      setNotEntitled(false);
     } catch (err) {
+      if (classifyApiError(err) === 'not_entitled') {
+        // Same rule as useResource: a plan gate is not a retryable error, and
+        // the previous list must not stay on screen as if it were current.
+        setRestaurants([]);
+        setNotEntitled(true);
+        return;
+      }
       console.error('Failed to load restaurants:', err);
       setError('Nije moguce ucitati restorane.');
     } finally {
@@ -88,6 +99,10 @@ export function RestaurantsScreen() {
         <ActivityIndicator size="large" color={theme.colors.primary} />
       </View>
     );
+  }
+
+  if (notEntitled) {
+    return <NotEntitledState feature="Pregled restorana" plan="Starter" />;
   }
 
   return (

@@ -1,5 +1,5 @@
 import { AxiosHeaders, type InternalAxiosRequestConfig } from 'axios';
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { withAuthHeaders } from './authHeaders';
 
 /**
@@ -29,13 +29,10 @@ vi.mock('expo-constants', () => ({
   default: { expoConfig: { extra: {} } },
 }));
 
-async function loadAuthApi(tenantId: string | undefined) {
+// The tenant is no longer baked into the build: it comes from
+// POST /auth/login/discover, so every login call names it explicitly.
+async function loadAuthApi() {
   vi.resetModules();
-  if (tenantId === undefined) {
-    delete process.env.EXPO_PUBLIC_DEFAULT_TENANT_ID;
-  } else {
-    process.env.EXPO_PUBLIC_DEFAULT_TENANT_ID = tenantId;
-  }
   return import('./authApi');
 }
 
@@ -55,16 +52,34 @@ beforeEach(() => {
   get.mockReset();
 });
 
-afterEach(() => {
-  delete process.env.EXPO_PUBLIC_DEFAULT_TENANT_ID;
+describe('authApi.discoverTenants', () => {
+  it('posts email+password to /auth/login/discover and returns the tenant list', async () => {
+    const { authApi } = await loadAuthApi();
+    post.mockResolvedValueOnce({ tenants: [{ tenantId: 't1', tenantName: 'Avlija' }] });
+
+    await expect(authApi.discoverTenants({ email: 'a@b.rs', password: 'pw' })).resolves.toEqual([
+      { tenantId: 't1', tenantName: 'Avlija' },
+    ]);
+    expect(post).toHaveBeenCalledWith('/auth/login/discover', { email: 'a@b.rs', password: 'pw' });
+  });
+
+  it('propagates a 401 instead of inventing an empty tenant list', async () => {
+    const { authApi } = await loadAuthApi();
+    const unauthorized = { isAxiosError: true, response: { status: 401, data: {} } };
+    post.mockRejectedValueOnce(unauthorized);
+
+    await expect(authApi.discoverTenants({ email: 'a@b.rs', password: 'x' })).rejects.toBe(
+      unauthorized
+    );
+  });
 });
 
 describe('authApi.login', () => {
   it('POSTs /auth/login with exactly { tenantId, email, password }', async () => {
-    const { authApi } = await loadAuthApi(TENANT);
+    const { authApi } = await loadAuthApi();
     post.mockResolvedValueOnce(LOGIN_RESPONSE);
 
-    await authApi.login({ email: 'milan@example.com', password: 'secret' });
+    await authApi.login({ email: 'milan@example.com', password: 'secret', tenantId: TENANT });
 
     expect(post).toHaveBeenCalledTimes(1);
     const [url, body] = post.mock.calls[0];
@@ -79,8 +94,8 @@ describe('authApi.login', () => {
     expect(Object.keys(body as object).sort()).toEqual(['email', 'password', 'tenantId']);
   });
 
-  it('accepts an explicit tenantId override', async () => {
-    const { authApi } = await loadAuthApi(TENANT);
+  it('sends the chosen tenant and no tenant selector header afterwards', async () => {
+    const { authApi } = await loadAuthApi();
     post.mockResolvedValueOnce(LOGIN_RESPONSE);
 
     const other = '99999999-8888-7777-6666-555555555555';
@@ -104,22 +119,17 @@ describe('authApi.login', () => {
     expect(subsequentRequest.headers.get('Authorization')).toBe('Bearer jwt-abc');
   });
 
-  it('throws TenantNotConfiguredError (and sends nothing) when no tenant is configured', async () => {
-    const { authApi, TenantNotConfiguredError } = await loadAuthApi(undefined);
-
-    await expect(authApi.login({ email: 'a@b.c', password: 'p' })).rejects.toBeInstanceOf(
-      TenantNotConfiguredError
-    );
-    expect(post).not.toHaveBeenCalled();
-  });
-
   it('parses the real { accessToken, expiresIn, employee } response shape', async () => {
-    const { authApi } = await loadAuthApi(TENANT);
+    const { authApi } = await loadAuthApi();
     post.mockResolvedValueOnce(LOGIN_RESPONSE);
 
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
-    const { tokens, user } = await authApi.login({ email: 'milan@example.com', password: 's' });
+    const { tokens, user } = await authApi.login({
+      email: 'milan@example.com',
+      password: 's',
+      tenantId: TENANT,
+    });
     vi.useRealTimers();
 
     expect(tokens.accessToken).toBe('jwt-abc');
@@ -139,17 +149,19 @@ describe('authApi.login', () => {
   });
 
   it('does not fall back to a fake session when the API rejects', async () => {
-    const { authApi } = await loadAuthApi(TENANT);
+    const { authApi } = await loadAuthApi();
     post.mockRejectedValueOnce(Object.assign(new Error('Bad Request'), { status: 400 }));
 
-    await expect(authApi.login({ email: 'a@b.c', password: 'p' })).rejects.toThrow('Bad Request');
+    await expect(
+      authApi.login({ email: 'a@b.c', password: 'p', tenantId: TENANT })
+    ).rejects.toThrow('Bad Request');
   });
 
   it('does not call GET /auth/me during login (login already returns the employee)', async () => {
-    const { authApi } = await loadAuthApi(TENANT);
+    const { authApi } = await loadAuthApi();
     post.mockResolvedValueOnce(LOGIN_RESPONSE);
 
-    await authApi.login({ email: 'a@b.c', password: 'p' });
+    await authApi.login({ email: 'a@b.c', password: 'p', tenantId: TENANT });
 
     expect(get).not.toHaveBeenCalled();
   });
@@ -157,17 +169,17 @@ describe('authApi.login', () => {
 
 describe('authApi surface', () => {
   it('exposes no refresh() — cloud-api has no /auth/refresh route', async () => {
-    const { authApi } = await loadAuthApi(TENANT);
+    const { authApi } = await loadAuthApi();
     expect((authApi as Record<string, unknown>).refresh).toBeUndefined();
   });
 
   it('exposes no requestPasswordReset() — cloud-api has no password-reset route', async () => {
-    const { authApi } = await loadAuthApi(TENANT);
+    const { authApi } = await loadAuthApi();
     expect((authApi as Record<string, unknown>).requestPasswordReset).toBeUndefined();
   });
 
   it('logout() is local-only and makes no network call', async () => {
-    const { authApi } = await loadAuthApi(TENANT);
+    const { authApi } = await loadAuthApi();
 
     await authApi.logout();
 
@@ -178,7 +190,7 @@ describe('authApi surface', () => {
 
 describe('authApi.me', () => {
   it('GETs /auth/me and maps the payload onto User', async () => {
-    const { authApi } = await loadAuthApi(TENANT);
+    const { authApi } = await loadAuthApi();
     get.mockResolvedValueOnce({
       id: 'emp-1',
       firstName: 'Milan',

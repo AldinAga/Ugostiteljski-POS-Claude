@@ -70,6 +70,9 @@ describe('cloud-api route contract', () => {
     ['/analytics/sales/by-employee', 'analyticsApi.ts'],
     ['/inventory/reorder-report', 'inventoryApi.ts'],
     ['/inventory/warehouses', 'inventoryApi.ts'],
+    // auth.controller.ts POST /auth/login/discover; owner.controller.ts GET /owner/live
+    ['/auth/login/discover', 'authApi.ts'],
+    ['/owner/live', 'dashboardApi.ts'],
   ])('calls %s from %s', (route, file) => {
     const module = files.find((f) => f.path.endsWith(file));
     expect(module, `${file} should exist`).toBeDefined();
@@ -106,12 +109,12 @@ describe('cloud-api route contract', () => {
     expect(client!.code).not.toContain('x-tenant-id');
   });
 
-  it('passes tenantId as a query param to the inventory controller', () => {
-    // InventoryController reads @Query('tenantId') explicitly rather than
-    // request.tenantId, so the header alone is not enough there.
+  it('sends no tenantId to the inventory controller', () => {
+    // InventoryController now scopes by request.tenantId (from the bearer
+    // token), and the app has no build-time tenant to send anyway.
     const module = files.find((f) => f.path.endsWith('inventoryApi.ts'));
     expect(module).toBeDefined();
-    expect(module!.code).toContain('tenantId');
+    expect(module!.code).not.toContain('tenantId');
   });
 
   it('does not reintroduce "u razvoju" placeholder tiles on the dashboard', () => {

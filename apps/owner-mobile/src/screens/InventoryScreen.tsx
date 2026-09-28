@@ -2,7 +2,7 @@ import React, { useCallback, useMemo } from 'react';
 import { View, Text, StyleSheet, FlatList, RefreshControl } from 'react-native';
 import { useTheme } from '../stores/ThemeContext';
 import { DataFreshnessBar } from '../components/DataFreshnessBar';
-import { EmptyState, ErrorState, LoadingState } from '../components/ScreenState';
+import { EmptyState, ErrorState, LoadingState, NotEntitledState } from '../components/ScreenState';
 import { FilterChips, ChipOption } from '../components/FilterChips';
 import { useResource } from '../hooks/useResource';
 import { usePersistedState } from '../hooks/usePersistedState';
@@ -87,6 +87,10 @@ export function InventoryScreen() {
 
   if (report.loading && !report.data) {
     return <LoadingState message="Ucitavanje zaliha..." />;
+  }
+
+  if (report.notEntitled || warehouses.notEntitled) {
+    return <NotEntitledState feature="Zalihe" plan="Pro" />;
   }
 
   if (report.error && !report.data) {

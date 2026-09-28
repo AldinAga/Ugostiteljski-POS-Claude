@@ -5,4 +5,10 @@ export { StatCard } from './StatCard';
 export { DataFreshnessBar } from './DataFreshnessBar';
 export { FilterChips, type ChipOption } from './FilterChips';
 export { PushStatusRow } from './PushStatusRow';
-export { LoadingState, ErrorState, EmptyState, InlineErrorBanner } from './ScreenState';
+export {
+  LoadingState,
+  ErrorState,
+  EmptyState,
+  InlineErrorBanner,
+  NotEntitledState,
+} from './ScreenState';

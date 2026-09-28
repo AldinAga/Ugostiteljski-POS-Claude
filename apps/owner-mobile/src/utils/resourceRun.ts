@@ -16,6 +16,7 @@
  */
 
 import { isOfflineError } from './freshness';
+import { classifyApiError } from '../api/apiErrors';
 import { readSnapshot, writeSnapshot } from './snapshotCache';
 
 /**
@@ -69,6 +70,7 @@ export interface ResourceSink<T> {
   setOffline(value: boolean): void;
   setLoading(value: boolean): void;
   setRefreshing(value: boolean): void;
+  setNotEntitled?(value: boolean): void;
 }
 
 export interface RunResourceOptions<T> {
@@ -120,8 +122,18 @@ export async function runResource<T>({
     sink.setLastUpdatedAt(at);
     sink.setError(null);
     sink.setOffline(false);
+    sink.setNotEntitled?.(false);
   } catch (err) {
     if (!gate.canCommit(ticket)) return;
+    if (classifyApiError(err) === 'not_entitled') {
+      // A plan limit is not a transient failure: showing yesterday's snapshot
+      // would present data the tenant is no longer entitled to as merely stale.
+      sink.setNotEntitled?.(true);
+      sink.setOffline(false);
+      sink.setData(null);
+      sink.setError(null);
+      return;
+    }
     const wasOffline = isOfflineError(err);
     sink.setOffline(wasOffline);
     const snapshot = readSnapshot<T>(key);

@@ -17,7 +17,7 @@ import { useAuth } from '../stores/AuthContext';
 import { Card } from '../components/Card';
 import { StatCard } from '../components/StatCard';
 import { DataFreshnessBar } from '../components/DataFreshnessBar';
-import { LoadingState, ErrorState } from '../components/ScreenState';
+import { LoadingState, ErrorState, NotEntitledState } from '../components/ScreenState';
 import { useResource } from '../hooks/useResource';
 import { dashboardApi, ActivityItem, OwnerDashboardResponse } from '../api/dashboardApi';
 import { formatCurrency, formatDate } from '../utils';
@@ -144,6 +144,10 @@ export function DashboardScreen() {
 
   if (dashboard.loading && !dashboard.data) {
     return <LoadingState message="Ucitavanje..." />;
+  }
+
+  if (dashboard.notEntitled) {
+    return <NotEntitledState feature="Pregled poslovanja" plan="Starter" />;
   }
 
   if (dashboard.error && !dashboard.data) {

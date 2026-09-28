@@ -83,6 +83,22 @@ export function EmptyState({ icon = 'file-tray-outline', title, description }: E
   );
 }
 
+interface NotEntitledStateProps {
+  feature: string;
+  plan: 'Starter' | 'Pro' | 'Enterprise';
+}
+
+/** Plan gate, not an error: no retry button, because retrying cannot help. */
+export function NotEntitledState({ feature, plan }: NotEntitledStateProps) {
+  return (
+    <EmptyState
+      icon="lock-closed-outline"
+      title="Nije u vašem paketu"
+      description={`${feature} je dostupno od paketa ${plan}. Obratite se podršci za promenu paketa.`}
+    />
+  );
+}
+
 /** Inline non-fatal banner: data is on screen, but the last refresh failed. */
 export function InlineErrorBanner({ message, onRetry }: ErrorStateProps) {
   const { theme } = useTheme();

@@ -2,7 +2,7 @@ import React, { useCallback, useMemo } from 'react';
 import { View, Text, StyleSheet, FlatList, RefreshControl } from 'react-native';
 import { useTheme } from '../stores/ThemeContext';
 import { DataFreshnessBar } from '../components/DataFreshnessBar';
-import { EmptyState, ErrorState, LoadingState } from '../components/ScreenState';
+import { EmptyState, ErrorState, LoadingState, NotEntitledState } from '../components/ScreenState';
 import { FilterChips, ChipOption } from '../components/FilterChips';
 import { StatCard } from '../components/StatCard';
 import { useResource } from '../hooks/useResource';
@@ -131,6 +131,10 @@ export function ReportsScreen() {
     return <LoadingState message="Ucitavanje lokacija..." />;
   }
 
+  if (locations.notEntitled) {
+    return <NotEntitledState feature="Izveštaji" plan="Starter" />;
+  }
+
   if (!hasLocation) {
     return locations.error ? (
       <ErrorState message={locations.error} onRetry={() => void locations.reload()} />
@@ -171,6 +175,8 @@ export function ReportsScreen() {
 
       {report.loading && !report.data ? (
         <LoadingState message="Ucitavanje izvestaja..." />
+      ) : report.notEntitled ? (
+        <NotEntitledState feature="Izveštaji" plan="Starter" />
       ) : report.error && !report.data ? (
         <ErrorState message={report.error} onRetry={() => void report.reload()} />
       ) : (

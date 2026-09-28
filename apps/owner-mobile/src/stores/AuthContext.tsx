@@ -2,7 +2,7 @@ import React, { createContext, useContext, useState, useCallback, useRef, ReactN
 import { User, AuthTokens, AuthState } from '../types';
 import { useSecureStorage } from '../hooks/useSecureStorage';
 import { STORAGE_KEYS } from '../constants';
-import { authApi } from '../api/authApi';
+import { authApi, type DiscoveredTenant } from '../api/authApi';
 import { apiClient } from '../api/client';
 import { clearSessionData } from '../utils/sessionReset';
 
@@ -15,7 +15,10 @@ import { clearSessionData } from '../utils/sessionReset';
  * - Logout is local-only; the server has no token-revocation route.
  */
 interface AuthContextType extends AuthState {
-  login: (email: string, password: string) => Promise<void>;
+  /** Resolves `{ pickTenant }` when the email opens several tenants; otherwise signs in. */
+  login: (email: string, password: string) => Promise<{ pickTenant: DiscoveredTenant[] } | void>;
+  loginToTenant: (tenantId: string) => Promise<void>;
+  cancelTenantPick: () => void;
   logout: () => Promise<void>;
   clearSessionExpired: () => void;
 }
@@ -87,20 +90,58 @@ export function AuthProvider({ children }: AuthProviderProps) {
     [removeItem]
   );
 
+  // Held only between discover and the picker's choice; cleared on every exit
+  // and never persisted.
+  const pendingRef = useRef<{ email: string; password: string } | null>(null);
+
+  const finishLogin = useCallback(
+    async (email: string, password: string, tenantId: string) => {
+      const { tokens, user } = await authApi.login({ email, password, tenantId });
+      await persistSession(tokens, user);
+    },
+    [persistSession]
+  );
+
   const login = useCallback(
     async (email: string, password: string) => {
       setState((prev) => ({ ...prev, isLoading: true, sessionExpired: false }));
-
       try {
-        const { tokens, user } = await authApi.login({ email, password });
-        await persistSession(tokens, user);
+        const tenants = await authApi.discoverTenants({ email, password });
+        if (tenants.length === 1) {
+          await finishLogin(email, password, tenants[0].tenantId);
+          return;
+        }
+        pendingRef.current = { email, password };
+        setState((prev) => ({ ...prev, isLoading: false }));
+        return { pickTenant: tenants };
       } catch (error) {
         setState((prev) => ({ ...prev, isLoading: false }));
         throw error;
       }
     },
-    [persistSession]
+    [finishLogin]
   );
+
+  const loginToTenant = useCallback(
+    async (tenantId: string) => {
+      const pending = pendingRef.current;
+      if (!pending) throw new Error('Prijava je istekla, pokušajte ponovo.');
+      setState((prev) => ({ ...prev, isLoading: true }));
+      try {
+        await finishLogin(pending.email, pending.password, tenantId);
+      } catch (error) {
+        setState((prev) => ({ ...prev, isLoading: false }));
+        throw error;
+      } finally {
+        pendingRef.current = null;
+      }
+    },
+    [finishLogin]
+  );
+
+  const cancelTenantPick = useCallback(() => {
+    pendingRef.current = null;
+  }, []);
 
   // Logout is a purely local session clear: there is no POST /auth/logout on
   // cloud-api and no server-side token revocation, so the access token remains
@@ -166,7 +207,9 @@ export function AuthProvider({ children }: AuthProviderProps) {
   }, [initializeAuth]);
 
   return (
-    <AuthContext.Provider value={{ ...state, login, logout, clearSessionExpired }}>
+    <AuthContext.Provider
+      value={{ ...state, login, loginToTenant, cancelTenantPick, logout, clearSessionExpired }}
+    >
       {children}
     </AuthContext.Provider>
   );

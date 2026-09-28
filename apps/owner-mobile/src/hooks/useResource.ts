@@ -28,6 +28,8 @@ export interface UseResourceResult<T> {
   /** Last attempt failed for transport reasons (see §39). */
   offline: boolean;
   lastUpdatedAt: number | null;
+  /** The tenant's plan does not include this module (ModuleGuard 403). */
+  notEntitled: boolean;
   reload: () => Promise<void>;
   refresh: () => Promise<void>;
 }
@@ -73,6 +75,7 @@ export function useResource<T>({
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [offline, setOffline] = useState(false);
+  const [notEntitled, setNotEntitled] = useState(false);
 
   // Keep the latest loader without making it an effect dependency: callers
   // build it inline, so it is a new function identity on every render.
@@ -106,7 +109,15 @@ export function useResource<T>({
         gate: gateRef.current!,
         load: () => loadRef.current(),
         errorMessage: errorRef.current,
-        sink: { setData, setLastUpdatedAt, setError, setOffline, setLoading, setRefreshing },
+        sink: {
+          setData,
+          setLastUpdatedAt,
+          setError,
+          setOffline,
+          setLoading,
+          setRefreshing,
+          setNotEntitled,
+        },
       });
     },
     [enabled, key]
@@ -153,17 +164,14 @@ export function useResource<T>({
 
     if (AppState.currentState === 'active') startTicking();
 
-    const subscription = AppState.addEventListener(
-      'change',
-      (nextState: AppStateStatus) => {
-        if (nextState === 'active') {
-          void run('background');
-          startTicking();
-        } else {
-          stopTicking();
-        }
+    const subscription = AppState.addEventListener('change', (nextState: AppStateStatus) => {
+      if (nextState === 'active') {
+        void run('background');
+        startTicking();
+      } else {
+        stopTicking();
       }
-    );
+    });
 
     return () => {
       stopTicking();
@@ -178,5 +186,15 @@ export function useResource<T>({
 
   const refresh = useCallback(() => run('refresh'), [run]);
 
-  return { data, loading, refreshing, error, offline, lastUpdatedAt, reload, refresh };
+  return {
+    data,
+    loading,
+    refreshing,
+    error,
+    offline,
+    lastUpdatedAt,
+    notEntitled,
+    reload,
+    refresh,
+  };
 }

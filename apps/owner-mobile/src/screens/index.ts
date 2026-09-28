@@ -1,5 +1,6 @@
 export { LoginScreen } from './LoginScreen';
 export { ForgotPasswordScreen } from './ForgotPasswordScreen';
+export { TenantPickerScreen } from './TenantPickerScreen';
 export { DashboardScreen } from './DashboardScreen';
 export { RestaurantsScreen } from './RestaurantsScreen';
 export { ReportsScreen } from './ReportsScreen';

@@ -11,7 +11,13 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '../stores/ThemeContext';
 import { DataFreshnessBar } from '../components/DataFreshnessBar';
-import { EmptyState, ErrorState, InlineErrorBanner, LoadingState } from '../components/ScreenState';
+import {
+  EmptyState,
+  ErrorState,
+  InlineErrorBanner,
+  LoadingState,
+  NotEntitledState,
+} from '../components/ScreenState';
 import { FilterChips, ChipOption } from '../components/FilterChips';
 import { useResource } from '../hooks/useResource';
 import { useLocations } from '../hooks/useLocations';
@@ -149,6 +155,10 @@ export function AlertsScreen() {
 
   if (feed.loading && !feed.data) {
     return <LoadingState message="Ucitavanje obavestenja..." />;
+  }
+
+  if (feed.notEntitled) {
+    return <NotEntitledState feature="Upozorenja" plan="Starter" />;
   }
 
   if (feed.error && !feed.data) {

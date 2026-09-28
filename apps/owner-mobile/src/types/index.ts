@@ -106,6 +106,7 @@ export type RootStackParamList = {
 export type AuthStackParamList = {
   Login: undefined;
   ForgotPassword: undefined;
+  TenantPicker: { tenants: Array<{ tenantId: string; tenantName: string }> };
 };
 
 /**

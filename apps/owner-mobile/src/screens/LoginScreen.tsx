@@ -15,7 +15,7 @@ import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useAuth } from '../stores/AuthContext';
 import { useTheme } from '../stores/ThemeContext';
 import { isValidEmail } from '../utils';
-import { TenantNotConfiguredError } from '../api/authApi';
+import { classifyApiError } from '../api/apiErrors';
 import { AuthStackParamList } from '../types';
 
 type Nav = NativeStackNavigationProp<AuthStackParamList, 'Login'>;
@@ -43,13 +43,12 @@ export function LoginScreen() {
     setError('');
 
     try {
-      await login(email.trim(), password);
+      const result = await login(email.trim(), password);
+      if (result && 'pickTenant' in result) {
+        navigation.navigate('TenantPicker', { tenants: result.pickTenant });
+      }
     } catch (err) {
-      // A misconfigured build (no tenant ID baked in) is an operator problem,
-      // not a wrong password — don't disguise it as bad credentials.
-      setError(
-        err instanceof TenantNotConfiguredError ? err.message : 'Pogresan email ili lozinka'
-      );
+      setError(loginErrorMessage(err));
     } finally {
       setIsLoading(false);
     }
@@ -161,6 +160,26 @@ export function LoginScreen() {
       </ScrollView>
     </KeyboardAvoidingView>
   );
+}
+
+/**
+ * Only a 401 means wrong credentials. Calling a dropped connection or the
+ * 5-per-minute throttle "wrong password" sends the owner off to reset a
+ * password that was correct all along.
+ */
+function loginErrorMessage(err: unknown): string {
+  switch (classifyApiError(err)) {
+    case 'unauthorized':
+      return 'Pogrešan email ili lozinka';
+    case 'offline':
+      return 'Nema internet konekcije';
+    case 'rate_limited':
+      return 'Previše pokušaja prijave. Sačekajte minut pa pokušajte ponovo.';
+    case 'server':
+      return 'Server trenutno nije dostupan. Pokušajte ponovo za nekoliko minuta.';
+    default:
+      return 'Prijava nije uspela. Pokušajte ponovo.';
+  }
 }
 
 const styles = StyleSheet.create({

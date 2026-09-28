@@ -5,15 +5,12 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
  *
  * Pins the client to the REAL cloud-api surface:
  *   apps/cloud-api/src/modules/inventory/inventory.controller.ts
- *     GET /inventory/reorder-report ?tenantId (REQUIRED) &warehouseId
- *     GET /inventory/warehouses     ?tenantId (REQUIRED)
+ *     GET /inventory/reorder-report ?warehouseId
+ *     GET /inventory/warehouses
  *
- * Unlike the analytics controller, these handlers read tenantId from the QUERY
- * STRING, not from request.tenantId — omitting it silently scopes the report
- * to `undefined`, so "did we send tenantId?" is asserted explicitly.
+ * Both handlers scope by request.tenantId (from the bearer token). The client
+ * has no build-time tenant any more, so no tenantId query param is sent.
  */
-
-const TENANT = '11111111-2222-3333-4444-555555555555';
 
 const get = vi.fn();
 
@@ -21,18 +18,9 @@ vi.mock('./client', () => ({
   apiClient: { get: (...args: unknown[]) => get(...args) },
 }));
 
-// NOTE: the literal is repeated rather than referencing TENANT — vi.mock
-// factories are hoisted above const declarations, so closing over one throws
-// "Cannot access before initialization".
-vi.mock('expo-constants', () => ({
-  default: {
-    expoConfig: { extra: { defaultTenantId: '11111111-2222-3333-4444-555555555555' } },
-  },
-}));
-
 import {
   inventoryApi,
-  withTenant,
+  reportParams,
   toNumber,
   stockUrgency,
   urgencyLabel,
@@ -63,39 +51,28 @@ beforeEach(() => {
 });
 
 describe('inventoryApi endpoints', () => {
-  it('calls GET /inventory/reorder-report with the tenant query param', async () => {
+  it('calls GET /inventory/reorder-report with no tenant query param', async () => {
     await inventoryApi.reorderReport();
-    expect(get).toHaveBeenCalledWith('/inventory/reorder-report', {
-      params: { tenantId: TENANT },
-    });
+    expect(get).toHaveBeenCalledWith('/inventory/reorder-report', { params: {} });
   });
 
   it('adds warehouseId only when one is selected', async () => {
     await inventoryApi.reorderReport({ warehouseId: 'wh-7' });
     expect(get).toHaveBeenCalledWith('/inventory/reorder-report', {
-      params: { tenantId: TENANT, warehouseId: 'wh-7' },
+      params: { warehouseId: 'wh-7' },
     });
   });
 
-  it('calls GET /inventory/warehouses with the tenant query param', async () => {
+  it('calls GET /inventory/warehouses with no query params', async () => {
     await inventoryApi.warehouses();
-    expect(get).toHaveBeenCalledWith('/inventory/warehouses', {
-      params: { tenantId: TENANT },
-    });
+    expect(get).toHaveBeenCalledWith('/inventory/warehouses');
   });
 });
 
-describe('withTenant', () => {
-  it('falls back to the build-time tenant', () => {
-    expect(withTenant()).toEqual({ tenantId: TENANT });
-  });
-
-  it('lets an explicit tenant override the default', () => {
-    expect(withTenant({ tenantId: 'other' })).toEqual({ tenantId: 'other' });
-  });
-
+describe('reportParams', () => {
   it('omits an empty warehouse filter', () => {
-    expect(withTenant({ warehouseId: '' })).toEqual({ tenantId: TENANT });
+    expect(reportParams({ warehouseId: '' })).toEqual({});
+    expect(reportParams()).toEqual({});
   });
 });
 

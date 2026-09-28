@@ -1,12 +1,12 @@
 import { apiClient } from './client';
 import { AuthTokens, User } from '../types';
-import { config } from '../utils/config';
 
 /**
  * Auth API for owner-mobile, written against the REAL cloud-api contract.
  *
  * Routes that actually exist (apps/cloud-api/src/modules/auth/auth.controller.ts):
  *   POST /auth/register  (placeholder, unimplemented server-side)
+ *   POST /auth/login/discover  (which tenants these credentials open)
  *   POST /auth/login
  *   GET  /auth/me
  *
@@ -26,11 +26,13 @@ import { config } from '../utils/config';
 export interface LoginInput {
   email: string;
   password: string;
-  /**
-   * Optional override. Defaults to the build-time tenant
-   * (config.tenant.defaultTenantId) — see src/utils/config.ts.
-   */
-  tenantId?: string;
+  /** From discoverTenants(); a build no longer carries a baked-in tenant. */
+  tenantId: string;
+}
+
+export interface DiscoveredTenant {
+  tenantId: string;
+  tenantName: string;
 }
 
 /** Exactly what POST /auth/login returns. No refreshToken. */
@@ -51,20 +53,21 @@ export interface LoginResponse {
   user: User;
 }
 
-export class TenantNotConfiguredError extends Error {
-  constructor() {
-    super('Aplikacija nije podešena: nedostaje tenant ID. Obratite se administratoru.');
-    this.name = 'TenantNotConfiguredError';
-  }
-}
-
 export const authApi = {
+  /** POST /auth/login/discover — which tenants this email+password opens. 401 on a wrong password. */
+  discoverTenants: async (input: {
+    email: string;
+    password: string;
+  }): Promise<DiscoveredTenant[]> => {
+    const res = await apiClient.post<{ tenants: DiscoveredTenant[] }>('/auth/login/discover', {
+      email: input.email,
+      password: input.password,
+    });
+    return res.tenants;
+  },
+
   login: async (input: LoginInput): Promise<LoginResponse> => {
-    const tenantId = input.tenantId ?? config.tenant.defaultTenantId;
-    if (!tenantId) {
-      // Fail fast rather than sending a body cloud-api's LoginDto would 400 on.
-      throw new TenantNotConfiguredError();
-    }
+    const { tenantId } = input;
 
     // LoginDto requires exactly { tenantId, email, password }.
     // `rememberMe` was never part of the contract and is not sent.

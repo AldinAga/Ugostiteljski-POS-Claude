@@ -1,5 +1,4 @@
 import { apiClient } from './client';
-import { config } from '../utils/config';
 
 /**
  * Inventory API, written against the REAL cloud-api contract:
@@ -7,16 +6,14 @@ import { config } from '../utils/config';
  *   apps/cloud-api/src/modules/inventory/inventory.service.ts
  *
  * Routes used here:
- *   GET /inventory/reorder-report  ?tenantId&warehouseId
- *   GET /inventory/warehouses      ?tenantId
+ *   GET /inventory/reorder-report  ?warehouseId
+ *   GET /inventory/warehouses
  *
  * Contract details that matter:
- *  - unlike the analytics/notifications controllers (which read tenant from
- *    `request.tenantId`), InventoryController takes `tenantId` as an EXPLICIT
- *    QUERY PARAM and forwards it to the service. The x-tenant-id header added
- *    in client.ts satisfies the global TenancyGuard but is NOT read by these
- *    handlers, so the query param must be sent too or the report comes back
- *    scoped to `undefined`.
+ *  - both handlers scope by `request.tenantId`, which TenancyGuard derives
+ *    from the verified bearer token. No tenant is sent from here: the client
+ *    has no baked-in tenant any more (it is chosen at login), and a
+ *    client-supplied tenant id would not be authorization anyway.
  *  - getReorderReport already filters server-side to `needsReorder` rows only
  *    (`reorderLevel > onHand AND reorderLevel > 0`), so everything returned is
  *    by definition below its minimum. The screen does not re-filter.
@@ -42,30 +39,17 @@ export interface Warehouse {
 }
 
 export const inventoryApi = {
-  reorderReport: (params?: { warehouseId?: string; tenantId?: string }) =>
+  reorderReport: (params?: { warehouseId?: string }) =>
     apiClient.get<ReorderReportRow[]>('/inventory/reorder-report', {
-      params: withTenant(params),
+      params: reportParams(params),
     }),
 
-  warehouses: (params?: { tenantId?: string }) =>
-    apiClient.get<Warehouse[]>('/inventory/warehouses', {
-      params: withTenant(params),
-    }),
+  warehouses: () => apiClient.get<Warehouse[]>('/inventory/warehouses'),
 };
 
-/**
- * Injects the build-time tenant and strips empty filters. Exported for tests
- * because "did we actually send tenantId?" is precisely the failure mode that
- * makes this endpoint silently return nothing.
- */
-export function withTenant(params?: {
-  warehouseId?: string;
-  tenantId?: string;
-}): Record<string, unknown> {
-  const tenantId = params?.tenantId || config.tenant.defaultTenantId;
-  const result: Record<string, unknown> = { tenantId };
-  if (params?.warehouseId) result.warehouseId = params.warehouseId;
-  return result;
+/** Strips an empty warehouse filter ("Svi magacini"). Exported for tests. */
+export function reportParams(params?: { warehouseId?: string }): Record<string, unknown> {
+  return params?.warehouseId ? { warehouseId: params.warehouseId } : {};
 }
 
 // ---------------------------------------------------------------------------
