@@ -8,6 +8,7 @@ import {
   NOTIFICATION_QUEUE_PROVIDER,
   createNotificationQueueProvider,
 } from './notification-dispatch.service';
+import { OwnerRecipientsService } from './owner-recipients.service';
 
 @Module({
   imports: [ConfigModule],
@@ -16,12 +17,13 @@ import {
     NotificationsService,
     NotificationRuleEngineService,
     NotificationDispatchService,
+    OwnerRecipientsService,
     {
       provide: NOTIFICATION_QUEUE_PROVIDER,
       inject: [ConfigService],
       useFactory: (configService: ConfigService) => createNotificationQueueProvider(configService),
     },
   ],
-  exports: [NotificationsService, NotificationRuleEngineService],
+  exports: [NotificationsService, NotificationRuleEngineService, OwnerRecipientsService],
 })
 export class NotificationsModule {}

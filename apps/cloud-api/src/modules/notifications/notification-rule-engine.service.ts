@@ -362,6 +362,28 @@ export const DEFAULT_RULE_CATALOG: RuleTemplate[] = [
     channels: ['in_app'],
     cooldownSeconds: 0,
   },
+  {
+    // Raised per request (dedupKey carries the request id), so no cooldown:
+    // two tables calling at once are two pushes, not one.
+    ruleKey: 'guest.request_created',
+    eventType: 'guest.request_created',
+    category: 'guest',
+    name: 'Zahtev gosta',
+    severity: 'info',
+    channels: ['in_app', 'push'],
+    cooldownSeconds: 0,
+  },
+  {
+    // The worker evaluates every 15 minutes during the location's 23:00 hour;
+    // the per-day dedupKey plus a 20h cooldown makes that one push per day.
+    ruleKey: 'sales.daily_summary',
+    eventType: 'sales.daily_summary',
+    category: 'sales',
+    name: 'Dnevni promet',
+    severity: 'info',
+    channels: ['in_app', 'push'],
+    cooldownSeconds: 72000,
+  },
 ];
 
 function getField(payload: Record<string, unknown>, field: string): unknown {

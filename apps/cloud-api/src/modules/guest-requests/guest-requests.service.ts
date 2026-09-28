@@ -3,7 +3,9 @@ import {
   ConflictException,
   Inject,
   Injectable,
+  Logger,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { and, asc, desc, eq, gte } from 'drizzle-orm';
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
@@ -11,6 +13,8 @@ import * as schema from '../../database/schema';
 import { DRIZZLE_DB } from '../../database/database.module';
 import { GuestRequestsEventsService } from './guest-requests-events.service';
 import type { GuestRequestType, GuestRequestView } from './guest-requests.types';
+import { NotificationsService } from '../notifications/notifications.service';
+import { OwnerRecipientsService } from '../notifications/owner-recipients.service';
 
 /** How far back a guest sees its own requests: one dining visit, not the whole day. */
 const GUEST_HISTORY_MS = 2 * 60 * 60 * 1000;
@@ -38,9 +42,15 @@ function toView(row: GuestRequestRow, tableLabel: string): GuestRequestView {
 
 @Injectable()
 export class GuestRequestsService {
+  private readonly logger = new Logger(GuestRequestsService.name);
+
   constructor(
     @Inject(DRIZZLE_DB) private readonly db: NodePgDatabase<typeof schema>,
-    private readonly events: GuestRequestsEventsService
+    private readonly events: GuestRequestsEventsService,
+    // Optional so the existing `new GuestRequestsService(db, events)` unit
+    // tests keep working; in the Nest container both are always present.
+    @Optional() private readonly notifications?: NotificationsService,
+    @Optional() private readonly ownerRecipients?: OwnerRecipientsService
   ) {}
 
   /**
@@ -71,6 +81,9 @@ export class GuestRequestsService {
       if (inserted) {
         const request = toView(inserted, table.label);
         this.events.emitCreated({ tenantId: input.tenantId, request });
+        // Fire-and-forget: the guest's tap must not wait on (or fail with) the
+        // owner push. notifyCreated swallows and logs its own errors.
+        void this.notifyCreated(input.tenantId, request);
         return { request, created: true };
       }
 
@@ -89,6 +102,31 @@ export class GuestRequestsService {
       if (existing) return { request: toView(existing, table.label), created: false };
     }
     throw new ConflictException('Zahtev trenutno nije moguće zabeležiti, pokušajte ponovo.');
+  }
+
+  /** Owner push for a newly created guest request. Never throws. */
+  async notifyCreated(tenantId: string, request: GuestRequestView): Promise<void> {
+    if (!this.notifications || !this.ownerRecipients) return;
+    try {
+      const recipientEmployeeIds = await this.ownerRecipients.resolve(tenantId);
+      // An empty list would make dispatch fall back to every employee.
+      if (recipientEmployeeIds.length === 0) return;
+      const what = request.type === 'request_bill' ? 'trazi racun' : 'poziva konobara';
+      await this.notifications.raiseEvent({
+        tenantId,
+        eventType: 'guest.request_created',
+        dedupKey: `guest.request_created:${request.id}`,
+        locationId: request.locationId,
+        title: `${request.tableLabel} ${what}`,
+        body: `Zahtev gosta: ${request.tableLabel}`,
+        payload: { guestRequestId: request.id, tableId: request.tableId, type: request.type },
+        recipientEmployeeIds,
+      });
+    } catch (err) {
+      this.logger.warn(
+        `Failed to raise guest.request_created for ${request.id}: ${err instanceof Error ? err.message : String(err)}`
+      );
+    }
   }
 
   async listForTable(tenantId: string, tableId: string): Promise<GuestRequestView[]> {
