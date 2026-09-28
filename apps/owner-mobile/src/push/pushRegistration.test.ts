@@ -1,0 +1,127 @@
+import { describe, expect, it, vi } from 'vitest';
+import { PushDeps, pushStatusLabel, registerPush, unregisterPush } from './pushRegistration';
+
+function deps(over: Partial<PushDeps> = {}): PushDeps & { store: Map<string, string> } {
+  const store = new Map<string, string>();
+  return {
+    store,
+    isDevice: true,
+    platform: 'android',
+    projectId: 'proj-1',
+    getPermission: vi.fn(async () => 'granted' as const),
+    requestPermission: vi.fn(async () => 'granted' as const),
+    getExpoToken: vi.fn(async () => 'ExponentPushToken[abc]'),
+    postToken: vi.fn(async () => ({ id: 'tok-1' })),
+    deleteToken: vi.fn(async () => undefined),
+    saveTokenId: vi.fn(async (id: string) => void store.set('id', id)),
+    readTokenId: vi.fn(async () => store.get('id') ?? null),
+    clearTokenId: vi.fn(async () => void store.delete('id')),
+    ...over,
+  };
+}
+
+const httpErr = (status: number, message: string) => ({
+  isAxiosError: true,
+  response: { status, data: { message } },
+});
+
+describe('registerPush', () => {
+  it('registers and stores the server token id', async () => {
+    const d = deps();
+    await expect(registerPush(d)).resolves.toEqual({ state: 'registered' });
+    expect(d.postToken).toHaveBeenCalledWith({ token: 'ExponentPushToken[abc]', platform: 'android' });
+    expect(d.store.get('id')).toBe('tok-1');
+  });
+
+  it('uses the permission result AFTER asking (the old hook used the pre-request status)', async () => {
+    const d = deps({ getPermission: vi.fn(async () => 'undetermined' as const) });
+    await expect(registerPush(d)).resolves.toEqual({ state: 'registered' });
+    expect(d.requestPermission).toHaveBeenCalled();
+  });
+
+  it('reports unavailable without a projectId and never asks Expo for a token', async () => {
+    const d = deps({ projectId: undefined });
+    await expect(registerPush(d)).resolves.toEqual({
+      state: 'unavailable',
+      reason: 'EAS projectId nije podešen',
+    });
+    expect(d.getExpoToken).not.toHaveBeenCalled();
+  });
+
+  it('reports unavailable on web/simulator', async () => {
+    await expect(registerPush(deps({ isDevice: false }))).resolves.toMatchObject({
+      state: 'unavailable',
+    });
+    await expect(registerPush(deps({ platform: 'web' }))).resolves.toMatchObject({
+      state: 'unavailable',
+    });
+  });
+
+  it('reports denied when the user refuses', async () => {
+    const d = deps({
+      getPermission: vi.fn(async () => 'undetermined' as const),
+      requestPermission: vi.fn(async () => 'denied' as const),
+    });
+    await expect(registerPush(d)).resolves.toEqual({ state: 'denied' });
+    expect(d.postToken).not.toHaveBeenCalled();
+  });
+
+  it('reports not_entitled on a plan 403 and stores nothing', async () => {
+    const d = deps({
+      postToken: vi.fn(async () => {
+        throw httpErr(403, "Module 'notifications' is not entitled for this tenant");
+      }),
+    });
+    await expect(registerPush(d)).resolves.toEqual({ state: 'not_entitled' });
+    expect(d.store.size).toBe(0);
+  });
+
+  it('reports a permission 403 as an error with a readable reason, not as a plan limit', async () => {
+    const d = deps({
+      postToken: vi.fn(async () => {
+        throw httpErr(403, 'Missing permission: notifications.manage_preferences');
+      }),
+    });
+    await expect(registerPush(d)).resolves.toEqual({
+      state: 'error',
+      reason: 'nalog nema dozvolu za obaveštenja',
+    });
+  });
+});
+
+describe('unregisterPush', () => {
+  it('deletes the server token and forgets the id', async () => {
+    const d = deps();
+    d.store.set('id', 'tok-1');
+    await unregisterPush(d);
+    expect(d.deleteToken).toHaveBeenCalledWith('tok-1');
+    expect(d.store.size).toBe(0);
+  });
+
+  it('still forgets the id when the server delete fails (logout must not be blocked)', async () => {
+    const d = deps({
+      deleteToken: vi.fn(async () => {
+        throw new Error('offline');
+      }),
+    });
+    d.store.set('id', 'tok-1');
+    await expect(unregisterPush(d)).resolves.toBeUndefined();
+    expect(d.store.size).toBe(0);
+  });
+
+  it('does nothing when no token was registered', async () => {
+    const d = deps();
+    await unregisterPush(d);
+    expect(d.deleteToken).not.toHaveBeenCalled();
+  });
+});
+
+describe('pushStatusLabel', () => {
+  it('gives an honest Serbian label for every state', () => {
+    expect(pushStatusLabel({ state: 'registered' })).toBe('Uključena');
+    expect(pushStatusLabel({ state: 'denied' })).toMatch(/podešavanjima telefona/);
+    expect(pushStatusLabel({ state: 'not_entitled' })).toMatch(/paketu/);
+    expect(pushStatusLabel({ state: 'unavailable', reason: 'X' })).toBe('Nije dostupno: X');
+    expect(pushStatusLabel({ state: 'error', reason: 'Y' })).toBe('Greška: Y');
+  });
+});

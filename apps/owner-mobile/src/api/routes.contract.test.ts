@@ -48,7 +48,7 @@ describe('cloud-api route contract', () => {
   });
 
   it('registers push tokens against the real notifications route', () => {
-    const hook = files.find((f) => f.path.endsWith('usePushNotifications.ts'));
+    const hook = files.find((f) => f.path.endsWith('expoPushDeps.ts'));
     expect(hook).toBeDefined();
     expect(hook!.code).toContain("'/notifications/push-tokens'");
   });

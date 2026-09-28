@@ -1,12 +1,19 @@
 export const APP_NAME = 'Ugostiteljski POS';
 export const APP_VERSION = '0.1.0';
 
+/**
+ * Every key here goes through expo-secure-store on iOS/Android, which throws
+ * for anything outside [A-Za-z0-9._-]. The old '@pos/...' keys made every
+ * native session write throw (login could never persist on a phone); only web,
+ * which falls back to localStorage, accepted them.
+ */
 export const STORAGE_KEYS = {
-  AUTH_TOKENS: '@pos/auth_tokens',
-  USER_DATA: '@pos/user_data',
-  THEME: '@pos/theme',
-  LANGUAGE: '@pos/language',
-  PUSH_TOKEN: '@pos/push_token',
+  AUTH_TOKENS: 'pos.auth_tokens',
+  USER_DATA: 'pos.user_data',
+  THEME: 'pos.theme',
+  LANGUAGE: 'pos.language',
+  /** Server-side id of this device's push token row, needed to DELETE it on logout. */
+  PUSH_TOKEN_ID: 'pos.push_token_id',
 } as const;
 
 export const API_CONFIG = {

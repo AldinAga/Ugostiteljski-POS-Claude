@@ -6,7 +6,9 @@ import * as SplashScreen from 'expo-splash-screen';
 import { NavigationContainer } from '@react-navigation/native';
 
 import { RootNavigator } from './navigation/RootNavigator';
+import * as Notifications from 'expo-notifications';
 import { AuthProvider } from './stores/AuthContext';
+import { PushStatusProvider } from './stores/PushStatusContext';
 import { ThemeProvider, useTheme } from './stores/ThemeContext';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { DeepLinkHandler } from './components/DeepLinkHandler';
@@ -16,6 +18,16 @@ import { hydratePreferences } from './utils/preferences';
 
 // Prevent splash screen from auto-hiding
 SplashScreen.preventAutoHideAsync();
+
+// Show alerts that arrive while the app is open, too. Module scope: set once,
+// before any notification can be delivered.
+Notifications.setNotificationHandler({
+  handleNotification: async () => ({
+    shouldShowAlert: true,
+    shouldPlaySound: true,
+    shouldSetBadge: true,
+  }),
+});
 
 function AppContent() {
   const { isDark } = useTheme();
@@ -87,11 +99,13 @@ export default function App() {
     <GestureHandlerRootView style={styles.container}>
       <SafeAreaProvider>
         <ThemeProvider>
-          <AuthProvider>
-            <ErrorBoundary>
-              <AppContent />
-            </ErrorBoundary>
-          </AuthProvider>
+          <PushStatusProvider>
+            <AuthProvider>
+              <ErrorBoundary>
+                <AppContent />
+              </ErrorBoundary>
+            </AuthProvider>
+          </PushStatusProvider>
         </ThemeProvider>
       </SafeAreaProvider>
     </GestureHandlerRootView>

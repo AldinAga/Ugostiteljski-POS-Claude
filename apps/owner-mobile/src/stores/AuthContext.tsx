@@ -5,6 +5,9 @@ import { STORAGE_KEYS } from '../constants';
 import { authApi, type DiscoveredTenant } from '../api/authApi';
 import { apiClient } from '../api/client';
 import { clearSessionData } from '../utils/sessionReset';
+import { registerPush, unregisterPush } from '../push/pushRegistration';
+import { expoPushDeps } from '../push/expoPushDeps';
+import { usePushStatus } from './PushStatusContext';
 
 /**
  * Session lifecycle notes (see src/api/authApi.ts for the full contract map):
@@ -12,7 +15,8 @@ import { clearSessionData } from '../utils/sessionReset';
  * - cloud-api issues ONE short-lived access token from POST /auth/login and
  *   has no refresh endpoint, so there is no `refreshTokens()` here. An expired
  *   or rejected token clears the session and the user re-logs in.
- * - Logout is local-only; the server has no token-revocation route.
+ * - Logout cannot revoke the bearer token; it removes this device's push
+ *   token server-side (best effort) and then clears the session locally.
  */
 interface AuthContextType extends AuthState {
   /** Resolves `{ pickTenant }` when the email opens several tenants; otherwise signs in. */
@@ -41,6 +45,20 @@ export function AuthProvider({ children }: AuthProviderProps) {
   const [state, setState] = useState<AuthState>(initialState);
   const { getItem, setItem, removeItem } = useSecureStorage();
   const tokensRef = useRef<AuthTokens | null>(null);
+  const { setStatus: setPushStatus } = usePushStatus();
+
+  // Fire-and-forget: a push problem must never block or fail sign-in. The
+  // outcome (including "not in your plan") is shown in Settings instead.
+  const startPushRegistration = useCallback(() => {
+    registerPush(expoPushDeps())
+      .then(setPushStatus)
+      .catch((err: unknown) =>
+        setPushStatus({
+          state: 'error',
+          reason: err instanceof Error ? err.message : 'registracija nije uspela',
+        })
+      );
+  }, [setPushStatus]);
 
   const persistSession = useCallback(
     async (tokens: AuthTokens, user: User) => {
@@ -54,8 +72,9 @@ export function AuthProvider({ children }: AuthProviderProps) {
         isLoading: false,
         sessionExpired: false,
       });
+      startPushRegistration();
     },
-    [setItem]
+    [setItem, startPushRegistration]
   );
 
   /**
@@ -143,13 +162,21 @@ export function AuthProvider({ children }: AuthProviderProps) {
     pendingRef.current = null;
   }, []);
 
-  // Logout is a purely local session clear: there is no POST /auth/logout on
-  // cloud-api and no server-side token revocation, so the access token remains
-  // valid on the server until it expires by itself.
+  // The bearer token cannot be revoked (cloud-api's /auth/logout is the web
+  // cookie-session logout), so it stays valid until it expires. The push token
+  // CAN be removed, and must be, while the bearer token still authenticates the
+  // DELETE — otherwise this phone keeps receiving the previous owner's alerts.
   const logout = useCallback(async () => {
+    try {
+      await unregisterPush(expoPushDeps());
+    } catch (error) {
+      // Keychain errors included: nothing here may keep someone signed in.
+      console.warn('Push unregister failed during logout:', error);
+    }
+    setPushStatus(null);
     await authApi.logout(); // no-op network-wise, kept as the single entry point
     await clearSession();
-  }, [clearSession]);
+  }, [clearSession, setPushStatus]);
 
   const clearSessionExpired = useCallback(() => {
     setState((prev) => ({ ...prev, sessionExpired: false }));
@@ -173,6 +200,9 @@ export function AuthProvider({ children }: AuthProviderProps) {
             isLoading: false,
             sessionExpired: false,
           });
+          // Idempotent server-side (upsert per tenant+token); also picks up a
+          // permission the owner granted in phone settings since last launch.
+          startPushRegistration();
         } else {
           // Expired stored token. No silent refresh is possible (no refresh
           // token, no /auth/refresh route) — surface it as a re-login prompt.
@@ -190,7 +220,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
       console.error('Error initializing auth:', error);
       setState((prev) => ({ ...prev, isLoading: false }));
     }
-  }, [getItem, clearSession]);
+  }, [getItem, clearSession, startPushRegistration]);
 
   // Wire API client auth helpers once
   React.useEffect(() => {
