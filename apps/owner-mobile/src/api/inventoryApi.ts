@@ -36,6 +36,28 @@ export interface Warehouse {
   id: string;
   name: string;
   isActive?: boolean;
+  /** warehouses.location_id; null for a warehouse not tied to one site. */
+  locationId?: string | null;
+}
+
+/** Warehouses belonging to the location scope ('all' = every warehouse). */
+export function warehousesInScope(warehouses: Warehouse[], scope: 'all' | string): Warehouse[] {
+  return scope === 'all' ? warehouses : warehouses.filter((w) => w.locationId === scope);
+}
+
+/**
+ * Narrows reorder rows to the scope's warehouses. The reorder report itself
+ * is tenant-wide (no location parameter), so without this a single-location
+ * scope would still list every site's shortages.
+ */
+export function reorderRowsInScope<R extends { warehouseId: string | null }>(
+  rows: R[],
+  warehouses: Warehouse[],
+  scope: 'all' | string
+): R[] {
+  if (scope === 'all') return rows;
+  const ids = new Set(warehousesInScope(warehouses, scope).map((w) => w.id));
+  return rows.filter((r) => r.warehouseId !== null && ids.has(r.warehouseId));
 }
 
 export const inventoryApi = {

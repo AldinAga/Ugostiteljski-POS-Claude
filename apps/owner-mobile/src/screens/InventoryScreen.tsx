@@ -16,7 +16,11 @@ import {
   sortReorderRows,
   summarizeReorder,
   urgencyLabel,
+  reorderRowsInScope,
+  warehousesInScope,
 } from '../api/inventoryApi';
+import { useLocationScope } from '../stores/LocationScopeContext';
+import { LocationSwitcher } from '../components/LocationSwitcher';
 import { formatQuantity } from '../utils';
 
 /**
@@ -36,7 +40,11 @@ import { formatQuantity } from '../utils';
 export function InventoryScreen() {
   const { theme } = useTheme();
   // Persisted across restarts (see usePersistedState).
-  const [warehouseId, setWarehouseId] = usePersistedState<string>('inventory.warehouse', 'all');
+  const [storedWarehouseId, setWarehouseId] = usePersistedState<string>(
+    'inventory.warehouse',
+    'all'
+  );
+  const { scope } = useLocationScope();
 
   const loadWarehouses = useCallback(() => inventoryApi.warehouses(), []);
   const warehouses = useResource<Warehouse[]>({
@@ -44,6 +52,16 @@ export function InventoryScreen() {
     load: loadWarehouses,
     errorMessage: 'Nije moguce ucitati magacine.',
   });
+
+  const scopedWarehouses = useMemo(
+    () => warehousesInScope(warehouses.data ?? [], scope),
+    [warehouses.data, scope]
+  );
+  // A warehouse picked under another location is not selectable in this one.
+  const warehouseId =
+    storedWarehouseId === 'all' || scopedWarehouses.some((w) => w.id === storedWarehouseId)
+      ? storedWarehouseId
+      : 'all';
 
   const loadReport = useCallback(
     () => inventoryApi.reorderReport(warehouseId === 'all' ? undefined : { warehouseId }),
@@ -57,20 +75,23 @@ export function InventoryScreen() {
   });
 
   const rows = useMemo(
-    () => sortReorderRows(normalizeReorderRows(report.data ?? [])),
-    [report.data]
+    () =>
+      sortReorderRows(
+        normalizeReorderRows(reorderRowsInScope(report.data ?? [], warehouses.data ?? [], scope))
+      ),
+    [report.data, warehouses.data, scope]
   );
   const summary = useMemo(() => summarizeReorder(rows), [rows]);
 
   const warehouseOptions = useMemo<Array<ChipOption<string>>>(
     () => [
       { value: 'all', label: 'Svi magacini' },
-      ...(warehouses.data ?? []).map((warehouse) => ({
+      ...scopedWarehouses.map((warehouse) => ({
         value: warehouse.id,
         label: warehouse.name,
       })),
     ],
-    [warehouses.data]
+    [scopedWarehouses]
   );
 
   const urgencyColor = (urgency: StockUrgency) => {
@@ -99,16 +120,17 @@ export function InventoryScreen() {
 
   return (
     <View style={[styles.container, { backgroundColor: theme.colors.background }]}>
-      {warehouseOptions.length > 1 ? (
-        <View style={styles.filters}>
+      <View style={styles.filters}>
+        <LocationSwitcher />
+        {warehouseOptions.length > 1 ? (
           <FilterChips
             groupLabel="Magacin"
             options={warehouseOptions}
             selected={warehouseId}
             onSelect={setWarehouseId}
           />
-        </View>
-      ) : null}
+        ) : null}
+      </View>
 
       <DataFreshnessBar lastUpdatedAt={report.lastUpdatedAt} offline={report.offline} />
 

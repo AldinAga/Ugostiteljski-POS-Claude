@@ -1,26 +1,30 @@
 import { useCallback } from 'react';
-import { restaurantsApi } from '../api/restaurantsApi';
-import { RestaurantListItem } from '../types';
+import { apiClient } from '../api/client';
 import { useResource } from './useResource';
 
+export interface LocationOption {
+  id: string;
+  name: string;
+}
+
 /**
- * Location list for the analytics/alert filters.
+ * GET /locations (venue.view, core tenancy module) rather than /restaurants
+ * (analytics module): the location list must exist on every plan, because the
+ * cash screen works on Free. LocationController returns
+ * LocationService.findByTenant's plain array.
  *
- * owner-mobile's "restaurant" IS a cloud-api location — OwnerService.
- * listRestaurants is a thin wrapper over LocationService.findByTenant, and the
- * `id` it returns is the `locations.id` that `/analytics/*` requires as its
- * mandatory `locationId` UUID. So there is no separate locations endpoint to
- * call and no id translation to do.
+ * The id is the `locations.id` that /analytics/* and /payments/cash-sessions
+ * take as `locationId`, so no translation is needed.
  */
 export function useLocations() {
-  const load = useCallback(async (): Promise<RestaurantListItem[]> => {
-    const result = await restaurantsApi.list({ pageSize: 100 });
-    return result.items;
+  const load = useCallback(async (): Promise<LocationOption[]> => {
+    const rows = await apiClient.get<LocationOption[]>('/locations');
+    return rows.map((l) => ({ id: l.id, name: l.name }));
   }, []);
 
-  return useResource<RestaurantListItem[]>({
+  return useResource<LocationOption[]>({
     key: 'locations',
     load,
-    errorMessage: 'Nije moguce ucitati listu lokacija.',
+    errorMessage: 'Nije moguće učitati listu lokacija.',
   });
 }

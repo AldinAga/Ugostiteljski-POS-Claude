@@ -3,7 +3,10 @@ import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { MainTabNavigator } from './MainTabNavigator';
 import { InventoryScreen } from '../screens/InventoryScreen';
 import { ProfileScreen } from '../screens/ProfileScreen';
+import { CashSessionsScreen } from '../screens/CashSessionsScreen';
+import { CashSessionDetailScreen } from '../screens/CashSessionDetailScreen';
 import { useTheme } from '../stores/ThemeContext';
+import { LocationScopeProvider } from '../stores/LocationScopeContext';
 import { MainStackParamList } from '../types';
 
 const Stack = createNativeStackNavigator<MainStackParamList>();
@@ -20,24 +23,36 @@ export function MainNavigator() {
   const { theme } = useTheme();
 
   return (
-    <Stack.Navigator
-      screenOptions={{
-        headerStyle: { backgroundColor: theme.colors.surface },
-        headerTintColor: theme.colors.text,
-        headerTitleStyle: { color: theme.colors.text },
-      }}
-    >
-      <Stack.Screen name="Tabs" component={MainTabNavigator} options={{ headerShown: false }} />
-      <Stack.Screen
-        name="Inventory"
-        component={InventoryScreen}
-        options={{ title: 'Zalihe', headerBackTitle: 'Nazad' }}
-      />
-      <Stack.Screen
-        name="Profile"
-        component={ProfileScreen}
-        options={{ title: 'Profil', headerBackTitle: 'Nazad' }}
-      />
-    </Stack.Navigator>
+    <LocationScopeProvider>
+      <Stack.Navigator
+        screenOptions={{
+          headerStyle: { backgroundColor: theme.colors.surface },
+          headerTintColor: theme.colors.text,
+          headerTitleStyle: { color: theme.colors.text },
+        }}
+      >
+        <Stack.Screen name="Tabs" component={MainTabNavigator} options={{ headerShown: false }} />
+        <Stack.Screen
+          name="Inventory"
+          component={InventoryScreen}
+          options={{ title: 'Zalihe', headerBackTitle: 'Nazad' }}
+        />
+        <Stack.Screen
+          name="Profile"
+          component={ProfileScreen}
+          options={{ title: 'Profil', headerBackTitle: 'Nazad' }}
+        />
+        <Stack.Screen
+          name="CashSessions"
+          component={CashSessionsScreen}
+          options={{ title: 'Smene i kasa', headerBackTitle: 'Nazad' }}
+        />
+        <Stack.Screen
+          name="CashSessionDetail"
+          component={CashSessionDetailScreen}
+          options={{ title: 'Kasa', headerBackTitle: 'Nazad' }}
+        />
+      </Stack.Navigator>
+    </LocationScopeProvider>
   );
 }

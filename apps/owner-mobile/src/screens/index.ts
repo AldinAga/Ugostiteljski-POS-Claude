@@ -8,3 +8,5 @@ export { AlertsScreen } from './AlertsScreen';
 export { InventoryScreen } from './InventoryScreen';
 export { SettingsScreen } from './SettingsScreen';
 export { ProfileScreen } from './ProfileScreen';
+export { CashSessionsScreen } from './CashSessionsScreen';
+export { CashSessionDetailScreen } from './CashSessionDetailScreen';

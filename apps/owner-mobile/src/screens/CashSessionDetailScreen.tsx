@@ -1,0 +1,128 @@
+import React, { useCallback } from 'react';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import type { NativeStackScreenProps } from '@react-navigation/native-stack';
+import { Ionicons } from '@expo/vector-icons';
+import { useTheme } from '../stores/ThemeContext';
+import { useResource } from '../hooks/useResource';
+import { cashApi, CashMovement, varianceLabel, varianceTone } from '../api/cashApi';
+import { formatMinor } from '../utils';
+import { MainStackParamList } from '../types';
+import { toneColor } from './CashSessionsScreen';
+
+type Props = NativeStackScreenProps<MainStackParamList, 'CashSessionDetail'>;
+
+// cash_movement_type enum values, in the owner's words.
+const MOVEMENT_LABELS: Record<string, string> = {
+  open_float: 'Početni depozit',
+  sale: 'Prodaja',
+  refund: 'Povraćaj',
+  pay_in: 'Uplata',
+  pay_out: 'Isplata',
+  tip: 'Bakšiš',
+  close_count: 'Prebrojavanje',
+  adjustment: 'Korekcija',
+};
+
+const fmt = (iso: string | null) => (iso ? new Date(iso).toLocaleString('sr-RS') : '–');
+
+function Line({ k, v, color }: { k: string; v: string; color?: string }) {
+  const { theme } = useTheme();
+  return (
+    <View style={styles.line} accessible accessibilityLabel={`${k}: ${v}`}>
+      <Text style={{ color: theme.colors.textSecondary, flexShrink: 1 }}>{k}</Text>
+      <Text style={{ color: color ?? theme.colors.text, fontWeight: '600' }}>{v}</Text>
+    </View>
+  );
+}
+
+export function CashSessionDetailScreen({ route }: Props) {
+  const { theme } = useTheme();
+  const { row, locationName } = route.params;
+  const load = useCallback(() => cashApi.movements(row.id), [row.id]);
+  const movements = useResource<CashMovement[]>({
+    key: `cash:movements:${row.id}`,
+    load,
+    errorMessage: 'Kretanja nisu učitana.',
+  });
+  const tone = varianceTone(row.varianceMinor);
+  const color = toneColor(tone, theme);
+
+  return (
+    <ScrollView
+      style={{ backgroundColor: theme.colors.background }}
+      contentContainerStyle={styles.content}
+    >
+      <Text accessibilityRole="header" style={[styles.title, { color: theme.colors.text }]}>
+        {locationName}
+      </Text>
+      <Line k="Status" v={row.open ? 'Otvorena' : 'Zatvorena'} />
+      <Line k="Otvorena" v={fmt(row.openedAt)} />
+      {!row.open ? <Line k="Zatvorena" v={fmt(row.closedAt)} /> : null}
+      {row.openedBy ? <Line k="Otvorio" v={row.openedBy} /> : null}
+      {row.closedBy ? <Line k="Prebrojao" v={row.closedBy} /> : null}
+      {!row.open ? (
+        <View
+          style={[
+            styles.summary,
+            {
+              backgroundColor: theme.colors.surface,
+              borderColor: tone === 'short' ? theme.colors.error : theme.colors.border,
+            },
+          ]}
+        >
+          <Line k="Očekivano" v={formatMinor(row.expectedCashMinor)} />
+          <Line k="Prebrojano" v={formatMinor(row.closingCountMinor)} />
+          <View style={styles.varianceRow}>
+            {tone === 'short' ? <Ionicons name="alert-circle" size={18} color={color} /> : null}
+            <View style={{ flex: 1 }}>
+              <Line
+                k={varianceLabel(tone)}
+                v={tone === 'unknown' ? '–' : formatMinor(row.varianceMinor)}
+                color={color}
+              />
+            </View>
+          </View>
+        </View>
+      ) : null}
+      {row.reconciliationStaleAt ? (
+        <Text style={{ color: theme.colors.warning }}>
+          Usaglašavanje je zastarelo (posle zatvaranja su stigle nove uplate).
+        </Text>
+      ) : null}
+      <Text accessibilityRole="header" style={[styles.section, { color: theme.colors.text }]}>
+        Kretanja
+      </Text>
+      {movements.loading && !movements.data ? (
+        <Text style={{ color: theme.colors.textSecondary }}>Učitavanje...</Text>
+      ) : null}
+      {movements.error ? (
+        <Text style={{ color: theme.colors.error }}>{movements.error}</Text>
+      ) : null}
+      {movements.data && movements.data.length === 0 ? (
+        <Text style={{ color: theme.colors.textSecondary }}>Nema kretanja.</Text>
+      ) : null}
+      {(movements.data ?? []).map((m) => (
+        <Line
+          key={m.id}
+          k={`${MOVEMENT_LABELS[m.type] ?? m.type} · ${new Date(m.createdAt).toLocaleTimeString('sr-RS')}${m.note ? ` · ${m.note}` : ''}`}
+          v={formatMinor(m.amountMinor)}
+        />
+      ))}
+    </ScrollView>
+  );
+}
+
+const styles = StyleSheet.create({
+  content: { padding: 16, gap: 10, paddingBottom: 48 },
+  title: { fontSize: 22, fontWeight: '700', marginBottom: 6 },
+  line: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    minHeight: 32,
+    alignItems: 'center',
+    gap: 12,
+  },
+  summary: { borderWidth: 1, borderRadius: 14, padding: 12, gap: 4, marginTop: 6 },
+  varianceRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  section: { fontSize: 16, fontWeight: '700', marginTop: 16 },
+});

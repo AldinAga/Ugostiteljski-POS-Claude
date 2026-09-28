@@ -19,8 +19,16 @@ import { StatCard } from '../components/StatCard';
 import { DataFreshnessBar } from '../components/DataFreshnessBar';
 import { LoadingState, ErrorState, NotEntitledState } from '../components/ScreenState';
 import { useResource } from '../hooks/useResource';
-import { dashboardApi, ActivityItem, OwnerDashboardResponse } from '../api/dashboardApi';
+import {
+  dashboardApi,
+  ActivityItem,
+  OwnerDashboardResponse,
+  OwnerLiveResponse,
+} from '../api/dashboardApi';
 import { formatCurrency, formatDate } from '../utils';
+import { scopedStatCards } from '../utils/dashboardStats';
+import { useLocationScope } from '../stores/LocationScopeContext';
+import { LocationSwitcher } from '../components/LocationSwitcher';
 import { MainStackParamList, MainTabParamList } from '../types';
 
 /**
@@ -59,6 +67,18 @@ export function DashboardScreen() {
     refreshIntervalMs: AUTO_REFRESH_INTERVAL_MS,
   });
 
+  const { scope } = useLocationScope();
+  const loadLive = useCallback(
+    () => dashboardApi.getLive(scope === 'all' ? undefined : scope),
+    [scope]
+  );
+  const live = useResource<OwnerLiveResponse>({
+    key: `owner:live:${scope}`,
+    load: loadLive,
+    errorMessage: 'Uživo podaci nisu učitani.',
+    refreshIntervalMs: AUTO_REFRESH_INTERVAL_MS,
+  });
+
   const stats = dashboard.data?.stats ?? null;
   const activity: ActivityItem[] = dashboard.data?.recentActivity ?? [];
 
@@ -83,6 +103,13 @@ export function DashboardScreen() {
     color: string;
     onPress: () => void;
   }> = [
+    {
+      label: 'Smene i kasa',
+      hint: 'Otvara otvorene i zatvorene kase',
+      icon: 'cash-outline',
+      color: theme.colors.primary,
+      onPress: () => navigation.navigate('CashSessions'),
+    },
     {
       label: 'Izvestaji',
       hint: 'Otvara izvestaje o prodaji',
@@ -113,34 +140,8 @@ export function DashboardScreen() {
     },
   ];
 
-  const statCards = stats
-    ? [
-        {
-          label: 'Ukupni prihod',
-          value: formatCurrency(stats.totalRevenue),
-          change: stats.revenueChange,
-          positive: !stats.revenueChange.startsWith('-'),
-        },
-        {
-          label: 'Porudzbine danas',
-          value: String(stats.ordersToday),
-          change: stats.ordersChange,
-          positive: !stats.ordersChange.startsWith('-'),
-        },
-        {
-          label: 'Aktivni stolovi',
-          value: `${stats.activeTables.active}/${stats.activeTables.total}`,
-          change: '',
-          positive: true,
-        },
-        {
-          label: 'Prosecna ocena',
-          value: stats.averageRating.toFixed(1),
-          change: stats.ratingChange,
-          positive: !stats.ratingChange.startsWith('-'),
-        },
-      ]
-    : [];
+  const statCards = scopedStatCards(stats, dashboard.data?.byLocation, scope, formatCurrency);
+  const liveValue = (n: number | undefined) => (n === undefined ? '–' : String(n));
 
   if (dashboard.loading && !dashboard.data) {
     return <LoadingState message="Ucitavanje..." />;
@@ -188,6 +189,8 @@ export function DashboardScreen() {
           </TouchableOpacity>
         </View>
 
+        <LocationSwitcher />
+
         <DataFreshnessBar lastUpdatedAt={dashboard.lastUpdatedAt} offline={dashboard.offline} />
 
         <View style={styles.section}>
@@ -195,9 +198,9 @@ export function DashboardScreen() {
             Pregled poslovanja
           </Text>
           <View style={styles.statsGrid}>
-            {statCards.map((stat, index) => (
+            {statCards.map((stat) => (
               <StatCard
-                key={index}
+                key={stat.label}
                 label={stat.label}
                 value={stat.value}
                 change={stat.change}
@@ -205,6 +208,37 @@ export function DashboardScreen() {
               />
             ))}
           </View>
+        </View>
+
+        <View style={styles.section}>
+          <Text
+            accessibilityRole="header"
+            style={[styles.sectionTitle, { color: theme.colors.text }]}
+          >
+            Uživo
+          </Text>
+          {live.notEntitled ? (
+            <Text style={{ color: theme.colors.textSecondary }}>
+              Uživo prikaz nije u vašem paketu.
+            </Text>
+          ) : live.error && !live.data ? (
+            <Text style={{ color: theme.colors.error }}>{live.error}</Text>
+          ) : (
+            <View style={styles.statsGrid}>
+              <StatCard
+                label="Zauzeti stolovi"
+                value={liveValue(live.data?.totals.openTables)}
+                change=""
+                positive
+              />
+              <StatCard
+                label="Zahtevi gostiju"
+                value={liveValue(live.data?.totals.openGuestRequests)}
+                change=""
+                positive
+              />
+            </View>
+          )}
         </View>
 
         <View style={styles.section}>

@@ -128,6 +128,8 @@ export type MainStackParamList = {
   Tabs: undefined;
   Inventory: undefined;
   Profile: undefined;
+  CashSessions: undefined;
+  CashSessionDetail: { row: import('../api/cashApi').CashSessionRow; locationName: string };
 };
 
 export interface Theme {

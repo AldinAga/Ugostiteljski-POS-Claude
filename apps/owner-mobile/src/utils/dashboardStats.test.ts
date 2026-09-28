@@ -1,0 +1,42 @@
+import { describe, expect, it } from 'vitest';
+import { scopedStatCards } from './dashboardStats';
+import type { DashboardStats } from '../types';
+
+const stats: DashboardStats = {
+  totalRevenue: 1000,
+  ordersToday: 10,
+  activeTables: { active: 1, total: 5 },
+  averageRating: 4.5,
+  revenueChange: '+5%',
+  ordersChange: '-2%',
+  ratingChange: '+0.1',
+};
+const byLocation = [
+  {
+    locationId: 'a',
+    locationName: 'A',
+    revenue: 300,
+    orderCount: 3,
+    averageTicket: 100,
+    revenueChangePct: '-10%',
+  },
+];
+const money = (n: number) => `${n} RSD`;
+
+describe('scopedStatCards', () => {
+  it('uses tenant totals for all locations, without the table tile', () => {
+    const cards = scopedStatCards(stats, byLocation, 'all', money);
+    expect(cards.map((c) => c.value)).toEqual(['1000 RSD', '10', '4.5']);
+    expect(cards.some((c) => c.label === 'Aktivni stolovi')).toBe(false);
+  });
+
+  it('uses that location’s own numbers for one location and drops the tenant-wide rating', () => {
+    const cards = scopedStatCards(stats, byLocation, 'a', money);
+    expect(cards.map((c) => c.value)).toEqual(['300 RSD', '3']);
+    expect(cards[0]).toMatchObject({ change: '-10%', positive: false });
+  });
+
+  it('shows nothing rather than tenant totals when the location has no metrics row', () => {
+    expect(scopedStatCards(stats, byLocation, 'zzz', money)).toEqual([]);
+  });
+});

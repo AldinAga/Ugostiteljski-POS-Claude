@@ -6,7 +6,8 @@ import { EmptyState, ErrorState, LoadingState, NotEntitledState } from '../compo
 import { FilterChips, ChipOption } from '../components/FilterChips';
 import { StatCard } from '../components/StatCard';
 import { useResource } from '../hooks/useResource';
-import { useLocations } from '../hooks/useLocations';
+import { useLocationScope } from '../stores/LocationScopeContext';
+import { LocationSwitcher } from '../components/LocationSwitcher';
 import { usePersistedState } from '../hooks/usePersistedState';
 import {
   analyticsApi,
@@ -62,14 +63,13 @@ export function ReportsScreen() {
     '7d',
     RANGE_PRESETS.map((p) => p.key)
   );
-  const [locationId, setLocationId] = usePersistedState<string>('reports.location', '');
+  const { scope, locations, locationsLoading, locationsError, reloadLocations } =
+    useLocationScope();
 
-  const locations = useLocations();
-
-  // The analytics endpoints require a locationId, so default to the first
-  // location once the list resolves rather than sitting on an empty screen —
-  // the same fallback admin-web's Reports page makes.
-  const effectiveLocationId = locationId || locations.data?.[0]?.id || '';
+  // The analytics endpoints require a locationId, so "Sve lokacije" falls back
+  // to the first location (captioned below) rather than an empty screen — the
+  // same fallback admin-web's Reports page makes.
+  const effectiveLocationId = scope === 'all' ? (locations[0]?.id ?? '') : scope;
   const hasLocation = Boolean(effectiveLocationId);
 
   const range = useMemo(() => {
@@ -97,15 +97,6 @@ export function ReportsScreen() {
 
   const rows = report.data ?? [];
 
-  const locationOptions = useMemo<Array<ChipOption<string>>>(
-    () =>
-      (locations.data ?? []).map((location) => ({
-        value: location.id,
-        label: location.name,
-      })),
-    [locations.data]
-  );
-
   const dailyTotals = useMemo(
     () => (tab === 'daily' ? totalDailySales(rows as DailySalesRow[]) : null),
     [tab, rows]
@@ -127,17 +118,13 @@ export function ReportsScreen() {
     [tab, rows]
   );
 
-  if (locations.loading && !locations.data) {
+  if (locationsLoading && locations.length === 0) {
     return <LoadingState message="Ucitavanje lokacija..." />;
   }
 
-  if (locations.notEntitled) {
-    return <NotEntitledState feature="Izveštaji" plan="Starter" />;
-  }
-
   if (!hasLocation) {
-    return locations.error ? (
-      <ErrorState message={locations.error} onRetry={() => void locations.reload()} />
+    return locationsError ? (
+      <ErrorState message={locationsError} onRetry={() => void reloadLocations()} />
     ) : (
       <EmptyState
         icon="business-outline"
@@ -150,6 +137,12 @@ export function ReportsScreen() {
   return (
     <View style={[styles.container, { backgroundColor: theme.colors.background }]}>
       <View style={styles.filters}>
+        <LocationSwitcher />
+        {scope === 'all' && locations.length > 1 ? (
+          <Text style={[styles.rangeText, { color: theme.colors.textSecondary }]}>
+            Izveštaj za: {locations[0]?.name}
+          </Text>
+        ) : null}
         <FilterChips groupLabel="Izvestaj" options={TAB_OPTIONS} selected={tab} onSelect={setTab} />
         <FilterChips
           groupLabel="Period"
@@ -157,14 +150,6 @@ export function ReportsScreen() {
           selected={rangeKey}
           onSelect={setRangeKey}
         />
-        {locationOptions.length > 1 ? (
-          <FilterChips
-            groupLabel="Lokacija"
-            options={locationOptions}
-            selected={effectiveLocationId}
-            onSelect={setLocationId}
-          />
-        ) : null}
       </View>
 
       <Text style={[styles.rangeText, { color: theme.colors.textSecondary }]}>

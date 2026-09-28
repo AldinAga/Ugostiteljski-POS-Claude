@@ -20,7 +20,8 @@ import {
 } from '../components/ScreenState';
 import { FilterChips, ChipOption } from '../components/FilterChips';
 import { useResource } from '../hooks/useResource';
-import { useLocations } from '../hooks/useLocations';
+import { useLocationScope } from '../stores/LocationScopeContext';
+import { LocationSwitcher } from '../components/LocationSwitcher';
 import { usePersistedState } from '../hooks/usePersistedState';
 import {
   notificationsApi,
@@ -77,15 +78,11 @@ export function AlertsScreen() {
     'all',
     SEVERITY_OPTIONS.map((o) => o.value)
   );
-  // No `allowed` list here: the valid location ids are only known once the
-  // location list loads, and a stored id that no longer exists simply yields an
-  // empty feed rather than a broken screen.
-  const [locationFilter, setLocationFilter] = usePersistedState<string>('alerts.location', 'all');
+  // The app-wide scope (LocationSwitcher) replaces the per-screen filter.
+  const { scope: locationFilter } = useLocationScope();
   const [acknowledging, setAcknowledging] = useState<string | null>(null);
   const [ackError, setAckError] = useState<string | null>(null);
   const [ackedIds, setAckedIds] = useState<string[]>([]);
-
-  const locations = useLocations();
 
   const query = useMemo(
     () => ({
@@ -111,17 +108,6 @@ export function AlertsScreen() {
 
   const items = useMemo(() => sortAlerts(feed.data ?? []), [feed.data]);
   const summary = useMemo(() => summarizeAlerts(items), [items]);
-
-  const locationOptions = useMemo<Array<ChipOption<string>>>(
-    () => [
-      { value: 'all', label: 'Sve lokacije' },
-      ...(locations.data ?? []).map((location) => ({
-        value: location.id,
-        label: location.name,
-      })),
-    ],
-    [locations.data]
-  );
 
   const onAcknowledge = useCallback(async (item: NotificationFeedItem) => {
     setAcknowledging(item.deliveryId);
@@ -168,6 +154,7 @@ export function AlertsScreen() {
   return (
     <View style={[styles.container, { backgroundColor: theme.colors.background }]}>
       <View style={styles.filters}>
+        <LocationSwitcher />
         <FilterChips
           groupLabel="Status"
           options={STATUS_OPTIONS}
@@ -180,14 +167,6 @@ export function AlertsScreen() {
           selected={severityFilter}
           onSelect={setSeverityFilter}
         />
-        {locationOptions.length > 1 ? (
-          <FilterChips
-            groupLabel="Lokacija"
-            options={locationOptions}
-            selected={locationFilter}
-            onSelect={setLocationFilter}
-          />
-        ) : null}
       </View>
 
       <DataFreshnessBar lastUpdatedAt={feed.lastUpdatedAt} offline={feed.offline} />

@@ -21,6 +21,8 @@ vi.mock('./client', () => ({
 import {
   inventoryApi,
   reportParams,
+  reorderRowsInScope,
+  warehousesInScope,
   toNumber,
   stockUrgency,
   urgencyLabel,
@@ -66,6 +68,27 @@ describe('inventoryApi endpoints', () => {
   it('calls GET /inventory/warehouses with no query params', async () => {
     await inventoryApi.warehouses();
     expect(get).toHaveBeenCalledWith('/inventory/warehouses');
+  });
+});
+
+describe('location scope', () => {
+  const warehouses = [
+    { id: 'w1', name: 'A1', locationId: 'a' },
+    { id: 'w2', name: 'B1', locationId: 'b' },
+  ];
+  const rows = [
+    makeRow({ warehouseId: 'w1' }),
+    makeRow({ warehouseId: 'w2' }),
+    makeRow({ warehouseId: null }),
+  ];
+
+  it('keeps every row for all locations', () => {
+    expect(reorderRowsInScope(rows, warehouses, 'all')).toHaveLength(3);
+  });
+
+  it('keeps only rows from the scoped location’s warehouses', () => {
+    expect(reorderRowsInScope(rows, warehouses, 'a').map((r) => r.warehouseId)).toEqual(['w1']);
+    expect(warehousesInScope(warehouses, 'b').map((w) => w.id)).toEqual(['w2']);
   });
 });
 
