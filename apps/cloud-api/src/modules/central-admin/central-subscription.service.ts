@@ -5,6 +5,7 @@ import { ALL_MODULES } from '@pos/module-registry';
 import { SubscriptionService } from '../subscription/subscription.service';
 import { EntitlementService } from '../subscription/entitlement.service';
 import { CentralPlanService } from './central-plan.service';
+import { entitledModuleKeys } from '../subscription/plan-features';
 import { dbSubscriptionStatusToFrontend } from './central-admin.mappers';
 
 /** Postgres `unique_violation` — same convention as CatalogService/OrderService. */
@@ -168,9 +169,12 @@ export class CentralSubscriptionService {
    */
   private async issueSnapshotFor(subscription: schema.Subscription) {
     const plan = await this.planService.findRawById(subscription.planId);
+    // findRawById already normalized `features`; entitledModuleKeys adds the core modules
+    // (identity & co.) that no plan may withhold — without identity even /auth/me 403s.
+    const entitled = new Set<string>(entitledModuleKeys(plan.features));
     const moduleEntitlements = Object.keys(ALL_MODULES).map((key) => ({
       moduleId: key,
-      entitled: plan.features.includes(key),
+      entitled: entitled.has(key),
     }));
 
     let lastError: any;

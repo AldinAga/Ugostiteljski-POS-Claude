@@ -8,6 +8,7 @@ import {
 import * as schema from '../../database/schema';
 import { asc, eq } from 'drizzle-orm';
 import { ALL_MODULES } from '@pos/module-registry';
+import { normalizePlanFeatures } from '../subscription/plan-features';
 
 /** Postgres `foreign_key_violation` — same convention as CatalogService/OrderService's PG_UNIQUE_VIOLATION. */
 const PG_FOREIGN_KEY_VIOLATION = '23503';
@@ -140,10 +141,9 @@ export class CentralPlanService {
   }
 
   private normalizeFeatures(features: unknown): string[] {
-    if (Array.isArray(features)) return features as string[];
-    // Legacy/default rows store `features` as `{}` (the old PlanService default) rather
-    // than an array; treat anything non-array as "no modules entitled".
-    return [];
+    // Rows hold either the canonical key array or an object map (legacy seed plans,
+    // the old PlanService); plan-features.ts is the one place that reconciles them.
+    return normalizePlanFeatures(features);
   }
 
   private async findOrThrow(id: string) {

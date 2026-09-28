@@ -206,6 +206,14 @@ describe('CentralPlanService', () => {
       expect(result.features).toEqual([]);
     });
 
+    it('reads a registry-keyed object map as the keys whose value is true', async () => {
+      db.select.mockReturnValueOnce(
+        chain([{ id: 'plan-1', features: { orders: true, catalog: false } }])
+      );
+      const result = await service.findRawById('plan-1');
+      expect(result.features).toEqual(['orders']);
+    });
+
     it('passes through a real features array untouched', async () => {
       db.select.mockReturnValueOnce(chain([{ id: 'plan-1', features: ['orders'] }]));
       const result = await service.findRawById('plan-1');

@@ -83,6 +83,8 @@ describe('CentralSubscriptionService', () => {
       expect(moduleEntitlementsArg).toContainEqual({ moduleId: 'orders', entitled: true });
       expect(moduleEntitlementsArg).toContainEqual({ moduleId: 'catalog', entitled: true });
       expect(moduleEntitlementsArg).toContainEqual({ moduleId: 'payments', entitled: false });
+      // Core modules are entitled even though the plan does not list them.
+      expect(moduleEntitlementsArg).toContainEqual({ moduleId: 'identity', entitled: true });
 
       expect(result).toMatchObject({
         id: 'sub-1',
@@ -92,6 +94,41 @@ describe('CentralSubscriptionService', () => {
         planName: 'Pro',
         status: 'ACTIVE',
       });
+    });
+
+    it('entitles identity and the plan modules when the plan row holds the legacy object map (real seed shape, normalized by CentralPlanService)', async () => {
+      const { CentralPlanService } = await import('./central-plan.service');
+      const planDb = {
+        select: jest.fn().mockReturnValueOnce(
+          chain([
+            {
+              id: 'plan-1',
+              name: 'Pro',
+              features: { kds: true, fiscal: false, devices: 5, locations: 3 },
+            },
+          ])
+        ),
+      };
+      const realPlanService = new CentralPlanService(planDb as any);
+      service = new CentralSubscriptionService(
+        db,
+        subscriptionService,
+        realPlanService,
+        entitlementService
+      );
+      subscriptionService.create.mockResolvedValueOnce(subscription);
+      db.select.mockReturnValueOnce(chain([{ value: 0 }]));
+      queueToViewSelects();
+
+      await service.create({ tenantId: 'tenant-1', planId: 'plan-1', billingMode: 'MANUAL' });
+
+      const moduleEntitlementsArg = entitlementService.issueSnapshot.mock.calls[0][3];
+      const entitled = (id: string) =>
+        moduleEntitlementsArg.find((m: any) => m.moduleId === id)?.entitled;
+      expect(entitled('identity')).toBe(true);
+      expect(entitled('orders')).toBe(true);
+      expect(entitled('production')).toBe(true);
+      expect(entitled('fiscalization')).toBe(false);
     });
 
     it('starts the revision at 1 when the tenant has no prior snapshots', async () => {
