@@ -1,4 +1,5 @@
 import { errorMessage } from '../../common/errors';
+import { formatMinorExact } from '../../common/money';
 import {
   BadRequestException,
   ConflictException,
@@ -538,7 +539,12 @@ export class PaymentService {
         dedupKey: `cash.difference_above_limit:${session.id}`,
         locationId: session.locationId ?? undefined,
         title: 'Razlika u kasi pri zatvaranju',
-        body: `Prebrojano ${closingCountMinor}, očekivano ${expectedCashMinor} — razlika ${varianceMinor}.`,
+        // Mirrors apps/owner-mobile/src/utils/alertPresentation.ts's alertBody
+        // rebuild of this same payload — see money.ts's header comment. The
+        // OS push notification renders this exact string (the in-app list
+        // re-derives it from the payload instead), so it must already be
+        // formatted, not raw minor units.
+        body: `${varianceMinor < 0 ? 'Manjak' : 'Višak'} ${formatMinorExact(Math.abs(varianceMinor))}. Prebrojano ${formatMinorExact(closingCountMinor)}, očekivano ${formatMinorExact(expectedCashMinor)}.`,
         payload: {
           cashSessionId: session.id,
           varianceMinor,

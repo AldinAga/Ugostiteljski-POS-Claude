@@ -1,4 +1,4 @@
-import { formatCurrency, formatMinorExact } from './index';
+import { formatCurrency, formatMinor, formatMinorExact } from './index';
 
 /**
  * Owner-facing names and icons for notification event codes. The raw code
@@ -91,9 +91,16 @@ export function alertBody(item: {
     }
   }
   if (item.eventType === 'sales.daily_summary') {
-    // `revenue` here is DashboardStats.totalRevenue — already major units.
-    const revenue = num(p.revenue);
     const orders = num(p.orders);
+    // Prefer the integer `revenueMinor` (the *Minor convention used
+    // everywhere else); fall back to the older major-unit float `revenue`
+    // for events raised before revenueMinor was added to the payload — see
+    // apps/cloud-api/src/modules/owner/owner-digest.service.ts.
+    const revenueMinor = num(p.revenueMinor);
+    if (revenueMinor !== null && orders !== null) {
+      return `Promet: ${formatMinor(revenueMinor)} · ${orders} ${ordersWord(orders)}`;
+    }
+    const revenue = num(p.revenue);
     if (revenue !== null && orders !== null) {
       return `Promet: ${formatCurrency(revenue)} · ${orders} ${ordersWord(orders)}`;
     }

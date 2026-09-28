@@ -267,6 +267,19 @@ switched to `GET /locations` for that reason (all plans).
   `.env` inside the stack and reading `notification_deliveries` (push rows
   `failed` with the Noop reason when Expo is unconfigured — the honest result).
 
+## Known limitations
+
+- **Turnstile locks owner-mobile out.** `login-discovery.controller.ts`
+  enforces `turnstileService.isEnabled()` the same as the web login
+  controllers, but owner-mobile has no Turnstile widget and never sends
+  `turnstileToken` (`authApi.ts`). This fails closed, not open — no hole is
+  opened — but an operator who turns Turnstile on for the web apps silently
+  breaks every owner login on mobile with no client-side indication why.
+  Documented here rather than worked around; see final-review Important #2.
+  Follow-up options: a platform-attestation path, or a mobile-exempt route
+  with a stricter throttle. Until then, operators who need owner-mobile
+  logins must leave Turnstile disabled (see `.env.example`).
+
 ## Out of scope
 
 Native EAS builds; Expo SDK upgrade; biometric lock; discount approvals;

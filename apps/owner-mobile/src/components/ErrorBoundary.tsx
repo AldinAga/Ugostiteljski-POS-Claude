@@ -1,5 +1,5 @@
 import React, { Component, ErrorInfo, ReactNode } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, Platform } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, Platform, Appearance } from 'react-native';
 import {
   createCrashReporter,
   createDurableCrashQueue,
@@ -7,6 +7,7 @@ import {
   type CrashReporter,
 } from '../utils/crashReporter';
 import { createDurableStore } from '../utils/durableStore';
+import { pickErrorBoundaryColors } from '../utils/errorBoundaryTheme';
 
 /**
  * Crash reporter for the owner app.
@@ -79,6 +80,15 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
 
   render() {
     if (this.state.hasError) {
+      // This boundary can catch a render error thrown by ThemeProvider
+      // itself (or anything above it), so it can never rely on useTheme() —
+      // there is no guarantee a ThemeProvider is still mounted above it. It
+      // reads the OS scheme directly and picks from the same THEME_CONFIG
+      // tokens every themed screen uses, instead of hard-coded light colours
+      // that were unreadable in dark mode.
+      const isDark = Appearance.getColorScheme() === 'dark';
+      const colors = pickErrorBoundaryColors(isDark);
+      const styles = getStyles(colors);
       return (
         <View style={styles.container}>
           <Text style={styles.title}>Nešto je pošlo po zlu</Text>
@@ -101,47 +111,55 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
   }
 }
 
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: 32,
-    backgroundColor: '#F9FAFB',
-  },
-  title: {
-    fontSize: 24,
-    fontWeight: '700',
-    color: '#111827',
-    marginBottom: 16,
-  },
-  message: {
-    fontSize: 16,
-    color: '#6B7280',
-    textAlign: 'center',
-    lineHeight: 24,
-    marginBottom: 24,
-  },
-  debugContainer: {
-    backgroundColor: '#FEE2E2',
-    padding: 12,
-    borderRadius: 8,
-    marginBottom: 24,
-    width: '100%',
-  },
-  debugText: {
-    color: '#DC2626',
-    fontSize: 13,
-  },
-  button: {
-    backgroundColor: '#4F46E5',
-    paddingHorizontal: 32,
-    paddingVertical: 12,
-    borderRadius: 8,
-  },
-  buttonText: {
-    color: '#FFFFFF',
-    fontSize: 16,
-    fontWeight: '600',
-  },
-});
+type ThemeColors = ReturnType<typeof pickErrorBoundaryColors>;
+
+/** Exported for testing: proves the boundary never falls back to a
+ * hard-coded palette and always derives its styles from the active
+ * THEME_CONFIG tokens (readable in both light and dark). */
+export const getStyles = (colors: ThemeColors) =>
+  StyleSheet.create({
+    container: {
+      flex: 1,
+      justifyContent: 'center',
+      alignItems: 'center',
+      padding: 32,
+      backgroundColor: colors.background,
+    },
+    title: {
+      fontSize: 24,
+      fontWeight: '700',
+      color: colors.text,
+      marginBottom: 16,
+    },
+    message: {
+      fontSize: 16,
+      color: colors.textSecondary,
+      textAlign: 'center',
+      lineHeight: 24,
+      marginBottom: 24,
+    },
+    debugContainer: {
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.error,
+      padding: 12,
+      borderRadius: 8,
+      marginBottom: 24,
+      width: '100%',
+    },
+    debugText: {
+      color: colors.error,
+      fontSize: 13,
+    },
+    button: {
+      backgroundColor: colors.primary,
+      paddingHorizontal: 32,
+      paddingVertical: 12,
+      borderRadius: 8,
+    },
+    buttonText: {
+      color: colors.onPrimary,
+      fontSize: 16,
+      fontWeight: '600',
+    },
+  });

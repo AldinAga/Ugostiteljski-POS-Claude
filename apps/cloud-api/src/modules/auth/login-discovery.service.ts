@@ -1,5 +1,5 @@
 import { Inject, Injectable, OnModuleInit } from '@nestjs/common';
-import { and, eq, isNotNull } from 'drizzle-orm';
+import { and, asc, eq, isNotNull } from 'drizzle-orm';
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import * as schema from '../../database/schema';
 import { DRIZZLE_DB } from '../../database/database.module';
@@ -103,6 +103,10 @@ export class LoginDiscoveryService implements OnModuleInit {
           eq(schema.tenants.status, 'active')
         )
       )
+      // Deterministic order before the limit: when an email exists in more
+      // than MAX_DISCOVERY_CANDIDATES tenants, which ones get verified must
+      // not be arbitrary (Postgres gives no order guarantee otherwise).
+      .orderBy(asc(schema.tenants.createdAt), asc(schema.tenants.id))
       .limit(MAX_DISCOVERY_CANDIDATES);
     return rows.map((r) => ({
       tenantId: r.tenantId,

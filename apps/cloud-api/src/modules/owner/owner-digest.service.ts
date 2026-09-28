@@ -1,6 +1,8 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { and, eq, inArray } from 'drizzle-orm';
+import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import * as schema from '../../database/schema';
+import { DRIZZLE_DB } from '../../database/database.module';
 import { entitledModuleKeys } from '../subscription/plan-features';
 import { NotificationsService } from '../notifications/notifications.service';
 import { OwnerRecipientsService } from '../notifications/owner-recipients.service';
@@ -20,7 +22,7 @@ export class OwnerDigestService {
   private readonly logger = new Logger(OwnerDigestService.name);
 
   constructor(
-    @Inject('DRIZZLE_DB') private readonly db: any,
+    @Inject(DRIZZLE_DB) private readonly db: NodePgDatabase<typeof schema>,
     private readonly ownerService: OwnerService,
     private readonly notifications: NotificationsService,
     private readonly ownerRecipients: OwnerRecipientsService
@@ -88,7 +90,20 @@ export class OwnerDigestService {
           locationId: loc.id,
           title: `Dnevni promet – ${loc.name}`,
           body: `Promet ${localDate}: ${revenue} RSD, ${stats.ordersToday} porudžbina`,
-          payload: { localDate, revenue: stats.totalRevenue, orders: stats.ordersToday },
+          payload: {
+            localDate,
+            // `revenue` (major-unit float) kept for backward compat with the
+            // app's existing mapper (alertPresentation.ts treats it as
+            // DashboardStats.totalRevenue, already major units). `revenueMinor`
+            // is the integer *Minor convention this codebase otherwise uses
+            // everywhere for money — see CLAUDE.md. `stats.totalRevenue` is
+            // itself `Math.round(minor) / 100` (owner.service.ts
+            // minorToMajor), so multiplying back by 100 recovers the exact
+            // integer with no float drift.
+            revenue: stats.totalRevenue,
+            revenueMinor: Math.round(stats.totalRevenue * 100),
+            orders: stats.ordersToday,
+          },
           recipientEmployeeIds,
         });
         raised += 1;

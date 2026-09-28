@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  accountWord,
   formatCurrency,
   formatDate,
   formatMinor,
@@ -30,6 +31,22 @@ describe('money formatting (Serbian conventions, no Intl)', () => {
     expect(formatNumber(-0.001, 2)).toBe('0,00');
     expect(formatQuantity(0.5)).toBe('0,5');
     expect(formatQuantity(1200)).toBe('1.200');
+  });
+});
+
+describe('accountWord (Serbian plural for "račun")', () => {
+  it('uses the nominative singular for 1, 21, 31...', () => {
+    expect(accountWord(1)).toBe('račun');
+    expect(accountWord(21)).toBe('račun');
+    expect(accountWord(31)).toBe('račun');
+  });
+
+  it('uses the genitive form for 2-4, 5+, 0, and the 11-14 exception', () => {
+    expect(accountWord(2)).toBe('računa');
+    expect(accountWord(5)).toBe('računa');
+    expect(accountWord(0)).toBe('računa');
+    expect(accountWord(11)).toBe('računa');
+    expect(accountWord(21 + 90)).toBe('računa'); // 111 -> exception band
   });
 });
 

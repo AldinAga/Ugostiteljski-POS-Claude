@@ -88,4 +88,22 @@ describe('LoginDiscoveryService candidate query (real Postgres)', () => {
       MAX_DISCOVERY_CANDIDATES
     );
   });
+
+  it('picks a deterministic set of candidates (oldest tenants first) rather than an arbitrary 10 of 11', async () => {
+    const many = `order-${run}@demo.rs`;
+    for (let i = 0; i < MAX_DISCOVERY_CANDIDATES + 1; i++) {
+      // Sequential inserts get strictly increasing created_at, so the
+      // deterministic ORDER BY tenants.created_at, tenants.id means the
+      // LAST-created tenant ("Order 10") is the one left out every time.
+      await employee(await tenant(`Order ${i} ${run}`), { mail: many });
+    }
+    const db = await getPostgresTestDb();
+    const service = new LoginDiscoveryService(db as any, hasher);
+    const first = await service.discover(many, 'pw');
+    const second = await service.discover(many, 'pw');
+    expect(first.map((t) => t.tenantName).sort()).toEqual(second.map((t) => t.tenantName).sort());
+    expect(first.map((t) => t.tenantName)).not.toContain(
+      `Order ${MAX_DISCOVERY_CANDIDATES} ${run}`
+    );
+  });
 });

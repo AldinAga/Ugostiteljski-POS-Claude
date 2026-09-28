@@ -47,6 +47,17 @@ describe('alertBody', () => {
     expect(body).toBe('Promet: 12.345 RSD · 3 porudžbine');
   });
 
+  it('prefers revenueMinor (integer minor units) over the legacy major-unit revenue field', () => {
+    const body = alertBody({
+      eventType: 'sales.daily_summary',
+      body: 'Promet 2026-09-28: 12345 RSD, 3 porudžbina',
+      // revenueMinor is authoritative; a stale/mismatched `revenue` must not
+      // be used when it is present.
+      payload: { revenue: 999, revenueMinor: 1234500, orders: 3 },
+    });
+    expect(body).toBe('Promet: 12.345 RSD · 3 porudžbine');
+  });
+
   it('keeps the server body when the payload lacks the numbers', () => {
     expect(
       alertBody({ eventType: 'guest.request_created', body: 'Zahtev gosta: Sto 4', payload: {} })

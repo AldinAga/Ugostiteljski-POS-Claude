@@ -1232,6 +1232,9 @@ describe('PaymentService.closeCashSession — cash notification producer (Phase 
         eventType: 'cash.difference_above_limit',
         dedupKey: 'cash.difference_above_limit:cs-1',
         locationId: 'loc-1',
+        // Formatted RSD, sign-aware ("Manjak" for a shortage), never raw
+        // minor units — the OS push renders this string verbatim.
+        body: 'Manjak 3,00 RSD. Prebrojano 12,00 RSD, očekivano 15,00 RSD.',
         payload: expect.objectContaining({
           cashSessionId: 'cs-1',
           varianceMinor: -300,
@@ -1271,6 +1274,9 @@ describe('PaymentService.closeCashSession — cash notification producer (Phase 
       varianceMinor: 250,
       absVarianceMinor: 250,
     });
+    expect(notifications.raiseEvent.mock.calls[0][0].body).toBe(
+      'Višak 2,50 RSD. Prebrojano 12,50 RSD, očekivano 10,00 RSD.'
+    );
   });
 
   it('does not let a notification-pipeline failure break the close that already committed', async () => {

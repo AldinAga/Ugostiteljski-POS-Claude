@@ -4,7 +4,7 @@ import { PROXY_IDENTITY_HEADER } from '@/utils/sessionAuth';
 export function middleware(request: NextRequest) {
   // `internal/` is cloud-worker's server-to-server job trigger; no browser
   // caller exists, so it never leaves this proxy.
-  if (/(?:^|\/)(?:central|internal)(?:\/|$)/.test(request.nextUrl.pathname)) {
+  if (/(?:^|\/)(?:central|internal)(?:\/|$)/i.test(request.nextUrl.pathname)) {
     return new NextResponse(null, { status: 404 });
   }
 

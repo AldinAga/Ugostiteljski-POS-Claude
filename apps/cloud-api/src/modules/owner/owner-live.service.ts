@@ -1,6 +1,8 @@
 import { Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { and, count, countDistinct, eq, inArray, isNotNull } from 'drizzle-orm';
+import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import * as schema from '../../database/schema';
+import { DRIZZLE_DB } from '../../database/database.module';
 import { LocationService } from '../tenant/location.service';
 
 export interface OwnerLiveLocation {
@@ -50,7 +52,7 @@ export function summarizeLive(
 @Injectable()
 export class OwnerLiveService {
   constructor(
-    @Inject('DRIZZLE_DB') private readonly db: any,
+    @Inject(DRIZZLE_DB) private readonly db: NodePgDatabase<typeof schema>,
     private readonly locationService: LocationService
   ) {}
 

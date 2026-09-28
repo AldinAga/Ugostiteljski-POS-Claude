@@ -23,7 +23,7 @@ import {
   revenueShare,
   totalDailySales,
 } from '../api/analyticsApi';
-import { formatMinor, formatQuantity } from '../utils';
+import { accountWord, formatMinor, formatQuantity } from '../utils';
 
 const RANGE_OPTIONS: Array<ChipOption<RangePresetKey>> = RANGE_PRESETS.map((preset) => ({
   value: preset.key,
@@ -209,15 +209,15 @@ export function ReportsScreen() {
                     { backgroundColor: theme.colors.surface, borderColor: theme.colors.border },
                   ]}
                   accessible
-                  accessibilityLabel={`${row.businessDate}: promet ${formatMinor(row.grossRevenueMinor)}, ${row.orderCount} računa.`}
+                  accessibilityLabel={`${row.businessDate}: promet ${formatMinor(row.grossRevenueMinor)}, ${row.orderCount} ${accountWord(row.orderCount)}.`}
                 >
                   <View style={styles.rowMain}>
                     <Text style={[styles.rowTitle, { color: theme.colors.text }]}>
                       {row.businessDate}
                     </Text>
                     <Text style={[styles.rowSub, { color: theme.colors.textSecondary }]}>
-                      {row.orderCount} računa · PDV {formatMinor(row.taxMinor)} · popust{' '}
-                      {formatMinor(row.discountMinor)}
+                      {row.orderCount} {accountWord(row.orderCount)} · PDV{' '}
+                      {formatMinor(row.taxMinor)} · popust {formatMinor(row.discountMinor)}
                     </Text>
                   </View>
                   <Text style={[styles.rowValue, { color: theme.colors.success }]}>

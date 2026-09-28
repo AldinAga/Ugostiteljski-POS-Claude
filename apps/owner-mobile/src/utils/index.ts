@@ -91,6 +91,19 @@ export const formatTime = (date: string | Date) => {
 };
 
 /**
+ * Serbian plural for "račun" (receipt/bill): 1/21/31... "račun", everything
+ * else "računa" — the genitive singular (2-4) and genitive plural (5+, 0)
+ * forms are spelled identically for this noun, unlike "porudžbina"
+ * (see alertPresentation.ts's ordersWord), so two branches suffice.
+ * e.g. accountWord(1) -> "račun", accountWord(2) -> "računa", accountWord(5) -> "računa".
+ */
+export const accountWord = (n: number): string => {
+  const mod10 = n % 10;
+  const mod100 = n % 100;
+  return mod10 === 1 && mod100 !== 11 ? 'račun' : 'računa';
+};
+
+/**
  * Utility for validating email format
  */
 export const isValidEmail = (email: string) => {
