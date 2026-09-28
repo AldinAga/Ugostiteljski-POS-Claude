@@ -92,7 +92,7 @@ export function ReportsScreen() {
     key: `analytics:${tab}:${effectiveLocationId}:${range.from}:${range.to}`,
     load,
     enabled: hasLocation,
-    errorMessage: 'Nije moguce ucitati izvestaj.',
+    errorMessage: 'Nije moguće učitati izveštaj.',
   });
 
   const rows = report.data ?? [];
@@ -119,7 +119,7 @@ export function ReportsScreen() {
   );
 
   if (locationsLoading && locations.length === 0) {
-    return <LoadingState message="Ucitavanje lokacija..." />;
+    return <LoadingState message="Učitavanje lokacija..." />;
   }
 
   if (!hasLocation) {
@@ -129,7 +129,7 @@ export function ReportsScreen() {
       <EmptyState
         icon="business-outline"
         title="Nema dostupnih lokacija"
-        description="Izvestaji se racunaju po lokaciji. Dodajte lokaciju da biste videli podatke o prodaji."
+        description="Izveštaji se računaju po lokaciji. Dodajte lokaciju da biste videli podatke o prodaji."
       />
     );
   }
@@ -143,7 +143,7 @@ export function ReportsScreen() {
             Izveštaj za: {locations[0]?.name}
           </Text>
         ) : null}
-        <FilterChips groupLabel="Izvestaj" options={TAB_OPTIONS} selected={tab} onSelect={setTab} />
+        <FilterChips groupLabel="Izveštaj" options={TAB_OPTIONS} selected={tab} onSelect={setTab} />
         <FilterChips
           groupLabel="Period"
           options={RANGE_OPTIONS}
@@ -159,7 +159,7 @@ export function ReportsScreen() {
       <DataFreshnessBar lastUpdatedAt={report.lastUpdatedAt} offline={report.offline} />
 
       {report.loading && !report.data ? (
-        <LoadingState message="Ucitavanje izvestaja..." />
+        <LoadingState message="Učitavanje izveštaja..." />
       ) : report.notEntitled ? (
         <NotEntitledState feature="Izveštaji" plan="Starter" />
       ) : report.error && !report.data ? (
@@ -184,9 +184,9 @@ export function ReportsScreen() {
                   label="Ukupan promet"
                   value={formatMinor(dailyTotals.grossRevenueMinor)}
                 />
-                <StatCard label="Broj racuna" value={String(dailyTotals.orderCount)} />
+                <StatCard label="Broj računa" value={String(dailyTotals.orderCount)} />
                 <StatCard
-                  label="Prosecan racun"
+                  label="Prosečan račun"
                   value={formatMinor(dailyTotals.averageOrderMinor)}
                 />
               </View>
@@ -209,14 +209,14 @@ export function ReportsScreen() {
                     { backgroundColor: theme.colors.surface, borderColor: theme.colors.border },
                   ]}
                   accessible
-                  accessibilityLabel={`${row.businessDate}: promet ${formatMinor(row.grossRevenueMinor)}, ${row.orderCount} racuna.`}
+                  accessibilityLabel={`${row.businessDate}: promet ${formatMinor(row.grossRevenueMinor)}, ${row.orderCount} računa.`}
                 >
                   <View style={styles.rowMain}>
                     <Text style={[styles.rowTitle, { color: theme.colors.text }]}>
                       {row.businessDate}
                     </Text>
                     <Text style={[styles.rowSub, { color: theme.colors.textSecondary }]}>
-                      {row.orderCount} racuna · PDV {formatMinor(row.taxMinor)} · popust{' '}
+                      {row.orderCount} računa · PDV {formatMinor(row.taxMinor)} · popust{' '}
                       {formatMinor(row.discountMinor)}
                     </Text>
                   </View>
@@ -237,7 +237,7 @@ export function ReportsScreen() {
                     { backgroundColor: theme.colors.surface, borderColor: theme.colors.border },
                   ]}
                   accessible
-                  accessibilityLabel={`${row.productName}: ${formatQuantity(row.quantitySold)} komada, promet ${formatMinor(row.revenueMinor)}, ucesce ${formatShare(share)}.`}
+                  accessibilityLabel={`${row.productName}: ${formatQuantity(row.quantitySold)} komada, promet ${formatMinor(row.revenueMinor)}, učešće ${formatShare(share)}.`}
                 >
                   <View style={styles.rowMain}>
                     <Text style={[styles.rowTitle, { color: theme.colors.text }]}>
@@ -263,7 +263,7 @@ export function ReportsScreen() {
                   { backgroundColor: theme.colors.surface, borderColor: theme.colors.border },
                 ]}
                 accessible
-                accessibilityLabel={`${row.employeeName}: ${row.transactionCount} transakcija, naplaceno ${formatMinor(row.totalCapturedMinor)}, ucesce ${formatShare(share)}.`}
+                accessibilityLabel={`${row.employeeName}: ${row.transactionCount} transakcija, naplaćeno ${formatMinor(row.totalCapturedMinor)}, učešće ${formatShare(share)}.`}
               >
                 <View style={styles.rowMain}>
                   <Text style={[styles.rowTitle, { color: theme.colors.text }]}>

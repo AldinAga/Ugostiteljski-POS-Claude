@@ -44,7 +44,7 @@ export function RestaurantsScreen() {
         return;
       }
       console.error('Failed to load restaurants:', err);
-      setError('Nije moguce ucitati restorane.');
+      setError('Nije moguće učitati restorane.');
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -117,7 +117,7 @@ export function RestaurantsScreen() {
               color: theme.colors.text,
             },
           ]}
-          placeholder="Pretrazi restorane..."
+          placeholder="Pretraži restorane..."
           placeholderTextColor={theme.colors.textSecondary}
           value={search}
           onChangeText={setSearch}
@@ -128,9 +128,9 @@ export function RestaurantsScreen() {
           style={[styles.searchButton, { backgroundColor: theme.colors.primary }]}
           onPress={onSearchSubmit}
           accessibilityRole="button"
-          accessibilityLabel="Pretrazi restorane"
+          accessibilityLabel="Pretraži restorane"
         >
-          <Ionicons name="search" size={20} color="#FFFFFF" />
+          <Ionicons name="search" size={20} color={theme.colors.onPrimary} />
         </TouchableOpacity>
       </View>
 
@@ -138,7 +138,7 @@ export function RestaurantsScreen() {
         <View style={styles.errorBanner}>
           <Text style={[styles.errorText, { color: theme.colors.error }]}>{error}</Text>
           <TouchableOpacity onPress={() => void loadRestaurants(search)}>
-            <Text style={[styles.retryText, { color: theme.colors.primary }]}>Pokusaj ponovo</Text>
+            <Text style={[styles.retryText, { color: theme.colors.primary }]}>Pokušaj ponovo</Text>
           </TouchableOpacity>
         </View>
       ) : null}
@@ -163,7 +163,7 @@ export function RestaurantsScreen() {
             ]}
             activeOpacity={0.7}
             accessibilityRole="button"
-            accessibilityLabel={`${item.name}. ${getStatusText(item.status)}. ${item.tablesCount} stolova. Danasnji promet ${formatCurrency(item.todayRevenue)}.`}
+            accessibilityLabel={`${item.name}. ${getStatusText(item.status)}. ${item.tablesCount} stolova. Današnji promet ${formatCurrency(item.todayRevenue)}.`}
           >
             <View style={styles.cardHeader}>
               <View style={styles.restaurantInfo}>
@@ -212,7 +212,7 @@ export function RestaurantsScreen() {
               Nema dodatih restorana
             </Text>
             <Text style={[styles.emptySubtext, { color: theme.colors.textSecondary }]}>
-              Dodajte prvi restoran iz podesavanja
+              Dodajte prvi restoran iz podešavanja
             </Text>
           </View>
         }

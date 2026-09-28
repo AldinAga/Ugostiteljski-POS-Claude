@@ -14,7 +14,7 @@ export interface Freshness {
   state: FreshnessState;
   /** Short badge text, e.g. "OFFLINE PODACI". */
   label: string;
-  /** Timestamp line, e.g. "Poslednje azuriranje: 19:42:10". */
+  /** Timestamp line, e.g. "Poslednje ažuriranje: 19:42:10". */
   detail: string;
 }
 
@@ -76,11 +76,9 @@ export function formatClock(timestamp: number | string | Date): string {
       ? new Date(timestamp)
       : timestamp;
   if (Number.isNaN(date.getTime())) return '--:--:--';
-  return date.toLocaleTimeString('sr-RS', {
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-  });
+  // Manual, not toLocaleTimeString: Hermes may lack the ICU data for sr-RS.
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${p(date.getHours())}:${p(date.getMinutes())}:${p(date.getSeconds())}`;
 }
 
 export interface DescribeFreshnessOptions {
@@ -109,13 +107,13 @@ export function describeFreshness({
       label: 'OFFLINE PODACI',
       detail:
         lastUpdatedAt === null
-          ? 'Nema kesiranih podataka'
-          : `Poslednje azuriranje: ${formatClock(lastUpdatedAt)}`,
+          ? 'Nema keširanih podataka'
+          : `Poslednje ažuriranje: ${formatClock(lastUpdatedAt)}`,
     };
   }
 
   if (lastUpdatedAt === null) {
-    return { state: 'delayed', label: 'Nema podataka', detail: 'Jos nije sinhronizovano' };
+    return { state: 'delayed', label: 'Nema podataka', detail: 'Još nije sinhronizovano' };
   }
 
   if (now - lastUpdatedAt > staleAfterMs) {
@@ -128,8 +126,8 @@ export function describeFreshness({
 
   return {
     state: 'live',
-    label: 'Azurno',
-    detail: `Azurirano: ${formatClock(lastUpdatedAt)}`,
+    label: 'Ažurno',
+    detail: `Ažurirano: ${formatClock(lastUpdatedAt)}`,
   };
 }
 

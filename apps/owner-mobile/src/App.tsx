@@ -63,15 +63,15 @@ function AppContent() {
     prepare();
   }, []);
 
+  const theme = isDark ? THEME_CONFIG.dark : THEME_CONFIG.light;
+
   if (!isReady) {
     return (
-      <View style={styles.loading}>
-        <ActivityIndicator size="large" color={THEME_CONFIG.light.colors.primary} />
+      <View style={[styles.loading, { backgroundColor: theme.colors.background }]}>
+        <ActivityIndicator size="large" color={theme.colors.primary} />
       </View>
     );
   }
-
-  const theme = isDark ? THEME_CONFIG.dark : THEME_CONFIG.light;
 
   return (
     <NavigationContainer
@@ -130,6 +130,5 @@ const styles = StyleSheet.create({
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    backgroundColor: '#FFFFFF',
   },
 });

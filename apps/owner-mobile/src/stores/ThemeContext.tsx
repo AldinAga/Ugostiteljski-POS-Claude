@@ -1,11 +1,16 @@
 import React, { createContext, useContext, useState, useCallback, ReactNode } from 'react';
+import { useColorScheme } from 'react-native';
 import { useSecureStorage } from '../hooks/useSecureStorage';
 import { STORAGE_KEYS, THEME_CONFIG } from '../constants';
 import { Theme } from '../types';
+import { ThemePreference, parseThemePreference, resolveThemeMode } from '../utils/theme';
 
 interface ThemeContextType {
   isDark: boolean;
   theme: Theme;
+  /** The user's choice; 'system' means "follow the OS". */
+  preference: ThemePreference;
+  setPreference: (preference: ThemePreference) => Promise<void>;
   toggleTheme: () => void;
   setTheme: (isDark: boolean) => Promise<void>;
 }
@@ -17,20 +22,18 @@ interface ThemeProviderProps {
 }
 
 export function ThemeProvider({ children }: ThemeProviderProps) {
-  const [isDark, setIsDark] = useState(false);
+  const systemScheme = useColorScheme();
+  const [preference, setPreferenceState] = useState<ThemePreference>('system');
   const { getItem, setItem } = useSecureStorage();
 
+  const isDark = resolveThemeMode(preference, systemScheme) === 'dark';
   const theme = isDark ? THEME_CONFIG.dark : THEME_CONFIG.light;
 
-  const toggleTheme = useCallback(() => {
-    setIsDark((prev) => !prev);
-  }, []);
-
-  const setTheme = useCallback(
-    async (dark: boolean) => {
-      setIsDark(dark);
+  const setPreference = useCallback(
+    async (next: ThemePreference) => {
+      setPreferenceState(next);
       try {
-        await setItem(STORAGE_KEYS.THEME, dark ? 'dark' : 'light');
+        await setItem(STORAGE_KEYS.THEME, next);
       } catch (error) {
         console.error('Error saving theme preference:', error);
       }
@@ -38,14 +41,19 @@ export function ThemeProvider({ children }: ThemeProviderProps) {
     [setItem]
   );
 
-  // Initialize theme from storage
+  const setTheme = useCallback(
+    (dark: boolean) => setPreference(dark ? 'dark' : 'light'),
+    [setPreference]
+  );
+
+  const toggleTheme = useCallback(() => {
+    void setTheme(!isDark);
+  }, [setTheme, isDark]);
+
   React.useEffect(() => {
     async function init() {
       try {
-        const savedTheme = await getItem(STORAGE_KEYS.THEME);
-        if (savedTheme === 'dark') {
-          setIsDark(true);
-        }
+        setPreferenceState(parseThemePreference(await getItem(STORAGE_KEYS.THEME)));
       } catch (error) {
         console.error('Error loading theme:', error);
       }
@@ -54,7 +62,9 @@ export function ThemeProvider({ children }: ThemeProviderProps) {
   }, [getItem]);
 
   return (
-    <ThemeContext.Provider value={{ isDark, theme, toggleTheme, setTheme }}>
+    <ThemeContext.Provider
+      value={{ isDark, theme, preference, setPreference, toggleTheme, setTheme }}
+    >
       {children}
     </ThemeContext.Provider>
   );

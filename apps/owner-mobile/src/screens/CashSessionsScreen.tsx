@@ -19,7 +19,7 @@ import {
   type VarianceTone,
 } from '../api/cashApi';
 import { classifyApiError } from '../api/apiErrors';
-import { formatMinor } from '../utils';
+import { formatDate, formatMinor } from '../utils';
 import { MainStackParamList, Theme } from '../types';
 
 interface CashData {
@@ -43,7 +43,7 @@ export function toneColor(tone: VarianceTone, theme: Theme): string {
   }
 }
 
-const fmtTime = (iso: string | null) => (iso ? new Date(iso).toLocaleString('sr-RS') : '–');
+const fmtTime = (iso: string | null) => (iso ? formatDate(iso, 'long') : '–');
 
 export function CashSessionsScreen() {
   const { theme } = useTheme();

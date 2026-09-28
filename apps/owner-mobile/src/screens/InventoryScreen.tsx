@@ -50,7 +50,7 @@ export function InventoryScreen() {
   const warehouses = useResource<Warehouse[]>({
     key: 'inventory:warehouses',
     load: loadWarehouses,
-    errorMessage: 'Nije moguce ucitati magacine.',
+    errorMessage: 'Nije moguće učitati magacine.',
   });
 
   const scopedWarehouses = useMemo(
@@ -71,7 +71,7 @@ export function InventoryScreen() {
   const report = useResource<ReorderReportRow[]>({
     key: `inventory:reorder:${warehouseId}`,
     load: loadReport,
-    errorMessage: 'Nije moguce ucitati stanje zaliha.',
+    errorMessage: 'Nije moguće učitati stanje zaliha.',
   });
 
   const rows = useMemo(
@@ -107,7 +107,7 @@ export function InventoryScreen() {
   };
 
   if (report.loading && !report.data) {
-    return <LoadingState message="Ucitavanje zaliha..." />;
+    return <LoadingState message="Učitavanje zaliha..." />;
   }
 
   if (report.notEntitled || warehouses.notEntitled) {
@@ -163,7 +163,7 @@ export function InventoryScreen() {
           <EmptyState
             icon="checkmark-done-outline"
             title="Sve zalihe su iznad minimuma"
-            description="Nijedan artikal trenutno ne zahteva narucivanje."
+            description="Nijedan artikal trenutno ne zahteva naručivanje."
           />
         }
         renderItem={({ item }) => {
@@ -175,7 +175,7 @@ export function InventoryScreen() {
                 { backgroundColor: theme.colors.surface, borderColor: theme.colors.border },
               ]}
               accessible
-              accessibilityLabel={`${item.name}. ${urgencyLabel(item.urgency)}. Na stanju ${formatQuantity(item.onHand)}, minimum ${formatQuantity(item.reorderLevel)}, naruciti ${formatQuantity(item.reorderQuantity)}.`}
+              accessibilityLabel={`${item.name}. ${urgencyLabel(item.urgency)}. Na stanju ${formatQuantity(item.onHand)}, minimum ${formatQuantity(item.reorderLevel)}, naručiti ${formatQuantity(item.reorderQuantity)}.`}
             >
               <View style={styles.cardHeader}>
                 <Text style={[styles.name, { color: theme.colors.text }]} numberOfLines={2}>
@@ -214,7 +214,7 @@ export function InventoryScreen() {
                     {formatQuantity(item.reorderQuantity)}
                   </Text>
                   <Text style={[styles.metricLabel, { color: theme.colors.textSecondary }]}>
-                    Naruciti
+                    Naručiti
                   </Text>
                 </View>
               </View>

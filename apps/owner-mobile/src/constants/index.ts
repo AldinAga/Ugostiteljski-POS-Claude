@@ -42,6 +42,7 @@ export const THEME_CONFIG = {
   light: {
     colors: {
       primary: '#4F46E5',
+      onPrimary: '#FFFFFF',
       secondary: '#7C3AED',
       background: '#FFFFFF',
       surface: '#F9FAFB',
@@ -69,6 +70,7 @@ export const THEME_CONFIG = {
   dark: {
     colors: {
       primary: '#818CF8',
+      onPrimary: '#0B1020',
       secondary: '#A78BFA',
       background: '#111827',
       surface: '#1F2937',

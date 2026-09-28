@@ -135,6 +135,8 @@ export type MainStackParamList = {
 export interface Theme {
   colors: {
     primary: string;
+    /** Text/icon colour on a `primary` fill — white on indigo, near-black on the light dark-mode indigo. */
+    onPrimary: string;
     secondary: string;
     background: string;
     surface: string;

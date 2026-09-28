@@ -1,48 +1,93 @@
-/**
- * Utility for formatting currency in RSD
+/*
+ * Number and date formatting is done by hand, not with Intl, on purpose:
+ * Hermes ships without full ICU on Android, and where Intl does exist the
+ * 'sr-RS' locale renders Cyrillic month names ("септембар") while every other
+ * string in this app is Latin. Serbian conventions: '.' groups thousands, ','
+ * separates decimals, dates are "28. sep 2026.".
  */
-export const formatCurrency = (amount: number, locale = 'sr-RS', currency = 'RSD') => {
-  return new Intl.NumberFormat(locale, {
-    style: 'currency',
-    currency: currency,
-    maximumFractionDigits: 0,
-  }).format(amount);
+
+/** "1234567" -> "1.234.567" for a non-negative integer string. */
+const groupThousands = (digits: string) => digits.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+
+/** Serbian-style number with a fixed number of decimals, e.g. 19850 -> "19.850,00". */
+export const formatNumber = (value: number, decimals = 0): string => {
+  if (!Number.isFinite(value)) return '–';
+  const sign = value < 0 ? '-' : '';
+  const fixed = Math.abs(value).toFixed(decimals);
+  const [int, frac] = fixed.split('.');
+  const out = sign + groupThousands(int) + (frac ? `,${frac}` : '');
+  // "-0" after rounding is just 0.
+  return /^-0(,0+)?$/.test(out) ? out.slice(1) : out;
 };
 
+/** Major-unit amount, whole dinars: 19850 -> "19.850 RSD". */
+export const formatCurrency = (amount: number, currency = 'RSD') =>
+  `${formatNumber(Math.round(amount), 0)} ${currency}`;
+
 /**
- * Formats an integer MINOR-unit amount (para) as currency.
+ * Formats an integer MINOR-unit amount (para) as whole dinars.
  *
  * Every money value cloud-api's analytics endpoints return is an integer in
  * minor units (Phase 6 §37 forbids floating-point money), so callers must not
  * hand those straight to formatCurrency — which expects major units.
  */
-export const formatMinor = (minor: number | null | undefined, locale = 'sr-RS', currency = 'RSD') =>
-  formatCurrency((minor ?? 0) / 100, locale, currency);
+export const formatMinor = (minor: number | null | undefined, currency = 'RSD') =>
+  formatCurrency((minor ?? 0) / 100, currency);
+
+/** Minor units with para shown: 1985000 -> "19.850,00 RSD". Integer math, no float drift. */
+export const formatMinorExact = (minor: number | null | undefined, currency = 'RSD') => {
+  const m = Math.round(minor ?? 0);
+  const abs = Math.abs(m);
+  const out = `${groupThousands(String(Math.floor(abs / 100)))},${String(abs % 100).padStart(2, '0')}`;
+  return `${m < 0 ? '-' : ''}${out} ${currency}`;
+};
 
 /**
  * Formats a quantity in a product's unit of measure. Unlike money these are
  * genuinely fractional (0.5 kg), so trailing zeros are trimmed.
  */
-export const formatQuantity = (value: number, locale = 'sr-RS') =>
-  new Intl.NumberFormat(locale, { maximumFractionDigits: 3 }).format(value);
+export const formatQuantity = (value: number) => {
+  const s = formatNumber(value, 3);
+  return s.includes(',') ? s.replace(/0+$/, '').replace(/,$/, '') : s;
+};
+
+const MONTHS_SHORT = [
+  'jan',
+  'feb',
+  'mar',
+  'apr',
+  'maj',
+  'jun',
+  'jul',
+  'avg',
+  'sep',
+  'okt',
+  'nov',
+  'dec',
+];
+
+const pad2 = (n: number) => String(n).padStart(2, '0');
 
 /**
- * Utility for formatting dates
+ * Dates in Latin script, device-local time. 'short' -> "28.09.2026.",
+ * 'long' -> "28. sep 2026. u 18:48".
  */
 export const formatDate = (date: string | Date, format = 'short') => {
   const d = typeof date === 'string' ? new Date(date) : date;
+  if (Number.isNaN(d.getTime())) return '–';
 
   if (format === 'short') {
-    return d.toLocaleDateString('sr-RS');
+    return `${pad2(d.getDate())}.${pad2(d.getMonth() + 1)}.${d.getFullYear()}.`;
   }
 
-  return d.toLocaleDateString('sr-RS', {
-    day: 'numeric',
-    month: 'long',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
+  return `${d.getDate()}. ${MONTHS_SHORT[d.getMonth()]} ${d.getFullYear()}. u ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+};
+
+/** "18:48" in device-local time. */
+export const formatTime = (date: string | Date) => {
+  const d = typeof date === 'string' ? new Date(date) : date;
+  if (Number.isNaN(d.getTime())) return '–';
+  return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
 };
 
 /**

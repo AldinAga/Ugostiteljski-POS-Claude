@@ -35,6 +35,7 @@ import {
   summarizeAlerts,
 } from '../api/notificationsApi';
 import { formatDate } from '../utils';
+import { alertBody, eventMeta } from '../utils/alertPresentation';
 
 type StatusFilter = 'all' | NotificationStatus;
 type SeverityFilter = 'all' | NotificationSeverity;
@@ -42,14 +43,14 @@ type SeverityFilter = 'all' | NotificationSeverity;
 const STATUS_OPTIONS: Array<ChipOption<StatusFilter>> = [
   { value: 'all', label: 'Sve' },
   { value: 'active', label: 'Aktivne' },
-  { value: 'recovered', label: 'Resene' },
+  { value: 'recovered', label: 'Rešene' },
 ];
 
 const SEVERITY_OPTIONS: Array<ChipOption<SeverityFilter>> = [
   { value: 'all', label: 'Sve' },
   { value: 'warning', label: 'Upozorenje+' },
   { value: 'high', label: 'Visoko+' },
-  { value: 'critical', label: 'Kriticno' },
+  { value: 'critical', label: 'Kritično' },
 ];
 
 /**
@@ -103,7 +104,7 @@ export function AlertsScreen() {
   const feed = useResource<NotificationFeedItem[]>({
     key: `notifications:${statusFilter}:${severityFilter}:${locationFilter}`,
     load,
-    errorMessage: 'Nije moguce ucitati obavestenja.',
+    errorMessage: 'Nije moguće učitati obaveštenja.',
   });
 
   const items = useMemo(() => sortAlerts(feed.data ?? []), [feed.data]);
@@ -119,7 +120,7 @@ export function AlertsScreen() {
       // user's scroll position.
       setAckedIds((prev) => (prev.includes(item.deliveryId) ? prev : [...prev, item.deliveryId]));
     } catch {
-      setAckError('Potvrda obavestenja nije uspela. Pokusajte ponovo.');
+      setAckError('Potvrda obaveštenja nije uspela. Pokušajte ponovo.');
     } finally {
       setAcknowledging(null);
     }
@@ -140,7 +141,7 @@ export function AlertsScreen() {
   };
 
   if (feed.loading && !feed.data) {
-    return <LoadingState message="Ucitavanje obavestenja..." />;
+    return <LoadingState message="Učitavanje obaveštenja..." />;
   }
 
   if (feed.notEntitled) {
@@ -177,10 +178,10 @@ export function AlertsScreen() {
         <View
           style={styles.summaryRow}
           accessible
-          accessibilityLabel={`Ukupno ${summary.total} obavestenja, ${summary.active} aktivnih, ${summary.unacknowledged} nepotvrdjenih, ${summary.critical} kriticnih.`}
+          accessibilityLabel={`Ukupno ${summary.total} obaveštenja, ${summary.active} aktivnih, ${summary.unacknowledged} nepotvrđenih, ${summary.critical} kritičnih.`}
         >
           <Text style={[styles.summaryText, { color: theme.colors.textSecondary }]}>
-            {summary.active} aktivnih · {summary.recovered} resenih · {summary.critical} kriticnih
+            {summary.active} aktivnih · {summary.recovered} rešenih · {summary.critical} kritičnih
           </Text>
         </View>
       ) : null}
@@ -200,11 +201,11 @@ export function AlertsScreen() {
         ListEmptyComponent={
           <EmptyState
             icon="notifications-off-outline"
-            title="Nema obavestenja"
+            title="Nema obaveštenja"
             description={
               statusFilter === 'all' && severityFilter === 'all' && locationFilter === 'all'
-                ? 'Sistem jos nije prijavio nijedno upozorenje. Ovde ce se pojaviti niske zalihe, kasnjenja u kuhinji, nabavka i razlike u kasi.'
-                : 'Nijedno obavestenje ne odgovara izabranim filterima.'
+                ? 'Sistem još nije prijavio nijedno upozorenje. Ovde će se pojaviti niske zalihe, kašnjenja u kuhinji, nabavka i razlike u kasi.'
+                : 'Nijedno obaveštenje ne odgovara izabranim filterima.'
             }
           />
         }
@@ -213,6 +214,8 @@ export function AlertsScreen() {
           const repeats = occurrenceLabel(item.occurrenceCount);
           const acked = ackedIds.includes(item.deliveryId) || !isUnacknowledged(item);
           const isRecovered = item.status === 'recovered';
+          const meta = eventMeta(item.eventType);
+          const body = alertBody(item);
 
           return (
             <View
@@ -232,7 +235,7 @@ export function AlertsScreen() {
                     style={[styles.severityBadge, { backgroundColor: theme.colors.success + '20' }]}
                   >
                     <Text style={[styles.severityText, { color: theme.colors.success }]}>
-                      Reseno
+                      Rešeno
                     </Text>
                   </View>
                 ) : null}
@@ -246,25 +249,31 @@ export function AlertsScreen() {
                 {!acked ? <View style={[styles.unreadDot, { backgroundColor: color }]} /> : null}
               </View>
 
-              <Text style={[styles.title, { color: theme.colors.text }]}>{item.title}</Text>
-              {item.body ? (
-                <Text style={[styles.body, { color: theme.colors.textSecondary }]}>
-                  {item.body}
+              <View style={styles.eventRow}>
+                <Ionicons
+                  name={meta.icon as keyof typeof Ionicons.glyphMap}
+                  size={16}
+                  color={theme.colors.textSecondary}
+                />
+                <Text style={[styles.eventLabel, { color: theme.colors.textSecondary }]}>
+                  {meta.label}
                 </Text>
+              </View>
+              <Text style={[styles.title, { color: theme.colors.text }]}>{item.title}</Text>
+              {body ? (
+                <Text style={[styles.body, { color: theme.colors.textSecondary }]}>{body}</Text>
               ) : null}
 
               <Text style={[styles.meta, { color: theme.colors.textSecondary }]}>
-                {item.eventType}
-              </Text>
-              <Text style={[styles.meta, { color: theme.colors.textSecondary }]}>
-                Prvi put: {formatDate(item.firstDetectedAt, 'long')}
-              </Text>
-              <Text style={[styles.meta, { color: theme.colors.textSecondary }]}>
-                Poslednji put: {formatDate(item.lastDetectedAt, 'long')}
+                {item.occurrenceCount > 1 ? 'Poslednji put: ' : ''}
+                {formatDate(item.lastDetectedAt, 'long')}
+                {item.occurrenceCount > 1
+                  ? ` · prvi put ${formatDate(item.firstDetectedAt, 'long')}`
+                  : ''}
               </Text>
               {isRecovered && item.recoveredAt ? (
                 <Text style={[styles.meta, { color: theme.colors.success }]}>
-                  Reseno: {formatDate(item.recoveredAt, 'long')}
+                  Rešeno: {formatDate(item.recoveredAt, 'long')}
                 </Text>
               ) : null}
 
@@ -274,8 +283,8 @@ export function AlertsScreen() {
                   onPress={() => void onAcknowledge(item)}
                   disabled={acknowledging === item.deliveryId}
                   accessibilityRole="button"
-                  accessibilityLabel={`Potvrdi obavestenje: ${item.title}`}
-                  accessibilityHint="Oznacava obavestenje kao procitano"
+                  accessibilityLabel={`Potvrdi obaveštenje: ${item.title}`}
+                  accessibilityHint="Označava obaveštenje kao pročitano"
                   accessibilityState={{ disabled: acknowledging === item.deliveryId }}
                 >
                   {acknowledging === item.deliveryId ? (
@@ -292,9 +301,9 @@ export function AlertsScreen() {
               ) : (
                 <Text
                   style={[styles.ackedText, { color: theme.colors.textSecondary }]}
-                  accessibilityLabel="Obavestenje je potvrdjeno"
+                  accessibilityLabel="Obaveštenje je potvrđeno"
                 >
-                  Potvrdjeno
+                  Potvrđeno
                 </Text>
               )}
             </View>
@@ -366,7 +375,16 @@ const styles = StyleSheet.create({
     marginBottom: 4,
   },
   meta: {
-    fontSize: 11,
+    fontSize: 12,
+  },
+  eventRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  eventLabel: {
+    fontSize: 12,
+    fontWeight: '600',
   },
   ackButton: {
     marginTop: 12,

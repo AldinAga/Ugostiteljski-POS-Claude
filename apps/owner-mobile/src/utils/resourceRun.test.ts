@@ -88,7 +88,7 @@ describe('CommitGate', () => {
 });
 
 describe('runResource — out-of-order resolution', () => {
-  it('AlertsScreen: "Sve" resolving AFTER "Kriticno" does not overwrite the screen', async () => {
+  it('AlertsScreen: "Sve" resolving AFTER "Kritično" does not overwrite the screen', async () => {
     const gate = new CommitGate();
     const { state, sink } = createSink<string[]>();
 
@@ -104,7 +104,7 @@ describe('runResource — out-of-order resolution', () => {
       gate,
       sink,
     });
-    // Tap "Kriticno" immediately — request B starts and supersedes A.
+    // Tap "Kritično" immediately — request B starts and supersedes A.
     const runB = runResource({
       key: 'notifications:all:critical:all',
       load: () => critical.promise,
@@ -121,7 +121,7 @@ describe('runResource — out-of-order resolution', () => {
     expect(state.data).toEqual(['critical-1']);
 
     // ...and the slow A lands last. Before the fix this clobbered the screen
-    // with every severity while the chip still read "Kriticno".
+    // with every severity while the chip still read "Kritično".
     all.resolve(['critical-1', 'info-1', 'warning-1']);
     await runA;
 
@@ -509,7 +509,7 @@ describe('runResource — behaviour preserved from before the fix', () => {
       sink,
     });
 
-    expect(state.error).toBe('Nema internet konekcije i nema sacuvanih podataka.');
+    expect(state.error).toBe('Nema internet konekcije i nema sačuvanih podataka.');
   });
 });
 

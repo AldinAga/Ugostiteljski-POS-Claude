@@ -5,7 +5,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '../stores/ThemeContext';
 import { useResource } from '../hooks/useResource';
 import { cashApi, CashMovement, varianceLabel, varianceTone } from '../api/cashApi';
-import { formatMinor } from '../utils';
+import { formatDate, formatMinor, formatTime } from '../utils';
 import { MainStackParamList } from '../types';
 import { toneColor } from './CashSessionsScreen';
 
@@ -23,7 +23,7 @@ const MOVEMENT_LABELS: Record<string, string> = {
   adjustment: 'Korekcija',
 };
 
-const fmt = (iso: string | null) => (iso ? new Date(iso).toLocaleString('sr-RS') : '–');
+const fmt = (iso: string | null) => (iso ? formatDate(iso, 'long') : '–');
 
 function Line({ k, v, color }: { k: string; v: string; color?: string }) {
   const { theme } = useTheme();
@@ -104,7 +104,7 @@ export function CashSessionDetailScreen({ route }: Props) {
       {(movements.data ?? []).map((m) => (
         <Line
           key={m.id}
-          k={`${MOVEMENT_LABELS[m.type] ?? m.type} · ${new Date(m.createdAt).toLocaleTimeString('sr-RS')}${m.note ? ` · ${m.note}` : ''}`}
+          k={`${MOVEMENT_LABELS[m.type] ?? m.type} · ${formatTime(m.createdAt)}${m.note ? ` · ${m.note}` : ''}`}
           v={formatMinor(m.amountMinor)}
         />
       ))}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { scopedStatCards } from './dashboardStats';
+import { deltaTone, scopedStatCards } from './dashboardStats';
 import type { DashboardStats } from '../types';
 
 const stats: DashboardStats = {
@@ -33,7 +33,33 @@ describe('scopedStatCards', () => {
   it('uses that location’s own numbers for one location and drops the tenant-wide rating', () => {
     const cards = scopedStatCards(stats, byLocation, 'a', money);
     expect(cards.map((c) => c.value)).toEqual(['300 RSD', '3']);
-    expect(cards[0]).toMatchObject({ change: '-10%', positive: false });
+    expect(cards[0]).toMatchObject({ change: '-10%', tone: 'negative' });
+  });
+
+  it('hides the rating tile when there are no ratings (cloud-api sends 0)', () => {
+    const cards = scopedStatCards(
+      { ...stats, averageRating: 0, ratingChange: '0%' },
+      byLocation,
+      'all',
+      money
+    );
+    expect(cards.map((c) => c.label)).toEqual(['Ukupni prihod', 'Porudžbine danas']);
+  });
+});
+
+describe('deltaTone', () => {
+  it('treats no change as neutral, not good news', () => {
+    expect(deltaTone('0%')).toBe('neutral');
+    expect(deltaTone('+0%')).toBe('neutral');
+    expect(deltaTone('0,0%')).toBe('neutral');
+    expect(deltaTone('')).toBe('neutral');
+    expect(deltaTone(undefined)).toBe('neutral');
+  });
+
+  it('colours real movement by its sign', () => {
+    expect(deltaTone('+5%')).toBe('positive');
+    expect(deltaTone('12.5%')).toBe('positive');
+    expect(deltaTone('-2%')).toBe('negative');
   });
 
   it('shows nothing rather than tenant totals when the location has no metrics row', () => {

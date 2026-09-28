@@ -12,6 +12,7 @@ import { useNavigation, CompositeNavigationProp } from '@react-navigation/native
 import type { BottomTabNavigationProp } from '@react-navigation/bottom-tabs';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { Ionicons } from '@expo/vector-icons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../stores/ThemeContext';
 import { useAuth } from '../stores/AuthContext';
 import { Card } from '../components/Card';
@@ -56,6 +57,9 @@ type DashboardNavigation = CompositeNavigationProp<
 
 export function DashboardScreen() {
   const { theme } = useTheme();
+  // The dashboard hides the tab header (its greeting is the header), so it
+  // owns the status-bar inset itself.
+  const insets = useSafeAreaInsets();
   const navigation = useNavigation<DashboardNavigation>();
   const { user, logout } = useAuth();
 
@@ -63,7 +67,7 @@ export function DashboardScreen() {
   const dashboard = useResource<OwnerDashboardResponse>({
     key: 'owner:dashboard',
     load: loadDashboard,
-    errorMessage: 'Nije moguce ucitati podatke. Povucite nadole za ponovni pokusaj.',
+    errorMessage: 'Nije moguće učitati podatke. Povucite nadole za ponovni pokušaj.',
     refreshIntervalMs: AUTO_REFRESH_INTERVAL_MS,
   });
 
@@ -83,7 +87,7 @@ export function DashboardScreen() {
   const activity: ActivityItem[] = dashboard.data?.recentActivity ?? [];
 
   const handleLogout = () => {
-    Alert.alert('Odjava', 'Da li ste sigurni da zelite da se odjavite?', [
+    Alert.alert('Odjava', 'Da li ste sigurni da želite da se odjavite?', [
       { text: 'Odustani', style: 'cancel' },
       { text: 'Odjavi se', style: 'destructive', onPress: () => void logout() },
     ]);
@@ -93,7 +97,7 @@ export function DashboardScreen() {
    * Every tile navigates to a screen that actually exists. The previous four
    * tiles all popped an "Ova funkcionalnost je u razvoju" alert; the two that
    * still had no destination (Zaposleni, which is a report dimension rather
-   * than a screen, and a duplicate Podesavanja tab link) were removed rather
+   * than a screen, and a duplicate Podešavanja tab link) were removed rather
    * than left as dead affordances.
    */
   const quickActions: Array<{
@@ -111,15 +115,15 @@ export function DashboardScreen() {
       onPress: () => navigation.navigate('CashSessions'),
     },
     {
-      label: 'Izvestaji',
-      hint: 'Otvara izvestaje o prodaji',
+      label: 'Izveštaji',
+      hint: 'Otvara izveštaje o prodaji',
       icon: 'bar-chart-outline',
       color: theme.colors.primary,
       onPress: () => navigation.navigate('ReportsTab'),
     },
     {
       label: 'Upozorenja',
-      hint: 'Otvara listu obavestenja i upozorenja',
+      hint: 'Otvara listu obaveštenja i upozorenja',
       icon: 'notifications-outline',
       color: theme.colors.error,
       onPress: () => navigation.navigate('AlertsTab'),
@@ -144,7 +148,7 @@ export function DashboardScreen() {
   const liveValue = (n: number | undefined) => (n === undefined ? '–' : String(n));
 
   if (dashboard.loading && !dashboard.data) {
-    return <LoadingState message="Ucitavanje..." />;
+    return <LoadingState message="Učitavanje..." />;
   }
 
   if (dashboard.notEntitled) {
@@ -167,25 +171,25 @@ export function DashboardScreen() {
             tintColor={theme.colors.primary}
           />
         }
-        contentContainerStyle={styles.scrollContent}
+        contentContainerStyle={[styles.scrollContent, { paddingTop: insets.top + 16 }]}
       >
         <View style={styles.header}>
           <View style={styles.welcome}>
             <Text style={[styles.welcomeText, { color: theme.colors.textSecondary }]}>
-              Dobrodosli,
+              Dobrodošli,
             </Text>
             <Text style={[styles.nameText, { color: theme.colors.text }]}>
               {user?.firstName || 'Vlasnik'}
             </Text>
           </View>
           <TouchableOpacity
-            style={[styles.logoutButton, { backgroundColor: theme.colors.error }]}
+            style={[styles.logoutButton, { borderColor: theme.colors.border }]}
             onPress={handleLogout}
             accessibilityRole="button"
             accessibilityLabel="Odjava"
             accessibilityHint="Odjavljuje vas iz aplikacije"
           >
-            <Text style={styles.logoutButtonText}>Odjava</Text>
+            <Text style={[styles.logoutButtonText, { color: theme.colors.error }]}>Odjava</Text>
           </TouchableOpacity>
         </View>
 
@@ -204,7 +208,7 @@ export function DashboardScreen() {
                 label={stat.label}
                 value={stat.value}
                 change={stat.change}
-                positive={stat.positive}
+                tone={stat.tone}
               />
             ))}
           </View>
@@ -225,17 +229,10 @@ export function DashboardScreen() {
             <Text style={{ color: theme.colors.error }}>{live.error}</Text>
           ) : (
             <View style={styles.statsGrid}>
-              <StatCard
-                label="Zauzeti stolovi"
-                value={liveValue(live.data?.totals.openTables)}
-                change=""
-                positive
-              />
+              <StatCard label="Zauzeti stolovi" value={liveValue(live.data?.totals.openTables)} />
               <StatCard
                 label="Zahtevi gostiju"
                 value={liveValue(live.data?.totals.openGuestRequests)}
-                change=""
-                positive
               />
             </View>
           )}
@@ -272,7 +269,7 @@ export function DashboardScreen() {
           {activity.length === 0 ? (
             <Card>
               <Text style={[styles.emptyState, { color: theme.colors.textSecondary }]}>
-                Nema nedavnih aktivnosti. Podaci ce se prikazati kada restorani pocnu sa radom.
+                Nema nedavnih aktivnosti. Podaci će se prikazati kada restorani počnu sa radom.
               </Text>
             </Card>
           ) : (
@@ -326,11 +323,12 @@ const styles = StyleSheet.create({
   },
   logoutButton: {
     paddingHorizontal: 16,
-    paddingVertical: 8,
-    borderRadius: 8,
+    minHeight: 44,
+    justifyContent: 'center',
+    borderRadius: 10,
+    borderWidth: 1,
   },
   logoutButtonText: {
-    color: '#FFFFFF',
     fontSize: 14,
     fontWeight: '600',
   },

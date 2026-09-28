@@ -1,14 +1,25 @@
 import type { DashboardStats } from '../types';
 import type { LocationMetrics } from '../api/dashboardApi';
 
+export type DeltaTone = 'positive' | 'negative' | 'neutral';
+
 export interface StatCardModel {
   label: string;
   value: string;
   change: string;
-  positive: boolean;
+  tone: DeltaTone;
 }
 
-const positive = (change: string) => !change.startsWith('-');
+/**
+ * Colour intent of a "+12%" / "-3%" / "0%" delta string from cloud-api.
+ * No change is neutral, not good news: painting "0%" green told the owner a
+ * dead day was going well.
+ */
+export function deltaTone(change: string | null | undefined): DeltaTone {
+  const n = Number.parseFloat(String(change ?? '').replace(',', '.'));
+  if (!Number.isFinite(n) || n === 0) return 'neutral';
+  return n > 0 ? 'positive' : 'negative';
+}
 
 /**
  * Stat tiles for the current location scope. For one location they come from
@@ -16,6 +27,10 @@ const positive = (change: string) => !change.startsWith('-');
  * rating, and showing the tenant-wide one under a single site's name would
  * misattribute it. "Aktivni stolovi" is gone everywhere — the live tiles
  * from GET /owner/live replace it with a real, current count.
+ *
+ * The rating tile is also dropped when there are no ratings (averageRating 0):
+ * cloud-api has no reviews table yet and always sends 0, and "0.0" reads as
+ * "guests hate us" rather than "no data".
  */
 export function scopedStatCards(
   stats: DashboardStats | null,
@@ -32,29 +47,32 @@ export function scopedStatCards(
         label: 'Ukupni prihod',
         value: formatMoney(loc.revenue),
         change: loc.revenueChangePct,
-        positive: positive(loc.revenueChangePct),
+        tone: deltaTone(loc.revenueChangePct),
       },
-      { label: 'Porudžbine danas', value: String(loc.orderCount), change: '', positive: true },
+      { label: 'Porudžbine danas', value: String(loc.orderCount), change: '', tone: 'neutral' },
     ];
   }
-  return [
+  const cards: StatCardModel[] = [
     {
       label: 'Ukupni prihod',
       value: formatMoney(stats.totalRevenue),
       change: stats.revenueChange,
-      positive: positive(stats.revenueChange),
+      tone: deltaTone(stats.revenueChange),
     },
     {
       label: 'Porudžbine danas',
       value: String(stats.ordersToday),
       change: stats.ordersChange,
-      positive: positive(stats.ordersChange),
+      tone: deltaTone(stats.ordersChange),
     },
-    {
+  ];
+  if (stats.averageRating > 0) {
+    cards.push({
       label: 'Prosečna ocena',
       value: stats.averageRating.toFixed(1),
       change: stats.ratingChange,
-      positive: positive(stats.ratingChange),
-    },
-  ];
+      tone: deltaTone(stats.ratingChange),
+    });
+  }
+  return cards;
 }

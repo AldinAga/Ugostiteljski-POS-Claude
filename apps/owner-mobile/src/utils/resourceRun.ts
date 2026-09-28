@@ -8,7 +8,7 @@
  *
  * THE BUG THIS FIXES: `run()` used to await the loader and then unconditionally
  * setData(result). Nothing recorded which request the result belonged to, so on
- * AlertsScreen tapping "Sve" and then quickly "Kriticno" left the screen
+ * AlertsScreen tapping "Sve" and then quickly "Kritično" left the screen
  * showing every severity if the first (slower) request resolved last — and
  * permanently, because nothing refetches. Same on ReportsScreen when switching
  * date range or location. A result arriving after the screen was popped also
@@ -144,7 +144,7 @@ export async function runResource<T>({
       sink.setError(null);
     } else {
       sink.setError(
-        wasOffline ? 'Nema internet konekcije i nema sacuvanih podataka.' : errorMessage
+        wasOffline ? 'Nema internet konekcije i nema sačuvanih podataka.' : errorMessage
       );
     }
   } finally {

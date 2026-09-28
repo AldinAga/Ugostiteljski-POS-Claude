@@ -15,7 +15,7 @@ interface LoadingStateProps {
   message?: string;
 }
 
-export function LoadingState({ message = 'Ucitavanje...' }: LoadingStateProps) {
+export function LoadingState({ message = 'Učitavanje...' }: LoadingStateProps) {
   const { theme } = useTheme();
   return (
     <View
@@ -37,7 +37,7 @@ interface ErrorStateProps {
   retryLabel?: string;
 }
 
-export function ErrorState({ message, onRetry, retryLabel = 'Pokusaj ponovo' }: ErrorStateProps) {
+export function ErrorState({ message, onRetry, retryLabel = 'Pokušaj ponovo' }: ErrorStateProps) {
   const { theme } = useTheme();
   return (
     <View
@@ -46,7 +46,7 @@ export function ErrorState({ message, onRetry, retryLabel = 'Pokusaj ponovo' }: 
     >
       <Ionicons name="alert-circle-outline" size={56} color={theme.colors.error} />
       <Text style={[styles.title, { color: theme.colors.text }]} accessibilityRole="header">
-        Greska pri ucitavanju
+        Greška pri učitavanju
       </Text>
       <Text style={[styles.message, { color: theme.colors.textSecondary }]}>{message}</Text>
       {onRetry ? (
@@ -55,9 +55,11 @@ export function ErrorState({ message, onRetry, retryLabel = 'Pokusaj ponovo' }: 
           onPress={onRetry}
           accessibilityRole="button"
           accessibilityLabel={retryLabel}
-          accessibilityHint="Ponovo ucitava podatke sa servera"
+          accessibilityHint="Ponovo učitava podatke sa servera"
         >
-          <Text style={styles.retryButtonText}>{retryLabel}</Text>
+          <Text style={[styles.retryButtonText, { color: theme.colors.onPrimary }]}>
+            {retryLabel}
+          </Text>
         </TouchableOpacity>
       ) : null}
     </View>
@@ -115,9 +117,9 @@ export function InlineErrorBanner({ message, onRetry }: ErrorStateProps) {
         <TouchableOpacity
           onPress={onRetry}
           accessibilityRole="button"
-          accessibilityLabel="Pokusaj ponovo"
+          accessibilityLabel="Pokušaj ponovo"
         >
-          <Text style={[styles.bannerRetry, { color: theme.colors.primary }]}>Pokusaj ponovo</Text>
+          <Text style={[styles.bannerRetry, { color: theme.colors.primary }]}>Pokušaj ponovo</Text>
         </TouchableOpacity>
       ) : null}
     </View>
@@ -151,7 +153,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   retryButtonText: {
-    color: '#FFFFFF',
     fontSize: 14,
     fontWeight: '600',
   },

@@ -112,7 +112,7 @@ export function severityRank(severity: NotificationSeverity): number {
 export function severityLabel(severity: NotificationSeverity): string {
   switch (severity) {
     case 'critical':
-      return 'Kriticno';
+      return 'Kritično';
     case 'high':
       return 'Visoko';
     case 'warning':

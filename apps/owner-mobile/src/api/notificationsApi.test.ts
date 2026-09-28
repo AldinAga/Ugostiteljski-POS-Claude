@@ -130,7 +130,7 @@ describe('severity helpers', () => {
   });
 
   it('labels every severity in Serbian', () => {
-    expect(severityLabel('critical')).toBe('Kriticno');
+    expect(severityLabel('critical')).toBe('Kritično');
     expect(severityLabel('high')).toBe('Visoko');
     expect(severityLabel('warning')).toBe('Upozorenje');
     expect(severityLabel('info')).toBe('Info');

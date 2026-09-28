@@ -138,9 +138,9 @@ export function LoginScreen() {
             disabled={busy}
           >
             {busy ? (
-              <ActivityIndicator size="small" color="#FFFFFF" />
+              <ActivityIndicator size="small" color={theme.colors.onPrimary} />
             ) : (
-              <Text style={styles.buttonText}>Prijavi se</Text>
+              <Text style={[styles.buttonText, { color: theme.colors.onPrimary }]}>Prijavi se</Text>
             )}
           </TouchableOpacity>
 
@@ -237,7 +237,6 @@ const styles = StyleSheet.create({
     marginTop: 8,
   },
   buttonText: {
-    color: '#FFFFFF',
     fontSize: 16,
     fontWeight: '600',
   },

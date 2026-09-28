@@ -13,7 +13,7 @@ export function ProfileScreen() {
   };
 
   const handleLogout = () => {
-    Alert.alert('Odjava', 'Da li ste sigurni da zelite da se odjavite?', [
+    Alert.alert('Odjava', 'Da li ste sigurni da želite da se odjavite?', [
       { text: 'Odustani', style: 'cancel' },
       { text: 'Odjavi se', style: 'destructive', onPress: logout },
     ]);
@@ -24,7 +24,9 @@ export function ProfileScreen() {
       <ScrollView contentContainerStyle={styles.scrollContent}>
         <View style={styles.header}>
           <View style={[styles.avatar, { backgroundColor: theme.colors.primary }]}>
-            <Text style={styles.avatarText}>{getInitials()}</Text>
+            <Text style={[styles.avatarText, { color: theme.colors.onPrimary }]}>
+              {getInitials()}
+            </Text>
           </View>
           <Text style={[styles.name, { color: theme.colors.text }]}>
             {user ? `${user.firstName} ${user.lastName}` : 'Vlasnik'}

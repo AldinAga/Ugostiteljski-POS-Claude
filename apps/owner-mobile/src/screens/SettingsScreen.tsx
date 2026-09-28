@@ -1,21 +1,30 @@
 import React from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, ScrollView, Switch, Alert } from 'react-native';
+import {
+  View,
+  Text,
+  StyleSheet,
+  TouchableOpacity,
+  ScrollView,
+  Pressable,
+  Alert,
+} from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useTheme } from '../stores/ThemeContext';
 import { appVersionLabel } from '../utils/version';
+import { THEME_PREFERENCES, ThemePreference } from '../utils/theme';
 import { MainStackParamList } from '../types';
 import { PushStatusRow } from '../components/PushStatusRow';
 
 export function SettingsScreen() {
-  const { theme, isDark, setTheme } = useTheme();
+  const { theme, preference, setPreference } = useTheme();
   const navigation = useNavigation<NativeStackNavigationProp<MainStackParamList>>();
 
-  const toggleTheme = async () => {
+  const choose = async (next: ThemePreference) => {
     try {
-      await setTheme(!isDark);
+      await setPreference(next);
     } catch {
-      Alert.alert('Greska', 'Nije uspelo promeniti temu');
+      Alert.alert('Greška', 'Promena teme nije uspela');
     }
   };
 
@@ -30,29 +39,52 @@ export function SettingsScreen() {
               { backgroundColor: theme.colors.surface, borderColor: theme.colors.border },
             ]}
           >
-            <View style={styles.settingRow}>
+            <View style={[styles.settingRow, styles.themeRow]}>
               <View style={styles.settingInfo}>
-                <Text style={[styles.settingLabel, { color: theme.colors.text }]}>Tamna tema</Text>
+                <Text style={[styles.settingLabel, { color: theme.colors.text }]}>Tema</Text>
                 <Text style={[styles.settingDescription, { color: theme.colors.textSecondary }]}>
-                  Promeni izgled aplikacije
+                  „Sistem“ prati podešavanje telefona
                 </Text>
               </View>
-              <Switch
-                value={isDark}
-                onValueChange={toggleTheme}
-                accessibilityRole="switch"
-                accessibilityLabel="Tamna tema"
-                accessibilityState={{ checked: isDark }}
-                trackColor={{ false: theme.colors.border, true: theme.colors.primary }}
-                thumbColor="#FFFFFF"
-              />
+              <View
+                style={[styles.segmented, { backgroundColor: theme.colors.background }]}
+                accessibilityRole="radiogroup"
+                accessibilityLabel="Tema aplikacije"
+              >
+                {THEME_PREFERENCES.map((option) => {
+                  const selected = preference === option.value;
+                  return (
+                    <Pressable
+                      key={option.value}
+                      onPress={() => void choose(option.value)}
+                      accessibilityRole="radio"
+                      accessibilityLabel={`Tema: ${option.label}`}
+                      accessibilityState={{ selected, checked: selected }}
+                      style={({ pressed }) => [
+                        styles.segment,
+                        selected && { backgroundColor: theme.colors.primary },
+                        pressed && styles.segmentPressed,
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.segmentText,
+                          { color: selected ? theme.colors.onPrimary : theme.colors.text },
+                        ]}
+                      >
+                        {option.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
             </View>
           </View>
         </View>
 
         <View style={styles.section}>
           <Text style={[styles.sectionTitle, { color: theme.colors.textSecondary }]}>
-            Obavestenja
+            Obaveštenja
           </Text>
           <View
             style={[
@@ -77,7 +109,7 @@ export function SettingsScreen() {
               onPress={() => navigation.navigate('Profile')}
               accessibilityRole="button"
               accessibilityLabel="Profil"
-              accessibilityHint="Otvara podatke o vasem nalogu"
+              accessibilityHint="Otvara podatke o vašem nalogu"
             >
               <View style={styles.settingInfo}>
                 <Text style={[styles.settingLabel, { color: theme.colors.text }]}>Profil</Text>
@@ -163,6 +195,31 @@ const styles = StyleSheet.create({
   settingDescription: {
     fontSize: 13,
     lineHeight: 18,
+  },
+  themeRow: {
+    flexDirection: 'column',
+    alignItems: 'stretch',
+    gap: 12,
+  },
+  segmented: {
+    flexDirection: 'row',
+    borderRadius: 10,
+    padding: 3,
+    gap: 3,
+  },
+  segment: {
+    flex: 1,
+    minHeight: 44,
+    borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  segmentPressed: {
+    transform: [{ scale: 0.97 }],
+  },
+  segmentText: {
+    fontSize: 14,
+    fontWeight: '600',
   },
   chevron: {
     fontSize: 22,

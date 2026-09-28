@@ -55,7 +55,12 @@ export function FilterChips<T extends string>({
             accessibilityState={{ selected: isSelected }}
             accessibilityLabel={`${groupLabel}: ${option.label}`}
           >
-            <Text style={[styles.chipText, { color: isSelected ? '#FFFFFF' : theme.colors.text }]}>
+            <Text
+              style={[
+                styles.chipText,
+                { color: isSelected ? theme.colors.onPrimary : theme.colors.text },
+              ]}
+            >
               {option.label}
             </Text>
           </TouchableOpacity>

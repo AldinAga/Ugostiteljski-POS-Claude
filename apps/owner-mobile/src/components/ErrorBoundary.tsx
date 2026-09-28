@@ -81,9 +81,9 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
     if (this.state.hasError) {
       return (
         <View style={styles.container}>
-          <Text style={styles.title}>Nesto je poslo po zlu</Text>
+          <Text style={styles.title}>Nešto je pošlo po zlu</Text>
           <Text style={styles.message}>
-            Dogodila se nepoznata greska. Pokusajte ponovo ili kontaktirajte podrsku.
+            Dogodila se nepoznata greška. Pokušajte ponovo ili kontaktirajte podršku.
           </Text>
           {__DEV__ && this.state.error && (
             <View style={styles.debugContainer}>

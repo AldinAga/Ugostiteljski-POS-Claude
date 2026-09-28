@@ -50,7 +50,7 @@ describe('describeFreshness', () => {
   it('reports live data fetched just now', () => {
     const result = describeFreshness({ lastUpdatedAt: NOW - 1000, now: NOW, offline: false });
     expect(result.state).toBe('live');
-    expect(result.detail).toContain('Azurirano');
+    expect(result.detail).toContain('Ažurirano');
   });
 
   it('flags data older than the stale window as delayed, not live', () => {
@@ -76,13 +76,13 @@ describe('describeFreshness', () => {
     const result = describeFreshness({ lastUpdatedAt: NOW - 500, now: NOW, offline: true });
     expect(result.state).toBe('offline');
     expect(result.label).toBe('OFFLINE PODACI');
-    expect(result.detail).toContain('Poslednje azuriranje');
+    expect(result.detail).toContain('Poslednje ažuriranje');
   });
 
   it('says so when offline with nothing cached at all', () => {
     const result = describeFreshness({ lastUpdatedAt: null, now: NOW, offline: true });
     expect(result.state).toBe('offline');
-    expect(result.detail).toBe('Nema kesiranih podataka');
+    expect(result.detail).toBe('Nema keširanih podataka');
   });
 
   it('does not claim liveness before the first successful fetch', () => {
