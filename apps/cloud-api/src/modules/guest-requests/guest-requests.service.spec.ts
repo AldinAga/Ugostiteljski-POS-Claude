@@ -112,7 +112,20 @@ describe('GuestRequestsService guest.request_created', () => {
         dedupKey: 'guest.request_created:req-1',
         locationId: 'loc-1',
         recipientEmployeeIds: ['emp-owner'],
+        title: 'Sto 5 poziva konobara',
       })
+    );
+  });
+
+  it('titles a bill request in proper Serbian', async () => {
+    const notifications: any = { raiseEvent: jest.fn().mockResolvedValue({}) };
+    const owners: any = { resolve: jest.fn().mockResolvedValue(['emp-owner']) };
+    await new GuestRequestsService(dbFor([]), events, notifications, owners).notifyCreated(
+      'tenant-1',
+      { ...view, type: 'request_bill' }
+    );
+    expect(notifications.raiseEvent).toHaveBeenCalledWith(
+      expect.objectContaining({ title: 'Sto 5 traži račun', body: 'Zahtev gosta: Sto 5' })
     );
   });
 

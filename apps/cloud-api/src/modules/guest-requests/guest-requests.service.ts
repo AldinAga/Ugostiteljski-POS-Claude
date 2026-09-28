@@ -111,7 +111,7 @@ export class GuestRequestsService {
       const recipientEmployeeIds = await this.ownerRecipients.resolve(tenantId);
       // An empty list would make dispatch fall back to every employee.
       if (recipientEmployeeIds.length === 0) return;
-      const what = request.type === 'request_bill' ? 'trazi racun' : 'poziva konobara';
+      const what = request.type === 'request_bill' ? 'traži račun' : 'poziva konobara';
       await this.notifications.raiseEvent({
         tenantId,
         eventType: 'guest.request_created',
