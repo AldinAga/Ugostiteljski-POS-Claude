@@ -1,5 +1,19 @@
 import { Logger } from '@nestjs/common';
-import { DemoTenantService } from './demo-tenant.service';
+import { DemoTenantService, demoTenantName } from './demo-tenant.service';
+
+// Two demos both called „Demo Restoran & Bar“ could only be told apart by slug in
+// central admin (and broke a strict-mode E2E selector). The default name carries
+// the slug's suffix; an explicit name is the salesperson's choice and kept as is.
+describe('demoTenantName', () => {
+  it('suffixes the default name with the slug tail so two demos differ', () => {
+    expect(demoTenantName(undefined, 'demo-3f9a1c2b')).toBe('Demo Restoran & Bar #3f9a');
+    expect(demoTenantName('  ', 'demo-00aa11bb')).toBe('Demo Restoran & Bar #00aa');
+  });
+
+  it('keeps an explicit name untouched (trimmed)', () => {
+    expect(demoTenantName('  Kafana Kod Mike ', 'demo-3f9a1c2b')).toBe('Kafana Kod Mike');
+  });
+});
 
 /**
  * create()'s compensation path: when the subscription fails the half-made demo is

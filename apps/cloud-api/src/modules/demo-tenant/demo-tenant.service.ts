@@ -16,6 +16,18 @@ import { DEMO_EMPLOYEES, DEMO_ROLES } from './scenario/demo-menu';
 
 const DEFAULT_NAME = 'Demo Restoran & Bar';
 const TIMEZONE = 'Europe/Belgrade';
+/**
+ * Every default-named demo used to be „Demo Restoran & Bar“, so central admin
+ * listed indistinguishable rows. The default carries the slug's first 4 hex
+ * chars (the slug is already unique and shown next to the name); a name the
+ * salesperson typed is theirs and kept.
+ */
+export function demoTenantName(requested: string | undefined, slug: string): string {
+  const typed = requested?.trim();
+  if (typed) return typed;
+  return `${DEFAULT_NAME} #${slug.replace(/^demo-/, '').slice(0, 4)}`;
+}
+
 const RESET_REFUSAL = 'Samo demo restoran može da se resetuje.';
 const DELETE_REFUSAL = 'Samo demo restoran može da se obriše.';
 
@@ -125,7 +137,8 @@ export class DemoTenantService {
       .limit(1);
     if (!plan) throw new ConflictException('Nema aktivnog plana za demo restoran.');
 
-    const name = input.name?.trim() || DEFAULT_NAME;
+    const slug = `demo-${randomBytes(4).toString('hex')}`;
+    const name = demoTenantName(input.name, slug);
     const now = new Date();
     const scenario = buildDemoScenario(now, randomInt(1, 2 ** 31), TIMEZONE);
     const { plain, secrets } = await generateDemoSecrets(scenario);
@@ -135,7 +148,7 @@ export class DemoTenantService {
         .insert(schema.tenants)
         .values({
           name,
-          slug: `demo-${randomBytes(4).toString('hex')}`,
+          slug,
           status: 'active',
           isDemo: true,
           demoSeededAt: now,
