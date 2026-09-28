@@ -12,7 +12,7 @@ import { config } from '../utils/config';
  *
  * Routes that DO NOT exist and are therefore not called from here:
  *   POST /auth/refresh                 -> no refresh-token flow server-side
- *   POST /auth/logout                  -> no server-side token revocation
+ *   POST /auth/logout                  -> exists, but is the web cookie-session logout
  *   POST /auth/password-reset/request  -> no password-reset flow
  *
  * KNOWN LIMITATION (deliberate, not an oversight): cloud-api issues a single
@@ -95,10 +95,10 @@ export const authApi = {
   },
 
   /**
-   * Local-only logout. cloud-api exposes no POST /auth/logout and has no
-   * token-revocation mechanism, so the access token stays technically valid
-   * until it expires on its own. All we can honestly do is drop it from the
-   * device. The actual storage clearing lives in AuthContext.clearSession().
+   * Local-only logout. cloud-api's POST /auth/logout exists but is the
+   * cookie-session logout (CSRF-checked, SkipAuth) for the web apps; it cannot
+   * revoke this app's bearer token, so logout here stays local. All we can
+   * honestly do is drop the token from the device. The actual storage clearing lives in AuthContext.clearSession().
    */
   logout: async (): Promise<void> => {
     // Intentionally a no-op network-wise. Kept as a function so callers keep a

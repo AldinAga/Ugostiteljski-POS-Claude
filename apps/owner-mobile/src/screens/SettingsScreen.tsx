@@ -1,17 +1,15 @@
-import React, { useState } from 'react';
+import React from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, ScrollView, Switch, Alert } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useTheme } from '../stores/ThemeContext';
 import { appVersionLabel } from '../utils/version';
 import { MainStackParamList } from '../types';
+import { PushStatusRow } from '../components/PushStatusRow';
 
 export function SettingsScreen() {
   const { theme, isDark, setTheme } = useTheme();
   const navigation = useNavigation<NativeStackNavigationProp<MainStackParamList>>();
-  const [notificationsEnabled, setNotificationsEnabled] = useState(true);
-  const [biometricsEnabled, setBiometricsEnabled] = useState(false);
-  const [language] = useState<'sr' | 'en'>('sr');
 
   const toggleTheme = async () => {
     try {
@@ -19,12 +17,6 @@ export function SettingsScreen() {
     } catch {
       Alert.alert('Greska', 'Nije uspelo promeniti temu');
     }
-  };
-
-  const showComingSoon = (feature: string) => {
-    Alert.alert(feature, 'Ova funkcionalnost je u razvoju i bice dostupna u buducim iteracijama.', [
-      { text: 'OK' },
-    ]);
   };
 
   return (
@@ -68,85 +60,7 @@ export function SettingsScreen() {
               { backgroundColor: theme.colors.surface, borderColor: theme.colors.border },
             ]}
           >
-            <View style={styles.settingRow}>
-              <View style={styles.settingInfo}>
-                <Text style={[styles.settingLabel, { color: theme.colors.text }]}>
-                  Push obavestenja
-                </Text>
-                <Text style={[styles.settingDescription, { color: theme.colors.textSecondary }]}>
-                  Obavestenja o narudzbinama i upozorenjima
-                </Text>
-              </View>
-              <Switch
-                value={notificationsEnabled}
-                onValueChange={setNotificationsEnabled}
-                accessibilityRole="switch"
-                accessibilityLabel="Push obavestenja"
-                accessibilityState={{ checked: notificationsEnabled }}
-                trackColor={{ false: theme.colors.border, true: theme.colors.primary }}
-                thumbColor="#FFFFFF"
-              />
-            </View>
-          </View>
-        </View>
-
-        <View style={styles.section}>
-          <Text style={[styles.sectionTitle, { color: theme.colors.textSecondary }]}>
-            Bezbednost
-          </Text>
-          <View
-            style={[
-              styles.card,
-              { backgroundColor: theme.colors.surface, borderColor: theme.colors.border },
-            ]}
-          >
-            <View style={styles.settingRow}>
-              <View style={styles.settingInfo}>
-                <Text style={[styles.settingLabel, { color: theme.colors.text }]}>
-                  Biometrijska prijava
-                </Text>
-                <Text style={[styles.settingDescription, { color: theme.colors.textSecondary }]}>
-                  Prijava pomocu otiska ili Face ID
-                </Text>
-              </View>
-              <Switch
-                value={biometricsEnabled}
-                onValueChange={setBiometricsEnabled}
-                accessibilityRole="switch"
-                accessibilityLabel="Biometrijska prijava"
-                accessibilityState={{ checked: biometricsEnabled }}
-                trackColor={{ false: theme.colors.border, true: theme.colors.primary }}
-                thumbColor="#FFFFFF"
-              />
-            </View>
-          </View>
-        </View>
-
-        <View style={styles.section}>
-          <Text style={[styles.sectionTitle, { color: theme.colors.textSecondary }]}>Jezik</Text>
-          <View
-            style={[
-              styles.card,
-              { backgroundColor: theme.colors.surface, borderColor: theme.colors.border },
-            ]}
-          >
-            <TouchableOpacity
-              style={styles.settingRow}
-              onPress={() => showComingSoon('Jezik')}
-              accessibilityRole="button"
-              accessibilityLabel="Jezik aplikacije"
-              accessibilityHint="Izbor jezika jos nije dostupan"
-            >
-              <View style={styles.settingInfo}>
-                <Text style={[styles.settingLabel, { color: theme.colors.text }]}>
-                  Jezik aplikacije
-                </Text>
-                <Text style={[styles.settingDescription, { color: theme.colors.textSecondary }]}>
-                  {language === 'sr' ? 'Srpski' : 'English'}
-                </Text>
-              </View>
-              <Text style={[styles.chevron, { color: theme.colors.textSecondary }]}>›</Text>
-            </TouchableOpacity>
+            <PushStatusRow />
           </View>
         </View>
 

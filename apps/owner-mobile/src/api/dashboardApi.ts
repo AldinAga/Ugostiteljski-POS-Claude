@@ -10,105 +10,43 @@ export interface ActivityItem {
   restaurantId?: string;
 }
 
+/** Mirrors LocationMetricsView in apps/cloud-api/src/modules/owner/owner.service.ts. */
+export interface LocationMetrics {
+  locationId: string;
+  locationName: string;
+  revenue: number;
+  orderCount: number;
+  averageTicket: number;
+  revenueChangePct: string;
+}
+
 export interface OwnerDashboardResponse {
   stats: DashboardStats;
   restaurants: RestaurantListItem[];
   recentActivity: ActivityItem[];
+  byLocation: LocationMetrics[];
+}
+
+/** Mirrors OwnerLiveView (GET /owner/live). */
+export interface OwnerLiveResponse {
+  generatedAt: string;
+  locations: Array<{
+    locationId: string;
+    locationName: string;
+    openTables: number;
+    openGuestRequests: number;
+  }>;
+  totals: { openTables: number; openGuestRequests: number };
 }
 
 /**
- * Dashboard API for owner-level analytics across all restaurants.
- * Falls back to realistic mock data in __DEV__ when backend is unavailable.
+ * No mock fallback: a failing call surfaces as an error (or the last good
+ * snapshot via useResource), the same as every other API module here.
  */
 export const dashboardApi = {
-  getOwnerDashboard: async (): Promise<OwnerDashboardResponse> => {
-    try {
-      return await apiClient.get<OwnerDashboardResponse>('/owner/dashboard');
-    } catch (error) {
-      if (__DEV__) {
-        console.warn('Dashboard API unavailable, using mock data:', error);
-        // Simulate network latency
-        await new Promise((r) => setTimeout(r, 400));
-        return getMockDashboard();
-      }
-      throw error;
-    }
-  },
-
-  getRestaurantDashboard: (restaurantId: string) =>
-    apiClient.get<DashboardStats>(`/restaurants/${restaurantId}/dashboard`),
-
-  getRevenueSeries: (params: { from: string; to: string; restaurantId?: string }) =>
-    apiClient.get<Array<{ date: string; revenue: number; orders: number }>>(
-      '/owner/analytics/revenue',
-      { params }
-    ),
+  getOwnerDashboard: () => apiClient.get<OwnerDashboardResponse>('/owner/dashboard'),
+  getLive: (locationId?: string) =>
+    apiClient.get<OwnerLiveResponse>('/owner/live', { params: locationId ? { locationId } : {} }),
 };
-
-function getMockDashboard(): OwnerDashboardResponse {
-  return {
-    stats: {
-      totalRevenue: 125000,
-      ordersToday: 47,
-      activeTables: { active: 8, total: 35 },
-      averageRating: 4.6,
-      revenueChange: '+12%',
-      ordersChange: '+8%',
-      ratingChange: '+0.2',
-    },
-    restaurants: [
-      {
-        id: '1',
-        name: 'Restoran "Kod Milana"',
-        address: 'Knez Mihailova 15, Beograd',
-        status: 'active',
-        tablesCount: 12,
-        todayRevenue: 45000,
-      },
-      {
-        id: '2',
-        name: 'Pizzeria "Bella Napoli"',
-        address: 'Bulevar Oslobodjenja 42, Novi Sad',
-        status: 'active',
-        tablesCount: 8,
-        todayRevenue: 32000,
-      },
-      {
-        id: '3',
-        name: 'Kafana "Stara Srbija"',
-        address: 'Skadarska 28, Beograd',
-        status: 'inactive',
-        tablesCount: 15,
-        todayRevenue: 0,
-      },
-    ],
-    recentActivity: [
-      {
-        id: 'a1',
-        type: 'order',
-        title: 'Nova porudzbina #1247',
-        description: 'Restoran "Kod Milana" - 4.850 RSD',
-        timestamp: new Date(Date.now() - 5 * 60000).toISOString(),
-        restaurantId: '1',
-      },
-      {
-        id: 'a2',
-        type: 'payment',
-        title: 'Uplata primljena',
-        description: 'Pizzeria "Bella Napoli" - 12.300 RSD',
-        timestamp: new Date(Date.now() - 15 * 60000).toISOString(),
-        restaurantId: '2',
-      },
-      {
-        id: 'a3',
-        type: 'review',
-        title: 'Nova ocena 5*',
-        description: 'Restoran "Kod Milana" - "Odlicna usluga!"',
-        timestamp: new Date(Date.now() - 45 * 60000).toISOString(),
-        restaurantId: '1',
-      },
-    ],
-  };
-}
 
 export default dashboardApi;
