@@ -4,6 +4,9 @@ node_modules/
 
 # Build outputs
 dist/
+dist-web/
+# Expo CLI state written by `expo export` / `expo start`
+.expo/
 .next/
 out/
 build/

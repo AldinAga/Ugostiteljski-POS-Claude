@@ -346,6 +346,24 @@ services:
     networks:
       - ugpos-net
 
+  # ─── owner-mobile-web (Expo web export, LOCAL VERIFICATION ONLY) ────────
+  # The product is a native app (EAS). This service exists so owner-mobile can
+  # be exercised end to end against the local stack at phone size. Bearer
+  # auth, no proxy identity - same trust shape as the native app.
+  owner-mobile-web:
+    build:
+      context: ../..
+      dockerfile: infrastructure/docker/Dockerfile.owner-mobile-web
+    container_name: ugpos-owner-mobile-web
+    restart: unless-stopped
+    depends_on:
+      cloud-api:
+        condition: service_healthy
+    ports:
+      - '${OWNER_MOBILE_WEB_PORT:-13006}:80'
+    networks:
+      - ugpos-net
+
   # ─── Site Gateway (dev/test only — NOT how production runs) ────────────
   # Site Gateway is a per-restaurant OS service (docs/architecture/
   # deployment-topology.md section 3): Windows/Linux service, local SQLite

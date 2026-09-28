@@ -1,0 +1,63 @@
+# ═══════════════════════════════════════════════════════════════════════════
+# owner-mobile as an Expo WEB export, for local verification on the Docker
+# stack only (the product ships as native EAS builds). Same shape as
+# Dockerfile.guest-web: repo-root context, offline pnpm install from a fetched
+# store, static files behind the shared nginx SPA config. The app calls
+# /api/backend/* same-origin; nginx rewrites that to cloud-api's /api/v1/*
+# (and refuses /api/backend/internal/, as for every other web app).
+# No proxy identity (blanked below): owner-mobile is a direct bearer-token
+# tenant caller, which ProxyIdentityGuard allows on tenant routes.
+#
+#   docker build -f infrastructure/docker/Dockerfile.owner-mobile-web .
+# ═══════════════════════════════════════════════════════════════════════════
+
+FROM node:20-alpine AS base
+RUN corepack enable && corepack prepare pnpm@9.6.0 --activate
+ENV PNPM_HOME="/pnpm"
+ENV PATH="$PNPM_HOME:$PATH"
+RUN pnpm config set store-dir /pnpm/store
+
+FROM base AS fetch
+WORKDIR /app
+COPY pnpm-lock.yaml ./
+# --ignore-scripts: skip compiling the lockfile's backend-only native modules.
+RUN pnpm fetch --ignore-scripts
+
+FROM base AS build
+WORKDIR /app
+
+COPY --from=fetch /pnpm/store /pnpm/store
+COPY . .
+
+RUN rm -rf node_modules .git \
+    apps/*/node_modules apps/*/dist apps/*/dist-web apps/*/.expo apps/*/coverage \
+    packages/*/node_modules packages/*/dist \
+    infrastructure/*/node_modules
+
+RUN pnpm install --offline --frozen-lockfile --ignore-scripts --filter "@pos/owner-mobile..."
+
+# EXPO_PUBLIC_* are inlined into the bundle at export time.
+ENV EXPO_PUBLIC_API_URL=/api/backend
+ENV EXPO_NO_TELEMETRY=1
+ENV CI=1
+
+# The CLI is invoked with node directly: through the npm shim a missing
+# dependency shows up as a silent hang at "Starting Metro Bundler".
+RUN cd apps/owner-mobile && node node_modules/expo/bin/cli export --platform web --output-dir dist-web
+
+FROM nginx:1.27-alpine AS production
+
+RUN rm -rf /usr/share/nginx/html/* && \
+    rm -f /etc/nginx/conf.d/default.conf
+
+COPY infrastructure/docker/nginx-spa.conf /etc/nginx/conf.d/default.conf
+RUN sed -i 's/${PROXY_IDENTITY}//g' /etc/nginx/conf.d/default.conf
+COPY --from=build /app/apps/owner-mobile/dist-web /usr/share/nginx/html
+
+# 127.0.0.1, not localhost: busybox wget resolves localhost to ::1 first.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
+  CMD wget -qO- http://127.0.0.1:80/healthz || exit 1
+
+EXPOSE 80
+
+CMD ["nginx", "-g", "daemon off;"]
