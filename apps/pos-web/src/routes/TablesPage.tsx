@@ -14,6 +14,7 @@ import { useNow } from '@/hooks';
 import { useAuthStore, useCartStore, useTablesStore } from '@/stores';
 import { useGuestRequestsStore, type GuestRequestType } from '@/stores/guestRequests';
 import type { VenueTable } from '@/stores';
+import { tablesNotice } from './tablesNotice';
 
 type SummaryStatus = 'available' | 'occupied' | 'reserved' | 'other';
 
@@ -48,6 +49,7 @@ export function TablesPage() {
   const { user, logout } = useAuthStore();
   const resolveLocationId = useCartStore((state) => state.resolveLocationId);
   const selectTable = useCartStore((state) => state.selectTable);
+  const locationError = useCartStore((state) => state.error);
   const { areas, tables, isLoading, error, loaded, fetchTables } = useTablesStore();
 
   const [selectedAreaId, setSelectedAreaId] = useState<string | null>(null);
@@ -131,6 +133,15 @@ export function TablesPage() {
     [highlight]
   );
 
+  const notice = tablesNotice({
+    isLoading,
+    loaded,
+    tableCount: tables.length,
+    visibleCount: visibleTables.length,
+    tablesError: error,
+    locationError,
+  });
+
   function handleRetry() {
     resolveLocationId()
       .then((locationId) => fetchTables(locationId))
@@ -210,9 +221,9 @@ export function TablesPage() {
         </div>
       )}
 
-      {error && (
+      {notice?.kind === 'error' && (
         <div className="banner banner--error" role="alert">
-          {error}
+          {notice.text}
           <TouchButton variant="secondary" size="sm" onClick={handleRetry}>
             Pokušaj ponovo
           </TouchButton>
@@ -261,11 +272,9 @@ export function TablesPage() {
           </div>
         )}
 
-        {isLoading && !loaded && <div className="pos-loading">Učitavanje stolova…</div>}
+        {notice?.kind === 'loading' && <div className="pos-loading">{notice.text}</div>}
 
-        {loaded && visibleTables.length === 0 && (
-          <p className="pos-empty">Nema stolova u ovoj prostoriji.</p>
-        )}
+        {notice?.kind === 'empty' && <p className="pos-empty">{notice.text}</p>}
 
         <FloorPlan
           tables={visibleTables}
