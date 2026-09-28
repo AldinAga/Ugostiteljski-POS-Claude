@@ -55,7 +55,12 @@ export class OwnerLiveService {
   ) {}
 
   async getLive(tenantId: string, locationId?: string): Promise<OwnerLiveView> {
-    const all: { id: string; name: string }[] = await this.locationService.findByTenant(tenantId);
+    // Active only: a deactivated location is closed, so it must neither show up
+    // on the dashboard nor be targetable by ?locationId (matches OwnerDigestService).
+    const all: { id: string; name: string }[] = await this.locationService.findByTenant(
+      tenantId,
+      true
+    );
     const scope = locationId ? all.filter((l) => l.id === locationId) : all;
     if (locationId && scope.length === 0) throw new NotFoundException('Lokacija nije pronađena');
     const ids = scope.map((l) => l.id);

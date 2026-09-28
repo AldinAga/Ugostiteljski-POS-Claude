@@ -38,7 +38,38 @@ describe('OwnerLiveService.getLive', () => {
     };
     const service = new OwnerLiveService({} as any, locationService);
     await expect(service.getLive('tenant-1', 'b')).rejects.toBeInstanceOf(NotFoundException);
-    expect(locationService.findByTenant).toHaveBeenCalledWith('tenant-1');
+    expect(locationService.findByTenant).toHaveBeenCalledWith('tenant-1', true);
+  });
+
+  describe('deactivated locations', () => {
+    // Fake mirrors LocationService.findByTenant(tenantId, activeOnly): the
+    // inactive row is only filtered out when activeOnly is requested.
+    const rows = [
+      { id: 'active', name: 'Otvoren', isActive: true },
+      { id: 'inactive', name: 'Zatvoren', isActive: false },
+    ];
+    const locationService: any = {
+      findByTenant: jest.fn(async (_t: string, activeOnly = false) =>
+        activeOnly ? rows.filter((r) => r.isActive) : rows
+      ),
+    };
+    const db: any = {
+      select: () => db,
+      from: () => db,
+      where: () => db,
+      groupBy: async () => [],
+    };
+
+    it('are excluded from the list', async () => {
+      const out = await new OwnerLiveService(db, locationService).getLive('tenant-1');
+      expect(out.locations.map((l) => l.locationId)).toEqual(['active']);
+    });
+
+    it('404 when targeted by locationId', async () => {
+      await expect(
+        new OwnerLiveService(db, locationService).getLive('tenant-1', 'inactive')
+      ).rejects.toBeInstanceOf(NotFoundException);
+    });
   });
 });
 
