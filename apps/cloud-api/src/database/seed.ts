@@ -37,6 +37,7 @@ import { calculateOrderItemTotals, sumTotals } from '../modules/orders/order-pri
 import { Ed25519Service } from '../modules/subscription/crypto/ed25519.service';
 import { EntitlementSignerService } from '../modules/subscription/entitlement-signer.service';
 import { ALL_MODULES } from '@pos/module-registry';
+import { roleSpecs as ROLE_SPECS } from './seed-role-specs';
 
 // ---------------------------------------------------------------------------
 // Minimalan .env loader (bez dotenv zavisnosti). .env je gitignored.
@@ -1086,69 +1087,9 @@ async function seedRbacAndSubscription(tx: Tx, tenantId: string, locationId: str
 
   // --- Roles ---
   const roles: Record<string, any> = {};
-  const roleSpecs: Array<{
-    key: string;
-    name: string;
-    isSystem: boolean;
-    perms: string[];
-    desc: string;
-  }> = [
-    { key: 'owner', name: 'Owner', isSystem: true, perms: [], desc: 'Vlasnik — pun pristup' },
-    { key: 'admin', name: 'Admin', isSystem: true, perms: [], desc: 'Administrator — pun pristup' },
-    {
-      key: 'cashier',
-      name: 'Kasir',
-      isSystem: false,
-      perms: [
-        'orders.create',
-        'orders.read',
-        'orders.add_item',
-        'orders.send',
-        'orders.cancel_sent_item',
-        'orders.cancel_order',
-        'payments.create',
-        'payments.view',
-        'cash_shifts.open',
-        'cash_shifts.close',
-        'cash_shifts.cash_in',
-        'work_shifts.clock',
-        'roster.view',
-        'catalog.view',
-        'venue.view',
-        'pos.tables.manage',
-      ],
-      desc: 'Kasir — prodaja i plaćanja',
-    },
-    {
-      key: 'waiter',
-      name: 'Konobar',
-      isSystem: false,
-      perms: [
-        'orders.create',
-        'orders.read',
-        'orders.add_item',
-        'orders.send',
-        'work_shifts.clock',
-        'roster.view',
-        'catalog.view',
-        'venue.view',
-        'pos.tables.manage',
-      ],
-      desc: 'Konobar — prijem narudžbina',
-    },
-    {
-      // Assigned only to the per-tenant "QR Gost" pseudo-employee GuestService
-      // mints (get-or-create, not seeded here so it also exists for tenants
-      // created after this file last ran) -- see guest.service.ts. Deliberately
-      // excludes orders.read: a guest session must be able to place ITS OWN
-      // order without being able to list every order at the location.
-      key: 'qr_guest',
-      name: 'QR Gost',
-      isSystem: false,
-      perms: ['orders.create', 'orders.add_item', 'orders.send', 'catalog.view'],
-      desc: 'Samostalno naručivanje putem QR koda — bez pristupa tuđim narudžbama',
-    },
-  ];
+  // Role definitions live in ./seed-role-specs.ts (shared with the test that
+  // ties DEMO_ROLES to this data plus migration 0032's grants).
+  const roleSpecs = ROLE_SPECS;
   for (const r of roleSpecs) {
     const role = await getOrCreate(
       () =>

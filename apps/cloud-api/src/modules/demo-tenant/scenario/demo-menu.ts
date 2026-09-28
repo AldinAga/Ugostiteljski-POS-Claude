@@ -352,8 +352,9 @@ export const DEMO_ROLES: DemoRole[] = [
   },
 ];
 
-// PINs are deliberately fixed and shown in central admin after create/reset:
-// the salesperson types them on the till during the meeting.
+// PINs below are placeholders only: the real PIN is generated randomly on each
+// tenant create/reset and shown in central admin at that point, not fixed here —
+// the salesperson reads it off the screen and types it on the till during the meeting.
 export const DEMO_EMPLOYEES: DemoEmployee[] = [
   {
     key: 'owner',
