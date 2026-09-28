@@ -6,6 +6,26 @@ const NOW = new Date('2026-09-27T15:30:00.000Z');
 const SEED = 42;
 
 describe('buildDemoScenario', () => {
+  // Fail-closed RBAC (0032): pos-web resolves the location via GET /locations
+  // (venue.view) before it can show the floor plan. A demo role missing it gave
+  // the demo POS a silently empty "Izbor stola" screen. Mirrors 0032's grants.
+  it('grants demo roles the read keys migration 0032 gives every seeded role', () => {
+    const byName = Object.fromEntries(
+      buildDemoScenario(NOW, SEED).roles.map((r) => [r.name, r.permissions])
+    );
+    for (const staff of ['Owner', 'Admin', 'Kasir', 'Konobar']) {
+      expect({ staff, perms: byName[staff] }).toEqual({
+        staff,
+        perms: expect.arrayContaining(['venue.view', 'catalog.view']),
+      });
+    }
+    for (const floor of ['Kasir', 'Konobar']) {
+      expect(byName[floor]).toContain('pos.tables.manage');
+    }
+    expect(byName['QR Gost']).toContain('catalog.view');
+    expect(byName['QR Gost']).not.toContain('venue.view');
+  });
+
   it('is deterministic for a fixed now and seed', () => {
     expect(buildDemoScenario(NOW, SEED)).toEqual(buildDemoScenario(NOW, SEED));
   });

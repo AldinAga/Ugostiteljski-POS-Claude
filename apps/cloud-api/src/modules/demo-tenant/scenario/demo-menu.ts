@@ -282,20 +282,24 @@ export const DEMO_PAYMENT_METHODS: DemoPaymentMethod[] = [
 
 // Same role set as seed.ts (roleSpecs), including 'QR Gost' so a guest session
 // on a demo table resolves to the same role GuestService expects.
+// The read keys (catalog.view, venue.view, pos.tables.manage) are the ones
+// migration 0032 granted to every role that existed then; the demo writer
+// inserts rows directly, after 0032, so it must carry them itself — without
+// venue.view the till cannot resolve its location and shows no floor plan.
 export const DEMO_ROLES: DemoRole[] = [
   {
     key: 'owner',
     name: 'Owner',
     description: 'Vlasnik — pun pristup',
     isSystem: true,
-    permissions: [],
+    permissions: ['catalog.view', 'venue.view'],
   },
   {
     key: 'admin',
     name: 'Admin',
     description: 'Administrator — pun pristup',
     isSystem: true,
-    permissions: [],
+    permissions: ['catalog.view', 'venue.view'],
   },
   {
     key: 'cashier',
@@ -316,6 +320,9 @@ export const DEMO_ROLES: DemoRole[] = [
       'cash_shifts.cash_in',
       'work_shifts.clock',
       'roster.view',
+      'catalog.view',
+      'venue.view',
+      'pos.tables.manage',
     ],
   },
   {
@@ -330,6 +337,9 @@ export const DEMO_ROLES: DemoRole[] = [
       'orders.send',
       'work_shifts.clock',
       'roster.view',
+      'catalog.view',
+      'venue.view',
+      'pos.tables.manage',
     ],
   },
   {
@@ -337,7 +347,8 @@ export const DEMO_ROLES: DemoRole[] = [
     name: 'QR Gost',
     isSystem: false,
     description: 'Samostalno naručivanje putem QR koda — bez pristupa tuđim narudžbama',
-    permissions: ['orders.create', 'orders.add_item', 'orders.send'],
+    // Same set as GuestService's GUEST_PERMISSIONS: menu read, no venue.view.
+    permissions: ['orders.create', 'orders.add_item', 'orders.send', 'catalog.view'],
   },
 ];
 
