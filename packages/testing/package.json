@@ -61,12 +61,12 @@
   },
   "devDependencies": {
     "@types/better-sqlite3": "^7.6.12",
-    "@types/node": "^20.14.10",
-    "@types/pg": "^8.11.10",
+    "@types/node": "^26.6.3",
+    "@types/pg": "^8.23.1",
     "@types/ws": "^8.5.13",
     "@vitest/coverage-v8": "^1.6.0",
     "eslint": "^8.57.0",
-    "typescript": "^5.5.3",
+    "typescript": "^7.0.2",
     "vitest": "^1.6.0"
   }
 }
