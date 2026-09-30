@@ -594,5 +594,73 @@ describe('SyncService', () => {
       );
       expect(db.insert).not.toHaveBeenCalled();
     });
+
+    it('passes a card payment through with its methodType and terminal reference, and never enforces the remaining balance', async () => {
+      const chain = makeInsertChain([{ id: 'row-1' }]);
+      db.insert.mockReturnValueOnce({ values: chain.values });
+
+      await service.ingestEvent(AUTHENTICATED_TENANT, {
+        ...paymentEventDto,
+        payload: { ...paymentEventDto.payload, methodType: 'card', reference: 'AUTH-123456' },
+      });
+
+      expect(paymentService.capturePayment).toHaveBeenCalledWith(
+        expect.objectContaining({
+          methodType: 'card',
+          reference: 'AUTH-123456',
+          enforceRemaining: false,
+        })
+      );
+    });
+  });
+
+  describe('order.payment_voided.offline', () => {
+    const voidEventDto: SyncEventDto = {
+      eventId: 'outbox-row-void-1',
+      tenantId: '11111111-1111-4111-8111-111111111111',
+      gatewayId: 'gw-1',
+      aggregateType: 'order',
+      aggregateId: 'client-order-uuid-1',
+      eventType: 'order.payment_voided.offline',
+      occurredAt: new Date().toISOString(),
+      payload: {
+        clientOrderId: 'client-order-uuid-1',
+        clientPaymentId: 'client-payment-uuid-1',
+        // Forged/misrouted tenant in the payload must be ignored.
+        tenantId: '99999999-9999-4999-8999-999999999999',
+        locationId: 'loc-1',
+        employeeId: 'emp-1',
+        reason: 'Greška',
+      },
+    };
+
+    it('delegates to PaymentService.voidPayment under the authenticated tenant', async () => {
+      const voidMock = jest
+        .fn()
+        .mockResolvedValue({ id: 'client-payment-uuid-1', status: 'voided' });
+      paymentService = { ...makePaymentService(), voidPayment: voidMock };
+      service = new SyncService(db, orderService, paymentService);
+      const chain = makeInsertChain([{ id: 'row-1' }]);
+      db.insert.mockReturnValueOnce({ values: chain.values });
+
+      const result = await service.ingestEvent(AUTHENTICATED_TENANT, voidEventDto);
+
+      expect(result).toEqual({ status: 'accepted', eventId: voidEventDto.eventId });
+      expect(voidMock).toHaveBeenCalledWith('client-payment-uuid-1', voidEventDto.tenantId, {
+        employeeId: 'emp-1',
+        reason: 'Greška',
+      });
+    });
+
+    it('lets a failed void (capture not synced yet) surface for retry, recording no inbox row', async () => {
+      const voidMock = jest.fn().mockRejectedValueOnce(new Error('Plaćanje nije pronađeno'));
+      paymentService = { ...makePaymentService(), voidPayment: voidMock };
+      service = new SyncService(db, orderService, paymentService);
+
+      await expect(service.ingestEvent(AUTHENTICATED_TENANT, voidEventDto)).rejects.toThrow(
+        'Plaćanje nije pronađeno'
+      );
+      expect(db.insert).not.toHaveBeenCalled();
+    });
   });
 });

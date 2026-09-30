@@ -706,15 +706,15 @@ describe('Orders — e2e (pravi app + in-memory baza)', () => {
     expect(res.status).toBe(400);
   });
 
-  it('POST /orders/:id/items — zatvorena narudžba ne prihvata nove stavke → 400', async () => {
+  it('POST /orders/:id/items — zatvorena narudžba ne prihvata nove stavke → 409', async () => {
     const res = await httpCall(app, 'POST', `${BASE}/${orderId}/items`, {
       productName: 'Kafa',
       quantity: 1,
       unitPriceMinor: 100,
     });
-    expect(res.status).toBe(400);
+    expect(res.status).toBe(409);
     // Must be the closed-order guard, not the catalog-pricing check this body (no productId)
-    // would also fail — a 400 from the wrong layer would leave the closed-order rule untested.
-    expect(JSON.stringify(res.body)).toContain('nije moguće dodavati stavke');
+    // would also fail (as a 400) — the message pins the layer.
+    expect(JSON.stringify(res.body)).toContain('Račun je plaćen');
   });
 });

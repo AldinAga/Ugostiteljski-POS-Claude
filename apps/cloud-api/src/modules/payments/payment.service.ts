@@ -9,7 +9,7 @@ import {
 } from '@nestjs/common';
 import { Inject } from '@nestjs/common';
 import * as schema from '../../database/schema';
-import { and, count, desc, eq, isNull, sql } from 'drizzle-orm';
+import { and, count, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { NotificationsService } from '../notifications/notifications.service';
 import { InventoryService } from '../inventory/inventory.service';
 
@@ -109,6 +109,13 @@ export class PaymentService {
     employeeId?: string;
     cashSessionId?: string;
     allocations?: Array<{ orderItemId?: string; amountMinor: number }>;
+    /**
+     * Default true: the payment may not exceed what is still owed and the order
+     * must be open (split bill — two terminals paying the same remainder must
+     * not both succeed). The offline sync path passes false: that money was
+     * already taken at the till, so recording it beats losing it.
+     */
+    enforceRemaining?: boolean;
   }) {
     if (data.id) {
       const [existing] = await this.db
@@ -208,13 +215,16 @@ export class PaymentService {
         );
       }
 
-      await this.applyPaidToOrder(
-        data.orderId,
-        data.amountMinor,
-        data.tipMinor ?? 0,
-        data.tenantId,
-        tx
-      );
+      // The claim runs last on purpose: when it throws, the payment row,
+      // allocations and cash movement above roll back with it, so a refused
+      // overpayment leaves no trace.
+      await this.claimOrderPayment(tx, {
+        orderId: data.orderId,
+        tenantId: data.tenantId,
+        amountMinor: data.amountMinor,
+        tipMinor: data.tipMinor ?? 0,
+        enforceRemaining: data.enforceRemaining ?? true,
+      });
 
       return payment.id;
     });
@@ -815,46 +825,178 @@ export class PaymentService {
     return session;
   }
 
-  private async applyPaidToOrder(
-    orderId: string,
-    amountMinor: number,
-    tipMinor: number,
-    tenantId: string,
-    db: any = this.db
-  ) {
-    const order = await this.ensureOrder(orderId, tenantId, db);
-    // Atomic increment (mirrors applyDiscount's sql`col + literal` pattern):
-    // a plain "read order.paidMinor, then write order.paidMinor + amountMinor"
-    // is a classic read-modify-write race under concurrent payments on the
-    // same order — two captures racing each other could both read the same
-    // starting value and one increment would be lost. Doing the addition in
-    // the SQL expression itself makes the UPDATE atomic regardless of races.
-    const projectedPaidMinor = order.paidMinor + amountMinor;
-    const set: Record<string, unknown> = {
-      paidMinor: sql`${schema.orders.paidMinor} + ${amountMinor}`,
-      tipMinor: sql`${schema.orders.tipMinor} + ${tipMinor}`,
-      updatedAt: new Date(),
-    };
-    if (projectedPaidMinor >= order.totalMinor && order.status !== 'closed') {
-      set.status = 'closed';
-      set.closedAt = new Date();
-      if (order.tableId) {
-        await db
-          .update(schema.tables)
-          .set({ status: 'available', updatedAt: new Date() })
-          .where(eq(schema.tables.id, order.tableId));
-      }
-      // Phase 4 §25 direct POS deduction — inside the SAME transaction as the
-      // order close, so a rolled-back payment never leaves a stock deduction
-      // behind. See InventoryService.consumeForOrder's doc comment for why a
-      // missing recipe link / warehouse is a silent no-op, not a thrown error.
-      await this.inventory?.consumeForOrder(db, {
-        tenantId,
-        orderId,
-        locationId: order.locationId,
-      });
+  /**
+   * Claims `amountMinor` against the order with ONE conditional UPDATE — the
+   * UPDATE is the guard (see "Claim, don't check-then-write"). The old
+   * read-then-increment let two terminals paying the same remainder both
+   * succeed and could close the order twice (double stock deduction).
+   *
+   * With `enforceRemaining` the row must be open and have room for the amount;
+   * zero rows means someone else paid first (or the order is closed/foreign).
+   * Without it (offline sync), the payment is recorded even on a closed order.
+   *
+   * Closing is a second claim (`status <> 'closed'`), so exactly one caller
+   * frees the table and consumes stock, however many payments land at once.
+   */
+  private async claimOrderPayment(
+    tx: any,
+    args: {
+      orderId: string;
+      tenantId: string;
+      amountMinor: number;
+      tipMinor: number;
+      enforceRemaining: boolean;
     }
-    await db.update(schema.orders).set(set).where(eq(schema.orders.id, orderId));
+  ) {
+    const { orderId, tenantId, amountMinor, tipMinor, enforceRemaining } = args;
+    const predicates = [eq(schema.orders.id, orderId), eq(schema.orders.tenantId, tenantId)];
+    if (enforceRemaining) {
+      predicates.push(sql`${schema.orders.status} <> 'closed'`);
+      predicates.push(
+        sql`${schema.orders.paidMinor} + ${amountMinor} <= ${schema.orders.totalMinor}`
+      );
+    }
+    const [row] = await tx
+      .update(schema.orders)
+      .set({
+        paidMinor: sql`${schema.orders.paidMinor} + ${amountMinor}`,
+        tipMinor: sql`${schema.orders.tipMinor} + ${tipMinor}`,
+        updatedAt: new Date(),
+      })
+      .where(and(...predicates))
+      .returning();
+    if (!row) {
+      throw new ConflictException('Iznos premašuje preostali dug ili je narudžba zatvorena');
+    }
+    if (row.paidMinor > row.totalMinor) {
+      this.logger.warn(
+        `Order ${orderId} overpaid via sync: paid ${row.paidMinor} > total ${row.totalMinor}`
+      );
+    }
+    if (row.paidMinor < row.totalMinor) return row;
+
+    const now = new Date();
+    const [closed] = await tx
+      .update(schema.orders)
+      .set({ status: 'closed', closedAt: now, updatedAt: now })
+      .where(
+        and(
+          eq(schema.orders.id, orderId),
+          eq(schema.orders.tenantId, tenantId),
+          sql`${schema.orders.status} <> 'closed'`
+        )
+      )
+      .returning();
+    if (!closed) return row;
+
+    if (closed.tableId) {
+      // `tables` has no tenant column; it reaches its tenant through
+      // area → location. The order row was matched on tenantId, so its
+      // location is this tenant's — a tableId pointing into another tenant's
+      // floor plan matches nothing here.
+      const areaIds = (
+        await tx
+          .select({ id: schema.areas.id })
+          .from(schema.areas)
+          .where(eq(schema.areas.locationId, closed.locationId))
+      ).map((a: { id: string }) => a.id);
+      if (areaIds.length) {
+        await tx
+          .update(schema.tables)
+          .set({ status: 'available', updatedAt: now })
+          .where(and(eq(schema.tables.id, closed.tableId), inArray(schema.tables.areaId, areaIds)));
+      }
+    }
+    // Phase 4 §25 direct POS deduction — inside the SAME transaction as the
+    // order close, so a rolled-back payment never leaves a stock deduction
+    // behind. See InventoryService.consumeForOrder's doc comment for why a
+    // missing recipe link / warehouse is a silent no-op, not a thrown error.
+    await this.inventory?.consumeForOrder(tx, {
+      tenantId,
+      orderId,
+      locationId: closed.locationId,
+    });
+    return closed;
+  }
+
+  /**
+   * Voids a captured payment on an order that is still open (split bill: undo
+   * one share). One transaction: claim the payment, give the amount back to
+   * the order, reverse the drawer, audit. A closed order is refused — its
+   * stock was consumed and its bill finalized, so it needs a real refund flow.
+   */
+  async voidPayment(id: string, tenantId: string, input: { employeeId?: string; reason?: string }) {
+    await this.db.transaction(async (tx: any) => {
+      const [payment] = await tx
+        .select()
+        .from(schema.payments)
+        .where(and(eq(schema.payments.id, id), eq(schema.payments.tenantId, tenantId)))
+        .limit(1);
+      if (!payment) throw new NotFoundException('Plaćanje nije pronađeno');
+      if (payment.status === 'voided') return;
+
+      const now = new Date();
+      const [claimed] = await tx
+        .update(schema.payments)
+        .set({ status: 'voided', voidedAt: now, updatedAt: now })
+        .where(
+          and(
+            eq(schema.payments.id, id),
+            eq(schema.payments.tenantId, tenantId),
+            eq(schema.payments.status, 'captured')
+          )
+        )
+        .returning();
+      if (!claimed) throw new ConflictException('Plaćanje nije moguće stornirati');
+
+      const [order] = await tx
+        .update(schema.orders)
+        .set({
+          paidMinor: sql`${schema.orders.paidMinor} - ${payment.amountMinor}`,
+          tipMinor: sql`${schema.orders.tipMinor} - ${payment.tipMinor}`,
+          updatedAt: now,
+        })
+        .where(
+          and(
+            eq(schema.orders.id, payment.orderId),
+            eq(schema.orders.tenantId, tenantId),
+            sql`${schema.orders.status} <> 'closed'`
+          )
+        )
+        .returning();
+      if (!order) {
+        throw new ConflictException('Narudžba je zatvorena — storno uplate nije moguć');
+      }
+
+      if (payment.methodType === 'cash' && payment.cashSessionId) {
+        await this.createCashMovement(
+          {
+            cashSessionId: payment.cashSessionId,
+            tenantId,
+            type: 'refund',
+            amountMinor: payment.amountMinor,
+            paymentId: id,
+            employeeId: input.employeeId,
+            note: 'Storno uplate',
+          },
+          tx
+        );
+      }
+
+      await tx.insert(schema.auditLogs).values({
+        tenantId,
+        actorType: 'employee',
+        actorId: input.employeeId ?? null,
+        action: 'payment.voided',
+        resourceType: 'payment',
+        resourceId: id,
+        locationId: payment.locationId,
+        before: { status: 'captured', amountMinor: payment.amountMinor },
+        after: { status: 'voided' },
+        metadata: { reason: input.reason ?? null },
+      });
+    });
+    return this.findPayment(id, tenantId);
   }
 
   // Tipovi kretanja koji ODUZIMAJU gotovinu iz fioke (money leaves the drawer).

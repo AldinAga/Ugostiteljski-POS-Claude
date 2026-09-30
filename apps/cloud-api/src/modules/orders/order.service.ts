@@ -283,7 +283,13 @@ export class OrderService {
         if (existingItem) return this.getOrderDetail(orderId, tx, tenantId);
       }
 
-      if (order.status === 'closed' || order.status === 'voided' || order.status === 'cancelled') {
+      // A closed order is a paid bill (split payments close it exactly when the last
+      // share lands). Adding to it would reopen a debt nobody will collect, so it is a
+      // state conflict (409), matching the Site Gateway's answer for the same case.
+      if (order.status === 'closed') {
+        throw new ConflictException('Račun je plaćen');
+      }
+      if (order.status === 'voided' || order.status === 'cancelled') {
         throw new BadRequestException(`Narudžba je ${order.status} - nije moguće dodavati stavke`);
       }
       this.assertNotStale(order, expectedRevision);

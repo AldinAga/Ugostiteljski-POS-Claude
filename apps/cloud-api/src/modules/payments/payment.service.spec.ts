@@ -87,17 +87,15 @@ describe('PaymentService', () => {
     it('evidentira plaćanje i dodaje na paidMinor', async () => {
       // Redosled select poziva u capturePayment:
       //  1) capture→ensureOrder (order totalMinor=5000)
-      //  2) applyPaidToOrder→ensureOrder (order)
-      //  3) findPayment→payment (limit)
-      //  4) findPayment→allocations (plain where)
+      //  2) findPayment→payment (limit)
+      //  3) findPayment→allocations (plain where)
+      // The order claim is an UPDATE ... RETURNING, not a second read.
       const order = { ...orderRow, totalMinor: 5000 };
       const payment = { id: 'pay-1', ...orderRow };
       db.select.mockReturnValueOnce({
         from: () => ({ where: () => ({ limit: () => Promise.resolve([order]) }) }),
       });
-      db.select.mockReturnValueOnce({
-        from: () => ({ where: () => ({ limit: () => Promise.resolve([order]) }) }),
-      });
+      db.update.mockReturnValueOnce(makeUpdateReturning([{ ...order, paidMinor: 2000 }]));
       db.select.mockReturnValueOnce({
         from: () => ({
           where: () => ({ limit: () => Promise.resolve([{ ...payment, paidMinor: 2000 }]) }),
@@ -225,11 +223,11 @@ describe('PaymentService', () => {
     it('koristi proslijeđene allocacije umesto podrazumevane', async () => {
       const order = { ...orderRow, totalMinor: 1000, paidMinor: 0 };
       const payment = { ...orderRow, id: 'pay-alloc', amountMinor: 500 };
-      // select: 1) ensureOrder, 2) applyPaidToOrder ensureOrder, 3) findPayment, 4) findPayment allocations
-      db.select.mockReturnValueOnce(makeSelectLimit([order]));
+      // select: 1) ensureOrder, 2) findPayment, 3) findPayment allocations
       db.select.mockReturnValueOnce(makeSelectLimit([order]));
       db.select.mockReturnValueOnce(makeSelectLimit([payment]));
       db.select.mockReturnValueOnce(makeSelectWhere([]));
+      db.update.mockReturnValueOnce(makeUpdateReturning([{ ...order, paidMinor: 500 }])); // claim
       db.insert.mockReturnValueOnce(makeInsertReturning([payment])); // payments
       const allocInsert = makeInsertVoid();
       db.insert.mockReturnValueOnce(allocInsert); // paymentAllocations (array)
@@ -259,17 +257,22 @@ describe('PaymentService', () => {
     it('kada je uplata dovoljna, zatvara narudžbu i oslobađa sto', async () => {
       const order = { ...orderRow, totalMinor: 1000, paidMinor: 0, tableId: 'table-1' };
       const payment = { ...orderRow, id: 'pay-full', amountMinor: 1000 };
-      // select: 1) ensureOrder, 2) applyPaidToOrder ensureOrder, 3) findPayment, 4) findPayment allocations
+      // select: 1) ensureOrder, 2) areas of the order's location (table scoping),
+      // 3) findPayment, 4) findPayment allocations
       db.select.mockReturnValueOnce(makeSelectLimit([order]));
-      db.select.mockReturnValueOnce(makeSelectLimit([order]));
+      db.select.mockReturnValueOnce(makeSelectWhere([{ id: 'area-1' }]));
       db.select.mockReturnValueOnce(makeSelectLimit([payment]));
       db.select.mockReturnValueOnce(makeSelectWhere([]));
       db.insert.mockReturnValueOnce(makeInsertReturning([payment])); // payments
       db.insert.mockReturnValueOnce(makeInsertVoid()); // paymentAllocations
+      const claimUpdate = makeUpdateReturning([{ ...order, paidMinor: 1000 }]);
+      db.update.mockReturnValueOnce(claimUpdate); // orders: paid += amount
+      const closeUpdate = makeUpdateReturning([
+        { ...order, paidMinor: 1000, status: 'closed', locationId: 'l1' },
+      ]);
+      db.update.mockReturnValueOnce(closeUpdate); // orders → closed (claim)
       const tableUpdate = makeUpdateReturning([]);
       db.update.mockReturnValueOnce(tableUpdate); // tables → available
-      const orderUpdate = makeUpdateReturning([]);
-      db.update.mockReturnValueOnce(orderUpdate); // orders → closed
 
       await service.capturePayment({
         tenantId: 't1',
@@ -279,37 +282,48 @@ describe('PaymentService', () => {
         methodType: 'card',
       });
 
-      expect(tableUpdate.set.mock.calls[0][0]).toMatchObject({ status: 'available' });
-      const orderSet = orderUpdate.set.mock.calls[0][0];
-      expect(orderSet.status).toBe('closed');
-      expect(orderSet.closedAt).toBeInstanceOf(Date);
+      const claimSet = claimUpdate.set.mock.calls[0][0];
       // paidMinor must be written as an ATOMIC SQL increment (`orders.paidMinor + amountMinor`),
       // not a plain-JS-computed literal — a literal write is exactly the read-modify-write race
-      // this fix closes (two concurrent captures could both read the same starting value and
-      // one increment would silently be lost).
-      expect(sqlColumnNames(orderSet.paidMinor)).toEqual(['paidMinor']);
-      expect(sqlParamValues(orderSet.paidMinor)).toEqual([1000]);
+      // this fix closes.
+      expect(sqlColumnNames(claimSet.paidMinor)).toEqual(['paidMinor']);
+      expect(sqlParamValues(claimSet.paidMinor)).toEqual([1000]);
+      const closeSet = closeUpdate.set.mock.calls[0][0];
+      expect(closeSet.status).toBe('closed');
+      expect(closeSet.closedAt).toBeInstanceOf(Date);
+      expect(tableUpdate.set.mock.calls[0][0]).toMatchObject({ status: 'available' });
     });
 
-    it('ne zatvara narudžbu kada je vec zatvorena', async () => {
-      const order = {
-        ...orderRow,
-        totalMinor: 1000,
-        paidMinor: 1000,
-        status: 'closed',
-        closedAt: new Date(),
-        tableId: 'table-1',
-      };
+    it('odbija uplatu kada claim ne vrati red (preplata ili zatvorena narudžba)', async () => {
+      const order = { ...orderRow, totalMinor: 1000, paidMinor: 1000, status: 'closed' };
       const payment = { ...orderRow, id: 'pay-more', amountMinor: 100 };
-      // select: 1) ensureOrder, 2) applyPaidToOrder ensureOrder, 3) findPayment, 4) findPayment allocations
       db.select.mockReturnValueOnce(makeSelectLimit([order]));
+      db.insert.mockReturnValueOnce(makeInsertReturning([payment]));
+      db.insert.mockReturnValueOnce(makeInsertVoid());
+      db.update.mockReturnValueOnce(makeUpdateReturning([])); // claim matched nothing
+
+      await expect(
+        service.capturePayment({
+          tenantId: 't1',
+          locationId: 'l1',
+          orderId: 'order-1',
+          amountMinor: 100,
+          methodType: 'card',
+        })
+      ).rejects.toBeInstanceOf(ConflictException);
+      expect(db.update).toHaveBeenCalledTimes(1);
+    });
+
+    it('sync uplata na zatvorenu narudžbu se evidentira, ali ne zatvara ponovo niti dira sto', async () => {
+      const order = { ...orderRow, totalMinor: 1000, paidMinor: 1000, status: 'closed' };
+      const payment = { ...orderRow, id: 'pay-more', amountMinor: 100 };
       db.select.mockReturnValueOnce(makeSelectLimit([order]));
       db.select.mockReturnValueOnce(makeSelectLimit([payment]));
       db.select.mockReturnValueOnce(makeSelectWhere([]));
       db.insert.mockReturnValueOnce(makeInsertReturning([payment]));
       db.insert.mockReturnValueOnce(makeInsertVoid());
-      const orderUpdate = makeUpdateReturning([]);
-      db.update.mockReturnValueOnce(orderUpdate);
+      db.update.mockReturnValueOnce(makeUpdateReturning([{ ...order, paidMinor: 1100 }]));
+      db.update.mockReturnValueOnce(makeUpdateReturning([])); // close claim: already closed
 
       await service.capturePayment({
         tenantId: 't1',
@@ -317,11 +331,11 @@ describe('PaymentService', () => {
         orderId: 'order-1',
         amountMinor: 100,
         methodType: 'card',
+        enforceRemaining: false,
       });
 
-      // Nema zatvaranja stola niti postavljanja statusa 'closed' za vec zatvorenu narudžbu.
-      expect(orderUpdate.set.mock.calls[0][0]).not.toHaveProperty('status');
-      expect(db.update).toHaveBeenCalledTimes(1);
+      // claim + close attempt only — no table update, no second close.
+      expect(db.update).toHaveBeenCalledTimes(2);
     });
 
     it('gotovinska uplata sa cashSessionId kreira kretanje u kasi', async () => {
@@ -329,10 +343,10 @@ describe('PaymentService', () => {
       const payment = { ...orderRow, id: 'pay-cash', amountMinor: 500 };
       const session = { id: 'cs-1', status: 'open', openingFloatMinor: 0 };
       const movement = { id: 'mv-1', type: 'sale', amountMinor: 500, paymentId: 'pay-cash' };
-      // select: 1) ensureOrder, 2) ensureCashSession, 3) applyPaidToOrder ensureOrder, 4) findPayment, 5) findPayment allocations
+      // select: 1) ensureOrder, 2) ensureCashSession, 3) findPayment, 4) findPayment allocations
       db.select.mockReturnValueOnce(makeSelectLimit([order]));
       db.select.mockReturnValueOnce(makeSelectLimit([session]));
-      db.select.mockReturnValueOnce(makeSelectLimit([order]));
+      db.update.mockReturnValueOnce(makeUpdateReturning([{ ...order, paidMinor: 500 }])); // claim
       db.select.mockReturnValueOnce(makeSelectLimit([payment]));
       db.select.mockReturnValueOnce(makeSelectWhere([]));
       db.insert.mockReturnValueOnce(makeInsertReturning([payment])); // payments
@@ -360,11 +374,11 @@ describe('PaymentService', () => {
     it('negotovinska uplata sa cashSessionId NE kreira kretanje u kasi', async () => {
       const order = { ...orderRow, totalMinor: 1000, paidMinor: 0 };
       const payment = { ...orderRow, id: 'pay-card2', amountMinor: 500 };
-      // select: 1) ensureOrder, 2) applyPaidToOrder ensureOrder, 3) findPayment, 4) findPayment allocations
-      db.select.mockReturnValueOnce(makeSelectLimit([order]));
+      // select: 1) ensureOrder, 2) findPayment, 3) findPayment allocations
       db.select.mockReturnValueOnce(makeSelectLimit([order]));
       db.select.mockReturnValueOnce(makeSelectLimit([payment]));
       db.select.mockReturnValueOnce(makeSelectWhere([]));
+      db.update.mockReturnValueOnce(makeUpdateReturning([{ ...order, paidMinor: 500 }])); // claim
       db.insert.mockReturnValueOnce(makeInsertReturning([payment])); // payments
       db.insert.mockReturnValueOnce(makeInsertVoid()); // paymentAllocations
 
@@ -774,7 +788,31 @@ interface EqConstraint {
    * from a valueless `eq()` by the params alone — the operator is recovered
    * from the raw SQL text drizzle emits next to the column.
    */
-  op: 'eq' | 'isNull' | 'isNotNull';
+  op: 'eq' | 'isNull' | 'isNotNull' | 'ne' | 'sumLte';
+  /** For 'sumLte': the raw `sql` node, evaluated against the row in matchRow. */
+  node?: any;
+}
+/**
+ * Evaluates the claim guard `sql\`${a} + ${literal} <= ${b}\`` against a row:
+ * every column/literal before `<=` is summed, the column after it is the bound.
+ */
+function evalSumLte(row: Row, node: any): boolean {
+  let lhs = 0;
+  let rhs: number | null = null;
+  let afterOp = false;
+  for (const chunk of node.queryChunks) {
+    if (chunk && Array.isArray(chunk.value) && chunk.value.join('').includes('<=')) {
+      afterOp = true;
+      continue;
+    }
+    let val: number | null = null;
+    if (isColumnChunk(chunk)) val = Number(row[jsColumnName(chunk)] ?? 0);
+    else if (isRawLiteralChunk(chunk)) val = Number(rawLiteralValue(chunk));
+    if (val === null) continue;
+    if (afterOp) rhs = val;
+    else lhs += val;
+  }
+  return rhs !== null && lhs <= rhs;
 }
 /**
  * Extracts { col, values, op } triples from a drizzle
@@ -801,6 +839,18 @@ function collectConstraints(cond: any): EqConstraint[] {
         text += chunk.value.join('');
       }
     }
+    // Raw `sql` predicates used by the payment claim guards. Taught explicitly
+    // because an untaught predicate here silently matches nothing (or
+    // everything) and a test built on it proves nothing.
+    if (text.includes('<=')) {
+      out.push({ col: '', values: [], op: 'sumLte', node });
+      return;
+    }
+    const neMatch = /<>\s*'([^']*)'/.exec(text);
+    if (col !== null && neMatch) {
+      out.push({ col, values: [neMatch[1]], op: 'ne' });
+      return;
+    }
     if (col !== null) {
       const normalized = text.toLowerCase();
       const op = /is\s+not\s+null/.test(normalized)
@@ -813,7 +863,9 @@ function collectConstraints(cond: any): EqConstraint[] {
   }
 }
 function matchRow(row: Row, c: EqConstraint): boolean {
+  if (c.op === 'sumLte') return evalSumLte(row, c.node);
   const value = row[c.col];
+  if (c.op === 'ne') return value !== c.values[0];
   if (c.op === 'isNull') return value === null || value === undefined;
   if (c.op === 'isNotNull') return value !== null && value !== undefined;
   return c.values.length > 0 && c.values[0] === value;

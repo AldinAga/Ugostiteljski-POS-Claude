@@ -64,9 +64,8 @@ interface OrderSentToKitchenOfflinePayload {
 }
 
 /** Shape of the payload sent for `order.payment_recorded.offline` events (see Site Gateway's
- * LocalOrderService.recordPayment). Offline recording is CASH ONLY — see that method's doc
- * comment and schema.sql's comment on local_payments for why card/terminal payments are
- * deliberately not modeled here at all. */
+ * LocalOrderService.recordPayment). `methodType` is 'cash' or 'card' (card = an external,
+ * standalone terminal slip; `reference` carries its approval code) — both pass through as-is. */
 interface OrderPaymentRecordedOfflinePayload {
   clientOrderId: string;
   clientPaymentId: string;
@@ -78,6 +77,16 @@ interface OrderPaymentRecordedOfflinePayload {
   reference?: string | null;
   employeeId?: string | null;
   cashSessionId?: string | null;
+}
+
+/** Shape of the payload sent for `order.payment_voided.offline` (Site Gateway's
+ * LocalOrderService.voidPayment). */
+interface OrderPaymentVoidedOfflinePayload {
+  clientOrderId: string;
+  clientPaymentId: string;
+  locationId?: string;
+  employeeId?: string | null;
+  reason?: string | null;
 }
 
 /**
@@ -190,6 +199,9 @@ export class SyncService {
         break;
       case 'order.payment_recorded.offline':
         await this.applyOrderPaymentRecordedOffline(tenantId, dto);
+        break;
+      case 'order.payment_voided.offline':
+        await this.applyOrderPaymentVoidedOffline(tenantId, dto);
         break;
       default:
         break;
@@ -386,10 +398,39 @@ export class SyncService {
         reference: payload.reference ?? undefined,
         employeeId: payload.employeeId ?? undefined,
         cashSessionId: payload.cashSessionId ?? undefined,
+        // The money was already taken at the till; the gateway enforced the remaining
+        // balance locally. Refusing it here would only lose a real payment, so a late or
+        // overlapping sync payment is recorded (and logged) instead of rejected.
+        enforceRemaining: false,
       });
     } catch (error) {
       this.logger.error(
         `Failed to apply order.payment_recorded.offline for clientOrderId=${clientOrderId} clientPaymentId=${clientPaymentId}: ${
+          error instanceof Error ? error.message : String(error)
+        }`
+      );
+      throw error;
+    }
+  }
+
+  /**
+   * Mirrors a void the Site Gateway performed locally (split bill: one share undone while the
+   * order was still open). Delegates to PaymentService.voidPayment, which is idempotent (an
+   * already-voided payment is a no-op) and tenant-scoped on the resolved `tenantId`, never
+   * payload.tenantId. A NotFoundException (the capture has not landed yet) or a Conflict is
+   * rethrown so the Gateway's outbox retries instead of the void being silently dropped.
+   */
+  private async applyOrderPaymentVoidedOffline(tenantId: string, dto: SyncEventDto): Promise<void> {
+    const payload = dto.payload as unknown as OrderPaymentVoidedOfflinePayload;
+    const clientOrderId = payload.clientOrderId ?? dto.aggregateId;
+    try {
+      await this.paymentService.voidPayment(payload.clientPaymentId, tenantId, {
+        employeeId: payload.employeeId ?? undefined,
+        reason: payload.reason ?? undefined,
+      });
+    } catch (error) {
+      this.logger.error(
+        `Failed to apply order.payment_voided.offline for clientOrderId=${clientOrderId} clientPaymentId=${payload.clientPaymentId}: ${
           error instanceof Error ? error.message : String(error)
         }`
       );

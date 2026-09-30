@@ -94,8 +94,34 @@ function isPlainColumn(v: any): boolean {
 
 interface Constraint {
   col: string;
-  op: 'eq' | 'isNull' | 'in';
+  op: 'eq' | 'isNull' | 'in' | 'ne' | 'sumLte';
   values: any[];
+  /** For 'sumLte': the raw `sql` node, evaluated against the row in matchRow. */
+  node?: any;
+}
+
+/**
+ * The payment claim guard `sql\`${paidMinor} + ${amount} <= ${totalMinor}\``:
+ * every column/literal before `<=` is summed, the column after it is the bound.
+ */
+function evalSumLte(row: Row, node: any): boolean {
+  let lhs = 0;
+  let rhs: number | null = null;
+  let afterOp = false;
+  for (const chunk of node.queryChunks) {
+    if (isStringChunk(chunk) && chunk.value.join('').includes('<=')) {
+      afterOp = true;
+      continue;
+    }
+    let val: number | null = null;
+    if (isColumnChunk(chunk)) val = Number(row[jsColumnName(chunk)] ?? 0);
+    else if (isParamChunk(chunk)) val = Number(chunk.value);
+    else if (typeof chunk === 'number') val = chunk;
+    if (val === null) continue;
+    if (afterOp) rhs = val;
+    else lhs += val;
+  }
+  return rhs !== null && lhs <= rhs;
 }
 
 function collectConstraints(cond: any): Constraint[] {
@@ -108,6 +134,23 @@ function collectConstraints(cond: any): Constraint[] {
     let col: string | null = null;
     let op: Constraint['op'] = 'eq';
     const values: any[] = [];
+    // Raw `sql` claim predicates (`<>` literal, `a + n <= b`) — taught explicitly,
+    // since an untaught predicate here silently matches nothing.
+    const fullText = node.queryChunks
+      .map((c: any) => (isStringChunk(c) ? c.value.join('') : ''))
+      .join('');
+    if (fullText.includes('<=')) {
+      out.push({ col: '', op: 'sumLte', values: [], node });
+      return;
+    }
+    const neMatch = /<>\s*'([^']*)'/.exec(fullText);
+    if (neMatch) {
+      const c = node.queryChunks.find(isColumnChunk);
+      if (c) {
+        out.push({ col: jsColumnName(c), op: 'ne', values: [neMatch[1]] });
+        return;
+      }
+    }
     for (const chunk of node.queryChunks) {
       if (Array.isArray(chunk)) {
         op = 'in';
@@ -129,7 +172,9 @@ function collectConstraints(cond: any): Constraint[] {
 }
 
 function matchRow(row: Row, c: Constraint): boolean {
+  if (c.op === 'sumLte') return evalSumLte(row, c.node);
   const actual = row[c.col];
+  if (c.op === 'ne') return actual !== c.values[0];
   if (c.op === 'isNull') return actual == null;
   if (c.op === 'in') return c.values.some((v) => v === actual);
   return c.values.length > 0 && c.values[0] === actual;
