@@ -98,8 +98,25 @@ export function PaymentPage() {
     );
   }
 
-  // Voided lines are not part of the bill the gateway totals, so they are not on the receipt.
+  // Voided lines are not part of the bill the gateway totals (it excludes them too since the
+  // item void moved to the gateway), so they are not on the receipt.
   const billItems = items.filter((item) => item.status !== 'voided');
+  const billItemsMinor = billItems.reduce((sum, item) => sum + item.lineTotalMinor, 0);
+
+  /**
+   * The fiscal receipt is built from these item lines and the gateway's total. If the two
+   * disagree -- a removed item the gateway still counted (final review C1), or a cart that is
+   * stale after a reload -- both taking the money and signing the receipt would be wrong, so
+   * neither is offered. Null when they agree.
+   */
+  function billMismatch(summary: PaymentSummary | null): string | null {
+    if (!summary || billItemsMinor === summary.totalMinor) return null;
+    return (
+      `Stavke na kasi i račun se ne slažu (stavke ${formatMinor(billItemsMinor, currency)}, ` +
+      `račun ${formatMinor(summary.totalMinor, currency)}). ` +
+      'Vratite se na narudžbu i proverite stavke pre naplate.'
+    );
+  }
 
   function handleContinue() {
     if (autoContinueTimer.current) clearTimeout(autoContinueTimer.current);
@@ -126,6 +143,14 @@ export function PaymentPage() {
     cashierId: string
   ): Promise<boolean> {
     const mode = complianceModeRef.current;
+    const mismatch = billMismatch(summary);
+    if (mismatch) {
+      // Never sign a receipt whose lines do not add up to its total. Blocking keeps the retry
+      // button up, so the sale is not silently left unfiscalized either.
+      setFiscalResult({ variant: 'error', message: mismatch });
+      setFiscalBlocked(true);
+      return true;
+    }
     let outcome;
     try {
       const document = await issueFiscalInvoice({
@@ -230,6 +255,9 @@ export function PaymentPage() {
 
   async function handleSubmit(submission: AddPaymentSubmission): Promise<boolean> {
     if (!user || isSubmitting) return false;
+    if (billMismatch(ledger.summary)) return false;
+    // Cash waits for the shift lookup (final review I4); the panel disables it too.
+    if (submission.methodType === 'cash' && cashSession.status === 'loading') return false;
     // Disable immediately (isSubmitting flips synchronously before the network call resolves)
     // so a double-tap can never fire two capture requests — the payment id covers the
     // network-retry case, this covers the UI-level double-click case.
@@ -280,6 +308,9 @@ export function PaymentPage() {
   const summary = ledger.summary;
   const cashBlocked = cashSession.status === 'blocked';
   const showResult = fiscalResult !== null || isFinalizing;
+  const mismatch = billMismatch(summary);
+  // Owner/admin sessions carry every permission key (RbacService.getEffectivePermissions).
+  const canVoid = user?.permissions?.includes('payments.void') === true;
 
   return (
     <div className="payment-page">
@@ -312,6 +343,7 @@ export function PaymentPage() {
               summary={summary}
               currency={currency}
               busy={isSubmitting || showResult}
+              canVoid={canVoid}
               onVoid={handleVoid}
             />
           ) : (
@@ -413,6 +445,20 @@ export function PaymentPage() {
                   </TouchButton>
                 ))}
             </div>
+          ) : mismatch ? (
+            <div className="bill-mismatch">
+              <div className="banner banner--error" role="alert">
+                {mismatch}
+              </div>
+              <TouchButton
+                variant="secondary"
+                size="lg"
+                fullWidth
+                onClick={() => navigate('/orders')}
+              >
+                Nazad na narudžbu
+              </TouchButton>
+            </div>
           ) : summary?.closed ? (
             // The bill was already fully paid when this screen opened (e.g. the terminal was
             // reloaded between the last payment and the receipt). Fiscal issuance is idempotent
@@ -437,6 +483,7 @@ export function PaymentPage() {
               currency={currency}
               submitting={isSubmitting}
               cashBlocked={cashBlocked}
+              cashLoading={cashSession.status === 'loading'}
               cashNotice={
                 <div className="cash-blocked">
                   <span>Nema otvorene smene — otvorite kasu</span>

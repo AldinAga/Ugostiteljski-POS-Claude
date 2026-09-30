@@ -577,4 +577,78 @@ describe('useCartStore', () => {
     expect(state.status).toBe('idle');
     expect(state.locationId).toBe('loc-1');
   });
+
+  // Final review C1: the removal went to cloud-api only, so the gateway -- whose total every
+  // payment and the fiscal receipt use -- kept charging for the removed item.
+  it('removeItem voids the item on the Site Gateway, never on cloud-api directly', async () => {
+    const line = (id: string, lineTotalMinor: number, status = 'pending') => ({
+      id,
+      productId: 'prod-1',
+      productName: id,
+      quantity: 1,
+      unitPriceMinor: lineTotalMinor,
+      lineTotalMinor,
+      status,
+      modifiers: [],
+      note: null,
+    });
+    useCartStore.setState({
+      orderId: 'order-1',
+      revision: 3,
+      status: 'open',
+      items: [line('keep', 4000), line('drop', 6000)],
+      totalMinor: 10000,
+    });
+    gatewayPostMock.mockResolvedValueOnce({
+      id: 'order-1',
+      revision: 3,
+      status: 'open',
+      currency: 'RSD',
+      totalMinor: 4000,
+      items: [line('keep', 4000), line('drop', 6000, 'voided')],
+    });
+
+    await useCartStore.getState().removeItem('drop', 'emp-1');
+
+    expect(gatewayPostMock).toHaveBeenCalledWith('/orders/order-1/items/drop/void', {
+      employeeId: 'emp-1',
+      reason: 'Uklonjeno pre slanja u kuhinju',
+    });
+    expect(patchMock).not.toHaveBeenCalled();
+    const state = useCartStore.getState();
+    expect(state.items.map((i) => i.id)).toEqual(['keep']);
+    expect(state.totalMinor).toBe(4000);
+    expect(state.isAddingItem).toBe(false);
+  });
+
+  it('removeItem shows the gateway refusal and keeps the item when the bill is already paid', async () => {
+    useCartStore.setState({
+      orderId: 'order-1',
+      revision: 2,
+      status: 'open',
+      items: [
+        {
+          id: 'drop',
+          productId: 'prod-1',
+          productName: 'drop',
+          quantity: 1,
+          unitPriceMinor: 6000,
+          lineTotalMinor: 6000,
+          status: 'pending',
+          modifiers: [],
+          note: null,
+        },
+      ],
+      totalMinor: 6000,
+    });
+    gatewayPostMock.mockRejectedValueOnce({
+      response: { status: 409, data: { error: 'Račun je plaćen', code: 'ORDER_CLOSED' } },
+    });
+
+    await useCartStore.getState().removeItem('drop', 'emp-1');
+
+    const state = useCartStore.getState();
+    expect(state.items.map((i) => i.id)).toEqual(['drop']);
+    expect(state.error).toBe('Račun je već plaćen — stavka se više ne može ukloniti.');
+  });
 });

@@ -24,6 +24,11 @@ interface AddPaymentPanelProps {
   submitting: boolean;
   /** Ruling R1: cash needs an open shift. Card is never blocked by this. */
   cashBlocked: boolean;
+  /**
+   * The shift lookup has not answered yet. Cash waits for it: a cash payment sent now would
+   * carry no cashSessionId, write no sale movement, and leave the shift's expected cash short.
+   */
+  cashLoading?: boolean;
   cashNotice?: ReactNode;
   /** Resolves true when the payment was recorded (the panel then clears its inputs). */
   onSubmit(submission: AddPaymentSubmission): Promise<boolean>;
@@ -47,6 +52,7 @@ export function AddPaymentPanel({
   currency,
   submitting,
   cashBlocked,
+  cashLoading = false,
   cashNotice,
   onSubmit,
 }: AddPaymentPanelProps) {
@@ -83,7 +89,12 @@ export function AddPaymentPanel({
   const { bookedMinor, changeMinor } = cashBooking(tenderedMinor, dueMinor);
 
   const canPayCash =
-    !submitting && !cashBlocked && !overRemaining && dueMinor > 0 && tenderedMinor > 0;
+    !submitting &&
+    !cashBlocked &&
+    !cashLoading &&
+    !overRemaining &&
+    dueMinor > 0 &&
+    tenderedMinor > 0;
   const canPayCard = !submitting && !overRemaining && dueMinor > 0;
 
   const effectiveTarget: KeypadTarget =
@@ -300,9 +311,19 @@ export function AddPaymentPanel({
           size="xl"
           fullWidth
           disabled={!canPayCash}
+          aria-busy={cashLoading || undefined}
           onClick={() => void submit()}
         >
-          {submitting ? 'Obrada plaćanja…' : 'Naplati gotovinom'}
+          {submitting ? (
+            'Obrada plaćanja…'
+          ) : cashLoading ? (
+            <span className="add-payment__pending">
+              <span className="spinner spinner--inline" aria-hidden="true" />
+              Provera smene…
+            </span>
+          ) : (
+            'Naplati gotovinom'
+          )}
         </TouchButton>
       ) : (
         <TouchButton

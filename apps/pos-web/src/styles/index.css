@@ -2028,6 +2028,41 @@ body {
   font-weight: 600;
 }
 
+/* Cash waits for the shift lookup (final review I4): a quiet inline spinner in the button. */
+.add-payment__pending {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+}
+
+.spinner--inline {
+  width: 1em;
+  height: 1em;
+  border-radius: 50%;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  animation: spinner-rotate 0.8s linear infinite;
+}
+
+@keyframes spinner-rotate {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spinner--inline {
+    animation-duration: 2.4s;
+  }
+}
+
+/* The till's item lines and the gateway's total disagree (final review C1 defence). */
+.bill-mismatch {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-md);
+}
+
 .cash-blocked {
   display: flex;
   align-items: center;

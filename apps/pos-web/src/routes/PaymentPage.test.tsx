@@ -157,7 +157,10 @@ describe('PaymentPage — several payments on one bill', () => {
     cloud.get.mockResolvedValue({ items: [{ id: SESSION_ID, status: 'open' }] });
     ledger = fakeLedger(10000);
     installGateway();
-    useAuthStore.setState({ user: { id: 'emp-1' } as never, isAuthenticated: true });
+    useAuthStore.setState({
+      user: { id: 'emp-1', permissions: ['payments.void'] } as never,
+      isAuthenticated: true,
+    });
     useCartStore.setState({
       orderId: ORDER_ID,
       locationId: LOCATION_ID,
@@ -260,7 +263,22 @@ describe('PaymentPage — several payments on one bill', () => {
 
   it('closing payment issues one fiscal receipt with Cash and Card', async () => {
     ledger = fakeLedger(350000);
-    useCartStore.setState({ totalMinor: 350000 });
+    useCartStore.setState({
+      totalMinor: 350000,
+      items: [
+        {
+          id: 'i1',
+          productId: 'p1',
+          productName: 'Ćevapi',
+          quantity: 1,
+          unitPriceMinor: 350000,
+          lineTotalMinor: 350000,
+          status: 'sent',
+          modifiers: [],
+          note: null,
+        },
+      ],
+    });
     await renderPage();
 
     await tapDigits('200000');
@@ -398,5 +416,142 @@ describe('PaymentPage — several payments on one bill', () => {
     const ids = posts(`/orders/${ORDER_ID}/payments`).map((b) => b.id);
     expect(ids).toHaveLength(2);
     expect(ids[1]).toBe(ids[0]);
+  });
+
+  // Final review M1: a request that failed without an answer may still have been recorded. The
+  // ledger is re-read, so the screen shows what the gateway actually holds -- here the bill is
+  // already paid, and there is no payment button left to book it a second time.
+  it('re-reads the ledger after a failed payment request, so a recorded payment is not booked twice', async () => {
+    await renderPage();
+    const record = gateway.post.getMockImplementation()!;
+    gateway.post.mockImplementationOnce(async (url: string, body: Record<string, unknown>) => {
+      await record(url, body); // the gateway wrote it...
+      throw Object.assign(new Error('Network Error'), { isAxiosError: true }); // ...the answer was lost
+    });
+    await click(button('Kartica'));
+    await click(button('Plaćeno na terminalu'));
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(host.textContent).toContain('Račun je u potpunosti plaćen.');
+    expect([...host.querySelectorAll('button')].map((b) => b.textContent)).not.toContain(
+      'Plaćeno na terminalu'
+    );
+    expect(posts(`/orders/${ORDER_ID}/payments`)).toHaveLength(1);
+  });
+
+  // Final review I1: the gateway void route checks only the device, so the till is where the
+  // permission is applied. Without payments.void there is no void control at all.
+  it('hides Storniraj from a user without payments.void', async () => {
+    useAuthStore.setState({ user: { id: 'emp-2', permissions: ['orders.create'] } as never });
+    ledger.payments.push({
+      id: 'p-keep',
+      orderId: ORDER_ID,
+      methodType: 'cash',
+      status: 'captured',
+      amountMinor: 3000,
+      reference: null,
+      cashSessionId: SESSION_ID,
+    });
+    await renderPage();
+
+    expect(host.textContent).toContain(`Gotovina ${formatMinor(3000, 'RSD')}`);
+    expect([...host.querySelectorAll('button')].map((b) => b.textContent)).not.toContain(
+      'Storniraj'
+    );
+  });
+
+  it('hides Storniraj when the session carries no permissions at all (fail closed)', async () => {
+    useAuthStore.setState({ user: { id: 'emp-3' } as never });
+    ledger.payments.push({
+      id: 'p-keep',
+      orderId: ORDER_ID,
+      methodType: 'card',
+      status: 'captured',
+      amountMinor: 3000,
+      reference: null,
+      cashSessionId: null,
+    });
+    await renderPage();
+
+    expect([...host.querySelectorAll('button')].map((b) => b.textContent)).not.toContain(
+      'Storniraj'
+    );
+  });
+
+  // Final review I4: cash taken before the shift lookup answers carried no cashSessionId, so
+  // the shift's expected cash came up short. Cash waits for the lookup; card never does.
+  it('cash cannot be submitted while the shift lookup is loading; card can', async () => {
+    cloud.get.mockReturnValue(new Promise(() => {})); // the lookup never answers
+    await renderPage();
+
+    await click(button('Gotovina'));
+    await tapDigits('10000');
+    const cash = [...host.querySelectorAll('button')].find((b) =>
+      b.textContent?.includes('Provera smene')
+    );
+    expect(cash).toBeTruthy();
+    expect(cash!.disabled).toBe(true);
+    await click(cash!);
+    expect(posts(`/orders/${ORDER_ID}/payments`)).toHaveLength(0);
+
+    await click(button('Kartica'));
+    await click(button('Plaćeno na terminalu'));
+    expect(posts(`/orders/${ORDER_ID}/payments`)).toHaveLength(1);
+  });
+
+  // Final review C1 defence: the fiscal receipt is built from the cart's item lines and the
+  // gateway's total. If they disagree (a removed item still in the gateway total), taking the
+  // money or issuing the receipt would be wrong either way, so neither is offered.
+  describe('when the bill lines do not add up to the gateway total', () => {
+    beforeEach(() => {
+      // The gateway still counts 10000; the cart shows only the 6000 line.
+      useCartStore.setState({
+        totalMinor: 6000,
+        items: [
+          {
+            id: 'i1',
+            productId: 'p1',
+            productName: 'Ćevapi',
+            quantity: 1,
+            unitPriceMinor: 6000,
+            lineTotalMinor: 6000,
+            status: 'sent',
+            modifiers: [],
+            note: null,
+          },
+        ],
+      });
+    });
+
+    it('refuses to take a payment and says why', async () => {
+      await renderPage();
+
+      expect(host.textContent).toContain('Stavke na kasi i račun se ne slažu');
+      const labels = [...host.querySelectorAll('button')].map((b) => b.textContent);
+      expect(labels).not.toContain('Naplati gotovinom');
+      expect(labels).not.toContain('Plaćeno na terminalu');
+      expect(posts(`/orders/${ORDER_ID}/payments`)).toHaveLength(0);
+    });
+
+    it('refuses to issue the fiscal receipt for an already paid bill', async () => {
+      ledger.payments.push({
+        id: 'p-all',
+        orderId: ORDER_ID,
+        methodType: 'card',
+        status: 'captured',
+        amountMinor: 10000,
+        reference: null,
+        cashSessionId: null,
+      });
+      await renderPage();
+
+      expect(host.textContent).toContain('Stavke na kasi i račun se ne slažu');
+      expect([...host.querySelectorAll('button')].map((b) => b.textContent)).not.toContain(
+        'Izdaj fiskalni račun'
+      );
+      expect(posts('/fiscal/invoices')).toHaveLength(0);
+    });
   });
 });

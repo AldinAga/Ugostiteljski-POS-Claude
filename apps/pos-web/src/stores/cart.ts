@@ -104,6 +104,26 @@ function mapOrder(order: OrderResponse) {
 }
 
 /**
+ * The gateway answers business refusals as `{ error, code }` (order-routes.ts sendGuardError),
+ * which extractErrorMessage -- written for cloud-api's `{ message }` -- would turn into a bare
+ * "Greška servera (409)". The codes a removal can meet get a sentence saying what to do.
+ */
+function removeItemErrorMessage(err: unknown): string {
+  const data = (err as { response?: { data?: { error?: unknown; code?: unknown } } } | null)
+    ?.response?.data;
+  switch (data?.code) {
+    case 'ORDER_CLOSED':
+      return 'Račun je već plaćen — stavka se više ne može ukloniti.';
+    case 'ITEM_VOID_BELOW_PAID':
+      return 'Stavka je već plaćena — prvo stornirajte uplatu u naplati.';
+    case 'ITEM_NOT_FOUND':
+      return 'Stavka nije pronađena. Osvežite narudžbu.';
+  }
+  if (typeof data?.error === 'string') return data.error;
+  return extractErrorMessage(err, 'Neuspešno uklanjanje artikla.');
+}
+
+/**
  * The single in-flight order-creation promise, shared by every concurrent ensureOrder()
  * caller. Deliberately module-scoped rather than part of the store state: it must never
  * trigger a re-render, and it must be readable/writable synchronously inside ensureOrder
@@ -326,13 +346,14 @@ export const useCartStore = create<CartState>((set, get) => {
       if (!orderId || revision === null) return;
       set({ isAddingItem: true, error: null });
       try {
-        const order = await apiClient.patch<OrderResponse>(
+        // The removal goes through the Site Gateway like every other bill change. It used to go
+        // to cloud-api only, which left the item in the gateway's own total -- the figure every
+        // payment is guarded against and the fiscal receipt is issued for -- so the guest was
+        // charged for a line the POS no longer showed. The gateway voids it locally and syncs
+        // the void to the cloud through its outbox (order.item_voided.offline).
+        const order = await gatewayClient.post<OrderResponse>(
           `/orders/${orderId}/items/${itemId}/void`,
-          {
-            reason: 'Uklonjeno pre slanja u kuhinju',
-            employeeId,
-            expectedRevision: revision,
-          }
+          { employeeId, reason: 'Uklonjeno pre slanja u kuhinju' }
         );
         const mapped = mapOrder(order);
         setIfCurrent(generation, {
@@ -346,7 +367,7 @@ export const useCartStore = create<CartState>((set, get) => {
       } catch (err) {
         setIfCurrent(generation, {
           isAddingItem: false,
-          error: extractErrorMessage(err, 'Neuspešno uklanjanje artikla.'),
+          error: removeItemErrorMessage(err),
         });
       }
     },

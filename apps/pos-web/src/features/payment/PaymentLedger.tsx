@@ -20,6 +20,11 @@ interface PaymentLedgerProps {
   currency: string;
   /** Voiding is disabled while another request is in flight or once the bill is closed. */
   busy: boolean;
+  /**
+   * The user holds `payments.void`. The gateway's void route authenticates the device, not the
+   * employee, so this is where the permission is applied: without it there is no void control.
+   */
+  canVoid: boolean;
   onVoid(paymentId: string): Promise<unknown>;
 }
 
@@ -30,7 +35,7 @@ interface PaymentLedgerProps {
  * whole till, looks different on every WebView and cannot be styled or tested. The first tap
  * arms the row, the second tap within five seconds voids; anything else disarms it.
  */
-export function PaymentLedger({ summary, currency, busy, onVoid }: PaymentLedgerProps) {
+export function PaymentLedger({ summary, currency, busy, canVoid, onVoid }: PaymentLedgerProps) {
   const [armedId, setArmedId] = useState<string | null>(null);
   const [voidingId, setVoidingId] = useState<string | null>(null);
   const disarmTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -122,7 +127,7 @@ export function PaymentLedger({ summary, currency, busy, onVoid }: PaymentLedger
                   </span>
                   {paymentChipLabel(payment, currency)}
                 </span>
-                {armed ? (
+                {!canVoid ? null : armed ? (
                   <span className="payment-ledger__confirm">
                     <button
                       type="button"

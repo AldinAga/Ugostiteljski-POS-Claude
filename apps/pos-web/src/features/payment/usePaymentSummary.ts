@@ -217,8 +217,11 @@ export function usePaymentSummary(orderId: string | null): UsePaymentSummary {
         if (res && res.status < 500) pendingAttempt.current = null;
         const failure = paymentErrorMessage(err, 'record', currency);
         setError(failure.message);
-        // The ledger moved under us (someone else paid, or the bill closed): show the truth.
-        if (failure.code === 'OVERPAYMENT' || failure.code === 'ORDER_CLOSED') void refresh();
+        // Re-read the ledger after ANY failure. A refusal means it moved under us (someone else
+        // paid, or the bill closed). A lost answer (no response, 5xx) may still have been
+        // recorded: showing the gateway's real remainder is what stops the cashier from taking
+        // the same money again under a different amount, and so a new idempotency key.
+        void refresh();
         throw failure;
       }
     },
