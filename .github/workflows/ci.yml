@@ -28,15 +28,12 @@ concurrency:
   cancel-in-progress: true
 
 on:
-  push:
-    branches:
-      - master
-      - develop
-  pull_request:
-    branches:
-      - master
-      - develop
-  # Allow manual re-runs from the Actions tab.
+  # Automatic runs on push / pull_request deactivated on the owner's request
+  # (2026-09-30): verification happens on the local Docker stack, and failed
+  # runs only produced e-mail noise. To re-enable, restore:
+  #   push:         { branches: [master, develop] }
+  #   pull_request: { branches: [master, develop] }
+  # Manual runs from the Actions tab still work.
   workflow_dispatch:
 
 permissions:

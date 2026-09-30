@@ -25,11 +25,10 @@
 name: Backup Restore Drill
 
 on:
-  schedule:
-    # Weekly per docs/runbooks/backup-restore-drill.md §2 — Monday 04:00 UTC,
-    # after the daily backup job (03:15 UTC) has had time to produce a fresh
-    # backup to restore.
-    - cron: '0 4 * * 1'
+  # Weekly schedule deactivated on the owner's request (2026-09-30), together
+  # with the daily backup it restores. To re-enable, restore:
+  #   schedule:
+  #     - cron: '0 4 * * 1'   # Monday 04:00 UTC, after the 03:15 backup
   workflow_dispatch: {}
 
 permissions:
