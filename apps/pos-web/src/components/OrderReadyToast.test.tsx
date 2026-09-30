@@ -114,4 +114,28 @@ describe('OrderReadyToast placement', () => {
 
     expect(stackTop()).toBe('calc(132px + var(--spacing-sm))');
   });
+
+  it('renders in the flow of a page that provides a toast lane (Naplata), so it covers no control', async () => {
+    mountHeader(64);
+    useNotificationStore.getState().addToast('Šank — sto 1 — traži račun', { persistent: true });
+    act(() => root.render(<OrderReadyToast />));
+    expect(host.querySelector('.order-ready-toasts')).not.toBeNull();
+
+    // The payment screen mounts after the toast is already up.
+    const lane = document.createElement('div');
+    lane.className = 'toast-lane';
+    document.body.appendChild(lane);
+    headers.push(lane);
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    const stack = lane.querySelector<HTMLElement>('.order-ready-toasts');
+    expect(stack).not.toBeNull();
+    expect(stack!.classList.contains('order-ready-toasts--inline')).toBe(true);
+    expect(stack!.style.top).toBe('');
+    expect(stack!.textContent).toContain('traži račun');
+    // Exactly one stack: the fixed overlay is gone, not duplicated.
+    expect(document.querySelectorAll('.order-ready-toasts')).toHaveLength(1);
+  });
 });

@@ -2157,6 +2157,19 @@ body {
   max-width: min(520px, calc(100vw - 2 * var(--spacing-lg)));
 }
 
+/* In a page's `.toast-lane` the stack is part of the layout: full column width,
+   no overlay, nothing underneath to cover. */
+.order-ready-toasts--inline {
+  position: static;
+  width: auto;
+  min-width: 0;
+  max-width: none;
+}
+
+.toast-lane:empty {
+  display: none;
+}
+
 .order-ready-toast {
   background-color: var(--color-success);
   color: #ffffff;

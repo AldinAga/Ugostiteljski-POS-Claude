@@ -332,6 +332,12 @@ export function PaymentPage() {
               <strong>{formatMinor(lastChangeMinor, currency)}</strong>
             </div>
           )}
+
+          {/* Guest-request / order-ready toasts land here instead of over the tender
+              switch and fiscal banner (OrderReadyToast portals into `.toast-lane`). Below
+              the bill, so a toast arriving mid-payment never shifts a control under a finger
+              on the wide layout. */}
+          <div className="toast-lane" />
         </div>
 
         <div className="payment-layout__action">

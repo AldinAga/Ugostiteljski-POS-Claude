@@ -203,6 +203,9 @@ describe('PaymentPage — several payments on one bill', () => {
     expect(text).toContain(`Plaćeno${formatMinor(2000, 'RSD')}`);
     expect(text).toContain(`Preostalo${formatMinor(8000, 'RSD')}`);
     expect(text).toContain(`Gotovina ${formatMinor(2000, 'RSD')}`);
+    // The toast lane lives in the bill column, not over the tender controls.
+    expect(host.querySelector('.payment-layout__bill > .toast-lane')).not.toBeNull();
+    expect(host.querySelector('.payment-layout__action .toast-lane')).toBeNull();
   });
 
   it('split into 3 suggests 3334 then 3333 then 3333', async () => {

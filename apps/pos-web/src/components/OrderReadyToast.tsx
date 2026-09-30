@@ -1,4 +1,5 @@
 import { useLayoutEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useNotificationStore, visibleToasts, type Toast } from '@/stores/notifications';
 
 function ToastItem({ toast, onDismiss }: { toast: Toast; onDismiss: () => void }) {
@@ -55,6 +56,7 @@ export function OrderReadyToast() {
   const removeToast = useNotificationStore((s) => s.removeToast);
   const toasts = visibleToasts(allToasts, suppressed);
   const [top, setTop] = useState<number | null>(null);
+  const [lane, setLane] = useState<Element | null>(null);
 
   // Toasts sit just below the page header, never over its controls (counter, theme,
   // logout, „Nazad“). The header wraps to two rows on narrow screens, so its real bottom
@@ -64,6 +66,11 @@ export function OrderReadyToast() {
   // renders its OWN `.pos-header`. Holding on to the first one measured a detached node
   // after e.g. order screen → Naplata, which put the stack at the top of the viewport over
   // the new header. A MutationObserver re-finds the header whenever the page swaps it.
+  //
+  // A page whose controls fill the area under the header (Naplata: the tender switch and
+  // the fiscal banner sit exactly where the overlay would land) renders a `.toast-lane`;
+  // the stack is then portalled into it and takes part in layout, pushing content down
+  // instead of covering it.
   useLayoutEffect(() => {
     if (toasts.length === 0) return;
     let header: Element | null = null;
@@ -75,6 +82,8 @@ export function OrderReadyToast() {
     }
 
     function track() {
+      // Same element → React bails out, so the portal's own DOM writes cannot loop.
+      setLane(document.querySelector('.toast-lane'));
       const current = document.querySelector('.pos-header');
       if (current === header && current?.isConnected) return;
       if (header) resize?.unobserve(header);
@@ -94,16 +103,18 @@ export function OrderReadyToast() {
 
   if (toasts.length === 0) return null;
 
-  return (
+  const inline = lane !== null && lane.isConnected;
+  const stack = (
     <div
-      className="order-ready-toasts"
+      className={`order-ready-toasts${inline ? ' order-ready-toasts--inline' : ''}`}
       role="status"
       aria-live="polite"
-      style={top === null ? undefined : { top: `calc(${top}px + var(--spacing-sm))` }}
+      style={inline || top === null ? undefined : { top: `calc(${top}px + var(--spacing-sm))` }}
     >
       {toasts.map((toast) => (
         <ToastItem key={toast.id} toast={toast} onDismiss={() => removeToast(toast.id)} />
       ))}
     </div>
   );
+  return inline ? createPortal(stack, lane) : stack;
 }
