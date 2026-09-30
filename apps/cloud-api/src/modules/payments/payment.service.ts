@@ -9,7 +9,7 @@ import {
 } from '@nestjs/common';
 import { Inject } from '@nestjs/common';
 import * as schema from '../../database/schema';
-import { and, count, desc, eq, isNull, sql } from 'drizzle-orm';
+import { and, count, desc, eq, gte, isNull, lte, sql } from 'drizzle-orm';
 import { closeOrderIfFullyPaid, orderIsOpen } from '../orders/close-order';
 import { NotificationsService } from '../notifications/notifications.service';
 import { InventoryService } from '../inventory/inventory.service';
@@ -700,6 +700,73 @@ export class PaymentService {
       .orderBy(desc(schema.cashMovements.createdAt))
       .limit(size)
       .offset((p - 1) * size);
+  }
+
+  /**
+   * Presek smene: gotovina i kartica odvojeno. Očekivana gotovina je ista
+   * cifra koju koristi zatvaranje (`expectedCash`) — kartica nikad ne ulazi u
+   * fioku, pa je ovde samo informativna.
+   *
+   * `cashSalesMinor` sabira `sale` kretanja, ALI bez onih čija je uplata
+   * stornirana: storno piše `refund` kretanje, pa očekivana gotovina ostaje
+   * tačna, dok bi zbir sirovih `sale` kretanja stornirani iznos i dalje
+   * prikazivao kao prodaju.
+   *
+   * Kartica nema kretanja kase ni `cash_session_id`, pa se vezuje za smenu po
+   * lokaciji i vremenu: naplaćene kartične uplate te lokacije između otvaranja
+   * i zatvaranja (ili sada, dok je smena otvorena).
+   */
+  async getCashSessionSummary(
+    id: string,
+    tenantId: string
+  ): Promise<{
+    expectedCashMinor: number;
+    cashSalesMinor: number;
+    cardSalesMinor: number;
+    cardPaymentCount: number;
+  }> {
+    const session = await this.ensureCashSession(id, this.db, tenantId);
+    const expectedCashMinor = await this.expectedCash(id, session.openingFloatMinor);
+
+    const [cash] = await this.db
+      .select({
+        total: sql<number>`coalesce(sum(${schema.cashMovements.amountMinor}), 0)`,
+      })
+      .from(schema.cashMovements)
+      .leftJoin(schema.payments, eq(schema.cashMovements.paymentId, schema.payments.id))
+      .where(
+        and(
+          eq(schema.cashMovements.cashSessionId, id),
+          eq(schema.cashMovements.type, 'sale' as any),
+          sql`(${schema.payments.id} IS NULL OR ${schema.payments.status} <> 'voided')`
+        )
+      );
+
+    const [card] = await this.db
+      .select({
+        total: sql<number>`coalesce(sum(${schema.payments.amountMinor}), 0)`,
+        n: count(),
+      })
+      .from(schema.payments)
+      .where(
+        and(
+          eq(schema.payments.tenantId, tenantId),
+          eq(schema.payments.locationId, session.locationId),
+          eq(schema.payments.methodType, 'card' as any),
+          eq(schema.payments.status, 'captured' as any),
+          // `capturedAt` is stamped by this process's clock (capturePayment's
+          // `now`), so the open-session upper bound comes from the same clock.
+          gte(schema.payments.capturedAt, session.openedAt),
+          lte(schema.payments.capturedAt, session.closedAt ?? new Date())
+        )
+      );
+
+    return {
+      expectedCashMinor,
+      cashSalesMinor: Number(cash?.total ?? 0),
+      cardSalesMinor: Number(card?.total ?? 0),
+      cardPaymentCount: Number(card?.n ?? 0),
+    };
   }
 
   async countCashMovements(cashSessionId: string, tenantId: string) {

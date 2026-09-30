@@ -27,6 +27,7 @@ import * as http from 'http';
 import { and as drizzleAnd, eq as drizzleEq } from 'drizzle-orm';
 import * as schema from '../../database/schema';
 import { PaymentsModule } from './payments.module';
+import { PaymentService } from './payment.service';
 import { DatabaseModule, DRIZZLE_DB, DATABASE_CONNECTION } from '../../database/database.module';
 import { ErrorFilter } from '../../common/filters/error.filter';
 
@@ -1095,5 +1096,38 @@ describe('Payments — POST /payments/:id/void (PermissionGuard mounted)', () =>
     granted.add('payments.void');
     const res = await httpCall(app, 'POST', `${BASE}/${id}/void`, { employeeId: UNKNOWN });
     expect(res.status).toBe(400);
+  });
+
+  // The SQL of the summary is proven on the Postgres tier; here: the route
+  // exists (not swallowed by GET /:id), needs payments.view, and scopes by the
+  // AUTHENTICATED tenant — the one thing the service-level test cannot show.
+  describe('GET /payments/cash-sessions/:id/summary', () => {
+    const SESSION = '00000000-0000-4000-8000-00000000c5e5';
+    const summary = {
+      expectedCashMinor: 7000,
+      cashSalesMinor: 6000,
+      cardSalesMinor: 4000,
+      cardPaymentCount: 1,
+    };
+    let spy: jest.SpyInstance;
+
+    beforeEach(() => {
+      spy = jest.spyOn(app.get(PaymentService), 'getCashSessionSummary').mockResolvedValue(summary);
+    });
+    afterEach(() => spy.mockRestore());
+
+    it('without payments.view → 403 and the service is never asked', async () => {
+      const res = await httpCall(app, 'GET', `${BASE}/cash-sessions/${SESSION}/summary`);
+      expect(res.status).toBe(403);
+      expect(spy).not.toHaveBeenCalled();
+    });
+
+    it('with payments.view → 200, scoped by the principal tenant', async () => {
+      granted.add('payments.view');
+      const res = await httpCall(app, 'GET', `${BASE}/cash-sessions/${SESSION}/summary`);
+      expect(res.status).toBe(200);
+      expect(res.body).toEqual(summary);
+      expect(spy).toHaveBeenCalledWith(SESSION, TENANT);
+    });
   });
 });

@@ -211,6 +211,19 @@ export class PaymentController {
     );
   }
 
+  // Statična pod-ruta kase; mora ostati iznad `@Get(':id')` (vidi napomenu tamo).
+  @Get('cash-sessions/:id/summary')
+  @RequirePermission('payments.view')
+  @ApiOperation({ summary: 'Presek smene: očekivana gotovina, gotovina i kartica odvojeno' })
+  @ApiResponse({ status: 200, description: 'Zbirovi smene u minor jedinicama' })
+  @ApiResponse({
+    status: 404,
+    description: 'Kasa nije pronađena (ili ne pripada pozivaocevom tenant-u)',
+  })
+  async getCashSessionSummary(@Param('id', new ParseUUIDPipe()) id: string, @Req() request: any) {
+    return this.paymentService.getCashSessionSummary(id, request.tenantId);
+  }
+
   // Discounts
   @Post('discounts')
   @RequirePermission('orders.discount')

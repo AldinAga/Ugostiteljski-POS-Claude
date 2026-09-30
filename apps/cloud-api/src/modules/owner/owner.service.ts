@@ -29,6 +29,11 @@ export interface PaginatedRestaurants {
 
 export interface DashboardStatsView {
   totalRevenue: number;
+  // Današnja naplata gotovinom / karticom, u istim (major) jedinicama kao
+  // `totalRevenue`. Ostali načini (vaučer, prenos...) su u `totalRevenue`, ali
+  // ni u jednom od ova dva polja — zbir ova dva ne mora biti ceo promet.
+  cashRevenue: number;
+  cardRevenue: number;
   ordersToday: number;
   activeTables: { active: number; total: number };
   averageRating: number;
@@ -269,10 +274,11 @@ export class OwnerService {
     const today = this.todayBusinessDate();
     const yesterday = this.addDays(today, -1);
 
-    const [todayAgg, yesterdayAgg, tableAgg] = await Promise.all([
+    const [todayAgg, yesterdayAgg, tableAgg, methodAgg] = await Promise.all([
       this.revenueByLocationForDate(tenantId, locationIds, today),
       this.revenueByLocationForDate(tenantId, locationIds, yesterday),
       this.tableStatsByLocation(locationIds),
+      this.cashCardMinorForDate(tenantId, locationIds, today),
     ]);
 
     let revenueMinorToday = 0;
@@ -311,6 +317,8 @@ export class OwnerService {
     return {
       stats: {
         totalRevenue: this.minorToMajor(revenueMinorToday),
+        cashRevenue: this.minorToMajor(methodAgg.cashMinor),
+        cardRevenue: this.minorToMajor(methodAgg.cardMinor),
         ordersToday,
         activeTables: { active: activeTables, total: totalTables },
         // Nema reviews/ratings tabele u šemi — vidi napomenu na klasi. Vraćamo 0
@@ -350,6 +358,32 @@ export class OwnerService {
       })
     );
     return result;
+  }
+
+  /**
+   * Gotovina i kartica za dati poslovni dan, sabrano preko lokacija. Ide kroz
+   * `AnalyticsService.paymentsByMethod` — isti 'captured' filter kao promet, pa
+   * stornirana deonica podeljenog računa ne ulazi ni ovde.
+   */
+  private async cashCardMinorForDate(
+    tenantId: string,
+    locationIds: string[],
+    date: string
+  ): Promise<{ cashMinor: number; cardMinor: number }> {
+    const perLocation = await Promise.all(
+      locationIds.map((locationId) =>
+        this.analyticsService.paymentsByMethod({ locationId, tenantId, from: date, to: date })
+      )
+    );
+    let cashMinor = 0;
+    let cardMinor = 0;
+    for (const rows of perLocation) {
+      for (const row of rows) {
+        if (row.methodType === 'cash') cashMinor += row.amountMinor;
+        else if (row.methodType === 'card') cardMinor += row.amountMinor;
+      }
+    }
+    return { cashMinor, cardMinor };
   }
 
   private async tableStatsByLocation(locationIds: string[]): Promise<Map<string, TableAgg>> {

@@ -7,6 +7,7 @@ import {
   PaymentOrderMismatchError,
   PaymentService,
 } from '../../src/modules/payments/payment.service';
+import { AnalyticsService } from '../../src/modules/analytics/analytics.service';
 import { OrderService } from '../../src/modules/orders/order.service';
 import { SyncService } from '../../src/modules/sync/sync.service';
 import { requireRealConcurrency } from './concurrency-guard';
@@ -567,6 +568,139 @@ describe('Split payment (PaymentService) on Postgres', () => {
         { tenantId: s.tenantId, priceSource: 'caller' }
       );
       expect(await readOrder(s.orderId)).toMatchObject({ tipMinor: 300, totalMinor: 10800 });
+    });
+  });
+
+  // ---------------------------------------------------------------------------
+  // Task 5: cash vs card in the reports
+  // ---------------------------------------------------------------------------
+
+  describe('Task 5: payments by method and the cash-session summary', () => {
+    /**
+     * One 10000 bill settled as 6000 cash + 4000 card, with a 1000 card share
+     * voided in between (the waiter keyed the wrong amount). The voided share
+     * is a real row with status 'voided' — exactly what the reports must skip.
+     */
+    async function settleSplitWithVoidedCard(s: Awaited<ReturnType<typeof seed>>) {
+      await payments.capturePayment({
+        tenantId: s.tenantId,
+        locationId: s.locationId,
+        orderId: s.orderId,
+        amountMinor: 6000,
+        methodType: 'cash',
+        cashSessionId: s.cashSessionId,
+      });
+      const wrong = await payments.capturePayment({
+        tenantId: s.tenantId,
+        locationId: s.locationId,
+        orderId: s.orderId,
+        amountMinor: 1000,
+        methodType: 'card',
+      });
+      await payments.voidPayment(wrong.id, s.tenantId, { reason: 'Pogrešan iznos' });
+      await payments.capturePayment({
+        tenantId: s.tenantId,
+        locationId: s.locationId,
+        orderId: s.orderId,
+        amountMinor: 4000,
+        methodType: 'card',
+      });
+      expect(await readOrder(s.orderId)).toMatchObject({ paidMinor: 10000, status: 'closed' });
+    }
+
+    it('paymentsByMethod excludes voided and splits cash/card', async () => {
+      const s = await seed();
+      await settleSplitWithVoidedCard(s);
+      const analytics = new AnalyticsService(db);
+
+      const rows = await analytics.paymentsByMethod({
+        locationId: s.locationId,
+        tenantId: s.tenantId,
+        from: '2026-09-30',
+        to: '2026-09-30',
+      });
+
+      expect(rows).toEqual([
+        { methodType: 'cash', paymentCount: 1, amountMinor: 6000 },
+        { methodType: 'card', paymentCount: 1, amountMinor: 4000 },
+      ]);
+    });
+
+    it("paymentsByMethod never reads another tenant's payments through its location id", async () => {
+      const victim = await seed();
+      await settleSplitWithVoidedCard(victim);
+      const attacker = await seed();
+      const analytics = new AnalyticsService(db);
+
+      // The location id is client-supplied; only the tenant predicate stops it.
+      const rows = await analytics.paymentsByMethod({
+        locationId: victim.locationId,
+        tenantId: attacker.tenantId,
+      });
+
+      expect(rows).toEqual([]);
+      // Same query with the right tenant does see them — the empty answer above
+      // is the tenant predicate, not an empty location.
+      const own = await analytics.paymentsByMethod({
+        locationId: victim.locationId,
+        tenantId: victim.tenantId,
+      });
+      expect(own).toHaveLength(2);
+    });
+
+    it('cash session summary counts only cash as expected cash, card separately', async () => {
+      const s = await seed();
+      await db
+        .update(schema.cashSessions)
+        .set({ openingFloatMinor: 1000 })
+        .where(eq(schema.cashSessions.id, s.cashSessionId));
+      const [session] = await db
+        .select()
+        .from(schema.cashSessions)
+        .where(eq(schema.cashSessions.id, s.cashSessionId));
+
+      // A cash share voided before the split: its sale is refunded in the drawer
+      // and must not count as a cash sale either.
+      const voidedCash = await payments.capturePayment({
+        tenantId: s.tenantId,
+        locationId: s.locationId,
+        orderId: s.orderId,
+        amountMinor: 2000,
+        methodType: 'cash',
+        cashSessionId: s.cashSessionId,
+      });
+      await payments.voidPayment(voidedCash.id, s.tenantId, {});
+      await settleSplitWithVoidedCard(s);
+
+      // A card payment captured an hour BEFORE the session opened belongs to
+      // the previous shift, not this one.
+      await db.insert(schema.payments).values({
+        tenantId: s.tenantId,
+        locationId: s.locationId,
+        orderId: s.orderId,
+        methodType: 'card',
+        status: 'captured',
+        amountMinor: 700,
+        capturedAt: new Date(new Date(session.openedAt).getTime() - 60 * 60 * 1000),
+      });
+
+      const summary = await payments.getCashSessionSummary(s.cashSessionId, s.tenantId);
+
+      expect(summary).toEqual({
+        // float 1000 + sale 2000 - refund 2000 + sale 6000; card never enters the drawer
+        expectedCashMinor: 7000,
+        cashSalesMinor: 6000,
+        cardSalesMinor: 4000,
+        cardPaymentCount: 1,
+      });
+    });
+
+    it("another tenant's session is NotFound", async () => {
+      const a = await seed();
+      const b = await seed();
+      await expect(
+        payments.getCashSessionSummary(a.cashSessionId, b.tenantId)
+      ).rejects.toBeInstanceOf(NotFoundException);
     });
   });
 });

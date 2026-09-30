@@ -107,6 +107,21 @@ export class AnalyticsController {
     };
   }
 
+  @Get('payments/by-method')
+  @RequirePermission('analytics.reports.view')
+  @ApiOperation({ summary: 'Naplata po načinu plaćanja (gotovina, kartica, ...), bez storna' })
+  @ApiResponse({ status: 200, description: 'Broj i iznos naplate po načinu plaćanja' })
+  async paymentsByMethod(@Query() query: AnalyticsRangeDto, @Req() request: any) {
+    const filters = this.buildFilters(query, request);
+    const rows = await this.analyticsService.paymentsByMethod(filters);
+    return {
+      locationId: filters.locationId,
+      from: filters.from ?? null,
+      to: filters.to ?? null,
+      rows,
+    };
+  }
+
   @Get('cash/sessions')
   @RequirePermission('analytics.reports.view')
   @ApiOperation({ summary: 'Gotovinske sesije sa varijansom, filtrirane po periodu/zaposlenom' })

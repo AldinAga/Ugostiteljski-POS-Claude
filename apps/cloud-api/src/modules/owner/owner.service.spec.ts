@@ -71,6 +71,7 @@ describe('OwnerService', () => {
     };
     analyticsService = {
       dailySales: jest.fn().mockResolvedValue([]),
+      paymentsByMethod: jest.fn().mockResolvedValue([]),
     };
   });
 
@@ -390,6 +391,46 @@ describe('OwnerService', () => {
       // Nikakva treća lokacija (npr. iz drugog tenant-a) se ne pojavljuje —
       // byLocation je striktno ograničen na ono što findByTenant('tenant-1') vrati.
       expect(dashboard.byLocation).toHaveLength(2);
+    });
+
+    it('dashboard stats carry cashRevenue and cardRevenue', async () => {
+      locationService.findByTenant.mockResolvedValue([
+        makeLocation({ id: 'loc-1' }),
+        makeLocation({ id: 'loc-2' }),
+      ]);
+      analyticsService.paymentsByMethod.mockImplementation(({ locationId }: any) =>
+        Promise.resolve(
+          locationId === 'loc-1'
+            ? [
+                { methodType: 'cash', paymentCount: 2, amountMinor: 6000 },
+                { methodType: 'card', paymentCount: 1, amountMinor: 4000 },
+                // Neither cash nor card: in totalRevenue (via dailySales), in neither split.
+                { methodType: 'voucher', paymentCount: 1, amountMinor: 500 },
+              ]
+            : [{ methodType: 'card', paymentCount: 1, amountMinor: 1050 }]
+        )
+      );
+      const service = new OwnerService(
+        makeDb(() => []),
+        locationService,
+        analyticsService
+      );
+
+      const { stats } = await service.getOwnerDashboard('tenant-1');
+
+      // Major units, like totalRevenue: 6000 minor = 60 RSD; card 4000 + 1050.
+      expect(stats.cashRevenue).toBe(60);
+      expect(stats.cardRevenue).toBe(50.5);
+      // Today only, one call per location, always with the caller's tenant.
+      const calls = analyticsService.paymentsByMethod.mock.calls.map(([f]: any) => f);
+      expect(calls.map((f: any) => f.locationId).sort()).toEqual(['loc-1', 'loc-2']);
+      for (const f of calls) {
+        expect(f.tenantId).toBe('tenant-1');
+        expect(f.from).toBe(f.to);
+      }
+      // The same "today" the revenue figures use.
+      const todayCall = analyticsService.dailySales.mock.calls[0][0];
+      expect(calls[0].from).toBe(todayCall.from);
     });
   });
 
