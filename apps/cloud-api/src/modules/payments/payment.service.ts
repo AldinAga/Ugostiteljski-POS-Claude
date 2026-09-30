@@ -815,20 +815,49 @@ export class PaymentService {
       throw new BadRequestException('Procentualni popust mora biti između 0 i 10000 bps');
     }
 
-    let appliedMinor = data.amountMinor ?? 0;
-    if (data.orderId) {
-      const order = await this.ensureOrder(data.orderId, data.tenantId);
-      const basisMinor = order.subtotalMinor;
-      if (data.percentBps !== undefined) {
-        appliedMinor = Math.round((basisMinor * data.percentBps) / 10_000);
-      }
-      appliedMinor = Math.min(appliedMinor, Math.max(0, order.totalMinor - order.paidMinor));
-    }
+    if (data.orderId) await this.ensureOrder(data.orderId, data.tenantId);
 
     // Discount insert + order total update must be atomic: a crash/failure
     // between the two would otherwise leave a `discounts` row recorded with
     // no corresponding effect on the order's totals (or vice versa).
     return this.db.transaction(async (tx: any) => {
+      let appliedMinor = data.amountMinor ?? 0;
+      if (data.orderId) {
+        // Claim the open order before reading its balance (same pattern as
+        // addItem). A read outside the lock let a discount racing the last
+        // split share compute its cap from a stale balance and land on the
+        // order that share had just closed — paid > total on a closed bill.
+        const [order] = await tx
+          .update(schema.orders)
+          .set({ updatedAt: new Date() })
+          .where(
+            and(
+              eq(schema.orders.id, data.orderId),
+              eq(schema.orders.tenantId, data.tenantId),
+              orderIsOpen()
+            )
+          )
+          .returning();
+        if (!order) {
+          const [current] = await tx
+            .select({ status: schema.orders.status })
+            .from(schema.orders)
+            .where(
+              and(eq(schema.orders.id, data.orderId), eq(schema.orders.tenantId, data.tenantId))
+            )
+            .limit(1);
+          throw new ConflictException(
+            current?.status === 'closed'
+              ? 'Račun je plaćen — popust nije moguć'
+              : `Narudžba je ${current?.status ?? 'nepoznata'} — popust nije moguć`
+          );
+        }
+        if (data.percentBps !== undefined) {
+          appliedMinor = Math.round((order.subtotalMinor * data.percentBps) / 10_000);
+        }
+        appliedMinor = Math.min(appliedMinor, Math.max(0, order.totalMinor - order.paidMinor));
+      }
+
       const [discount] = await tx
         .insert(schema.discounts)
         .values({
@@ -1009,7 +1038,8 @@ export class PaymentService {
     input: {
       employeeId?: string;
       reason?: string;
-      sync?: { deviceId?: string; expectedOrderId: string };
+      // deviceId: the AUTHENTICATED device (SyncDeviceAuthGuard), the audit actor.
+      sync?: { deviceId: string; expectedOrderId: string };
     }
   ) {
     await this.db.transaction(async (tx: any) => {
@@ -1088,7 +1118,7 @@ export class PaymentService {
         // The sync path is the gateway acting on a void a waiter did offline:
         // the device is the actor, the employee (if sent) is metadata.
         actorType: input.sync ? 'device' : 'employee',
-        actorId: input.sync ? (input.sync.deviceId ?? null) : (input.employeeId ?? null),
+        actorId: input.sync ? input.sync.deviceId : (input.employeeId ?? null),
         action: 'payment.voided',
         resourceType: 'payment',
         resourceId: id,

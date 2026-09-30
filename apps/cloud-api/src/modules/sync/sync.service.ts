@@ -11,9 +11,18 @@ import { OrderService } from '../orders/order.service';
 import { PaymentOrderMismatchError, PaymentService } from '../payments/payment.service';
 
 export interface SyncIngestResult {
-  status: 'accepted' | 'duplicate';
+  /**
+   * `rejected`: the event can never be applied (malformed, or it names a payment
+   * of another order). It is recorded in audit_logs and acknowledged with 2xx so
+   * the gateway stops retrying — but the answer says what happened instead of
+   * reporting an application that did not take place.
+   */
+  status: 'accepted' | 'duplicate' | 'rejected';
   eventId: string;
 }
+
+/** What applying an event did; `rejected` carries the reason recorded in the audit row. */
+type ApplyOutcome = { rejected?: string };
 
 /** Shape of the payload sent for `order.created.offline` events (see Site Gateway's
  * LocalOrderService — apps/site-gateway/src/components/orders/local-order.service.ts). */
@@ -117,9 +126,14 @@ export class SyncService {
    *   an ingested event — it is never taken from the request body or the `x-tenant-id`
    *   header, both of which are caller-controlled and used to be all that stood between
    *   an anonymous POST and a real order + cash payment in another business's books.
+   * @param authenticatedDeviceId id of that same authenticated device
+   *   (SyncDeviceAuthGuard's `request.deviceId`). It is the actor on every audit row
+   *   this event writes. The body's `gatewayId` is the gateway's own claim — it is
+   *   neither checked nor trusted, so it is kept only as metadata.
    */
   async ingestEvent(
     authenticatedTenantId: string | undefined,
+    authenticatedDeviceId: string | undefined,
     dto: SyncEventDto
   ): Promise<SyncIngestResult> {
     if (!authenticatedTenantId) {
@@ -127,6 +141,10 @@ export class SyncService {
       // which cannot succeed without a tenant-bearing device row. Fail closed anyway
       // rather than fall back to a body/header-supplied tenant.
       throw new BadRequestException('SYNC_EVENT_MISSING_TENANT_ID');
+    }
+    if (!authenticatedDeviceId) {
+      // Same guard, same reasoning: never fall back to the body's gatewayId for the actor.
+      throw new BadRequestException('SYNC_EVENT_MISSING_DEVICE_ID');
     }
 
     // A body tenantId that disagrees with the authenticated device is a hard rejection,
@@ -151,26 +169,20 @@ export class SyncService {
     // as a 5xx and the Gateway's outbox worker retries with backoff — the inbox row below is
     // only recorded once the effect has actually landed, so a retry always re-attempts a
     // failed effect instead of getting silently swallowed by dedup.
-    await this.applyEvent(effectiveTenantId, dto);
+    const outcome = await this.applyEvent(effectiveTenantId, authenticatedDeviceId, dto);
 
-    const inserted = await this.db
-      .insert(schema.syncInboxEvents)
-      .values({
-        tenantId: effectiveTenantId,
-        eventId: dto.eventId,
-        gatewayId: dto.gatewayId,
-        aggregateType: dto.aggregateType,
-        aggregateId: dto.aggregateId,
-        eventType: dto.eventType,
-        payload: dto.payload,
-        occurredAt: dto.occurredAt ? new Date(dto.occurredAt) : undefined,
-      })
-      .onConflictDoNothing({
-        target: [schema.syncInboxEvents.tenantId, schema.syncInboxEvents.eventId],
-      })
-      .returning({ id: schema.syncInboxEvents.id });
+    if (outcome.rejected) {
+      return this.recordRejectedEvent(
+        effectiveTenantId,
+        authenticatedDeviceId,
+        dto,
+        outcome.rejected
+      );
+    }
 
-    if (inserted.length === 0) {
+    const inserted = await this.insertInboxRow(this.db, effectiveTenantId, dto);
+
+    if (!inserted) {
       // Row already existed for (tenantId, eventId) — this is a replayed delivery
       // (e.g. the Gateway retried after a timeout even though the cloud had already
       // committed it). Acknowledge as duplicate so the Gateway can safely mark its
@@ -186,7 +198,11 @@ export class SyncService {
    * here are recorded in the inbox for audit purposes only (matches the pre-existing behavior
    * for every event type before this dispatch existed, e.g. `fiscal.document.created`).
    */
-  private async applyEvent(tenantId: string, dto: SyncEventDto): Promise<void> {
+  private async applyEvent(
+    tenantId: string,
+    deviceId: string,
+    dto: SyncEventDto
+  ): Promise<ApplyOutcome> {
     switch (dto.eventType) {
       case 'order.created.offline':
         await this.applyOrderCreatedOffline(tenantId, dto);
@@ -201,11 +217,11 @@ export class SyncService {
         await this.applyOrderPaymentRecordedOffline(tenantId, dto);
         break;
       case 'order.payment_voided.offline':
-        await this.applyOrderPaymentVoidedOffline(tenantId, dto);
-        break;
+        return this.applyOrderPaymentVoidedOffline(tenantId, deviceId, dto);
       default:
         break;
     }
+    return {};
   }
 
   /**
@@ -426,25 +442,30 @@ export class SyncService {
    *  - A malformed event (no/invalid clientPaymentId) or a payment belonging to a different
    *    order can never succeed. Retrying would only burn the outbox's attempts and leave the
    *    row undelivered with nothing on record, so it is written to audit_logs as
-   *    `sync.event_rejected` and acknowledged.
+   *    `sync.event_rejected` and acknowledged as `rejected` (see ingestEvent).
+   *
+   * The audit actor is the AUTHENTICATED device, never the body's `gatewayId`.
    */
-  private async applyOrderPaymentVoidedOffline(tenantId: string, dto: SyncEventDto): Promise<void> {
+  private async applyOrderPaymentVoidedOffline(
+    tenantId: string,
+    deviceId: string,
+    dto: SyncEventDto
+  ): Promise<ApplyOutcome> {
     const payload = dto.payload as unknown as OrderPaymentVoidedOfflinePayload;
     const clientOrderId = payload.clientOrderId ?? dto.aggregateId;
     if (!payload.clientPaymentId || !UUID_RE.test(payload.clientPaymentId)) {
-      await this.recordRejectedEvent(tenantId, dto, 'missing_or_invalid_client_payment_id');
-      return;
+      return { rejected: 'missing_or_invalid_client_payment_id' };
     }
     try {
       await this.paymentService.voidPayment(payload.clientPaymentId, tenantId, {
         employeeId: payload.employeeId ?? undefined,
         reason: payload.reason ?? undefined,
-        sync: { deviceId: dto.gatewayId, expectedOrderId: clientOrderId },
+        sync: { deviceId, expectedOrderId: clientOrderId },
       });
+      return {};
     } catch (error) {
       if (error instanceof PaymentOrderMismatchError) {
-        await this.recordRejectedEvent(tenantId, dto, 'payment_belongs_to_other_order');
-        return;
+        return { rejected: 'payment_belongs_to_other_order' };
       }
       this.logger.error(
         `Failed to apply order.payment_voided.offline for clientOrderId=${clientOrderId} clientPaymentId=${payload.clientPaymentId}: ${
@@ -455,23 +476,63 @@ export class SyncService {
     }
   }
 
-  /** Durable, queryable record of an event dropped because no retry could apply it. */
-  private async recordRejectedEvent(tenantId: string, dto: SyncEventDto, reason: string) {
-    this.logger.warn(`Rejected sync event ${dto.eventId} (${dto.eventType}): ${reason}`);
-    await this.db.insert(schema.auditLogs).values({
-      tenantId,
-      actorType: 'device',
-      actorId: dto.gatewayId ?? null,
-      action: 'sync.event_rejected',
-      resourceType: 'sync_event',
-      resourceId: dto.eventId,
-      metadata: {
-        eventType: dto.eventType,
-        aggregateId: dto.aggregateId,
-        reason,
-        payload: dto.payload,
-      },
+  /**
+   * Durable, queryable record of an event dropped because no retry could apply it.
+   *
+   * The inbox row and the audit row are written in ONE transaction, inbox first: a
+   * redelivery of an already-rejected event hits the inbox conflict and writes no
+   * second audit row, and a failure of either insert rolls both back so the retry
+   * starts clean.
+   */
+  private async recordRejectedEvent(
+    tenantId: string,
+    deviceId: string,
+    dto: SyncEventDto,
+    reason: string
+  ): Promise<SyncIngestResult> {
+    return this.db.transaction(async (tx: any) => {
+      const inserted = await this.insertInboxRow(tx, tenantId, dto);
+      if (!inserted) return { status: 'duplicate', eventId: dto.eventId };
+      this.logger.warn(`Rejected sync event ${dto.eventId} (${dto.eventType}): ${reason}`);
+      await tx.insert(schema.auditLogs).values({
+        tenantId,
+        actorType: 'device',
+        actorId: deviceId,
+        action: 'sync.event_rejected',
+        resourceType: 'sync_event',
+        resourceId: dto.eventId,
+        metadata: {
+          eventType: dto.eventType,
+          aggregateId: dto.aggregateId,
+          reason,
+          // The gateway's self-declared id, unverified — kept for correlation only.
+          claimedGatewayId: dto.gatewayId ?? null,
+          payload: dto.payload,
+        },
+      });
+      return { status: 'rejected', eventId: dto.eventId };
     });
+  }
+
+  /** Records the event in the dedup inbox; false when (tenant, eventId) was already there. */
+  private async insertInboxRow(db: any, tenantId: string, dto: SyncEventDto): Promise<boolean> {
+    const inserted = await db
+      .insert(schema.syncInboxEvents)
+      .values({
+        tenantId,
+        eventId: dto.eventId,
+        gatewayId: dto.gatewayId,
+        aggregateType: dto.aggregateType,
+        aggregateId: dto.aggregateId,
+        eventType: dto.eventType,
+        payload: dto.payload,
+        occurredAt: dto.occurredAt ? new Date(dto.occurredAt) : undefined,
+      })
+      .onConflictDoNothing({
+        target: [schema.syncInboxEvents.tenantId, schema.syncInboxEvents.eventId],
+      })
+      .returning({ id: schema.syncInboxEvents.id });
+    return inserted.length > 0;
   }
 }
 

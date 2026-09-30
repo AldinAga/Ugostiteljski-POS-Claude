@@ -41,6 +41,18 @@ function makeSelect(tableRows: (table: any) => Row[]) {
   }));
 }
 
+/**
+ * What an UPDATE … RETURNING on `orders` gives back. The item-change paths claim the
+ * row with `orderIsOpen()` (status NOT IN closed/voided/cancelled), which this harness
+ * cannot parse — so it evaluates that predicate against the fixture row instead of
+ * returning a row unconditionally (which would make every claim succeed and every
+ * "refuses on a closed order" test pass vacuously). Read at call time, so a test may
+ * change `orderRow.status` after building the tx.
+ */
+function claimedOrderRows(orderRow: Row): Row[] {
+  return ['closed', 'voided', 'cancelled'].includes(orderRow.status) ? [] : [{ ...orderRow }];
+}
+
 function makeTx(overrides: Partial<any> = {}) {
   const orderRow: Row = {
     id: 'order-1',
@@ -67,10 +79,14 @@ function makeTx(overrides: Partial<any> = {}) {
         ? makeInsertVoid()
         : makeInsertReturning([orderRow])
     ),
-    update: jest.fn(() => ({
+    update: jest.fn((table: any) => ({
       set: jest.fn(() => ({
         where: jest.fn(() => ({
-          returning: jest.fn().mockResolvedValue([{ id: 'order-1' }]),
+          returning: jest
+            .fn()
+            .mockImplementation(async () =>
+              table === schema.orders ? claimedOrderRows(orderRow) : [{ id: 'order-1' }]
+            ),
           then: (resolve: any) => resolve(undefined),
         })),
       })),
@@ -1403,7 +1419,13 @@ describe('OrderService', () => {
         set: jest.fn((fields: Record<string, unknown>) => {
           lastSet.set(table, fields);
           return {
-            where: jest.fn(() => ({ returning: jest.fn().mockResolvedValue([{ id: 'item-1' }]) })),
+            where: jest.fn(() => ({
+              returning: jest
+                .fn()
+                .mockImplementation(async () =>
+                  table === schema.orders ? claimedOrderRows(base.orderRow) : [{ id: 'item-1' }]
+                ),
+            })),
           };
         }),
       }));
@@ -1515,7 +1537,13 @@ describe('OrderService', () => {
         set: jest.fn((fields: Record<string, unknown>) => {
           lastSet.set(table, fields);
           return {
-            where: jest.fn(() => ({ returning: jest.fn().mockResolvedValue([{ id: 'item-1' }]) })),
+            where: jest.fn(() => ({
+              returning: jest
+                .fn()
+                .mockImplementation(async () =>
+                  table === schema.orders ? claimedOrderRows(base.orderRow) : [{ id: 'item-1' }]
+                ),
+            })),
           };
         }),
       }));

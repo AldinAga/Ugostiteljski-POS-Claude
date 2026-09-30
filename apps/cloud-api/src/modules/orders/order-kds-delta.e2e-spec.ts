@@ -74,7 +74,7 @@ function jsColumnName(col: any): string {
 }
 interface Constraint {
   col: string;
-  op: 'eq' | 'in' | 'isNull';
+  op: 'eq' | 'in' | 'isNull' | 'notIn';
   values: any[];
 }
 function collectConstraints(cond: any): Constraint[] {
@@ -97,6 +97,13 @@ function collectConstraints(cond: any): Constraint[] {
       else if (isStringChunk(chunk)) {
         const text = chunk.value.join('');
         if (/is null/i.test(text)) op = 'isNull';
+        // `orderIsOpen()`: status NOT IN ('closed', …) with the literals inline. Without
+        // this the claim on the order row never matched and every item change got 400.
+        const notIn = /not in\s*\(([^)]*)\)/i.exec(text);
+        if (notIn) {
+          op = 'notIn';
+          for (const lit of notIn[1].match(/'[^']*'/g) ?? []) values.push(lit.slice(1, -1));
+        }
       }
     }
     if (col !== null) out.push({ col, op, values });
@@ -104,6 +111,7 @@ function collectConstraints(cond: any): Constraint[] {
 }
 function matchRow(row: Row, c: Constraint): boolean {
   if (c.op === 'isNull') return row[c.col] == null;
+  if (c.op === 'notIn') return !c.values.includes(row[c.col]);
   if (c.op === 'in') return c.values.some((v) => v === row[c.col]);
   return c.values.length > 0 && c.values[0] === row[c.col];
 }

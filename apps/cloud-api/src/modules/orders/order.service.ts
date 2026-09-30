@@ -808,12 +808,13 @@ export class OrderService {
     } | null = null;
 
     const result = await this.db.transaction(async (tx: any) => {
-      const order = await this.ensureOrder(orderId, tx, tenantId);
-      if (order.status === 'closed' || order.status === 'voided' || order.status === 'cancelled') {
-        throw new BadRequestException(
-          `Narudžba je ${order.status} - nije moguće poništavati stavke`
-        );
-      }
+      await this.ensureOrder(orderId, tx, tenantId);
+      const order = await this.claimOpenOrderForItemChange(
+        tx,
+        orderId,
+        tenantId,
+        (status) => `Narudžba je ${status} - nije moguće poništavati stavke`
+      );
       this.assertNotStale(order, expectedRevision);
       const now = new Date();
       const [item] = await tx
@@ -947,10 +948,13 @@ export class OrderService {
     let boardChanged: { tenantId: string; locationId: string; stationId: string } | null = null;
 
     const result = await this.db.transaction(async (tx: any) => {
-      const order = await this.ensureOrder(orderId, tx, tenantId);
-      if (order.status === 'closed' || order.status === 'voided' || order.status === 'cancelled') {
-        throw new BadRequestException(`Narudžba je ${order.status} - nije moguće menjati stavke`);
-      }
+      await this.ensureOrder(orderId, tx, tenantId);
+      const order = await this.claimOpenOrderForItemChange(
+        tx,
+        orderId,
+        tenantId,
+        (status) => `Narudžba je ${status} - nije moguće menjati stavke`
+      );
       this.assertNotStale(order, expectedRevision);
 
       const [item] = await tx
@@ -1246,6 +1250,36 @@ export class OrderService {
         'Narudžba je istovremeno izmenjena — osvežite podatke i pokušajte ponovo'
       );
     }
+  }
+
+  /**
+   * Claims an open order row for a change to its items (void, quantity). Same
+   * pattern as addItem: the conditional UPDATE is the status guard and takes
+   * the row lock, so a payment that closes the order either commits first (the
+   * claim matches nothing and we refuse) or waits for this transaction (and
+   * sees the new total). A status read alone let the totals UPDATE land on an
+   * order a concurrent payment had just closed, leaving total != paid.
+   */
+  private async claimOpenOrderForItemChange(
+    tx: any,
+    orderId: string,
+    tenantId: string,
+    refusal: (status: string) => string
+  ) {
+    const [claimed] = await tx
+      .update(schema.orders)
+      .set({ updatedAt: new Date() })
+      .where(
+        and(eq(schema.orders.id, orderId), eq(schema.orders.tenantId, tenantId), orderIsOpen())
+      )
+      .returning();
+    if (claimed) return claimed;
+    const [current] = await tx
+      .select({ status: schema.orders.status })
+      .from(schema.orders)
+      .where(and(eq(schema.orders.id, orderId), eq(schema.orders.tenantId, tenantId)))
+      .limit(1);
+    throw new BadRequestException(refusal(String(current?.status ?? 'nepoznat')));
   }
 
   private assertNotStale(order: any, expectedRevision?: number): void {

@@ -461,8 +461,11 @@ describe('PaymentService', () => {
       // subtotal 10000, 10% → 1000; totalMinor 10000, paidMinor 9800 → preostalo 200
       const order = { ...orderRow, subtotalMinor: 10000, totalMinor: 10000, paidMinor: 9800 };
       db.select.mockReturnValueOnce(makeSelectLimit([order])); // ensureOrder
+      // The open-order claim; its row (read under the lock) is what the cap uses.
+      db.update.mockReturnValueOnce(makeUpdateReturning([order]));
       const discount = { id: 'd1', appliedMinor: 200 };
-      db.insert.mockReturnValueOnce(makeInsertReturning([discount]));
+      const insert = makeInsertReturning([discount]);
+      db.insert.mockReturnValueOnce(insert);
 
       const result = await service.applyDiscount({
         tenantId: 't1',
@@ -472,8 +475,21 @@ describe('PaymentService', () => {
       });
 
       expect(result.appliedMinor).toBe(200);
-      // discount UPDATE + the close claim it now triggers (paid == total after it).
-      expect(db.update).toHaveBeenCalledTimes(2);
+      expect(insert.values.mock.calls[0][0]).toMatchObject({ appliedMinor: 200 });
+      // claim + discount UPDATE + the close claim it triggers (paid == total after it).
+      expect(db.update).toHaveBeenCalledTimes(3);
+    });
+
+    it('odbija popust na zatvorenom računu (409) i ne upisuje popust', async () => {
+      db.select
+        .mockReturnValueOnce(makeSelectLimit([{ ...orderRow, status: 'closed' }])) // ensureOrder
+        .mockReturnValueOnce(makeSelectLimit([{ status: 'closed' }])); // status after the failed claim
+      // default update → [] : the claim finds no open order
+
+      await expect(
+        service.applyDiscount({ tenantId: 't1', orderId: 'o1', name: 'Kasno', amountMinor: 100 })
+      ).rejects.toThrow('Račun je plaćen');
+      expect(db.insert).not.toHaveBeenCalled();
     });
 
     it('primenjuje fiksni popust i ne dira narudžbu kada je vezan samo za stavku', async () => {

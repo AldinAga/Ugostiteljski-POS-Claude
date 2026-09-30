@@ -1,4 +1,4 @@
-import { ConflictException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import { and, count, eq } from 'drizzle-orm';
 import * as schema from '../../src/database/schema';
 import * as crypto from 'node:crypto';
@@ -313,10 +313,13 @@ describe('Split payment (PaymentService) on Postgres', () => {
     it('out of order through SyncService: captures close the order, then the void reverses it and the order stays closed', async () => {
       const { tenantId, locationId, orderId, cashSessionId } = await seed();
       const sync = new SyncService(db, new OrderService(db), payments);
+      // The authenticated device (SyncDeviceAuthGuard); the envelope's gatewayId is 'gw-test'.
+      const deviceId = crypto.randomUUID();
       const [a, b, c] = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()];
       const pay = (id: string, amountMinor: number, methodType: string) =>
         sync.ingestEvent(
           tenantId,
+          deviceId,
           syncEvent(tenantId, orderId, 'order.payment_recorded.offline', {
             clientPaymentId: id,
             locationId,
@@ -335,6 +338,7 @@ describe('Split payment (PaymentService) on Postgres', () => {
 
       const res = await sync.ingestEvent(
         tenantId,
+        deviceId,
         syncEvent(tenantId, orderId, 'order.payment_voided.offline', {
           clientPaymentId: a,
           employeeId: null,
@@ -358,7 +362,7 @@ describe('Split payment (PaymentService) on Postgres', () => {
       expect(audits).toHaveLength(1);
       expect(audits[0]).toMatchObject({
         actorType: 'device',
-        actorId: 'gw-test',
+        actorId: deviceId, // N1: the authenticated device, not the envelope's 'gw-test'
         metadata: { reason: 'Greška', orderClosedAtVoid: true },
       });
     });
@@ -568,6 +572,90 @@ describe('Split payment (PaymentService) on Postgres', () => {
         { tenantId: s.tenantId, priceSource: 'caller' }
       );
       expect(await readOrder(s.orderId)).toMatchObject({ tipMinor: 300, totalMinor: 10800 });
+    });
+  });
+
+  // ---------------------------------------------------------------------------
+  // Re-review N3: item void / quantity / discount claim the order row first
+  // ---------------------------------------------------------------------------
+
+  describe('N3: item changes and discounts vs the closing payment', () => {
+    it('a discount on a closed order is refused (409) and changes nothing', async () => {
+      const s = await seedWithItemAndTable();
+      await payments.capturePayment({ ...s, amountMinor: 10000 });
+      await expect(
+        payments.applyDiscount({
+          tenantId: s.tenantId,
+          orderId: s.orderId,
+          name: 'Kasno',
+          amountMinor: 1000,
+        })
+      ).rejects.toBeInstanceOf(ConflictException);
+      expect(await readOrder(s.orderId)).toMatchObject({
+        status: 'closed',
+        totalMinor: 10000,
+        discountMinor: 0,
+      });
+      const [d] = await db
+        .select({ n: count() })
+        .from(schema.discounts)
+        .where(eq(schema.discounts.orderId, s.orderId));
+      expect(Number(d.n)).toBe(0);
+    });
+
+    it('a quantity change on a closed order is refused and changes nothing', async () => {
+      const s = await seedWithItemAndTable();
+      const orders = new OrderService(db);
+      await payments.capturePayment({ ...s, amountMinor: 10000 });
+      await expect(
+        orders.updateItemQuantity(s.orderId, s.itemIds[1], 3, { tenantId: s.tenantId })
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(await readOrder(s.orderId)).toMatchObject({ status: 'closed', totalMinor: 10000 });
+    });
+
+    describe('deterministic interleaving (real server)', () => {
+      beforeAll(() => requireRealConcurrency());
+
+      // Same shape as the add-item test above: the item void starts while the
+      // closing payment holds the order row uncommitted. Before the claim, the
+      // void's status read saw 'draft', and its totals UPDATE waited for the lock
+      // and then lowered the total of the order the payment had just closed.
+      it('an item void that starts while the closing payment is uncommitted is refused once it commits', async () => {
+        const s = await seedWithItemAndTable();
+        const orders = new OrderService(db);
+        await payments.capturePayment({ ...s, amountMinor: 6000 });
+        const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+        const client = await pool.connect();
+        try {
+          await client.query('BEGIN');
+          await client.query(
+            `UPDATE orders SET paid_minor = paid_minor + 4000, status = 'closed', closed_at = now()
+              WHERE id = $1`,
+            [s.orderId]
+          );
+          const voiding = orders.voidItem(s.orderId, s.itemIds[1], {
+            tenantId: s.tenantId,
+            reason: 'Vraćeno',
+          });
+          voiding.catch(() => undefined); // observed below, after the commit
+          await new Promise((r) => setTimeout(r, 300)); // let the void reach the row lock
+          await client.query('COMMIT');
+          await expect(voiding).rejects.toBeInstanceOf(BadRequestException);
+        } finally {
+          client.release();
+          await pool.end();
+        }
+        expect(await readOrder(s.orderId)).toMatchObject({
+          status: 'closed',
+          paidMinor: 10000,
+          totalMinor: 10000,
+        });
+        const [item] = await db
+          .select()
+          .from(schema.orderItems)
+          .where(eq(schema.orderItems.id, s.itemIds[1]));
+        expect(item.status).not.toBe('voided');
+      });
     });
   });
 

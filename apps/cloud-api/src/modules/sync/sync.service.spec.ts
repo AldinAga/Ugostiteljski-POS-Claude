@@ -2,6 +2,7 @@ import { BadRequestException, ForbiddenException, ValidationPipe } from '@nestjs
 import { SyncService } from './sync.service';
 import { SyncEventDto } from './sync.dto';
 import { PaymentOrderMismatchError } from '../payments/payment.service';
+import * as schemaModule from '../../database/schema';
 
 /**
  * Tenant of the AUTHENTICATED device that delivered the event — what
@@ -11,6 +12,11 @@ import { PaymentOrderMismatchError } from '../payments/payment.service';
  * used to let an anonymous POST write into any tenant's books).
  */
 const AUTHENTICATED_TENANT = '11111111-1111-4111-8111-111111111111';
+/**
+ * The authenticated device itself (SyncDeviceAuthGuard's `request.deviceId`). Deliberately
+ * NOT the body's `gatewayId` ('gw-1' in the fixtures): the audit actor must be this value.
+ */
+const AUTHENTICATED_DEVICE = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
 /** A different, legitimate tenant — used for the cross-tenant rejection tests. */
 const OTHER_TENANT = '99999999-9999-4999-8999-999999999999';
 
@@ -69,7 +75,7 @@ describe('SyncService', () => {
     const chain = makeInsertChain([{ id: 'row-1' }]);
     db.insert.mockReturnValueOnce({ values: chain.values });
 
-    const result = await service.ingestEvent(AUTHENTICATED_TENANT, dto);
+    const result = await service.ingestEvent(AUTHENTICATED_TENANT, AUTHENTICATED_DEVICE, dto);
 
     expect(result).toEqual({ status: 'accepted', eventId: dto.eventId });
     expect(chain.values).toHaveBeenCalledWith(
@@ -87,7 +93,7 @@ describe('SyncService', () => {
     const chain = makeInsertChain([]);
     db.insert.mockReturnValueOnce({ values: chain.values });
 
-    const result = await service.ingestEvent(AUTHENTICATED_TENANT, dto);
+    const result = await service.ingestEvent(AUTHENTICATED_TENANT, AUTHENTICATED_DEVICE, dto);
 
     expect(result).toEqual({ status: 'duplicate', eventId: dto.eventId });
   });
@@ -97,7 +103,11 @@ describe('SyncService', () => {
     db.insert.mockReturnValueOnce({ values: chain.values });
     const { tenantId, ...bodyWithoutTenant } = dto;
 
-    await service.ingestEvent(AUTHENTICATED_TENANT, bodyWithoutTenant as SyncEventDto);
+    await service.ingestEvent(
+      AUTHENTICATED_TENANT,
+      AUTHENTICATED_DEVICE,
+      bodyWithoutTenant as SyncEventDto
+    );
 
     expect(chain.values).toHaveBeenCalledWith(
       expect.objectContaining({ tenantId: AUTHENTICATED_TENANT })
@@ -105,7 +115,9 @@ describe('SyncService', () => {
   });
 
   it('rejects an event with no authenticated tenant (fails closed, never falls back to the body)', async () => {
-    await expect(service.ingestEvent(undefined, dto)).rejects.toBeInstanceOf(BadRequestException);
+    await expect(service.ingestEvent(undefined, AUTHENTICATED_DEVICE, dto)).rejects.toBeInstanceOf(
+      BadRequestException
+    );
     expect(db.insert).not.toHaveBeenCalled();
     expect(orderService.create).not.toHaveBeenCalled();
   });
@@ -113,7 +125,10 @@ describe('SyncService', () => {
   describe('cross-tenant claim (device authenticated for tenant A, event labelled tenant B)', () => {
     it('hard-rejects a body tenantId that disagrees with the authenticated device tenant', async () => {
       await expect(
-        service.ingestEvent(AUTHENTICATED_TENANT, { ...dto, tenantId: OTHER_TENANT })
+        service.ingestEvent(AUTHENTICATED_TENANT, AUTHENTICATED_DEVICE, {
+          ...dto,
+          tenantId: OTHER_TENANT,
+        })
       ).rejects.toBeInstanceOf(ForbiddenException);
 
       // Rejected, not silently re-labelled: nothing recorded under EITHER tenant.
@@ -133,7 +148,7 @@ describe('SyncService', () => {
       };
 
       await expect(
-        service.ingestEvent(AUTHENTICATED_TENANT, crossTenantOrderEvent)
+        service.ingestEvent(AUTHENTICATED_TENANT, AUTHENTICATED_DEVICE, crossTenantOrderEvent)
       ).rejects.toBeInstanceOf(ForbiddenException);
 
       // The whole point: the rejection happens BEFORE applyEvent, which is what runs
@@ -161,7 +176,7 @@ describe('SyncService', () => {
       };
 
       await expect(
-        service.ingestEvent(AUTHENTICATED_TENANT, crossTenantPaymentEvent)
+        service.ingestEvent(AUTHENTICATED_TENANT, AUTHENTICATED_DEVICE, crossTenantPaymentEvent)
       ).rejects.toBeInstanceOf(ForbiddenException);
 
       expect(paymentService.capturePayment).not.toHaveBeenCalled();
@@ -172,7 +187,7 @@ describe('SyncService', () => {
       const chain = makeInsertChain([{ id: 'row-1' }]);
       db.insert.mockReturnValueOnce({ values: chain.values });
 
-      const result = await service.ingestEvent(AUTHENTICATED_TENANT, {
+      const result = await service.ingestEvent(AUTHENTICATED_TENANT, AUTHENTICATED_DEVICE, {
         ...dto,
         tenantId: AUTHENTICATED_TENANT,
       });
@@ -235,7 +250,7 @@ describe('SyncService', () => {
       const chain = makeInsertChain([{ id: 'row-1' }]);
       db.insert.mockReturnValueOnce({ values: chain.values });
 
-      await service.ingestEvent(AUTHENTICATED_TENANT, validated);
+      await service.ingestEvent(AUTHENTICATED_TENANT, AUTHENTICATED_DEVICE, validated);
 
       expect(orderService.create).toHaveBeenCalledTimes(1);
       expect(chain.values).toHaveBeenCalledWith(
@@ -272,7 +287,11 @@ describe('SyncService', () => {
       const chain = makeInsertChain([{ id: 'row-1' }]);
       db.insert.mockReturnValueOnce({ values: chain.values });
 
-      const result = await service.ingestEvent(AUTHENTICATED_TENANT, orderEventDto);
+      const result = await service.ingestEvent(
+        AUTHENTICATED_TENANT,
+        AUTHENTICATED_DEVICE,
+        orderEventDto
+      );
 
       expect(result).toEqual({ status: 'accepted', eventId: orderEventDto.eventId });
       expect(orderService.create).toHaveBeenCalledWith(
@@ -297,7 +316,11 @@ describe('SyncService', () => {
 
       const firstChain = makeInsertChain([{ id: 'row-1' }]);
       db.insert.mockReturnValueOnce({ values: firstChain.values });
-      const first = await service.ingestEvent(AUTHENTICATED_TENANT, orderEventDto);
+      const first = await service.ingestEvent(
+        AUTHENTICATED_TENANT,
+        AUTHENTICATED_DEVICE,
+        orderEventDto
+      );
       expect(first.status).toBe('accepted');
 
       // Second delivery (e.g. Gateway retried after a timeout even though the first attempt
@@ -305,7 +328,11 @@ describe('SyncService', () => {
       // is itself idempotent by id, exactly one real order results.
       const secondChain = makeInsertChain([]); // inbox row already exists -> onConflictDoNothing -> 0 rows
       db.insert.mockReturnValueOnce({ values: secondChain.values });
-      const second = await service.ingestEvent(AUTHENTICATED_TENANT, orderEventDto);
+      const second = await service.ingestEvent(
+        AUTHENTICATED_TENANT,
+        AUTHENTICATED_DEVICE,
+        orderEventDto
+      );
       expect(second.status).toBe('duplicate');
 
       expect(createMock).toHaveBeenCalledTimes(2);
@@ -323,9 +350,9 @@ describe('SyncService', () => {
       orderService = makeOrderService({ create: createMock });
       service = new SyncService(db, orderService, paymentService);
 
-      await expect(service.ingestEvent(AUTHENTICATED_TENANT, orderEventDto)).rejects.toThrow(
-        'DB blip'
-      );
+      await expect(
+        service.ingestEvent(AUTHENTICATED_TENANT, AUTHENTICATED_DEVICE, orderEventDto)
+      ).rejects.toThrow('DB blip');
       expect(db.insert).not.toHaveBeenCalled();
     });
   });
@@ -355,7 +382,11 @@ describe('SyncService', () => {
       const chain = makeInsertChain([{ id: 'row-1' }]);
       db.insert.mockReturnValueOnce({ values: chain.values });
 
-      const result = await service.ingestEvent(AUTHENTICATED_TENANT, itemEventDto);
+      const result = await service.ingestEvent(
+        AUTHENTICATED_TENANT,
+        AUTHENTICATED_DEVICE,
+        itemEventDto
+      );
 
       expect(result).toEqual({ status: 'accepted', eventId: itemEventDto.eventId });
       expect(orderService.addItem).toHaveBeenCalledWith(
@@ -391,7 +422,7 @@ describe('SyncService', () => {
           note: 'Bez šećera',
         },
       };
-      await service.ingestEvent(AUTHENTICATED_TENANT, dto as any);
+      await service.ingestEvent(AUTHENTICATED_TENANT, AUTHENTICATED_DEVICE, dto as any);
       expect(orderService.addItem).toHaveBeenCalledWith(
         'client-order-uuid-1',
         expect.objectContaining({
@@ -411,12 +442,20 @@ describe('SyncService', () => {
 
       const firstChain = makeInsertChain([{ id: 'row-1' }]);
       db.insert.mockReturnValueOnce({ values: firstChain.values });
-      const first = await service.ingestEvent(AUTHENTICATED_TENANT, itemEventDto);
+      const first = await service.ingestEvent(
+        AUTHENTICATED_TENANT,
+        AUTHENTICATED_DEVICE,
+        itemEventDto
+      );
       expect(first.status).toBe('accepted');
 
       const secondChain = makeInsertChain([]); // redelivery -> inbox row already exists
       db.insert.mockReturnValueOnce({ values: secondChain.values });
-      const second = await service.ingestEvent(AUTHENTICATED_TENANT, itemEventDto);
+      const second = await service.ingestEvent(
+        AUTHENTICATED_TENANT,
+        AUTHENTICATED_DEVICE,
+        itemEventDto
+      );
       expect(second.status).toBe('duplicate');
 
       expect(addItemMock).toHaveBeenCalledTimes(2);
@@ -429,9 +468,9 @@ describe('SyncService', () => {
       orderService = makeOrderService({ addItem: addItemMock });
       service = new SyncService(db, orderService, paymentService);
 
-      await expect(service.ingestEvent(AUTHENTICATED_TENANT, itemEventDto)).rejects.toThrow(
-        'Narudžba nije pronađena'
-      );
+      await expect(
+        service.ingestEvent(AUTHENTICATED_TENANT, AUTHENTICATED_DEVICE, itemEventDto)
+      ).rejects.toThrow('Narudžba nije pronađena');
       // No inbox row recorded -- the Gateway's outbox worker will retry this event until the
       // order.created.offline event it depends on has landed (see SyncService's
       // applyOrderItemAddedOffline doc comment for the full ordering-safety argument).
@@ -459,7 +498,11 @@ describe('SyncService', () => {
       const chain = makeInsertChain([{ id: 'row-1' }]);
       db.insert.mockReturnValueOnce({ values: chain.values });
 
-      const result = await service.ingestEvent(AUTHENTICATED_TENANT, sentEventDto);
+      const result = await service.ingestEvent(
+        AUTHENTICATED_TENANT,
+        AUTHENTICATED_DEVICE,
+        sentEventDto
+      );
 
       expect(result).toEqual({ status: 'accepted', eventId: sentEventDto.eventId });
       expect(orderService.sendItemsToKitchen).toHaveBeenCalledWith(
@@ -480,11 +523,15 @@ describe('SyncService', () => {
 
       const firstChain = makeInsertChain([{ id: 'row-1' }]);
       db.insert.mockReturnValueOnce({ values: firstChain.values });
-      await service.ingestEvent(AUTHENTICATED_TENANT, sentEventDto);
+      await service.ingestEvent(AUTHENTICATED_TENANT, AUTHENTICATED_DEVICE, sentEventDto);
 
       const secondChain = makeInsertChain([]);
       db.insert.mockReturnValueOnce({ values: secondChain.values });
-      const second = await service.ingestEvent(AUTHENTICATED_TENANT, sentEventDto);
+      const second = await service.ingestEvent(
+        AUTHENTICATED_TENANT,
+        AUTHENTICATED_DEVICE,
+        sentEventDto
+      );
 
       expect(second.status).toBe('duplicate');
       expect(sendMock).toHaveBeenCalledTimes(2);
@@ -495,9 +542,9 @@ describe('SyncService', () => {
       orderService = makeOrderService({ sendItemsToKitchen: sendMock });
       service = new SyncService(db, orderService, paymentService);
 
-      await expect(service.ingestEvent(AUTHENTICATED_TENANT, sentEventDto)).rejects.toThrow(
-        'Narudžba nije pronađena'
-      );
+      await expect(
+        service.ingestEvent(AUTHENTICATED_TENANT, AUTHENTICATED_DEVICE, sentEventDto)
+      ).rejects.toThrow('Narudžba nije pronađena');
       expect(db.insert).not.toHaveBeenCalled();
     });
   });
@@ -527,7 +574,11 @@ describe('SyncService', () => {
       const chain = makeInsertChain([{ id: 'row-1' }]);
       db.insert.mockReturnValueOnce({ values: chain.values });
 
-      const result = await service.ingestEvent(AUTHENTICATED_TENANT, paymentEventDto);
+      const result = await service.ingestEvent(
+        AUTHENTICATED_TENANT,
+        AUTHENTICATED_DEVICE,
+        paymentEventDto
+      );
 
       expect(result).toEqual({ status: 'accepted', eventId: paymentEventDto.eventId });
       expect(paymentService.capturePayment).toHaveBeenCalledWith(
@@ -558,7 +609,11 @@ describe('SyncService', () => {
 
       const firstChain = makeInsertChain([{ id: 'row-1' }]);
       db.insert.mockReturnValueOnce({ values: firstChain.values });
-      const first = await service.ingestEvent(AUTHENTICATED_TENANT, paymentEventDto);
+      const first = await service.ingestEvent(
+        AUTHENTICATED_TENANT,
+        AUTHENTICATED_DEVICE,
+        paymentEventDto
+      );
       expect(first.status).toBe('accepted');
 
       // Second delivery (e.g. Gateway retried after a timeout even though the first attempt
@@ -566,7 +621,11 @@ describe('SyncService', () => {
       // since it is itself idempotent by id, exactly one real payment results.
       const secondChain = makeInsertChain([]); // inbox row already exists -> onConflictDoNothing -> 0 rows
       db.insert.mockReturnValueOnce({ values: secondChain.values });
-      const second = await service.ingestEvent(AUTHENTICATED_TENANT, paymentEventDto);
+      const second = await service.ingestEvent(
+        AUTHENTICATED_TENANT,
+        AUTHENTICATED_DEVICE,
+        paymentEventDto
+      );
       expect(second.status).toBe('duplicate');
 
       expect(captureMock).toHaveBeenCalledTimes(2);
@@ -579,9 +638,9 @@ describe('SyncService', () => {
       paymentService = makePaymentService({ capturePayment: captureMock });
       service = new SyncService(db, orderService, paymentService);
 
-      await expect(service.ingestEvent(AUTHENTICATED_TENANT, paymentEventDto)).rejects.toThrow(
-        'DB blip'
-      );
+      await expect(
+        service.ingestEvent(AUTHENTICATED_TENANT, AUTHENTICATED_DEVICE, paymentEventDto)
+      ).rejects.toThrow('DB blip');
       expect(db.insert).not.toHaveBeenCalled();
     });
 
@@ -590,9 +649,9 @@ describe('SyncService', () => {
       paymentService = makePaymentService({ capturePayment: captureMock });
       service = new SyncService(db, orderService, paymentService);
 
-      await expect(service.ingestEvent(AUTHENTICATED_TENANT, paymentEventDto)).rejects.toThrow(
-        'Narudžba nije pronađena'
-      );
+      await expect(
+        service.ingestEvent(AUTHENTICATED_TENANT, AUTHENTICATED_DEVICE, paymentEventDto)
+      ).rejects.toThrow('Narudžba nije pronađena');
       expect(db.insert).not.toHaveBeenCalled();
     });
 
@@ -600,7 +659,7 @@ describe('SyncService', () => {
       const chain = makeInsertChain([{ id: 'row-1' }]);
       db.insert.mockReturnValueOnce({ values: chain.values });
 
-      await service.ingestEvent(AUTHENTICATED_TENANT, {
+      await service.ingestEvent(AUTHENTICATED_TENANT, AUTHENTICATED_DEVICE, {
         ...paymentEventDto,
         payload: { ...paymentEventDto.payload, methodType: 'card', reference: 'AUTH-123456' },
       });
@@ -644,67 +703,125 @@ describe('SyncService', () => {
       const chain = makeInsertChain([{ id: 'row-1' }]);
       db.insert.mockReturnValueOnce({ values: chain.values });
 
-      const result = await service.ingestEvent(AUTHENTICATED_TENANT, voidEventDto);
+      const result = await service.ingestEvent(
+        AUTHENTICATED_TENANT,
+        AUTHENTICATED_DEVICE,
+        voidEventDto
+      );
 
       expect(result).toEqual({ status: 'accepted', eventId: voidEventDto.eventId });
+      // N1: the actor is the authenticated device, not the body's gatewayId 'gw-1'.
       expect(voidMock).toHaveBeenCalledWith(PAYMENT_ID, voidEventDto.tenantId, {
         employeeId: 'emp-1',
         reason: 'Greška',
-        sync: { deviceId: 'gw-1', expectedOrderId: ORDER_ID },
+        sync: { deviceId: AUTHENTICATED_DEVICE, expectedOrderId: ORDER_ID },
       });
     });
+
+    it('refuses an event with no authenticated device instead of falling back to gatewayId', async () => {
+      const voidMock = jest.fn();
+      paymentService = { ...makePaymentService(), voidPayment: voidMock };
+      service = new SyncService(db, orderService, paymentService);
+
+      await expect(
+        service.ingestEvent(AUTHENTICATED_TENANT, undefined, voidEventDto)
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(voidMock).not.toHaveBeenCalled();
+      expect(db.insert).not.toHaveBeenCalled();
+    });
+
+    /** Rejections write inbox then audit inside db.transaction; this records the order. */
+    function mockRejectionTx(inboxRows: Array<{ id: string }>) {
+      const writes: string[] = [];
+      const auditValues = jest.fn().mockResolvedValue(undefined);
+      const chain = makeInsertChain(inboxRows);
+      const tx = {
+        insert: jest.fn((table: unknown) => {
+          const isInbox = table === schemaModule.syncInboxEvents;
+          writes.push(isInbox ? 'inbox' : 'audit');
+          return { values: isInbox ? chain.values : auditValues };
+        }),
+      };
+      db.transaction = jest.fn((cb: (t: any) => unknown) => cb(tx));
+      return { writes, auditValues };
+    }
 
     it.each([
       ['missing', undefined],
       ['not a uuid', 'client-payment-uuid-1'],
     ])(
-      'a %s clientPaymentId is recorded as rejected and acknowledged, never retried',
+      'a %s clientPaymentId is recorded and acknowledged as rejected, never retried',
       async (_label, clientPaymentId) => {
         const voidMock = jest.fn();
         paymentService = { ...makePaymentService(), voidPayment: voidMock };
         service = new SyncService(db, orderService, paymentService);
-        const auditValues = jest.fn().mockResolvedValue(undefined);
-        db.insert.mockReturnValueOnce({ values: auditValues }); // audit_logs
-        const chain = makeInsertChain([{ id: 'row-1' }]);
-        db.insert.mockReturnValueOnce({ values: chain.values }); // inbox
+        const { writes, auditValues } = mockRejectionTx([{ id: 'row-1' }]);
 
-        const result = await service.ingestEvent(AUTHENTICATED_TENANT, {
+        const result = await service.ingestEvent(AUTHENTICATED_TENANT, AUTHENTICATED_DEVICE, {
           ...voidEventDto,
           payload: { ...voidEventDto.payload, clientPaymentId },
         });
 
-        expect(result.status).toBe('accepted');
+        // N2: the answer says what happened — not 'accepted'.
+        expect(result).toEqual({ status: 'rejected', eventId: voidEventDto.eventId });
         expect(voidMock).not.toHaveBeenCalled();
+        expect(writes).toEqual(['inbox', 'audit']);
+        expect(db.insert).not.toHaveBeenCalled(); // both writes went through the transaction
         expect(auditValues).toHaveBeenCalledWith(
           expect.objectContaining({
             tenantId: AUTHENTICATED_TENANT,
             actorType: 'device',
+            actorId: AUTHENTICATED_DEVICE,
             action: 'sync.event_rejected',
             resourceId: voidEventDto.eventId,
-            metadata: expect.objectContaining({ reason: 'missing_or_invalid_client_payment_id' }),
+            metadata: expect.objectContaining({
+              reason: 'missing_or_invalid_client_payment_id',
+              claimedGatewayId: 'gw-1',
+            }),
           })
         );
       }
     );
 
-    it('a payment belonging to another order is recorded as rejected and acknowledged', async () => {
+    it('a payment of another order is rejected and audited under the authenticated device, not the body gatewayId', async () => {
       const voidMock = jest.fn().mockRejectedValueOnce(new PaymentOrderMismatchError());
       paymentService = { ...makePaymentService(), voidPayment: voidMock };
       service = new SyncService(db, orderService, paymentService);
-      const auditValues = jest.fn().mockResolvedValue(undefined);
-      db.insert.mockReturnValueOnce({ values: auditValues });
-      const chain = makeInsertChain([{ id: 'row-1' }]);
-      db.insert.mockReturnValueOnce({ values: chain.values });
+      const { auditValues } = mockRejectionTx([{ id: 'row-1' }]);
 
-      const result = await service.ingestEvent(AUTHENTICATED_TENANT, voidEventDto);
+      const result = await service.ingestEvent(AUTHENTICATED_TENANT, AUTHENTICATED_DEVICE, {
+        ...voidEventDto,
+        gatewayId: 'someone-elses-gateway',
+      });
 
-      expect(result.status).toBe('accepted');
+      expect(result.status).toBe('rejected');
       expect(auditValues).toHaveBeenCalledWith(
         expect.objectContaining({
+          actorId: AUTHENTICATED_DEVICE,
           action: 'sync.event_rejected',
-          metadata: expect.objectContaining({ reason: 'payment_belongs_to_other_order' }),
+          metadata: expect.objectContaining({
+            reason: 'payment_belongs_to_other_order',
+            claimedGatewayId: 'someone-elses-gateway',
+          }),
         })
       );
+    });
+
+    it('a redelivered rejected event is a duplicate and writes no second audit row', async () => {
+      const voidMock = jest.fn().mockRejectedValueOnce(new PaymentOrderMismatchError());
+      paymentService = { ...makePaymentService(), voidPayment: voidMock };
+      service = new SyncService(db, orderService, paymentService);
+      const { writes, auditValues } = mockRejectionTx([]); // inbox row already there
+
+      const result = await service.ingestEvent(
+        AUTHENTICATED_TENANT,
+        AUTHENTICATED_DEVICE,
+        voidEventDto
+      );
+
+      expect(result).toEqual({ status: 'duplicate', eventId: voidEventDto.eventId });
+      expect(writes).toEqual(['inbox']);
+      expect(auditValues).not.toHaveBeenCalled();
     });
 
     it('lets a failed void (capture not synced yet) surface for retry, recording no inbox row', async () => {
@@ -712,9 +829,9 @@ describe('SyncService', () => {
       paymentService = { ...makePaymentService(), voidPayment: voidMock };
       service = new SyncService(db, orderService, paymentService);
 
-      await expect(service.ingestEvent(AUTHENTICATED_TENANT, voidEventDto)).rejects.toThrow(
-        'Plaćanje nije pronađeno'
-      );
+      await expect(
+        service.ingestEvent(AUTHENTICATED_TENANT, AUTHENTICATED_DEVICE, voidEventDto)
+      ).rejects.toThrow('Plaćanje nije pronađeno');
       expect(db.insert).not.toHaveBeenCalled();
     });
   });
