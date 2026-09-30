@@ -290,7 +290,8 @@ CREATE TABLE IF NOT EXISTS local_orders (
   business_date TEXT NOT NULL,
   local_sequence INTEGER NOT NULL,
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
-  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  closed_at TEXT -- set when captured payments reach the item total (v13); closed = no more items/payments
 );
 
 CREATE INDEX IF NOT EXISTS idx_local_orders_location_date ON local_orders(location_id, business_date);
@@ -327,12 +328,12 @@ CREATE TABLE IF NOT EXISTS local_order_items (
 CREATE INDEX IF NOT EXISTS idx_local_order_items_order ON local_order_items(local_order_id);
 CREATE INDEX IF NOT EXISTS idx_local_order_items_status ON local_order_items(status);
 
--- Local-first payment CAPTURE, CASH ONLY (Phase 2 offline-POS slice 3 of N; see
+-- Local-first payment CAPTURE (Phase 2 offline-POS slice 3 of N; see
 -- docs/superpowers/specs/2026-08-18-offline-order-creation.md "Offline payment capture").
--- Card/terminal payments genuinely require a live connection to a card-terminal/payment
--- gateway and are NOT recorded here -- LocalOrderService.recordPayment and this table exist
--- for `method_type = 'cash'` only; the Gateway route rejects any other method_type with 400
--- rather than pretending it works offline. Mirrors local_order_items exactly: one client-
+-- Cash and card (v13): a standalone card terminal authorises against its own acquirer
+-- independently of this gateway's WAN link, so the gateway only records the outcome the
+-- cashier confirms. An order may carry several payments (split bill); `status` 'voided' rows
+-- stay for audit but no longer count. Mirrors local_order_items exactly: one client-
 -- generated id, reused verbatim as the real cloud-api `payments.id` once synced (see
 -- cloud-api's SyncService.applyOrderPaymentRecordedOffline and PaymentService.capturePayment's
 -- optional `id`), one transaction writes this row plus an `order.payment_recorded.offline`
@@ -343,14 +344,17 @@ CREATE TABLE IF NOT EXISTS local_payments (
   local_order_id TEXT NOT NULL REFERENCES local_orders(id),
   tenant_id TEXT NOT NULL,
   location_id TEXT NOT NULL,
-  method_type TEXT NOT NULL DEFAULT 'cash', -- offline recording is cash-only; see comment above
+  method_type TEXT NOT NULL DEFAULT 'cash', -- cash | card
   amount_minor INTEGER NOT NULL,
   tip_minor INTEGER NOT NULL DEFAULT 0,
   currency TEXT NOT NULL DEFAULT 'RSD',
   reference TEXT,
   employee_id TEXT,
   cash_session_id TEXT,
-  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  status TEXT NOT NULL DEFAULT 'captured', -- captured | voided (v13)
+  voided_at TEXT,
+  void_reason TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_local_payments_order ON local_payments(local_order_id);
