@@ -63,3 +63,55 @@ describe('OrderReadyToast action', () => {
     expect(host.querySelector('[role="alert"]')).toBeNull();
   });
 });
+
+describe('OrderReadyToast placement', () => {
+  const headers: HTMLElement[] = [];
+
+  function mountHeader(bottom: number): HTMLElement {
+    const header = document.createElement('header');
+    header.className = 'pos-header';
+    header.getBoundingClientRect = () => ({ bottom }) as DOMRect;
+    document.body.appendChild(header);
+    headers.push(header);
+    return header;
+  }
+
+  beforeEach(() => {
+    useNotificationStore.setState({ toasts: [], suppressedPrefixes: [] });
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    root = createRoot(host);
+  });
+  afterEach(() => {
+    act(() => root.unmount());
+    host.remove();
+    headers.splice(0).forEach((h) => h.remove());
+  });
+
+  const stackTop = () => host.querySelector<HTMLElement>('.order-ready-toasts')!.style.top;
+
+  it('sits below the page header', () => {
+    mountHeader(64);
+    useNotificationStore.getState().addToast('Sto 1 — traži račun', { persistent: true });
+    act(() => root.render(<OrderReadyToast />));
+    expect(stackTop()).toBe('calc(64px + var(--spacing-sm))');
+  });
+
+  it('follows the new page header when a toast outlives a navigation (order screen → Naplata)', async () => {
+    // The toast appears on the order screen; the cashier then opens Naplata,
+    // whose header replaces the old one. Measuring the detached header left the
+    // stack at the top of the viewport, over the payment screen's „Nazad“.
+    const orderHeader = mountHeader(64);
+    useNotificationStore.getState().addToast('Šank — sto 1 — traži račun', { persistent: true });
+    act(() => root.render(<OrderReadyToast />));
+
+    await act(async () => {
+      orderHeader.remove();
+      mountHeader(132);
+      // MutationObserver callbacks run as microtasks.
+      await Promise.resolve();
+    });
+
+    expect(stackTop()).toBe('calc(132px + var(--spacing-sm))');
+  });
+});

@@ -57,20 +57,39 @@ export function OrderReadyToast() {
   const [top, setTop] = useState<number | null>(null);
 
   // Toasts sit just below the page header, never over its controls (counter, theme,
-  // logout). The header wraps to two rows on narrow screens, so its real bottom edge is
-  // measured whenever toasts are shown and whenever the header resizes.
+  // logout, „Nazad“). The header wraps to two rows on narrow screens, so its real bottom
+  // edge is measured whenever toasts are shown and whenever the header resizes.
+  //
+  // This component lives outside the router, so a toast outlives navigation: every page
+  // renders its OWN `.pos-header`. Holding on to the first one measured a detached node
+  // after e.g. order screen → Naplata, which put the stack at the top of the viewport over
+  // the new header. A MutationObserver re-finds the header whenever the page swaps it.
   useLayoutEffect(() => {
     if (toasts.length === 0) return;
-    const header = document.querySelector('.pos-header');
-    if (!header) {
-      setTop(null);
-      return;
+    let header: Element | null = null;
+    const resize =
+      typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => measure());
+
+    function measure() {
+      setTop(header ? Math.max(0, header.getBoundingClientRect().bottom) : null);
     }
-    const measure = () => setTop(Math.max(0, header.getBoundingClientRect().bottom));
-    measure();
-    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
-    observer?.observe(header);
-    return () => observer?.disconnect();
+
+    function track() {
+      const current = document.querySelector('.pos-header');
+      if (current === header && current?.isConnected) return;
+      if (header) resize?.unobserve(header);
+      header = current;
+      if (header) resize?.observe(header);
+      measure();
+    }
+
+    track();
+    const swaps = typeof MutationObserver === 'undefined' ? null : new MutationObserver(track);
+    swaps?.observe(document.body, { childList: true, subtree: true });
+    return () => {
+      swaps?.disconnect();
+      resize?.disconnect();
+    };
   }, [toasts.length]);
 
   if (toasts.length === 0) return null;
