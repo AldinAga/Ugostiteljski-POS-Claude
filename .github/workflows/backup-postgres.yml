@@ -34,12 +34,11 @@
 name: Backup PostgreSQL
 
 on:
-  schedule:
-    # 03:15 UTC daily — outside the peak dinner-service window for every
-    # timezone this platform currently targets (RS is UTC+1/+2), and staggered
-    # a few minutes off the hour so it doesn't contend with other providers'
-    # top-of-hour cron jobs on shared infrastructure.
-    - cron: '15 3 * * *'
+  # Daily schedule deactivated on the owner's request (2026-09-30): nothing
+  # should run on GitHub on its own. To re-enable, restore:
+  #   schedule:
+  #     - cron: '15 3 * * *'   # 03:15 UTC, outside dinner service for RS
+  # The job can still be started by hand from the Actions tab.
   workflow_dispatch:
     inputs:
       skip_retention:
