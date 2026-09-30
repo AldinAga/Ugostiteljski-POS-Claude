@@ -315,6 +315,7 @@ export const DEMO_ROLES: DemoRole[] = [
       'orders.cancel_order',
       'payments.create',
       'payments.view',
+      'payments.void',
       'cash_shifts.open',
       'cash_shifts.close',
       'cash_shifts.cash_in',

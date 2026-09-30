@@ -19,7 +19,9 @@
  * pa redosled poziva u servisu nije bitan.
  */
 import { INestApplication, ValidationPipe } from '@nestjs/common';
-import { APP_FILTER } from '@nestjs/core';
+import { APP_FILTER, APP_GUARD } from '@nestjs/core';
+import { PermissionGuard } from '../../common/guards/permission.guard';
+import { RbacService } from '../auth/rbac.service';
 import { Test } from '@nestjs/testing';
 import * as http from 'http';
 import { and as drizzleAnd, eq as drizzleEq } from 'drizzle-orm';
@@ -925,6 +927,121 @@ describe('Payments — e2e (pravi app + in-memory baza)', () => {
       name: 'X',
       amountMinor: -1,
     });
+    expect(res.status).toBe(400);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// POST /payments/:id/void — with the REAL PermissionGuard mounted (the suite
+// above deliberately runs without the guard chain). RbacService is stubbed per
+// test so the 403 can only come from the route's own @RequirePermission.
+// ---------------------------------------------------------------------------
+describe('Payments — POST /payments/:id/void (PermissionGuard mounted)', () => {
+  let app: INestApplication;
+  let store: any;
+  const granted = new Set<string>();
+  const BASE = '/api/v1/payments';
+
+  beforeAll(async () => {
+    store = createStore();
+    seedStore(store);
+    store._seed(schema.auditLogs, []);
+
+    const moduleRef = await Test.createTestingModule({
+      imports: [DatabaseModule, PaymentsModule],
+      providers: [
+        { provide: APP_FILTER, useClass: ErrorFilter },
+        {
+          provide: RbacService,
+          useValue: {
+            canAccess: jest.fn(async (_t: string, _e: string, p: string) => granted.has(p)),
+          },
+        },
+        { provide: APP_GUARD, useClass: PermissionGuard },
+      ],
+    })
+      .overrideProvider(DRIZZLE_DB)
+      .useValue(store)
+      .overrideProvider(DATABASE_CONNECTION)
+      .useValue(store)
+      .compile();
+
+    app = moduleRef.createNestApplication();
+    // Stand-in for TenancyGuard + JwtAuthGuard: the authenticated principal.
+    app.use((req: any, _res: any, next: any) => {
+      req.tenantId = TENANT;
+      req.employeeId = EMPLOYEE;
+      next();
+    });
+    app.setGlobalPrefix('api/v1');
+    app.useGlobalPipes(
+      new ValidationPipe({
+        whitelist: true,
+        forbidNonWhitelisted: true,
+        transform: true,
+        transformOptions: { enableImplicitConversion: true },
+      })
+    );
+    await app.init();
+    await app.listen(0);
+  });
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  beforeEach(() => granted.clear());
+
+  async function capture(orderId: string, amountMinor: number): Promise<string> {
+    granted.add('payments.create');
+    const res = await httpCall(app, 'POST', BASE, {
+      tenantId: TENANT,
+      locationId: LOCATION,
+      orderId,
+      amountMinor,
+      methodType: 'card',
+    });
+    granted.delete('payments.create');
+    expect(res.status).toBe(201);
+    return res.body.id;
+  }
+
+  it('without payments.void → 403 and the payment stays captured', async () => {
+    const id = await capture(ORDER_C, 1000);
+    granted.add('payments.create'); // taking payments is NOT enough to void them
+    const res = await httpCall(app, 'POST', `${BASE}/${id}/void`, { reason: 'Greška' });
+    expect(res.status).toBe(403);
+    expect(store._table(schema.payments).find((p: Row) => p.id === id).status).toBe('captured');
+  });
+
+  it('with payments.void → 200 voided, audited under the principal; a repeat is an idempotent 200', async () => {
+    const id = await capture(ORDER_C, 500);
+    granted.add('payments.void');
+    const res = await httpCall(app, 'POST', `${BASE}/${id}/void`, { reason: 'Greška' });
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ id, status: 'voided' });
+    const again = await httpCall(app, 'POST', `${BASE}/${id}/void`, {});
+    expect(again.status).toBe(200);
+    expect(again.body.status).toBe('voided');
+    const audits = store
+      ._table(schema.auditLogs)
+      .filter((a: Row) => a.resourceId === id && a.action === 'payment.voided');
+    expect(audits).toHaveLength(1);
+    expect(audits[0]).toMatchObject({ actorId: EMPLOYEE, metadata: { reason: 'Greška' } });
+  });
+
+  it('after the order closed → 409 with a Serbian message', async () => {
+    const id = await capture(ORDER_B, 3000); // pays ORDER_B in full → closed
+    granted.add('payments.void');
+    const res = await httpCall(app, 'POST', `${BASE}/${id}/void`, {});
+    expect(res.status).toBe(409);
+    expect(JSON.stringify(res.body)).toContain('Narudžba je zatvorena');
+  });
+
+  it('rejects an employeeId in the body (the actor comes from the principal)', async () => {
+    const id = await capture(ORDER_C, 100);
+    granted.add('payments.void');
+    const res = await httpCall(app, 'POST', `${BASE}/${id}/void`, { employeeId: UNKNOWN });
     expect(res.status).toBe(400);
   });
 });

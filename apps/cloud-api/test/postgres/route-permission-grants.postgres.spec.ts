@@ -41,7 +41,14 @@ describe('Migration 0032 — route permission grants for existing roles', () => 
         'roster.view',
       ],
     },
-    cashier: { name: 'Kasir', junction: ['orders.create', 'orders.read', 'payments.view'] },
+    cashier: {
+      name: 'Kasir',
+      junction: ['orders.create', 'orders.read', 'payments.create', 'payments.view'],
+    },
+    // Takes payments through the jsonb blob only (0035 must read the blob too).
+    barista: { name: 'Sanker', blob: { 'payments.create': true } },
+    // payments.create present but switched off must not earn payments.void.
+    formerCashier: { name: 'Bivsi kasir', blob: { 'payments.create': false } },
     // Custom kitchen role written through the jsonb blob only.
     kitchen: { name: 'Kuhinja', blob: { 'kds.bump_ticket': true, 'kds.recall_ticket': true } },
     // A key present but switched off must not count as "holds".
@@ -84,6 +91,13 @@ describe('Migration 0032 — route permission grants for existing roles', () => 
     );
     expect(migration?.statements.length).toBeGreaterThanOrEqual(7);
     for (const statement of migration!.statements) await db.execute(sql.raw(statement));
+
+    // Same for 0035 (payments.void to every role that can take a payment).
+    const voidMigration = readMigrationFiles().find((m) =>
+      m.tag.startsWith('0035_payment_void_permission')
+    );
+    expect(voidMigration?.statements.length).toBe(2);
+    for (const statement of voidMigration!.statements) await db.execute(sql.raw(statement));
   });
 
   afterAll(async () => {
@@ -94,13 +108,14 @@ describe('Migration 0032 — route permission grants for existing roles', () => 
     const db = await getPostgresTestDb();
     const result = await db.execute(sql`
       select key from permissions where key in
-        ('catalog.view','venue.view','audit.view','kds.orders.view','inventory.stock.read','pos.tables.manage')
+        ('catalog.view','venue.view','audit.view','kds.orders.view','inventory.stock.read','pos.tables.manage','payments.void')
       order by key`);
     expect(result.rows.map((r) => (r as { key: string }).key)).toEqual([
       'audit.view',
       'catalog.view',
       'inventory.stock.read',
       'kds.orders.view',
+      'payments.void',
       'pos.tables.manage',
       'venue.view',
     ]);
@@ -124,6 +139,11 @@ describe('Migration 0032 — route permission grants for existing roles', () => 
     ['cashier', 'payments.view', true],
     ['cashier', 'pos.tables.manage', true],
     ['cashier', 'audit.view', false],
+    ['cashier', 'payments.void', true],
+    ['waiter', 'payments.void', false],
+    ['barista', 'payments.void', true],
+    ['formerCashier', 'payments.void', false],
+    ['guest', 'payments.void', false],
 
     ['kitchen', 'kds.orders.view', true],
     ['kitchen', 'catalog.view', true],
