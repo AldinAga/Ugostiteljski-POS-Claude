@@ -80,12 +80,20 @@ describe('summaryLines', () => {
     expect(lines[2].hint).toBe('1 kartična naplata');
   });
 
-  it('drops the expected-cash line for a closed session (the summary would double-count the close count)', () => {
-    const lines = summaryLines(
-      { expectedCashMinor: 3985000, cashSalesMinor: 0, cardSalesMinor: 0, cardPaymentCount: 0 },
-      false
-    );
-    expect(lines.map((l) => l.key)).toEqual(['cash', 'card']);
+  it('lists expected cash for a closed session too (the server no longer adds the close count)', () => {
+    // Closed shift from the Docker proof: float + sales = 20.000,00 expected,
+    // counted 19.850,00. The server now returns 2000000, not 2000000 + 1985000.
+    const lines = summaryLines({
+      expectedCashMinor: 2000000,
+      cashSalesMinor: 0,
+      cardSalesMinor: 0,
+      cardPaymentCount: 0,
+    });
+    expect(lines.map((l) => [l.key, l.value])).toEqual([
+      ['cash', '0,00 RSD'],
+      ['expected', '20.000,00 RSD'],
+      ['card', '0,00 RSD'],
+    ]);
   });
 
   it('pluralises the card payment count the Serbian way', () => {

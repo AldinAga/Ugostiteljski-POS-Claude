@@ -115,7 +115,7 @@ export function CashSessionDetailScreen({ route }: Props) {
             { backgroundColor: theme.colors.surface, borderColor: theme.colors.border },
           ]}
         >
-          {summaryLines(summary.data, row.open).map((line) => (
+          {summaryLines(summary.data).map((line) => (
             <View key={line.key}>
               <Line k={line.label} v={line.value} />
               {line.hint ? (

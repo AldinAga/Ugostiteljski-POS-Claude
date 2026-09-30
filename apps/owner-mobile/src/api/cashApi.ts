@@ -97,32 +97,25 @@ function cardPaymentsPhrase(n: number): string {
  * Presentation rows for the session detail, in the order an owner reconciles a
  * shift.
  *
- * „Očekivana gotovina“ is shown only while the session is open. For a closed
- * session the server's `expectedCashMinor` is computed over ALL movements,
- * including the `close_count` movement the closing itself wrote, so it reads
- * opening float + counted cash instead of what was expected. The detail screen
- * already shows the authoritative „Očekivano“ (from the analytics variance
- * report) for closed sessions, so repeating a wrong figure here would only
- * contradict it.
+ * „Očekivana gotovina“ is listed for open and closed sessions alike: the
+ * summary route excludes the `close_count` movement the closing writes, so for
+ * a closed shift it equals the „Očekivano“ of the variance report.
  */
-export function summaryLines(summary: CashSessionSummary, sessionOpen = true): SummaryLine[] {
-  const lines: SummaryLine[] = [
+export function summaryLines(summary: CashSessionSummary): SummaryLine[] {
+  return [
     { key: 'cash', label: 'Gotovina (prodaja)', value: formatMinorExact(summary.cashSalesMinor) },
-  ];
-  if (sessionOpen) {
-    lines.push({
+    {
       key: 'expected',
       label: 'Očekivana gotovina',
       value: formatMinorExact(summary.expectedCashMinor),
-    });
-  }
-  lines.push({
-    key: 'card',
-    label: 'Kartice (uporedi sa izveštajem terminala)',
-    value: formatMinorExact(summary.cardSalesMinor),
-    hint: cardPaymentsPhrase(summary.cardPaymentCount),
-  });
-  return lines;
+    },
+    {
+      key: 'card',
+      label: 'Kartice (uporedi sa izveštajem terminala)',
+      value: formatMinorExact(summary.cardSalesMinor),
+      hint: cardPaymentsPhrase(summary.cardPaymentCount),
+    },
+  ];
 }
 
 export type VarianceTone = 'short' | 'over' | 'exact' | 'unknown';

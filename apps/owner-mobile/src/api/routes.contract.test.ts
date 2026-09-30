@@ -109,6 +109,10 @@ describe('cloud-api route contract', () => {
     const detail = files.find((f) => f.path.endsWith('CashSessionDetailScreen.tsx'));
     expect(dashboard!.code).toContain('cashCardSplit');
     expect(detail!.code).toContain('getCashSessionSummary');
+    // Expected cash is listed for open AND closed shifts: the summary route
+    // excludes the close_count movement, so the closed figure matches „Očekivano“.
+    expect(detail!.code).toContain('summaryLines(summary.data)');
+    expect(detail!.code).not.toMatch(/summaryLines\(summary\.data,/);
   });
 
   it('acknowledges notifications via the delivery-scoped ack route', () => {
