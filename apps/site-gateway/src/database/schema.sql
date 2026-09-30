@@ -316,7 +316,7 @@ CREATE TABLE IF NOT EXISTS local_order_items (
   quantity INTEGER NOT NULL,
   unit_price_minor INTEGER NOT NULL,
   line_total_minor INTEGER NOT NULL,
-  status TEXT NOT NULL DEFAULT 'pending', -- pending | sent (mirrors order_items.status subset used offline)
+  status TEXT NOT NULL DEFAULT 'pending', -- pending | sent | voided (voided rows stay for audit, never in a total)
   kitchen_station TEXT,
   employee_id TEXT,
   modifiers_json TEXT NOT NULL DEFAULT '[]', -- [{modifierId,name,priceDeltaMinor,quantity}] (v12)

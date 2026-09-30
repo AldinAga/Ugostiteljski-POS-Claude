@@ -10,6 +10,7 @@ import type { InvoiceType, TransactionType, PaymentType, FiscalComplianceMode } 
  *
  *   POST /fiscal/invoices          issue (or return existing) fiscal document for an order;
  *                                  400 PAYMENTS_TOTAL_MISMATCH when the tenders do not sum to the total
+ *                                  400 ITEMS_TOTAL_MISMATCH when the item lines do not sum to it
  *   GET  /fiscal/invoices/:id      document status
  *   GET  /fiscal/profiles          list configured fiscal profiles (includes fiscal_compliance_mode)
  *   POST /fiscal/profiles          register/update a fiscal profile (accepts apiKeyRef, never a raw key)
@@ -134,6 +135,17 @@ export function registerFiscalRoutes(
         return reply.status(400).send({
           error: `Zbir plaćanja (${paymentsSumMinor}) ne odgovara ukupnom iznosu računa (${body.totalAmountMinor})`,
           code: 'PAYMENTS_TOTAL_MISMATCH',
+        });
+      }
+
+      // The same rule for the item lines: a receipt whose lines add up to something other than
+      // its total is inconsistent on its face. This caught the removed-item case (final review
+      // C1) where the tenders matched a stale total while the lines had already dropped the item.
+      const itemsSumMinor = body.items.reduce((sum, i) => sum + i.totalAmountMinor, 0);
+      if (itemsSumMinor !== body.totalAmountMinor) {
+        return reply.status(400).send({
+          error: `Zbir stavki (${itemsSumMinor}) ne odgovara ukupnom iznosu računa (${body.totalAmountMinor})`,
+          code: 'ITEMS_TOTAL_MISMATCH',
         });
       }
 

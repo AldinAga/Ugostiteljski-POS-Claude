@@ -649,6 +649,24 @@ describe('POST /fiscal/invoices — payments must add up to the total', () => {
     expect(documentCount()).toBe(0);
   });
 
+  it('rejects item lines that do not add up to the total (a removed item left in the bill)', async () => {
+    // Final review C1: the tenders matched the (stale) gateway total, so the tender guard
+    // passed, while the item lines -- with the removed item already dropped -- summed to less.
+    const body = invoiceBody([{ amountMinor: 10000, paymentType: 'Cash' }]);
+    body.items[0].totalAmountMinor = 4000;
+
+    const res = await app.inject({
+      method: 'POST',
+      url: '/fiscal/invoices',
+      headers: authHeaders,
+      payload: body,
+    });
+
+    expect(res.statusCode).toBe(400);
+    expect(res.json().code).toBe('ITEMS_TOTAL_MISMATCH');
+    expect(documentCount()).toBe(0);
+  });
+
   it('issues one document when Cash + Card add up exactly (positive control)', async () => {
     const res = await app.inject({
       method: 'POST',

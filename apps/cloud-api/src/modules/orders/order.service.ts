@@ -15,6 +15,13 @@ import { InventoryService } from '../inventory/inventory.service';
 import { KdsEventsService } from '../kds/kds-events.service';
 import { deriveTicketStatus } from '../kds/production-ticket-status.util';
 
+/**
+ * An item change refused because the order is no longer open (closed, voided, cancelled).
+ * Still a 400 over HTTP; a distinct class so the sync path can tell "this can never apply"
+ * (acknowledge as rejected) from "not there yet" (NotFound, retry).
+ */
+export class OrderNotOpenError extends BadRequestException {}
+
 const PG_UNIQUE_VIOLATION = '23505';
 const MAX_ORDER_NUMBER_RETRIES = 3;
 const DEFAULT_PAGE_LIMIT = 100;
@@ -809,6 +816,16 @@ export class OrderService {
 
     const result = await this.db.transaction(async (tx: any) => {
       await this.ensureOrder(orderId, tx, tenantId);
+      // Already voided: nothing to do, whatever state the order is in now. Checked before the
+      // open-order claim so a redelivered `order.item_voided.offline` (sync effects re-run on
+      // every delivery) is a no-op even after the order has since been paid and closed.
+      const [existing] = await tx
+        .select({ status: schema.orderItems.status })
+        .from(schema.orderItems)
+        .where(and(eq(schema.orderItems.id, itemId), eq(schema.orderItems.orderId, orderId)))
+        .limit(1);
+      if (existing?.status === 'voided') return this.getOrderDetail(orderId, tx, tenantId);
+
       const order = await this.claimOpenOrderForItemChange(
         tx,
         orderId,
@@ -820,10 +837,27 @@ export class OrderService {
       const [item] = await tx
         .update(schema.orderItems)
         .set({ status: 'voided', voidedAt: now, voidReason: reason, updatedAt: now })
-        .where(and(eq(schema.orderItems.id, itemId), eq(schema.orderItems.orderId, orderId)))
+        .where(
+          and(
+            eq(schema.orderItems.id, itemId),
+            eq(schema.orderItems.orderId, orderId),
+            // The claim: two concurrent voids of one item cannot both write history.
+            sql`${schema.orderItems.status} <> 'voided'`
+          )
+        )
         .returning();
 
-      if (!item) throw new NotFoundException('Stavka nije pronađena');
+      if (!item) {
+        // A concurrent void of the same item won the claim while this call waited on the
+        // order row: the outcome the caller asked for exists, so answer with it.
+        const [again] = await tx
+          .select({ status: schema.orderItems.status })
+          .from(schema.orderItems)
+          .where(and(eq(schema.orderItems.id, itemId), eq(schema.orderItems.orderId, orderId)))
+          .limit(1);
+        if (again?.status === 'voided') return this.getOrderDetail(orderId, tx, tenantId);
+        throw new NotFoundException('Stavka nije pronađena');
+      }
       // Zabeleži ko je poništio stavku kroz postojeći history slog narudžbe.
       await this.recordStatus(
         tx,
@@ -1279,7 +1313,7 @@ export class OrderService {
       .from(schema.orders)
       .where(and(eq(schema.orders.id, orderId), eq(schema.orders.tenantId, tenantId)))
       .limit(1);
-    throw new BadRequestException(refusal(String(current?.status ?? 'nepoznat')));
+    throw new OrderNotOpenError(refusal(String(current?.status ?? 'nepoznat')));
   }
 
   private assertNotStale(order: any, expectedRevision?: number): void {

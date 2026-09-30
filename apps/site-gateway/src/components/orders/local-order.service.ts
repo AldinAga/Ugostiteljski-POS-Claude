@@ -112,11 +112,17 @@ export interface LocalPaymentSummary {
 }
 
 export type PaymentGuardCode =
-  'OVERPAYMENT' | 'ORDER_CLOSED' | 'PAYMENT_NOT_FOUND' | 'PAYMENT_ID_CONFLICT';
+  | 'OVERPAYMENT'
+  | 'ORDER_CLOSED'
+  | 'PAYMENT_NOT_FOUND'
+  | 'PAYMENT_ID_CONFLICT'
+  | 'ITEM_NOT_FOUND'
+  | 'ITEM_VOID_BELOW_PAID';
 
 /**
- * Business-rule refusal from recordPayment/voidPayment/addItem. The route maps it to 409
- * (404 for PAYMENT_NOT_FOUND) -- it is a state conflict, not a malformed request.
+ * Business-rule refusal from recordPayment/voidPayment/addItem/voidItem. The route maps it to
+ * 409 (404 for PAYMENT_NOT_FOUND / ITEM_NOT_FOUND) -- it is a state conflict, not a malformed
+ * request.
  */
 export class PaymentGuardError extends Error {
   readonly code: PaymentGuardCode;
@@ -131,6 +137,11 @@ export class PaymentGuardError extends Error {
 }
 
 export interface VoidLocalPaymentInput {
+  employeeId?: string;
+  reason?: string;
+}
+
+export interface VoidLocalItemInput {
   employeeId?: string;
   reason?: string;
 }
@@ -400,6 +411,101 @@ export class LocalOrderService {
   }
 
   /**
+   * Removes an item from a still-open bill: the row stays for audit with status 'voided' (every
+   * total below filters it out) and an `order.item_voided.offline` outbox event carries the void
+   * to cloud-api, which applies it through OrderService.voidItem.
+   *
+   * This has to happen HERE, not on the cloud only. The gateway's own item total is the figure
+   * every payment is guarded against and the fiscal receipt is issued for; an item voided on the
+   * cloud alone stayed in that total, so the guest was charged for a line the POS no longer
+   * showed and the receipt's item lines no longer added up to its total (final review C1).
+   *
+   * Refusals, all checked inside the transaction that writes:
+   *  - ORDER_CLOSED: a paid bill is final (same rule as addItem, ruling R2);
+   *  - ITEM_VOID_BELOW_PAID: the void would leave more captured than the bill is worth. That
+   *    money has to be given back first (void a payment), never silently kept as an overpayment.
+   * A void that drops the total to exactly what was already paid closes the order, the same way
+   * cloud-api's closeOrderIfFullyPaid does after an item void.
+   *
+   * Voiding an already-voided item returns current state and writes nothing, so a retried
+   * request emits no second outbox event. Returns null for an unknown order.
+   */
+  voidItem(
+    orderId: string,
+    itemId: string,
+    input: VoidLocalItemInput
+  ): (LocalOrderWithItems & { summary: LocalPaymentSummary }) | null {
+    const order = this.getById(orderId);
+    if (!order) return null;
+
+    const item = this.getItemById(itemId);
+    if (!item || item.local_order_id !== orderId) {
+      throw new PaymentGuardError('ITEM_NOT_FOUND', 'Stavka nije pronađena');
+    }
+
+    const reason = input.reason?.trim() ? input.reason.trim() : null;
+    const outboxPayload = {
+      clientOrderId: orderId,
+      clientItemId: itemId,
+      tenantId: order.tenant_id,
+      locationId: order.location_id,
+      employeeId: input.employeeId ?? null,
+      reason,
+    };
+
+    this.db.transaction(() => {
+      const summary = this.getPaymentSummary(orderId)!;
+      const current = this.getItemById(itemId)!;
+      if (current.status === 'voided') return; // retried request: nothing more to write
+      if (summary.closed) {
+        throw new PaymentGuardError('ORDER_CLOSED', 'Račun je plaćen');
+      }
+      const newTotal = summary.totalMinor - current.line_total_minor;
+      if (summary.paidMinor > newTotal) {
+        throw new PaymentGuardError(
+          'ITEM_VOID_BELOW_PAID',
+          'Stavka je već plaćena — prvo stornirajte uplatu'
+        );
+      }
+
+      // Conditional UPDATE is the claim: only the call that flips the row writes the event.
+      const changed = this.db
+        .prepare(
+          `UPDATE local_order_items SET status = 'voided', updated_at = datetime('now')
+           WHERE id = ? AND local_order_id = ? AND status <> 'voided'`
+        )
+        .run(itemId, orderId).changes;
+      if (changed === 0) return;
+
+      this.db
+        .prepare(
+          `INSERT INTO outbox (id, aggregate_type, aggregate_id, event_type, payload)
+           VALUES (?, 'order', ?, 'order.item_voided.offline', ?)`
+        )
+        .run(randomUUID(), orderId, JSON.stringify(outboxPayload));
+
+      this.db
+        .prepare(`UPDATE local_orders SET updated_at = datetime('now') WHERE id = ?`)
+        .run(orderId);
+
+      if (summary.paidMinor > 0 && summary.paidMinor === newTotal) {
+        this.db
+          .prepare(
+            `UPDATE local_orders SET closed_at = datetime('now') WHERE id = ? AND closed_at IS NULL`
+          )
+          .run(orderId);
+      }
+    })();
+
+    this.logger.info({ orderId, itemId }, 'Item voided locally (pending cloud sync)');
+    return {
+      order: this.getById(orderId)!,
+      items: this.getItems(orderId),
+      summary: this.getPaymentSummary(orderId)!,
+    };
+  }
+
+  /**
    * Marks all currently-pending local items on `orderId` as sent (mirrors cart.ts's own
    * `items.filter(i => i.status === 'pending')` gate — see apps/pos-web/src/stores/cart.ts).
    * Same one-transaction local-write-plus-outbox-row shape as `createOrder`/`addItem`.
@@ -661,13 +767,18 @@ export class LocalOrderService {
     return { payment: this.getPaymentById(paymentId)!, summary: this.getPaymentSummary(orderId)! };
   }
 
-  /** Totals for split-bill UIs. Null for an unknown order. */
+  /**
+   * Totals for split-bill UIs, and the figure every payment guard and the close compare against.
+   * Voided items are excluded: a removed line is not part of the bill (see voidItem). Null for
+   * an unknown order.
+   */
   getPaymentSummary(orderId: string): LocalPaymentSummary | null {
     const order = this.getById(orderId);
     if (!order) return null;
     const { total } = this.db
       .prepare(
-        'SELECT COALESCE(SUM(line_total_minor), 0) AS total FROM local_order_items WHERE local_order_id = ?'
+        `SELECT COALESCE(SUM(line_total_minor), 0) AS total FROM local_order_items
+         WHERE local_order_id = ? AND status <> 'voided'`
       )
       .get(orderId) as { total: number };
     // rowid tiebreak: created_at has one-second resolution, split payments often share it.

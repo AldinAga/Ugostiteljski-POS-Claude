@@ -25,6 +25,7 @@ import type {
  *
  *   POST /orders                          create an order locally (local_orders + outbox, one tx)
  *   POST /orders/:localOrderId/items      add an item locally (local_order_items + outbox, one tx)
+ *   POST /orders/:localOrderId/items/:itemId/void  remove an item from an open bill (+ outbox, one tx)
  *   POST /orders/:localOrderId/send-to-kitchen  mark pending local items sent (+ outbox, one tx)
  *   POST /orders/:localOrderId/payments   record a cash payment locally (local_payments + outbox, one tx)
  *   GET  /orders/:id/local                 local order + sync status (debugging/POS-local use only --
@@ -243,6 +244,56 @@ export function registerOrderRoutes(
     }
   );
 
+  // Removing an item from an open bill (final review C1). It used to be voided on cloud-api
+  // only, which left it in this gateway's total -- the one payments and the fiscal receipt use.
+  gateway.post(
+    '/orders/:localOrderId/items/:itemId/void',
+    {
+      schema: {
+        params: Type.Object(
+          {
+            localOrderId: Type.String({ minLength: 1, maxLength: 64 }),
+            itemId: Type.String({ minLength: 1, maxLength: 64 }),
+          },
+          { additionalProperties: false }
+        ),
+        body: Type.Optional(
+          Type.Object(
+            {
+              employeeId: Type.Optional(Type.String({ maxLength: 64 })),
+              reason: Type.Optional(Type.String({ maxLength: 200 })),
+            },
+            { additionalProperties: false }
+          )
+        ),
+      },
+    },
+    async (request, reply) => {
+      const { localOrderId, itemId } = request.params as { localOrderId: string; itemId: string };
+      const body = request.body as { employeeId?: string; reason?: string } | undefined;
+
+      // Ownership before the write: another tenant's order is indistinguishable from none.
+      if (!localOrderService.getById(localOrderId, { tenantId: request.tenantId })) {
+        return reply.status(404).send({ error: 'Porudžbina nije pronađena' });
+      }
+
+      try {
+        const result = localOrderService.voidItem(localOrderId, itemId, {
+          employeeId: body?.employeeId,
+          reason: body?.reason,
+        });
+        if (!result) {
+          return reply.status(404).send({ error: 'Porudžbina nije pronađena' });
+        }
+        return reply.send(toOrderResponse(localOrderService, result.order, result.items, logger));
+      } catch (error) {
+        if (error instanceof PaymentGuardError) return sendGuardError(reply, error);
+        logger.error({ err: error }, 'Failed to void local order item');
+        return reply.status(500).send({ error: 'Failed to void item' });
+      }
+    }
+  );
+
   gateway.post(
     '/orders/:localOrderId/send-to-kitchen',
     {
@@ -433,9 +484,9 @@ export function registerOrderRoutes(
   );
 }
 
-/** Business-rule refusals are state conflicts (409); a payment not on this order is a 404. */
+/** Business-rule refusals are state conflicts (409); a payment/item not on this order is a 404. */
 function sendGuardError(reply: FastifyReply, err: PaymentGuardError) {
-  const status = err.code === 'PAYMENT_NOT_FOUND' ? 404 : 409;
+  const status = err.code === 'PAYMENT_NOT_FOUND' || err.code === 'ITEM_NOT_FOUND' ? 404 : 409;
   return reply.status(status).send({
     error: err.message,
     code: err.code,
@@ -472,8 +523,11 @@ function toOrderResponse(
   items: LocalOrderItemRow[],
   logger?: Logger
 ) {
-  const anySent = items.some((item) => item.status === 'sent');
-  const totalMinor = items.reduce((sum, item) => sum + item.line_total_minor, 0);
+  // Voided lines stay in `items` (pos-web drops them by status) but never in the total -- the
+  // same figure LocalOrderService.getPaymentSummary guards payments against.
+  const liveItems = items.filter((item) => item.status !== 'voided');
+  const anySent = liveItems.some((item) => item.status === 'sent');
+  const totalMinor = liveItems.reduce((sum, item) => sum + item.line_total_minor, 0);
 
   return {
     id: order.id,

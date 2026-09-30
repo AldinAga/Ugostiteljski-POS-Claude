@@ -1,5 +1,11 @@
-import { BadRequestException, ForbiddenException, ValidationPipe } from '@nestjs/common';
+import {
+  BadRequestException,
+  ForbiddenException,
+  NotFoundException,
+  ValidationPipe,
+} from '@nestjs/common';
 import { SyncService } from './sync.service';
+import { OrderNotOpenError } from '../orders/order.service';
 import { SyncEventDto } from './sync.dto';
 import { PaymentOrderMismatchError } from '../payments/payment.service';
 import * as schemaModule from '../../database/schema';
@@ -822,6 +828,95 @@ describe('SyncService', () => {
       expect(result).toEqual({ status: 'duplicate', eventId: voidEventDto.eventId });
       expect(writes).toEqual(['inbox']);
       expect(auditValues).not.toHaveBeenCalled();
+    });
+
+    describe('order.item_voided.offline (final review C1)', () => {
+      const ITEM_ID = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+      const itemVoidDto: SyncEventDto = {
+        ...voidEventDto,
+        eventId: 'outbox-row-item-void-1',
+        eventType: 'order.item_voided.offline',
+        payload: {
+          clientOrderId: ORDER_ID,
+          clientItemId: ITEM_ID,
+          // Forged/misrouted tenant in the payload must be ignored.
+          tenantId: OTHER_TENANT,
+          locationId: 'loc-1',
+          employeeId: 'emp-1',
+          reason: 'Uklonjeno pre slanja u kuhinju',
+        },
+      };
+
+      function withVoidItem(voidItem: jest.Mock) {
+        orderService = { ...makeOrderService(), voidItem };
+        service = new SyncService(db, orderService, paymentService);
+      }
+
+      it('delegates to OrderService.voidItem under the authenticated tenant', async () => {
+        const voidItem = jest.fn().mockResolvedValue({ id: ORDER_ID, items: [] });
+        withVoidItem(voidItem);
+        db.insert.mockReturnValueOnce({ values: makeInsertChain([{ id: 'row-1' }]).values });
+
+        const result = await service.ingestEvent(
+          AUTHENTICATED_TENANT,
+          AUTHENTICATED_DEVICE,
+          itemVoidDto
+        );
+
+        expect(result).toEqual({ status: 'accepted', eventId: itemVoidDto.eventId });
+        // The principal's tenant, which differs from the payload's forged OTHER_TENANT.
+        expect(voidItem).toHaveBeenCalledWith(ORDER_ID, ITEM_ID, {
+          tenantId: AUTHENTICATED_TENANT,
+          employeeId: 'emp-1',
+          reason: 'Uklonjeno pre slanja u kuhinju',
+          expectedRevision: undefined,
+        });
+      });
+
+      it('an order the cloud no longer has open is rejected and audited, not retried', async () => {
+        withVoidItem(jest.fn().mockRejectedValueOnce(new OrderNotOpenError('Narudžba je closed')));
+        const { auditValues } = mockRejectionTx([{ id: 'row-1' }]);
+
+        const result = await service.ingestEvent(
+          AUTHENTICATED_TENANT,
+          AUTHENTICATED_DEVICE,
+          itemVoidDto
+        );
+
+        expect(result).toEqual({ status: 'rejected', eventId: itemVoidDto.eventId });
+        expect(auditValues).toHaveBeenCalledWith(
+          expect.objectContaining({
+            actorId: AUTHENTICATED_DEVICE,
+            action: 'sync.event_rejected',
+            metadata: expect.objectContaining({ reason: 'order_not_open' }),
+          })
+        );
+      });
+
+      it('a malformed clientItemId is rejected without touching the order', async () => {
+        const voidItem = jest.fn();
+        withVoidItem(voidItem);
+        mockRejectionTx([{ id: 'row-1' }]);
+
+        const result = await service.ingestEvent(AUTHENTICATED_TENANT, AUTHENTICATED_DEVICE, {
+          ...itemVoidDto,
+          payload: { ...itemVoidDto.payload, clientItemId: 'not-a-uuid' },
+        });
+
+        expect(result.status).toBe('rejected');
+        expect(voidItem).not.toHaveBeenCalled();
+      });
+
+      it('an item that has not synced yet surfaces for retry, recording no inbox row', async () => {
+        withVoidItem(
+          jest.fn().mockRejectedValueOnce(new NotFoundException('Stavka nije pronađena'))
+        );
+
+        await expect(
+          service.ingestEvent(AUTHENTICATED_TENANT, AUTHENTICATED_DEVICE, itemVoidDto)
+        ).rejects.toBeInstanceOf(NotFoundException);
+        expect(db.insert).not.toHaveBeenCalled();
+      });
     });
 
     it('lets a failed void (capture not synced yet) surface for retry, recording no inbox row', async () => {

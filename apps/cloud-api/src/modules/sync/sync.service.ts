@@ -7,7 +7,7 @@ import {
 } from '@nestjs/common';
 import * as schema from '../../database/schema';
 import { SyncEventDto } from './sync.dto';
-import { OrderService } from '../orders/order.service';
+import { OrderNotOpenError, OrderService } from '../orders/order.service';
 import { PaymentOrderMismatchError, PaymentService } from '../payments/payment.service';
 
 export interface SyncIngestResult {
@@ -93,6 +93,16 @@ interface OrderPaymentRecordedOfflinePayload {
 interface OrderPaymentVoidedOfflinePayload {
   clientOrderId: string;
   clientPaymentId: string;
+  locationId?: string;
+  employeeId?: string | null;
+  reason?: string | null;
+}
+
+/** Shape of the payload sent for `order.item_voided.offline` (Site Gateway's
+ * LocalOrderService.voidItem): an item removed from a still-open bill on the POS. */
+interface OrderItemVoidedOfflinePayload {
+  clientOrderId: string;
+  clientItemId: string;
   locationId?: string;
   employeeId?: string | null;
   reason?: string | null;
@@ -218,6 +228,8 @@ export class SyncService {
         break;
       case 'order.payment_voided.offline':
         return this.applyOrderPaymentVoidedOffline(tenantId, deviceId, dto);
+      case 'order.item_voided.offline':
+        return this.applyOrderItemVoidedOffline(tenantId, dto);
       default:
         break;
     }
@@ -469,6 +481,52 @@ export class SyncService {
       }
       this.logger.error(
         `Failed to apply order.payment_voided.offline for clientOrderId=${clientOrderId} clientPaymentId=${payload.clientPaymentId}: ${
+          error instanceof Error ? error.message : String(error)
+        }`
+      );
+      throw error;
+    }
+  }
+
+  /**
+   * Mirrors an item the POS removed from a still-open bill on the Site Gateway (final review
+   * C1: the removal used to reach the cloud only, so the gateway kept charging for it). Delegates
+   * to OrderService.voidItem under the resolved `tenantId`, never payload.tenantId. voidItem is
+   * idempotent on an already-voided item even after the order has closed, so a redelivery is a
+   * no-op.
+   *
+   * Outcomes, split on whether a retry could ever help (same rule as the payment void):
+   *  - NotFound (the order or the item's `order.item_added.offline` has not landed yet) and
+   *    transient errors are rethrown, so the outbox retries until they arrive.
+   *  - A malformed event (no/invalid clientItemId), or an order the cloud no longer has open
+   *    (OrderNotOpenError), can never apply; it is recorded as `sync.event_rejected` and
+   *    acknowledged as `rejected`. The gateway refuses item voids on a closed bill, so the
+   *    second case means the two sides disagree and needs a person, not more retries.
+   */
+  private async applyOrderItemVoidedOffline(
+    tenantId: string,
+    dto: SyncEventDto
+  ): Promise<ApplyOutcome> {
+    const payload = dto.payload as unknown as OrderItemVoidedOfflinePayload;
+    const clientOrderId = payload.clientOrderId ?? dto.aggregateId;
+    if (!payload.clientItemId || !UUID_RE.test(payload.clientItemId)) {
+      return { rejected: 'missing_or_invalid_client_item_id' };
+    }
+    try {
+      await this.orderService.voidItem(clientOrderId, payload.clientItemId, {
+        tenantId,
+        employeeId: payload.employeeId ?? undefined,
+        reason: payload.reason ?? undefined,
+        // No expectedRevision: an offline-queued event has no cloud revision to lock against.
+        expectedRevision: undefined,
+      });
+      return {};
+    } catch (error) {
+      if (error instanceof OrderNotOpenError) {
+        return { rejected: 'order_not_open' };
+      }
+      this.logger.error(
+        `Failed to apply order.item_voided.offline for clientOrderId=${clientOrderId} clientItemId=${payload.clientItemId}: ${
           error instanceof Error ? error.message : String(error)
         }`
       );

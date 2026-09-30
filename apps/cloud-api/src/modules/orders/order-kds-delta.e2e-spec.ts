@@ -104,6 +104,13 @@ function collectConstraints(cond: any): Constraint[] {
           op = 'notIn';
           for (const lit of notIn[1].match(/'[^']*'/g) ?? []) values.push(lit.slice(1, -1));
         }
+        // `status <> 'voided'` (voidItem's claim on the item row). Unparsed, it read as an
+        // `eq` with no value and matched nothing, so every void 404'd.
+        const ne = /<>\s*'([^']*)'/.exec(text);
+        if (ne) {
+          op = 'notIn';
+          values.push(ne[1]);
+        }
       }
     }
     if (col !== null) out.push({ col, op, values });

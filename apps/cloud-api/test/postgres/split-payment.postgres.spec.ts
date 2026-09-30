@@ -8,6 +8,7 @@ import {
   PaymentService,
 } from '../../src/modules/payments/payment.service';
 import { AnalyticsService } from '../../src/modules/analytics/analytics.service';
+import { InventoryService } from '../../src/modules/inventory/inventory.service';
 import { OrderService } from '../../src/modules/orders/order.service';
 import { SyncService } from '../../src/modules/sync/sync.service';
 import { requireRealConcurrency } from './concurrency-guard';
@@ -655,6 +656,198 @@ describe('Split payment (PaymentService) on Postgres', () => {
           .from(schema.orderItems)
           .where(eq(schema.orderItems.id, s.itemIds[1]));
         expect(item.status).not.toBe('voided');
+      });
+    });
+  });
+
+  // ---------------------------------------------------------------------------
+  // Final review C1 + I2: an item removed on the POS, synced from the gateway
+  // ---------------------------------------------------------------------------
+
+  describe('C1/I2: order.item_voided.offline and stock for voided items', () => {
+    /**
+     * seedWithItemAndTable plus real stock plumbing: both items point at a
+     * product with its own one-ingredient recipe, and the location has an active
+     * warehouse. consumeForOrder is the real one, so the movements written are
+     * exactly what closing the order deducts.
+     */
+    async function seedWithRecipes() {
+      const s = await seedWithItemAndTable();
+      const suffix = crypto.randomUUID();
+      const [uom] = await db
+        .insert(schema.unitsOfMeasure)
+        .values({
+          tenantId: s.tenantId,
+          code: `kom-${suffix}`,
+          name: 'Komad',
+          abbreviation: 'kom',
+          type: 'count',
+        })
+        .returning();
+      const stock: string[] = [];
+      for (const [i, name] of ['Ručak', 'Vino'].entries()) {
+        const [product] = await db
+          .insert(schema.products)
+          .values({ tenantId: s.tenantId, name, sku: `${name}-${suffix}`, basePriceMinor: 1 })
+          .returning();
+        const [ingredient] = await db
+          .insert(schema.inventoryProducts)
+          .values({
+            tenantId: s.tenantId,
+            unitOfMeasureId: uom.id,
+            name: `Sastojak ${name}`,
+            sku: `sast-${name}-${suffix}`,
+            defaultCostMinor: 100,
+          })
+          .returning();
+        await db.insert(schema.productIngredients).values({
+          tenantId: s.tenantId,
+          productId: product.id,
+          inventoryProductId: ingredient.id,
+          quantityPerUnit: '1.000000',
+          unitOfMeasureId: uom.id,
+        });
+        await db
+          .update(schema.orderItems)
+          .set({ productId: product.id })
+          .where(eq(schema.orderItems.id, s.itemIds[i]));
+        stock.push(ingredient.id as string);
+      }
+      await db
+        .insert(schema.warehouses)
+        .values({
+          tenantId: s.tenantId,
+          locationId: s.locationId,
+          name: 'Magacin',
+          code: `w-${suffix}`,
+        });
+      return { ...s, mealIngredientId: stock[0], wineIngredientId: stock[1] };
+    }
+
+    async function saleMovements(orderId: string) {
+      return db
+        .select()
+        .from(schema.inventoryMovements)
+        .where(
+          and(
+            eq(schema.inventoryMovements.referenceType, 'order'),
+            eq(schema.inventoryMovements.referenceId, orderId)
+          )
+        );
+    }
+
+    it('I2: an item void that closes the order deducts stock for the remaining item only', async () => {
+      const s = await seedWithRecipes();
+      const inventory = new InventoryService(db, undefined as any);
+      const orders = new OrderService(db, undefined, inventory);
+      await payments.capturePayment({ ...s, amountMinor: 6000 });
+
+      await orders.voidItem(s.orderId, s.itemIds[1], { tenantId: s.tenantId, reason: 'Vraćeno' });
+
+      expect(await readOrder(s.orderId)).toMatchObject({ status: 'closed', totalMinor: 6000 });
+      const moves = await saleMovements(s.orderId);
+      // The meal's ingredient only: the voided wine was never sold.
+      expect(moves.map((m: any) => [m.inventoryProductId, Number(m.quantity)])).toEqual([
+        [s.mealIngredientId, -1],
+      ]);
+    });
+
+    it('C1 end to end: the removed item is voided on sync, the remaining payment closes the order, stock skips it', async () => {
+      const s = await seedWithRecipes();
+      const inventory = new InventoryService(db, undefined as any);
+      const sync = new SyncService(
+        db,
+        new OrderService(db, undefined, inventory),
+        new PaymentService(db, undefined, inventory)
+      );
+      const deviceId = crypto.randomUUID();
+      const voidEvent = syncEvent(s.tenantId, s.orderId, 'order.item_voided.offline', {
+        clientItemId: s.itemIds[1],
+        employeeId: null,
+        reason: 'Uklonjeno pre slanja u kuhinju',
+      });
+
+      // Gateway outbox order: void the 4000 wine, then one 6000 payment closes the bill.
+      expect((await sync.ingestEvent(s.tenantId, deviceId, voidEvent)).status).toBe('accepted');
+      const pay = await sync.ingestEvent(
+        s.tenantId,
+        deviceId,
+        syncEvent(s.tenantId, s.orderId, 'order.payment_recorded.offline', {
+          clientPaymentId: crypto.randomUUID(),
+          locationId: s.locationId,
+          amountMinor: 6000,
+          methodType: 'cash',
+        })
+      );
+      expect(pay.status).toBe('accepted');
+
+      expect(await readOrder(s.orderId)).toMatchObject({
+        status: 'closed',
+        totalMinor: 6000,
+        paidMinor: 6000,
+      });
+      // Paid exactly the bill: no overpayment alarm.
+      expect(await auditRows(s.orderId, 'order.overpaid')).toHaveLength(0);
+      const [wine] = await db
+        .select()
+        .from(schema.orderItems)
+        .where(eq(schema.orderItems.id, s.itemIds[1]));
+      expect(wine.status).toBe('voided');
+      const moves = await saleMovements(s.orderId);
+      expect(moves.map((m: any) => m.inventoryProductId)).toEqual([s.mealIngredientId]);
+
+      // A redelivery of the void after the close is a no-op, not a refusal or a second void.
+      const historyBefore = await db
+        .select({ n: count() })
+        .from(schema.orderStatusHistory)
+        .where(eq(schema.orderStatusHistory.orderId, s.orderId));
+      const replay = await sync.ingestEvent(s.tenantId, deviceId, voidEvent);
+      expect(replay.status).toBe('duplicate');
+      const historyAfter = await db
+        .select({ n: count() })
+        .from(schema.orderStatusHistory)
+        .where(eq(schema.orderStatusHistory.orderId, s.orderId));
+      expect(Number(historyAfter[0].n)).toBe(Number(historyBefore[0].n));
+      expect(await readOrder(s.orderId)).toMatchObject({ status: 'closed', totalMinor: 6000 });
+    });
+
+    it('a void that arrives before its item exists fails for retry and records nothing', async () => {
+      const s = await seedWithItemAndTable();
+      const sync = new SyncService(db, new OrderService(db), payments);
+      await expect(
+        sync.ingestEvent(
+          s.tenantId,
+          crypto.randomUUID(),
+          syncEvent(s.tenantId, s.orderId, 'order.item_voided.offline', {
+            clientItemId: crypto.randomUUID(),
+          })
+        )
+      ).rejects.toBeInstanceOf(NotFoundException);
+      expect(await readOrder(s.orderId)).toMatchObject({ totalMinor: 10000 });
+    });
+
+    it('a void for an item of an order the cloud already closed is rejected and audited, item untouched', async () => {
+      const s = await seedWithItemAndTable();
+      await payments.capturePayment({ ...s, amountMinor: 10000 });
+      const sync = new SyncService(db, new OrderService(db), payments);
+      const deviceId = crypto.randomUUID();
+      const event = syncEvent(s.tenantId, s.orderId, 'order.item_voided.offline', {
+        clientItemId: s.itemIds[1],
+      });
+
+      const res = await sync.ingestEvent(s.tenantId, deviceId, event);
+
+      expect(res.status).toBe('rejected');
+      const [wine] = await db
+        .select()
+        .from(schema.orderItems)
+        .where(eq(schema.orderItems.id, s.itemIds[1]));
+      expect(wine.status).not.toBe('voided');
+      const audits = await auditRows(event.eventId, 'sync.event_rejected');
+      expect(audits).toHaveLength(1);
+      expect(audits[0]).toMatchObject({
+        actorId: deviceId,
+        metadata: expect.objectContaining({ reason: 'order_not_open' }),
       });
     });
   });

@@ -849,7 +849,13 @@ export class InventoryService {
       })
       .from(schema.orderItems)
       .where(
-        and(eq(schema.orderItems.orderId, orderId), sql`${schema.orderItems.productId} IS NOT NULL`)
+        and(
+          eq(schema.orderItems.orderId, orderId),
+          sql`${schema.orderItems.productId} IS NOT NULL`,
+          // A voided line was never sold. Without this, an item void that closes the order
+          // (closeOrderIfFullyPaid after voidItem) deducted the recipe of the very item it voided.
+          sql`${schema.orderItems.status} <> 'voided'`
+        )
       );
     if (items.length === 0) return;
 
