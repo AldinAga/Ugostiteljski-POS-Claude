@@ -323,6 +323,8 @@ describe('PaymentService', () => {
       db.insert.mockReturnValueOnce(makeInsertReturning([payment]));
       db.insert.mockReturnValueOnce(makeInsertVoid());
       db.update.mockReturnValueOnce(makeUpdateReturning([{ ...order, paidMinor: 1100 }]));
+      const auditInsert = makeInsertVoid();
+      db.insert.mockReturnValueOnce(auditInsert); // order.overpaid audit row
       db.update.mockReturnValueOnce(makeUpdateReturning([])); // close claim: already closed
 
       await service.capturePayment({
@@ -336,6 +338,12 @@ describe('PaymentService', () => {
 
       // claim + close attempt only — no table update, no second close.
       expect(db.update).toHaveBeenCalledTimes(2);
+      // The overpayment is kept AND recorded durably for reconciliation (M8).
+      expect(auditInsert.values.mock.calls[0][0]).toMatchObject({
+        action: 'order.overpaid',
+        resourceId: 'order-1',
+        metadata: { paymentId: 'pay-more', amountMinor: 100, overpaidMinor: 100 },
+      });
     });
 
     it('gotovinska uplata sa cashSessionId kreira kretanje u kasi', async () => {
@@ -464,7 +472,8 @@ describe('PaymentService', () => {
       });
 
       expect(result.appliedMinor).toBe(200);
-      expect(db.update).toHaveBeenCalledTimes(1);
+      // discount UPDATE + the close claim it now triggers (paid == total after it).
+      expect(db.update).toHaveBeenCalledTimes(2);
     });
 
     it('primenjuje fiksni popust i ne dira narudžbu kada je vezan samo za stavku', async () => {
@@ -788,31 +797,51 @@ interface EqConstraint {
    * from a valueless `eq()` by the params alone — the operator is recovered
    * from the raw SQL text drizzle emits next to the column.
    */
-  op: 'eq' | 'isNull' | 'isNotNull' | 'ne' | 'sumLte';
+  op: 'eq' | 'isNull' | 'isNotNull' | 'ne' | 'notIn' | 'sumLte';
   /** For 'sumLte': the raw `sql` node, evaluated against the row in matchRow. */
   node?: any;
 }
 /**
- * Evaluates the claim guard `sql\`${a} + ${literal} <= ${b}\`` against a row:
- * every column/literal before `<=` is summed, the column after it is the bound.
+ * Evaluates a raw numeric comparison guard against a row, e.g.
+ * `sql\`${paid} + ${n} <= ${total}\``, `sql\`${paid} >= ${total}\``,
+ * `sql\`${paid} > 0\``: columns/literals on each side of the operator are
+ * summed, a number written into the SQL text itself counts too.
  */
 function evalSumLte(row: Row, node: any): boolean {
   let lhs = 0;
   let rhs: number | null = null;
-  let afterOp = false;
+  let op: string | null = null;
+  const add = (v: number) => {
+    if (op === null) lhs += v;
+    else rhs = (rhs ?? 0) + v;
+  };
   for (const chunk of node.queryChunks) {
-    if (chunk && Array.isArray(chunk.value) && chunk.value.join('').includes('<=')) {
-      afterOp = true;
+    if (chunk && Array.isArray(chunk.value)) {
+      const text = chunk.value.join('');
+      const m = /(<=|>=|<>|<|>)/.exec(text);
+      if (m && op === null) {
+        op = m[1];
+        const lit = /^\s*(-?\d+)/.exec(text.slice(m.index + m[1].length));
+        if (lit) add(Number(lit[1]));
+      }
       continue;
     }
-    let val: number | null = null;
-    if (isColumnChunk(chunk)) val = Number(row[jsColumnName(chunk)] ?? 0);
-    else if (isRawLiteralChunk(chunk)) val = Number(rawLiteralValue(chunk));
-    if (val === null) continue;
-    if (afterOp) rhs = val;
-    else lhs += val;
+    if (isColumnChunk(chunk)) add(Number(row[jsColumnName(chunk)] ?? 0));
+    else if (isRawLiteralChunk(chunk)) add(Number(rawLiteralValue(chunk)));
   }
-  return rhs !== null && lhs <= rhs;
+  if (rhs === null) return false;
+  switch (op) {
+    case '<=':
+      return lhs <= rhs;
+    case '>=':
+      return lhs >= rhs;
+    case '<':
+      return lhs < rhs;
+    case '>':
+      return lhs > rhs;
+    default:
+      return lhs !== rhs;
+  }
 }
 /**
  * Extracts { col, values, op } triples from a drizzle
@@ -842,13 +871,14 @@ function collectConstraints(cond: any): EqConstraint[] {
     // Raw `sql` predicates used by the payment claim guards. Taught explicitly
     // because an untaught predicate here silently matches nothing (or
     // everything) and a test built on it proves nothing.
-    if (text.includes('<=')) {
-      out.push({ col: '', values: [], op: 'sumLte', node });
+    const notIn = /not\s+in\s*\(([^)]*)\)/i.exec(text);
+    if (col !== null && notIn) {
+      const list = [...notIn[1].matchAll(/'([^']*)'/g)].map((m) => m[1]);
+      out.push({ col, values: list, op: 'notIn' });
       return;
     }
-    const neMatch = /<>\s*'([^']*)'/.exec(text);
-    if (col !== null && neMatch) {
-      out.push({ col, values: [neMatch[1]], op: 'ne' });
+    if (/(<=|>=|<>|<|>)/.test(text)) {
+      out.push({ col: '', values: [], op: 'sumLte', node });
       return;
     }
     if (col !== null) {
@@ -866,6 +896,7 @@ function matchRow(row: Row, c: EqConstraint): boolean {
   if (c.op === 'sumLte') return evalSumLte(row, c.node);
   const value = row[c.col];
   if (c.op === 'ne') return value !== c.values[0];
+  if (c.op === 'notIn') return !c.values.includes(value);
   if (c.op === 'isNull') return value === null || value === undefined;
   if (c.op === 'isNotNull') return value !== null && value !== undefined;
   return c.values.length > 0 && c.values[0] === value;

@@ -5,11 +5,13 @@ import {
   ConflictException,
   ForbiddenException,
 } from '@nestjs/common';
-import { Inject } from '@nestjs/common';
+import { Inject, Optional } from '@nestjs/common';
 import * as schema from '../../database/schema';
 import { eq, and, desc, asc, isNull, inArray, sql, count } from 'drizzle-orm';
 import { hasPgErrorCode } from '../../common/errors';
 import { calculateOrderItemTotals, sumTotals } from './order-pricing';
+import { closeOrderIfFullyPaid, orderIsOpen } from './close-order';
+import { InventoryService } from '../inventory/inventory.service';
 import { KdsEventsService } from '../kds/kds-events.service';
 import { deriveTicketStatus } from '../kds/production-ticket-status.util';
 
@@ -82,7 +84,10 @@ export class OrderService {
     // working unchanged (mirrors the same pattern in KdsService); Nest DI
     // always supplies the real singleton shared with KdsGateway via
     // OrdersModule importing KdsModule (see orders.module.ts).
-    private readonly kdsEvents: KdsEventsService = new KdsEventsService()
+    private readonly kdsEvents: KdsEventsService = new KdsEventsService(),
+    // Optional for the same reason; used only when an item void/quantity drop
+    // makes the order fully paid and closes it (stock consumed at close).
+    @Optional() private readonly inventory?: InventoryService
   ) {}
 
   /**
@@ -283,16 +288,33 @@ export class OrderService {
         if (existingItem) return this.getOrderDetail(orderId, tx, tenantId);
       }
 
-      // A closed order is a paid bill (split payments close it exactly when the last
-      // share lands). Adding to it would reopen a debt nobody will collect, so it is a
-      // state conflict (409), matching the Site Gateway's answer for the same case.
-      if (order.status === 'closed') {
-        throw new ConflictException('Račun je plaćen');
+      // Claim the order row before anything else is written. A status check on the
+      // read above is not enough: a payment can close the order between that read and
+      // our totals UPDATE, which would then land on the closed row (closed with
+      // total > paid, the new item's stock never consumed). The claim takes the row
+      // lock for this transaction, so a concurrent payment either commits first (we
+      // see 'closed' and refuse) or waits for us (and sees the new total).
+      const [claimed] = await tx
+        .update(schema.orders)
+        .set({ updatedAt: new Date() })
+        .where(
+          and(eq(schema.orders.id, orderId), eq(schema.orders.tenantId, tenantId), orderIsOpen())
+        )
+        .returning();
+      if (!claimed) {
+        const [current] = await tx
+          .select()
+          .from(schema.orders)
+          .where(and(eq(schema.orders.id, orderId), eq(schema.orders.tenantId, tenantId)))
+          .limit(1);
+        const status = current?.status ?? order.status;
+        // A closed order is a paid bill (split payments close it exactly when the last
+        // share lands). Adding to it would reopen a debt nobody will collect, so it is
+        // a state conflict (409), matching the Site Gateway's answer for the same case.
+        if (status === 'closed') throw new ConflictException('Račun je plaćen');
+        throw new BadRequestException(`Narudžba je ${status} - nije moguće dodavati stavke`);
       }
-      if (order.status === 'voided' || order.status === 'cancelled') {
-        throw new BadRequestException(`Narudžba je ${order.status} - nije moguće dodavati stavke`);
-      }
-      this.assertNotStale(order, expectedRevision);
+      this.assertNotStale(claimed, expectedRevision);
       if (!Number.isInteger(input.quantity) || input.quantity <= 0) {
         throw new BadRequestException('Količina mora biti pozitivan ceo broj');
       }
@@ -888,6 +910,9 @@ export class OrderService {
       }
 
       await this.recalculateTotals(orderId, tx);
+      // Voiding an item after a partial payment can drop the total to what was
+      // already paid; no payment could close that order any more.
+      await closeOrderIfFullyPaid(tx, { orderId, tenantId, inventory: this.inventory });
       await this.bumpRevision(orderId, tx, expectedRevision);
       return this.getOrderDetail(orderId, tx, tenantId);
     });
@@ -1009,6 +1034,8 @@ export class OrderService {
       }
 
       await this.recalculateTotals(orderId, tx);
+      // Same as voidItem: a lower quantity can leave paid >= total.
+      await closeOrderIfFullyPaid(tx, { orderId, tenantId, inventory: this.inventory });
       await this.bumpRevision(orderId, tx, expectedRevision);
       return this.getOrderDetail(orderId, tx, tenantId);
     });
@@ -1171,21 +1198,19 @@ export class OrderService {
         totalMinor: i.lineTotalMinor,
       }));
 
-    const [order] = await client
-      .select()
-      .from(schema.orders)
-      .where(eq(schema.orders.id, orderId))
-      .limit(1);
-    const totals = sumTotals(itemTotals, order?.tipMinor ?? 0);
+    const totals = sumTotals(itemTotals, 0);
 
+    // tip_minor is owned by payments (captures add to it atomically), so it is
+    // neither written here nor read ahead of time: the total adds the row's tip
+    // at write time. Writing back a tip read earlier lost a concurrent payment's
+    // tip increment.
     await client
       .update(schema.orders)
       .set({
         subtotalMinor: totals.subtotalMinor,
         taxMinor: totals.taxMinor,
         discountMinor: totals.discountMinor,
-        totalMinor: totals.totalMinor,
-        tipMinor: totals.tipMinor,
+        totalMinor: sql`${totals.totalMinor} + ${schema.orders.tipMinor}`,
         updatedAt: new Date(),
       })
       .where(eq(schema.orders.id, orderId));

@@ -8,7 +8,7 @@ import {
 import * as schema from '../../database/schema';
 import { SyncEventDto } from './sync.dto';
 import { OrderService } from '../orders/order.service';
-import { PaymentService } from '../payments/payment.service';
+import { PaymentOrderMismatchError, PaymentService } from '../payments/payment.service';
 
 export interface SyncIngestResult {
   status: 'accepted' | 'duplicate';
@@ -360,11 +360,10 @@ export class SyncService {
    * pattern) — a redelivery of this event is a clean no-op instead of double-capturing the
    * payment or double-crediting the order's `paidMinor`.
    *
-   * Offline recording is CASH ONLY (see LocalOrderService.recordPayment's doc comment) — this
-   * handler does not special-case `methodType` because the Gateway route already rejects
-   * anything other than 'cash' before the event is ever written to the outbox; it is passed
-   * through as received rather than hardcoded here, so a future extension does not require
-   * touching this dispatch method.
+   * `methodType` is 'cash' or 'card' (card = a standalone terminal slip, `reference` carries its
+   * approval code); both are passed through as received. The gateway enforced the remaining
+   * balance locally, so the cloud records the payment with `enforceRemaining: false` rather
+   * than refuse money that was already taken.
    *
    * Ordering safety: same reasoning as applyOrderItemAddedOffline's doc comment (not repeated
    * in full here) — `orderId` must already exist as a real `orders` row (from an earlier
@@ -417,18 +416,36 @@ export class SyncService {
    * Mirrors a void the Site Gateway performed locally (split bill: one share undone while the
    * order was still open). Delegates to PaymentService.voidPayment, which is idempotent (an
    * already-voided payment is a no-op) and tenant-scoped on the resolved `tenantId`, never
-   * payload.tenantId. A NotFoundException (the capture has not landed yet) or a Conflict is
-   * rethrown so the Gateway's outbox retries instead of the void being silently dropped.
+   * payload.tenantId. It runs with the `sync` option: the gateway is authoritative for its own
+   * void, so an order the cloud already closed (the captures overtook the void in the outbox)
+   * is reversed rather than refused — see voidPayment's doc comment.
+   *
+   * Two outcomes are split on whether a retry could ever help:
+   *  - NotFound (the capture has not landed yet) and transient errors are rethrown, so the
+   *    outbox retries until the capture arrives.
+   *  - A malformed event (no/invalid clientPaymentId) or a payment belonging to a different
+   *    order can never succeed. Retrying would only burn the outbox's attempts and leave the
+   *    row undelivered with nothing on record, so it is written to audit_logs as
+   *    `sync.event_rejected` and acknowledged.
    */
   private async applyOrderPaymentVoidedOffline(tenantId: string, dto: SyncEventDto): Promise<void> {
     const payload = dto.payload as unknown as OrderPaymentVoidedOfflinePayload;
     const clientOrderId = payload.clientOrderId ?? dto.aggregateId;
+    if (!payload.clientPaymentId || !UUID_RE.test(payload.clientPaymentId)) {
+      await this.recordRejectedEvent(tenantId, dto, 'missing_or_invalid_client_payment_id');
+      return;
+    }
     try {
       await this.paymentService.voidPayment(payload.clientPaymentId, tenantId, {
         employeeId: payload.employeeId ?? undefined,
         reason: payload.reason ?? undefined,
+        sync: { deviceId: dto.gatewayId, expectedOrderId: clientOrderId },
       });
     } catch (error) {
+      if (error instanceof PaymentOrderMismatchError) {
+        await this.recordRejectedEvent(tenantId, dto, 'payment_belongs_to_other_order');
+        return;
+      }
       this.logger.error(
         `Failed to apply order.payment_voided.offline for clientOrderId=${clientOrderId} clientPaymentId=${payload.clientPaymentId}: ${
           error instanceof Error ? error.message : String(error)
@@ -437,4 +454,25 @@ export class SyncService {
       throw error;
     }
   }
+
+  /** Durable, queryable record of an event dropped because no retry could apply it. */
+  private async recordRejectedEvent(tenantId: string, dto: SyncEventDto, reason: string) {
+    this.logger.warn(`Rejected sync event ${dto.eventId} (${dto.eventType}): ${reason}`);
+    await this.db.insert(schema.auditLogs).values({
+      tenantId,
+      actorType: 'device',
+      actorId: dto.gatewayId ?? null,
+      action: 'sync.event_rejected',
+      resourceType: 'sync_event',
+      resourceId: dto.eventId,
+      metadata: {
+        eventType: dto.eventType,
+        aggregateId: dto.aggregateId,
+        reason,
+        payload: dto.payload,
+      },
+    });
+  }
 }
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

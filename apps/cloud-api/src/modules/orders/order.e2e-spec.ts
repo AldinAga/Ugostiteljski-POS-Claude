@@ -90,8 +90,30 @@ function jsColumnName(col: any): string {
 
 interface Constraint {
   col: string;
-  op: 'eq' | 'isNull' | 'in';
+  op: 'eq' | 'isNull' | 'in' | 'notIn' | 'raw';
   values: any[];
+  /** For 'raw': the `sql` node, evaluated against the row. */
+  node?: any;
+}
+
+/**
+ * Renders a raw numeric `sql` expression (`${col} + 1`, `${n} + ${col}`,
+ * `${paid} >= ${total}`, `${paid} > 0`) against a row as a JS expression and
+ * evaluates it. Returns undefined for anything that is not plain arithmetic or
+ * comparison, so an untaught shape is never silently given a value.
+ */
+function evalRaw(row: Row, node: any): any {
+  let expr = '';
+  for (const c of node.queryChunks) {
+    if (isStringChunk(c)) expr += c.value.join('');
+    else if (isColumnChunk(c)) expr += String(Number(row[jsColumnName(c)] ?? 0));
+    else if (isParamChunk(c)) expr += String(Number(c.value));
+    else if (typeof c === 'number') expr += String(c);
+    else return undefined;
+  }
+  if (!/^[\s\d+\-*()<>=.]*$/.test(expr)) return undefined;
+  // eslint-disable-next-line no-new-func
+  return Function(`return (${expr.replace(/<>/g, '!==').replace(/(?<![<>!=])=(?!=)/g, '===')});`)();
 }
 
 function collectConstraints(cond: any): Constraint[] {
@@ -104,6 +126,25 @@ function collectConstraints(cond: any): Constraint[] {
     let col: string | null = null;
     let op: Constraint['op'] = 'eq';
     const values: any[] = [];
+    // Raw claim predicates (close-order.ts): NOT IN (...) literals and numeric
+    // comparisons. Untaught, `\bin\b` below would read NOT IN as an empty IN and
+    // match nothing.
+    const fullText = node.queryChunks
+      .map((c: any) => (isStringChunk(c) ? c.value.join('') : ''))
+      .join('');
+    const notIn = /not\s+in\s*\(([^)]*)\)/i.exec(fullText);
+    if (notIn) {
+      const c = node.queryChunks.find(isColumnChunk);
+      if (c) {
+        const list = [...notIn[1].matchAll(/'([^']*)'/g)].map((m) => m[1]);
+        out.push({ col: jsColumnName(c), op: 'notIn', values: list });
+        return;
+      }
+    }
+    if (/(<=|>=|<>|<|>)/.test(fullText)) {
+      out.push({ col: '', op: 'raw', values: [], node });
+      return;
+    }
     for (const chunk of node.queryChunks) {
       if (Array.isArray(chunk)) {
         op = 'in';
@@ -125,7 +166,9 @@ function collectConstraints(cond: any): Constraint[] {
 }
 
 function matchRow(row: Row, c: Constraint): boolean {
+  if (c.op === 'raw') return evalRaw(row, c.node) === true;
   const actual = row[c.col];
+  if (c.op === 'notIn') return !c.values.includes(actual);
   if (c.op === 'isNull') return actual == null;
   if (c.op === 'in') return c.values.some((v) => v === actual);
   return c.values.length > 0 && c.values[0] === actual;
@@ -169,8 +212,11 @@ function createStore() {
   const applySet = (row: Row, fields: Record<string, any>): void => {
     for (const [k, v] of Object.entries(fields)) {
       if (v && typeof v === 'object' && typeof (v as any).getSQL === 'function') {
-        // sql`<col> + 1` (bumpRevision) — povećaj trenutnu brojčanu vrednost.
-        row[k] = (Number(row[k]) || 0) + 1;
+        // sql`<col> + 1` (bumpRevision), sql`${n} + ${tipMinor}` (recalculateTotals):
+        // evaluated against the row's CURRENT values, like the real UPDATE.
+        const value = evalRaw(row, v);
+        if (typeof value !== 'number') throw new Error(`Harness cannot evaluate SET ${k}`);
+        row[k] = value;
       } else {
         row[k] = v;
       }

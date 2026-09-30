@@ -9,9 +9,21 @@ import {
 } from '@nestjs/common';
 import { Inject } from '@nestjs/common';
 import * as schema from '../../database/schema';
-import { and, count, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, count, desc, eq, isNull, sql } from 'drizzle-orm';
+import { closeOrderIfFullyPaid, orderIsOpen } from '../orders/close-order';
 import { NotificationsService } from '../notifications/notifications.service';
 import { InventoryService } from '../inventory/inventory.service';
+
+/**
+ * A synced void names a payment that belongs to a different order than the
+ * event's. Retrying cannot fix that, so the sync layer records and drops it
+ * rather than letting the outbox retry it forever.
+ */
+export class PaymentOrderMismatchError extends ConflictException {
+  constructor() {
+    super('Plaćanje ne pripada ovoj narudžbi');
+  }
+}
 
 const DEFAULT_PAGE_SIZE = 50;
 const MAX_PAGE_SIZE = 200;
@@ -221,6 +233,7 @@ export class PaymentService {
       await this.claimOrderPayment(tx, {
         orderId: data.orderId,
         tenantId: data.tenantId,
+        paymentId: payment.id,
         amountMinor: data.amountMinor,
         tipMinor: data.tipMinor ?? 0,
         enforceRemaining: data.enforceRemaining ?? true,
@@ -775,7 +788,19 @@ export class PaymentService {
             totalMinor: sql`GREATEST(${schema.orders.totalMinor} - ${appliedMinor}, 0)`,
             updatedAt: new Date(),
           })
-          .where(eq(schema.orders.id, data.orderId));
+          .where(
+            and(eq(schema.orders.id, data.orderId), eq(schema.orders.tenantId, data.tenantId))
+          );
+        // A discount capped at the remaining balance ("comp the rest") makes
+        // paid == total. No payment can close that order any more (each needs
+        // amount > 0 and paid + amount <= total), so the discount closes it.
+        // requirePayment false: a fully comped bill is a settled bill too.
+        await closeOrderIfFullyPaid(tx, {
+          orderId: data.orderId,
+          tenantId: data.tenantId,
+          inventory: this.inventory,
+          requirePayment: false,
+        });
       }
 
       return discount;
@@ -835,23 +860,25 @@ export class PaymentService {
    * zero rows means someone else paid first (or the order is closed/foreign).
    * Without it (offline sync), the payment is recorded even on a closed order.
    *
-   * Closing is a second claim (`status <> 'closed'`), so exactly one caller
+   * Closing is a second claim (closeOrderIfFullyPaid), so exactly one caller
    * frees the table and consumes stock, however many payments land at once.
+   * A cancelled or voided order is never paid (enforced) nor re-closed (sync).
    */
   private async claimOrderPayment(
     tx: any,
     args: {
       orderId: string;
       tenantId: string;
+      paymentId: string;
       amountMinor: number;
       tipMinor: number;
       enforceRemaining: boolean;
     }
   ) {
-    const { orderId, tenantId, amountMinor, tipMinor, enforceRemaining } = args;
+    const { orderId, tenantId, paymentId, amountMinor, tipMinor, enforceRemaining } = args;
     const predicates = [eq(schema.orders.id, orderId), eq(schema.orders.tenantId, tenantId)];
     if (enforceRemaining) {
-      predicates.push(sql`${schema.orders.status} <> 'closed'`);
+      predicates.push(orderIsOpen());
       predicates.push(
         sql`${schema.orders.paidMinor} + ${amountMinor} <= ${schema.orders.totalMinor}`
       );
@@ -869,63 +896,55 @@ export class PaymentService {
       throw new ConflictException('Iznos premašuje preostali dug ili je narudžba zatvorena');
     }
     if (row.paidMinor > row.totalMinor) {
+      // Only the sync path can get here (the enforced claim refuses it). The
+      // money was really taken, so it is kept — but a log line is not a record:
+      // the audit row is what reconciliation finds.
       this.logger.warn(
         `Order ${orderId} overpaid via sync: paid ${row.paidMinor} > total ${row.totalMinor}`
       );
+      await tx.insert(schema.auditLogs).values({
+        tenantId,
+        actorType: 'system',
+        action: 'order.overpaid',
+        resourceType: 'order',
+        resourceId: orderId,
+        locationId: row.locationId,
+        after: { paidMinor: row.paidMinor, totalMinor: row.totalMinor },
+        metadata: { paymentId, amountMinor, overpaidMinor: row.paidMinor - row.totalMinor },
+      });
     }
     if (row.paidMinor < row.totalMinor) return row;
 
-    const now = new Date();
-    const [closed] = await tx
-      .update(schema.orders)
-      .set({ status: 'closed', closedAt: now, updatedAt: now })
-      .where(
-        and(
-          eq(schema.orders.id, orderId),
-          eq(schema.orders.tenantId, tenantId),
-          sql`${schema.orders.status} <> 'closed'`
-        )
-      )
-      .returning();
-    if (!closed) return row;
-
-    if (closed.tableId) {
-      // `tables` has no tenant column; it reaches its tenant through
-      // area → location. The order row was matched on tenantId, so its
-      // location is this tenant's — a tableId pointing into another tenant's
-      // floor plan matches nothing here.
-      const areaIds = (
-        await tx
-          .select({ id: schema.areas.id })
-          .from(schema.areas)
-          .where(eq(schema.areas.locationId, closed.locationId))
-      ).map((a: { id: string }) => a.id);
-      if (areaIds.length) {
-        await tx
-          .update(schema.tables)
-          .set({ status: 'available', updatedAt: now })
-          .where(and(eq(schema.tables.id, closed.tableId), inArray(schema.tables.areaId, areaIds)));
-      }
-    }
-    // Phase 4 §25 direct POS deduction — inside the SAME transaction as the
-    // order close, so a rolled-back payment never leaves a stock deduction
-    // behind. See InventoryService.consumeForOrder's doc comment for why a
-    // missing recipe link / warehouse is a silent no-op, not a thrown error.
-    await this.inventory?.consumeForOrder(tx, {
-      tenantId,
-      orderId,
-      locationId: closed.locationId,
-    });
-    return closed;
+    return (
+      (await closeOrderIfFullyPaid(tx, { orderId, tenantId, inventory: this.inventory })) ?? row
+    );
   }
 
   /**
    * Voids a captured payment on an order that is still open (split bill: undo
    * one share). One transaction: claim the payment, give the amount back to
-   * the order, reverse the drawer, audit. A closed order is refused — its
-   * stock was consumed and its bill finalized, so it needs a real refund flow.
+   * the order, reverse the drawer, audit. From HTTP a closed order is refused —
+   * its stock was consumed and its bill finalized, so it needs a real refund.
+   *
+   * `sync` is set only by the Site Gateway's `order.payment_voided.offline`.
+   * The gateway voids only while ITS order is open, so it is authoritative —
+   * but the outbox backs each message off independently, so after an outage
+   * the later captures can land first and close the cloud order before the
+   * void arrives. Refusing it then would leave a voided payment booked as
+   * revenue forever. So on the sync path a closed order is allowed: paid/tip
+   * are reversed, the drawer refund is written, the order STAYS closed (the
+   * guest did settle the bill), and the audit row records that it happened.
+   * `sync.expectedOrderId` pins the payment to the event's order.
    */
-  async voidPayment(id: string, tenantId: string, input: { employeeId?: string; reason?: string }) {
+  async voidPayment(
+    id: string,
+    tenantId: string,
+    input: {
+      employeeId?: string;
+      reason?: string;
+      sync?: { deviceId?: string; expectedOrderId: string };
+    }
+  ) {
     await this.db.transaction(async (tx: any) => {
       const [payment] = await tx
         .select()
@@ -933,6 +952,9 @@ export class PaymentService {
         .where(and(eq(schema.payments.id, id), eq(schema.payments.tenantId, tenantId)))
         .limit(1);
       if (!payment) throw new NotFoundException('Plaćanje nije pronađeno');
+      if (input.sync && payment.orderId !== input.sync.expectedOrderId) {
+        throw new PaymentOrderMismatchError();
+      }
       if (payment.status === 'voided') return;
 
       const now = new Date();
@@ -947,8 +969,24 @@ export class PaymentService {
           )
         )
         .returning();
-      if (!claimed) throw new ConflictException('Plaćanje nije moguće stornirati');
+      if (!claimed) {
+        // A concurrent void won between our read and this claim (a double tap
+        // on "Storniraj"). That caller did the work; for this one the payment
+        // is voided either way, so it is the same idempotent answer.
+        const [current] = await tx
+          .select()
+          .from(schema.payments)
+          .where(and(eq(schema.payments.id, id), eq(schema.payments.tenantId, tenantId)))
+          .limit(1);
+        if (current?.status === 'voided') return;
+        throw new ConflictException('Plaćanje nije moguće stornirati');
+      }
 
+      const orderPredicates = [
+        eq(schema.orders.id, payment.orderId),
+        eq(schema.orders.tenantId, tenantId),
+      ];
+      if (!input.sync) orderPredicates.push(orderIsOpen());
       const [order] = await tx
         .update(schema.orders)
         .set({
@@ -956,17 +994,12 @@ export class PaymentService {
           tipMinor: sql`${schema.orders.tipMinor} - ${payment.tipMinor}`,
           updatedAt: now,
         })
-        .where(
-          and(
-            eq(schema.orders.id, payment.orderId),
-            eq(schema.orders.tenantId, tenantId),
-            sql`${schema.orders.status} <> 'closed'`
-          )
-        )
+        .where(and(...orderPredicates))
         .returning();
       if (!order) {
         throw new ConflictException('Narudžba je zatvorena — storno uplate nije moguć');
       }
+      const orderClosedAtVoid = order.status === 'closed';
 
       if (payment.methodType === 'cash' && payment.cashSessionId) {
         await this.createCashMovement(
@@ -985,15 +1018,20 @@ export class PaymentService {
 
       await tx.insert(schema.auditLogs).values({
         tenantId,
-        actorType: 'employee',
-        actorId: input.employeeId ?? null,
+        // The sync path is the gateway acting on a void a waiter did offline:
+        // the device is the actor, the employee (if sent) is metadata.
+        actorType: input.sync ? 'device' : 'employee',
+        actorId: input.sync ? (input.sync.deviceId ?? null) : (input.employeeId ?? null),
         action: 'payment.voided',
         resourceType: 'payment',
         resourceId: id,
         locationId: payment.locationId,
         before: { status: 'captured', amountMinor: payment.amountMinor },
         after: { status: 'voided' },
-        metadata: { reason: input.reason ?? null },
+        metadata: {
+          reason: input.reason ?? null,
+          ...(input.sync ? { employeeId: input.employeeId ?? null, orderClosedAtVoid } : {}),
+        },
       });
     });
     return this.findPayment(id, tenantId);

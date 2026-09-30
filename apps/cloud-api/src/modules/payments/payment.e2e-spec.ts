@@ -96,34 +96,53 @@ function isPlainColumn(v: any): boolean {
 
 interface Constraint {
   col: string;
-  op: 'eq' | 'isNull' | 'in' | 'ne' | 'sumLte';
+  op: 'eq' | 'isNull' | 'in' | 'ne' | 'notIn' | 'sumLte';
   values: any[];
   /** For 'sumLte': the raw `sql` node, evaluated against the row in matchRow. */
   node?: any;
 }
 
 /**
- * The payment claim guard `sql\`${paidMinor} + ${amount} <= ${totalMinor}\``:
- * every column/literal before `<=` is summed, the column after it is the bound.
+ * Raw numeric comparison guards (`paid + n <= total`, `paid >= total`,
+ * `paid > 0`): columns/literals on each side of the operator are summed; a
+ * number written into the SQL text itself counts too.
  */
 function evalSumLte(row: Row, node: any): boolean {
   let lhs = 0;
   let rhs: number | null = null;
-  let afterOp = false;
+  let op: string | null = null;
+  const add = (v: number) => {
+    if (op === null) lhs += v;
+    else rhs = (rhs ?? 0) + v;
+  };
   for (const chunk of node.queryChunks) {
-    if (isStringChunk(chunk) && chunk.value.join('').includes('<=')) {
-      afterOp = true;
+    if (isStringChunk(chunk)) {
+      const text = chunk.value.join('');
+      const m = /(<=|>=|<>|<|>)/.exec(text);
+      if (m && op === null) {
+        op = m[1];
+        const lit = /^\s*(-?\d+)/.exec(text.slice(m.index + m[1].length));
+        if (lit) add(Number(lit[1]));
+      }
       continue;
     }
-    let val: number | null = null;
-    if (isColumnChunk(chunk)) val = Number(row[jsColumnName(chunk)] ?? 0);
-    else if (isParamChunk(chunk)) val = Number(chunk.value);
-    else if (typeof chunk === 'number') val = chunk;
-    if (val === null) continue;
-    if (afterOp) rhs = val;
-    else lhs += val;
+    if (isColumnChunk(chunk)) add(Number(row[jsColumnName(chunk)] ?? 0));
+    else if (isParamChunk(chunk)) add(Number(chunk.value));
+    else if (typeof chunk === 'number') add(chunk);
   }
-  return rhs !== null && lhs <= rhs;
+  if (rhs === null) return false;
+  switch (op) {
+    case '<=':
+      return lhs <= rhs;
+    case '>=':
+      return lhs >= rhs;
+    case '<':
+      return lhs < rhs;
+    case '>':
+      return lhs > rhs;
+    default:
+      return lhs !== rhs;
+  }
 }
 
 function collectConstraints(cond: any): Constraint[] {
@@ -141,17 +160,18 @@ function collectConstraints(cond: any): Constraint[] {
     const fullText = node.queryChunks
       .map((c: any) => (isStringChunk(c) ? c.value.join('') : ''))
       .join('');
-    if (fullText.includes('<=')) {
-      out.push({ col: '', op: 'sumLte', values: [], node });
-      return;
-    }
-    const neMatch = /<>\s*'([^']*)'/.exec(fullText);
-    if (neMatch) {
+    const notIn = /not\s+in\s*\(([^)]*)\)/i.exec(fullText);
+    if (notIn) {
       const c = node.queryChunks.find(isColumnChunk);
       if (c) {
-        out.push({ col: jsColumnName(c), op: 'ne', values: [neMatch[1]] });
+        const list = [...notIn[1].matchAll(/'([^']*)'/g)].map((m) => m[1]);
+        out.push({ col: jsColumnName(c), op: 'notIn', values: list });
         return;
       }
+    }
+    if (/(<=|>=|<>|<|>)/.test(fullText)) {
+      out.push({ col: '', op: 'sumLte', values: [], node });
+      return;
     }
     for (const chunk of node.queryChunks) {
       if (Array.isArray(chunk)) {
@@ -177,6 +197,7 @@ function matchRow(row: Row, c: Constraint): boolean {
   if (c.op === 'sumLte') return evalSumLte(row, c.node);
   const actual = row[c.col];
   if (c.op === 'ne') return actual !== c.values[0];
+  if (c.op === 'notIn') return !c.values.includes(actual);
   if (c.op === 'isNull') return actual == null;
   if (c.op === 'in') return c.values.some((v) => v === actual);
   return c.values.length > 0 && c.values[0] === actual;
@@ -1036,6 +1057,37 @@ describe('Payments — POST /payments/:id/void (PermissionGuard mounted)', () =>
     const res = await httpCall(app, 'POST', `${BASE}/${id}/void`, {});
     expect(res.status).toBe(409);
     expect(JSON.stringify(res.body)).toContain('Narudžba je zatvorena');
+  });
+
+  // This store has no transaction rollback, so "no payment row survives" is
+  // proven on the Postgres tier (split-payment.postgres.spec.ts); here the
+  // harness's evaluation of the claim guard and the HTTP mapping are pinned.
+  it('POST /payments — overpayment → 409 with the Serbian message', async () => {
+    granted.add('payments.create');
+    const res = await httpCall(app, 'POST', BASE, {
+      tenantId: TENANT,
+      locationId: LOCATION,
+      orderId: ORDER_A, // total 5000, nothing paid in this store
+      amountMinor: 5001,
+      methodType: 'card',
+    });
+    expect(res.status).toBe(409);
+    expect(JSON.stringify(res.body)).toContain('Iznos premašuje preostali dug');
+    const order = store._table(schema.orders).find((o: Row) => o.id === ORDER_A);
+    expect(order.paidMinor).toBe(0);
+  });
+
+  it('POST /payments — a body enforceRemaining is rejected (only offline sync may overpay)', async () => {
+    granted.add('payments.create');
+    const res = await httpCall(app, 'POST', BASE, {
+      tenantId: TENANT,
+      locationId: LOCATION,
+      orderId: ORDER_A,
+      amountMinor: 100,
+      methodType: 'card',
+      enforceRemaining: false,
+    });
+    expect(res.status).toBe(400);
   });
 
   it('rejects an employeeId in the body (the actor comes from the principal)', async () => {

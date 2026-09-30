@@ -64,7 +64,14 @@ export class PaymentController {
     // CRITICAL: Override body tenantId with authenticated tenantId from TenancyGuard
     // This prevents cross-tenant payment creation where an attacker in Tenant A
     // could pass tenantId: "tenant-b-id" in the body to create payments for Tenant B.
-    return this.paymentService.capturePayment({ ...data, tenantId: request.tenantId });
+    // enforceRemaining is pinned here, after the spread, so no future DTO field
+    // (or a relaxed ValidationPipe) can let an HTTP caller overpay an order.
+    // Only the offline sync path records a payment past the remaining balance.
+    return this.paymentService.capturePayment({
+      ...data,
+      tenantId: request.tenantId,
+      enforceRemaining: true,
+    });
   }
 
   @Get()

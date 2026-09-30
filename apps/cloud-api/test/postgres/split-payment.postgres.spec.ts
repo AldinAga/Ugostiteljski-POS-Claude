@@ -1,7 +1,14 @@
 import { ConflictException, NotFoundException } from '@nestjs/common';
 import { and, count, eq } from 'drizzle-orm';
 import * as schema from '../../src/database/schema';
-import { PaymentService } from '../../src/modules/payments/payment.service';
+import * as crypto from 'node:crypto';
+import { Pool } from 'pg';
+import {
+  PaymentOrderMismatchError,
+  PaymentService,
+} from '../../src/modules/payments/payment.service';
+import { OrderService } from '../../src/modules/orders/order.service';
+import { SyncService } from '../../src/modules/sync/sync.service';
 import { requireRealConcurrency } from './concurrency-guard';
 import { closePostgresTestDb, getPostgresTestDb } from './db';
 
@@ -231,6 +238,335 @@ describe('Split payment (PaymentService) on Postgres', () => {
       expect(r.filter((x) => x.status === 'fulfilled')).toHaveLength(1);
       expect(await readOrder(orderId)).toMatchObject({ paidMinor: 9000, status: 'draft' });
       expect(await countPayments(orderId)).toBe(2);
+    });
+  });
+
+  // ---------------------------------------------------------------------------
+  // Fix round 1 (task-3-review.md)
+  // ---------------------------------------------------------------------------
+
+  /** Seed + a real 10000 line item (so recalculateTotals keeps the total) and an occupied table. */
+  async function seedWithItemAndTable() {
+    const s = await seed();
+    const [area] = await db
+      .insert(schema.areas)
+      .values({ locationId: s.locationId, name: 'Sala', code: `sala-${crypto.randomUUID()}` })
+      .returning();
+    const [table] = await db
+      .insert(schema.tables)
+      .values({ areaId: area.id, number: 1, status: 'occupied' })
+      .returning();
+    await db
+      .update(schema.orders)
+      .set({ tableId: table.id, subtotalMinor: 10000 })
+      .where(eq(schema.orders.id, s.orderId));
+    const [item] = await db
+      .insert(schema.orderItems)
+      .values({
+        orderId: s.orderId,
+        productName: 'Ručak',
+        quantity: 1,
+        unitPriceMinor: 6000,
+        lineTotalMinor: 6000,
+      })
+      .returning();
+    const [item2] = await db
+      .insert(schema.orderItems)
+      .values({
+        orderId: s.orderId,
+        productName: 'Vino',
+        quantity: 1,
+        unitPriceMinor: 4000,
+        lineTotalMinor: 4000,
+      })
+      .returning();
+    return { ...s, tableId: table.id as string, itemIds: [item.id as string, item2.id as string] };
+  }
+
+  async function readTable(id: string) {
+    const [t] = await db.select().from(schema.tables).where(eq(schema.tables.id, id));
+    return t;
+  }
+
+  async function auditRows(resourceId: string, action: string) {
+    return db
+      .select()
+      .from(schema.auditLogs)
+      .where(and(eq(schema.auditLogs.resourceId, resourceId), eq(schema.auditLogs.action, action)));
+  }
+
+  function syncEvent(tenantId: string, orderId: string, eventType: string, payload: object) {
+    return {
+      eventId: crypto.randomUUID(),
+      tenantId,
+      gatewayId: 'gw-test',
+      aggregateType: 'order',
+      aggregateId: orderId,
+      eventType,
+      occurredAt: new Date().toISOString(),
+      payload: { clientOrderId: orderId, ...payload },
+    } as any;
+  }
+
+  describe('C1: a synced void that arrives after the cloud closed the order', () => {
+    it('out of order through SyncService: captures close the order, then the void reverses it and the order stays closed', async () => {
+      const { tenantId, locationId, orderId, cashSessionId } = await seed();
+      const sync = new SyncService(db, new OrderService(db), payments);
+      const [a, b, c] = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()];
+      const pay = (id: string, amountMinor: number, methodType: string) =>
+        sync.ingestEvent(
+          tenantId,
+          syncEvent(tenantId, orderId, 'order.payment_recorded.offline', {
+            clientPaymentId: id,
+            locationId,
+            amountMinor,
+            methodType,
+            cashSessionId: methodType === 'cash' ? cashSessionId : null,
+          })
+        );
+      // Gateway order: A 3000 (cash), void A, B 3000, C 7000 -> closed locally at 10000.
+      // The void backs off longer and lands last.
+      await pay(a, 3000, 'cash');
+      await pay(b, 3000, 'card');
+      await pay(c, 7000, 'card');
+      expect(await readOrder(orderId)).toMatchObject({ paidMinor: 13000, status: 'closed' });
+      expect(await auditRows(orderId, 'order.overpaid')).toHaveLength(1);
+
+      const res = await sync.ingestEvent(
+        tenantId,
+        syncEvent(tenantId, orderId, 'order.payment_voided.offline', {
+          clientPaymentId: a,
+          employeeId: null,
+          reason: 'Greška',
+        })
+      );
+      expect(res.status).toBe('accepted');
+
+      expect(await readOrder(orderId)).toMatchObject({ paidMinor: 10000, status: 'closed' });
+      const [pa] = await db.select().from(schema.payments).where(eq(schema.payments.id, a));
+      expect(pa.status).toBe('voided');
+      const moves = await db
+        .select()
+        .from(schema.cashMovements)
+        .where(eq(schema.cashMovements.cashSessionId, cashSessionId));
+      expect(moves.map((m: any) => [m.type, m.amountMinor]).sort()).toEqual([
+        ['refund', 3000],
+        ['sale', 3000],
+      ]);
+      const audits = await auditRows(a, 'payment.voided');
+      expect(audits).toHaveLength(1);
+      expect(audits[0]).toMatchObject({
+        actorType: 'device',
+        actorId: 'gw-test',
+        metadata: { reason: 'Greška', orderClosedAtVoid: true },
+      });
+    });
+
+    it('the HTTP path still refuses to void on a closed order', async () => {
+      const { tenantId, locationId, orderId } = await seed();
+      const p = await payments.capturePayment({
+        tenantId,
+        locationId,
+        orderId,
+        amountMinor: 10000,
+      });
+      await expect(payments.voidPayment(p.id, tenantId, {})).rejects.toBeInstanceOf(
+        ConflictException
+      );
+    });
+
+    it('a synced void naming a payment of another order is refused and the payment untouched', async () => {
+      const a = await seed();
+      const other = await seed();
+      const p = await payments.capturePayment({
+        tenantId: a.tenantId,
+        locationId: a.locationId,
+        orderId: a.orderId,
+        amountMinor: 1000,
+      });
+      await expect(
+        payments.voidPayment(p.id, a.tenantId, {
+          sync: { deviceId: 'gw', expectedOrderId: other.orderId },
+        })
+      ).rejects.toBeInstanceOf(PaymentOrderMismatchError);
+      const [row] = await db.select().from(schema.payments).where(eq(schema.payments.id, p.id));
+      expect(row.status).toBe('captured');
+    });
+  });
+
+  describe('M5: concurrent double void', () => {
+    beforeAll(() => requireRealConcurrency());
+
+    it('both callers get the voided payment; the reversal happens once', async () => {
+      const { tenantId, locationId, orderId } = await seed();
+      const p = await payments.capturePayment({ tenantId, locationId, orderId, amountMinor: 3000 });
+      const r = await Promise.allSettled([
+        payments.voidPayment(p.id, tenantId, {}),
+        payments.voidPayment(p.id, tenantId, {}),
+      ]);
+      expect(r.map((x) => x.status)).toEqual(['fulfilled', 'fulfilled']);
+      expect(await readOrder(orderId)).toMatchObject({ paidMinor: 0 });
+      expect(await auditRows(p.id, 'payment.voided')).toHaveLength(1);
+    });
+  });
+
+  describe('I3: cancelled and voided orders', () => {
+    it('a full payment on a cancelled order is refused and writes no payment', async () => {
+      const { tenantId, locationId, orderId } = await seed();
+      await db
+        .update(schema.orders)
+        .set({ status: 'cancelled' })
+        .where(eq(schema.orders.id, orderId));
+      await expect(
+        payments.capturePayment({ tenantId, locationId, orderId, amountMinor: 10000 })
+      ).rejects.toBeInstanceOf(ConflictException);
+      expect(await countPayments(orderId)).toBe(0);
+      expect(await readOrder(orderId)).toMatchObject({ status: 'cancelled' });
+    });
+
+    it('a late synced payment on a voided order is recorded but never re-closes it', async () => {
+      const { tenantId, locationId, orderId } = await seed();
+      await db.update(schema.orders).set({ status: 'voided' }).where(eq(schema.orders.id, orderId));
+      await payments.capturePayment({
+        tenantId,
+        locationId,
+        orderId,
+        amountMinor: 10000,
+        enforceRemaining: false,
+      });
+      expect(await readOrder(orderId)).toMatchObject({ status: 'voided', paidMinor: 10000 });
+    });
+  });
+
+  describe('I2: a discount or item void that makes the order fully paid closes it', () => {
+    it('pay 6000 of 10000, discount 4000 -> closed, table freed, stock consumed once', async () => {
+      const s = await seedWithItemAndTable();
+      const inventory = { consumeForOrder: jest.fn().mockResolvedValue(undefined) };
+      const svc = new PaymentService(db, undefined, inventory as any);
+      await svc.capturePayment({ ...s, amountMinor: 6000 });
+      await svc.applyDiscount({
+        tenantId: s.tenantId,
+        orderId: s.orderId,
+        name: 'Kuća časti',
+        amountMinor: 4000,
+      });
+      expect(await readOrder(s.orderId)).toMatchObject({
+        status: 'closed',
+        paidMinor: 6000,
+        totalMinor: 6000,
+      });
+      expect((await readTable(s.tableId)).status).toBe('available');
+      expect(inventory.consumeForOrder).toHaveBeenCalledTimes(1);
+    });
+
+    it('pay 6000 of 10000, void the 4000 item -> closed, table freed, stock consumed once', async () => {
+      const s = await seedWithItemAndTable();
+      const inventory = { consumeForOrder: jest.fn().mockResolvedValue(undefined) };
+      const orders = new OrderService(db, undefined, inventory as any);
+      await payments.capturePayment({ ...s, amountMinor: 6000 });
+      await orders.voidItem(s.orderId, s.itemIds[1], { tenantId: s.tenantId, reason: 'Vraćeno' });
+      expect(await readOrder(s.orderId)).toMatchObject({
+        status: 'closed',
+        paidMinor: 6000,
+        totalMinor: 6000,
+      });
+      expect((await readTable(s.tableId)).status).toBe('available');
+      expect(inventory.consumeForOrder).toHaveBeenCalledTimes(1);
+    });
+
+    it('voiding every item of an unpaid order does not close it', async () => {
+      const s = await seedWithItemAndTable();
+      const orders = new OrderService(db);
+      await orders.voidItem(s.orderId, s.itemIds[0], { tenantId: s.tenantId });
+      await orders.voidItem(s.orderId, s.itemIds[1], { tenantId: s.tenantId });
+      expect(await readOrder(s.orderId)).toMatchObject({ status: 'draft', totalMinor: 0 });
+    });
+  });
+
+  describe('I1: add-item vs the closing payment', () => {
+    beforeAll(() => requireRealConcurrency());
+
+    it('never leaves a closed order with total > paid, whichever wins', async () => {
+      for (let i = 0; i < 6; i++) {
+        const s = await seedWithItemAndTable();
+        const orders = new OrderService(db);
+        await payments.capturePayment({ ...s, amountMinor: 6000 });
+        const [add, pay] = await Promise.allSettled([
+          orders.addItem(
+            s.orderId,
+            { productName: 'Desert', quantity: 1, unitPriceMinor: 500 },
+            { tenantId: s.tenantId, priceSource: 'caller' }
+          ),
+          payments.capturePayment({ ...s, amountMinor: 4000 }),
+        ]);
+        const o = await readOrder(s.orderId);
+        if (o.status === 'closed') {
+          // Payment first: the item must have been refused with 409.
+          expect(add.status).toBe('rejected');
+          expect((add as PromiseRejectedResult).reason).toBeInstanceOf(ConflictException);
+          expect(o).toMatchObject({ paidMinor: 10000, totalMinor: 10000 });
+        } else {
+          // Item first: the payment still lands, the order stays open with the new total.
+          expect(add.status).toBe('fulfilled');
+          expect(pay.status).toBe('fulfilled');
+          expect(o).toMatchObject({ paidMinor: 10000, totalMinor: 10500 });
+        }
+      }
+    });
+
+    // The race above is decided by timing, and add-item's claim is its first
+    // write, so it tends to win. This pins the dangerous interleaving: add-item
+    // starts while the closing payment holds the row (uncommitted), then the
+    // payment commits. Before the claim, add-item's read saw 'draft' and its
+    // totals UPDATE landed on the closed row after the lock was released.
+    it('add-item that starts while the closing payment is uncommitted is refused once it commits', async () => {
+      const s = await seedWithItemAndTable();
+      const orders = new OrderService(db);
+      await payments.capturePayment({ ...s, amountMinor: 6000 });
+      const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        await client.query(
+          `UPDATE orders SET paid_minor = paid_minor + 4000, status = 'closed', closed_at = now()
+            WHERE id = $1`,
+          [s.orderId]
+        );
+        const adding = orders.addItem(
+          s.orderId,
+          { productName: 'Desert', quantity: 1, unitPriceMinor: 500 },
+          { tenantId: s.tenantId, priceSource: 'caller' }
+        );
+        adding.catch(() => undefined); // observed below, after the commit
+        await new Promise((r) => setTimeout(r, 300)); // let add-item reach the row lock
+        await client.query('COMMIT');
+        await expect(adding).rejects.toBeInstanceOf(ConflictException);
+      } finally {
+        client.release();
+        await pool.end();
+      }
+      expect(await readOrder(s.orderId)).toMatchObject({
+        status: 'closed',
+        paidMinor: 10000,
+        totalMinor: 10000,
+      });
+      const items = await db
+        .select()
+        .from(schema.orderItems)
+        .where(eq(schema.orderItems.orderId, s.orderId));
+      expect(items.map((i: any) => i.productName).sort()).toEqual(['Ručak', 'Vino']);
+    });
+
+    it('recalculateTotals keeps a concurrent payment tip (tip is not written back from a stale read)', async () => {
+      const s = await seedWithItemAndTable();
+      const orders = new OrderService(db);
+      await payments.capturePayment({ ...s, amountMinor: 1000, tipMinor: 300 });
+      await orders.addItem(
+        s.orderId,
+        { productName: 'Desert', quantity: 1, unitPriceMinor: 500 },
+        { tenantId: s.tenantId, priceSource: 'caller' }
+      );
+      expect(await readOrder(s.orderId)).toMatchObject({ tipMinor: 300, totalMinor: 10800 });
     });
   });
 });
