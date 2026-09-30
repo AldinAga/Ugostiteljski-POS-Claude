@@ -94,6 +94,23 @@ describe('cloud-api route contract', () => {
     expect(offenders).toEqual([]);
   });
 
+  // payment.controller.ts GET /payments/cash-sessions/:id/summary (payments.view):
+  // expected cash plus cash and card totals for one shift.
+  it('reads the cash-session summary from the payments route', () => {
+    const module = files.find((f) => f.path.endsWith('cashApi.ts'));
+    expect(module).toBeDefined();
+    expect(module!.code).toMatch(
+      /\/payments\/cash-sessions\/\$\{encodeURIComponent\(\w+\)\}\/summary/
+    );
+  });
+
+  it('shows the cash and card split on the dashboard and the card total on the session detail', () => {
+    const dashboard = files.find((f) => f.path.endsWith('DashboardScreen.tsx'));
+    const detail = files.find((f) => f.path.endsWith('CashSessionDetailScreen.tsx'));
+    expect(dashboard!.code).toContain('cashCardSplit');
+    expect(detail!.code).toContain('getCashSessionSummary');
+  });
+
   it('acknowledges notifications via the delivery-scoped ack route', () => {
     const module = files.find((f) => f.path.endsWith('notificationsApi.ts'));
     expect(module).toBeDefined();

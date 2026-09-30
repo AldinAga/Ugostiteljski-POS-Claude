@@ -27,7 +27,8 @@ import {
   OwnerLiveResponse,
 } from '../api/dashboardApi';
 import { formatCurrency, formatDate } from '../utils';
-import { scopedStatCards } from '../utils/dashboardStats';
+import { cashCardSplit, scopedStatCards } from '../utils/dashboardStats';
+import { CashCardTile } from '../components/CashCardTile';
 import { useLocationScope } from '../stores/LocationScopeContext';
 import { LocationSwitcher } from '../components/LocationSwitcher';
 import { MainStackParamList, MainTabParamList } from '../types';
@@ -145,6 +146,7 @@ export function DashboardScreen() {
   ];
 
   const statCards = scopedStatCards(stats, dashboard.data?.byLocation, scope, formatCurrency);
+  const split = cashCardSplit(stats, scope);
   const liveValue = (n: number | undefined) => (n === undefined ? '–' : String(n));
 
   if (dashboard.loading && !dashboard.data) {
@@ -211,6 +213,7 @@ export function DashboardScreen() {
                 tone={stat.tone}
               />
             ))}
+            {split ? <CashCardTile split={split} /> : null}
           </View>
         </View>
 

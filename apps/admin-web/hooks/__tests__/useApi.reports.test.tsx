@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
 import {
   useDailySalesReport,
+  usePaymentsByMethodReport,
   useCashSessionsReport,
   useKdsPerformanceReport,
   useAnalyticsEmployees,
@@ -105,6 +106,54 @@ describe('useDailySalesReport', () => {
       {
         wrapper,
       }
+    );
+    expect(apiClient.get).not.toHaveBeenCalled();
+  });
+});
+
+describe('usePaymentsByMethodReport', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('fetches /analytics/payments/by-method with the range and unwraps the envelope', async () => {
+    const envelope = {
+      locationId: 'loc-1',
+      from: '2026-08-01',
+      to: '2026-08-07',
+      rows: [
+        { methodType: 'cash', paymentCount: 2, amountMinor: 3000 },
+        { methodType: 'card', paymentCount: 1, amountMinor: 1000 },
+      ],
+    };
+    (apiClient.get as ReturnType<typeof vi.fn>).mockResolvedValue(envelope);
+
+    const { result } = renderHook(
+      () =>
+        usePaymentsByMethodReport('tenant-1', {
+          locationId: 'loc-1',
+          from: '2026-08-01',
+          to: '2026-08-07',
+        }),
+      { wrapper }
+    );
+
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(apiClient.get).toHaveBeenCalledWith(
+      '/analytics/payments/by-method?locationId=loc-1&from=2026-08-01&to=2026-08-07'
+    );
+    expect(result.current.data?.rows).toHaveLength(2);
+  });
+
+  it('does not fetch without a location (required by the cloud-api contract)', () => {
+    renderHook(
+      () =>
+        usePaymentsByMethodReport('tenant-1', {
+          locationId: '',
+          from: '2026-08-01',
+          to: '2026-08-07',
+        }),
+      { wrapper }
     );
     expect(apiClient.get).not.toHaveBeenCalled();
   });

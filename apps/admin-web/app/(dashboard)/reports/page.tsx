@@ -5,6 +5,7 @@ import { useAuthStore } from '@/stores/auth-store';
 import {
   useDailySalesReport,
   useEmployeeSalesReport,
+  usePaymentsByMethodReport,
   useItemSalesReport,
   useMarginByItemReport,
   usePurchasePriceVarianceReport,
@@ -21,6 +22,7 @@ import {
 import { apiClient } from '@/api/client';
 import { PERMISSIONS } from '@/lib/permissions';
 import PermissionGate, { PermissionRequired } from '@/components/PermissionGate';
+import { PaymentsByMethodReport } from '@/components/reports/PaymentsByMethodReport';
 import type { AnalyticsReportType, ReportTab } from '@/types';
 
 function formatMinor(minor: number | undefined | null) {
@@ -87,6 +89,7 @@ const ALL_TABS: { key: ReportTab; label: string }[] = [
   { key: 'daily', label: 'Dnevna prodaja' },
   { key: 'by-item', label: 'Po artiklu' },
   { key: 'by-employee', label: 'Po zaposleniku' },
+  { key: 'by-method', label: 'Po načinu plaćanja' },
   { key: 'cash', label: 'Gotovinska rekonsilijacija' },
   { key: 'kds', label: 'KDS performanse' },
   { key: 'margin', label: 'Margina i nabavna varijansa' },
@@ -187,6 +190,9 @@ function ReportsView() {
   const employeeQuery = useEmployeeSalesReport(tenantId, params, {
     enabled: enabled && hasLocation && rangeReady && tab === 'by-employee',
   });
+  const paymentsByMethodQuery = usePaymentsByMethodReport(tenantId, params, {
+    enabled: enabled && hasLocation && rangeReady && tab === 'by-method',
+  });
   const cashSessionsQuery = useCashSessionsReport(tenantId, cashParams, {
     enabled: enabled && hasLocation && rangeReady && tab === 'cash',
   });
@@ -221,6 +227,7 @@ function ReportsView() {
   const dailyRows = dailyQuery.data?.rows ?? [];
   const itemRows = itemQuery.data?.rows ?? [];
   const employeeRows = employeeQuery.data?.rows ?? [];
+  const paymentsByMethodRows = paymentsByMethodQuery.data?.rows ?? [];
   const cashSessionRows = cashSessionsQuery.data?.rows ?? [];
   const cashTrendRows = cashTrendQuery.data?.rows ?? [];
   const kdsPerformanceRows = kdsPerformanceQuery.data?.rows ?? [];
@@ -527,6 +534,26 @@ function ReportsView() {
         </div>
       )}
 
+      {tab === 'by-method' && (
+        <div className="admin-card p-4">
+          <div className="mb-3">
+            <h2 className="font-semibold text-gray-900 dark:text-white">
+              Naplata po načinu plaćanja
+            </h2>
+          </div>
+          {!hasLocation ? null : paymentsByMethodQuery.isLoading ? (
+            <p className="py-6 text-center text-gray-500">Učitavanje…</p>
+          ) : paymentsByMethodQuery.isError ? (
+            <p className="py-6 text-center text-red-600">Nije moguće učitati izvještaj.</p>
+          ) : (
+            <PaymentsByMethodReport
+              rows={paymentsByMethodRows}
+              currency={effectiveLocation?.currency ?? 'RSD'}
+            />
+          )}
+        </div>
+      )}
+
       {tab === 'cash' && (
         <div className="space-y-6">
           <div className="admin-card p-4">
@@ -789,8 +816,7 @@ function ReportsView() {
                 Poznat trošak: {marginQuery.data.coverage.itemsWithKnownCost} od{' '}
                 {marginQuery.data.coverage.itemsWithKnownCost +
                   marginQuery.data.coverage.itemsWithUnknownCost}{' '}
-                stavki (
-                {formatMinor(marginQuery.data.coverage.revenueWithKnownCostMinor)} od{' '}
+                stavki ({formatMinor(marginQuery.data.coverage.revenueWithKnownCostMinor)} od{' '}
                 {formatMinor(marginQuery.data.coverage.totalRevenueMinor)} prometa).
               </p>
             )}
@@ -936,7 +962,10 @@ function ReportsView() {
                 </thead>
                 <tbody>
                   {laborRows.map((row) => (
-                    <tr key={row.employeeId} className="border-b border-gray-100 dark:border-gray-700">
+                    <tr
+                      key={row.employeeId}
+                      className="border-b border-gray-100 dark:border-gray-700"
+                    >
                       <td className="px-4 py-3 font-medium text-gray-900 dark:text-white">
                         {row.employeeName}
                       </td>

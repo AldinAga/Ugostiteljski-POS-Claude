@@ -9,6 +9,7 @@ import {
   cashApi,
   lastNDays,
   mergeSessions,
+  summaryLines,
   varianceTone,
   type ClosedCashSession,
   type OpenCashSession,
@@ -63,6 +64,46 @@ describe('mergeSessions', () => {
   });
 });
 
+describe('summaryLines', () => {
+  it('lists cash sales, expected cash and card totals with a terminal-comparison hint', () => {
+    const lines = summaryLines({
+      expectedCashMinor: 150000,
+      cashSalesMinor: 100000,
+      cardSalesMinor: 123400,
+      cardPaymentCount: 1,
+    });
+    expect(lines.map((l) => [l.label, l.value])).toEqual([
+      ['Gotovina (prodaja)', '1.000,00 RSD'],
+      ['Očekivana gotovina', '1.500,00 RSD'],
+      ['Kartice (uporedi sa izveštajem terminala)', '1.234,00 RSD'],
+    ]);
+    expect(lines[2].hint).toBe('1 kartična naplata');
+  });
+
+  it('drops the expected-cash line for a closed session (the summary would double-count the close count)', () => {
+    const lines = summaryLines(
+      { expectedCashMinor: 3985000, cashSalesMinor: 0, cardSalesMinor: 0, cardPaymentCount: 0 },
+      false
+    );
+    expect(lines.map((l) => l.key)).toEqual(['cash', 'card']);
+  });
+
+  it('pluralises the card payment count the Serbian way', () => {
+    const hint = (n: number) =>
+      summaryLines({
+        expectedCashMinor: 0,
+        cashSalesMinor: 0,
+        cardSalesMinor: 0,
+        cardPaymentCount: n,
+      })[2].hint;
+    expect(hint(0)).toBe('0 kartičnih naplata');
+    expect(hint(2)).toBe('2 kartične naplate');
+    expect(hint(5)).toBe('5 kartičnih naplata');
+    expect(hint(21)).toBe('21 kartična naplata');
+    expect(hint(12)).toBe('12 kartičnih naplata');
+  });
+});
+
 describe('lastNDays', () => {
   it('returns an inclusive YYYY-MM-DD range ending today (local)', () => {
     expect(lastNDays(7, new Date(2026, 8, 28, 12))).toEqual({
@@ -82,6 +123,35 @@ describe('cashApi', () => {
       params: { locationId: 'loc-1', status: 'open', pageSize: 50 },
     });
     expect(rows[0]).toMatchObject({ id: 's1', locationId: 'loc-1' });
+  });
+
+  it('calls GET /payments/cash-sessions/:id/summary and keeps the minor-unit shape', async () => {
+    get.mockResolvedValueOnce({
+      expectedCashMinor: 150000,
+      cashSalesMinor: 100000,
+      cardSalesMinor: 250000,
+      cardPaymentCount: 7,
+    });
+    const summary = await cashApi.getCashSessionSummary('sess-1');
+    expect(get).toHaveBeenCalledWith('/payments/cash-sessions/sess-1/summary');
+    expect(summary).toEqual({
+      expectedCashMinor: 150000,
+      cashSalesMinor: 100000,
+      cardSalesMinor: 250000,
+      cardPaymentCount: 7,
+    });
+  });
+
+  it('coerces bigint-as-string totals to integers', async () => {
+    get.mockResolvedValueOnce({
+      expectedCashMinor: '150000',
+      cashSalesMinor: '100000',
+      cardSalesMinor: '250000',
+      cardPaymentCount: '7',
+    });
+    const summary = await cashApi.getCashSessionSummary('sess-1');
+    expect(summary.cardSalesMinor).toBe(250000);
+    expect(summary.cardPaymentCount).toBe(7);
   });
 
   it('lists closed sessions from /analytics/cash/sessions rows', async () => {

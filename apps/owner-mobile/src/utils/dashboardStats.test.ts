@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { deltaTone, scopedStatCards } from './dashboardStats';
+import { cashCardSplit, deltaTone, scopedStatCards } from './dashboardStats';
 import type { DashboardStats } from '../types';
 
 const stats: DashboardStats = {
@@ -44,6 +44,33 @@ describe('scopedStatCards', () => {
       money
     );
     expect(cards.map((c) => c.label)).toEqual(['Ukupni prihod', 'Porudžbine danas']);
+  });
+});
+
+describe('cashCardSplit', () => {
+  const withSplit: DashboardStats = { ...stats, cashRevenue: 1234, cardRevenue: 50.5 };
+
+  it('formats cash and card from major units as „1.234,00 RSD“ and gives the card share', () => {
+    const split = cashCardSplit(withSplit, 'all');
+    expect(split).not.toBeNull();
+    expect(split!.cashValue).toBe('1.234,00 RSD');
+    expect(split!.cardValue).toBe('50,50 RSD');
+    // 50.5 / (1234 + 50.5) = 3.93 % — the bar is cash-vs-card, not vs total revenue.
+    expect(split!.cardShare).toBeCloseTo(50.5 / 1284.5, 5);
+  });
+
+  it('is hidden for a single location: the API has no per-location cash/card split', () => {
+    expect(cashCardSplit(withSplit, 'a')).toBeNull();
+  });
+
+  it('is hidden when the server (or an old cached snapshot) sent no split', () => {
+    expect(cashCardSplit(stats, 'all')).toBeNull();
+    expect(cashCardSplit(null, 'all')).toBeNull();
+  });
+
+  it('shows zeros and an empty bar on a day without payments instead of NaN', () => {
+    const split = cashCardSplit({ ...stats, cashRevenue: 0, cardRevenue: 0 }, 'all');
+    expect(split).toMatchObject({ cashValue: '0,00 RSD', cardValue: '0,00 RSD', cardShare: 0 });
   });
 });
 

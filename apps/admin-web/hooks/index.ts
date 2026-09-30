@@ -64,6 +64,7 @@ export {
   usePurchasePriceVarianceReport,
   useLaborSummaryReport,
   useEmployeeSalesReport,
+  usePaymentsByMethodReport,
   useCashSessionsReport,
   useCashTrendReport,
   useKdsPerformanceReport,
@@ -97,4 +98,8 @@ export {
   useUpdateWebhookEndpoint,
   useDeleteWebhookEndpoint,
 } from './useApi';
-export type { LoginBackgroundMode, LoginBackgroundConfig, UpdateLoginBackgroundInput } from './useApi';
+export type {
+  LoginBackgroundMode,
+  LoginBackgroundConfig,
+  UpdateLoginBackgroundInput,
+} from './useApi';

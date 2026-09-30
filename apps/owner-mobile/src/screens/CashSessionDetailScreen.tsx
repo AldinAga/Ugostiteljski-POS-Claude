@@ -4,7 +4,14 @@ import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '../stores/ThemeContext';
 import { useResource } from '../hooks/useResource';
-import { cashApi, CashMovement, varianceLabel, varianceTone } from '../api/cashApi';
+import {
+  cashApi,
+  CashMovement,
+  CashSessionSummary,
+  summaryLines,
+  varianceLabel,
+  varianceTone,
+} from '../api/cashApi';
 import { formatDate, formatMinor, formatTime } from '../utils';
 import { MainStackParamList } from '../types';
 import { toneColor } from './CashSessionsScreen';
@@ -43,6 +50,12 @@ export function CashSessionDetailScreen({ route }: Props) {
     key: `cash:movements:${row.id}`,
     load,
     errorMessage: 'Kretanja nisu učitana.',
+  });
+  const loadSummary = useCallback(() => cashApi.getCashSessionSummary(row.id), [row.id]);
+  const summary = useResource<CashSessionSummary>({
+    key: `cash:summary:${row.id}`,
+    load: loadSummary,
+    errorMessage: 'Presek smene nije učitan.',
   });
   const tone = varianceTone(row.varianceMinor);
   const color = toneColor(tone, theme);
@@ -84,6 +97,36 @@ export function CashSessionDetailScreen({ route }: Props) {
           </View>
         </View>
       ) : null}
+      <Text accessibilityRole="header" style={[styles.section, { color: theme.colors.text }]}>
+        Presek smene
+      </Text>
+      {summary.notEntitled ? (
+        <Text style={{ color: theme.colors.textSecondary }}>
+          Nije u vašem paketu. Presek smene nije dostupan.
+        </Text>
+      ) : summary.error && !summary.data ? (
+        <Text style={{ color: theme.colors.error }}>{summary.error}</Text>
+      ) : summary.loading && !summary.data ? (
+        <Text style={{ color: theme.colors.textSecondary }}>Učitavanje...</Text>
+      ) : summary.data ? (
+        <View
+          style={[
+            styles.summary,
+            { backgroundColor: theme.colors.surface, borderColor: theme.colors.border },
+          ]}
+        >
+          {summaryLines(summary.data, row.open).map((line) => (
+            <View key={line.key}>
+              <Line k={line.label} v={line.value} />
+              {line.hint ? (
+                <Text style={[styles.hint, { color: theme.colors.textSecondary }]}>
+                  {line.hint}
+                </Text>
+              ) : null}
+            </View>
+          ))}
+        </View>
+      ) : null}
       {row.reconciliationStaleAt ? (
         <Text style={{ color: theme.colors.warning }}>
           Usaglašavanje je zastarelo (posle zatvaranja su stigle nove uplate).
@@ -123,6 +166,7 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   summary: { borderWidth: 1, borderRadius: 14, padding: 12, gap: 4, marginTop: 6 },
+  hint: { fontSize: 12, marginTop: -4, marginBottom: 4 },
   varianceRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   section: { fontSize: 16, fontWeight: '700', marginTop: 16 },
 });
