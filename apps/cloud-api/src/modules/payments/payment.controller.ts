@@ -1,4 +1,14 @@
-import { Body, Controller, Get, Param, Post, Query, Req } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  Param,
+  ParseUUIDPipe,
+  Post,
+  Query,
+  Req,
+} from '@nestjs/common';
 import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { RequirePermission } from '../../common/guards/permissions.decorator';
 import { RequireModule } from '../../common/guards/module.decorator';
@@ -15,6 +25,7 @@ import {
   ListPaymentMethodsDto,
   ListPaymentsDto,
   OpenCashSessionDto,
+  VoidPaymentDto,
 } from './payment.dto';
 
 @ApiTags('plaćanja')
@@ -53,7 +64,14 @@ export class PaymentController {
     // CRITICAL: Override body tenantId with authenticated tenantId from TenancyGuard
     // This prevents cross-tenant payment creation where an attacker in Tenant A
     // could pass tenantId: "tenant-b-id" in the body to create payments for Tenant B.
-    return this.paymentService.capturePayment({ ...data, tenantId: request.tenantId });
+    // enforceRemaining is pinned here, after the spread, so no future DTO field
+    // (or a relaxed ValidationPipe) can let an HTTP caller overpay an order.
+    // Only the offline sync path records a payment past the remaining balance.
+    return this.paymentService.capturePayment({
+      ...data,
+      tenantId: request.tenantId,
+      enforceRemaining: true,
+    });
   }
 
   @Get()
@@ -193,6 +211,19 @@ export class PaymentController {
     );
   }
 
+  // Statična pod-ruta kase; mora ostati iznad `@Get(':id')` (vidi napomenu tamo).
+  @Get('cash-sessions/:id/summary')
+  @RequirePermission('payments.view')
+  @ApiOperation({ summary: 'Presek smene: očekivana gotovina, gotovina i kartica odvojeno' })
+  @ApiResponse({ status: 200, description: 'Zbirovi smene u minor jedinicama' })
+  @ApiResponse({
+    status: 404,
+    description: 'Kasa nije pronađena (ili ne pripada pozivaocevom tenant-u)',
+  })
+  async getCashSessionSummary(@Param('id', new ParseUUIDPipe()) id: string, @Req() request: any) {
+    return this.paymentService.getCashSessionSummary(id, request.tenantId);
+  }
+
   // Discounts
   @Post('discounts')
   @RequirePermission('orders.discount')
@@ -202,6 +233,31 @@ export class PaymentController {
     // CRITICAL: Override body tenantId with authenticated tenantId from TenancyGuard,
     // same reasoning as capturePayment/openCashSession above.
     return this.paymentService.applyDiscount({ ...data, tenantId: request.tenantId });
+  }
+
+  // Split bill: undo one share while the order is still open. Its own key
+  // (payments.void), not payments.create — it reverses money already counted.
+  // The acting employee comes from the authenticated principal, never the body.
+  @Post(':id/void')
+  @HttpCode(200)
+  @RequirePermission('payments.void')
+  @ApiOperation({ summary: 'Storniraj uplatu (pre zatvaranja računa)' })
+  @ApiResponse({ status: 200, description: 'Uplata je stornirana (ponovljen storno je no-op)' })
+  @ApiResponse({
+    status: 404,
+    description: 'Plaćanje nije pronađeno (ili ne pripada pozivaocevom tenant-u)',
+  })
+  @ApiResponse({ status: 409, description: 'Račun je već zatvoren — storno nije moguć' })
+  async voidPayment(
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() data: VoidPaymentDto,
+    @Req() request: any
+  ) {
+    const employeeId: string | undefined = request.employeeId ?? request.employee?.id;
+    return this.paymentService.voidPayment(id, request.tenantId, {
+      employeeId,
+      reason: data.reason,
+    });
   }
 
   // Parametrizovana ruta MORA biti posle svih statičkih ruta

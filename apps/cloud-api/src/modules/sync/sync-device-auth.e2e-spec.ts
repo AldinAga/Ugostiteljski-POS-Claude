@@ -529,4 +529,38 @@ describe('POST /sync/events — device-credential authentication (real app + in-
     expect(res.status).toBe(401);
     expect(JSON.stringify(res.body)).not.toContain('e'.repeat(64));
   });
+
+  // N1 at the boundary that DECIDES the actor: the controller must hand the guard's
+  // authenticated device to the service. A service-level test cannot see this wiring.
+  it('audits a rejected event under the AUTHENTICATED device, never the body gatewayId, and says rejected', async () => {
+    const res = await httpCall(
+      app,
+      'POST',
+      SYNC,
+      {
+        eventId: 'evt-void-malformed',
+        gatewayId: 'forged-gateway-id',
+        aggregateType: 'order',
+        aggregateId: 'client-order-void',
+        eventType: 'order.payment_voided.offline',
+        occurredAt: '2026-09-30T10:30:00.000Z',
+        payload: { clientOrderId: 'client-order-void', clientPaymentId: 'not-a-uuid' },
+      },
+      { 'x-device-id': deviceA.id, 'x-device-credential': deviceA.credential }
+    );
+
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ status: 'rejected', eventId: 'evt-void-malformed' });
+    const audits = store
+      ._table(schema.auditLogs)
+      .filter((a: Row) => a.resourceId === 'evt-void-malformed');
+    expect(audits).toHaveLength(1);
+    expect(audits[0]).toMatchObject({
+      tenantId: TENANT_A,
+      actorType: 'device',
+      actorId: deviceA.id,
+      action: 'sync.event_rejected',
+      metadata: expect.objectContaining({ claimedGatewayId: 'forged-gateway-id' }),
+    });
+  });
 });

@@ -5,13 +5,22 @@ import {
   ConflictException,
   ForbiddenException,
 } from '@nestjs/common';
-import { Inject } from '@nestjs/common';
+import { Inject, Optional } from '@nestjs/common';
 import * as schema from '../../database/schema';
 import { eq, and, desc, asc, isNull, inArray, sql, count } from 'drizzle-orm';
 import { hasPgErrorCode } from '../../common/errors';
 import { calculateOrderItemTotals, sumTotals } from './order-pricing';
+import { closeOrderIfFullyPaid, orderIsOpen } from './close-order';
+import { InventoryService } from '../inventory/inventory.service';
 import { KdsEventsService } from '../kds/kds-events.service';
 import { deriveTicketStatus } from '../kds/production-ticket-status.util';
+
+/**
+ * An item change refused because the order is no longer open (closed, voided, cancelled).
+ * Still a 400 over HTTP; a distinct class so the sync path can tell "this can never apply"
+ * (acknowledge as rejected) from "not there yet" (NotFound, retry).
+ */
+export class OrderNotOpenError extends BadRequestException {}
 
 const PG_UNIQUE_VIOLATION = '23505';
 const MAX_ORDER_NUMBER_RETRIES = 3;
@@ -82,7 +91,10 @@ export class OrderService {
     // working unchanged (mirrors the same pattern in KdsService); Nest DI
     // always supplies the real singleton shared with KdsGateway via
     // OrdersModule importing KdsModule (see orders.module.ts).
-    private readonly kdsEvents: KdsEventsService = new KdsEventsService()
+    private readonly kdsEvents: KdsEventsService = new KdsEventsService(),
+    // Optional for the same reason; used only when an item void/quantity drop
+    // makes the order fully paid and closes it (stock consumed at close).
+    @Optional() private readonly inventory?: InventoryService
   ) {}
 
   /**
@@ -283,10 +295,33 @@ export class OrderService {
         if (existingItem) return this.getOrderDetail(orderId, tx, tenantId);
       }
 
-      if (order.status === 'closed' || order.status === 'voided' || order.status === 'cancelled') {
-        throw new BadRequestException(`Narudžba je ${order.status} - nije moguće dodavati stavke`);
+      // Claim the order row before anything else is written. A status check on the
+      // read above is not enough: a payment can close the order between that read and
+      // our totals UPDATE, which would then land on the closed row (closed with
+      // total > paid, the new item's stock never consumed). The claim takes the row
+      // lock for this transaction, so a concurrent payment either commits first (we
+      // see 'closed' and refuse) or waits for us (and sees the new total).
+      const [claimed] = await tx
+        .update(schema.orders)
+        .set({ updatedAt: new Date() })
+        .where(
+          and(eq(schema.orders.id, orderId), eq(schema.orders.tenantId, tenantId), orderIsOpen())
+        )
+        .returning();
+      if (!claimed) {
+        const [current] = await tx
+          .select()
+          .from(schema.orders)
+          .where(and(eq(schema.orders.id, orderId), eq(schema.orders.tenantId, tenantId)))
+          .limit(1);
+        const status = current?.status ?? order.status;
+        // A closed order is a paid bill (split payments close it exactly when the last
+        // share lands). Adding to it would reopen a debt nobody will collect, so it is
+        // a state conflict (409), matching the Site Gateway's answer for the same case.
+        if (status === 'closed') throw new ConflictException('Račun je plaćen');
+        throw new BadRequestException(`Narudžba je ${status} - nije moguće dodavati stavke`);
       }
-      this.assertNotStale(order, expectedRevision);
+      this.assertNotStale(claimed, expectedRevision);
       if (!Number.isInteger(input.quantity) || input.quantity <= 0) {
         throw new BadRequestException('Količina mora biti pozitivan ceo broj');
       }
@@ -780,21 +815,49 @@ export class OrderService {
     } | null = null;
 
     const result = await this.db.transaction(async (tx: any) => {
-      const order = await this.ensureOrder(orderId, tx, tenantId);
-      if (order.status === 'closed' || order.status === 'voided' || order.status === 'cancelled') {
-        throw new BadRequestException(
-          `Narudžba je ${order.status} - nije moguće poništavati stavke`
-        );
-      }
+      await this.ensureOrder(orderId, tx, tenantId);
+      // Already voided: nothing to do, whatever state the order is in now. Checked before the
+      // open-order claim so a redelivered `order.item_voided.offline` (sync effects re-run on
+      // every delivery) is a no-op even after the order has since been paid and closed.
+      const [existing] = await tx
+        .select({ status: schema.orderItems.status })
+        .from(schema.orderItems)
+        .where(and(eq(schema.orderItems.id, itemId), eq(schema.orderItems.orderId, orderId)))
+        .limit(1);
+      if (existing?.status === 'voided') return this.getOrderDetail(orderId, tx, tenantId);
+
+      const order = await this.claimOpenOrderForItemChange(
+        tx,
+        orderId,
+        tenantId,
+        (status) => `Narudžba je ${status} - nije moguće poništavati stavke`
+      );
       this.assertNotStale(order, expectedRevision);
       const now = new Date();
       const [item] = await tx
         .update(schema.orderItems)
         .set({ status: 'voided', voidedAt: now, voidReason: reason, updatedAt: now })
-        .where(and(eq(schema.orderItems.id, itemId), eq(schema.orderItems.orderId, orderId)))
+        .where(
+          and(
+            eq(schema.orderItems.id, itemId),
+            eq(schema.orderItems.orderId, orderId),
+            // The claim: two concurrent voids of one item cannot both write history.
+            sql`${schema.orderItems.status} <> 'voided'`
+          )
+        )
         .returning();
 
-      if (!item) throw new NotFoundException('Stavka nije pronađena');
+      if (!item) {
+        // A concurrent void of the same item won the claim while this call waited on the
+        // order row: the outcome the caller asked for exists, so answer with it.
+        const [again] = await tx
+          .select({ status: schema.orderItems.status })
+          .from(schema.orderItems)
+          .where(and(eq(schema.orderItems.id, itemId), eq(schema.orderItems.orderId, orderId)))
+          .limit(1);
+        if (again?.status === 'voided') return this.getOrderDetail(orderId, tx, tenantId);
+        throw new NotFoundException('Stavka nije pronađena');
+      }
       // Zabeleži ko je poništio stavku kroz postojeći history slog narudžbe.
       await this.recordStatus(
         tx,
@@ -882,6 +945,9 @@ export class OrderService {
       }
 
       await this.recalculateTotals(orderId, tx);
+      // Voiding an item after a partial payment can drop the total to what was
+      // already paid; no payment could close that order any more.
+      await closeOrderIfFullyPaid(tx, { orderId, tenantId, inventory: this.inventory });
       await this.bumpRevision(orderId, tx, expectedRevision);
       return this.getOrderDetail(orderId, tx, tenantId);
     });
@@ -916,10 +982,13 @@ export class OrderService {
     let boardChanged: { tenantId: string; locationId: string; stationId: string } | null = null;
 
     const result = await this.db.transaction(async (tx: any) => {
-      const order = await this.ensureOrder(orderId, tx, tenantId);
-      if (order.status === 'closed' || order.status === 'voided' || order.status === 'cancelled') {
-        throw new BadRequestException(`Narudžba je ${order.status} - nije moguće menjati stavke`);
-      }
+      await this.ensureOrder(orderId, tx, tenantId);
+      const order = await this.claimOpenOrderForItemChange(
+        tx,
+        orderId,
+        tenantId,
+        (status) => `Narudžba je ${status} - nije moguće menjati stavke`
+      );
       this.assertNotStale(order, expectedRevision);
 
       const [item] = await tx
@@ -1003,6 +1072,8 @@ export class OrderService {
       }
 
       await this.recalculateTotals(orderId, tx);
+      // Same as voidItem: a lower quantity can leave paid >= total.
+      await closeOrderIfFullyPaid(tx, { orderId, tenantId, inventory: this.inventory });
       await this.bumpRevision(orderId, tx, expectedRevision);
       return this.getOrderDetail(orderId, tx, tenantId);
     });
@@ -1165,21 +1236,19 @@ export class OrderService {
         totalMinor: i.lineTotalMinor,
       }));
 
-    const [order] = await client
-      .select()
-      .from(schema.orders)
-      .where(eq(schema.orders.id, orderId))
-      .limit(1);
-    const totals = sumTotals(itemTotals, order?.tipMinor ?? 0);
+    const totals = sumTotals(itemTotals, 0);
 
+    // tip_minor is owned by payments (captures add to it atomically), so it is
+    // neither written here nor read ahead of time: the total adds the row's tip
+    // at write time. Writing back a tip read earlier lost a concurrent payment's
+    // tip increment.
     await client
       .update(schema.orders)
       .set({
         subtotalMinor: totals.subtotalMinor,
         taxMinor: totals.taxMinor,
         discountMinor: totals.discountMinor,
-        totalMinor: totals.totalMinor,
-        tipMinor: totals.tipMinor,
+        totalMinor: sql`${totals.totalMinor} + ${schema.orders.tipMinor}`,
         updatedAt: new Date(),
       })
       .where(eq(schema.orders.id, orderId));
@@ -1215,6 +1284,36 @@ export class OrderService {
         'Narudžba je istovremeno izmenjena — osvežite podatke i pokušajte ponovo'
       );
     }
+  }
+
+  /**
+   * Claims an open order row for a change to its items (void, quantity). Same
+   * pattern as addItem: the conditional UPDATE is the status guard and takes
+   * the row lock, so a payment that closes the order either commits first (the
+   * claim matches nothing and we refuse) or waits for this transaction (and
+   * sees the new total). A status read alone let the totals UPDATE land on an
+   * order a concurrent payment had just closed, leaving total != paid.
+   */
+  private async claimOpenOrderForItemChange(
+    tx: any,
+    orderId: string,
+    tenantId: string,
+    refusal: (status: string) => string
+  ) {
+    const [claimed] = await tx
+      .update(schema.orders)
+      .set({ updatedAt: new Date() })
+      .where(
+        and(eq(schema.orders.id, orderId), eq(schema.orders.tenantId, tenantId), orderIsOpen())
+      )
+      .returning();
+    if (claimed) return claimed;
+    const [current] = await tx
+      .select({ status: schema.orders.status })
+      .from(schema.orders)
+      .where(and(eq(schema.orders.id, orderId), eq(schema.orders.tenantId, tenantId)))
+      .limit(1);
+    throw new OrderNotOpenError(refusal(String(current?.status ?? 'nepoznat')));
   }
 
   private assertNotStale(order: any, expectedRevision?: number): void {

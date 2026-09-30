@@ -19,12 +19,15 @@
  * pa redosled poziva u servisu nije bitan.
  */
 import { INestApplication, ValidationPipe } from '@nestjs/common';
-import { APP_FILTER } from '@nestjs/core';
+import { APP_FILTER, APP_GUARD } from '@nestjs/core';
+import { PermissionGuard } from '../../common/guards/permission.guard';
+import { RbacService } from '../auth/rbac.service';
 import { Test } from '@nestjs/testing';
 import * as http from 'http';
 import { and as drizzleAnd, eq as drizzleEq } from 'drizzle-orm';
 import * as schema from '../../database/schema';
 import { PaymentsModule } from './payments.module';
+import { PaymentService } from './payment.service';
 import { DatabaseModule, DRIZZLE_DB, DATABASE_CONNECTION } from '../../database/database.module';
 import { ErrorFilter } from '../../common/filters/error.filter';
 
@@ -94,8 +97,53 @@ function isPlainColumn(v: any): boolean {
 
 interface Constraint {
   col: string;
-  op: 'eq' | 'isNull' | 'in';
+  op: 'eq' | 'isNull' | 'in' | 'ne' | 'notIn' | 'sumLte';
   values: any[];
+  /** For 'sumLte': the raw `sql` node, evaluated against the row in matchRow. */
+  node?: any;
+}
+
+/**
+ * Raw numeric comparison guards (`paid + n <= total`, `paid >= total`,
+ * `paid > 0`): columns/literals on each side of the operator are summed; a
+ * number written into the SQL text itself counts too.
+ */
+function evalSumLte(row: Row, node: any): boolean {
+  let lhs = 0;
+  let rhs: number | null = null;
+  let op: string | null = null;
+  const add = (v: number) => {
+    if (op === null) lhs += v;
+    else rhs = (rhs ?? 0) + v;
+  };
+  for (const chunk of node.queryChunks) {
+    if (isStringChunk(chunk)) {
+      const text = chunk.value.join('');
+      const m = /(<=|>=|<>|<|>)/.exec(text);
+      if (m && op === null) {
+        op = m[1];
+        const lit = /^\s*(-?\d+)/.exec(text.slice(m.index + m[1].length));
+        if (lit) add(Number(lit[1]));
+      }
+      continue;
+    }
+    if (isColumnChunk(chunk)) add(Number(row[jsColumnName(chunk)] ?? 0));
+    else if (isParamChunk(chunk)) add(Number(chunk.value));
+    else if (typeof chunk === 'number') add(chunk);
+  }
+  if (rhs === null) return false;
+  switch (op) {
+    case '<=':
+      return lhs <= rhs;
+    case '>=':
+      return lhs >= rhs;
+    case '<':
+      return lhs < rhs;
+    case '>':
+      return lhs > rhs;
+    default:
+      return lhs !== rhs;
+  }
 }
 
 function collectConstraints(cond: any): Constraint[] {
@@ -108,6 +156,24 @@ function collectConstraints(cond: any): Constraint[] {
     let col: string | null = null;
     let op: Constraint['op'] = 'eq';
     const values: any[] = [];
+    // Raw `sql` claim predicates (`<>` literal, `a + n <= b`) — taught explicitly,
+    // since an untaught predicate here silently matches nothing.
+    const fullText = node.queryChunks
+      .map((c: any) => (isStringChunk(c) ? c.value.join('') : ''))
+      .join('');
+    const notIn = /not\s+in\s*\(([^)]*)\)/i.exec(fullText);
+    if (notIn) {
+      const c = node.queryChunks.find(isColumnChunk);
+      if (c) {
+        const list = [...notIn[1].matchAll(/'([^']*)'/g)].map((m) => m[1]);
+        out.push({ col: jsColumnName(c), op: 'notIn', values: list });
+        return;
+      }
+    }
+    if (/(<=|>=|<>|<|>)/.test(fullText)) {
+      out.push({ col: '', op: 'sumLte', values: [], node });
+      return;
+    }
     for (const chunk of node.queryChunks) {
       if (Array.isArray(chunk)) {
         op = 'in';
@@ -129,7 +195,10 @@ function collectConstraints(cond: any): Constraint[] {
 }
 
 function matchRow(row: Row, c: Constraint): boolean {
+  if (c.op === 'sumLte') return evalSumLte(row, c.node);
   const actual = row[c.col];
+  if (c.op === 'ne') return actual !== c.values[0];
+  if (c.op === 'notIn') return !c.values.includes(actual);
   if (c.op === 'isNull') return actual == null;
   if (c.op === 'in') return c.values.some((v) => v === actual);
   return c.values.length > 0 && c.values[0] === actual;
@@ -881,5 +950,184 @@ describe('Payments — e2e (pravi app + in-memory baza)', () => {
       amountMinor: -1,
     });
     expect(res.status).toBe(400);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// POST /payments/:id/void — with the REAL PermissionGuard mounted (the suite
+// above deliberately runs without the guard chain). RbacService is stubbed per
+// test so the 403 can only come from the route's own @RequirePermission.
+// ---------------------------------------------------------------------------
+describe('Payments — POST /payments/:id/void (PermissionGuard mounted)', () => {
+  let app: INestApplication;
+  let store: any;
+  const granted = new Set<string>();
+  const BASE = '/api/v1/payments';
+
+  beforeAll(async () => {
+    store = createStore();
+    seedStore(store);
+    store._seed(schema.auditLogs, []);
+
+    const moduleRef = await Test.createTestingModule({
+      imports: [DatabaseModule, PaymentsModule],
+      providers: [
+        { provide: APP_FILTER, useClass: ErrorFilter },
+        {
+          provide: RbacService,
+          useValue: {
+            canAccess: jest.fn(async (_t: string, _e: string, p: string) => granted.has(p)),
+          },
+        },
+        { provide: APP_GUARD, useClass: PermissionGuard },
+      ],
+    })
+      .overrideProvider(DRIZZLE_DB)
+      .useValue(store)
+      .overrideProvider(DATABASE_CONNECTION)
+      .useValue(store)
+      .compile();
+
+    app = moduleRef.createNestApplication();
+    // Stand-in for TenancyGuard + JwtAuthGuard: the authenticated principal.
+    app.use((req: any, _res: any, next: any) => {
+      req.tenantId = TENANT;
+      req.employeeId = EMPLOYEE;
+      next();
+    });
+    app.setGlobalPrefix('api/v1');
+    app.useGlobalPipes(
+      new ValidationPipe({
+        whitelist: true,
+        forbidNonWhitelisted: true,
+        transform: true,
+        transformOptions: { enableImplicitConversion: true },
+      })
+    );
+    await app.init();
+    await app.listen(0);
+  });
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  beforeEach(() => granted.clear());
+
+  async function capture(orderId: string, amountMinor: number): Promise<string> {
+    granted.add('payments.create');
+    const res = await httpCall(app, 'POST', BASE, {
+      tenantId: TENANT,
+      locationId: LOCATION,
+      orderId,
+      amountMinor,
+      methodType: 'card',
+    });
+    granted.delete('payments.create');
+    expect(res.status).toBe(201);
+    return res.body.id;
+  }
+
+  it('without payments.void → 403 and the payment stays captured', async () => {
+    const id = await capture(ORDER_C, 1000);
+    granted.add('payments.create'); // taking payments is NOT enough to void them
+    const res = await httpCall(app, 'POST', `${BASE}/${id}/void`, { reason: 'Greška' });
+    expect(res.status).toBe(403);
+    expect(store._table(schema.payments).find((p: Row) => p.id === id).status).toBe('captured');
+  });
+
+  it('with payments.void → 200 voided, audited under the principal; a repeat is an idempotent 200', async () => {
+    const id = await capture(ORDER_C, 500);
+    granted.add('payments.void');
+    const res = await httpCall(app, 'POST', `${BASE}/${id}/void`, { reason: 'Greška' });
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ id, status: 'voided' });
+    const again = await httpCall(app, 'POST', `${BASE}/${id}/void`, {});
+    expect(again.status).toBe(200);
+    expect(again.body.status).toBe('voided');
+    const audits = store
+      ._table(schema.auditLogs)
+      .filter((a: Row) => a.resourceId === id && a.action === 'payment.voided');
+    expect(audits).toHaveLength(1);
+    expect(audits[0]).toMatchObject({ actorId: EMPLOYEE, metadata: { reason: 'Greška' } });
+  });
+
+  it('after the order closed → 409 with a Serbian message', async () => {
+    const id = await capture(ORDER_B, 3000); // pays ORDER_B in full → closed
+    granted.add('payments.void');
+    const res = await httpCall(app, 'POST', `${BASE}/${id}/void`, {});
+    expect(res.status).toBe(409);
+    expect(JSON.stringify(res.body)).toContain('Narudžba je zatvorena');
+  });
+
+  // This store has no transaction rollback, so "no payment row survives" is
+  // proven on the Postgres tier (split-payment.postgres.spec.ts); here the
+  // harness's evaluation of the claim guard and the HTTP mapping are pinned.
+  it('POST /payments — overpayment → 409 with the Serbian message', async () => {
+    granted.add('payments.create');
+    const res = await httpCall(app, 'POST', BASE, {
+      tenantId: TENANT,
+      locationId: LOCATION,
+      orderId: ORDER_A, // total 5000, nothing paid in this store
+      amountMinor: 5001,
+      methodType: 'card',
+    });
+    expect(res.status).toBe(409);
+    expect(JSON.stringify(res.body)).toContain('Iznos premašuje preostali dug');
+    const order = store._table(schema.orders).find((o: Row) => o.id === ORDER_A);
+    expect(order.paidMinor).toBe(0);
+  });
+
+  it('POST /payments — a body enforceRemaining is rejected (only offline sync may overpay)', async () => {
+    granted.add('payments.create');
+    const res = await httpCall(app, 'POST', BASE, {
+      tenantId: TENANT,
+      locationId: LOCATION,
+      orderId: ORDER_A,
+      amountMinor: 100,
+      methodType: 'card',
+      enforceRemaining: false,
+    });
+    expect(res.status).toBe(400);
+  });
+
+  it('rejects an employeeId in the body (the actor comes from the principal)', async () => {
+    const id = await capture(ORDER_C, 100);
+    granted.add('payments.void');
+    const res = await httpCall(app, 'POST', `${BASE}/${id}/void`, { employeeId: UNKNOWN });
+    expect(res.status).toBe(400);
+  });
+
+  // The SQL of the summary is proven on the Postgres tier; here: the route
+  // exists (not swallowed by GET /:id), needs payments.view, and scopes by the
+  // AUTHENTICATED tenant — the one thing the service-level test cannot show.
+  describe('GET /payments/cash-sessions/:id/summary', () => {
+    const SESSION = '00000000-0000-4000-8000-00000000c5e5';
+    const summary = {
+      expectedCashMinor: 7000,
+      cashSalesMinor: 6000,
+      cardSalesMinor: 4000,
+      cardPaymentCount: 1,
+    };
+    let spy: jest.SpyInstance;
+
+    beforeEach(() => {
+      spy = jest.spyOn(app.get(PaymentService), 'getCashSessionSummary').mockResolvedValue(summary);
+    });
+    afterEach(() => spy.mockRestore());
+
+    it('without payments.view → 403 and the service is never asked', async () => {
+      const res = await httpCall(app, 'GET', `${BASE}/cash-sessions/${SESSION}/summary`);
+      expect(res.status).toBe(403);
+      expect(spy).not.toHaveBeenCalled();
+    });
+
+    it('with payments.view → 200, scoped by the principal tenant', async () => {
+      granted.add('payments.view');
+      const res = await httpCall(app, 'GET', `${BASE}/cash-sessions/${SESSION}/summary`);
+      expect(res.status).toBe(200);
+      expect(res.body).toEqual(summary);
+      expect(spy).toHaveBeenCalledWith(SESSION, TENANT);
+    });
   });
 });

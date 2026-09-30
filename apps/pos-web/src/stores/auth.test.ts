@@ -40,6 +40,45 @@ describe('POS auth store', () => {
     expect(localStorage.getItem('auth_token')).toBeNull();
   });
 
+  // Final review I1: the till hides payment voids from users without payments.void, which needs
+  // the permission list right after a PIN login too -- not only after a page reload.
+  it('loads the effective permissions from /auth/me right after a PIN login', async () => {
+    postMock.mockResolvedValueOnce({ verified: true, employeeId: 'emp-1', csrfToken: 'csrf-1' });
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          id: 'emp-1',
+          firstName: 'Mika',
+          lastName: 'Mikić',
+          email: 'mika@example.com',
+          tenantId: 'tenant-1',
+          permissions: ['orders.create', 'payments.void'],
+          csrfToken: 'csrf-1',
+        }),
+        { status: 200 }
+      )
+    );
+
+    await useAuthStore.getState().loginWithPin('EMP001', '1234');
+
+    expect(fetchSpy).toHaveBeenCalledWith('/api/backend/auth/me', expect.anything());
+    expect(useAuthStore.getState().user).toMatchObject({
+      id: 'emp-1',
+      employeeCode: 'EMP001',
+      permissions: ['orders.create', 'payments.void'],
+    });
+  });
+
+  it('a PIN login still succeeds when the permission lookup fails, with no permissions (fail closed)', async () => {
+    postMock.mockResolvedValueOnce({ verified: true, employeeId: 'emp-1', csrfToken: 'csrf-1' });
+    vi.spyOn(globalThis, 'fetch').mockRejectedValueOnce(new TypeError('Failed to fetch'));
+
+    await useAuthStore.getState().loginWithPin('EMP001', '1234');
+
+    expect(useAuthStore.getState().isAuthenticated).toBe(true);
+    expect(useAuthStore.getState().user?.permissions ?? []).toEqual([]);
+  });
+
   it('bootstraps identity from /auth/me instead of browser storage', async () => {
     localStorage.setItem('auth_token', 'stale-token-that-must-be-ignored');
     vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(

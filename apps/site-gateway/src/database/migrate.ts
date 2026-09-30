@@ -6,7 +6,7 @@ import type Database from 'better-sqlite3';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const SCHEMA_VERSION = 12;
+const SCHEMA_VERSION = 13;
 
 /**
  * Add a column to an existing table if it isn't already there.
@@ -126,6 +126,20 @@ function applyAlterSteps(db: Database.Database, fromVersion: number): void {
       `modifiers_json TEXT NOT NULL DEFAULT '[]'`
     );
     addColumnIfMissing(db, 'local_order_items', 'note', 'note TEXT');
+  }
+
+  if (fromVersion > 0 && fromVersion < 13) {
+    // v12 -> v13: card + split bill (.superpowers/sdd/2026-09-29-card-and-split-payment spec).
+    // Several payments per order need a void state and the order a closed marker. Every existing
+    // payment was a completed cash capture, so 'captured' is its true value.
+    if (tableExistsSync(db, 'local_payments')) {
+      addColumnIfMissing(db, 'local_payments', 'status', `status TEXT NOT NULL DEFAULT 'captured'`);
+      addColumnIfMissing(db, 'local_payments', 'voided_at', 'voided_at TEXT');
+      addColumnIfMissing(db, 'local_payments', 'void_reason', 'void_reason TEXT');
+    }
+    if (tableExistsSync(db, 'local_orders')) {
+      addColumnIfMissing(db, 'local_orders', 'closed_at', 'closed_at TEXT');
+    }
   }
 }
 

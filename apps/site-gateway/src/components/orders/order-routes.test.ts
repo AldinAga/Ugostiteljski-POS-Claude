@@ -218,3 +218,156 @@ describe('POST /orders/:localOrderId/items — modifiers and note (v12)', () => 
     expect(item.modifiers).toEqual([]);
   });
 });
+
+describe('payments — card, split bill, void (v13)', () => {
+  let db: Database.Database;
+  let app: FastifyInstance;
+  let authHeaders: Record<string, string>;
+  let authHeadersB: Record<string, string>;
+  let orderId: string;
+  const TOTAL = 10000;
+
+  function addDevice(id: string, tenantId: string): Record<string, string> {
+    const cred = generateDeviceCredential();
+    db.prepare(
+      `INSERT INTO device (id, site_id, name, credential_hash, tenant_id, location_id, status)
+       VALUES (?, 'site-pay', 'POS', ?, ?, ?, 'active')`
+    ).run(id, sha256Hex(cred), tenantId, LOCATION_ID);
+    return { 'x-device-id': id, 'x-device-credential': cred };
+  }
+
+  async function newOrder(headers: Record<string, string>, tenantId: string): Promise<string> {
+    const id = randomUUID();
+    const c = await app.inject({
+      method: 'POST',
+      url: '/orders',
+      headers,
+      payload: { id, tenantId, locationId: LOCATION_ID },
+    });
+    expect(c.statusCode).toBe(201);
+    const i = await app.inject({
+      method: 'POST',
+      url: `/orders/${id}/items`,
+      headers,
+      payload: { productName: 'Ručak', quantity: 1, unitPriceMinor: TOTAL },
+    });
+    expect(i.statusCode).toBe(201);
+    return id;
+  }
+
+  const pay = (id: string, payload: Record<string, unknown>, headers = authHeaders) =>
+    app.inject({ method: 'POST', url: `/orders/${id}/payments`, headers, payload });
+
+  beforeEach(async () => {
+    db = makeDb();
+    const logger = makeLogger();
+    authHeaders = addDevice('dev-pay-a', TENANT_ID);
+    authHeadersB = addDevice('dev-pay-b', 'tenant-pay-b');
+    app = Fastify();
+    registerDeviceAuth(app, new DeviceAuthService(db, logger), logger);
+    registerOrderRoutes(app, new LocalOrderService(db, logger), logger);
+    orderId = await newOrder(authHeaders, TENANT_ID);
+  });
+
+  afterEach(async () => {
+    await app.close();
+    db.close();
+  });
+
+  it('accepts a card payment offline', async () => {
+    const res = await pay(orderId, { methodType: 'card', amountMinor: 4000 });
+    expect(res.statusCode).toBe(201);
+    expect(res.json().methodType).toBe('card');
+    expect(res.json().summary.remainingMinor).toBe(TOTAL - 4000);
+  });
+
+  it('still rejects voucher', async () => {
+    const res = await pay(orderId, { methodType: 'voucher', amountMinor: 1000 });
+    expect(res.statusCode).toBe(400);
+  });
+
+  it('maps OVERPAYMENT to 409 with remainingMinor', async () => {
+    expect((await pay(orderId, { amountMinor: 6000 })).statusCode).toBe(201);
+    const res = await pay(orderId, { methodType: 'card', amountMinor: 5000 });
+    expect(res.statusCode).toBe(409);
+    expect(res.json()).toMatchObject({ code: 'OVERPAYMENT', remainingMinor: 4000 });
+  });
+
+  it('GET payments returns totals and captured payments only', async () => {
+    const p = (await pay(orderId, { methodType: 'card', amountMinor: 3000 })).json();
+    const v = await app.inject({
+      method: 'POST',
+      url: `/orders/${orderId}/payments/${p.id}/void`,
+      headers: authHeaders,
+      payload: { reason: 'Pogrešan iznos' },
+    });
+    expect(v.statusCode).toBe(200);
+    expect(v.json().payment.status).toBe('voided');
+
+    const res = await app.inject({
+      method: 'GET',
+      url: `/orders/${orderId}/payments`,
+      headers: authHeaders,
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({
+      totalMinor: TOTAL,
+      paidMinor: 0,
+      remainingMinor: TOTAL,
+      closed: false,
+      payments: [],
+    });
+  });
+
+  it('void route returns 409 after close and 404 for another tenant', async () => {
+    const p = (await pay(orderId, { amountMinor: TOTAL })).json();
+    expect(p.summary.closed).toBe(true);
+    const closed = await app.inject({
+      method: 'POST',
+      url: `/orders/${orderId}/payments/${p.id}/void`,
+      headers: authHeaders,
+      payload: {},
+    });
+    expect(closed.statusCode).toBe(409);
+    expect(closed.json().code).toBe('ORDER_CLOSED');
+
+    const orderB = await newOrder(authHeadersB, 'tenant-pay-b');
+    const pB = (await pay(orderB, { amountMinor: 1000 }, authHeadersB)).json();
+    const cross = await app.inject({
+      method: 'POST',
+      url: `/orders/${orderB}/payments/${pB.id}/void`,
+      headers: authHeaders,
+      payload: {},
+    });
+    expect(cross.statusCode).toBe(404);
+    expect(cross.json().error).toBe('Porudžbina nije pronađena');
+    const crossGet = await app.inject({
+      method: 'GET',
+      url: `/orders/${orderB}/payments`,
+      headers: authHeaders,
+    });
+    expect(crossGet.statusCode).toBe(404);
+  });
+
+  it('a payment id retried on another tenant order is 409 and does not leak the payment', async () => {
+    const pid = randomUUID();
+    expect((await pay(orderId, { id: pid, amountMinor: 1000 })).statusCode).toBe(201);
+    const orderB = await newOrder(authHeadersB, 'tenant-pay-b');
+    const res = await pay(orderB, { id: pid, amountMinor: 1000 }, authHeadersB);
+    expect(res.statusCode).toBe(409);
+    expect(res.json().code).toBe('PAYMENT_ID_CONFLICT');
+    expect(res.body).not.toContain(orderId);
+  });
+
+  it('adding an item to a paid order is 409 (ruling R2)', async () => {
+    await pay(orderId, { amountMinor: TOTAL });
+    const res = await app.inject({
+      method: 'POST',
+      url: `/orders/${orderId}/items`,
+      headers: authHeaders,
+      payload: { productName: 'Kasno', quantity: 1, unitPriceMinor: 100 },
+    });
+    expect(res.statusCode).toBe(409);
+    expect(res.json()).toMatchObject({ code: 'ORDER_CLOSED', error: 'Račun je plaćen' });
+  });
+});

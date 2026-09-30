@@ -37,6 +37,7 @@ import type {
   DailySalesReportRow,
   ItemSalesReportRow,
   EmployeeSalesReportRow,
+  PaymentsByMethodRow,
   CashKdsAnalyticsReportParams,
   CashSessionVarianceRow,
   CashVarianceTrendRow,
@@ -635,7 +636,8 @@ export function useStockLevels(
   const searchParams = new URLSearchParams({ tenantId });
   if (params?.warehouseId) searchParams.append('warehouseId', params.warehouseId);
   if (params?.category) searchParams.append('category', params.category);
-  if (params?.activeOnly !== undefined) searchParams.append('activeOnly', String(params.activeOnly));
+  if (params?.activeOnly !== undefined)
+    searchParams.append('activeOnly', String(params.activeOnly));
 
   return useApiQuery<StockLevelItem[]>(
     ['inventory', 'stock-levels', tenantId, JSON.stringify(params ?? {})],
@@ -751,9 +753,13 @@ export function useTables(
   const qs = new URLSearchParams({ areaId });
   if (params?.activeOnly) qs.set('activeOnly', 'true');
 
-  return useApiQuery<VenueTable[]>(['tables', areaId, params?.activeOnly ? 'active' : 'all'], `/tables?${qs}`, {
-    enabled: (options?.enabled ?? true) && Boolean(areaId),
-  });
+  return useApiQuery<VenueTable[]>(
+    ['tables', areaId, params?.activeOnly ? 'active' : 'all'],
+    `/tables?${qs}`,
+    {
+      enabled: (options?.enabled ?? true) && Boolean(areaId),
+    }
+  );
 }
 
 function invalidateTables(queryClient: ReturnType<typeof useQueryClient>, areaId?: string) {
@@ -1051,6 +1057,19 @@ export function useEmployeeSalesReport(
   );
 }
 
+export function usePaymentsByMethodReport(
+  tenantId: string,
+  params: AnalyticsReportParams,
+  options?: { enabled?: boolean }
+) {
+  const qs = buildAnalyticsQuery(params);
+  return useApiQuery<AnalyticsReportEnvelope<PaymentsByMethodRow>>(
+    ['analytics', 'payments-by-method', tenantId, JSON.stringify(params)],
+    `/analytics/payments/by-method?${qs}`,
+    { enabled: (options?.enabled ?? true) && Boolean(tenantId) && Boolean(params.locationId) }
+  );
+}
+
 function buildCashKdsAnalyticsQuery(params: Partial<CashKdsAnalyticsReportParams>): string {
   const searchParams = new URLSearchParams(buildAnalyticsQuery(params));
   if (params.employeeId) searchParams.append('employeeId', params.employeeId);
@@ -1196,8 +1215,7 @@ function invalidateCatalog(queryClient: ReturnType<typeof useQueryClient>) {
 }
 
 export function useCategories(options?: { activeOnly?: boolean; enabled?: boolean }) {
-  const qs =
-    options?.activeOnly === false ? '?activeOnly=false' : '';
+  const qs = options?.activeOnly === false ? '?activeOnly=false' : '';
   return useApiQuery<Category[]>(
     ['catalog', 'categories', String(options?.activeOnly ?? true)],
     `/catalog/categories${qs}`,
@@ -1225,7 +1243,8 @@ export function useUpdateCategory() {
 export function useDeactivateCategory() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (id: string) => apiClient.post<Category>(`/catalog/categories/${id}/deactivate`, {}),
+    mutationFn: (id: string) =>
+      apiClient.post<Category>(`/catalog/categories/${id}/deactivate`, {}),
     onSuccess: () => invalidateCatalog(queryClient),
   });
 }
@@ -1253,7 +1272,8 @@ export function useProducts(
 ) {
   const searchParams = new URLSearchParams();
   if (params?.categoryId) searchParams.append('categoryId', params.categoryId);
-  if (params?.activeOnly !== undefined) searchParams.append('activeOnly', String(params.activeOnly));
+  if (params?.activeOnly !== undefined)
+    searchParams.append('activeOnly', String(params.activeOnly));
   if (params?.page) searchParams.append('page', String(params.page));
   if (params?.limit) searchParams.append('limit', String(params.limit));
 

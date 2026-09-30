@@ -10,7 +10,7 @@
  *
  * The auto-continue timer is asserted with Playwright's clock API — never a sleep.
  */
-import { test, expect, jsonBody } from '../fixtures/backend';
+import { CASH_SESSION_ID, test, expect, jsonBody } from '../fixtures/backend';
 import { EMPLOYEE_ID, LOCATION_ID, PRODUCT_ESPRESSO, TENANT_ID } from '../fixtures/seed';
 import { addProduct, loginAsCashier, pos, tapDigits } from '../support/pos';
 
@@ -36,23 +36,35 @@ async function openPayment(page: import('@playwright/test').Page): Promise<void>
   await expect(pos.cart(page)).toContainText(/Ukupno\s*120,00 din\./);
 
   const complianceLookup = page.waitForResponse((r) => r.url().includes('/fiscal/profiles'));
+  // The screen is built from the gateway's ledger and the location's open shift (ruling R1);
+  // tapping before either lands would test a half-loaded screen.
+  const ledgerLoad = page.waitForResponse(
+    (r) => r.request().method() === 'GET' && /\/orders\/[^/]+\/payments$/.test(r.url())
+  );
+  const shiftLookup = page.waitForResponse((r) => r.url().includes('/payments/cash-sessions'));
   await pos.goToPayment(page).click();
   await expect(pos.paymentHeading(page)).toBeVisible();
-  await complianceLookup;
+  await Promise.all([complianceLookup, ledgerLoad, shiftLookup]);
 }
 
 test.describe('Cash checkout', () => {
-  test('keeps the pay button disabled until enough cash is tendered', async ({ page }) => {
+  test('keeps the cash button disabled until cash is tendered; a short tender is a partial payment', async ({
+    page,
+  }) => {
     await openPayment(page);
 
     await expect(pos.payCash(page)).toBeDisabled();
 
-    // 100,00 din. — short of the 120,00 din. due.
+    // 100,00 din. — short of the 120,00 din. due: allowed now, it books a partial payment.
     await tapDigits(page, '10000');
     await expect(page.getByText('Primljeno (gotovina)')).toBeVisible();
-    await expect(pos.payCash(page)).toBeDisabled();
+    await expect(
+      page.getByText(/^Delimična uplata 100,00 din\. — ostaje 20,00 din\.$/)
+    ).toBeVisible();
+    await expect(pos.payCash(page)).toBeEnabled();
 
-    await tapDigits(page, '0'); // -> 1.000,00 din.
+    await tapDigits(page, '0'); // -> 1.000,00 din.: change, not a partial payment
+    await expect(page.getByText(/^Delimična uplata/)).toHaveCount(0);
     await expect(pos.payCash(page)).toBeEnabled();
   });
 
@@ -72,7 +84,7 @@ test.describe('Cash checkout', () => {
 
     // --- request contracts ---------------------------------------------------
     // The gateway's payment route derives nothing from a token; it takes the order from the
-    // URL and rejects anything that is not cash. `id` is the durable payment identity.
+    // URL. `id` is the durable payment identity. Cash carries the open shift (ruling R1).
     const orderId = jsonBody(backend.matching('POST', '/orders')[0]).id;
     const [payment] = backend.matching('POST', `/orders/${orderId}/payments`);
     expect(payment.body).toMatchObject({
@@ -80,6 +92,7 @@ test.describe('Cash checkout', () => {
       amountMinor: PRODUCT_ESPRESSO.basePriceMinor,
       currency: 'RSD',
       employeeId: EMPLOYEE_ID,
+      cashSessionId: CASH_SESSION_ID,
     });
     expect(payment.body).not.toHaveProperty('tenantId');
 
@@ -276,5 +289,103 @@ test.describe('Fiscal compliance mode: required (fail closed)', () => {
     await expect(pos.cart(page)).toContainText('Korpa je prazna.');
     // The sale stays captured-but-unfiscalized; nothing was re-posted on the way out.
     expect(backend.countOf('POST', '/fiscal/invoices')).toBe(1);
+  });
+});
+
+test.describe('Several payments on one bill', () => {
+  const payCard = (page: import('@playwright/test').Page) =>
+    page.getByRole('button', { name: 'Plaćeno na terminalu', exact: true });
+
+  test('part cash, rest card: one fiscal invoice carrying both tenders', async ({
+    page,
+    backend,
+  }) => {
+    await openPayment(page);
+
+    // 50,00 din. cash towards the 120,00 din. bill.
+    await tapDigits(page, '5000');
+    await pos.payCash(page).click();
+    await expect(page.getByRole('list', { name: 'Uplate' })).toContainText('Gotovina 50,00 din.');
+    await expect(pos.fiscalBanner(page)).toHaveCount(0); // not closed yet
+
+    await page.getByRole('button', { name: 'Kartica', exact: true }).click();
+    await page.getByLabel('Poslednje 4 cifre (opciono)').fill('4242');
+    await payCard(page).click();
+
+    await expect(pos.fiscalBanner(page)).toContainText('Fiskalni račun izdat.');
+    const orderId = jsonBody(backend.matching('POST', '/orders')[0]).id;
+    const payments = backend.matching('POST', `/orders/${orderId}/payments`).map(jsonBody);
+    expect(payments).toMatchObject([
+      { methodType: 'cash', amountMinor: 5000, cashSessionId: CASH_SESSION_ID },
+      { methodType: 'card', amountMinor: 7000, reference: 'kartica;last4=4242' },
+    ]);
+    expect(payments[1]).not.toHaveProperty('cashSessionId');
+
+    const [invoice] = backend.matching('POST', '/fiscal/invoices');
+    expect(invoice.body).toMatchObject({
+      totalAmountMinor: PRODUCT_ESPRESSO.basePriceMinor,
+      payments: [
+        { paymentType: 'Cash', amountMinor: 5000 },
+        { paymentType: 'Card', amountMinor: 7000 },
+      ],
+    });
+  });
+
+  test('split in 3 with one share voided, then paid out', async ({ page, backend }) => {
+    await openPayment(page);
+    await page.getByRole('button', { name: 'Kartica', exact: true }).click();
+    await page.getByRole('button', { name: 'Podeli na 3', exact: true }).click();
+
+    await payCard(page).click(); // 40,00
+    await expect(page.getByText('Deo 2 od 3')).toBeVisible();
+
+    // Void the first share with the inline two-step confirm.
+    await page.getByRole('button', { name: 'Storniraj', exact: true }).click();
+    await page.getByRole('button', { name: 'Potvrdi storno', exact: true }).click();
+    await expect(page.getByText('Deo 1 od 3')).toBeVisible();
+
+    for (let i = 0; i < 3; i++) await payCard(page).click();
+    await expect(pos.fiscalBanner(page)).toContainText('Fiskalni račun izdat.');
+
+    const orderId = jsonBody(backend.matching('POST', '/orders')[0]).id;
+    expect(backend.countOf('POST', `/orders/${orderId}/payments`)).toBe(4);
+    const [invoice] = backend.matching('POST', '/fiscal/invoices');
+    // The voided share is not a tender: 3 x 40,00 on card.
+    expect(invoice.body).toMatchObject({
+      payments: [{ paymentType: 'Card', amountMinor: PRODUCT_ESPRESSO.basePriceMinor }],
+    });
+  });
+
+  test('an overpayment refused by the gateway shows what is left and keeps the screen', async ({
+    page,
+  }) => {
+    await openPayment(page);
+    await page.getByRole('button', { name: 'Kartica', exact: true }).click();
+    await page.getByRole('button', { name: 'Drugi iznos', exact: true }).click();
+    await tapDigits(page, '13000');
+    // Refused client-side first — the button never lets it go out.
+    await expect(
+      page.getByText('Iznos je veći od preostalog duga (preostalo: 120,00 din.)')
+    ).toBeVisible();
+    await expect(payCard(page)).toBeDisabled();
+  });
+
+  test('no open shift blocks cash with the R1 message, card still closes the bill', async ({
+    page,
+    backend,
+  }) => {
+    backend.scenario.cashSession = 'none';
+    await openPayment(page);
+
+    await expect(page.getByText('Nema otvorene smene — otvorite kasu')).toBeVisible();
+    await page.getByRole('button', { name: 'Gotovina', exact: true }).click();
+    await tapDigits(page, TOTAL_MINOR_DIGITS);
+    await expect(pos.payCash(page)).toBeDisabled();
+
+    // The shift gets opened; the re-check unblocks cash without leaving the screen.
+    backend.scenario.cashSession = 'open';
+    await page.getByRole('button', { name: 'Proveri ponovo', exact: true }).click();
+    await expect(page.getByText('Nema otvorene smene — otvorite kasu')).toHaveCount(0);
+    await expect(pos.payCash(page)).toBeEnabled();
   });
 });

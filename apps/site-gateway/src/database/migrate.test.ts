@@ -36,7 +36,7 @@ describe('runMigrations v12 — local_order_items modifiers/note', () => {
     expect(row.product_name).toBe('Espresso');
     expect(row.modifiers_json).toBe('[]');
     expect(row.note).toBeNull();
-    expect((db.prepare('SELECT version FROM schema_version').get() as any).version).toBe(12);
+    expect((db.prepare('SELECT version FROM schema_version').get() as any).version).toBe(13);
     expect((db.prepare('SELECT COUNT(*) AS c FROM schema_version').get() as any).c).toBe(1);
     db.close();
   });
@@ -60,11 +60,49 @@ describe('runMigrations v12 — local_order_items modifiers/note', () => {
 
     runMigrations(db);
 
-    // Already at 12 (read as MAX(version) = 12), so no re-migration work should have happened --
-    // but the row count must still collapse to exactly one, proving the fix self-heals a
-    // database that already carries the pre-fix double-row state.
-    expect((db.prepare('SELECT version FROM schema_version').get() as any).version).toBe(12);
+    // Read as MAX(version) = 12 (not 11), so only the v13 step runs -- and the row count must
+    // collapse to exactly one, proving the fix self-heals the pre-fix double-row state.
+    expect((db.prepare('SELECT version FROM schema_version').get() as any).version).toBe(13);
     expect((db.prepare('SELECT COUNT(*) AS c FROM schema_version').get() as any).c).toBe(1);
+    db.close();
+  });
+});
+
+describe('runMigrations v13 — payment status/void and order closed_at', () => {
+  it('v12 database gains payment status/void columns and local_orders.closed_at at v13', () => {
+    const db = new Database(':memory:');
+    db.exec(`CREATE TABLE schema_version (version INTEGER PRIMARY KEY);
+             INSERT INTO schema_version (version) VALUES (12);
+             CREATE TABLE local_orders (
+               id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, location_id TEXT NOT NULL,
+               table_id TEXT, area_id TEXT, employee_id TEXT, type TEXT NOT NULL DEFAULT 'dine_in',
+               guest_count INTEGER NOT NULL DEFAULT 1, currency TEXT NOT NULL DEFAULT 'RSD',
+               note TEXT, business_date TEXT NOT NULL, local_sequence INTEGER NOT NULL,
+               created_at TEXT NOT NULL DEFAULT (datetime('now')),
+               updated_at TEXT NOT NULL DEFAULT (datetime('now')));
+             CREATE TABLE local_payments (
+               id TEXT PRIMARY KEY, local_order_id TEXT NOT NULL, tenant_id TEXT NOT NULL,
+               location_id TEXT NOT NULL, method_type TEXT NOT NULL DEFAULT 'cash',
+               amount_minor INTEGER NOT NULL, tip_minor INTEGER NOT NULL DEFAULT 0,
+               currency TEXT NOT NULL DEFAULT 'RSD', reference TEXT, employee_id TEXT,
+               cash_session_id TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now')));
+             INSERT INTO local_orders (id, tenant_id, location_id, business_date, local_sequence)
+             VALUES ('order-1', 't', 'l', '2026-09-29', 1);
+             INSERT INTO local_payments (id, local_order_id, tenant_id, location_id, amount_minor)
+             VALUES ('pay-1', 'order-1', 't', 'l', 500);`);
+
+    runMigrations(db);
+
+    expect(columns(db, 'local_payments')).toEqual(
+      expect.arrayContaining(['status', 'voided_at', 'void_reason'])
+    );
+    expect(columns(db, 'local_orders')).toEqual(expect.arrayContaining(['closed_at']));
+    const pay = db.prepare('SELECT * FROM local_payments WHERE id = ?').get('pay-1') as any;
+    expect(pay.status).toBe('captured');
+    expect(pay.voided_at).toBeNull();
+    const order = db.prepare('SELECT * FROM local_orders WHERE id = ?').get('order-1') as any;
+    expect(order.closed_at).toBeNull();
+    expect((db.prepare('SELECT version FROM schema_version').get() as any).version).toBe(13);
     db.close();
   });
 });

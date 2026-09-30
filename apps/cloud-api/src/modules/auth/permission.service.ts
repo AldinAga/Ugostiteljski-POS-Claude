@@ -98,6 +98,14 @@ export class PermissionService {
       },
       { key: 'venue.view', module: 'tenancy', description: 'Read locations, areas and tables' },
       { key: 'audit.view', module: 'tenancy', description: 'Read and export the audit log' },
+      // Migration 0035. Deliberately NOT implied by payments.create for custom
+      // roles (implied-permissions.ts only ever implies read keys): voiding
+      // reverses counted money, so an owner grants it explicitly.
+      {
+        key: 'payments.void',
+        module: 'payments',
+        description: 'Void a payment before the order closes',
+      },
     ];
 
     for (const p of defaults) {

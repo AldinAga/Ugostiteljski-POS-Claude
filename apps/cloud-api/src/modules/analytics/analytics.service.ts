@@ -188,6 +188,12 @@ export interface MarginByItemResponse {
   };
 }
 
+export interface PaymentsByMethodRow {
+  methodType: string;
+  paymentCount: number;
+  amountMinor: number;
+}
+
 export interface SalesByEmployeeRow {
   employeeId: string | null;
   employeeName: string | null;
@@ -311,6 +317,39 @@ export class AnalyticsService {
         revenueMinor: Number(row.revenueMinor ?? 0),
       }))
       .sort((a: SalesByItemRow, b: SalesByItemRow) => b.revenueMinor - a.revenueMinor);
+  }
+
+  /**
+   * Naplata po načinu plaćanja (gotovina / kartica / ...). Isti skup plaćanja
+   * kao `dailySales.grossRevenueMinor` — samo `captured`, iste predikate nad
+   * narudžbom (bez isključivanja poništenih narudžbi, kao i tamo) — pa zbir
+   * redova odgovara prometu tog perioda. Stornirana deonica podeljenog računa
+   * ima status 'voided' i zato ne ulazi ni u zbir ni u broj plaćanja.
+   */
+  async paymentsByMethod(filters: AnalyticsRangeFilters): Promise<PaymentsByMethodRow[]> {
+    const predicates = [
+      eq(schema.payments.status, 'captured' as any),
+      ...this.orderPredicates(filters, false),
+    ];
+
+    const rows = await this.db
+      .select({
+        methodType: schema.payments.methodType,
+        paymentCount: sql<number>`count(*)`,
+        amountMinor: sql<number>`coalesce(sum(${schema.payments.amountMinor}), 0)`,
+      })
+      .from(schema.payments)
+      .innerJoin(schema.orders, eq(schema.payments.orderId, schema.orders.id))
+      .where(and(...predicates))
+      .groupBy(schema.payments.methodType);
+
+    return rows
+      .map((row: any) => ({
+        methodType: String(row.methodType),
+        paymentCount: Number(row.paymentCount ?? 0),
+        amountMinor: Number(row.amountMinor ?? 0),
+      }))
+      .sort((a: PaymentsByMethodRow, b: PaymentsByMethodRow) => b.amountMinor - a.amountMinor);
   }
 
   /**
@@ -524,10 +563,8 @@ export class AnalyticsService {
       avgElapsedSeconds: row.avg_elapsed_seconds === null ? null : Number(row.avg_elapsed_seconds),
       medianElapsedSeconds:
         row.median_elapsed_seconds === null ? null : Number(row.median_elapsed_seconds),
-      p90ElapsedSeconds:
-        row.p90_elapsed_seconds === null ? null : Number(row.p90_elapsed_seconds),
-      p95ElapsedSeconds:
-        row.p95_elapsed_seconds === null ? null : Number(row.p95_elapsed_seconds),
+      p90ElapsedSeconds: row.p90_elapsed_seconds === null ? null : Number(row.p90_elapsed_seconds),
+      p95ElapsedSeconds: row.p95_elapsed_seconds === null ? null : Number(row.p95_elapsed_seconds),
     }));
   }
 

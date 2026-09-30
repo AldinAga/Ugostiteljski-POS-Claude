@@ -9,9 +9,21 @@ import {
 } from '@nestjs/common';
 import { Inject } from '@nestjs/common';
 import * as schema from '../../database/schema';
-import { and, count, desc, eq, isNull, sql } from 'drizzle-orm';
+import { and, count, desc, eq, gte, isNull, lte, sql } from 'drizzle-orm';
+import { closeOrderIfFullyPaid, orderIsOpen } from '../orders/close-order';
 import { NotificationsService } from '../notifications/notifications.service';
 import { InventoryService } from '../inventory/inventory.service';
+
+/**
+ * A synced void names a payment that belongs to a different order than the
+ * event's. Retrying cannot fix that, so the sync layer records and drops it
+ * rather than letting the outbox retry it forever.
+ */
+export class PaymentOrderMismatchError extends ConflictException {
+  constructor() {
+    super('Plaćanje ne pripada ovoj narudžbi');
+  }
+}
 
 const DEFAULT_PAGE_SIZE = 50;
 const MAX_PAGE_SIZE = 200;
@@ -109,6 +121,13 @@ export class PaymentService {
     employeeId?: string;
     cashSessionId?: string;
     allocations?: Array<{ orderItemId?: string; amountMinor: number }>;
+    /**
+     * Default true: the payment may not exceed what is still owed and the order
+     * must be open (split bill — two terminals paying the same remainder must
+     * not both succeed). The offline sync path passes false: that money was
+     * already taken at the till, so recording it beats losing it.
+     */
+    enforceRemaining?: boolean;
   }) {
     if (data.id) {
       const [existing] = await this.db
@@ -208,13 +227,17 @@ export class PaymentService {
         );
       }
 
-      await this.applyPaidToOrder(
-        data.orderId,
-        data.amountMinor,
-        data.tipMinor ?? 0,
-        data.tenantId,
-        tx
-      );
+      // The claim runs last on purpose: when it throws, the payment row,
+      // allocations and cash movement above roll back with it, so a refused
+      // overpayment leaves no trace.
+      await this.claimOrderPayment(tx, {
+        orderId: data.orderId,
+        tenantId: data.tenantId,
+        paymentId: payment.id,
+        amountMinor: data.amountMinor,
+        tipMinor: data.tipMinor ?? 0,
+        enforceRemaining: data.enforceRemaining ?? true,
+      });
 
       return payment.id;
     });
@@ -679,6 +702,73 @@ export class PaymentService {
       .offset((p - 1) * size);
   }
 
+  /**
+   * Presek smene: gotovina i kartica odvojeno. Očekivana gotovina je ista
+   * cifra koju koristi zatvaranje (`expectedCash`) — kartica nikad ne ulazi u
+   * fioku, pa je ovde samo informativna.
+   *
+   * `cashSalesMinor` sabira `sale` kretanja, ALI bez onih čija je uplata
+   * stornirana: storno piše `refund` kretanje, pa očekivana gotovina ostaje
+   * tačna, dok bi zbir sirovih `sale` kretanja stornirani iznos i dalje
+   * prikazivao kao prodaju.
+   *
+   * Kartica nema kretanja kase ni `cash_session_id`, pa se vezuje za smenu po
+   * lokaciji i vremenu: naplaćene kartične uplate te lokacije između otvaranja
+   * i zatvaranja (ili sada, dok je smena otvorena).
+   */
+  async getCashSessionSummary(
+    id: string,
+    tenantId: string
+  ): Promise<{
+    expectedCashMinor: number;
+    cashSalesMinor: number;
+    cardSalesMinor: number;
+    cardPaymentCount: number;
+  }> {
+    const session = await this.ensureCashSession(id, this.db, tenantId);
+    const expectedCashMinor = await this.expectedCash(id, session.openingFloatMinor);
+
+    const [cash] = await this.db
+      .select({
+        total: sql<number>`coalesce(sum(${schema.cashMovements.amountMinor}), 0)`,
+      })
+      .from(schema.cashMovements)
+      .leftJoin(schema.payments, eq(schema.cashMovements.paymentId, schema.payments.id))
+      .where(
+        and(
+          eq(schema.cashMovements.cashSessionId, id),
+          eq(schema.cashMovements.type, 'sale' as any),
+          sql`(${schema.payments.id} IS NULL OR ${schema.payments.status} <> 'voided')`
+        )
+      );
+
+    const [card] = await this.db
+      .select({
+        total: sql<number>`coalesce(sum(${schema.payments.amountMinor}), 0)`,
+        n: count(),
+      })
+      .from(schema.payments)
+      .where(
+        and(
+          eq(schema.payments.tenantId, tenantId),
+          eq(schema.payments.locationId, session.locationId),
+          eq(schema.payments.methodType, 'card' as any),
+          eq(schema.payments.status, 'captured' as any),
+          // `capturedAt` is stamped by this process's clock (capturePayment's
+          // `now`), so the open-session upper bound comes from the same clock.
+          gte(schema.payments.capturedAt, session.openedAt),
+          lte(schema.payments.capturedAt, session.closedAt ?? new Date())
+        )
+      );
+
+    return {
+      expectedCashMinor,
+      cashSalesMinor: Number(cash?.total ?? 0),
+      cardSalesMinor: Number(card?.total ?? 0),
+      cardPaymentCount: Number(card?.n ?? 0),
+    };
+  }
+
   async countCashMovements(cashSessionId: string, tenantId: string) {
     await this.ensureCashSession(cashSessionId, this.db, tenantId);
     const [row] = await this.db
@@ -725,20 +815,49 @@ export class PaymentService {
       throw new BadRequestException('Procentualni popust mora biti između 0 i 10000 bps');
     }
 
-    let appliedMinor = data.amountMinor ?? 0;
-    if (data.orderId) {
-      const order = await this.ensureOrder(data.orderId, data.tenantId);
-      const basisMinor = order.subtotalMinor;
-      if (data.percentBps !== undefined) {
-        appliedMinor = Math.round((basisMinor * data.percentBps) / 10_000);
-      }
-      appliedMinor = Math.min(appliedMinor, Math.max(0, order.totalMinor - order.paidMinor));
-    }
+    if (data.orderId) await this.ensureOrder(data.orderId, data.tenantId);
 
     // Discount insert + order total update must be atomic: a crash/failure
     // between the two would otherwise leave a `discounts` row recorded with
     // no corresponding effect on the order's totals (or vice versa).
     return this.db.transaction(async (tx: any) => {
+      let appliedMinor = data.amountMinor ?? 0;
+      if (data.orderId) {
+        // Claim the open order before reading its balance (same pattern as
+        // addItem). A read outside the lock let a discount racing the last
+        // split share compute its cap from a stale balance and land on the
+        // order that share had just closed — paid > total on a closed bill.
+        const [order] = await tx
+          .update(schema.orders)
+          .set({ updatedAt: new Date() })
+          .where(
+            and(
+              eq(schema.orders.id, data.orderId),
+              eq(schema.orders.tenantId, data.tenantId),
+              orderIsOpen()
+            )
+          )
+          .returning();
+        if (!order) {
+          const [current] = await tx
+            .select({ status: schema.orders.status })
+            .from(schema.orders)
+            .where(
+              and(eq(schema.orders.id, data.orderId), eq(schema.orders.tenantId, data.tenantId))
+            )
+            .limit(1);
+          throw new ConflictException(
+            current?.status === 'closed'
+              ? 'Račun je plaćen — popust nije moguć'
+              : `Narudžba je ${current?.status ?? 'nepoznata'} — popust nije moguć`
+          );
+        }
+        if (data.percentBps !== undefined) {
+          appliedMinor = Math.round((order.subtotalMinor * data.percentBps) / 10_000);
+        }
+        appliedMinor = Math.min(appliedMinor, Math.max(0, order.totalMinor - order.paidMinor));
+      }
+
       const [discount] = await tx
         .insert(schema.discounts)
         .values({
@@ -765,7 +884,19 @@ export class PaymentService {
             totalMinor: sql`GREATEST(${schema.orders.totalMinor} - ${appliedMinor}, 0)`,
             updatedAt: new Date(),
           })
-          .where(eq(schema.orders.id, data.orderId));
+          .where(
+            and(eq(schema.orders.id, data.orderId), eq(schema.orders.tenantId, data.tenantId))
+          );
+        // A discount capped at the remaining balance ("comp the rest") makes
+        // paid == total. No payment can close that order any more (each needs
+        // amount > 0 and paid + amount <= total), so the discount closes it.
+        // requirePayment false: a fully comped bill is a settled bill too.
+        await closeOrderIfFullyPaid(tx, {
+          orderId: data.orderId,
+          tenantId: data.tenantId,
+          inventory: this.inventory,
+          requirePayment: false,
+        });
       }
 
       return discount;
@@ -815,46 +946,192 @@ export class PaymentService {
     return session;
   }
 
-  private async applyPaidToOrder(
-    orderId: string,
-    amountMinor: number,
-    tipMinor: number,
-    tenantId: string,
-    db: any = this.db
+  /**
+   * Claims `amountMinor` against the order with ONE conditional UPDATE — the
+   * UPDATE is the guard (see "Claim, don't check-then-write"). The old
+   * read-then-increment let two terminals paying the same remainder both
+   * succeed and could close the order twice (double stock deduction).
+   *
+   * With `enforceRemaining` the row must be open and have room for the amount;
+   * zero rows means someone else paid first (or the order is closed/foreign).
+   * Without it (offline sync), the payment is recorded even on a closed order.
+   *
+   * Closing is a second claim (closeOrderIfFullyPaid), so exactly one caller
+   * frees the table and consumes stock, however many payments land at once.
+   * A cancelled or voided order is never paid (enforced) nor re-closed (sync).
+   */
+  private async claimOrderPayment(
+    tx: any,
+    args: {
+      orderId: string;
+      tenantId: string;
+      paymentId: string;
+      amountMinor: number;
+      tipMinor: number;
+      enforceRemaining: boolean;
+    }
   ) {
-    const order = await this.ensureOrder(orderId, tenantId, db);
-    // Atomic increment (mirrors applyDiscount's sql`col + literal` pattern):
-    // a plain "read order.paidMinor, then write order.paidMinor + amountMinor"
-    // is a classic read-modify-write race under concurrent payments on the
-    // same order — two captures racing each other could both read the same
-    // starting value and one increment would be lost. Doing the addition in
-    // the SQL expression itself makes the UPDATE atomic regardless of races.
-    const projectedPaidMinor = order.paidMinor + amountMinor;
-    const set: Record<string, unknown> = {
-      paidMinor: sql`${schema.orders.paidMinor} + ${amountMinor}`,
-      tipMinor: sql`${schema.orders.tipMinor} + ${tipMinor}`,
-      updatedAt: new Date(),
-    };
-    if (projectedPaidMinor >= order.totalMinor && order.status !== 'closed') {
-      set.status = 'closed';
-      set.closedAt = new Date();
-      if (order.tableId) {
-        await db
-          .update(schema.tables)
-          .set({ status: 'available', updatedAt: new Date() })
-          .where(eq(schema.tables.id, order.tableId));
-      }
-      // Phase 4 §25 direct POS deduction — inside the SAME transaction as the
-      // order close, so a rolled-back payment never leaves a stock deduction
-      // behind. See InventoryService.consumeForOrder's doc comment for why a
-      // missing recipe link / warehouse is a silent no-op, not a thrown error.
-      await this.inventory?.consumeForOrder(db, {
+    const { orderId, tenantId, paymentId, amountMinor, tipMinor, enforceRemaining } = args;
+    const predicates = [eq(schema.orders.id, orderId), eq(schema.orders.tenantId, tenantId)];
+    if (enforceRemaining) {
+      predicates.push(orderIsOpen());
+      predicates.push(
+        sql`${schema.orders.paidMinor} + ${amountMinor} <= ${schema.orders.totalMinor}`
+      );
+    }
+    const [row] = await tx
+      .update(schema.orders)
+      .set({
+        paidMinor: sql`${schema.orders.paidMinor} + ${amountMinor}`,
+        tipMinor: sql`${schema.orders.tipMinor} + ${tipMinor}`,
+        updatedAt: new Date(),
+      })
+      .where(and(...predicates))
+      .returning();
+    if (!row) {
+      throw new ConflictException('Iznos premašuje preostali dug ili je narudžba zatvorena');
+    }
+    if (row.paidMinor > row.totalMinor) {
+      // Only the sync path can get here (the enforced claim refuses it). The
+      // money was really taken, so it is kept — but a log line is not a record:
+      // the audit row is what reconciliation finds.
+      this.logger.warn(
+        `Order ${orderId} overpaid via sync: paid ${row.paidMinor} > total ${row.totalMinor}`
+      );
+      await tx.insert(schema.auditLogs).values({
         tenantId,
-        orderId,
-        locationId: order.locationId,
+        actorType: 'system',
+        action: 'order.overpaid',
+        resourceType: 'order',
+        resourceId: orderId,
+        locationId: row.locationId,
+        after: { paidMinor: row.paidMinor, totalMinor: row.totalMinor },
+        metadata: { paymentId, amountMinor, overpaidMinor: row.paidMinor - row.totalMinor },
       });
     }
-    await db.update(schema.orders).set(set).where(eq(schema.orders.id, orderId));
+    if (row.paidMinor < row.totalMinor) return row;
+
+    return (
+      (await closeOrderIfFullyPaid(tx, { orderId, tenantId, inventory: this.inventory })) ?? row
+    );
+  }
+
+  /**
+   * Voids a captured payment on an order that is still open (split bill: undo
+   * one share). One transaction: claim the payment, give the amount back to
+   * the order, reverse the drawer, audit. From HTTP a closed order is refused —
+   * its stock was consumed and its bill finalized, so it needs a real refund.
+   *
+   * `sync` is set only by the Site Gateway's `order.payment_voided.offline`.
+   * The gateway voids only while ITS order is open, so it is authoritative —
+   * but the outbox backs each message off independently, so after an outage
+   * the later captures can land first and close the cloud order before the
+   * void arrives. Refusing it then would leave a voided payment booked as
+   * revenue forever. So on the sync path a closed order is allowed: paid/tip
+   * are reversed, the drawer refund is written, the order STAYS closed (the
+   * guest did settle the bill), and the audit row records that it happened.
+   * `sync.expectedOrderId` pins the payment to the event's order.
+   */
+  async voidPayment(
+    id: string,
+    tenantId: string,
+    input: {
+      employeeId?: string;
+      reason?: string;
+      // deviceId: the AUTHENTICATED device (SyncDeviceAuthGuard), the audit actor.
+      sync?: { deviceId: string; expectedOrderId: string };
+    }
+  ) {
+    await this.db.transaction(async (tx: any) => {
+      const [payment] = await tx
+        .select()
+        .from(schema.payments)
+        .where(and(eq(schema.payments.id, id), eq(schema.payments.tenantId, tenantId)))
+        .limit(1);
+      if (!payment) throw new NotFoundException('Plaćanje nije pronađeno');
+      if (input.sync && payment.orderId !== input.sync.expectedOrderId) {
+        throw new PaymentOrderMismatchError();
+      }
+      if (payment.status === 'voided') return;
+
+      const now = new Date();
+      const [claimed] = await tx
+        .update(schema.payments)
+        .set({ status: 'voided', voidedAt: now, updatedAt: now })
+        .where(
+          and(
+            eq(schema.payments.id, id),
+            eq(schema.payments.tenantId, tenantId),
+            eq(schema.payments.status, 'captured')
+          )
+        )
+        .returning();
+      if (!claimed) {
+        // A concurrent void won between our read and this claim (a double tap
+        // on "Storniraj"). That caller did the work; for this one the payment
+        // is voided either way, so it is the same idempotent answer.
+        const [current] = await tx
+          .select()
+          .from(schema.payments)
+          .where(and(eq(schema.payments.id, id), eq(schema.payments.tenantId, tenantId)))
+          .limit(1);
+        if (current?.status === 'voided') return;
+        throw new ConflictException('Plaćanje nije moguće stornirati');
+      }
+
+      const orderPredicates = [
+        eq(schema.orders.id, payment.orderId),
+        eq(schema.orders.tenantId, tenantId),
+      ];
+      if (!input.sync) orderPredicates.push(orderIsOpen());
+      const [order] = await tx
+        .update(schema.orders)
+        .set({
+          paidMinor: sql`${schema.orders.paidMinor} - ${payment.amountMinor}`,
+          tipMinor: sql`${schema.orders.tipMinor} - ${payment.tipMinor}`,
+          updatedAt: now,
+        })
+        .where(and(...orderPredicates))
+        .returning();
+      if (!order) {
+        throw new ConflictException('Narudžba je zatvorena — storno uplate nije moguć');
+      }
+      const orderClosedAtVoid = order.status === 'closed';
+
+      if (payment.methodType === 'cash' && payment.cashSessionId) {
+        await this.createCashMovement(
+          {
+            cashSessionId: payment.cashSessionId,
+            tenantId,
+            type: 'refund',
+            amountMinor: payment.amountMinor,
+            paymentId: id,
+            employeeId: input.employeeId,
+            note: 'Storno uplate',
+          },
+          tx
+        );
+      }
+
+      await tx.insert(schema.auditLogs).values({
+        tenantId,
+        // The sync path is the gateway acting on a void a waiter did offline:
+        // the device is the actor, the employee (if sent) is metadata.
+        actorType: input.sync ? 'device' : 'employee',
+        actorId: input.sync ? input.sync.deviceId : (input.employeeId ?? null),
+        action: 'payment.voided',
+        resourceType: 'payment',
+        resourceId: id,
+        locationId: payment.locationId,
+        before: { status: 'captured', amountMinor: payment.amountMinor },
+        after: { status: 'voided' },
+        metadata: {
+          reason: input.reason ?? null,
+          ...(input.sync ? { employeeId: input.employeeId ?? null, orderClosedAtVoid } : {}),
+        },
+      });
+    });
+    return this.findPayment(id, tenantId);
   }
 
   // Tipovi kretanja koji ODUZIMAJU gotovinu iz fioke (money leaves the drawer).
@@ -875,9 +1152,13 @@ export class PaymentService {
 
     // Početni float je već uključen kroz `openingFloatMinor`, pa se `open_float`
     // kretanje ne sabira ponovo. Pay-out i refund se oduzimaju.
+    // `close_count` is the drawer COUNT written by closeCashSession, not money
+    // moving in or out: adding it made a closed session's summary report
+    // expected + counted (e.g. 39.850 instead of 20.000) while the variance
+    // report, which stored the pre-close value, said 20.000.
     let expected = openingFloatMinor;
     for (const movement of rows) {
-      if (movement.type === 'open_float') continue;
+      if (movement.type === 'open_float' || movement.type === 'close_count') continue;
       const signed = PaymentService.CASH_OUT_TYPES.has(movement.type)
         ? -movement.amountMinor
         : movement.amountMinor;

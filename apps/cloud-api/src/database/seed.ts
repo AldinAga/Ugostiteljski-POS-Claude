@@ -169,6 +169,11 @@ const PERMISSION_DEFAULTS: Array<{ key: string; module: string; description: str
   },
   { key: 'payments.create', module: 'payments', description: 'Capture a payment' },
   { key: 'payments.view', module: 'payments', description: 'View a single payment by id' },
+  {
+    key: 'payments.void',
+    module: 'payments',
+    description: 'Void a payment before the order closes',
+  },
   { key: 'cash_shifts.open', module: 'payments', description: 'Open a cash session' },
   { key: 'cash_shifts.close', module: 'payments', description: 'Close a cash session' },
   {

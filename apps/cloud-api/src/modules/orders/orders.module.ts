@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { OrderController } from './order.controller';
 import { OrderService } from './order.service';
 import { KdsModule } from '../kds/kds.module';
+import { InventoryModule } from '../inventory/inventory.module';
 import { RbacService } from '../auth/rbac.service';
 
 /**
@@ -13,7 +14,9 @@ import { RbacService } from '../auth/rbac.service';
  * unconnected emitter that no WS gateway ever listens to).
  */
 @Module({
-  imports: [KdsModule],
+  // InventoryModule (a DAG edge: it imports only NotificationsModule) so an item
+  // void that fully pays the order can consume its stock when it closes it.
+  imports: [KdsModule, InventoryModule],
   controllers: [OrderController],
   // RbacService is provided locally rather than by importing AuthModule: it is stateless and
   // needs only the global DRIZZLE_DB, while AuthModule registers JwtModule at import time and

@@ -17,6 +17,8 @@ export interface LocalOrderRow {
   local_sequence: number;
   created_at: string;
   updated_at: string;
+  /** Set once captured payments reach the item total (v13). Closed orders take no more items or payments. */
+  closed_at: string | null;
 }
 
 export interface CreateLocalOrderInput {
@@ -94,16 +96,63 @@ export interface LocalPaymentRow {
   employee_id: string | null;
   cash_session_id: string | null;
   created_at: string;
+  /** v13: 'voided' rows stay for audit but no longer count toward the paid sum. */
+  status: 'captured' | 'voided';
+  voided_at: string | null;
+  void_reason: string | null;
+}
+
+export interface LocalPaymentSummary {
+  totalMinor: number;
+  paidMinor: number;
+  remainingMinor: number;
+  closed: boolean;
+  /** Captured payments only, oldest first. */
+  payments: LocalPaymentRow[];
+}
+
+export type PaymentGuardCode =
+  | 'OVERPAYMENT'
+  | 'ORDER_CLOSED'
+  | 'PAYMENT_NOT_FOUND'
+  | 'PAYMENT_ID_CONFLICT'
+  | 'ITEM_NOT_FOUND'
+  | 'ITEM_VOID_BELOW_PAID';
+
+/**
+ * Business-rule refusal from recordPayment/voidPayment/addItem/voidItem. The route maps it to
+ * 409 (404 for PAYMENT_NOT_FOUND / ITEM_NOT_FOUND) -- it is a state conflict, not a malformed
+ * request.
+ */
+export class PaymentGuardError extends Error {
+  readonly code: PaymentGuardCode;
+  readonly remainingMinor?: number;
+
+  constructor(code: PaymentGuardCode, message: string, remainingMinor?: number) {
+    super(message);
+    this.name = 'PaymentGuardError';
+    this.code = code;
+    if (remainingMinor !== undefined) this.remainingMinor = remainingMinor;
+  }
+}
+
+export interface VoidLocalPaymentInput {
+  employeeId?: string;
+  reason?: string;
+}
+
+export interface VoidLocalItemInput {
+  employeeId?: string;
+  reason?: string;
 }
 
 export interface RecordLocalPaymentInput {
   /** Client-generated durable id (see class doc). Generated here if the caller omits it. */
   id?: string;
   /**
-   * Offline payment recording is CASH ONLY (see schema.sql's comment on local_payments) --
-   * card/terminal payments genuinely require a live card-terminal/gateway connection, so this
-   * field only ever validates as 'cash' at the route (order-routes.ts rejects anything else
-   * with 400 before this method is ever called). Defaults to 'cash' when omitted.
+   * 'cash' | 'card'. Card is accepted offline because the card terminal talks to its own
+   * acquirer independently of the gateway's WAN link; the gateway only records the outcome.
+   * Defaults to 'cash' when omitted.
    */
   methodType?: string;
   amountMinor: number;
@@ -146,10 +195,10 @@ export interface LocalOrderWithPayment {
  *
  * As of slice 3 (offline payment capture — see the design doc's "Offline payment capture"
  * section), `recordPayment` extends this same class for the same reason `addItem`/
- * `sendToKitchen` did: same aggregate, same idempotent-insert-then-outbox-row shape. Offline
- * payment recording is CASH ONLY -- card/terminal payments genuinely need a live connection to
- * a card terminal / payment gateway and are rejected by the route (see order-routes.ts) rather
- * than pretending to work offline.
+ * `sendToKitchen` did: same aggregate, same idempotent-insert-then-outbox-row shape. As of v13
+ * (card + split bill), card payments are recorded too (the terminal is independent of the WAN),
+ * an order may carry several payments, the captured sum may never exceed the item total, the
+ * order closes when it reaches it, and a payment may be voided only before close.
  *
  * Cash shifts and catalog cache remain cloud-direct (still deferred, see the doc).
  */
@@ -294,6 +343,10 @@ export class LocalOrderService {
       );
       return { order, items: this.getItems(orderId) };
     }
+    // Ruling R2: a paid bill is final -- adding to it would silently reopen a closed total.
+    if (order.closed_at) {
+      throw new PaymentGuardError('ORDER_CLOSED', 'Račun je plaćen');
+    }
 
     const modifiers = input.modifiers ?? [];
     const note = input.note?.trim() ? input.note.trim() : null;
@@ -355,6 +408,101 @@ export class LocalOrderService {
 
     this.logger.info({ orderId, itemId: id }, 'Item added to local order (pending cloud sync)');
     return { order: this.getById(orderId)!, items: this.getItems(orderId) };
+  }
+
+  /**
+   * Removes an item from a still-open bill: the row stays for audit with status 'voided' (every
+   * total below filters it out) and an `order.item_voided.offline` outbox event carries the void
+   * to cloud-api, which applies it through OrderService.voidItem.
+   *
+   * This has to happen HERE, not on the cloud only. The gateway's own item total is the figure
+   * every payment is guarded against and the fiscal receipt is issued for; an item voided on the
+   * cloud alone stayed in that total, so the guest was charged for a line the POS no longer
+   * showed and the receipt's item lines no longer added up to its total (final review C1).
+   *
+   * Refusals, all checked inside the transaction that writes:
+   *  - ORDER_CLOSED: a paid bill is final (same rule as addItem, ruling R2);
+   *  - ITEM_VOID_BELOW_PAID: the void would leave more captured than the bill is worth. That
+   *    money has to be given back first (void a payment), never silently kept as an overpayment.
+   * A void that drops the total to exactly what was already paid closes the order, the same way
+   * cloud-api's closeOrderIfFullyPaid does after an item void.
+   *
+   * Voiding an already-voided item returns current state and writes nothing, so a retried
+   * request emits no second outbox event. Returns null for an unknown order.
+   */
+  voidItem(
+    orderId: string,
+    itemId: string,
+    input: VoidLocalItemInput
+  ): (LocalOrderWithItems & { summary: LocalPaymentSummary }) | null {
+    const order = this.getById(orderId);
+    if (!order) return null;
+
+    const item = this.getItemById(itemId);
+    if (!item || item.local_order_id !== orderId) {
+      throw new PaymentGuardError('ITEM_NOT_FOUND', 'Stavka nije pronađena');
+    }
+
+    const reason = input.reason?.trim() ? input.reason.trim() : null;
+    const outboxPayload = {
+      clientOrderId: orderId,
+      clientItemId: itemId,
+      tenantId: order.tenant_id,
+      locationId: order.location_id,
+      employeeId: input.employeeId ?? null,
+      reason,
+    };
+
+    this.db.transaction(() => {
+      const summary = this.getPaymentSummary(orderId)!;
+      const current = this.getItemById(itemId)!;
+      if (current.status === 'voided') return; // retried request: nothing more to write
+      if (summary.closed) {
+        throw new PaymentGuardError('ORDER_CLOSED', 'Račun je plaćen');
+      }
+      const newTotal = summary.totalMinor - current.line_total_minor;
+      if (summary.paidMinor > newTotal) {
+        throw new PaymentGuardError(
+          'ITEM_VOID_BELOW_PAID',
+          'Stavka je već plaćena — prvo stornirajte uplatu'
+        );
+      }
+
+      // Conditional UPDATE is the claim: only the call that flips the row writes the event.
+      const changed = this.db
+        .prepare(
+          `UPDATE local_order_items SET status = 'voided', updated_at = datetime('now')
+           WHERE id = ? AND local_order_id = ? AND status <> 'voided'`
+        )
+        .run(itemId, orderId).changes;
+      if (changed === 0) return;
+
+      this.db
+        .prepare(
+          `INSERT INTO outbox (id, aggregate_type, aggregate_id, event_type, payload)
+           VALUES (?, 'order', ?, 'order.item_voided.offline', ?)`
+        )
+        .run(randomUUID(), orderId, JSON.stringify(outboxPayload));
+
+      this.db
+        .prepare(`UPDATE local_orders SET updated_at = datetime('now') WHERE id = ?`)
+        .run(orderId);
+
+      if (summary.paidMinor > 0 && summary.paidMinor === newTotal) {
+        this.db
+          .prepare(
+            `UPDATE local_orders SET closed_at = datetime('now') WHERE id = ? AND closed_at IS NULL`
+          )
+          .run(orderId);
+      }
+    })();
+
+    this.logger.info({ orderId, itemId }, 'Item voided locally (pending cloud sync)');
+    return {
+      order: this.getById(orderId)!,
+      items: this.getItems(orderId),
+      summary: this.getPaymentSummary(orderId)!,
+    };
   }
 
   /**
@@ -435,20 +583,33 @@ export class LocalOrderService {
    * no-op here, same as `addItem`.
    *
    * Returns `null` if `orderId` does not refer to a known local order (the route maps this to
-   * a 404).
+   * a 404). Throws PaymentGuardError ORDER_CLOSED / OVERPAYMENT (409 at the route). The
+   * idempotent replay check runs FIRST, so a retried POST of the payment that closed the order
+   * still returns that payment instead of a spurious ORDER_CLOSED.
    */
-  recordPayment(orderId: string, input: RecordLocalPaymentInput): LocalOrderWithPayment | null {
+  recordPayment(
+    orderId: string,
+    input: RecordLocalPaymentInput
+  ): (LocalOrderWithPayment & { summary: LocalPaymentSummary }) | null {
     const order = this.getById(orderId);
     if (!order) return null;
 
     const id = input.id ?? randomUUID();
     const existingPayment = this.getPaymentById(id);
     if (existingPayment) {
+      // A replay is only a replay on the SAME order. An id already used on another order (maybe
+      // another tenant's) must not echo that payment back -- refuse without revealing it.
+      if (existingPayment.local_order_id !== orderId) {
+        throw new PaymentGuardError(
+          'PAYMENT_ID_CONFLICT',
+          'Identifikator plaćanja je već iskorišćen'
+        );
+      }
       this.logger.info(
         { orderId, paymentId: id },
         'Local payment already exists for this id (idempotent record); returning existing state'
       );
-      return { order, payment: existingPayment };
+      return { order, payment: existingPayment, summary: this.getPaymentSummary(orderId)! };
     }
 
     const methodType = input.methodType ?? 'cash';
@@ -470,6 +631,20 @@ export class LocalOrderService {
     };
 
     const runInTransaction = this.db.transaction(() => {
+      // Guards evaluated inside the same transaction as the insert, so the remainder they check
+      // is the one the write lands against.
+      const summary = this.getPaymentSummary(orderId)!;
+      if (summary.closed) {
+        throw new PaymentGuardError('ORDER_CLOSED', 'Račun je plaćen');
+      }
+      if (input.amountMinor > summary.remainingMinor) {
+        throw new PaymentGuardError(
+          'OVERPAYMENT',
+          'Iznos premašuje preostali dug',
+          summary.remainingMinor
+        );
+      }
+
       this.db
         .prepare(
           `INSERT INTO local_payments (
@@ -501,6 +676,14 @@ export class LocalOrderService {
       this.db
         .prepare(`UPDATE local_orders SET updated_at = datetime('now') WHERE id = ?`)
         .run(orderId);
+
+      if (summary.paidMinor + input.amountMinor === summary.totalMinor) {
+        this.db
+          .prepare(
+            `UPDATE local_orders SET closed_at = datetime('now') WHERE id = ? AND closed_at IS NULL`
+          )
+          .run(orderId);
+      }
     });
 
     runInTransaction();
@@ -511,7 +694,108 @@ export class LocalOrderService {
       { orderId, paymentId: id, amountMinor: input.amountMinor },
       'Payment recorded locally (pending cloud sync)'
     );
-    return { order: this.getById(orderId)!, payment };
+    return {
+      order: this.getById(orderId)!,
+      payment,
+      summary: this.getPaymentSummary(orderId)!,
+    };
+  }
+
+  /**
+   * Voids a captured payment on a not-yet-closed order (split-bill correction). Returns null for
+   * an unknown order; throws PAYMENT_NOT_FOUND for a payment not on this order and ORDER_CLOSED
+   * once the bill is closed. Voiding an already-voided payment returns current state and writes
+   * nothing, so a retried request emits no second outbox event.
+   */
+  voidPayment(
+    orderId: string,
+    paymentId: string,
+    input: VoidLocalPaymentInput
+  ): { payment: LocalPaymentRow; summary: LocalPaymentSummary } | null {
+    const order = this.getById(orderId);
+    if (!order) return null;
+
+    const existing = this.getPaymentById(paymentId);
+    if (!existing || existing.local_order_id !== orderId) {
+      throw new PaymentGuardError('PAYMENT_NOT_FOUND', 'Plaćanje nije pronađeno');
+    }
+    if (existing.status === 'voided') {
+      return { payment: existing, summary: this.getPaymentSummary(orderId)! };
+    }
+
+    const reason = input.reason?.trim() ? input.reason.trim() : null;
+    const outboxPayload = {
+      clientOrderId: orderId,
+      clientPaymentId: paymentId,
+      tenantId: order.tenant_id,
+      locationId: order.location_id,
+      employeeId: input.employeeId ?? null,
+      reason,
+    };
+
+    this.db.transaction(() => {
+      // Conditional UPDATE is the claim: only the call that flips captured -> voided on this
+      // order, while the order is still open, writes the outbox row.
+      const changed = this.db
+        .prepare(
+          `UPDATE local_payments SET status = 'voided', voided_at = datetime('now'), void_reason = ?
+           WHERE id = ? AND local_order_id = ? AND status = 'captured'
+             AND EXISTS (SELECT 1 FROM local_orders WHERE id = ? AND closed_at IS NULL)`
+        )
+        .run(reason, paymentId, orderId, orderId).changes;
+      if (changed === 0) {
+        const current = this.getById(orderId)!;
+        if (current.closed_at) {
+          throw new PaymentGuardError('ORDER_CLOSED', 'Račun je plaćen');
+        }
+        return; // already voided by a concurrent call: nothing more to write
+      }
+
+      this.db
+        .prepare(
+          `INSERT INTO outbox (id, aggregate_type, aggregate_id, event_type, payload)
+           VALUES (?, 'order', ?, 'order.payment_voided.offline', ?)`
+        )
+        .run(randomUUID(), orderId, JSON.stringify(outboxPayload));
+
+      this.db
+        .prepare(`UPDATE local_orders SET updated_at = datetime('now') WHERE id = ?`)
+        .run(orderId);
+    })();
+
+    this.logger.info({ orderId, paymentId }, 'Payment voided locally (pending cloud sync)');
+    return { payment: this.getPaymentById(paymentId)!, summary: this.getPaymentSummary(orderId)! };
+  }
+
+  /**
+   * Totals for split-bill UIs, and the figure every payment guard and the close compare against.
+   * Voided items are excluded: a removed line is not part of the bill (see voidItem). Null for
+   * an unknown order.
+   */
+  getPaymentSummary(orderId: string): LocalPaymentSummary | null {
+    const order = this.getById(orderId);
+    if (!order) return null;
+    const { total } = this.db
+      .prepare(
+        `SELECT COALESCE(SUM(line_total_minor), 0) AS total FROM local_order_items
+         WHERE local_order_id = ? AND status <> 'voided'`
+      )
+      .get(orderId) as { total: number };
+    // rowid tiebreak: created_at has one-second resolution, split payments often share it.
+    const payments = this.db
+      .prepare(
+        `SELECT * FROM local_payments WHERE local_order_id = ? AND status = 'captured'
+         ORDER BY created_at ASC, rowid ASC`
+      )
+      .all(orderId) as LocalPaymentRow[];
+    const paidMinor = payments.reduce((sum, p) => sum + p.amount_minor, 0);
+    return {
+      totalMinor: total,
+      paidMinor,
+      remainingMinor: Math.max(0, total - paidMinor),
+      closed: order.closed_at !== null && order.closed_at !== undefined,
+      payments,
+    };
   }
 
   getPayments(orderId: string): LocalPaymentRow[] {

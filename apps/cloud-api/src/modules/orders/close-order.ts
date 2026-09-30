@@ -1,0 +1,80 @@
+import { and, eq, inArray, sql } from 'drizzle-orm';
+import * as schema from '../../database/schema';
+import type { InventoryService } from '../inventory/inventory.service';
+
+/**
+ * Statuses after which an order takes no more money and no more items. Every
+ * claim on an order row (a payment, an add-item, the close itself) is
+ * conditional on the order NOT being in one of these, so a cancelled or
+ * storno'd bill can never be paid, re-closed or grown.
+ */
+export function orderIsOpen() {
+  return sql`${schema.orders.status} NOT IN ('closed', 'voided', 'cancelled')`;
+}
+
+/**
+ * Closes the order if what has been paid now covers the total, as a claim:
+ * `UPDATE ... SET status = 'closed' WHERE open AND paid >= total RETURNING`.
+ * Exactly one caller gets the row back, and only that caller frees the table
+ * and consumes stock — however many payments, discounts or item voids land at
+ * once.
+ *
+ * Called after anything that moves paid or total: a payment, a discount that
+ * comps the rest of the bill, an item void that drops the total to what was
+ * already paid. Without it those last two left an open order that no payment
+ * could ever close (every capture needs amount > 0 and paid + amount <= total).
+ *
+ * `requirePayment` (default true) keeps an order nobody has paid anything on
+ * from closing just because its total fell to 0 (e.g. its last item voided).
+ * A discount that comps the whole bill passes false: that is a settled bill.
+ */
+export async function closeOrderIfFullyPaid(
+  tx: any,
+  args: {
+    orderId: string;
+    tenantId: string;
+    inventory?: Pick<InventoryService, 'consumeForOrder'>;
+    requirePayment?: boolean;
+  }
+): Promise<Record<string, any> | null> {
+  const { orderId, tenantId, inventory, requirePayment = true } = args;
+  const now = new Date();
+  const predicates = [
+    eq(schema.orders.id, orderId),
+    eq(schema.orders.tenantId, tenantId),
+    orderIsOpen(),
+    sql`${schema.orders.paidMinor} >= ${schema.orders.totalMinor}`,
+  ];
+  if (requirePayment) predicates.push(sql`${schema.orders.paidMinor} > 0`);
+  const [closed] = await tx
+    .update(schema.orders)
+    .set({ status: 'closed', closedAt: now, updatedAt: now })
+    .where(and(...predicates))
+    .returning();
+  if (!closed) return null;
+
+  if (closed.tableId) {
+    // `tables` has no tenant column; it reaches its tenant through
+    // area → location. The order row was matched on tenantId, so its location
+    // is this tenant's — a tableId pointing into another tenant's floor plan
+    // matches nothing here.
+    const areaIds = (
+      await tx
+        .select({ id: schema.areas.id })
+        .from(schema.areas)
+        .where(eq(schema.areas.locationId, closed.locationId))
+    ).map((a: { id: string }) => a.id);
+    if (areaIds.length) {
+      await tx
+        .update(schema.tables)
+        .set({ status: 'available', updatedAt: now })
+        .where(and(eq(schema.tables.id, closed.tableId), inArray(schema.tables.areaId, areaIds)));
+    }
+  }
+  // Phase 4 §25 direct POS deduction — inside the SAME transaction as the
+  // close, so a rolled-back close never leaves a stock deduction behind. See
+  // InventoryService.consumeForOrder's doc comment for why a missing recipe
+  // link / warehouse is a silent no-op, not a thrown error.
+  await inventory?.consumeForOrder(tx, { tenantId, orderId, locationId: closed.locationId });
+  return closed;
+}

@@ -1,5 +1,6 @@
 import type { DashboardStats } from '../types';
 import type { LocationMetrics } from '../api/dashboardApi';
+import { formatMinorExact } from './index';
 
 export type DeltaTone = 'positive' | 'negative' | 'neutral';
 
@@ -32,6 +33,40 @@ export function deltaTone(change: string | null | undefined): DeltaTone {
  * cloud-api has no reviews table yet and always sends 0, and "0.0" reads as
  * "guests hate us" rather than "no data".
  */
+export interface CashCardSplit {
+  cashValue: string;
+  cardValue: string;
+  /** Card's share of cash + card, 0..1. Cash-vs-card, not vs total revenue. */
+  cardShare: number;
+}
+
+/**
+ * „Gotovina · Kartice“ tile for today. Only for the all-locations scope:
+ * `byLocation` carries no cash/card split, and showing the tenant-wide split
+ * under one site's name would misattribute it (same reason the rating tile is
+ * dropped for a single location). Also hidden when the server sent no split.
+ *
+ * The API sends major units; converting back to minor units for display is
+ * exact for para-precision amounts and keeps the „1.234,00 RSD“ formatting
+ * shared with the rest of the money screens.
+ */
+export function cashCardSplit(
+  stats: DashboardStats | null,
+  scope: 'all' | string
+): CashCardSplit | null {
+  if (!stats || scope !== 'all') return null;
+  const { cashRevenue, cardRevenue } = stats;
+  if (!Number.isFinite(cashRevenue) || !Number.isFinite(cardRevenue)) return null;
+  const cash = cashRevenue as number;
+  const card = cardRevenue as number;
+  const sum = cash + card;
+  return {
+    cashValue: formatMinorExact(Math.round(cash * 100)),
+    cardValue: formatMinorExact(Math.round(card * 100)),
+    cardShare: sum > 0 ? card / sum : 0,
+  };
+}
+
 export function scopedStatCards(
   stats: DashboardStats | null,
   byLocation: LocationMetrics[] | undefined,

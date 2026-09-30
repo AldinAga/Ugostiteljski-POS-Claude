@@ -1,11 +1,13 @@
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyReply } from 'fastify';
 import { Type } from '@sinclair/typebox';
 import type { Logger } from '../../core/logger.js';
 import { resolveTenantScope } from '../../core/device-auth.js';
+import { PaymentGuardError } from './local-order.service.js';
 import type {
   LocalOrderRow,
   LocalOrderItemRow,
   LocalPaymentRow,
+  LocalPaymentSummary,
   LocalOrderService,
   LocalItemModifier,
 } from './local-order.service.js';
@@ -13,12 +15,17 @@ import type {
 /**
  * Local-first order CREATE + add-item + send-to-kitchen + payment capture (Phase 2 offline-POS
  * slices 1-3; see docs/superpowers/specs/2026-08-18-offline-order-creation.md). Cash-shifts /
- * catalog cache stay cloud-direct (see the design doc's "Deferred" section). Payment capture is
- * CASH ONLY offline -- card/terminal payments genuinely require a live connection and are
- * rejected here with 400 rather than pretending to work.
+ * catalog cache stay cloud-direct (see the design doc's "Deferred" section). Payment capture
+ * accepts cash and card (card split-bill spec §3.3): the card terminal authorises with its own
+ * acquirer independently of this WAN link, so the gateway records the confirmed outcome. Other
+ * tenders (voucher, ...) are still 400.
+ *
+ *   GET  /orders/:localOrderId/payments   totals + captured payments (split-bill remainder)
+ *   POST /orders/:localOrderId/payments/:paymentId/void   void a payment before the order closes
  *
  *   POST /orders                          create an order locally (local_orders + outbox, one tx)
  *   POST /orders/:localOrderId/items      add an item locally (local_order_items + outbox, one tx)
+ *   POST /orders/:localOrderId/items/:itemId/void  remove an item from an open bill (+ outbox, one tx)
  *   POST /orders/:localOrderId/send-to-kitchen  mark pending local items sent (+ outbox, one tx)
  *   POST /orders/:localOrderId/payments   record a cash payment locally (local_payments + outbox, one tx)
  *   GET  /orders/:id/local                 local order + sync status (debugging/POS-local use only --
@@ -195,7 +202,7 @@ export function registerOrderRoutes(
       // Ownership is checked before the write: an order belonging to another tenant is
       // indistinguishable from one that does not exist.
       if (!localOrderService.getById(localOrderId, { tenantId: request.tenantId })) {
-        return reply.status(404).send({ error: 'Order not found' });
+        return reply.status(404).send({ error: 'Porudžbina nije pronađena' });
       }
 
       // Modifier deltas may be negative (e.g. "Bez sira -5000"), but the resulting unit price
@@ -223,15 +230,66 @@ export function registerOrderRoutes(
         });
 
         if (!result) {
-          return reply.status(404).send({ error: 'Order not found' });
+          return reply.status(404).send({ error: 'Porudžbina nije pronađena' });
         }
 
         return reply
           .status(201)
           .send(toOrderResponse(localOrderService, result.order, result.items, logger));
       } catch (error) {
+        if (error instanceof PaymentGuardError) return sendGuardError(reply, error);
         logger.error({ err: error }, 'Failed to add item to local order');
         return reply.status(500).send({ error: 'Failed to add item to order' });
+      }
+    }
+  );
+
+  // Removing an item from an open bill (final review C1). It used to be voided on cloud-api
+  // only, which left it in this gateway's total -- the one payments and the fiscal receipt use.
+  gateway.post(
+    '/orders/:localOrderId/items/:itemId/void',
+    {
+      schema: {
+        params: Type.Object(
+          {
+            localOrderId: Type.String({ minLength: 1, maxLength: 64 }),
+            itemId: Type.String({ minLength: 1, maxLength: 64 }),
+          },
+          { additionalProperties: false }
+        ),
+        body: Type.Optional(
+          Type.Object(
+            {
+              employeeId: Type.Optional(Type.String({ maxLength: 64 })),
+              reason: Type.Optional(Type.String({ maxLength: 200 })),
+            },
+            { additionalProperties: false }
+          )
+        ),
+      },
+    },
+    async (request, reply) => {
+      const { localOrderId, itemId } = request.params as { localOrderId: string; itemId: string };
+      const body = request.body as { employeeId?: string; reason?: string } | undefined;
+
+      // Ownership before the write: another tenant's order is indistinguishable from none.
+      if (!localOrderService.getById(localOrderId, { tenantId: request.tenantId })) {
+        return reply.status(404).send({ error: 'Porudžbina nije pronađena' });
+      }
+
+      try {
+        const result = localOrderService.voidItem(localOrderId, itemId, {
+          employeeId: body?.employeeId,
+          reason: body?.reason,
+        });
+        if (!result) {
+          return reply.status(404).send({ error: 'Porudžbina nije pronađena' });
+        }
+        return reply.send(toOrderResponse(localOrderService, result.order, result.items, logger));
+      } catch (error) {
+        if (error instanceof PaymentGuardError) return sendGuardError(reply, error);
+        logger.error({ err: error }, 'Failed to void local order item');
+        return reply.status(500).send({ error: 'Failed to void item' });
       }
     }
   );
@@ -288,11 +346,11 @@ export function registerOrderRoutes(
         body: Type.Object(
           {
             id: Type.Optional(Type.String({ minLength: 1, maxLength: 64 })),
-            methodType: Type.Optional(Type.String({ maxLength: 32 })),
+            methodType: Type.Optional(Type.Union([Type.Literal('cash'), Type.Literal('card')])),
             amountMinor: Type.Integer({ minimum: 1 }),
             tipMinor: Type.Optional(Type.Integer({ minimum: 0 })),
             currency: Type.Optional(Type.String({ minLength: 3, maxLength: 3 })),
-            reference: Type.Optional(Type.String({ maxLength: 200 })),
+            reference: Type.Optional(Type.String({ maxLength: 150 })),
             employeeId: Type.Optional(Type.String({ maxLength: 64 })),
             cashSessionId: Type.Optional(Type.String({ maxLength: 64 })),
           },
@@ -313,19 +371,13 @@ export function registerOrderRoutes(
         cashSessionId?: string;
       };
 
-      // Offline recording is CASH ONLY -- card/terminal payments genuinely require a live
-      // connection to a card terminal / payment gateway, which the whole point of this route is
-      // to work without. Reject rather than silently accepting and pretending it captured a card
-      // payment (see schema.sql's comment on local_payments and the design doc's scope note).
+      // Spec §3.3: card is recorded offline because the standalone terminal authorises with its
+      // own acquirer regardless of this gateway's WAN; the schema's literal union keeps every
+      // other tender a 400.
       const methodType = body.methodType ?? 'cash';
-      if (methodType !== 'cash') {
-        return reply
-          .status(400)
-          .send({ error: `Offline payment recording only supports 'cash' (got '${methodType}')` });
-      }
 
       if (!localOrderService.getById(localOrderId, { tenantId: request.tenantId })) {
-        return reply.status(404).send({ error: 'Order not found' });
+        return reply.status(404).send({ error: 'Porudžbina nije pronađena' });
       }
 
       try {
@@ -341,18 +393,119 @@ export function registerOrderRoutes(
         });
 
         if (!result) {
-          return reply.status(404).send({ error: 'Order not found' });
+          return reply.status(404).send({ error: 'Porudžbina nije pronađena' });
         }
 
-        return reply
-          .status(201)
-          .send(toPaymentResponse(localOrderService, result.order, result.payment));
+        return reply.status(201).send({
+          ...toPaymentResponse(localOrderService, result.order, result.payment),
+          summary: toSummaryResponse(localOrderService, result.order, result.summary),
+        });
       } catch (error) {
+        if (error instanceof PaymentGuardError) return sendGuardError(reply, error);
         logger.error({ err: error }, 'Failed to record local payment');
         return reply.status(500).send({ error: 'Failed to record payment' });
       }
     }
   );
+
+  gateway.get(
+    '/orders/:localOrderId/payments',
+    {
+      schema: {
+        params: Type.Object(
+          { localOrderId: Type.String({ minLength: 1, maxLength: 64 }) },
+          { additionalProperties: false }
+        ),
+      },
+    },
+    async (request, reply) => {
+      const { localOrderId } = request.params as { localOrderId: string };
+      const order = localOrderService.getById(localOrderId, { tenantId: request.tenantId });
+      if (!order) {
+        return reply.status(404).send({ error: 'Porudžbina nije pronađena' });
+      }
+      const summary = localOrderService.getPaymentSummary(localOrderId)!;
+      return reply.send(toSummaryResponse(localOrderService, order, summary));
+    }
+  );
+
+  gateway.post(
+    '/orders/:localOrderId/payments/:paymentId/void',
+    {
+      schema: {
+        params: Type.Object(
+          {
+            localOrderId: Type.String({ minLength: 1, maxLength: 64 }),
+            paymentId: Type.String({ minLength: 1, maxLength: 64 }),
+          },
+          { additionalProperties: false }
+        ),
+        body: Type.Optional(
+          Type.Object(
+            {
+              employeeId: Type.Optional(Type.String({ maxLength: 64 })),
+              reason: Type.Optional(Type.String({ maxLength: 200 })),
+            },
+            { additionalProperties: false }
+          )
+        ),
+      },
+    },
+    async (request, reply) => {
+      const { localOrderId, paymentId } = request.params as {
+        localOrderId: string;
+        paymentId: string;
+      };
+      const body = request.body as { employeeId?: string; reason?: string } | undefined;
+
+      const order = localOrderService.getById(localOrderId, { tenantId: request.tenantId });
+      if (!order) {
+        return reply.status(404).send({ error: 'Porudžbina nije pronađena' });
+      }
+
+      try {
+        const result = localOrderService.voidPayment(localOrderId, paymentId, {
+          employeeId: body?.employeeId,
+          reason: body?.reason,
+        });
+        if (!result) {
+          return reply.status(404).send({ error: 'Porudžbina nije pronađena' });
+        }
+        return reply.send({
+          payment: toPaymentResponse(localOrderService, order, result.payment),
+          summary: toSummaryResponse(localOrderService, order, result.summary),
+        });
+      } catch (error) {
+        if (error instanceof PaymentGuardError) return sendGuardError(reply, error);
+        logger.error({ err: error }, 'Failed to void local payment');
+        return reply.status(500).send({ error: 'Failed to void payment' });
+      }
+    }
+  );
+}
+
+/** Business-rule refusals are state conflicts (409); a payment/item not on this order is a 404. */
+function sendGuardError(reply: FastifyReply, err: PaymentGuardError) {
+  const status = err.code === 'PAYMENT_NOT_FOUND' || err.code === 'ITEM_NOT_FOUND' ? 404 : 409;
+  return reply.status(status).send({
+    error: err.message,
+    code: err.code,
+    ...(err.remainingMinor !== undefined ? { remainingMinor: err.remainingMinor } : {}),
+  });
+}
+
+function toSummaryResponse(
+  localOrderService: LocalOrderService,
+  order: LocalOrderRow,
+  summary: LocalPaymentSummary
+) {
+  return {
+    totalMinor: summary.totalMinor,
+    paidMinor: summary.paidMinor,
+    remainingMinor: summary.remainingMinor,
+    closed: summary.closed,
+    payments: summary.payments.map((p) => toPaymentResponse(localOrderService, order, p)),
+  };
 }
 
 /**
@@ -370,8 +523,11 @@ function toOrderResponse(
   items: LocalOrderItemRow[],
   logger?: Logger
 ) {
-  const anySent = items.some((item) => item.status === 'sent');
-  const totalMinor = items.reduce((sum, item) => sum + item.line_total_minor, 0);
+  // Voided lines stay in `items` (pos-web drops them by status) but never in the total -- the
+  // same figure LocalOrderService.getPaymentSummary guards payments against.
+  const liveItems = items.filter((item) => item.status !== 'voided');
+  const anySent = liveItems.some((item) => item.status === 'sent');
+  const totalMinor = liveItems.reduce((sum, item) => sum + item.line_total_minor, 0);
 
   return {
     id: order.id,
@@ -423,10 +579,9 @@ function parseModifiersJson(raw: string | null | undefined, itemId: string, logg
 /**
  * Shapes a local order + a just-recorded local payment into a cloud-api Payment-like response
  * shape (see apps/cloud-api/src/modules/payments/payment.service.ts's `findPayment`) closely
- * enough for pos-web's PaymentPage to consume unchanged. `status` is always `'captured'` --
- * offline recording only ever writes a completed cash payment, never a pending/failed one (see
- * schema.sql's comment on local_payments for why card is out of scope entirely rather than
- * modeled as a "pending" state here). `synced` mirrors the order-response contract's own field:
+ * enough for pos-web's PaymentPage to consume unchanged. `status` is the stored 'captured' |
+ * 'voided' (v13) -- never pending/failed, the gateway records only outcomes the cashier
+ * confirmed. `synced` mirrors the order-response contract's own field:
  * false until this payment's `order.payment_recorded.offline` outbox event has been delivered
  * to cloud-api.
  */
@@ -439,7 +594,7 @@ function toPaymentResponse(
     id: payment.id,
     orderId: order.id,
     methodType: payment.method_type,
-    status: 'captured',
+    status: payment.status,
     amountMinor: payment.amount_minor,
     tipMinor: payment.tip_minor,
     currency: payment.currency,

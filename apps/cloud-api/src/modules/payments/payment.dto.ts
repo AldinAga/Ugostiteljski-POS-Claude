@@ -8,6 +8,7 @@ import {
   IsString,
   IsUUID,
   Max,
+  MaxLength,
   Min,
   ValidateNested,
 } from 'class-validator';
@@ -333,4 +334,13 @@ export class ListCashMovementsDto {
   @Min(1)
   @Max(200)
   pageSize?: number;
+}
+
+/** POST /payments/:id/void. The acting employee comes from the principal, not the body. */
+export class VoidPaymentDto {
+  @ApiPropertyOptional({ description: 'Razlog storna (upisuje se u audit log)', maxLength: 200 })
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  reason?: string;
 }

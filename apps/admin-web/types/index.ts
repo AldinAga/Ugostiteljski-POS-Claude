@@ -824,6 +824,14 @@ export interface EmployeeSalesReportRow {
   totalCapturedMinor: number;
 }
 
+/** GET /analytics/payments/by-method row (AnalyticsService.paymentsByMethod). */
+export interface PaymentsByMethodRow {
+  /** payment_method_type enum value: 'cash' | 'card' | ... — unknown keys stay raw. */
+  methodType: string;
+  paymentCount: number;
+  amountMinor: number;
+}
+
 export interface AnalyticsReportEnvelope<T> {
   locationId: string;
   from: string | null;
@@ -846,7 +854,8 @@ export type AnalyticsReportType =
   | 'kds-sla-breach';
 
 /** UI tab state — odvojen od `AnalyticsReportType` (export ključevi). */
-export type ReportTab = 'daily' | 'by-item' | 'by-employee' | 'cash' | 'kds' | 'margin' | 'labor';
+export type ReportTab =
+  'daily' | 'by-item' | 'by-employee' | 'by-method' | 'cash' | 'kds' | 'margin' | 'labor';
 
 export interface MarginByItemRow {
   productId: string | null;
@@ -1021,12 +1030,7 @@ export interface Area {
 }
 
 export type TableStatus =
-  | 'available'
-  | 'occupied'
-  | 'reserved'
-  | 'cleaning'
-  | 'maintenance'
-  | 'closed';
+  'available' | 'occupied' | 'reserved' | 'cleaning' | 'maintenance' | 'closed';
 
 // Visual shape on the floor plan. Not its own DB column -- schema.tables has no
 // `shape` field, so this rides in the existing free-form `settings` jsonb column

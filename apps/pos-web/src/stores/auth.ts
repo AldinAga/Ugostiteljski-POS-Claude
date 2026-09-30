@@ -74,8 +74,18 @@ export const useAuthStore = create<AuthState>((set) => ({
       }
 
       acceptSession(response.csrfToken);
+      // verify-pin answers identity only. The effective permissions come from the same
+      // /auth/me probe a page reload uses, so the till can hide what this user may not do
+      // (payment voids need payments.void). Best effort: a failed lookup leaves the list
+      // undefined, which every check treats as "not allowed".
+      let permissions: string[] | undefined;
+      try {
+        permissions = (await bootstrapSession())?.permissions;
+      } catch {
+        permissions = undefined;
+      }
       set({
-        user: { id: response.employeeId, employeeCode, tenantId },
+        user: { id: response.employeeId, employeeCode, tenantId, permissions },
         isAuthenticated: true,
         isLoading: false,
         error: null,

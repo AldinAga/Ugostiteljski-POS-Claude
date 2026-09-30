@@ -1,12 +1,15 @@
 import { apiClient } from './client';
+import { formatMinorExact } from '../utils';
 
 /**
- * Cash sessions for the owner, from two real routes:
+ * Cash sessions for the owner, from these real routes:
  *   GET /payments/cash-sessions?locationId&status=open   (payments.view, every plan)
  *     -> PaymentController.paginate envelope { items, total, page, pageSize, pageCount }
  *   GET /analytics/cash/sessions?locationId&from&to      (analytics.reports.view, Starter+)
  *     -> { locationId, from, to, rows } with variance already computed server-side
  *   GET /payments/cash-sessions/:id/movements            (paginate envelope)
+ *   GET /payments/cash-sessions/:id/summary              (payments.view, every plan)
+ *     -> { expectedCashMinor, cashSalesMinor, cardSalesMinor, cardPaymentCount }
  * Open sessions come from payments so the screen still works on Free, where
  * the analytics module is not entitled.
  */
@@ -61,6 +64,60 @@ export interface CashSessionRow {
   reconciliationStaleAt: string | null;
 }
 
+/**
+ * GET /payments/cash-sessions/:id/summary (PaymentService.getCashSessionSummary),
+ * all money in integer minor units. Card never enters the drawer, so
+ * `cardSalesMinor` is informational: it exists to be compared with the card
+ * terminal's own end-of-day report.
+ */
+export interface CashSessionSummary {
+  expectedCashMinor: number;
+  cashSalesMinor: number;
+  cardSalesMinor: number;
+  cardPaymentCount: number;
+}
+
+export interface SummaryLine {
+  key: 'cash' | 'expected' | 'card';
+  label: string;
+  value: string;
+  hint?: string;
+}
+
+/** Serbian plural of „kartična naplata“: 1/21 -> naplata, 2-4 -> naplate, else naplata (gen. pl.). */
+function cardPaymentsPhrase(n: number): string {
+  const mod10 = n % 10;
+  const mod100 = n % 100;
+  if (mod10 === 1 && mod100 !== 11) return `${n} kartična naplata`;
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return `${n} kartične naplate`;
+  return `${n} kartičnih naplata`;
+}
+
+/**
+ * Presentation rows for the session detail, in the order an owner reconciles a
+ * shift.
+ *
+ * „Očekivana gotovina“ is listed for open and closed sessions alike: the
+ * summary route excludes the `close_count` movement the closing writes, so for
+ * a closed shift it equals the „Očekivano“ of the variance report.
+ */
+export function summaryLines(summary: CashSessionSummary): SummaryLine[] {
+  return [
+    { key: 'cash', label: 'Gotovina (prodaja)', value: formatMinorExact(summary.cashSalesMinor) },
+    {
+      key: 'expected',
+      label: 'Očekivana gotovina',
+      value: formatMinorExact(summary.expectedCashMinor),
+    },
+    {
+      key: 'card',
+      label: 'Kartice (uporedi sa izveštajem terminala)',
+      value: formatMinorExact(summary.cardSalesMinor),
+      hint: cardPaymentsPhrase(summary.cardPaymentCount),
+    },
+  ];
+}
+
 export type VarianceTone = 'short' | 'over' | 'exact' | 'unknown';
 
 export function varianceTone(minor: number | null | undefined): VarianceTone {
@@ -89,6 +146,8 @@ const minorOrNull = (v: unknown): number | null => {
   const n = Number(v);
   return Number.isFinite(n) ? Math.round(n) : null;
 };
+
+const minorOrZero = (v: unknown): number => minorOrNull(v) ?? 0;
 
 export function mergeSessions(
   open: OpenCashSession[],
@@ -149,6 +208,18 @@ export const cashApi = {
       params: { locationId, from, to },
     });
     return res.rows.map((r) => ({ ...r, locationId }));
+  },
+  getCashSessionSummary: async (sessionId: string): Promise<CashSessionSummary> => {
+    const res = await apiClient.get<CashSessionSummary>(
+      `/payments/cash-sessions/${encodeURIComponent(sessionId)}/summary`
+    );
+    // Raw-SQL sums can arrive as strings (bigint); money stays an integer.
+    return {
+      expectedCashMinor: minorOrZero(res.expectedCashMinor),
+      cashSalesMinor: minorOrZero(res.cashSalesMinor),
+      cardSalesMinor: minorOrZero(res.cardSalesMinor),
+      cardPaymentCount: minorOrZero(res.cardPaymentCount),
+    };
   },
   movements: async (sessionId: string): Promise<CashMovement[]> => {
     const res = await apiClient.get<{ items: CashMovement[] }>(

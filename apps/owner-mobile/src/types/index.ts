@@ -67,6 +67,13 @@ export interface ApiError {
 // Dashboard & Analytics types
 export interface DashboardStats {
   totalRevenue: number;
+  /**
+   * Today's cash / card takings in major units (like totalRevenue), all
+   * locations together. Optional: an older server, or a snapshot cached before
+   * the split existed, does not carry them — the dashboard then hides the tile.
+   */
+  cashRevenue?: number;
+  cardRevenue?: number;
   ordersToday: number;
   activeTables: { active: number; total: number };
   averageRating: number;
