@@ -100,6 +100,11 @@ export interface BackendScenario {
    * request open long enough for a second concurrent caller to race it.
    */
   createOrderDelayMs: number;
+  /**
+   * GET /payments/cash-sessions (cloud-api). 'open' -> one open shift; 'none' -> an empty
+   * page; 'forbidden' -> 403, the answer a waiter without payments.view gets (ruling R1).
+   */
+  cashSession: 'open' | 'none' | 'forbidden';
 }
 
 const DEFAULT_SCENARIO: BackendScenario = {
@@ -110,7 +115,11 @@ const DEFAULT_SCENARIO: BackendScenario = {
   fiscalIssuance: 'succeeded',
   printer: 'available',
   createOrderDelayMs: 0,
+  cashSession: 'open',
 };
+
+/** The open shift the mocked cloud-api reports; cash payments must carry it (ruling R1). */
+export const CASH_SESSION_ID = '99999999-9999-4999-8999-999999999999';
 
 export interface RecordedRequest {
   method: string;
@@ -213,11 +222,55 @@ interface ServerItem {
   status: 'pending' | 'sent' | 'voided';
 }
 
+interface ServerPayment {
+  id: string;
+  methodType: 'cash' | 'card';
+  status: 'captured' | 'voided';
+  amountMinor: number;
+  reference: string | null;
+  employeeId: string;
+  cashSessionId: string | null;
+}
+
 interface ServerOrder {
   id: string;
   currency: string;
   localSequence: number;
   items: ServerItem[];
+  payments: ServerPayment[];
+}
+
+// Contract: order-routes.ts::toPaymentResponse.
+function paymentResponse(order: ServerOrder, p: ServerPayment) {
+  return {
+    id: p.id,
+    orderId: order.id,
+    methodType: p.methodType,
+    status: p.status,
+    amountMinor: p.amountMinor,
+    tipMinor: 0,
+    currency: order.currency,
+    reference: p.reference,
+    employeeId: p.employeeId,
+    cashSessionId: p.cashSessionId,
+    createdAt: '2026-08-22T10:00:00.000Z',
+    synced: false,
+  };
+}
+
+// Contract: order-routes.ts::toSummaryResponse — captured payments only; the order closes when
+// the paid sum reaches the total (LocalOrderService.recordPayment).
+function summaryResponse(order: ServerOrder) {
+  const totalMinor = orderResponse(order).totalMinor;
+  const captured = order.payments.filter((p) => p.status === 'captured');
+  const paidMinor = captured.reduce((sum, p) => sum + p.amountMinor, 0);
+  return {
+    totalMinor,
+    paidMinor,
+    remainingMinor: totalMinor - paidMinor,
+    closed: totalMinor > 0 && paidMinor >= totalMinor,
+    payments: captured.map((p) => paymentResponse(order, p)),
+  };
 }
 
 function orderResponse(order: ServerOrder) {
@@ -442,6 +495,30 @@ async function installBackend(page: Page, backend: Backend, scenario: BackendSce
         return;
       }
 
+      // Contract: apps/cloud-api/src/modules/payments/payment.controller.ts::listCashSessions
+      // -> PaymentController.paginate envelope { items, total, page, pageSize, pageCount };
+      // guarded by payments.view, which the waiter role does not have (403).
+      if (method === 'GET' && path === '/payments/cash-sessions') {
+        if (scenario.cashSession === 'forbidden') {
+          await json(route, 403, { statusCode: 403, message: 'Forbidden' });
+          return;
+        }
+        const items =
+          scenario.cashSession === 'open'
+            ? [
+                {
+                  id: CASH_SESSION_ID,
+                  locationId: LOCATION_ID,
+                  status: 'open',
+                  openedAt: '2026-08-22T08:00:00.000Z',
+                  closedAt: null,
+                },
+              ]
+            : [];
+        await json(route, 200, { items, total: items.length, page: 1, pageSize: 50, pageCount: 1 });
+        return;
+      }
+
       // Contract: apps/cloud-api/src/modules/orders/order.controller.ts::voidItem.
       // cart.ts::removeItem is the one order call that still goes to cloud-api, not the
       // gateway. cloud-api takes tenantId from the request context (TenancyGuard), never
@@ -474,6 +551,7 @@ async function installBackend(page: Page, backend: Backend, scenario: BackendSce
           currency: body?.currency ?? 'RSD',
           localSequence: orderSeq,
           items: [],
+          payments: [],
         };
         await json(route, 201, {
           id: order.id,
@@ -530,28 +608,89 @@ async function installBackend(page: Page, backend: Backend, scenario: BackendSce
         return;
       }
 
+      // Contract: order-routes.ts (GET /orders/:localOrderId/payments) -> toSummaryResponse.
+      if (method === 'GET' && /^\/orders\/[^/]+\/payments$/.test(path)) {
+        if (!order) {
+          await json(route, 404, { error: 'Porudžbina nije pronađena' });
+          return;
+        }
+        await json(route, 200, summaryResponse(order));
+        return;
+      }
+
       // Contract: order-routes.ts (POST /orders/:localOrderId/payments) -> 201
-      // toPaymentResponse. status is always 'captured'; offline capture is CASH ONLY.
+      // { ...toPaymentResponse, summary }. Cash and card; business refusals are 409 with a
+      // `code` (sendGuardError), and a repeated `id` is an idempotent replay.
       if (method === 'POST' && /^\/orders\/[^/]+\/payments$/.test(path)) {
         const body = parseBody(route) as {
           id?: string;
+          methodType?: 'cash' | 'card';
           amountMinor?: number;
-          currency?: string;
+          reference?: string;
           employeeId?: string;
+          cashSessionId?: string;
         } | null;
-        await json(route, 201, {
-          id: body?.id ?? 'payment-1',
-          orderId: order?.id ?? path.split('/')[2],
-          methodType: 'cash',
+        if (!order) {
+          await json(route, 404, { error: 'Porudžbina nije pronađena' });
+          return;
+        }
+        const replay = order.payments.find((p) => p.id === body?.id);
+        if (replay) {
+          await json(route, 201, {
+            ...paymentResponse(order, replay),
+            summary: summaryResponse(order),
+          });
+          return;
+        }
+        const before = summaryResponse(order);
+        if (before.closed) {
+          await json(route, 409, { error: 'Račun je plaćen', code: 'ORDER_CLOSED' });
+          return;
+        }
+        const amountMinor = body?.amountMinor ?? 0;
+        if (amountMinor > before.remainingMinor) {
+          await json(route, 409, {
+            error: 'Iznos premašuje preostali dug',
+            code: 'OVERPAYMENT',
+            remainingMinor: before.remainingMinor,
+          });
+          return;
+        }
+        const payment: ServerPayment = {
+          id: body?.id ?? `payment-${order.payments.length + 1}`,
+          methodType: body?.methodType ?? 'cash',
           status: 'captured',
-          amountMinor: body?.amountMinor ?? 0,
-          tipMinor: 0,
-          currency: body?.currency ?? 'RSD',
-          reference: null,
+          amountMinor,
+          reference: body?.reference ?? null,
           employeeId: body?.employeeId ?? EMPLOYEE_ID,
-          cashSessionId: null,
-          createdAt: '2026-08-22T10:00:00.000Z',
-          synced: false,
+          cashSessionId: body?.cashSessionId ?? null,
+        };
+        order.payments.push(payment);
+        await json(route, 201, {
+          ...paymentResponse(order, payment),
+          summary: summaryResponse(order),
+        });
+        return;
+      }
+
+      // Contract: order-routes.ts (POST /orders/:localOrderId/payments/:paymentId/void)
+      // -> { payment, summary }; refused with 409 ORDER_CLOSED once the bill is closed.
+      const paymentVoid =
+        method === 'POST' ? /^\/orders\/[^/]+\/payments\/([^/]+)\/void$/.exec(path) : null;
+      if (paymentVoid) {
+        const payment = order?.payments.find((p) => p.id === paymentVoid[1]);
+        if (!order || !payment) {
+          await json(route, 404, { error: 'Plaćanje nije pronađeno', code: 'PAYMENT_NOT_FOUND' });
+          return;
+        }
+        if (summaryResponse(order).closed) {
+          await json(route, 409, { error: 'Račun je plaćen', code: 'ORDER_CLOSED' });
+          return;
+        }
+        payment.status = 'voided';
+        await json(route, 200, {
+          payment: paymentResponse(order, payment),
+          summary: summaryResponse(order),
         });
         return;
       }
@@ -591,6 +730,20 @@ async function installBackend(page: Page, backend: Backend, scenario: BackendSce
           // A genuine transport failure — issueFiscalInvoice() throws and PaymentPage
           // falls into resolveFiscalUiOutcomeForError().
           await route.abort('connectionrefused');
+          return;
+        }
+        // Mirrors fiscal-routes.ts's PAYMENTS_TOTAL_MISMATCH guard, so a client that sends
+        // tenders not adding up to the total fails here the way it would on the real gateway.
+        const invoice = parseBody(route) as {
+          totalAmountMinor?: number;
+          payments?: Array<{ amountMinor: number }>;
+        } | null;
+        const tendered = (invoice?.payments ?? []).reduce((sum, p) => sum + p.amountMinor, 0);
+        if (tendered !== invoice?.totalAmountMinor) {
+          await json(route, 400, {
+            error: 'Zbir plaćanja ne odgovara ukupnom iznosu računa',
+            code: 'PAYMENTS_TOTAL_MISMATCH',
+          });
           return;
         }
         const document = fiscalDocument(order?.id ?? 'unknown', scenario);

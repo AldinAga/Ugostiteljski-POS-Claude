@@ -1,11 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Logo, NumericKeypad, TouchButton } from '@/components';
+import { Logo, TouchButton } from '@/components';
 import { DemoChip } from '@/components/DemoChip';
-import { gatewayClient } from '@/api/gatewayClient';
 import { config } from '@/utils/config';
-import { extractErrorMessage } from '@/utils/errors';
-import { newIdempotencyKey } from '@/utils/idempotency';
 import { formatMinor } from '@/utils/money';
 import { useAuthStore, useCartStore } from '@/stores';
 import {
@@ -18,8 +15,12 @@ import {
   resolveFiscalUiOutcomeForError,
 } from '@/services/fiscalComplianceUi';
 import { printReceipt } from '@/services/print';
+import { AddPaymentPanel, type AddPaymentSubmission } from '@/features/payment/AddPaymentPanel';
+import { PaymentLedger } from '@/features/payment/PaymentLedger';
+import { toFiscalPayments } from '@/features/payment/paymentMath';
+import { useOpenCashSession } from '@/features/payment/useOpenCashSession';
+import { usePaymentSummary, type PaymentSummary } from '@/features/payment/usePaymentSummary';
 
-const MAX_CASH_DIGITS = 9; // caps entry well above any realistic bill total
 const FISCAL_RESULT_AUTO_CONTINUE_MS = 8000; // auto-advance so a busy cashier is never stuck here
 
 interface FiscalResultBanner {
@@ -29,14 +30,23 @@ interface FiscalResultBanner {
   verificationUrl?: string | null;
 }
 
+/** What the guest handed over on the payment that closed the bill (0/0 for card). */
+interface ClosingTender {
+  tenderedMinor: number;
+  changeMinor: number;
+}
+
 export function PaymentPage() {
   const navigate = useNavigate();
   const { user } = useAuthStore();
-  const { orderId, locationId, items, totalMinor, currency, reset } = useCartStore();
+  const { orderId, locationId, items, currency, reset } = useCartStore();
 
-  const [digits, setDigits] = useState('');
+  const ledger = usePaymentSummary(orderId);
+  const { session: cashSession, retry: retryCashSession } = useOpenCashSession(locationId);
+
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [lastChangeMinor, setLastChangeMinor] = useState<number | null>(null);
+  const [closingTender, setClosingTender] = useState<ClosingTender | null>(null);
   const [fiscalResult, setFiscalResult] = useState<FiscalResultBanner | null>(null);
   const [printStatus, setPrintStatus] = useState<'queued' | 'unavailable' | null>(null);
   // True only when fiscal_compliance_mode = 'required' at this location AND fiscal issuance
@@ -47,11 +57,14 @@ export function PaymentPage() {
   // design.md and Phase 5 spec §6/16/86/113/147-148 (fiscal_compliance_mode).
   const [fiscalBlocked, setFiscalBlocked] = useState(false);
   const [isRetryingFiscal, setIsRetryingFiscal] = useState(false);
+  const [isFinalizing, setIsFinalizing] = useState(false);
   // Fail-closed until the gateway answers. The previous 'optional' seed meant a payment taken
   // before the lookup resolved (or with the lookup still in flight) was judged under the
   // permissive rule by default — the same client-side fail-open getFiscalComplianceMode had.
   const complianceModeRef = useRef<FiscalComplianceMode>('required');
   const autoContinueTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // The summary that closed the bill — the fiscal retry must fiscalize exactly these tenders.
+  const closedSummaryRef = useRef<PaymentSummary | null>(null);
 
   useEffect(() => {
     return () => {
@@ -74,11 +87,6 @@ export function PaymentPage() {
     };
   }, [locationId]);
 
-  const tenderedMinor = digits === '' ? 0 : Number(digits);
-  const changeMinor = tenderedMinor - totalMinor;
-  const canPay =
-    !isSubmitting && orderId && locationId && tenderedMinor >= totalMinor && totalMinor > 0;
-
   if (!orderId || !locationId) {
     return (
       <div className="payment-page">
@@ -90,6 +98,9 @@ export function PaymentPage() {
     );
   }
 
+  // Voided lines are not part of the bill the gateway totals, so they are not on the receipt.
+  const billItems = items.filter((item) => item.status !== 'voided');
+
   function handleContinue() {
     if (autoContinueTimer.current) clearTimeout(autoContinueTimer.current);
     reset();
@@ -100,13 +111,17 @@ export function PaymentPage() {
   }
 
   /**
-   * Attempts to issue the fiscal invoice for the given order and applies the fail-closed
+   * Attempts to issue the fiscal invoice for the closed bill and applies the fail-closed
    * compliance signal. Returns true when the UI must block (fiscal_compliance_mode = 'required'
    * and issuance genuinely/terminally failed or the call itself blew up), in which case the
    * caller must NOT start the auto-continue timer.
+   *
+   * The tenders come from the gateway's own ledger (captured payments only), grouped into one
+   * Cash and one Card line, and the total is the gateway's — the fiscal route refuses a tender
+   * list that does not add up to it (PAYMENTS_TOTAL_MISMATCH).
    */
   async function attemptFiscalIssuance(
-    orderIdArg: string,
+    summary: PaymentSummary,
     locationIdArg: string,
     cashierId: string
   ): Promise<boolean> {
@@ -116,9 +131,9 @@ export function PaymentPage() {
       const document = await issueFiscalInvoice({
         tenantId: config.tenant.defaultTenantId,
         locationId: locationIdArg,
-        orderId: orderIdArg,
-        totalAmountMinor: totalMinor,
-        items: items.map((item) => ({
+        orderId: orderId as string,
+        totalAmountMinor: summary.totalMinor,
+        items: billItems.map((item) => ({
           name: item.productName,
           // Placeholder: the catalog has no real per-product tax-category
           // field yet (real Serbian tax-category assignment is done
@@ -129,7 +144,7 @@ export function PaymentPage() {
           unitPriceMinor: item.unitPriceMinor,
           quantity: item.quantity,
         })),
-        payments: [{ amountMinor: totalMinor, paymentType: 'Cash' }],
+        payments: toFiscalPayments(summary.payments),
         cashier: cashierId,
       });
       outcome = resolveFiscalUiOutcome(mode, document);
@@ -149,10 +164,11 @@ export function PaymentPage() {
   }
 
   async function handleRetryFiscal() {
-    if (!user || !orderId || !locationId || isRetryingFiscal) return;
+    const summary = closedSummaryRef.current;
+    if (!user || !locationId || !summary || isRetryingFiscal) return;
     setIsRetryingFiscal(true);
     try {
-      const blocked = await attemptFiscalIssuance(orderId, locationId, user.id);
+      const blocked = await attemptFiscalIssuance(summary, locationId, user.id);
       if (!blocked) {
         autoContinueTimer.current = setTimeout(handleContinue, FISCAL_RESULT_AUTO_CONTINUE_MS);
       }
@@ -161,48 +177,20 @@ export function PaymentPage() {
     }
   }
 
-  async function handlePay() {
-    if (!canPay || !user || !orderId || !locationId) return;
-    // Disable immediately (isSubmitting flips synchronously before the
-    // network call resolves) so a double-tap can never fire two capture
-    // requests — the Idempotency-Key header covers the network-retry case,
-    // this covers the UI-level double-click case.
-    setIsSubmitting(true);
-    setError(null);
+  /**
+   * The bill is fully paid: fiscalize, print, then auto-continue — exactly the post-payment
+   * chain the single-cash screen ran, now fed by the whole ledger. Each step stays
+   * best-effort and independent: none of them can roll back a payment that is already captured.
+   */
+  async function finalizeClosedBill(summary: PaymentSummary, tender: ClosingTender) {
+    if (!user || !locationId) return;
+    closedSummaryRef.current = summary;
+    setClosingTender(tender);
+    setIsFinalizing(true);
     setPrintStatus(null);
     setFiscalBlocked(false);
-    try {
-      // Cash payment capture goes through the Site Gateway (offline slice 3 — see
-      // docs/superpowers/specs/2026-08-18-offline-order-creation.md "Offline payment capture"),
-      // the same local-first pattern already used by ensureOrder/addProduct/sendToKitchen in
-      // cart.ts: the gateway writes a local_payments row + an outbox event in one transaction
-      // and the existing OutboxWorker delivers it to cloud-api once WAN is back. `id` is a
-      // client-generated UUID -- the durable payment identity, reused verbatim as the real
-      // cloud-api `payments.id` once synced -- so a retried POST (or a redelivered sync event)
-      // is a no-op rather than a double capture. This page only ever submits cash (see the
-      // NumericKeypad UI above), which is exactly the scope offline recording supports; card/
-      // terminal payments would need a live connection and are deliberately not handled here.
-      await gatewayClient.post(`/orders/${orderId}/payments`, {
-        id: newIdempotencyKey(),
-        methodType: 'cash',
-        amountMinor: totalMinor,
-        currency,
-        employeeId: user.id,
-      });
-    } catch (err) {
-      setError(extractErrorMessage(err, 'Naplata nije uspela. Pokušajte ponovo.'));
-      setIsSubmitting(false);
-      return;
-    }
 
-    // Payment is already captured at this point — everything below is
-    // best-effort. Fiscal issuance runs in its own try/catch, entirely
-    // separate from the payment try/catch above, and must never block or
-    // roll back the completed payment. We hold the reset()/navigate() that
-    // used to fire immediately after payment just long enough to show the
-    // cashier the invoice number (or a clear "will retry later" notice)
-    // before moving on to the next order.
-    const blocked = await attemptFiscalIssuance(orderId, locationId, user.id);
+    const blocked = await attemptFiscalIssuance(summary, locationId, user.id);
 
     // Printing is a third independent best-effort side effect, in its own try/catch —
     // it must never block or roll back the payment (already captured above) or interact
@@ -213,17 +201,17 @@ export function PaymentPage() {
       await printReceipt({
         tenantId: config.tenant.defaultTenantId,
         locationId,
-        orderId,
-        items: items.map((item) => ({
+        orderId: orderId as string,
+        items: billItems.map((item) => ({
           name: item.productName,
           quantity: item.quantity,
           unitPriceMinor: item.unitPriceMinor,
           lineTotalMinor: item.lineTotalMinor,
         })),
-        totalMinor,
+        totalMinor: summary.totalMinor,
         currency,
-        tenderedMinor,
-        changeMinor: Math.max(changeMinor, 0),
+        tenderedMinor: tender.tenderedMinor,
+        changeMinor: tender.changeMinor,
         cashier: user.id,
         requestedBy: user.id,
       });
@@ -231,6 +219,7 @@ export function PaymentPage() {
     } catch {
       setPrintStatus('unavailable');
     }
+    setIsFinalizing(false);
 
     // A REQUIRED-mode terminal fiscal failure must not silently auto-continue — the cashier
     // has to take an explicit action (manual retry or supervisor override) instead.
@@ -238,6 +227,59 @@ export function PaymentPage() {
       autoContinueTimer.current = setTimeout(handleContinue, FISCAL_RESULT_AUTO_CONTINUE_MS);
     }
   }
+
+  async function handleSubmit(submission: AddPaymentSubmission): Promise<boolean> {
+    if (!user || isSubmitting) return false;
+    // Disable immediately (isSubmitting flips synchronously before the network call resolves)
+    // so a double-tap can never fire two capture requests — the payment id covers the
+    // network-retry case, this covers the UI-level double-click case.
+    setIsSubmitting(true);
+    setLastChangeMinor(null);
+
+    let summary: PaymentSummary;
+    try {
+      // Payments go through the Site Gateway (local_payments + outbox, one transaction), so
+      // they are recorded even while the WAN is down. Card is included: the terminal is
+      // standalone and authorises with its own acquirer regardless of this gateway's link.
+      summary = await ledger.record(
+        submission.methodType === 'cash'
+          ? {
+              methodType: 'cash',
+              amountMinor: submission.amountMinor,
+              cashSessionId: cashSession.status === 'open' ? cashSession.id : undefined,
+            }
+          : {
+              methodType: 'card',
+              amountMinor: submission.amountMinor,
+              reference: submission.reference,
+            }
+      );
+    } catch {
+      setIsSubmitting(false);
+      return false; // the hook already put the Serbian reason in the error banner
+    }
+    setIsSubmitting(false);
+
+    const tender: ClosingTender =
+      submission.methodType === 'cash'
+        ? { tenderedMinor: submission.tenderedMinor, changeMinor: submission.changeMinor }
+        : { tenderedMinor: 0, changeMinor: 0 };
+    if (submission.methodType === 'cash' && submission.changeMinor > 0) {
+      setLastChangeMinor(submission.changeMinor);
+    }
+
+    if (summary.closed) await finalizeClosedBill(summary, tender);
+    return true;
+  }
+
+  async function handleVoid(paymentId: string) {
+    setLastChangeMinor(null);
+    return ledger.voidPayment(paymentId);
+  }
+
+  const summary = ledger.summary;
+  const cashBlocked = cashSession.status === 'blocked';
+  const showResult = fiscalResult !== null || isFinalizing;
 
   return (
     <div className="payment-page">
@@ -251,95 +293,157 @@ export function PaymentPage() {
           variant="secondary"
           size="sm"
           onClick={() => navigate('/orders')}
-          disabled={isSubmitting || !!fiscalResult}
+          disabled={isSubmitting || showResult}
         >
           Nazad
         </TouchButton>
       </header>
 
-      {error && (
+      {ledger.error && (
         <div className="banner banner--error" role="alert">
-          {error}
+          {ledger.error}
         </div>
       )}
 
-      <div className="payment-card">
-        <div className="payment-row">
-          <span>Za naplatu</span>
-          <span>{formatMinor(totalMinor, currency)}</span>
-        </div>
-        <div className="payment-row payment-row--tendered">
-          <span>Primljeno (gotovina)</span>
-          <span>{formatMinor(tenderedMinor, currency)}</span>
-        </div>
-        <div className="payment-row payment-row--change">
-          <span>Kusur</span>
-          <span>{formatMinor(Math.max(changeMinor, 0), currency)}</span>
-        </div>
-      </div>
+      <div className="payment-layout">
+        <div className="payment-layout__bill">
+          {summary ? (
+            <PaymentLedger
+              summary={summary}
+              currency={currency}
+              busy={isSubmitting || showResult}
+              onVoid={handleVoid}
+            />
+          ) : (
+            <div className="payment-summary payment-summary--loading" aria-busy={ledger.loading}>
+              {ledger.loading ? (
+                'Učitavanje uplata…'
+              ) : (
+                <TouchButton variant="secondary" size="lg" onClick={() => void ledger.refresh()}>
+                  Pokušaj ponovo
+                </TouchButton>
+              )}
+            </div>
+          )}
 
-      {fiscalResult ? (
-        <div className="fiscal-result">
-          <div
-            className={`banner banner--${fiscalResult.variant === 'success' ? 'success' : fiscalResult.variant === 'error' ? 'error' : 'warning'}`}
-            role="status"
-          >
-            <span>
-              {fiscalResult.message}
-              {fiscalResult.invoiceNumber ? ` Broj računa: ${fiscalResult.invoiceNumber}.` : ''}
-            </span>
-          </div>
-          {fiscalResult.verificationUrl && (
-            <div className="fiscal-result__detail">{fiscalResult.verificationUrl}</div>
+          {lastChangeMinor !== null && !showResult && (
+            <div className="change-callout" aria-live="polite">
+              <span>Vratite kusur</span>
+              <strong>{formatMinor(lastChangeMinor, currency)}</strong>
+            </div>
           )}
-          {printStatus === 'queued' && (
-            <div className="fiscal-result__detail">🖶 Račun poslat na štampu</div>
-          )}
-          {printStatus === 'unavailable' && (
-            <div className="fiscal-result__detail">🖶 Štampanje računa trenutno nije dostupno</div>
-          )}
-          {fiscalBlocked ? (
-            // fiscal_compliance_mode = 'required' + terminal fiscal failure: no auto-continue,
-            // no soft-dismiss banner — an explicit action is mandatory (manual retry, or a
-            // supervisor override of the already-captured-but-unfiscalized sale).
-            <div className="fiscal-result__blocked" role="alert">
+        </div>
+
+        <div className="payment-layout__action">
+          {showResult ? (
+            <div className="fiscal-result">
+              {closingTender && closingTender.tenderedMinor > 0 && (
+                <div className="payment-card">
+                  <div className="payment-row payment-row--tendered">
+                    <span>Primljeno (gotovina)</span>
+                    <span>{formatMinor(closingTender.tenderedMinor, currency)}</span>
+                  </div>
+                  <div className="payment-row payment-row--change">
+                    <span>Kusur</span>
+                    <span>{formatMinor(closingTender.changeMinor, currency)}</span>
+                  </div>
+                </div>
+              )}
+              {fiscalResult ? (
+                <>
+                  <div
+                    className={`banner banner--${fiscalResult.variant === 'success' ? 'success' : fiscalResult.variant === 'error' ? 'error' : 'warning'}`}
+                    role="status"
+                  >
+                    <span>
+                      {fiscalResult.message}
+                      {fiscalResult.invoiceNumber
+                        ? ` Broj računa: ${fiscalResult.invoiceNumber}.`
+                        : ''}
+                    </span>
+                  </div>
+                  {fiscalResult.verificationUrl && (
+                    <div className="fiscal-result__detail">{fiscalResult.verificationUrl}</div>
+                  )}
+                </>
+              ) : (
+                <div className="fiscal-result__detail" aria-live="polite">
+                  Izdavanje fiskalnog računa…
+                </div>
+              )}
+              {printStatus === 'queued' && (
+                <div className="fiscal-result__detail">🖶 Račun poslat na štampu</div>
+              )}
+              {printStatus === 'unavailable' && (
+                <div className="fiscal-result__detail">
+                  🖶 Štampanje računa trenutno nije dostupno
+                </div>
+              )}
+              {fiscalResult &&
+                (fiscalBlocked ? (
+                  // fiscal_compliance_mode = 'required' + terminal fiscal failure: no
+                  // auto-continue, no soft-dismiss banner — an explicit action is mandatory
+                  // (manual retry, or a supervisor override of the already-captured-but-
+                  // unfiscalized sale).
+                  <div className="fiscal-result__blocked" role="alert">
+                    <TouchButton
+                      variant="danger"
+                      size="xl"
+                      fullWidth
+                      onClick={handleRetryFiscal}
+                      disabled={isRetryingFiscal}
+                    >
+                      {isRetryingFiscal
+                        ? 'Ponovni pokušaj fiskalizacije…'
+                        : 'Pokušaj ponovo (fiskalizacija)'}
+                    </TouchButton>
+                    <TouchButton variant="secondary" size="lg" fullWidth onClick={handleContinue}>
+                      Nastavi bez fiskalizacije (supervizor)
+                    </TouchButton>
+                  </div>
+                ) : (
+                  <TouchButton variant="success" size="xl" fullWidth onClick={handleContinue}>
+                    Nastavi
+                  </TouchButton>
+                ))}
+            </div>
+          ) : summary?.closed ? (
+            // The bill was already fully paid when this screen opened (e.g. the terminal was
+            // reloaded between the last payment and the receipt). Fiscal issuance is idempotent
+            // per order on the gateway, so finishing here cannot produce a second receipt.
+            <div className="fiscal-result">
+              <div className="banner banner--success">Račun je u potpunosti plaćen.</div>
               <TouchButton
-                variant="danger"
+                variant="success"
                 size="xl"
                 fullWidth
-                onClick={handleRetryFiscal}
-                disabled={isRetryingFiscal}
+                onClick={() =>
+                  void finalizeClosedBill(summary, { tenderedMinor: 0, changeMinor: 0 })
+                }
               >
-                {isRetryingFiscal
-                  ? 'Ponovni pokušaj fiskalizacije…'
-                  : 'Pokušaj ponovo (fiskalizacija)'}
-              </TouchButton>
-              <TouchButton variant="secondary" size="lg" fullWidth onClick={handleContinue}>
-                Nastavi bez fiskalizacije (supervizor)
+                Izdaj fiskalni račun
               </TouchButton>
             </div>
-          ) : (
-            <TouchButton variant="success" size="xl" fullWidth onClick={handleContinue}>
-              Nastavi
-            </TouchButton>
-          )}
+          ) : summary ? (
+            <AddPaymentPanel
+              remainingMinor={summary.remainingMinor}
+              paymentsCount={summary.payments.length}
+              currency={currency}
+              submitting={isSubmitting}
+              cashBlocked={cashBlocked}
+              cashNotice={
+                <div className="cash-blocked">
+                  <span>Nema otvorene smene — otvorite kasu</span>
+                  <TouchButton variant="secondary" size="md" onClick={retryCashSession}>
+                    Proveri ponovo
+                  </TouchButton>
+                </div>
+              }
+              onSubmit={handleSubmit}
+            />
+          ) : null}
         </div>
-      ) : (
-        <div className="payment-actions">
-          <NumericKeypad
-            disabled={isSubmitting}
-            onDigit={(digit) =>
-              setDigits((prev) => (prev.length < MAX_CASH_DIGITS ? prev + digit : prev))
-            }
-            onBackspace={() => setDigits((prev) => prev.slice(0, -1))}
-            onClear={() => setDigits('')}
-          />
-
-          <TouchButton variant="success" size="xl" fullWidth disabled={!canPay} onClick={handlePay}>
-            {isSubmitting ? 'Obrada plaćanja…' : 'Naplati gotovinom'}
-          </TouchButton>
-        </div>
-      )}
+      </div>
     </div>
   );
 }

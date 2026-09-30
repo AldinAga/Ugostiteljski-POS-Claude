@@ -1,0 +1,394 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { MemoryRouter } from 'react-router-dom';
+import { formatMinor } from '@/utils/money';
+
+const gateway = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
+const cloud = vi.hoisted(() => ({ get: vi.fn() }));
+const printReceipt = vi.hoisted(() => vi.fn());
+
+vi.mock('@/api/gatewayClient', () => ({ gatewayClient: gateway }));
+vi.mock('@/api/client', () => ({ apiClient: cloud }));
+vi.mock('@/services/print', () => ({ printReceipt }));
+
+import { PaymentPage } from './PaymentPage';
+import { useAuthStore, useCartStore } from '@/stores';
+import { __resetCashSessionCacheForTests } from '@/features/payment/useOpenCashSession';
+import { __resetComplianceModeCacheForTests } from '@/services/fiscal';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const ORDER_ID = 'order-1';
+const LOCATION_ID = 'loc-1';
+const SESSION_ID = 'cash-session-1';
+
+interface Payment {
+  id: string;
+  orderId: string;
+  methodType: 'cash' | 'card';
+  status: 'captured';
+  amountMinor: number;
+  reference: string | null;
+  cashSessionId: string | null;
+}
+
+/**
+ * A tiny stand-in for the gateway's ledger so every test sees real summary transitions:
+ * POST records (or 409s), GET returns the current state, void removes a captured payment.
+ */
+function fakeLedger(totalMinor: number) {
+  const payments: Payment[] = [];
+  const summary = () => {
+    const paidMinor = payments.reduce((s, p) => s + p.amountMinor, 0);
+    return {
+      totalMinor,
+      paidMinor,
+      remainingMinor: totalMinor - paidMinor,
+      closed: paidMinor === totalMinor,
+      payments: payments.map((p) => ({ ...p })),
+    };
+  };
+  return { payments, summary };
+}
+
+let ledger: ReturnType<typeof fakeLedger>;
+let host: HTMLDivElement;
+let root: Root;
+
+function conflict(body: Record<string, unknown>) {
+  return Object.assign(new Error('409'), {
+    isAxiosError: true,
+    response: { status: 409, data: body },
+  });
+}
+
+function installGateway() {
+  gateway.get.mockImplementation(async (url: string) => {
+    if (url === `/orders/${ORDER_ID}/payments`) return ledger.summary();
+    if (url === '/fiscal/profiles') return { profiles: [], effectiveComplianceMode: 'optional' };
+    throw new Error(`unexpected GET ${url}`);
+  });
+  gateway.post.mockImplementation(async (url: string, body: Record<string, unknown>) => {
+    if (url === `/orders/${ORDER_ID}/payments`) {
+      const s = ledger.summary();
+      if (s.closed) throw conflict({ error: 'Račun je plaćen', code: 'ORDER_CLOSED' });
+      if ((body.amountMinor as number) > s.remainingMinor) {
+        throw conflict({
+          error: 'Iznos premašuje preostali dug',
+          code: 'OVERPAYMENT',
+          remainingMinor: s.remainingMinor,
+        });
+      }
+      const payment: Payment = {
+        id: body.id as string,
+        orderId: ORDER_ID,
+        methodType: body.methodType as 'cash' | 'card',
+        status: 'captured',
+        amountMinor: body.amountMinor as number,
+        reference: (body.reference as string) ?? null,
+        cashSessionId: (body.cashSessionId as string) ?? null,
+      };
+      ledger.payments.push(payment);
+      return { ...payment, summary: ledger.summary() };
+    }
+    const voidMatch = /^\/orders\/[^/]+\/payments\/([^/]+)\/void$/.exec(url);
+    if (voidMatch) {
+      if (ledger.summary().closed)
+        throw conflict({ error: 'Račun je plaćen', code: 'ORDER_CLOSED' });
+      const i = ledger.payments.findIndex((p) => p.id === voidMatch[1]);
+      const [payment] = ledger.payments.splice(i, 1);
+      return { payment: { ...payment, status: 'voided' }, summary: ledger.summary() };
+    }
+    if (url === '/fiscal/invoices') {
+      return {
+        document: {
+          id: 'doc-1',
+          status: 'succeeded',
+          invoice_number: 'INV-1',
+          verification_url: 'https://suf.purs.gov.rs/v/?vl=T',
+        },
+      };
+    }
+    throw new Error(`unexpected POST ${url}`);
+  });
+}
+
+function posts(url: string): Array<Record<string, unknown>> {
+  return gateway.post.mock.calls.filter((c) => c[0] === url).map((c) => c[1]);
+}
+
+function button(name: string): HTMLButtonElement {
+  const match = [...host.querySelectorAll('button')].find((b) => b.textContent?.trim() === name);
+  if (!match) throw new Error(`No button "${name}" in: ${host.textContent}`);
+  return match as HTMLButtonElement;
+}
+
+async function click(el: HTMLElement) {
+  await act(async () => {
+    el.click();
+  });
+}
+
+async function tapDigits(digits: string) {
+  for (const d of digits) await click(button(d));
+}
+
+async function renderPage() {
+  await act(async () => {
+    root.render(
+      <MemoryRouter initialEntries={['/payment']}>
+        <PaymentPage />
+      </MemoryRouter>
+    );
+  });
+  // Let the summary GET, the shift lookup and the compliance lookup settle.
+  await act(async () => {
+    await Promise.resolve();
+  });
+}
+
+describe('PaymentPage — several payments on one bill', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    __resetCashSessionCacheForTests();
+    __resetComplianceModeCacheForTests();
+    printReceipt.mockResolvedValue(undefined);
+    cloud.get.mockResolvedValue({ items: [{ id: SESSION_ID, status: 'open' }] });
+    ledger = fakeLedger(10000);
+    installGateway();
+    useAuthStore.setState({ user: { id: 'emp-1' } as never, isAuthenticated: true });
+    useCartStore.setState({
+      orderId: ORDER_ID,
+      locationId: LOCATION_ID,
+      currency: 'RSD',
+      totalMinor: 10000,
+      items: [
+        {
+          id: 'i1',
+          productId: 'p1',
+          productName: 'Ćevapi',
+          quantity: 1,
+          unitPriceMinor: 10000,
+          lineTotalMinor: 10000,
+          status: 'sent',
+          modifiers: [],
+          note: null,
+        },
+      ],
+    });
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    root = createRoot(host);
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    host.remove();
+  });
+
+  it('shows Ukupno / Plaćeno / Preostalo from the gateway ledger', async () => {
+    ledger.payments.push({
+      id: 'p0',
+      orderId: ORDER_ID,
+      methodType: 'cash',
+      status: 'captured',
+      amountMinor: 2000,
+      reference: null,
+      cashSessionId: SESSION_ID,
+    });
+    await renderPage();
+    const text = host.textContent ?? '';
+    expect(text).toContain(`Ukupno${formatMinor(10000, 'RSD')}`);
+    expect(text).toContain(`Plaćeno${formatMinor(2000, 'RSD')}`);
+    expect(text).toContain(`Preostalo${formatMinor(8000, 'RSD')}`);
+    expect(text).toContain(`Gotovina ${formatMinor(2000, 'RSD')}`);
+  });
+
+  it('split into 3 suggests 3334 then 3333 then 3333', async () => {
+    await renderPage();
+    await click(button('Kartica'));
+    await click(button('Podeli na 3'));
+    for (let i = 0; i < 3; i++) await click(button('Plaćeno na terminalu'));
+
+    expect(posts(`/orders/${ORDER_ID}/payments`).map((b) => b.amountMinor)).toEqual([
+      3334, 3333, 3333,
+    ]);
+  });
+
+  it('card payment sends methodType card and reference', async () => {
+    await renderPage();
+    await click(button('Kartica'));
+    const [last4] = [...host.querySelectorAll('input')];
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+      setter.call(last4, '1234');
+      last4.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await click(button('Plaćeno na terminalu'));
+
+    const [body] = posts(`/orders/${ORDER_ID}/payments`);
+    expect(body).toMatchObject({
+      methodType: 'card',
+      amountMinor: 10000,
+      reference: 'kartica;last4=1234',
+      currency: 'RSD',
+      employeeId: 'emp-1',
+    });
+    // Card never carries the cash shift (R1 is about cash movements only).
+    expect(body).not.toHaveProperty('cashSessionId');
+    expect(typeof body.id).toBe('string');
+  });
+
+  it('cash change shown but only share booked', async () => {
+    await renderPage();
+    await click(button('Podeli na 3'));
+    await tapDigits('5000');
+    await click(button('Naplati gotovinom'));
+
+    const [body] = posts(`/orders/${ORDER_ID}/payments`);
+    expect(body).toMatchObject({
+      methodType: 'cash',
+      amountMinor: 3334,
+      cashSessionId: SESSION_ID,
+    });
+    expect(host.textContent).toContain(`Vratite kusur${formatMinor(1666, 'RSD')}`);
+  });
+
+  it('closing payment issues one fiscal receipt with Cash and Card', async () => {
+    ledger = fakeLedger(350000);
+    useCartStore.setState({ totalMinor: 350000 });
+    await renderPage();
+
+    await tapDigits('200000');
+    await click(button('Naplati gotovinom'));
+    expect(posts('/fiscal/invoices')).toHaveLength(0); // not closed yet
+
+    await click(button('Kartica'));
+    await click(button('Plaćeno na terminalu'));
+
+    const invoices = posts('/fiscal/invoices');
+    expect(invoices).toHaveLength(1);
+    expect(invoices[0]).toMatchObject({
+      orderId: ORDER_ID,
+      totalAmountMinor: 350000,
+      payments: [
+        { paymentType: 'Cash', amountMinor: 200000 },
+        { paymentType: 'Card', amountMinor: 150000 },
+      ],
+    });
+    // Card closed the bill: nothing tendered, no change on the receipt.
+    expect(printReceipt).toHaveBeenCalledWith(
+      expect.objectContaining({ totalMinor: 350000, tenderedMinor: 0, changeMinor: 0 })
+    );
+    expect(host.textContent).toContain('Broj računa: INV-1.');
+  });
+
+  it('OVERPAYMENT 409 shows remaining and keeps the screen', async () => {
+    await renderPage();
+    // Another terminal pays 9000 in the meantime; this one still believes 10000 is owed.
+    ledger.payments.push({
+      id: 'elsewhere',
+      orderId: ORDER_ID,
+      methodType: 'card',
+      status: 'captured',
+      amountMinor: 9000,
+      reference: null,
+      cashSessionId: null,
+    });
+    await click(button('Kartica'));
+    await click(button('Plaćeno na terminalu'));
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    const alert = host.querySelector('[role="alert"]');
+    expect(alert?.textContent).toBe(
+      `Iznos je veći od preostalog duga (preostalo: ${formatMinor(1000, 'RSD')})`
+    );
+    // Still on the payment screen, and the ledger was refreshed to the real remainder.
+    expect(button('Plaćeno na terminalu')).toBeTruthy();
+    expect(host.textContent).toContain(`Preostalo${formatMinor(1000, 'RSD')}`);
+    expect(posts('/fiscal/invoices')).toHaveLength(0);
+  });
+
+  it('Storniraj voids only after the inline confirm', async () => {
+    ledger.payments.push({
+      id: 'p-void',
+      orderId: ORDER_ID,
+      methodType: 'cash',
+      status: 'captured',
+      amountMinor: 3334,
+      reference: null,
+      cashSessionId: SESSION_ID,
+    });
+    await renderPage();
+
+    await click(button('Storniraj'));
+    expect(posts(`/orders/${ORDER_ID}/payments/p-void/void`)).toHaveLength(0);
+    await click(button('Potvrdi storno'));
+
+    expect(posts(`/orders/${ORDER_ID}/payments/p-void/void`)).toEqual([{ employeeId: 'emp-1' }]);
+    expect(host.textContent).toContain(`Preostalo${formatMinor(10000, 'RSD')}`);
+  });
+
+  it('Storniraj disabled once closed', async () => {
+    ledger.payments.push({
+      id: 'p-all',
+      orderId: ORDER_ID,
+      methodType: 'card',
+      status: 'captured',
+      amountMinor: 10000,
+      reference: 'kartica',
+      cashSessionId: null,
+    });
+    await renderPage();
+    expect(button('Storniraj').disabled).toBe(true);
+  });
+
+  it('blocks cash with the R1 message when no shift is open, and card still works', async () => {
+    cloud.get.mockResolvedValue({ items: [] });
+    await renderPage();
+
+    expect(host.textContent).toContain('Nema otvorene smene — otvorite kasu');
+    await click(button('Gotovina'));
+    await tapDigits('10000');
+    expect(button('Naplati gotovinom').disabled).toBe(true);
+
+    await click(button('Kartica'));
+    await click(button('Plaćeno na terminalu'));
+    expect(posts(`/orders/${ORDER_ID}/payments`)).toHaveLength(1);
+  });
+
+  it('reuses the last known shift when the lookup later fails (e.g. waiter without payments.view)', async () => {
+    await renderPage(); // cashier: lookup succeeds, id cached
+    act(() => root.unmount());
+    root = createRoot(host);
+
+    cloud.get.mockRejectedValue(
+      Object.assign(new Error('403'), { isAxiosError: true, response: { status: 403, data: {} } })
+    );
+    await renderPage();
+    await tapDigits('10000');
+    await click(button('Naplati gotovinom'));
+
+    expect(posts(`/orders/${ORDER_ID}/payments`)[0]).toMatchObject({ cashSessionId: SESSION_ID });
+  });
+
+  it('a retried tap after a transport failure reuses the same payment id', async () => {
+    await renderPage();
+    gateway.post.mockRejectedValueOnce(
+      Object.assign(new Error('Network Error'), { isAxiosError: true })
+    );
+    await click(button('Kartica'));
+    await click(button('Plaćeno na terminalu'));
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe(
+      'Nema veze sa serverom. Proverite internet konekciju.'
+    );
+    await click(button('Plaćeno na terminalu'));
+
+    const ids = posts(`/orders/${ORDER_ID}/payments`).map((b) => b.id);
+    expect(ids).toHaveLength(2);
+    expect(ids[1]).toBe(ids[0]);
+  });
+});
