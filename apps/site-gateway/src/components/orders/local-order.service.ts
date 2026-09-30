@@ -111,7 +111,8 @@ export interface LocalPaymentSummary {
   payments: LocalPaymentRow[];
 }
 
-export type PaymentGuardCode = 'OVERPAYMENT' | 'ORDER_CLOSED' | 'PAYMENT_NOT_FOUND';
+export type PaymentGuardCode =
+  'OVERPAYMENT' | 'ORDER_CLOSED' | 'PAYMENT_NOT_FOUND' | 'PAYMENT_ID_CONFLICT';
 
 /**
  * Business-rule refusal from recordPayment/voidPayment/addItem. The route maps it to 409
@@ -490,6 +491,14 @@ export class LocalOrderService {
     const id = input.id ?? randomUUID();
     const existingPayment = this.getPaymentById(id);
     if (existingPayment) {
+      // A replay is only a replay on the SAME order. An id already used on another order (maybe
+      // another tenant's) must not echo that payment back -- refuse without revealing it.
+      if (existingPayment.local_order_id !== orderId) {
+        throw new PaymentGuardError(
+          'PAYMENT_ID_CONFLICT',
+          'Identifikator plaćanja je već iskorišćen'
+        );
+      }
       this.logger.info(
         { orderId, paymentId: id },
         'Local payment already exists for this id (idempotent record); returning existing state'
@@ -607,9 +616,6 @@ export class LocalOrderService {
     if (existing.status === 'voided') {
       return { payment: existing, summary: this.getPaymentSummary(orderId)! };
     }
-    if (order.closed_at) {
-      throw new PaymentGuardError('ORDER_CLOSED', 'Račun je plaćen');
-    }
 
     const reason = input.reason?.trim() ? input.reason.trim() : null;
     const outboxPayload = {
@@ -622,15 +628,22 @@ export class LocalOrderService {
     };
 
     this.db.transaction(() => {
-      // Conditional UPDATE is the claim: only the call that flips captured -> voided writes the
-      // outbox row.
+      // Conditional UPDATE is the claim: only the call that flips captured -> voided on this
+      // order, while the order is still open, writes the outbox row.
       const changed = this.db
         .prepare(
           `UPDATE local_payments SET status = 'voided', voided_at = datetime('now'), void_reason = ?
-           WHERE id = ? AND status = 'captured'`
+           WHERE id = ? AND local_order_id = ? AND status = 'captured'
+             AND EXISTS (SELECT 1 FROM local_orders WHERE id = ? AND closed_at IS NULL)`
         )
-        .run(reason, paymentId).changes;
-      if (changed === 0) return;
+        .run(reason, paymentId, orderId, orderId).changes;
+      if (changed === 0) {
+        const current = this.getById(orderId)!;
+        if (current.closed_at) {
+          throw new PaymentGuardError('ORDER_CLOSED', 'Račun je plaćen');
+        }
+        return; // already voided by a concurrent call: nothing more to write
+      }
 
       this.db
         .prepare(

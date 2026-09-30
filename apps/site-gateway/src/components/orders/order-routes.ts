@@ -201,7 +201,7 @@ export function registerOrderRoutes(
       // Ownership is checked before the write: an order belonging to another tenant is
       // indistinguishable from one that does not exist.
       if (!localOrderService.getById(localOrderId, { tenantId: request.tenantId })) {
-        return reply.status(404).send({ error: 'Order not found' });
+        return reply.status(404).send({ error: 'Porudžbina nije pronađena' });
       }
 
       // Modifier deltas may be negative (e.g. "Bez sira -5000"), but the resulting unit price
@@ -229,7 +229,7 @@ export function registerOrderRoutes(
         });
 
         if (!result) {
-          return reply.status(404).send({ error: 'Order not found' });
+          return reply.status(404).send({ error: 'Porudžbina nije pronađena' });
         }
 
         return reply
@@ -326,7 +326,7 @@ export function registerOrderRoutes(
       const methodType = body.methodType ?? 'cash';
 
       if (!localOrderService.getById(localOrderId, { tenantId: request.tenantId })) {
-        return reply.status(404).send({ error: 'Order not found' });
+        return reply.status(404).send({ error: 'Porudžbina nije pronađena' });
       }
 
       try {
@@ -342,7 +342,7 @@ export function registerOrderRoutes(
         });
 
         if (!result) {
-          return reply.status(404).send({ error: 'Order not found' });
+          return reply.status(404).send({ error: 'Porudžbina nije pronađena' });
         }
 
         return reply.status(201).send({
@@ -371,7 +371,7 @@ export function registerOrderRoutes(
       const { localOrderId } = request.params as { localOrderId: string };
       const order = localOrderService.getById(localOrderId, { tenantId: request.tenantId });
       if (!order) {
-        return reply.status(404).send({ error: 'Order not found' });
+        return reply.status(404).send({ error: 'Porudžbina nije pronađena' });
       }
       const summary = localOrderService.getPaymentSummary(localOrderId)!;
       return reply.send(toSummaryResponse(localOrderService, order, summary));
@@ -409,7 +409,7 @@ export function registerOrderRoutes(
 
       const order = localOrderService.getById(localOrderId, { tenantId: request.tenantId });
       if (!order) {
-        return reply.status(404).send({ error: 'Order not found' });
+        return reply.status(404).send({ error: 'Porudžbina nije pronađena' });
       }
 
       try {
@@ -418,7 +418,7 @@ export function registerOrderRoutes(
           reason: body?.reason,
         });
         if (!result) {
-          return reply.status(404).send({ error: 'Order not found' });
+          return reply.status(404).send({ error: 'Porudžbina nije pronađena' });
         }
         return reply.send({
           payment: toPaymentResponse(localOrderService, order, result.payment),

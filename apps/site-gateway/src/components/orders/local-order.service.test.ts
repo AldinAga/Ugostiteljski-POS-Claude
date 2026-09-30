@@ -582,6 +582,42 @@ describe('LocalOrderService', () => {
       expect(service.voidPayment('no-order', 'nope', {})).toBeNull();
     });
 
+    it('refuses a payment id already used on another order without echoing that payment', () => {
+      const a = seedOrderWithItems(500);
+      const b = seedOrderWithItems(500);
+      service.recordPayment(a, { id: 'pay-shared', amountMinor: 200 });
+      let caught: unknown;
+      try {
+        service.recordPayment(b, { id: 'pay-shared', amountMinor: 200 });
+      } catch (e) {
+        caught = e;
+      }
+      expect(caught).toMatchObject({ code: 'PAYMENT_ID_CONFLICT' });
+      expect(JSON.stringify(caught)).not.toContain(a);
+      expect(service.getPaymentSummary(b)).toMatchObject({ paidMinor: 0, payments: [] });
+      expect(countOutbox('order.payment_recorded.offline')).toBe(1);
+    });
+
+    it('void claim re-checks closed state inside the transaction', () => {
+      const orderId = seedOrderWithItems(10000);
+      const p = service.recordPayment(orderId, { amountMinor: 4000 })!;
+      // Close the order behind the service's back: the guarding UPDATE must still refuse.
+      const realGetById = service.getById.bind(service);
+      let calls = 0;
+      service.getById = ((id: string, opts?: { tenantId?: string }) => {
+        const row = realGetById(id, opts);
+        if (++calls === 1) {
+          db.prepare(`UPDATE local_orders SET closed_at = datetime('now') WHERE id = ?`).run(id);
+        }
+        return row;
+      }) as typeof service.getById;
+      expect(() => service.voidPayment(orderId, p.payment.id, {})).toThrow(
+        expect.objectContaining({ code: 'ORDER_CLOSED' })
+      );
+      expect(service.getPaymentById(p.payment.id)!.status).toBe('captured');
+      expect(countOutbox('order.payment_voided.offline')).toBe(0);
+    });
+
     it('rejects adding items to a paid order (ruling R2)', () => {
       const orderId = seedOrderWithItems(500);
       service.recordPayment(orderId, { amountMinor: 500 });

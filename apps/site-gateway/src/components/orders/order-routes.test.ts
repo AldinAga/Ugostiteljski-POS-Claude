@@ -340,12 +340,23 @@ describe('payments — card, split bill, void (v13)', () => {
       payload: {},
     });
     expect(cross.statusCode).toBe(404);
+    expect(cross.json().error).toBe('Porudžbina nije pronađena');
     const crossGet = await app.inject({
       method: 'GET',
       url: `/orders/${orderB}/payments`,
       headers: authHeaders,
     });
     expect(crossGet.statusCode).toBe(404);
+  });
+
+  it('a payment id retried on another tenant order is 409 and does not leak the payment', async () => {
+    const pid = randomUUID();
+    expect((await pay(orderId, { id: pid, amountMinor: 1000 })).statusCode).toBe(201);
+    const orderB = await newOrder(authHeadersB, 'tenant-pay-b');
+    const res = await pay(orderB, { id: pid, amountMinor: 1000 }, authHeadersB);
+    expect(res.statusCode).toBe(409);
+    expect(res.json().code).toBe('PAYMENT_ID_CONFLICT');
+    expect(res.body).not.toContain(orderId);
   });
 
   it('adding an item to a paid order is 409 (ruling R2)', async () => {
