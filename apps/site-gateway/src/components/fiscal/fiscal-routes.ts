@@ -8,7 +8,8 @@ import type { InvoiceType, TransactionType, PaymentType, FiscalComplianceMode } 
 /**
  * Fiscalization HTTP surface (Phase 5).
  *
- *   POST /fiscal/invoices          issue (or return existing) fiscal document for an order
+ *   POST /fiscal/invoices          issue (or return existing) fiscal document for an order;
+ *                                  400 PAYMENTS_TOTAL_MISMATCH when the tenders do not sum to the total
  *   GET  /fiscal/invoices/:id      document status
  *   GET  /fiscal/profiles          list configured fiscal profiles (includes fiscal_compliance_mode)
  *   POST /fiscal/profiles          register/update a fiscal profile (accepts apiKeyRef, never a raw key)
@@ -122,6 +123,18 @@ export function registerFiscalRoutes(
         return reply
           .status(400)
           .send({ error: 'referentDocumentNumber is required for Refund/Copy' });
+      }
+
+      // A split bill reaches this route as several tenders. If they do not add up to the
+      // invoice total the PFR either refuses the receipt or signs one whose tenders contradict
+      // its own total (e.g. cash change fiscalized as revenue) — so refuse it here, before a
+      // fiscal_documents row or an outbox event exists for it.
+      const paymentsSumMinor = body.payments.reduce((sum, p) => sum + p.amountMinor, 0);
+      if (paymentsSumMinor !== body.totalAmountMinor) {
+        return reply.status(400).send({
+          error: `Zbir plaćanja (${paymentsSumMinor}) ne odgovara ukupnom iznosu računa (${body.totalAmountMinor})`,
+          code: 'PAYMENTS_TOTAL_MISMATCH',
+        });
       }
 
       try {

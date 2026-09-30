@@ -8,6 +8,14 @@ import {
   type FiscalInvoiceRequest,
 } from './types.js';
 import { HttpFiscalizationProvider } from './http-provider.js';
+import Fastify, { type FastifyInstance } from 'fastify';
+import { registerFiscalRoutes } from './fiscal-routes.js';
+import {
+  DeviceAuthService,
+  registerDeviceAuth,
+  generateDeviceCredential,
+  sha256Hex,
+} from '../../core/device-auth.js';
 
 function makeLogger() {
   return {
@@ -547,5 +555,120 @@ describe('FiscalizationService', () => {
 
       vi.useRealTimers();
     });
+  });
+});
+
+/**
+ * Route-level: POST /fiscal/invoices through real fastify.inject() + device auth, the same
+ * harness as orders/order-routes.test.ts. A split bill arrives as several tenders, and a
+ * payments list that does not add up to the invoice total must never reach the PFR — the
+ * provider would either reject it or, worse, sign a receipt whose tenders disagree with its total.
+ */
+describe('POST /fiscal/invoices — payments must add up to the total', () => {
+  const DEVICE_ID = 'dev-fiscal-sum-1';
+  const TENANT_ID = 'tenant-fiscal-sum';
+  const LOCATION_ID = 'loc-fiscal-sum';
+
+  let db: Database.Database;
+  let app: FastifyInstance;
+  let authHeaders: Record<string, string>;
+
+  beforeEach(() => {
+    db = makeDb();
+    const logger = makeLogger();
+    const credential = generateDeviceCredential();
+    db.prepare(
+      `INSERT INTO device (id, site_id, name, credential_hash, tenant_id, location_id, status)
+       VALUES (?, 'site-fiscal-sum', 'POS 1', ?, ?, ?, 'active')`
+    ).run(DEVICE_ID, sha256Hex(credential), TENANT_ID, LOCATION_ID);
+    db.prepare(
+      `INSERT INTO fiscal_profiles (id, tenant_id, location_id, provider, active)
+       VALUES ('profile-sum', ?, ?, 'mock', 1)`
+    ).run(TENANT_ID, LOCATION_ID);
+    authHeaders = { 'x-device-id': DEVICE_ID, 'x-device-credential': credential };
+
+    app = Fastify();
+    registerDeviceAuth(app, new DeviceAuthService(db, logger), logger);
+    registerFiscalRoutes(app, new FiscalizationService(db, logger), logger);
+  });
+
+  afterEach(async () => {
+    await app.close();
+    db.close();
+  });
+
+  function documentCount(): number {
+    return (db.prepare('SELECT COUNT(*) as c FROM fiscal_documents').get() as { c: number }).c;
+  }
+
+  function invoiceBody(payments: Array<{ amountMinor: number; paymentType: string }>) {
+    return {
+      orderId: 'order-sum-1',
+      totalAmountMinor: 10000,
+      items: [
+        {
+          name: 'Espreso',
+          taxLabel: 'Đ',
+          totalAmountMinor: 10000,
+          unitPriceMinor: 5000,
+          quantity: 2,
+        },
+      ],
+      payments,
+    };
+  }
+
+  it('rejects payments that do not sum to total', async () => {
+    const before = documentCount();
+
+    const res = await app.inject({
+      method: 'POST',
+      url: '/fiscal/invoices',
+      headers: authHeaders,
+      payload: invoiceBody([
+        { amountMinor: 6000, paymentType: 'Cash' },
+        { amountMinor: 3000, paymentType: 'Card' },
+      ]),
+    });
+
+    expect(res.statusCode).toBe(400);
+    expect(res.json().code).toBe('PAYMENTS_TOTAL_MISMATCH');
+    expect(documentCount()).toBe(before);
+  });
+
+  it('rejects an overpaid tender list too (change must never be fiscalized)', async () => {
+    const res = await app.inject({
+      method: 'POST',
+      url: '/fiscal/invoices',
+      headers: authHeaders,
+      payload: invoiceBody([{ amountMinor: 10500, paymentType: 'Cash' }]),
+    });
+
+    expect(res.statusCode).toBe(400);
+    expect(res.json().code).toBe('PAYMENTS_TOTAL_MISMATCH');
+    expect(documentCount()).toBe(0);
+  });
+
+  it('issues one document when Cash + Card add up exactly (positive control)', async () => {
+    const res = await app.inject({
+      method: 'POST',
+      url: '/fiscal/invoices',
+      headers: authHeaders,
+      payload: invoiceBody([
+        { amountMinor: 6000, paymentType: 'Cash' },
+        { amountMinor: 4000, paymentType: 'Card' },
+      ]),
+    });
+
+    expect(res.statusCode).toBe(201);
+    expect(documentCount()).toBe(1);
+    const payload = JSON.parse(
+      (
+        db.prepare('SELECT request_payload FROM fiscal_documents').get() as {
+          request_payload: string;
+        }
+      ).request_payload
+    );
+    expect(JSON.stringify(payload)).toContain('Card');
   });
 });
