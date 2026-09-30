@@ -246,7 +246,36 @@ describe('CHAOS: cloud-api unreachable / WAN partition simulation', () => {
     expect(localReadRes.json().synced).toBe(false);
   });
 
-  it('rejects a card payment attempt with 400 rather than silently pretending offline card capture works', async () => {
+  // Card is recorded offline: the standalone terminal authorises with its own acquirer, the
+  // gateway only records the confirmed outcome (card split-bill spec §3.3).
+  it('records a card payment with cloud-api unreachable', async () => {
+    const orderId = randomUUID();
+    await app.inject({
+      method: 'POST',
+      url: '/orders',
+      headers: authHeaders,
+      payload: { id: orderId, tenantId: TENANT_ID, locationId: LOCATION_ID },
+    });
+    await app.inject({
+      method: 'POST',
+      url: `/orders/${orderId}/items`,
+      headers: authHeaders,
+      payload: { productName: 'Espreso', quantity: 1, unitPriceMinor: 1000 },
+    });
+
+    const res = await app.inject({
+      method: 'POST',
+      url: `/orders/${orderId}/payments`,
+      headers: authHeaders,
+      payload: { methodType: 'card', amountMinor: 1000 },
+    });
+
+    expect(res.statusCode).toBe(201);
+    expect(res.json().methodType).toBe('card');
+    expect(res.json().summary).toMatchObject({ remainingMinor: 0, closed: true });
+  });
+
+  it('still rejects a voucher payment with 400', async () => {
     const orderId = randomUUID();
     await app.inject({
       method: 'POST',
@@ -259,10 +288,9 @@ describe('CHAOS: cloud-api unreachable / WAN partition simulation', () => {
       method: 'POST',
       url: `/orders/${orderId}/payments`,
       headers: authHeaders,
-      payload: { methodType: 'card', amountMinor: 1000 },
+      payload: { methodType: 'voucher', amountMinor: 1000 },
     });
 
     expect(res.statusCode).toBe(400);
-    expect(res.json().error).toMatch(/only supports 'cash'/);
   });
 });
