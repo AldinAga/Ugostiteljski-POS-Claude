@@ -1152,9 +1152,13 @@ export class PaymentService {
 
     // Početni float je već uključen kroz `openingFloatMinor`, pa se `open_float`
     // kretanje ne sabira ponovo. Pay-out i refund se oduzimaju.
+    // `close_count` is the drawer COUNT written by closeCashSession, not money
+    // moving in or out: adding it made a closed session's summary report
+    // expected + counted (e.g. 39.850 instead of 20.000) while the variance
+    // report, which stored the pre-close value, said 20.000.
     let expected = openingFloatMinor;
     for (const movement of rows) {
-      if (movement.type === 'open_float') continue;
+      if (movement.type === 'open_float' || movement.type === 'close_count') continue;
       const signed = PaymentService.CASH_OUT_TYPES.has(movement.type)
         ? -movement.amountMinor
         : movement.amountMinor;

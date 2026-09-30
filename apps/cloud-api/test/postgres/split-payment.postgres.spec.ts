@@ -783,6 +783,35 @@ describe('Split payment (PaymentService) on Postgres', () => {
       });
     });
 
+    it('a CLOSED session reports the same expected cash as the close, not the counted cash added on top', async () => {
+      const s = await seed();
+      await db
+        .update(schema.cashSessions)
+        .set({ openingFloatMinor: 1000 })
+        .where(eq(schema.cashSessions.id, s.cashSessionId));
+      await settleSplitWithVoidedCard(s);
+
+      // Counted 6800 against an expected 7000 (float 1000 + cash sale 6000):
+      // closing writes a `close_count` movement of 6800, which is a count of
+      // the drawer, not money entering it.
+      await payments.closeCashSession(s.cashSessionId, { closingCountMinor: 6800 }, s.tenantId);
+      const [closed] = await db
+        .select()
+        .from(schema.cashSessions)
+        .where(eq(schema.cashSessions.id, s.cashSessionId));
+      expect(closed).toMatchObject({
+        status: 'closed',
+        expectedCashMinor: 7000,
+        varianceMinor: -200,
+      });
+
+      const summary = await payments.getCashSessionSummary(s.cashSessionId, s.tenantId);
+
+      expect(summary.expectedCashMinor).toBe(7000);
+      expect(summary.cashSalesMinor).toBe(6000);
+      expect(summary.cardSalesMinor).toBe(4000);
+    });
+
     it("another tenant's session is NotFound", async () => {
       const a = await seed();
       const b = await seed();
