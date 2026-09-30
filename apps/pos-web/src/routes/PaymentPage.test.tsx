@@ -326,6 +326,11 @@ describe('PaymentPage — several payments on one bill', () => {
 
     await click(button('Storniraj'));
     expect(posts(`/orders/${ORDER_ID}/payments/p-void/void`)).toHaveLength(0);
+    // Only the armed row carries the modifier the narrow-column layout keys on.
+    expect(host.querySelectorAll('.payment-ledger__item--armed')).toHaveLength(1);
+    expect(
+      host.querySelector('.payment-ledger__item--armed .payment-ledger__confirm')
+    ).not.toBeNull();
     await click(button('Potvrdi storno'));
 
     expect(posts(`/orders/${ORDER_ID}/payments/p-void/void`)).toEqual([{ employeeId: 'emp-1' }]);

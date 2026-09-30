@@ -110,7 +110,10 @@ export function PaymentLedger({ summary, currency, busy, onVoid }: PaymentLedger
                 key={payment.id}
                 className={clsx(
                   'payment-ledger__item',
-                  `payment-ledger__item--${payment.methodType}`
+                  `payment-ledger__item--${payment.methodType}`,
+                  // In a narrow column the armed row moves its two buttons onto a
+                  // line of their own instead of squeezing the chip (see index.css).
+                  armed && 'payment-ledger__item--armed'
                 )}
               >
                 <span className="payment-ledger__chip">

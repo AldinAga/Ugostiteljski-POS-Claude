@@ -1771,10 +1771,14 @@ body {
   display: flex;
   flex-direction: column;
   gap: var(--spacing-sm);
+  /* The armed-row layout below depends on the column's width, not the viewport's:
+     the bill column is narrow on a wide screen and full-width on a phone. */
+  container-type: inline-size;
 }
 
 .payment-ledger__item {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--spacing-sm);
@@ -1800,6 +1804,8 @@ body {
   font-size: var(--font-size-lg);
   font-weight: 600;
   min-width: 0;
+  /* „Kartica 383,33 din.“ is one reading unit; a line break inside an amount reads as two. */
+  white-space: nowrap;
 }
 
 .payment-ledger__method {
@@ -1821,12 +1827,32 @@ body {
 .payment-ledger__confirm {
   display: inline-flex;
   gap: var(--spacing-xs);
+  margin-left: auto;
+  animation: ledger-item-in var(--duration-fast) var(--ease-out);
+}
+
+/*
+ * Chip + „Potvrdi storno“ + „Odustani“ need ~540px. Below that the armed row
+ * becomes two deliberate lines — chip on top, the two actions sharing the full
+ * width underneath — instead of the chip and buttons each breaking mid-label.
+ */
+@container (max-width: 34rem) {
+  .payment-ledger__item--armed .payment-ledger__confirm {
+    flex: 1 0 100%;
+    margin-left: 0;
+    padding-bottom: var(--spacing-xs);
+  }
+
+  .payment-ledger__item--armed .payment-ledger__confirm > .payment-ledger__button {
+    flex: 1 1 0;
+  }
 }
 
 .payment-ledger__button {
   min-height: 48px;
   min-width: 48px;
   padding: 0 var(--spacing-md);
+  white-space: nowrap;
   border-radius: var(--radius-md);
   border: 1px solid var(--color-border-strong);
   background-color: transparent;
@@ -2097,7 +2123,8 @@ body {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .payment-ledger__item {
+  .payment-ledger__item,
+  .payment-ledger__confirm {
     animation-name: fade-in-only;
   }
 
