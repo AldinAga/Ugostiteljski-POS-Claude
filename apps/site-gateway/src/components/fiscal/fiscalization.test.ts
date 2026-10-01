@@ -689,4 +689,55 @@ describe('POST /fiscal/invoices — payments must add up to the total', () => {
     );
     expect(JSON.stringify(payload)).toContain('Card');
   });
+
+  it('issues an adopted QR bill: online part (Other) + till cash, every tender on the receipt', async () => {
+    const res = await app.inject({
+      method: 'POST',
+      url: '/fiscal/invoices',
+      headers: authHeaders,
+      payload: invoiceBody([
+        { amountMinor: 7000, paymentType: 'Cash' },
+        { amountMinor: 3000, paymentType: 'Other' },
+      ]),
+    });
+
+    expect(res.statusCode).toBe(201);
+    const payload = JSON.parse(
+      (
+        db.prepare('SELECT request_payload FROM fiscal_documents').get() as {
+          request_payload: string;
+        }
+      ).request_payload
+    );
+    expect(payload.payments).toEqual([
+      { amountMinor: 7000, paymentType: 'Cash' },
+      { amountMinor: 3000, paymentType: 'Other' },
+    ]);
+  });
+
+  it('accepts Voucher and WireTransfer tenders, and still guards their sum', async () => {
+    const short = await app.inject({
+      method: 'POST',
+      url: '/fiscal/invoices',
+      headers: authHeaders,
+      payload: invoiceBody([
+        { amountMinor: 5000, paymentType: 'Voucher' },
+        { amountMinor: 4000, paymentType: 'WireTransfer' },
+      ]),
+    });
+    expect(short.statusCode).toBe(400);
+    expect(short.json().code).toBe('PAYMENTS_TOTAL_MISMATCH');
+
+    const exact = await app.inject({
+      method: 'POST',
+      url: '/fiscal/invoices',
+      headers: authHeaders,
+      payload: invoiceBody([
+        { amountMinor: 5000, paymentType: 'Voucher' },
+        { amountMinor: 5000, paymentType: 'WireTransfer' },
+      ]),
+    });
+    expect(exact.statusCode).toBe(201);
+    expect(documentCount()).toBe(1);
+  });
 });

@@ -74,13 +74,30 @@ export function buildCardReference(input: { last4?: string; authCode?: string })
   return reference.slice(0, MAX_REFERENCE_LENGTH);
 }
 
-const FISCAL_TYPE_BY_METHOD = { cash: 'Cash', card: 'Card' } as const;
-const FISCAL_ORDER: ReadonlyArray<IssueFiscalInvoicePayment['paymentType']> = ['Cash', 'Card'];
+// The till itself only takes cash and card. The rest arrive on a QR bill adopted from the cloud,
+// where the guest may have paid part online, by voucher or by transfer before the till took it
+// over; each cloud method is mapped explicitly to the fiscal type that describes it ("online"
+// has no closer type than Other).
+const FISCAL_TYPE_BY_METHOD = {
+  cash: 'Cash',
+  card: 'Card',
+  voucher: 'Voucher',
+  bank_transfer: 'WireTransfer',
+  online: 'Other',
+  other: 'Other',
+} as const;
+const FISCAL_ORDER: ReadonlyArray<IssueFiscalInvoicePayment['paymentType']> = [
+  'Cash',
+  'Card',
+  'Voucher',
+  'WireTransfer',
+  'Other',
+];
 
 /**
  * Collapses the order's captured payments into the fiscal invoice's tender list: one line per
- * tender type, Cash first. Any method this terminal does not know how to fiscalize throws —
- * silently mapping it to 'Other' would issue a legally wrong receipt.
+ * tender type, Cash first. A method missing from FISCAL_TYPE_BY_METHOD throws — guessing a
+ * type for it would issue a legally wrong receipt.
  */
 export function toFiscalPayments(
   payments: Array<{ methodType: string; amountMinor: number }>
