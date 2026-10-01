@@ -16,6 +16,7 @@
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import * as http from 'http';
+import { randomUUID } from 'crypto';
 import * as schema from '../../database/schema';
 import { DevicesModule } from '../devices/devices.module';
 import { DatabaseModule, DRIZZLE_DB, DATABASE_CONNECTION } from '../../database/database.module';
@@ -261,14 +262,25 @@ describe('POST /sync/events — device-credential authentication (real app + in-
   /** A real device paired against tenant B (a different, legitimate business). */
   let deviceB: { id: string; credential: string };
 
-  const orderEvent = (eventId: string, overrides: Record<string, unknown> = {}) => ({
-    eventId,
+  /**
+   * The Site Gateway mints every eventId and client id with randomUUID(), and the DTO now
+   * refuses anything else (see sync.dto.ts), so tests name their ids by label and get a
+   * stable UUID per label.
+   */
+  const uuids = new Map<string, string>();
+  const U = (label: string): string => {
+    if (!uuids.has(label)) uuids.set(label, randomUUID());
+    return uuids.get(label)!;
+  };
+
+  const orderEvent = (label: string, overrides: Record<string, unknown> = {}) => ({
+    eventId: U(label),
     gatewayId: 'gw-1',
     aggregateType: 'order',
-    aggregateId: `client-order-${eventId}`,
+    aggregateId: U(`order:${label}`),
     eventType: 'order.created.offline',
     occurredAt: '2026-08-18T10:30:00.000Z',
-    payload: { clientOrderId: `client-order-${eventId}`, locationId: LOCATION_A },
+    payload: { clientOrderId: U(`order:${label}`), locationId: LOCATION_A },
     ...overrides,
   });
 
@@ -410,12 +422,12 @@ describe('POST /sync/events — device-credential authentication (real app + in-
     });
 
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ status: 'accepted', eventId: 'evt-valid' });
+    expect(res.body).toEqual({ status: 'accepted', eventId: U('evt-valid') });
     expect(orderService.create).toHaveBeenCalledTimes(1);
     expect(orderService.create).toHaveBeenCalledWith(
       expect.objectContaining({ tenantId: TENANT_A })
     );
-    expect(inboxRows().some((r) => r.eventId === 'evt-valid' && r.tenantId === TENANT_A)).toBe(
+    expect(inboxRows().some((r) => r.eventId === U('evt-valid') && r.tenantId === TENANT_A)).toBe(
       true
     );
   });
@@ -427,7 +439,7 @@ describe('POST /sync/events — device-credential authentication (real app + in-
     });
 
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ status: 'duplicate', eventId: 'evt-valid' });
+    expect(res.body).toEqual({ status: 'duplicate', eventId: U('evt-valid') });
   });
 
   it('applies the effect under the device tenant when the body omits tenantId entirely', async () => {
@@ -477,15 +489,15 @@ describe('POST /sync/events — device-credential authentication (real app + in-
     const doomed = await pairDevice(TENANT_A, LOCATION_A);
 
     const paymentEvent = {
-      eventId: 'evt-revoked-payment',
+      eventId: U('evt-revoked-payment'),
       gatewayId: 'gw-1',
       aggregateType: 'order',
-      aggregateId: 'client-order-rev',
+      aggregateId: U('order-rev'),
       eventType: 'order.payment_recorded.offline',
       occurredAt: '2026-08-18T10:30:00.000Z',
       payload: {
-        clientOrderId: 'client-order-rev',
-        clientPaymentId: 'client-payment-rev',
+        clientOrderId: U('order-rev'),
+        clientPaymentId: U('payment-rev'),
         locationId: LOCATION_A,
         methodType: 'cash',
         amountMinor: 150000,
@@ -509,7 +521,7 @@ describe('POST /sync/events — device-credential authentication (real app + in-
       app,
       'POST',
       SYNC,
-      { ...paymentEvent, eventId: 'evt-revoked-payment-2' },
+      { ...paymentEvent, eventId: U('evt-revoked-payment-2') },
       {
         'x-device-id': doomed.id,
         'x-device-credential': doomed.credential,
@@ -538,22 +550,24 @@ describe('POST /sync/events — device-credential authentication (real app + in-
       'POST',
       SYNC,
       {
-        eventId: 'evt-void-malformed',
+        eventId: U('evt-void-malformed'),
         gatewayId: 'forged-gateway-id',
         aggregateType: 'order',
-        aggregateId: 'client-order-void',
+        aggregateId: U('order-void'),
         eventType: 'order.payment_voided.offline',
         occurredAt: '2026-09-30T10:30:00.000Z',
-        payload: { clientOrderId: 'client-order-void', clientPaymentId: 'not-a-uuid' },
+        // clientPaymentId of a void is deliberately left to the service's own audited
+        // `rejected` path (sync.dto.ts explains why), so this still reaches it.
+        payload: { clientOrderId: U('order-void'), clientPaymentId: 'not-a-uuid' },
       },
       { 'x-device-id': deviceA.id, 'x-device-credential': deviceA.credential }
     );
 
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ status: 'rejected', eventId: 'evt-void-malformed' });
+    expect(res.body).toEqual({ status: 'rejected', eventId: U('evt-void-malformed') });
     const audits = store
       ._table(schema.auditLogs)
-      .filter((a: Row) => a.resourceId === 'evt-void-malformed');
+      .filter((a: Row) => a.resourceId === U('evt-void-malformed'));
     expect(audits).toHaveLength(1);
     expect(audits[0]).toMatchObject({
       tenantId: TENANT_A,
@@ -561,6 +575,175 @@ describe('POST /sync/events — device-credential authentication (real app + in-
       actorId: deviceA.id,
       action: 'sync.event_rejected',
       metadata: expect.objectContaining({ claimedGatewayId: 'forged-gateway-id' }),
+    });
+  });
+
+  /**
+   * Malformed ids used to reach PostgreSQL (`invalid input syntax for type uuid`) and come
+   * back as 500 — which the gateway's outbox must treat as transient and retry forever. A 400
+   * here is what lets it dead-letter the event instead, visibly, for a person to look at.
+   */
+  describe('malformed ids are a 400, before any effect', () => {
+    const auth = () => ({ 'x-device-id': deviceA.id, 'x-device-credential': deviceA.credential });
+
+    const event = (eventType: string, payload: Record<string, unknown>) => ({
+      eventId: randomUUID(),
+      gatewayId: 'gw-1',
+      aggregateType: 'order',
+      aggregateId: randomUUID(),
+      eventType,
+      occurredAt: '2026-10-01T10:30:00.000Z',
+      payload,
+    });
+
+    it('rejects a non-UUID eventId with 400 and applies NO effect', async () => {
+      const before = inboxRows().length;
+
+      const res = await httpCall(
+        app,
+        'POST',
+        SYNC,
+        orderEvent('evt-bad-id', { eventId: 'evt-1' }),
+        auth()
+      );
+
+      expect(res.status).toBe(400);
+      expect(JSON.stringify(res.body)).toContain('eventId');
+      expect(orderService.create).not.toHaveBeenCalled();
+      expect(inboxRows()).toHaveLength(before);
+    });
+
+    const order = () => randomUUID();
+    const cases: Array<[string, string, Record<string, unknown>]> = [
+      ['order.created.offline', 'clientOrderId', { clientOrderId: 'x-1', locationId: LOCATION_A }],
+      ['order.created.offline', 'locationId', { clientOrderId: order(), locationId: 'loc-1' }],
+      [
+        'order.created.offline',
+        'employeeId',
+        { clientOrderId: order(), locationId: LOCATION_A, employeeId: '' },
+      ],
+      [
+        'order.created.offline',
+        'tableId',
+        { clientOrderId: order(), locationId: LOCATION_A, tableId: 'T5' },
+      ],
+      [
+        'order.item_added.offline',
+        'clientItemId',
+        { clientOrderId: order(), clientItemId: 'item-1', productName: 'Kafa', quantity: 1 },
+      ],
+      [
+        'order.item_added.offline',
+        'productId',
+        {
+          clientOrderId: order(),
+          clientItemId: randomUUID(),
+          productId: 'espresso',
+          productName: 'Kafa',
+          quantity: 1,
+        },
+      ],
+      [
+        'order.item_added.offline',
+        'modifiers[0].modifierId',
+        {
+          clientOrderId: order(),
+          clientItemId: randomUUID(),
+          productName: 'Kafa',
+          quantity: 1,
+          modifiers: [{ modifierId: 'mleko', name: 'Mleko' }],
+        },
+      ],
+      [
+        'order.sent_to_kitchen.offline',
+        'itemIds[1]',
+        { clientOrderId: order(), itemIds: [randomUUID(), 'item-2'] },
+      ],
+      [
+        'order.payment_recorded.offline',
+        'clientPaymentId',
+        {
+          clientOrderId: order(),
+          clientPaymentId: 'pay-1',
+          locationId: LOCATION_A,
+          amountMinor: 1,
+        },
+      ],
+      [
+        'order.payment_recorded.offline',
+        'cashSessionId',
+        {
+          clientOrderId: order(),
+          clientPaymentId: randomUUID(),
+          locationId: LOCATION_A,
+          amountMinor: 1,
+          cashSessionId: 'kasa-1',
+        },
+      ],
+      [
+        'order.payment_voided.offline',
+        'clientOrderId',
+        { clientOrderId: 'order-1', clientPaymentId: randomUUID() },
+      ],
+      [
+        'order.item_voided.offline',
+        'employeeId',
+        { clientOrderId: order(), clientItemId: randomUUID(), employeeId: 'konobar-1' },
+      ],
+    ];
+
+    it.each(cases)(
+      'rejects %s with a malformed payload.%s with 400 and applies NO effect',
+      async (eventType, field, payload) => {
+        const before = inboxRows().length;
+
+        const res = await httpCall(app, 'POST', SYNC, event(eventType, payload), auth());
+
+        expect(res.status).toBe(400);
+        // The reason names the offending field, so a dead-lettered row on the gateway says why.
+        expect(JSON.stringify(res.body)).toContain(`payload.${field}`);
+        expect(orderService.create).not.toHaveBeenCalled();
+        expect(paymentService.capturePayment).not.toHaveBeenCalled();
+        expect(inboxRows()).toHaveLength(before);
+      }
+    );
+
+    it('still accepts a fully-UUID event with every optional id present (positive control)', async () => {
+      const res = await httpCall(
+        app,
+        'POST',
+        SYNC,
+        event('order.created.offline', {
+          clientOrderId: randomUUID(),
+          locationId: LOCATION_A,
+          tableId: randomUUID(),
+          areaId: randomUUID(),
+          employeeId: randomUUID(),
+        }),
+        auth()
+      );
+
+      expect(res.status).toBe(200);
+      expect(res.body.status).toBe('accepted');
+      expect(orderService.create).toHaveBeenCalledTimes(1);
+    });
+
+    it('treats null optional ids as absent, as the gateway sends them', async () => {
+      const res = await httpCall(
+        app,
+        'POST',
+        SYNC,
+        event('order.created.offline', {
+          clientOrderId: randomUUID(),
+          locationId: LOCATION_A,
+          tableId: null,
+          areaId: null,
+          employeeId: null,
+        }),
+        auth()
+      );
+
+      expect(res.status).toBe(200);
     });
   });
 });
