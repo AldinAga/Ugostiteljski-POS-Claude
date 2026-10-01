@@ -58,48 +58,56 @@ export function QuantityModal({
 
   return (
     <div className="modal-overlay" role="dialog" aria-modal="true">
-      <div className="modal-card quantity-modal item-dialog-scroll">
-        <h2 className="modal-title">{productName}</h2>
-        <p className="modal-subtitle">Unesite količinu (podrazumevano 1)</p>
-        <div className="quantity-stepper">
-          {quantity >= 2 ? (
-            <button
-              type="button"
-              className="quantity-step-button"
-              onClick={handleDecrement}
-              disabled={isSubmitting}
-              aria-label="Umanji količinu"
-            >
-              −
-            </button>
-          ) : (
-            <span
-              className="quantity-step-button quantity-step-button--placeholder"
-              aria-hidden="true"
-            />
-          )}
-          <div className="quantity-display">{digits === '' ? '1' : digits}</div>
-          <button
-            type="button"
-            className="quantity-step-button"
-            onClick={handleIncrement}
-            disabled={isSubmitting || quantity >= maxQuantity}
-            aria-label="Uvećaj količinu"
-          >
-            +
-          </button>
+      {/* Head / scrolling body / pinned actions (index.css: .item-dialog): "Dodaj" never
+          leaves the screen, and on a landscape till the note sits beside the keypad. */}
+      <div className="modal-card item-dialog quantity-modal">
+        <div className="item-dialog-head">
+          <h2 className="modal-title">{productName}</h2>
+          <p className="modal-subtitle">Unesite količinu (podrazumevano 1)</p>
         </div>
+        <div className="item-dialog-body quantity-modal__body">
+          <div className="quantity-modal__entry">
+            <div className="quantity-stepper">
+              {quantity >= 2 ? (
+                <button
+                  type="button"
+                  className="quantity-step-button"
+                  onClick={handleDecrement}
+                  disabled={isSubmitting}
+                  aria-label="Umanji količinu"
+                >
+                  −
+                </button>
+              ) : (
+                <span
+                  className="quantity-step-button quantity-step-button--placeholder"
+                  aria-hidden="true"
+                />
+              )}
+              <div className="quantity-display">{digits === '' ? '1' : digits}</div>
+              <button
+                type="button"
+                className="quantity-step-button"
+                onClick={handleIncrement}
+                disabled={isSubmitting || quantity >= maxQuantity}
+                aria-label="Uvećaj količinu"
+              >
+                +
+              </button>
+            </div>
 
-        <NumericKeypad
-          disabled={isSubmitting}
-          onDigit={(digit) =>
-            setDigits((prev) => (prev.length < MAX_QUANTITY_DIGITS ? prev + digit : prev))
-          }
-          onBackspace={() => setDigits((prev) => prev.slice(0, -1))}
-          onClear={() => setDigits('')}
-        />
+            <NumericKeypad
+              disabled={isSubmitting}
+              onDigit={(digit) =>
+                setDigits((prev) => (prev.length < MAX_QUANTITY_DIGITS ? prev + digit : prev))
+              }
+              onBackspace={() => setDigits((prev) => prev.slice(0, -1))}
+              onClear={() => setDigits('')}
+            />
+          </div>
 
-        <ItemNoteField value={note} onChange={setNote} disabled={isSubmitting} />
+          <ItemNoteField value={note} onChange={setNote} disabled={isSubmitting} />
+        </div>
 
         {error && (
           <div className="banner banner--error item-dialog-error" role="alert">
@@ -107,7 +115,7 @@ export function QuantityModal({
           </div>
         )}
 
-        <div className="modal-actions">
+        <div className="modal-actions item-dialog-actions">
           <TouchButton variant="secondary" size="lg" onClick={onCancel} disabled={isSubmitting}>
             Otkaži
           </TouchButton>
