@@ -36,6 +36,20 @@ export async function loginAsCashier(
   await page.getByRole('button', { name: 'Prijava' }).click();
 }
 
+/**
+ * Login, then pick the free table on the floor plan. Login lands on /tables ("Izbor stola");
+ * the orders screen is only reachable through a table.
+ */
+export async function loginAndOpenTable(page: Page): Promise<void> {
+  await loginAsCashier(page);
+  await openTable(page);
+}
+
+/** Taps the free table on the floor plan (must already be on /tables). */
+export async function openTable(page: Page): Promise<void> {
+  await page.getByRole('button', { name: /^Sto 1, .*Slobodan$/ }).click();
+}
+
 /** Opens the quantity modal for a product tile and confirms it. */
 export async function addProduct(
   page: Page,
@@ -73,7 +87,10 @@ export const pos = {
    * as text against this container rather than located individually.
    */
   cart: (page: Page) => page.getByRole('complementary'),
-  ordersHeading: (page: Page) => page.getByRole('heading', { name: 'Narudžba', exact: true }),
+  tablesHeading: (page: Page) => page.getByRole('heading', { name: 'Izbor stola', exact: true }),
+  // The h1 now also carries the selected table's label ("Narudžba Sto 1"), so the whole-label
+  // exact match this used to be would never match; anchor on the title instead.
+  ordersHeading: (page: Page) => page.getByRole('heading', { name: /^Narudžba( Sto \d+)?$/ }),
   paymentHeading: (page: Page) => page.getByRole('heading', { name: 'Naplata', exact: true }),
   cartHeading: (page: Page) => page.getByRole('heading', { name: 'Račun', exact: true }),
 

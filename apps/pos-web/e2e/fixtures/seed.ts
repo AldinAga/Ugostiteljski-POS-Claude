@@ -12,9 +12,39 @@ export const TENANT_ID = E2E_TENANT_ID;
 export const LOCATION_ID = '22222222-2222-4222-8222-222222222222';
 export const EMPLOYEE_ID = '33333333-3333-4333-8333-333333333333';
 
+/** What GET /auth/me reports. After a page reload the till knows the cashier only by this name. */
+export const EMPLOYEE_FIRST_NAME = 'Marko';
+export const EMPLOYEE_LAST_NAME = 'Marković';
+export const EMPLOYEE_FULL_NAME = `${EMPLOYEE_FIRST_NAME} ${EMPLOYEE_LAST_NAME}`;
+
 /** Credentials the LoginPage keypad taps in. Test-only values, not real secrets. */
 export const EMPLOYEE_CODE = '1001';
 export const EMPLOYEE_PIN = '1234';
+
+/**
+ * The floor plan the till shows right after login (TablesPage). One area with one free table —
+ * enough for every flow, which just needs "a table to open an order on".
+ * Contract: apps/pos-web/src/stores/tables.ts::Area / VenueTable.
+ */
+export const AREA_HALL = {
+  id: '44444444-4444-4444-8444-444444444301',
+  locationId: LOCATION_ID,
+  name: 'Sala',
+  code: 'SALA',
+  displayOrder: 1,
+  isActive: true,
+};
+
+export const TABLE_ONE = {
+  id: '44444444-4444-4444-8444-444444444311',
+  areaId: AREA_HALL.id,
+  number: 1,
+  name: null,
+  capacity: 4,
+  status: 'available',
+  position: { x: 1, y: 1 },
+  isActive: true,
+};
 
 export const CATEGORY_DRINKS = {
   id: '44444444-4444-4444-8444-444444444401',

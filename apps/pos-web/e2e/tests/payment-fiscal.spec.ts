@@ -12,7 +12,7 @@
  */
 import { CASH_SESSION_ID, test, expect, jsonBody } from '../fixtures/backend';
 import { EMPLOYEE_ID, LOCATION_ID, PRODUCT_ESPRESSO, TENANT_ID } from '../fixtures/seed';
-import { addProduct, loginAsCashier, pos, tapDigits } from '../support/pos';
+import { addProduct, loginAndOpenTable, openTable, pos, tapDigits } from '../support/pos';
 
 /** PaymentPage's FISCAL_RESULT_AUTO_CONTINUE_MS is 8000 — overshoot it comfortably. */
 const PAST_AUTO_CONTINUE = 20_000;
@@ -30,7 +30,7 @@ const TOTAL_MINOR_DIGITS = String(PRODUCT_ESPRESSO.basePriceMinor);
  */
 async function openPayment(page: import('@playwright/test').Page): Promise<void> {
   await page.goto('/login');
-  await loginAsCashier(page);
+  await loginAndOpenTable(page);
   await expect(pos.ordersHeading(page)).toBeVisible();
   await addProduct(page, PRODUCT_ESPRESSO.name);
   await expect(pos.cart(page)).toContainText(/Ukupno\s*120,00 din\./);
@@ -167,10 +167,13 @@ test.describe('Fiscal compliance mode: optional (fail open)', () => {
     await expect(pos.supervisorOverride(page)).toHaveCount(0);
     await expect(pos.continueAfterFiscal(page)).toBeVisible();
 
-    // The 8s auto-continue timer really does fire and return the terminal to a fresh order.
+    // The 8s auto-continue timer really does fire. UPDATED: it now returns the terminal to the
+    // table picker (the paid table's order is closed and the cart's tableId cleared) rather
+    // than to a fresh /orders screen; the next table starts with an empty cart.
     await page.clock.fastForward(PAST_AUTO_CONTINUE);
-    await expect(pos.ordersHeading(page)).toBeVisible();
-    await expect(page).toHaveURL(/\/orders$/);
+    await expect(pos.tablesHeading(page)).toBeVisible();
+    await expect(page).toHaveURL(/\/tables$/);
+    await openTable(page);
     await expect(pos.cart(page)).toContainText('Korpa je prazna.');
   });
 });
@@ -285,7 +288,9 @@ test.describe('Fiscal compliance mode: required (fail closed)', () => {
 
     await pos.supervisorOverride(page).click();
 
-    await expect(pos.ordersHeading(page)).toBeVisible();
+    // UPDATED like the auto-continue test: the exit is the table picker, then a fresh cart.
+    await expect(pos.tablesHeading(page)).toBeVisible();
+    await openTable(page);
     await expect(pos.cart(page)).toContainText('Korpa je prazna.');
     // The sale stays captured-but-unfiscalized; nothing was re-posted on the way out.
     expect(backend.countOf('POST', '/fiscal/invoices')).toBe(1);

@@ -1,5 +1,5 @@
 import { defineConfig, devices } from '@playwright/test';
-import { CLOUD_API_BASE_URL, E2E_TENANT_ID, GATEWAY_BASE_URL } from './e2e/fixtures/endpoints';
+import { E2E_TENANT_ID, GATEWAY_BASE_URL } from './e2e/fixtures/endpoints';
 
 /**
  * Browser test configuration for pos-web.
@@ -60,10 +60,11 @@ export default defineConfig({
       // pos-web has no tenant-selection UI; the tenant is baked into the terminal.
       // Login and catalog loading both hard-fail without this.
       VITE_DEFAULT_TENANT_ID: E2E_TENANT_ID,
-      // Point the app at dedicated ports so that (a) it never collides with the dev
+      // Point the gateway at a dedicated port so that (a) it never collides with the dev
       // server's own port and (b) any request the fixture does not model fails as a
       // visible connection error instead of quietly receiving Vite's index.html.
-      VITE_API_BASE_URL: CLOUD_API_BASE_URL,
+      // cloud-api needs no variable: the app hard-codes the same-origin /api/backend path,
+      // which the fixture intercepts.
       VITE_GATEWAY_BASE_URL: GATEWAY_BASE_URL,
       // Empty disables the KDS order-ready WebSocket entirely (see utils/config.ts) —
       // there is no cloud-api to connect to and it is not under test here.

@@ -11,11 +11,18 @@ import { test, expect } from '../fixtures/backend';
 import {
   DEVICE_CREDENTIAL,
   DEVICE_ID,
-  EMPLOYEE_CODE,
+  EMPLOYEE_FULL_NAME,
   PAIRING_CODE,
   TENANT_ID,
 } from '../fixtures/seed';
-import { addProduct, loginAsCashier, pairTerminal, pos, tapDigits } from '../support/pos';
+import {
+  addProduct,
+  loginAndOpenTable,
+  openTable,
+  pairTerminal,
+  pos,
+  tapDigits,
+} from '../support/pos';
 
 test.describe('Unpaired terminal', () => {
   test.beforeEach(async ({ backend }) => {
@@ -155,7 +162,7 @@ test.describe('Paired terminal', () => {
     backend,
   }) => {
     await page.goto('/login');
-    await loginAsCashier(page);
+    await loginAndOpenTable(page);
     await addProduct(page, 'Espreso');
     await expect(pos.cart(page)).toContainText('Espreso');
 
@@ -173,10 +180,10 @@ test.describe('Paired terminal', () => {
 
   test('does not leak the device credential to cloud-api', async ({ page, backend }) => {
     await page.goto('/login');
-    await loginAsCashier(page);
+    await loginAndOpenTable(page);
     await expect(pos.ordersHeading(page)).toBeVisible();
 
-    const cloudCalls = backend.requests.filter((r) => r.url.includes('4010'));
+    const cloudCalls = backend.requests.filter((r) => r.url.includes('/api/backend'));
     expect(cloudCalls.length).toBeGreaterThan(0);
     for (const call of cloudCalls) {
       expect(call.headers['x-device-credential']).toBeUndefined();
@@ -205,7 +212,7 @@ test.describe('Paired terminal', () => {
     backend,
   }) => {
     await page.goto('/login');
-    await loginAsCashier(page);
+    await loginAndOpenTable(page);
     await expect(pos.ordersHeading(page)).toBeVisible();
 
     // The gateway was re-provisioned (or this device was unpaired from the admin side). Every
@@ -223,7 +230,7 @@ test.describe('Paired terminal', () => {
 
   test('re-pairing after a revocation restores a working till', async ({ page, backend }) => {
     await page.goto('/login');
-    await loginAsCashier(page);
+    await loginAndOpenTable(page);
     await expect(pos.ordersHeading(page)).toBeVisible();
 
     backend.scenario.gatewayRejectsDevice = true;
@@ -233,16 +240,22 @@ test.describe('Paired terminal', () => {
     backend.scenario.gatewayRejectsDevice = false;
     await pairTerminal(page, PAIRING_CODE);
 
-    // The cashier session survived — pairing is terminal identity, not shift identity.
+    // The cashier session survived — pairing is terminal identity, not shift identity. UPDATED:
+    // pairing navigates to '/', which now redirects to the table picker, so the cashier lands on
+    // the floor plan and re-opens the table.
+    await expect(pos.tablesHeading(page)).toBeVisible();
+    // The page reloaded through pairing, so the cashier is re-derived from GET /auth/me, which
+    // knows a name rather than the typed employee code the header showed right after login.
+    await expect(page.getByText(EMPLOYEE_FULL_NAME, { exact: true })).toBeVisible();
+    await openTable(page);
     await expect(pos.ordersHeading(page)).toBeVisible();
-    await expect(page.getByText(EMPLOYEE_CODE, { exact: true })).toBeVisible();
     await addProduct(page, 'Espreso');
     await expect(pos.cart(page)).toContainText('Espreso');
   });
 
   test('signing out keeps the terminal paired', async ({ page }) => {
     await page.goto('/login');
-    await loginAsCashier(page);
+    await loginAndOpenTable(page);
     await expect(pos.ordersHeading(page)).toBeVisible();
 
     await page.getByRole('button', { name: 'Odjava' }).click();
@@ -262,7 +275,7 @@ test.describe('Fiscal compliance mode is read from the gateway, not guessed', ()
     backend.scenario.fiscalIssuance = 'failed_terminal';
 
     await page.goto('/login');
-    await loginAsCashier(page);
+    await loginAndOpenTable(page);
     await addProduct(page, 'Espreso');
     await pos.goToPayment(page).click();
     await tapDigits(page, '12000');

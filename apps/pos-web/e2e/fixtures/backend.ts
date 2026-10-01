@@ -44,19 +44,29 @@
  * ---------------------------------------------------------------------------
  * RUNNING AGAINST A REAL BACKEND
  * ---------------------------------------------------------------------------
- * Set `E2E_REAL_BACKEND=1` (plus E2E_API_BASE_URL / E2E_GATEWAY_BASE_URL /
+ * cloud-api is reached by the app ONLY through the same-origin `/api/backend` path with a cookie
+ * session (X-Client-Cookie-Capable on every call, X-CSRF-Token on mutations). This fixture
+ * therefore intercepts `/api/backend/*` on the page's own origin and models the session: it
+ * answers 401 until POST /employees/verify-pin sets one, serves GET /auth/me, and rejects
+ * cookie-session mutations that lack the CSRF token it issued.
+ *
+ * Set `E2E_REAL_BACKEND=1` (plus CLOUD_API_INTERNAL_URL for the Vite proxy / E2E_GATEWAY_BASE_URL /
  * E2E_TENANT_ID — see fixtures/endpoints.ts). The fixture then installs NO routes
  * and every request goes to the real services. Scenario-driven tests that inject
  * failures are tagged `@mocked` and can be excluded with `--grep-invert @mocked`.
  */
 import { test as base, expect } from '@playwright/test';
 import type { Page, Route } from '@playwright/test';
-import { CLOUD_API_PREFIX, INTERCEPTED_ORIGINS, USE_REAL_BACKEND } from './endpoints';
+import { CLOUD_API_PROXY_PREFIX, GATEWAY_ORIGIN, USE_REAL_BACKEND } from './endpoints';
 import {
+  AREA_HALL,
+  TABLE_ONE,
   CATEGORIES,
   DEVICE_CREDENTIAL,
   DEVICE_ID,
+  EMPLOYEE_FIRST_NAME,
   EMPLOYEE_ID,
+  EMPLOYEE_LAST_NAME,
   LOCATION_ID,
   PAIRING_CODE,
   PRINTER_ID,
@@ -105,6 +115,8 @@ export interface BackendScenario {
    * page; 'forbidden' -> 403, the answer a waiter without payments.view gets (ruling R1).
    */
   cashSession: 'open' | 'none' | 'forbidden';
+  /** GET /auth/me -> effective permissions of the logged-in employee (gates e.g. payment voids). */
+  permissions: string[];
 }
 
 const DEFAULT_SCENARIO: BackendScenario = {
@@ -116,6 +128,7 @@ const DEFAULT_SCENARIO: BackendScenario = {
   printer: 'available',
   createOrderDelayMs: 0,
   cashSession: 'open',
+  permissions: ['orders.create', 'orders.read', 'payments.view', 'payments.void'],
 };
 
 /** The open shift the mocked cloud-api reports; cash payments must carry it (ruling R1). */
@@ -366,19 +379,32 @@ async function seedDeviceCredential(page: Page): Promise<void> {
 // The router
 // ---------------------------------------------------------------------------
 
+/** True for the same-origin path cloud-api is reached through (`/api/backend/...`). */
+function isCloudApiPath(pathname: string): boolean {
+  return pathname === CLOUD_API_PROXY_PREFIX || pathname.startsWith(`${CLOUD_API_PROXY_PREFIX}/`);
+}
+
+/** Routes the real cloud-api exposes without a session (@SkipAuth). */
+const PUBLIC_CLOUD_PATHS = new Set(['/employees/verify-pin']);
+
 async function installBackend(page: Page, backend: Backend, scenario: BackendScenario) {
   let order: ServerOrder | null = null;
   let itemSeq = 0;
   let orderSeq = 0;
+  // The cookie session. The real browser holds an HttpOnly cookie that JS never sees; the page
+  // only ever learns the CSRF token. Modelled as one flag + one token per tab (= per test).
+  let sessionActive = false;
+  let csrfToken = '';
+  let loginSeq = 0;
 
   await page.route(
-    (url) => (INTERCEPTED_ORIGINS as readonly string[]).includes(url.origin),
+    (url) => url.origin === GATEWAY_ORIGIN || isCloudApiPath(url.pathname),
     async (route) => {
       const request = route.request();
       const method = request.method();
       const url = new URL(request.url());
-      const isCloudApi = url.pathname.startsWith(CLOUD_API_PREFIX);
-      const path = isCloudApi ? url.pathname.slice(CLOUD_API_PREFIX.length) : url.pathname;
+      const isCloudApi = isCloudApiPath(url.pathname);
+      const path = isCloudApi ? url.pathname.slice(CLOUD_API_PROXY_PREFIX.length) : url.pathname;
 
       if (method === 'OPTIONS') {
         await route.fulfill({ status: 204, headers: CORS_HEADERS, body: '' });
@@ -387,6 +413,47 @@ async function installBackend(page: Page, backend: Backend, scenario: BackendSce
 
       const headers = request.headers();
       backend.requests.push({ method, path, url: request.url(), body: parseBody(route), headers });
+
+      // ---- cloud-api session gate -----------------------------------------
+      // Contract: the global auth guard + CsrfService in apps/cloud-api. Every route except the
+      // @SkipAuth ones needs the session cookie (401 without), and a cookie-authenticated
+      // mutation additionally needs the X-CSRF-Token the login/me response handed out (403
+      // without). Sitting ahead of every cloud-api handler, like the real guard chain, so a
+      // pos-web call that forgets the session headers fails here instead of passing silently.
+      if (isCloudApi && !PUBLIC_CLOUD_PATHS.has(path)) {
+        if (!sessionActive) {
+          await json(route, 401, { statusCode: 401, message: 'Unauthorized' });
+          return;
+        }
+        if (method !== 'GET' && method !== 'HEAD' && headers['x-csrf-token'] !== csrfToken) {
+          await json(route, 403, { statusCode: 403, message: 'Invalid CSRF token' });
+          return;
+        }
+      }
+
+      // Contract: apps/cloud-api/src/modules/auth/auth.controller.ts::me. Answers the page-load
+      // session probe (src/utils/sessionAuth.ts::bootstrapSession).
+      if (method === 'GET' && path === '/auth/me') {
+        await json(route, 200, {
+          id: EMPLOYEE_ID,
+          firstName: EMPLOYEE_FIRST_NAME,
+          lastName: EMPLOYEE_LAST_NAME,
+          email: 'marko@e2e.test',
+          tenantId: TENANT_ID,
+          permissions: scenario.permissions,
+          tenant: { isDemo: false },
+          csrfToken,
+        });
+        return;
+      }
+
+      // Contract: auth.controller.ts logout — clears the session cookie.
+      if (method === 'POST' && path === '/auth/logout') {
+        sessionActive = false;
+        csrfToken = '';
+        await json(route, 200, { success: true });
+        return;
+      }
 
       // ---- site-gateway device auth ---------------------------------------
       // Contract: apps/site-gateway/src/core/device-auth.ts. A single default-deny `onRequest`
@@ -458,11 +525,28 @@ async function installBackend(page: Page, backend: Backend, scenario: BackendSce
           await json(route, 200, { verified: false });
           return;
         }
+        // Only a proxied (cookie-capable) client gets a session: the cookie is set and the body
+        // carries csrfToken. Without X-Client-Cookie-Capable the real controller falls back to
+        // the bearer shape and omits csrfToken — which pos-web treats as a failed login — so a
+        // regression that stops sending the header surfaces here exactly as it would for real.
+        const cookieCapable = headers['x-client-cookie-capable'] === '1';
+        if (!cookieCapable) {
+          await json(route, 200, {
+            verified: true,
+            employeeId: EMPLOYEE_ID,
+            accessToken: 'e2e.access.token',
+            expiresIn: 3600,
+          });
+          return;
+        }
+        loginSeq += 1;
+        sessionActive = true;
+        csrfToken = `e2e-csrf-${loginSeq}`;
         await json(route, 200, {
           verified: true,
           employeeId: EMPLOYEE_ID,
-          accessToken: 'e2e.access.token',
           expiresIn: 3600,
+          csrfToken,
         });
         return;
       }
@@ -473,6 +557,24 @@ async function installBackend(page: Page, backend: Backend, scenario: BackendSce
         await json(route, 200, [
           { id: LOCATION_ID, tenantId: TENANT_ID, name: 'Glavna lokacija', isActive: true },
         ]);
+        return;
+      }
+
+      // Contract: area.controller.ts::findAll / table.controller.ts::findAll (both bare arrays;
+      // /tables requires an areaId). The floor plan is the screen right after login.
+      if (method === 'GET' && path === '/areas') {
+        await json(route, 200, [AREA_HALL]);
+        return;
+      }
+      if (method === 'GET' && path === '/tables') {
+        const areaId = url.searchParams.get('areaId');
+        await json(route, 200, areaId === AREA_HALL.id ? [TABLE_ONE] : []);
+        return;
+      }
+
+      // Contract: guest-request controller GET /guest-requests -> bare array of open requests.
+      if (method === 'GET' && path === '/guest-requests') {
+        await json(route, 200, []);
         return;
       }
 
@@ -519,19 +621,20 @@ async function installBackend(page: Page, backend: Backend, scenario: BackendSce
         return;
       }
 
-      // Contract: apps/cloud-api/src/modules/orders/order.controller.ts::voidItem.
-      // cart.ts::removeItem is the one order call that still goes to cloud-api, not the
-      // gateway. cloud-api takes tenantId from the request context (TenancyGuard), never
-      // from the body — pos-web correctly sends only reason/employeeId/expectedRevision.
+      // Contract: apps/site-gateway/src/components/orders/order-routes.ts
+      // (POST /orders/:localOrderId/items/:itemId/void) -> 200 toOrderResponse. cart.ts::
+      // removeItem moved here from cloud-api's PATCH (commit 7d8ae1d) so the gateway's own
+      // total — the figure payments and the fiscal receipt are checked against — drops the line.
       const voidMatch =
-        method === 'PATCH' ? /^\/orders\/[^/]+\/items\/([^/]+)\/void$/.exec(path) : null;
+        method === 'POST' ? /^\/orders\/[^/]+\/items\/([^/]+)\/void$/.exec(path) : null;
       if (voidMatch) {
-        const itemId = voidMatch[1];
-        if (order) {
-          const item = order.items.find((i) => i.id === itemId);
-          if (item) item.status = 'voided';
+        if (!order) {
+          await json(route, 404, { error: 'Porudžbina nije pronađena' });
+          return;
         }
-        await json(route, 200, order ? orderResponse(order) : { error: 'no order' });
+        const item = order.items.find((i) => i.id === voidMatch[1]);
+        if (item) item.status = 'voided';
+        await json(route, 200, orderResponse(order));
         return;
       }
 

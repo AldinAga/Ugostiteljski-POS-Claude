@@ -21,7 +21,7 @@
  */
 import { test, expect, jsonBody } from '../fixtures/backend';
 import { EMPLOYEE_ID, PRODUCT_ESPRESSO } from '../fixtures/seed';
-import { addProduct, loginAsCashier, pos } from '../support/pos';
+import { addProduct, loginAndOpenTable, pos } from '../support/pos';
 
 /**
  * Vite dev-server URL of the cart store module. Kept as a constant so that if the store
@@ -44,7 +44,7 @@ interface CartModule {
 
 test.beforeEach(async ({ page }) => {
   await page.goto('/login');
-  await loginAsCashier(page);
+  await loginAndOpenTable(page);
   await expect(pos.ordersHeading(page)).toBeVisible();
 });
 
@@ -122,11 +122,18 @@ test('a failed order creation is retryable — the guard does not latch', async 
     'Nema veze sa serverom. Proverite internet konekciju.'
   );
 
+  // UI CHANGED, test updated: a failed add used to close the quantity modal and leave only the
+  // cart banner ("U redu" to dismiss). OrdersPage now keeps the modal OPEN on failure (it closes
+  // only when addProduct succeeds) so the cashier can retry in place, and the modal blocks the
+  // cart behind it. The retry is therefore the modal's own "Dodaj" button.
+  //
   // The in-flight promise must be cleared on failure, otherwise every later attempt would
   // await a promise that already rejected and the terminal would be wedged until reload.
-  await pos.cart(page).getByRole('button', { name: 'U redu' }).click();
-  await addProduct(page, PRODUCT_ESPRESSO.name);
+  const modal = page.getByRole('dialog');
+  await expect(modal).toBeVisible();
+  await modal.getByRole('button', { name: /^Dodaj \(/ }).click();
 
+  await expect(modal).toBeHidden();
   await expect(pos.cart(page)).toContainText(`1× ${PRODUCT_ESPRESSO.name}`);
   expect(backend.countOf('POST', '/orders')).toBe(1);
 });
