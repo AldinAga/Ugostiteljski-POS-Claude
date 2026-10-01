@@ -33,7 +33,10 @@ const ConfigSchema = Type.Object({
   SYNC_ENDPOINT_URL: Type.Optional(Type.String()),
   SYNC_POLL_INTERVAL_MS: Type.Optional(Type.Number({ default: 1000 })),
   SYNC_BATCH_SIZE: Type.Optional(Type.Number({ default: 20 })),
-  SYNC_MAX_RETRY_COUNT: Type.Optional(Type.Number({ default: 8 })),
+  // There is deliberately no total attempt limit any more: transient failures (WAN, 5xx, 429,
+  // 401/404/409 — see OutboxWorker) retry forever with backoff capped at SYNC_RETRY_MAX_MS.
+  // Only cloud refusals of the event itself count, and this many dead-letter it.
+  SYNC_DEAD_LETTER_AFTER_REJECTIONS: Type.Optional(Type.Number({ default: 3, minimum: 1 })),
   SYNC_RETRY_BASE_MS: Type.Optional(Type.Number({ default: 2000 })),
   SYNC_RETRY_MAX_MS: Type.Optional(Type.Number({ default: 300000 })),
   SYNC_REQUEST_TIMEOUT_MS: Type.Optional(Type.Number({ default: 10000 })),

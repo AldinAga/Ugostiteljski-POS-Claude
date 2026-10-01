@@ -1,7 +1,8 @@
 import type { FastifyInstance } from 'fastify';
 
 /**
- * Local operator page for minting pairing codes: GET /admin on the gateway.
+ * Local operator page for minting pairing codes and for the cloud-sync dead letters (events
+ * the cloud refused, with a requeue button): GET /admin on the gateway.
  *
  * Why here and not in admin-web: pairing codes are issued by THIS gateway, which in
  * production sits behind the restaurant's router — the cloud admin panel cannot reach it.
@@ -84,6 +85,13 @@ const PAGE_HTML = `<!doctype html>
   li { display: flex; justify-content: space-between; gap: 1rem; padding: .7rem .85rem; border-radius: 10px; background: rgba(127,127,127,.08); font-size: .92rem; }
   li small { color: var(--muted); }
   .hint { font-size: .85rem; color: var(--muted); margin: .5rem 0 0; }
+  .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: .5rem; margin-bottom: .9rem; }
+  .stat { padding: .7rem .8rem; border-radius: 12px; background: rgba(127,127,127,.08); }
+  .stat b { display: block; font-size: 1.5rem; font-variant-numeric: tabular-nums; line-height: 1.2; }
+  .stat span { font-size: .78rem; color: var(--muted); }
+  .stat.alert b { color: var(--err); }
+  #failed-list li { flex-direction: column; gap: .2rem; }
+  #failed-list li code { font: .78rem ui-monospace, Consolas, monospace; color: var(--muted); overflow-wrap: anywhere; }
   [hidden] { display: none !important; }
   @media (prefers-reduced-motion: reduce) {
     .code { animation: none; }
@@ -139,6 +147,22 @@ const PAGE_HTML = `<!doctype html>
       <button id="refresh" class="btn btn-ghost" type="button" style="width:auto;padding:.4rem .8rem">Osveži</button>
     </div>
     <ul id="devices"><li><small>Unesite token da vidite listu.</small></li></ul>
+  </section>
+
+  <section class="card" aria-labelledby="sync-title">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:.75rem">
+      <h2 id="sync-title" style="margin:0;font-size:1.05rem">Sinhronizacija sa oblakom</h2>
+      <button id="sync-refresh" class="btn btn-ghost" type="button" style="width:auto;padding:.4rem .8rem">Osveži</button>
+    </div>
+    <div class="stats">
+      <div class="stat"><b id="stat-pending">–</b><span>Na čekanju</span></div>
+      <div class="stat"><b id="stat-retrying">–</b><span>Ponovni pokušaji</span></div>
+      <div class="stat" id="stat-failed-box"><b id="stat-failed">–</b><span>Odbijeno</span></div>
+    </div>
+    <p class="hint" style="margin:0 0 .75rem">Događaji na čekanju se šalju sami čim veza proradi. Odbijene je oblak vratio kao neispravne: otklonite uzrok, pa ih pošaljite ponovo.</p>
+    <ul id="failed-list"></ul>
+    <button id="requeue" class="btn" type="button" style="margin-top:.75rem" hidden>Ponovo pošalji odbijene</button>
+    <p id="sync-msg" class="msg" role="status"></p>
   </section>
 </main>
 <script src="/admin/app.js"></script>
@@ -260,6 +284,74 @@ const PAGE_JS = `(() => {
     }
   }
 
+  const EVENT_LABELS = {
+    'order.created.offline': 'Nova narudžba',
+    'order.item_added.offline': 'Dodata stavka',
+    'order.sent_to_kitchen.offline': 'Slanje u kuhinju',
+    'order.payment_recorded.offline': 'Uplata',
+    'order.payment_voided.offline': 'Storno uplate',
+    'order.item_voided.offline': 'Storno stavke',
+    'fiscal.document.created': 'Fiskalni račun',
+  };
+  const failedList = $('failed-list');
+  const requeueBtn = $('requeue');
+  const syncMsg = $('sync-msg');
+
+  function setSyncMsg(text, kind) {
+    syncMsg.textContent = text || '';
+    syncMsg.className = 'msg' + (kind ? ' ' + kind : '');
+  }
+
+  async function loadSync() {
+    if (!tokenInput.value.trim()) return;
+    try {
+      const res = await fetch('/api/outbox/failed', { headers: headers() });
+      if (res.status === 401) { setSyncMsg('Pogrešan administratorski token.', 'err'); return; }
+      if (!res.ok) { setSyncMsg('Stanje nije dostupno (' + res.status + ').', 'err'); return; }
+      const data = await res.json();
+      $('stat-pending').textContent = String(data.status.pending);
+      $('stat-retrying').textContent = String(data.status.retrying);
+      $('stat-failed').textContent = String(data.status.failed);
+      $('stat-failed-box').classList.toggle('alert', data.status.failed > 0);
+      failedList.innerHTML = '';
+      for (const ev of data.failed || []) {
+        const li = document.createElement('li');
+        const title = document.createElement('span');
+        title.textContent = (EVENT_LABELS[ev.eventType] || ev.eventType) + ' · ' +
+          new Date(ev.createdAt.replace(' ', 'T') + (/Z|[+-]\\d\\d:?\\d\\d$/.test(ev.createdAt) ? '' : 'Z')).toLocaleString('sr-Latn-RS');
+        const reason = document.createElement('code');
+        reason.textContent = ev.lastError || '';
+        li.append(title, reason);
+        failedList.append(li);
+      }
+      requeueBtn.hidden = !(data.status.failed > 0);
+      setSyncMsg('');
+    } catch (e) {
+      setSyncMsg('Gateway nije dostupan.', 'err');
+    }
+  }
+
+  async function requeue() {
+    requeueBtn.disabled = true;
+    try {
+      const res = await fetch('/api/outbox/requeue', { method: 'POST', headers: headers(), body: '{}' });
+      if (res.status === 401) throw new Error('Pogrešan administratorski token.');
+      if (!res.ok) throw new Error('Gateway je odbio zahtev (' + res.status + ').');
+      const data = await res.json();
+      setSyncMsg('Ponovo poslato: ' + data.requeued + '.', 'ok');
+      await loadSync();
+      setSyncMsg('Ponovo poslato: ' + data.requeued + '.', 'ok');
+    } catch (err) {
+      setSyncMsg(err.message || 'Slanje nije uspelo.', 'err');
+    } finally {
+      requeueBtn.disabled = false;
+    }
+  }
+
+  tokenInput.addEventListener('change', loadSync);
+  requeueBtn.addEventListener('click', requeue);
+  $('sync-refresh').addEventListener('click', loadSync);
+
   genBtn.addEventListener('click', generate);
   $('again').addEventListener('click', generate);
   $('refresh').addEventListener('click', loadDevices);
@@ -268,11 +360,15 @@ const PAGE_JS = `(() => {
     catch (e) { setMsg('Kopiranje nije uspelo — prepišite kod ručno.', 'err'); }
   });
   loadDevices();
+  loadSync();
 })();`;
 
 export function registerAdminPage(gateway: FastifyInstance): void {
   gateway.get('/admin', async (_request, reply) => {
-    return reply.type('text/html; charset=utf-8').header('cache-control', 'no-store').send(PAGE_HTML);
+    return reply
+      .type('text/html; charset=utf-8')
+      .header('cache-control', 'no-store')
+      .send(PAGE_HTML);
   });
 
   gateway.get('/admin/app.js', async (_request, reply) => {

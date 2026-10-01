@@ -231,8 +231,15 @@ describe('CHAOS: cloud-api unreachable / WAN partition simulation', () => {
     expect(afterAttempt).toHaveLength(4);
     for (const row of afterAttempt) {
       expect(row.processed_at).toBeNull(); // nothing falsely marked delivered
-      expect(row.retry_count).toBe(1); // one real attempt, one real failure, recorded
-      expect(row.last_error).toBeTruthy(); // a real error message from a real failed connection
+    }
+    // All four events belong to one order, and the worker keeps an aggregate in order: only its
+    // oldest event is sent while it is undelivered. One real attempt, one real failure, recorded;
+    // the other three wait their turn rather than racing ahead of order.created.offline.
+    const [head, ...followers] = afterAttempt;
+    expect(head.retry_count).toBe(1);
+    expect(head.last_error).toBeTruthy(); // a real error message from a real failed connection
+    for (const row of followers) {
+      expect(row.retry_count).toBe(0);
     }
 
     // The local order is still fully usable/readable via the Gateway's own local-read route,

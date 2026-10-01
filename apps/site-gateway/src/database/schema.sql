@@ -16,7 +16,14 @@ CREATE TABLE IF NOT EXISTS outbox (
   retry_count INTEGER NOT NULL DEFAULT 0,
   last_error TEXT,
   next_attempt_at TEXT,
-  last_attempt_at TEXT
+  last_attempt_at TEXT,
+  -- v14: responses the cloud refused on the event's merits (4xx other than the retryable
+  -- ones), counted apart from retry_count so a long WAN outage never uses up this budget.
+  rejection_count INTEGER NOT NULL DEFAULT 0,
+  -- v14: set once rejection_count reaches the budget (or the stored payload is unreadable).
+  -- A dead-lettered row is never sent again until an operator requeues it; it is still
+  -- undelivered (processed_at stays NULL) and never deleted.
+  dead_lettered_at TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_outbox_processed ON outbox(processed_at);

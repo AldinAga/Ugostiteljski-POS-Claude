@@ -6,7 +6,11 @@ import type { EntitlementCacheService } from '../components/entitlement-cache.js
 import type { HardLockManager } from '../components/hard-lock.js';
 import type { DevicePairingService } from '../components/device-pairing.js';
 import type { ModuleAccessResolver } from '../components/module-access-resolver.js';
-import { getOutboxStatus } from '../components/outbox-status.js';
+import {
+  getOutboxStatus,
+  listFailedOutbox,
+  requeueFailedOutbox,
+} from '../components/outbox-status.js';
 import { PairingAttemptLimiter } from '../core/pairing-rate-limit.js';
 
 /**
@@ -142,10 +146,42 @@ export function registerApiRoutes(
     return reply.send({
       pending: status.pending,
       failed: status.failed,
+      retrying: status.retrying,
       oldestPendingCreatedAt: status.oldestPendingCreatedAt,
       oldestPendingAgeSeconds: status.oldestPendingAgeSeconds,
     });
   });
+
+  // Dead-lettered sync events, for the operator page. Admin token ONLY (core/device-auth.ts
+  // ADMIN_ONLY_ROUTES): a paired till's credential does not open these.
+  gateway.get('/api/outbox/failed', async (_request, reply) => {
+    return reply.send({ status: getOutboxStatus(db), failed: listFailedOutbox(db) });
+  });
+
+  gateway.post(
+    '/api/outbox/requeue',
+    {
+      schema: {
+        body: Type.Object(
+          {
+            ids: Type.Optional(
+              Type.Array(Type.String({ minLength: 1, maxLength: 128 }), { maxItems: 500 })
+            ),
+          },
+          { additionalProperties: false }
+        ),
+      },
+    },
+    async (request, reply) => {
+      const { ids } = (request.body ?? {}) as { ids?: string[] };
+      const requeued = requeueFailedOutbox(db, ids);
+      logger.warn(
+        { requeued, scoped: ids !== undefined },
+        'Operator requeued dead-lettered outbox events'
+      );
+      return reply.send({ requeued });
+    }
+  );
 
   // Inbox status
   gateway.get('/api/inbox/status', async (_request, reply) => {

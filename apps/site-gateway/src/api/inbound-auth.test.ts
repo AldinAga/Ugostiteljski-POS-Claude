@@ -168,6 +168,8 @@ const PROTECTED_ROUTES: Array<{
     effectTable: 'local_config',
   },
   { method: 'GET', url: '/api/outbox/status' },
+  { method: 'GET', url: '/api/outbox/failed' },
+  { method: 'POST', url: '/api/outbox/requeue', payload: {} },
   { method: 'GET', url: '/api/inbox/status' },
   { method: 'GET', url: '/api/entitlement/status' },
   { method: 'POST', url: '/api/entitlement/refresh' },
@@ -449,6 +451,10 @@ describe('pairing bootstrap', () => {
     expect(page.body).toContain('/admin/app.js');
     expect(script.statusCode).toBe(200);
     expect(script.headers['content-type']).toContain('javascript');
+    // The script lives in a TS template literal, where one unescaped character silently
+    // changes what the browser receives: prove what is served at least parses.
+    expect(() => new Function(script.body)).not.toThrow();
+    expect(page.body).toContain('id="requeue"');
   });
 
   it('lets the operator admin token list paired devices', async () => {
@@ -589,6 +595,140 @@ describe('pairing bootstrap', () => {
       headers: target.headers,
     });
     expect(afterRevoke.statusCode).toBe(401);
+  });
+});
+
+/**
+ * Dead-lettered sync events are the operator's to deal with: listing them shows order and
+ * payment payload metadata and requeueing re-sends money events to the cloud, so both routes
+ * take the operator admin token ONLY — unlike the pairing routes, a paired terminal's device
+ * credential is not enough.
+ */
+describe('outbox dead-letter admin', () => {
+  let h: Harness;
+  const admin = { 'x-gateway-admin-token': ADMIN_TOKEN };
+
+  function insertOutbox(id: string, deadLettered: boolean) {
+    h.db
+      .prepare(
+        `INSERT INTO outbox (id, aggregate_type, aggregate_id, event_type, payload, last_error,
+                             rejection_count, dead_lettered_at)
+         VALUES (?, 'order', ?, 'order.created.offline', '{}', ?, ?, ?)`
+      )
+      .run(
+        id,
+        `order-${id}`,
+        deadLettered ? 'Cloud sync endpoint returned 400: SYNC_EVENT_INVALID_ID' : null,
+        deadLettered ? 3 : 0,
+        deadLettered ? '2026-10-01T08:00:00.000Z' : null
+      );
+  }
+
+  beforeEach(async () => {
+    h = await buildHarness();
+    insertOutbox('evt-dead-1', true);
+    insertOutbox('evt-dead-2', true);
+    insertOutbox('evt-pending', false);
+  });
+
+  afterEach(async () => {
+    await h.app.close();
+    h.db.close();
+  });
+
+  it('lists dead-lettered events with their reason and the outbox counts for the admin token', async () => {
+    const res = await h.app.inject({ method: 'GET', url: '/api/outbox/failed', headers: admin });
+
+    expect(res.statusCode).toBe(200);
+    const body = res.json();
+    expect(body.status).toMatchObject({ pending: 3, failed: 2 });
+    expect(body.failed.map((r: { id: string }) => r.id).sort()).toEqual([
+      'evt-dead-1',
+      'evt-dead-2',
+    ]);
+    expect(body.failed[0].lastError).toContain('SYNC_EVENT_INVALID_ID');
+    // The payload itself is not echoed: counts and reasons are enough to act on.
+    expect(body.failed[0]).not.toHaveProperty('payload');
+  });
+
+  it('requeues every dead-lettered event for the admin token', async () => {
+    const res = await h.app.inject({
+      method: 'POST',
+      url: '/api/outbox/requeue',
+      headers: admin,
+      payload: {},
+    });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ requeued: 2 });
+    const stillDead = h.db
+      .prepare('SELECT COUNT(*) AS c FROM outbox WHERE dead_lettered_at IS NOT NULL')
+      .get() as { c: number };
+    expect(stillDead.c).toBe(0);
+  });
+
+  it('requeues only the named events when ids are given', async () => {
+    const res = await h.app.inject({
+      method: 'POST',
+      url: '/api/outbox/requeue',
+      headers: admin,
+      payload: { ids: ['evt-dead-2'] },
+    });
+
+    expect(res.json()).toEqual({ requeued: 1 });
+    const dead = h.db
+      .prepare('SELECT id FROM outbox WHERE dead_lettered_at IS NOT NULL')
+      .all() as Array<{ id: string }>;
+    expect(dead.map((r) => r.id)).toEqual(['evt-dead-1']);
+  });
+
+  it('refuses a paired device credential on both routes (admin token only), changing nothing', async () => {
+    const pos = pairDevice(h.db, { id: 'dev-pos', tenantId: TENANT_A, locationId: LOCATION_A });
+
+    const list = await h.app.inject({
+      method: 'GET',
+      url: '/api/outbox/failed',
+      headers: pos.headers,
+    });
+    const requeue = await h.app.inject({
+      method: 'POST',
+      url: '/api/outbox/requeue',
+      headers: pos.headers,
+      payload: {},
+    });
+
+    expect(list.statusCode).toBe(401);
+    expect(requeue.statusCode).toBe(401);
+    const stillDead = h.db
+      .prepare('SELECT COUNT(*) AS c FROM outbox WHERE dead_lettered_at IS NOT NULL')
+      .get() as { c: number };
+    expect(stillDead.c).toBe(2);
+  });
+
+  it('refuses a wrong admin token', async () => {
+    const res = await h.app.inject({
+      method: 'POST',
+      url: '/api/outbox/requeue',
+      headers: { 'x-gateway-admin-token': 'not-the-token' },
+      payload: {},
+    });
+
+    expect(res.statusCode).toBe(401);
+  });
+
+  it('rejects a malformed requeue body before touching the outbox', async () => {
+    const res = await h.app.inject({
+      method: 'POST',
+      url: '/api/outbox/requeue',
+      headers: admin,
+      payload: { ids: 'evt-dead-1', everything: true },
+    });
+
+    expect(res.statusCode).toBe(400);
+    const stillDead = h.db
+      .prepare('SELECT COUNT(*) AS c FROM outbox WHERE dead_lettered_at IS NOT NULL')
+      .get() as { c: number };
+    expect(stillDead.c).toBe(2);
   });
 });
 

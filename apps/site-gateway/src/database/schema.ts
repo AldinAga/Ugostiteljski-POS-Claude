@@ -17,6 +17,8 @@ export const outbox = sqliteTable('outbox', {
   lastError: text('last_error'),
   nextAttemptAt: text('next_attempt_at'),
   lastAttemptAt: text('last_attempt_at'),
+  rejectionCount: integer('rejection_count').notNull().default(0),
+  deadLetteredAt: text('dead_lettered_at'),
 });
 
 export const inbox = sqliteTable('inbox', {

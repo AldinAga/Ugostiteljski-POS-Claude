@@ -11,10 +11,34 @@ import type { Logger } from '../core/logger.js';
  *   - never delete a row, delivered or not (audit trail + replay);
  *   - never mark a row delivered unless the cloud actually accepted it;
  *   - never re-mark an already-delivered row (conditional UPDATE ... WHERE processed_at IS NULL);
- *   - back off exponentially between attempts instead of hot-looping against a dead endpoint;
+ *   - back off exponentially between attempts (capped, jittered) instead of hot-looping
+ *     against a dead endpoint;
  *   - `event_id` (== outbox.id, generated at write time) is sent as the idempotency key, so a
  *     retried delivery that the cloud already applied is a no-op there too (see cloud-api's
  *     `sync` module), not a duplicate.
+ *
+ * GIVING UP — only on the event, never on the network. A failure is classified by the
+ * response alone (classifyDeliveryFailure):
+ *   - no response at all (WAN down, DNS, timeout), 5xx, and the 4xx codes that describe the
+ *     gateway's situation rather than the event (401/403 unpaired or misconfigured gateway,
+ *     404 an earlier event not landed yet, 408/425/429, 409 a state conflict a later event
+ *     can resolve) are RETRIED FOREVER. These rows hold offline orders and payments; giving up
+ *     on them after a fixed budget used to strand every event of an outage longer than ~4
+ *     minutes until someone intervened by hand.
+ *   - every other 4xx (400 malformed, 422, 413...) is the cloud refusing the event itself. It
+ *     is retried only up to `deadLetterAfterRejections` times (one stray 4xx from a proxy is
+ *     not a verdict), then DEAD-LETTERED: `dead_lettered_at` is set, the reason stays in
+ *     `last_error`, the row is never sent again on its own and never deleted, and the gateway
+ *     admin page lists it for requeueing (outbox-status.ts requeueFailedOutbox).
+ *   - a row whose stored payload is not JSON can never be sent, so it dead-letters at once.
+ *
+ * ORDERING. The cloud tolerates out-of-order arrival (sync.service.ts: an event whose order
+ * is missing gets 404 and is retried), but with per-row backoff a newer event of an order
+ * easily overtakes an older one that is waiting out a 5-minute backoff — "attempt order, not
+ * success order". So a row is only sent when no OLDER undelivered, non-dead-lettered row of
+ * the same aggregate exists: per-aggregate FIFO, ties on created_at (second precision) broken
+ * by rowid (insertion order). Other aggregates are unaffected. A dead-lettered row does not
+ * block its aggregate — its followers would otherwise wait forever on a person.
  *
  * AUTHENTICATION: every delivery carries this gateway's own device credential
  * (`X-Device-ID` + `X-Device-Credential`) — the same credential HeartbeatWorker sends to
@@ -36,10 +60,14 @@ export interface OutboxWorkerConfig {
   deviceCredential?: string;
   pollIntervalMs?: number;
   batchSize?: number;
-  maxRetryCount?: number;
+  /** Cloud refusals (non-retryable 4xx) an event may collect before it is dead-lettered. */
+  deadLetterAfterRejections?: number;
   retryBaseMs?: number;
+  /** Backoff cap. With jitter a capped row waits between half of this and all of it. */
   retryMaxMs?: number;
   requestTimeoutMs?: number;
+  /** Jitter source in [0, 1). A seam for tests; Math.random in production. */
+  random?: () => number;
 }
 
 export type FetchLike = typeof fetch;
@@ -56,12 +84,63 @@ interface OutboxRow {
   last_error: string | null;
   next_attempt_at: string | null;
   last_attempt_at: string | null;
+  rejection_count: number;
+  dead_lettered_at: string | null;
 }
+
+/** `retryable`: try again later, forever. `rejected`: counts toward dead-lettering. */
+export type DeliveryFailureClass = 'retryable' | 'rejected';
+
+/**
+ * 4xx codes that say something about the gateway's situation, not about the event, so
+ * waiting can fix them:
+ *   401/403 — gateway not paired / credential or tenant misconfigured. Every event fails the
+ *             same way and the operator's fix (pairing) must not find them all dead-lettered;
+ *             SyncController's doc relies on events queueing until the device is paired.
+ *   404     — the order (or item, or payment) the event refers to has not landed yet:
+ *             sync.service.ts deliberately rethrows NotFound so the event retries until the
+ *             earlier event arrives. It is the cloud's ordering mechanism.
+ *   408/425/429 — timeout, too early, rate limited.
+ *   409     — state conflict on the cloud. In sync this is reordering showing through (e.g. an
+ *             item reaching an order the cloud already closed); a later event, such as a sync
+ *             void that reopens the order, can resolve it. Retried like 404 rather than
+ *             dead-lettered; it stays visible in the `retrying` count.
+ */
+const RETRYABLE_4XX = new Set([401, 403, 404, 408, 409, 425, 429]);
+
+/**
+ * @param httpStatus the response status, or null when there was no response at all
+ *   (network error, DNS failure, timeout/abort).
+ */
+export function classifyDeliveryFailure(httpStatus: number | null): DeliveryFailureClass {
+  if (httpStatus === null) return 'retryable';
+  if (httpStatus >= 500) return 'retryable';
+  if (RETRYABLE_4XX.has(httpStatus)) return 'retryable';
+  if (httpStatus >= 400) return 'rejected';
+  // A 1xx/3xx reaching here (fetch follows redirects) is unexpected; not the event's fault.
+  return 'retryable';
+}
+
+/** What one attempt did to a row; anything but `retry` lets its aggregate move on. */
+type DeliveryOutcome = 'delivered' | 'dead-lettered' | 'retry';
+
+/** A failed delivery, carrying the status the classification needs. */
+class DeliveryError extends Error {
+  constructor(
+    message: string,
+    readonly httpStatus: number | null
+  ) {
+    super(message);
+  }
+}
+
+/** Upper bound on poll rounds per pollOnce, so one call cannot monopolise the worker. */
+const MAX_DRAIN_ROUNDS = 25;
 
 const DEFAULTS = {
   pollIntervalMs: 1000,
   batchSize: 20,
-  maxRetryCount: 8,
+  deadLetterAfterRejections: 3,
   retryBaseMs: 2000,
   retryMaxMs: 300000,
   requestTimeoutMs: 10000,
@@ -95,10 +174,14 @@ export class OutboxWorker {
       deviceCredential: config.deviceCredential ?? '',
       pollIntervalMs: config.pollIntervalMs ?? DEFAULTS.pollIntervalMs,
       batchSize: config.batchSize ?? DEFAULTS.batchSize,
-      maxRetryCount: config.maxRetryCount ?? DEFAULTS.maxRetryCount,
+      deadLetterAfterRejections: Math.max(
+        1,
+        config.deadLetterAfterRejections ?? DEFAULTS.deadLetterAfterRejections
+      ),
       retryBaseMs: config.retryBaseMs ?? DEFAULTS.retryBaseMs,
       retryMaxMs: config.retryMaxMs ?? DEFAULTS.retryMaxMs,
       requestTimeoutMs: config.requestTimeoutMs ?? DEFAULTS.requestTimeoutMs,
+      random: config.random ?? Math.random,
     };
   }
 
@@ -129,48 +212,68 @@ export class OutboxWorker {
     this.logger.info('Outbox worker stopped');
   }
 
-  /** Public, awaitable single poll cycle — used by start()'s timer and directly by tests. */
+  /**
+   * Public, awaitable poll — used by start()'s timer and directly by tests. Keeps draining
+   * while rounds settle something (delivered or dead-lettered): per-aggregate ordering
+   * releases an aggregate's next event only once the previous one is settled, so a single
+   * round would move each order by one event per poll interval.
+   */
   async pollOnce(): Promise<void> {
     if (this.polling) return; // guard against overlapping runs if a delivery is slow
     this.polling = true;
     try {
-      await this.processBatch();
+      for (let round = 0; round < MAX_DRAIN_ROUNDS; round++) {
+        const settled = await this.processBatch();
+        if (settled === 0) break;
+      }
     } finally {
       this.polling = false;
     }
   }
 
-  private async processBatch(): Promise<void> {
+  /** @returns how many rows this round settled (delivered or dead-lettered). */
+  private async processBatch(): Promise<number> {
     let messages: OutboxRow[];
     try {
       const nowIso = new Date().toISOString();
       messages = this.db
         .prepare(
           `
-          SELECT * FROM outbox
-          WHERE processed_at IS NULL
-            AND retry_count < ?
-            AND (next_attempt_at IS NULL OR next_attempt_at <= ?)
-          ORDER BY created_at ASC
+          SELECT o.* FROM outbox o
+          WHERE o.processed_at IS NULL
+            AND o.dead_lettered_at IS NULL
+            AND (o.next_attempt_at IS NULL OR o.next_attempt_at <= ?)
+            AND NOT EXISTS (
+              SELECT 1 FROM outbox earlier
+              WHERE earlier.aggregate_type = o.aggregate_type
+                AND earlier.aggregate_id = o.aggregate_id
+                AND earlier.processed_at IS NULL
+                AND earlier.dead_lettered_at IS NULL
+                AND (earlier.created_at < o.created_at
+                     OR (earlier.created_at = o.created_at AND earlier.rowid < o.rowid))
+            )
+          ORDER BY o.created_at ASC, o.rowid ASC
           LIMIT ?
         `
         )
-        .all(this.cfg.maxRetryCount, nowIso, this.cfg.batchSize) as OutboxRow[];
+        .all(nowIso, this.cfg.batchSize) as OutboxRow[];
     } catch (error) {
       this.logger.error({ err: error }, 'Failed to read outbox batch');
-      return;
+      return 0;
     }
 
+    let settled = 0;
     for (const message of messages) {
-      await this.deliverMessage(message);
+      if ((await this.deliverMessage(message)) !== 'retry') settled++;
     }
+    return settled;
   }
 
   private hasDeviceCredential(): boolean {
     return this.cfg.deviceId.length > 0 && this.cfg.deviceCredential.length > 0;
   }
 
-  private async deliverMessage(message: OutboxRow): Promise<void> {
+  private async deliverMessage(message: OutboxRow): Promise<DeliveryOutcome> {
     this.logger.debug(
       { messageId: message.id, eventType: message.event_type },
       'Delivering outbox message'
@@ -179,12 +282,25 @@ export class OutboxWorker {
     const nowIso = new Date().toISOString();
     this.db.prepare('UPDATE outbox SET last_attempt_at = ? WHERE id = ?').run(nowIso, message.id);
 
+    let payload: unknown;
+    try {
+      payload = JSON.parse(message.payload);
+    } catch {
+      // Nothing the cloud or the network could ever change: the row is unreadable here.
+      this.deadLetter(
+        message,
+        'Stored outbox payload is not valid JSON; it cannot be sent',
+        nowIso
+      );
+      return 'dead-lettered';
+    }
+
     if (!this.hasDeviceCredential() && !this.warnedMissingCredential) {
       // Loud, once: cloud-api rejects uncredentialed /sync/events with 401 (no
       // warn-only/transitional mode exists there, by design — see SyncController).
       // The attempt is still made rather than skipped, so the failure shows up as a
       // real HTTP rejection in last_error instead of a silent local no-op; nothing is
-      // lost either way because failed rows are retained, never deleted.
+      // lost either way because 401 is retried indefinitely and rows are never deleted.
       this.warnedMissingCredential = true;
       this.logger.error(
         { endpoint: this.cfg.syncEndpointUrl },
@@ -194,7 +310,6 @@ export class OutboxWorker {
     }
 
     try {
-      const payload = JSON.parse(message.payload);
       const envelope = {
         eventId: message.id,
         aggregateType: message.aggregate_type,
@@ -206,30 +321,38 @@ export class OutboxWorker {
         payload,
       };
 
-      const response = await this.fetchFn(this.cfg.syncEndpointUrl, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Accept: 'application/json',
-          'X-Idempotency-Key': message.id,
-          'X-Gateway-ID': this.cfg.gatewayId,
-          ...(this.cfg.tenantId ? { 'X-Tenant-ID': this.cfg.tenantId } : {}),
-          // Device credential — what actually authenticates this delivery and
-          // determines the tenant the event is applied under on the cloud side.
-          ...(this.hasDeviceCredential()
-            ? {
-                'X-Device-ID': this.cfg.deviceId,
-                'X-Device-Credential': this.cfg.deviceCredential,
-              }
-            : {}),
-        },
-        body: JSON.stringify(envelope),
-        signal: AbortSignal.timeout(this.cfg.requestTimeoutMs),
-      });
+      let response: Response;
+      try {
+        response = await this.fetchFn(this.cfg.syncEndpointUrl, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+            'X-Idempotency-Key': message.id,
+            'X-Gateway-ID': this.cfg.gatewayId,
+            ...(this.cfg.tenantId ? { 'X-Tenant-ID': this.cfg.tenantId } : {}),
+            // Device credential — what actually authenticates this delivery and
+            // determines the tenant the event is applied under on the cloud side.
+            ...(this.hasDeviceCredential()
+              ? {
+                  'X-Device-ID': this.cfg.deviceId,
+                  'X-Device-Credential': this.cfg.deviceCredential,
+                }
+              : {}),
+          },
+          body: JSON.stringify(envelope),
+          signal: AbortSignal.timeout(this.cfg.requestTimeoutMs),
+        });
+      } catch (error) {
+        throw new DeliveryError(error instanceof Error ? error.message : 'Network error', null);
+      }
 
       if (!response.ok) {
         const text = await response.text().catch(() => '');
-        throw new Error(`Cloud sync endpoint returned ${response.status}: ${text}`);
+        throw new DeliveryError(
+          `Cloud sync endpoint returned ${response.status}: ${text}`,
+          response.status
+        );
       }
 
       // 2xx (including a replayed/already-applied 200 "duplicate" ack) => delivered.
@@ -250,39 +373,84 @@ export class OutboxWorker {
           'Outbox message already marked delivered (race-safe no-op)'
         );
       }
+      return 'delivered';
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : 'Unknown error';
-      this.logger.warn(
-        { err: error, messageId: message.id },
-        'Failed to deliver outbox message; will retry with backoff'
-      );
+      const httpStatus = error instanceof DeliveryError ? error.httpStatus : null;
+      return this.recordFailure(message, errorMessage, classifyDeliveryFailure(httpStatus));
+    }
+  }
 
-      const nextRetryCount = message.retry_count + 1;
-      const backoffMs = Math.min(
-        this.cfg.retryBaseMs * 2 ** message.retry_count,
-        this.cfg.retryMaxMs
-      );
-      const nextAttemptAt = new Date(Date.now() + backoffMs).toISOString();
+  private recordFailure(
+    message: OutboxRow,
+    errorMessage: string,
+    failureClass: DeliveryFailureClass
+  ): DeliveryOutcome {
+    const nextRetryCount = message.retry_count + 1;
+    const nextRejectionCount = message.rejection_count + (failureClass === 'rejected' ? 1 : 0);
 
-      // Row is never deleted and never marked processed on failure — it stays pending
-      // (subject to retry_count < maxRetryCount in the next poll's WHERE clause) so
-      // WAN outages cannot silently drop events.
+    if (failureClass === 'rejected' && nextRejectionCount >= this.cfg.deadLetterAfterRejections) {
       this.db
         .prepare(
           `UPDATE outbox
-           SET retry_count = ?,
-               last_error = ?,
-               next_attempt_at = ?
+           SET retry_count = ?, rejection_count = ?, last_error = ?, dead_lettered_at = ?
            WHERE id = ? AND processed_at IS NULL`
         )
-        .run(nextRetryCount, errorMessage, nextAttemptAt, message.id);
-
-      if (nextRetryCount >= this.cfg.maxRetryCount) {
-        this.logger.error(
-          { messageId: message.id, retryCount: nextRetryCount },
-          'Outbox message exhausted retry budget; held for manual review (not deleted)'
+        .run(
+          nextRetryCount,
+          nextRejectionCount,
+          errorMessage,
+          new Date().toISOString(),
+          message.id
         );
-      }
+      this.logger.error(
+        { messageId: message.id, eventType: message.event_type, rejections: nextRejectionCount },
+        'Outbox message refused by the cloud; dead-lettered for an operator to requeue (not deleted)'
+      );
+      return 'dead-lettered';
     }
+
+    const nextAttemptAt = new Date(Date.now() + this.backoffMs(message.retry_count)).toISOString();
+    // Row is never deleted and never marked processed on failure — it stays pending and is
+    // picked up again once next_attempt_at passes, however long the outage lasts.
+    this.db
+      .prepare(
+        `UPDATE outbox
+         SET retry_count = ?, rejection_count = ?, last_error = ?, next_attempt_at = ?
+         WHERE id = ? AND processed_at IS NULL`
+      )
+      .run(nextRetryCount, nextRejectionCount, errorMessage, nextAttemptAt, message.id);
+
+    this.logger.warn(
+      { messageId: message.id, retryCount: nextRetryCount, failureClass, nextAttemptAt },
+      'Failed to deliver outbox message; will retry with backoff'
+    );
+    return 'retry';
+  }
+
+  /**
+   * Exponential from retryBaseMs, capped at retryMaxMs, with "equal jitter": the wait is
+   * between half and all of the capped value. The jitter spreads a backlog's retries after an
+   * outage instead of firing them in one burst; the half floor keeps a capped row from
+   * collapsing back to a near-zero wait. The exponent is clamped so 2**n never overflows for
+   * a row that has been retrying for weeks.
+   */
+  private backoffMs(previousFailures: number): number {
+    const exponent = Math.min(previousFailures, 30);
+    const capped = Math.min(this.cfg.retryBaseMs * 2 ** exponent, this.cfg.retryMaxMs);
+    return capped / 2 + (capped / 2) * this.cfg.random();
+  }
+
+  private deadLetter(message: OutboxRow, reason: string, nowIso: string): void {
+    this.db
+      .prepare(
+        `UPDATE outbox SET last_error = ?, dead_lettered_at = ?
+         WHERE id = ? AND processed_at IS NULL`
+      )
+      .run(reason, nowIso, message.id);
+    this.logger.error(
+      { messageId: message.id, eventType: message.event_type },
+      `Outbox message dead-lettered: ${reason}`
+    );
   }
 }

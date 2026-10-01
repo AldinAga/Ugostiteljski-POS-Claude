@@ -2,6 +2,7 @@ import Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { runMigrations } from '../database/migrate.js';
 import { OutboxWorker } from './outbox-worker.js';
+import { getOutboxStatus, requeueFailedOutbox } from './outbox-status.js';
 
 function makeLogger() {
   return {
@@ -27,18 +28,23 @@ function insertOutboxRow(
     aggregateId: string;
     eventType: string;
     payload: Record<string, unknown>;
+    /** Stored verbatim instead of JSON.stringify(payload) — for corrupt-row tests. */
+    rawPayload: string;
+    /** Defaults to the column default, datetime('now'). */
+    createdAt: string;
   }> = {}
 ) {
   const id = overrides.id ?? `evt-${Math.random().toString(36).slice(2)}`;
   db.prepare(
-    `INSERT INTO outbox (id, aggregate_type, aggregate_id, event_type, payload)
-     VALUES (?, ?, ?, ?, ?)`
+    `INSERT INTO outbox (id, aggregate_type, aggregate_id, event_type, payload, created_at)
+     VALUES (?, ?, ?, ?, ?, COALESCE(?, datetime('now')))`
   ).run(
     id,
     overrides.aggregateType ?? 'test_aggregate',
     overrides.aggregateId ?? 'agg-1',
     overrides.eventType ?? 'test.created',
-    JSON.stringify(overrides.payload ?? { hello: 'world' })
+    overrides.rawPayload ?? JSON.stringify(overrides.payload ?? { hello: 'world' }),
+    overrides.createdAt ?? null
   );
   return id;
 }
@@ -151,36 +157,6 @@ describe('OutboxWorker', () => {
     expect(getRow(db, id).processed_at).not.toBeNull();
   });
 
-  it('stops retrying (but still keeps the row) once retry_count reaches the configured max', async () => {
-    const id = insertOutboxRow(db);
-    const fetchMock = vi.fn().mockRejectedValue(new Error('down'));
-
-    const worker = new OutboxWorker(
-      db,
-      logger,
-      { syncEndpointUrl: 'https://cloud.example/sync/events', maxRetryCount: 2, retryBaseMs: 1 },
-      fetchMock as any
-    );
-
-    await worker.pollOnce();
-    db.prepare("UPDATE outbox SET next_attempt_at = datetime('now', '-1 second') WHERE id = ?").run(
-      id
-    );
-    await worker.pollOnce();
-    expect(fetchMock).toHaveBeenCalledTimes(2);
-
-    db.prepare("UPDATE outbox SET next_attempt_at = datetime('now', '-1 second') WHERE id = ?").run(
-      id
-    );
-    await worker.pollOnce(); // retry_count is now 2 == maxRetryCount, excluded from the WHERE clause
-    expect(fetchMock).toHaveBeenCalledTimes(2);
-
-    const row = getRow(db, id);
-    expect(row).toBeDefined(); // never deleted
-    expect(row.processed_at).toBeNull();
-    expect(row.retry_count).toBe(2);
-  });
-
   it('never double-delivers a row that is already marked processed (race-safe conditional update)', async () => {
     const id = insertOutboxRow(db);
     // Simulate the row having already been delivered by a previous cycle.
@@ -218,7 +194,13 @@ describe('OutboxWorker', () => {
 
   describe('WAN-outage resilience', () => {
     it('accumulates undelivered rows while the cloud endpoint is unreachable, then delivers them all (idempotently) once it recovers', async () => {
-      const ids = [insertOutboxRow(db), insertOutboxRow(db), insertOutboxRow(db)];
+      // One aggregate each: this test is about accumulation, and per-aggregate ordering (see
+      // below) would otherwise hold rows 2 and 3 back from even being attempted while row 1 fails.
+      const ids = [
+        insertOutboxRow(db, { aggregateId: 'agg-a' }),
+        insertOutboxRow(db, { aggregateId: 'agg-b' }),
+        insertOutboxRow(db, { aggregateId: 'agg-c' }),
+      ];
 
       // Simulate a WAN outage: every request fails with a network error.
       const fetchMock = vi.fn().mockRejectedValue(new TypeError('fetch failed'));
@@ -240,7 +222,7 @@ describe('OutboxWorker', () => {
       }
 
       // A 4th write happens while still offline — it queues up too.
-      const idDuringOutage = insertOutboxRow(db);
+      const idDuringOutage = insertOutboxRow(db, { aggregateId: 'agg-d' });
       db.exec("UPDATE outbox SET next_attempt_at = datetime('now', '-1 second')");
       await worker.pollOnce();
       expect(getRow(db, idDuringOutage).retry_count).toBe(1);
@@ -270,6 +252,328 @@ describe('OutboxWorker', () => {
       const callsBeforeReplay = fetchMock.mock.calls.length;
       await worker.pollOnce();
       expect(fetchMock.mock.calls.length).toBe(callsBeforeReplay);
+    });
+  });
+
+  /**
+   * Failure classification. Only the delivery's own HTTP status (or its absence) decides
+   * whether an event can ever succeed: a WAN outage of any length must never strand an
+   * event, while a request the cloud refuses on its merits must stop and become visible.
+   * Each test runs on a fake clock (Date only — promises and fetch stay real) and jumps it
+   * to the row's own next_attempt_at, so the backoff the worker computed is what is obeyed.
+   */
+  describe('failure classification and dead-lettering', () => {
+    const URL_ = 'https://cloud.example/sync/events';
+    const T0 = new Date('2026-10-01T08:00:00.000Z').getTime();
+
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(T0);
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    /** Moves the fake clock to just past the row's own scheduled retry time. */
+    function advanceToNextAttempt(id: string) {
+      const next = getRow(db, id).next_attempt_at;
+      expect(next).not.toBeNull();
+      vi.setSystemTime(new Date(next).getTime() + 1);
+    }
+
+    function statusResponse(status: number, body = `status ${status}`) {
+      return new Response(body, { status });
+    }
+
+    it('keeps retrying a network failure far past the old 8-attempt budget and never marks it failed', async () => {
+      const id = insertOutboxRow(db);
+      const fetchMock = vi.fn().mockRejectedValue(new TypeError('fetch failed'));
+      const worker = new OutboxWorker(db, logger, { syncEndpointUrl: URL_ }, fetchMock as any);
+
+      for (let attempt = 1; attempt <= 40; attempt++) {
+        await worker.pollOnce();
+        expect(fetchMock).toHaveBeenCalledTimes(attempt);
+        advanceToNextAttempt(id);
+      }
+
+      const stranded = getRow(db, id);
+      expect(stranded.retry_count).toBe(40);
+      expect(stranded.dead_lettered_at).toBeNull();
+      expect(stranded.processed_at).toBeNull();
+
+      // The WAN comes back after hours: the very same row is delivered.
+      fetchMock.mockResolvedValue(new Response('{}', { status: 200 }));
+      await worker.pollOnce();
+      expect(getRow(db, id).processed_at).not.toBeNull();
+    });
+
+    it.each([500, 502, 503, 504, 429, 408, 401, 403, 404, 409])(
+      'treats HTTP %s as retryable: still pending and never dead-lettered after 12 attempts',
+      async (status) => {
+        const id = insertOutboxRow(db);
+        const fetchMock = vi.fn().mockImplementation(async () => statusResponse(status));
+        const worker = new OutboxWorker(
+          db,
+          logger,
+          { syncEndpointUrl: URL_, deadLetterAfterRejections: 3 },
+          fetchMock as any
+        );
+
+        for (let attempt = 1; attempt <= 12; attempt++) {
+          await worker.pollOnce();
+          advanceToNextAttempt(id);
+        }
+
+        expect(fetchMock).toHaveBeenCalledTimes(12);
+        const row = getRow(db, id);
+        expect(row.dead_lettered_at).toBeNull();
+        expect(row.rejection_count).toBe(0);
+        expect(row.last_error).toContain(String(status));
+      }
+    );
+
+    it.each([400, 405, 413, 415, 422])(
+      'dead-letters HTTP %s after deadLetterAfterRejections attempts, with the reason, and stops sending it',
+      async (status) => {
+        const id = insertOutboxRow(db);
+        const fetchMock = vi
+          .fn()
+          .mockImplementation(async () => statusResponse(status, 'SYNC_EVENT_INVALID_ID'));
+        const worker = new OutboxWorker(
+          db,
+          logger,
+          { syncEndpointUrl: URL_, deadLetterAfterRejections: 3 },
+          fetchMock as any
+        );
+
+        await worker.pollOnce();
+        advanceToNextAttempt(id);
+        await worker.pollOnce();
+        advanceToNextAttempt(id);
+        // Two rejections: a third chance remains (a one-off 4xx from a proxy is not a verdict).
+        expect(getRow(db, id).dead_lettered_at).toBeNull();
+
+        await worker.pollOnce();
+        const row = getRow(db, id);
+        expect(row.dead_lettered_at).not.toBeNull();
+        expect(row.rejection_count).toBe(3);
+        expect(row.last_error).toContain(String(status));
+        expect(row.last_error).toContain('SYNC_EVENT_INVALID_ID');
+        expect(row.processed_at).toBeNull(); // failed is not delivered — never faked
+        expect(row).toBeDefined(); // and never deleted
+
+        // A dead-lettered row is never sent again on its own, however much time passes.
+        vi.setSystemTime(T0 + 30 * 24 * 3600 * 1000);
+        await worker.pollOnce();
+        expect(fetchMock).toHaveBeenCalledTimes(3);
+      }
+    );
+
+    it('does not let earlier network failures use up the rejection budget', async () => {
+      const id = insertOutboxRow(db);
+      const fetchMock = vi.fn().mockRejectedValue(new TypeError('fetch failed'));
+      const worker = new OutboxWorker(
+        db,
+        logger,
+        { syncEndpointUrl: URL_, deadLetterAfterRejections: 3 },
+        fetchMock as any
+      );
+      for (let attempt = 1; attempt <= 20; attempt++) {
+        await worker.pollOnce();
+        advanceToNextAttempt(id);
+      }
+
+      fetchMock.mockImplementation(async () => statusResponse(400));
+      await worker.pollOnce();
+
+      const row = getRow(db, id);
+      expect(row.retry_count).toBe(21);
+      expect(row.rejection_count).toBe(1);
+      expect(row.dead_lettered_at).toBeNull();
+    });
+
+    it('dead-letters a row whose local payload is not JSON without sending it (it can never succeed)', async () => {
+      const id = insertOutboxRow(db, { rawPayload: '{not json' });
+      const fetchMock = vi.fn();
+      const worker = new OutboxWorker(db, logger, { syncEndpointUrl: URL_ }, fetchMock as any);
+
+      await worker.pollOnce();
+
+      expect(fetchMock).not.toHaveBeenCalled();
+      const row = getRow(db, id);
+      expect(row.dead_lettered_at).not.toBeNull();
+      expect(row.last_error).toMatch(/payload/i);
+    });
+
+    it('caps the backoff at retryMaxMs, with jitter between half the cap and the cap', async () => {
+      const id = insertOutboxRow(db);
+      const fetchMock = vi.fn().mockRejectedValue(new TypeError('fetch failed'));
+      let r = 0;
+      const worker = new OutboxWorker(
+        db,
+        logger,
+        { syncEndpointUrl: URL_, retryBaseMs: 2000, retryMaxMs: 300_000, random: () => r },
+        fetchMock as any
+      );
+
+      const delays: number[] = [];
+      for (let attempt = 1; attempt <= 30; attempt++) {
+        // Alternate the extremes of the jitter source.
+        r = attempt % 2 === 0 ? 0 : 0.999999;
+        const before = Date.now();
+        await worker.pollOnce();
+        delays.push(new Date(getRow(db, id).next_attempt_at).getTime() - before);
+        advanceToNextAttempt(id);
+      }
+
+      // Exponential at first: 2s * 2^0 with full jitter weight (r ~ 1) is ~2s.
+      expect(delays[0]).toBeGreaterThan(1900);
+      expect(delays[0]).toBeLessThanOrEqual(2000);
+      // Every delay respects the cap, and once capped never drops below half of it (equal
+      // jitter), so a long outage settles at 2.5-5 min per row instead of a 2s hot loop.
+      for (const d of delays) expect(d).toBeLessThanOrEqual(300_000);
+      for (const d of delays.slice(10)) expect(d).toBeGreaterThanOrEqual(150_000);
+      expect(Math.max(...delays.slice(10))).toBeGreaterThan(299_000);
+    });
+
+    it('requeueFailedOutbox puts a dead-lettered row back in line with a fresh rejection budget', async () => {
+      const dead = insertOutboxRow(db, { aggregateId: 'agg-dead' });
+      const fetchMock = vi.fn().mockImplementation(async () => statusResponse(400));
+      const worker = new OutboxWorker(
+        db,
+        logger,
+        { syncEndpointUrl: URL_, deadLetterAfterRejections: 1 },
+        fetchMock as any
+      );
+      await worker.pollOnce();
+      expect(getRow(db, dead).dead_lettered_at).not.toBeNull();
+
+      const delivered = insertOutboxRow(db, { aggregateId: 'agg-ok' });
+      db.prepare("UPDATE outbox SET processed_at = datetime('now') WHERE id = ?").run(delivered);
+
+      expect(requeueFailedOutbox(db)).toBe(1);
+      const requeued = getRow(db, dead);
+      expect(requeued.dead_lettered_at).toBeNull();
+      expect(requeued.rejection_count).toBe(0);
+      expect(requeued.next_attempt_at).toBeNull();
+      // The reason stays visible until the next attempt overwrites it.
+      expect(requeued.last_error).toContain('400');
+      // A delivered row is never touched by a requeue.
+      expect(getRow(db, delivered).processed_at).not.toBeNull();
+
+      fetchMock.mockResolvedValue(new Response('{}', { status: 200 }));
+      await worker.pollOnce();
+      expect(getRow(db, dead).processed_at).not.toBeNull();
+    });
+
+    it('requeueFailedOutbox with ids requeues only those dead-lettered rows', async () => {
+      const a = insertOutboxRow(db, { aggregateId: 'agg-a' });
+      const b = insertOutboxRow(db, { aggregateId: 'agg-b' });
+      const fetchMock = vi.fn().mockImplementation(async () => statusResponse(422));
+      const worker = new OutboxWorker(
+        db,
+        logger,
+        { syncEndpointUrl: URL_, deadLetterAfterRejections: 1 },
+        fetchMock as any
+      );
+      await worker.pollOnce();
+      expect(getRow(db, a).dead_lettered_at).not.toBeNull();
+      expect(getRow(db, b).dead_lettered_at).not.toBeNull();
+
+      expect(requeueFailedOutbox(db, [b, 'no-such-id'])).toBe(1);
+      expect(getRow(db, a).dead_lettered_at).not.toBeNull();
+      expect(getRow(db, b).dead_lettered_at).toBeNull();
+    });
+
+    it('reports dead-lettered rows as failed and long-retrying ones as retrying', async () => {
+      const dead = insertOutboxRow(db, { aggregateId: 'agg-dead' });
+      const flaky = insertOutboxRow(db, { aggregateId: 'agg-flaky' });
+      insertOutboxRow(db, { aggregateId: 'agg-fresh' });
+      db.prepare(
+        "UPDATE outbox SET dead_lettered_at = datetime('now'), rejection_count = 3 WHERE id = ?"
+      ).run(dead);
+      db.prepare('UPDATE outbox SET retry_count = 9 WHERE id = ?').run(flaky);
+
+      const status = getOutboxStatus(db);
+      expect(status.failed).toBe(1);
+      expect(status.retrying).toBe(1);
+      // A dead-lettered payment is still money the cloud does not have: it stays pending, so
+      // the sync-lag alert keeps firing until someone resolves it.
+      expect(status.pending).toBe(3);
+    });
+  });
+
+  /**
+   * Ordering. sync.service.ts documents that the cloud tolerates out-of-order arrival
+   * (NotFound on a missing order is retried), but every overtake costs a failed round trip,
+   * and with a 5-minute backoff cap an overtaken event can sit behind its dependents for
+   * minutes. The worker therefore never sends an event while an older undelivered,
+   * not-dead-lettered event of the same aggregate is waiting.
+   */
+  describe('per-aggregate ordering', () => {
+    const URL_ = 'https://cloud.example/sync/events';
+
+    function recordingFetch(failFor: Set<string>) {
+      const sent: string[] = [];
+      const fn = vi.fn().mockImplementation(async (_url: string, init: any) => {
+        const { eventId } = JSON.parse(init.body);
+        sent.push(eventId);
+        return failFor.has(eventId)
+          ? new Response('unavailable', { status: 503 })
+          : new Response('{}', { status: 200 });
+      });
+      return { fn, sent };
+    }
+
+    it('holds later events of an aggregate behind an undelivered earlier one, but not other aggregates', async () => {
+      // Same created_at second for all three: the tie must still resolve to insertion order.
+      const createdAt = '2026-10-01 08:00:00';
+      const created = insertOutboxRow(db, { id: 'x-1-created', aggregateId: 'order-x', createdAt });
+      const itemAdded = insertOutboxRow(db, { id: 'x-2-item', aggregateId: 'order-x', createdAt });
+      const other = insertOutboxRow(db, { id: 'y-1-created', aggregateId: 'order-y', createdAt });
+
+      const failing = new Set([created]);
+      const { fn, sent } = recordingFetch(failing);
+      const worker = new OutboxWorker(db, logger, { syncEndpointUrl: URL_ }, fn as any);
+
+      await worker.pollOnce();
+      expect(sent).toEqual([created, other]);
+      expect(getRow(db, itemAdded).processed_at).toBeNull();
+      expect(getRow(db, itemAdded).last_attempt_at).toBeNull(); // never even attempted
+
+      failing.clear();
+      db.prepare(
+        "UPDATE outbox SET next_attempt_at = datetime('now', '-1 second') WHERE id = ?"
+      ).run(created);
+      await worker.pollOnce();
+      // The head lands, then its follower drains in the same poll.
+      expect(sent).toEqual([created, other, created, itemAdded]);
+      expect(getRow(db, itemAdded).processed_at).not.toBeNull();
+    });
+
+    it('does not let a dead-lettered event block the rest of its aggregate', async () => {
+      const createdAt = '2026-10-01 08:00:00';
+      const bad = insertOutboxRow(db, { id: 'x-1-bad', aggregateId: 'order-x', createdAt });
+      const next = insertOutboxRow(db, { id: 'x-2-next', aggregateId: 'order-x', createdAt });
+      const fn = vi
+        .fn()
+        .mockImplementation(async (_url: string, init: any) =>
+          JSON.parse(init.body).eventId === bad
+            ? new Response('bad', { status: 400 })
+            : new Response('{}', { status: 200 })
+        );
+      const worker = new OutboxWorker(
+        db,
+        logger,
+        { syncEndpointUrl: URL_, deadLetterAfterRejections: 1 },
+        fn as any
+      );
+
+      await worker.pollOnce();
+
+      expect(getRow(db, bad).dead_lettered_at).not.toBeNull();
+      expect(getRow(db, next).processed_at).not.toBeNull();
     });
   });
 

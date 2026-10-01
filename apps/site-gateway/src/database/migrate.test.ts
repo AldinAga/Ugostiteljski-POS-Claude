@@ -36,7 +36,7 @@ describe('runMigrations v12 — local_order_items modifiers/note', () => {
     expect(row.product_name).toBe('Espresso');
     expect(row.modifiers_json).toBe('[]');
     expect(row.note).toBeNull();
-    expect((db.prepare('SELECT version FROM schema_version').get() as any).version).toBe(13);
+    expect((db.prepare('SELECT version FROM schema_version').get() as any).version).toBe(14);
     expect((db.prepare('SELECT COUNT(*) AS c FROM schema_version').get() as any).c).toBe(1);
     db.close();
   });
@@ -62,7 +62,7 @@ describe('runMigrations v12 — local_order_items modifiers/note', () => {
 
     // Read as MAX(version) = 12 (not 11), so only the v13 step runs -- and the row count must
     // collapse to exactly one, proving the fix self-heals the pre-fix double-row state.
-    expect((db.prepare('SELECT version FROM schema_version').get() as any).version).toBe(13);
+    expect((db.prepare('SELECT version FROM schema_version').get() as any).version).toBe(14);
     expect((db.prepare('SELECT COUNT(*) AS c FROM schema_version').get() as any).c).toBe(1);
     db.close();
   });
@@ -102,7 +102,37 @@ describe('runMigrations v13 — payment status/void and order closed_at', () => 
     expect(pay.voided_at).toBeNull();
     const order = db.prepare('SELECT * FROM local_orders WHERE id = ?').get('order-1') as any;
     expect(order.closed_at).toBeNull();
-    expect((db.prepare('SELECT version FROM schema_version').get() as any).version).toBe(13);
+    expect((db.prepare('SELECT version FROM schema_version').get() as any).version).toBe(14);
+    db.close();
+  });
+});
+
+describe('runMigrations v14 — outbox dead-letter columns', () => {
+  it('v13 database keeps its pending outbox rows and gains rejection_count/dead_lettered_at', () => {
+    const db = new Database(':memory:');
+    db.exec(`CREATE TABLE schema_version (version INTEGER PRIMARY KEY);
+             INSERT INTO schema_version (version) VALUES (13);
+             CREATE TABLE outbox (
+               id TEXT PRIMARY KEY, aggregate_type TEXT NOT NULL, aggregate_id TEXT NOT NULL,
+               event_type TEXT NOT NULL, payload TEXT NOT NULL,
+               created_at TEXT NOT NULL DEFAULT (datetime('now')), processed_at TEXT,
+               retry_count INTEGER NOT NULL DEFAULT 0, last_error TEXT, next_attempt_at TEXT,
+               last_attempt_at TEXT);
+             INSERT INTO outbox (id, aggregate_type, aggregate_id, event_type, payload, retry_count, last_error)
+             VALUES ('evt-1', 'order', 'order-1', 'order.payment_recorded.offline', '{}', 8, 'down');`);
+
+    runMigrations(db);
+
+    expect(columns(db, 'outbox')).toEqual(
+      expect.arrayContaining(['rejection_count', 'dead_lettered_at'])
+    );
+    // A row the old 8-attempt budget had stranded is NOT dead-lettered by the upgrade: it was
+    // only ever failing on transient errors, so it goes straight back to being retried.
+    const row = db.prepare('SELECT * FROM outbox WHERE id = ?').get('evt-1') as any;
+    expect(row.retry_count).toBe(8);
+    expect(row.rejection_count).toBe(0);
+    expect(row.dead_lettered_at).toBeNull();
+    expect((db.prepare('SELECT version FROM schema_version').get() as any).version).toBe(14);
     db.close();
   });
 });

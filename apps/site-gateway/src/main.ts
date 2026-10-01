@@ -133,7 +133,7 @@ async function bootstrap() {
     deviceCredential: config.DEVICE_CREDENTIAL,
     pollIntervalMs: config.SYNC_POLL_INTERVAL_MS,
     batchSize: config.SYNC_BATCH_SIZE,
-    maxRetryCount: config.SYNC_MAX_RETRY_COUNT,
+    deadLetterAfterRejections: config.SYNC_DEAD_LETTER_AFTER_REJECTIONS,
     retryBaseMs: config.SYNC_RETRY_BASE_MS,
     retryMaxMs: config.SYNC_RETRY_MAX_MS,
     requestTimeoutMs: config.SYNC_REQUEST_TIMEOUT_MS,

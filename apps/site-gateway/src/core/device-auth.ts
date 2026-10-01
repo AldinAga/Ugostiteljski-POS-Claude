@@ -212,6 +212,14 @@ const ADMIN_TOKEN_ROUTES = new Set<string>([
   'GET /api/pairing/devices',
 ]);
 
+/**
+ * Routes for the OPERATOR alone: the admin token is the only way in, and there is no fallback
+ * to a device credential. Dead-lettered sync events carry order/payment metadata and
+ * requeueing them re-sends money events to the cloud; that is a decision for whoever holds the
+ * gateway's admin token, not for any till that happens to be paired.
+ */
+const ADMIN_ONLY_ROUTES = new Set<string>(['GET /api/outbox/failed', 'POST /api/outbox/requeue']);
+
 function readHeader(value: unknown): string | undefined {
   const raw = Array.isArray(value) ? value[0] : value;
   if (typeof raw !== 'string') return undefined;
@@ -251,7 +259,8 @@ export function registerDeviceAuth(
     const key = routeKey(request);
     if (EXEMPT_ROUTES.has(key)) return;
 
-    if (ADMIN_TOKEN_ROUTES.has(key)) {
+    const adminOnly = ADMIN_ONLY_ROUTES.has(key);
+    if (adminOnly || ADMIN_TOKEN_ROUTES.has(key)) {
       const presented = readHeader(request.headers[ADMIN_TOKEN_HEADER]);
       if (
         presented &&
@@ -260,6 +269,15 @@ export function registerDeviceAuth(
       ) {
         request.isGatewayAdmin = true;
         return;
+      }
+      if (adminOnly) {
+        // Same uniform body as every other auth failure.
+        return reply.status(401).send({
+          error: {
+            code: 'DEVICE_UNAUTHORIZED',
+            message: 'Valid X-Device-ID and X-Device-Credential headers are required',
+          },
+        });
       }
       // Fall through: an already-paired terminal may also mint a code for the next one.
     }

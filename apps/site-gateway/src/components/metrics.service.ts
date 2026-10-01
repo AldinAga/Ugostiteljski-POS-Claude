@@ -26,6 +26,7 @@ export class MetricsService {
   private readonly httpRequestDuration: client.Histogram<'method' | 'route' | 'status_code'>;
   private readonly outboxPendingCount: client.Gauge;
   private readonly outboxOldestPendingAgeSeconds: client.Gauge;
+  private readonly outboxFailedCount: client.Gauge;
   private readonly printJobsByStatus: client.Gauge<'status'>;
   private readonly fiscalDocumentsByStatus: client.Gauge<'status'>;
 
@@ -81,6 +82,12 @@ export class MetricsService {
       registers: [this.registry],
     });
 
+    this.outboxFailedCount = new client.Gauge({
+      name: 'outbox_failed_count',
+      help: 'Outbox rows the cloud refused and the worker dead-lettered -- each needs an operator to fix and requeue it (gateway /admin)',
+      registers: [this.registry],
+    });
+
     this.printJobsByStatus = new client.Gauge({
       name: 'print_jobs_by_status',
       help: 'Number of print_jobs rows currently in each status',
@@ -117,6 +124,7 @@ export class MetricsService {
     const outbox = getOutboxStatus(this.db);
     this.outboxPendingCount.set(outbox.pending);
     this.outboxOldestPendingAgeSeconds.set(outbox.oldestPendingAgeSeconds);
+    this.outboxFailedCount.set(outbox.failed);
 
     for (const status of MetricsService.PRINT_JOB_STATUSES) {
       const row = this.db
