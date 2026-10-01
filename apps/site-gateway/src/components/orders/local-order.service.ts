@@ -19,6 +19,45 @@ export interface LocalOrderRow {
   updated_at: string;
   /** Set once captured payments reach the item total (v13). Closed orders take no more items or payments. */
   closed_at: string | null;
+  /** v14: set when the order was opened in the cloud (QR guest) and mirrored here. */
+  adopted_at: string | null;
+  /** v14: what the cloud had already captured when the order was adopted. */
+  adopted_paid_minor: number;
+}
+
+/** A cloud order's state as the till read it (cloud-api GET /orders/:id), to mirror locally. */
+export interface AdoptCloudOrderInput {
+  id: string;
+  tenantId: string;
+  locationId: string;
+  tableId?: string;
+  areaId?: string;
+  currency: string;
+  businessDate?: string;
+  paidMinor: number;
+  items: Array<{
+    id: string;
+    productId?: string | null;
+    productName: string;
+    quantity: number;
+    unitPriceMinor: number;
+    lineTotalMinor: number;
+    status: string;
+    modifiers?: Array<{
+      modifierId?: string;
+      name: string;
+      priceDeltaMinor: number;
+      quantity?: number;
+    }>;
+    note?: string | null;
+  }>;
+}
+
+export class AdoptConflictError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'AdoptConflictError';
+  }
 }
 
 export interface CreateLocalOrderInput {
@@ -301,11 +340,136 @@ export class LocalOrderService {
   }
 
   /**
+   * The table's current bill on this gateway: the newest order for the table that is not yet
+   * paid in full. This is what lets the till reopen an occupied table with the WAN down -- the
+   * bill lives here, not only in the cloud. Scoped to the authenticated device's tenant (and
+   * location, when the device is bound to one); another tenant's table id never matches.
+   */
+  findOpenOrderForTable(
+    tableId: string,
+    scope: { tenantId: string; locationId?: string }
+  ): LocalOrderWithItems | null {
+    const params: unknown[] = [scope.tenantId, tableId];
+    let sql = `SELECT * FROM local_orders
+               WHERE tenant_id = ? AND table_id = ? AND closed_at IS NULL`;
+    if (scope.locationId) {
+      sql += ' AND location_id = ?';
+      params.push(scope.locationId);
+    }
+    sql += ' ORDER BY created_at DESC, rowid DESC LIMIT 1';
+    const order = this.db.prepare(sql).get(...params) as LocalOrderRow | undefined;
+    if (!order) return null;
+    return { order, items: this.getItems(order.id) };
+  }
+
+  /**
+   * Mirrors a bill that was opened in the cloud (a QR guest order) so the till can keep working
+   * on it through this gateway -- add, send, void and pay then follow the normal local-first
+   * path, and with the WAN down the table still reopens from here.
+   *
+   * Writes NO outbox event. The order, its items and the amount already paid all exist in the
+   * cloud; replaying them as order.created / item_added events would add every guest item a
+   * second time on sync. Only what the till does AFTER adoption produces events, exactly as for a
+   * bill opened here, and those reference the same ids the cloud already knows.
+   *
+   * Idempotent: adopting an order this gateway already has returns the existing state and
+   * changes nothing (`created: false`), so a retried adopt or a second till cannot overwrite
+   * local work with an older cloud snapshot. An id that belongs to another tenant, or an item id
+   * already used by another order, is refused (AdoptConflictError / null).
+   */
+  adoptCloudOrder(
+    input: AdoptCloudOrderInput
+  ): (LocalOrderWithItems & { created: boolean }) | null {
+    const existing = this.getById(input.id);
+    if (existing) {
+      if (existing.tenant_id !== input.tenantId) return null;
+      return { order: existing, items: this.getItems(existing.id), created: false };
+    }
+
+    const businessDate = input.businessDate ?? new Date().toISOString().slice(0, 10);
+
+    this.db.transaction(() => {
+      const itemOwner = this.db.prepare(
+        'SELECT local_order_id FROM local_order_items WHERE id = ?'
+      );
+      for (const item of input.items) {
+        if (itemOwner.get(item.id)) {
+          throw new AdoptConflictError('Stavka već pripada drugoj porudžbini');
+        }
+      }
+
+      this.db
+        .prepare(
+          `INSERT INTO local_orders (
+             id, tenant_id, location_id, table_id, area_id, type, currency, business_date,
+             local_sequence, adopted_at, adopted_paid_minor
+           ) VALUES (?, ?, ?, ?, ?, 'dine_in', ?, ?, ?, datetime('now'), ?)`
+        )
+        .run(
+          input.id,
+          input.tenantId,
+          input.locationId,
+          input.tableId ?? null,
+          input.areaId ?? null,
+          input.currency,
+          businessDate,
+          this.nextLocalSequence(input.locationId, businessDate),
+          input.paidMinor
+        );
+
+      const insertItem = this.db.prepare(
+        `INSERT INTO local_order_items (
+           id, local_order_id, product_id, product_name, quantity, unit_price_minor,
+           line_total_minor, status, modifiers_json, note
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      );
+      for (const item of input.items) {
+        // The till only distinguishes pending / sent / voided. Anything the kitchen already has
+        // (in_progress, ready, served) is "sent" for the till's purposes.
+        const status =
+          item.status === 'voided' || item.status === 'cancelled'
+            ? 'voided'
+            : item.status === 'pending'
+              ? 'pending'
+              : 'sent';
+        const modifiers = (item.modifiers ?? []).map((m) => ({
+          modifierId: m.modifierId ?? '',
+          name: m.name,
+          priceDeltaMinor: m.priceDeltaMinor,
+          quantity: m.quantity ?? 1,
+        }));
+        insertItem.run(
+          item.id,
+          input.id,
+          item.productId ?? null,
+          item.productName,
+          item.quantity,
+          item.unitPriceMinor,
+          // The cloud's own line total is what the guest owes; it is not re-derived here.
+          item.lineTotalMinor,
+          status,
+          JSON.stringify(modifiers),
+          item.note ?? null
+        );
+      }
+    })();
+
+    this.logger.info(
+      { orderId: input.id, itemCount: input.items.length },
+      'Cloud order adopted locally (no outbox events: it already exists in the cloud)'
+    );
+    const order = this.getById(input.id)!;
+    return { order, items: this.getItems(input.id), created: true };
+  }
+
+  /**
    * True once this order's `order.created.offline` outbox event has been delivered to
    * cloud-api (i.e. a real `orders` row now exists there too). Derived from the outbox table
    * rather than a stored column — see schema.sql's comment on local_orders for why.
    */
   isSynced(id: string): boolean {
+    // An adopted order came FROM the cloud: it exists there by definition, with no create event.
+    if (this.getById(id)?.adopted_at) return true;
     const row = this.db
       .prepare(
         `SELECT processed_at FROM outbox
@@ -788,7 +952,9 @@ export class LocalOrderService {
          ORDER BY created_at ASC, rowid ASC`
       )
       .all(orderId) as LocalPaymentRow[];
-    const paidMinor = payments.reduce((sum, p) => sum + p.amount_minor, 0);
+    // An adopted cloud order may arrive part-paid (v14); that money counts like a local capture.
+    const paidMinor =
+      (order.adopted_paid_minor ?? 0) + payments.reduce((sum, p) => sum + p.amount_minor, 0);
     return {
       totalMinor: total,
       paidMinor,

@@ -36,7 +36,7 @@ describe('runMigrations v12 — local_order_items modifiers/note', () => {
     expect(row.product_name).toBe('Espresso');
     expect(row.modifiers_json).toBe('[]');
     expect(row.note).toBeNull();
-    expect((db.prepare('SELECT version FROM schema_version').get() as any).version).toBe(13);
+    expect((db.prepare('SELECT version FROM schema_version').get() as any).version).toBe(14);
     expect((db.prepare('SELECT COUNT(*) AS c FROM schema_version').get() as any).c).toBe(1);
     db.close();
   });
@@ -62,7 +62,7 @@ describe('runMigrations v12 — local_order_items modifiers/note', () => {
 
     // Read as MAX(version) = 12 (not 11), so only the v13 step runs -- and the row count must
     // collapse to exactly one, proving the fix self-heals the pre-fix double-row state.
-    expect((db.prepare('SELECT version FROM schema_version').get() as any).version).toBe(13);
+    expect((db.prepare('SELECT version FROM schema_version').get() as any).version).toBe(14);
     expect((db.prepare('SELECT COUNT(*) AS c FROM schema_version').get() as any).c).toBe(1);
     db.close();
   });
@@ -102,7 +102,32 @@ describe('runMigrations v13 — payment status/void and order closed_at', () => 
     expect(pay.voided_at).toBeNull();
     const order = db.prepare('SELECT * FROM local_orders WHERE id = ?').get('order-1') as any;
     expect(order.closed_at).toBeNull();
-    expect((db.prepare('SELECT version FROM schema_version').get() as any).version).toBe(13);
+    expect((db.prepare('SELECT version FROM schema_version').get() as any).version).toBe(14);
+    db.close();
+  });
+});
+
+describe('runMigrations v14 — adopted cloud orders', () => {
+  it('v13 database gains adopted_at / adopted_paid_minor, existing orders not adopted', () => {
+    const db = new Database(':memory:');
+    db.exec(`CREATE TABLE schema_version (version INTEGER PRIMARY KEY);
+             INSERT INTO schema_version (version) VALUES (13);
+             CREATE TABLE local_orders (
+               id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, location_id TEXT NOT NULL,
+               table_id TEXT, area_id TEXT, employee_id TEXT, type TEXT NOT NULL DEFAULT 'dine_in',
+               guest_count INTEGER NOT NULL DEFAULT 1, currency TEXT NOT NULL DEFAULT 'RSD',
+               note TEXT, business_date TEXT NOT NULL, local_sequence INTEGER NOT NULL,
+               created_at TEXT NOT NULL DEFAULT (datetime('now')),
+               updated_at TEXT NOT NULL DEFAULT (datetime('now')), closed_at TEXT);
+             INSERT INTO local_orders (id, tenant_id, location_id, business_date, local_sequence)
+             VALUES ('order-1', 't', 'l', '2026-10-01', 1);`);
+
+    runMigrations(db);
+
+    const order = db.prepare('SELECT * FROM local_orders WHERE id = ?').get('order-1') as any;
+    expect(order.adopted_at).toBeNull();
+    expect(order.adopted_paid_minor).toBe(0);
+    expect((db.prepare('SELECT version FROM schema_version').get() as any).version).toBe(14);
     db.close();
   });
 });

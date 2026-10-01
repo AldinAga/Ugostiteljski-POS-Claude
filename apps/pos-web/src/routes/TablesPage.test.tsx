@@ -81,7 +81,13 @@ function tableButton(label: string): HTMLButtonElement {
 describe('TablesPage — reopening an occupied table', () => {
   beforeEach(() => {
     cloud.get.mockReset();
+    gateway.get.mockReset();
     gateway.post.mockReset();
+    // The gateway holds the bill (it was opened at a till): the offline-first path.
+    gateway.get.mockImplementation(async (url: string) => {
+      if (url === '/orders/open') return { order: OPEN_ORDER };
+      throw new Error(`unexpected gateway GET ${url}`);
+    });
     cloud.get.mockImplementation(async (url: string) => {
       if (url === '/locations') return [{ id: 'loc-1' }];
       if (url === '/areas')
@@ -147,6 +153,7 @@ describe('TablesPage — reopening an occupied table', () => {
     expect(useCartStore.getState().tableId).toBe('t-free');
     expect(useCartStore.getState().orderId).toBeNull();
     expect(cloud.get.mock.calls.some((c) => c[0] === '/orders')).toBe(false);
+    expect(gateway.get).not.toHaveBeenCalled();
   });
 
   it('keeps a reserved table disabled', async () => {

@@ -291,8 +291,16 @@ CREATE TABLE IF NOT EXISTS local_orders (
   local_sequence INTEGER NOT NULL,
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   updated_at TEXT NOT NULL DEFAULT (datetime('now')),
-  closed_at TEXT -- set when captured payments reach the item total (v13); closed = no more items/payments
+  closed_at TEXT, -- set when captured payments reach the item total (v13); closed = no more items/payments
+  -- v14: set when the order was opened in the cloud (QR guest) and mirrored here by the till.
+  -- Such an order and its adopted items already exist in the cloud, so no outbox event is ever
+  -- written for them; `adopted_paid_minor` is what the cloud had captured before adoption and
+  -- counts toward the paid total exactly like a local payment.
+  adopted_at TEXT,
+  adopted_paid_minor INTEGER NOT NULL DEFAULT 0
 );
+
+CREATE INDEX IF NOT EXISTS idx_local_orders_table ON local_orders(tenant_id, table_id);
 
 CREATE INDEX IF NOT EXISTS idx_local_orders_location_date ON local_orders(location_id, business_date);
 CREATE INDEX IF NOT EXISTS idx_local_orders_created ON local_orders(created_at);

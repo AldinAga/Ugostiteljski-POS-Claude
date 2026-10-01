@@ -165,6 +165,54 @@ let tableLookup: Promise<void> | null = null;
 const OPEN_ORDER_STATUSES = new Set(['open', 'sent', 'in_progress', 'ready', 'served']);
 
 const TABLE_LOOKUP_ERROR = 'Neuspešno učitavanje otvorenog računa za sto. Pokušajte ponovo.';
+const QR_ORDER_OFFLINE_ERROR = 'Račun je otvoren preko QR menija — potrebna je veza sa serverom.';
+
+/** cloud-api GET /orders/:id: the order row plus its items (with modifiers). */
+interface CloudOrderDetail extends Omit<OrderResponse, 'items'> {
+  paidMinor?: number;
+  areaId?: string | null;
+  businessDate?: string | null;
+  items?: Array<
+    Omit<NonNullable<OrderResponse['items']>[number], 'modifiers'> & {
+      modifiers?: Array<{
+        modifierId?: string | null;
+        name: string;
+        priceDeltaMinor: number;
+        quantity?: number;
+      }>;
+    }
+  >;
+}
+
+/**
+ * The cloud order reduced to what the gateway mirrors (its adopt route rejects unknown order
+ * fields). Ids are kept verbatim: they are what later item / payment / void events reference.
+ */
+function toAdoptSnapshot(order: CloudOrderDetail, tableId: string) {
+  return {
+    tableId,
+    ...(order.areaId ? { areaId: order.areaId } : {}),
+    currency: order.currency,
+    ...(order.businessDate ? { businessDate: order.businessDate } : {}),
+    paidMinor: order.paidMinor ?? 0,
+    items: (order.items ?? []).map((item) => ({
+      id: item.id,
+      productId: item.productId,
+      productName: item.productName,
+      quantity: item.quantity,
+      unitPriceMinor: item.unitPriceMinor,
+      lineTotalMinor: item.lineTotalMinor,
+      status: item.status,
+      modifiers: (item.modifiers ?? []).map((m) => ({
+        ...(m.modifierId ? { modifierId: m.modifierId } : {}),
+        name: m.name,
+        priceDeltaMinor: m.priceDeltaMinor,
+        ...(m.quantity ? { quantity: m.quantity } : {}),
+      })),
+      note: item.note ?? null,
+    })),
+  };
+}
 
 export const useCartStore = create<CartState>((set, get) => {
   /**
@@ -238,11 +286,16 @@ export const useCartStore = create<CartState>((set, get) => {
     // could not reach that bill at all -- and had they been let in on an empty cart, the first
     // product would have opened a second order for the same table.
     //
-    // The lookup reads cloud-api (GET /orders by table), the same source the floor plan's
-    // "occupied" status comes from: a table turns occupied there only once its order has synced,
-    // so whenever the plan says occupied, cloud-api knows the order. The order id is the one
-    // the gateway created (offline-order-creation.md: the client UUID is reused for the cloud
-    // row), so later add-item / send / pay calls keep going to the gateway as before.
+    // Offline-first, in this order:
+    //  1. The gateway (GET /orders/open). A bill opened at a till lives there, so the table
+    //     reopens with the WAN down.
+    //  2. Only if the gateway has none, cloud-api (GET /orders by table). A bill found only there
+    //     was opened outside the till (a QR guest order). The gateway ADOPTS it
+    //     (POST /orders/:id/adopt, with the order as the cloud returned it) before the till
+    //     touches it, so add / send / pay / void go through the gateway like any other bill. The
+    //     till sends the snapshot because it holds the user session cloud-api requires; the
+    //     gateway has none.
+    //  3. Neither has an open bill: the cart stays empty and the first product opens one.
     resumeTableOrder: () => {
       const tableId = get().tableId;
       if (!tableId) return Promise.resolve();
@@ -252,27 +305,43 @@ export const useCartStore = create<CartState>((set, get) => {
       tableLookupPending = true;
       const lookup = (async () => {
         setIfCurrent(generation, { isLoadingOrder: true, error: null });
+        // Which message a failure gets depends on how far the lookup got.
+        let failure = TABLE_LOOKUP_ERROR;
         try {
-          const locationId = await get().resolveLocationId();
-          // Newest first (OrderService.list orders by openedAt desc), so the open bill is near
-          // the top even on a table that has turned over many times today.
-          const orders = await apiClient.get<Array<{ id: string; status: string }>>('/orders', {
-            params: { locationId, tableId, limit: 20 },
+          const local = await gatewayClient.get<{ order: OrderResponse | null }>('/orders/open', {
+            params: { tableId },
           });
-          const open = orders.find((order) => OPEN_ORDER_STATUSES.has(order.status));
-          if (open) {
-            const order = await apiClient.get<OrderResponse>(`/orders/${open.id}`);
-            setIfCurrent(generation, { ...mapOrder(order), isLoadingOrder: false });
+          if (local.order) {
+            setIfCurrent(generation, { ...mapOrder(local.order), isLoadingOrder: false });
           } else {
-            // No open bill (it was closed meanwhile): the cart stays empty and the first
-            // product opens a new order, exactly as for a free table.
-            setIfCurrent(generation, { isLoadingOrder: false });
+            // The gateway has no bill for an occupied table: it can only be in the cloud.
+            failure = QR_ORDER_OFFLINE_ERROR;
+            const locationId = await get().resolveLocationId();
+            // Newest first (OrderService.list orders by openedAt desc), so the open bill is near
+            // the top even on a table that has turned over many times today.
+            const orders = await apiClient.get<Array<{ id: string; status: string }>>('/orders', {
+              params: { locationId, tableId, limit: 20 },
+            });
+            const open = orders.find((order) => OPEN_ORDER_STATUSES.has(order.status));
+            if (open) {
+              const cloudOrder = await apiClient.get<CloudOrderDetail>(`/orders/${open.id}`);
+              failure = TABLE_LOOKUP_ERROR;
+              const adopted = await gatewayClient.post<OrderResponse>(
+                `/orders/${cloudOrder.id}/adopt`,
+                toAdoptSnapshot(cloudOrder, tableId)
+              );
+              setIfCurrent(generation, { ...mapOrder(adopted), isLoadingOrder: false });
+            } else {
+              // No open bill (it was closed meanwhile): the cart stays empty and the first
+              // product opens a new order, exactly as for a free table.
+              setIfCurrent(generation, { isLoadingOrder: false });
+            }
           }
           if (generation === cartGeneration) tableLookupPending = false;
         } catch {
           // tableLookupPending deliberately stays true: until the lookup succeeds, ensureOrder
           // retries it rather than opening a second bill for a table that already has one.
-          setIfCurrent(generation, { isLoadingOrder: false, error: TABLE_LOOKUP_ERROR });
+          setIfCurrent(generation, { isLoadingOrder: false, error: failure });
         }
       })();
       tableLookup = lookup;
@@ -288,7 +357,7 @@ export const useCartStore = create<CartState>((set, get) => {
         // Joins the in-flight lookup, or retries one that failed.
         await get().resumeTableOrder();
         if (generation !== cartGeneration) throw new Error('Sto je promenjen u međuvremenu.');
-        if (tableLookupPending) throw new Error(TABLE_LOOKUP_ERROR);
+        if (tableLookupPending) throw new Error(get().error ?? TABLE_LOOKUP_ERROR);
       }
       const existing = get().orderId;
       const existingRevision = get().revision;

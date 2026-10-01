@@ -2,8 +2,9 @@ import type { FastifyInstance, FastifyReply } from 'fastify';
 import { Type } from '@sinclair/typebox';
 import type { Logger } from '../../core/logger.js';
 import { resolveTenantScope } from '../../core/device-auth.js';
-import { PaymentGuardError } from './local-order.service.js';
+import { AdoptConflictError, PaymentGuardError } from './local-order.service.js';
 import type {
+  AdoptCloudOrderInput,
   LocalOrderRow,
   LocalOrderItemRow,
   LocalPaymentRow,
@@ -118,6 +119,126 @@ export function registerOrderRoutes(
       } catch (error) {
         logger.error({ err: error }, 'Failed to create local order');
         return reply.status(500).send({ error: 'Failed to create order' });
+      }
+    }
+  );
+
+  // The table's open bill on THIS gateway, so the till can reopen an occupied table with the WAN
+  // down (the bill lives here). `{ order: null }` -- not a 404 -- when there is none: "no local
+  // bill" is an answer the till acts on (it then asks the cloud), not an error.
+  gateway.get(
+    '/orders/open',
+    {
+      schema: {
+        querystring: Type.Object(
+          { tableId: Type.String({ minLength: 1, maxLength: 64 }) },
+          { additionalProperties: false }
+        ),
+      },
+    },
+    async (request, reply) => {
+      const { tableId } = request.query as { tableId: string };
+      const scope = resolveTenantScope(request, reply);
+      if (!scope) return reply;
+      const found = localOrderService.findOpenOrderForTable(tableId, {
+        tenantId: scope.tenantId,
+        locationId: scope.locationId || undefined,
+      });
+      return reply.send({
+        order: found ? toOrderResponse(localOrderService, found.order, found.items, logger) : null,
+      });
+    }
+  );
+
+  // Adopt a bill that exists only in the cloud (a QR guest order) so the till can add, send,
+  // void and pay it through this gateway like any other bill. The till sends the order as it
+  // read it from cloud-api (it holds the user session the gateway does not have); nothing is
+  // re-emitted to the cloud for what it already has -- see LocalOrderService.adoptCloudOrder.
+  gateway.post(
+    '/orders/:localOrderId/adopt',
+    {
+      schema: {
+        params: Type.Object(
+          { localOrderId: Type.String({ minLength: 1, maxLength: 64 }) },
+          { additionalProperties: false }
+        ),
+        body: Type.Object(
+          {
+            tableId: Type.Optional(Type.String({ maxLength: 64 })),
+            areaId: Type.Optional(Type.String({ maxLength: 64 })),
+            currency: Type.String({ minLength: 3, maxLength: 3 }),
+            businessDate: Type.Optional(Type.String({ maxLength: 10 })),
+            paidMinor: Type.Integer({ minimum: 0 }),
+            items: Type.Array(
+              Type.Object(
+                {
+                  id: Type.String({ minLength: 1, maxLength: 64 }),
+                  productId: Type.Optional(
+                    Type.Union([Type.String({ maxLength: 64 }), Type.Null()])
+                  ),
+                  productName: Type.String({ minLength: 1, maxLength: 200 }),
+                  quantity: Type.Integer({ minimum: 1, maximum: 10000 }),
+                  unitPriceMinor: Type.Integer(),
+                  lineTotalMinor: Type.Integer({ minimum: 0 }),
+                  status: Type.String({ minLength: 1, maxLength: 32 }),
+                  modifiers: Type.Optional(
+                    Type.Array(
+                      Type.Object({
+                        modifierId: Type.Optional(
+                          Type.Union([Type.String({ maxLength: 64 }), Type.Null()])
+                        ),
+                        name: Type.String({ minLength: 1, maxLength: 150 }),
+                        priceDeltaMinor: Type.Integer(),
+                        quantity: Type.Optional(Type.Integer({ minimum: 1, maximum: 10 })),
+                      }),
+                      { maxItems: 20 }
+                    )
+                  ),
+                  note: Type.Optional(Type.Union([Type.String({ maxLength: 500 }), Type.Null()])),
+                },
+                { additionalProperties: true }
+              ),
+              { maxItems: 500 }
+            ),
+          },
+          { additionalProperties: false }
+        ),
+      },
+    },
+    async (request, reply) => {
+      const { localOrderId } = request.params as { localOrderId: string };
+      const body = request.body as Omit<AdoptCloudOrderInput, 'id' | 'tenantId' | 'locationId'>;
+      const scope = resolveTenantScope(request, reply);
+      if (!scope) return reply;
+      if (!scope.locationId) {
+        return reply.status(400).send({ error: 'locationId is required' });
+      }
+
+      try {
+        const result = localOrderService.adoptCloudOrder({
+          ...body,
+          items: body.items.map((item) => ({
+            ...item,
+            modifiers: item.modifiers?.map((m) => ({
+              ...m,
+              modifierId: m.modifierId ?? undefined,
+            })),
+          })),
+          id: localOrderId,
+          tenantId: scope.tenantId,
+          locationId: scope.locationId,
+        });
+        // Another tenant's order id is indistinguishable from one that does not exist.
+        if (!result) return reply.status(404).send({ error: 'Porudžbina nije pronađena' });
+        return reply
+          .status(result.created ? 201 : 200)
+          .send(toOrderResponse(localOrderService, result.order, result.items, logger));
+      } catch (error) {
+        if (error instanceof AdoptConflictError) {
+          return reply.status(409).send({ error: error.message, code: 'ADOPT_CONFLICT' });
+        }
+        logger.error({ err: error }, 'Failed to adopt cloud order');
+        return reply.status(500).send({ error: 'Failed to adopt order' });
       }
     }
   );
