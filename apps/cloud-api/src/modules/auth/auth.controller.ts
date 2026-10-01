@@ -20,6 +20,7 @@ import { RequireModule } from '../../common/guards/module.decorator';
 import { EmployeeService } from './employee.service';
 import { AuthTokenService } from './auth-token.service';
 import { RbacService } from './rbac.service';
+import { EmployeeAssertionService } from './employee-assertion.service';
 import { LoginDto, RegisterDto } from './auth.dto';
 import { CsrfService, ProxyIdentityService, SessionCookieService } from '../../common/auth';
 import { TurnstileService } from '../platform/turnstile.service';
@@ -50,7 +51,8 @@ export class AuthController {
     private readonly proxyIdentity: ProxyIdentityService,
     private readonly sessionCookies: SessionCookieService,
     private readonly csrfService: CsrfService,
-    private readonly turnstileService: TurnstileService
+    private readonly turnstileService: TurnstileService,
+    private readonly employeeAssertions: EmployeeAssertionService
   ) {}
 
   @Post('register')
@@ -165,6 +167,20 @@ export class AuthController {
       throw new ForbiddenException('Gost ne može otvoriti vezu osoblja.');
     }
     return this.authTokenService.issueWsTicket(request.employeeId, request.tenantId);
+  }
+
+  // No @RequirePermission: any logged-in employee may hold one; it states WHICH void permissions
+  // they have (possibly none), and the Site Gateway enforces them offline. Allowlisted in
+  // require-permission-coverage.spec.ts. Identity and tenant come from the session, never input.
+  @Post('gateway-assertion')
+  @HttpCode(HttpStatus.OK)
+  @Header('Cache-Control', 'no-store')
+  async issueGatewayAssertion(@Req() request: any) {
+    // Same reason as ws-ticket: a QR-guest token must not be laundered into a staff statement.
+    if (request.guestTableId) {
+      throw new ForbiddenException('Gost ne može dobiti potvrdu zaposlenog.');
+    }
+    return this.employeeAssertions.issue(request.tenantId, request.employeeId);
   }
 
   @Post('logout')

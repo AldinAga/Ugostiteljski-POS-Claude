@@ -8,6 +8,7 @@ import {
   clearSessionMemory,
   setUnauthorizedHandler,
 } from '@/utils/sessionAuth';
+import { clearEmployeeAssertion, setEmployeeAssertion } from '@/utils/employeeAssertion';
 
 export interface User {
   id: string;
@@ -36,6 +37,26 @@ interface AuthState {
   logout: () => Promise<void>;
   checkAuth: () => Promise<void>;
   clearError: () => void;
+}
+
+interface GatewayAssertionResponse {
+  assertion?: string;
+  expiresAt?: string;
+}
+
+/**
+ * Fetches the signed employee assertion the Site Gateway requires for voids. Best effort, and
+ * fail closed: any failure leaves NO assertion (never the previous user's), so the gateway
+ * refuses voids with a 403 the till can show, while ordinary sales keep working.
+ */
+async function loadEmployeeAssertion(): Promise<void> {
+  clearEmployeeAssertion();
+  try {
+    const res = await apiClient.post<GatewayAssertionResponse>('/auth/gateway-assertion');
+    if (res?.assertion) setEmployeeAssertion(res.assertion);
+  } catch {
+    // Left cleared on purpose (see above).
+  }
 }
 
 // One-time migration cleanup: old bundles stored bearer credentials here.
@@ -84,6 +105,7 @@ export const useAuthStore = create<AuthState>((set) => ({
       } catch {
         permissions = undefined;
       }
+      await loadEmployeeAssertion();
       set({
         user: { id: response.employeeId, employeeCode, tenantId, permissions },
         isAuthenticated: true,
@@ -108,6 +130,7 @@ export const useAuthStore = create<AuthState>((set) => ({
       );
     }
     clearSessionMemory();
+    clearEmployeeAssertion();
     set({ user: null, isAuthenticated: false, isLoading: false, error });
   },
 
@@ -116,9 +139,11 @@ export const useAuthStore = create<AuthState>((set) => ({
     try {
       const session = await bootstrapSession();
       if (!session) {
+        clearEmployeeAssertion();
         set({ user: null, isAuthenticated: false, isLoading: false });
         return;
       }
+      await loadEmployeeAssertion();
       set({
         user: {
           id: session.id,
@@ -146,5 +171,6 @@ export const useAuthStore = create<AuthState>((set) => ({
 }));
 
 setUnauthorizedHandler(() => {
+  clearEmployeeAssertion();
   useAuthStore.setState({ user: null, isAuthenticated: false, isLoading: false });
 });

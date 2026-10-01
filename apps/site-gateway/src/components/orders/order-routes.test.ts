@@ -11,6 +11,8 @@ import {
   generateDeviceCredential,
   sha256Hex,
 } from '../../core/device-auth.js';
+import { EmployeeAssertionVerifier } from '../../core/employee-assertion.js';
+import { makeAssertion, makeKeyPair } from '../../test-support/employee-assertion.js';
 
 /**
  * Route-level tests for POST /orders/:localOrderId/items — modifiers + note (schema v12, see
@@ -60,7 +62,12 @@ describe('POST /orders/:localOrderId/items — modifiers and note (v12)', () => 
 
     app = Fastify();
     registerDeviceAuth(app, new DeviceAuthService(db, logger), logger);
-    registerOrderRoutes(app, localOrderService, logger);
+    registerOrderRoutes(
+      app,
+      localOrderService,
+      logger,
+      new EmployeeAssertionVerifier({ publicKey: undefined, now: () => new Date(), logger })
+    );
 
     orderId = randomUUID();
     const createRes = await app.inject({
@@ -226,6 +233,16 @@ describe('payments — card, split bill, void (v13)', () => {
   let authHeadersB: Record<string, string>;
   let orderId: string;
   const TOTAL = 10000;
+  const keys = makeKeyPair();
+  /** Device headers plus an assertion for an employee of `tenantId` holding payments.void. */
+  const withVoider = (headers: Record<string, string>, tenantId = TENANT_ID) => ({
+    ...headers,
+    'x-employee-assertion': makeAssertion(keys, {
+      tenant_id: tenantId,
+      employee_id: 'emp-cashier',
+      permissions: ['payments.void'],
+    }),
+  });
 
   function addDevice(id: string, tenantId: string): Record<string, string> {
     const cred = generateDeviceCredential();
@@ -265,7 +282,12 @@ describe('payments — card, split bill, void (v13)', () => {
     authHeadersB = addDevice('dev-pay-b', 'tenant-pay-b');
     app = Fastify();
     registerDeviceAuth(app, new DeviceAuthService(db, logger), logger);
-    registerOrderRoutes(app, new LocalOrderService(db, logger), logger);
+    registerOrderRoutes(
+      app,
+      new LocalOrderService(db, logger),
+      logger,
+      new EmployeeAssertionVerifier({ publicKey: keys.publicKey, now: () => new Date(), logger })
+    );
     orderId = await newOrder(authHeaders, TENANT_ID);
   });
 
@@ -298,7 +320,7 @@ describe('payments — card, split bill, void (v13)', () => {
     const v = await app.inject({
       method: 'POST',
       url: `/orders/${orderId}/payments/${p.id}/void`,
-      headers: authHeaders,
+      headers: withVoider(authHeaders),
       payload: { reason: 'Pogrešan iznos' },
     });
     expect(v.statusCode).toBe(200);
@@ -325,7 +347,7 @@ describe('payments — card, split bill, void (v13)', () => {
     const closed = await app.inject({
       method: 'POST',
       url: `/orders/${orderId}/payments/${p.id}/void`,
-      headers: authHeaders,
+      headers: withVoider(authHeaders),
       payload: {},
     });
     expect(closed.statusCode).toBe(409);
@@ -336,7 +358,7 @@ describe('payments — card, split bill, void (v13)', () => {
     const cross = await app.inject({
       method: 'POST',
       url: `/orders/${orderB}/payments/${pB.id}/void`,
-      headers: authHeaders,
+      headers: withVoider(authHeaders),
       payload: {},
     });
     expect(cross.statusCode).toBe(404);

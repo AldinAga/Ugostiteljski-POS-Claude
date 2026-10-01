@@ -2,6 +2,10 @@ import type { FastifyInstance, FastifyReply } from 'fastify';
 import { Type } from '@sinclair/typebox';
 import type { Logger } from '../../core/logger.js';
 import { resolveTenantScope } from '../../core/device-auth.js';
+import {
+  requireEmployeePermission,
+  type EmployeeAssertionVerifier,
+} from '../../core/employee-assertion.js';
 import { PaymentGuardError } from './local-order.service.js';
 import type {
   LocalOrderRow,
@@ -22,6 +26,7 @@ import type {
  *
  *   GET  /orders/:localOrderId/payments   totals + captured payments (split-bill remainder)
  *   POST /orders/:localOrderId/payments/:paymentId/void   void a payment before the order closes
+ *        (both void routes also need an X-Employee-Assertion -- see core/employee-assertion.ts)
  *
  *   POST /orders                          create an order locally (local_orders + outbox, one tx)
  *   POST /orders/:localOrderId/items      add an item locally (local_order_items + outbox, one tx)
@@ -39,7 +44,10 @@ import type {
 export function registerOrderRoutes(
   gateway: FastifyInstance,
   localOrderService: LocalOrderService,
-  logger: Logger
+  logger: Logger,
+  // Required, not optional: a caller that forgot it would otherwise get void routes that check
+  // only the device again (core/employee-assertion.ts).
+  employeeAuth: EmployeeAssertionVerifier
 ): void {
   gateway.post(
     '/orders',
@@ -272,6 +280,18 @@ export function registerOrderRoutes(
       const { localOrderId, itemId } = request.params as { localOrderId: string; itemId: string };
       const body = request.body as { employeeId?: string; reason?: string } | undefined;
 
+      // The device is not the employee: the item void needs a signed employee assertion holding
+      // the same key cloud-api's own item-void route requires. The recorded employee is the
+      // asserted one, never the body's.
+      const employeeId = requireEmployeePermission(
+        request,
+        reply,
+        employeeAuth,
+        'orders.cancel_sent_item',
+        body?.employeeId
+      );
+      if (!employeeId) return reply;
+
       // Ownership before the write: another tenant's order is indistinguishable from none.
       if (!localOrderService.getById(localOrderId, { tenantId: request.tenantId })) {
         return reply.status(404).send({ error: 'Porudžbina nije pronađena' });
@@ -279,7 +299,7 @@ export function registerOrderRoutes(
 
       try {
         const result = localOrderService.voidItem(localOrderId, itemId, {
-          employeeId: body?.employeeId,
+          employeeId,
           reason: body?.reason,
         });
         if (!result) {
@@ -458,6 +478,16 @@ export function registerOrderRoutes(
       };
       const body = request.body as { employeeId?: string; reason?: string } | undefined;
 
+      // payments.void, checked HERE: it used to be enforced only by pos-web hiding the button.
+      const employeeId = requireEmployeePermission(
+        request,
+        reply,
+        employeeAuth,
+        'payments.void',
+        body?.employeeId
+      );
+      if (!employeeId) return reply;
+
       const order = localOrderService.getById(localOrderId, { tenantId: request.tenantId });
       if (!order) {
         return reply.status(404).send({ error: 'Porudžbina nije pronađena' });
@@ -465,7 +495,7 @@ export function registerOrderRoutes(
 
       try {
         const result = localOrderService.voidPayment(localOrderId, paymentId, {
-          employeeId: body?.employeeId,
+          employeeId,
           reason: body?.reason,
         });
         if (!result) {

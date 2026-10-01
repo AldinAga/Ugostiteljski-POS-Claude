@@ -1,0 +1,207 @@
+/**
+ * EMPLOYEE authorization for the Site Gateway's void routes.
+ *
+ * WHY THIS EXISTS
+ * ---------------
+ * core/device-auth.ts authenticates the TILL, not the person at it. Payment voids and item voids
+ * used to stop there, taking the employee from a self-declared `employeeId` in the body, so a
+ * waiter without `payments.void` could void a payment from the POS (the permission was enforced
+ * only by pos-web hiding the button) and could write a manager's id into the audit trail while
+ * doing it. Caching role permissions per employee here would not have fixed that: the employee id
+ * would still be the caller's claim.
+ *
+ * MECHANISM
+ * ---------
+ * After a PIN login the till asks cloud-api (POST /auth/gateway-assertion, behind the normal
+ * employee session) for a short statement: this employee, this tenant, these void permissions,
+ * valid until T. cloud-api signs it with the entitlement Ed25519 key. The till sends it back to
+ * the gateway as `X-Employee-Assertion`, and the gateway verifies it with the public key it
+ * already holds for entitlement snapshots (`ENTITLEMENT_PUBLIC_KEY`). No cloud call is needed to
+ * verify, so voids keep working with the WAN down for as long as the assertion is valid (12 h --
+ * one shift). The employee written to the outbox is the ASSERTED one, never the body's.
+ *
+ * DOMAIN SEPARATION
+ * -----------------
+ * The key also signs entitlement snapshots. The signed message is
+ * `pos.employee_assertion.v1\n` + canonical(payload), while an entitlement signs canonical(payload)
+ * alone, so no signature is valid as both; `typ` is checked as well. The prefix is mirrored in
+ * cloud-api's EmployeeAssertionService and pinned by literal in both test suites.
+ *
+ * Every refusal is a 403, never a 401: pos-web treats a gateway 401 as "this till is unpaired" and
+ * wipes its device credential.
+ */
+
+import type { FastifyReply, FastifyRequest } from 'fastify';
+import { canonicalize, verifyEd25519Signature } from '../components/entitlement-cache.js';
+import type { Logger } from './logger.js';
+
+export const EMPLOYEE_ASSERTION_HEADER = 'x-employee-assertion';
+export const EMPLOYEE_ASSERTION_TYPE = 'pos.employee_assertion';
+export const EMPLOYEE_ASSERTION_SIGNING_PREFIX = 'pos.employee_assertion.v1\n';
+
+/** The permissions the gateway itself enforces; cloud-api puts only these into an assertion. */
+export type GatewayPermission = 'payments.void' | 'orders.cancel_sent_item';
+
+const PERMISSION_DENIED_MESSAGES: Record<GatewayPermission, string> = {
+  'payments.void': 'Nemate dozvolu za storniranje uplate.',
+  'orders.cancel_sent_item': 'Nemate dozvolu za uklanjanje stavke.',
+};
+
+interface EmployeeAssertionPayload {
+  typ: string;
+  v: number;
+  tenant_id: string;
+  employee_id: string;
+  permissions: string[];
+  issued_at: string;
+  expires_at: string;
+  nonce: string;
+  key_id: string;
+}
+
+export type EmployeeAssertionFailure =
+  | 'MISSING'
+  | 'MALFORMED'
+  | 'NO_PUBLIC_KEY'
+  | 'INVALID_SIGNATURE'
+  | 'WRONG_TYPE'
+  | 'TENANT_MISMATCH'
+  | 'EXPIRED';
+
+export type EmployeeAssertionResult =
+  | { ok: true; employeeId: string; permissions: ReadonlySet<string> }
+  | { ok: false; reason: EmployeeAssertionFailure };
+
+export interface EmployeeAssertionVerifierOptions {
+  /** ENTITLEMENT_PUBLIC_KEY. Unset means every assertion is refused (fail closed). */
+  publicKey: string | undefined;
+  /** Trusted clock -- EntitlementCacheService.getTrustedNow in production (rollback-resistant). */
+  now: () => Date;
+  logger: Logger;
+}
+
+export class EmployeeAssertionVerifier {
+  private readonly publicKey: string;
+
+  constructor(private readonly options: EmployeeAssertionVerifierOptions) {
+    this.publicKey = (options.publicKey ?? '').trim();
+    if (!this.publicKey) {
+      options.logger.warn(
+        'ENTITLEMENT_PUBLIC_KEY is not set: employee assertions cannot be verified, so every ' +
+          'payment and item void on this gateway will be refused.'
+      );
+    }
+  }
+
+  /** @param tenantId the AUTHENTICATED device's tenant -- the assertion must name the same one. */
+  verify(raw: string | undefined, tenantId: string): EmployeeAssertionResult {
+    if (!raw) return { ok: false, reason: 'MISSING' };
+    if (!this.publicKey) return { ok: false, reason: 'NO_PUBLIC_KEY' };
+
+    let payload: EmployeeAssertionPayload;
+    let signature: string;
+    try {
+      const decoded = JSON.parse(Buffer.from(raw, 'base64url').toString('utf8'));
+      payload = decoded?.payload;
+      signature = decoded?.signature;
+      if (
+        !payload ||
+        typeof payload !== 'object' ||
+        typeof signature !== 'string' ||
+        typeof payload.employee_id !== 'string' ||
+        !payload.employee_id ||
+        typeof payload.tenant_id !== 'string' ||
+        typeof payload.expires_at !== 'string' ||
+        !Array.isArray(payload.permissions)
+      ) {
+        return { ok: false, reason: 'MALFORMED' };
+      }
+    } catch {
+      return { ok: false, reason: 'MALFORMED' };
+    }
+
+    const message = EMPLOYEE_ASSERTION_SIGNING_PREFIX + canonicalize(payload);
+    if (!verifyEd25519Signature(this.publicKey, message, signature)) {
+      return { ok: false, reason: 'INVALID_SIGNATURE' };
+    }
+    if (payload.typ !== EMPLOYEE_ASSERTION_TYPE || payload.v !== 1) {
+      return { ok: false, reason: 'WRONG_TYPE' };
+    }
+    if (payload.tenant_id !== tenantId) {
+      return { ok: false, reason: 'TENANT_MISMATCH' };
+    }
+    const expiresAt = new Date(payload.expires_at).getTime();
+    if (Number.isNaN(expiresAt) || expiresAt <= this.options.now().getTime()) {
+      return { ok: false, reason: 'EXPIRED' };
+    }
+
+    return {
+      ok: true,
+      employeeId: payload.employee_id,
+      permissions: new Set(payload.permissions.filter((p) => typeof p === 'string')),
+    };
+  }
+}
+
+function readHeader(value: unknown): string | undefined {
+  const raw = Array.isArray(value) ? value[0] : value;
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
+/**
+ * Resolves the employee a void is performed by, or refuses with 403 and returns null (callers
+ * `if (!employeeId) return reply;`). The returned id is the one to record -- a body `employeeId`
+ * that names someone else is refused, not overridden, like a mismatched body tenantId.
+ */
+export function requireEmployeePermission(
+  request: FastifyRequest,
+  reply: FastifyReply,
+  verifier: EmployeeAssertionVerifier,
+  permission: GatewayPermission,
+  claimedEmployeeId?: string
+): string | null {
+  const tenantId = request.tenantId;
+  if (!tenantId) {
+    // Unreachable past the device-auth hook; refuse rather than verify against no tenant.
+    reply.status(403).send({ code: 'EMPLOYEE_REQUIRED', error: 'Prijava zaposlenog je obavezna.' });
+    return null;
+  }
+
+  const result = verifier.verify(readHeader(request.headers[EMPLOYEE_ASSERTION_HEADER]), tenantId);
+  if (!result.ok) {
+    if (result.reason === 'MISSING') {
+      reply.status(403).send({
+        code: 'EMPLOYEE_REQUIRED',
+        error: 'Prijava zaposlenog je obavezna. Prijavite se ponovo.',
+      });
+      return null;
+    }
+    // One wire answer for every other reason; the specific one goes to the log only.
+    request.log?.warn?.({ reason: result.reason, permission }, 'Rejected employee assertion');
+    reply.status(403).send({
+      code: 'EMPLOYEE_ASSERTION_INVALID',
+      error: 'Prijava zaposlenog nije važeća ili je istekla. Prijavite se ponovo.',
+    });
+    return null;
+  }
+
+  if (claimedEmployeeId && claimedEmployeeId !== result.employeeId) {
+    reply.status(403).send({
+      code: 'EMPLOYEE_MISMATCH',
+      error: 'Zaposleni u zahtevu nije prijavljeni zaposleni.',
+    });
+    return null;
+  }
+
+  if (!result.permissions.has(permission)) {
+    reply.status(403).send({
+      code: 'PERMISSION_DENIED',
+      error: PERMISSION_DENIED_MESSAGES[permission],
+    });
+    return null;
+  }
+
+  return result.employeeId;
+}

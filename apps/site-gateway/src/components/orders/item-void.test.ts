@@ -11,6 +11,8 @@ import {
   generateDeviceCredential,
   sha256Hex,
 } from '../../core/device-auth.js';
+import { EmployeeAssertionVerifier } from '../../core/employee-assertion.js';
+import { makeAssertion, makeKeyPair } from '../../test-support/employee-assertion.js';
 
 /**
  * Removing an item on the POS (final review C1). The item used to be voided on the cloud only,
@@ -160,13 +162,28 @@ describe('POST /orders/:localOrderId/items/:itemId/void', () => {
   let app: FastifyInstance;
   let deviceA: Record<string, string>;
   let orderId: string;
+  const keys = makeKeyPair();
+  /** Device headers plus an assertion for a manager of `tenantId` who may remove items. */
+  const asManager = (device: Record<string, string>, tenantId = TENANT_A) => ({
+    ...device,
+    'x-employee-assertion': makeAssertion(keys, {
+      tenant_id: tenantId,
+      employee_id: 'emp-1',
+      permissions: ['orders.cancel_sent_item'],
+    }),
+  });
 
   beforeEach(async () => {
     db = makeDb();
     const logger = makeLogger();
     app = Fastify();
     registerDeviceAuth(app, new DeviceAuthService(db, logger), logger);
-    registerOrderRoutes(app, new LocalOrderService(db, logger), logger);
+    registerOrderRoutes(
+      app,
+      new LocalOrderService(db, logger),
+      logger,
+      new EmployeeAssertionVerifier({ publicKey: keys.publicKey, now: () => new Date(), logger })
+    );
     deviceA = pairDevice(db, 'dev-itemvoid-a', TENANT_A);
 
     orderId = randomUUID();
@@ -198,7 +215,7 @@ describe('POST /orders/:localOrderId/items/:itemId/void', () => {
     const res = await app.inject({
       method: 'POST',
       url: `/orders/${orderId}/items/item-drop/void`,
-      headers: deviceA,
+      headers: asManager(deviceA),
       payload: { employeeId: 'emp-1', reason: 'Uklonjeno pre slanja u kuhinju' },
     });
 
@@ -220,7 +237,8 @@ describe('POST /orders/:localOrderId/items/:itemId/void', () => {
     const res = await app.inject({
       method: 'POST',
       url: `/orders/${orderId}/items/item-drop/void`,
-      headers: deviceB,
+      // A legitimately authorised employee of tenant B: what stops them is order ownership.
+      headers: asManager(deviceB, TENANT_B),
       payload: {},
     });
     expect(res.statusCode).toBe(404);
@@ -240,7 +258,7 @@ describe('POST /orders/:localOrderId/items/:itemId/void', () => {
     const res = await app.inject({
       method: 'POST',
       url: `/orders/${orderId}/items/item-drop/void`,
-      headers: deviceA,
+      headers: asManager(deviceA),
       payload: {},
     });
     expect(res.statusCode).toBe(409);
@@ -251,7 +269,7 @@ describe('POST /orders/:localOrderId/items/:itemId/void', () => {
     const res = await app.inject({
       method: 'POST',
       url: `/orders/${orderId}/items/nope/void`,
-      headers: deviceA,
+      headers: asManager(deviceA),
       payload: {},
     });
     expect(res.statusCode).toBe(404);

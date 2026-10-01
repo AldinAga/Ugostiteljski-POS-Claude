@@ -53,10 +53,40 @@ function makePaymentService(overrides: Partial<{ capturePayment: jest.Mock }> = 
   } as any;
 }
 
+/**
+ * Employee ids used by the void re-check. UUIDs because employees.id is a uuid column: a
+ * non-uuid reaching the RBAC query would be a Postgres error, i.e. a retry loop, not a refusal.
+ */
+const MANAGER = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee1';
+const WAITER = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee2';
+/** Holds payments.void and orders.cancel_sent_item, but in OTHER_TENANT only. */
+const FOREIGN_MANAGER = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee3';
+
+/**
+ * Fake RbacService.canAccess keyed on (tenant, employee, permission). Keying on the tenant is
+ * what lets a test prove the re-check asks about the AUTHENTICATED tenant: FOREIGN_MANAGER's
+ * grants exist, just not under it.
+ */
+function makeRbac() {
+  const grants = new Set([
+    `${AUTHENTICATED_TENANT}|${MANAGER}|payments.void`,
+    `${AUTHENTICATED_TENANT}|${MANAGER}|orders.cancel_sent_item`,
+    `${AUTHENTICATED_TENANT}|${WAITER}|orders.create`,
+    `${OTHER_TENANT}|${FOREIGN_MANAGER}|payments.void`,
+    `${OTHER_TENANT}|${FOREIGN_MANAGER}|orders.cancel_sent_item`,
+  ]);
+  return {
+    canAccess: jest.fn(async (tenantId: string, employeeId: string, key: string) =>
+      grants.has(`${tenantId}|${employeeId}|${key}`)
+    ),
+  } as any;
+}
+
 describe('SyncService', () => {
   let db: any;
   let orderService: ReturnType<typeof makeOrderService>;
   let paymentService: ReturnType<typeof makePaymentService>;
+  let rbac: ReturnType<typeof makeRbac>;
   let service: SyncService;
 
   const dto: SyncEventDto = {
@@ -74,7 +104,8 @@ describe('SyncService', () => {
     db = { insert: jest.fn() };
     orderService = makeOrderService();
     paymentService = makePaymentService();
-    service = new SyncService(db, orderService, paymentService);
+    rbac = makeRbac();
+    service = new SyncService(db, orderService, paymentService, rbac);
   });
 
   it('accepts a new event on first delivery', async () => {
@@ -318,7 +349,7 @@ describe('SyncService', () => {
         .mockResolvedValueOnce({ id: 'client-order-uuid-1', orderNumber: 1 })
         .mockResolvedValueOnce({ id: 'client-order-uuid-1', orderNumber: 1 });
       orderService = makeOrderService({ create: createMock });
-      service = new SyncService(db, orderService, paymentService);
+      service = new SyncService(db, orderService, paymentService, rbac);
 
       const firstChain = makeInsertChain([{ id: 'row-1' }]);
       db.insert.mockReturnValueOnce({ values: firstChain.values });
@@ -354,7 +385,7 @@ describe('SyncService', () => {
     it('does not record the inbox row (and lets the error surface for retry) when order creation fails', async () => {
       const createMock = jest.fn().mockRejectedValueOnce(new Error('DB blip'));
       orderService = makeOrderService({ create: createMock });
-      service = new SyncService(db, orderService, paymentService);
+      service = new SyncService(db, orderService, paymentService, rbac);
 
       await expect(
         service.ingestEvent(AUTHENTICATED_TENANT, AUTHENTICATED_DEVICE, orderEventDto)
@@ -444,7 +475,7 @@ describe('SyncService', () => {
         .fn()
         .mockResolvedValue({ id: 'order-1', items: [{ id: 'client-item-uuid-1' }] });
       orderService = makeOrderService({ addItem: addItemMock });
-      service = new SyncService(db, orderService, paymentService);
+      service = new SyncService(db, orderService, paymentService, rbac);
 
       const firstChain = makeInsertChain([{ id: 'row-1' }]);
       db.insert.mockReturnValueOnce({ values: firstChain.values });
@@ -472,7 +503,7 @@ describe('SyncService', () => {
     it('lets a NotFoundException (order not synced yet) surface for retry instead of swallowing the event', async () => {
       const addItemMock = jest.fn().mockRejectedValueOnce(new Error('Narudžba nije pronađena'));
       orderService = makeOrderService({ addItem: addItemMock });
-      service = new SyncService(db, orderService, paymentService);
+      service = new SyncService(db, orderService, paymentService, rbac);
 
       await expect(
         service.ingestEvent(AUTHENTICATED_TENANT, AUTHENTICATED_DEVICE, itemEventDto)
@@ -525,7 +556,7 @@ describe('SyncService', () => {
     it('is idempotent end-to-end: a redelivery re-applies OrderService.sendItemsToKitchen, which is itself safe to re-run', async () => {
       const sendMock = jest.fn().mockResolvedValue({ id: 'order-1', items: [] });
       orderService = makeOrderService({ sendItemsToKitchen: sendMock });
-      service = new SyncService(db, orderService, paymentService);
+      service = new SyncService(db, orderService, paymentService, rbac);
 
       const firstChain = makeInsertChain([{ id: 'row-1' }]);
       db.insert.mockReturnValueOnce({ values: firstChain.values });
@@ -546,7 +577,7 @@ describe('SyncService', () => {
     it('lets a NotFoundException (order not synced yet) surface for retry instead of swallowing the event', async () => {
       const sendMock = jest.fn().mockRejectedValueOnce(new Error('Narudžba nije pronađena'));
       orderService = makeOrderService({ sendItemsToKitchen: sendMock });
-      service = new SyncService(db, orderService, paymentService);
+      service = new SyncService(db, orderService, paymentService, rbac);
 
       await expect(
         service.ingestEvent(AUTHENTICATED_TENANT, AUTHENTICATED_DEVICE, sentEventDto)
@@ -611,7 +642,7 @@ describe('SyncService', () => {
         .mockResolvedValueOnce({ id: 'client-payment-uuid-1', status: 'captured' })
         .mockResolvedValueOnce({ id: 'client-payment-uuid-1', status: 'captured' });
       paymentService = makePaymentService({ capturePayment: captureMock });
-      service = new SyncService(db, orderService, paymentService);
+      service = new SyncService(db, orderService, paymentService, rbac);
 
       const firstChain = makeInsertChain([{ id: 'row-1' }]);
       db.insert.mockReturnValueOnce({ values: firstChain.values });
@@ -642,7 +673,7 @@ describe('SyncService', () => {
     it('does not record the inbox row (and lets the error surface for retry) when payment capture fails', async () => {
       const captureMock = jest.fn().mockRejectedValueOnce(new Error('DB blip'));
       paymentService = makePaymentService({ capturePayment: captureMock });
-      service = new SyncService(db, orderService, paymentService);
+      service = new SyncService(db, orderService, paymentService, rbac);
 
       await expect(
         service.ingestEvent(AUTHENTICATED_TENANT, AUTHENTICATED_DEVICE, paymentEventDto)
@@ -653,7 +684,7 @@ describe('SyncService', () => {
     it('lets a NotFoundException (order not synced yet) surface for retry instead of swallowing the event', async () => {
       const captureMock = jest.fn().mockRejectedValueOnce(new Error('Narudžba nije pronađena'));
       paymentService = makePaymentService({ capturePayment: captureMock });
-      service = new SyncService(db, orderService, paymentService);
+      service = new SyncService(db, orderService, paymentService, rbac);
 
       await expect(
         service.ingestEvent(AUTHENTICATED_TENANT, AUTHENTICATED_DEVICE, paymentEventDto)
@@ -697,7 +728,7 @@ describe('SyncService', () => {
         // Forged/misrouted tenant in the payload must be ignored.
         tenantId: '99999999-9999-4999-8999-999999999999',
         locationId: 'loc-1',
-        employeeId: 'emp-1',
+        employeeId: MANAGER,
         reason: 'Greška',
       },
     };
@@ -705,7 +736,7 @@ describe('SyncService', () => {
     it('delegates to PaymentService.voidPayment under the authenticated tenant, on the sync path pinned to the event order', async () => {
       const voidMock = jest.fn().mockResolvedValue({ id: PAYMENT_ID, status: 'voided' });
       paymentService = { ...makePaymentService(), voidPayment: voidMock };
-      service = new SyncService(db, orderService, paymentService);
+      service = new SyncService(db, orderService, paymentService, rbac);
       const chain = makeInsertChain([{ id: 'row-1' }]);
       db.insert.mockReturnValueOnce({ values: chain.values });
 
@@ -718,7 +749,7 @@ describe('SyncService', () => {
       expect(result).toEqual({ status: 'accepted', eventId: voidEventDto.eventId });
       // N1: the actor is the authenticated device, not the body's gatewayId 'gw-1'.
       expect(voidMock).toHaveBeenCalledWith(PAYMENT_ID, voidEventDto.tenantId, {
-        employeeId: 'emp-1',
+        employeeId: MANAGER,
         reason: 'Greška',
         sync: { deviceId: AUTHENTICATED_DEVICE, expectedOrderId: ORDER_ID },
       });
@@ -727,7 +758,7 @@ describe('SyncService', () => {
     it('refuses an event with no authenticated device instead of falling back to gatewayId', async () => {
       const voidMock = jest.fn();
       paymentService = { ...makePaymentService(), voidPayment: voidMock };
-      service = new SyncService(db, orderService, paymentService);
+      service = new SyncService(db, orderService, paymentService, rbac);
 
       await expect(
         service.ingestEvent(AUTHENTICATED_TENANT, undefined, voidEventDto)
@@ -760,7 +791,7 @@ describe('SyncService', () => {
       async (_label, clientPaymentId) => {
         const voidMock = jest.fn();
         paymentService = { ...makePaymentService(), voidPayment: voidMock };
-        service = new SyncService(db, orderService, paymentService);
+        service = new SyncService(db, orderService, paymentService, rbac);
         const { writes, auditValues } = mockRejectionTx([{ id: 'row-1' }]);
 
         const result = await service.ingestEvent(AUTHENTICATED_TENANT, AUTHENTICATED_DEVICE, {
@@ -792,7 +823,7 @@ describe('SyncService', () => {
     it('a payment of another order is rejected and audited under the authenticated device, not the body gatewayId', async () => {
       const voidMock = jest.fn().mockRejectedValueOnce(new PaymentOrderMismatchError());
       paymentService = { ...makePaymentService(), voidPayment: voidMock };
-      service = new SyncService(db, orderService, paymentService);
+      service = new SyncService(db, orderService, paymentService, rbac);
       const { auditValues } = mockRejectionTx([{ id: 'row-1' }]);
 
       const result = await service.ingestEvent(AUTHENTICATED_TENANT, AUTHENTICATED_DEVICE, {
@@ -816,7 +847,7 @@ describe('SyncService', () => {
     it('a redelivered rejected event is a duplicate and writes no second audit row', async () => {
       const voidMock = jest.fn().mockRejectedValueOnce(new PaymentOrderMismatchError());
       paymentService = { ...makePaymentService(), voidPayment: voidMock };
-      service = new SyncService(db, orderService, paymentService);
+      service = new SyncService(db, orderService, paymentService, rbac);
       const { writes, auditValues } = mockRejectionTx([]); // inbox row already there
 
       const result = await service.ingestEvent(
@@ -828,6 +859,63 @@ describe('SyncService', () => {
       expect(result).toEqual({ status: 'duplicate', eventId: voidEventDto.eventId });
       expect(writes).toEqual(['inbox']);
       expect(auditValues).not.toHaveBeenCalled();
+    });
+
+    /**
+     * Defence in depth behind the gateway's own employee check: a device credential is not an
+     * employee, so the cloud re-asks RBAC whether the employee the event names may void, in the
+     * AUTHENTICATED tenant. A refusal is recorded (audit + inbox) and answered `rejected` --
+     * never applied, never reported as accepted.
+     */
+    describe('re-checks payments.void for the employee the event names', () => {
+      it('asks RBAC about the named employee, in the authenticated tenant, for payments.void', async () => {
+        const voidMock = jest.fn().mockResolvedValue({ id: PAYMENT_ID, status: 'voided' });
+        paymentService = { ...makePaymentService(), voidPayment: voidMock };
+        service = new SyncService(db, orderService, paymentService, rbac);
+        db.insert.mockReturnValueOnce({ values: makeInsertChain([{ id: 'row-1' }]).values });
+
+        const result = await service.ingestEvent(
+          AUTHENTICATED_TENANT,
+          AUTHENTICATED_DEVICE,
+          voidEventDto
+        );
+
+        expect(result.status).toBe('accepted');
+        expect(rbac.canAccess).toHaveBeenCalledWith(AUTHENTICATED_TENANT, MANAGER, 'payments.void');
+        expect(voidMock).toHaveBeenCalled();
+      });
+
+      it.each([
+        ['no employee', undefined, 'missing_or_invalid_employee_id'],
+        ['a non-uuid employee', 'emp-1', 'missing_or_invalid_employee_id'],
+        ['an employee without payments.void', WAITER, 'employee_not_permitted'],
+        ['an employee of another tenant', FOREIGN_MANAGER, 'employee_not_permitted'],
+      ])(
+        'an event naming %s is rejected and audited, and the payment is NOT voided',
+        async (_label, employeeId, reason) => {
+          const voidMock = jest.fn();
+          paymentService = { ...makePaymentService(), voidPayment: voidMock };
+          service = new SyncService(db, orderService, paymentService, rbac);
+          const { writes, auditValues } = mockRejectionTx([{ id: 'row-1' }]);
+
+          const result = await service.ingestEvent(AUTHENTICATED_TENANT, AUTHENTICATED_DEVICE, {
+            ...voidEventDto,
+            payload: { ...voidEventDto.payload, employeeId },
+          });
+
+          expect(result).toEqual({ status: 'rejected', eventId: voidEventDto.eventId });
+          expect(voidMock).not.toHaveBeenCalled();
+          expect(writes).toEqual(['inbox', 'audit']);
+          expect(auditValues).toHaveBeenCalledWith(
+            expect.objectContaining({
+              tenantId: AUTHENTICATED_TENANT,
+              actorId: AUTHENTICATED_DEVICE,
+              action: 'sync.event_rejected',
+              metadata: expect.objectContaining({ reason }),
+            })
+          );
+        }
+      );
     });
 
     describe('order.item_voided.offline (final review C1)', () => {
@@ -842,14 +930,14 @@ describe('SyncService', () => {
           // Forged/misrouted tenant in the payload must be ignored.
           tenantId: OTHER_TENANT,
           locationId: 'loc-1',
-          employeeId: 'emp-1',
+          employeeId: MANAGER,
           reason: 'Uklonjeno pre slanja u kuhinju',
         },
       };
 
       function withVoidItem(voidItem: jest.Mock) {
         orderService = { ...makeOrderService(), voidItem };
-        service = new SyncService(db, orderService, paymentService);
+        service = new SyncService(db, orderService, paymentService, rbac);
       }
 
       it('delegates to OrderService.voidItem under the authenticated tenant', async () => {
@@ -867,7 +955,7 @@ describe('SyncService', () => {
         // The principal's tenant, which differs from the payload's forged OTHER_TENANT.
         expect(voidItem).toHaveBeenCalledWith(ORDER_ID, ITEM_ID, {
           tenantId: AUTHENTICATED_TENANT,
-          employeeId: 'emp-1',
+          employeeId: MANAGER,
           reason: 'Uklonjeno pre slanja u kuhinju',
           expectedRevision: undefined,
         });
@@ -907,6 +995,48 @@ describe('SyncService', () => {
         expect(voidItem).not.toHaveBeenCalled();
       });
 
+      it('asks RBAC about the named employee, in the authenticated tenant, for orders.cancel_sent_item', async () => {
+        const voidItem = jest.fn().mockResolvedValue({ id: ORDER_ID, items: [] });
+        withVoidItem(voidItem);
+        db.insert.mockReturnValueOnce({ values: makeInsertChain([{ id: 'row-1' }]).values });
+
+        await service.ingestEvent(AUTHENTICATED_TENANT, AUTHENTICATED_DEVICE, itemVoidDto);
+
+        expect(rbac.canAccess).toHaveBeenCalledWith(
+          AUTHENTICATED_TENANT,
+          MANAGER,
+          'orders.cancel_sent_item'
+        );
+        expect(voidItem).toHaveBeenCalled();
+      });
+
+      it.each([
+        ['no employee', undefined, 'missing_or_invalid_employee_id'],
+        ['an employee without orders.cancel_sent_item', WAITER, 'employee_not_permitted'],
+        ['an employee of another tenant', FOREIGN_MANAGER, 'employee_not_permitted'],
+      ])(
+        'an event naming %s is rejected and audited, and the item is NOT voided',
+        async (_label, employeeId, reason) => {
+          const voidItem = jest.fn();
+          withVoidItem(voidItem);
+          const { auditValues } = mockRejectionTx([{ id: 'row-1' }]);
+
+          const result = await service.ingestEvent(AUTHENTICATED_TENANT, AUTHENTICATED_DEVICE, {
+            ...itemVoidDto,
+            payload: { ...itemVoidDto.payload, employeeId },
+          });
+
+          expect(result).toEqual({ status: 'rejected', eventId: itemVoidDto.eventId });
+          expect(voidItem).not.toHaveBeenCalled();
+          expect(auditValues).toHaveBeenCalledWith(
+            expect.objectContaining({
+              action: 'sync.event_rejected',
+              metadata: expect.objectContaining({ reason }),
+            })
+          );
+        }
+      );
+
       it('an item that has not synced yet surfaces for retry, recording no inbox row', async () => {
         withVoidItem(
           jest.fn().mockRejectedValueOnce(new NotFoundException('Stavka nije pronađena'))
@@ -922,7 +1052,7 @@ describe('SyncService', () => {
     it('lets a failed void (capture not synced yet) surface for retry, recording no inbox row', async () => {
       const voidMock = jest.fn().mockRejectedValueOnce(new Error('Plaćanje nije pronađeno'));
       paymentService = { ...makePaymentService(), voidPayment: voidMock };
-      service = new SyncService(db, orderService, paymentService);
+      service = new SyncService(db, orderService, paymentService, rbac);
 
       await expect(
         service.ingestEvent(AUTHENTICATED_TENANT, AUTHENTICATED_DEVICE, voidEventDto)

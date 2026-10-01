@@ -18,6 +18,7 @@ import { EntitlementCacheService } from './components/entitlement-cache.js';
 import { HardLockManager } from './components/hard-lock.js';
 import { DevicePairingService } from './components/device-pairing.js';
 import { DeviceAuthService, registerDeviceAuth } from './core/device-auth.js';
+import { EmployeeAssertionVerifier } from './core/employee-assertion.js';
 import { PairingAttemptLimiter } from './core/pairing-rate-limit.js';
 import { ModuleAccessResolver } from './components/module-access-resolver.js';
 import { PrintQueueService } from './components/print/print-queue.service.js';
@@ -113,7 +114,18 @@ async function bootstrap() {
 
   registerPrintRoutes(gateway, printQueue, logger);
   registerFiscalRoutes(gateway, fiscalService, logger);
-  registerOrderRoutes(gateway, localOrderService, logger);
+  // Void routes verify the acting employee offline with the entitlement public key, against the
+  // same rollback-resistant clock the entitlement cache uses.
+  registerOrderRoutes(
+    gateway,
+    localOrderService,
+    logger,
+    new EmployeeAssertionVerifier({
+      publicKey: config.ENTITLEMENT_PUBLIC_KEY,
+      now: () => entitlementCache.getTrustedNow(),
+      logger,
+    })
+  );
   registerMetricsRoutes(gateway, metricsService);
 
   // pairing:generate / pairing:verify are HTTP-only (api/routes.ts) -- see websocket.ts's doc

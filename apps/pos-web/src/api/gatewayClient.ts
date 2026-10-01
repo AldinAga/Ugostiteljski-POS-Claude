@@ -6,6 +6,7 @@ import axios, {
 } from 'axios';
 import { config as appConfig } from '@/utils/config';
 import { clearDeviceCredential, readDeviceCredential } from '@/utils/deviceCredential';
+import { readEmployeeAssertion } from '@/utils/employeeAssertion';
 
 /**
  * Client for Site Gateway (local, per-location — orders, payments, printing and fiscalization).
@@ -24,6 +25,8 @@ import { clearDeviceCredential, readDeviceCredential } from '@/utils/deviceCrede
 /** Header names must match DEVICE_ID_HEADER / DEVICE_CREDENTIAL_HEADER on the gateway. */
 export const DEVICE_ID_HEADER = 'X-Device-ID';
 export const DEVICE_CREDENTIAL_HEADER = 'X-Device-Credential';
+/** Must match EMPLOYEE_ASSERTION_HEADER on the gateway (core/employee-assertion.ts). */
+export const EMPLOYEE_ASSERTION_HEADER = 'X-Employee-Assertion';
 
 /**
  * The one gateway path a terminal calls WITHOUT a credential — redeeming its pairing code.
@@ -55,6 +58,11 @@ export function withDeviceAuthHeaders<T extends InternalAxiosRequestConfig>(requ
   if (stored) {
     requestConfig.headers.set(DEVICE_ID_HEADER, stored.deviceId);
     requestConfig.headers.set(DEVICE_CREDENTIAL_HEADER, stored.credential);
+  }
+  // The device says which till; this says which employee. Voids are refused without it.
+  const assertion = readEmployeeAssertion();
+  if (assertion) {
+    requestConfig.headers.set(EMPLOYEE_ASSERTION_HEADER, assertion);
   }
   return requestConfig;
 }

@@ -9,6 +9,7 @@ import * as schema from '../../database/schema';
 import { SyncEventDto } from './sync.dto';
 import { OrderNotOpenError, OrderService } from '../orders/order.service';
 import { PaymentOrderMismatchError, PaymentService } from '../payments/payment.service';
+import { RbacService } from '../auth/rbac.service';
 
 export interface SyncIngestResult {
   /**
@@ -126,7 +127,8 @@ export class SyncService {
   constructor(
     @Inject('DRIZZLE_DB') private db: any,
     private readonly orderService: OrderService,
-    private readonly paymentService: PaymentService
+    private readonly paymentService: PaymentService,
+    private readonly rbac: RbacService
   ) {}
 
   /**
@@ -468,6 +470,8 @@ export class SyncService {
     if (!payload.clientPaymentId || !UUID_RE.test(payload.clientPaymentId)) {
       return { rejected: 'missing_or_invalid_client_payment_id' };
     }
+    const refusal = await this.authorizeOfflineActor(tenantId, payload.employeeId, 'payments.void');
+    if (refusal) return refusal;
     try {
       await this.paymentService.voidPayment(payload.clientPaymentId, tenantId, {
         employeeId: payload.employeeId ?? undefined,
@@ -512,6 +516,13 @@ export class SyncService {
     if (!payload.clientItemId || !UUID_RE.test(payload.clientItemId)) {
       return { rejected: 'missing_or_invalid_client_item_id' };
     }
+    // Same key cloud-api's own PATCH /orders/:id/items/:itemId/void requires.
+    const refusal = await this.authorizeOfflineActor(
+      tenantId,
+      payload.employeeId,
+      'orders.cancel_sent_item'
+    );
+    if (refusal) return refusal;
     try {
       await this.orderService.voidItem(clientOrderId, payload.clientItemId, {
         tenantId,
@@ -532,6 +543,36 @@ export class SyncService {
       );
       throw error;
     }
+  }
+
+  /**
+   * Defence in depth for the offline voids. The Site Gateway now refuses a void unless the till
+   * presents a cloud-signed assertion for an employee holding the permission, and records THAT
+   * employee in the event. But the device credential that delivers this event is a till, not a
+   * person, so the cloud asks RBAC again -- in the AUTHENTICATED tenant, which is what makes an
+   * employee id from another tenant fail (RbacService scopes roles by tenant) -- before applying.
+   *
+   * Both refusals can never succeed on retry, so they are recorded as `sync.event_rejected` and
+   * acknowledged `rejected`, not thrown. The id is UUID-checked first: employees.id is a uuid
+   * column, and a malformed id reaching the query would be a Postgres error, i.e. an endless
+   * retry rather than an answer.
+   *
+   * Known limit: this checks the employee's permissions NOW, not at the time of the void. An
+   * employee whose role lost the permission after voiding offline gets the void rejected here;
+   * the rejection is on record for a person to reconcile.
+   */
+  private async authorizeOfflineActor(
+    tenantId: string,
+    employeeId: string | null | undefined,
+    permissionKey: 'payments.void' | 'orders.cancel_sent_item'
+  ): Promise<ApplyOutcome | null> {
+    if (!employeeId || !UUID_RE.test(employeeId)) {
+      return { rejected: 'missing_or_invalid_employee_id' };
+    }
+    if (!(await this.rbac.canAccess(tenantId, employeeId, permissionKey))) {
+      return { rejected: 'employee_not_permitted' };
+    }
+    return null;
   }
 
   /**
