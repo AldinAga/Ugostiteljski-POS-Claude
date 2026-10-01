@@ -27,6 +27,7 @@ export class MetricsService {
   private readonly outboxPendingCount: client.Gauge;
   private readonly outboxOldestPendingAgeSeconds: client.Gauge;
   private readonly outboxFailedCount: client.Gauge;
+  private readonly outboxStuckCount: client.Gauge;
   private readonly printJobsByStatus: client.Gauge<'status'>;
   private readonly fiscalDocumentsByStatus: client.Gauge<'status'>;
 
@@ -88,6 +89,12 @@ export class MetricsService {
       registers: [this.registry],
     });
 
+    this.outboxStuckCount = new client.Gauge({
+      name: 'outbox_stuck_count',
+      help: 'Oldest undelivered event of an order that keeps failing (past 10 attempts or 30 min) -- it holds every later event of that order; an operator can skip it on the gateway /admin page',
+      registers: [this.registry],
+    });
+
     this.printJobsByStatus = new client.Gauge({
       name: 'print_jobs_by_status',
       help: 'Number of print_jobs rows currently in each status',
@@ -125,6 +132,7 @@ export class MetricsService {
     this.outboxPendingCount.set(outbox.pending);
     this.outboxOldestPendingAgeSeconds.set(outbox.oldestPendingAgeSeconds);
     this.outboxFailedCount.set(outbox.failed);
+    this.outboxStuckCount.set(outbox.stuck);
 
     for (const status of MetricsService.PRINT_JOB_STATUSES) {
       const row = this.db

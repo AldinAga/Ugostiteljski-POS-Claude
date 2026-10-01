@@ -170,6 +170,7 @@ const PROTECTED_ROUTES: Array<{
   { method: 'GET', url: '/api/outbox/status' },
   { method: 'GET', url: '/api/outbox/failed' },
   { method: 'POST', url: '/api/outbox/requeue', payload: {} },
+  { method: 'POST', url: '/api/outbox/skip', payload: { id: 'evt-x' } },
   { method: 'GET', url: '/api/inbox/status' },
   { method: 'GET', url: '/api/entitlement/status' },
   { method: 'POST', url: '/api/entitlement/refresh' },
@@ -455,6 +456,8 @@ describe('pairing bootstrap', () => {
     // changes what the browser receives: prove what is served at least parses.
     expect(() => new Function(script.body)).not.toThrow();
     expect(page.body).toContain('id="requeue"');
+    expect(page.body).toContain('id="stuck-list"');
+    expect(script.body).toContain('/api/outbox/skip');
   });
 
   it('lets the operator admin token list paired devices', async () => {
@@ -703,6 +706,97 @@ describe('outbox dead-letter admin', () => {
       .prepare('SELECT COUNT(*) AS c FROM outbox WHERE dead_lettered_at IS NOT NULL')
       .get() as { c: number };
     expect(stillDead.c).toBe(2);
+  });
+
+  it('names a stuck head in the listing and lets the admin token skip it', async () => {
+    h.db
+      .prepare(
+        "UPDATE outbox SET retry_count = 50, last_error = 'Cloud sync endpoint returned 500: x' WHERE id = 'evt-pending'"
+      )
+      .run();
+
+    const list = await h.app.inject({ method: 'GET', url: '/api/outbox/failed', headers: admin });
+    expect(list.json().stuck.map((s: { id: string }) => s.id)).toEqual(['evt-pending']);
+    expect(list.json().status.stuck).toBe(1);
+
+    const skip = await h.app.inject({
+      method: 'POST',
+      url: '/api/outbox/skip',
+      headers: admin,
+      payload: { id: 'evt-pending' },
+    });
+    expect(skip.statusCode).toBe(200);
+    expect(skip.json()).toEqual({ skipped: true });
+    const row = h.db
+      .prepare('SELECT dead_lettered_at, processed_at FROM outbox WHERE id = ?')
+      .get('evt-pending') as { dead_lettered_at: string | null; processed_at: string | null };
+    expect(row.dead_lettered_at).not.toBeNull();
+    expect(row.processed_at).toBeNull();
+  });
+
+  it('answers 404 when skipping an event that is not pending', async () => {
+    const res = await h.app.inject({
+      method: 'POST',
+      url: '/api/outbox/skip',
+      headers: admin,
+      payload: { id: 'evt-dead-1' },
+    });
+
+    expect(res.statusCode).toBe(404);
+  });
+
+  it('refuses a paired device credential on skip, changing nothing', async () => {
+    const pos = pairDevice(h.db, { id: 'dev-pos', tenantId: TENANT_A, locationId: LOCATION_A });
+
+    const res = await h.app.inject({
+      method: 'POST',
+      url: '/api/outbox/skip',
+      headers: pos.headers,
+      payload: { id: 'evt-pending' },
+    });
+
+    expect(res.statusCode).toBe(401);
+    const row = h.db
+      .prepare('SELECT dead_lettered_at FROM outbox WHERE id = ?')
+      .get('evt-pending') as { dead_lettered_at: string | null };
+    expect(row.dead_lettered_at).toBeNull();
+  });
+
+  // The router decodes the path; the auth hook must judge the route that will actually run,
+  // not the raw URL, or `%66ailed` reaches the handler while the hook sees an unlisted key.
+  it.each([
+    ['GET', '/api/outbox/%66ailed', undefined],
+    ['GET', '/api/%6Futbox/failed', undefined],
+    ['POST', '/api/outbox/%72equeue', {}],
+    ['POST', '/api/outbox/s%6Bip', { id: 'evt-pending' }],
+  ])(
+    'refuses a paired device on percent-encoded %s %s (admin-only by the routed path)',
+    async (method, url, payload) => {
+      const pos = pairDevice(h.db, { id: 'dev-pos', tenantId: TENANT_A, locationId: LOCATION_A });
+
+      const res = await h.app.inject({
+        method: method as 'GET' | 'POST',
+        url,
+        headers: pos.headers,
+        payload: payload as any,
+      });
+
+      expect(res.statusCode).toBe(401);
+      const dead = h.db
+        .prepare('SELECT COUNT(*) AS c FROM outbox WHERE dead_lettered_at IS NOT NULL')
+        .get() as { c: number };
+      expect(dead.c).toBe(2);
+    }
+  );
+
+  it('still serves a percent-encoded admin route to the admin token (positive control)', async () => {
+    const res = await h.app.inject({
+      method: 'GET',
+      url: '/api/outbox/%66ailed',
+      headers: admin,
+    });
+
+    expect(res.statusCode).toBe(200);
   });
 
   it('refuses a wrong admin token', async () => {

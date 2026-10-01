@@ -18,27 +18,33 @@ import type { Logger } from '../core/logger.js';
  *     `sync` module), not a duplicate.
  *
  * GIVING UP — only on the event, never on the network. A failure is classified by the
- * response alone (classifyDeliveryFailure):
+ * response (classifyDeliveryFailure):
  *   - no response at all (WAN down, DNS, timeout), 5xx, and the 4xx codes that describe the
  *     gateway's situation rather than the event (401/403 unpaired or misconfigured gateway,
- *     404 an earlier event not landed yet, 408/425/429, 409 a state conflict a later event
- *     can resolve) are RETRIED FOREVER. These rows hold offline orders and payments; giving up
- *     on them after a fixed budget used to strand every event of an outage longer than ~4
- *     minutes until someone intervened by hand.
- *   - every other 4xx (400 malformed, 422, 413...) is the cloud refusing the event itself. It
- *     is retried only up to `deadLetterAfterRejections` times (one stray 4xx from a proxy is
- *     not a verdict), then DEAD-LETTERED: `dead_lettered_at` is set, the reason stays in
- *     `last_error`, the row is never sent again on its own and never deleted, and the gateway
- *     admin page lists it for requeueing (outbox-status.ts requeueFailedOutbox).
+ *     404 an earlier event not landed yet, 408/425/429) are RETRIED FOREVER. These rows hold
+ *     offline orders and payments; giving up on them after a fixed budget used to strand every
+ *     event of an outage longer than ~4 minutes until someone intervened by hand.
+ *   - any other 4xx (400 malformed, 409 conflict, 422, 413...) answered in cloud-api's own
+ *     error envelope is the cloud refusing the event itself. It is retried only up to
+ *     `deadLetterAfterRejections` times, then DEAD-LETTERED: `dead_lettered_at` is set, the
+ *     reason stays in `last_error`, the row is never sent again on its own and never deleted,
+ *     and the gateway admin page lists it for requeueing (outbox-status.ts). The same codes
+ *     without the envelope come from a proxy or a wrong URL and are retried like a 5xx.
  *   - a row whose stored payload is not JSON can never be sent, so it dead-letters at once.
  *
  * ORDERING. The cloud tolerates out-of-order arrival (sync.service.ts: an event whose order
  * is missing gets 404 and is retried), but with per-row backoff a newer event of an order
  * easily overtakes an older one that is waiting out a 5-minute backoff — "attempt order, not
- * success order". So a row is only sent when no OLDER undelivered, non-dead-lettered row of
- * the same aggregate exists: per-aggregate FIFO, ties on created_at (second precision) broken
- * by rowid (insertion order). Other aggregates are unaffected. A dead-lettered row does not
- * block its aggregate — its followers would otherwise wait forever on a person.
+ * success order". So a row is only sent when no EARLIER-INSERTED undelivered, non-dead-lettered
+ * row of the same aggregate exists: per-aggregate FIFO by rowid. Rows are never deleted, so
+ * rowid is exact insertion order; created_at is the wall clock, which an NTP correction can
+ * step backwards, and is only for display. Other aggregates are unaffected. A dead-lettered
+ * row does not block its aggregate — its followers would otherwise wait forever on a person.
+ *
+ * STUCK HEADS. The flip side of FIFO: a head retried forever (a cloud 500 that never heals, a
+ * 404 whose prerequisite was dead-lettered) holds every later event of its order, payments
+ * included. The worker never drops it by itself; outbox-status.ts reports such heads as stuck
+ * (admin page, outbox_stuck_count) and the operator can skip one, which dead-letters it.
  *
  * AUTHENTICATION: every delivery carries this gateway's own device credential
  * (`X-Device-ID` + `X-Device-Credential`) — the same credential HeartbeatWorker sends to
@@ -101,22 +107,50 @@ export type DeliveryFailureClass = 'retryable' | 'rejected';
  *             sync.service.ts deliberately rethrows NotFound so the event retries until the
  *             earlier event arrives. It is the cloud's ordering mechanism.
  *   408/425/429 — timeout, too early, rate limited.
- *   409     — state conflict on the cloud. In sync this is reordering showing through (e.g. an
- *             item reaching an order the cloud already closed); a later event, such as a sync
- *             void that reopens the order, can resolve it. Retried like 404 rather than
- *             dead-lettered; it stays visible in the `retrying` count.
+ *
+ * 409 is NOT here. With strict per-aggregate order a conflict can no longer be an event of the
+ * same order overtaking another, so it is a real disagreement between gateway and cloud (an
+ * item reaching an order the cloud already closed, a payment id collision). Retrying it forever
+ * would also deadlock the order: the event that could resolve it (say, a void that reopens the
+ * order) queues behind it and is never sent. It dead-letters like any other refusal.
  */
-const RETRYABLE_4XX = new Set([401, 403, 404, 408, 409, 425, 429]);
+const RETRYABLE_4XX = new Set([401, 403, 404, 408, 425, 429]);
+
+/**
+ * True when a body is cloud-api's own error answer (ErrorFilter / ValidationPipe:
+ * `{ statusCode, message, ... }` with the response's status). Only that is a verdict on the
+ * event. A 400/405/413/421 from a captive portal, a reverse proxy or a mistyped
+ * SYNC_ENDPOINT_URL says nothing about the event, and dead-lettering on it would empty the
+ * whole outbox into the dead-letter list within seconds.
+ */
+function isCloudErrorEnvelope(httpStatus: number, body: string | undefined): boolean {
+  if (!body) return false;
+  try {
+    const parsed = JSON.parse(body) as unknown;
+    return (
+      !!parsed &&
+      typeof parsed === 'object' &&
+      (parsed as { statusCode?: unknown }).statusCode === httpStatus &&
+      'message' in parsed
+    );
+  } catch {
+    return false;
+  }
+}
 
 /**
  * @param httpStatus the response status, or null when there was no response at all
  *   (network error, DNS failure, timeout/abort).
+ * @param body the response body, when there was one.
  */
-export function classifyDeliveryFailure(httpStatus: number | null): DeliveryFailureClass {
+export function classifyDeliveryFailure(
+  httpStatus: number | null,
+  body?: string
+): DeliveryFailureClass {
   if (httpStatus === null) return 'retryable';
   if (httpStatus >= 500) return 'retryable';
   if (RETRYABLE_4XX.has(httpStatus)) return 'retryable';
-  if (httpStatus >= 400) return 'rejected';
+  if (httpStatus >= 400) return isCloudErrorEnvelope(httpStatus, body) ? 'rejected' : 'retryable';
   // A 1xx/3xx reaching here (fetch follows redirects) is unexpected; not the event's fault.
   return 'retryable';
 }
@@ -128,7 +162,8 @@ type DeliveryOutcome = 'delivered' | 'dead-lettered' | 'retry';
 class DeliveryError extends Error {
   constructor(
     message: string,
-    readonly httpStatus: number | null
+    readonly httpStatus: number | null,
+    readonly body?: string
   ) {
     super(message);
   }
@@ -216,14 +251,17 @@ export class OutboxWorker {
    * Public, awaitable poll — used by start()'s timer and directly by tests. Keeps draining
    * while rounds settle something (delivered or dead-lettered): per-aggregate ordering
    * releases an aggregate's next event only once the previous one is settled, so a single
-   * round would move each order by one event per poll interval.
+   * round would move each order by one event per poll interval. Each row is attempted at most
+   * once per poll: a row that failed in an earlier round waits for the next poll even when its
+   * backoff has already run out, so landing rows elsewhere cannot turn one poll into a hot loop.
    */
   async pollOnce(): Promise<void> {
     if (this.polling) return; // guard against overlapping runs if a delivery is slow
     this.polling = true;
+    const attempted = new Set<string>();
     try {
       for (let round = 0; round < MAX_DRAIN_ROUNDS; round++) {
-        const settled = await this.processBatch();
+        const settled = await this.processBatch(attempted);
         if (settled === 0) break;
       }
     } finally {
@@ -232,7 +270,7 @@ export class OutboxWorker {
   }
 
   /** @returns how many rows this round settled (delivered or dead-lettered). */
-  private async processBatch(): Promise<number> {
+  private async processBatch(attempted: Set<string>): Promise<number> {
     let messages: OutboxRow[];
     try {
       const nowIso = new Date().toISOString();
@@ -249,21 +287,23 @@ export class OutboxWorker {
                 AND earlier.aggregate_id = o.aggregate_id
                 AND earlier.processed_at IS NULL
                 AND earlier.dead_lettered_at IS NULL
-                AND (earlier.created_at < o.created_at
-                     OR (earlier.created_at = o.created_at AND earlier.rowid < o.rowid))
+                AND earlier.rowid < o.rowid
             )
-          ORDER BY o.created_at ASC, o.rowid ASC
+          ORDER BY o.rowid ASC
           LIMIT ?
         `
         )
-        .all(nowIso, this.cfg.batchSize) as OutboxRow[];
+        // Over-fetch by what this poll already tried, so excluding those still fills a batch.
+        .all(nowIso, this.cfg.batchSize + attempted.size) as OutboxRow[];
     } catch (error) {
       this.logger.error({ err: error }, 'Failed to read outbox batch');
       return 0;
     }
 
     let settled = 0;
-    for (const message of messages) {
+    const fresh = messages.filter((m) => !attempted.has(m.id)).slice(0, this.cfg.batchSize);
+    for (const message of fresh) {
+      attempted.add(message.id);
       if ((await this.deliverMessage(message)) !== 'retry') settled++;
     }
     return settled;
@@ -351,7 +391,8 @@ export class OutboxWorker {
         const text = await response.text().catch(() => '');
         throw new DeliveryError(
           `Cloud sync endpoint returned ${response.status}: ${text}`,
-          response.status
+          response.status,
+          text
         );
       }
 
@@ -377,7 +418,8 @@ export class OutboxWorker {
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : 'Unknown error';
       const httpStatus = error instanceof DeliveryError ? error.httpStatus : null;
-      return this.recordFailure(message, errorMessage, classifyDeliveryFailure(httpStatus));
+      const body = error instanceof DeliveryError ? error.body : undefined;
+      return this.recordFailure(message, errorMessage, classifyDeliveryFailure(httpStatus, body));
     }
   }
 

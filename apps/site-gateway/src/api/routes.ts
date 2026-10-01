@@ -9,7 +9,9 @@ import type { ModuleAccessResolver } from '../components/module-access-resolver.
 import {
   getOutboxStatus,
   listFailedOutbox,
+  listStuckOutboxHeads,
   requeueFailedOutbox,
+  skipOutboxEvent,
 } from '../components/outbox-status.js';
 import { PairingAttemptLimiter } from '../core/pairing-rate-limit.js';
 
@@ -152,11 +154,37 @@ export function registerApiRoutes(
     });
   });
 
-  // Dead-lettered sync events, for the operator page. Admin token ONLY (core/device-auth.ts
-  // ADMIN_ONLY_ROUTES): a paired till's credential does not open these.
+  // Dead-lettered and stuck sync events, for the operator page. Admin token ONLY
+  // (core/device-auth.ts ADMIN_ONLY_ROUTES): a paired till's credential does not open these.
   gateway.get('/api/outbox/failed', async (_request, reply) => {
-    return reply.send({ status: getOutboxStatus(db), failed: listFailedOutbox(db) });
+    return reply.send({
+      status: getOutboxStatus(db),
+      failed: listFailedOutbox(db),
+      stuck: listStuckOutboxHeads(db),
+    });
   });
+
+  // Escape hatch for a stuck head: dead-letters that one event so its order's later events
+  // (payments included) can flow. Never deletes it; it stays requeueable.
+  gateway.post(
+    '/api/outbox/skip',
+    {
+      schema: {
+        body: Type.Object(
+          { id: Type.String({ minLength: 1, maxLength: 128 }) },
+          { additionalProperties: false }
+        ),
+      },
+    },
+    async (request, reply) => {
+      const { id } = request.body as { id: string };
+      if (!skipOutboxEvent(db, id)) {
+        return reply.status(404).send({ error: 'Event is not pending' });
+      }
+      logger.warn({ eventId: id }, 'Operator skipped (dead-lettered) a stuck outbox event');
+      return reply.send({ skipped: true });
+    }
+  );
 
   gateway.post(
     '/api/outbox/requeue',

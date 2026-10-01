@@ -151,6 +151,17 @@ describe('MetricsService', () => {
     });
   });
 
+  describe('outbox_stuck_count gauge', () => {
+    it('exports heads that have been retrying past the stuck threshold', async () => {
+      insertOutboxRow(db, { id: 'stuck-head', retryCount: 50 });
+      insertOutboxRow(db, { id: 'healthy', retryCount: 0 });
+
+      const text = await new MetricsService(db).getMetricsText();
+
+      expect(text).toMatch(/^outbox_stuck_count 1$/m);
+    });
+  });
+
   describe('outbox_failed_count gauge', () => {
     it('exports dead-lettered rows, and only undelivered ones', async () => {
       insertOutboxRow(db, { id: 'dead' });

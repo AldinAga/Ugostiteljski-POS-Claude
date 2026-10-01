@@ -156,11 +156,20 @@ const PAGE_HTML = `<!doctype html>
     </div>
     <div class="stats">
       <div class="stat"><b id="stat-pending">–</b><span>Na čekanju</span></div>
-      <div class="stat"><b id="stat-retrying">–</b><span>Ponovni pokušaji</span></div>
+      <div class="stat" id="stat-stuck-box"><b id="stat-stuck">–</b><span>Zaglavljeno</span></div>
       <div class="stat" id="stat-failed-box"><b id="stat-failed">–</b><span>Odbijeno</span></div>
     </div>
-    <p class="hint" style="margin:0 0 .75rem">Događaji na čekanju se šalju sami čim veza proradi. Odbijene je oblak vratio kao neispravne: otklonite uzrok, pa ih pošaljite ponovo.</p>
-    <ul id="failed-list"></ul>
+    <p class="hint" style="margin:0 0 .75rem">Događaji na čekanju se šalju sami čim veza proradi, redom po porudžbini.</p>
+    <div id="stuck-wrap" hidden>
+      <h3 style="margin:.25rem 0 .5rem;font-size:.95rem">Zaglavljeno</h3>
+      <p class="hint" style="margin:0 0 .5rem">Ovaj događaj se ponavlja bez uspeha i zadržava sve kasnije događaje iste porudžbine (i uplate). Preskakanje ga premešta među odbijene — ne briše ga; kasnije ga možete poslati ponovo.</p>
+      <ul id="stuck-list"></ul>
+    </div>
+    <div id="failed-wrap" hidden>
+      <h3 style="margin:.75rem 0 .5rem;font-size:.95rem">Odbijeno</h3>
+      <p class="hint" style="margin:0 0 .5rem">Oblak ih je vratio kao neispravne: otklonite uzrok, pa ih pošaljite ponovo. Ponovo poslat događaj stiže posle kasnijih događaja iste porudžbine koji su već prošli.</p>
+      <ul id="failed-list"></ul>
+    </div>
     <button id="requeue" class="btn" type="button" style="margin-top:.75rem" hidden>Ponovo pošalji odbijene</button>
     <p id="sync-msg" class="msg" role="status"></p>
   </section>
@@ -294,6 +303,29 @@ const PAGE_JS = `(() => {
     'fiscal.document.created': 'Fiskalni račun',
   };
   const failedList = $('failed-list');
+  const stuckList = $('stuck-list');
+
+  function label(ev) {
+    const when = new Date(ev.createdAt.replace(' ', 'T') +
+      (/Z|[+-]\\d\\d:?\\d\\d$/.test(ev.createdAt) ? '' : 'Z')).toLocaleString('sr-Latn-RS');
+    return (EVENT_LABELS[ev.eventType] || ev.eventType) + ' · porudžbina ' +
+      String(ev.aggregateId).slice(0, 8) + ' · ' + when;
+  }
+
+  async function skipEvent(id, btn) {
+    btn.disabled = true;
+    try {
+      const res = await fetch('/api/outbox/skip', { method: 'POST', headers: headers(), body: JSON.stringify({ id }) });
+      if (res.status === 401) throw new Error('Pogrešan administratorski token.');
+      if (res.status === 404) throw new Error('Događaj više nije na čekanju.');
+      if (!res.ok) throw new Error('Gateway je odbio zahtev (' + res.status + ').');
+      await loadSync();
+      setSyncMsg('Događaj je preskočen i nalazi se među odbijenima.', 'ok');
+    } catch (err) {
+      setSyncMsg(err.message || 'Preskakanje nije uspelo.', 'err');
+      btn.disabled = false;
+    }
+  }
   const requeueBtn = $('requeue');
   const syncMsg = $('sync-msg');
 
@@ -310,20 +342,41 @@ const PAGE_JS = `(() => {
       if (!res.ok) { setSyncMsg('Stanje nije dostupno (' + res.status + ').', 'err'); return; }
       const data = await res.json();
       $('stat-pending').textContent = String(data.status.pending);
-      $('stat-retrying').textContent = String(data.status.retrying);
+      $('stat-stuck').textContent = String(data.status.stuck);
       $('stat-failed').textContent = String(data.status.failed);
+      $('stat-stuck-box').classList.toggle('alert', data.status.stuck > 0);
       $('stat-failed-box').classList.toggle('alert', data.status.failed > 0);
+
+      stuckList.innerHTML = '';
+      for (const ev of data.stuck || []) {
+        const li = document.createElement('li');
+        const title = document.createElement('span');
+        title.textContent = label(ev) + ' · ' + ev.retryCount + ' pokušaja · ' +
+          Math.round(ev.ageSeconds / 60) + ' min · čeka iza njega: ' + ev.blockedCount;
+        const reason = document.createElement('code');
+        reason.textContent = ev.lastError || '';
+        const skip = document.createElement('button');
+        skip.type = 'button';
+        skip.className = 'btn btn-ghost';
+        skip.style.marginTop = '.4rem';
+        skip.textContent = 'Preskoči (premesti među odbijene)';
+        skip.addEventListener('click', () => skipEvent(ev.id, skip));
+        li.append(title, reason, skip);
+        stuckList.append(li);
+      }
+      $('stuck-wrap').hidden = !(data.stuck && data.stuck.length > 0);
+
       failedList.innerHTML = '';
       for (const ev of data.failed || []) {
         const li = document.createElement('li');
         const title = document.createElement('span');
-        title.textContent = (EVENT_LABELS[ev.eventType] || ev.eventType) + ' · ' +
-          new Date(ev.createdAt.replace(' ', 'T') + (/Z|[+-]\\d\\d:?\\d\\d$/.test(ev.createdAt) ? '' : 'Z')).toLocaleString('sr-Latn-RS');
+        title.textContent = label(ev);
         const reason = document.createElement('code');
         reason.textContent = ev.lastError || '';
         li.append(title, reason);
         failedList.append(li);
       }
+      $('failed-wrap').hidden = !(data.status.failed > 0);
       requeueBtn.hidden = !(data.status.failed > 0);
       setSyncMsg('');
     } catch (e) {
