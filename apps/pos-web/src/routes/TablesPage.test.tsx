@@ -1,0 +1,158 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
+
+const cloud = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
+const gateway = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
+
+vi.mock('@/api/client', () => ({ apiClient: cloud }));
+vi.mock('@/api/gatewayClient', () => ({ gatewayClient: gateway }));
+
+import { TablesPage } from './TablesPage';
+import { useCartStore, useTablesStore } from '@/stores';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const OPEN_ORDER = {
+  id: 'order-open',
+  revision: 3,
+  status: 'sent',
+  currency: 'RSD',
+  totalMinor: 25000,
+  items: [
+    {
+      id: 'item-a',
+      productId: 'prod-1',
+      productName: 'Espresso',
+      quantity: 1,
+      unitPriceMinor: 25000,
+      lineTotalMinor: 25000,
+      status: 'sent',
+      modifiers: [],
+      note: null,
+    },
+  ],
+};
+
+const table = (id: string, number: number, status: string) => ({
+  id,
+  areaId: 'area-1',
+  number,
+  name: null,
+  capacity: 4,
+  status,
+  position: { x: number * 10, y: 0 },
+  isActive: true,
+});
+
+let host: HTMLDivElement;
+let root: Root;
+
+async function flush() {
+  await act(async () => {
+    await new Promise((r) => setTimeout(r, 0));
+  });
+}
+
+async function renderPage() {
+  await act(async () => {
+    root.render(
+      <MemoryRouter initialEntries={['/tables']}>
+        <Routes>
+          <Route path="/tables" element={<TablesPage />} />
+          <Route path="/orders" element={<div data-testid="orders-screen" />} />
+        </Routes>
+      </MemoryRouter>
+    );
+  });
+  await flush();
+  await flush();
+}
+
+function tableButton(label: string): HTMLButtonElement {
+  const button = [...host.querySelectorAll<HTMLButtonElement>('button.floor-table')].find((b) =>
+    b.getAttribute('aria-label')?.startsWith(`${label},`)
+  );
+  if (!button) throw new Error(`no table button for ${label}`);
+  return button;
+}
+
+describe('TablesPage — reopening an occupied table', () => {
+  beforeEach(() => {
+    cloud.get.mockReset();
+    gateway.post.mockReset();
+    cloud.get.mockImplementation(async (url: string) => {
+      if (url === '/locations') return [{ id: 'loc-1' }];
+      if (url === '/areas')
+        return [
+          {
+            id: 'area-1',
+            locationId: 'loc-1',
+            name: 'Sala',
+            code: 'S',
+            displayOrder: 0,
+            isActive: true,
+          },
+        ];
+      if (url === '/tables')
+        return [
+          table('t-free', 1, 'available'),
+          table('t-busy', 2, 'occupied'),
+          table('t-res', 3, 'reserved'),
+        ];
+      if (url === '/orders') return [{ id: OPEN_ORDER.id, status: 'sent' }];
+      if (url === `/orders/${OPEN_ORDER.id}`) return OPEN_ORDER;
+      throw new Error(`unexpected GET ${url}`);
+    });
+    useCartStore.getState().reset();
+    useCartStore.setState({ locationId: null });
+    useTablesStore.setState({
+      areas: [],
+      tables: [],
+      isLoading: false,
+      error: null,
+      loaded: false,
+    });
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    root = createRoot(host);
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    host.remove();
+  });
+
+  it("opens the occupied table's current bill on the order screen", async () => {
+    await renderPage();
+
+    await act(async () => tableButton('Sto 2').click());
+    await flush();
+
+    expect(host.querySelector('[data-testid="orders-screen"]')).not.toBeNull();
+    const cart = useCartStore.getState();
+    expect(cart.tableId).toBe('t-busy');
+    expect(cart.orderId).toBe('order-open');
+    expect(cart.items.map((i) => i.productName)).toEqual(['Espresso']);
+  });
+
+  it('seats a free table on a fresh cart without looking up an order', async () => {
+    await renderPage();
+
+    await act(async () => tableButton('Sto 1').click());
+    await flush();
+
+    expect(host.querySelector('[data-testid="orders-screen"]')).not.toBeNull();
+    expect(useCartStore.getState().tableId).toBe('t-free');
+    expect(useCartStore.getState().orderId).toBeNull();
+    expect(cloud.get.mock.calls.some((c) => c[0] === '/orders')).toBe(false);
+  });
+
+  it('keeps a reserved table disabled', async () => {
+    await renderPage();
+
+    expect(tableButton('Sto 3').disabled).toBe(true);
+    expect(tableButton('Sto 2').disabled).toBe(false);
+  });
+});

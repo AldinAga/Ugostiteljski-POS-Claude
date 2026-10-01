@@ -57,6 +57,7 @@ interface CartState {
   currency: string;
 
   isResolvingLocation: boolean;
+  isLoadingOrder: boolean;
   isCreatingOrder: boolean;
   isAddingItem: boolean;
   isSending: boolean;
@@ -64,6 +65,7 @@ interface CartState {
 
   resolveLocationId: () => Promise<string>;
   selectTable: (tableId: string, tableLabel: string) => void;
+  resumeTableOrder: () => Promise<void>;
   ensureOrder: (employeeId: string) => Promise<{ orderId: string; revision: number }>;
   addProduct: (
     product: Product,
@@ -147,6 +149,23 @@ let inFlightOrderCreation: Promise<{ orderId: string; revision: number }> | null
  */
 let cartGeneration = 0;
 
+/**
+ * Re-opening an occupied table (resumeTableOrder). `tableLookupPending` is true from the
+ * moment the cart is asked to resume until the table's open order is known -- found, or
+ * confirmed absent. While it is true ensureOrder must NOT create an order: the table already
+ * has a bill, and a second POST /orders would split it into two. `tableLookup` is the
+ * in-flight lookup, shared so a product tapped mid-lookup waits for it instead of racing it.
+ * Both are module-scoped for the same reason as `inFlightOrderCreation`, and reset() clears
+ * both for the same reason it clears that.
+ */
+let tableLookupPending = false;
+let tableLookup: Promise<void> | null = null;
+
+/** Cloud order statuses that still mean "this table's bill is open" (owner-live.service.ts). */
+const OPEN_ORDER_STATUSES = new Set(['open', 'sent', 'in_progress', 'ready', 'served']);
+
+const TABLE_LOOKUP_ERROR = 'Neuspešno učitavanje otvorenog računa za sto. Pokušajte ponovo.';
+
 export const useCartStore = create<CartState>((set, get) => {
   /**
    * `set()` that is a no-op once the cart has moved on to another table.
@@ -170,6 +189,7 @@ export const useCartStore = create<CartState>((set, get) => {
     currency: 'RSD',
 
     isResolvingLocation: false,
+    isLoadingOrder: false,
     isCreatingOrder: false,
     isAddingItem: false,
     isSending: false,
@@ -213,8 +233,63 @@ export const useCartStore = create<CartState>((set, get) => {
       set({ tableId, tableLabel });
     },
 
+    // Re-opening an OCCUPIED table: its bill was opened earlier (another session, another
+    // terminal, before a reload), so the cart has no orderId for it. Without this the cashier
+    // could not reach that bill at all -- and had they been let in on an empty cart, the first
+    // product would have opened a second order for the same table.
+    //
+    // The lookup reads cloud-api (GET /orders by table), the same source the floor plan's
+    // "occupied" status comes from: a table turns occupied there only once its order has synced,
+    // so whenever the plan says occupied, cloud-api knows the order. The order id is the one
+    // the gateway created (offline-order-creation.md: the client UUID is reused for the cloud
+    // row), so later add-item / send / pay calls keep going to the gateway as before.
+    resumeTableOrder: () => {
+      const tableId = get().tableId;
+      if (!tableId) return Promise.resolve();
+      if (tableLookup) return tableLookup;
+
+      const generation = cartGeneration;
+      tableLookupPending = true;
+      const lookup = (async () => {
+        setIfCurrent(generation, { isLoadingOrder: true, error: null });
+        try {
+          const locationId = await get().resolveLocationId();
+          // Newest first (OrderService.list orders by openedAt desc), so the open bill is near
+          // the top even on a table that has turned over many times today.
+          const orders = await apiClient.get<Array<{ id: string; status: string }>>('/orders', {
+            params: { locationId, tableId, limit: 20 },
+          });
+          const open = orders.find((order) => OPEN_ORDER_STATUSES.has(order.status));
+          if (open) {
+            const order = await apiClient.get<OrderResponse>(`/orders/${open.id}`);
+            setIfCurrent(generation, { ...mapOrder(order), isLoadingOrder: false });
+          } else {
+            // No open bill (it was closed meanwhile): the cart stays empty and the first
+            // product opens a new order, exactly as for a free table.
+            setIfCurrent(generation, { isLoadingOrder: false });
+          }
+          if (generation === cartGeneration) tableLookupPending = false;
+        } catch {
+          // tableLookupPending deliberately stays true: until the lookup succeeds, ensureOrder
+          // retries it rather than opening a second bill for a table that already has one.
+          setIfCurrent(generation, { isLoadingOrder: false, error: TABLE_LOOKUP_ERROR });
+        }
+      })();
+      tableLookup = lookup;
+      void lookup.finally(() => {
+        if (tableLookup === lookup) tableLookup = null;
+      });
+      return lookup;
+    },
+
     ensureOrder: async (employeeId: string) => {
       const generation = cartGeneration;
+      if (tableLookupPending) {
+        // Joins the in-flight lookup, or retries one that failed.
+        await get().resumeTableOrder();
+        if (generation !== cartGeneration) throw new Error('Sto je promenjen u međuvremenu.');
+        if (tableLookupPending) throw new Error(TABLE_LOOKUP_ERROR);
+      }
       const existing = get().orderId;
       const existingRevision = get().revision;
       if (existing && existingRevision !== null) {
@@ -426,6 +501,9 @@ export const useCartStore = create<CartState>((set, get) => {
       //    table it belongs to) without ever touching the new table's cart.
       cartGeneration += 1;
       inFlightOrderCreation = null;
+      // A lookup for the previous table must neither block nor answer for the new one.
+      tableLookupPending = false;
+      tableLookup = null;
       set({
         tableId: null,
         tableLabel: null,
@@ -438,6 +516,7 @@ export const useCartStore = create<CartState>((set, get) => {
         // Must be cleared HERE, because the in-flight action that set them will no longer
         // clear them itself — its `setIfCurrent` is now a no-op. Leaving them true would
         // wedge the new table's cart behind a spinner that nothing ever turns off.
+        isLoadingOrder: false,
         isCreatingOrder: false,
         isAddingItem: false,
         isSending: false,

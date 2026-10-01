@@ -28,6 +28,7 @@ export function OrdersPage() {
     currency,
     status: orderStatus,
     isAddingItem,
+    isLoadingOrder,
     isSending,
     error: cartError,
     addProduct,
@@ -240,7 +241,12 @@ export function OrdersPage() {
           )}
 
           <div className="cart-items">
-            {items.length === 0 && <p className="pos-empty">Korpa je prazna.</p>}
+            {isLoadingOrder && items.length === 0 && (
+              <div className="pos-loading" role="status">
+                Učitavanje otvorenog računa…
+              </div>
+            )}
+            {!isLoadingOrder && items.length === 0 && <p className="pos-empty">Korpa je prazna.</p>}
             {items.map((item) => (
               <div key={item.id} className="cart-item">
                 <div className="cart-item-main">
