@@ -9,21 +9,44 @@ import type Database from 'better-sqlite3';
  * (metrics.service.ts), so the two never drift out of sync with each other.
  */
 export interface OutboxStatus {
-  /** Rows not yet accepted by cloud (processed_at IS NULL). */
+  /**
+   * Rows not yet accepted by cloud (processed_at IS NULL), dead-lettered ones included: a
+   * dead-lettered payment is still money the cloud does not have, so the sync-lag signal
+   * must not go quiet just because the worker stopped sending it.
+   */
   pending: number;
   /**
-   * Rows still pending (processed_at IS NULL) that have exhausted the
-   * "still worth showing as healthy" retry threshold. Rows that eventually succeeded are
-   * excluded even though their retry_count is still high.
+   * Dead-lettered rows: the cloud refused them on their merits (see OutboxWorker's
+   * classification) and they wait for an operator to fix the cause and requeue them.
    */
   failed: number;
+  /**
+   * Rows still being retried (pending, not dead-lettered) that have already failed at least
+   * RETRYING_THRESHOLD times — a WAN outage, or a cloud fault on one event. They are never
+   * given up on; this count is what makes a long one visible.
+   */
+  retrying: number;
+  /**
+   * Stuck heads (listStuckOutboxHeads): the oldest undelivered event of an order that has been
+   * failing past STUCK_AFTER_ATTEMPTS or STUCK_AFTER_MS. Each one holds every later event of
+   * its order. An alert for a person, never an automatic drop.
+   */
+  stuck: number;
   /** created_at of the oldest still-pending row, or null if nothing is pending. */
   oldestPendingCreatedAt: string | null;
   /** Age in seconds of the oldest still-pending row (0 if none pending) -- the sync-lag signal. */
   oldestPendingAgeSeconds: number;
 }
 
-const FAILED_RETRY_THRESHOLD = 5;
+const RETRYING_THRESHOLD = 5;
+
+/**
+ * A head counts as stuck after this many failed attempts (about 17 minutes of backoff from the
+ * 2s base) or once it is this old while still failing, whichever comes first. A WAN outage
+ * past 30 minutes therefore shows as stuck too — correctly: nothing is syncing.
+ */
+export const STUCK_AFTER_ATTEMPTS = 10;
+export const STUCK_AFTER_MS = 30 * 60 * 1000;
 
 /**
  * Parses a timestamp written by SQLite's `datetime('now')`.
@@ -47,12 +70,20 @@ export function getOutboxStatus(db: Database.Database): OutboxStatus {
   const pending = db
     .prepare('SELECT COUNT(*) as count FROM outbox WHERE processed_at IS NULL')
     .get() as { count: number };
+  const failed = db
+    .prepare(
+      'SELECT COUNT(*) as count FROM outbox WHERE processed_at IS NULL AND dead_lettered_at IS NOT NULL'
+    )
+    .get() as { count: number };
   // `processed_at IS NULL` is load-bearing: a row that failed 5 times and then SUCCEEDED on
   // the 6th attempt keeps retry_count = 5 forever, and without this filter it would inflate
-  // the failed gauge permanently even though the message was delivered.
-  const failed = db
-    .prepare('SELECT COUNT(*) as count FROM outbox WHERE processed_at IS NULL AND retry_count >= ?')
-    .get(FAILED_RETRY_THRESHOLD) as { count: number };
+  // the retrying count permanently even though the message was delivered.
+  const retrying = db
+    .prepare(
+      `SELECT COUNT(*) as count FROM outbox
+       WHERE processed_at IS NULL AND dead_lettered_at IS NULL AND retry_count >= ?`
+    )
+    .get(RETRYING_THRESHOLD) as { count: number };
   const oldest = db
     .prepare(
       'SELECT created_at FROM outbox WHERE processed_at IS NULL ORDER BY created_at ASC LIMIT 1'
@@ -68,7 +99,137 @@ export function getOutboxStatus(db: Database.Database): OutboxStatus {
   return {
     pending: pending.count,
     failed: failed.count,
+    retrying: retrying.count,
+    stuck: listStuckOutboxHeads(db).length,
     oldestPendingCreatedAt,
     oldestPendingAgeSeconds,
   };
+}
+
+/** One stuck head as the operator sees it — metadata and reason, never the payload. */
+export interface StuckOutboxHead {
+  id: string;
+  eventType: string;
+  aggregateType: string;
+  aggregateId: string;
+  createdAt: string;
+  ageSeconds: number;
+  retryCount: number;
+  lastError: string | null;
+  lastAttemptAt: string | null;
+  /** Undelivered events of the same aggregate waiting behind this one. */
+  blockedCount: number;
+}
+
+/**
+ * Heads of the per-aggregate queue (same predicate OutboxWorker sends by: no earlier-inserted
+ * undelivered, non-dead-lettered row of the aggregate) that have failed past the stuck
+ * thresholds. A row that was never attempted is not stuck however old it is.
+ */
+export function listStuckOutboxHeads(db: Database.Database, now = Date.now()): StuckOutboxHead[] {
+  const heads = db
+    .prepare(
+      `SELECT o.id, o.event_type AS eventType, o.aggregate_type AS aggregateType,
+              o.aggregate_id AS aggregateId, o.created_at AS createdAt,
+              o.retry_count AS retryCount, o.last_error AS lastError,
+              o.last_attempt_at AS lastAttemptAt,
+              (SELECT COUNT(*) FROM outbox later
+                WHERE later.aggregate_type = o.aggregate_type
+                  AND later.aggregate_id = o.aggregate_id
+                  AND later.processed_at IS NULL
+                  AND later.dead_lettered_at IS NULL
+                  AND later.rowid > o.rowid) AS blockedCount
+         FROM outbox o
+        WHERE o.processed_at IS NULL
+          AND o.dead_lettered_at IS NULL
+          AND o.retry_count > 0
+          AND NOT EXISTS (
+            SELECT 1 FROM outbox earlier
+             WHERE earlier.aggregate_type = o.aggregate_type
+               AND earlier.aggregate_id = o.aggregate_id
+               AND earlier.processed_at IS NULL
+               AND earlier.dead_lettered_at IS NULL
+               AND earlier.rowid < o.rowid)
+        ORDER BY o.rowid ASC`
+    )
+    .all() as Array<Omit<StuckOutboxHead, 'ageSeconds'>>;
+
+  return heads
+    .map((h) => {
+      const createdMs = parseSqliteUtcMs(h.createdAt);
+      const ageSeconds = Number.isNaN(createdMs) ? 0 : Math.max(0, (now - createdMs) / 1000);
+      return { ...h, ageSeconds };
+    })
+    .filter((h) => h.retryCount >= STUCK_AFTER_ATTEMPTS || h.ageSeconds * 1000 >= STUCK_AFTER_MS);
+}
+
+/**
+ * Operator escape hatch for a stuck head: dead-letters ONE undelivered, not-yet-dead-lettered
+ * event so the rest of its order can flow. It is not deleted and not marked delivered — it
+ * lands in the failed list with its original reason kept, counts in `failed`, and can be
+ * requeued once the cause is fixed (it will then be sent after the events that overtook it).
+ * The UPDATE is the guard (claim, don't check-then-write).
+ *
+ * @returns false when the id is not a pending, non-dead-lettered event.
+ */
+export function skipOutboxEvent(db: Database.Database, id: string): boolean {
+  return (
+    db
+      .prepare(
+        `UPDATE outbox
+            SET dead_lettered_at = ?,
+                last_error = 'Preskočeno ručno (administrator); poslednja greška: ' ||
+                             COALESCE(last_error, 'nema')
+          WHERE id = ? AND processed_at IS NULL AND dead_lettered_at IS NULL`
+      )
+      .run(new Date().toISOString(), id).changes > 0
+  );
+}
+
+/** One dead-lettered row as the operator sees it — metadata and reason, never the payload. */
+export interface FailedOutboxEvent {
+  id: string;
+  eventType: string;
+  aggregateType: string;
+  aggregateId: string;
+  createdAt: string;
+  deadLetteredAt: string;
+  rejectionCount: number;
+  lastError: string | null;
+}
+
+export function listFailedOutbox(db: Database.Database, limit = 100): FailedOutboxEvent[] {
+  return db
+    .prepare(
+      `SELECT id, event_type AS eventType, aggregate_type AS aggregateType,
+              aggregate_id AS aggregateId, created_at AS createdAt,
+              dead_lettered_at AS deadLetteredAt, rejection_count AS rejectionCount,
+              last_error AS lastError
+         FROM outbox
+        WHERE processed_at IS NULL AND dead_lettered_at IS NOT NULL
+        ORDER BY rowid ASC
+        LIMIT ?`
+    )
+    .all(limit) as FailedOutboxEvent[];
+}
+
+/**
+ * Puts dead-lettered rows back in line: due immediately, with a fresh rejection budget. Meant
+ * for after the cause was fixed on the cloud side (a missing location, a deactivated product);
+ * an unfixed event simply dead-letters again. `last_error` is kept so the reason stays visible
+ * until the next attempt replaces it. Only dead-lettered, undelivered rows are touched, so
+ * `ids` naming a delivered or still-retrying row is a no-op for that row.
+ *
+ * @returns how many rows were requeued.
+ */
+export function requeueFailedOutbox(db: Database.Database, ids?: string[]): number {
+  const base = `UPDATE outbox
+                   SET dead_lettered_at = NULL, rejection_count = 0, next_attempt_at = NULL
+                 WHERE processed_at IS NULL AND dead_lettered_at IS NOT NULL`;
+  if (ids === undefined) {
+    return db.prepare(base).run().changes;
+  }
+  if (ids.length === 0) return 0;
+  const placeholders = ids.map(() => '?').join(', ');
+  return db.prepare(`${base} AND id IN (${placeholders})`).run(...ids).changes;
 }
