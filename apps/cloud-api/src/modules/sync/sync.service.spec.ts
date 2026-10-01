@@ -71,7 +71,9 @@ function makeRbac() {
   const grants = new Set([
     `${AUTHENTICATED_TENANT}|${MANAGER}|payments.void`,
     `${AUTHENTICATED_TENANT}|${MANAGER}|orders.cancel_sent_item`,
+    `${AUTHENTICATED_TENANT}|${MANAGER}|orders.add_item`,
     `${AUTHENTICATED_TENANT}|${WAITER}|orders.create`,
+    `${AUTHENTICATED_TENANT}|${WAITER}|orders.add_item`,
     `${OTHER_TENANT}|${FOREIGN_MANAGER}|payments.void`,
     `${OTHER_TENANT}|${FOREIGN_MANAGER}|orders.cancel_sent_item`,
   ]);
@@ -958,6 +960,7 @@ describe('SyncService', () => {
           employeeId: MANAGER,
           reason: 'Uklonjeno pre slanja u kuhinju',
           expectedRevision: undefined,
+          allowSent: true,
         });
       });
 
@@ -1008,6 +1011,49 @@ describe('SyncService', () => {
           'orders.cancel_sent_item'
         );
         expect(voidItem).toHaveBeenCalled();
+      });
+
+      /**
+       * Ruling: a pending line is taken back with orders.add_item, a line already sent to the
+       * kitchen needs orders.cancel_sent_item. The gateway decided which at void time and says so
+       * in `wasSent`; the cloud re-checks THAT key (its own copy of the item may lag).
+       */
+      it.each([
+        ['a waiter removing a PENDING item', WAITER, false, 'orders.add_item', 'accepted'],
+        ['a waiter voiding a SENT item', WAITER, true, 'orders.cancel_sent_item', 'rejected'],
+        ['a manager voiding a SENT item', MANAGER, true, 'orders.cancel_sent_item', 'accepted'],
+        // An event from before wasSent existed is judged as the stricter case.
+        [
+          'a waiter, event without wasSent',
+          WAITER,
+          undefined,
+          'orders.cancel_sent_item',
+          'rejected',
+        ],
+      ])('%s: checks %s and is %s', async (_label, employeeId, wasSent, key, outcome) => {
+        const voidItem = jest.fn().mockResolvedValue({ id: ORDER_ID, items: [] });
+        withVoidItem(voidItem);
+        db.insert.mockReturnValueOnce({ values: makeInsertChain([{ id: 'row-1' }]).values });
+        mockRejectionTx([{ id: 'row-1' }]);
+
+        const result = await service.ingestEvent(AUTHENTICATED_TENANT, AUTHENTICATED_DEVICE, {
+          ...itemVoidDto,
+          payload: { ...itemVoidDto.payload, employeeId, wasSent },
+        });
+
+        expect(rbac.canAccess).toHaveBeenCalledWith(AUTHENTICATED_TENANT, employeeId, key);
+        expect(result.status).toBe(outcome);
+        if (outcome === 'accepted') {
+          // The gateway is authoritative for the state it judged; the cloud does not re-judge
+          // sent-ness against a copy that may not have caught up.
+          expect(voidItem).toHaveBeenCalledWith(
+            ORDER_ID,
+            ITEM_ID,
+            expect.objectContaining({ allowSent: true })
+          );
+        } else {
+          expect(voidItem).not.toHaveBeenCalled();
+        }
       });
 
       it.each([

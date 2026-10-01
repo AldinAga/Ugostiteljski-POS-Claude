@@ -3,10 +3,12 @@ import { Type } from '@sinclair/typebox';
 import type { Logger } from '../../core/logger.js';
 import { resolveTenantScope } from '../../core/device-auth.js';
 import {
+  requireEmployee,
   requireEmployeePermission,
+  sendPermissionDenied,
   type EmployeeAssertionVerifier,
 } from '../../core/employee-assertion.js';
-import { PaymentGuardError } from './local-order.service.js';
+import { ItemVoidPermissionError, PaymentGuardError } from './local-order.service.js';
 import type {
   LocalOrderRow,
   LocalOrderItemRow,
@@ -280,17 +282,14 @@ export function registerOrderRoutes(
       const { localOrderId, itemId } = request.params as { localOrderId: string; itemId: string };
       const body = request.body as { employeeId?: string; reason?: string } | undefined;
 
-      // The device is not the employee: the item void needs a signed employee assertion holding
-      // the same key cloud-api's own item-void route requires. The recorded employee is the
-      // asserted one, never the body's.
-      const employeeId = requireEmployeePermission(
-        request,
-        reply,
-        employeeAuth,
-        'orders.cancel_sent_item',
-        body?.employeeId
-      );
-      if (!employeeId) return reply;
+      // The device is not the employee: the item void needs a signed employee assertion. Which
+      // key it must hold depends on the item -- orders.add_item for a line not yet sent,
+      // orders.cancel_sent_item for one already in the kitchen -- and is decided inside the
+      // write against the item's current status (LocalOrderService.voidItem). The recorded
+      // employee is the asserted one, never the body's.
+      const employee = requireEmployee(request, reply, employeeAuth, body?.employeeId);
+      if (!employee) return reply;
+      const employeeId = employee.employeeId;
 
       // Ownership before the write: another tenant's order is indistinguishable from none.
       if (!localOrderService.getById(localOrderId, { tenantId: request.tenantId })) {
@@ -301,12 +300,17 @@ export function registerOrderRoutes(
         const result = localOrderService.voidItem(localOrderId, itemId, {
           employeeId,
           reason: body?.reason,
+          mayVoidPending: employee.permissions.has('orders.add_item'),
+          mayVoidSent: employee.permissions.has('orders.cancel_sent_item'),
         });
         if (!result) {
           return reply.status(404).send({ error: 'Porudžbina nije pronađena' });
         }
         return reply.send(toOrderResponse(localOrderService, result.order, result.items, logger));
       } catch (error) {
+        if (error instanceof ItemVoidPermissionError) {
+          return sendPermissionDenied(reply, error.permission);
+        }
         if (error instanceof PaymentGuardError) return sendGuardError(reply, error);
         logger.error({ err: error }, 'Failed to void local order item');
         return reply.status(500).send({ error: 'Failed to void item' });

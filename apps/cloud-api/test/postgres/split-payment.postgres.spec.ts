@@ -1,4 +1,9 @@
-import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  NotFoundException,
+} from '@nestjs/common';
 import { and, count, eq } from 'drizzle-orm';
 import * as schema from '../../src/database/schema';
 import * as crypto from 'node:crypto';
@@ -400,6 +405,58 @@ describe('Split payment (PaymentService) on Postgres', () => {
     });
   });
 
+  /**
+   * Ruling: a sent item needs orders.cancel_sent_item; a pending one does not. The service
+   * enforces it in the claiming UPDATE itself (allowSent), so a line sent between the
+   * controller's permission lookup and the write cannot slip through.
+   */
+  describe('OrderService.voidItem allowSent (sent vs pending)', () => {
+    async function itemStatus(id: string) {
+      const [i] = await db.select().from(schema.orderItems).where(eq(schema.orderItems.id, id));
+      return i.status;
+    }
+
+    it('refuses a SENT item without allowSent and leaves it sent', async () => {
+      const s = await seedWithItemAndTable();
+      await db
+        .update(schema.orderItems)
+        .set({ status: 'sent' })
+        .where(eq(schema.orderItems.id, s.itemIds[1]));
+
+      await expect(
+        new OrderService(db).voidItem(s.orderId, s.itemIds[1], {
+          tenantId: s.tenantId,
+          allowSent: false,
+        })
+      ).rejects.toBeInstanceOf(ForbiddenException);
+      expect(await itemStatus(s.itemIds[1])).toBe('sent');
+    });
+
+    it('voids a SENT item with allowSent', async () => {
+      const s = await seedWithItemAndTable();
+      await db
+        .update(schema.orderItems)
+        .set({ status: 'sent' })
+        .where(eq(schema.orderItems.id, s.itemIds[1]));
+
+      await new OrderService(db).voidItem(s.orderId, s.itemIds[1], {
+        tenantId: s.tenantId,
+        allowSent: true,
+      });
+      expect(await itemStatus(s.itemIds[1])).toBe('voided');
+    });
+
+    it('voids a PENDING item without allowSent (orders.add_item suffices)', async () => {
+      const s = await seedWithItemAndTable();
+
+      await new OrderService(db).voidItem(s.orderId, s.itemIds[1], {
+        tenantId: s.tenantId,
+        allowSent: false,
+      });
+      expect(await itemStatus(s.itemIds[1])).toBe('voided');
+    });
+  });
+
   describe('C1: a synced void that arrives after the cloud closed the order', () => {
     it('out of order through SyncService: captures close the order, then the void reverses it and the order stays closed', async () => {
       const { tenantId, locationId, orderId, cashSessionId } = await seed();
@@ -561,7 +618,11 @@ describe('Split payment (PaymentService) on Postgres', () => {
       const inventory = { consumeForOrder: jest.fn().mockResolvedValue(undefined) };
       const orders = new OrderService(db, undefined, inventory as any);
       await payments.capturePayment({ ...s, amountMinor: 6000 });
-      await orders.voidItem(s.orderId, s.itemIds[1], { tenantId: s.tenantId, reason: 'Vraćeno' });
+      await orders.voidItem(s.orderId, s.itemIds[1], {
+        tenantId: s.tenantId,
+        reason: 'Vraćeno',
+        allowSent: true,
+      });
       expect(await readOrder(s.orderId)).toMatchObject({
         status: 'closed',
         paidMinor: 6000,
@@ -574,8 +635,8 @@ describe('Split payment (PaymentService) on Postgres', () => {
     it('voiding every item of an unpaid order does not close it', async () => {
       const s = await seedWithItemAndTable();
       const orders = new OrderService(db);
-      await orders.voidItem(s.orderId, s.itemIds[0], { tenantId: s.tenantId });
-      await orders.voidItem(s.orderId, s.itemIds[1], { tenantId: s.tenantId });
+      await orders.voidItem(s.orderId, s.itemIds[0], { tenantId: s.tenantId, allowSent: true });
+      await orders.voidItem(s.orderId, s.itemIds[1], { tenantId: s.tenantId, allowSent: true });
       expect(await readOrder(s.orderId)).toMatchObject({ status: 'draft', totalMinor: 0 });
     });
   });
@@ -728,6 +789,7 @@ describe('Split payment (PaymentService) on Postgres', () => {
           const voiding = orders.voidItem(s.orderId, s.itemIds[1], {
             tenantId: s.tenantId,
             reason: 'Vraćeno',
+            allowSent: true,
           });
           voiding.catch(() => undefined); // observed below, after the commit
           await new Promise((r) => setTimeout(r, 300)); // let the void reach the row lock
@@ -831,7 +893,11 @@ describe('Split payment (PaymentService) on Postgres', () => {
       const orders = new OrderService(db, undefined, inventory);
       await payments.capturePayment({ ...s, amountMinor: 6000 });
 
-      await orders.voidItem(s.orderId, s.itemIds[1], { tenantId: s.tenantId, reason: 'Vraćeno' });
+      await orders.voidItem(s.orderId, s.itemIds[1], {
+        tenantId: s.tenantId,
+        reason: 'Vraćeno',
+        allowSent: true,
+      });
 
       expect(await readOrder(s.orderId)).toMatchObject({ status: 'closed', totalMinor: 6000 });
       const moves = await saleMovements(s.orderId);

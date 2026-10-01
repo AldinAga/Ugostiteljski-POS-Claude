@@ -136,21 +136,33 @@ export class OrderController {
     });
   }
 
+  // Ruling: taking back a line not yet sent needs only orders.add_item (whoever may add it may
+  // remove it); voiding one already sent to the kitchen needs orders.cancel_sent_item. The guard
+  // checks the first; the second depends on the item's status, so it is resolved here for the
+  // AUTHENTICATED employee and enforced by OrderService.voidItem inside the write. Same rule as
+  // the Site Gateway's item-void route and the sync re-check.
   @Patch(':id/items/:itemId/void')
-  @RequirePermission('orders.cancel_sent_item')
+  @RequirePermission('orders.add_item')
   @ApiOperation({ summary: 'Poništi stavku narudžbe' })
   @ApiResponse({ status: 200, description: 'Stavka je poništena' })
+  @ApiResponse({ status: 403, description: 'Stavka je poslata u kuhinju, a nedostaje dozvola' })
   async voidItem(
     @Param('id') id: string,
     @Param('itemId') itemId: string,
     @Body() body: VoidOrderItemDto,
     @Req() request: any
   ) {
+    // Same resolution PermissionGuard uses for the principal; never body.employeeId.
+    const principalId: string | undefined = request.employeeId ?? request.employee?.id;
+    const allowSent = principalId
+      ? await this.rbacService.canAccess(request.tenantId, principalId, 'orders.cancel_sent_item')
+      : false;
     return this.orderService.voidItem(id, itemId, {
       tenantId: request.tenantId,
       reason: body.reason,
-      employeeId: body.employeeId,
+      employeeId: principalId ?? body.employeeId,
       expectedRevision: body.expectedRevision,
+      allowSent,
     });
   }
 

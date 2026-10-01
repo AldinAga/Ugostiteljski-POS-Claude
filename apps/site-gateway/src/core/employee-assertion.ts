@@ -40,12 +40,23 @@ export const EMPLOYEE_ASSERTION_TYPE = 'pos.employee_assertion';
 export const EMPLOYEE_ASSERTION_SIGNING_PREFIX = 'pos.employee_assertion.v1\n';
 
 /** The permissions the gateway itself enforces; cloud-api puts only these into an assertion. */
-export type GatewayPermission = 'payments.void' | 'orders.cancel_sent_item';
+export type GatewayPermission = 'payments.void' | 'orders.cancel_sent_item' | 'orders.add_item';
 
 const PERMISSION_DENIED_MESSAGES: Record<GatewayPermission, string> = {
   'payments.void': 'Nemate dozvolu za storniranje uplate.',
-  'orders.cancel_sent_item': 'Nemate dozvolu za uklanjanje stavke.',
+  // Item void of a NOT-yet-sent line: whoever may add it may take it back.
+  'orders.add_item': 'Nemate dozvolu za uklanjanje stavke.',
+  // Item void of a line already sent to the kitchen.
+  'orders.cancel_sent_item': 'Nemate dozvolu za storniranje stavke poslate u kuhinju.',
 };
+
+/** 403 for an authenticated employee who lacks `permission`. */
+export function sendPermissionDenied(reply: FastifyReply, permission: GatewayPermission) {
+  return reply.status(403).send({
+    code: 'PERMISSION_DENIED',
+    error: PERMISSION_DENIED_MESSAGES[permission],
+  });
+}
 
 interface EmployeeAssertionPayload {
   typ: string;
@@ -162,6 +173,26 @@ export function requireEmployeePermission(
   permission: GatewayPermission,
   claimedEmployeeId?: string
 ): string | null {
+  const employee = requireEmployee(request, reply, verifier, claimedEmployeeId);
+  if (!employee) return null;
+  if (!employee.permissions.has(permission)) {
+    sendPermissionDenied(reply, permission);
+    return null;
+  }
+  return employee.employeeId;
+}
+
+/**
+ * The verified employee and their gateway permissions, or null after a 403. For routes whose
+ * required permission depends on state only known inside the write (the item void: pending vs
+ * sent), so the caller checks the permission there, not here.
+ */
+export function requireEmployee(
+  request: FastifyRequest,
+  reply: FastifyReply,
+  verifier: EmployeeAssertionVerifier,
+  claimedEmployeeId?: string
+): { employeeId: string; permissions: ReadonlySet<string> } | null {
   const tenantId = request.tenantId;
   if (!tenantId) {
     // Unreachable past the device-auth hook; refuse rather than verify against no tenant.
@@ -179,7 +210,7 @@ export function requireEmployeePermission(
       return null;
     }
     // One wire answer for every other reason; the specific one goes to the log only.
-    request.log?.warn?.({ reason: result.reason, permission }, 'Rejected employee assertion');
+    request.log?.warn?.({ reason: result.reason }, 'Rejected employee assertion');
     reply.status(403).send({
       code: 'EMPLOYEE_ASSERTION_INVALID',
       error: 'Prijava zaposlenog nije važeća ili je istekla. Prijavite se ponovo.',
@@ -195,13 +226,5 @@ export function requireEmployeePermission(
     return null;
   }
 
-  if (!result.permissions.has(permission)) {
-    reply.status(403).send({
-      code: 'PERMISSION_DENIED',
-      error: PERMISSION_DENIED_MESSAGES[permission],
-    });
-    return null;
-  }
-
-  return result.employeeId;
+  return { employeeId: result.employeeId, permissions: result.permissions };
 }

@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { TouchButton, QuantityModal, ItemOptionsModal, CategoryIcon, Logo } from '@/components';
 import { DemoChip } from '@/components/DemoChip';
 import { useAuthStore, useCatalogStore, useCartStore } from '@/stores';
+import { canVoidItem } from '@/utils/itemVoidPermission';
 import type { Category, Product } from '@/stores';
 import { formatMinor } from '@/utils/money';
 import type { SelectedModifier } from '@/utils/modifierSelection';
@@ -266,7 +267,10 @@ export function OrdersPage() {
                         ? 'Poslato'
                         : item.status}
                   </span>
-                  {item.status === 'pending' && (
+                  {/* Removal is offered for lines not yet sent, and only to users holding
+                      orders.add_item -- the gateway refuses anyone else. Voiding a line already
+                      in the kitchen (orders.cancel_sent_item) has no control on this screen. */}
+                  {item.status === 'pending' && canVoidItem(user?.permissions, item.status) && (
                     <TouchButton
                       variant="danger"
                       size="sm"

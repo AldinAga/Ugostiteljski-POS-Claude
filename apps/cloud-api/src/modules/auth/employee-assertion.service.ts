@@ -18,8 +18,15 @@ import { Ed25519Service } from '../subscription/crypto/ed25519.service';
  */
 export const EMPLOYEE_ASSERTION_SIGNING_PREFIX = 'pos.employee_assertion.v1\n';
 
-/** Only what the gateway enforces travels -- least privilege, and a small header. */
-export const GATEWAY_ENFORCED_PERMISSIONS = ['orders.cancel_sent_item', 'payments.void'] as const;
+/**
+ * Only what the gateway enforces travels -- least privilege, and a small header. Item voids:
+ * orders.add_item for a line not yet sent, orders.cancel_sent_item for one in the kitchen.
+ */
+export const GATEWAY_ENFORCED_PERMISSIONS = [
+  'orders.add_item',
+  'orders.cancel_sent_item',
+  'payments.void',
+] as const;
 
 /** One shift: long enough to keep voiding through a WAN outage, short enough to bound a leak. */
 export const EMPLOYEE_ASSERTION_TTL_MS = 12 * 60 * 60 * 1000;

@@ -105,6 +105,21 @@ describe('EmployeeAssertionService', () => {
     expect(payload.permissions).toEqual(['payments.void']);
   });
 
+  it('carries orders.add_item too: it is what removing a not-yet-sent item needs', async () => {
+    rbac.getEffectivePermissions.mockResolvedValue([
+      'orders.create',
+      'orders.add_item',
+      'orders.cancel_sent_item',
+      'payments.void',
+    ]);
+    const { payload } = decode((await service.issue(TENANT, EMPLOYEE)).assertion);
+    expect(payload.permissions).toEqual([
+      'orders.add_item',
+      'orders.cancel_sent_item',
+      'payments.void',
+    ]);
+  });
+
   it('carries none when the employee holds neither void permission', async () => {
     rbac.getEffectivePermissions.mockResolvedValue(['orders.create']);
     const { payload } = decode((await service.issue(TENANT, EMPLOYEE)).assertion);

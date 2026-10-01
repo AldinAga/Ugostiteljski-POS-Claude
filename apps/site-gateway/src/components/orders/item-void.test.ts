@@ -32,6 +32,9 @@ function makeDb(): Database.Database {
   return db;
 }
 
+/** Permission flags for service-level tests that are not about permissions. */
+const MAY_VOID_ANY = { mayVoidPending: true, mayVoidSent: true };
+
 const TENANT_A = 'tenant-itemvoid-a';
 const TENANT_B = 'tenant-itemvoid-b';
 const LOCATION_A = 'loc-itemvoid-a';
@@ -81,7 +84,7 @@ describe('LocalOrderService.voidItem', () => {
   it('excludes a voided item from the total, the remainder and the payment guard', () => {
     expect(service.getPaymentSummary(orderId)!.totalMinor).toBe(10000);
 
-    service.voidItem(orderId, 'item-drop', { employeeId: 'emp-1' });
+    service.voidItem(orderId, 'item-drop', { employeeId: 'emp-1', ...MAY_VOID_ANY });
 
     const summary = service.getPaymentSummary(orderId)!;
     expect(summary.totalMinor).toBe(4000);
@@ -93,8 +96,12 @@ describe('LocalOrderService.voidItem', () => {
   });
 
   it('writes one order.item_voided.offline outbox event, and a repeat void writes none', () => {
-    service.voidItem(orderId, 'item-drop', { employeeId: 'emp-1', reason: 'Gost se predomislio' });
-    service.voidItem(orderId, 'item-drop', { employeeId: 'emp-1' });
+    service.voidItem(orderId, 'item-drop', {
+      employeeId: 'emp-1',
+      reason: 'Gost se predomislio',
+      ...MAY_VOID_ANY,
+    });
+    service.voidItem(orderId, 'item-drop', { employeeId: 'emp-1', ...MAY_VOID_ANY });
 
     const events = outboxEvents(db, orderId, 'order.item_voided.offline');
     expect(events).toEqual([
@@ -105,6 +112,7 @@ describe('LocalOrderService.voidItem', () => {
         locationId: LOCATION_A,
         employeeId: 'emp-1',
         reason: 'Gost se predomislio',
+        wasSent: false,
       },
     ]);
     const item = service.getItemById('item-drop')!;
@@ -113,7 +121,7 @@ describe('LocalOrderService.voidItem', () => {
 
   it('refuses to void an item of a closed order', () => {
     service.recordPayment(orderId, { amountMinor: 10000 });
-    expect(() => service.voidItem(orderId, 'item-drop', {})).toThrow(
+    expect(() => service.voidItem(orderId, 'item-drop', MAY_VOID_ANY)).toThrow(
       expect.objectContaining({ code: 'ORDER_CLOSED' })
     );
     expect(service.getItemById('item-drop')!.status).not.toBe('voided');
@@ -122,7 +130,7 @@ describe('LocalOrderService.voidItem', () => {
 
   it('refuses a void that would leave more paid than the bill is worth', () => {
     service.recordPayment(orderId, { amountMinor: 7000 });
-    expect(() => service.voidItem(orderId, 'item-drop', {})).toThrow(
+    expect(() => service.voidItem(orderId, 'item-drop', MAY_VOID_ANY)).toThrow(
       expect.objectContaining({ code: 'ITEM_VOID_BELOW_PAID' })
     );
     expect(service.getPaymentSummary(orderId)!.totalMinor).toBe(10000);
@@ -130,7 +138,7 @@ describe('LocalOrderService.voidItem', () => {
 
   it('closes the order when the void drops the total to what was already paid', () => {
     service.recordPayment(orderId, { amountMinor: 4000 });
-    const result = service.voidItem(orderId, 'item-drop', {})!;
+    const result = service.voidItem(orderId, 'item-drop', MAY_VOID_ANY)!;
     expect(result.summary.closed).toBe(true);
     expect(service.getById(orderId)!.closed_at).not.toBeNull();
   });
@@ -143,14 +151,35 @@ describe('LocalOrderService.voidItem', () => {
       quantity: 1,
       unitPriceMinor: 1,
     });
-    expect(() => service.voidItem(orderId, 'item-foreign', {})).toThrow(
+    expect(() => service.voidItem(orderId, 'item-foreign', MAY_VOID_ANY)).toThrow(
       expect.objectContaining({ code: 'ITEM_NOT_FOUND' })
     );
     expect(service.getItemById('item-foreign')!.status).toBe('pending');
   });
 
+  it('decides the permission on the status inside the write: sent needs mayVoidSent', () => {
+    service.sendToKitchen(orderId);
+    const pendingOnly = { mayVoidPending: true, mayVoidSent: false };
+
+    expect(() => service.voidItem(orderId, 'item-drop', pendingOnly)).toThrow(
+      expect.objectContaining({ permission: 'orders.cancel_sent_item' })
+    );
+    expect(service.getItemById('item-drop')!.status).toBe('sent');
+    expect(outboxEvents(db, orderId, 'order.item_voided.offline')).toHaveLength(0);
+
+    service.voidItem(orderId, 'item-drop', { mayVoidPending: false, mayVoidSent: true });
+    expect(outboxEvents(db, orderId, 'order.item_voided.offline')[0].wasSent).toBe(true);
+  });
+
+  it('a pending item needs mayVoidPending', () => {
+    expect(() =>
+      service.voidItem(orderId, 'item-drop', { mayVoidPending: false, mayVoidSent: true })
+    ).toThrow(expect.objectContaining({ permission: 'orders.add_item' }));
+    expect(service.getItemById('item-drop')!.status).toBe('pending');
+  });
+
   it('does not send a voided pending item to the kitchen', () => {
-    service.voidItem(orderId, 'item-drop', {});
+    service.voidItem(orderId, 'item-drop', MAY_VOID_ANY);
     service.sendToKitchen(orderId);
     const [sent] = outboxEvents(db, orderId, 'order.sent_to_kitchen.offline');
     expect(sent.itemIds).toEqual(['item-keep']);
@@ -169,7 +198,7 @@ describe('POST /orders/:localOrderId/items/:itemId/void', () => {
     'x-employee-assertion': makeAssertion(keys, {
       tenant_id: tenantId,
       employee_id: 'emp-1',
-      permissions: ['orders.cancel_sent_item'],
+      permissions: ['orders.add_item', 'orders.cancel_sent_item'],
     }),
   });
 

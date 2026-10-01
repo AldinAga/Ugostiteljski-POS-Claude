@@ -107,6 +107,8 @@ interface OrderItemVoidedOfflinePayload {
   locationId?: string;
   employeeId?: string | null;
   reason?: string | null;
+  /** Whether the item was already sent to the kitchen when the gateway voided it. */
+  wasSent?: boolean;
 }
 
 /**
@@ -516,12 +518,12 @@ export class SyncService {
     if (!payload.clientItemId || !UUID_RE.test(payload.clientItemId)) {
       return { rejected: 'missing_or_invalid_client_item_id' };
     }
-    // Same key cloud-api's own PATCH /orders/:id/items/:itemId/void requires.
-    const refusal = await this.authorizeOfflineActor(
-      tenantId,
-      payload.employeeId,
-      'orders.cancel_sent_item'
-    );
+    // Ruling: a line not yet sent is taken back with orders.add_item; one already in the kitchen
+    // needs orders.cancel_sent_item. The gateway judged which at void time and records it as
+    // `wasSent`; that is the key re-checked here. An event without the flag (queued before it
+    // existed) is judged as the stricter, sent case.
+    const permissionKey = payload.wasSent === false ? 'orders.add_item' : 'orders.cancel_sent_item';
+    const refusal = await this.authorizeOfflineActor(tenantId, payload.employeeId, permissionKey);
     if (refusal) return refusal;
     try {
       await this.orderService.voidItem(clientOrderId, payload.clientItemId, {
@@ -530,6 +532,10 @@ export class SyncService {
         reason: payload.reason ?? undefined,
         // No expectedRevision: an offline-queued event has no cloud revision to lock against.
         expectedRevision: undefined,
+        // Authorised above against the state the gateway saw. The cloud's copy of the item can
+        // lag that state (its sent_to_kitchen event may not have landed), so it is not re-judged
+        // here -- the same "gateway is authoritative for its own void" rule as payment voids.
+        allowSent: true,
       });
       return {};
     } catch (error) {
@@ -564,7 +570,7 @@ export class SyncService {
   private async authorizeOfflineActor(
     tenantId: string,
     employeeId: string | null | undefined,
-    permissionKey: 'payments.void' | 'orders.cancel_sent_item'
+    permissionKey: 'payments.void' | 'orders.cancel_sent_item' | 'orders.add_item'
   ): Promise<ApplyOutcome | null> {
     if (!employeeId || !UUID_RE.test(employeeId)) {
       return { rejected: 'missing_or_invalid_employee_id' };

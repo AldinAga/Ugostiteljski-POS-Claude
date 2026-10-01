@@ -285,8 +285,66 @@ describe('void routes require an authorised employee', () => {
     });
   });
 
+  /**
+   * Ruling: a NOT-yet-sent item is taken back with orders.add_item (whoever may add it may
+   * remove it); an item already sent to the kitchen needs orders.cancel_sent_item. Decided on
+   * the item's status at void time, and the event records which case it was.
+   */
   describe('item void', () => {
-    it('voids for an employee holding orders.cancel_sent_item and records THAT employee', async () => {
+    // WAITER holds orders.add_item only; MANAGER holds both item keys.
+    const asWaiter = () => ({
+      'x-employee-assertion': assertion({ employee_id: WAITER, permissions: ['orders.add_item'] }),
+    });
+    const asManager = () => ({
+      'x-employee-assertion': assertion({
+        employee_id: MANAGER,
+        permissions: ['orders.add_item', 'orders.cancel_sent_item'],
+      }),
+    });
+    const sendToKitchen = () =>
+      app.inject({
+        method: 'POST',
+        url: `/orders/${orderId}/send-to-kitchen`,
+        headers: device,
+        payload: {},
+      });
+
+    it('a waiter removes a PENDING item (orders.add_item), recorded as theirs and not sent', async () => {
+      const res = await voidItem(asWaiter());
+
+      expect(res.statusCode).toBe(200);
+      expect(itemStatus()).toBe('voided');
+      const [event] = outbox('order.item_voided.offline');
+      expect(event).toMatchObject({ employeeId: WAITER, wasSent: false });
+    });
+
+    it('a waiter may NOT void an item already SENT to the kitchen (403), item stays sent', async () => {
+      expect((await sendToKitchen()).statusCode).toBe(200);
+      expect(itemStatus()).toBe('sent');
+
+      const res = await voidItem(asWaiter());
+
+      expect(res.statusCode).toBe(403);
+      expect(res.json()).toMatchObject({
+        code: 'PERMISSION_DENIED',
+        error: 'Nemate dozvolu za storniranje stavke poslate u kuhinju.',
+      });
+      expect(itemStatus()).toBe('sent');
+      expect(outbox('order.item_voided.offline')).toHaveLength(0);
+    });
+
+    it('a manager voids a SENT item (orders.cancel_sent_item), event marked wasSent', async () => {
+      expect((await sendToKitchen()).statusCode).toBe(200);
+
+      const res = await voidItem(asManager());
+
+      expect(res.statusCode).toBe(200);
+      expect(itemStatus()).toBe('voided');
+      const [event] = outbox('order.item_voided.offline');
+      expect(event).toMatchObject({ employeeId: MANAGER, wasSent: true });
+    });
+
+    it('cancel_sent_item alone does not cover a pending item: that is orders.add_item', async () => {
       const res = await voidItem({
         'x-employee-assertion': assertion({
           employee_id: MANAGER,
@@ -294,13 +352,15 @@ describe('void routes require an authorised employee', () => {
         }),
       });
 
-      expect(res.statusCode).toBe(200);
-      expect(itemStatus()).toBe('voided');
-      const [event] = outbox('order.item_voided.offline');
-      expect(event.employeeId).toBe(MANAGER);
+      expect(res.statusCode).toBe(403);
+      expect(res.json()).toMatchObject({
+        code: 'PERMISSION_DENIED',
+        error: 'Nemate dozvolu za uklanjanje stavke.',
+      });
+      expect(itemStatus()).toBe('pending');
     });
 
-    it('refuses 403 a waiter without orders.cancel_sent_item and leaves the item on the bill', async () => {
+    it('refuses 403 an employee with neither item key and leaves the item on the bill', async () => {
       const res = await voidItem({
         'x-employee-assertion': assertion({
           employee_id: WAITER,
@@ -401,7 +461,7 @@ describe('a gateway with no entitlement public key', () => {
         'x-employee-assertion': makeAssertion(keys, {
           tenant_id: TENANT_A,
           employee_id: MANAGER,
-          permissions: ['orders.cancel_sent_item'],
+          permissions: ['orders.add_item', 'orders.cancel_sent_item'],
         }),
       },
       payload: {},

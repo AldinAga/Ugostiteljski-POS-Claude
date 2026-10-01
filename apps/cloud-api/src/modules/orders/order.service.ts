@@ -801,9 +801,17 @@ export class OrderService {
       reason?: string;
       employeeId?: string;
       expectedRevision?: number;
+      /**
+       * Whether the caller may void an item already SENT to the kitchen
+       * (orders.cancel_sent_item). A pending item needs only orders.add_item, which the route
+       * guard already checked. Required: forgetting it must not mean "allowed". Enforced in the
+       * claiming UPDATE below, so a line sent between the permission lookup and the write is
+       * still refused.
+       */
+      allowSent: boolean;
     }
   ) {
-    const { tenantId, reason, employeeId, expectedRevision } = opts;
+    const { tenantId, reason, employeeId, expectedRevision, allowSent } = opts;
     let boardChanged: { tenantId: string; locationId: string; stationId: string } | null = null;
     let orderReady: {
       tenantId: string;
@@ -842,7 +850,9 @@ export class OrderService {
             eq(schema.orderItems.id, itemId),
             eq(schema.orderItems.orderId, orderId),
             // The claim: two concurrent voids of one item cannot both write history.
-            sql`${schema.orderItems.status} <> 'voided'`
+            sql`${schema.orderItems.status} <> 'voided'`,
+            // Without orders.cancel_sent_item only a line not yet sent may be voided.
+            allowSent ? undefined : sql`${schema.orderItems.status} <> 'sent'`
           )
         )
         .returning();
@@ -856,6 +866,9 @@ export class OrderService {
           .where(and(eq(schema.orderItems.id, itemId), eq(schema.orderItems.orderId, orderId)))
           .limit(1);
         if (again?.status === 'voided') return this.getOrderDetail(orderId, tx, tenantId);
+        if (again?.status === 'sent' && !allowSent) {
+          throw new ForbiddenException('Nemate dozvolu za storniranje stavke poslate u kuhinju.');
+        }
         throw new NotFoundException('Stavka nije pronađena');
       }
       // Zabeleži ko je poništio stavku kroz postojeći history slog narudžbe.
