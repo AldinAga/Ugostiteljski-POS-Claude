@@ -6,7 +6,7 @@ import type Database from 'better-sqlite3';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const SCHEMA_VERSION = 14;
+const SCHEMA_VERSION = 15;
 
 /**
  * Add a column to an existing table if it isn't already there.
@@ -142,17 +142,31 @@ function applyAlterSteps(db: Database.Database, fromVersion: number): void {
     }
   }
 
-  if (fromVersion > 0 && fromVersion < 14 && tableExistsSync(db, 'local_orders')) {
-    // v13 -> v14: a bill opened in the cloud (QR guest order) can be adopted by the till. Every
-    // existing order was created on this gateway, so "not adopted, nothing paid before
-    // adoption" is their true value.
-    addColumnIfMissing(db, 'local_orders', 'adopted_at', 'adopted_at TEXT');
+  if (fromVersion > 0 && fromVersion < 14 && tableExistsSync(db, 'outbox')) {
+    // v13 -> v14: the outbox stops giving up after a fixed number of attempts. Transient
+    // failures retry forever; only cloud refusals count toward dead-lettering. Rows the old
+    // 8-attempt budget stranded get 0 / NULL here, so they simply resume retrying — they were
+    // never refused, only unlucky with the WAN.
     addColumnIfMissing(
       db,
-      'local_orders',
-      'adopted_paid_minor',
-      'adopted_paid_minor INTEGER NOT NULL DEFAULT 0'
+      'outbox',
+      'rejection_count',
+      'rejection_count INTEGER NOT NULL DEFAULT 0'
     );
+    addColumnIfMissing(db, 'outbox', 'dead_lettered_at', 'dead_lettered_at TEXT');
+  }
+
+  if (fromVersion > 0 && fromVersion < 15) {
+    // v14 -> v15: a bill opened in the cloud (QR guest order) can be adopted by the till. Every
+    // existing order and payment was created on this gateway, so "not adopted" is their true
+    // value. Payments the cloud had captured before adoption are mirrored as adopted payment
+    // rows (never synced back), so the fiscal receipt lists every tender.
+    if (tableExistsSync(db, 'local_orders')) {
+      addColumnIfMissing(db, 'local_orders', 'adopted_at', 'adopted_at TEXT');
+    }
+    if (tableExistsSync(db, 'local_payments')) {
+      addColumnIfMissing(db, 'local_payments', 'adopted', 'adopted INTEGER NOT NULL DEFAULT 0');
+    }
   }
 }
 

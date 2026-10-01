@@ -40,7 +40,7 @@ function cloudSnapshot(overrides: Record<string, unknown> = {}) {
   return {
     tableId: TABLE,
     currency: 'RSD',
-    paidMinor: 0,
+    payments: [] as Array<Record<string, unknown>>,
     items: [
       {
         id: randomUUID(),
@@ -181,6 +181,61 @@ describe('table orders: open lookup and cloud adoption', () => {
       expect(res.json()).toEqual({ order: null });
     });
 
+    it('ignores an abandoned empty bill from an earlier day, but keeps an old bill with items', async () => {
+      const abandoned = await openLocalOrder(TABLE);
+      db.prepare(
+        `UPDATE local_orders SET business_date = date('now', '-1 day'),
+           created_at = datetime('now', '-20 hours') WHERE id = ?`
+      ).run(abandoned);
+
+      const res = await app.inject({
+        method: 'GET',
+        url: `/orders/open?tableId=${TABLE}`,
+        headers,
+      });
+      expect(res.json()).toEqual({ order: null });
+
+      // The same age with a live item is a real bill left open overnight: still reopened.
+      await app.inject({
+        method: 'POST',
+        url: `/orders/${abandoned}/items`,
+        headers,
+        payload: { productName: 'Espresso', quantity: 1, unitPriceMinor: 20000 },
+      });
+      const again = await app.inject({
+        method: 'GET',
+        url: `/orders/open?tableId=${TABLE}`,
+        headers,
+      });
+      expect(again.json().order.id).toBe(abandoned);
+    });
+
+    it('does not let a newer abandoned empty bill shadow an older real one', async () => {
+      // A real bill left open overnight (has items) ...
+      const real = randomUUID();
+      await app.inject({
+        method: 'POST',
+        url: `/orders/${real}/adopt`,
+        headers,
+        payload: cloudSnapshot(),
+      });
+      db.prepare(
+        `UPDATE local_orders SET created_at = datetime('now', '-20 hours') WHERE id = ?`
+      ).run(real);
+      // ... and a later, empty, abandoned one (13 h old) on the same table.
+      const abandoned = await openLocalOrder(TABLE);
+      db.prepare(
+        `UPDATE local_orders SET created_at = datetime('now', '-13 hours') WHERE id = ?`
+      ).run(abandoned);
+
+      const res = await app.inject({
+        method: 'GET',
+        url: `/orders/open?tableId=${TABLE}`,
+        headers,
+      });
+      expect(res.json().order.id).toBe(real);
+    });
+
     it("never returns another tenant's order for the same table id", async () => {
       await openLocalOrder(TABLE, otherHeaders);
       const res = await app.inject({
@@ -200,7 +255,9 @@ describe('table orders: open lookup and cloud adoption', () => {
   describe('POST /orders/:id/adopt', () => {
     it('mirrors the cloud bill (items, totals, paid amount) without emitting any sync event', async () => {
       const orderId = randomUUID();
-      const snapshot = cloudSnapshot({ paidMinor: 50000 });
+      const snapshot = cloudSnapshot({
+        payments: [{ id: randomUUID(), methodType: 'card', amountMinor: 50000, reference: '4242' }],
+      });
 
       const res = await app.inject({
         method: 'POST',
@@ -243,6 +300,30 @@ describe('table orders: open lookup and cloud adoption', () => {
       expect(open.json().order.id).toBe(orderId);
     });
 
+    it('refuses to void a payment taken in the cloud, and emits nothing', async () => {
+      const orderId = randomUUID();
+      const cloudPaymentId = randomUUID();
+      await app.inject({
+        method: 'POST',
+        url: `/orders/${orderId}/adopt`,
+        headers,
+        payload: cloudSnapshot({
+          payments: [{ id: cloudPaymentId, methodType: 'card', amountMinor: 10000 }],
+        }),
+      });
+
+      const res = await app.inject({
+        method: 'POST',
+        url: `/orders/${orderId}/payments/${cloudPaymentId}/void`,
+        headers,
+        payload: {},
+      });
+
+      expect(res.statusCode).toBe(409);
+      expect(res.json().code).toBe('PAYMENT_ADOPTED');
+      expect(outboxEvents(db, orderId)).toEqual([]);
+    });
+
     it('is idempotent: a repeated adopt changes nothing and emits nothing', async () => {
       const orderId = randomUUID();
       const snapshot = cloudSnapshot();
@@ -267,7 +348,10 @@ describe('table orders: open lookup and cloud adoption', () => {
 
     it('syncs only what the till does afterwards: one item_added, one payment, one void', async () => {
       const orderId = randomUUID();
-      const snapshot = cloudSnapshot({ paidMinor: 10000 });
+      const cloudPaymentId = randomUUID();
+      const snapshot = cloudSnapshot({
+        payments: [{ id: cloudPaymentId, methodType: 'card', amountMinor: 10000 }],
+      });
       await app.inject({
         method: 'POST',
         url: `/orders/${orderId}/adopt`,
@@ -304,7 +388,23 @@ describe('table orders: open lookup and cloud adoption', () => {
         payload: { amountMinor: 190000 },
       });
       expect(pay.statusCode).toBe(201);
-      expect(pay.json().summary).toMatchObject({ paidMinor: 200000, closed: true });
+      const closing = pay.json().summary;
+      expect(closing).toMatchObject({ paidMinor: 200000, closed: true });
+      // The closing receipt's tenders: the cloud card payment AND the till's cash, summing to
+      // the bill -- the fiscal request is built from exactly this list.
+      expect(
+        closing.payments.map((p: { methodType: string; amountMinor: number; adopted: boolean }) => [
+          p.methodType,
+          p.amountMinor,
+          p.adopted,
+        ])
+      ).toEqual([
+        ['card', 10000, true],
+        ['cash', 190000, false],
+      ]);
+      expect(
+        closing.payments.reduce((s: number, p: { amountMinor: number }) => s + p.amountMinor, 0)
+      ).toBe(closing.totalMinor);
 
       expect(outboxEvents(db, orderId)).toEqual([
         'order.item_added.offline',

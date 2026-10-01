@@ -22,6 +22,8 @@ export interface PaymentRecord {
   cashSessionId: string | null;
   createdAt: string;
   synced: boolean;
+  /** Taken in the cloud (QR guest) before the till adopted the bill; voidable only there. */
+  adopted?: boolean;
 }
 
 /**

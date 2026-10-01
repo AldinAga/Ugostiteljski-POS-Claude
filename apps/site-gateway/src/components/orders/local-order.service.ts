@@ -19,10 +19,8 @@ export interface LocalOrderRow {
   updated_at: string;
   /** Set once captured payments reach the item total (v13). Closed orders take no more items or payments. */
   closed_at: string | null;
-  /** v14: set when the order was opened in the cloud (QR guest) and mirrored here. */
+  /** v15: set when the order was opened in the cloud (QR guest) and mirrored here. */
   adopted_at: string | null;
-  /** v14: what the cloud had already captured when the order was adopted. */
-  adopted_paid_minor: number;
 }
 
 /** A cloud order's state as the till read it (cloud-api GET /orders/:id), to mirror locally. */
@@ -34,7 +32,14 @@ export interface AdoptCloudOrderInput {
   areaId?: string;
   currency: string;
   businessDate?: string;
-  paidMinor: number;
+  /** Payments the cloud had captured before adoption (QR guest paid online, part or all). */
+  payments: Array<{
+    id: string;
+    methodType: string;
+    amountMinor: number;
+    tipMinor?: number;
+    reference?: string | null;
+  }>;
   items: Array<{
     id: string;
     productId?: string | null;
@@ -139,6 +144,8 @@ export interface LocalPaymentRow {
   status: 'captured' | 'voided';
   voided_at: string | null;
   void_reason: string | null;
+  /** v15: 1 = captured in the cloud before adoption; never synced, never voidable here. */
+  adopted: number;
 }
 
 export interface LocalPaymentSummary {
@@ -151,6 +158,7 @@ export interface LocalPaymentSummary {
 }
 
 export type PaymentGuardCode =
+  | 'PAYMENT_ADOPTED'
   | 'OVERPAYMENT'
   | 'ORDER_CLOSED'
   | 'PAYMENT_NOT_FOUND'
@@ -344,19 +352,30 @@ export class LocalOrderService {
    * paid in full. This is what lets the till reopen an occupied table with the WAN down -- the
    * bill lives here, not only in the cloud. Scoped to the authenticated device's tenant (and
    * location, when the device is bound to one); another tenant's table id never matches.
+   *
+   * An abandoned bill -- no live (non-voided) item, opened before today's business day or more
+   * than 12 hours ago -- is ignored. Nothing ever closes such an order (closing needs payments
+   * reaching a total), so without this it would shadow every later bill on the table, including
+   * a new QR order the till must adopt from the cloud.
    */
   findOpenOrderForTable(
     tableId: string,
     scope: { tenantId: string; locationId?: string }
   ): LocalOrderWithItems | null {
     const params: unknown[] = [scope.tenantId, tableId];
-    let sql = `SELECT * FROM local_orders
-               WHERE tenant_id = ? AND table_id = ? AND closed_at IS NULL`;
+    let sql = `SELECT * FROM local_orders o
+               WHERE o.tenant_id = ? AND o.table_id = ? AND o.closed_at IS NULL
+                 AND (
+                   EXISTS (SELECT 1 FROM local_order_items i
+                           WHERE i.local_order_id = o.id AND i.status <> 'voided')
+                   OR (o.business_date >= date('now')
+                       AND o.created_at >= datetime('now', '-12 hours'))
+                 )`;
     if (scope.locationId) {
-      sql += ' AND location_id = ?';
+      sql += ' AND o.location_id = ?';
       params.push(scope.locationId);
     }
-    sql += ' ORDER BY created_at DESC, rowid DESC LIMIT 1';
+    sql += ' ORDER BY o.created_at DESC, o.rowid DESC LIMIT 1';
     const order = this.db.prepare(sql).get(...params) as LocalOrderRow | undefined;
     if (!order) return null;
     return { order, items: this.getItems(order.id) };
@@ -397,13 +416,18 @@ export class LocalOrderService {
           throw new AdoptConflictError('Stavka već pripada drugoj porudžbini');
         }
       }
+      for (const payment of input.payments) {
+        if (this.getPaymentById(payment.id)) {
+          throw new AdoptConflictError('Plaćanje već pripada drugoj porudžbini');
+        }
+      }
 
       this.db
         .prepare(
           `INSERT INTO local_orders (
              id, tenant_id, location_id, table_id, area_id, type, currency, business_date,
-             local_sequence, adopted_at, adopted_paid_minor
-           ) VALUES (?, ?, ?, ?, ?, 'dine_in', ?, ?, ?, datetime('now'), ?)`
+             local_sequence, adopted_at
+           ) VALUES (?, ?, ?, ?, ?, 'dine_in', ?, ?, ?, datetime('now'))`
         )
         .run(
           input.id,
@@ -413,9 +437,31 @@ export class LocalOrderService {
           input.areaId ?? null,
           input.currency,
           businessDate,
-          this.nextLocalSequence(input.locationId, businessDate),
-          input.paidMinor
+          this.nextLocalSequence(input.locationId, businessDate)
         );
+
+      // Payments the guest already made in the cloud are mirrored as real rows (adopted = 1), so
+      // the closing fiscal receipt lists every tender and they sum to the total, and the
+      // overpayment guard sees the true remainder. No outbox row: the cloud already has them.
+      const insertPayment = this.db.prepare(
+        `INSERT INTO local_payments (
+           id, local_order_id, tenant_id, location_id, method_type, amount_minor, tip_minor,
+           currency, reference, status, adopted
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'captured', 1)`
+      );
+      for (const payment of input.payments) {
+        insertPayment.run(
+          payment.id,
+          input.id,
+          input.tenantId,
+          input.locationId,
+          payment.methodType,
+          payment.amountMinor,
+          payment.tipMinor ?? 0,
+          input.currency,
+          payment.reference ?? null
+        );
+      }
 
       const insertItem = this.db.prepare(
         `INSERT INTO local_order_items (
@@ -886,6 +932,14 @@ export class LocalOrderService {
     if (existing.status === 'voided') {
       return { payment: existing, summary: this.getPaymentSummary(orderId)! };
     }
+    // A payment adopted from the cloud was taken there (QR guest, online); refunding it is the
+    // cloud's business, and a local void would have no event to carry it anywhere.
+    if (existing.adopted) {
+      throw new PaymentGuardError(
+        'PAYMENT_ADOPTED',
+        'Uplata je izvršena preko QR menija — storno se radi na serveru'
+      );
+    }
 
     const reason = input.reason?.trim() ? input.reason.trim() : null;
     const outboxPayload = {
@@ -903,7 +957,7 @@ export class LocalOrderService {
       const changed = this.db
         .prepare(
           `UPDATE local_payments SET status = 'voided', voided_at = datetime('now'), void_reason = ?
-           WHERE id = ? AND local_order_id = ? AND status = 'captured'
+           WHERE id = ? AND local_order_id = ? AND status = 'captured' AND adopted = 0
              AND EXISTS (SELECT 1 FROM local_orders WHERE id = ? AND closed_at IS NULL)`
         )
         .run(reason, paymentId, orderId, orderId).changes;
@@ -952,9 +1006,8 @@ export class LocalOrderService {
          ORDER BY created_at ASC, rowid ASC`
       )
       .all(orderId) as LocalPaymentRow[];
-    // An adopted cloud order may arrive part-paid (v14); that money counts like a local capture.
-    const paidMinor =
-      (order.adopted_paid_minor ?? 0) + payments.reduce((sum, p) => sum + p.amount_minor, 0);
+    // Includes adopted rows (v15): money the guest paid in the cloud before the till adopted it.
+    const paidMinor = payments.reduce((sum, p) => sum + p.amount_minor, 0);
     return {
       totalMinor: total,
       paidMinor,

@@ -168,7 +168,21 @@ export function registerOrderRoutes(
             areaId: Type.Optional(Type.String({ maxLength: 64 })),
             currency: Type.String({ minLength: 3, maxLength: 3 }),
             businessDate: Type.Optional(Type.String({ maxLength: 10 })),
-            paidMinor: Type.Integer({ minimum: 0 }),
+            payments: Type.Array(
+              Type.Object(
+                {
+                  id: Type.String({ minLength: 1, maxLength: 64 }),
+                  methodType: Type.String({ minLength: 1, maxLength: 32 }),
+                  amountMinor: Type.Integer({ minimum: 1 }),
+                  tipMinor: Type.Optional(Type.Integer({ minimum: 0 })),
+                  reference: Type.Optional(
+                    Type.Union([Type.String({ maxLength: 150 }), Type.Null()])
+                  ),
+                },
+                { additionalProperties: false }
+              ),
+              { maxItems: 50 }
+            ),
             items: Type.Array(
               Type.Object(
                 {
@@ -723,6 +737,8 @@ function toPaymentResponse(
     employeeId: payment.employee_id,
     cashSessionId: payment.cash_session_id,
     createdAt: payment.created_at,
+    // v15: taken in the cloud before the till adopted the bill; voidable only there.
+    adopted: payment.adopted === 1,
     synced: localOrderService.isSynced(order.id),
   };
 }

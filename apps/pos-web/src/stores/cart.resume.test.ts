@@ -121,6 +121,22 @@ function cloudOnline() {
         { id: CLOUD_ORDER.id, status: 'open' },
       ];
     if (url === `/orders/${CLOUD_ORDER.id}`) return CLOUD_ORDER;
+    if (url === '/payments')
+      return {
+        items: [
+          {
+            id: 'cloud-pay-1',
+            orderId: CLOUD_ORDER.id,
+            methodType: 'card',
+            status: 'captured',
+            amountMinor: 20000,
+            tipMinor: 0,
+            reference: '4242',
+            currency: 'RSD',
+          },
+        ],
+        total: 1,
+      };
     throw new Error(`unexpected GET ${url}`);
   });
 }
@@ -184,7 +200,8 @@ describe('useCartStore.resumeTableOrder', () => {
       areaId: 'area-1',
       currency: 'RSD',
       businessDate: '2026-10-01',
-      paidMinor: 20000,
+      // The guest's online payment travels with the bill, so the closing receipt lists it.
+      payments: [{ id: 'cloud-pay-1', methodType: 'card', amountMinor: 20000, reference: '4242' }],
       items: [
         {
           id: 'qr-item-1',

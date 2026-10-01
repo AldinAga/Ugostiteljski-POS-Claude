@@ -222,22 +222,33 @@ describe('SyncService', () => {
     });
     const metadata = { type: 'body' as const, metatype: SyncEventDto };
 
+    // Real UUIDs throughout: the DTO also validates ids (sync.dto.ts), and a body that failed on
+    // an id would make the occurredAt rejections below pass for the wrong reason.
     const offlineOrderBody = {
-      eventId: 'outbox-row-bad-date',
+      eventId: '0f1c6d3a-9d0e-4b0b-9b1e-0000000000d1',
       tenantId: '11111111-1111-4111-8111-111111111111',
       gatewayId: 'gw-1',
       aggregateType: 'order',
-      aggregateId: 'client-order-uuid-1',
+      aggregateId: '0f1c6d3a-9d0e-4b0b-9b1e-0000000000d2',
       eventType: 'order.created.offline',
-      payload: { clientOrderId: 'client-order-uuid-1', locationId: 'loc-1' },
+      payload: {
+        clientOrderId: '0f1c6d3a-9d0e-4b0b-9b1e-0000000000d2',
+        locationId: '0f1c6d3a-9d0e-4b0b-9b1e-0000000000d3',
+      },
     };
 
     it.each(['not-a-date', '2026-13-45T99:99:99Z', ''])(
       'rejects a malformed occurredAt (%p) with a 400 and never applies the order-creation effect',
       async (occurredAt) => {
-        await expect(
-          pipe.transform({ ...offlineOrderBody, occurredAt }, metadata)
-        ).rejects.toBeInstanceOf(BadRequestException);
+        const rejection = await pipe.transform({ ...offlineOrderBody, occurredAt }, metadata).then(
+          () => null,
+          (e: unknown) => e
+        );
+        expect(rejection).toBeInstanceOf(BadRequestException);
+        // Rejected for occurredAt, and for nothing else.
+        const messages = (rejection as BadRequestException).getResponse() as { message: string[] };
+        expect(messages.message).toHaveLength(1);
+        expect(messages.message[0]).toContain('occurredAt');
 
         // The whole point: the effect is never applied, so nothing to retry forever over.
         expect(orderService.create).not.toHaveBeenCalled();

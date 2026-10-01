@@ -283,22 +283,17 @@ export class SyncService {
    * for OrderService.addItem to succeed — it calls `ensureOrder` internally and throws
    * NotFoundException if the order isn't there yet. That exception is deliberately NOT caught
    * here: it propagates up through `ingestEvent` as a thrown error, so (a) the inbox dedup row
-   * is never recorded for this delivery, and (b) the Gateway's outbox worker sees a non-2xx
-   * response and retries with backoff (see OutboxWorker.deliverMessage — it treats *every*
-   * non-ok response as retryable, not just 5xx). The event is never silently dropped.
+   * is never recorded for this delivery, and (b) the Gateway's outbox worker sees a 404, which
+   * it retries indefinitely with backoff (OutboxWorker.classifyDeliveryFailure: 404 means "an
+   * earlier event has not landed yet", never a verdict). The event is never silently dropped.
    *
-   * Why this guard is needed even though the Gateway's OutboxWorker delivers events in
-   * `created_at` order (see OutboxWorker.processBatch's `ORDER BY created_at ASC`): that
-   * ordering only guarantees the *attempt* order within one poll batch, not the *success*
-   * order. `processBatch` awaits `deliverMessage` sequentially, but `deliverMessage` itself
-   * catches its own errors (to update retry/backoff bookkeeping) rather than throwing — so a
-   * transient failure on the order.created.offline row does NOT stop the loop from going on to
-   * attempt the next row (an order.item_added.offline for the same order) in the same batch.
-   * If that next row's HTTP call happened to succeed while the first is still pending, this
-   * event could reach the cloud before its order exists. The NotFoundException guard above is
-   * exactly what makes that race safe: the out-of-order item_added attempt fails cleanly and
-   * retries until order.created.offline lands (which will happen on one of its own retries),
-   * rather than being lost or applied against a nonexistent order.
+   * How this event can still arrive before its order: the Gateway's OutboxWorker sends each
+   * order's events strictly in insertion order (an event is held while an earlier undelivered
+   * event of the same aggregate exists), so a live gateway no longer races them. The guard is
+   * still what keeps the cloud correct when the order's own order.created.offline was
+   * dead-lettered or skipped by an operator: its followers are released, this NotFound makes
+   * them wait (and show as stuck on the gateway) until the order is requeued and lands, rather
+   * than being lost or applied against a nonexistent order.
    */
   private async applyOrderItemAddedOffline(tenantId: string, dto: SyncEventDto): Promise<void> {
     const payload = dto.payload as unknown as OrderItemAddedOfflinePayload;

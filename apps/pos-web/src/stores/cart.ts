@@ -169,7 +169,6 @@ const QR_ORDER_OFFLINE_ERROR = 'Račun je otvoren preko QR menija — potrebna j
 
 /** cloud-api GET /orders/:id: the order row plus its items (with modifiers). */
 interface CloudOrderDetail extends Omit<OrderResponse, 'items'> {
-  paidMinor?: number;
   areaId?: string | null;
   businessDate?: string | null;
   items?: Array<
@@ -184,17 +183,37 @@ interface CloudOrderDetail extends Omit<OrderResponse, 'items'> {
   >;
 }
 
+/** cloud-api GET /payments row (only the fields the gateway mirrors). */
+interface CloudPayment {
+  id: string;
+  methodType: string;
+  status: string;
+  amountMinor: number;
+  tipMinor?: number;
+  reference?: string | null;
+}
+
 /**
  * The cloud order reduced to what the gateway mirrors (its adopt route rejects unknown order
  * fields). Ids are kept verbatim: they are what later item / payment / void events reference.
+ * Captured payments go along so the closing fiscal receipt lists every tender (the guest's
+ * online part included) and sums to the total.
  */
-function toAdoptSnapshot(order: CloudOrderDetail, tableId: string) {
+function toAdoptSnapshot(order: CloudOrderDetail, tableId: string, payments: CloudPayment[]) {
   return {
     tableId,
     ...(order.areaId ? { areaId: order.areaId } : {}),
     currency: order.currency,
     ...(order.businessDate ? { businessDate: order.businessDate } : {}),
-    paidMinor: order.paidMinor ?? 0,
+    payments: payments
+      .filter((p) => p.status === 'captured')
+      .map((p) => ({
+        id: p.id,
+        methodType: p.methodType,
+        amountMinor: p.amountMinor,
+        ...(p.tipMinor ? { tipMinor: p.tipMinor } : {}),
+        ...(p.reference ? { reference: p.reference } : {}),
+      })),
     items: (order.items ?? []).map((item) => ({
       id: item.id,
       productId: item.productId,
@@ -324,11 +343,16 @@ export const useCartStore = create<CartState>((set, get) => {
             });
             const open = orders.find((order) => OPEN_ORDER_STATUSES.has(order.status));
             if (open) {
-              const cloudOrder = await apiClient.get<CloudOrderDetail>(`/orders/${open.id}`);
+              const [cloudOrder, cloudPayments] = await Promise.all([
+                apiClient.get<CloudOrderDetail>(`/orders/${open.id}`),
+                apiClient.get<{ items?: CloudPayment[] }>('/payments', {
+                  params: { locationId, orderId: open.id, status: 'captured', pageSize: 100 },
+                }),
+              ]);
               failure = TABLE_LOOKUP_ERROR;
               const adopted = await gatewayClient.post<OrderResponse>(
                 `/orders/${cloudOrder.id}/adopt`,
-                toAdoptSnapshot(cloudOrder, tableId)
+                toAdoptSnapshot(cloudOrder, tableId, cloudPayments.items ?? [])
               );
               setIfCurrent(generation, { ...mapOrder(adopted), isLoadingOrder: false });
             } else {

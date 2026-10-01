@@ -1910,6 +1910,13 @@ body {
   white-space: nowrap;
 }
 
+/* Quiet tag where a payment taken in the cloud would otherwise show "Storniraj". */
+.payment-ledger__note {
+  font-size: var(--font-size-sm);
+  color: var(--color-text-secondary);
+  white-space: nowrap;
+}
+
 .payment-ledger__method {
   display: inline-grid;
   place-items: center;
