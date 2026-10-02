@@ -851,8 +851,10 @@ export class OrderService {
             eq(schema.orderItems.orderId, orderId),
             // The claim: two concurrent voids of one item cannot both write history.
             sql`${schema.orderItems.status} <> 'voided'`,
-            // Without orders.cancel_sent_item only a line not yet sent may be voided.
-            allowSent ? undefined : sql`${schema.orderItems.status} <> 'sent'`
+            // Without orders.cancel_sent_item only a line not yet sent may be voided. An
+            // ALLOW-list: the kitchen moves lines on to preparing/ready/served, and a deny-list of
+            // 'sent' alone let a waiter void a dish being cooked or already served.
+            allowSent ? undefined : sql`${schema.orderItems.status} = 'pending'`
           )
         )
         .returning();
@@ -866,7 +868,8 @@ export class OrderService {
           .where(and(eq(schema.orderItems.id, itemId), eq(schema.orderItems.orderId, orderId)))
           .limit(1);
         if (again?.status === 'voided') return this.getOrderDetail(orderId, tx, tenantId);
-        if (again?.status === 'sent' && !allowSent) {
+        // Exists, not voided, not pending, and the caller may not void past-pending lines.
+        if (again && again.status !== 'pending' && !allowSent) {
           throw new ForbiddenException('Nemate dozvolu za storniranje stavke poslate u kuhinju.');
         }
         throw new NotFoundException('Stavka nije pronađena');

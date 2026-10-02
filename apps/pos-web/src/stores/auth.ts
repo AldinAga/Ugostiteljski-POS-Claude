@@ -53,10 +53,45 @@ async function loadEmployeeAssertion(): Promise<void> {
   clearEmployeeAssertion();
   try {
     const res = await apiClient.post<GatewayAssertionResponse>('/auth/gateway-assertion');
-    if (res?.assertion) setEmployeeAssertion(res.assertion);
+    if (res?.assertion) {
+      setEmployeeAssertion(res.assertion);
+      scheduleAssertionRefresh(res.expiresAt);
+    }
   } catch {
     // Left cleared on purpose (see above).
   }
+}
+
+/** Re-fetch this long before expiry, so a shift longer than the assertion never hits a 403. */
+const ASSERTION_REFRESH_LEAD_MS = 10 * 60_000;
+/** Floor between refreshes, so a bad expiresAt cannot spin a tight loop. */
+const ASSERTION_REFRESH_MIN_MS = 60_000;
+let assertionRefreshTimer: ReturnType<typeof setTimeout> | null = null;
+
+function cancelAssertionRefresh(): void {
+  if (assertionRefreshTimer) clearTimeout(assertionRefreshTimer);
+  assertionRefreshTimer = null;
+}
+
+function scheduleAssertionRefresh(expiresAt: string | undefined): void {
+  cancelAssertionRefresh();
+  const expires = expiresAt ? new Date(expiresAt).getTime() : NaN;
+  if (Number.isNaN(expires)) return;
+  const delay = Math.max(
+    expires - Date.now() - ASSERTION_REFRESH_LEAD_MS,
+    ASSERTION_REFRESH_MIN_MS
+  );
+  assertionRefreshTimer = setTimeout(() => {
+    assertionRefreshTimer = null;
+    // Only for a still-logged-in user; logout/401 cancel the timer anyway.
+    if (useAuthStore.getState().isAuthenticated) void loadEmployeeAssertion();
+  }, delay);
+}
+
+/** Logout / session loss: no assertion, and no refresh that would mint a new one. */
+function dropEmployeeAssertion(): void {
+  cancelAssertionRefresh();
+  clearEmployeeAssertion();
 }
 
 // One-time migration cleanup: old bundles stored bearer credentials here.
@@ -130,7 +165,7 @@ export const useAuthStore = create<AuthState>((set) => ({
       );
     }
     clearSessionMemory();
-    clearEmployeeAssertion();
+    dropEmployeeAssertion();
     set({ user: null, isAuthenticated: false, isLoading: false, error });
   },
 
@@ -139,7 +174,7 @@ export const useAuthStore = create<AuthState>((set) => ({
     try {
       const session = await bootstrapSession();
       if (!session) {
-        clearEmployeeAssertion();
+        dropEmployeeAssertion();
         set({ user: null, isAuthenticated: false, isLoading: false });
         return;
       }
@@ -171,6 +206,6 @@ export const useAuthStore = create<AuthState>((set) => ({
 }));
 
 setUnauthorizedHandler(() => {
-  clearEmployeeAssertion();
+  dropEmployeeAssertion();
   useAuthStore.setState({ user: null, isAuthenticated: false, isLoading: false });
 });

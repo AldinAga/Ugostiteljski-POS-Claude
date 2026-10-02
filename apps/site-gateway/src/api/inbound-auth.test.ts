@@ -112,7 +112,12 @@ async function buildHarness(options: { config?: Partial<Config> } = {}): Promise
     app,
     localOrders,
     logger,
-    new EmployeeAssertionVerifier({ publicKey: undefined, now: () => new Date(), logger })
+    new EmployeeAssertionVerifier({
+      publicKey: undefined,
+      now: () => new Date(),
+      logger,
+      observeIssuedAt: () => {},
+    })
   );
   registerFiscalRoutes(app, fiscal, logger);
   registerPrintRoutes(app, printQueue, logger);

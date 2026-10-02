@@ -25,7 +25,7 @@ import { SyncService } from './sync.service';
 import { SyncDeviceAuthGuard } from './sync-device-auth.guard';
 import { OrderService } from '../orders/order.service';
 import { PaymentService } from '../payments/payment.service';
-import { RbacService } from '../auth/rbac.service';
+import { EmployeeAssertionService } from '../auth/employee-assertion.service';
 
 type Row = Record<string, any>;
 type HTTPRes = { status: number; body: any };
@@ -326,8 +326,14 @@ describe('POST /sync/events — device-credential authentication (real app + in-
         SyncDeviceAuthGuard,
         { provide: OrderService, useValue: orderService },
         { provide: PaymentService, useValue: paymentService },
-        // Void re-checks are covered in sync.service.spec.ts and the Postgres tier; deny here.
-        { provide: RbacService, useValue: { canAccess: jest.fn().mockResolvedValue(false) } },
+        // Void authorization is covered in sync.service.spec.ts and the Postgres tier; refuse here.
+        {
+          provide: EmployeeAssertionService,
+          useValue: {
+            verify: jest.fn().mockReturnValue({ ok: false, reason: 'TEST' }),
+            findActiveEmployee: jest.fn().mockResolvedValue(null),
+          },
+        },
       ],
     })
       .overrideProvider(DRIZZLE_DB)

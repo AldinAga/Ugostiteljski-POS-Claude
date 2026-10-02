@@ -124,6 +124,7 @@ async function bootstrap() {
       publicKey: config.ENTITLEMENT_PUBLIC_KEY,
       now: () => entitlementCache.getTrustedNow(),
       logger,
+      observeIssuedAt: (issuedAt) => entitlementCache.observeTrustedTime(issuedAt),
     })
   );
   registerMetricsRoutes(gateway, metricsService);

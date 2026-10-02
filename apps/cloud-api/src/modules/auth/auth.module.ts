@@ -94,6 +94,8 @@ if (!process.env.JWT_SECRET && process.env.APP_ENV === 'production') {
     PasswordHasherService,
     AuthTokenService,
     WsTicketStore,
+    // SyncService verifies the assertion carried back in offline void events.
+    EmployeeAssertionService,
   ],
 })
 export class AuthModule {}

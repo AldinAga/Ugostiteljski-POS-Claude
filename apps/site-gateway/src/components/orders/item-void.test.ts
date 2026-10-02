@@ -33,7 +33,8 @@ function makeDb(): Database.Database {
 }
 
 /** Permission flags for service-level tests that are not about permissions. */
-const MAY_VOID_ANY = { mayVoidPending: true, mayVoidSent: true };
+const ASSERTED = { employeeAssertion: 'signed-assertion-placeholder' };
+const MAY_VOID_ANY = { mayVoidPending: true, mayVoidSent: true, ...ASSERTED };
 
 const TENANT_A = 'tenant-itemvoid-a';
 const TENANT_B = 'tenant-itemvoid-b';
@@ -113,6 +114,7 @@ describe('LocalOrderService.voidItem', () => {
         employeeId: 'emp-1',
         reason: 'Gost se predomislio',
         wasSent: false,
+        employeeAssertion: ASSERTED.employeeAssertion,
       },
     ]);
     const item = service.getItemById('item-drop')!;
@@ -159,7 +161,7 @@ describe('LocalOrderService.voidItem', () => {
 
   it('decides the permission on the status inside the write: sent needs mayVoidSent', () => {
     service.sendToKitchen(orderId);
-    const pendingOnly = { mayVoidPending: true, mayVoidSent: false };
+    const pendingOnly = { mayVoidPending: true, mayVoidSent: false, ...ASSERTED };
 
     expect(() => service.voidItem(orderId, 'item-drop', pendingOnly)).toThrow(
       expect.objectContaining({ permission: 'orders.cancel_sent_item' })
@@ -167,13 +169,21 @@ describe('LocalOrderService.voidItem', () => {
     expect(service.getItemById('item-drop')!.status).toBe('sent');
     expect(outboxEvents(db, orderId, 'order.item_voided.offline')).toHaveLength(0);
 
-    service.voidItem(orderId, 'item-drop', { mayVoidPending: false, mayVoidSent: true });
+    service.voidItem(orderId, 'item-drop', {
+      mayVoidPending: false,
+      mayVoidSent: true,
+      ...ASSERTED,
+    });
     expect(outboxEvents(db, orderId, 'order.item_voided.offline')[0].wasSent).toBe(true);
   });
 
   it('a pending item needs mayVoidPending', () => {
     expect(() =>
-      service.voidItem(orderId, 'item-drop', { mayVoidPending: false, mayVoidSent: true })
+      service.voidItem(orderId, 'item-drop', {
+        mayVoidPending: false,
+        mayVoidSent: true,
+        ...ASSERTED,
+      })
     ).toThrow(expect.objectContaining({ permission: 'orders.add_item' }));
     expect(service.getItemById('item-drop')!.status).toBe('pending');
   });
@@ -211,7 +221,12 @@ describe('POST /orders/:localOrderId/items/:itemId/void', () => {
       app,
       new LocalOrderService(db, logger),
       logger,
-      new EmployeeAssertionVerifier({ publicKey: keys.publicKey, now: () => new Date(), logger })
+      new EmployeeAssertionVerifier({
+        publicKey: keys.publicKey,
+        now: () => new Date(),
+        logger,
+        observeIssuedAt: () => {},
+      })
     );
     deviceA = pairDevice(db, 'dev-itemvoid-a', TENANT_A);
 

@@ -49,6 +49,22 @@ describe('withDeviceAuthHeaders — employee assertion', () => {
     expect(result.headers.get(EMPLOYEE_ASSERTION_HEADER)).toBe('signed-assertion-1');
   });
 
+  // Review M6: it is a bearer statement; only the void routes need it.
+  it.each(['/orders', '/orders/o-1/items', '/orders/o-1/payments', '/print/jobs'])(
+    'does not send it on %s (not a void route)',
+    (url) => {
+      setEmployeeAssertion('signed-assertion-1');
+      const result = withDeviceAuthHeaders(requestConfig(url));
+      expect(result.headers.get(EMPLOYEE_ASSERTION_HEADER)).toBeFalsy();
+    }
+  );
+
+  it('sends it on the item void route too', () => {
+    setEmployeeAssertion('signed-assertion-1');
+    const result = withDeviceAuthHeaders(requestConfig('/orders/o-1/items/i-1/void'));
+    expect(result.headers.get(EMPLOYEE_ASSERTION_HEADER)).toBe('signed-assertion-1');
+  });
+
   it('sends no assertion after it is cleared (logout)', () => {
     saveDeviceCredential({ deviceId: 'dev-abc', credential: 'c0ffee' });
     setEmployeeAssertion('signed-assertion-1');

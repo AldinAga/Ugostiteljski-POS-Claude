@@ -154,6 +154,22 @@ export class EntitlementCacheService {
       .run(key, value);
   }
 
+  /**
+   * Raises (never lowers) the trusted-time floor with a cloud-signed timestamp seen elsewhere --
+   * the issued_at of a verified employee assertion. Without it the floor moved only on an
+   * entitlement fetch, so an OS clock set back could keep an expired assertion valid offline.
+   */
+  observeTrustedTime(at: Date): void {
+    const ms = at.getTime();
+    if (Number.isNaN(ms)) return;
+    const current = this.lastTrustedCentralTime
+      ? new Date(this.lastTrustedCentralTime).getTime()
+      : Number.NEGATIVE_INFINITY;
+    if (!(ms > current)) return;
+    this.lastTrustedCentralTime = at.toISOString();
+    this.setLocalConfig('last_trusted_central_time', this.lastTrustedCentralTime);
+  }
+
   getLastTrustedCentralTime(): string | null {
     return this.lastTrustedCentralTime;
   }

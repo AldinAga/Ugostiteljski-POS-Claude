@@ -3,6 +3,7 @@ import {
   ConflictException,
   ForbiddenException,
   NotFoundException,
+  UnprocessableEntityException,
 } from '@nestjs/common';
 import { and, count, eq } from 'drizzle-orm';
 import * as schema from '../../src/database/schema';
@@ -17,6 +18,9 @@ import { InventoryService } from '../../src/modules/inventory/inventory.service'
 import { OrderService } from '../../src/modules/orders/order.service';
 import { SyncService } from '../../src/modules/sync/sync.service';
 import { RbacService } from '../../src/modules/auth/rbac.service';
+import { EmployeeService } from '../../src/modules/auth/employee.service';
+import { EmployeeAssertionService } from '../../src/modules/auth/employee-assertion.service';
+import { Ed25519Service } from '../../src/modules/subscription/crypto/ed25519.service';
 import { requireRealConcurrency } from './concurrency-guard';
 import { closePostgresTestDb, getPostgresTestDb } from './db';
 
@@ -338,10 +342,40 @@ describe('Split payment (PaymentService) on Postgres', () => {
     return employee.id as string;
   }
 
-  describe('offline voids re-check the named employee on sync (real RBAC query)', () => {
+  /**
+   * The real EmployeeAssertionService (real RBAC + active-employee queries) with a test signing
+   * key. Offline void events carry the assertion the gateway verified; SyncService verifies it.
+   */
+  const PG_SIGNING_KEY = crypto
+    .generateKeyPairSync('ed25519')
+    .privateKey.export({ type: 'pkcs8', format: 'der' })
+    .toString('base64');
+  function assertionService() {
+    return new EmployeeAssertionService(
+      new RbacService(db),
+      new EmployeeService(db, undefined as any),
+      {
+        get: (k: string) =>
+          k === 'entitlement.privateKey'
+            ? PG_SIGNING_KEY
+            : k === 'entitlement.keyId'
+              ? 'pg'
+              : undefined,
+      } as any,
+      new Ed25519Service()
+    );
+  }
+  /** Seeds an employee holding `perms` and returns the void-event fields the gateway writes. */
+  async function signedEmployee(tenantId: string, perms: string[]) {
+    const employeeId = await seedEmployee(tenantId, perms);
+    const { assertion } = await assertionService().issue(tenantId, employeeId);
+    return { employeeId, employeeAssertion: assertion };
+  }
+
+  describe('offline voids verify the signed employee assertion on sync (real queries)', () => {
     async function voidSetup() {
       const { tenantId, locationId, orderId, cashSessionId } = await seed();
-      const sync = new SyncService(db, new OrderService(db), payments, new RbacService(db));
+      const sync = new SyncService(db, new OrderService(db), payments, assertionService());
       const deviceId = crypto.randomUUID();
       const paymentId = crypto.randomUUID();
       await sync.ingestEvent(
@@ -355,10 +389,10 @@ describe('Split payment (PaymentService) on Postgres', () => {
           cashSessionId,
         })
       );
-      const voidBy = (employeeId: string) =>
+      const voidBy = (actor: { employeeId: string; employeeAssertion: string }) =>
         syncEvent(tenantId, orderId, 'order.payment_voided.offline', {
           clientPaymentId: paymentId,
-          employeeId,
+          ...actor,
           reason: 'Greška',
         });
       return { tenantId, sync, deviceId, paymentId, voidBy };
@@ -369,9 +403,9 @@ describe('Split payment (PaymentService) on Postgres', () => {
       return p.status;
     }
 
-    it('applies a void named for an employee holding payments.void in this tenant', async () => {
+    it('applies a void whose assertion holds payments.void in this tenant', async () => {
       const { tenantId, sync, deviceId, paymentId, voidBy } = await voidSetup();
-      const manager = await seedEmployee(tenantId, ['payments.void']);
+      const manager = await signedEmployee(tenantId, ['payments.void']);
 
       const res = await sync.ingestEvent(tenantId, deviceId, voidBy(manager));
 
@@ -379,29 +413,76 @@ describe('Split payment (PaymentService) on Postgres', () => {
       expect(await paymentStatus(paymentId)).toBe('voided');
     });
 
-    it('rejects and audits a void named for an employee without payments.void; payment stays captured', async () => {
+    it('refuses 422 and audits a void by an employee without payments.void; payment stays captured', async () => {
       const { tenantId, sync, deviceId, paymentId, voidBy } = await voidSetup();
-      const waiter = await seedEmployee(tenantId, ['orders.create', 'orders.cancel_sent_item']);
+      const waiter = await signedEmployee(tenantId, ['orders.create', 'orders.cancel_sent_item']);
       const event = voidBy(waiter);
 
-      const res = await sync.ingestEvent(tenantId, deviceId, event);
+      await expect(sync.ingestEvent(tenantId, deviceId, event)).rejects.toBeInstanceOf(
+        UnprocessableEntityException
+      );
 
-      expect(res.status).toBe('rejected');
       expect(await paymentStatus(paymentId)).toBe('captured');
       const audits = await auditRows(event.eventId, 'sync.event_rejected');
       expect(audits).toHaveLength(1);
       expect(audits[0].metadata).toMatchObject({ reason: 'employee_not_permitted' });
+      // The bearer assertion is not persisted in the audit trail.
+      expect(JSON.stringify(audits[0].metadata)).not.toContain(waiter.employeeAssertion);
     });
 
-    it('rejects a void named for a payments.void holder of ANOTHER tenant', async () => {
+    it('refuses a payments.void holder of ANOTHER tenant', async () => {
       const { tenantId, sync, deviceId, paymentId, voidBy } = await voidSetup();
       const other = await seed();
-      const foreignManager = await seedEmployee(other.tenantId, ['payments.void']);
+      const foreignManager = await signedEmployee(other.tenantId, ['payments.void']);
 
-      const res = await sync.ingestEvent(tenantId, deviceId, voidBy(foreignManager));
-
-      expect(res.status).toBe('rejected');
+      await expect(
+        sync.ingestEvent(tenantId, deviceId, voidBy(foreignManager))
+      ).rejects.toBeInstanceOf(UnprocessableEntityException);
       expect(await paymentStatus(paymentId)).toBe('captured');
+    });
+
+    // Review I1: deactivation only flips employees.is_active; the assertion stays signed.
+    it('refuses a void by an employee deactivated after the assertion was issued', async () => {
+      const { tenantId, sync, deviceId, paymentId, voidBy } = await voidSetup();
+      const manager = await signedEmployee(tenantId, ['payments.void']);
+      await db
+        .update(schema.employees)
+        .set({ isActive: false })
+        .where(eq(schema.employees.id, manager.employeeId));
+      const event = voidBy(manager);
+
+      await expect(sync.ingestEvent(tenantId, deviceId, event)).rejects.toBeInstanceOf(
+        UnprocessableEntityException
+      );
+      expect(await paymentStatus(paymentId)).toBe('captured');
+      const audits = await auditRows(event.eventId, 'sync.event_rejected');
+      expect(audits[0].metadata).toMatchObject({ reason: 'employee_inactive' });
+    });
+
+    it('a deactivated employee cannot mint an assertion at all', async () => {
+      const { tenantId } = await seed();
+      const fired = await seedEmployee(tenantId, ['payments.void']);
+      await db
+        .update(schema.employees)
+        .set({ isActive: false })
+        .where(eq(schema.employees.id, fired));
+
+      await expect(assertionService().issue(tenantId, fired)).rejects.toBeInstanceOf(
+        ForbiddenException
+      );
+    });
+
+    it('nor can an employee of a suspended tenant', async () => {
+      const { tenantId } = await seed();
+      const manager = await seedEmployee(tenantId, ['payments.void']);
+      await db
+        .update(schema.tenants)
+        .set({ status: 'suspended' })
+        .where(eq(schema.tenants.id, tenantId));
+
+      await expect(assertionService().issue(tenantId, manager)).rejects.toBeInstanceOf(
+        ForbiddenException
+      );
     });
   });
 
@@ -432,6 +513,27 @@ describe('Split payment (PaymentService) on Postgres', () => {
       expect(await itemStatus(s.itemIds[1])).toBe('sent');
     });
 
+    // Review C1: the kitchen moves lines on past 'sent'. A deny-list of 'sent' alone let a waiter
+    // void a dish being cooked or already served; the claim allow-lists 'pending'.
+    it.each(['preparing', 'ready', 'served'] as const)(
+      'refuses a %s item without allowSent and leaves it untouched',
+      async (status) => {
+        const s = await seedWithItemAndTable();
+        await db
+          .update(schema.orderItems)
+          .set({ status })
+          .where(eq(schema.orderItems.id, s.itemIds[1]));
+
+        await expect(
+          new OrderService(db).voidItem(s.orderId, s.itemIds[1], {
+            tenantId: s.tenantId,
+            allowSent: false,
+          })
+        ).rejects.toBeInstanceOf(ForbiddenException);
+        expect(await itemStatus(s.itemIds[1])).toBe(status);
+      }
+    );
+
     it('voids a SENT item with allowSent', async () => {
       const s = await seedWithItemAndTable();
       await db
@@ -460,8 +562,8 @@ describe('Split payment (PaymentService) on Postgres', () => {
   describe('C1: a synced void that arrives after the cloud closed the order', () => {
     it('out of order through SyncService: captures close the order, then the void reverses it and the order stays closed', async () => {
       const { tenantId, locationId, orderId, cashSessionId } = await seed();
-      const sync = new SyncService(db, new OrderService(db), payments, new RbacService(db));
-      const manager = await seedEmployee(tenantId, ['payments.void']);
+      const sync = new SyncService(db, new OrderService(db), payments, assertionService());
+      const manager = await signedEmployee(tenantId, ['payments.void']);
       // The authenticated device (SyncDeviceAuthGuard); the envelope's gatewayId is 'gw-test'.
       const deviceId = crypto.randomUUID();
       const [a, b, c] = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()];
@@ -490,7 +592,7 @@ describe('Split payment (PaymentService) on Postgres', () => {
         deviceId,
         syncEvent(tenantId, orderId, 'order.payment_voided.offline', {
           clientPaymentId: a,
-          employeeId: manager,
+          ...manager,
           reason: 'Greška',
         })
       );
@@ -914,12 +1016,12 @@ describe('Split payment (PaymentService) on Postgres', () => {
         db,
         new OrderService(db, undefined, inventory),
         new PaymentService(db, undefined, inventory),
-        new RbacService(db)
+        assertionService()
       );
       const deviceId = crypto.randomUUID();
       const voidEvent = syncEvent(s.tenantId, s.orderId, 'order.item_voided.offline', {
         clientItemId: s.itemIds[1],
-        employeeId: await seedEmployee(s.tenantId, ['orders.cancel_sent_item']),
+        ...(await signedEmployee(s.tenantId, ['orders.cancel_sent_item'])),
         reason: 'Uklonjeno pre slanja u kuhinju',
       });
 
@@ -969,15 +1071,15 @@ describe('Split payment (PaymentService) on Postgres', () => {
 
     it('a void that arrives before its item exists fails for retry and records nothing', async () => {
       const s = await seedWithItemAndTable();
-      const sync = new SyncService(db, new OrderService(db), payments, new RbacService(db));
-      const manager = await seedEmployee(s.tenantId, ['orders.cancel_sent_item']);
+      const sync = new SyncService(db, new OrderService(db), payments, assertionService());
+      const manager = await signedEmployee(s.tenantId, ['orders.cancel_sent_item']);
       await expect(
         sync.ingestEvent(
           s.tenantId,
           crypto.randomUUID(),
           syncEvent(s.tenantId, s.orderId, 'order.item_voided.offline', {
             clientItemId: crypto.randomUUID(),
-            employeeId: manager,
+            ...manager,
           })
         )
       ).rejects.toBeInstanceOf(NotFoundException);
@@ -987,11 +1089,11 @@ describe('Split payment (PaymentService) on Postgres', () => {
     it('a void for an item of an order the cloud already closed is rejected and audited, item untouched', async () => {
       const s = await seedWithItemAndTable();
       await payments.capturePayment({ ...s, amountMinor: 10000 });
-      const sync = new SyncService(db, new OrderService(db), payments, new RbacService(db));
+      const sync = new SyncService(db, new OrderService(db), payments, assertionService());
       const deviceId = crypto.randomUUID();
       const event = syncEvent(s.tenantId, s.orderId, 'order.item_voided.offline', {
         clientItemId: s.itemIds[1],
-        employeeId: await seedEmployee(s.tenantId, ['orders.cancel_sent_item']),
+        ...(await signedEmployee(s.tenantId, ['orders.cancel_sent_item'])),
       });
 
       const res = await sync.ingestEvent(s.tenantId, deviceId, event);

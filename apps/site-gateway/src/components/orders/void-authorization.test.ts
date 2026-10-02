@@ -50,6 +50,7 @@ describe('void routes require an authorised employee', () => {
   let orderId: string;
   let paymentId: string;
   let now: Date;
+  const observedIssuedAt: string[] = [];
 
   const assertion = (overrides: Parameters<typeof makeAssertion>[1] = {}) =>
     makeAssertion(keys, { tenant_id: TENANT_A, ...overrides });
@@ -102,8 +103,14 @@ describe('void routes require an authorised employee', () => {
       app,
       new LocalOrderService(db, logger),
       logger,
-      new EmployeeAssertionVerifier({ publicKey: keys.publicKey, now: () => now, logger })
+      new EmployeeAssertionVerifier({
+        publicKey: keys.publicKey,
+        now: () => now,
+        logger,
+        observeIssuedAt: (issuedAt) => observedIssuedAt.push(issuedAt.toISOString()),
+      })
     );
+    observedIssuedAt.length = 0;
 
     orderId = randomUUID();
     paymentId = randomUUID();
@@ -279,6 +286,80 @@ describe('void routes require an authorised employee', () => {
       expect(res.json().code).toBe('EMPLOYEE_ASSERTION_INVALID');
     });
 
+    it('carries the signed assertion in the outbox event, so the cloud can verify it', async () => {
+      const header = assertion({ employee_id: MANAGER, permissions: ['payments.void'] });
+      expect((await voidPayment({ 'x-employee-assertion': header })).statusCode).toBe(200);
+
+      const [event] = outbox('order.payment_voided.offline');
+      expect(event.employeeAssertion).toBe(header);
+    });
+
+    it.each([
+      ['an unknown typ', { typ: 'pos.something_else' }],
+      ['an unknown version', { v: 2 }],
+    ])('refuses 403 a validly signed assertion with %s', async (_label, override) => {
+      const res = await voidPayment({
+        'x-employee-assertion': assertion({
+          employee_id: MANAGER,
+          permissions: ['payments.void'],
+          ...override,
+        }),
+      });
+      expect(res.statusCode).toBe(403);
+      expect(res.json().code).toBe('EMPLOYEE_ASSERTION_INVALID');
+      expect(paymentStatus()).toBe('captured');
+    });
+
+    it('refuses 403 an assertion issued more than 5 minutes in the future (clock rolled back)', async () => {
+      const res = await voidPayment({
+        'x-employee-assertion': assertion({
+          employee_id: MANAGER,
+          permissions: ['payments.void'],
+          issued_at: new Date(now.getTime() + 6 * 60_000).toISOString(),
+          expires_at: new Date(now.getTime() + 12 * 60 * 60_000).toISOString(),
+        }),
+      });
+      expect(res.statusCode).toBe(403);
+      expect(res.json().code).toBe('EMPLOYEE_ASSERTION_INVALID');
+    });
+
+    it('accepts small skew (issued 2 minutes ahead) and reports issued_at to raise the clock floor', async () => {
+      const issuedAt = new Date(now.getTime() + 2 * 60_000).toISOString();
+      const res = await voidPayment({
+        'x-employee-assertion': assertion({
+          employee_id: MANAGER,
+          permissions: ['payments.void'],
+          issued_at: issuedAt,
+        }),
+      });
+      expect(res.statusCode).toBe(200);
+      expect(observedIssuedAt).toEqual([issuedAt]);
+    });
+
+    it('refuses 403 an assertion bound to another location than this device', async () => {
+      const res = await voidPayment({
+        'x-employee-assertion': assertion({
+          employee_id: MANAGER,
+          permissions: ['payments.void'],
+          location_id: 'loc-somewhere-else',
+        }),
+      });
+      expect(res.statusCode).toBe(403);
+      expect(res.json().code).toBe('EMPLOYEE_ASSERTION_INVALID');
+      expect(paymentStatus()).toBe('captured');
+    });
+
+    it('accepts an assertion bound to THIS device location', async () => {
+      const res = await voidPayment({
+        'x-employee-assertion': assertion({
+          employee_id: MANAGER,
+          permissions: ['payments.void'],
+          location_id: LOCATION,
+        }),
+      });
+      expect(res.statusCode).toBe(200);
+    });
+
     it('never answers 401, which the till treats as "device unpaired"', async () => {
       const res = await voidPayment({});
       expect(res.statusCode).not.toBe(401);
@@ -437,7 +518,12 @@ describe('a gateway with no entitlement public key', () => {
       app,
       new LocalOrderService(db, logger),
       logger,
-      new EmployeeAssertionVerifier({ publicKey: undefined, now: () => new Date(), logger })
+      new EmployeeAssertionVerifier({
+        publicKey: undefined,
+        now: () => new Date(),
+        logger,
+        observeIssuedAt: () => {},
+      })
     );
     const orderId = randomUUID();
     await app.inject({

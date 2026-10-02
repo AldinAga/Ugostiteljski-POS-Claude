@@ -160,7 +160,8 @@ export class OrderController {
     return this.orderService.voidItem(id, itemId, {
       tenantId: request.tenantId,
       reason: body.reason,
-      employeeId: principalId ?? body.employeeId,
+      // The principal only: PermissionGuard guarantees one, and the body is the caller's claim.
+      employeeId: principalId,
       expectedRevision: body.expectedRevision,
       allowSent,
     });

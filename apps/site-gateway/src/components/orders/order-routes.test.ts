@@ -66,7 +66,12 @@ describe('POST /orders/:localOrderId/items — modifiers and note (v12)', () => 
       app,
       localOrderService,
       logger,
-      new EmployeeAssertionVerifier({ publicKey: undefined, now: () => new Date(), logger })
+      new EmployeeAssertionVerifier({
+        publicKey: undefined,
+        now: () => new Date(),
+        logger,
+        observeIssuedAt: () => {},
+      })
     );
 
     orderId = randomUUID();
@@ -286,7 +291,12 @@ describe('payments — card, split bill, void (v13)', () => {
       app,
       new LocalOrderService(db, logger),
       logger,
-      new EmployeeAssertionVerifier({ publicKey: keys.publicKey, now: () => new Date(), logger })
+      new EmployeeAssertionVerifier({
+        publicKey: keys.publicKey,
+        now: () => new Date(),
+        logger,
+        observeIssuedAt: () => {},
+      })
     );
     orderId = await newOrder(authHeaders, TENANT_ID);
   });

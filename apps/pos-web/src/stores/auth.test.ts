@@ -1,6 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { clearSessionMemory } from '@/utils/sessionAuth';
-import { readEmployeeAssertion, setEmployeeAssertion } from '@/utils/employeeAssertion';
+import {
+  clearEmployeeAssertion,
+  readEmployeeAssertion,
+  setEmployeeAssertion,
+} from '@/utils/employeeAssertion';
 
 const postMock = vi.fn();
 vi.mock('@/api/client', () => ({ apiClient: { post: (...args: unknown[]) => postMock(...args) } }));
@@ -105,6 +109,36 @@ describe('POS auth store', () => {
 
     expect(useAuthStore.getState().isAuthenticated).toBe(true);
     expect(readEmployeeAssertion()).toBeNull();
+  });
+
+  // Review M7: a shift can outlast the 12-hour assertion; re-fetch it before it expires.
+  it('refreshes the assertion 10 minutes before it expires', async () => {
+    vi.useFakeTimers();
+    try {
+      const now = Date.now();
+      postMock
+        .mockResolvedValueOnce({ verified: true, employeeId: 'emp-1', csrfToken: 'csrf-1' })
+        .mockResolvedValueOnce({
+          assertion: 'first',
+          expiresAt: new Date(now + 60 * 60_000).toISOString(),
+        })
+        .mockResolvedValueOnce({
+          assertion: 'second',
+          expiresAt: new Date(now + 2 * 60 * 60_000).toISOString(),
+        });
+      vi.spyOn(globalThis, 'fetch').mockRejectedValueOnce(new TypeError('Failed to fetch'));
+
+      await useAuthStore.getState().loginWithPin('EMP001', '1234');
+      expect(readEmployeeAssertion()).toBe('first');
+
+      await vi.advanceTimersByTimeAsync(49 * 60_000);
+      expect(readEmployeeAssertion()).toBe('first');
+      await vi.advanceTimersByTimeAsync(2 * 60_000);
+      expect(readEmployeeAssertion()).toBe('second');
+    } finally {
+      clearEmployeeAssertion();
+      vi.useRealTimers();
+    }
   });
 
   it('logout drops the assertion so the next person at the till cannot use it', async () => {

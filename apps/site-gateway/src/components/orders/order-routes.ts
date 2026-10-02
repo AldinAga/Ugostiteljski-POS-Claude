@@ -289,7 +289,6 @@ export function registerOrderRoutes(
       // employee is the asserted one, never the body's.
       const employee = requireEmployee(request, reply, employeeAuth, body?.employeeId);
       if (!employee) return reply;
-      const employeeId = employee.employeeId;
 
       // Ownership before the write: another tenant's order is indistinguishable from none.
       if (!localOrderService.getById(localOrderId, { tenantId: request.tenantId })) {
@@ -298,7 +297,8 @@ export function registerOrderRoutes(
 
       try {
         const result = localOrderService.voidItem(localOrderId, itemId, {
-          employeeId,
+          employeeId: employee.employeeId,
+          employeeAssertion: employee.assertion,
           reason: body?.reason,
           mayVoidPending: employee.permissions.has('orders.add_item'),
           mayVoidSent: employee.permissions.has('orders.cancel_sent_item'),
@@ -483,14 +483,14 @@ export function registerOrderRoutes(
       const body = request.body as { employeeId?: string; reason?: string } | undefined;
 
       // payments.void, checked HERE: it used to be enforced only by pos-web hiding the button.
-      const employeeId = requireEmployeePermission(
+      const employee = requireEmployeePermission(
         request,
         reply,
         employeeAuth,
         'payments.void',
         body?.employeeId
       );
-      if (!employeeId) return reply;
+      if (!employee) return reply;
 
       const order = localOrderService.getById(localOrderId, { tenantId: request.tenantId });
       if (!order) {
@@ -499,7 +499,8 @@ export function registerOrderRoutes(
 
       try {
         const result = localOrderService.voidPayment(localOrderId, paymentId, {
-          employeeId,
+          employeeId: employee.employeeId,
+          employeeAssertion: employee.assertion,
           reason: body?.reason,
         });
         if (!result) {

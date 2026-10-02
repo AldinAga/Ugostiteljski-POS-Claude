@@ -100,7 +100,12 @@ describe('CHAOS: cloud-api unreachable / WAN partition simulation', () => {
       app,
       localOrderService,
       logger,
-      new EmployeeAssertionVerifier({ publicKey: undefined, now: () => new Date(), logger })
+      new EmployeeAssertionVerifier({
+        publicKey: undefined,
+        now: () => new Date(),
+        logger,
+        observeIssuedAt: () => {},
+      })
     );
 
     // Point the real OutboxWorker at a real, verifiably-unreachable endpoint -- no mocked

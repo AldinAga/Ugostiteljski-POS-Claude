@@ -62,6 +62,8 @@ interface EmployeeAssertionPayload {
   typ: string;
   v: number;
   tenant_id: string;
+  /** The employee's home location (cloud-side employees.location_id); null = any location. */
+  location_id: string | null;
   employee_id: string;
   permissions: string[];
   issued_at: string;
@@ -70,6 +72,13 @@ interface EmployeeAssertionPayload {
   key_id: string;
 }
 
+/**
+ * How far ahead of the gateway's trusted clock a cloud-issued `issued_at` may be. Covers normal
+ * skew between the two clocks; anything beyond it means this box's clock was set back, which would
+ * otherwise keep expired assertions alive.
+ */
+export const MAX_ISSUED_AT_SKEW_MS = 5 * 60 * 1000;
+
 export type EmployeeAssertionFailure =
   | 'MISSING'
   | 'MALFORMED'
@@ -77,10 +86,18 @@ export type EmployeeAssertionFailure =
   | 'INVALID_SIGNATURE'
   | 'WRONG_TYPE'
   | 'TENANT_MISMATCH'
+  | 'LOCATION_MISMATCH'
+  | 'ISSUED_IN_FUTURE'
   | 'EXPIRED';
 
 export type EmployeeAssertionResult =
-  | { ok: true; employeeId: string; permissions: ReadonlySet<string> }
+  | {
+      ok: true;
+      employeeId: string;
+      permissions: ReadonlySet<string>;
+      /** The raw header value, carried in the outbox so the cloud can verify it too. */
+      assertion: string;
+    }
   | { ok: false; reason: EmployeeAssertionFailure };
 
 export interface EmployeeAssertionVerifierOptions {
@@ -89,6 +106,12 @@ export interface EmployeeAssertionVerifierOptions {
   /** Trusted clock -- EntitlementCacheService.getTrustedNow in production (rollback-resistant). */
   now: () => Date;
   logger: Logger;
+  /**
+   * Called with the cloud-signed issued_at of every verified assertion. Production raises the
+   * entitlement cache's trusted-time floor with it (EntitlementCacheService.observeTrustedTime),
+   * so rolling the OS clock back cannot revive an assertion that has expired by cloud time.
+   */
+  observeIssuedAt: (issuedAt: Date) => void;
 }
 
 export class EmployeeAssertionVerifier {
@@ -104,8 +127,14 @@ export class EmployeeAssertionVerifier {
     }
   }
 
-  /** @param tenantId the AUTHENTICATED device's tenant -- the assertion must name the same one. */
-  verify(raw: string | undefined, tenantId: string): EmployeeAssertionResult {
+  /**
+   * @param device the AUTHENTICATED device's tenant (the assertion must name the same one) and
+   *   location (an assertion bound to a location is valid only on a device of that location).
+   */
+  verify(
+    raw: string | undefined,
+    device: { tenantId: string; locationId: string | undefined }
+  ): EmployeeAssertionResult {
     if (!raw) return { ok: false, reason: 'MISSING' };
     if (!this.publicKey) return { ok: false, reason: 'NO_PUBLIC_KEY' };
 
@@ -122,7 +151,9 @@ export class EmployeeAssertionVerifier {
         typeof payload.employee_id !== 'string' ||
         !payload.employee_id ||
         typeof payload.tenant_id !== 'string' ||
+        typeof payload.issued_at !== 'string' ||
         typeof payload.expires_at !== 'string' ||
+        !(payload.location_id === null || typeof payload.location_id === 'string') ||
         !Array.isArray(payload.permissions)
       ) {
         return { ok: false, reason: 'MALFORMED' };
@@ -138,18 +169,31 @@ export class EmployeeAssertionVerifier {
     if (payload.typ !== EMPLOYEE_ASSERTION_TYPE || payload.v !== 1) {
       return { ok: false, reason: 'WRONG_TYPE' };
     }
-    if (payload.tenant_id !== tenantId) {
+    if (payload.tenant_id !== device.tenantId) {
       return { ok: false, reason: 'TENANT_MISMATCH' };
     }
+    // A location-bound assertion is a bearer token for that location only. A device configured
+    // without a location cannot prove where it is, so it cannot accept a bound one either.
+    if (payload.location_id !== null && payload.location_id !== device.locationId) {
+      return { ok: false, reason: 'LOCATION_MISMATCH' };
+    }
+    const now = this.options.now().getTime();
+    const issuedAt = new Date(payload.issued_at).getTime();
+    if (Number.isNaN(issuedAt) || issuedAt > now + MAX_ISSUED_AT_SKEW_MS) {
+      return { ok: false, reason: 'ISSUED_IN_FUTURE' };
+    }
     const expiresAt = new Date(payload.expires_at).getTime();
-    if (Number.isNaN(expiresAt) || expiresAt <= this.options.now().getTime()) {
+    if (Number.isNaN(expiresAt) || expiresAt <= now) {
       return { ok: false, reason: 'EXPIRED' };
     }
 
+    // Cloud-signed time: never lets the trusted clock go below it again.
+    this.options.observeIssuedAt(new Date(issuedAt));
     return {
       ok: true,
       employeeId: payload.employee_id,
       permissions: new Set(payload.permissions.filter((p) => typeof p === 'string')),
+      assertion: raw,
     };
   }
 }
@@ -172,14 +216,21 @@ export function requireEmployeePermission(
   verifier: EmployeeAssertionVerifier,
   permission: GatewayPermission,
   claimedEmployeeId?: string
-): string | null {
+): VerifiedEmployee | null {
   const employee = requireEmployee(request, reply, verifier, claimedEmployeeId);
   if (!employee) return null;
   if (!employee.permissions.has(permission)) {
     sendPermissionDenied(reply, permission);
     return null;
   }
-  return employee.employeeId;
+  return employee;
+}
+
+export interface VerifiedEmployee {
+  employeeId: string;
+  permissions: ReadonlySet<string>;
+  /** Raw assertion, written into the void's outbox event for the cloud to verify again. */
+  assertion: string;
 }
 
 /**
@@ -192,7 +243,7 @@ export function requireEmployee(
   reply: FastifyReply,
   verifier: EmployeeAssertionVerifier,
   claimedEmployeeId?: string
-): { employeeId: string; permissions: ReadonlySet<string> } | null {
+): VerifiedEmployee | null {
   const tenantId = request.tenantId;
   if (!tenantId) {
     // Unreachable past the device-auth hook; refuse rather than verify against no tenant.
@@ -200,7 +251,10 @@ export function requireEmployee(
     return null;
   }
 
-  const result = verifier.verify(readHeader(request.headers[EMPLOYEE_ASSERTION_HEADER]), tenantId);
+  const result = verifier.verify(readHeader(request.headers[EMPLOYEE_ASSERTION_HEADER]), {
+    tenantId,
+    locationId: request.locationId,
+  });
   if (!result.ok) {
     if (result.reason === 'MISSING') {
       reply.status(403).send({
@@ -226,5 +280,9 @@ export function requireEmployee(
     return null;
   }
 
-  return { employeeId: result.employeeId, permissions: result.permissions };
+  return {
+    employeeId: result.employeeId,
+    permissions: result.permissions,
+    assertion: result.assertion,
+  };
 }

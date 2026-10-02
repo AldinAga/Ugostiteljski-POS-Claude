@@ -1,5 +1,5 @@
 import * as crypto from 'node:crypto';
-import { ServiceUnavailableException } from '@nestjs/common';
+import { ForbiddenException, ServiceUnavailableException } from '@nestjs/common';
 import { EmployeeAssertionService } from './employee-assertion.service';
 import { Ed25519Service } from '../subscription/crypto/ed25519.service';
 
@@ -43,6 +43,7 @@ describe('EmployeeAssertionService', () => {
   const keys = keyPair();
   let rbac: { getEffectivePermissions: jest.Mock };
   let config: { get: jest.Mock };
+  let employees: { findActiveInActiveTenant: jest.Mock };
   let service: EmployeeAssertionService;
 
   beforeEach(() => {
@@ -60,7 +61,75 @@ describe('EmployeeAssertionService', () => {
             : undefined
       ),
     };
-    service = new EmployeeAssertionService(rbac as any, config as any, new Ed25519Service());
+    employees = {
+      findActiveInActiveTenant: jest.fn().mockResolvedValue({ locationId: null }),
+    };
+    service = new EmployeeAssertionService(
+      rbac as any,
+      employees as any,
+      config as any,
+      new Ed25519Service()
+    );
+  });
+
+  // Review I1: the JWT guard is stateless, so issue() itself checks the employee is still active
+  // in an active tenant -- otherwise a deactivated employee's live token mints a 12-hour assertion.
+  it('refuses to issue for an employee who is inactive or whose tenant is not active', async () => {
+    employees.findActiveInActiveTenant.mockResolvedValue(null);
+    await expect(service.issue(TENANT, EMPLOYEE)).rejects.toBeInstanceOf(ForbiddenException);
+    expect(employees.findActiveInActiveTenant).toHaveBeenCalledWith(TENANT, EMPLOYEE);
+  });
+
+  it("binds the assertion to the employee's home location from the cloud (M5)", async () => {
+    employees.findActiveInActiveTenant.mockResolvedValue({ locationId: 'loc-home' });
+    const { payload } = decode((await service.issue(TENANT, EMPLOYEE)).assertion);
+    expect(payload.location_id).toBe('loc-home');
+  });
+
+  describe('verify (the assertion carried back in a void event)', () => {
+    const expected = (
+      overrides: Partial<{ employeeId: string; at: Date; tenantId: string }> = {}
+    ) => ({
+      tenantId: TENANT,
+      employeeId: EMPLOYEE,
+      locationId: null,
+      at: new Date(),
+      ...overrides,
+    });
+
+    it('accepts its own assertion and returns the asserted permissions', async () => {
+      const { assertion } = await service.issue(TENANT, EMPLOYEE);
+      const result = service.verify(assertion, expected());
+      expect(result).toEqual({ ok: true, permissions: new Set(['payments.void']) });
+    });
+
+    it.each([
+      [
+        'another employee',
+        { employeeId: 'eeeeeeee-eeee-4eee-8eee-000000000000' },
+        'EMPLOYEE_MISMATCH',
+      ],
+      ['another tenant', { tenantId: 'other-tenant' }, 'TENANT_MISMATCH'],
+      [
+        'a void after expiry',
+        { at: new Date(Date.now() + 13 * 3600_000) },
+        'OUTSIDE_VALIDITY_WINDOW',
+      ],
+      ['a void before issue', { at: new Date(Date.now() - 3600_000) }, 'OUTSIDE_VALIDITY_WINDOW'],
+    ])('refuses %s', async (_label, overrides, reason) => {
+      const { assertion } = await service.issue(TENANT, EMPLOYEE);
+      expect(service.verify(assertion, expected(overrides))).toEqual({ ok: false, reason });
+    });
+
+    it('refuses a payload changed after signing', async () => {
+      const decoded = decode((await service.issue(TENANT, EMPLOYEE)).assertion);
+      decoded.payload.permissions = ['payments.void', 'orders.cancel_sent_item'];
+      const tampered = Buffer.from(JSON.stringify(decoded)).toString('base64url');
+      expect(service.verify(tampered, expected())).toEqual({
+        ok: false,
+        reason: 'INVALID_SIGNATURE',
+      });
+    });
   });
 
   it('signs prefix + canonical payload with the entitlement key, so the gateway can verify offline', async () => {
