@@ -4,11 +4,43 @@ import {
   Inject,
   Injectable,
   Logger,
+  UnprocessableEntityException,
 } from '@nestjs/common';
 import * as schema from '../../database/schema';
 import { SyncEventDto } from './sync.dto';
 import { OrderNotOpenError, OrderService } from '../orders/order.service';
 import { PaymentOrderMismatchError, PaymentService } from '../payments/payment.service';
+import { EmployeeAssertionService } from '../auth/employee-assertion.service';
+
+/** The acting-employee fields every offline void event carries. */
+interface OfflineVoidActor {
+  employeeId?: string | null;
+  /** The cloud-signed assertion the gateway verified at void time (raw header value). */
+  employeeAssertion?: string;
+  locationId?: string;
+}
+
+/**
+ * The payload as stored in the inbox and audit trail: the employee assertion is a bearer
+ * statement (valid for hours, usable on any till of the location), so it is not persisted.
+ */
+function withoutBearer(payload: SyncEventDto['payload']): SyncEventDto['payload'] {
+  if (!payload || typeof payload !== 'object' || !('employeeAssertion' in payload)) return payload;
+  const { employeeAssertion: _bearer, ...rest } = payload as Record<string, unknown>;
+  return rest as SyncEventDto['payload'];
+}
+
+/**
+ * The event's occurredAt as a Date. The gateway sends its outbox row's SQLite `created_at`
+ * ("YYYY-MM-DD HH:MM:SS", UTC, no zone suffix); `new Date()` would read that as LOCAL time, so it
+ * is pinned to UTC explicitly. Null when absent or unparseable.
+ */
+export function parseEventTime(value: string | undefined): Date | null {
+  if (!value) return null;
+  const sqlite = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(\.\d+)?$/.test(value);
+  const date = new Date(sqlite ? `${value.replace(' ', 'T')}Z` : value);
+  return Number.isNaN(date.getTime()) ? null : date;
+}
 
 export interface SyncIngestResult {
   /**
@@ -90,7 +122,7 @@ interface OrderPaymentRecordedOfflinePayload {
 
 /** Shape of the payload sent for `order.payment_voided.offline` (Site Gateway's
  * LocalOrderService.voidPayment). */
-interface OrderPaymentVoidedOfflinePayload {
+interface OrderPaymentVoidedOfflinePayload extends OfflineVoidActor {
   clientOrderId: string;
   clientPaymentId: string;
   locationId?: string;
@@ -100,12 +132,14 @@ interface OrderPaymentVoidedOfflinePayload {
 
 /** Shape of the payload sent for `order.item_voided.offline` (Site Gateway's
  * LocalOrderService.voidItem): an item removed from a still-open bill on the POS. */
-interface OrderItemVoidedOfflinePayload {
+interface OrderItemVoidedOfflinePayload extends OfflineVoidActor {
   clientOrderId: string;
   clientItemId: string;
   locationId?: string;
   employeeId?: string | null;
   reason?: string | null;
+  /** Whether the item was already sent to the kitchen when the gateway voided it. */
+  wasSent?: boolean;
 }
 
 /**
@@ -126,7 +160,8 @@ export class SyncService {
   constructor(
     @Inject('DRIZZLE_DB') private db: any,
     private readonly orderService: OrderService,
-    private readonly paymentService: PaymentService
+    private readonly paymentService: PaymentService,
+    private readonly assertions: EmployeeAssertionService
   ) {}
 
   /**
@@ -229,7 +264,7 @@ export class SyncService {
       case 'order.payment_voided.offline':
         return this.applyOrderPaymentVoidedOffline(tenantId, deviceId, dto);
       case 'order.item_voided.offline':
-        return this.applyOrderItemVoidedOffline(tenantId, dto);
+        return this.applyOrderItemVoidedOffline(tenantId, deviceId, dto);
       default:
         break;
     }
@@ -463,6 +498,7 @@ export class SyncService {
     if (!payload.clientPaymentId || !UUID_RE.test(payload.clientPaymentId)) {
       return { rejected: 'missing_or_invalid_client_payment_id' };
     }
+    await this.authorizeOfflineVoid(tenantId, deviceId, dto, payload, 'payments.void');
     try {
       await this.paymentService.voidPayment(payload.clientPaymentId, tenantId, {
         employeeId: payload.employeeId ?? undefined,
@@ -500,6 +536,7 @@ export class SyncService {
    */
   private async applyOrderItemVoidedOffline(
     tenantId: string,
+    deviceId: string,
     dto: SyncEventDto
   ): Promise<ApplyOutcome> {
     const payload = dto.payload as unknown as OrderItemVoidedOfflinePayload;
@@ -507,6 +544,13 @@ export class SyncService {
     if (!payload.clientItemId || !UUID_RE.test(payload.clientItemId)) {
       return { rejected: 'missing_or_invalid_client_item_id' };
     }
+    // Ruling: a line not yet sent is taken back with orders.add_item; one already in the kitchen
+    // needs orders.cancel_sent_item. The gateway judged which at void time and records it as
+    // `wasSent`; that is the key checked against the signed assertion. An event without the flag
+    // (queued before it existed) is judged as the stricter, sent case.
+    const wasSent = payload.wasSent !== false;
+    const permissionKey = wasSent ? 'orders.cancel_sent_item' : 'orders.add_item';
+    await this.authorizeOfflineVoid(tenantId, deviceId, dto, payload, permissionKey);
     try {
       await this.orderService.voidItem(clientOrderId, payload.clientItemId, {
         tenantId,
@@ -514,11 +558,19 @@ export class SyncService {
         reason: payload.reason ?? undefined,
         // No expectedRevision: an offline-queued event has no cloud revision to lock against.
         expectedRevision: undefined,
+        // A `wasSent:false` claim is cross-checked against the cloud's own copy: the claim
+        // allow-lists 'pending' only, so a line the cloud already sees in the kitchen is refused.
+        // The outbox delivers an order's events in order, so a cloud status past pending means
+        // the gateway's sent event preceded this void and the claim is wrong.
+        allowSent: wasSent,
       });
       return {};
     } catch (error) {
       if (error instanceof OrderNotOpenError) {
         return { rejected: 'order_not_open' };
+      }
+      if (error instanceof ForbiddenException) {
+        return this.refuseVoid(tenantId, deviceId, dto, 'item_already_sent_on_cloud');
       }
       this.logger.error(
         `Failed to apply order.item_voided.offline for clientOrderId=${clientOrderId} clientItemId=${payload.clientItemId}: ${
@@ -527,6 +579,104 @@ export class SyncService {
       );
       throw error;
     }
+  }
+
+  /**
+   * Defence in depth for the offline voids. The gateway refuses a void unless the till presents a
+   * cloud-signed employee assertion, and writes that assertion into the event. The device
+   * credential that delivers the event is a till, not a person, so the cloud verifies the same
+   * signed statement: signature, the AUTHENTICATED tenant (an employee of another tenant fails),
+   * that it names the event's employee, that the void happened inside its validity window, and
+   * the permission as asserted at void time. The employee and tenant must also still be active.
+   *
+   * Every refusal throws 422 after auditing it (refuseVoid). The employee id is UUID-checked
+   * before anything reaches a query: employees.id is a uuid column, and a malformed id would be a
+   * Postgres error, i.e. an endless retry rather than an answer.
+   */
+  private async authorizeOfflineVoid(
+    tenantId: string,
+    deviceId: string,
+    dto: SyncEventDto,
+    payload: OfflineVoidActor,
+    permissionKey: 'payments.void' | 'orders.cancel_sent_item' | 'orders.add_item'
+  ): Promise<void> {
+    const employeeId = payload.employeeId;
+    if (!employeeId || !UUID_RE.test(employeeId)) {
+      return this.refuseVoid(tenantId, deviceId, dto, 'missing_or_invalid_employee_id');
+    }
+    if (typeof payload.employeeAssertion !== 'string' || !payload.employeeAssertion) {
+      return this.refuseVoid(tenantId, deviceId, dto, 'missing_employee_assertion');
+    }
+    const at = parseEventTime(dto.occurredAt);
+    if (!at) {
+      return this.refuseVoid(
+        tenantId,
+        deviceId,
+        dto,
+        'employee_assertion_invalid',
+        'NO_OCCURRED_AT'
+      );
+    }
+    const verified = this.assertions.verify(payload.employeeAssertion, {
+      tenantId,
+      employeeId,
+      at,
+    });
+    if (!verified.ok) {
+      return this.refuseVoid(
+        tenantId,
+        deviceId,
+        dto,
+        'employee_assertion_invalid',
+        verified.reason
+      );
+    }
+    // The permission AS ASSERTED at void time -- not today's RBAC, which may have changed since.
+    if (!verified.permissions.has(permissionKey)) {
+      return this.refuseVoid(tenantId, deviceId, dto, 'employee_not_permitted', permissionKey);
+    }
+    // But a deactivated employee (or a suspended tenant) is refused even inside the window: the
+    // assertion is a 12-hour bearer statement and cannot be revoked on the gateway.
+    if (!(await this.assertions.findActiveEmployee(tenantId, employeeId))) {
+      return this.refuseVoid(tenantId, deviceId, dto, 'employee_inactive');
+    }
+  }
+
+  /**
+   * Records an authorization refusal and answers 422 in cloud-api's error envelope. Deliberately
+   * NOT the 2xx `rejected` ack used for malformed events: the gateway's outbox counts a 2xx as
+   * delivered, so the operator would never see that the gateway voided something the cloud did
+   * not. A 422 with the cloud envelope is a refusal the outbox dead-letters after its retries,
+   * and the dead-letter list on the gateway's admin page is where a person reconciles it. No inbox
+   * row is written, so each delivery attempt is audited until the outbox gives up.
+   */
+  private async refuseVoid(
+    tenantId: string,
+    deviceId: string,
+    dto: SyncEventDto,
+    reason: string,
+    detail?: string
+  ): Promise<never> {
+    this.logger.warn(
+      `Refused sync event ${dto.eventId} (${dto.eventType}): ${reason}${detail ? ` (${detail})` : ''}`
+    );
+    await this.db.insert(schema.auditLogs).values({
+      tenantId,
+      actorType: 'device',
+      actorId: deviceId,
+      action: 'sync.event_rejected',
+      resourceType: 'sync_event',
+      resourceId: dto.eventId,
+      metadata: {
+        eventType: dto.eventType,
+        aggregateId: dto.aggregateId,
+        reason,
+        detail: detail ?? null,
+        claimedGatewayId: dto.gatewayId ?? null,
+        payload: withoutBearer(dto.payload),
+      },
+    });
+    throw new UnprocessableEntityException(`SYNC_VOID_REFUSED: ${reason}`);
   }
 
   /**
@@ -560,7 +710,7 @@ export class SyncService {
           reason,
           // The gateway's self-declared id, unverified — kept for correlation only.
           claimedGatewayId: dto.gatewayId ?? null,
-          payload: dto.payload,
+          payload: withoutBearer(dto.payload),
         },
       });
       return { status: 'rejected', eventId: dto.eventId };
@@ -578,7 +728,7 @@ export class SyncService {
         aggregateType: dto.aggregateType,
         aggregateId: dto.aggregateId,
         eventType: dto.eventType,
-        payload: dto.payload,
+        payload: withoutBearer(dto.payload),
         occurredAt: dto.occurredAt ? new Date(dto.occurredAt) : undefined,
       })
       .onConflictDoNothing({

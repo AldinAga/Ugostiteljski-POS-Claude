@@ -58,6 +58,31 @@ export class EmployeeService {
    * opcion da bi se postojeći pozivaoci i dalje prevodili, pa se nikad ne
    * dopune, i ništa ne pukne.
    */
+  /**
+   * The employee, if active in a tenant that is itself active; null otherwise (unknown, other
+   * tenant, deactivated, or tenant suspended/deleted). Used where a stateless credential (JWT,
+   * employee assertion) must not outlive a deactivation.
+   */
+  async findActiveInActiveTenant(
+    tenantId: string,
+    employeeId: string
+  ): Promise<{ locationId: string | null } | null> {
+    const [row] = await this.db
+      .select({ locationId: schema.employees.locationId })
+      .from(schema.employees)
+      .innerJoin(schema.tenants, eq(schema.tenants.id, schema.employees.tenantId))
+      .where(
+        and(
+          eq(schema.employees.id, employeeId),
+          eq(schema.employees.tenantId, tenantId),
+          eq(schema.employees.isActive, true),
+          eq(schema.tenants.status, 'active')
+        )
+      )
+      .limit(1);
+    return row ? { locationId: row.locationId ?? null } : null;
+  }
+
   async findById(id: string, tenantId: string) {
     const [employee] = await this.db
       .select()

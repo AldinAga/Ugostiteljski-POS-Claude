@@ -184,11 +184,36 @@ export class PaymentGuardError extends Error {
 export interface VoidLocalPaymentInput {
   employeeId?: string;
   reason?: string;
+  /**
+   * The cloud-signed employee assertion the route verified. Written into the outbox event so
+   * cloud-api verifies the same signed statement (employee, permissions, validity window) instead
+   * of trusting the device's say-so. Required: a void without one would be refused on sync.
+   */
+  employeeAssertion: string;
 }
 
 export interface VoidLocalItemInput {
   employeeId?: string;
   reason?: string;
+  /** See VoidLocalPaymentInput.employeeAssertion. */
+  employeeAssertion: string;
+  /**
+   * What the acting employee may void, decided against the item's status INSIDE the write
+   * transaction (a pending line can be sent between a route-level read and the write). Required:
+   * a caller that forgot them must not get an unconditional void.
+   *  - pending (not yet sent): orders.add_item -- whoever may add a line may take it back;
+   *  - sent to the kitchen:    orders.cancel_sent_item.
+   */
+  mayVoidPending: boolean;
+  mayVoidSent: boolean;
+}
+
+/** The employee lacks the key the item's state requires; `permission` names that key. */
+export class ItemVoidPermissionError extends Error {
+  constructor(readonly permission: 'orders.add_item' | 'orders.cancel_sent_item') {
+    super(`Item void requires ${permission}`);
+    this.name = 'ItemVoidPermissionError';
+  }
 }
 
 export interface RecordLocalPaymentInput {
@@ -783,14 +808,6 @@ export class LocalOrderService {
     }
 
     const reason = input.reason?.trim() ? input.reason.trim() : null;
-    const outboxPayload = {
-      clientOrderId: orderId,
-      clientItemId: itemId,
-      tenantId: order.tenant_id,
-      locationId: order.location_id,
-      employeeId: input.employeeId ?? null,
-      reason,
-    };
 
     this.db.transaction(() => {
       const summary = this.getPaymentSummary(orderId)!;
@@ -799,6 +816,28 @@ export class LocalOrderService {
       if (summary.closed) {
         throw new PaymentGuardError('ORDER_CLOSED', 'Račun je plaćen');
       }
+      // Permission by the status read in THIS transaction (better-sqlite3 transactions are
+      // serialised, so it cannot change before the UPDATE below).
+      // Anything but an explicitly pending line counts as sent (fail closed if a status is added).
+      const wasSent = current.status !== 'pending';
+      if (wasSent && !input.mayVoidSent) {
+        throw new ItemVoidPermissionError('orders.cancel_sent_item');
+      }
+      if (!wasSent && !input.mayVoidPending) {
+        throw new ItemVoidPermissionError('orders.add_item');
+      }
+      // wasSent travels with the event so the cloud re-checks the key that applied HERE, at void
+      // time, rather than guessing from whatever its own copy of the item says when it syncs.
+      const outboxPayload = {
+        clientOrderId: orderId,
+        clientItemId: itemId,
+        tenantId: order.tenant_id,
+        locationId: order.location_id,
+        employeeId: input.employeeId ?? null,
+        reason,
+        wasSent,
+        employeeAssertion: input.employeeAssertion,
+      };
       const newTotal = summary.totalMinor - current.line_total_minor;
       if (summary.paidMinor > newTotal) {
         throw new PaymentGuardError(
@@ -1070,6 +1109,7 @@ export class LocalOrderService {
       locationId: order.location_id,
       employeeId: input.employeeId ?? null,
       reason,
+      employeeAssertion: input.employeeAssertion,
     };
 
     this.db.transaction(() => {

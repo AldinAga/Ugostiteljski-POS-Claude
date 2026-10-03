@@ -26,6 +26,7 @@ import { registerFiscalRoutes } from '../components/fiscal/fiscal-routes.js';
 import { PrintQueueService } from '../components/print/print-queue.service.js';
 import { registerPrintRoutes } from '../components/print/print-routes.js';
 import type { Config } from '../config/index.js';
+import { EmployeeAssertionVerifier } from '../core/employee-assertion.js';
 
 /**
  * Real-HTTP security tests for the Gateway's inbound auth layer (core/device-auth.ts) via
@@ -106,7 +107,18 @@ async function buildHarness(options: { config?: Partial<Config> } = {}): Promise
     pairingLimiter: limiter,
   });
   registerAdminPage(app);
-  registerOrderRoutes(app, localOrders, logger);
+  // Device-auth tests only; employee checks are covered in void-authorization.test.ts.
+  registerOrderRoutes(
+    app,
+    localOrders,
+    logger,
+    new EmployeeAssertionVerifier({
+      publicKey: undefined,
+      now: () => new Date(),
+      logger,
+      observeIssuedAt: () => {},
+    })
+  );
   registerFiscalRoutes(app, fiscal, logger);
   registerPrintRoutes(app, printQueue, logger);
   registerMetricsRoutes(app, new MetricsService(db));

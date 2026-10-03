@@ -9,9 +9,11 @@ import { PaymentsModule } from '../payments/payments.module';
 // authenticable by the delivering gateway's real device credential — see
 // SyncDeviceAuthGuard.
 import { DevicesModule } from '../devices/devices.module';
+// RbacService: offline voids are re-checked against the named employee's permissions.
+import { AuthModule } from '../auth/auth.module';
 
 @Module({
-  imports: [OrdersModule, PaymentsModule, DevicesModule],
+  imports: [OrdersModule, PaymentsModule, DevicesModule, AuthModule],
   providers: [SyncService, SyncDeviceAuthGuard, OrderAdoptionService],
   controllers: [SyncController],
   exports: [SyncService],

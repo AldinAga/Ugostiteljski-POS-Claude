@@ -6,6 +6,7 @@ import axios, {
 } from 'axios';
 import { config as appConfig } from '@/utils/config';
 import { clearDeviceCredential, readDeviceCredential } from '@/utils/deviceCredential';
+import { readEmployeeAssertion } from '@/utils/employeeAssertion';
 
 /**
  * Client for Site Gateway (local, per-location — orders, payments, printing and fiscalization).
@@ -24,6 +25,8 @@ import { clearDeviceCredential, readDeviceCredential } from '@/utils/deviceCrede
 /** Header names must match DEVICE_ID_HEADER / DEVICE_CREDENTIAL_HEADER on the gateway. */
 export const DEVICE_ID_HEADER = 'X-Device-ID';
 export const DEVICE_CREDENTIAL_HEADER = 'X-Device-Credential';
+/** Must match EMPLOYEE_ASSERTION_HEADER on the gateway (core/employee-assertion.ts). */
+export const EMPLOYEE_ASSERTION_HEADER = 'X-Employee-Assertion';
 
 /**
  * The one gateway path a terminal calls WITHOUT a credential — redeeming its pairing code.
@@ -34,6 +37,14 @@ export const PAIRING_VERIFY_PATH = '/api/pairing/verify';
 
 /** Where an unauthenticated terminal is sent. Must match the route registered in App.tsx. */
 export const PAIRING_ROUTE = '/pairing';
+
+/** POST /orders/:id/payments/:pid/void and /orders/:id/items/:iid/void on the gateway. */
+function isVoidRequest(url: string | undefined): boolean {
+  const path = (url ?? '').split('?')[0] ?? '';
+  return /^\/?orders\/[^/]+\/(payments|items)\/[^/]+\/void$/.test(
+    path.replace(/^https?:\/\/[^/]+/, '')
+  );
+}
 
 function isPairingRequest(url: string | undefined): boolean {
   return (url ?? '').includes(PAIRING_VERIFY_PATH);
@@ -55,6 +66,12 @@ export function withDeviceAuthHeaders<T extends InternalAxiosRequestConfig>(requ
   if (stored) {
     requestConfig.headers.set(DEVICE_ID_HEADER, stored.deviceId);
     requestConfig.headers.set(DEVICE_CREDENTIAL_HEADER, stored.credential);
+  }
+  // The device says which till; this says which employee. Only the void routes need it, and it
+  // is a bearer statement, so it is not sprayed across every gateway request.
+  const assertion = isVoidRequest(requestConfig.url) ? readEmployeeAssertion() : null;
+  if (assertion) {
+    requestConfig.headers.set(EMPLOYEE_ASSERTION_HEADER, assertion);
   }
   return requestConfig;
 }

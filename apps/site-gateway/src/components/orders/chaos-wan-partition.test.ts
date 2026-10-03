@@ -12,6 +12,7 @@ import {
   generateDeviceCredential,
   sha256Hex,
 } from '../../core/device-auth.js';
+import { EmployeeAssertionVerifier } from '../../core/employee-assertion.js';
 
 /**
  * CHAOS TEST 1 of 2 — "cloud-api unreachable / WAN partition simulation".
@@ -95,7 +96,17 @@ describe('CHAOS: cloud-api unreachable / WAN partition simulation', () => {
 
     app = Fastify();
     registerDeviceAuth(app, new DeviceAuthService(db, logger), logger);
-    registerOrderRoutes(app, localOrderService, logger);
+    registerOrderRoutes(
+      app,
+      localOrderService,
+      logger,
+      new EmployeeAssertionVerifier({
+        publicKey: undefined,
+        now: () => new Date(),
+        logger,
+        observeIssuedAt: () => {},
+      })
+    );
 
     // Point the real OutboxWorker at a real, verifiably-unreachable endpoint -- no mocked
     // fetch. This is the "cloud-api is unreachable" condition, produced by a real closed port.

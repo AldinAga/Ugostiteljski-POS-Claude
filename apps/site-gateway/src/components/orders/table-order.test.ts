@@ -17,6 +17,18 @@ import {
   generateDeviceCredential,
   sha256Hex,
 } from '../../core/device-auth.js';
+import { EmployeeAssertionVerifier } from '../../core/employee-assertion.js';
+import { makeAssertion, makeKeyPair } from '../../test-support/employee-assertion.js';
+
+const keys = makeKeyPair();
+/** A manager allowed every void (voids need a cloud-signed employee assertion). */
+const manager = () => ({
+  'x-employee-assertion': makeAssertion(keys, {
+    tenant_id: TENANT,
+    employee_id: 'emp-manager',
+    permissions: ['orders.add_item', 'orders.cancel_sent_item', 'payments.void'],
+  }),
+});
 
 /**
  * Reopening an occupied table from the till (offline-first):
@@ -171,7 +183,18 @@ describe('table orders: open lookup and cloud adoption', () => {
     service = new LocalOrderService(db, logger, { timeZone: 'Europe/Belgrade', now: () => NOW });
     app = Fastify();
     registerDeviceAuth(app, new DeviceAuthService(db, logger), logger);
-    registerOrderRoutes(app, service, logger, cloud as unknown as CloudOrderClient);
+    registerOrderRoutes(
+      app,
+      service,
+      logger,
+      new EmployeeAssertionVerifier({
+        publicKey: keys.publicKey,
+        now: () => new Date(),
+        logger,
+        observeIssuedAt: () => {},
+      }),
+      cloud as unknown as CloudOrderClient
+    );
   });
 
   afterEach(async () => {
@@ -507,7 +530,7 @@ describe('table orders: open lookup and cloud adoption', () => {
           await app.inject({
             method: 'POST',
             url: `/orders/${orderId}/items/${snapshot.items[1].id}/void`,
-            headers,
+            headers: { ...headers, ...manager() },
             payload: {},
           })
         ).statusCode
@@ -556,7 +579,7 @@ describe('table orders: open lookup and cloud adoption', () => {
       const res = await app.inject({
         method: 'POST',
         url: `/orders/${orderId}/payments/${paymentId}/void`,
-        headers,
+        headers: { ...headers, ...manager() },
         payload: {},
       });
       expect(res.statusCode).toBe(409);

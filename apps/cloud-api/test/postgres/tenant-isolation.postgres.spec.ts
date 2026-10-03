@@ -473,7 +473,11 @@ describe('Tenant isolation — real SQL', () => {
 
     it('does not void an item on another tenant order', async () => {
       await expect(
-        orders.voidItem(b.orderId, b.orderItemId, { tenantId: a.tenantId, reason: 'greska' })
+        orders.voidItem(b.orderId, b.orderItemId, {
+          tenantId: a.tenantId,
+          reason: 'greska',
+          allowSent: true,
+        })
       ).rejects.toBeInstanceOf(NotFoundException);
 
       expect((await itemRow(b.orderItemId)).voidedAt).toBeNull();

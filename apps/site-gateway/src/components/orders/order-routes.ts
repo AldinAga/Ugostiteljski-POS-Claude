@@ -3,7 +3,14 @@ import { Type } from '@sinclair/typebox';
 import type { Logger } from '../../core/logger.js';
 import { resolveTenantScope } from '../../core/device-auth.js';
 import {
+  requireEmployee,
+  requireEmployeePermission,
+  sendPermissionDenied,
+  type EmployeeAssertionVerifier,
+} from '../../core/employee-assertion.js';
+import {
   AdoptRefusedError,
+  ItemVoidPermissionError,
   LocalOrderService as LocalOrders,
   PaymentGuardError,
 } from './local-order.service.js';
@@ -32,6 +39,7 @@ import type {
  *
  *   GET  /orders/:localOrderId/payments   totals + captured payments (split-bill remainder)
  *   POST /orders/:localOrderId/payments/:paymentId/void   void a payment before the order closes
+ *        (both void routes also need an X-Employee-Assertion -- see core/employee-assertion.ts)
  *
  *   POST /orders                          create an order locally (local_orders + outbox, one tx)
  *   POST /orders/:localOrderId/items      add an item locally (local_order_items + outbox, one tx)
@@ -50,6 +58,9 @@ export function registerOrderRoutes(
   gateway: FastifyInstance,
   localOrderService: LocalOrderService,
   logger: Logger,
+  // Required, not optional: a caller that forgot it would otherwise get void routes that check
+  // only the device again (core/employee-assertion.ts).
+  employeeAuth: EmployeeAssertionVerifier,
   cloudOrders: CloudOrderClient = new UnconfiguredCloudOrderClient()
 ): void {
   gateway.post(
@@ -401,6 +412,14 @@ export function registerOrderRoutes(
       const { localOrderId, itemId } = request.params as { localOrderId: string; itemId: string };
       const body = request.body as { employeeId?: string; reason?: string } | undefined;
 
+      // The device is not the employee: the item void needs a signed employee assertion. Which
+      // key it must hold depends on the item -- orders.add_item for a line not yet sent,
+      // orders.cancel_sent_item for one already in the kitchen -- and is decided inside the
+      // write against the item's current status (LocalOrderService.voidItem). The recorded
+      // employee is the asserted one, never the body's.
+      const employee = requireEmployee(request, reply, employeeAuth, body?.employeeId);
+      if (!employee) return reply;
+
       // Ownership before the write: another tenant's order is indistinguishable from none.
       if (!localOrderService.getById(localOrderId, { tenantId: request.tenantId })) {
         return reply.status(404).send({ error: 'Porudžbina nije pronađena' });
@@ -408,14 +427,20 @@ export function registerOrderRoutes(
 
       try {
         const result = localOrderService.voidItem(localOrderId, itemId, {
-          employeeId: body?.employeeId,
+          employeeId: employee.employeeId,
+          employeeAssertion: employee.assertion,
           reason: body?.reason,
+          mayVoidPending: employee.permissions.has('orders.add_item'),
+          mayVoidSent: employee.permissions.has('orders.cancel_sent_item'),
         });
         if (!result) {
           return reply.status(404).send({ error: 'Porudžbina nije pronađena' });
         }
         return reply.send(toOrderResponse(localOrderService, result.order, result.items, logger));
       } catch (error) {
+        if (error instanceof ItemVoidPermissionError) {
+          return sendPermissionDenied(reply, error.permission);
+        }
         if (error instanceof PaymentGuardError) return sendGuardError(reply, error);
         logger.error({ err: error }, 'Failed to void local order item');
         return reply.status(500).send({ error: 'Failed to void item' });
@@ -587,6 +612,16 @@ export function registerOrderRoutes(
       };
       const body = request.body as { employeeId?: string; reason?: string } | undefined;
 
+      // payments.void, checked HERE: it used to be enforced only by pos-web hiding the button.
+      const employee = requireEmployeePermission(
+        request,
+        reply,
+        employeeAuth,
+        'payments.void',
+        body?.employeeId
+      );
+      if (!employee) return reply;
+
       const order = localOrderService.getById(localOrderId, { tenantId: request.tenantId });
       if (!order) {
         return reply.status(404).send({ error: 'Porudžbina nije pronađena' });
@@ -594,7 +629,8 @@ export function registerOrderRoutes(
 
       try {
         const result = localOrderService.voidPayment(localOrderId, paymentId, {
-          employeeId: body?.employeeId,
+          employeeId: employee.employeeId,
+          employeeAssertion: employee.assertion,
           reason: body?.reason,
         });
         if (!result) {

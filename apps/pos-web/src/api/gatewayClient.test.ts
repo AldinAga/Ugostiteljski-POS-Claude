@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   DEVICE_CREDENTIAL_HEADER,
   DEVICE_ID_HEADER,
+  EMPLOYEE_ASSERTION_HEADER,
   PAIRING_ROUTE,
   PAIRING_VERIFY_PATH,
   handleGatewayUnauthorized,
@@ -17,6 +18,7 @@ import {
   withDeviceAuthHeaders,
 } from './gatewayClient';
 import { readDeviceCredential, saveDeviceCredential } from '@/utils/deviceCredential';
+import { clearEmployeeAssertion, setEmployeeAssertion } from '@/utils/employeeAssertion';
 
 function requestConfig(url: string): InternalAxiosRequestConfig {
   return { url, headers: new AxiosHeaders() } as InternalAxiosRequestConfig;
@@ -29,6 +31,58 @@ function axiosErrorWith(status: number, url: string): AxiosError {
     response: { status },
   } as unknown as AxiosError;
 }
+
+describe('withDeviceAuthHeaders — employee assertion', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    clearEmployeeAssertion();
+  });
+
+  // The gateway refuses payment and item voids without it: the device credential says which
+  // till is calling, this says which employee is standing at it.
+  it('sends X-Employee-Assertion while an employee is logged in', () => {
+    saveDeviceCredential({ deviceId: 'dev-abc', credential: 'c0ffee' });
+    setEmployeeAssertion('signed-assertion-1');
+
+    const result = withDeviceAuthHeaders(requestConfig('/orders/o-1/payments/p-1/void'));
+
+    expect(result.headers.get(EMPLOYEE_ASSERTION_HEADER)).toBe('signed-assertion-1');
+  });
+
+  // Review M6: it is a bearer statement; only the void routes need it.
+  it.each(['/orders', '/orders/o-1/items', '/orders/o-1/payments', '/print/jobs'])(
+    'does not send it on %s (not a void route)',
+    (url) => {
+      setEmployeeAssertion('signed-assertion-1');
+      const result = withDeviceAuthHeaders(requestConfig(url));
+      expect(result.headers.get(EMPLOYEE_ASSERTION_HEADER)).toBeFalsy();
+    }
+  );
+
+  it('sends it on the item void route too', () => {
+    setEmployeeAssertion('signed-assertion-1');
+    const result = withDeviceAuthHeaders(requestConfig('/orders/o-1/items/i-1/void'));
+    expect(result.headers.get(EMPLOYEE_ASSERTION_HEADER)).toBe('signed-assertion-1');
+  });
+
+  it('sends no assertion after it is cleared (logout)', () => {
+    saveDeviceCredential({ deviceId: 'dev-abc', credential: 'c0ffee' });
+    setEmployeeAssertion('signed-assertion-1');
+    clearEmployeeAssertion();
+
+    const result = withDeviceAuthHeaders(requestConfig('/orders/o-1/payments/p-1/void'));
+
+    expect(result.headers.get(EMPLOYEE_ASSERTION_HEADER)).toBeFalsy();
+  });
+
+  it('never sends it on the pairing-redeem route', () => {
+    setEmployeeAssertion('signed-assertion-1');
+
+    const result = withDeviceAuthHeaders(requestConfig(PAIRING_VERIFY_PATH));
+
+    expect(result.headers.get(EMPLOYEE_ASSERTION_HEADER)).toBeFalsy();
+  });
+});
 
 describe('withDeviceAuthHeaders', () => {
   beforeEach(() => {

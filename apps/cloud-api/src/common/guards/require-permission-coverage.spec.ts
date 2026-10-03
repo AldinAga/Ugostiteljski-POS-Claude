@@ -48,6 +48,11 @@ export const ALLOWLIST: Record<string, string> = {
     'only authenticates a /ws/kds socket for kds-web and pos-web, which need different keys; ' +
     'KdsGateway checks kds.orders.view / orders.read on every subscription frame ' +
     '(kds.gateway.permissions.spec.ts)',
+  'POST /auth/gateway-assertion':
+    "signs the caller's OWN void permissions (possibly none) for the Site Gateway, which " +
+    'enforces payments.void / orders.cancel_sent_item offline from it ' +
+    '(site-gateway void-authorization.test.ts); gating it on one of those keys would leave ' +
+    'the holders of the other without one',
 };
 
 const METHOD_NAMES: Record<number, string> = {

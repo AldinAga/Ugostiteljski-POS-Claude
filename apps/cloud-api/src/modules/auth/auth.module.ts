@@ -18,6 +18,8 @@ import { SessionAuthModule } from '../../common/auth';
 import { PlatformModule } from '../platform/platform.module';
 import { LoginDiscoveryController } from './login-discovery.controller';
 import { LoginDiscoveryService } from './login-discovery.service';
+import { EmployeeAssertionService } from './employee-assertion.service';
+import { Ed25519Service } from '../subscription/crypto/ed25519.service';
 
 // Fail closed in production: unlike dev/test/staging, there is no acceptable fallback
 // here — the dev secret below is checked into source control, so signing/verifying
@@ -78,6 +80,9 @@ if (!process.env.JWT_SECRET && process.env.APP_ENV === 'production') {
     WsTicketStore,
     AuthTokenService,
     LoginDiscoveryService,
+    // Stateless Ed25519 wrapper (also provided by SubscriptionModule); signs gateway assertions.
+    Ed25519Service,
+    EmployeeAssertionService,
   ],
   controllers: [AuthController, LoginDiscoveryController, RoleController, EmployeeController],
   exports: [
@@ -89,6 +94,8 @@ if (!process.env.JWT_SECRET && process.env.APP_ENV === 'production') {
     PasswordHasherService,
     AuthTokenService,
     WsTicketStore,
+    // SyncService verifies the assertion carried back in offline void events.
+    EmployeeAssertionService,
   ],
 })
 export class AuthModule {}

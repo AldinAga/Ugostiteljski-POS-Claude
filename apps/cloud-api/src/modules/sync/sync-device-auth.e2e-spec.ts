@@ -26,6 +26,9 @@ import { SyncDeviceAuthGuard } from './sync-device-auth.guard';
 import { OrderService } from '../orders/order.service';
 import { PaymentService } from '../payments/payment.service';
 import { OrderAdoptionService } from './order-adoption.service';
+import { EmployeeAssertionService } from '../auth/employee-assertion.service';
+import { APP_FILTER } from '@nestjs/core';
+import { ErrorFilter } from '../../common/filters/error.filter';
 
 type Row = Record<string, any>;
 type HTTPRes = { status: number; body: any };
@@ -332,6 +335,17 @@ describe('POST /sync/events — device-credential authentication (real app + in-
         { provide: OrderService, useValue: orderService },
         { provide: PaymentService, useValue: paymentService },
         { provide: OrderAdoptionService, useValue: orderAdoption },
+        // The production error envelope (AppModule registers it the same way), so the wire shape
+        // of a refusal is what the gateway's outbox actually classifies.
+        { provide: APP_FILTER, useClass: ErrorFilter },
+        // Void authorization is covered in sync.service.spec.ts and the Postgres tier; refuse here.
+        {
+          provide: EmployeeAssertionService,
+          useValue: {
+            verify: jest.fn().mockReturnValue({ ok: false, reason: 'TEST' }),
+            findActiveEmployee: jest.fn().mockResolvedValue(null),
+          },
+        },
       ],
     })
       .overrideProvider(DRIZZLE_DB)
@@ -804,5 +818,54 @@ describe('POST /sync/events — device-credential authentication (real app + in-
 
       expect(res.status).toBe(200);
     });
+  });
+
+  /**
+   * Review N5: an authorization refusal of a void must reach the gateway as a 422 in cloud-api's
+   * own error envelope -- that exact shape (statusCode equal to the HTTP status, plus message) is
+   * what master's outbox (isCloudErrorEnvelope) counts toward dead-lettering. A 2xx would be
+   * marked delivered and a bare 422 from a proxy would be retried forever.
+   */
+  it('refuses an unauthorised void with a 422 cloud error envelope on the wire, and audits it', async () => {
+    const VOID_EVENT_ID = '3c3c3c3c-3c3c-4c3c-8c3c-3c3c3c3c3c3c';
+    const res = await httpCall(
+      app,
+      'POST',
+      SYNC,
+      {
+        eventId: VOID_EVENT_ID,
+        gatewayId: 'gw-a',
+        aggregateType: 'order',
+        aggregateId: '0f0f0f0f-0f0f-4f0f-8f0f-0f0f0f0f0f0f',
+        eventType: 'order.payment_voided.offline',
+        occurredAt: new Date().toISOString(),
+        payload: {
+          clientOrderId: '0f0f0f0f-0f0f-4f0f-8f0f-0f0f0f0f0f0f',
+          clientPaymentId: '1e1e1e1e-1e1e-4e1e-8e1e-1e1e1e1e1e1e',
+          employeeId: '2d2d2d2d-2d2d-4d2d-8d2d-2d2d2d2d2d2d',
+          employeeAssertion: 'not-a-valid-assertion',
+        },
+      },
+      { 'x-device-id': deviceA.id, 'x-device-credential': deviceA.credential }
+    );
+
+    expect(res.status).toBe(422);
+    expect(res.body).toMatchObject({
+      statusCode: 422,
+      message: expect.stringContaining('employee_assertion_invalid'),
+    });
+    // Same predicate the gateway outbox uses to tell a cloud verdict from a proxy's 4xx.
+    expect(res.body.statusCode).toBe(res.status);
+    expect(JSON.stringify(res.body)).not.toContain('not-a-valid-assertion');
+    const audits = store
+      ._table(schema.auditLogs)
+      .filter((a: Row) => a.resourceId === VOID_EVENT_ID);
+    expect(audits).toHaveLength(1);
+    expect(audits[0]).toMatchObject({
+      actorId: deviceA.id,
+      action: 'sync.event_rejected',
+      metadata: expect.objectContaining({ reason: 'employee_assertion_invalid' }),
+    });
+    expect(JSON.stringify(audits[0].metadata)).not.toContain('not-a-valid-assertion');
   });
 });

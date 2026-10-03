@@ -11,6 +11,8 @@ import {
   generateDeviceCredential,
   sha256Hex,
 } from '../../core/device-auth.js';
+import { EmployeeAssertionVerifier } from '../../core/employee-assertion.js';
+import { makeAssertion, makeKeyPair } from '../../test-support/employee-assertion.js';
 
 /**
  * Removing an item on the POS (final review C1). The item used to be voided on the cloud only,
@@ -29,6 +31,10 @@ function makeDb(): Database.Database {
   runMigrations(db);
   return db;
 }
+
+/** Permission flags for service-level tests that are not about permissions. */
+const ASSERTED = { employeeAssertion: 'signed-assertion-placeholder' };
+const MAY_VOID_ANY = { mayVoidPending: true, mayVoidSent: true, ...ASSERTED };
 
 const TENANT_A = 'tenant-itemvoid-a';
 const TENANT_B = 'tenant-itemvoid-b';
@@ -79,7 +85,7 @@ describe('LocalOrderService.voidItem', () => {
   it('excludes a voided item from the total, the remainder and the payment guard', () => {
     expect(service.getPaymentSummary(orderId)!.totalMinor).toBe(10000);
 
-    service.voidItem(orderId, 'item-drop', { employeeId: 'emp-1' });
+    service.voidItem(orderId, 'item-drop', { employeeId: 'emp-1', ...MAY_VOID_ANY });
 
     const summary = service.getPaymentSummary(orderId)!;
     expect(summary.totalMinor).toBe(4000);
@@ -91,8 +97,12 @@ describe('LocalOrderService.voidItem', () => {
   });
 
   it('writes one order.item_voided.offline outbox event, and a repeat void writes none', () => {
-    service.voidItem(orderId, 'item-drop', { employeeId: 'emp-1', reason: 'Gost se predomislio' });
-    service.voidItem(orderId, 'item-drop', { employeeId: 'emp-1' });
+    service.voidItem(orderId, 'item-drop', {
+      employeeId: 'emp-1',
+      reason: 'Gost se predomislio',
+      ...MAY_VOID_ANY,
+    });
+    service.voidItem(orderId, 'item-drop', { employeeId: 'emp-1', ...MAY_VOID_ANY });
 
     const events = outboxEvents(db, orderId, 'order.item_voided.offline');
     expect(events).toEqual([
@@ -103,6 +113,8 @@ describe('LocalOrderService.voidItem', () => {
         locationId: LOCATION_A,
         employeeId: 'emp-1',
         reason: 'Gost se predomislio',
+        wasSent: false,
+        employeeAssertion: ASSERTED.employeeAssertion,
       },
     ]);
     const item = service.getItemById('item-drop')!;
@@ -111,7 +123,7 @@ describe('LocalOrderService.voidItem', () => {
 
   it('refuses to void an item of a closed order', () => {
     service.recordPayment(orderId, { amountMinor: 10000 });
-    expect(() => service.voidItem(orderId, 'item-drop', {})).toThrow(
+    expect(() => service.voidItem(orderId, 'item-drop', MAY_VOID_ANY)).toThrow(
       expect.objectContaining({ code: 'ORDER_CLOSED' })
     );
     expect(service.getItemById('item-drop')!.status).not.toBe('voided');
@@ -120,7 +132,7 @@ describe('LocalOrderService.voidItem', () => {
 
   it('refuses a void that would leave more paid than the bill is worth', () => {
     service.recordPayment(orderId, { amountMinor: 7000 });
-    expect(() => service.voidItem(orderId, 'item-drop', {})).toThrow(
+    expect(() => service.voidItem(orderId, 'item-drop', MAY_VOID_ANY)).toThrow(
       expect.objectContaining({ code: 'ITEM_VOID_BELOW_PAID' })
     );
     expect(service.getPaymentSummary(orderId)!.totalMinor).toBe(10000);
@@ -128,7 +140,7 @@ describe('LocalOrderService.voidItem', () => {
 
   it('closes the order when the void drops the total to what was already paid', () => {
     service.recordPayment(orderId, { amountMinor: 4000 });
-    const result = service.voidItem(orderId, 'item-drop', {})!;
+    const result = service.voidItem(orderId, 'item-drop', MAY_VOID_ANY)!;
     expect(result.summary.closed).toBe(true);
     expect(service.getById(orderId)!.closed_at).not.toBeNull();
   });
@@ -141,14 +153,43 @@ describe('LocalOrderService.voidItem', () => {
       quantity: 1,
       unitPriceMinor: 1,
     });
-    expect(() => service.voidItem(orderId, 'item-foreign', {})).toThrow(
+    expect(() => service.voidItem(orderId, 'item-foreign', MAY_VOID_ANY)).toThrow(
       expect.objectContaining({ code: 'ITEM_NOT_FOUND' })
     );
     expect(service.getItemById('item-foreign')!.status).toBe('pending');
   });
 
+  it('decides the permission on the status inside the write: sent needs mayVoidSent', () => {
+    service.sendToKitchen(orderId);
+    const pendingOnly = { mayVoidPending: true, mayVoidSent: false, ...ASSERTED };
+
+    expect(() => service.voidItem(orderId, 'item-drop', pendingOnly)).toThrow(
+      expect.objectContaining({ permission: 'orders.cancel_sent_item' })
+    );
+    expect(service.getItemById('item-drop')!.status).toBe('sent');
+    expect(outboxEvents(db, orderId, 'order.item_voided.offline')).toHaveLength(0);
+
+    service.voidItem(orderId, 'item-drop', {
+      mayVoidPending: false,
+      mayVoidSent: true,
+      ...ASSERTED,
+    });
+    expect(outboxEvents(db, orderId, 'order.item_voided.offline')[0].wasSent).toBe(true);
+  });
+
+  it('a pending item needs mayVoidPending', () => {
+    expect(() =>
+      service.voidItem(orderId, 'item-drop', {
+        mayVoidPending: false,
+        mayVoidSent: true,
+        ...ASSERTED,
+      })
+    ).toThrow(expect.objectContaining({ permission: 'orders.add_item' }));
+    expect(service.getItemById('item-drop')!.status).toBe('pending');
+  });
+
   it('does not send a voided pending item to the kitchen', () => {
-    service.voidItem(orderId, 'item-drop', {});
+    service.voidItem(orderId, 'item-drop', MAY_VOID_ANY);
     service.sendToKitchen(orderId);
     const [sent] = outboxEvents(db, orderId, 'order.sent_to_kitchen.offline');
     expect(sent.itemIds).toEqual(['item-keep']);
@@ -160,13 +201,33 @@ describe('POST /orders/:localOrderId/items/:itemId/void', () => {
   let app: FastifyInstance;
   let deviceA: Record<string, string>;
   let orderId: string;
+  const keys = makeKeyPair();
+  /** Device headers plus an assertion for a manager of `tenantId` who may remove items. */
+  const asManager = (device: Record<string, string>, tenantId = TENANT_A) => ({
+    ...device,
+    'x-employee-assertion': makeAssertion(keys, {
+      tenant_id: tenantId,
+      employee_id: 'emp-1',
+      permissions: ['orders.add_item', 'orders.cancel_sent_item'],
+    }),
+  });
 
   beforeEach(async () => {
     db = makeDb();
     const logger = makeLogger();
     app = Fastify();
     registerDeviceAuth(app, new DeviceAuthService(db, logger), logger);
-    registerOrderRoutes(app, new LocalOrderService(db, logger), logger);
+    registerOrderRoutes(
+      app,
+      new LocalOrderService(db, logger),
+      logger,
+      new EmployeeAssertionVerifier({
+        publicKey: keys.publicKey,
+        now: () => new Date(),
+        logger,
+        observeIssuedAt: () => {},
+      })
+    );
     deviceA = pairDevice(db, 'dev-itemvoid-a', TENANT_A);
 
     orderId = randomUUID();
@@ -198,7 +259,7 @@ describe('POST /orders/:localOrderId/items/:itemId/void', () => {
     const res = await app.inject({
       method: 'POST',
       url: `/orders/${orderId}/items/item-drop/void`,
-      headers: deviceA,
+      headers: asManager(deviceA),
       payload: { employeeId: 'emp-1', reason: 'Uklonjeno pre slanja u kuhinju' },
     });
 
@@ -220,7 +281,8 @@ describe('POST /orders/:localOrderId/items/:itemId/void', () => {
     const res = await app.inject({
       method: 'POST',
       url: `/orders/${orderId}/items/item-drop/void`,
-      headers: deviceB,
+      // A legitimately authorised employee of tenant B: what stops them is order ownership.
+      headers: asManager(deviceB, TENANT_B),
       payload: {},
     });
     expect(res.statusCode).toBe(404);
@@ -240,7 +302,7 @@ describe('POST /orders/:localOrderId/items/:itemId/void', () => {
     const res = await app.inject({
       method: 'POST',
       url: `/orders/${orderId}/items/item-drop/void`,
-      headers: deviceA,
+      headers: asManager(deviceA),
       payload: {},
     });
     expect(res.statusCode).toBe(409);
@@ -251,7 +313,7 @@ describe('POST /orders/:localOrderId/items/:itemId/void', () => {
     const res = await app.inject({
       method: 'POST',
       url: `/orders/${orderId}/items/nope/void`,
-      headers: deviceA,
+      headers: asManager(deviceA),
       payload: {},
     });
     expect(res.statusCode).toBe(404);
