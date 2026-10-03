@@ -1,6 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import type { Logger } from '../../core/logger.js';
+import type { CloudOrderSnapshot } from './cloud-order-client.js';
+import { CLEAR_EMPLOYEE_ASSERTION_SQL } from '../outbox-bearer.js';
+
+/** Operator-facing reason on events of a bill the cloud closed (outbox dead-letter list). */
+export const STALE_DEAD_LETTER_REASON = 'račun zatvoren u oblaku';
 
 export interface LocalOrderRow {
   id: string;
@@ -19,6 +24,47 @@ export interface LocalOrderRow {
   updated_at: string;
   /** Set once captured payments reach the item total (v13). Closed orders take no more items or payments. */
   closed_at: string | null;
+  /** v15: set when the order was opened in the cloud (QR guest) and mirrored here. */
+  adopted_at: string | null;
+  /** v15: the cloud reported this order closed/cancelled; the local copy is never offered again. */
+  stale_at: string | null;
+}
+
+/** Cloud order statuses an adoptable (still collectable) bill can be in. */
+const ADOPTABLE_STATUSES = new Set(['draft', 'open', 'sent', 'in_progress', 'ready', 'served']);
+/** Cloud statuses after which a bill takes no more money (cloud-api orderIsOpen). */
+const FINISHED_STATUSES = new Set(['closed', 'voided', 'cancelled']);
+/** cloud-api payment_method_type: every tender a mirrored payment may carry. */
+const KNOWN_PAYMENT_METHODS = new Set([
+  'cash',
+  'card',
+  'voucher',
+  'bank_transfer',
+  'online',
+  'other',
+]);
+
+/**
+ * Why an adoption was refused. `status` is the HTTP answer: 404 when the order (or an id in it)
+ * is not this device's to see -- indistinguishable from not existing -- and 409 for a state
+ * conflict or a snapshot that does not add up.
+ */
+export class AdoptRefusedError extends Error {
+  readonly status: 404 | 409;
+  readonly code: 'ADOPT_REFUSED' | 'ORDER_CLOSED_LOCALLY' | 'NOT_FOUND';
+  constructor(status: 404 | 409, code: AdoptRefusedError['code'], message: string) {
+    super(message);
+    this.name = 'AdoptRefusedError';
+    this.status = status;
+    this.code = code;
+  }
+}
+
+export interface LocalOrderServiceOptions {
+  /** IANA zone of the location: the business day turns at its midnight, not UTC's. */
+  timeZone?: string;
+  /** Clock, injectable for tests. */
+  now?: () => Date;
 }
 
 export interface CreateLocalOrderInput {
@@ -100,6 +146,8 @@ export interface LocalPaymentRow {
   status: 'captured' | 'voided';
   voided_at: string | null;
   void_reason: string | null;
+  /** v15: 1 = captured in the cloud before adoption; never synced, never voidable here. */
+  adopted: number;
 }
 
 export interface LocalPaymentSummary {
@@ -112,6 +160,7 @@ export interface LocalPaymentSummary {
 }
 
 export type PaymentGuardCode =
+  | 'PAYMENT_ADOPTED'
   | 'OVERPAYMENT'
   | 'ORDER_CLOSED'
   | 'PAYMENT_NOT_FOUND'
@@ -139,11 +188,36 @@ export class PaymentGuardError extends Error {
 export interface VoidLocalPaymentInput {
   employeeId?: string;
   reason?: string;
+  /**
+   * The cloud-signed employee assertion the route verified. Written into the outbox event so
+   * cloud-api verifies the same signed statement (employee, permissions, validity window) instead
+   * of trusting the device's say-so. Required: a void without one would be refused on sync.
+   */
+  employeeAssertion: string;
 }
 
 export interface VoidLocalItemInput {
   employeeId?: string;
   reason?: string;
+  /** See VoidLocalPaymentInput.employeeAssertion. */
+  employeeAssertion: string;
+  /**
+   * What the acting employee may void, decided against the item's status INSIDE the write
+   * transaction (a pending line can be sent between a route-level read and the write). Required:
+   * a caller that forgot them must not get an unconditional void.
+   *  - pending (not yet sent): orders.add_item -- whoever may add a line may take it back;
+   *  - sent to the kitchen:    orders.cancel_sent_item.
+   */
+  mayVoidPending: boolean;
+  mayVoidSent: boolean;
+}
+
+/** The employee lacks the key the item's state requires; `permission` names that key. */
+export class ItemVoidPermissionError extends Error {
+  constructor(readonly permission: 'orders.add_item' | 'orders.cancel_sent_item') {
+    super(`Item void requires ${permission}`);
+    this.name = 'ItemVoidPermissionError';
+  }
 }
 
 export interface RecordLocalPaymentInput {
@@ -202,13 +276,41 @@ export interface LocalOrderWithPayment {
  *
  * Cash shifts and catalog cache remain cloud-direct (still deferred, see the doc).
  */
+/**
+ * The till only distinguishes pending / sent / voided. Anything the kitchen already has
+ * (in_progress, ready, served) is "sent" for the till's purposes.
+ */
+function localItemStatus(cloudStatus: string): 'pending' | 'sent' | 'voided' {
+  if (cloudStatus === 'voided' || cloudStatus === 'cancelled') return 'voided';
+  return cloudStatus === 'pending' ? 'pending' : 'sent';
+}
+
 export class LocalOrderService {
   private readonly db: Database.Database;
   private readonly logger: Logger;
+  private readonly timeZone: string;
+  private readonly now: () => Date;
 
-  constructor(db: Database.Database, logger: Logger) {
+  constructor(db: Database.Database, logger: Logger, options: LocalOrderServiceOptions = {}) {
     this.db = db;
     this.logger = logger;
+    this.timeZone = options.timeZone ?? 'Europe/Belgrade';
+    this.now = options.now ?? (() => new Date());
+  }
+
+  /**
+   * Today's business date (YYYY-MM-DD) in the location's time zone -- the same clock cloud-api
+   * uses for orders.business_date. One clock for both stamping and the stale rule (review M1):
+   * a UTC date turned the day at 01:00/02:00 local time.
+   */
+  businessDateToday(): string {
+    // en-CA formats as YYYY-MM-DD.
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: this.timeZone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(this.now());
   }
 
   createOrder(input: CreateLocalOrderInput): LocalOrderRow {
@@ -223,7 +325,7 @@ export class LocalOrderService {
       return existing;
     }
 
-    const businessDate = input.businessDate ?? new Date().toISOString().slice(0, 10);
+    const businessDate = input.businessDate ?? this.businessDateToday();
     const type = input.type ?? 'dine_in';
     const guestCount = input.guestCount ?? 1;
     const currency = input.currency ?? 'RSD';
@@ -301,11 +403,288 @@ export class LocalOrderService {
   }
 
   /**
+   * The table's open bills on this gateway, OLDEST first: every one the till might have to
+   * charge, so none is ever hidden behind another (review R2 -- a QR bill adopted later used to
+   * shadow the waiter's own bill until it was paid). This is what lets the till reopen an
+   * occupied table with the WAN down -- the bills live here, not only in the cloud. Scoped to the
+   * authenticated device's tenant (and location, when the device is bound to one); another
+   * tenant's table id never matches.
+   *
+   * Ignored:
+   *  - a closed bill (paid here; its last payment may simply not have synced yet -- review I1);
+   *  - a stale one (the cloud reported it finished, markStale);
+   *  - an abandoned one: no live (non-voided) item AND opened before today's business day (in
+   *    the location's time zone) or more than 12 hours ago. Nothing ever closes such an order,
+   *    so it would otherwise sit on the table forever, including next to a QR order.
+   */
+  findOpenOrdersForTable(
+    tableId: string,
+    scope: { tenantId: string; locationId?: string }
+  ): LocalOrderWithItems[] {
+    const cutoff = new Date(this.now().getTime() - 12 * 60 * 60 * 1000)
+      .toISOString()
+      .replace('T', ' ')
+      .slice(0, 19);
+    const params: unknown[] = [scope.tenantId, tableId, this.businessDateToday(), cutoff];
+    let sql = `SELECT * FROM local_orders o
+               WHERE o.tenant_id = ? AND o.table_id = ?
+                 AND o.closed_at IS NULL AND o.stale_at IS NULL
+                 AND (
+                   EXISTS (SELECT 1 FROM local_order_items i
+                           WHERE i.local_order_id = o.id AND i.status <> 'voided')
+                   OR (o.business_date >= ? AND o.created_at >= ?)
+                 )`;
+    if (scope.locationId) {
+      sql += ' AND o.location_id = ?';
+      params.push(scope.locationId);
+    }
+    sql += ' ORDER BY o.created_at ASC, o.rowid ASC';
+    const orders = this.db.prepare(sql).all(...params) as LocalOrderRow[];
+    return orders.map((order) => ({ order, items: this.getItems(order.id) }));
+  }
+
+  /**
+   * The cloud reported this bill finished (closed / voided / cancelled) while the local copy is
+   * still open -- e.g. cancelled by a manager in the back office. It is never offered for the
+   * table again (ruling R-C); the row and its outbox history stay for audit.
+   *
+   * Its still-undelivered events (items, payments taken here) could only ever be refused by the
+   * cloud now, so they are dead-lettered at once with a reason an operator reads in the outbox
+   * dead-letter list (review N8): money in them has to be reconciled by a person, not retried.
+   * One transaction, so a stale bill never keeps live events.
+   */
+  markStale(orderId: string): void {
+    const nowIso = this.now().toISOString();
+    const deadLettered = this.db.transaction(() => {
+      this.db
+        .prepare(
+          `UPDATE local_orders SET stale_at = datetime('now') WHERE id = ? AND stale_at IS NULL`
+        )
+        .run(orderId);
+      return this.db
+        .prepare(
+          `UPDATE outbox SET last_error = ?, dead_lettered_at = ?, ${CLEAR_EMPLOYEE_ASSERTION_SQL}
+           WHERE aggregate_type = 'order' AND aggregate_id = ?
+             AND processed_at IS NULL AND dead_lettered_at IS NULL`
+        )
+        .run(STALE_DEAD_LETTER_REASON, nowIso, orderId).changes;
+    })();
+    this.logger.warn(
+      { orderId, deadLettered },
+      'Local order is finished in the cloud; marked stale, undelivered events dead-lettered'
+    );
+  }
+
+  /** Whether the cloud has this order: adopted from it, or its create event was delivered. */
+  isKnownToCloud(orderId: string): boolean {
+    const order = this.getById(orderId);
+    if (!order) return false;
+    if (order.adopted_at) return true;
+    return !!this.db
+      .prepare(
+        `SELECT 1 FROM outbox WHERE aggregate_type = 'order' AND aggregate_id = ?
+           AND event_type = 'order.created.offline' AND processed_at IS NOT NULL LIMIT 1`
+      )
+      .get(orderId);
+  }
+
+  /** Whether the cloud state of an order means "no longer collectable". */
+  static isFinishedInCloud(status: string): boolean {
+    return FINISHED_STATUSES.has(status);
+  }
+
+  /**
+   * The bill this gateway already holds under `orderId`, if any -- checked BEFORE asking the
+   * cloud, so a retried adopt (or a second till) never overwrites local work with a snapshot.
+   * Another tenant's or another location's order is indistinguishable from none (404, review
+   * M2); a bill already paid here is not handed back as if open (ORDER_CLOSED_LOCALLY, review I1).
+   */
+  findExistingForAdopt(
+    orderId: string,
+    scope: { tenantId: string; locationId: string }
+  ): LocalOrderWithItems | null {
+    const existing = this.getById(orderId);
+    if (!existing) return null;
+    if (existing.tenant_id !== scope.tenantId || existing.location_id !== scope.locationId) {
+      throw new AdoptRefusedError(404, 'NOT_FOUND', 'Porudžbina nije pronađena');
+    }
+    if (existing.closed_at) {
+      throw new AdoptRefusedError(409, 'ORDER_CLOSED_LOCALLY', 'Račun je već naplaćen na kasi');
+    }
+    return { order: existing, items: this.getItems(orderId) };
+  }
+
+  /**
+   * Mirrors a bill that was opened in the cloud (a QR guest order), from the snapshot THIS
+   * gateway fetched over its own device channel (ruling R-A; nothing here comes from the till).
+   * Add, send, void and pay then follow the normal local-first path, and with the WAN down the
+   * table still reopens from here.
+   *
+   * The snapshot is checked before anything is written (review C1): it must be this location's
+   * order at this table, still collectable, its lines must each be quantity × (price + modifiers)
+   * and add up to the order total (an order-level discount or tip cannot be mirrored line by line,
+   * so such a bill is refused rather than charged wrong), held payments must be known tenders and
+   * not exceed the total.
+   *
+   * Writes NO outbox event: the order, its items and its payments exist in the cloud already;
+   * replaying them would double them on sync. Only what the till does afterwards is synced.
+   */
+  adoptFromCloud(
+    snapshot: CloudOrderSnapshot,
+    scope: { tenantId: string; locationId: string; tableId?: string }
+  ): LocalOrderWithItems {
+    this.validateSnapshot(snapshot, scope);
+    const businessDate = snapshot.businessDate ?? this.businessDateToday();
+
+    this.db.transaction(() => {
+      // Id collisions, tenant-scoped (review M3): an id under another tenant must not be
+      // confirmed to exist, so it reads as "not found" exactly like a foreign order.
+      const itemOwner = this.db.prepare(
+        `SELECT o.tenant_id FROM local_order_items i
+           JOIN local_orders o ON o.id = i.local_order_id WHERE i.id = ?`
+      );
+      const paymentOwner = this.db.prepare('SELECT tenant_id FROM local_payments WHERE id = ?');
+      const owners = [
+        ...snapshot.items.map((i) => itemOwner.get(i.id) as { tenant_id: string } | undefined),
+        ...snapshot.payments.map(
+          (p) => paymentOwner.get(p.id) as { tenant_id: string } | undefined
+        ),
+      ].filter((o): o is { tenant_id: string } => !!o);
+      if (owners.some((o) => o.tenant_id !== scope.tenantId)) {
+        throw new AdoptRefusedError(404, 'NOT_FOUND', 'Porudžbina nije pronađena');
+      }
+      if (owners.length > 0) {
+        throw new AdoptRefusedError(
+          409,
+          'ADOPT_REFUSED',
+          'Stavka ili uplata ove porudžbine već pripada drugom računu'
+        );
+      }
+
+      this.db
+        .prepare(
+          `INSERT INTO local_orders (
+             id, tenant_id, location_id, table_id, area_id, type, currency, business_date,
+             local_sequence, adopted_at
+           ) VALUES (?, ?, ?, ?, ?, 'dine_in', ?, ?, ?, datetime('now'))`
+        )
+        .run(
+          snapshot.id,
+          scope.tenantId,
+          scope.locationId,
+          snapshot.tableId,
+          snapshot.areaId,
+          snapshot.currency,
+          businessDate,
+          this.nextLocalSequence(scope.locationId, businessDate)
+        );
+
+      // Payments the guest already made in the cloud are mirrored as real rows (adopted = 1), so
+      // the closing fiscal receipt lists every tender and they sum to the total, and the
+      // overpayment guard sees the true remainder. No outbox row: the cloud already has them.
+      const insertPayment = this.db.prepare(
+        `INSERT INTO local_payments (
+           id, local_order_id, tenant_id, location_id, method_type, amount_minor, tip_minor,
+           currency, reference, status, adopted
+         ) VALUES (?, ?, ?, ?, ?, ?, 0, ?, NULL, 'captured', 1)`
+      );
+      for (const payment of snapshot.payments) {
+        insertPayment.run(
+          payment.id,
+          snapshot.id,
+          scope.tenantId,
+          scope.locationId,
+          payment.methodType,
+          payment.amountMinor,
+          snapshot.currency
+        );
+      }
+
+      const insertItem = this.db.prepare(
+        `INSERT INTO local_order_items (
+           id, local_order_id, product_id, product_name, quantity, unit_price_minor,
+           line_total_minor, status, modifiers_json, note
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      );
+      for (const item of snapshot.items) {
+        const modifiers = item.modifiers.map((m) => ({
+          modifierId: m.modifierId ?? '',
+          name: m.name,
+          priceDeltaMinor: m.priceDeltaMinor,
+          quantity: m.quantity,
+        }));
+        insertItem.run(
+          item.id,
+          snapshot.id,
+          item.productId,
+          item.productName,
+          item.quantity,
+          item.unitPriceMinor,
+          item.lineTotalMinor,
+          localItemStatus(item.status),
+          JSON.stringify(modifiers),
+          item.note
+        );
+      }
+    })();
+
+    this.logger.info(
+      { orderId: snapshot.id, itemCount: snapshot.items.length },
+      'Cloud order adopted locally (no outbox events: it already exists in the cloud)'
+    );
+    return { order: this.getById(snapshot.id)!, items: this.getItems(snapshot.id) };
+  }
+
+  /** Public so the route can validate BEFORE claiming in the cloud (review N1). */
+  validateSnapshot(s: CloudOrderSnapshot, scope: { locationId: string; tableId?: string }): void {
+    const refuse = (message: string): never => {
+      throw new AdoptRefusedError(409, 'ADOPT_REFUSED', message);
+    };
+    const isInt = (n: unknown, min: number) => Number.isInteger(n) && (n as number) >= min;
+
+    if (s.locationId !== scope.locationId) refuse('Porudžbina pripada drugoj lokaciji');
+    if (scope.tableId && s.tableId !== scope.tableId) refuse('Porudžbina pripada drugom stolu');
+    if (!ADOPTABLE_STATUSES.has(s.status)) refuse('Porudžbina više nije otvorena');
+
+    let liveTotal = 0;
+    for (const item of s.items) {
+      // One message per guard, so each is provable on its own (review N4).
+      if (!isInt(item.quantity, 1)) refuse('Neispravna količina stavke');
+      if (!isInt(item.unitPriceMinor, 0)) refuse('Neispravna cena stavke');
+      let unit = item.unitPriceMinor;
+      for (const m of item.modifiers) {
+        if (!Number.isInteger(m.priceDeltaMinor) || !isInt(m.quantity, 1)) {
+          refuse('Neispravan modifikator stavke');
+        }
+        unit += m.priceDeltaMinor * m.quantity;
+      }
+      if (unit < 0) refuse('Cena stavke sa modifikatorima je negativna');
+      if (item.lineTotalMinor !== item.quantity * unit) {
+        refuse('Iznos stavke ne odgovara ceni — naplatite račun na serveru');
+      }
+      if (localItemStatus(item.status) !== 'voided') liveTotal += item.lineTotalMinor;
+    }
+    if (liveTotal !== s.totalMinor) {
+      refuse('Ukupan iznos se ne poklapa sa stavkama (popust ili napojnica na računu)');
+    }
+
+    let held = 0;
+    for (const p of s.payments) {
+      if (!KNOWN_PAYMENT_METHODS.has(p.methodType)) refuse('Nepoznat način plaćanja');
+      if (!isInt(p.amountMinor, 1)) refuse('Neispravan iznos uplate');
+      held += p.amountMinor;
+    }
+    if (held > s.totalMinor) refuse('Uplaćeno je više od iznosa računa');
+  }
+
+  /**
    * True once this order's `order.created.offline` outbox event has been delivered to
    * cloud-api (i.e. a real `orders` row now exists there too). Derived from the outbox table
    * rather than a stored column — see schema.sql's comment on local_orders for why.
    */
   isSynced(id: string): boolean {
+    // An adopted order came FROM the cloud: it exists there by definition, with no create event.
+    if (this.getById(id)?.adopted_at) return true;
     const row = this.db
       .prepare(
         `SELECT processed_at FROM outbox
@@ -444,14 +823,6 @@ export class LocalOrderService {
     }
 
     const reason = input.reason?.trim() ? input.reason.trim() : null;
-    const outboxPayload = {
-      clientOrderId: orderId,
-      clientItemId: itemId,
-      tenantId: order.tenant_id,
-      locationId: order.location_id,
-      employeeId: input.employeeId ?? null,
-      reason,
-    };
 
     this.db.transaction(() => {
       const summary = this.getPaymentSummary(orderId)!;
@@ -460,6 +831,28 @@ export class LocalOrderService {
       if (summary.closed) {
         throw new PaymentGuardError('ORDER_CLOSED', 'Račun je plaćen');
       }
+      // Permission by the status read in THIS transaction (better-sqlite3 transactions are
+      // serialised, so it cannot change before the UPDATE below).
+      // Anything but an explicitly pending line counts as sent (fail closed if a status is added).
+      const wasSent = current.status !== 'pending';
+      if (wasSent && !input.mayVoidSent) {
+        throw new ItemVoidPermissionError('orders.cancel_sent_item');
+      }
+      if (!wasSent && !input.mayVoidPending) {
+        throw new ItemVoidPermissionError('orders.add_item');
+      }
+      // wasSent travels with the event so the cloud re-checks the key that applied HERE, at void
+      // time, rather than guessing from whatever its own copy of the item says when it syncs.
+      const outboxPayload = {
+        clientOrderId: orderId,
+        clientItemId: itemId,
+        tenantId: order.tenant_id,
+        locationId: order.location_id,
+        employeeId: input.employeeId ?? null,
+        reason,
+        wasSent,
+        employeeAssertion: input.employeeAssertion,
+      };
       const newTotal = summary.totalMinor - current.line_total_minor;
       if (summary.paidMinor > newTotal) {
         throw new PaymentGuardError(
@@ -731,6 +1124,7 @@ export class LocalOrderService {
       locationId: order.location_id,
       employeeId: input.employeeId ?? null,
       reason,
+      employeeAssertion: input.employeeAssertion,
     };
 
     this.db.transaction(() => {
@@ -739,11 +1133,20 @@ export class LocalOrderService {
       const changed = this.db
         .prepare(
           `UPDATE local_payments SET status = 'voided', voided_at = datetime('now'), void_reason = ?
-           WHERE id = ? AND local_order_id = ? AND status = 'captured'
+           WHERE id = ? AND local_order_id = ? AND status = 'captured' AND adopted = 0
              AND EXISTS (SELECT 1 FROM local_orders WHERE id = ? AND closed_at IS NULL)`
         )
         .run(reason, paymentId, orderId, orderId).changes;
       if (changed === 0) {
+        // `adopted = 0` in the claim is THE guard: a payment taken in the cloud before the till
+        // adopted the bill (QR guest, online) is refunded there, and a local void would have no
+        // event to carry it anywhere. This only explains the refusal.
+        if (this.getPaymentById(paymentId)?.adopted) {
+          throw new PaymentGuardError(
+            'PAYMENT_ADOPTED',
+            'Uplata je izvršena preko QR menija — storno se radi na serveru'
+          );
+        }
         const current = this.getById(orderId)!;
         if (current.closed_at) {
           throw new PaymentGuardError('ORDER_CLOSED', 'Račun je plaćen');
@@ -788,6 +1191,7 @@ export class LocalOrderService {
          ORDER BY created_at ASC, rowid ASC`
       )
       .all(orderId) as LocalPaymentRow[];
+    // Includes adopted rows (v15): money the guest paid in the cloud before the till adopted it.
     const paidMinor = payments.reduce((sum, p) => sum + p.amount_minor, 0);
     return {
       totalMinor: total,

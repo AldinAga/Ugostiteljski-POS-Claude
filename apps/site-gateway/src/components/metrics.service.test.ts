@@ -119,31 +119,64 @@ describe('MetricsService', () => {
     });
   });
 
-  describe('getOutboxStatus: failed gauge', () => {
+  // `retrying` is what `failed` used to count (pending rows over a retry threshold). Since the
+  // worker never gives up on a transient failure, those rows are not failed — `failed` now
+  // means dead-lettered (see outbox-worker.test.ts for that half).
+  describe('getOutboxStatus: retrying count', () => {
     it('excludes rows that were retried many times but eventually DELIVERED', () => {
       // Failed 5 times, then succeeded on the 6th attempt: processed_at is set but
-      // retry_count stays 5 forever. It must NOT be reported as failed.
+      // retry_count stays 5 forever. It must NOT be reported as retrying.
       insertOutboxRow(db, {
         id: 'delivered-after-retries',
         retryCount: 5,
         processedAt: new Date().toISOString(),
       });
-      // Still stuck: pending AND over the threshold -- this one IS failed.
+      // Still stuck: pending AND over the threshold -- this one IS retrying.
       insertOutboxRow(db, { id: 'stuck', retryCount: 5, processedAt: null });
-      // Pending but still under the threshold -- not failed yet.
+      // Pending but still under the threshold -- not counted yet.
       insertOutboxRow(db, { id: 'young', retryCount: 1, processedAt: null });
 
       const status = getOutboxStatus(db);
 
-      expect(status.failed).toBe(1);
+      expect(status.retrying).toBe(1);
+      expect(status.failed).toBe(0);
       expect(status.pending).toBe(2);
     });
 
-    it('reports zero failed once every over-threshold row has been delivered', () => {
+    it('reports zero retrying once every over-threshold row has been delivered', () => {
       insertOutboxRow(db, { retryCount: 9, processedAt: new Date().toISOString() });
       insertOutboxRow(db, { retryCount: 7, processedAt: new Date().toISOString() });
 
-      expect(getOutboxStatus(db).failed).toBe(0);
+      expect(getOutboxStatus(db).retrying).toBe(0);
+    });
+  });
+
+  describe('outbox_stuck_count gauge', () => {
+    it('exports heads that have been retrying past the stuck threshold', async () => {
+      insertOutboxRow(db, { id: 'stuck-head', retryCount: 50 });
+      insertOutboxRow(db, { id: 'healthy', retryCount: 0 });
+
+      const text = await new MetricsService(db).getMetricsText();
+
+      expect(text).toMatch(/^outbox_stuck_count 1$/m);
+    });
+  });
+
+  describe('outbox_failed_count gauge', () => {
+    it('exports dead-lettered rows, and only undelivered ones', async () => {
+      insertOutboxRow(db, { id: 'dead' });
+      insertOutboxRow(db, {
+        id: 'dead-then-requeued-and-delivered',
+        processedAt: new Date().toISOString(),
+      });
+      insertOutboxRow(db, { id: 'retrying', retryCount: 12 });
+      db.prepare(
+        "UPDATE outbox SET dead_lettered_at = datetime('now') WHERE id IN ('dead', 'dead-then-requeued-and-delivered')"
+      ).run();
+
+      const text = await new MetricsService(db).getMetricsText();
+
+      expect(text).toMatch(/^outbox_failed_count 1$/m);
     });
   });
 

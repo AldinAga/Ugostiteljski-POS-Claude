@@ -33,6 +33,13 @@ function localId(): string {
   return crypto.randomUUID();
 }
 
+/** cloud-api error body: Nest's `{ message }` (a string, or a list from validation). */
+function serverMessage(err: unknown): string | undefined {
+  const message = (err as { response?: { data?: { message?: unknown } } } | null)?.response?.data
+    ?.message;
+  return typeof message === 'string' && message.trim() ? message : undefined;
+}
+
 export const useCartStore = create<CartState>((set, get) => ({
   items: [],
   isSubmitting: false,
@@ -127,10 +134,10 @@ export const useCartStore = create<CartState>((set, get) => ({
 
       set({ items: [], isSubmitting: false, lastOrderId: order.id });
     } catch (err) {
-      set({
-        isSubmitting: false,
-        error: err instanceof Error ? err.message : 'Slanje narudžbine nije uspelo.',
-      });
+      // The server's own (Serbian) sentence when it gave one -- e.g. „Porudžbinu sada vodi
+      // konobar — pozovite konobara“ once a till has taken the table over; the "Pozovi
+      // konobara" button keeps working. Axios's own English text is never shown to a guest.
+      set({ isSubmitting: false, error: serverMessage(err) ?? 'Slanje narudžbine nije uspelo.' });
     }
   },
 

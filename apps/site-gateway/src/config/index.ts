@@ -20,6 +20,9 @@ const ConfigSchema = Type.Object({
   SITE_ID: Type.Optional(Type.String()),
   TENANT_ID: Type.Optional(Type.String()),
   LOCATION_ID: Type.Optional(Type.String()),
+  // IANA zone of the location. The business day (orders.business_date, the stale-bill rule)
+  // turns at local midnight, the same clock cloud-api uses.
+  LOCATION_TIMEZONE: Type.Optional(Type.String({ default: 'Europe/Belgrade' })),
   CLOUD_API_URL: Type.Optional(Type.String({ default: 'http://localhost:3000' })),
   ENTITLEMENT_PUBLIC_KEY: Type.Optional(Type.String()),
   ENTITLEMENT_REFRESH_INTERVAL_MS: Type.Optional(Type.Number({ default: 300000 })),
@@ -33,7 +36,10 @@ const ConfigSchema = Type.Object({
   SYNC_ENDPOINT_URL: Type.Optional(Type.String()),
   SYNC_POLL_INTERVAL_MS: Type.Optional(Type.Number({ default: 1000 })),
   SYNC_BATCH_SIZE: Type.Optional(Type.Number({ default: 20 })),
-  SYNC_MAX_RETRY_COUNT: Type.Optional(Type.Number({ default: 8 })),
+  // There is deliberately no total attempt limit any more: transient failures (WAN, 5xx, 429,
+  // 401/404/409 — see OutboxWorker) retry forever with backoff capped at SYNC_RETRY_MAX_MS.
+  // Only cloud refusals of the event itself count, and this many dead-letter it.
+  SYNC_DEAD_LETTER_AFTER_REJECTIONS: Type.Optional(Type.Number({ default: 3, minimum: 1 })),
   SYNC_RETRY_BASE_MS: Type.Optional(Type.Number({ default: 2000 })),
   SYNC_RETRY_MAX_MS: Type.Optional(Type.Number({ default: 300000 })),
   SYNC_REQUEST_TIMEOUT_MS: Type.Optional(Type.Number({ default: 10000 })),
@@ -134,8 +140,25 @@ function ensureDataDir(dataDir: string): void {
   }
 }
 
+/**
+ * Fails boot on an unusable LOCATION_TIMEZONE (review N6). Without this an invalid IANA name
+ * would make every order create and every table lookup throw at runtime instead -- the gateway
+ * would start "healthy" and then refuse all table service.
+ */
+export function assertValidTimeZone(timeZone: string): void {
+  try {
+    new Intl.DateTimeFormat('en-CA', { timeZone }).format(new Date(0));
+  } catch {
+    throw new Error(
+      `LOCATION_TIMEZONE "${timeZone}" is not a valid IANA time zone (e.g. Europe/Belgrade). ` +
+        'Set it to the zone of this location in the gateway configuration.'
+    );
+  }
+}
+
 export function loadConfig(): Config {
   const env = envSchema({ schema: ConfigSchema, dotenv: true }) as EnvConfig;
+  assertValidTimeZone(env.LOCATION_TIMEZONE ?? 'Europe/Belgrade');
 
   const dataDir = env.DATA_DIR ?? getDefaultDataDir();
   ensureDataDir(dataDir);

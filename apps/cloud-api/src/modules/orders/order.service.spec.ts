@@ -1312,6 +1312,7 @@ describe('OrderService', () => {
       const result = await service.voidItem('order-1', 'item-1', {
         tenantId: 't1',
         reason: 'greska',
+        allowSent: true,
       });
       expect(tx.update).toHaveBeenCalledWith(schema.orderItems);
       expect(tx.insert).toHaveBeenCalledWith(schema.orderStatusHistory);
@@ -1339,7 +1340,7 @@ describe('OrderService', () => {
       db = makeDb(tx);
       service = new OrderService(db);
       await expect(
-        service.voidItem('order-1', 'missing', { tenantId: 't1' })
+        service.voidItem('order-1', 'missing', { tenantId: 't1', allowSent: true })
       ).rejects.toBeInstanceOf(NotFoundException);
     });
 
@@ -1349,7 +1350,7 @@ describe('OrderService', () => {
       db = makeDb(tx);
       service = new OrderService(db);
       await expect(
-        service.voidItem('order-1', 'item-1', { tenantId: 't1' })
+        service.voidItem('order-1', 'item-1', { tenantId: 't1', allowSent: true })
       ).rejects.toBeInstanceOf(BadRequestException);
     });
 
@@ -1440,7 +1441,11 @@ describe('OrderService', () => {
       const readySpy = jest.spyOn(kdsEvents, 'emitOrderReady');
       service = new OrderService(db, kdsEvents);
 
-      await service.voidItem('order-1', 'item-1', { tenantId: 't1', reason: 'pogrešna stavka' });
+      await service.voidItem('order-1', 'item-1', {
+        tenantId: 't1',
+        reason: 'pogrešna stavka',
+        allowSent: true,
+      });
 
       const itemSet = tx.lastSet.get(schema.productionTicketItems);
       expect(itemSet).toMatchObject({ status: 'cancelled', cancelReason: 'pogrešna stavka' });
@@ -1466,7 +1471,11 @@ describe('OrderService', () => {
       const readySpy = jest.spyOn(kdsEvents, 'emitOrderReady');
       service = new OrderService(db, kdsEvents);
 
-      await service.voidItem('order-1', 'item-1', { tenantId: 't1', reason: 'stavka nedostupna' });
+      await service.voidItem('order-1', 'item-1', {
+        tenantId: 't1',
+        reason: 'stavka nedostupna',
+        allowSent: true,
+      });
 
       const ticketSet = tx.lastSet.get(schema.productionTickets);
       expect(ticketSet).toMatchObject({ status: 'ready' });
@@ -1485,7 +1494,11 @@ describe('OrderService', () => {
       const boardSpy = jest.spyOn(kdsEvents, 'emitBoardChanged');
       service = new OrderService(db, kdsEvents);
 
-      await service.voidItem('order-1', 'item-1', { tenantId: 't1', reason: 'nikad poslato' });
+      await service.voidItem('order-1', 'item-1', {
+        tenantId: 't1',
+        reason: 'nikad poslato',
+        allowSent: true,
+      });
       expect(boardSpy).not.toHaveBeenCalled();
     });
   });

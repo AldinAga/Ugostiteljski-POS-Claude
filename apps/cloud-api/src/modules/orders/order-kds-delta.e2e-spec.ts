@@ -468,6 +468,10 @@ describe('Orders → KDS delta events — e2e (pravi app + in-memory baza)', () 
       const header = req.headers['x-tenant-id'];
       const resolved = Array.isArray(header) ? header[0] : header;
       req.tenantId = resolved || TENANT;
+      // The authenticated employee, likewise standing in for JwtAuthGuard: voiding an item
+      // already sent to the kitchen is decided for the principal (orders.cancel_sent_item), and
+      // with no principal it is refused.
+      req.employeeId = EMPLOYEE;
       next();
     });
     app.setGlobalPrefix('api/v1');

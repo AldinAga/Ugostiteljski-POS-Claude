@@ -305,37 +305,41 @@ export function AddPaymentPanel({
         />
       )}
 
-      {method === 'cash' ? (
-        <TouchButton
-          variant="success"
-          size="xl"
-          fullWidth
-          disabled={!canPayCash}
-          aria-busy={cashLoading || undefined}
-          onClick={() => void submit()}
-        >
-          {submitting ? (
-            'Obrada plaćanja…'
-          ) : cashLoading ? (
-            <span className="add-payment__pending">
-              <span className="spinner spinner--inline" aria-hidden="true" />
-              Provera smene…
-            </span>
-          ) : (
-            'Naplati gotovinom'
-          )}
-        </TouchButton>
-      ) : (
-        <TouchButton
-          variant="primary"
-          size="xl"
-          fullWidth
-          disabled={!canPayCard}
-          onClick={() => void submit()}
-        >
-          {submitting ? 'Obrada plaćanja…' : 'Plaćeno na terminalu'}
-        </TouchButton>
-      )}
+      {/* Pinned to the bottom of whatever scrolls (index.css: .add-payment__submit), so the
+          one action this screen exists for is never below the fold, whatever the viewport. */}
+      <div className="add-payment__submit">
+        {method === 'cash' ? (
+          <TouchButton
+            variant="success"
+            size="xl"
+            fullWidth
+            disabled={!canPayCash}
+            aria-busy={cashLoading || undefined}
+            onClick={() => void submit()}
+          >
+            {submitting ? (
+              'Obrada plaćanja…'
+            ) : cashLoading ? (
+              <span className="add-payment__pending">
+                <span className="spinner spinner--inline" aria-hidden="true" />
+                Provera smene…
+              </span>
+            ) : (
+              'Naplati gotovinom'
+            )}
+          </TouchButton>
+        ) : (
+          <TouchButton
+            variant="primary"
+            size="xl"
+            fullWidth
+            disabled={!canPayCard}
+            onClick={() => void submit()}
+          >
+            {submitting ? 'Obrada plaćanja…' : 'Plaćeno na terminalu'}
+          </TouchButton>
+        )}
+      </div>
     </section>
   );
 }

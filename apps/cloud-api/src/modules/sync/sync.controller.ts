@@ -1,7 +1,20 @@
-import { Body, Controller, HttpCode, HttpStatus, Post, Req, UseGuards } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  ForbiddenException,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Param,
+  ParseUUIDPipe,
+  Post,
+  Req,
+  UseGuards,
+} from '@nestjs/common';
 import { ApiHeader, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { SyncService } from './sync.service';
-import { SyncEventDto } from './sync.dto';
+import { OrderAdoptionService, type DeviceScope } from './order-adoption.service';
+import { AdoptOrderDto, SyncEventDto } from './sync.dto';
 import { SkipAuth } from '../../common/guards/jwt-auth.decorator';
 import { SkipTenancy } from '../../common/guards/tenancy.decorator';
 import {
@@ -49,7 +62,10 @@ import {
 @ApiTags('sync')
 @Controller('sync')
 export class SyncController {
-  constructor(private readonly syncService: SyncService) {}
+  constructor(
+    private readonly syncService: SyncService,
+    private readonly orderAdoption: OrderAdoptionService
+  ) {}
 
   @Post('events')
   @SkipAuth()
@@ -82,6 +98,63 @@ export class SyncController {
     // request.tenantId and request.deviceId are set by SyncDeviceAuthGuard from the
     // authenticated device row — never from the body (gatewayId) or the x-tenant-id
     // header. The device id is the actor on the audit rows this event writes.
-    return this.syncService.ingestEvent(request.tenantId, request.deviceId, dto);
+    return this.syncService.ingestEvent(
+      request.tenantId,
+      request.deviceId,
+      dto,
+      // Binds offline order creates to the device's own location (review R1).
+      request.locationId
+    );
   }
+
+  // A Site Gateway confirms a bill it holds is still open here (resume, review R-C).
+  @Get('orders/:orderId/snapshot')
+  @SkipAuth()
+  @SkipTenancy()
+  @UseGuards(SyncDeviceAuthGuard)
+  @ApiOperation({ summary: 'Stanje narudžbe za Site Gateway (device-credential authenticated)' })
+  async orderSnapshot(@Param('orderId', ParseUUIDPipe) orderId: string, @Req() request: any) {
+    return this.orderAdoption.getSnapshot(deviceScope(request), orderId);
+  }
+
+  // A Site Gateway takes over a QR guest's bill for its till (review R-A/R-B). The gateway
+  // reads the order here itself; nothing about money comes from the till.
+  @Post('orders/:orderId/adopt')
+  @SkipAuth()
+  @SkipTenancy()
+  @UseGuards(SyncDeviceAuthGuard)
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Preuzmi QR narudžbu za kasu (device-credential authenticated)' })
+  @ApiResponse({ status: 404, description: "Not an order of this device's tenant and location" })
+  @ApiResponse({ status: 409, description: 'Order closed, or adopted by another device' })
+  async adoptOrder(
+    @Param('orderId', ParseUUIDPipe) orderId: string,
+    @Body() body: AdoptOrderDto,
+    @Req() request: any
+  ) {
+    return this.orderAdoption.adoptForDevice(deviceScope(request), orderId, body);
+  }
+
+  // Undo this device's own claim when the gateway could not finish the adoption (review N1).
+  @Post('orders/:orderId/release')
+  @SkipAuth()
+  @SkipTenancy()
+  @UseGuards(SyncDeviceAuthGuard)
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Otpusti preuzetu narudžbu (samo uređaj koji ju je preuzeo)' })
+  async releaseOrder(@Param('orderId', ParseUUIDPipe) orderId: string, @Req() request: any) {
+    return this.orderAdoption.releaseForDevice(deviceScope(request), orderId);
+  }
+}
+
+/**
+ * Tenant, location and device come from the authenticated device row (SyncDeviceAuthGuard),
+ * never from the request. A device bound to no location cannot read or adopt orders: there is
+ * no location to scope them to.
+ */
+function deviceScope(request: any): DeviceScope {
+  if (!request.tenantId || !request.locationId || !request.deviceId) {
+    throw new ForbiddenException('Uređaj nije vezan za lokaciju');
+  }
+  return { tenantId: request.tenantId, locationId: request.locationId, deviceId: request.deviceId };
 }

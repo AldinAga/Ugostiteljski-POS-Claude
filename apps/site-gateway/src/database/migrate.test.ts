@@ -36,7 +36,7 @@ describe('runMigrations v12 — local_order_items modifiers/note', () => {
     expect(row.product_name).toBe('Espresso');
     expect(row.modifiers_json).toBe('[]');
     expect(row.note).toBeNull();
-    expect((db.prepare('SELECT version FROM schema_version').get() as any).version).toBe(13);
+    expect((db.prepare('SELECT version FROM schema_version').get() as any).version).toBe(16);
     expect((db.prepare('SELECT COUNT(*) AS c FROM schema_version').get() as any).c).toBe(1);
     db.close();
   });
@@ -62,7 +62,7 @@ describe('runMigrations v12 — local_order_items modifiers/note', () => {
 
     // Read as MAX(version) = 12 (not 11), so only the v13 step runs -- and the row count must
     // collapse to exactly one, proving the fix self-heals the pre-fix double-row state.
-    expect((db.prepare('SELECT version FROM schema_version').get() as any).version).toBe(13);
+    expect((db.prepare('SELECT version FROM schema_version').get() as any).version).toBe(16);
     expect((db.prepare('SELECT COUNT(*) AS c FROM schema_version').get() as any).c).toBe(1);
     db.close();
   });
@@ -102,7 +102,104 @@ describe('runMigrations v13 — payment status/void and order closed_at', () => 
     expect(pay.voided_at).toBeNull();
     const order = db.prepare('SELECT * FROM local_orders WHERE id = ?').get('order-1') as any;
     expect(order.closed_at).toBeNull();
-    expect((db.prepare('SELECT version FROM schema_version').get() as any).version).toBe(13);
+    expect((db.prepare('SELECT version FROM schema_version').get() as any).version).toBe(16);
+    db.close();
+  });
+});
+
+describe('runMigrations v14 — outbox dead-letter columns', () => {
+  it('v13 database keeps its pending outbox rows and gains rejection_count/dead_lettered_at', () => {
+    const db = new Database(':memory:');
+    db.exec(`CREATE TABLE schema_version (version INTEGER PRIMARY KEY);
+             INSERT INTO schema_version (version) VALUES (13);
+             CREATE TABLE outbox (
+               id TEXT PRIMARY KEY, aggregate_type TEXT NOT NULL, aggregate_id TEXT NOT NULL,
+               event_type TEXT NOT NULL, payload TEXT NOT NULL,
+               created_at TEXT NOT NULL DEFAULT (datetime('now')), processed_at TEXT,
+               retry_count INTEGER NOT NULL DEFAULT 0, last_error TEXT, next_attempt_at TEXT,
+               last_attempt_at TEXT);
+             INSERT INTO outbox (id, aggregate_type, aggregate_id, event_type, payload, retry_count, last_error)
+             VALUES ('evt-1', 'order', 'order-1', 'order.payment_recorded.offline', '{}', 8, 'down');`);
+
+    runMigrations(db);
+
+    expect(columns(db, 'outbox')).toEqual(
+      expect.arrayContaining(['rejection_count', 'dead_lettered_at'])
+    );
+    // A row the old 8-attempt budget had stranded is NOT dead-lettered by the upgrade: it was
+    // only ever failing on transient errors, so it goes straight back to being retried.
+    const row = db.prepare('SELECT * FROM outbox WHERE id = ?').get('evt-1') as any;
+    expect(row.retry_count).toBe(8);
+    expect(row.rejection_count).toBe(0);
+    expect(row.dead_lettered_at).toBeNull();
+    expect((db.prepare('SELECT version FROM schema_version').get() as any).version).toBe(16);
+    db.close();
+  });
+});
+
+describe('runMigrations v15 — adopted cloud orders', () => {
+  it('v14 database gains local_orders.adopted_at and local_payments.adopted, nothing adopted', () => {
+    const db = new Database(':memory:');
+    db.exec(`CREATE TABLE schema_version (version INTEGER PRIMARY KEY);
+             INSERT INTO schema_version (version) VALUES (14);
+             CREATE TABLE local_orders (
+               id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, location_id TEXT NOT NULL,
+               table_id TEXT, area_id TEXT, employee_id TEXT, type TEXT NOT NULL DEFAULT 'dine_in',
+               guest_count INTEGER NOT NULL DEFAULT 1, currency TEXT NOT NULL DEFAULT 'RSD',
+               note TEXT, business_date TEXT NOT NULL, local_sequence INTEGER NOT NULL,
+               created_at TEXT NOT NULL DEFAULT (datetime('now')),
+               updated_at TEXT NOT NULL DEFAULT (datetime('now')), closed_at TEXT);
+             CREATE TABLE local_payments (
+               id TEXT PRIMARY KEY, local_order_id TEXT NOT NULL, tenant_id TEXT NOT NULL,
+               location_id TEXT NOT NULL, method_type TEXT NOT NULL DEFAULT 'cash',
+               amount_minor INTEGER NOT NULL, tip_minor INTEGER NOT NULL DEFAULT 0,
+               currency TEXT NOT NULL DEFAULT 'RSD', reference TEXT, employee_id TEXT,
+               cash_session_id TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now')),
+               status TEXT NOT NULL DEFAULT 'captured', voided_at TEXT, void_reason TEXT);
+             INSERT INTO local_orders (id, tenant_id, location_id, business_date, local_sequence)
+             VALUES ('order-1', 't', 'l', '2026-10-01', 1);
+             INSERT INTO local_payments (id, local_order_id, tenant_id, location_id, amount_minor)
+             VALUES ('pay-1', 'order-1', 't', 'l', 500);`);
+
+    runMigrations(db);
+
+    const order = db.prepare('SELECT * FROM local_orders WHERE id = ?').get('order-1') as any;
+    expect(order.adopted_at).toBeNull();
+    expect(order.stale_at).toBeNull();
+    const pay = db.prepare('SELECT * FROM local_payments WHERE id = ?').get('pay-1') as any;
+    expect(pay.adopted).toBe(0);
+    expect((db.prepare('SELECT version FROM schema_version').get() as any).version).toBe(16);
+    db.close();
+  });
+});
+
+describe('runMigrations v16 — stale_at for gateways that ran the earlier v15', () => {
+  it('a v15 database WITHOUT stale_at gains it, keeping its rows, and the lookup works', () => {
+    const db = new Database(':memory:');
+    // What an earlier build left: schema at v15 with adopted_at but no stale_at.
+    db.exec(`CREATE TABLE schema_version (version INTEGER PRIMARY KEY);
+             INSERT INTO schema_version (version) VALUES (15);
+             CREATE TABLE local_orders (
+               id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, location_id TEXT NOT NULL,
+               table_id TEXT, area_id TEXT, employee_id TEXT, type TEXT NOT NULL DEFAULT 'dine_in',
+               guest_count INTEGER NOT NULL DEFAULT 1, currency TEXT NOT NULL DEFAULT 'RSD',
+               note TEXT, business_date TEXT NOT NULL, local_sequence INTEGER NOT NULL,
+               created_at TEXT NOT NULL DEFAULT (datetime('now')),
+               updated_at TEXT NOT NULL DEFAULT (datetime('now')), closed_at TEXT,
+               adopted_at TEXT);
+             INSERT INTO local_orders (id, tenant_id, location_id, table_id, business_date, local_sequence)
+             VALUES ('order-1', 't', 'l', 'table-1', '2026-10-02', 1);`);
+
+    runMigrations(db);
+
+    expect(columns(db, 'local_orders')).toEqual(expect.arrayContaining(['stale_at']));
+    const order = db.prepare('SELECT * FROM local_orders WHERE id = ?').get('order-1') as any;
+    expect(order.stale_at).toBeNull();
+    expect(order.table_id).toBe('table-1');
+    expect(
+      db.prepare('SELECT COUNT(*) AS n FROM local_orders WHERE stale_at IS NULL').get()
+    ).toEqual({ n: 1 });
+    expect((db.prepare('SELECT version FROM schema_version').get() as any).version).toBe(16);
     db.close();
   });
 });

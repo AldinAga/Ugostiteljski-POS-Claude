@@ -70,7 +70,43 @@ describe('toFiscalPayments', () => {
       { paymentType: 'Cash', amountMinor: 200100 },
       { paymentType: 'Card', amountMinor: 150000 },
     ]);
-    expect(() => toFiscalPayments([{ methodType: 'voucher', amountMinor: 1 }])).toThrow();
+    // A method nobody mapped is still refused rather than guessed.
+    expect(() => toFiscalPayments([{ methodType: 'crypto', amountMinor: 1 }])).toThrow();
+    expect(() => toFiscalPayments([{ methodType: 'toString', amountMinor: 1 }])).toThrow();
+  });
+
+  it('maps the tenders a QR bill can arrive with from the cloud', () => {
+    expect(
+      toFiscalPayments([
+        { methodType: 'other', amountMinor: 50 },
+        { methodType: 'online', amountMinor: 1000 },
+        { methodType: 'bank_transfer', amountMinor: 2000 },
+        { methodType: 'voucher', amountMinor: 3000 },
+        { methodType: 'cash', amountMinor: 4000 },
+      ])
+    ).toEqual([
+      { paymentType: 'Cash', amountMinor: 4000 },
+      // ESIR: an online card payment is a card tender.
+      { paymentType: 'Card', amountMinor: 1000 },
+      { paymentType: 'Voucher', amountMinor: 3000 },
+      { paymentType: 'WireTransfer', amountMinor: 2000 },
+      { paymentType: 'Other', amountMinor: 50 },
+    ]);
+  });
+
+  it('builds the closing tender list for an adopted online payment plus till cash', () => {
+    // QR guest paid 600,00 online before the till took the bill; the till takes 1.260,00 cash.
+    const payments = [
+      { methodType: 'online', amountMinor: 60000 },
+      { methodType: 'cash', amountMinor: 126000 },
+    ];
+    const tenders = toFiscalPayments(payments);
+    expect(tenders).toEqual([
+      { paymentType: 'Cash', amountMinor: 126000 },
+      { paymentType: 'Card', amountMinor: 60000 },
+    ]);
+    // The gateway's fiscal guard requires the tenders to sum to the invoice total.
+    expect(tenders.reduce((s, t) => s + t.amountMinor, 0)).toBe(186000);
   });
 
   it('orders Cash before Card whatever the capture order, and drops empty groups', () => {

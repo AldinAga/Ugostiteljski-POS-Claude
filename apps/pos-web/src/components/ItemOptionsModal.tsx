@@ -64,81 +64,86 @@ export function ItemOptionsModal({
 
   return (
     <div className="modal-overlay" role="dialog" aria-modal="true" aria-label={product.name}>
-      <div className="modal-card item-options-modal">
-        <h2 className="modal-title">{product.name}</h2>
-
-        <div className="quantity-stepper">
-          <button
-            type="button"
-            className="quantity-step-button"
-            aria-label="Umanji količinu"
-            disabled={isSubmitting || quantity <= 1}
-            onClick={() => setQuantity((q) => Math.max(1, q - 1))}
-          >
-            −
-          </button>
-          <div className="quantity-display">{quantity}</div>
-          <button
-            type="button"
-            className="quantity-step-button"
-            aria-label="Uvećaj količinu"
-            disabled={isSubmitting || quantity >= MAX_QUANTITY}
-            onClick={() => setQuantity((q) => Math.min(MAX_QUANTITY, q + 1))}
-          >
-            +
-          </button>
+      {/* Same head / scrolling body / pinned actions shape as QuantityModal. */}
+      <div className="modal-card item-dialog item-options-modal">
+        <div className="item-dialog-head">
+          <h2 className="modal-title">{product.name}</h2>
         </div>
 
-        {groups.map((group) => {
-          const missing = triedConfirm && unmet.includes(group.id);
-          return (
-            <section
-              key={group.id}
-              className={`item-group${missing ? ' item-group--missing' : ''}`}
+        <div className="item-dialog-body">
+          <div className="quantity-stepper">
+            <button
+              type="button"
+              className="quantity-step-button"
+              aria-label="Umanji količinu"
+              disabled={isSubmitting || quantity <= 1}
+              onClick={() => setQuantity((q) => Math.max(1, q - 1))}
             >
-              <span className="item-section-title">
-                {group.name}
-                {group.isRequired || group.minSelect > 0
-                  ? ' · obavezno'
-                  : group.maxSelect > 1
-                    ? ` · do ${group.maxSelect}`
-                    : ''}
-              </span>
-              <div className="item-chips" role="group" aria-label={group.name}>
-                {group.modifiers.map((modifier) => {
-                  const on = selection[group.id]?.includes(modifier.id) ?? false;
-                  return (
-                    <button
-                      key={modifier.id}
-                      type="button"
-                      aria-pressed={on}
-                      disabled={isSubmitting}
-                      className={`item-chip${on ? ' item-chip--on' : ''}`}
-                      onClick={() =>
-                        setSelection((s) => toggleModifier(groups, s, group.id, modifier.id))
-                      }
-                    >
-                      {modifier.name}
-                      {modifier.priceDeltaMinor !== 0 && (
-                        <small>
-                          {' '}
-                          {formatModifierDelta(modifier.priceDeltaMinor, product.currency)}
-                        </small>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-              {missing && (
-                <span className="item-group-hint" role="alert">
-                  Izaberite opciju
-                </span>
-              )}
-            </section>
-          );
-        })}
+              −
+            </button>
+            <div className="quantity-display">{quantity}</div>
+            <button
+              type="button"
+              className="quantity-step-button"
+              aria-label="Uvećaj količinu"
+              disabled={isSubmitting || quantity >= MAX_QUANTITY}
+              onClick={() => setQuantity((q) => Math.min(MAX_QUANTITY, q + 1))}
+            >
+              +
+            </button>
+          </div>
 
-        <ItemNoteField value={note} onChange={setNote} disabled={isSubmitting} />
+          {groups.map((group) => {
+            const missing = triedConfirm && unmet.includes(group.id);
+            return (
+              <section
+                key={group.id}
+                className={`item-group${missing ? ' item-group--missing' : ''}`}
+              >
+                <span className="item-section-title">
+                  {group.name}
+                  {group.isRequired || group.minSelect > 0
+                    ? ' · obavezno'
+                    : group.maxSelect > 1
+                      ? ` · do ${group.maxSelect}`
+                      : ''}
+                </span>
+                <div className="item-chips" role="group" aria-label={group.name}>
+                  {group.modifiers.map((modifier) => {
+                    const on = selection[group.id]?.includes(modifier.id) ?? false;
+                    return (
+                      <button
+                        key={modifier.id}
+                        type="button"
+                        aria-pressed={on}
+                        disabled={isSubmitting}
+                        className={`item-chip${on ? ' item-chip--on' : ''}`}
+                        onClick={() =>
+                          setSelection((s) => toggleModifier(groups, s, group.id, modifier.id))
+                        }
+                      >
+                        {modifier.name}
+                        {modifier.priceDeltaMinor !== 0 && (
+                          <small>
+                            {' '}
+                            {formatModifierDelta(modifier.priceDeltaMinor, product.currency)}
+                          </small>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+                {missing && (
+                  <span className="item-group-hint" role="alert">
+                    Izaberite opciju
+                  </span>
+                )}
+              </section>
+            );
+          })}
+
+          <ItemNoteField value={note} onChange={setNote} disabled={isSubmitting} />
+        </div>
 
         {error && (
           <div className="banner banner--error item-dialog-error" role="alert">
@@ -146,7 +151,7 @@ export function ItemOptionsModal({
           </div>
         )}
 
-        <div className="modal-actions">
+        <div className="modal-actions item-dialog-actions">
           <TouchButton variant="secondary" size="lg" onClick={onCancel} disabled={isSubmitting}>
             Otkaži
           </TouchButton>

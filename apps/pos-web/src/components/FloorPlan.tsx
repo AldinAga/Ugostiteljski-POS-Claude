@@ -29,7 +29,8 @@ function resolveShape(table: VenueTable): 'round' | 'square' | 'rectangle' {
 interface FloorPlanProps {
   tables: VenueTable[];
   onSelect: (table: VenueTable) => void;
-  // Overrides which tables are tappable. Defaults to "available only" (seating a party).
+  // Overrides which tables are tappable. Defaults to free tables (seat a party) and occupied
+  // ones (reopen the bill already running there); reserved/cleaning/etc. stay disabled.
   // QR-code mode passes () => true: a table's printed code is worth reprinting regardless
   // of whether it's currently occupied, reserved, or being cleaned.
   isSelectable?: (table: VenueTable) => boolean;
@@ -37,7 +38,7 @@ interface FloorPlanProps {
   // ("where are my free tables?") without hiding the rest of the room.
   isHighlighted?: ((table: VenueTable) => boolean) | null;
   // Open guest requests per table id (feature #4). A table with any gets a pulsing badge
-  // that is its own button, because the table button itself is disabled when occupied.
+  // that is its own button: the table button opens the bill, the badge opens the requests.
   requestTypesByTable?: Record<string, GuestRequestType[]>;
   onRequestsTap?: (tableId: string) => void;
 }
@@ -52,7 +53,8 @@ interface FloorPlanProps {
  * to use, and are expressed as percentages -- so the plan is responsive with zero JS
  * measurement: it just scales with its container's width via `aspect-ratio`.
  */
-const defaultIsSelectable = (table: VenueTable) => table.status === 'available';
+const defaultIsSelectable = (table: VenueTable) =>
+  table.status === 'available' || table.status === 'occupied';
 
 export function FloorPlan({
   tables,

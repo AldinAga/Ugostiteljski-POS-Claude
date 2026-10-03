@@ -26,6 +26,7 @@ import { registerFiscalRoutes } from '../components/fiscal/fiscal-routes.js';
 import { PrintQueueService } from '../components/print/print-queue.service.js';
 import { registerPrintRoutes } from '../components/print/print-routes.js';
 import type { Config } from '../config/index.js';
+import { EmployeeAssertionVerifier } from '../core/employee-assertion.js';
 
 /**
  * Real-HTTP security tests for the Gateway's inbound auth layer (core/device-auth.ts) via
@@ -106,7 +107,18 @@ async function buildHarness(options: { config?: Partial<Config> } = {}): Promise
     pairingLimiter: limiter,
   });
   registerAdminPage(app);
-  registerOrderRoutes(app, localOrders, logger);
+  // Device-auth tests only; employee checks are covered in void-authorization.test.ts.
+  registerOrderRoutes(
+    app,
+    localOrders,
+    logger,
+    new EmployeeAssertionVerifier({
+      publicKey: undefined,
+      now: () => new Date(),
+      logger,
+      observeIssuedAt: () => {},
+    })
+  );
   registerFiscalRoutes(app, fiscal, logger);
   registerPrintRoutes(app, printQueue, logger);
   registerMetricsRoutes(app, new MetricsService(db));
@@ -168,6 +180,9 @@ const PROTECTED_ROUTES: Array<{
     effectTable: 'local_config',
   },
   { method: 'GET', url: '/api/outbox/status' },
+  { method: 'GET', url: '/api/outbox/failed' },
+  { method: 'POST', url: '/api/outbox/requeue', payload: {} },
+  { method: 'POST', url: '/api/outbox/skip', payload: { id: 'evt-x' } },
   { method: 'GET', url: '/api/inbox/status' },
   { method: 'GET', url: '/api/entitlement/status' },
   { method: 'POST', url: '/api/entitlement/refresh' },
@@ -449,6 +464,12 @@ describe('pairing bootstrap', () => {
     expect(page.body).toContain('/admin/app.js');
     expect(script.statusCode).toBe(200);
     expect(script.headers['content-type']).toContain('javascript');
+    // The script lives in a TS template literal, where one unescaped character silently
+    // changes what the browser receives: prove what is served at least parses.
+    expect(() => new Function(script.body)).not.toThrow();
+    expect(page.body).toContain('id="requeue"');
+    expect(page.body).toContain('id="stuck-list"');
+    expect(script.body).toContain('/api/outbox/skip');
   });
 
   it('lets the operator admin token list paired devices', async () => {
@@ -589,6 +610,231 @@ describe('pairing bootstrap', () => {
       headers: target.headers,
     });
     expect(afterRevoke.statusCode).toBe(401);
+  });
+});
+
+/**
+ * Dead-lettered sync events are the operator's to deal with: listing them shows order and
+ * payment payload metadata and requeueing re-sends money events to the cloud, so both routes
+ * take the operator admin token ONLY — unlike the pairing routes, a paired terminal's device
+ * credential is not enough.
+ */
+describe('outbox dead-letter admin', () => {
+  let h: Harness;
+  const admin = { 'x-gateway-admin-token': ADMIN_TOKEN };
+
+  function insertOutbox(id: string, deadLettered: boolean) {
+    h.db
+      .prepare(
+        `INSERT INTO outbox (id, aggregate_type, aggregate_id, event_type, payload, last_error,
+                             rejection_count, dead_lettered_at)
+         VALUES (?, 'order', ?, 'order.created.offline', '{}', ?, ?, ?)`
+      )
+      .run(
+        id,
+        `order-${id}`,
+        deadLettered ? 'Cloud sync endpoint returned 400: SYNC_EVENT_INVALID_ID' : null,
+        deadLettered ? 3 : 0,
+        deadLettered ? '2026-10-01T08:00:00.000Z' : null
+      );
+  }
+
+  beforeEach(async () => {
+    h = await buildHarness();
+    insertOutbox('evt-dead-1', true);
+    insertOutbox('evt-dead-2', true);
+    insertOutbox('evt-pending', false);
+  });
+
+  afterEach(async () => {
+    await h.app.close();
+    h.db.close();
+  });
+
+  it('lists dead-lettered events with their reason and the outbox counts for the admin token', async () => {
+    const res = await h.app.inject({ method: 'GET', url: '/api/outbox/failed', headers: admin });
+
+    expect(res.statusCode).toBe(200);
+    const body = res.json();
+    expect(body.status).toMatchObject({ pending: 3, failed: 2 });
+    expect(body.failed.map((r: { id: string }) => r.id).sort()).toEqual([
+      'evt-dead-1',
+      'evt-dead-2',
+    ]);
+    expect(body.failed[0].lastError).toContain('SYNC_EVENT_INVALID_ID');
+    // The payload itself is not echoed: counts and reasons are enough to act on.
+    expect(body.failed[0]).not.toHaveProperty('payload');
+  });
+
+  it('requeues every dead-lettered event for the admin token', async () => {
+    const res = await h.app.inject({
+      method: 'POST',
+      url: '/api/outbox/requeue',
+      headers: admin,
+      payload: {},
+    });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ requeued: 2 });
+    const stillDead = h.db
+      .prepare('SELECT COUNT(*) AS c FROM outbox WHERE dead_lettered_at IS NOT NULL')
+      .get() as { c: number };
+    expect(stillDead.c).toBe(0);
+  });
+
+  it('requeues only the named events when ids are given', async () => {
+    const res = await h.app.inject({
+      method: 'POST',
+      url: '/api/outbox/requeue',
+      headers: admin,
+      payload: { ids: ['evt-dead-2'] },
+    });
+
+    expect(res.json()).toEqual({ requeued: 1 });
+    const dead = h.db
+      .prepare('SELECT id FROM outbox WHERE dead_lettered_at IS NOT NULL')
+      .all() as Array<{ id: string }>;
+    expect(dead.map((r) => r.id)).toEqual(['evt-dead-1']);
+  });
+
+  it('refuses a paired device credential on both routes (admin token only), changing nothing', async () => {
+    const pos = pairDevice(h.db, { id: 'dev-pos', tenantId: TENANT_A, locationId: LOCATION_A });
+
+    const list = await h.app.inject({
+      method: 'GET',
+      url: '/api/outbox/failed',
+      headers: pos.headers,
+    });
+    const requeue = await h.app.inject({
+      method: 'POST',
+      url: '/api/outbox/requeue',
+      headers: pos.headers,
+      payload: {},
+    });
+
+    expect(list.statusCode).toBe(401);
+    expect(requeue.statusCode).toBe(401);
+    const stillDead = h.db
+      .prepare('SELECT COUNT(*) AS c FROM outbox WHERE dead_lettered_at IS NOT NULL')
+      .get() as { c: number };
+    expect(stillDead.c).toBe(2);
+  });
+
+  it('names a stuck head in the listing and lets the admin token skip it', async () => {
+    h.db
+      .prepare(
+        "UPDATE outbox SET retry_count = 50, last_error = 'Cloud sync endpoint returned 500: x' WHERE id = 'evt-pending'"
+      )
+      .run();
+
+    const list = await h.app.inject({ method: 'GET', url: '/api/outbox/failed', headers: admin });
+    expect(list.json().stuck.map((s: { id: string }) => s.id)).toEqual(['evt-pending']);
+    expect(list.json().status.stuck).toBe(1);
+
+    const skip = await h.app.inject({
+      method: 'POST',
+      url: '/api/outbox/skip',
+      headers: admin,
+      payload: { id: 'evt-pending' },
+    });
+    expect(skip.statusCode).toBe(200);
+    expect(skip.json()).toEqual({ skipped: true });
+    const row = h.db
+      .prepare('SELECT dead_lettered_at, processed_at FROM outbox WHERE id = ?')
+      .get('evt-pending') as { dead_lettered_at: string | null; processed_at: string | null };
+    expect(row.dead_lettered_at).not.toBeNull();
+    expect(row.processed_at).toBeNull();
+  });
+
+  it('answers 404 when skipping an event that is not pending', async () => {
+    const res = await h.app.inject({
+      method: 'POST',
+      url: '/api/outbox/skip',
+      headers: admin,
+      payload: { id: 'evt-dead-1' },
+    });
+
+    expect(res.statusCode).toBe(404);
+  });
+
+  it('refuses a paired device credential on skip, changing nothing', async () => {
+    const pos = pairDevice(h.db, { id: 'dev-pos', tenantId: TENANT_A, locationId: LOCATION_A });
+
+    const res = await h.app.inject({
+      method: 'POST',
+      url: '/api/outbox/skip',
+      headers: pos.headers,
+      payload: { id: 'evt-pending' },
+    });
+
+    expect(res.statusCode).toBe(401);
+    const row = h.db
+      .prepare('SELECT dead_lettered_at FROM outbox WHERE id = ?')
+      .get('evt-pending') as { dead_lettered_at: string | null };
+    expect(row.dead_lettered_at).toBeNull();
+  });
+
+  // The router decodes the path; the auth hook must judge the route that will actually run,
+  // not the raw URL, or `%66ailed` reaches the handler while the hook sees an unlisted key.
+  it.each([
+    ['GET', '/api/outbox/%66ailed', undefined],
+    ['GET', '/api/%6Futbox/failed', undefined],
+    ['POST', '/api/outbox/%72equeue', {}],
+    ['POST', '/api/outbox/s%6Bip', { id: 'evt-pending' }],
+  ])(
+    'refuses a paired device on percent-encoded %s %s (admin-only by the routed path)',
+    async (method, url, payload) => {
+      const pos = pairDevice(h.db, { id: 'dev-pos', tenantId: TENANT_A, locationId: LOCATION_A });
+
+      const res = await h.app.inject({
+        method: method as 'GET' | 'POST',
+        url,
+        headers: pos.headers,
+        payload: payload as any,
+      });
+
+      expect(res.statusCode).toBe(401);
+      const dead = h.db
+        .prepare('SELECT COUNT(*) AS c FROM outbox WHERE dead_lettered_at IS NOT NULL')
+        .get() as { c: number };
+      expect(dead.c).toBe(2);
+    }
+  );
+
+  it('still serves a percent-encoded admin route to the admin token (positive control)', async () => {
+    const res = await h.app.inject({
+      method: 'GET',
+      url: '/api/outbox/%66ailed',
+      headers: admin,
+    });
+
+    expect(res.statusCode).toBe(200);
+  });
+
+  it('refuses a wrong admin token', async () => {
+    const res = await h.app.inject({
+      method: 'POST',
+      url: '/api/outbox/requeue',
+      headers: { 'x-gateway-admin-token': 'not-the-token' },
+      payload: {},
+    });
+
+    expect(res.statusCode).toBe(401);
+  });
+
+  it('rejects a malformed requeue body before touching the outbox', async () => {
+    const res = await h.app.inject({
+      method: 'POST',
+      url: '/api/outbox/requeue',
+      headers: admin,
+      payload: { ids: 'evt-dead-1', everything: true },
+    });
+
+    expect(res.statusCode).toBe(400);
+    const stillDead = h.db
+      .prepare('SELECT COUNT(*) AS c FROM outbox WHERE dead_lettered_at IS NOT NULL')
+      .get() as { c: number };
+    expect(stillDead.c).toBe(2);
   });
 });
 

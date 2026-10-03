@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { TouchButton, QuantityModal, ItemOptionsModal, CategoryIcon, Logo } from '@/components';
 import { DemoChip } from '@/components/DemoChip';
 import { useAuthStore, useCatalogStore, useCartStore } from '@/stores';
+import { canVoidItem } from '@/utils/itemVoidPermission';
 import type { Category, Product } from '@/stores';
 import { formatMinor } from '@/utils/money';
 import type { SelectedModifier } from '@/utils/modifierSelection';
@@ -28,8 +29,12 @@ export function OrdersPage() {
     currency,
     status: orderStatus,
     isAddingItem,
+    isLoadingOrder,
     isSending,
     error: cartError,
+    orderId,
+    billChoices,
+    chooseBill,
     addProduct,
     removeItem,
     sendToKitchen,
@@ -239,8 +244,51 @@ export function OrdersPage() {
             </div>
           )}
 
+          {billChoices.length > 0 && (
+            // Every open bill of this table when there is more than one (reviews N2/R2): the
+            // waiter's bill and QR bills never hide one another. Each is its own bill; picking one
+            // opens it (a cloud-only QR bill is taken over first). Nothing is merged or guessed.
+            <section className="qr-bill-picker" aria-label="Otvoreni računi za ovaj sto">
+              <span className="qr-bill-picker__title">
+                {orderId ? 'Računi za ovaj sto' : 'Izaberite račun'}
+              </span>
+              <ul className="qr-bill-picker__list">
+                {billChoices.map((bill) => {
+                  const current = bill.id === orderId;
+                  return (
+                    <li key={bill.id}>
+                      <button
+                        type="button"
+                        className="qr-bill-picker__option"
+                        aria-current={current || undefined}
+                        disabled={current}
+                        onClick={() => void chooseBill(bill.id)}
+                      >
+                        <span>
+                          {bill.label}
+                          {bill.orderNumber !== undefined ? ` #${bill.orderNumber}` : ''}
+                        </span>
+                        {bill.totalMinor !== undefined && (
+                          <strong>{formatMinor(bill.totalMinor, currency)}</strong>
+                        )}
+                        <span className="qr-bill-picker__action">
+                          {current ? 'Otvoren' : bill.order ? 'Otvori' : 'Preuzmi'}
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
+          )}
+
           <div className="cart-items">
-            {items.length === 0 && <p className="pos-empty">Korpa je prazna.</p>}
+            {isLoadingOrder && items.length === 0 && (
+              <div className="pos-loading" role="status">
+                Učitavanje otvorenog računa…
+              </div>
+            )}
+            {!isLoadingOrder && items.length === 0 && <p className="pos-empty">Korpa je prazna.</p>}
             {items.map((item) => (
               <div key={item.id} className="cart-item">
                 <div className="cart-item-main">
@@ -266,7 +314,10 @@ export function OrdersPage() {
                         ? 'Poslato'
                         : item.status}
                   </span>
-                  {item.status === 'pending' && (
+                  {/* Removal is offered for lines not yet sent, and only to users holding
+                      orders.add_item -- the gateway refuses anyone else. Voiding a line already
+                      in the kitchen (orders.cancel_sent_item) has no control on this screen. */}
+                  {item.status === 'pending' && canVoidItem(user?.permissions, item.status) && (
                     <TouchButton
                       variant="danger"
                       size="sm"

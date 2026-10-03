@@ -6,7 +6,7 @@ import type Database from 'better-sqlite3';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const SCHEMA_VERSION = 13;
+const SCHEMA_VERSION = 16;
 
 /**
  * Add a column to an existing table if it isn't already there.
@@ -140,6 +140,42 @@ function applyAlterSteps(db: Database.Database, fromVersion: number): void {
     if (tableExistsSync(db, 'local_orders')) {
       addColumnIfMissing(db, 'local_orders', 'closed_at', 'closed_at TEXT');
     }
+  }
+
+  if (fromVersion > 0 && fromVersion < 14 && tableExistsSync(db, 'outbox')) {
+    // v13 -> v14: the outbox stops giving up after a fixed number of attempts. Transient
+    // failures retry forever; only cloud refusals count toward dead-lettering. Rows the old
+    // 8-attempt budget stranded get 0 / NULL here, so they simply resume retrying — they were
+    // never refused, only unlucky with the WAN.
+    addColumnIfMissing(
+      db,
+      'outbox',
+      'rejection_count',
+      'rejection_count INTEGER NOT NULL DEFAULT 0'
+    );
+    addColumnIfMissing(db, 'outbox', 'dead_lettered_at', 'dead_lettered_at TEXT');
+  }
+
+  if (fromVersion > 0 && fromVersion < 15) {
+    // v14 -> v15: a bill opened in the cloud (QR guest order) can be adopted by the till. Every
+    // existing order and payment was created on this gateway, so "not adopted" is their true
+    // value. Payments the cloud had captured before adoption are mirrored as adopted payment
+    // rows (never synced back), so the fiscal receipt lists every tender.
+    if (tableExistsSync(db, 'local_orders')) {
+      addColumnIfMissing(db, 'local_orders', 'adopted_at', 'adopted_at TEXT');
+    }
+    if (tableExistsSync(db, 'local_payments')) {
+      addColumnIfMissing(db, 'local_payments', 'adopted', 'adopted INTEGER NOT NULL DEFAULT 0');
+    }
+  }
+
+  // v15 -> v16: stale_at (set when the cloud reports a still-open local bill finished). It shipped
+  // inside an earlier build's v15 step, so a gateway that already ran THAT v15 never got it and
+  // its table lookup failed on "no such column" (review N3). Its own version step, and added
+  // unconditionally (addColumnIfMissing is idempotent) for any database below 16 -- whichever
+  // v15 it ran. Never set on existing rows: nothing has asked the cloud about them yet.
+  if (fromVersion > 0 && fromVersion < 16 && tableExistsSync(db, 'local_orders')) {
+    addColumnIfMissing(db, 'local_orders', 'stale_at', 'stale_at TEXT');
   }
 }
 

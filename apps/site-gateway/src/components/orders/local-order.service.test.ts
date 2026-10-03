@@ -3,6 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { runMigrations } from '../../database/migrate.js';
 import { LocalOrderService, type CreateLocalOrderInput } from './local-order.service.js';
 
+/** Stand-in for the verified header the route passes; the service only carries it. */
+const ASSERTED = { employeeAssertion: 'signed-assertion-placeholder' };
+
 function makeLogger() {
   return {
     info: vi.fn(),
@@ -556,19 +559,22 @@ describe('LocalOrderService', () => {
     it('voids a payment before close, restores remainder, writes outbox', () => {
       const orderId = seedOrderWithItems(10000);
       const p = service.recordPayment(orderId, { amountMinor: 4000, methodType: 'card' })!;
-      const v = service.voidPayment(orderId, p.payment.id, { reason: 'Pogrešan iznos' })!;
+      const v = service.voidPayment(orderId, p.payment.id, {
+        ...ASSERTED,
+        reason: 'Pogrešan iznos',
+      })!;
       expect(v.payment.status).toBe('voided');
       expect(v.summary).toMatchObject({ paidMinor: 0, remainingMinor: 10000, payments: [] });
       expect(countOutbox('order.payment_voided.offline')).toBe(1);
       // idempotent second void: no second event
-      service.voidPayment(orderId, p.payment.id, {});
+      service.voidPayment(orderId, p.payment.id, ASSERTED);
       expect(countOutbox('order.payment_voided.offline')).toBe(1);
     });
 
     it('refuses void after close', () => {
       const orderId = seedOrderWithItems(500);
       const p = service.recordPayment(orderId, { amountMinor: 500 })!;
-      expect(() => service.voidPayment(orderId, p.payment.id, {})).toThrow(
+      expect(() => service.voidPayment(orderId, p.payment.id, ASSERTED)).toThrow(
         expect.objectContaining({ code: 'ORDER_CLOSED' })
       );
       expect(countOutbox('order.payment_voided.offline')).toBe(0);
@@ -576,10 +582,10 @@ describe('LocalOrderService', () => {
 
     it('void of an unknown payment throws PAYMENT_NOT_FOUND; unknown order returns null', () => {
       const orderId = seedOrderWithItems(500);
-      expect(() => service.voidPayment(orderId, 'nope', {})).toThrow(
+      expect(() => service.voidPayment(orderId, 'nope', ASSERTED)).toThrow(
         expect.objectContaining({ code: 'PAYMENT_NOT_FOUND' })
       );
-      expect(service.voidPayment('no-order', 'nope', {})).toBeNull();
+      expect(service.voidPayment('no-order', 'nope', ASSERTED)).toBeNull();
     });
 
     it('refuses a payment id already used on another order without echoing that payment', () => {
@@ -611,7 +617,7 @@ describe('LocalOrderService', () => {
         }
         return row;
       }) as typeof service.getById;
-      expect(() => service.voidPayment(orderId, p.payment.id, {})).toThrow(
+      expect(() => service.voidPayment(orderId, p.payment.id, ASSERTED)).toThrow(
         expect.objectContaining({ code: 'ORDER_CLOSED' })
       );
       expect(service.getPaymentById(p.payment.id)!.status).toBe('captured');

@@ -6,7 +6,13 @@ import type { EntitlementCacheService } from '../components/entitlement-cache.js
 import type { HardLockManager } from '../components/hard-lock.js';
 import type { DevicePairingService } from '../components/device-pairing.js';
 import type { ModuleAccessResolver } from '../components/module-access-resolver.js';
-import { getOutboxStatus } from '../components/outbox-status.js';
+import {
+  getOutboxStatus,
+  listFailedOutbox,
+  listStuckOutboxHeads,
+  requeueFailedOutbox,
+  skipOutboxEvent,
+} from '../components/outbox-status.js';
 import { PairingAttemptLimiter } from '../core/pairing-rate-limit.js';
 
 /**
@@ -142,10 +148,68 @@ export function registerApiRoutes(
     return reply.send({
       pending: status.pending,
       failed: status.failed,
+      retrying: status.retrying,
       oldestPendingCreatedAt: status.oldestPendingCreatedAt,
       oldestPendingAgeSeconds: status.oldestPendingAgeSeconds,
     });
   });
+
+  // Dead-lettered and stuck sync events, for the operator page. Admin token ONLY
+  // (core/device-auth.ts ADMIN_ONLY_ROUTES): a paired till's credential does not open these.
+  gateway.get('/api/outbox/failed', async (_request, reply) => {
+    return reply.send({
+      status: getOutboxStatus(db),
+      failed: listFailedOutbox(db),
+      stuck: listStuckOutboxHeads(db),
+    });
+  });
+
+  // Escape hatch for a stuck head: dead-letters that one event so its order's later events
+  // (payments included) can flow. Never deletes it; it stays requeueable.
+  gateway.post(
+    '/api/outbox/skip',
+    {
+      schema: {
+        body: Type.Object(
+          { id: Type.String({ minLength: 1, maxLength: 128 }) },
+          { additionalProperties: false }
+        ),
+      },
+    },
+    async (request, reply) => {
+      const { id } = request.body as { id: string };
+      if (!skipOutboxEvent(db, id)) {
+        return reply.status(404).send({ error: 'Event is not pending' });
+      }
+      logger.warn({ eventId: id }, 'Operator skipped (dead-lettered) a stuck outbox event');
+      return reply.send({ skipped: true });
+    }
+  );
+
+  gateway.post(
+    '/api/outbox/requeue',
+    {
+      schema: {
+        body: Type.Object(
+          {
+            ids: Type.Optional(
+              Type.Array(Type.String({ minLength: 1, maxLength: 128 }), { maxItems: 500 })
+            ),
+          },
+          { additionalProperties: false }
+        ),
+      },
+    },
+    async (request, reply) => {
+      const { ids } = (request.body ?? {}) as { ids?: string[] };
+      const requeued = requeueFailedOutbox(db, ids);
+      logger.warn(
+        { requeued, scoped: ids !== undefined },
+        'Operator requeued dead-lettered outbox events'
+      );
+      return reply.send({ requeued });
+    }
+  );
 
   // Inbox status
   gateway.get('/api/inbox/status', async (_request, reply) => {

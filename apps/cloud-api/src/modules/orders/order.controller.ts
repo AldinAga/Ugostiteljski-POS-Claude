@@ -40,7 +40,12 @@ export class OrderController {
     // This prevents cross-tenant order creation where an attacker in Tenant A
     // could pass tenantId: "tenant-b-id" in the body to create orders for Tenant B.
     // The TenancyGuard validates request.tenantId matches the JWT's tenant claim.
-    return this.orderService.create({ ...data, tenantId: request.tenantId });
+    const order = { ...data, tenantId: request.tenantId };
+    // From the token claim: a QR guest may not open a new bill at a table whose bill a till has
+    // taken over (it would never be charged there). Staff calls are unchanged.
+    return request.guestTableId
+      ? this.orderService.create(order, { guestTableId: request.guestTableId })
+      : this.orderService.create(order);
   }
 
   @Get()
@@ -96,6 +101,8 @@ export class OrderController {
       // pos-web AND the public QR guest session both land here; neither may set its own price.
       priceSource: 'catalog',
       discountAllowed,
+      // From the token claim, never the body: a guest may not add to an order a till adopted.
+      guest: !!request.guestTableId,
     });
   }
 
@@ -116,6 +123,7 @@ export class OrderController {
       tenantId: request.tenantId,
       employeeId: body.employeeId,
       expectedRevision: body.expectedRevision,
+      guest: !!request.guestTableId,
     });
   }
 
@@ -136,21 +144,34 @@ export class OrderController {
     });
   }
 
+  // Ruling: taking back a line not yet sent needs only orders.add_item (whoever may add it may
+  // remove it); voiding one already sent to the kitchen needs orders.cancel_sent_item. The guard
+  // checks the first; the second depends on the item's status, so it is resolved here for the
+  // AUTHENTICATED employee and enforced by OrderService.voidItem inside the write. Same rule as
+  // the Site Gateway's item-void route and the sync re-check.
   @Patch(':id/items/:itemId/void')
-  @RequirePermission('orders.cancel_sent_item')
+  @RequirePermission('orders.add_item')
   @ApiOperation({ summary: 'Poništi stavku narudžbe' })
   @ApiResponse({ status: 200, description: 'Stavka je poništena' })
+  @ApiResponse({ status: 403, description: 'Stavka je poslata u kuhinju, a nedostaje dozvola' })
   async voidItem(
     @Param('id') id: string,
     @Param('itemId') itemId: string,
     @Body() body: VoidOrderItemDto,
     @Req() request: any
   ) {
+    // Same resolution PermissionGuard uses for the principal; never body.employeeId.
+    const principalId: string | undefined = request.employeeId ?? request.employee?.id;
+    const allowSent = principalId
+      ? await this.rbacService.canAccess(request.tenantId, principalId, 'orders.cancel_sent_item')
+      : false;
     return this.orderService.voidItem(id, itemId, {
       tenantId: request.tenantId,
       reason: body.reason,
-      employeeId: body.employeeId,
+      // The principal only: PermissionGuard guarantees one, and the body is the caller's claim.
+      employeeId: principalId,
       expectedRevision: body.expectedRevision,
+      allowSent,
     });
   }
 

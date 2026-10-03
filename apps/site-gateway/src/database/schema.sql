@@ -16,7 +16,14 @@ CREATE TABLE IF NOT EXISTS outbox (
   retry_count INTEGER NOT NULL DEFAULT 0,
   last_error TEXT,
   next_attempt_at TEXT,
-  last_attempt_at TEXT
+  last_attempt_at TEXT,
+  -- v14: responses the cloud refused on the event's merits (4xx other than the retryable
+  -- ones), counted apart from retry_count so a long WAN outage never uses up this budget.
+  rejection_count INTEGER NOT NULL DEFAULT 0,
+  -- v14: set once rejection_count reaches the budget (or the stored payload is unreadable).
+  -- A dead-lettered row is never sent again until an operator requeues it; it is still
+  -- undelivered (processed_at stays NULL) and never deleted.
+  dead_lettered_at TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_outbox_processed ON outbox(processed_at);
@@ -291,8 +298,17 @@ CREATE TABLE IF NOT EXISTS local_orders (
   local_sequence INTEGER NOT NULL,
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   updated_at TEXT NOT NULL DEFAULT (datetime('now')),
-  closed_at TEXT -- set when captured payments reach the item total (v13); closed = no more items/payments
+  closed_at TEXT, -- set when captured payments reach the item total (v13); closed = no more items/payments
+  -- v15: set when the order was opened in the cloud (QR guest) and mirrored here by the till.
+  -- Such an order and its adopted items/payments already exist in the cloud, so no outbox event
+  -- is ever written for them.
+  adopted_at TEXT,
+  -- v15: the cloud reported this bill closed/cancelled while it was still open here; it is never
+  -- offered for its table again (kept for audit).
+  stale_at TEXT
 );
+
+CREATE INDEX IF NOT EXISTS idx_local_orders_table ON local_orders(tenant_id, table_id);
 
 CREATE INDEX IF NOT EXISTS idx_local_orders_location_date ON local_orders(location_id, business_date);
 CREATE INDEX IF NOT EXISTS idx_local_orders_created ON local_orders(created_at);
@@ -354,7 +370,11 @@ CREATE TABLE IF NOT EXISTS local_payments (
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   status TEXT NOT NULL DEFAULT 'captured', -- captured | voided (v13)
   voided_at TEXT,
-  void_reason TEXT
+  void_reason TEXT,
+  -- v15: 1 = captured in the cloud before the till adopted the order (QR guest paid part online).
+  -- Mirrored so the fiscal receipt lists every tender and the remainder is right; never synced
+  -- (the cloud has it) and never voidable here (it is not this gateway's money to give back).
+  adopted INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE INDEX IF NOT EXISTS idx_local_payments_order ON local_payments(local_order_id);

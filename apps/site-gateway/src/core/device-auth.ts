@@ -212,6 +212,18 @@ const ADMIN_TOKEN_ROUTES = new Set<string>([
   'GET /api/pairing/devices',
 ]);
 
+/**
+ * Routes for the OPERATOR alone: the admin token is the only way in, and there is no fallback
+ * to a device credential. Dead-lettered sync events carry order/payment metadata and
+ * requeueing them re-sends money events to the cloud; that is a decision for whoever holds the
+ * gateway's admin token, not for any till that happens to be paired.
+ */
+const ADMIN_ONLY_ROUTES = new Set<string>([
+  'GET /api/outbox/failed',
+  'POST /api/outbox/requeue',
+  'POST /api/outbox/skip',
+]);
+
 function readHeader(value: unknown): string | undefined {
   const raw = Array.isArray(value) ? value[0] : value;
   if (typeof raw !== 'string') return undefined;
@@ -219,12 +231,30 @@ function readHeader(value: unknown): string | undefined {
   return trimmed.length > 0 ? trimmed : undefined;
 }
 
+/**
+ * The key the allow/deny sets are matched against. It must name the route that will actually
+ * RUN, not the raw URL: the router percent-decodes the path, so `GET /api/outbox/%66ailed`
+ * reaches the `/api/outbox/failed` handler while the raw URL is not in ADMIN_ONLY_ROUTES — which
+ * turned "admin token only" into "any paired device". The matched route pattern is exact for
+ * every routed request; for an unrouted one (a 404 in the making) the decoded path is used.
+ */
 function routeKey(request: FastifyRequest): string {
-  const path = (request.url ?? '').split('?')[0] ?? '';
+  // Fastify answers HEAD with the GET handler (exposeHeadRoutes), so it is judged as GET.
+  const raw = (request.method ?? 'GET').toUpperCase();
+  const method = raw === 'HEAD' ? 'GET' : raw;
+  const routed = request.routeOptions?.url;
+  if (routed) return `${method} ${routed}`;
+
+  let path = (request.url ?? '').split('?')[0] ?? '';
+  try {
+    path = decodeURIComponent(path);
+  } catch {
+    // Malformed escapes: keep the raw path; it matches no allowlist entry and so fails closed.
+  }
   // Normalise a single trailing slash so '/health/' cannot be used to dodge (or to falsely
   // match) the allowlist.
   const normalised = path.length > 1 && path.endsWith('/') ? path.slice(0, -1) : path;
-  return `${(request.method ?? 'GET').toUpperCase()} ${normalised}`;
+  return `${method} ${normalised}`;
 }
 
 export interface DeviceAuthHookOptions {
@@ -251,7 +281,8 @@ export function registerDeviceAuth(
     const key = routeKey(request);
     if (EXEMPT_ROUTES.has(key)) return;
 
-    if (ADMIN_TOKEN_ROUTES.has(key)) {
+    const adminOnly = ADMIN_ONLY_ROUTES.has(key);
+    if (adminOnly || ADMIN_TOKEN_ROUTES.has(key)) {
       const presented = readHeader(request.headers[ADMIN_TOKEN_HEADER]);
       if (
         presented &&
@@ -260,6 +291,15 @@ export function registerDeviceAuth(
       ) {
         request.isGatewayAdmin = true;
         return;
+      }
+      if (adminOnly) {
+        // Same uniform body as every other auth failure.
+        return reply.status(401).send({
+          error: {
+            code: 'DEVICE_UNAUTHORIZED',
+            message: 'Valid X-Device-ID and X-Device-Credential headers are required',
+          },
+        });
       }
       // Fall through: an already-paired terminal may also mint a code for the next one.
     }

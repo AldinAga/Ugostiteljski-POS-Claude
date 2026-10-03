@@ -127,7 +127,11 @@ export function PaymentLedger({ summary, currency, busy, canVoid, onVoid }: Paym
                   </span>
                   {paymentChipLabel(payment, currency)}
                 </span>
-                {!canVoid ? null : armed ? (
+                {payment.adopted ? (
+                  // Paid by the guest in the cloud (QR) before the till took the bill over: the
+                  // gateway refuses to void it, so no button promises otherwise.
+                  <span className="payment-ledger__note">QR uplata</span>
+                ) : !canVoid ? null : armed ? (
                   <span className="payment-ledger__confirm">
                     <button
                       type="button"

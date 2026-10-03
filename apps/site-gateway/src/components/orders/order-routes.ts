@@ -2,7 +2,34 @@ import type { FastifyInstance, FastifyReply } from 'fastify';
 import { Type } from '@sinclair/typebox';
 import type { Logger } from '../../core/logger.js';
 import { resolveTenantScope } from '../../core/device-auth.js';
-import { PaymentGuardError } from './local-order.service.js';
+import {
+  requireEmployee,
+  requireEmployeePermission,
+  sendPermissionDenied,
+  type EmployeeAssertionVerifier,
+} from '../../core/employee-assertion.js';
+import {
+  AdoptRefusedError,
+  ItemVoidPermissionError,
+  LocalOrderService as LocalOrders,
+  PaymentGuardError,
+} from './local-order.service.js';
+import {
+  CloudConfigError,
+  CloudOrderRefusedError,
+  CloudUnreachableError,
+  UnconfiguredCloudOrderClient,
+  type CloudOrderClient,
+  type CloudOrderSnapshot,
+} from './cloud-order-client.js';
+
+/**
+ * How long a table tap waits for the cloud to confirm a local bill before showing the local copy
+ * anyway (review N7): a degraded WAN must not hang every tap for the full sync timeout.
+ */
+export const CONFIRM_TIMEOUT_MS = 3000;
+/** Read-validate-claim rounds before giving up on an order that keeps changing. */
+const ADOPT_ATTEMPTS = 3;
 import type {
   LocalOrderRow,
   LocalOrderItemRow,
@@ -22,6 +49,7 @@ import type {
  *
  *   GET  /orders/:localOrderId/payments   totals + captured payments (split-bill remainder)
  *   POST /orders/:localOrderId/payments/:paymentId/void   void a payment before the order closes
+ *        (both void routes also need an X-Employee-Assertion -- see core/employee-assertion.ts)
  *
  *   POST /orders                          create an order locally (local_orders + outbox, one tx)
  *   POST /orders/:localOrderId/items      add an item locally (local_order_items + outbox, one tx)
@@ -39,7 +67,11 @@ import type {
 export function registerOrderRoutes(
   gateway: FastifyInstance,
   localOrderService: LocalOrderService,
-  logger: Logger
+  logger: Logger,
+  // Required, not optional: a caller that forgot it would otherwise get void routes that check
+  // only the device again (core/employee-assertion.ts).
+  employeeAuth: EmployeeAssertionVerifier,
+  cloudOrders: CloudOrderClient = new UnconfiguredCloudOrderClient()
 ): void {
   gateway.post(
     '/orders',
@@ -118,6 +150,174 @@ export function registerOrderRoutes(
       } catch (error) {
         logger.error({ err: error }, 'Failed to create local order');
         return reply.status(500).send({ error: 'Failed to create order' });
+      }
+    }
+  );
+
+  // The table's open bill on THIS gateway, so the till can reopen an occupied table with the WAN
+  // down (the bills live here). `{ order: null, orders: [] }` -- not a 404 -- when there is none:
+  // "no local bill" is an answer the till acts on (it then asks the cloud), not an error.
+  //
+  // ALL open bills of the table, oldest first (review R2): the till shows a picker when there is
+  // more than one, so neither the waiter's bill nor an adopted QR bill can hide the other.
+  // `order` (the oldest) is kept for a single-bill caller.
+  //
+  // Online, each bill the cloud already knows is confirmed against it first (ruling R-C), in
+  // parallel: one the cloud has closed or cancelled is marked stale and left out. Offline, slow
+  // (CONFIRM_TIMEOUT_MS, review N7), misconfigured, or for a bill not yet synced, the local copy
+  // stands -- the till must keep working without WAN.
+  gateway.get(
+    '/orders/open',
+    {
+      schema: {
+        querystring: Type.Object(
+          { tableId: Type.String({ minLength: 1, maxLength: 64 }) },
+          { additionalProperties: false }
+        ),
+      },
+    },
+    async (request, reply) => {
+      const { tableId } = request.query as { tableId: string };
+      const scope = resolveTenantScope(request, reply);
+      if (!scope) return reply;
+      const where = { tenantId: scope.tenantId, locationId: scope.locationId || undefined };
+
+      const candidates = localOrderService.findOpenOrdersForTable(tableId, where);
+      const finished = await Promise.all(
+        candidates.map(async ({ order }) => {
+          if (!localOrderService.isKnownToCloud(order.id)) return false;
+          try {
+            const cloud = await cloudOrders.snapshot(order.id, { timeoutMs: CONFIRM_TIMEOUT_MS });
+            return LocalOrders.isFinishedInCloud(cloud.status);
+          } catch (error) {
+            if (error instanceof CloudConfigError) {
+              logger.error({ err: error }, 'Gateway credential refused by the cloud');
+            } else if (!(
+              error instanceof CloudUnreachableError || error instanceof CloudOrderRefusedError
+            )) {
+              logger.error({ err: error }, 'Cloud confirmation of a local bill failed');
+            }
+            return false; // nothing was learned: keep the local bill
+          }
+        })
+      );
+      const open = candidates.filter(({ order }, i) => {
+        if (!finished[i]) return true;
+        localOrderService.markStale(order.id);
+        return false;
+      });
+      const orders = open.map(({ order, items }) =>
+        toOrderResponse(localOrderService, order, items, logger)
+      );
+      return reply.send({ order: orders[0] ?? null, orders });
+    }
+  );
+
+  // Take over a bill that exists only in the cloud (a QR guest order) so the till can add, send,
+  // void and pay it through this gateway like any other bill. The till names the order and its
+  // table, nothing more. The gateway reads the order from the cloud over its own device channel,
+  // VALIDATES it, and only then claims it -- at that table and at exactly the version it
+  // validated, so a refused bill is never left claimed (review N1). If the order changed in
+  // between, it is re-read and re-validated. If anything fails after the claim landed, the claim
+  // is released in the same request.
+  gateway.post(
+    '/orders/:localOrderId/adopt',
+    {
+      schema: {
+        params: Type.Object(
+          { localOrderId: Type.String({ minLength: 1, maxLength: 64 }) },
+          { additionalProperties: false }
+        ),
+        body: Type.Object(
+          { tableId: Type.String({ minLength: 1, maxLength: 64 }) },
+          { additionalProperties: false }
+        ),
+      },
+    },
+    async (request, reply) => {
+      const { localOrderId } = request.params as { localOrderId: string };
+      const { tableId } = request.body as { tableId: string };
+      const scope = resolveTenantScope(request, reply);
+      if (!scope) return reply;
+      if (!scope.locationId) {
+        return reply.status(400).send({ error: 'locationId is required' });
+      }
+      const target = { tenantId: scope.tenantId, locationId: scope.locationId, tableId };
+
+      try {
+        const existing = localOrderService.findExistingForAdopt(localOrderId, target);
+        if (existing) {
+          return reply.send(
+            toOrderResponse(localOrderService, existing.order, existing.items, logger)
+          );
+        }
+
+        let claimed: CloudOrderSnapshot | null = null;
+        for (let attempt = 0; attempt < ADOPT_ATTEMPTS && !claimed; attempt++) {
+          const snapshot = await cloudOrders.snapshot(localOrderId);
+          if (snapshot.id !== localOrderId) {
+            throw new AdoptRefusedError(409, 'ADOPT_REFUSED', 'Neispravan odgovor servera');
+          }
+          localOrderService.validateSnapshot(snapshot, target);
+          try {
+            claimed = await cloudOrders.adopt(localOrderId, {
+              tableId,
+              version: snapshot.version,
+            });
+          } catch (error) {
+            // Changed between our read and our claim: read and validate again.
+            if (error instanceof CloudOrderRefusedError && error.code === 'ORDER_CHANGED') continue;
+            throw error;
+          }
+        }
+        if (!claimed) {
+          throw new AdoptRefusedError(
+            409,
+            'ADOPT_REFUSED',
+            'Račun se upravo menja na serveru — pokušajte ponovo'
+          );
+        }
+
+        try {
+          const adopted = localOrderService.adoptFromCloud(claimed, target);
+          return reply
+            .status(201)
+            .send(toOrderResponse(localOrderService, adopted.order, adopted.items, logger));
+        } catch (error) {
+          // The claim landed but the mirror could not be stored: give the order back, so the
+          // guest is not locked out of a bill no till holds.
+          await cloudOrders.release(localOrderId).catch((releaseError: unknown) => {
+            logger.error(
+              { err: releaseError, orderId: localOrderId },
+              'Could not release a cloud claim after a failed adoption'
+            );
+          });
+          throw error;
+        }
+      } catch (error) {
+        if (error instanceof AdoptRefusedError) {
+          return reply.status(error.status).send({ error: error.message, code: error.code });
+        }
+        if (error instanceof CloudOrderRefusedError) {
+          return reply
+            .status(error.status === 404 ? 404 : 409)
+            .send({ error: error.message, code: error.code });
+        }
+        if (error instanceof CloudConfigError) {
+          return reply.status(502).send({
+            error:
+              'Kasa nije ispravno povezana sa serverom (konfiguracija) — obratite se administratoru.',
+            code: 'CLOUD_CONFIG',
+          });
+        }
+        if (error instanceof CloudUnreachableError) {
+          return reply.status(503).send({
+            error: 'Račun je otvoren preko QR menija — potrebna je veza sa serverom.',
+            code: 'CLOUD_UNREACHABLE',
+          });
+        }
+        logger.error({ err: error }, 'Failed to adopt cloud order');
+        return reply.status(500).send({ error: 'Failed to adopt order' });
       }
     }
   );
@@ -272,6 +472,14 @@ export function registerOrderRoutes(
       const { localOrderId, itemId } = request.params as { localOrderId: string; itemId: string };
       const body = request.body as { employeeId?: string; reason?: string } | undefined;
 
+      // The device is not the employee: the item void needs a signed employee assertion. Which
+      // key it must hold depends on the item -- orders.add_item for a line not yet sent,
+      // orders.cancel_sent_item for one already in the kitchen -- and is decided inside the
+      // write against the item's current status (LocalOrderService.voidItem). The recorded
+      // employee is the asserted one, never the body's.
+      const employee = requireEmployee(request, reply, employeeAuth, body?.employeeId);
+      if (!employee) return reply;
+
       // Ownership before the write: another tenant's order is indistinguishable from none.
       if (!localOrderService.getById(localOrderId, { tenantId: request.tenantId })) {
         return reply.status(404).send({ error: 'Porudžbina nije pronađena' });
@@ -279,14 +487,20 @@ export function registerOrderRoutes(
 
       try {
         const result = localOrderService.voidItem(localOrderId, itemId, {
-          employeeId: body?.employeeId,
+          employeeId: employee.employeeId,
+          employeeAssertion: employee.assertion,
           reason: body?.reason,
+          mayVoidPending: employee.permissions.has('orders.add_item'),
+          mayVoidSent: employee.permissions.has('orders.cancel_sent_item'),
         });
         if (!result) {
           return reply.status(404).send({ error: 'Porudžbina nije pronađena' });
         }
         return reply.send(toOrderResponse(localOrderService, result.order, result.items, logger));
       } catch (error) {
+        if (error instanceof ItemVoidPermissionError) {
+          return sendPermissionDenied(reply, error.permission);
+        }
         if (error instanceof PaymentGuardError) return sendGuardError(reply, error);
         logger.error({ err: error }, 'Failed to void local order item');
         return reply.status(500).send({ error: 'Failed to void item' });
@@ -458,6 +672,16 @@ export function registerOrderRoutes(
       };
       const body = request.body as { employeeId?: string; reason?: string } | undefined;
 
+      // payments.void, checked HERE: it used to be enforced only by pos-web hiding the button.
+      const employee = requireEmployeePermission(
+        request,
+        reply,
+        employeeAuth,
+        'payments.void',
+        body?.employeeId
+      );
+      if (!employee) return reply;
+
       const order = localOrderService.getById(localOrderId, { tenantId: request.tenantId });
       if (!order) {
         return reply.status(404).send({ error: 'Porudžbina nije pronađena' });
@@ -465,7 +689,8 @@ export function registerOrderRoutes(
 
       try {
         const result = localOrderService.voidPayment(localOrderId, paymentId, {
-          employeeId: body?.employeeId,
+          employeeId: employee.employeeId,
+          employeeAssertion: employee.assertion,
           reason: body?.reason,
         });
         if (!result) {
@@ -548,6 +773,9 @@ function toOrderResponse(
     })),
     localSequence: order.local_sequence,
     synced: localOrderService.isSynced(order.id),
+    // A QR guest bill this gateway adopted, as opposed to one a waiter opened here: the till
+    // labels them apart in its bill picker ("QR račun" vs "Račun konobara").
+    adopted: !!order.adopted_at,
   };
 }
 
@@ -602,6 +830,8 @@ function toPaymentResponse(
     employeeId: payment.employee_id,
     cashSessionId: payment.cash_session_id,
     createdAt: payment.created_at,
+    // v15: taken in the cloud before the till adopted the bill; voidable only there.
+    adopted: payment.adopted === 1,
     synced: localOrderService.isSynced(order.id),
   };
 }

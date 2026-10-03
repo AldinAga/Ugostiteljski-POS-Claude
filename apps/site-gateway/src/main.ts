@@ -18,6 +18,7 @@ import { EntitlementCacheService } from './components/entitlement-cache.js';
 import { HardLockManager } from './components/hard-lock.js';
 import { DevicePairingService } from './components/device-pairing.js';
 import { DeviceAuthService, registerDeviceAuth } from './core/device-auth.js';
+import { EmployeeAssertionVerifier } from './core/employee-assertion.js';
 import { PairingAttemptLimiter } from './core/pairing-rate-limit.js';
 import { ModuleAccessResolver } from './components/module-access-resolver.js';
 import { PrintQueueService } from './components/print/print-queue.service.js';
@@ -26,6 +27,10 @@ import { FiscalizationService } from './components/fiscal/fiscalization.service.
 import { registerFiscalRoutes } from './components/fiscal/fiscal-routes.js';
 import { LocalOrderService } from './components/orders/local-order.service.js';
 import { registerOrderRoutes } from './components/orders/order-routes.js';
+import {
+  HttpCloudOrderClient,
+  UnconfiguredCloudOrderClient,
+} from './components/orders/cloud-order-client.js';
 import helmet from '@fastify/helmet';
 import cors from '@fastify/cors';
 import websocket from '@fastify/websocket';
@@ -52,7 +57,21 @@ async function bootstrap() {
   const moduleAccess = new ModuleAccessResolver(config, entitlementCache);
   const printQueue = new PrintQueueService(db, logger);
   const fiscalService = new FiscalizationService(db, logger);
-  const localOrderService = new LocalOrderService(db, logger);
+  const localOrderService = new LocalOrderService(db, logger, {
+    timeZone: config.LOCATION_TIMEZONE,
+  });
+  // The gateway's own device-authenticated read of cloud orders (table adoption / confirmation).
+  // Unpaired: every adopt is refused as "server unreachable" rather than trusting anyone else.
+  const cloudOrders =
+    config.DEVICE_ID && config.DEVICE_CREDENTIAL
+      ? new HttpCloudOrderClient({
+          baseUrl: config.cloudApiBaseUrl,
+          deviceId: config.DEVICE_ID,
+          credential: config.DEVICE_CREDENTIAL,
+          gatewayId: config.SITE_ID ?? config.DEVICE_ID,
+          timeoutMs: config.SYNC_REQUEST_TIMEOUT_MS ?? 10000,
+        })
+      : new UnconfiguredCloudOrderClient();
   const metricsService = new MetricsService(db);
 
   // Initial entitlement fetch (non-fatal)
@@ -113,7 +132,20 @@ async function bootstrap() {
 
   registerPrintRoutes(gateway, printQueue, logger);
   registerFiscalRoutes(gateway, fiscalService, logger);
-  registerOrderRoutes(gateway, localOrderService, logger);
+  // Void routes verify the acting employee offline with the entitlement public key, against the
+  // same rollback-resistant clock the entitlement cache uses.
+  registerOrderRoutes(
+    gateway,
+    localOrderService,
+    logger,
+    new EmployeeAssertionVerifier({
+      publicKey: config.ENTITLEMENT_PUBLIC_KEY,
+      now: () => entitlementCache.getTrustedNow(),
+      logger,
+      observeIssuedAt: (issuedAt) => entitlementCache.observeTrustedTime(issuedAt),
+    }),
+    cloudOrders
+  );
   registerMetricsRoutes(gateway, metricsService);
 
   // pairing:generate / pairing:verify are HTTP-only (api/routes.ts) -- see websocket.ts's doc
@@ -133,7 +165,7 @@ async function bootstrap() {
     deviceCredential: config.DEVICE_CREDENTIAL,
     pollIntervalMs: config.SYNC_POLL_INTERVAL_MS,
     batchSize: config.SYNC_BATCH_SIZE,
-    maxRetryCount: config.SYNC_MAX_RETRY_COUNT,
+    deadLetterAfterRejections: config.SYNC_DEAD_LETTER_AFTER_REJECTIONS,
     retryBaseMs: config.SYNC_RETRY_BASE_MS,
     retryMaxMs: config.SYNC_RETRY_MAX_MS,
     requestTimeoutMs: config.SYNC_REQUEST_TIMEOUT_MS,

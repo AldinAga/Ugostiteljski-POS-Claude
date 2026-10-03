@@ -49,6 +49,7 @@ export function TablesPage() {
   const { user, logout } = useAuthStore();
   const resolveLocationId = useCartStore((state) => state.resolveLocationId);
   const selectTable = useCartStore((state) => state.selectTable);
+  const resumeTableOrder = useCartStore((state) => state.resumeTableOrder);
   const locationError = useCartStore((state) => state.error);
   const { areas, tables, isLoading, error, loaded, fetchTables } = useTablesStore();
 
@@ -153,9 +154,13 @@ export function TablesPage() {
       setQrTable(table);
       return;
     }
-    if (table.status !== 'available') return;
+    if (table.status !== 'available' && table.status !== 'occupied') return;
     const label = table.name?.trim() || `Sto ${table.number}`;
     selectTable(table.id, label);
+    // An occupied table already has a bill: load it rather than start a second one. Not
+    // awaited -- the order screen opens at once and fills in, and any product tapped before
+    // the lookup lands waits for it inside the cart store (ensureOrder).
+    if (table.status === 'occupied') void resumeTableOrder();
     navigate('/orders');
   }
 

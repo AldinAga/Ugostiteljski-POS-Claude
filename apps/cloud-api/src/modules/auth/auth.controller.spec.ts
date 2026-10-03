@@ -1,10 +1,11 @@
-import { UnauthorizedException } from '@nestjs/common';
+import { ForbiddenException, UnauthorizedException } from '@nestjs/common';
 import { AuthController } from './auth.controller';
 import { EmployeeService } from './employee.service';
 import { AuthTokenService } from './auth-token.service';
 import { RbacService } from './rbac.service';
 import { CsrfService, ProxyIdentityService, SessionCookieService } from '../../common/auth';
 import { TurnstileService } from '../platform/turnstile.service';
+import { EmployeeAssertionService } from './employee-assertion.service';
 
 const disabledTurnstile = {
   isEnabled: jest.fn().mockResolvedValue(false),
@@ -33,7 +34,8 @@ describe('AuthController.login', () => {
       {} as ProxyIdentityService,
       {} as SessionCookieService,
       {} as CsrfService,
-      disabledTurnstile
+      disabledTurnstile,
+      {} as EmployeeAssertionService
     );
 
     const result = await controller.login({
@@ -64,7 +66,8 @@ describe('AuthController.login', () => {
       {} as ProxyIdentityService,
       {} as SessionCookieService,
       {} as CsrfService,
-      disabledTurnstile
+      disabledTurnstile,
+      {} as EmployeeAssertionService
     );
 
     await expect(
@@ -76,15 +79,13 @@ describe('AuthController.login', () => {
 describe('AuthController.me', () => {
   function controllerWith(isDemo: boolean) {
     const employeeService = {
-      findById: jest
-        .fn()
-        .mockResolvedValue({
-          id: 'e1',
-          tenantId: 't1',
-          firstName: 'A',
-          lastName: 'B',
-          email: 'a@b',
-        }),
+      findById: jest.fn().mockResolvedValue({
+        id: 'e1',
+        tenantId: 't1',
+        firstName: 'A',
+        lastName: 'B',
+        email: 'a@b',
+      }),
       isDemoTenant: jest.fn().mockResolvedValue(isDemo),
     } as unknown as EmployeeService;
     const rbac = {
@@ -98,7 +99,8 @@ describe('AuthController.me', () => {
       {} as ProxyIdentityService,
       {} as SessionCookieService,
       csrf,
-      disabledTurnstile
+      disabledTurnstile,
+      {} as EmployeeAssertionService
     );
     return { controller, employeeService };
   }
@@ -114,5 +116,42 @@ describe('AuthController.me', () => {
     const { controller } = controllerWith(false);
     const res = await controller.me({ employeeId: 'e1', tenantId: 't1', jti: 'j' });
     expect(res.tenant).toEqual({ isDemo: false });
+  });
+});
+
+describe('AuthController.issueGatewayAssertion', () => {
+  function controllerWith(issue: jest.Mock) {
+    return new AuthController(
+      {} as EmployeeService,
+      {} as AuthTokenService,
+      {} as RbacService,
+      {} as ProxyIdentityService,
+      {} as SessionCookieService,
+      {} as CsrfService,
+      disabledTurnstile,
+      { issue } as unknown as EmployeeAssertionService
+    );
+  }
+
+  it('issues for the AUTHENTICATED employee and tenant, from the session', async () => {
+    const issue = jest.fn().mockResolvedValue({ assertion: 'a', expiresAt: 'x' });
+    const res = await controllerWith(issue).issueGatewayAssertion({
+      employeeId: 'e1',
+      tenantId: 't1',
+    });
+    expect(issue).toHaveBeenCalledWith('t1', 'e1');
+    expect(res).toEqual({ assertion: 'a', expiresAt: 'x' });
+  });
+
+  it('refuses a QR-guest session, so a guest token cannot become a staff statement', async () => {
+    const issue = jest.fn();
+    await expect(
+      controllerWith(issue).issueGatewayAssertion({
+        employeeId: 'guest-emp',
+        tenantId: 't1',
+        guestTableId: 'table-1',
+      })
+    ).rejects.toThrow(ForbiddenException);
+    expect(issue).not.toHaveBeenCalled();
   });
 });
