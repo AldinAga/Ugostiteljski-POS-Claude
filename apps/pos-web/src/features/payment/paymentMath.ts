@@ -76,14 +76,14 @@ export function buildCardReference(input: { last4?: string; authCode?: string })
 
 // The till itself only takes cash and card. The rest arrive on a QR bill adopted from the cloud,
 // where the guest may have paid part online, by voucher or by transfer before the till took it
-// over; each cloud method is mapped explicitly to the fiscal type that describes it ("online"
-// has no closer type than Other).
+// over; each cloud method is mapped explicitly to the fiscal type that describes it. ESIR treats
+// an online card payment as Card.
 const FISCAL_TYPE_BY_METHOD = {
   cash: 'Cash',
   card: 'Card',
   voucher: 'Voucher',
   bank_transfer: 'WireTransfer',
-  online: 'Other',
+  online: 'Card',
   other: 'Other',
 } as const;
 const FISCAL_ORDER: ReadonlyArray<IssueFiscalInvoicePayment['paymentType']> = [

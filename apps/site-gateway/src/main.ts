@@ -26,6 +26,10 @@ import { FiscalizationService } from './components/fiscal/fiscalization.service.
 import { registerFiscalRoutes } from './components/fiscal/fiscal-routes.js';
 import { LocalOrderService } from './components/orders/local-order.service.js';
 import { registerOrderRoutes } from './components/orders/order-routes.js';
+import {
+  HttpCloudOrderClient,
+  UnconfiguredCloudOrderClient,
+} from './components/orders/cloud-order-client.js';
 import helmet from '@fastify/helmet';
 import cors from '@fastify/cors';
 import websocket from '@fastify/websocket';
@@ -52,7 +56,21 @@ async function bootstrap() {
   const moduleAccess = new ModuleAccessResolver(config, entitlementCache);
   const printQueue = new PrintQueueService(db, logger);
   const fiscalService = new FiscalizationService(db, logger);
-  const localOrderService = new LocalOrderService(db, logger);
+  const localOrderService = new LocalOrderService(db, logger, {
+    timeZone: config.LOCATION_TIMEZONE,
+  });
+  // The gateway's own device-authenticated read of cloud orders (table adoption / confirmation).
+  // Unpaired: every adopt is refused as "server unreachable" rather than trusting anyone else.
+  const cloudOrders =
+    config.DEVICE_ID && config.DEVICE_CREDENTIAL
+      ? new HttpCloudOrderClient({
+          baseUrl: config.cloudApiBaseUrl,
+          deviceId: config.DEVICE_ID,
+          credential: config.DEVICE_CREDENTIAL,
+          gatewayId: config.SITE_ID ?? config.DEVICE_ID,
+          timeoutMs: config.SYNC_REQUEST_TIMEOUT_MS ?? 10000,
+        })
+      : new UnconfiguredCloudOrderClient();
   const metricsService = new MetricsService(db);
 
   // Initial entitlement fetch (non-fatal)
@@ -113,7 +131,7 @@ async function bootstrap() {
 
   registerPrintRoutes(gateway, printQueue, logger);
   registerFiscalRoutes(gateway, fiscalService, logger);
-  registerOrderRoutes(gateway, localOrderService, logger);
+  registerOrderRoutes(gateway, localOrderService, logger, cloudOrders);
   registerMetricsRoutes(gateway, metricsService);
 
   // pairing:generate / pairing:verify are HTTP-only (api/routes.ts) -- see websocket.ts's doc

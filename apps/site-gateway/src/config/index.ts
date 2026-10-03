@@ -20,6 +20,9 @@ const ConfigSchema = Type.Object({
   SITE_ID: Type.Optional(Type.String()),
   TENANT_ID: Type.Optional(Type.String()),
   LOCATION_ID: Type.Optional(Type.String()),
+  // IANA zone of the location. The business day (orders.business_date, the stale-bill rule)
+  // turns at local midnight, the same clock cloud-api uses.
+  LOCATION_TIMEZONE: Type.Optional(Type.String({ default: 'Europe/Belgrade' })),
   CLOUD_API_URL: Type.Optional(Type.String({ default: 'http://localhost:3000' })),
   ENTITLEMENT_PUBLIC_KEY: Type.Optional(Type.String()),
   ENTITLEMENT_REFRESH_INTERVAL_MS: Type.Optional(Type.Number({ default: 300000 })),

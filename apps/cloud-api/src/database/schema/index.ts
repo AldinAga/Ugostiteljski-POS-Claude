@@ -897,6 +897,10 @@ export const orders = pgTable(
     openedAt: timestamp('opened_at', { withTimezone: true }).notNull().defaultNow(),
     closedAt: timestamp('closed_at', { withTimezone: true }),
     businessDate: varchar('business_date', { length: 10 }), // YYYY-MM-DD in location TZ
+    // 0036: a QR guest order taken over by a till's Site Gateway (SyncService.adoptOrderForDevice).
+    // Once set, the guest can no longer add to or send the order -- the till's copy is the bill.
+    adoptedByDeviceId: uuid('adopted_by_device_id'),
+    adoptedAt: timestamp('adopted_at', { withTimezone: true }),
     revision: integer('revision').notNull().default(1),
     metadata: jsonb('metadata').notNull().default({}),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),

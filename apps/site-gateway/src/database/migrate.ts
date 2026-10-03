@@ -163,6 +163,9 @@ function applyAlterSteps(db: Database.Database, fromVersion: number): void {
     // rows (never synced back), so the fiscal receipt lists every tender.
     if (tableExistsSync(db, 'local_orders')) {
       addColumnIfMissing(db, 'local_orders', 'adopted_at', 'adopted_at TEXT');
+      // Set when the cloud reports the bill finished while it is still open here; never set on
+      // any existing row (nothing has asked the cloud about them yet).
+      addColumnIfMissing(db, 'local_orders', 'stale_at', 'stale_at TEXT');
     }
     if (tableExistsSync(db, 'local_payments')) {
       addColumnIfMissing(db, 'local_payments', 'adopted', 'adopted INTEGER NOT NULL DEFAULT 0');

@@ -253,6 +253,13 @@
       "when": 1788300000000,
       "tag": "0035_payment_void_permission",
       "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1788400000000,
+      "tag": "0036_order_adopted_by_device",
+      "breakpoints": true
     }
   ]
 }

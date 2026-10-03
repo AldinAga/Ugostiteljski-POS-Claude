@@ -40,7 +40,12 @@ export class OrderController {
     // This prevents cross-tenant order creation where an attacker in Tenant A
     // could pass tenantId: "tenant-b-id" in the body to create orders for Tenant B.
     // The TenancyGuard validates request.tenantId matches the JWT's tenant claim.
-    return this.orderService.create({ ...data, tenantId: request.tenantId });
+    const order = { ...data, tenantId: request.tenantId };
+    // From the token claim: a QR guest may not open a new bill at a table whose bill a till has
+    // taken over (it would never be charged there). Staff calls are unchanged.
+    return request.guestTableId
+      ? this.orderService.create(order, { guestTableId: request.guestTableId })
+      : this.orderService.create(order);
   }
 
   @Get()
@@ -96,6 +101,8 @@ export class OrderController {
       // pos-web AND the public QR guest session both land here; neither may set its own price.
       priceSource: 'catalog',
       discountAllowed,
+      // From the token claim, never the body: a guest may not add to an order a till adopted.
+      guest: !!request.guestTableId,
     });
   }
 
@@ -116,6 +123,7 @@ export class OrderController {
       tenantId: request.tenantId,
       employeeId: body.employeeId,
       expectedRevision: body.expectedRevision,
+      guest: !!request.guestTableId,
     });
   }
 

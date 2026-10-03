@@ -165,6 +165,7 @@ describe('runMigrations v15 — adopted cloud orders', () => {
 
     const order = db.prepare('SELECT * FROM local_orders WHERE id = ?').get('order-1') as any;
     expect(order.adopted_at).toBeNull();
+    expect(order.stale_at).toBeNull();
     const pay = db.prepare('SELECT * FROM local_payments WHERE id = ?').get('pay-1') as any;
     expect(pay.adopted).toBe(0);
     expect((db.prepare('SELECT version FROM schema_version').get() as any).version).toBe(15);

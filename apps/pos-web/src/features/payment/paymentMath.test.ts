@@ -86,10 +86,11 @@ describe('toFiscalPayments', () => {
       ])
     ).toEqual([
       { paymentType: 'Cash', amountMinor: 4000 },
+      // ESIR: an online card payment is a card tender.
+      { paymentType: 'Card', amountMinor: 1000 },
       { paymentType: 'Voucher', amountMinor: 3000 },
       { paymentType: 'WireTransfer', amountMinor: 2000 },
-      // online and other both have no closer fiscal type; one line, summed.
-      { paymentType: 'Other', amountMinor: 1050 },
+      { paymentType: 'Other', amountMinor: 50 },
     ]);
   });
 
@@ -102,7 +103,7 @@ describe('toFiscalPayments', () => {
     const tenders = toFiscalPayments(payments);
     expect(tenders).toEqual([
       { paymentType: 'Cash', amountMinor: 126000 },
-      { paymentType: 'Other', amountMinor: 60000 },
+      { paymentType: 'Card', amountMinor: 60000 },
     ]);
     // The gateway's fiscal guard requires the tenders to sum to the invoice total.
     expect(tenders.reduce((s, t) => s + t.amountMinor, 0)).toBe(186000);

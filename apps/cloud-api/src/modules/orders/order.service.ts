@@ -11,6 +11,7 @@ import { eq, and, desc, asc, isNull, inArray, sql, count } from 'drizzle-orm';
 import { hasPgErrorCode } from '../../common/errors';
 import { calculateOrderItemTotals, sumTotals } from './order-pricing';
 import { closeOrderIfFullyPaid, orderIsOpen } from './close-order';
+import { GUEST_ORDER_ADOPTED_MESSAGE } from './order-adoption.constants';
 import { InventoryService } from '../inventory/inventory.service';
 import { KdsEventsService } from '../kds/kds-events.service';
 import { deriveTicketStatus } from '../kds/production-ticket-status.util';
@@ -105,31 +106,34 @@ export class OrderService {
    * jedinstveni indeks `orders_location_number_idx` odbije drugi insert i mi
    * transakciju ponavljamo sa svežim brojem (isprobamo najviše N puta).
    */
-  async create(data: {
-    /**
-     * Optional client-generated durable id (Phase 2 offline slice — Site Gateway's
-     * local-first order CREATE, see docs/superpowers/specs/2026-08-18-offline-order-creation.md).
-     * When set, `create` is idempotent on this id: a retried call (e.g. a redelivered
-     * `order.created.offline` sync event) returns the already-created order instead of
-     * inserting a second one. When omitted, behaves exactly as before (cloud-direct
-     * order creation from pos-web) with a server-generated random id.
-     */
-    id?: string;
-    tenantId: string;
-    locationId: string;
-    tableId?: string;
-    areaId?: string;
-    employeeId?: string;
-    type?: string;
-    guestCount?: number;
-    currency?: string;
-    note?: string;
-    businessDate?: string;
-    /** Set only by DeliveryService for a Wolt/Glovo-originated order (see
-     *  schema/index.ts's comment on orders.externalPlatform). Both or neither. */
-    externalPlatform?: string;
-    externalRef?: string;
-  }) {
+  async create(
+    data: {
+      /**
+       * Optional client-generated durable id (Phase 2 offline slice — Site Gateway's
+       * local-first order CREATE, see docs/superpowers/specs/2026-08-18-offline-order-creation.md).
+       * When set, `create` is idempotent on this id: a retried call (e.g. a redelivered
+       * `order.created.offline` sync event) returns the already-created order instead of
+       * inserting a second one. When omitted, behaves exactly as before (cloud-direct
+       * order creation from pos-web) with a server-generated random id.
+       */
+      id?: string;
+      tenantId: string;
+      locationId: string;
+      tableId?: string;
+      areaId?: string;
+      employeeId?: string;
+      type?: string;
+      guestCount?: number;
+      currency?: string;
+      note?: string;
+      businessDate?: string;
+      /** Set only by DeliveryService for a Wolt/Glovo-originated order (see
+       *  schema/index.ts's comment on orders.externalPlatform). Both or neither. */
+      externalPlatform?: string;
+      externalRef?: string;
+    },
+    guest?: { guestTableId: string }
+  ) {
     if (data.id) {
       const [existing] = await this.db
         .select()
@@ -146,6 +150,7 @@ export class OrderService {
           await this.assertLocationBelongsToTenant(tx, data.locationId, data.tenantId);
           if (data.tableId)
             await this.assertTableBelongsToLocation(tx, data.tableId, data.locationId);
+          if (guest) await this.assertGuestTableNotAdopted(tx, data.tenantId, guest, data.tableId);
 
           const now = new Date();
           const orderNumber = await this.nextOrderNumber(tx, data.locationId, data.businessDate);
@@ -276,6 +281,8 @@ export class OrderService {
       tenantId: string;
       employeeId?: string;
       expectedRevision?: number;
+      /** The caller is a QR guest session (OrderController reads it from the token claim). */
+      guest?: boolean;
     } & AddItemPricing
   ) {
     const { tenantId, employeeId: _employeeId, expectedRevision, priceSource } = opts;
@@ -320,6 +327,13 @@ export class OrderService {
         // a state conflict (409), matching the Site Gateway's answer for the same case.
         if (status === 'closed') throw new ConflictException('Račun je plaćen');
         throw new BadRequestException(`Narudžba je ${status} - nije moguće dodavati stavke`);
+      }
+      // A till has taken this order over (OrderAdoptionService): its gateway copy is the bill
+      // now, and an item the guest added here would never be charged. Checked on the claimed
+      // row, so a concurrent adoption either committed first (refused here) or waits for this
+      // add (and mirrors the item).
+      if (opts.guest && claimed.adoptedByDeviceId) {
+        throw new ConflictException(GUEST_ORDER_ADOPTED_MESSAGE);
       }
       this.assertNotStale(claimed, expectedRevision);
       if (!Number.isInteger(input.quantity) || input.quantity <= 0) {
@@ -471,13 +485,17 @@ export class OrderService {
   async sendItemsToKitchen(
     orderId: string,
     itemIds: string[] | undefined,
-    opts: { tenantId: string; employeeId?: string; expectedRevision?: number }
+    opts: { tenantId: string; employeeId?: string; expectedRevision?: number; guest?: boolean }
   ) {
     const { tenantId, employeeId, expectedRevision } = opts;
     return this.db.transaction(async (tx: any) => {
       const order = await this.ensureOrder(orderId, tx, tenantId);
       if (order.status === 'closed' || order.status === 'voided' || order.status === 'cancelled') {
         throw new BadRequestException(`Narudžba je ${order.status} - nije moguće slati u kuhinju`);
+      }
+      // Same rule as addItem: once a till adopted the order, sending is the till's job.
+      if (opts.guest && order.adoptedByDeviceId) {
+        throw new ConflictException(GUEST_ORDER_ADOPTED_MESSAGE);
       }
       this.assertNotStale(order, expectedRevision);
       const now = new Date();
@@ -1530,6 +1548,43 @@ export class OrderService {
         and(eq(fields.id, locationId), eq(fields.tenantId, tenantId)),
     });
     if (!location) throw new BadRequestException('Lokacija ne pripada ovom tenantu');
+  }
+
+  /**
+   * A QR guest opens a new bill on every submit. Once a till has adopted the table's open bill
+   * (orders.adopted_by_device_id), a new guest bill there would sit in the cloud only and never
+   * be charged at the till -- so it is refused with the message guest-web shows. Both the
+   * guest's token table and the table named in the body are checked. The table rows are locked
+   * first; OrderAdoptionService takes the same lock before its claim, so the two serialize.
+   */
+  private async assertGuestTableNotAdopted(
+    tx: any,
+    tenantId: string,
+    guest: { guestTableId: string },
+    bodyTableId: string | undefined
+  ) {
+    // Both ids are already vouched for: the token's by GuestService, the body's by
+    // assertTableBelongsToLocation just above (tables carry no tenant column of their own).
+    const tableIds = [...new Set([guest.guestTableId, bodyTableId].filter(Boolean))] as string[];
+    await tx
+      .select({ id: schema.tables.id })
+      .from(schema.tables)
+      .where(inArray(schema.tables.id, tableIds))
+      .orderBy(schema.tables.id)
+      .for('update');
+    const [adopted] = await tx
+      .select({ id: schema.orders.id })
+      .from(schema.orders)
+      .where(
+        and(
+          eq(schema.orders.tenantId, tenantId),
+          inArray(schema.orders.tableId, tableIds),
+          sql`${schema.orders.adoptedByDeviceId} IS NOT NULL`,
+          orderIsOpen()
+        )
+      )
+      .limit(1);
+    if (adopted) throw new ConflictException(GUEST_ORDER_ADOPTED_MESSAGE);
   }
 
   private async assertTableBelongsToLocation(client: any, tableId: string, locationId: string) {

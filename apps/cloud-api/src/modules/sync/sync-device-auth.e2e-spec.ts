@@ -25,6 +25,7 @@ import { SyncService } from './sync.service';
 import { SyncDeviceAuthGuard } from './sync-device-auth.guard';
 import { OrderService } from '../orders/order.service';
 import { PaymentService } from '../payments/payment.service';
+import { OrderAdoptionService } from './order-adoption.service';
 
 type Row = Record<string, any>;
 type HTTPRes = { status: number; body: any };
@@ -253,6 +254,7 @@ describe('POST /sync/events — device-credential authentication (real app + in-
   let store: any;
   let orderService: { create: jest.Mock };
   let paymentService: { capturePayment: jest.Mock };
+  let orderAdoption: { adoptForDevice: jest.Mock; getSnapshot: jest.Mock };
 
   const SYNC = '/api/v1/sync/events';
   const DEVICES = '/api/v1/devices';
@@ -316,6 +318,10 @@ describe('POST /sync/events — device-credential authentication (real app + in-
 
     orderService = { create: jest.fn().mockResolvedValue({ id: 'order-1' }) };
     paymentService = { capturePayment: jest.fn().mockResolvedValue({ id: 'payment-1' }) };
+    orderAdoption = {
+      adoptForDevice: jest.fn().mockResolvedValue({ id: 'adopted' }),
+      getSnapshot: jest.fn().mockResolvedValue({ id: 'snap' }),
+    };
 
     const moduleRef = await Test.createTestingModule({
       imports: [DatabaseModule, DevicesModule],
@@ -325,6 +331,7 @@ describe('POST /sync/events — device-credential authentication (real app + in-
         SyncDeviceAuthGuard,
         { provide: OrderService, useValue: orderService },
         { provide: PaymentService, useValue: paymentService },
+        { provide: OrderAdoptionService, useValue: orderAdoption },
       ],
     })
       .overrideProvider(DRIZZLE_DB)
@@ -372,6 +379,58 @@ describe('POST /sync/events — device-credential authentication (real app + in-
   function inboxRows(): Row[] {
     return store._table(schema.syncInboxEvents);
   }
+
+  describe('order adoption routes (/sync/orders/:id/adopt, /snapshot)', () => {
+    const ORDER = '44444444-4444-4444-8444-444444444444';
+    const auth = () => ({
+      'x-device-id': deviceA.id,
+      'x-device-credential': deviceA.credential,
+    });
+
+    beforeEach(() => {
+      orderAdoption.adoptForDevice.mockClear();
+      orderAdoption.getSnapshot.mockClear();
+    });
+
+    it('refuses an unauthenticated adopt (401) and claims nothing', async () => {
+      const res = await httpCall(app, 'POST', `/api/v1/sync/orders/${ORDER}/adopt`);
+      expect(res.status).toBe(401);
+      expect(orderAdoption.adoptForDevice).not.toHaveBeenCalled();
+    });
+
+    it("scopes the adopt to the AUTHENTICATED device's tenant, location and id -- headers can't widen it", async () => {
+      const res = await httpCall(app, 'POST', `/api/v1/sync/orders/${ORDER}/adopt`, undefined, {
+        ...auth(),
+        'x-location-id': '33333333-3333-4333-8333-333333333333',
+      });
+      expect(res.status).toBe(200);
+      expect(orderAdoption.adoptForDevice).toHaveBeenCalledWith(
+        { tenantId: TENANT_A, locationId: LOCATION_A, deviceId: deviceA.id },
+        ORDER
+      );
+    });
+
+    it('refuses a device bound to no location (403): there is nothing to scope to', async () => {
+      const res = await httpCall(app, 'GET', `/api/v1/sync/orders/${ORDER}/snapshot`, undefined, {
+        'x-device-id': deviceB.id,
+        'x-device-credential': deviceB.credential,
+      });
+      expect(res.status).toBe(403);
+      expect(orderAdoption.getSnapshot).not.toHaveBeenCalled();
+    });
+
+    it('rejects a malformed order id with 400', async () => {
+      const res = await httpCall(
+        app,
+        'GET',
+        `/api/v1/sync/orders/not-a-uuid/snapshot`,
+        undefined,
+        auth()
+      );
+      expect(res.status).toBe(400);
+      expect(orderAdoption.getSnapshot).not.toHaveBeenCalled();
+    });
+  });
 
   it('rejects an unauthenticated delivery with 401 and applies NO business effect', async () => {
     const before = inboxRows().length;

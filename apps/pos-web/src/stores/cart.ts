@@ -167,70 +167,32 @@ const OPEN_ORDER_STATUSES = new Set(['open', 'sent', 'in_progress', 'ready', 'se
 const TABLE_LOOKUP_ERROR = 'Neuspešno učitavanje otvorenog računa za sto. Pokušajte ponovo.';
 const QR_ORDER_OFFLINE_ERROR = 'Račun je otvoren preko QR menija — potrebna je veza sa serverom.';
 
-/** cloud-api GET /orders/:id: the order row plus its items (with modifiers). */
-interface CloudOrderDetail extends Omit<OrderResponse, 'items'> {
-  areaId?: string | null;
-  businessDate?: string | null;
-  items?: Array<
-    Omit<NonNullable<OrderResponse['items']>[number], 'modifiers'> & {
-      modifiers?: Array<{
-        modifierId?: string | null;
-        name: string;
-        priceDeltaMinor: number;
-        quantity?: number;
-      }>;
-    }
-  >;
+/**
+ * Asks the gateway to take over a cloud-only (QR) bill. Resolves with the bill, or null when the
+ * gateway holds it already paid (ORDER_CLOSED_LOCALLY: nothing to resume).
+ */
+async function adoptOnGateway(orderId: string, tableId: string): Promise<OrderResponse | null> {
+  try {
+    return await gatewayClient.post<OrderResponse>(`/orders/${orderId}/adopt`, { tableId });
+  } catch (err) {
+    if (gatewayErrorCode(err) === 'ORDER_CLOSED_LOCALLY') return null;
+    throw err;
+  }
 }
 
-/** cloud-api GET /payments row (only the fields the gateway mirrors). */
-interface CloudPayment {
-  id: string;
-  methodType: string;
-  status: string;
-  amountMinor: number;
-  tipMinor?: number;
-  reference?: string | null;
+function gatewayErrorCode(err: unknown): unknown {
+  return (err as { response?: { data?: { code?: unknown } } } | null)?.response?.data?.code;
 }
 
 /**
- * The cloud order reduced to what the gateway mirrors (its adopt route rejects unknown order
- * fields). Ids are kept verbatim: they are what later item / payment / void events reference.
- * Captured payments go along so the closing fiscal receipt lists every tender (the guest's
- * online part included) and sums to the total.
+ * The gateway's own words for a refused adoption (another till took the bill, the bill does not
+ * add up, the server is unreachable...), or undefined when the failure was not a gateway answer.
  */
-function toAdoptSnapshot(order: CloudOrderDetail, tableId: string, payments: CloudPayment[]) {
-  return {
-    tableId,
-    ...(order.areaId ? { areaId: order.areaId } : {}),
-    currency: order.currency,
-    ...(order.businessDate ? { businessDate: order.businessDate } : {}),
-    payments: payments
-      .filter((p) => p.status === 'captured')
-      .map((p) => ({
-        id: p.id,
-        methodType: p.methodType,
-        amountMinor: p.amountMinor,
-        ...(p.tipMinor ? { tipMinor: p.tipMinor } : {}),
-        ...(p.reference ? { reference: p.reference } : {}),
-      })),
-    items: (order.items ?? []).map((item) => ({
-      id: item.id,
-      productId: item.productId,
-      productName: item.productName,
-      quantity: item.quantity,
-      unitPriceMinor: item.unitPriceMinor,
-      lineTotalMinor: item.lineTotalMinor,
-      status: item.status,
-      modifiers: (item.modifiers ?? []).map((m) => ({
-        ...(m.modifierId ? { modifierId: m.modifierId } : {}),
-        name: m.name,
-        priceDeltaMinor: m.priceDeltaMinor,
-        ...(m.quantity ? { quantity: m.quantity } : {}),
-      })),
-      note: item.note ?? null,
-    })),
-  };
+function adoptErrorMessage(err: unknown): string | undefined {
+  const data = (err as { response?: { data?: { error?: unknown; code?: unknown } } } | null)
+    ?.response?.data;
+  if (data?.code === 'CLOUD_UNREACHABLE') return QR_ORDER_OFFLINE_ERROR;
+  return typeof data?.error === 'string' && typeof data?.code === 'string' ? data.error : undefined;
 }
 
 export const useCartStore = create<CartState>((set, get) => {
@@ -307,13 +269,12 @@ export const useCartStore = create<CartState>((set, get) => {
     //
     // Offline-first, in this order:
     //  1. The gateway (GET /orders/open). A bill opened at a till lives there, so the table
-    //     reopens with the WAN down.
-    //  2. Only if the gateway has none, cloud-api (GET /orders by table). A bill found only there
-    //     was opened outside the till (a QR guest order). The gateway ADOPTS it
-    //     (POST /orders/:id/adopt, with the order as the cloud returned it) before the till
-    //     touches it, so add / send / pay / void go through the gateway like any other bill. The
-    //     till sends the snapshot because it holds the user session cloud-api requires; the
-    //     gateway has none.
+    //     reopens with the WAN down. Online, the gateway confirms it against the cloud itself.
+    //  2. Only if the gateway has none, cloud-api (GET /orders by table, orders.read -- which
+    //     waiters hold). A bill found only there was opened outside the till (a QR guest order):
+    //     the till asks the gateway to ADOPT it, naming only the order and the table. The gateway
+    //     reads the bill from the cloud itself over its device channel; nothing about money comes
+    //     from here.
     //  3. Neither has an open bill: the cart stays empty and the first product opens one.
     resumeTableOrder: () => {
       const tableId = get().tableId;
@@ -342,19 +303,19 @@ export const useCartStore = create<CartState>((set, get) => {
               params: { locationId, tableId, limit: 20 },
             });
             const open = orders.find((order) => OPEN_ORDER_STATUSES.has(order.status));
+            // The cashier may have moved on to another table meanwhile: adopting for the old
+            // one would be harmless but pointless (review M9).
+            if (generation !== cartGeneration) return;
             if (open) {
-              const [cloudOrder, cloudPayments] = await Promise.all([
-                apiClient.get<CloudOrderDetail>(`/orders/${open.id}`),
-                apiClient.get<{ items?: CloudPayment[] }>('/payments', {
-                  params: { locationId, orderId: open.id, status: 'captured', pageSize: 100 },
-                }),
-              ]);
               failure = TABLE_LOOKUP_ERROR;
-              const adopted = await gatewayClient.post<OrderResponse>(
-                `/orders/${cloudOrder.id}/adopt`,
-                toAdoptSnapshot(cloudOrder, tableId, cloudPayments.items ?? [])
-              );
-              setIfCurrent(generation, { ...mapOrder(adopted), isLoadingOrder: false });
+              const adopted = await adoptOnGateway(open.id, tableId);
+              if (adopted) {
+                setIfCurrent(generation, { ...mapOrder(adopted), isLoadingOrder: false });
+              } else {
+                // Paid at this till already; its last payment just has not reached the cloud.
+                // Nothing to resume: the table can take a new bill.
+                setIfCurrent(generation, { isLoadingOrder: false });
+              }
             } else {
               // No open bill (it was closed meanwhile): the cart stays empty and the first
               // product opens a new order, exactly as for a free table.
@@ -362,10 +323,13 @@ export const useCartStore = create<CartState>((set, get) => {
             }
           }
           if (generation === cartGeneration) tableLookupPending = false;
-        } catch {
+        } catch (err) {
           // tableLookupPending deliberately stays true: until the lookup succeeds, ensureOrder
           // retries it rather than opening a second bill for a table that already has one.
-          setIfCurrent(generation, { isLoadingOrder: false, error: failure });
+          setIfCurrent(generation, {
+            isLoadingOrder: false,
+            error: adoptErrorMessage(err) ?? failure,
+          });
         }
       })();
       tableLookup = lookup;

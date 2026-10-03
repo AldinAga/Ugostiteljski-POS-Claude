@@ -302,7 +302,10 @@ CREATE TABLE IF NOT EXISTS local_orders (
   -- v15: set when the order was opened in the cloud (QR guest) and mirrored here by the till.
   -- Such an order and its adopted items/payments already exist in the cloud, so no outbox event
   -- is ever written for them.
-  adopted_at TEXT
+  adopted_at TEXT,
+  -- v15: the cloud reported this bill closed/cancelled while it was still open here; it is never
+  -- offered for its table again (kept for audit).
+  stale_at TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_local_orders_table ON local_orders(tenant_id, table_id);

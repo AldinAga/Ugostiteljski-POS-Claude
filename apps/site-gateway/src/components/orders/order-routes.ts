@@ -2,9 +2,18 @@ import type { FastifyInstance, FastifyReply } from 'fastify';
 import { Type } from '@sinclair/typebox';
 import type { Logger } from '../../core/logger.js';
 import { resolveTenantScope } from '../../core/device-auth.js';
-import { AdoptConflictError, PaymentGuardError } from './local-order.service.js';
+import {
+  AdoptRefusedError,
+  LocalOrderService as LocalOrders,
+  PaymentGuardError,
+} from './local-order.service.js';
+import {
+  CloudOrderRefusedError,
+  CloudUnreachableError,
+  UnconfiguredCloudOrderClient,
+  type CloudOrderClient,
+} from './cloud-order-client.js';
 import type {
-  AdoptCloudOrderInput,
   LocalOrderRow,
   LocalOrderItemRow,
   LocalPaymentRow,
@@ -40,7 +49,8 @@ import type {
 export function registerOrderRoutes(
   gateway: FastifyInstance,
   localOrderService: LocalOrderService,
-  logger: Logger
+  logger: Logger,
+  cloudOrders: CloudOrderClient = new UnconfiguredCloudOrderClient()
 ): void {
   gateway.post(
     '/orders',
@@ -126,6 +136,10 @@ export function registerOrderRoutes(
   // The table's open bill on THIS gateway, so the till can reopen an occupied table with the WAN
   // down (the bill lives here). `{ order: null }` -- not a 404 -- when there is none: "no local
   // bill" is an answer the till acts on (it then asks the cloud), not an error.
+  //
+  // Online, a bill the cloud already knows is confirmed against it first (ruling R-C): one the
+  // cloud has closed or cancelled is marked stale and the next candidate is tried. Offline, or
+  // for a bill not yet synced, the local copy stands -- the till must keep working without WAN.
   gateway.get(
     '/orders/open',
     {
@@ -140,20 +154,40 @@ export function registerOrderRoutes(
       const { tableId } = request.query as { tableId: string };
       const scope = resolveTenantScope(request, reply);
       if (!scope) return reply;
-      const found = localOrderService.findOpenOrderForTable(tableId, {
-        tenantId: scope.tenantId,
-        locationId: scope.locationId || undefined,
-      });
-      return reply.send({
-        order: found ? toOrderResponse(localOrderService, found.order, found.items, logger) : null,
-      });
+      const where = { tenantId: scope.tenantId, locationId: scope.locationId || undefined };
+
+      const rejected: string[] = [];
+      for (;;) {
+        const found = localOrderService.findOpenOrderForTable(tableId, where, rejected);
+        if (!found) return reply.send({ order: null });
+        if (localOrderService.isKnownToCloud(found.order.id)) {
+          try {
+            const cloud = await cloudOrders.snapshot(found.order.id);
+            if (LocalOrders.isFinishedInCloud(cloud.status)) {
+              localOrderService.markStale(found.order.id);
+              rejected.push(found.order.id);
+              continue;
+            }
+          } catch (error) {
+            // Unreachable (offline) or refused: nothing was learned, keep the local bill.
+            if (!(
+              error instanceof CloudUnreachableError || error instanceof CloudOrderRefusedError
+            )) {
+              logger.error({ err: error }, 'Cloud confirmation of a local bill failed');
+            }
+          }
+        }
+        return reply.send({
+          order: toOrderResponse(localOrderService, found.order, found.items, logger),
+        });
+      }
     }
   );
 
-  // Adopt a bill that exists only in the cloud (a QR guest order) so the till can add, send,
-  // void and pay it through this gateway like any other bill. The till sends the order as it
-  // read it from cloud-api (it holds the user session the gateway does not have); nothing is
-  // re-emitted to the cloud for what it already has -- see LocalOrderService.adoptCloudOrder.
+  // Take over a bill that exists only in the cloud (a QR guest order) so the till can add, send,
+  // void and pay it through this gateway like any other bill. The till names the order and its
+  // table, nothing more: the gateway claims the order and reads it from the cloud itself, over
+  // its device-authenticated channel, and validates it (rulings R-A/R-B, review C1).
   gateway.post(
     '/orders/:localOrderId/adopt',
     {
@@ -163,93 +197,53 @@ export function registerOrderRoutes(
           { additionalProperties: false }
         ),
         body: Type.Object(
-          {
-            tableId: Type.Optional(Type.String({ maxLength: 64 })),
-            areaId: Type.Optional(Type.String({ maxLength: 64 })),
-            currency: Type.String({ minLength: 3, maxLength: 3 }),
-            businessDate: Type.Optional(Type.String({ maxLength: 10 })),
-            payments: Type.Array(
-              Type.Object(
-                {
-                  id: Type.String({ minLength: 1, maxLength: 64 }),
-                  methodType: Type.String({ minLength: 1, maxLength: 32 }),
-                  amountMinor: Type.Integer({ minimum: 1 }),
-                  tipMinor: Type.Optional(Type.Integer({ minimum: 0 })),
-                  reference: Type.Optional(
-                    Type.Union([Type.String({ maxLength: 150 }), Type.Null()])
-                  ),
-                },
-                { additionalProperties: false }
-              ),
-              { maxItems: 50 }
-            ),
-            items: Type.Array(
-              Type.Object(
-                {
-                  id: Type.String({ minLength: 1, maxLength: 64 }),
-                  productId: Type.Optional(
-                    Type.Union([Type.String({ maxLength: 64 }), Type.Null()])
-                  ),
-                  productName: Type.String({ minLength: 1, maxLength: 200 }),
-                  quantity: Type.Integer({ minimum: 1, maximum: 10000 }),
-                  unitPriceMinor: Type.Integer(),
-                  lineTotalMinor: Type.Integer({ minimum: 0 }),
-                  status: Type.String({ minLength: 1, maxLength: 32 }),
-                  modifiers: Type.Optional(
-                    Type.Array(
-                      Type.Object({
-                        modifierId: Type.Optional(
-                          Type.Union([Type.String({ maxLength: 64 }), Type.Null()])
-                        ),
-                        name: Type.String({ minLength: 1, maxLength: 150 }),
-                        priceDeltaMinor: Type.Integer(),
-                        quantity: Type.Optional(Type.Integer({ minimum: 1, maximum: 10 })),
-                      }),
-                      { maxItems: 20 }
-                    )
-                  ),
-                  note: Type.Optional(Type.Union([Type.String({ maxLength: 500 }), Type.Null()])),
-                },
-                { additionalProperties: true }
-              ),
-              { maxItems: 500 }
-            ),
-          },
+          { tableId: Type.String({ minLength: 1, maxLength: 64 }) },
           { additionalProperties: false }
         ),
       },
     },
     async (request, reply) => {
       const { localOrderId } = request.params as { localOrderId: string };
-      const body = request.body as Omit<AdoptCloudOrderInput, 'id' | 'tenantId' | 'locationId'>;
+      const { tableId } = request.body as { tableId: string };
       const scope = resolveTenantScope(request, reply);
       if (!scope) return reply;
       if (!scope.locationId) {
         return reply.status(400).send({ error: 'locationId is required' });
       }
+      const target = { tenantId: scope.tenantId, locationId: scope.locationId };
 
       try {
-        const result = localOrderService.adoptCloudOrder({
-          ...body,
-          items: body.items.map((item) => ({
-            ...item,
-            modifiers: item.modifiers?.map((m) => ({
-              ...m,
-              modifierId: m.modifierId ?? undefined,
-            })),
-          })),
-          id: localOrderId,
-          tenantId: scope.tenantId,
-          locationId: scope.locationId,
-        });
-        // Another tenant's order id is indistinguishable from one that does not exist.
-        if (!result) return reply.status(404).send({ error: 'Porudžbina nije pronađena' });
+        const existing = localOrderService.findExistingForAdopt(localOrderId, target);
+        if (existing) {
+          return reply.send(
+            toOrderResponse(localOrderService, existing.order, existing.items, logger)
+          );
+        }
+
+        const snapshot = await cloudOrders.adopt(localOrderId);
+        if (snapshot.id !== localOrderId) {
+          return reply
+            .status(409)
+            .send({ error: 'Neispravan odgovor servera', code: 'ADOPT_REFUSED' });
+        }
+        const adopted = localOrderService.adoptFromCloud(snapshot, { ...target, tableId });
         return reply
-          .status(result.created ? 201 : 200)
-          .send(toOrderResponse(localOrderService, result.order, result.items, logger));
+          .status(201)
+          .send(toOrderResponse(localOrderService, adopted.order, adopted.items, logger));
       } catch (error) {
-        if (error instanceof AdoptConflictError) {
-          return reply.status(409).send({ error: error.message, code: 'ADOPT_CONFLICT' });
+        if (error instanceof AdoptRefusedError) {
+          return reply.status(error.status).send({ error: error.message, code: error.code });
+        }
+        if (error instanceof CloudOrderRefusedError) {
+          return reply
+            .status(error.status === 404 ? 404 : 409)
+            .send({ error: error.message, code: error.code });
+        }
+        if (error instanceof CloudUnreachableError) {
+          return reply.status(503).send({
+            error: 'Račun je otvoren preko QR menija — potrebna je veza sa serverom.',
+            code: 'CLOUD_UNREACHABLE',
+          });
         }
         logger.error({ err: error }, 'Failed to adopt cloud order');
         return reply.status(500).send({ error: 'Failed to adopt order' });

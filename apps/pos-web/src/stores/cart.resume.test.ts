@@ -4,9 +4,10 @@ import type { Product } from './catalog';
 /**
  * Re-opening an occupied table (useCartStore.resumeTableOrder). The till is offline-first:
  *  1. the gateway is asked first -- a bill opened on this gateway reopens with the WAN down;
- *  2. only when the gateway has none is the cloud asked; a cloud-only bill (QR guest order) is
- *     ADOPTED by the gateway before the till touches it, so add / pay / void go through the
- *     gateway as for any other bill;
+ *  2. only when the gateway has none is the cloud asked (GET /orders by table); a cloud-only bill
+ *     (QR guest order) is ADOPTED by the gateway, which reads it from the cloud itself -- the till
+ *     sends the order id and the table, never items or payments, and never calls GET /payments
+ *     (waiters lack payments.view);
  *  3. while the bill is unknown the cart never opens a second order for the table.
  */
 
@@ -64,79 +65,31 @@ const LOCAL_ORDER = {
   items: [ITEM],
 };
 
-/** cloud-api GET /orders/:id for a QR guest bill (raw row + items, extra columns included). */
-const CLOUD_ORDER = {
-  id: 'order-qr',
-  revision: 3,
-  status: 'open',
-  currency: 'RSD',
-  totalMinor: 80000,
-  paidMinor: 20000,
-  tableId: 'table-5',
-  areaId: 'area-1',
-  businessDate: '2026-10-01',
-  tenantId: 'tenant-1',
-  items: [
-    {
-      id: 'qr-item-1',
-      orderId: 'order-qr',
-      productId: 'prod-2',
-      productName: 'Pljeskavica',
-      quantity: 1,
-      unitPriceMinor: 80000,
-      lineTotalMinor: 80000,
-      status: 'pending',
-      modifiers: [
-        {
-          id: 'oim-1',
-          orderItemId: 'qr-item-1',
-          modifierId: 'mod-1',
-          name: 'Kajmak',
-          priceDeltaMinor: 0,
-        },
-      ],
-      note: 'Bez luka',
-      displayOrder: 0,
-    },
-  ],
-};
-
+/** What the gateway answers after adopting the QR bill (built from ITS cloud read). */
 const ADOPTED = {
   id: 'order-qr',
   revision: 2,
   status: 'open',
   currency: 'RSD',
   totalMinor: 80000,
-  items: [{ ...CLOUD_ORDER.items[0], modifiers: [{ name: 'Kajmak', priceDeltaMinor: 0 }] }],
+  items: [{ ...ITEM, id: 'qr-item-1', productName: 'Pljeskavica', lineTotalMinor: 80000 }],
 };
 
 const QR_OFFLINE = 'Račun je otvoren preko QR menija — potrebna je veza sa serverom.';
 
-function cloudOnline() {
+function gatewayError(status: number, data: Record<string, unknown>) {
+  return Object.assign(new Error(String(status)), { response: { status, data } });
+}
+
+function cloudOnline(
+  list = [
+    { id: 'order-paid', status: 'paid' },
+    { id: 'order-qr', status: 'open' },
+  ]
+) {
   cloudGet.mockImplementation(async (url: string) => {
     if (url === '/locations') return [{ id: 'loc-1' }];
-    if (url === '/orders')
-      return [
-        { id: 'order-paid', status: 'paid' },
-        { id: CLOUD_ORDER.id, status: 'open' },
-      ];
-    if (url === `/orders/${CLOUD_ORDER.id}`) return CLOUD_ORDER;
-    if (url === '/payments')
-      return {
-        items: [
-          {
-            id: 'cloud-pay-1',
-            orderId: CLOUD_ORDER.id,
-            methodType: 'card',
-            status: 'captured',
-            amountMinor: 20000,
-            tipMinor: 0,
-            reference: '4242',
-            currency: 'RSD',
-          },
-        ],
-        total: 1,
-      };
+    if (url === '/orders') return list;
     throw new Error(`unexpected GET ${url}`);
   });
 }
@@ -183,41 +136,21 @@ describe('useCartStore.resumeTableOrder', () => {
     expect(state.error).toBeNull();
   });
 
-  it('adopts a cloud-only (QR) bill on the gateway, then bills it through the gateway', async () => {
+  it('has the gateway adopt a cloud-only (QR) bill, sending only the order and the table', async () => {
     gatewayHas(null);
     cloudOnline();
     gatewayPost.mockImplementation(async (url: string) => {
-      if (url === `/orders/${CLOUD_ORDER.id}/adopt`) return ADOPTED;
-      if (url === `/orders/${CLOUD_ORDER.id}/items`) return { ...ADOPTED, revision: 3 };
+      if (url === '/orders/order-qr/adopt') return ADOPTED;
+      if (url === '/orders/order-qr/items') return { ...ADOPTED, revision: 3 };
       throw new Error(`unexpected POST ${url}`);
     });
 
     await useCartStore.getState().resumeTableOrder();
 
-    const [, snapshot] = gatewayPost.mock.calls[0];
-    expect(snapshot).toEqual({
-      tableId: 'table-5',
-      areaId: 'area-1',
-      currency: 'RSD',
-      businessDate: '2026-10-01',
-      // The guest's online payment travels with the bill, so the closing receipt lists it.
-      payments: [{ id: 'cloud-pay-1', methodType: 'card', amountMinor: 20000, reference: '4242' }],
-      items: [
-        {
-          id: 'qr-item-1',
-          productId: 'prod-2',
-          productName: 'Pljeskavica',
-          quantity: 1,
-          unitPriceMinor: 80000,
-          lineTotalMinor: 80000,
-          status: 'pending',
-          modifiers: [{ modifierId: 'mod-1', name: 'Kajmak', priceDeltaMinor: 0 }],
-          note: 'Bez luka',
-        },
-      ],
-    });
+    expect(gatewayPost.mock.calls[0]).toEqual(['/orders/order-qr/adopt', { tableId: 'table-5' }]);
+    // Only the table's order list is read from the cloud: no order detail, no payments.
+    expect(cloudGet.mock.calls.map((c) => c[0]).sort()).toEqual(['/locations', '/orders']);
     expect(useCartStore.getState().orderId).toBe('order-qr');
-    expect(useCartStore.getState().items.map((i) => i.id)).toEqual(['qr-item-1']);
 
     await useCartStore.getState().addProduct(product, 1, 'emp-1');
     // Never a second order for the table; the guest's items are not re-added.
@@ -244,13 +177,72 @@ describe('useCartStore.resumeTableOrder', () => {
     expect(postedUrls()).toEqual(['/orders/order-qr/adopt', '/orders/order-qr/items']);
   });
 
+  it("shows the gateway's own reason when the cloud cannot be reached from the gateway", async () => {
+    gatewayHas(null);
+    cloudOnline();
+    gatewayPost.mockRejectedValue(
+      gatewayError(503, { error: 'whatever the gateway says', code: 'CLOUD_UNREACHABLE' })
+    );
+    await useCartStore.getState().resumeTableOrder();
+    expect(useCartStore.getState().error).toBe(QR_OFFLINE);
+    expect(useCartStore.getState().orderId).toBeNull();
+  });
+
+  it('shows the refusal when another till already took the bill, and opens nothing', async () => {
+    gatewayHas(null);
+    cloudOnline();
+    gatewayPost.mockRejectedValue(
+      gatewayError(409, {
+        error: 'Narudžbu je već preuzela druga kasa',
+        code: 'ORDER_ADOPTED_ELSEWHERE',
+      })
+    );
+    await useCartStore.getState().resumeTableOrder();
+    expect(useCartStore.getState().error).toBe('Narudžbu je već preuzela druga kasa');
+    expect(await useCartStore.getState().addProduct(product, 1, 'emp-1')).toBe(false);
+    expect(postedUrls().every((u) => u.endsWith('/adopt'))).toBe(true);
+  });
+
+  it('treats a bill already paid at this till as no open bill (its payment is still syncing)', async () => {
+    gatewayHas(null);
+    cloudOnline();
+    gatewayPost.mockImplementation(async (url: string) => {
+      if (url.endsWith('/adopt')) {
+        throw gatewayError(409, {
+          error: 'Račun je već naplaćen na kasi',
+          code: 'ORDER_CLOSED_LOCALLY',
+        });
+      }
+      if (url === '/orders') {
+        return {
+          id: 'order-new',
+          revision: 1,
+          status: 'open',
+          currency: 'RSD',
+          totalMinor: 0,
+          items: [],
+        };
+      }
+      return {
+        id: 'order-new',
+        revision: 2,
+        status: 'open',
+        currency: 'RSD',
+        totalMinor: 25000,
+        items: [],
+      };
+    });
+
+    await useCartStore.getState().resumeTableOrder();
+    expect(useCartStore.getState()).toMatchObject({ orderId: null, error: null });
+
+    expect(await useCartStore.getState().addProduct(product, 1, 'emp-1')).toBe(true);
+    expect(postedUrls()).toEqual(['/orders/order-qr/adopt', '/orders', '/orders/order-new/items']);
+  });
+
   it('leaves the cart empty when neither the gateway nor the cloud has an open bill', async () => {
     gatewayHas(null);
-    cloudGet.mockImplementation(async (url: string) => {
-      if (url === '/locations') return [{ id: 'loc-1' }];
-      if (url === '/orders') return [{ id: 'order-paid', status: 'paid' }];
-      throw new Error(`unexpected GET ${url}`);
-    });
+    cloudOnline([{ id: 'order-paid', status: 'paid' }]);
     gatewayPost
       .mockResolvedValueOnce({
         id: 'order-new',
@@ -316,5 +308,27 @@ describe('useCartStore.resumeTableOrder', () => {
     expect(state.tableId).toBe('table-8');
     expect(state.orderId).toBeNull();
     expect(state.items).toEqual([]);
+  });
+
+  it('does not adopt for a table the cashier already left (M9)', async () => {
+    gatewayHas(null);
+    let releaseList: (value: unknown) => void = () => undefined;
+    cloudGet.mockImplementation(async (url: string) => {
+      if (url === '/locations') return [{ id: 'loc-1' }];
+      if (url === '/orders')
+        return new Promise((resolve) => {
+          releaseList = resolve;
+        });
+      throw new Error(`unexpected GET ${url}`);
+    });
+    const resumed = useCartStore.getState().resumeTableOrder();
+    await new Promise((r) => setTimeout(r, 0));
+    await new Promise((r) => setTimeout(r, 0));
+
+    useCartStore.getState().selectTable('table-8', 'Sto 8');
+    releaseList([{ id: 'order-qr', status: 'open' }]);
+    await resumed;
+
+    expect(gatewayPost).not.toHaveBeenCalled();
   });
 });
