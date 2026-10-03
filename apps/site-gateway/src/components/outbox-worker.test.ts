@@ -891,4 +891,93 @@ describe('OutboxWorker', () => {
       }
     });
   });
+
+  /**
+   * Review N3: a void event carries the employee's signed assertion -- a bearer statement valid
+   * for hours. It must stay while the event is pending (the cloud verifies it), and must not stay
+   * at rest once the row is settled, where anyone reading the gateway DB could lift it.
+   */
+  describe('employee assertion at rest', () => {
+    const URL_ = 'https://cloud.example/sync/events';
+    const voidPayload = {
+      clientOrderId: 'o-1',
+      clientPaymentId: 'p-1',
+      employeeId: 'emp-1',
+      employeeAssertion: 'BEARER-ASSERTION',
+    };
+    const storedPayload = (id: string) => JSON.parse(getRow(db, id).payload);
+
+    it('keeps it while pending, sends it, and clears it once delivered', async () => {
+      const id = insertOutboxRow(db, {
+        eventType: 'order.payment_voided.offline',
+        payload: voidPayload,
+      });
+      const fetchMock = vi.fn().mockRejectedValueOnce(new TypeError('fetch failed'));
+      const worker = new OutboxWorker(
+        db,
+        logger,
+        { syncEndpointUrl: URL_, retryBaseMs: 0, retryMaxMs: 0 },
+        fetchMock as any
+      );
+
+      await worker.pollOnce();
+      expect(storedPayload(id).employeeAssertion).toBe('BEARER-ASSERTION');
+
+      fetchMock.mockResolvedValue(new Response('{}', { status: 200 }));
+      await worker.pollOnce();
+
+      const sent = JSON.parse(fetchMock.mock.calls.at(-1)![1].body);
+      expect(sent.payload.employeeAssertion).toBe('BEARER-ASSERTION');
+      expect(getRow(db, id).processed_at).not.toBeNull();
+      expect(storedPayload(id)).not.toHaveProperty('employeeAssertion');
+      expect(storedPayload(id)).toMatchObject({ clientPaymentId: 'p-1', employeeId: 'emp-1' });
+    });
+
+    it('clears it when the cloud refusal dead-letters the event', async () => {
+      const id = insertOutboxRow(db, {
+        eventType: 'order.payment_voided.offline',
+        payload: voidPayload,
+      });
+      const fetchMock = vi
+        .fn()
+        .mockImplementation(async () => cloudError(422, 'SYNC_VOID_REFUSED: employee_inactive'));
+      const worker = new OutboxWorker(
+        db,
+        logger,
+        { syncEndpointUrl: URL_, deadLetterAfterRejections: 1, retryBaseMs: 0, retryMaxMs: 0 },
+        fetchMock as any
+      );
+
+      await worker.pollOnce();
+
+      expect(getRow(db, id).dead_lettered_at).not.toBeNull();
+      expect(storedPayload(id)).not.toHaveProperty('employeeAssertion');
+      expect(storedPayload(id).clientPaymentId).toBe('p-1');
+    });
+
+    it('clears it when an operator skips a stuck event', () => {
+      const id = insertOutboxRow(db, {
+        eventType: 'order.payment_voided.offline',
+        payload: voidPayload,
+      });
+
+      expect(skipOutboxEvent(db, id)).toBe(true);
+
+      expect(storedPayload(id)).not.toHaveProperty('employeeAssertion');
+    });
+
+    it('leaves a non-JSON payload untouched (no crash on a corrupt row)', async () => {
+      const id = insertOutboxRow(db, { rawPayload: 'not json at all' });
+      const worker = new OutboxWorker(
+        db,
+        logger,
+        { syncEndpointUrl: URL_ },
+        vi.fn().mockResolvedValue(new Response('{}', { status: 200 })) as any
+      );
+
+      await worker.pollOnce();
+
+      expect(getRow(db, id).payload).toBe('not json at all');
+    });
+  });
 });

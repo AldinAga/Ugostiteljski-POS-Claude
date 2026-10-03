@@ -336,26 +336,29 @@ describe('void routes require an authorised employee', () => {
       expect(observedIssuedAt).toEqual([issuedAt]);
     });
 
-    it('refuses 403 an assertion bound to another location than this device', async () => {
-      const res = await voidPayment({
-        'x-employee-assertion': assertion({
-          employee_id: MANAGER,
-          permissions: ['payments.void'],
-          location_id: 'loc-somewhere-else',
-        }),
-      });
-      expect(res.statusCode).toBe(403);
-      expect(res.json().code).toBe('EMPLOYEE_ASSERTION_INVALID');
-      expect(paymentStatus()).toBe('captured');
-    });
+    // Ruling N1: no location binding. Roles are tenant-wide and an owner covering several venues
+    // must be able to void at any till of the tenant.
+    it('accepts the assertion on a device of another location of the same tenant', async () => {
+      const credential = generateDeviceCredential();
+      db.prepare(
+        `INSERT INTO device (id, site_id, name, credential_hash, tenant_id, location_id, status)
+         VALUES ('dev-other-loc', 'site', 'POS', ?, ?, 'loc-other-venue', 'active')`
+      ).run(sha256Hex(credential), TENANT_A);
 
-    it('accepts an assertion bound to THIS device location', async () => {
-      const res = await voidPayment({
-        'x-employee-assertion': assertion({
-          employee_id: MANAGER,
-          permissions: ['payments.void'],
-          location_id: LOCATION,
-        }),
+      // The order belongs to LOCATION; the tenant is what scopes it, so the other venue's till
+      // reaches it -- and the void is not refused for the location.
+      const res = await app.inject({
+        method: 'POST',
+        url: `/orders/${orderId}/payments/${paymentId}/void`,
+        headers: {
+          'x-device-id': 'dev-other-loc',
+          'x-device-credential': credential,
+          'x-employee-assertion': assertion({
+            employee_id: MANAGER,
+            permissions: ['payments.void'],
+          }),
+        },
+        payload: {},
       });
       expect(res.statusCode).toBe(200);
     });

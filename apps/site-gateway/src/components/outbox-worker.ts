@@ -1,5 +1,6 @@
 import type Database from 'better-sqlite3';
 import type { Logger } from '../core/logger.js';
+import { CLEAR_EMPLOYEE_ASSERTION_SQL } from './outbox-bearer.js';
 
 /**
  * Real transactional-outbox delivery worker.
@@ -401,7 +402,7 @@ export class OutboxWorker {
       // previous (e.g. concurrent) attempt is never double-processed.
       const result = this.db
         .prepare(
-          `UPDATE outbox SET processed_at = ?, last_error = NULL
+          `UPDATE outbox SET processed_at = ?, last_error = NULL, ${CLEAR_EMPLOYEE_ASSERTION_SQL}
            WHERE id = ? AND processed_at IS NULL`
         )
         .run(nowIso, message.id);
@@ -435,7 +436,8 @@ export class OutboxWorker {
       this.db
         .prepare(
           `UPDATE outbox
-           SET retry_count = ?, rejection_count = ?, last_error = ?, dead_lettered_at = ?
+           SET retry_count = ?, rejection_count = ?, last_error = ?, dead_lettered_at = ?,
+               ${CLEAR_EMPLOYEE_ASSERTION_SQL}
            WHERE id = ? AND processed_at IS NULL`
         )
         .run(
@@ -486,7 +488,7 @@ export class OutboxWorker {
   private deadLetter(message: OutboxRow, reason: string, nowIso: string): void {
     this.db
       .prepare(
-        `UPDATE outbox SET last_error = ?, dead_lettered_at = ?
+        `UPDATE outbox SET last_error = ?, dead_lettered_at = ?, ${CLEAR_EMPLOYEE_ASSERTION_SQL}
          WHERE id = ? AND processed_at IS NULL`
       )
       .run(reason, nowIso, message.id);

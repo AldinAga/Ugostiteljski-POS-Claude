@@ -45,20 +45,25 @@ interface GatewayAssertionResponse {
 }
 
 /**
- * Fetches the signed employee assertion the Site Gateway requires for voids. Best effort, and
- * fail closed: any failure leaves NO assertion (never the previous user's), so the gateway
- * refuses voids with a 403 the till can show, while ordinary sales keep working.
+ * Fetches the signed employee assertion the Site Gateway requires for voids.
+ *
+ * On LOGIN (`keepCurrent: false`) whatever the till held is dropped first: it may be the previous
+ * user's, and failing closed (no assertion -> the gateway refuses voids with a 403) beats voiding
+ * as someone else. On a REFRESH (`keepCurrent: true`) the current assertion is the same user's and
+ * still valid, so it is kept until a new one arrives -- a refresh during a WAN outage must not take
+ * voids away early. Either way a failure is retried with backoff, and at once when the browser
+ * reports it is back online.
  */
-async function loadEmployeeAssertion(): Promise<void> {
-  clearEmployeeAssertion();
+async function loadEmployeeAssertion(options: { keepCurrent: boolean }): Promise<void> {
+  if (!options.keepCurrent) dropEmployeeAssertion();
   try {
     const res = await apiClient.post<GatewayAssertionResponse>('/auth/gateway-assertion');
-    if (res?.assertion) {
-      setEmployeeAssertion(res.assertion);
-      scheduleAssertionRefresh(res.expiresAt);
-    }
+    if (!res?.assertion) throw new Error('No assertion in the response');
+    setEmployeeAssertion(res.assertion);
+    assertionFailures = 0;
+    scheduleAssertionRefresh(res.expiresAt);
   } catch {
-    // Left cleared on purpose (see above).
+    scheduleAssertionRetry();
   }
 }
 
@@ -66,11 +71,24 @@ async function loadEmployeeAssertion(): Promise<void> {
 const ASSERTION_REFRESH_LEAD_MS = 10 * 60_000;
 /** Floor between refreshes, so a bad expiresAt cannot spin a tight loop. */
 const ASSERTION_REFRESH_MIN_MS = 60_000;
+/** Retry backoff after a failed fetch: 1, 2, 4, 8 minutes, then every 10. */
+const ASSERTION_RETRY_BASE_MS = 60_000;
+const ASSERTION_RETRY_MAX_MS = 10 * 60_000;
 let assertionRefreshTimer: ReturnType<typeof setTimeout> | null = null;
+let assertionFailures = 0;
+/** True while the last fetch failed and a retry is pending (what `online` short-circuits). */
+let assertionRetryPending = false;
 
 function cancelAssertionRefresh(): void {
   if (assertionRefreshTimer) clearTimeout(assertionRefreshTimer);
   assertionRefreshTimer = null;
+  assertionRetryPending = false;
+}
+
+function runAssertionRefresh(): void {
+  cancelAssertionRefresh();
+  // Only for a still-logged-in user; logout/401 cancel the timer anyway.
+  if (useAuthStore.getState().isAuthenticated) void loadEmployeeAssertion({ keepCurrent: true });
 }
 
 function scheduleAssertionRefresh(expiresAt: string | undefined): void {
@@ -81,16 +99,28 @@ function scheduleAssertionRefresh(expiresAt: string | undefined): void {
     expires - Date.now() - ASSERTION_REFRESH_LEAD_MS,
     ASSERTION_REFRESH_MIN_MS
   );
-  assertionRefreshTimer = setTimeout(() => {
-    assertionRefreshTimer = null;
-    // Only for a still-logged-in user; logout/401 cancel the timer anyway.
-    if (useAuthStore.getState().isAuthenticated) void loadEmployeeAssertion();
-  }, delay);
+  assertionRefreshTimer = setTimeout(runAssertionRefresh, delay);
+}
+
+function scheduleAssertionRetry(): void {
+  cancelAssertionRefresh();
+  const delay = Math.min(ASSERTION_RETRY_BASE_MS * 2 ** assertionFailures, ASSERTION_RETRY_MAX_MS);
+  assertionFailures += 1;
+  assertionRetryPending = true;
+  assertionRefreshTimer = setTimeout(runAssertionRefresh, delay);
+}
+
+// Regained connectivity: a failed fetch is retried now instead of at the end of its backoff.
+if (typeof window !== 'undefined') {
+  window.addEventListener('online', () => {
+    if (assertionRetryPending) runAssertionRefresh();
+  });
 }
 
 /** Logout / session loss: no assertion, and no refresh that would mint a new one. */
 function dropEmployeeAssertion(): void {
   cancelAssertionRefresh();
+  assertionFailures = 0;
   clearEmployeeAssertion();
 }
 
@@ -140,7 +170,8 @@ export const useAuthStore = create<AuthState>((set) => ({
       } catch {
         permissions = undefined;
       }
-      await loadEmployeeAssertion();
+      // A new login: never keep what the till held for whoever was here before.
+      await loadEmployeeAssertion({ keepCurrent: false });
       set({
         user: { id: response.employeeId, employeeCode, tenantId, permissions },
         isAuthenticated: true,
@@ -178,7 +209,7 @@ export const useAuthStore = create<AuthState>((set) => ({
         set({ user: null, isAuthenticated: false, isLoading: false });
         return;
       }
-      await loadEmployeeAssertion();
+      await loadEmployeeAssertion({ keepCurrent: false });
       set({
         user: {
           id: session.id,

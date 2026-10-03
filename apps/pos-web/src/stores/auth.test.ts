@@ -141,6 +141,99 @@ describe('POS auth store', () => {
     }
   });
 
+  /**
+   * Review N4: a refresh during a WAN outage used to drop the still-valid assertion and never
+   * retry, so the till lost voids until the next login. Now the current assertion stays until a
+   * new one arrives, a failed refresh is retried with backoff, and regained connectivity retries
+   * at once.
+   */
+  describe('refresh failures', () => {
+    async function loginWithFirstAssertion(now: number) {
+      postMock
+        .mockResolvedValueOnce({ verified: true, employeeId: 'emp-1', csrfToken: 'csrf-1' })
+        .mockResolvedValueOnce({
+          assertion: 'first',
+          expiresAt: new Date(now + 60 * 60_000).toISOString(),
+        });
+      vi.spyOn(globalThis, 'fetch').mockRejectedValueOnce(new TypeError('Failed to fetch'));
+      await useAuthStore.getState().loginWithPin('EMP001', '1234');
+      expect(readEmployeeAssertion()).toBe('first');
+    }
+
+    it('keeps the current assertion when a refresh fails, and retries with backoff', async () => {
+      vi.useFakeTimers();
+      try {
+        const now = Date.now();
+        await loginWithFirstAssertion(now);
+
+        postMock.mockRejectedValueOnce(new Error('WAN down'));
+        await vi.advanceTimersByTimeAsync(50 * 60_000); // refresh fires (10 min before expiry)
+        expect(postMock).toHaveBeenLastCalledWith('/auth/gateway-assertion');
+        expect(readEmployeeAssertion()).toBe('first'); // still usable
+
+        postMock.mockResolvedValueOnce({
+          assertion: 'second',
+          expiresAt: new Date(now + 3 * 60 * 60_000).toISOString(),
+        });
+        await vi.advanceTimersByTimeAsync(61_000); // first retry after ~1 minute
+        expect(readEmployeeAssertion()).toBe('second');
+      } finally {
+        await useAuthStore.getState().logout();
+        vi.useRealTimers();
+      }
+    });
+
+    it('backs off further after repeated failures', async () => {
+      vi.useFakeTimers();
+      try {
+        const now = Date.now();
+        await loginWithFirstAssertion(now);
+        const calls = () =>
+          postMock.mock.calls.filter((c) => c[0] === '/auth/gateway-assertion').length;
+
+        postMock.mockRejectedValue(new Error('WAN down'));
+        await vi.advanceTimersByTimeAsync(50 * 60_000); // refresh #1 fails
+        const afterFirst = calls();
+        await vi.advanceTimersByTimeAsync(61_000); // retry 1 (after 1 min) fails
+        expect(calls()).toBe(afterFirst + 1);
+        await vi.advanceTimersByTimeAsync(61_000); // not yet: next wait is 2 min
+        expect(calls()).toBe(afterFirst + 1);
+        await vi.advanceTimersByTimeAsync(61_000);
+        expect(calls()).toBe(afterFirst + 2);
+        expect(readEmployeeAssertion()).toBe('first');
+      } finally {
+        postMock.mockReset();
+        await useAuthStore
+          .getState()
+          .logout()
+          .catch(() => {});
+        vi.useRealTimers();
+      }
+    });
+
+    it('retries at once when the browser regains connectivity', async () => {
+      vi.useFakeTimers();
+      try {
+        const now = Date.now();
+        await loginWithFirstAssertion(now);
+        postMock.mockRejectedValueOnce(new Error('WAN down'));
+        await vi.advanceTimersByTimeAsync(50 * 60_000); // refresh fails, retry scheduled
+
+        postMock.mockResolvedValueOnce({
+          assertion: 'after-online',
+          expiresAt: new Date(now + 3 * 60 * 60_000).toISOString(),
+        });
+        window.dispatchEvent(new Event('online'));
+        await vi.advanceTimersByTimeAsync(0);
+
+        expect(readEmployeeAssertion()).toBe('after-online');
+      } finally {
+        await useAuthStore.getState().logout();
+        vi.useRealTimers();
+      }
+    });
+  });
+
   it('logout drops the assertion so the next person at the till cannot use it', async () => {
     setEmployeeAssertion('signed-for-emp-1');
     postMock.mockResolvedValueOnce(undefined);

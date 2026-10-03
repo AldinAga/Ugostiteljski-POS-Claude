@@ -62,8 +62,8 @@ interface EmployeeAssertionPayload {
   typ: string;
   v: number;
   tenant_id: string;
-  /** The employee's home location (cloud-side employees.location_id); null = any location. */
-  location_id: string | null;
+  // Deliberately no location: roles are tenant-wide and PIN login works at every location, so an
+  // owner or manager must be able to void at any till of the tenant.
   employee_id: string;
   permissions: string[];
   issued_at: string;
@@ -86,7 +86,6 @@ export type EmployeeAssertionFailure =
   | 'INVALID_SIGNATURE'
   | 'WRONG_TYPE'
   | 'TENANT_MISMATCH'
-  | 'LOCATION_MISMATCH'
   | 'ISSUED_IN_FUTURE'
   | 'EXPIRED';
 
@@ -127,14 +126,8 @@ export class EmployeeAssertionVerifier {
     }
   }
 
-  /**
-   * @param device the AUTHENTICATED device's tenant (the assertion must name the same one) and
-   *   location (an assertion bound to a location is valid only on a device of that location).
-   */
-  verify(
-    raw: string | undefined,
-    device: { tenantId: string; locationId: string | undefined }
-  ): EmployeeAssertionResult {
+  /** @param device the AUTHENTICATED device's tenant -- the assertion must name the same one. */
+  verify(raw: string | undefined, device: { tenantId: string }): EmployeeAssertionResult {
     if (!raw) return { ok: false, reason: 'MISSING' };
     if (!this.publicKey) return { ok: false, reason: 'NO_PUBLIC_KEY' };
 
@@ -153,7 +146,6 @@ export class EmployeeAssertionVerifier {
         typeof payload.tenant_id !== 'string' ||
         typeof payload.issued_at !== 'string' ||
         typeof payload.expires_at !== 'string' ||
-        !(payload.location_id === null || typeof payload.location_id === 'string') ||
         !Array.isArray(payload.permissions)
       ) {
         return { ok: false, reason: 'MALFORMED' };
@@ -171,11 +163,6 @@ export class EmployeeAssertionVerifier {
     }
     if (payload.tenant_id !== device.tenantId) {
       return { ok: false, reason: 'TENANT_MISMATCH' };
-    }
-    // A location-bound assertion is a bearer token for that location only. A device configured
-    // without a location cannot prove where it is, so it cannot accept a bound one either.
-    if (payload.location_id !== null && payload.location_id !== device.locationId) {
-      return { ok: false, reason: 'LOCATION_MISMATCH' };
     }
     const now = this.options.now().getTime();
     const issuedAt = new Date(payload.issued_at).getTime();
@@ -253,7 +240,6 @@ export function requireEmployee(
 
   const result = verifier.verify(readHeader(request.headers[EMPLOYEE_ASSERTION_HEADER]), {
     tenantId,
-    locationId: request.locationId,
   });
   if (!result.ok) {
     if (result.reason === 'MISSING') {

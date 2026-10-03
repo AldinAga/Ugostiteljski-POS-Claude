@@ -28,8 +28,6 @@ export interface AssertionOverrides {
   typ?: string;
   v?: number;
   tenant_id?: string;
-  /** The employee's home location from the cloud; null = valid at every location. */
-  location_id?: string | null;
   employee_id?: string;
   permissions?: string[];
   issued_at?: string;
@@ -44,7 +42,6 @@ export function makeAssertion(keys: TestKeyPair, overrides: AssertionOverrides =
     typ: overrides.typ ?? 'pos.employee_assertion',
     v: overrides.v ?? 1,
     tenant_id: overrides.tenant_id ?? 'tenant-unset',
-    location_id: overrides.location_id === undefined ? null : overrides.location_id,
     employee_id: overrides.employee_id ?? 'emp-unset',
     permissions: overrides.permissions ?? [],
     issued_at: overrides.issued_at ?? new Date(now - 60_000).toISOString(),

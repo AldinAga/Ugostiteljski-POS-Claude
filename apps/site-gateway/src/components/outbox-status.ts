@@ -1,4 +1,5 @@
 import type Database from 'better-sqlite3';
+import { CLEAR_EMPLOYEE_ASSERTION_SQL } from './outbox-bearer.js';
 
 /**
  * Shared outbox-lag query logic.
@@ -179,7 +180,8 @@ export function skipOutboxEvent(db: Database.Database, id: string): boolean {
         `UPDATE outbox
             SET dead_lettered_at = ?,
                 last_error = 'Preskočeno ručno (administrator); poslednja greška: ' ||
-                             COALESCE(last_error, 'nema')
+                             COALESCE(last_error, 'nema'),
+                ${CLEAR_EMPLOYEE_ASSERTION_SQL}
           WHERE id = ? AND processed_at IS NULL AND dead_lettered_at IS NULL`
       )
       .run(new Date().toISOString(), id).changes > 0

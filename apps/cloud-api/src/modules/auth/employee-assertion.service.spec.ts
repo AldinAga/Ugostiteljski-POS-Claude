@@ -80,10 +80,11 @@ describe('EmployeeAssertionService', () => {
     expect(employees.findActiveInActiveTenant).toHaveBeenCalledWith(TENANT, EMPLOYEE);
   });
 
-  it("binds the assertion to the employee's home location from the cloud (M5)", async () => {
+  // Ruling N1: roles are tenant-wide, so the assertion is not bound to a location.
+  it('carries no location claim, even for an employee with a home location', async () => {
     employees.findActiveInActiveTenant.mockResolvedValue({ locationId: 'loc-home' });
     const { payload } = decode((await service.issue(TENANT, EMPLOYEE)).assertion);
-    expect(payload.location_id).toBe('loc-home');
+    expect(payload).not.toHaveProperty('location_id');
   });
 
   describe('verify (the assertion carried back in a void event)', () => {
@@ -92,7 +93,6 @@ describe('EmployeeAssertionService', () => {
     ) => ({
       tenantId: TENANT,
       employeeId: EMPLOYEE,
-      locationId: null,
       at: new Date(),
       ...overrides,
     });
@@ -119,6 +119,29 @@ describe('EmployeeAssertionService', () => {
     ])('refuses %s', async (_label, overrides, reason) => {
       const { assertion } = await service.issue(TENANT, EMPLOYEE);
       expect(service.verify(assertion, expected(overrides))).toEqual({ ok: false, reason });
+    });
+
+    it.each([
+      ['an unknown typ', { typ: 'pos.something_else' }],
+      ['an unknown version', { v: 2 }],
+    ])('refuses a validly signed assertion with %s (WRONG_TYPE)', async (_label, override) => {
+      const { payload } = decode((await service.issue(TENANT, EMPLOYEE)).assertion);
+      const altered = { ...payload, ...override };
+      const signature = crypto
+        .sign(
+          null,
+          Buffer.from(SIGNING_PREFIX + canonical(altered), 'utf8'),
+          crypto.createPrivateKey({
+            key: Buffer.from(keys.privateKeyB64, 'base64'),
+            format: 'der',
+            type: 'pkcs8',
+          })
+        )
+        .toString('base64');
+      const resigned = Buffer.from(JSON.stringify({ payload: altered, signature })).toString(
+        'base64url'
+      );
+      expect(service.verify(resigned, expected())).toEqual({ ok: false, reason: 'WRONG_TYPE' });
     });
 
     it('refuses a payload changed after signing', async () => {

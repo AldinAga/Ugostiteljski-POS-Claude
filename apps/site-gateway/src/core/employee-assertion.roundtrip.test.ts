@@ -62,7 +62,7 @@ describe('cloud-issued assertion verified by the gateway', () => {
       observeIssuedAt: () => {},
     });
 
-    const result = verifier.verify(assertion, { tenantId: 'tenant-rt', locationId: 'loc-any' });
+    const result = verifier.verify(assertion, { tenantId: 'tenant-rt' });
 
     expect(result).toMatchObject({ ok: true, employeeId: 'emp-rt' });
     expect(result.ok && [...result.permissions].sort()).toEqual([
@@ -71,8 +71,15 @@ describe('cloud-issued assertion verified by the gateway', () => {
     ]);
   });
 
-  it('honours the cloud location binding', async () => {
-    const { service, publicKey } = await cloudIssuer('loc-home');
+  it('carries no location claim, even for an employee with a home location (ruling N1)', async () => {
+    const { service } = await cloudIssuer('loc-home');
+    const { assertion } = await service.issue('tenant-rt', 'emp-rt');
+    const { payload } = JSON.parse(Buffer.from(assertion, 'base64url').toString('utf8'));
+    expect(payload).not.toHaveProperty('location_id');
+  });
+
+  it('is refused for another tenant', async () => {
+    const { service, publicKey } = await cloudIssuer(null);
     const { assertion } = await service.issue('tenant-rt', 'emp-rt');
     const verifier = new EmployeeAssertionVerifier({
       publicKey,
@@ -80,13 +87,9 @@ describe('cloud-issued assertion verified by the gateway', () => {
       logger,
       observeIssuedAt: () => {},
     });
-
-    expect(verifier.verify(assertion, { tenantId: 'tenant-rt', locationId: 'loc-home' }).ok).toBe(
-      true
-    );
-    expect(verifier.verify(assertion, { tenantId: 'tenant-rt', locationId: 'loc-other' })).toEqual({
+    expect(verifier.verify(assertion, { tenantId: 'tenant-other' })).toEqual({
       ok: false,
-      reason: 'LOCATION_MISMATCH',
+      reason: 'TENANT_MISMATCH',
     });
   });
 });

@@ -57,7 +57,8 @@ interface AssertionPayload {
   typ: string;
   v: number;
   tenant_id: string;
-  location_id: string | null;
+  // No location claim (ruling N1): roles are tenant-wide and PIN login works at every location,
+  // so an owner or manager must be able to void at any till of the tenant.
   employee_id: string;
   permissions: string[];
   issued_at: string;
@@ -93,8 +94,7 @@ export class EmployeeAssertionService {
   ): Promise<{ assertion: string; expiresAt: string }> {
     const { privateKey, keyId } = this.signingKey();
 
-    const employee = await this.employees.findActiveInActiveTenant(tenantId, employeeId);
-    if (!employee) {
+    if (!(await this.employees.findActiveInActiveTenant(tenantId, employeeId))) {
       throw new ForbiddenException('Zaposleni ili firma nisu aktivni.');
     }
 
@@ -104,9 +104,6 @@ export class EmployeeAssertionService {
       typ: 'pos.employee_assertion',
       v: 1,
       tenant_id: tenantId,
-      // Binds the bearer statement to the employee's home location (cloud-side data, never the
-      // caller's): the gateway refuses it on a device of another location. null = any location.
-      location_id: employee.locationId ?? null,
       employee_id: employeeId,
       permissions: GATEWAY_ENFORCED_PERMISSIONS.filter((p) => effective.has(p)),
       issued_at: issuedAt.toISOString(),
@@ -135,7 +132,7 @@ export class EmployeeAssertionService {
    */
   verify(
     raw: string,
-    expected: { tenantId: string; employeeId: string; locationId?: string | null; at: Date }
+    expected: { tenantId: string; employeeId: string; at: Date }
   ): AssertionVerification {
     const { privateKey } = this.signingKey();
     let payload: AssertionPayload;
@@ -176,14 +173,6 @@ export class EmployeeAssertionService {
     if (payload.tenant_id !== expected.tenantId) return { ok: false, reason: 'TENANT_MISMATCH' };
     if (payload.employee_id !== expected.employeeId) {
       return { ok: false, reason: 'EMPLOYEE_MISMATCH' };
-    }
-    if (
-      payload.location_id !== null &&
-      payload.location_id !== undefined &&
-      expected.locationId &&
-      payload.location_id !== expected.locationId
-    ) {
-      return { ok: false, reason: 'LOCATION_MISMATCH' };
     }
     const at = expected.at.getTime();
     const issued = new Date(payload.issued_at).getTime();

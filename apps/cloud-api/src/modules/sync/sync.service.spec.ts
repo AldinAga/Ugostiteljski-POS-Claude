@@ -5,7 +5,7 @@ import {
   NotFoundException,
   ValidationPipe,
 } from '@nestjs/common';
-import { SyncService } from './sync.service';
+import { parseEventTime, SyncService } from './sync.service';
 import { OrderNotOpenError } from '../orders/order.service';
 import { SyncEventDto } from './sync.dto';
 import { PaymentOrderMismatchError } from '../payments/payment.service';
@@ -912,6 +912,10 @@ describe('SyncService', () => {
           }),
         })
       );
+      // N5: the rejected-event audit row keeps the payload but not the bearer assertion.
+      const audited = auditValues.mock.calls[0][0].metadata.payload;
+      expect(audited).toMatchObject({ clientPaymentId: PAYMENT_ID });
+      expect(audited).not.toHaveProperty('employeeAssertion');
     });
 
     it('a redelivered rejected event is a duplicate and writes no second audit row', async () => {
@@ -980,6 +984,20 @@ describe('SyncService', () => {
 
         expect(result.status).toBe('accepted');
         expect(voidMock).toHaveBeenCalled();
+      });
+
+      it('does not persist the bearer assertion in the inbox row (N5)', async () => {
+        const voidMock = jest.fn().mockResolvedValue({ id: PAYMENT_ID, status: 'voided' });
+        paymentService = { ...makePaymentService(), voidPayment: voidMock };
+        service = new SyncService(db, orderService, paymentService, assertions);
+        const chain = makeInsertChain([{ id: 'row-1' }]);
+        db.insert.mockReturnValueOnce({ values: chain.values });
+
+        await service.ingestEvent(AUTHENTICATED_TENANT, AUTHENTICATED_DEVICE, signed(voidEventDto));
+
+        const stored = (chain.values.mock.calls[0] as unknown as [{ payload: object }])[0].payload;
+        expect(stored).toMatchObject({ clientPaymentId: PAYMENT_ID, employeeId: MANAGER });
+        expect(stored).not.toHaveProperty('employeeAssertion');
       });
 
       it('refuses an event with no assertion (device say-so is not an employee)', async () => {
@@ -1061,6 +1079,34 @@ describe('SyncService', () => {
         });
 
         expect(result.status).toBe('accepted');
+      });
+
+      /**
+       * Review N5: the test above only failed without the fix on a machine east of UTC. This one
+       * forces such a zone, proves the forcing took effect (a bare local-time parse no longer equals
+       * the UTC instant), and pins the parser's answer to the explicit instant.
+       */
+      it('parseEventTime reads the SQLite form as UTC whatever the process time zone', () => {
+        const previous = process.env.TZ;
+        process.env.TZ = 'Asia/Tokyo'; // UTC+9, no DST
+        try {
+          // Liveness of the forcing: in UTC+9 a zone-less local parse is 9 h off the UTC instant.
+          expect(new Date('2026-10-01T10:00:00').toISOString()).not.toBe(
+            '2026-10-01T10:00:00.000Z'
+          );
+          expect(parseEventTime('2026-10-01 10:00:00')?.toISOString()).toBe(
+            '2026-10-01T10:00:00.000Z'
+          );
+          // An explicit zone is honoured as given.
+          expect(parseEventTime('2026-10-01T10:00:00+02:00')?.toISOString()).toBe(
+            '2026-10-01T08:00:00.000Z'
+          );
+          expect(parseEventTime('not a date')).toBeNull();
+          expect(parseEventTime(undefined)).toBeNull();
+        } finally {
+          if (previous === undefined) delete process.env.TZ;
+          else process.env.TZ = previous;
+        }
       });
     });
 
