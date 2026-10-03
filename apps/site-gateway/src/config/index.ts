@@ -140,8 +140,25 @@ function ensureDataDir(dataDir: string): void {
   }
 }
 
+/**
+ * Fails boot on an unusable LOCATION_TIMEZONE (review N6). Without this an invalid IANA name
+ * would make every order create and every table lookup throw at runtime instead -- the gateway
+ * would start "healthy" and then refuse all table service.
+ */
+export function assertValidTimeZone(timeZone: string): void {
+  try {
+    new Intl.DateTimeFormat('en-CA', { timeZone }).format(new Date(0));
+  } catch {
+    throw new Error(
+      `LOCATION_TIMEZONE "${timeZone}" is not a valid IANA time zone (e.g. Europe/Belgrade). ` +
+        'Set it to the zone of this location in the gateway configuration.'
+    );
+  }
+}
+
 export function loadConfig(): Config {
   const env = envSchema({ schema: ConfigSchema, dotenv: true }) as EnvConfig;
+  assertValidTimeZone(env.LOCATION_TIMEZONE ?? 'Europe/Belgrade');
 
   const dataDir = env.DATA_DIR ?? getDefaultDataDir();
   ensureDataDir(dataDir);

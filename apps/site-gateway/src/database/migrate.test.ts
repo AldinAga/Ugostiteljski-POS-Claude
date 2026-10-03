@@ -36,7 +36,7 @@ describe('runMigrations v12 — local_order_items modifiers/note', () => {
     expect(row.product_name).toBe('Espresso');
     expect(row.modifiers_json).toBe('[]');
     expect(row.note).toBeNull();
-    expect((db.prepare('SELECT version FROM schema_version').get() as any).version).toBe(15);
+    expect((db.prepare('SELECT version FROM schema_version').get() as any).version).toBe(16);
     expect((db.prepare('SELECT COUNT(*) AS c FROM schema_version').get() as any).c).toBe(1);
     db.close();
   });
@@ -62,7 +62,7 @@ describe('runMigrations v12 — local_order_items modifiers/note', () => {
 
     // Read as MAX(version) = 12 (not 11), so only the v13 step runs -- and the row count must
     // collapse to exactly one, proving the fix self-heals the pre-fix double-row state.
-    expect((db.prepare('SELECT version FROM schema_version').get() as any).version).toBe(15);
+    expect((db.prepare('SELECT version FROM schema_version').get() as any).version).toBe(16);
     expect((db.prepare('SELECT COUNT(*) AS c FROM schema_version').get() as any).c).toBe(1);
     db.close();
   });
@@ -102,7 +102,7 @@ describe('runMigrations v13 — payment status/void and order closed_at', () => 
     expect(pay.voided_at).toBeNull();
     const order = db.prepare('SELECT * FROM local_orders WHERE id = ?').get('order-1') as any;
     expect(order.closed_at).toBeNull();
-    expect((db.prepare('SELECT version FROM schema_version').get() as any).version).toBe(15);
+    expect((db.prepare('SELECT version FROM schema_version').get() as any).version).toBe(16);
     db.close();
   });
 });
@@ -132,7 +132,7 @@ describe('runMigrations v14 — outbox dead-letter columns', () => {
     expect(row.retry_count).toBe(8);
     expect(row.rejection_count).toBe(0);
     expect(row.dead_lettered_at).toBeNull();
-    expect((db.prepare('SELECT version FROM schema_version').get() as any).version).toBe(15);
+    expect((db.prepare('SELECT version FROM schema_version').get() as any).version).toBe(16);
     db.close();
   });
 });
@@ -168,7 +168,38 @@ describe('runMigrations v15 — adopted cloud orders', () => {
     expect(order.stale_at).toBeNull();
     const pay = db.prepare('SELECT * FROM local_payments WHERE id = ?').get('pay-1') as any;
     expect(pay.adopted).toBe(0);
-    expect((db.prepare('SELECT version FROM schema_version').get() as any).version).toBe(15);
+    expect((db.prepare('SELECT version FROM schema_version').get() as any).version).toBe(16);
+    db.close();
+  });
+});
+
+describe('runMigrations v16 — stale_at for gateways that ran the earlier v15', () => {
+  it('a v15 database WITHOUT stale_at gains it, keeping its rows, and the lookup works', () => {
+    const db = new Database(':memory:');
+    // What an earlier build left: schema at v15 with adopted_at but no stale_at.
+    db.exec(`CREATE TABLE schema_version (version INTEGER PRIMARY KEY);
+             INSERT INTO schema_version (version) VALUES (15);
+             CREATE TABLE local_orders (
+               id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, location_id TEXT NOT NULL,
+               table_id TEXT, area_id TEXT, employee_id TEXT, type TEXT NOT NULL DEFAULT 'dine_in',
+               guest_count INTEGER NOT NULL DEFAULT 1, currency TEXT NOT NULL DEFAULT 'RSD',
+               note TEXT, business_date TEXT NOT NULL, local_sequence INTEGER NOT NULL,
+               created_at TEXT NOT NULL DEFAULT (datetime('now')),
+               updated_at TEXT NOT NULL DEFAULT (datetime('now')), closed_at TEXT,
+               adopted_at TEXT);
+             INSERT INTO local_orders (id, tenant_id, location_id, table_id, business_date, local_sequence)
+             VALUES ('order-1', 't', 'l', 'table-1', '2026-10-02', 1);`);
+
+    runMigrations(db);
+
+    expect(columns(db, 'local_orders')).toEqual(expect.arrayContaining(['stale_at']));
+    const order = db.prepare('SELECT * FROM local_orders WHERE id = ?').get('order-1') as any;
+    expect(order.stale_at).toBeNull();
+    expect(order.table_id).toBe('table-1');
+    expect(
+      db.prepare('SELECT COUNT(*) AS n FROM local_orders WHERE stale_at IS NULL').get()
+    ).toEqual({ n: 1 });
+    expect((db.prepare('SELECT version FROM schema_version').get() as any).version).toBe(16);
     db.close();
   });
 });

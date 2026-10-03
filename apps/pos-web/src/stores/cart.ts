@@ -62,10 +62,13 @@ interface CartState {
   isAddingItem: boolean;
   isSending: boolean;
   error: string | null;
+  /** Open QR bills at this table no till has taken yet, for the cashier to pick (review N2). */
+  qrBillChoices: CloudBill[];
 
   resolveLocationId: () => Promise<string>;
   selectTable: (tableId: string, tableLabel: string) => void;
   resumeTableOrder: () => Promise<void>;
+  adoptQrBill: (orderId: string) => Promise<void>;
   ensureOrder: (employeeId: string) => Promise<{ orderId: string; revision: number }>;
   addProduct: (
     product: Product,
@@ -167,6 +170,24 @@ const OPEN_ORDER_STATUSES = new Set(['open', 'sent', 'in_progress', 'ready', 'se
 const TABLE_LOOKUP_ERROR = 'Neuspešno učitavanje otvorenog računa za sto. Pokušajte ponovo.';
 const QR_ORDER_OFFLINE_ERROR = 'Račun je otvoren preko QR menija — potrebna je veza sa serverom.';
 
+/** An open bill at the table as cloud-api lists it (GET /orders by table). */
+export interface CloudBill {
+  id: string;
+  status: string;
+  orderNumber?: number;
+  totalMinor?: number;
+  adoptedByDeviceId?: string | null;
+}
+
+/** The table's open cloud bills, newest first (OrderService.list orders by openedAt desc). */
+async function openCloudBills(get: () => CartState, tableId: string): Promise<CloudBill[]> {
+  const locationId = await get().resolveLocationId();
+  const orders = await apiClient.get<CloudBill[]>('/orders', {
+    params: { locationId, tableId, limit: 20 },
+  });
+  return orders.filter((order) => OPEN_ORDER_STATUSES.has(order.status));
+}
+
 /**
  * Asks the gateway to take over a cloud-only (QR) bill. Resolves with the bill, or null when the
  * gateway holds it already paid (ORDER_CLOSED_LOCALLY: nothing to resume).
@@ -223,6 +244,7 @@ export const useCartStore = create<CartState>((set, get) => {
     isAddingItem: false,
     isSending: false,
     error: null,
+    qrBillChoices: [],
 
     // Deliberately NOT generation-guarded: the location is a property of the terminal,
     // not of the table. reset() keeps `locationId` for exactly that reason, so a
@@ -270,11 +292,12 @@ export const useCartStore = create<CartState>((set, get) => {
     // Offline-first, in this order:
     //  1. The gateway (GET /orders/open). A bill opened at a till lives there, so the table
     //     reopens with the WAN down. Online, the gateway confirms it against the cloud itself.
+    //     Then, best-effort, the cloud is asked whether QR guests left OTHER bills at the table
+    //     that no till has taken yet; they are offered in a picker (review N2).
     //  2. Only if the gateway has none, cloud-api (GET /orders by table, orders.read -- which
-    //     waiters hold). A bill found only there was opened outside the till (a QR guest order):
-    //     the till asks the gateway to ADOPT it, naming only the order and the table. The gateway
-    //     reads the bill from the cloud itself over its device channel; nothing about money comes
-    //     from here.
+    //     waiters hold). One open QR bill: the gateway ADOPTS it (it reads and validates the bill
+    //     itself; nothing about money comes from here). Several (left from before the cloud kept
+    //     one guest bill per table): none is guessed -- the cashier picks, one at a time.
     //  3. Neither has an open bill: the cart stays empty and the first product opens one.
     resumeTableOrder: () => {
       const tableId = get().tableId;
@@ -284,7 +307,7 @@ export const useCartStore = create<CartState>((set, get) => {
       const generation = cartGeneration;
       tableLookupPending = true;
       const lookup = (async () => {
-        setIfCurrent(generation, { isLoadingOrder: true, error: null });
+        setIfCurrent(generation, { isLoadingOrder: true, error: null, qrBillChoices: [] });
         // Which message a failure gets depends on how far the lookup got.
         let failure = TABLE_LOOKUP_ERROR;
         try {
@@ -292,35 +315,49 @@ export const useCartStore = create<CartState>((set, get) => {
             params: { tableId },
           });
           if (local.order) {
+            const localId = local.order.id;
             setIfCurrent(generation, { ...mapOrder(local.order), isLoadingOrder: false });
-          } else {
-            // The gateway has no bill for an occupied table: it can only be in the cloud.
-            failure = QR_ORDER_OFFLINE_ERROR;
-            const locationId = await get().resolveLocationId();
-            // Newest first (OrderService.list orders by openedAt desc), so the open bill is near
-            // the top even on a table that has turned over many times today.
-            const orders = await apiClient.get<Array<{ id: string; status: string }>>('/orders', {
-              params: { locationId, tableId, limit: 20 },
+            if (generation === cartGeneration) tableLookupPending = false;
+            // Best-effort: other QR bills at this table no till has taken. Offline this simply
+            // finds nothing; the local bill is already on screen.
+            const others = await openCloudBills(get, tableId).catch(() => [] as CloudBill[]);
+            setIfCurrent(generation, {
+              qrBillChoices: others.filter((b) => b.id !== localId && !b.adoptedByDeviceId),
             });
-            const open = orders.find((order) => OPEN_ORDER_STATUSES.has(order.status));
-            // The cashier may have moved on to another table meanwhile: adopting for the old
-            // one would be harmless but pointless (review M9).
-            if (generation !== cartGeneration) return;
-            if (open) {
-              failure = TABLE_LOOKUP_ERROR;
-              const adopted = await adoptOnGateway(open.id, tableId);
-              if (adopted) {
-                setIfCurrent(generation, { ...mapOrder(adopted), isLoadingOrder: false });
-              } else {
-                // Paid at this till already; its last payment just has not reached the cloud.
-                // Nothing to resume: the table can take a new bill.
-                setIfCurrent(generation, { isLoadingOrder: false });
-              }
+            return;
+          }
+
+          // The gateway has no bill for an occupied table: it can only be in the cloud.
+          failure = QR_ORDER_OFFLINE_ERROR;
+          const open = await openCloudBills(get, tableId);
+          // The cashier may have moved on to another table meanwhile: adopting for the old one
+          // would be harmless but pointless (review M9).
+          if (generation !== cartGeneration) return;
+          const free = open.filter((b) => !b.adoptedByDeviceId);
+          if (free.length > 1) {
+            // tableLookupPending stays true: no new bill until the cashier picked one.
+            setIfCurrent(generation, {
+              isLoadingOrder: false,
+              qrBillChoices: free,
+              error: `Za ovaj sto postoji ${free.length} otvorenih QR računa — izaberite koji preuzimate.`,
+            });
+            return;
+          }
+          const target = free[0] ?? open[0];
+          if (target) {
+            failure = TABLE_LOOKUP_ERROR;
+            const adopted = await adoptOnGateway(target.id, tableId);
+            if (adopted) {
+              setIfCurrent(generation, { ...mapOrder(adopted), isLoadingOrder: false });
             } else {
-              // No open bill (it was closed meanwhile): the cart stays empty and the first
-              // product opens a new order, exactly as for a free table.
+              // Paid at this till already; its last payment just has not reached the cloud.
+              // Nothing to resume: the table can take a new bill.
               setIfCurrent(generation, { isLoadingOrder: false });
             }
+          } else {
+            // No open bill (it was closed meanwhile): the cart stays empty and the first
+            // product opens a new order, exactly as for a free table.
+            setIfCurrent(generation, { isLoadingOrder: false });
           }
           if (generation === cartGeneration) tableLookupPending = false;
         } catch (err) {
@@ -337,6 +374,29 @@ export const useCartStore = create<CartState>((set, get) => {
         if (tableLookup === lookup) tableLookup = null;
       });
       return lookup;
+    },
+
+    // The cashier picked one of the table's QR bills: the gateway adopts it and it becomes the
+    // cart's bill -- its own bill, never merged into another (review N2). The rest stay offered.
+    adoptQrBill: async (orderId: string) => {
+      const { tableId, tableLabel, qrBillChoices } = get();
+      if (!tableId || !tableLabel) return;
+      const remaining = qrBillChoices.filter((b) => b.id !== orderId);
+      get().selectTable(tableId, tableLabel);
+      const generation = cartGeneration;
+      tableLookupPending = true;
+      setIfCurrent(generation, { isLoadingOrder: true, qrBillChoices: remaining });
+      try {
+        const adopted = await adoptOnGateway(orderId, tableId);
+        if (adopted) setIfCurrent(generation, { ...mapOrder(adopted), isLoadingOrder: false });
+        else setIfCurrent(generation, { isLoadingOrder: false });
+        if (generation === cartGeneration) tableLookupPending = false;
+      } catch (err) {
+        setIfCurrent(generation, {
+          isLoadingOrder: false,
+          error: adoptErrorMessage(err) ?? TABLE_LOOKUP_ERROR,
+        });
+      }
     },
 
     ensureOrder: async (employeeId: string) => {
@@ -570,6 +630,7 @@ export const useCartStore = create<CartState>((set, get) => {
         items: [],
         totalMinor: 0,
         error: null,
+        qrBillChoices: [],
         // Must be cleared HERE, because the in-flight action that set them will no longer
         // clear them itself — its `setIfCurrent` is now a no-op. Leaving them true would
         // wedge the new table's cart behind a spinner that nothing ever turns off.

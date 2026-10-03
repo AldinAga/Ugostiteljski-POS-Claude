@@ -129,8 +129,9 @@ describe('useCartStore.resumeTableOrder', () => {
     await useCartStore.getState().resumeTableOrder();
 
     expect(gatewayGet).toHaveBeenCalledWith('/orders/open', { params: { tableId: 'table-5' } });
-    expect(cloudGet.mock.calls.some((c) => c[0] === '/orders')).toBe(false);
+    // The best-effort check for other QR bills failed offline; it changes nothing.
     const state = useCartStore.getState();
+    expect(state.qrBillChoices).toEqual([]);
     expect(state.orderId).toBe('order-local');
     expect(state.items.map((i) => i.id)).toEqual(['item-a']);
     expect(state.error).toBeNull();
@@ -308,6 +309,62 @@ describe('useCartStore.resumeTableOrder', () => {
     expect(state.tableId).toBe('table-8');
     expect(state.orderId).toBeNull();
     expect(state.items).toEqual([]);
+  });
+
+  it('with several open QR bills, guesses none: offers them, opens nothing, adopts the one picked (N2)', async () => {
+    gatewayHas(null);
+    cloudOnline([
+      { id: 'qr-new', status: 'sent', orderNumber: 14, totalMinor: 30000, adoptedByDeviceId: null },
+      { id: 'qr-old', status: 'sent', orderNumber: 12, totalMinor: 80000, adoptedByDeviceId: null },
+    ] as never);
+    gatewayPost.mockImplementation(async (url: string) =>
+      url === '/orders/qr-old/adopt'
+        ? { ...ADOPTED, id: 'qr-old' }
+        : { ...ADOPTED, id: 'qr-old', revision: 3 }
+    );
+
+    await useCartStore.getState().resumeTableOrder();
+
+    let state = useCartStore.getState();
+    expect(gatewayPost).not.toHaveBeenCalled();
+    expect(state.qrBillChoices.map((b) => b.id)).toEqual(['qr-new', 'qr-old']);
+    expect(state.error).toBe(
+      'Za ovaj sto postoji 2 otvorenih QR računa — izaberite koji preuzimate.'
+    );
+    // No product can open a third bill meanwhile.
+    expect(await useCartStore.getState().addProduct(product, 1, 'emp-1')).toBe(false);
+    expect(gatewayPost).not.toHaveBeenCalled();
+
+    await useCartStore.getState().adoptQrBill('qr-old');
+
+    state = useCartStore.getState();
+    expect(gatewayPost.mock.calls[0]).toEqual(['/orders/qr-old/adopt', { tableId: 'table-5' }]);
+    expect(state.orderId).toBe('qr-old');
+    expect(state.qrBillChoices.map((b) => b.id)).toEqual(['qr-new']);
+    expect(await useCartStore.getState().addProduct(product, 1, 'emp-1')).toBe(true);
+    expect(postedUrls()).toEqual(['/orders/qr-old/adopt', '/orders/qr-old/items']);
+  });
+
+  it("offers QR bills no till has taken next to the gateway's own bill, never the taken ones", async () => {
+    gatewayHas(LOCAL_ORDER);
+    cloudOnline([
+      { id: 'order-local', status: 'sent', adoptedByDeviceId: 'gw-1' },
+      {
+        id: 'qr-extra',
+        status: 'sent',
+        orderNumber: 9,
+        totalMinor: 25000,
+        adoptedByDeviceId: null,
+      },
+      { id: 'qr-taken', status: 'sent', adoptedByDeviceId: 'gw-2' },
+    ] as never);
+
+    await useCartStore.getState().resumeTableOrder();
+
+    const state = useCartStore.getState();
+    expect(state.orderId).toBe('order-local');
+    expect(state.qrBillChoices.map((b) => b.id)).toEqual(['qr-extra']);
+    expect(gatewayPost).not.toHaveBeenCalled();
   });
 
   it('does not adopt for a table the cashier already left (M9)', async () => {

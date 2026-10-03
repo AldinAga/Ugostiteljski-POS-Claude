@@ -32,6 +32,9 @@ export function OrdersPage() {
     isLoadingOrder,
     isSending,
     error: cartError,
+    orderId,
+    qrBillChoices,
+    adoptQrBill,
     addProduct,
     removeItem,
     sendToKitchen,
@@ -239,6 +242,35 @@ export function OrdersPage() {
                 U redu
               </TouchButton>
             </div>
+          )}
+
+          {qrBillChoices.length > 0 && (
+            // QR bills guests left at this table that no till has taken yet (review N2). Each is
+            // taken over as its own bill; nothing is merged or guessed.
+            <section className="qr-bill-picker" aria-label="Otvoreni QR računi za ovaj sto">
+              <span className="qr-bill-picker__title">
+                {orderId ? 'Na stolu ima još QR računa' : 'Izaberite QR račun'}
+              </span>
+              <ul className="qr-bill-picker__list">
+                {qrBillChoices.map((bill) => (
+                  <li key={bill.id}>
+                    <button
+                      type="button"
+                      className="qr-bill-picker__option"
+                      onClick={() => void adoptQrBill(bill.id)}
+                    >
+                      <span>
+                        QR račun{bill.orderNumber !== undefined ? ` #${bill.orderNumber}` : ''}
+                      </span>
+                      {bill.totalMinor !== undefined && (
+                        <strong>{formatMinor(bill.totalMinor, currency)}</strong>
+                      )}
+                      <span className="qr-bill-picker__action">Preuzmi</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </section>
           )}
 
           <div className="cart-items">

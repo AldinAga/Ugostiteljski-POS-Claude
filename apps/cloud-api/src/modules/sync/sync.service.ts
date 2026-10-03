@@ -250,7 +250,7 @@ export class SyncService {
   ): Promise<ApplyOutcome> {
     switch (dto.eventType) {
       case 'order.created.offline':
-        await this.applyOrderCreatedOffline(tenantId, dto);
+        await this.applyOrderCreatedOffline(tenantId, deviceId, dto);
         break;
       case 'order.item_added.offline':
         await this.applyOrderItemAddedOffline(tenantId, dto);
@@ -279,12 +279,20 @@ export class SyncService {
    * logic (reference integrity, order_number generation, status history) — idempotent on
    * `clientOrderId`, which becomes the real order's id.
    */
-  private async applyOrderCreatedOffline(tenantId: string, dto: SyncEventDto): Promise<void> {
+  private async applyOrderCreatedOffline(
+    tenantId: string,
+    deviceId: string,
+    dto: SyncEventDto
+  ): Promise<void> {
     const payload = dto.payload as unknown as OrderCreatedOfflinePayload;
     const clientOrderId = payload.clientOrderId ?? dto.aggregateId;
 
     try {
       await this.orderService.create({
+        // A table bill a till opened is staff-managed from the start (review N2b): the gateway
+        // that delivered it holds and charges it, so the QR guest must not open bills beside it
+        // there (OrderService refuses them with the "pozovite konobara" message).
+        ...(payload.tableId ? { adoptedByDeviceId: deviceId } : {}),
         id: clientOrderId,
         tenantId,
         locationId: payload.locationId,

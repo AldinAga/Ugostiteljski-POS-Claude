@@ -1,0 +1,51 @@
+import { OrderController } from './order.controller';
+
+/**
+ * The QR guest restrictions (adopted / staff-managed tables) are decided in OrderService, but
+ * only if the controller tells it the caller is a guest. That flag comes from the token claim
+ * (request.guestTableId) and nothing else -- this pins it at the layer that sets it (review N5).
+ */
+describe('OrderController -- guest flag from the token claim', () => {
+  const TENANT = 'tenant-1';
+  let service: { create: jest.Mock; addItem: jest.Mock; sendItemsToKitchen: jest.Mock };
+  let controller: OrderController;
+
+  beforeEach(() => {
+    service = {
+      create: jest.fn().mockResolvedValue({ id: 'o-1' }),
+      addItem: jest.fn().mockResolvedValue({ id: 'o-1' }),
+      sendItemsToKitchen: jest.fn().mockResolvedValue({ id: 'o-1' }),
+    };
+    const rbac = { canAccess: jest.fn().mockResolvedValue(false) };
+    controller = new OrderController(service as any, rbac as any);
+  });
+
+  const guest = { tenantId: TENANT, employeeId: 'qr-guest', guestTableId: 'table-7' };
+  const staff = { tenantId: TENANT, employeeId: 'waiter' };
+
+  it('create: passes the guest table from the token, and nothing for staff', async () => {
+    await controller.create({ locationId: 'loc', tableId: 'table-9' } as any, guest);
+    expect(service.create).toHaveBeenLastCalledWith(
+      expect.objectContaining({ tenantId: TENANT, tableId: 'table-9' }),
+      { guestTableId: 'table-7' }
+    );
+
+    await controller.create({ locationId: 'loc' } as any, staff);
+    expect(service.create.mock.calls[1]).toHaveLength(1);
+  });
+
+  it('add-item: guest true only for a guest token', async () => {
+    const body = { productName: 'Pivo', quantity: 1, unitPriceMinor: 100 } as any;
+    await controller.addItem('o-1', body, guest);
+    expect(service.addItem.mock.calls[0][2]).toMatchObject({ guest: true });
+    await controller.addItem('o-1', body, staff);
+    expect(service.addItem.mock.calls[1][2]).toMatchObject({ guest: false });
+  });
+
+  it('send-to-kitchen: guest true only for a guest token', async () => {
+    await controller.sendToKitchen('o-1', {} as any, guest);
+    expect(service.sendItemsToKitchen.mock.calls[0][2]).toMatchObject({ guest: true });
+    await controller.sendToKitchen('o-1', {} as any, staff);
+    expect(service.sendItemsToKitchen.mock.calls[1][2]).toMatchObject({ guest: false });
+  });
+});

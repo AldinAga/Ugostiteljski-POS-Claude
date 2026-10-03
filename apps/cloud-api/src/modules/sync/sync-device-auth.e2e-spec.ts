@@ -257,7 +257,11 @@ describe('POST /sync/events — device-credential authentication (real app + in-
   let store: any;
   let orderService: { create: jest.Mock };
   let paymentService: { capturePayment: jest.Mock };
-  let orderAdoption: { adoptForDevice: jest.Mock; getSnapshot: jest.Mock };
+  let orderAdoption: {
+    adoptForDevice: jest.Mock;
+    getSnapshot: jest.Mock;
+    releaseForDevice: jest.Mock;
+  };
 
   const SYNC = '/api/v1/sync/events';
   const DEVICES = '/api/v1/devices';
@@ -324,6 +328,7 @@ describe('POST /sync/events — device-credential authentication (real app + in-
     orderAdoption = {
       adoptForDevice: jest.fn().mockResolvedValue({ id: 'adopted' }),
       getSnapshot: jest.fn().mockResolvedValue({ id: 'snap' }),
+      releaseForDevice: jest.fn().mockResolvedValue({ released: true }),
     };
 
     const moduleRef = await Test.createTestingModule({
@@ -413,12 +418,39 @@ describe('POST /sync/events — device-credential authentication (real app + in-
     });
 
     it("scopes the adopt to the AUTHENTICATED device's tenant, location and id -- headers can't widen it", async () => {
-      const res = await httpCall(app, 'POST', `/api/v1/sync/orders/${ORDER}/adopt`, undefined, {
+      const expected = {
+        tableId: '55555555-5555-4555-8555-555555555555',
+        version: '3@2026-10-02T10:00:00.000Z',
+      };
+      const res = await httpCall(app, 'POST', `/api/v1/sync/orders/${ORDER}/adopt`, expected, {
         ...auth(),
         'x-location-id': '33333333-3333-4333-8333-333333333333',
       });
       expect(res.status).toBe(200);
       expect(orderAdoption.adoptForDevice).toHaveBeenCalledWith(
+        { tenantId: TENANT_A, locationId: LOCATION_A, deviceId: deviceA.id },
+        ORDER,
+        expected
+      );
+    });
+
+    it('refuses an adopt that does not name the table and version it validated (400)', async () => {
+      const res = await httpCall(app, 'POST', `/api/v1/sync/orders/${ORDER}/adopt`, {}, auth());
+      expect(res.status).toBe(400);
+      expect(orderAdoption.adoptForDevice).not.toHaveBeenCalled();
+    });
+
+    it("release goes to the authenticated device's own scope", async () => {
+      orderAdoption.releaseForDevice.mockResolvedValue({ released: true });
+      const res = await httpCall(
+        app,
+        'POST',
+        `/api/v1/sync/orders/${ORDER}/release`,
+        undefined,
+        auth()
+      );
+      expect(res.status).toBe(200);
+      expect(orderAdoption.releaseForDevice).toHaveBeenCalledWith(
         { tenantId: TENANT_A, locationId: LOCATION_A, deviceId: deviceA.id },
         ORDER
       );

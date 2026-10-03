@@ -2,6 +2,10 @@ import { randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import type { Logger } from '../../core/logger.js';
 import type { CloudOrderSnapshot } from './cloud-order-client.js';
+import { CLEAR_EMPLOYEE_ASSERTION_SQL } from '../outbox-bearer.js';
+
+/** Operator-facing reason on events of a bill the cloud closed (outbox dead-letter list). */
+export const STALE_DEAD_LETTER_REASON = 'račun zatvoren u oblaku';
 
 export interface LocalOrderRow {
   id: string;
@@ -449,14 +453,32 @@ export class LocalOrderService {
    * The cloud reported this bill finished (closed / voided / cancelled) while the local copy is
    * still open -- e.g. cancelled by a manager in the back office. It is never offered for the
    * table again (ruling R-C); the row and its outbox history stay for audit.
+   *
+   * Its still-undelivered events (items, payments taken here) could only ever be refused by the
+   * cloud now, so they are dead-lettered at once with a reason an operator reads in the outbox
+   * dead-letter list (review N8): money in them has to be reconciled by a person, not retried.
+   * One transaction, so a stale bill never keeps live events.
    */
   markStale(orderId: string): void {
-    this.db
-      .prepare(
-        `UPDATE local_orders SET stale_at = datetime('now') WHERE id = ? AND stale_at IS NULL`
-      )
-      .run(orderId);
-    this.logger.warn({ orderId }, 'Local order is finished in the cloud; marked stale');
+    const nowIso = this.now().toISOString();
+    const deadLettered = this.db.transaction(() => {
+      this.db
+        .prepare(
+          `UPDATE local_orders SET stale_at = datetime('now') WHERE id = ? AND stale_at IS NULL`
+        )
+        .run(orderId);
+      return this.db
+        .prepare(
+          `UPDATE outbox SET last_error = ?, dead_lettered_at = ?, ${CLEAR_EMPLOYEE_ASSERTION_SQL}
+           WHERE aggregate_type = 'order' AND aggregate_id = ?
+             AND processed_at IS NULL AND dead_lettered_at IS NULL`
+        )
+        .run(STALE_DEAD_LETTER_REASON, nowIso, orderId).changes;
+    })();
+    this.logger.warn(
+      { orderId, deadLettered },
+      'Local order is finished in the cloud; marked stale, undelivered events dead-lettered'
+    );
   }
 
   /** Whether the cloud has this order: adopted from it, or its create event was delivered. */
@@ -619,10 +641,8 @@ export class LocalOrderService {
     return { order: this.getById(snapshot.id)!, items: this.getItems(snapshot.id) };
   }
 
-  private validateSnapshot(
-    s: CloudOrderSnapshot,
-    scope: { locationId: string; tableId?: string }
-  ): void {
+  /** Public so the route can validate BEFORE claiming in the cloud (review N1). */
+  validateSnapshot(s: CloudOrderSnapshot, scope: { locationId: string; tableId?: string }): void {
     const refuse = (message: string): never => {
       throw new AdoptRefusedError(409, 'ADOPT_REFUSED', message);
     };
@@ -634,9 +654,9 @@ export class LocalOrderService {
 
     let liveTotal = 0;
     for (const item of s.items) {
-      if (!isInt(item.quantity, 1) || !isInt(item.unitPriceMinor, 0)) {
-        refuse('Neispravna stavka porudžbine');
-      }
+      // One message per guard, so each is provable on its own (review N4).
+      if (!isInt(item.quantity, 1)) refuse('Neispravna količina stavke');
+      if (!isInt(item.unitPriceMinor, 0)) refuse('Neispravna cena stavke');
       let unit = item.unitPriceMinor;
       for (const m of item.modifiers) {
         if (!Number.isInteger(m.priceDeltaMinor) || !isInt(m.quantity, 1)) {
@@ -644,7 +664,8 @@ export class LocalOrderService {
         }
         unit += m.priceDeltaMinor * m.quantity;
       }
-      if (unit < 0 || item.lineTotalMinor !== item.quantity * unit) {
+      if (unit < 0) refuse('Cena stavke sa modifikatorima je negativna');
+      if (item.lineTotalMinor !== item.quantity * unit) {
         refuse('Iznos stavke ne odgovara ceni — naplatite račun na serveru');
       }
       if (localItemStatus(item.status) !== 'voided') liveTotal += item.lineTotalMinor;

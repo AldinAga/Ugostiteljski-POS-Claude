@@ -131,6 +131,8 @@ export class OrderService {
        *  schema/index.ts's comment on orders.externalPlatform). Both or neither. */
       externalPlatform?: string;
       externalRef?: string;
+      /** Set only by SyncService for a till's synced table bill: staff-managed from creation. */
+      adoptedByDeviceId?: string;
     },
     guest?: { guestTableId: string }
   ) {
@@ -150,7 +152,13 @@ export class OrderService {
           await this.assertLocationBelongsToTenant(tx, data.locationId, data.tenantId);
           if (data.tableId)
             await this.assertTableBelongsToLocation(tx, data.tableId, data.locationId);
-          if (guest) await this.assertGuestTableNotAdopted(tx, data.tenantId, guest, data.tableId);
+          if (guest) {
+            // One open guest bill per table (review N2a): a second submit -- from the same phone
+            // or another guest at the table -- continues the open bill instead of starting a
+            // second one the till would never see.
+            const open = await this.guestTableBill(tx, data.tenantId, guest, data.tableId);
+            if (open) return open;
+          }
 
           const now = new Date();
           const orderNumber = await this.nextOrderNumber(tx, data.locationId, data.businessDate);
@@ -168,6 +176,9 @@ export class OrderService {
               type: (data.type ?? 'dine_in') as any,
               externalPlatform: data.externalPlatform,
               externalRef: data.externalRef,
+              ...(data.adoptedByDeviceId
+                ? { adoptedByDeviceId: data.adoptedByDeviceId, adoptedAt: now }
+                : {}),
               status: 'open',
               guestCount: data.guestCount ?? 1,
               currency: data.currency ?? 'RSD',
@@ -1567,13 +1578,16 @@ export class OrderService {
   }
 
   /**
-   * A QR guest opens a new bill on every submit. Once a till has adopted the table's open bill
-   * (orders.adopted_by_device_id), a new guest bill there would sit in the cloud only and never
-   * be charged at the till -- so it is refused with the message guest-web shows. Both the
-   * guest's token table and the table named in the body are checked. The table rows are locked
-   * first; OrderAdoptionService takes the same lock before its claim, so the two serialize.
+   * guest-web submits a create on every "Pošalji". Two rules, decided under the table row locks
+   * (OrderAdoptionService takes the same lock before its claim, so the two serialize):
+   *  - a staff-managed table -- a bill a till adopted, or one the till itself opened (marked when
+   *    its offline create synced) -- refuses the guest with the message guest-web shows: a new
+   *    guest bill there would sit in the cloud only and never be charged at the till;
+   *  - otherwise an open guest bill already at the table is returned, so the guest keeps adding
+   *    to ONE bill (review N2a). Null: no open bill, the caller creates one.
+   * Both the guest's token table and the table named in the body are checked.
    */
-  private async assertGuestTableNotAdopted(
+  private async guestTableBill(
     tx: any,
     tenantId: string,
     guest: { guestTableId: string },
@@ -1601,6 +1615,21 @@ export class OrderService {
       )
       .limit(1);
     if (adopted) throw new ConflictException(GUEST_ORDER_ADOPTED_MESSAGE);
+
+    const [open] = await tx
+      .select()
+      .from(schema.orders)
+      .where(
+        and(
+          eq(schema.orders.tenantId, tenantId),
+          eq(schema.orders.tableId, guest.guestTableId),
+          isNull(schema.orders.adoptedByDeviceId),
+          orderIsOpen()
+        )
+      )
+      .orderBy(asc(schema.orders.openedAt))
+      .limit(1);
+    return open ?? null;
   }
 
   private async assertTableBelongsToLocation(client: any, tableId: string, locationId: string) {

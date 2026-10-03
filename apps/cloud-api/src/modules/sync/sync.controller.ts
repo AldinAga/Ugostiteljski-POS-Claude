@@ -14,7 +14,7 @@ import {
 import { ApiHeader, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { SyncService } from './sync.service';
 import { OrderAdoptionService, type DeviceScope } from './order-adoption.service';
-import { SyncEventDto } from './sync.dto';
+import { AdoptOrderDto, SyncEventDto } from './sync.dto';
 import { SkipAuth } from '../../common/guards/jwt-auth.decorator';
 import { SkipTenancy } from '../../common/guards/tenancy.decorator';
 import {
@@ -121,8 +121,23 @@ export class SyncController {
   @ApiOperation({ summary: 'Preuzmi QR narudžbu za kasu (device-credential authenticated)' })
   @ApiResponse({ status: 404, description: "Not an order of this device's tenant and location" })
   @ApiResponse({ status: 409, description: 'Order closed, or adopted by another device' })
-  async adoptOrder(@Param('orderId', ParseUUIDPipe) orderId: string, @Req() request: any) {
-    return this.orderAdoption.adoptForDevice(deviceScope(request), orderId);
+  async adoptOrder(
+    @Param('orderId', ParseUUIDPipe) orderId: string,
+    @Body() body: AdoptOrderDto,
+    @Req() request: any
+  ) {
+    return this.orderAdoption.adoptForDevice(deviceScope(request), orderId, body);
+  }
+
+  // Undo this device's own claim when the gateway could not finish the adoption (review N1).
+  @Post('orders/:orderId/release')
+  @SkipAuth()
+  @SkipTenancy()
+  @UseGuards(SyncDeviceAuthGuard)
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Otpusti preuzetu narudžbu (samo uređaj koji ju je preuzeo)' })
+  async releaseOrder(@Param('orderId', ParseUUIDPipe) orderId: string, @Req() request: any) {
+    return this.orderAdoption.releaseForDevice(deviceScope(request), orderId);
   }
 }
 

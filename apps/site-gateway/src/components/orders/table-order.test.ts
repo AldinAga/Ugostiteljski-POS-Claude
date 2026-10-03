@@ -3,9 +3,10 @@ import Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { runMigrations } from '../../database/migrate.js';
-import { LocalOrderService } from './local-order.service.js';
-import { registerOrderRoutes } from './order-routes.js';
+import { LocalOrderService, STALE_DEAD_LETTER_REASON } from './local-order.service.js';
+import { CONFIRM_TIMEOUT_MS, registerOrderRoutes } from './order-routes.js';
 import {
+  CloudConfigError,
   CloudOrderRefusedError,
   CloudUnreachableError,
   type CloudOrderClient,
@@ -20,23 +21,15 @@ import {
 import { EmployeeAssertionVerifier } from '../../core/employee-assertion.js';
 import { makeAssertion, makeKeyPair } from '../../test-support/employee-assertion.js';
 
-const keys = makeKeyPair();
-/** A manager allowed every void (voids need a cloud-signed employee assertion). */
-const manager = () => ({
-  'x-employee-assertion': makeAssertion(keys, {
-    tenant_id: TENANT,
-    employee_id: 'emp-manager',
-    permissions: ['orders.add_item', 'orders.cancel_sent_item', 'payments.void'],
-  }),
-});
-
 /**
  * Reopening an occupied table from the till (offline-first):
  *   GET  /orders/open?tableId=…   the table's open LOCAL bill (reopens with the WAN down);
  *                                 online, confirmed against the cloud first (ruling R-C);
  *   POST /orders/:id/adopt        take over a cloud-only (QR guest) bill. The gateway reads it
- *                                 from the cloud ITSELF over its device channel and validates it;
- *                                 the till sends nothing but the table (ruling R-A, review C1).
+ *                                 from the cloud ITSELF, validates it, and only then claims it
+ *                                 at exactly that version (review N1); the till sends nothing but
+ *                                 the table (ruling R-A, review C1).
+ * Every refusal test also checks what the CLOUD was told: nothing claimed, or claim released.
  */
 
 const logger = { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} } as any;
@@ -48,6 +41,16 @@ const OTHER_TENANT = 'tenant-tbl-2';
 const TABLE = 'table-7';
 // 2026-10-01 22:30 UTC = 2026-10-02 00:30 in Belgrade: the business day already turned there.
 const NOW = new Date('2026-10-01T22:30:00Z');
+
+const keys = makeKeyPair();
+/** A manager allowed every void (voids need a cloud-signed employee assertion). */
+const manager = () => ({
+  'x-employee-assertion': makeAssertion(keys, {
+    tenant_id: TENANT,
+    employee_id: 'emp-manager',
+    permissions: ['orders.add_item', 'orders.cancel_sent_item', 'payments.void'],
+  }),
+});
 
 function sqliteTime(date: Date): string {
   return date.toISOString().replace('T', ' ').slice(0, 19);
@@ -72,7 +75,8 @@ function cloudOrder(id: string, overrides: Partial<CloudOrderSnapshot> = {}): Cl
     businessDate: '2026-10-02',
     totalMinor: 210000,
     paidMinor: 0,
-    adoptedByDeviceId: 'gw',
+    adoptedByDeviceId: null,
+    version: '3@2026-10-02T09:00:00.000Z',
     items: [
       {
         id: randomUUID(),
@@ -119,7 +123,11 @@ describe('table orders: open lookup and cloud adoption', () => {
   let headers: Record<string, string>;
   let otherHeaders: Record<string, string>;
   let otherLocationHeaders: Record<string, string>;
-  let cloud: { adopt: ReturnType<typeof vi.fn>; snapshot: ReturnType<typeof vi.fn> };
+  let cloud: {
+    adopt: ReturnType<typeof vi.fn>;
+    snapshot: ReturnType<typeof vi.fn>;
+    release: ReturnType<typeof vi.fn>;
+  };
   let service: LocalOrderService;
 
   function addDevice(id: string, tenantId: string, locationId = LOCATION) {
@@ -161,12 +169,24 @@ describe('table orders: open lookup and cloud adoption', () => {
     );
   }
 
+  function markDelivered(orderId: string) {
+    db.prepare(`UPDATE outbox SET processed_at = datetime('now') WHERE aggregate_id = ?`).run(
+      orderId
+    );
+  }
+
   function lookup(h = headers) {
     return app.inject({ method: 'GET', url: `/orders/open?tableId=${TABLE}`, headers: h });
   }
 
   function adopt(orderId: string, payload: Record<string, unknown> = { tableId: TABLE }) {
     return app.inject({ method: 'POST', url: `/orders/${orderId}/adopt`, headers, payload });
+  }
+
+  /** The cloud holds `snapshot`; a claim at its version succeeds. */
+  function cloudHas(snapshot: CloudOrderSnapshot) {
+    cloud.snapshot.mockResolvedValue(snapshot);
+    cloud.adopt.mockResolvedValue({ ...snapshot, adoptedByDeviceId: 'gw' });
   }
 
   beforeEach(() => {
@@ -176,7 +196,7 @@ describe('table orders: open lookup and cloud adoption', () => {
     headers = addDevice('pos-tbl-1', TENANT);
     otherHeaders = addDevice('pos-tbl-2', OTHER_TENANT);
     otherLocationHeaders = addDevice('pos-tbl-3', TENANT, OTHER_LOCATION);
-    cloud = { adopt: vi.fn(), snapshot: vi.fn() };
+    cloud = { adopt: vi.fn(), snapshot: vi.fn(), release: vi.fn().mockResolvedValue(undefined) };
     // Default: the cloud is unreachable, so the lookup keeps local bills (offline behaviour).
     cloud.snapshot.mockRejectedValue(new CloudUnreachableError('down'));
     cloud.adopt.mockRejectedValue(new CloudUnreachableError('down'));
@@ -245,12 +265,10 @@ describe('table orders: open lookup and cloud adoption', () => {
     });
 
     it("ignores an empty bill from before today's business day in the location's time zone", async () => {
-      // Opened one hour ago -- recent -- but on 2026-10-01, and in Belgrade it is already the 2nd.
       const old = await openLocalOrder(TABLE);
       setAge(old, new Date(NOW.getTime() - 60 * 60 * 1000), '2026-10-01');
       expect((await lookup()).json()).toEqual({ order: null });
 
-      // Same age, today's business date: a real (just opened) bill.
       setAge(old, new Date(NOW.getTime() - 60 * 60 * 1000), '2026-10-02');
       expect((await lookup()).json().order.id).toBe(old);
     });
@@ -260,7 +278,7 @@ describe('table orders: open lookup and cloud adoption', () => {
       setAge(old, new Date(NOW.getTime() - 13 * 60 * 60 * 1000), '2026-10-02');
       expect((await lookup()).json()).toEqual({ order: null });
 
-      await addItem(old); // a live item makes it a real bill again, whatever its age
+      await addItem(old);
       expect((await lookup()).json().order.id).toBe(old);
     });
 
@@ -273,18 +291,31 @@ describe('table orders: open lookup and cloud adoption', () => {
       expect((await lookup()).json().order.id).toBe(real);
     });
 
-    it('online: drops a local bill the cloud has closed and never offers it again', async () => {
+    it('online: drops a local bill the cloud has closed, dead-letters its undelivered events, never offers it again', async () => {
       const orderId = await openLocalOrder(TABLE);
-      await addItem(orderId);
-      db.prepare(`UPDATE outbox SET processed_at = datetime('now') WHERE aggregate_id = ?`).run(
-        orderId
-      );
+      markDelivered(orderId); // the create reached the cloud ...
+      await addItem(orderId); // ... this item did not, before the bill was cancelled there
       cloud.snapshot.mockResolvedValue(cloudOrder(orderId, { status: 'cancelled' }));
 
       expect((await lookup()).json()).toEqual({ order: null });
-      expect(cloud.snapshot).toHaveBeenCalledWith(orderId);
+      expect(cloud.snapshot).toHaveBeenCalledWith(orderId, { timeoutMs: CONFIRM_TIMEOUT_MS });
+      const pending = db
+        .prepare(
+          `SELECT event_type, last_error, dead_lettered_at FROM outbox
+            WHERE aggregate_id = ? AND processed_at IS NULL`
+        )
+        .all(orderId) as Array<{
+        event_type: string;
+        last_error: string;
+        dead_lettered_at: string;
+      }>;
+      expect(pending).toHaveLength(1);
+      expect(pending[0]).toMatchObject({
+        event_type: 'order.item_added.offline',
+        last_error: STALE_DEAD_LETTER_REASON,
+      });
+      expect(pending[0].dead_lettered_at).toBeTruthy();
 
-      // Even back offline the stale copy stays out of the way.
       cloud.snapshot.mockRejectedValue(new CloudUnreachableError('down'));
       expect((await lookup()).json()).toEqual({ order: null });
     });
@@ -292,15 +323,21 @@ describe('table orders: open lookup and cloud adoption', () => {
     it('online: keeps a local bill the cloud still has open', async () => {
       const orderId = await openLocalOrder(TABLE);
       await addItem(orderId);
-      db.prepare(`UPDATE outbox SET processed_at = datetime('now') WHERE aggregate_id = ?`).run(
-        orderId
-      );
+      markDelivered(orderId);
       cloud.snapshot.mockResolvedValue(cloudOrder(orderId, { status: 'sent' }));
       expect((await lookup()).json().order.id).toBe(orderId);
     });
 
+    it('keeps the local bill when the cloud refuses the gateway credential (configuration)', async () => {
+      const orderId = await openLocalOrder(TABLE);
+      await addItem(orderId);
+      markDelivered(orderId);
+      cloud.snapshot.mockRejectedValue(new CloudConfigError('401'));
+      expect((await lookup()).json().order.id).toBe(orderId);
+    });
+
     it('does not ask the cloud about a bill it has not received yet', async () => {
-      const orderId = await openLocalOrder(TABLE); // outbox not yet delivered
+      const orderId = await openLocalOrder(TABLE);
       await addItem(orderId);
       expect((await lookup()).json().order.id).toBe(orderId);
       expect(cloud.snapshot).not.toHaveBeenCalled();
@@ -308,21 +345,27 @@ describe('table orders: open lookup and cloud adoption', () => {
   });
 
   describe('POST /orders/:id/adopt', () => {
-    it("mirrors the cloud's own bill (items, totals, held payments), emitting nothing", async () => {
+    it("reads, validates, then claims at that table and version; mirrors the cloud's bill, emitting nothing", async () => {
       const orderId = randomUUID();
-      cloud.adopt.mockResolvedValue(
-        cloudOrder(orderId, {
-          paidMinor: 50000,
-          payments: [
-            { id: randomUUID(), methodType: 'online', status: 'captured', amountMinor: 50000 },
-          ],
-        })
-      );
+      const snapshot = cloudOrder(orderId, {
+        paidMinor: 50000,
+        payments: [
+          { id: randomUUID(), methodType: 'online', status: 'captured', amountMinor: 50000 },
+        ],
+      });
+      cloudHas(snapshot);
 
       const res = await adopt(orderId);
 
       expect(res.statusCode).toBe(201);
-      expect(cloud.adopt).toHaveBeenCalledWith(orderId);
+      expect(cloud.adopt).toHaveBeenCalledWith(orderId, {
+        tableId: TABLE,
+        version: snapshot.version,
+      });
+      expect(cloud.snapshot.mock.invocationCallOrder[0]).toBeLessThan(
+        cloud.adopt.mock.invocationCallOrder[0]
+      );
+      expect(cloud.release).not.toHaveBeenCalled();
       const body = res.json();
       expect(body).toMatchObject({ id: orderId, totalMinor: 210000, synced: true });
       expect(body.items.map((i: { status: string }) => i.status)).toEqual([
@@ -345,9 +388,27 @@ describe('table orders: open lookup and cloud adoption', () => {
       expect((await lookup()).json().order.id).toBe(orderId);
     });
 
+    it('re-reads and re-validates when the order changed between read and claim', async () => {
+      const orderId = await Promise.resolve(randomUUID());
+      const first = cloudOrder(orderId);
+      const changed = { ...cloudOrder(orderId), version: '4@2026-10-02T09:01:00.000Z' };
+      cloud.snapshot.mockResolvedValueOnce(first).mockResolvedValueOnce(changed);
+      cloud.adopt
+        .mockRejectedValueOnce(new CloudOrderRefusedError(409, 'ORDER_CHANGED', 'changed'))
+        .mockResolvedValueOnce({ ...changed, adoptedByDeviceId: 'gw' });
+
+      const res = await adopt(orderId);
+
+      expect(res.statusCode).toBe(201);
+      expect(cloud.adopt.mock.calls.map((c) => c[1].version)).toEqual([
+        first.version,
+        changed.version,
+      ]);
+    });
+
     it('takes nothing but the table from the till: money facts in the body are ignored', async () => {
       const orderId = randomUUID();
-      cloud.adopt.mockResolvedValue(cloudOrder(orderId));
+      cloudHas(cloudOrder(orderId));
       const res = await adopt(orderId, {
         tableId: TABLE,
         items: [{ id: 'x', productName: 'Free', quantity: 1, lineTotalMinor: 1 }],
@@ -361,7 +422,7 @@ describe('table orders: open lookup and cloud adoption', () => {
       expect(summary).toMatchObject({ paidMinor: 0, payments: [] });
     });
 
-    it('offline: refuses with a clear message and stores nothing', async () => {
+    it('offline: refuses with a clear message, claims nothing, stores nothing', async () => {
       const orderId = randomUUID();
       const res = await adopt(orderId);
       expect(res.statusCode).toBe(503);
@@ -369,41 +430,106 @@ describe('table orders: open lookup and cloud adoption', () => {
         code: 'CLOUD_UNREACHABLE',
         error: 'Račun je otvoren preko QR menija — potrebna je veza sa serverom.',
       });
+      expect(cloud.adopt).not.toHaveBeenCalled();
       expect(service.getById(orderId)).toBeNull();
+    });
+
+    it('a refused credential is reported as a configuration error, not as "offline"', async () => {
+      cloud.snapshot.mockRejectedValue(new CloudConfigError('403'));
+      const res = await adopt(randomUUID());
+      expect(res.statusCode).toBe(502);
+      expect(res.json().code).toBe('CLOUD_CONFIG');
+      expect(cloud.adopt).not.toHaveBeenCalled();
     });
 
     it.each([
       [404, 'NOT_FOUND'],
       [409, 'ORDER_ADOPTED_ELSEWHERE'],
-    ])('passes a cloud refusal through (%s %s)', async (status, code) => {
+    ])('passes a cloud claim refusal through (%s %s); nothing to release', async (status, code) => {
       const orderId = randomUUID();
+      cloud.snapshot.mockResolvedValue(cloudOrder(orderId));
       cloud.adopt.mockRejectedValue(new CloudOrderRefusedError(status, code, 'ne'));
       const res = await adopt(orderId);
       expect(res.statusCode).toBe(status);
       expect(res.json().code).toBe(code);
+      expect(cloud.release).not.toHaveBeenCalled();
       expect(service.getById(orderId)).toBeNull();
     });
 
-    it.each<[string, (s: CloudOrderSnapshot) => void]>([
-      ['the order is at another table', (s) => void (s.tableId = 'table-99')],
-      ['the order is at another location', (s) => void (s.locationId = OTHER_LOCATION)],
-      ['the order is no longer open', (s) => void (s.status = 'closed')],
-      ['the lines do not add up to the total', (s) => void (s.totalMinor += 1)],
+    // Each corruption is the ONLY thing wrong with its snapshot, and the refusal text is asserted,
+    // so deleting any one guard fails exactly its own case (reviews N4, c26d5c5).
+    it.each<[string, (s: CloudOrderSnapshot) => void, string]>([
       [
-        // The order total moves with it, so only the per-line check can see it.
+        'the order is at another table',
+        (s) => void (s.tableId = 'table-99'),
+        'Porudžbina pripada drugom stolu',
+      ],
+      [
+        'the order is at another location',
+        (s) => void (s.locationId = OTHER_LOCATION),
+        'Porudžbina pripada drugoj lokaciji',
+      ],
+      [
+        'the order is no longer open',
+        (s) => void (s.status = 'closed'),
+        'Porudžbina više nije otvorena',
+      ],
+      [
+        'the lines do not add up to the total',
+        (s) => void (s.totalMinor += 1),
+        'Ukupan iznos se ne poklapa sa stavkama (popust ili napojnica na računu)',
+      ],
+      [
         'a line total is not quantity × price',
         (s) => {
           s.items[0].lineTotalMinor += 100;
           s.totalMinor += 100;
         },
+        'Iznos stavke ne odgovara ceni — naplatite račun na serveru',
       ],
-      ['a price is negative', (s) => void (s.items[0].unitPriceMinor = -1)],
+      [
+        // Price −100 but a +500 modifier: the unit stays positive and the line still adds up.
+        'a price is negative',
+        (s) => {
+          s.items[0].unitPriceMinor = -100;
+          s.items[0].modifiers = [
+            { modifierId: null, name: 'X', priceDeltaMinor: 500, quantity: 1 },
+          ];
+          s.items[0].lineTotalMinor = 2 * 400;
+          s.totalMinor = 800 + 30000;
+        },
+        'Neispravna cena stavke',
+      ],
+      [
+        'a quantity is zero',
+        (s) => {
+          s.items[0].quantity = 0;
+          s.items[0].lineTotalMinor = 0;
+          s.totalMinor = 30000;
+        },
+        'Neispravna količina stavke',
+      ],
+      [
+        // A negative modifier larger than the price: unit −200, line −200, total adjusted.
+        'a modifier makes the unit price negative',
+        (s) => {
+          s.items[0].quantity = 1;
+          s.items[0].unitPriceMinor = 100;
+          s.items[0].modifiers = [
+            { modifierId: null, name: 'Popust', priceDeltaMinor: -300, quantity: 1 },
+          ];
+          s.items[0].lineTotalMinor = -200;
+          s.totalMinor = -200 + 30000;
+        },
+        'Cena stavke sa modifikatorima je negativna',
+      ],
       [
         'held payments exceed the total',
         (s) =>
           void (s.payments = [
             { id: randomUUID(), methodType: 'cash', status: 'captured', amountMinor: 210001 },
           ]),
+        'Uplaćeno je više od iznosa računa',
       ],
       [
         'a payment method is unknown',
@@ -411,30 +537,35 @@ describe('table orders: open lookup and cloud adoption', () => {
           void (s.payments = [
             { id: randomUUID(), methodType: 'crypto', status: 'captured', amountMinor: 1 },
           ]),
+        'Nepoznat način plaćanja',
       ],
-    ])('refuses to adopt when %s', async (_label, corrupt) => {
+    ])('refuses BEFORE claiming when %s (cloud untouched)', async (_label, corrupt, message) => {
       const orderId = randomUUID();
       const snapshot = cloudOrder(orderId);
       corrupt(snapshot);
-      cloud.adopt.mockResolvedValue(snapshot);
+      cloud.snapshot.mockResolvedValue(snapshot);
 
       const res = await adopt(orderId);
 
       expect(res.statusCode).toBe(409);
-      expect(res.json().code).toBe('ADOPT_REFUSED');
+      expect(res.json()).toEqual({ code: 'ADOPT_REFUSED', error: message });
+      expect(cloud.adopt).not.toHaveBeenCalled();
+      expect(cloud.release).not.toHaveBeenCalled();
       expect(service.getById(orderId)).toBeNull();
     });
 
     it('returns a bill it already holds without asking the cloud again', async () => {
       const orderId = randomUUID();
-      cloud.adopt.mockResolvedValue(cloudOrder(orderId));
+      cloudHas(cloudOrder(orderId));
       await adopt(orderId);
       cloud.adopt.mockClear();
+      cloud.snapshot.mockClear();
 
       const again = await adopt(orderId);
       expect(again.statusCode).toBe(200);
       expect(again.json().items).toHaveLength(3);
       expect(cloud.adopt).not.toHaveBeenCalled();
+      expect(cloud.snapshot).not.toHaveBeenCalled();
       expect(outboxEvents(db, orderId)).toEqual([]);
     });
 
@@ -450,6 +581,7 @@ describe('table orders: open lookup and cloud adoption', () => {
       const res = await adopt(orderId);
       expect(res.statusCode).toBe(409);
       expect(res.json().code).toBe('ORDER_CLOSED_LOCALLY');
+      expect(cloud.adopt).not.toHaveBeenCalled();
     });
 
     it('is a 404 for a bill of another location or tenant held here', async () => {
@@ -460,22 +592,21 @@ describe('table orders: open lookup and cloud adoption', () => {
       expect(cloud.adopt).not.toHaveBeenCalled();
     });
 
-    it('item id collisions: another tenant is a 404, the same tenant a 409', async () => {
+    it('item id collisions after the claim: released in the cloud; another tenant is a 404, the same tenant a 409', async () => {
       const first = randomUUID();
       const snapshot = cloudOrder(first);
-      cloud.adopt.mockResolvedValue(snapshot);
+      cloudHas(snapshot);
       await adopt(first);
 
-      // The same item ids under a different order of the same tenant.
       const second = randomUUID();
-      cloud.adopt.mockResolvedValue({ ...snapshot, id: second });
+      cloudHas({ ...snapshot, id: second });
       const sameTenant = await adopt(second);
       expect(sameTenant.statusCode).toBe(409);
       expect(sameTenant.json().code).toBe('ADOPT_REFUSED');
+      expect(cloud.release).toHaveBeenCalledWith(second);
 
-      // Another tenant's gateway can't learn that those ids exist here.
       const third = randomUUID();
-      cloud.adopt.mockResolvedValue({ ...snapshot, id: third });
+      cloudHas({ ...snapshot, id: third });
       const res = await app.inject({
         method: 'POST',
         url: `/orders/${third}/adopt`,
@@ -483,24 +614,26 @@ describe('table orders: open lookup and cloud adoption', () => {
         payload: { tableId: TABLE },
       });
       expect(res.statusCode).toBe(404);
+      expect(cloud.release).toHaveBeenCalledWith(third);
     });
 
-    it('payment id collision within the tenant is refused', async () => {
+    it('payment id collision within the tenant is refused and the claim released', async () => {
       const paymentId = randomUUID();
       const first = randomUUID();
-      cloud.adopt.mockResolvedValue(
+      cloudHas(
         cloudOrder(first, {
           payments: [{ id: paymentId, methodType: 'card', status: 'captured', amountMinor: 1000 }],
         })
       );
       await adopt(first);
       const second = randomUUID();
-      cloud.adopt.mockResolvedValue({
+      cloudHas({
         ...cloudOrder(second),
         payments: [{ id: paymentId, methodType: 'card', status: 'captured', amountMinor: 1000 }],
       });
       const res = await adopt(second);
       expect(res.statusCode).toBe(409);
+      expect(cloud.release).toHaveBeenCalledWith(second);
       expect(service.getById(second)).toBeNull();
     });
 
@@ -512,7 +645,7 @@ describe('table orders: open lookup and cloud adoption', () => {
           { id: randomUUID(), methodType: 'online', status: 'captured', amountMinor: 10000 },
         ],
       });
-      cloud.adopt.mockResolvedValue(snapshot);
+      cloudHas(snapshot);
       await adopt(orderId);
 
       expect(
@@ -535,7 +668,6 @@ describe('table orders: open lookup and cloud adoption', () => {
           })
         ).statusCode
       ).toBe(200);
-      // 180000 + 20000 = 200000 owed, 10000 already paid online.
       const overpay = await app.inject({
         method: 'POST',
         url: `/orders/${orderId}/payments`,
@@ -570,7 +702,7 @@ describe('table orders: open lookup and cloud adoption', () => {
     it('refuses to void a payment taken in the cloud, and emits nothing', async () => {
       const orderId = randomUUID();
       const paymentId = randomUUID();
-      cloud.adopt.mockResolvedValue(
+      cloudHas(
         cloudOrder(orderId, {
           payments: [{ id: paymentId, methodType: 'card', status: 'captured', amountMinor: 10000 }],
         })

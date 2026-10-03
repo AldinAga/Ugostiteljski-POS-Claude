@@ -15,11 +15,21 @@ import {
   PaymentGuardError,
 } from './local-order.service.js';
 import {
+  CloudConfigError,
   CloudOrderRefusedError,
   CloudUnreachableError,
   UnconfiguredCloudOrderClient,
   type CloudOrderClient,
+  type CloudOrderSnapshot,
 } from './cloud-order-client.js';
+
+/**
+ * How long a table tap waits for the cloud to confirm a local bill before showing the local copy
+ * anyway (review N7): a degraded WAN must not hang every tap for the full sync timeout.
+ */
+export const CONFIRM_TIMEOUT_MS = 3000;
+/** Read-validate-claim rounds before giving up on an order that keeps changing. */
+const ADOPT_ATTEMPTS = 3;
 import type {
   LocalOrderRow,
   LocalOrderItemRow,
@@ -149,8 +159,9 @@ export function registerOrderRoutes(
   // bill" is an answer the till acts on (it then asks the cloud), not an error.
   //
   // Online, a bill the cloud already knows is confirmed against it first (ruling R-C): one the
-  // cloud has closed or cancelled is marked stale and the next candidate is tried. Offline, or
-  // for a bill not yet synced, the local copy stands -- the till must keep working without WAN.
+  // cloud has closed or cancelled is marked stale and the next candidate is tried. Offline, slow
+  // (CONFIRM_TIMEOUT_MS, review N7), misconfigured, or for a bill not yet synced, the local copy
+  // stands -- the till must keep working without WAN.
   gateway.get(
     '/orders/open',
     {
@@ -173,19 +184,23 @@ export function registerOrderRoutes(
         if (!found) return reply.send({ order: null });
         if (localOrderService.isKnownToCloud(found.order.id)) {
           try {
-            const cloud = await cloudOrders.snapshot(found.order.id);
+            const cloud = await cloudOrders.snapshot(found.order.id, {
+              timeoutMs: CONFIRM_TIMEOUT_MS,
+            });
             if (LocalOrders.isFinishedInCloud(cloud.status)) {
               localOrderService.markStale(found.order.id);
               rejected.push(found.order.id);
               continue;
             }
           } catch (error) {
-            // Unreachable (offline) or refused: nothing was learned, keep the local bill.
-            if (!(
+            if (error instanceof CloudConfigError) {
+              logger.error({ err: error }, 'Gateway credential refused by the cloud');
+            } else if (!(
               error instanceof CloudUnreachableError || error instanceof CloudOrderRefusedError
             )) {
               logger.error({ err: error }, 'Cloud confirmation of a local bill failed');
             }
+            // Nothing was learned: keep the local bill.
           }
         }
         return reply.send({
@@ -197,8 +212,11 @@ export function registerOrderRoutes(
 
   // Take over a bill that exists only in the cloud (a QR guest order) so the till can add, send,
   // void and pay it through this gateway like any other bill. The till names the order and its
-  // table, nothing more: the gateway claims the order and reads it from the cloud itself, over
-  // its device-authenticated channel, and validates it (rulings R-A/R-B, review C1).
+  // table, nothing more. The gateway reads the order from the cloud over its own device channel,
+  // VALIDATES it, and only then claims it -- at that table and at exactly the version it
+  // validated, so a refused bill is never left claimed (review N1). If the order changed in
+  // between, it is re-read and re-validated. If anything fails after the claim landed, the claim
+  // is released in the same request.
   gateway.post(
     '/orders/:localOrderId/adopt',
     {
@@ -221,7 +239,7 @@ export function registerOrderRoutes(
       if (!scope.locationId) {
         return reply.status(400).send({ error: 'locationId is required' });
       }
-      const target = { tenantId: scope.tenantId, locationId: scope.locationId };
+      const target = { tenantId: scope.tenantId, locationId: scope.locationId, tableId };
 
       try {
         const existing = localOrderService.findExistingForAdopt(localOrderId, target);
@@ -231,16 +249,48 @@ export function registerOrderRoutes(
           );
         }
 
-        const snapshot = await cloudOrders.adopt(localOrderId);
-        if (snapshot.id !== localOrderId) {
-          return reply
-            .status(409)
-            .send({ error: 'Neispravan odgovor servera', code: 'ADOPT_REFUSED' });
+        let claimed: CloudOrderSnapshot | null = null;
+        for (let attempt = 0; attempt < ADOPT_ATTEMPTS && !claimed; attempt++) {
+          const snapshot = await cloudOrders.snapshot(localOrderId);
+          if (snapshot.id !== localOrderId) {
+            throw new AdoptRefusedError(409, 'ADOPT_REFUSED', 'Neispravan odgovor servera');
+          }
+          localOrderService.validateSnapshot(snapshot, target);
+          try {
+            claimed = await cloudOrders.adopt(localOrderId, {
+              tableId,
+              version: snapshot.version,
+            });
+          } catch (error) {
+            // Changed between our read and our claim: read and validate again.
+            if (error instanceof CloudOrderRefusedError && error.code === 'ORDER_CHANGED') continue;
+            throw error;
+          }
         }
-        const adopted = localOrderService.adoptFromCloud(snapshot, { ...target, tableId });
-        return reply
-          .status(201)
-          .send(toOrderResponse(localOrderService, adopted.order, adopted.items, logger));
+        if (!claimed) {
+          throw new AdoptRefusedError(
+            409,
+            'ADOPT_REFUSED',
+            'Račun se upravo menja na serveru — pokušajte ponovo'
+          );
+        }
+
+        try {
+          const adopted = localOrderService.adoptFromCloud(claimed, target);
+          return reply
+            .status(201)
+            .send(toOrderResponse(localOrderService, adopted.order, adopted.items, logger));
+        } catch (error) {
+          // The claim landed but the mirror could not be stored: give the order back, so the
+          // guest is not locked out of a bill no till holds.
+          await cloudOrders.release(localOrderId).catch((releaseError: unknown) => {
+            logger.error(
+              { err: releaseError, orderId: localOrderId },
+              'Could not release a cloud claim after a failed adoption'
+            );
+          });
+          throw error;
+        }
       } catch (error) {
         if (error instanceof AdoptRefusedError) {
           return reply.status(error.status).send({ error: error.message, code: error.code });
@@ -249,6 +299,13 @@ export function registerOrderRoutes(
           return reply
             .status(error.status === 404 ? 404 : 409)
             .send({ error: error.message, code: error.code });
+        }
+        if (error instanceof CloudConfigError) {
+          return reply.status(502).send({
+            error:
+              'Kasa nije ispravno povezana sa serverom (konfiguracija) — obratite se administratoru.',
+            code: 'CLOUD_CONFIG',
+          });
         }
         if (error instanceof CloudUnreachableError) {
           return reply.status(503).send({

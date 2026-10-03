@@ -197,3 +197,18 @@ export class SyncEventDto {
   @Validate(SyncPayloadIdsConstraint)
   payload!: Record<string, unknown>;
 }
+
+/**
+ * POST /sync/orders/:id/adopt. The gateway names the table it expects the order at and the
+ * snapshot version it validated; the claim only lands when both still hold (review N1).
+ */
+export class AdoptOrderDto {
+  @ApiProperty({ description: 'Sto za koji kasa preuzima račun' })
+  @Matches(SYNC_UUID_RE, { message: 'tableId must be a UUID' })
+  tableId!: string;
+
+  @ApiProperty({ description: 'Verzija snimka narudžbe koju je gateway proverio' })
+  @IsString()
+  @IsNotEmpty()
+  version!: string;
+}

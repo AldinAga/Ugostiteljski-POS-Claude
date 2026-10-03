@@ -17,6 +17,8 @@ export interface CloudOrderSnapshot {
   totalMinor: number;
   paidMinor: number;
   adoptedByDeviceId: string | null;
+  /** Opaque version; handed back on the claim so it lands only on what was validated. */
+  version: string;
   items: Array<{
     id: string;
     productId: string | null;
@@ -37,10 +39,29 @@ export interface CloudOrderSnapshot {
 }
 
 export interface CloudOrderClient {
-  /** Claims the order for this gateway in the cloud and returns its state. */
-  adopt(orderId: string): Promise<CloudOrderSnapshot>;
+  /**
+   * Claims the order for this gateway in the cloud and returns its state. The claim lands only
+   * at `tableId` and at exactly the snapshot `version` the gateway validated (review N1).
+   */
+  adopt(
+    orderId: string,
+    expected: { tableId: string; version: string }
+  ): Promise<CloudOrderSnapshot>;
   /** Reads the order's current state without claiming it. */
-  snapshot(orderId: string): Promise<CloudOrderSnapshot>;
+  snapshot(orderId: string, opts?: { timeoutMs?: number }): Promise<CloudOrderSnapshot>;
+  /** Undoes this gateway's own claim (when it could not finish the adoption). */
+  release(orderId: string): Promise<void>;
+}
+
+/**
+ * The cloud refused the gateway's credential (401/403): a pairing / configuration problem an
+ * operator must fix, not an outage -- shown as such instead of "no connection" (review N7).
+ */
+export class CloudConfigError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'CloudConfigError';
+  }
 }
 
 /** The cloud could not be asked (WAN down, timeout, 5xx, not paired). Nothing was decided. */
@@ -76,15 +97,28 @@ export interface HttpCloudOrderClientConfig {
 export class HttpCloudOrderClient implements CloudOrderClient {
   constructor(private readonly cfg: HttpCloudOrderClientConfig) {}
 
-  adopt(orderId: string): Promise<CloudOrderSnapshot> {
-    return this.request('POST', `/sync/orders/${encodeURIComponent(orderId)}/adopt`);
+  adopt(
+    orderId: string,
+    expected: { tableId: string; version: string }
+  ): Promise<CloudOrderSnapshot> {
+    return this.request('POST', `/sync/orders/${encodeURIComponent(orderId)}/adopt`, {
+      body: expected,
+    });
   }
 
-  snapshot(orderId: string): Promise<CloudOrderSnapshot> {
-    return this.request('GET', `/sync/orders/${encodeURIComponent(orderId)}/snapshot`);
+  snapshot(orderId: string, opts: { timeoutMs?: number } = {}): Promise<CloudOrderSnapshot> {
+    return this.request('GET', `/sync/orders/${encodeURIComponent(orderId)}/snapshot`, opts);
   }
 
-  private async request(method: 'GET' | 'POST', path: string): Promise<CloudOrderSnapshot> {
+  async release(orderId: string): Promise<void> {
+    await this.request('POST', `/sync/orders/${encodeURIComponent(orderId)}/release`);
+  }
+
+  private async request(
+    method: 'GET' | 'POST',
+    path: string,
+    opts: { body?: unknown; timeoutMs?: number } = {}
+  ): Promise<CloudOrderSnapshot> {
     const doFetch = this.cfg.fetchImpl ?? fetch;
     let response: Response;
     try {
@@ -94,8 +128,10 @@ export class HttpCloudOrderClient implements CloudOrderClient {
           'X-Gateway-ID': this.cfg.gatewayId,
           'X-Device-ID': this.cfg.deviceId,
           'X-Device-Credential': this.cfg.credential,
+          ...(opts.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
         },
-        signal: AbortSignal.timeout(this.cfg.timeoutMs),
+        ...(opts.body !== undefined ? { body: JSON.stringify(opts.body) } : {}),
+        signal: AbortSignal.timeout(opts.timeoutMs ?? this.cfg.timeoutMs),
       });
     } catch (error) {
       throw new CloudUnreachableError(
@@ -118,7 +154,10 @@ export class HttpCloudOrderClient implements CloudOrderClient {
         typeof body.message === 'string' ? body.message : `Cloud refused (${response.status})`
       );
     }
-    // 401 (credential), 5xx, anything else: the question was not answered.
+    if (response.status === 401 || response.status === 403) {
+      throw new CloudConfigError(`Cloud refused the gateway credential (${response.status})`);
+    }
+    // 5xx, anything else: the question was not answered.
     throw new CloudUnreachableError(`Cloud answered ${response.status}`);
   }
 }
@@ -126,9 +165,12 @@ export class HttpCloudOrderClient implements CloudOrderClient {
 /** Unpaired gateway: there is no channel to ask the cloud on, so nothing can be adopted. */
 export class UnconfiguredCloudOrderClient implements CloudOrderClient {
   adopt(): Promise<CloudOrderSnapshot> {
-    return Promise.reject(new CloudUnreachableError('Gateway is not paired with the cloud'));
+    return Promise.reject(new CloudConfigError('Gateway is not paired with the cloud'));
   }
   snapshot(): Promise<CloudOrderSnapshot> {
-    return Promise.reject(new CloudUnreachableError('Gateway is not paired with the cloud'));
+    return Promise.reject(new CloudConfigError('Gateway is not paired with the cloud'));
+  }
+  release(): Promise<void> {
+    return Promise.reject(new CloudConfigError('Gateway is not paired with the cloud'));
   }
 }

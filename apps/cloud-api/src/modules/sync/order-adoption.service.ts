@@ -1,5 +1,11 @@
-import { ConflictException, Inject, Injectable, NotFoundException } from '@nestjs/common';
-import { and, asc, eq, inArray, isNull, or } from 'drizzle-orm';
+import {
+  BadRequestException,
+  ConflictException,
+  Inject,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { and, asc, eq, inArray, isNull, or, sql } from 'drizzle-orm';
 import * as schema from '../../database/schema';
 import { orderIsOpen } from '../orders/close-order';
 
@@ -23,6 +29,8 @@ export interface OrderSnapshot {
   totalMinor: number;
   paidMinor: number;
   adoptedByDeviceId: string | null;
+  /** Opaque; handed back on the claim so it only lands on exactly what was validated. */
+  version: string;
   items: Array<{
     id: string;
     productId: string | null;
@@ -67,11 +75,19 @@ export class OrderAdoptionService {
   /**
    * Claims the order for this device and returns its snapshot, in one transaction. The UPDATE
    * is the claim (house rule: claim, don't check-then-write): it only lands on an order of this
-   * device's tenant and location that is still open and not already adopted by ANOTHER device.
-   * Re-adopting by the same device is allowed (a retry after a lost response). From the moment
-   * this commits, OrderService refuses the guest's own add-item / send on the order.
+   * device's tenant and location that is still open, not adopted by ANOTHER device, at the table
+   * the gateway named, and still at the exact `version` the gateway validated (review N1: the
+   * gateway reads and validates the snapshot first, so nothing it would refuse is ever claimed,
+   * and anything that changed in between makes the claim miss instead of landing on an order the
+   * gateway never checked). Re-adopting by the same device is allowed (a retry after a lost
+   * response). From the moment this commits, OrderService refuses the guest's own writes.
    */
-  async adoptForDevice(scope: DeviceScope, orderId: string): Promise<OrderSnapshot> {
+  async adoptForDevice(
+    scope: DeviceScope,
+    orderId: string,
+    expected: { tableId: string; version: string }
+  ): Promise<OrderSnapshot> {
+    const version = parseVersion(expected.version);
     return this.db.transaction(async (tx: any) => {
       // Same lock a QR guest's new-bill create takes (OrderService.assertGuestTableNotAdopted):
       // either the guest's new bill commits first (and stays its own, visible cloud bill) or it
@@ -96,6 +112,9 @@ export class OrderAdoptionService {
             eq(schema.orders.id, orderId),
             eq(schema.orders.tenantId, scope.tenantId),
             eq(schema.orders.locationId, scope.locationId),
+            eq(schema.orders.tableId, expected.tableId),
+            eq(schema.orders.revision, version.revision),
+            sql`date_trunc('milliseconds', ${schema.orders.updatedAt}) = ${version.updatedAt}`,
             orderIsOpen(),
             or(
               isNull(schema.orders.adoptedByDeviceId),
@@ -114,11 +133,47 @@ export class OrderAdoptionService {
           code: 'ORDER_NOT_OPEN',
         });
       }
+      if (current.adoptedByDeviceId && current.adoptedByDeviceId !== scope.deviceId) {
+        throw new ConflictException({
+          message: 'Narudžbu je već preuzela druga kasa',
+          code: 'ORDER_ADOPTED_ELSEWHERE',
+        });
+      }
+      if (current.tableId !== expected.tableId) {
+        throw new ConflictException({
+          message: 'Narudžba pripada drugom stolu',
+          code: 'ORDER_TABLE_MISMATCH',
+        });
+      }
+      // Changed since the gateway read it: it re-reads and re-validates.
       throw new ConflictException({
-        message: 'Narudžbu je već preuzela druga kasa',
-        code: 'ORDER_ADOPTED_ELSEWHERE',
+        message: 'Narudžba se u međuvremenu promenila',
+        code: 'ORDER_CHANGED',
       });
     });
+  }
+
+  /**
+   * Undoes this device's claim (review N1): the gateway calls it when anything fails after a
+   * claim landed (storing the mirror locally, a re-validation), so a refused adoption never
+   * leaves the order locked for the guest and unreachable for the till. Only the claiming device
+   * can release; anyone else's call changes nothing (and reads as 404, like a foreign order).
+   */
+  async releaseForDevice(scope: DeviceScope, orderId: string): Promise<{ released: boolean }> {
+    const released = await this.db
+      .update(schema.orders)
+      .set({ adoptedByDeviceId: null, adoptedAt: null, updatedAt: new Date() })
+      .where(
+        and(
+          eq(schema.orders.id, orderId),
+          eq(schema.orders.tenantId, scope.tenantId),
+          eq(schema.orders.locationId, scope.locationId),
+          eq(schema.orders.adoptedByDeviceId, scope.deviceId)
+        )
+      )
+      .returning({ id: schema.orders.id });
+    if (released.length === 0) throw new NotFoundException('Narudžba nije pronađena');
+    return { released: true };
   }
 
   private async findScoped(tx: any, scope: DeviceScope, orderId: string) {
@@ -174,6 +229,7 @@ export class OrderAdoptionService {
       totalMinor: order.totalMinor,
       paidMinor: order.paidMinor,
       adoptedByDeviceId: order.adoptedByDeviceId ?? null,
+      version: formatVersion(order),
       items: items.map((item: any) => ({
         id: item.id,
         productId: item.productId ?? null,
@@ -200,6 +256,23 @@ export class OrderAdoptionService {
       })),
     };
   }
+}
+
+/**
+ * The snapshot's version: the order's revision plus its updated_at to the millisecond. Opaque to
+ * the gateway, which hands it back on the claim. Any write to the order moves updated_at.
+ */
+function formatVersion(order: { revision: number; updatedAt: Date | string }): string {
+  return `${order.revision}@${new Date(order.updatedAt).toISOString()}`;
+}
+
+function parseVersion(version: string): { revision: number; updatedAt: Date } {
+  const match = /^(\d+)@(.+)$/.exec(version ?? '');
+  const updatedAt = match ? new Date(match[2]) : new Date(NaN);
+  if (!match || Number.isNaN(updatedAt.getTime())) {
+    throw new BadRequestException('Neispravna verzija narudžbe');
+  }
+  return { revision: Number(match[1]), updatedAt };
 }
 
 export interface DeviceScope {
