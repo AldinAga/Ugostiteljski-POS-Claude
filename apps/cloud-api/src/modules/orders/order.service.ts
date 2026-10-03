@@ -12,6 +12,9 @@ import { hasPgErrorCode } from '../../common/errors';
 import { calculateOrderItemTotals, sumTotals } from './order-pricing';
 import { closeOrderIfFullyPaid, orderIsOpen } from './close-order';
 import { GUEST_ORDER_ADOPTED_MESSAGE } from './order-adoption.constants';
+
+/** The order's own location's time zone, for "same business day" comparisons in SQL. */
+const LOCATION_TZ = sql`(SELECT l.timezone FROM locations l WHERE l.id = ${schema.orders.locationId})`;
 import { InventoryService } from '../inventory/inventory.service';
 import { KdsEventsService } from '../kds/kds-events.service';
 import { deriveTicketStatus } from '../kds/production-ticket-status.util';
@@ -1610,7 +1613,13 @@ export class OrderService {
           eq(schema.orders.tenantId, tenantId),
           inArray(schema.orders.tableId, tableIds),
           sql`${schema.orders.adoptedByDeviceId} IS NOT NULL`,
-          orderIsOpen()
+          orderIsOpen(),
+          // A staff bill only keeps the table staff-managed while it is plausibly being served:
+          // it has live items, or was opened in the last 12 hours. A forgotten, empty staff bill
+          // must not block QR ordering at its table until someone closes it (review R4).
+          sql`(EXISTS (SELECT 1 FROM order_items oi
+                       WHERE oi.order_id = ${schema.orders.id} AND oi.status <> 'voided')
+               OR ${schema.orders.openedAt} > now() - interval '12 hours')`
         )
       )
       .limit(1);
@@ -1624,7 +1633,12 @@ export class OrderService {
           eq(schema.orders.tenantId, tenantId),
           eq(schema.orders.tableId, guest.guestTableId),
           isNull(schema.orders.adoptedByDeviceId),
-          orderIsOpen()
+          orderIsOpen(),
+          // Only today's guest bill (the location's business day) is continued. A bill an
+          // earlier party left open is not reused for the next party -- it stays its own bill,
+          // offered to the till (review R3).
+          sql`(${schema.orders.openedAt} AT TIME ZONE ${LOCATION_TZ})::date
+              = (now() AT TIME ZONE ${LOCATION_TZ})::date`
         )
       )
       .orderBy(asc(schema.orders.openedAt))

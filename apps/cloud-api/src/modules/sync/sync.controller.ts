@@ -98,7 +98,13 @@ export class SyncController {
     // request.tenantId and request.deviceId are set by SyncDeviceAuthGuard from the
     // authenticated device row — never from the body (gatewayId) or the x-tenant-id
     // header. The device id is the actor on the audit rows this event writes.
-    return this.syncService.ingestEvent(request.tenantId, request.deviceId, dto);
+    return this.syncService.ingestEvent(
+      request.tenantId,
+      request.deviceId,
+      dto,
+      // Binds offline order creates to the device's own location (review R1).
+      request.locationId
+    );
   }
 
   // A Site Gateway confirms a bill it holds is still open here (resume, review R-C).

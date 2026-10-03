@@ -403,25 +403,24 @@ export class LocalOrderService {
   }
 
   /**
-   * The table's current bill on this gateway: the newest order for the table that is not yet
-   * paid in full. This is what lets the till reopen an occupied table with the WAN down -- the
-   * bill lives here, not only in the cloud. Scoped to the authenticated device's tenant (and
-   * location, when the device is bound to one); another tenant's table id never matches.
+   * The table's open bills on this gateway, OLDEST first: every one the till might have to
+   * charge, so none is ever hidden behind another (review R2 -- a QR bill adopted later used to
+   * shadow the waiter's own bill until it was paid). This is what lets the till reopen an
+   * occupied table with the WAN down -- the bills live here, not only in the cloud. Scoped to the
+   * authenticated device's tenant (and location, when the device is bound to one); another
+   * tenant's table id never matches.
    *
    * Ignored:
    *  - a closed bill (paid here; its last payment may simply not have synced yet -- review I1);
    *  - a stale one (the cloud reported it finished, markStale);
    *  - an abandoned one: no live (non-voided) item AND opened before today's business day (in
    *    the location's time zone) or more than 12 hours ago. Nothing ever closes such an order,
-   *    so it would otherwise shadow every later bill on the table, including a QR order.
-   *
-   * `exclude` lets the caller skip a candidate it just rejected and ask for the next one.
+   *    so it would otherwise sit on the table forever, including next to a QR order.
    */
-  findOpenOrderForTable(
+  findOpenOrdersForTable(
     tableId: string,
-    scope: { tenantId: string; locationId?: string },
-    exclude: string[] = []
-  ): LocalOrderWithItems | null {
+    scope: { tenantId: string; locationId?: string }
+  ): LocalOrderWithItems[] {
     const cutoff = new Date(this.now().getTime() - 12 * 60 * 60 * 1000)
       .toISOString()
       .replace('T', ' ')
@@ -439,14 +438,9 @@ export class LocalOrderService {
       sql += ' AND o.location_id = ?';
       params.push(scope.locationId);
     }
-    if (exclude.length) {
-      sql += ` AND o.id NOT IN (${exclude.map(() => '?').join(', ')})`;
-      params.push(...exclude);
-    }
-    sql += ' ORDER BY o.created_at DESC, o.rowid DESC LIMIT 1';
-    const order = this.db.prepare(sql).get(...params) as LocalOrderRow | undefined;
-    if (!order) return null;
-    return { order, items: this.getItems(order.id) };
+    sql += ' ORDER BY o.created_at ASC, o.rowid ASC';
+    const orders = this.db.prepare(sql).all(...params) as LocalOrderRow[];
+    return orders.map((order) => ({ order, items: this.getItems(order.id) }));
   }
 
   /**

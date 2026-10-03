@@ -233,7 +233,7 @@ describe('table orders: open lookup and cloud adoption', () => {
 
     it('answers null when the table has no open local bill', async () => {
       await openLocalOrder('another-table');
-      expect((await lookup()).json()).toEqual({ order: null });
+      expect((await lookup()).json()).toEqual({ order: null, orders: [] });
     });
 
     it('skips a bill that is already paid (closed locally)', async () => {
@@ -245,7 +245,7 @@ describe('table orders: open lookup and cloud adoption', () => {
         headers,
         payload: { amountMinor: 20000 },
       });
-      expect((await lookup()).json()).toEqual({ order: null });
+      expect((await lookup()).json()).toEqual({ order: null, orders: [] });
     });
 
     it("never returns another tenant's or another location's bill for the same table id", async () => {
@@ -256,7 +256,7 @@ describe('table orders: open lookup and cloud adoption', () => {
       // Both have a live item, so only the tenant / location predicates can exclude them.
       liveItem.run(randomUUID(), await openLocalOrder(TABLE, otherHeaders));
       liveItem.run(randomUUID(), await openLocalOrder(TABLE, otherLocationHeaders, OTHER_LOCATION));
-      expect((await lookup()).json()).toEqual({ order: null });
+      expect((await lookup()).json()).toEqual({ order: null, orders: [] });
     });
 
     it('requires an authenticated device', async () => {
@@ -267,7 +267,7 @@ describe('table orders: open lookup and cloud adoption', () => {
     it("ignores an empty bill from before today's business day in the location's time zone", async () => {
       const old = await openLocalOrder(TABLE);
       setAge(old, new Date(NOW.getTime() - 60 * 60 * 1000), '2026-10-01');
-      expect((await lookup()).json()).toEqual({ order: null });
+      expect((await lookup()).json()).toEqual({ order: null, orders: [] });
 
       setAge(old, new Date(NOW.getTime() - 60 * 60 * 1000), '2026-10-02');
       expect((await lookup()).json().order.id).toBe(old);
@@ -276,7 +276,7 @@ describe('table orders: open lookup and cloud adoption', () => {
     it('ignores an empty bill older than 12 hours even on the same business day', async () => {
       const old = await openLocalOrder(TABLE);
       setAge(old, new Date(NOW.getTime() - 13 * 60 * 60 * 1000), '2026-10-02');
-      expect((await lookup()).json()).toEqual({ order: null });
+      expect((await lookup()).json()).toEqual({ order: null, orders: [] });
 
       await addItem(old);
       expect((await lookup()).json().order.id).toBe(old);
@@ -297,7 +297,7 @@ describe('table orders: open lookup and cloud adoption', () => {
       await addItem(orderId); // ... this item did not, before the bill was cancelled there
       cloud.snapshot.mockResolvedValue(cloudOrder(orderId, { status: 'cancelled' }));
 
-      expect((await lookup()).json()).toEqual({ order: null });
+      expect((await lookup()).json()).toEqual({ order: null, orders: [] });
       expect(cloud.snapshot).toHaveBeenCalledWith(orderId, { timeoutMs: CONFIRM_TIMEOUT_MS });
       const pending = db
         .prepare(
@@ -317,7 +317,7 @@ describe('table orders: open lookup and cloud adoption', () => {
       expect(pending[0].dead_lettered_at).toBeTruthy();
 
       cloud.snapshot.mockRejectedValue(new CloudUnreachableError('down'));
-      expect((await lookup()).json()).toEqual({ order: null });
+      expect((await lookup()).json()).toEqual({ order: null, orders: [] });
     });
 
     it('online: keeps a local bill the cloud still has open', async () => {
@@ -334,6 +334,36 @@ describe('table orders: open lookup and cloud adoption', () => {
       markDelivered(orderId);
       cloud.snapshot.mockRejectedValue(new CloudConfigError('401'));
       expect((await lookup()).json().order.id).toBe(orderId);
+    });
+
+    it("returns EVERY open bill of the table, oldest first -- the waiter's bill is never hidden by an adopted QR bill (R2)", async () => {
+      const waiters = await openLocalOrder(TABLE);
+      await addItem(waiters);
+      setAge(waiters, new Date(NOW.getTime() - 60 * 60 * 1000), '2026-10-02');
+      const qrId = randomUUID();
+      cloudHas(cloudOrder(qrId));
+      expect((await adopt(qrId)).statusCode).toBe(201);
+      cloud.snapshot.mockRejectedValue(new CloudUnreachableError('down'));
+
+      const body = (await lookup()).json();
+
+      expect(body.orders.map((o: { id: string; adopted: boolean }) => [o.id, o.adopted])).toEqual([
+        [waiters, false],
+        [qrId, true],
+      ]);
+      expect(body.order.id).toBe(waiters);
+    });
+
+    it("re-adopts a bill the cloud already marks as this gateway's when the claim response was lost", async () => {
+      const orderId = randomUUID();
+      // The earlier claim landed in the cloud, but its response never arrived: nothing local.
+      cloudHas({ ...cloudOrder(orderId), adoptedByDeviceId: 'gw' });
+
+      const res = await adopt(orderId);
+
+      expect(res.statusCode).toBe(201);
+      expect(cloud.adopt).toHaveBeenCalledTimes(1);
+      expect(service.getById(orderId)).not.toBeNull();
     });
 
     it('does not ask the cloud about a bill it has not received yet', async () => {

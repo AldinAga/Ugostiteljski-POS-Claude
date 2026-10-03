@@ -465,6 +465,35 @@ describe('POST /sync/events — device-credential authentication (real app + in-
       expect(orderAdoption.getSnapshot).not.toHaveBeenCalled();
     });
 
+    it('refuses (422, cloud envelope) a location-A device creating an order at location B, and creates nothing', async () => {
+      const event = orderEvent('wrong-location', {
+        payload: {
+          clientOrderId: U('order:wrong-location'),
+          locationId: '66666666-6666-4666-8666-666666666666',
+          tableId: '77777777-7777-4777-8777-777777777777',
+        },
+      });
+      const res = await httpCall(app, 'POST', SYNC, event, auth());
+      expect(res.status).toBe(422);
+      expect(JSON.stringify(res.body)).toContain('SYNC_EVENT_LOCATION_MISMATCH');
+      expect(orderService.create).not.toHaveBeenCalled();
+    });
+
+    it('marks a matching-location table bill as managed by the delivering device', async () => {
+      const event = orderEvent('right-location', {
+        payload: {
+          clientOrderId: U('order:right-location'),
+          locationId: LOCATION_A,
+          tableId: '77777777-7777-4777-8777-777777777777',
+        },
+      });
+      const res = await httpCall(app, 'POST', SYNC, event, auth());
+      expect(res.status).toBe(200);
+      expect(orderService.create).toHaveBeenCalledWith(
+        expect.objectContaining({ locationId: LOCATION_A, adoptedByDeviceId: deviceA.id })
+      );
+    });
+
     it('rejects a malformed order id with 400', async () => {
       const res = await httpCall(
         app,

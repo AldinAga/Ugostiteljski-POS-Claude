@@ -155,11 +155,15 @@ export function registerOrderRoutes(
   );
 
   // The table's open bill on THIS gateway, so the till can reopen an occupied table with the WAN
-  // down (the bill lives here). `{ order: null }` -- not a 404 -- when there is none: "no local
-  // bill" is an answer the till acts on (it then asks the cloud), not an error.
+  // down (the bills live here). `{ order: null, orders: [] }` -- not a 404 -- when there is none:
+  // "no local bill" is an answer the till acts on (it then asks the cloud), not an error.
   //
-  // Online, a bill the cloud already knows is confirmed against it first (ruling R-C): one the
-  // cloud has closed or cancelled is marked stale and the next candidate is tried. Offline, slow
+  // ALL open bills of the table, oldest first (review R2): the till shows a picker when there is
+  // more than one, so neither the waiter's bill nor an adopted QR bill can hide the other.
+  // `order` (the oldest) is kept for a single-bill caller.
+  //
+  // Online, each bill the cloud already knows is confirmed against it first (ruling R-C), in
+  // parallel: one the cloud has closed or cancelled is marked stale and left out. Offline, slow
   // (CONFIRM_TIMEOUT_MS, review N7), misconfigured, or for a bill not yet synced, the local copy
   // stands -- the till must keep working without WAN.
   gateway.get(
@@ -178,20 +182,13 @@ export function registerOrderRoutes(
       if (!scope) return reply;
       const where = { tenantId: scope.tenantId, locationId: scope.locationId || undefined };
 
-      const rejected: string[] = [];
-      for (;;) {
-        const found = localOrderService.findOpenOrderForTable(tableId, where, rejected);
-        if (!found) return reply.send({ order: null });
-        if (localOrderService.isKnownToCloud(found.order.id)) {
+      const candidates = localOrderService.findOpenOrdersForTable(tableId, where);
+      const finished = await Promise.all(
+        candidates.map(async ({ order }) => {
+          if (!localOrderService.isKnownToCloud(order.id)) return false;
           try {
-            const cloud = await cloudOrders.snapshot(found.order.id, {
-              timeoutMs: CONFIRM_TIMEOUT_MS,
-            });
-            if (LocalOrders.isFinishedInCloud(cloud.status)) {
-              localOrderService.markStale(found.order.id);
-              rejected.push(found.order.id);
-              continue;
-            }
+            const cloud = await cloudOrders.snapshot(order.id, { timeoutMs: CONFIRM_TIMEOUT_MS });
+            return LocalOrders.isFinishedInCloud(cloud.status);
           } catch (error) {
             if (error instanceof CloudConfigError) {
               logger.error({ err: error }, 'Gateway credential refused by the cloud');
@@ -200,13 +197,19 @@ export function registerOrderRoutes(
             )) {
               logger.error({ err: error }, 'Cloud confirmation of a local bill failed');
             }
-            // Nothing was learned: keep the local bill.
+            return false; // nothing was learned: keep the local bill
           }
-        }
-        return reply.send({
-          order: toOrderResponse(localOrderService, found.order, found.items, logger),
-        });
-      }
+        })
+      );
+      const open = candidates.filter(({ order }, i) => {
+        if (!finished[i]) return true;
+        localOrderService.markStale(order.id);
+        return false;
+      });
+      const orders = open.map(({ order, items }) =>
+        toOrderResponse(localOrderService, order, items, logger)
+      );
+      return reply.send({ order: orders[0] ?? null, orders });
     }
   );
 
@@ -770,6 +773,9 @@ function toOrderResponse(
     })),
     localSequence: order.local_sequence,
     synced: localOrderService.isSynced(order.id),
+    // A QR guest bill this gateway adopted, as opposed to one a waiter opened here: the till
+    // labels them apart in its bill picker ("QR račun" vs "Račun konobara").
+    adopted: !!order.adopted_at,
   };
 }
 

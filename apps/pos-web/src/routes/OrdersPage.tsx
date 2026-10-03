@@ -33,8 +33,8 @@ export function OrdersPage() {
     isSending,
     error: cartError,
     orderId,
-    qrBillChoices,
-    adoptQrBill,
+    billChoices,
+    chooseBill,
     addProduct,
     removeItem,
     sendToKitchen,
@@ -244,31 +244,40 @@ export function OrdersPage() {
             </div>
           )}
 
-          {qrBillChoices.length > 0 && (
-            // QR bills guests left at this table that no till has taken yet (review N2). Each is
-            // taken over as its own bill; nothing is merged or guessed.
-            <section className="qr-bill-picker" aria-label="Otvoreni QR računi za ovaj sto">
+          {billChoices.length > 0 && (
+            // Every open bill of this table when there is more than one (reviews N2/R2): the
+            // waiter's bill and QR bills never hide one another. Each is its own bill; picking one
+            // opens it (a cloud-only QR bill is taken over first). Nothing is merged or guessed.
+            <section className="qr-bill-picker" aria-label="Otvoreni računi za ovaj sto">
               <span className="qr-bill-picker__title">
-                {orderId ? 'Na stolu ima još QR računa' : 'Izaberite QR račun'}
+                {orderId ? 'Računi za ovaj sto' : 'Izaberite račun'}
               </span>
               <ul className="qr-bill-picker__list">
-                {qrBillChoices.map((bill) => (
-                  <li key={bill.id}>
-                    <button
-                      type="button"
-                      className="qr-bill-picker__option"
-                      onClick={() => void adoptQrBill(bill.id)}
-                    >
-                      <span>
-                        QR račun{bill.orderNumber !== undefined ? ` #${bill.orderNumber}` : ''}
-                      </span>
-                      {bill.totalMinor !== undefined && (
-                        <strong>{formatMinor(bill.totalMinor, currency)}</strong>
-                      )}
-                      <span className="qr-bill-picker__action">Preuzmi</span>
-                    </button>
-                  </li>
-                ))}
+                {billChoices.map((bill) => {
+                  const current = bill.id === orderId;
+                  return (
+                    <li key={bill.id}>
+                      <button
+                        type="button"
+                        className="qr-bill-picker__option"
+                        aria-current={current || undefined}
+                        disabled={current}
+                        onClick={() => void chooseBill(bill.id)}
+                      >
+                        <span>
+                          {bill.label}
+                          {bill.orderNumber !== undefined ? ` #${bill.orderNumber}` : ''}
+                        </span>
+                        {bill.totalMinor !== undefined && (
+                          <strong>{formatMinor(bill.totalMinor, currency)}</strong>
+                        )}
+                        <span className="qr-bill-picker__action">
+                          {current ? 'Otvoren' : bill.order ? 'Otvori' : 'Preuzmi'}
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
               </ul>
             </section>
           )}

@@ -8,6 +8,7 @@ import {
   type DeviceScope,
 } from '../../src/modules/sync/order-adoption.service';
 import { SyncService } from '../../src/modules/sync/sync.service';
+import { requireRealConcurrency } from './concurrency-guard';
 import { closePostgresTestDb, getPostgresTestDb } from './db';
 
 /**
@@ -310,29 +311,163 @@ describe('Order adoption by a Site Gateway on Postgres', () => {
     const s = await seed();
     const sync = new SyncService(db, orders, {} as any, {} as any);
     const clientOrderId = crypto.randomUUID();
-    await (sync as any).applyOrderCreatedOffline(s.tenant.id, s.gateway.id, {
-      eventId: crypto.randomUUID(),
-      aggregateId: clientOrderId,
-      eventType: 'order.created.offline',
-      payload: {
-        clientOrderId,
-        locationId: s.here.id,
-        tableId: s.table2.id,
-        businessDate: '2026-10-02',
+    await (sync as any).applyOrderCreatedOffline(
+      s.tenant.id,
+      s.gateway.id,
+      {
+        eventId: crypto.randomUUID(),
+        aggregateId: clientOrderId,
+        eventType: 'order.created.offline',
+        payload: {
+          clientOrderId,
+          locationId: s.here.id,
+          tableId: s.table2.id,
+          businessDate: '2026-10-02',
+        },
       },
-    });
+      s.here.id
+    );
 
     expect(await adoptedBy(clientOrderId)).toBe(s.gateway.id);
     await expect(guestCreate(s, s.table2.id)).rejects.toThrow(GUEST_ORDER_ADOPTED_MESSAGE);
 
     // A bill without a table (counter sale) is not marked.
     const counterId = crypto.randomUUID();
-    await (sync as any).applyOrderCreatedOffline(s.tenant.id, s.gateway.id, {
-      eventId: crypto.randomUUID(),
-      aggregateId: counterId,
-      eventType: 'order.created.offline',
-      payload: { clientOrderId: counterId, locationId: s.here.id, businessDate: '2026-10-02' },
-    });
+    await (sync as any).applyOrderCreatedOffline(
+      s.tenant.id,
+      s.gateway.id,
+      {
+        eventId: crypto.randomUUID(),
+        aggregateId: counterId,
+        eventType: 'order.created.offline',
+        payload: { clientOrderId: counterId, locationId: s.here.id, businessDate: '2026-10-02' },
+      },
+      s.here.id
+    );
     expect(await adoptedBy(counterId)).toBeNull();
+  });
+
+  it("refuses (422, audited) a location-A device's create at location B: no order, no lock (R1)", async () => {
+    const s = await seed();
+    const [areaB] = await db
+      .insert(schema.areas)
+      .values({ locationId: s.elsewhere.id, name: 'Sala B', code: `b-${s.order.id}` })
+      .returning();
+    const [tableB] = await db
+      .insert(schema.tables)
+      .values({ areaId: areaB.id, number: 1 })
+      .returning();
+    const sync = new SyncService(db, orders, {} as any, {} as any);
+    const clientOrderId = crypto.randomUUID();
+    const eventId = crypto.randomUUID();
+
+    await expect(
+      sync.ingestEvent(
+        s.tenant.id,
+        s.gateway.id,
+        {
+          eventId,
+          gatewayId: 'gw-1',
+          aggregateType: 'order',
+          aggregateId: clientOrderId,
+          eventType: 'order.created.offline',
+          occurredAt: '2026-10-02T10:00:00.000Z',
+          payload: { clientOrderId, locationId: s.elsewhere.id, tableId: tableB.id },
+        } as any,
+        s.here.id
+      )
+    ).rejects.toMatchObject({ status: 422 });
+
+    const created = await db
+      .select()
+      .from(schema.orders)
+      .where(eq(schema.orders.id, clientOrderId));
+    expect(created).toHaveLength(0);
+    const audits = await db
+      .select()
+      .from(schema.auditLogs)
+      .where(eq(schema.auditLogs.resourceId, eventId));
+    expect(audits.map((a: any) => [a.action, a.metadata.reason])).toEqual([
+      ['sync.event_rejected', 'order location differs from the authenticated device location'],
+    ]);
+    // Location B's guests are not locked out.
+    await expect(guestCreate(s, tableB.id).catch((e) => e)).resolves.not.toBeInstanceOf(
+      ConflictException
+    );
+  });
+
+  it('a forgotten EMPTY staff bill older than 12 h does not block QR ordering; one with items does (R4)', async () => {
+    const s = await seed();
+    await claim(s.scope, s.order.id);
+    await db
+      .update(schema.orders)
+      .set({ openedAt: new Date(Date.now() - 13 * 60 * 60 * 1000) })
+      .where(eq(schema.orders.id, s.order.id));
+
+    const guestBill = await guestCreate(s, s.table1.id);
+    expect(guestBill.id).not.toBe(s.order.id);
+
+    // The same old staff bill WITH a live item is still being served: the guest is refused.
+    await db
+      .update(schema.orders)
+      .set({ status: 'closed' })
+      .where(eq(schema.orders.id, guestBill.id));
+    await orders.addItem(
+      s.order.id,
+      { productName: 'Kafa', quantity: 1, unitPriceMinor: 20000 },
+      { tenantId: s.tenant.id, priceSource: 'caller' }
+    );
+    await expect(guestCreate(s, s.table1.id)).rejects.toThrow(GUEST_ORDER_ADOPTED_MESSAGE);
+  });
+
+  describe('adopt vs a concurrent guest submit (real server only)', () => {
+    beforeAll(() => requireRealConcurrency());
+
+    it('never leaves a second, untaken guest bill at the table, whichever commits first', async () => {
+      for (let i = 0; i < 8; i++) {
+        const s = await seed();
+        // The table's open bill is a guest's (untaken); a till adopts it while the guest submits.
+        const [guestBill] = await db
+          .update(schema.orders)
+          .set({ updatedAt: new Date() })
+          .where(eq(schema.orders.id, s.order.id))
+          .returning();
+        const [create, adopt] = await Promise.allSettled([
+          guestCreate(s, s.table1.id),
+          claim(s.scope, guestBill.id),
+        ]);
+        expect(adopt.status).toBe('fulfilled');
+        if (create.status === 'fulfilled') {
+          // Guest first: it continued the same bill, which the till then took.
+          expect(create.value.id).toBe(guestBill.id);
+        } else {
+          // Adoption first: the guest was told to call the waiter.
+          expect(String(create.reason?.message)).toContain(GUEST_ORDER_ADOPTED_MESSAGE);
+        }
+        const open = await db
+          .select()
+          .from(schema.orders)
+          .where(eq(schema.orders.tableId, s.table1.id));
+        expect(open.map((o: any) => o.id)).toEqual([guestBill.id]);
+      }
+    });
+  });
+
+  it('does not continue a guest bill left open on an earlier business day (R3)', async () => {
+    const s = await seed();
+    await db
+      .update(schema.orders)
+      .set({ status: 'closed' })
+      .where(eq(schema.orders.id, s.order.id));
+    const yesterday = await guestCreate(s, s.table2.id);
+    await db
+      .update(schema.orders)
+      .set({ openedAt: new Date(Date.now() - 30 * 60 * 60 * 1000) })
+      .where(eq(schema.orders.id, yesterday.id));
+
+    const today = await guestCreate(s, s.table2.id);
+    expect(today.id).not.toBe(yesterday.id);
+    // And today's is continued.
+    expect((await guestCreate(s, s.table2.id)).id).toBe(today.id);
   });
 });

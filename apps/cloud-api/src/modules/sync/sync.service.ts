@@ -179,7 +179,9 @@ export class SyncService {
   async ingestEvent(
     authenticatedTenantId: string | undefined,
     authenticatedDeviceId: string | undefined,
-    dto: SyncEventDto
+    dto: SyncEventDto,
+    /** The authenticated device's location (SyncDeviceAuthGuard), when it is bound to one. */
+    authenticatedLocationId?: string
   ): Promise<SyncIngestResult> {
     if (!authenticatedTenantId) {
       // Defence in depth: the controller only reaches here past SyncDeviceAuthGuard,
@@ -214,7 +216,12 @@ export class SyncService {
     // as a 5xx and the Gateway's outbox worker retries with backoff — the inbox row below is
     // only recorded once the effect has actually landed, so a retry always re-attempts a
     // failed effect instead of getting silently swallowed by dedup.
-    const outcome = await this.applyEvent(effectiveTenantId, authenticatedDeviceId, dto);
+    const outcome = await this.applyEvent(
+      effectiveTenantId,
+      authenticatedDeviceId,
+      dto,
+      authenticatedLocationId
+    );
 
     if (outcome.rejected) {
       return this.recordRejectedEvent(
@@ -246,11 +253,12 @@ export class SyncService {
   private async applyEvent(
     tenantId: string,
     deviceId: string,
-    dto: SyncEventDto
+    dto: SyncEventDto,
+    deviceLocationId?: string
   ): Promise<ApplyOutcome> {
     switch (dto.eventType) {
       case 'order.created.offline':
-        await this.applyOrderCreatedOffline(tenantId, deviceId, dto);
+        await this.applyOrderCreatedOffline(tenantId, deviceId, dto, deviceLocationId);
         break;
       case 'order.item_added.offline':
         await this.applyOrderItemAddedOffline(tenantId, dto);
@@ -282,17 +290,32 @@ export class SyncService {
   private async applyOrderCreatedOffline(
     tenantId: string,
     deviceId: string,
-    dto: SyncEventDto
+    dto: SyncEventDto,
+    deviceLocationId?: string
   ): Promise<void> {
     const payload = dto.payload as unknown as OrderCreatedOfflinePayload;
     const clientOrderId = payload.clientOrderId ?? dto.aggregateId;
+
+    // A device bound to a location creates orders at THAT location only (review R1). Without
+    // this, one device of the tenant could open a staff-managed bill at a sibling location's
+    // table and lock its QR guests and its own gateway out of it.
+    if (deviceLocationId && payload.locationId !== deviceLocationId) {
+      await this.refuseEvent(
+        tenantId,
+        deviceId,
+        dto,
+        'SYNC_EVENT_LOCATION_MISMATCH',
+        'order location differs from the authenticated device location'
+      );
+    }
 
     try {
       await this.orderService.create({
         // A table bill a till opened is staff-managed from the start (review N2b): the gateway
         // that delivered it holds and charges it, so the QR guest must not open bills beside it
-        // there (OrderService refuses them with the "pozovite konobara" message).
-        ...(payload.tableId ? { adoptedByDeviceId: deviceId } : {}),
+        // there (OrderService refuses them with the "pozovite konobara" message). Only for a
+        // device bound to this very location (checked above): an unbound device marks nothing.
+        ...(payload.tableId && deviceLocationId ? { adoptedByDeviceId: deviceId } : {}),
         id: clientOrderId,
         tenantId,
         locationId: payload.locationId,
@@ -665,6 +688,21 @@ export class SyncService {
     reason: string,
     detail?: string
   ): Promise<never> {
+    return this.refuseEvent(tenantId, deviceId, dto, 'SYNC_VOID_REFUSED', reason, detail);
+  }
+
+  /**
+   * Shared by every refusal that must reach the operator: audit `sync.event_rejected`, then 422
+   * in the cloud envelope (`<code>: <reason>`), which the gateway's outbox dead-letters.
+   */
+  private async refuseEvent(
+    tenantId: string,
+    deviceId: string,
+    dto: SyncEventDto,
+    code: string,
+    reason: string,
+    detail?: string
+  ): Promise<never> {
     this.logger.warn(
       `Refused sync event ${dto.eventId} (${dto.eventType}): ${reason}${detail ? ` (${detail})` : ''}`
     );
@@ -684,7 +722,7 @@ export class SyncService {
         payload: withoutBearer(dto.payload),
       },
     });
-    throw new UnprocessableEntityException(`SYNC_VOID_REFUSED: ${reason}`);
+    throw new UnprocessableEntityException(`${code}: ${reason}`);
   }
 
   /**

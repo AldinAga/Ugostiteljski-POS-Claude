@@ -1454,7 +1454,7 @@ body {
     border-color var(--duration-fast) ease;
 }
 
-.qr-bill-picker__option:active {
+.qr-bill-picker__option:active:not(:disabled) {
   transform: scale(0.98);
 }
 
@@ -1466,6 +1466,17 @@ body {
 .qr-bill-picker__action {
   color: var(--color-accent);
   font-weight: 700;
+}
+
+/* The bill on screen right now: marked, not pressable. */
+.qr-bill-picker__option[aria-current] {
+  border-color: var(--color-accent);
+  background-color: color-mix(in srgb, var(--color-accent) 12%, var(--color-bg-secondary));
+  cursor: default;
+}
+
+.qr-bill-picker__option[aria-current] .qr-bill-picker__action {
+  color: var(--color-text-secondary);
 }
 
 @media (hover: hover) and (pointer: fine) {
