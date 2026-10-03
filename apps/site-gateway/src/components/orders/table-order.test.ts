@@ -366,7 +366,14 @@ describe('table orders: open lookup and cloud adoption', () => {
       ['the order is at another location', (s) => void (s.locationId = OTHER_LOCATION)],
       ['the order is no longer open', (s) => void (s.status = 'closed')],
       ['the lines do not add up to the total', (s) => void (s.totalMinor += 1)],
-      ['a line total is not quantity × price', (s) => void (s.items[0].lineTotalMinor += 100)],
+      [
+        // The order total moves with it, so only the per-line check can see it.
+        'a line total is not quantity × price',
+        (s) => {
+          s.items[0].lineTotalMinor += 100;
+          s.totalMinor += 100;
+        },
+      ],
       ['a price is negative', (s) => void (s.items[0].unitPriceMinor = -1)],
       [
         'held payments exceed the total',
