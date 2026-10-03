@@ -10,7 +10,7 @@
 import type { Locator, Page } from '@playwright/test';
 import { test, expect } from '../fixtures/backend';
 import { PRODUCT_ESPRESSO } from '../fixtures/seed';
-import { addProduct, loginAsCashier, pos } from '../support/pos';
+import { addProduct, loginAndOpenTable, pos } from '../support/pos';
 
 const VIEWPORTS = [
   { width: 1440, height: 900 },
@@ -56,7 +56,7 @@ for (const viewport of VIEWPORTS) {
       page,
     }, testInfo) => {
       await page.goto('/login');
-      await loginAsCashier(page);
+      await loginAndOpenTable(page);
       await expect(pos.ordersHeading(page)).toBeVisible();
 
       await page.getByRole('button', { name: new RegExp(PRODUCT_ESPRESSO.name) }).click();
@@ -78,7 +78,7 @@ for (const viewport of VIEWPORTS) {
       page,
     }, testInfo) => {
       await page.goto('/login');
-      await loginAsCashier(page);
+      await loginAndOpenTable(page);
       await expect(pos.ordersHeading(page)).toBeVisible();
       await addProduct(page, PRODUCT_ESPRESSO.name);
       await expect(pos.cart(page)).toContainText(/Ukupno\s*120,00 din\./);

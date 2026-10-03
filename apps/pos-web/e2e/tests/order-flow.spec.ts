@@ -137,6 +137,12 @@ test.describe('Order screen', () => {
       employeeId: EMPLOYEE_ID,
       reason: 'Uklonjeno pre slanja u kuhinju',
     });
+    // The void routes (and only those) carry the cloud-signed employee assertion.
+    expect(voided.headers['x-employee-assertion']).toMatch(/^e2e\./);
+    const nonVoid = backend.requests.filter(
+      (r) => r.url.includes('4020') && !/\/void$/.test(r.path)
+    );
+    expect(nonVoid.every((r) => r.headers['x-employee-assertion'] === undefined)).toBe(true);
     // Nothing is voided on cloud-api any more.
     expect(backend.requests.filter((r) => r.method === 'PATCH')).toHaveLength(0);
   });

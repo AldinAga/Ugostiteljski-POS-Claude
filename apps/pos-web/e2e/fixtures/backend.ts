@@ -128,7 +128,14 @@ const DEFAULT_SCENARIO: BackendScenario = {
   printer: 'available',
   createOrderDelayMs: 0,
   cashSession: 'open',
-  permissions: ['orders.create', 'orders.read', 'payments.view', 'payments.void'],
+  permissions: [
+    'orders.create',
+    'orders.read',
+    'orders.add_item',
+    'orders.cancel_sent_item',
+    'payments.view',
+    'payments.void',
+  ],
 };
 
 /** The open shift the mocked cloud-api reports; cash payments must carry it (ruling R1). */
@@ -396,6 +403,44 @@ async function installBackend(page: Page, backend: Backend, scenario: BackendSce
   let sessionActive = false;
   let csrfToken = '';
   let loginSeq = 0;
+  // The last employee assertion cloud-api handed out; the gateway's void routes accept only it.
+  let issuedAssertion: string | null = null;
+
+  /**
+   * Contract: apps/site-gateway/src/core/employee-assertion.ts. Both void routes need an
+   * X-Employee-Assertion naming the logged-in employee, and the permission for what is being
+   * voided. Every refusal is a 403 (never 401, which pos-web reads as "this till is unpaired").
+   * Returns true when the request may proceed; otherwise it has already answered.
+   */
+  async function authorizeVoid(
+    route: Route,
+    headers: Record<string, string>,
+    permission: string
+  ): Promise<boolean> {
+    const presented = headers['x-employee-assertion'];
+    if (!presented) {
+      await json(route, 403, {
+        code: 'EMPLOYEE_REQUIRED',
+        error: 'Prijava zaposlenog je obavezna.',
+      });
+      return false;
+    }
+    if (presented !== issuedAssertion) {
+      await json(route, 403, {
+        code: 'EMPLOYEE_ASSERTION_INVALID',
+        error: 'Potvrda zaposlenog nije važeća.',
+      });
+      return false;
+    }
+    const payload = JSON.parse(
+      Buffer.from(presented.slice('e2e.'.length), 'base64url').toString('utf8')
+    ) as { permissions: string[] };
+    if (!payload.permissions.includes(permission)) {
+      await json(route, 403, { code: 'PERMISSION_DENIED', error: 'Nemate dozvolu.' });
+      return false;
+    }
+    return true;
+  }
 
   await page.route(
     (url) => url.origin === GATEWAY_ORIGIN || isCloudApiPath(url.pathname),
@@ -447,11 +492,33 @@ async function installBackend(page: Page, backend: Backend, scenario: BackendSce
         return;
       }
 
-      // Contract: auth.controller.ts logout — clears the session cookie.
+      // Contract: auth.controller.ts logout — clears the session cookie, 204 No Content.
       if (method === 'POST' && path === '/auth/logout') {
         sessionActive = false;
         csrfToken = '';
-        await json(route, 200, { success: true });
+        issuedAssertion = null;
+        await route.fulfill({ status: 204, headers: CORS_HEADERS, body: '' });
+        return;
+      }
+
+      // Contract: auth.controller.ts::issueGatewayAssertion -> { assertion, expiresAt }. The real
+      // one is an Ed25519-signed statement of who is at the till and which gateway-enforced
+      // permissions they hold; here it is an unsigned base64url JSON carrying the same two facts,
+      // which the gateway-side checks below decode.
+      if (method === 'POST' && path === '/auth/gateway-assertion') {
+        const payload = { employeeId: EMPLOYEE_ID, permissions: scenario.permissions };
+        issuedAssertion = `e2e.${Buffer.from(JSON.stringify(payload)).toString('base64url')}`;
+        await json(route, 200, {
+          assertion: issuedAssertion,
+          expiresAt: new Date(Date.now() + 12 * 3600_000).toISOString(),
+        });
+        return;
+      }
+
+      // Contract: order.controller.ts::list -> the table's cloud bills (QR orders). The suite
+      // models none: every bill here is a till bill the gateway holds.
+      if (method === 'GET' && path === '/orders') {
+        await json(route, 200, []);
         return;
       }
 
@@ -633,6 +700,9 @@ async function installBackend(page: Page, backend: Backend, scenario: BackendSce
           return;
         }
         const item = order.items.find((i) => i.id === voidMatch[1]);
+        // A pending line is taken back by whoever may add lines; a sent one needs its own key.
+        const needed = item?.status === 'sent' ? 'orders.cancel_sent_item' : 'orders.add_item';
+        if (!(await authorizeVoid(route, headers, needed))) return;
         if (item) item.status = 'voided';
         await json(route, 200, orderResponse(order));
         return;
@@ -666,6 +736,23 @@ async function installBackend(page: Page, backend: Backend, scenario: BackendSce
           localSequence: order.localSequence,
           synced: false,
         });
+        return;
+      }
+
+      // Contract: order-routes.ts GET /orders/open?tableId -> { order, orders } (oldest first);
+      // the till calls it when it re-opens an OCCUPIED table. `order` carries the same shape as
+      // POST /orders' response.
+      if (method === 'GET' && path === '/orders/open') {
+        const open = order && order.items.some((i) => i.status !== 'voided') ? [order] : [];
+        const orders = open.map((o) => orderResponse(o));
+        await json(route, 200, { order: orders[0] ?? null, orders });
+        return;
+      }
+
+      // Contract: order-routes.ts POST /orders/:id/adopt — takes over a cloud-only (QR) bill. This
+      // suite models no cloud bills, so the gateway can only refuse, in its uniform shape.
+      if (method === 'POST' && /^\/orders\/[^/]+\/adopt$/.test(path)) {
+        await json(route, 404, { error: 'Porudžbina nije pronađena', code: 'ORDER_NOT_FOUND' });
         return;
       }
 
@@ -781,6 +868,7 @@ async function installBackend(page: Page, backend: Backend, scenario: BackendSce
       const paymentVoid =
         method === 'POST' ? /^\/orders\/[^/]+\/payments\/([^/]+)\/void$/.exec(path) : null;
       if (paymentVoid) {
+        if (!(await authorizeVoid(route, headers, 'payments.void'))) return;
         const payment = order?.payments.find((p) => p.id === paymentVoid[1]);
         if (!order || !payment) {
           await json(route, 404, { error: 'Plaćanje nije pronađeno', code: 'PAYMENT_NOT_FOUND' });
