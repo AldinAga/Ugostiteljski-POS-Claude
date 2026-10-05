@@ -22,6 +22,11 @@ function makeSelectLimit(rows: Row[]) {
 function makeSelectWhere(rows: Row[]) {
   return { from: () => ({ where: () => Promise.resolve(rows) }) };
 }
+/** `select().from().where().for('update')` — the table row lock in releaseTableIfNoOpenBill. */
+function makeSelectForUpdate(rows: Row[]) {
+  const forMock = jest.fn(() => Promise.resolve(rows));
+  return { from: () => ({ where: () => ({ for: forMock }) }), forMock };
+}
 function makeUpdateReturning(rows: Row[]) {
   const set: jest.Mock<{ where: () => { returning: jest.Mock } }, [any]> = jest.fn<
     { where: () => { returning: jest.Mock } },
@@ -258,9 +263,11 @@ describe('PaymentService', () => {
       const order = { ...orderRow, totalMinor: 1000, paidMinor: 0, tableId: 'table-1' };
       const payment = { ...orderRow, id: 'pay-full', amountMinor: 1000 };
       // select: 1) ensureOrder, 2) areas of the order's location (table scoping),
-      // 3) findPayment, 4) findPayment allocations
+      // 3) the table row lock, 4) findPayment, 5) findPayment allocations
       db.select.mockReturnValueOnce(makeSelectLimit([order]));
       db.select.mockReturnValueOnce(makeSelectWhere([{ id: 'area-1' }]));
+      const tableLock = makeSelectForUpdate([{ id: 'table-1' }]);
+      db.select.mockReturnValueOnce(tableLock);
       db.select.mockReturnValueOnce(makeSelectLimit([payment]));
       db.select.mockReturnValueOnce(makeSelectWhere([]));
       db.insert.mockReturnValueOnce(makeInsertReturning([payment])); // payments
@@ -292,6 +299,9 @@ describe('PaymentService', () => {
       expect(closeSet.status).toBe('closed');
       expect(closeSet.closedAt).toBeInstanceOf(Date);
       expect(tableUpdate.set.mock.calls[0][0]).toMatchObject({ status: 'available' });
+      // The release is decided under the table row lock (two bills closing at once, D1); the
+      // NOT EXISTS predicate itself is proven on real SQL in table-occupancy.postgres.spec.ts.
+      expect(tableLock.forMock).toHaveBeenCalledWith('update');
     });
 
     it('odbija uplatu kada claim ne vrati red (preplata ili zatvorena narudžba)', async () => {

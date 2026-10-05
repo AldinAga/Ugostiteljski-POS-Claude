@@ -92,7 +92,12 @@ function makeTx(overrides: Partial<any> = {}) {
       })),
     })),
     select: makeSelect((table: any) =>
-      table === schema.orders ? [orderRow] : table === schema.orderItems ? [] : []
+      table === schema.orders
+        ? [orderRow]
+        : // The order's location has one area: releasing a table is scoped through area → location.
+          table === schema.areas
+          ? [{ id: 'area-1' }]
+          : []
     ),
     query: {
       products: { findFirst: jest.fn() },

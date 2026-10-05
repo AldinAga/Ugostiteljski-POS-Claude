@@ -24,7 +24,7 @@ import { PermissionGuard } from '../../common/guards/permission.guard';
 import { RbacService } from '../auth/rbac.service';
 import { Test } from '@nestjs/testing';
 import * as http from 'http';
-import { and as drizzleAnd, eq as drizzleEq } from 'drizzle-orm';
+import { and as drizzleAnd, eq as drizzleEq, is, Table } from 'drizzle-orm';
 import * as schema from '../../database/schema';
 import { PaymentsModule } from './payments.module';
 import { PaymentService } from './payment.service';
@@ -97,10 +97,27 @@ function isPlainColumn(v: any): boolean {
 
 interface Constraint {
   col: string;
-  op: 'eq' | 'isNull' | 'in' | 'ne' | 'notIn' | 'sumLte';
+  op: 'eq' | 'isNull' | 'in' | 'ne' | 'notIn' | 'sumLte' | 'notExists';
   values: any[];
-  /** For 'sumLte': the raw `sql` node, evaluated against the row in matchRow. */
+  /** For 'sumLte' / 'notExists': the raw `sql` node, evaluated in matchRow. */
   node?: any;
+}
+
+/** Rows of a table in the store the current test built (for NOT EXISTS subqueries). */
+let currentTableRows: (table: any) => Row[] = () => [];
+
+/**
+ * `NOT EXISTS (SELECT 1 FROM <table> WHERE <cond>)` (releaseTableIfNoOpenBill): <cond> goes
+ * through the same collectConstraints/matchRow as any WHERE, against the subquery table's rows.
+ * The subquery is uncorrelated (its values are bound params), so the outer row is not needed.
+ */
+function evalNotExists(node: any): boolean {
+  const chunks: any[] = node.queryChunks;
+  const at = chunks.findIndex((c) => is(c, Table));
+  if (at < 0) throw new Error('Harness cannot evaluate this NOT EXISTS');
+  const cs = collectConstraints({ queryChunks: chunks.slice(at + 1) });
+  if (!cs.length) throw new Error('Harness read no predicate in this NOT EXISTS');
+  return !currentTableRows(chunks[at]).some((r) => cs.every((c) => matchRow(r, c)));
 }
 
 /**
@@ -161,6 +178,10 @@ function collectConstraints(cond: any): Constraint[] {
     const fullText = node.queryChunks
       .map((c: any) => (isStringChunk(c) ? c.value.join('') : ''))
       .join('');
+    if (/^\s*not\s+exists\s*\(/i.test(fullText)) {
+      out.push({ col: '', op: 'notExists', values: [], node });
+      return;
+    }
     const notIn = /not\s+in\s*\(([^)]*)\)/i.exec(fullText);
     if (notIn) {
       const c = node.queryChunks.find(isColumnChunk);
@@ -196,6 +217,7 @@ function collectConstraints(cond: any): Constraint[] {
 
 function matchRow(row: Row, c: Constraint): boolean {
   if (c.op === 'sumLte') return evalSumLte(row, c.node);
+  if (c.op === 'notExists') return evalNotExists(c.node);
   const actual = row[c.col];
   if (c.op === 'ne') return actual !== c.values[0];
   if (c.op === 'notIn') return !c.values.includes(actual);
@@ -221,6 +243,7 @@ function colOf(s: any): string | null {
 // ---------------------------------------------------------------------------
 function createStore() {
   const data = new Map<any, Row[]>();
+  currentTableRows = (table) => data.get(table) ?? [];
 
   const matching = (table: any, cond: any): Row[] => {
     const rows = data.get(table) ?? [];
@@ -347,6 +370,9 @@ function createStore() {
       return q;
     };
     q.orderBy = () => q;
+    // `.for('update')` (the table row lock in releaseTableIfNoOpenBill): one shared store and
+    // no concurrency, so nothing to block on -- the locking is proven in the Postgres tier.
+    q.for = () => q;
     return q;
   };
 

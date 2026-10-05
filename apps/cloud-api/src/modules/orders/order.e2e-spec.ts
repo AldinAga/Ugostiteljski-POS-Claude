@@ -22,7 +22,7 @@ import { APP_FILTER } from '@nestjs/core';
 import { Test } from '@nestjs/testing';
 import { WsAdapter } from '@nestjs/platform-ws';
 import * as http from 'http';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, is, Table } from 'drizzle-orm';
 import * as schema from '../../database/schema';
 import { OrdersModule } from './orders.module';
 import { RbacService } from '../auth/rbac.service';
@@ -90,10 +90,27 @@ function jsColumnName(col: any): string {
 
 interface Constraint {
   col: string;
-  op: 'eq' | 'isNull' | 'in' | 'notIn' | 'raw';
+  op: 'eq' | 'isNull' | 'in' | 'notIn' | 'raw' | 'notExists';
   values: any[];
-  /** For 'raw': the `sql` node, evaluated against the row. */
+  /** For 'raw' / 'notExists': the `sql` node, evaluated against the row. */
   node?: any;
+}
+
+/** Rows of a table in the store the current test built (for NOT EXISTS subqueries). */
+let currentTableRows: (table: any) => Row[] = () => [];
+
+/**
+ * `NOT EXISTS (SELECT 1 FROM <table> WHERE <cond>)` (releaseTableIfNoOpenBill): <cond> goes
+ * through the same collectConstraints/matchRow as any WHERE, against the subquery table's rows.
+ * The subquery is uncorrelated (its values are bound params), so the outer row is not needed.
+ */
+function evalNotExists(node: any): boolean {
+  const chunks: any[] = node.queryChunks;
+  const at = chunks.findIndex((c) => is(c, Table));
+  if (at < 0) throw new Error('Harness cannot evaluate this NOT EXISTS');
+  const cs = collectConstraints({ queryChunks: chunks.slice(at + 1) });
+  if (!cs.length) throw new Error('Harness read no predicate in this NOT EXISTS');
+  return !currentTableRows(chunks[at]).some((r) => cs.every((c) => matchRow(r, c)));
 }
 
 /**
@@ -132,6 +149,10 @@ function collectConstraints(cond: any): Constraint[] {
     const fullText = node.queryChunks
       .map((c: any) => (isStringChunk(c) ? c.value.join('') : ''))
       .join('');
+    if (/^\s*not\s+exists\s*\(/i.test(fullText)) {
+      out.push({ col: '', op: 'notExists', values: [], node });
+      return;
+    }
     const notIn = /not\s+in\s*\(([^)]*)\)/i.exec(fullText);
     if (notIn) {
       const c = node.queryChunks.find(isColumnChunk);
@@ -167,6 +188,7 @@ function collectConstraints(cond: any): Constraint[] {
 
 function matchRow(row: Row, c: Constraint): boolean {
   if (c.op === 'raw') return evalRaw(row, c.node) === true;
+  if (c.op === 'notExists') return evalNotExists(c.node);
   const actual = row[c.col];
   if (c.op === 'notIn') return !c.values.includes(actual);
   if (c.op === 'isNull') return actual == null;
@@ -191,6 +213,7 @@ function colOf(s: any): string | null {
 // ---------------------------------------------------------------------------
 function createStore() {
   const data = new Map<any, Row[]>();
+  currentTableRows = (table) => data.get(table) ?? [];
 
   const matching = (table: any, cond: any): Row[] => {
     const rows = data.get(table) ?? [];
@@ -225,10 +248,14 @@ function createStore() {
 
   const projectRows = (rows: Row[], projection?: any): Row[] => {
     if (!projection) return rows;
-    return rows.map(() => {
+    return rows.map((r) => {
       const out: Row = {};
       for (const [k, v] of Object.entries(projection)) {
-        if (v && typeof v === 'object' && typeof (v as any).getSQL === 'function') {
+        // A plain column (`select({ id: areas.id })`, the table release's area lookup) projects
+        // the row's value; a Column also has getSQL, so this must be checked first.
+        if (isColumnChunk(v)) {
+          out[k] = r[jsColumnName(v)];
+        } else if (v && typeof v === 'object' && typeof (v as any).getSQL === 'function') {
           const text = sqlText(v);
           if (/\bcount\s*\(/i.test(text)) out[k] = rows.length;
           else if (/MAX\s*\(/i.test(text)) {

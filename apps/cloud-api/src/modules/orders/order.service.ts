@@ -10,7 +10,7 @@ import * as schema from '../../database/schema';
 import { eq, and, desc, asc, isNull, inArray, sql, count } from 'drizzle-orm';
 import { hasPgErrorCode } from '../../common/errors';
 import { calculateOrderItemTotals, sumTotals } from './order-pricing';
-import { closeOrderIfFullyPaid, orderIsOpen } from './close-order';
+import { closeOrderIfFullyPaid, orderIsOpen, releaseTableIfNoOpenBill } from './close-order';
 import { GUEST_ORDER_ADOPTED_MESSAGE } from './order-adoption.constants';
 
 /** The order's own location's time zone, for "same business day" comparisons in SQL. */
@@ -789,12 +789,13 @@ export class OrderService {
 
       await this.recordStatus(tx, orderId, fromStatus as any, toStatus as any, employeeId, note);
 
-      // Oslobodi sto ako se zatvara/poništava.
+      // Free the table when this bill ends -- unless another bill on it is still open (D1).
       if (['closed', 'voided', 'cancelled'].includes(toStatus) && order.tableId) {
-        await tx
-          .update(schema.tables)
-          .set({ status: 'available', updatedAt: now })
-          .where(eq(schema.tables.id, order.tableId));
+        await releaseTableIfNoOpenBill(tx, {
+          tableId: order.tableId,
+          locationId: order.locationId,
+          now,
+        });
       }
 
       await this.bumpRevision(orderId, tx, expectedRevision);
