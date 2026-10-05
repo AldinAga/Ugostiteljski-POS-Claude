@@ -6,9 +6,9 @@ import {
   ValidationPipe,
 } from '@nestjs/common';
 import { parseEventTime, SyncService } from './sync.service';
-import { OrderNotOpenError } from '../orders/order.service';
+import { OrderItemNotFoundError, OrderNotOpenError } from '../orders/order.service';
 import { SyncEventDto } from './sync.dto';
-import { PaymentOrderMismatchError } from '../payments/payment.service';
+import { PaymentNotFoundError, PaymentOrderMismatchError } from '../payments/payment.service';
 import * as schemaModule from '../../database/schema';
 import * as crypto from 'node:crypto';
 import { EmployeeAssertionService } from '../auth/employee-assertion.service';
@@ -1280,15 +1280,99 @@ describe('SyncService', () => {
         expect(voidItem).not.toHaveBeenCalled();
       });
 
-      it('an item that has not synced yet surfaces for retry, recording no inbox row', async () => {
+      it('an ORDER that has not synced yet surfaces 404 for retry, recording no inbox row', async () => {
         withVoidItem(
-          jest.fn().mockRejectedValueOnce(new NotFoundException('Stavka nije pronađena'))
+          jest.fn().mockRejectedValueOnce(new NotFoundException('Narudžba nije pronađena'))
         );
 
         await expect(
           service.ingestEvent(AUTHENTICATED_TENANT, AUTHENTICATED_DEVICE, signed(itemVoidDto))
         ).rejects.toBeInstanceOf(NotFoundException);
         expect(db.insert).not.toHaveBeenCalled();
+      });
+
+      // Review D2: the order is here but the item never will be -- its order.item_added.offline
+      // was refused (e.g. not a catalog product) and dead-lettered. The gateway sends an order's
+      // events in order, so a 404 here was retried forever at the head of the order's queue and
+      // held every later event of the bill (payments included) behind it.
+      it('an item unknown on an order the cloud HAS is refused 422 and audited, so it dead-letters', async () => {
+        withVoidItem(jest.fn().mockRejectedValueOnce(new OrderItemNotFoundError()));
+        const auditValues = expectAuditOnRefusal();
+
+        const attempt = service.ingestEvent(
+          AUTHENTICATED_TENANT,
+          AUTHENTICATED_DEVICE,
+          signed(itemVoidDto)
+        );
+
+        await expect(attempt).rejects.toBeInstanceOf(UnprocessableEntityException);
+        await attempt.catch((e: UnprocessableEntityException) => {
+          expect(e.getStatus()).toBe(422);
+          expect(String(e.message)).toContain('item_not_on_cloud');
+        });
+        expect(auditValues).toHaveBeenCalledWith(
+          expect.objectContaining({
+            tenantId: AUTHENTICATED_TENANT,
+            actorId: AUTHENTICATED_DEVICE,
+            action: 'sync.event_rejected',
+            metadata: expect.objectContaining({ reason: 'item_not_on_cloud' }),
+          })
+        );
+      });
+    });
+
+    describe('a payment void whose capture never reached the cloud (review D2)', () => {
+      function withMissingPayment(orderRows: Array<{ id: string }>) {
+        const voidMock = jest.fn().mockRejectedValueOnce(new PaymentNotFoundError());
+        paymentService = { ...makePaymentService(), voidPayment: voidMock };
+        service = new SyncService(db, orderService, paymentService, assertions);
+        const where = jest.fn(() => ({ limit: jest.fn().mockResolvedValue(orderRows) }));
+        db.select = jest.fn(() => ({ from: jest.fn(() => ({ where })) }));
+        return { where };
+      }
+
+      it('order known, payment unknown: refused 422 and audited, so it dead-letters', async () => {
+        withMissingPayment([{ id: ORDER_ID }]);
+        const auditValues = expectAuditOnRefusal();
+
+        await expect(
+          service.ingestEvent(AUTHENTICATED_TENANT, AUTHENTICATED_DEVICE, signed(voidEventDto))
+        ).rejects.toBeInstanceOf(UnprocessableEntityException);
+        expect(auditValues).toHaveBeenCalledWith(
+          expect.objectContaining({
+            metadata: expect.objectContaining({ reason: 'payment_not_on_cloud' }),
+          })
+        );
+      });
+
+      it('order unknown too: 404 for retry (the order may still arrive), nothing recorded', async () => {
+        withMissingPayment([]);
+
+        await expect(
+          service.ingestEvent(AUTHENTICATED_TENANT, AUTHENTICATED_DEVICE, signed(voidEventDto))
+        ).rejects.toBeInstanceOf(NotFoundException);
+        expect(db.insert).not.toHaveBeenCalled();
+      });
+
+      it('looks the order up under the AUTHENTICATED tenant, not the payload one', async () => {
+        const { where } = withMissingPayment([{ id: ORDER_ID }]);
+        expectAuditOnRefusal();
+
+        await service
+          .ingestEvent(AUTHENTICATED_TENANT, AUTHENTICATED_DEVICE, signed(voidEventDto))
+          .catch(() => undefined);
+
+        // The bound values of the WHERE (drizzle Param chunks), read without rendering SQL.
+        const params: unknown[] = [];
+        const walk = (node: any): void => {
+          for (const c of node?.queryChunks ?? []) {
+            if (c?.constructor?.name === 'Param') params.push(c.value);
+            else if (Array.isArray(c?.queryChunks)) walk(c);
+          }
+        };
+        walk((where.mock.calls[0] as unknown[])[0]);
+        expect(params).toEqual(expect.arrayContaining([ORDER_ID, AUTHENTICATED_TENANT]));
+        expect(params).not.toContain(OTHER_TENANT);
       });
     });
 

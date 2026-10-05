@@ -6,10 +6,15 @@ import {
   Logger,
   UnprocessableEntityException,
 } from '@nestjs/common';
+import { and, eq } from 'drizzle-orm';
 import * as schema from '../../database/schema';
 import { SyncEventDto } from './sync.dto';
-import { OrderNotOpenError, OrderService } from '../orders/order.service';
-import { PaymentOrderMismatchError, PaymentService } from '../payments/payment.service';
+import { OrderItemNotFoundError, OrderNotOpenError, OrderService } from '../orders/order.service';
+import {
+  PaymentNotFoundError,
+  PaymentOrderMismatchError,
+  PaymentService,
+} from '../payments/payment.service';
 import { EmployeeAssertionService } from '../auth/employee-assertion.service';
 
 /** The acting-employee fields every offline void event carries. */
@@ -510,8 +515,10 @@ export class SyncService {
    * is reversed rather than refused — see voidPayment's doc comment.
    *
    * Two outcomes are split on whether a retry could ever help:
-   *  - NotFound (the capture has not landed yet) and transient errors are rethrown, so the
-   *    outbox retries until the capture arrives.
+   *  - NotFound while the ORDER is not on the cloud yet, and transient errors, are rethrown, so
+   *    the outbox retries until they arrive. A payment unknown on an order the cloud HAS was
+   *    captured before this void in the order's queue and refused; it is audited and refused
+   *    422 (review D2) so it dead-letters instead of blocking the bill.
    *  - A malformed event (no/invalid clientPaymentId) or a payment belonging to a different
    *    order can never succeed. Retrying would only burn the outbox's attempts and leave the
    *    row undelivered with nothing on record, so it is written to audit_logs as
@@ -541,6 +548,14 @@ export class SyncService {
       if (error instanceof PaymentOrderMismatchError) {
         return { rejected: 'payment_belongs_to_other_order' };
       }
+      if (
+        error instanceof PaymentNotFoundError &&
+        (await this.orderExists(tenantId, clientOrderId))
+      ) {
+        // Same reasoning as the item void: the capture preceded this void in the order's queue
+        // and was refused, so it will never arrive. Only an order still missing is a retry.
+        return this.refuseVoid(tenantId, deviceId, dto, 'payment_not_on_cloud');
+      }
       this.logger.error(
         `Failed to apply order.payment_voided.offline for clientOrderId=${clientOrderId} clientPaymentId=${payload.clientPaymentId}: ${
           error instanceof Error ? error.message : String(error)
@@ -558,8 +573,12 @@ export class SyncService {
    * no-op.
    *
    * Outcomes, split on whether a retry could ever help (same rule as the payment void):
-   *  - NotFound (the order or the item's `order.item_added.offline` has not landed yet) and
-   *    transient errors are rethrown, so the outbox retries until they arrive.
+   *  - NotFound for the ORDER (its `order.created.offline` has not landed yet) and transient
+   *    errors are rethrown, so the outbox retries until they arrive.
+   *  - An item unknown on an order the cloud has (OrderItemNotFoundError) will never arrive:
+   *    the gateway delivers an order's events in order, so its `order.item_added.offline` came
+   *    first and was refused (review D2). Audited and answered 422 so the outbox dead-letters it
+   *    where an operator sees it, instead of a 404 that blocked the whole bill forever.
    *  - A malformed event (no/invalid clientItemId), or an order the cloud no longer has open
    *    (OrderNotOpenError), can never apply; it is recorded as `sync.event_rejected` and
    *    acknowledged as `rejected`. The gateway refuses item voids on a closed bill, so the
@@ -602,6 +621,12 @@ export class SyncService {
       }
       if (error instanceof ForbiddenException) {
         return this.refuseVoid(tenantId, deviceId, dto, 'item_already_sent_on_cloud');
+      }
+      if (error instanceof OrderItemNotFoundError) {
+        // The order is here and the item is not: the gateway sends an order's events in order,
+        // so the item's add came before this void and was refused (dead-lettered). Retrying
+        // can't help, and a 404 would be retried forever at the head of the order's queue.
+        return this.refuseVoid(tenantId, deviceId, dto, 'item_not_on_cloud');
       }
       this.logger.error(
         `Failed to apply order.item_voided.offline for clientOrderId=${clientOrderId} clientItemId=${payload.clientItemId}: ${
@@ -761,6 +786,21 @@ export class SyncService {
       });
       return { status: 'rejected', eventId: dto.eventId };
     });
+  }
+
+  /**
+   * Whether the event's order is on the cloud under the AUTHENTICATED tenant. A malformed id is
+   * reported as present: no order can ever arrive under it, so it must not be a retry (and it
+   * must not reach the uuid column as a query parameter, which would be a 500, i.e. a retry).
+   */
+  private async orderExists(tenantId: string, orderId: string | undefined): Promise<boolean> {
+    if (!orderId || !UUID_RE.test(orderId)) return true;
+    const rows = await this.db
+      .select({ id: schema.orders.id })
+      .from(schema.orders)
+      .where(and(eq(schema.orders.id, orderId), eq(schema.orders.tenantId, tenantId)))
+      .limit(1);
+    return rows.length > 0;
   }
 
   /** Records the event in the dedup inbox; false when (tenant, eventId) was already there. */

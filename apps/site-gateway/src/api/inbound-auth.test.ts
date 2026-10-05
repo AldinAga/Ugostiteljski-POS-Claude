@@ -45,6 +45,8 @@ import { EmployeeAssertionVerifier } from '../core/employee-assertion.js';
 const TENANT_A = 'tenant-a';
 const TENANT_B = 'tenant-b';
 const LOCATION_A = 'loc-a';
+/** A catalog product id: the items route requires one (a uuid), as cloud-api does. */
+const PRODUCT = '5e5e5e5e-0000-4000-8000-000000000001';
 const ADMIN_TOKEN = 'operator-bootstrap-token-abc123';
 
 function makeLogger() {
@@ -204,7 +206,7 @@ const PROTECTED_ROUTES: Array<{
   {
     method: 'POST',
     url: '/orders/some-order/items',
-    payload: { productName: 'Espresso', quantity: 1, unitPriceMinor: 100 },
+    payload: { productId: PRODUCT, productName: 'Espresso', quantity: 1, unitPriceMinor: 100 },
     effectTable: 'local_order_items',
   },
   { method: 'POST', url: '/orders/some-order/send-to-kitchen', payload: {} },
@@ -986,19 +988,30 @@ describe('request schema validation', () => {
         name: 'order item with a non-integer quantity',
         method: 'POST',
         url: '/orders/x/items',
-        payload: { productName: 'Espresso', quantity: 1.5, unitPriceMinor: 100 },
+        payload: {
+          productId: PRODUCT,
+          productName: 'Espresso',
+          quantity: 1.5,
+          unitPriceMinor: 100,
+        },
       },
       {
         name: 'order item with a negative price',
         method: 'POST',
         url: '/orders/x/items',
-        payload: { productName: 'Espresso', quantity: 1, unitPriceMinor: -100 },
+        payload: { productId: PRODUCT, productName: 'Espresso', quantity: 1, unitPriceMinor: -100 },
       },
       {
         name: 'order item missing productName',
         method: 'POST',
         url: '/orders/x/items',
-        payload: { quantity: 1, unitPriceMinor: 100 },
+        payload: { productId: PRODUCT, quantity: 1, unitPriceMinor: 100 },
+      },
+      {
+        name: 'order item missing productId (cloud refuses non-catalog items)',
+        method: 'POST',
+        url: '/orders/x/items',
+        payload: { productName: 'Espresso', quantity: 1, unitPriceMinor: 100 },
       },
       {
         name: 'payment with a zero amount',

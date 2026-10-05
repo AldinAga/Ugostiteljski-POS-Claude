@@ -1069,21 +1069,103 @@ describe('Split payment (PaymentService) on Postgres', () => {
       expect(await readOrder(s.orderId)).toMatchObject({ status: 'closed', totalMinor: 6000 });
     });
 
-    it('a void that arrives before its item exists fails for retry and records nothing', async () => {
+    // Review D2: the gateway sends an order's events in order, so an item still unknown when its
+    // void arrives on an order the cloud HAS will never arrive (its add was refused and
+    // dead-lettered). A 404 here was retried forever at the head of the order's queue.
+    it('a void of an item the cloud never got, on an order it has, is refused 422 and audited', async () => {
       const s = await seedWithItemAndTable();
       const sync = new SyncService(db, new OrderService(db), payments, assertionService());
       const manager = await signedEmployee(s.tenantId, ['orders.cancel_sent_item']);
+      const deviceId = crypto.randomUUID();
+      const event = syncEvent(s.tenantId, s.orderId, 'order.item_voided.offline', {
+        clientItemId: crypto.randomUUID(),
+        ...manager,
+      });
+
+      await expect(sync.ingestEvent(s.tenantId, deviceId, event)).rejects.toBeInstanceOf(
+        UnprocessableEntityException
+      );
+
+      expect(await readOrder(s.orderId)).toMatchObject({ totalMinor: 10000, status: 'draft' });
+      const audits = await auditRows(event.eventId, 'sync.event_rejected');
+      expect(audits).toHaveLength(1);
+      expect(audits[0]).toMatchObject({
+        actorId: deviceId,
+        metadata: expect.objectContaining({ reason: 'item_not_on_cloud' }),
+      });
+    });
+
+    it('a void whose ORDER has not arrived yet still fails 404 for retry and records nothing', async () => {
+      const s = await seedWithItemAndTable();
+      const sync = new SyncService(db, new OrderService(db), payments, assertionService());
+      const manager = await signedEmployee(s.tenantId, ['orders.cancel_sent_item']);
+      const event = syncEvent(s.tenantId, crypto.randomUUID(), 'order.item_voided.offline', {
+        clientItemId: crypto.randomUUID(),
+        ...manager,
+      });
+
+      await expect(sync.ingestEvent(s.tenantId, crypto.randomUUID(), event)).rejects.toBeInstanceOf(
+        NotFoundException
+      );
+      expect(await auditRows(event.eventId, 'sync.event_rejected')).toHaveLength(0);
+    });
+
+    it('an item of ANOTHER tenant is not "found" through a forged order id (still 404)', async () => {
+      const victim = await seedWithItemAndTable();
+      const attacker = await seed();
+      const sync = new SyncService(db, new OrderService(db), payments, assertionService());
+      const manager = await signedEmployee(attacker.tenantId, ['orders.cancel_sent_item']);
+
       await expect(
         sync.ingestEvent(
-          s.tenantId,
+          attacker.tenantId,
           crypto.randomUUID(),
-          syncEvent(s.tenantId, s.orderId, 'order.item_voided.offline', {
-            clientItemId: crypto.randomUUID(),
+          syncEvent(attacker.tenantId, victim.orderId, 'order.item_voided.offline', {
+            clientItemId: victim.itemIds[1],
             ...manager,
           })
         )
       ).rejects.toBeInstanceOf(NotFoundException);
-      expect(await readOrder(s.orderId)).toMatchObject({ totalMinor: 10000 });
+      const [wine] = await db
+        .select()
+        .from(schema.orderItems)
+        .where(eq(schema.orderItems.id, victim.itemIds[1]));
+      expect(wine.status).not.toBe('voided');
+    });
+
+    it('a payment void whose capture never arrived, on an order the cloud has, is refused 422', async () => {
+      const s = await seed();
+      const sync = new SyncService(db, new OrderService(db), payments, assertionService());
+      const manager = await signedEmployee(s.tenantId, ['payments.void']);
+      const event = syncEvent(s.tenantId, s.orderId, 'order.payment_voided.offline', {
+        clientPaymentId: crypto.randomUUID(),
+        ...manager,
+      });
+
+      await expect(sync.ingestEvent(s.tenantId, crypto.randomUUID(), event)).rejects.toBeInstanceOf(
+        UnprocessableEntityException
+      );
+      const audits = await auditRows(event.eventId, 'sync.event_rejected');
+      expect(audits[0]?.metadata).toMatchObject({ reason: 'payment_not_on_cloud' });
+    });
+
+    it('a payment void whose ORDER has not arrived (or is another tenant’s) still fails 404', async () => {
+      const s = await seed();
+      const other = await seed();
+      const sync = new SyncService(db, new OrderService(db), payments, assertionService());
+      const manager = await signedEmployee(s.tenantId, ['payments.void']);
+      for (const orderId of [crypto.randomUUID(), other.orderId]) {
+        await expect(
+          sync.ingestEvent(
+            s.tenantId,
+            crypto.randomUUID(),
+            syncEvent(s.tenantId, orderId, 'order.payment_voided.offline', {
+              clientPaymentId: crypto.randomUUID(),
+              ...manager,
+            })
+          )
+        ).rejects.toBeInstanceOf(NotFoundException);
+      }
     });
 
     it('a void for an item of an order the cloud already closed is rejected and audited, item untouched', async () => {

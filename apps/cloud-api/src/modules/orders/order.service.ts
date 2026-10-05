@@ -26,6 +26,18 @@ import { deriveTicketStatus } from '../kds/production-ticket-status.util';
  */
 export class OrderNotOpenError extends BadRequestException {}
 
+/**
+ * voidItem found the order (tenant-scoped) but no such item on it. Still a 404 over HTTP; a
+ * distinct class so the sync path can tell "the item will never arrive" (its add was refused on
+ * the cloud and dead-lettered on the gateway, review D2) from "the ORDER is not here yet", which
+ * is a plain NotFoundException from ensureOrder and stays a retry.
+ */
+export class OrderItemNotFoundError extends NotFoundException {
+  constructor() {
+    super('Stavka nije pronađena');
+  }
+}
+
 const PG_UNIQUE_VIOLATION = '23505';
 const MAX_ORDER_NUMBER_RETRIES = 3;
 const DEFAULT_PAGE_LIMIT = 100;
@@ -905,6 +917,8 @@ export class OrderService {
         if (again && again.status !== 'pending' && !allowSent) {
           throw new ForbiddenException('Nemate dozvolu za storniranje stavke poslate u kuhinju.');
         }
+        // The order exists (ensureOrder passed under this tenant); the item does not.
+        if (!again) throw new OrderItemNotFoundError();
         throw new NotFoundException('Stavka nije pronađena');
       }
       // Zabeleži ko je poništio stavku kroz postojeći history slog narudžbe.

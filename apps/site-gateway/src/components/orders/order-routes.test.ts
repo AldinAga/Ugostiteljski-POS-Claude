@@ -95,6 +95,7 @@ describe('POST /orders/:localOrderId/items — modifiers and note (v12)', () => 
       url: `/orders/${orderId}/items`,
       headers: authHeaders,
       payload: {
+        productId: randomUUID(),
         productName: 'Kapučino',
         quantity: 2,
         unitPriceMinor: 25000,
@@ -130,6 +131,7 @@ describe('POST /orders/:localOrderId/items — modifiers and note (v12)', () => 
       url: `/orders/${orderId}/items`,
       headers: authHeaders,
       payload: {
+        productId: randomUUID(),
         productName: 'Kapučino',
         quantity: 1,
         unitPriceMinor: 25000,
@@ -146,6 +148,7 @@ describe('POST /orders/:localOrderId/items — modifiers and note (v12)', () => 
       url: `/orders/${orderId}/items`,
       headers: authHeaders,
       payload: {
+        productId: randomUUID(),
         productName: 'Kapučino',
         quantity: 1,
         unitPriceMinor: 25000,
@@ -162,6 +165,7 @@ describe('POST /orders/:localOrderId/items — modifiers and note (v12)', () => 
       url: `/orders/${orderId}/items`,
       headers: authHeaders,
       payload: {
+        productId: randomUUID(),
         productName: 'Pica',
         quantity: 2,
         unitPriceMinor: 80000,
@@ -187,6 +191,7 @@ describe('POST /orders/:localOrderId/items — modifiers and note (v12)', () => 
       url: `/orders/${orderId}/items`,
       headers: authHeaders,
       payload: {
+        productId: randomUUID(),
         productName: 'Pica',
         quantity: 1,
         unitPriceMinor: 3000,
@@ -205,7 +210,12 @@ describe('POST /orders/:localOrderId/items — modifiers and note (v12)', () => 
       method: 'POST',
       url: `/orders/${orderId}/items`,
       headers: authHeaders,
-      payload: { productName: 'Kapučino', quantity: 1, unitPriceMinor: 25000 },
+      payload: {
+        productId: randomUUID(),
+        productName: 'Kapučino',
+        quantity: 1,
+        unitPriceMinor: 25000,
+      },
     });
     expect(addRes.statusCode).toBe(201);
     const itemId = addRes.json().items[0].id;
@@ -228,6 +238,54 @@ describe('POST /orders/:localOrderId/items — modifiers and note (v12)', () => 
     expect(sendRes.statusCode).toBe(200);
     const item = sendRes.json().items.find((i: { id: string }) => i.id === itemId);
     expect(item.modifiers).toEqual([]);
+  });
+
+  // Review D2: cloud-api refuses every item that is not a catalog product ("Stavka mora biti
+  // artikal iz kataloga"), so an item accepted here without one could never sync -- it sat on the
+  // bill locally, its event dead-lettered, and a later void of it could never land either.
+  describe('productId is required, as on the cloud', () => {
+    const itemRows = () =>
+      db
+        .prepare(`SELECT COUNT(*) AS n FROM local_order_items WHERE local_order_id = ?`)
+        .get(orderId) as { n: number };
+    const itemEvents = () =>
+      db
+        .prepare(`SELECT COUNT(*) AS n FROM outbox WHERE event_type = 'order.item_added.offline'`)
+        .get() as { n: number };
+
+    it.each([
+      ['missing', {}],
+      ['empty', { productId: '' }],
+      ['not a uuid', { productId: 'prod-espresso' }],
+    ])('rejects an item whose productId is %s with 400 and writes nothing', async (_, extra) => {
+      const res = await app.inject({
+        method: 'POST',
+        url: `/orders/${orderId}/items`,
+        headers: authHeaders,
+        payload: { productName: 'Espresso', quantity: 1, unitPriceMinor: 20000, ...extra },
+      });
+
+      expect(res.statusCode).toBe(400);
+      expect(itemRows().n).toBe(0);
+      expect(itemEvents().n).toBe(0);
+    });
+
+    it('accepts a catalog product id and puts it on the synced event', async () => {
+      const productId = randomUUID();
+      const res = await app.inject({
+        method: 'POST',
+        url: `/orders/${orderId}/items`,
+        headers: authHeaders,
+        payload: { productId, productName: 'Espresso', quantity: 1, unitPriceMinor: 20000 },
+      });
+
+      expect(res.statusCode).toBe(201);
+      expect(itemRows().n).toBe(1);
+      const [event] = db
+        .prepare(`SELECT payload FROM outbox WHERE event_type = 'order.item_added.offline'`)
+        .all() as Array<{ payload: string }>;
+      expect(JSON.parse(event.payload).productId).toBe(productId);
+    });
   });
 });
 
@@ -271,7 +329,12 @@ describe('payments — card, split bill, void (v13)', () => {
       method: 'POST',
       url: `/orders/${id}/items`,
       headers,
-      payload: { productName: 'Ručak', quantity: 1, unitPriceMinor: TOTAL },
+      payload: {
+        productId: randomUUID(),
+        productName: 'Ručak',
+        quantity: 1,
+        unitPriceMinor: TOTAL,
+      },
     });
     expect(i.statusCode).toBe(201);
     return id;
@@ -397,7 +460,7 @@ describe('payments — card, split bill, void (v13)', () => {
       method: 'POST',
       url: `/orders/${orderId}/items`,
       headers: authHeaders,
-      payload: { productName: 'Kasno', quantity: 1, unitPriceMinor: 100 },
+      payload: { productId: randomUUID(), productName: 'Kasno', quantity: 1, unitPriceMinor: 100 },
     });
     expect(res.statusCode).toBe(409);
     expect(res.json()).toMatchObject({ code: 'ORDER_CLOSED', error: 'Račun je plaćen' });

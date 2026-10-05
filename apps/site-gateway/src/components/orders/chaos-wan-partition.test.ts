@@ -160,7 +160,7 @@ describe('CHAOS: cloud-api unreachable / WAN partition simulation', () => {
       headers: authHeaders,
       payload: {
         id: itemId,
-        productId: 'prod-espresso',
+        productId: 'a5a5a5a5-0000-4000-8000-00000000e5e5',
         productName: 'Espresso',
         quantity: 2,
         unitPriceMinor: 25000,
@@ -278,7 +278,12 @@ describe('CHAOS: cloud-api unreachable / WAN partition simulation', () => {
       method: 'POST',
       url: `/orders/${orderId}/items`,
       headers: authHeaders,
-      payload: { productName: 'Espreso', quantity: 1, unitPriceMinor: 1000 },
+      payload: {
+        productId: randomUUID(),
+        productName: 'Espreso',
+        quantity: 1,
+        unitPriceMinor: 1000,
+      },
     });
 
     const res = await app.inject({

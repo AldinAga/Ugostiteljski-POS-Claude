@@ -156,7 +156,7 @@ describe('table orders: open lookup and cloud adoption', () => {
       method: 'POST',
       url: `/orders/${orderId}/items`,
       headers,
-      payload: { productName: 'Espresso', quantity: 1, unitPriceMinor },
+      payload: { productId: randomUUID(), productName: 'Espresso', quantity: 1, unitPriceMinor },
     });
     expect(res.statusCode).toBe(201);
   }
@@ -684,7 +684,12 @@ describe('table orders: open lookup and cloud adoption', () => {
             method: 'POST',
             url: `/orders/${orderId}/items`,
             headers,
-            payload: { productName: 'Kafa', quantity: 1, unitPriceMinor: 20000 },
+            payload: {
+              productId: randomUUID(),
+              productName: 'Kafa',
+              quantity: 1,
+              unitPriceMinor: 20000,
+            },
           })
         ).statusCode
       ).toBe(201);

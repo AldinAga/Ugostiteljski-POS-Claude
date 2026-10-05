@@ -245,7 +245,13 @@ describe('POST /orders/:localOrderId/items/:itemId/void', () => {
         method: 'POST',
         url: `/orders/${orderId}/items`,
         headers: deviceA,
-        payload: { id, productName: id, quantity: 1, unitPriceMinor: price },
+        payload: {
+          id,
+          productId: randomUUID(),
+          productName: id,
+          quantity: 1,
+          unitPriceMinor: price,
+        },
       });
     }
   });

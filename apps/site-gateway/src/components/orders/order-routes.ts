@@ -30,6 +30,9 @@ import {
 export const CONFIRM_TIMEOUT_MS = 3000;
 /** Read-validate-claim rounds before giving up on an order that keeps changing. */
 const ADOPT_ATTEMPTS = 3;
+/** Any RFC 4122-shaped uuid (catalog ids are gen_random_uuid() on the cloud). */
+const UUID_PATTERN =
+  '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$';
 import type {
   LocalOrderRow,
   LocalOrderItemRow,
@@ -356,7 +359,11 @@ export function registerOrderRoutes(
         body: Type.Object(
           {
             id: Type.Optional(Type.String({ minLength: 1, maxLength: 64 })),
-            productId: Type.Optional(Type.String({ maxLength: 64 })),
+            // Required, and a uuid, exactly as cloud-api takes it (review D2): the cloud prices
+            // every synced item from its catalog and refuses one without a product. An item
+            // accepted here without it sat on the bill locally while its event dead-lettered,
+            // and every later void of it could never land.
+            productId: Type.String({ pattern: UUID_PATTERN }),
             productName: Type.String({ minLength: 1, maxLength: 200 }),
             quantity: Type.Integer({ minimum: 1, maximum: 10000 }),
             unitPriceMinor: Type.Integer({ minimum: 0 }),
@@ -389,7 +396,7 @@ export function registerOrderRoutes(
       const { localOrderId } = request.params as { localOrderId: string };
       const body = request.body as {
         id?: string;
-        productId?: string;
+        productId: string;
         productName: string;
         quantity: number;
         unitPriceMinor: number;

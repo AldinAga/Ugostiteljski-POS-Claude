@@ -132,7 +132,13 @@ describe('void routes require an authorised employee', () => {
         method: 'POST',
         url: `/orders/${orderId}/items`,
         headers: device,
-        payload: { id, productName: id, quantity: 1, unitPriceMinor: price },
+        payload: {
+          id,
+          productId: randomUUID(),
+          productName: id,
+          quantity: 1,
+          unitPriceMinor: price,
+        },
       });
     }
     expect(
@@ -539,7 +545,13 @@ describe('a gateway with no entitlement public key', () => {
       method: 'POST',
       url: `/orders/${orderId}/items`,
       headers: device,
-      payload: { id: 'i1', productName: 'x', quantity: 1, unitPriceMinor: 100 },
+      payload: {
+        id: 'i1',
+        productId: randomUUID(),
+        productName: 'x',
+        quantity: 1,
+        unitPriceMinor: 100,
+      },
     });
 
     const res = await app.inject({

@@ -25,6 +25,17 @@ export class PaymentOrderMismatchError extends ConflictException {
   }
 }
 
+/**
+ * voidPayment found no such payment under this tenant. Still a 404 over HTTP; a distinct class so
+ * the sync path can ask whether the payment's ORDER is on the cloud (then the capture was refused
+ * and will never arrive, review D2) or not yet (retry).
+ */
+export class PaymentNotFoundError extends NotFoundException {
+  constructor() {
+    super('Plaćanje nije pronađeno');
+  }
+}
+
 const DEFAULT_PAGE_SIZE = 50;
 const MAX_PAGE_SIZE = 200;
 
@@ -1048,7 +1059,7 @@ export class PaymentService {
         .from(schema.payments)
         .where(and(eq(schema.payments.id, id), eq(schema.payments.tenantId, tenantId)))
         .limit(1);
-      if (!payment) throw new NotFoundException('Plaćanje nije pronađeno');
+      if (!payment) throw new PaymentNotFoundError();
       if (input.sync && payment.orderId !== input.sync.expectedOrderId) {
         throw new PaymentOrderMismatchError();
       }
