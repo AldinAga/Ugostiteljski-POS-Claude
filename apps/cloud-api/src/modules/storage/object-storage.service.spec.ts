@@ -1,6 +1,6 @@
 import { ServiceUnavailableException } from '@nestjs/common';
 import { ObjectStorageService } from './object-storage.service';
-import { mkdtemp, readFile, rm } from 'fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'fs/promises';
 import { tmpdir } from 'os';
 import { join } from 'path';
 
@@ -80,6 +80,17 @@ describe('ObjectStorageService', () => {
       expect(result).toEqual({ key: 'logos/a.png', bucket: 'local', url: '/uploads/logos/a.png' });
       expect(await readFile(join(uploadsDir, 'logos', 'a.png'), 'utf8')).toBe('binarydata');
       expect(sendMock).not.toHaveBeenCalled();
+    });
+
+    it('uploadObject() turns an unwritable uploads dir into a 503 naming the directory, not a bare 500', async () => {
+      // A plain file where the key's parent directory should be makes mkdir fail for any
+      // user, root included -- chmod alone would not, since CI and containers often run as root.
+      await writeFile(join(uploadsDir, 'logos'), 'not a directory');
+
+      const upload = service.uploadObject('logos/a.png', Buffer.from('x'), 'image/png');
+
+      await expect(upload).rejects.toBeInstanceOf(ServiceUnavailableException);
+      await expect(upload).rejects.toThrow(uploadsDir);
     });
 
     it('getSignedDownloadUrl() returns the same plain /uploads/ URL every time (no time limit in local mode)', async () => {

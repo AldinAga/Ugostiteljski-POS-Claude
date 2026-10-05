@@ -106,8 +106,21 @@ export class ObjectStorageService {
   ): Promise<UploadObjectResult> {
     if (!this.client || !this.storageConfig) {
       const path = this.resolveLocalPath(key);
-      await mkdir(dirname(path), { recursive: true });
-      await writeFile(path, buffer);
+      try {
+        await mkdir(dirname(path), { recursive: true });
+        await writeFile(path, buffer);
+      } catch (err: any) {
+        // A raw fs error became a bare "Internal server error" in admin-web, which is how an
+        // unwritable uploads dir in the Docker image (non-root user, root-owned /app) went
+        // undiagnosed. Name the directory and the cause; the operator can act on that.
+        this.logger.error(
+          `Local upload write failed for ${path}: ${err?.code ?? ''} ${err?.message ?? err}`
+        );
+        throw new ServiceUnavailableException(
+          `Slika nije sačuvana: server ne može da upiše u ${this.localUploadsDir} (${err?.code ?? 'greška diska'}). ` +
+            'Proverite prava pristupa ili podesite OBJECT_STORAGE_*.'
+        );
+      }
       return {
         key,
         bucket: 'local',

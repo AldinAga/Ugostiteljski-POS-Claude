@@ -96,6 +96,15 @@ RUN sed -i 's/\r$//' /usr/local/bin/cloud-api-entrypoint.sh && chmod +x /usr/loc
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
   CMD wget -qO- http://127.0.0.1:3000/api/v1/health/live || exit 1
 
+# Product/category photos and branding images land here when OBJECT_STORAGE_*
+# is unset (ObjectStorageService's local-disk mode). WORKDIR leaves /app owned
+# by root, so without this the non-root process got EACCES creating
+# /app/uploads and every image upload answered a bare 500. Created and chowned
+# here so a named volume mounted on it (docker-compose.yml) inherits ugpos
+# ownership on first use.
+RUN mkdir -p /app/uploads && chown ugpos:ugpos /app/uploads
+ENV UPLOADS_DIR=/app/uploads
+
 USER ugpos
 
 EXPOSE 3000

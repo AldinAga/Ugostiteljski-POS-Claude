@@ -147,6 +147,10 @@ services:
       # Shared secret for cloud-worker -> cloud-api scheduled triggers
       # (POST /internal/jobs/*). Empty = those routes answer 503.
       INTERNAL_JOB_TOKEN: ${INTERNAL_JOB_TOKEN:-}
+    # Uploaded images (local-disk storage mode) must survive a rebuild; the
+    # container filesystem does not.
+    volumes:
+      - cloud_api_uploads:/app/uploads
     healthcheck:
       test: ['CMD', 'wget', '-qO-', 'http://localhost:3000/api/v1/health/live']
       interval: 15s
@@ -463,6 +467,8 @@ volumes:
   redis_insight_data:
     driver: local
   site_gateway_data:
+    driver: local
+  cloud_api_uploads:
     driver: local
 
 networks:
