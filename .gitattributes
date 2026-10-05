@@ -22,3 +22,8 @@
 *.eot binary
 
 pnpm-lock.yaml linguist-generated=true
+
+# Windows batch scripts are run by cmd.exe, which mis-parses LF-only files in
+# edge cases (labels, multi-line blocks). Keep them CRLF everywhere.
+*.cmd text eol=crlf
+*.bat text eol=crlf
