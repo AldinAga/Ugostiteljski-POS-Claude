@@ -34,16 +34,23 @@ async function expectFullyInViewport(page: Page, locator: Locator): Promise<void
     viewport.width + 0.5
   );
   // A box inside the viewport can still be clipped by its own scroll container or covered by
-  // a pinned bar: hit-test its top and bottom edges.
-  const unobscured = await locator.evaluate((el) => {
+  // a pinned bar or a fixed corner badge: hit-test its edges, centre and corners. The corners
+  // matter: the fixed bottom-right "Developed by" badge covered only the right end of the cash
+  // button at 1440x900, which a centre-line check never saw.
+  const covered = await locator.evaluate((el) => {
     const r = el.getBoundingClientRect();
-    const cx = r.left + r.width / 2;
-    return [r.top + 2, r.bottom - 2].every((y) => {
-      const hit = document.elementFromPoint(cx, y);
-      return !!hit && (hit === el || el.contains(hit));
-    });
+    const xs = [r.left + 4, r.left + r.width / 2, r.right - 4];
+    const ys = [r.top + 4, r.bottom - 4];
+    return xs.flatMap((x) =>
+      ys
+        .map((y) => ({ x, y, hit: document.elementFromPoint(x, y) }))
+        .filter(({ hit }) => !hit || (hit !== el && !el.contains(hit)))
+        .map(
+          ({ x, y, hit }) => `${Math.round(x)},${Math.round(y)} → ${hit?.className || hit?.tagName}`
+        )
+    );
   });
-  expect(unobscured, 'not clipped or covered').toBe(true);
+  expect(covered, 'not clipped or covered').toEqual([]);
 }
 
 for (const viewport of VIEWPORTS) {

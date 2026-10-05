@@ -84,8 +84,9 @@ export function App() {
   return (
     <ErrorBoundary>
       <OrderReadyToast />
-      <Footer />
       <BrowserRouter>
+        {/* Inside the router: it hides itself on the payment screen (see Footer.tsx). */}
+        <Footer />
         <Routes>
           {/* The one route that must stay reachable without a credential. */}
           <Route path="/pairing" element={<PairingPage />} />

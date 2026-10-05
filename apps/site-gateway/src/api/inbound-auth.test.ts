@@ -472,6 +472,10 @@ describe('pairing bootstrap', () => {
     expect(page.body).toContain('id="requeue"');
     expect(page.body).toContain('id="stuck-list"');
     expect(script.body).toContain('/api/outbox/skip');
+    // A stuck row holds label, reason and a button; laid out as a flex ROW (the default `li`
+    // rule) the label was squeezed to one word per line. Both event lists stack vertically.
+    expect(page.body).toMatch(/#stuck-list li[^{]*\{[^}]*flex-direction:\s*column/);
+    expect(page.body).toMatch(/#failed-list li[^{]*\{[^}]*flex-direction:\s*column/);
   });
 
   it('lets the operator admin token list paired devices', async () => {

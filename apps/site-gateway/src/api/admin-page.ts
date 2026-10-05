@@ -90,8 +90,10 @@ const PAGE_HTML = `<!doctype html>
   .stat b { display: block; font-size: 1.5rem; font-variant-numeric: tabular-nums; line-height: 1.2; }
   .stat span { font-size: .78rem; color: var(--muted); }
   .stat.alert b { color: var(--err); }
-  #failed-list li { flex-direction: column; gap: .2rem; }
-  #failed-list li code { font: .78rem ui-monospace, Consolas, monospace; color: var(--muted); overflow-wrap: anywhere; }
+  /* Event rows stack label, reason and action: as a row, the label shrank to one word per line. */
+  #failed-list li, #stuck-list li { flex-direction: column; gap: .2rem; }
+  #failed-list li > span, #stuck-list li > span { overflow-wrap: anywhere; }
+  #failed-list li code, #stuck-list li code { font: .78rem ui-monospace, Consolas, monospace; color: var(--muted); overflow-wrap: anywhere; }
   [hidden] { display: none !important; }
   @media (prefers-reduced-motion: reduce) {
     .code { animation: none; }
