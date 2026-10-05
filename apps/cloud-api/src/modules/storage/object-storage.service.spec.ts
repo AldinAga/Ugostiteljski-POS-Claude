@@ -1,5 +1,6 @@
 import { ServiceUnavailableException } from '@nestjs/common';
 import { ObjectStorageService } from './object-storage.service';
+import { resetUploadsDirForTests, resolveUploadsDir } from './uploads-dir';
 import { mkdtemp, readFile, rm, writeFile } from 'fs/promises';
 import { tmpdir } from 'os';
 import { join } from 'path';
@@ -61,6 +62,7 @@ describe('ObjectStorageService', () => {
       originalUploadsDir = process.env.UPLOADS_DIR;
       uploadsDir = await mkdtemp(join(tmpdir(), 'object-storage-spec-'));
       process.env.UPLOADS_DIR = uploadsDir;
+      resetUploadsDirForTests();
       service = new ObjectStorageService(makeConfigService(undefined));
     });
 
@@ -91,6 +93,26 @@ describe('ObjectStorageService', () => {
 
       await expect(upload).rejects.toBeInstanceOf(ServiceUnavailableException);
       await expect(upload).rejects.toThrow(uploadsDir);
+    });
+
+    it('falls back to a writable temp dir, and still stores the upload, when UPLOADS_DIR is unwritable', async () => {
+      // The Docker image used to run non-root under a root-owned /app, so <cwd>/uploads
+      // could not be created and every photo upload 500'd. A file where the directory
+      // should be reproduces "cannot create it" for any user, root included.
+      const blocked = join(uploadsDir, 'blocked');
+      await writeFile(blocked, 'not a directory');
+      process.env.UPLOADS_DIR = blocked;
+      resetUploadsDirForTests();
+
+      const resolved = resolveUploadsDir();
+      expect(resolved.dir).not.toBe(blocked);
+      expect(resolved.fallbackReason).toContain(blocked);
+
+      const fallbackService = new ObjectStorageService(makeConfigService(undefined));
+      const result = await fallbackService.uploadObject('products/p.webp', Buffer.from('webp'), 'image/webp');
+      expect(result.url).toBe('/uploads/products/p.webp');
+      expect(await readFile(join(resolved.dir, 'products/p.webp'), 'utf8')).toBe('webp');
+      await fallbackService.deleteObject('products/p.webp');
     });
 
     it('getSignedDownloadUrl() returns the same plain /uploads/ URL every time (no time limit in local mode)', async () => {

@@ -31,7 +31,7 @@ import { AppModule } from './app.module';
 import { ConfigService } from '@nestjs/config';
 import { createNestLogger } from './common/logging';
 import { crashIngestBodyLimit } from './common/middleware/crash-ingest-body-limit.middleware';
-import { join } from 'path';
+import { resolveUploadsDir } from './modules/storage/uploads-dir';
 import { resolveRequiredSecrets } from './bootstrap/resolve-secrets';
 
 async function bootstrap() {
@@ -174,7 +174,11 @@ async function bootstrap() {
   // only reached when OBJECT_STORAGE_* is unset, i.e. no S3-compatible backend configured.
   // Mounted at the wire root (NOT under the api/v1 prefix below), matching the plain
   // "${publicBaseUrl}/uploads/${key}" URL that service returns.
-  app.useStaticAssets(process.env.UPLOADS_DIR || join(process.cwd(), 'uploads'), {
+  const uploads = resolveUploadsDir();
+  if (uploads.fallbackReason) {
+    logger.warn(`Uploads: ${uploads.fallbackReason}. Mount a writable volume or set UPLOADS_DIR.`);
+  }
+  app.useStaticAssets(uploads.dir, {
     prefix: '/uploads/',
   });
 

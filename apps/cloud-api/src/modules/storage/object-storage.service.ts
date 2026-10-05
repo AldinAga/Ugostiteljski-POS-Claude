@@ -9,6 +9,7 @@ import {
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { mkdir, writeFile, unlink } from 'fs/promises';
 import { dirname, join, normalize, sep } from 'path';
+import { resolveUploadsDir } from './uploads-dir';
 
 export interface ObjectStorageConfig {
   endpoint: string;
@@ -62,7 +63,10 @@ export class ObjectStorageService {
 
   constructor(private readonly configService: ConfigService) {
     this.storageConfig = this.configService.get<ObjectStorageConfig>('objectStorage');
-    this.localUploadsDir = process.env.UPLOADS_DIR || join(process.cwd(), 'uploads');
+    // Shared with main.ts's static /uploads/ route, so a fallback chosen at boot is
+    // where files are both written and served from.
+    const uploads = resolveUploadsDir();
+    this.localUploadsDir = uploads.dir;
     this.localPublicBaseUrl = this.configService.get<string>('publicBaseUrl') || '';
 
     if (this.storageConfig) {
