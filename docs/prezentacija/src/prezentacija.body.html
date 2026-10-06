@@ -1,0 +1,695 @@
+<title>Ugostiteljski POS prezentacija</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,600;12..96,800&family=Onest:wght@400;500;600&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+/* Layout: full-bleed stage, one idea per slide, text column + device "on the table" visual; deliberately single dark look (projected in a dim room) */
+:root {
+  --ink: #0d1916;         /* bottle-green night, the stage */
+  --ink-2: #13241f;       /* raised surface */
+  --ink-3: #1b322b;       /* card */
+  --line: rgba(214, 196, 150, .16);
+  --brass: #d8ab5f;       /* accent: brass of a bar tap */
+  --brass-soft: rgba(216, 171, 95, .16);
+  --text: #edf2ee;
+  --muted: #9fb3a9;
+  --paper: #f6f4ee;       /* receipt paper, used only for the receipt */
+  --paper-ink: #22201c;
+  --ok: #7fd3a6;
+  --late: #ef6b4e;
+  --f-display: "Bricolage Grotesque", "Avenir Next", "Segoe UI", system-ui, sans-serif;
+  --f-body: "Onest", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --f-mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", Consolas, monospace;
+  --ease: cubic-bezier(.2, .8, .2, 1);
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; }
+body {
+  margin: 0; background: var(--ink); color: var(--text);
+  font-family: var(--f-body); font-size: 16px; line-height: 1.55;
+  -webkit-font-smoothing: antialiased; overflow: hidden;
+}
+img { max-width: 100%; display: block; }
+a { color: var(--brass); }
+:focus-visible { outline: 2px solid var(--brass); outline-offset: 3px; border-radius: 6px; }
+
+/* ---------- ambient ---------- */
+.ambient { position: fixed; inset: 0; pointer-events: none; overflow: hidden; }
+.ambient::before, .ambient::after {
+  content: ""; position: absolute; width: 70vmax; height: 70vmax; border-radius: 50%;
+  filter: blur(60px); opacity: .5;
+}
+.ambient::before { background: radial-gradient(circle, rgba(216,171,95,.20), transparent 60%); left: -20vmax; top: -25vmax; animation: drift 26s ease-in-out infinite alternate; }
+.ambient::after { background: radial-gradient(circle, rgba(64,140,110,.28), transparent 62%); right: -25vmax; bottom: -30vmax; animation: drift 32s ease-in-out infinite alternate-reverse; }
+@keyframes drift { to { transform: translate(8vmax, 6vmax) scale(1.08); } }
+.grain { position: fixed; inset: 0; pointer-events: none; opacity: .06; mix-blend-mode: overlay;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>"); }
+
+/* ---------- deck ---------- */
+.deck { position: fixed; inset: 0; }
+.slide {
+  position: absolute; inset: 0; padding: clamp(28px, 5vh, 64px) clamp(24px, 5vw, 88px) clamp(84px, 12vh, 112px);
+  display: grid; align-items: center; gap: clamp(24px, 4vw, 72px);
+  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+  visibility: hidden; opacity: 0; transform: scale(.985);
+  transition: opacity .7s var(--ease), transform .9s var(--ease), visibility 0s .7s;
+}
+.slide.flip { grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); }
+.slide.flip .copy { order: 2; }
+.slide.center { grid-template-columns: minmax(0, 1fr); align-content: center; }
+.slide.is-active { visibility: visible; opacity: 1; transform: none; transition: opacity .7s var(--ease), transform .9s var(--ease); }
+.copy { min-width: 0; max-width: 34rem; }
+.visual { min-width: 0; position: relative; display: grid; place-items: center; height: 100%; max-height: 72vh; }
+
+/* entrance choreography: time-driven, starts with the slide */
+.is-active [data-a] { animation: rise .9s var(--ease) both; animation-delay: calc(var(--i, 0) * 90ms + 120ms); }
+.is-active [data-a="fade"] { animation-name: fadein; }
+.is-active [data-a="device"] { animation: device 1.2s var(--ease) both; animation-delay: calc(var(--i, 0) * 120ms + 200ms); }
+@keyframes rise { from { opacity: 0; transform: translateY(22px); } to { opacity: 1; transform: none; } }
+@keyframes fadein { from { opacity: 0; } to { opacity: 1; } }
+@keyframes device { from { opacity: 0; transform: translateY(40px) rotateX(8deg) scale(.96); } to { opacity: 1; transform: none; } }
+
+/* ---------- type ---------- */
+.eyebrow { font: 600 .78rem/1 var(--f-mono); letter-spacing: .14em; text-transform: uppercase; color: var(--brass); display: inline-flex; align-items: center; gap: .6em; }
+.eyebrow::before { content: ""; width: 22px; height: 1px; background: currentColor; }
+h1, h2 { font-family: var(--f-display); font-weight: 800; letter-spacing: -.02em; line-height: 1.02; text-wrap: balance; margin: .45em 0 .4em; }
+h1 { font-size: clamp(2.6rem, 6.2vw, 5.6rem); }
+h2 { font-size: clamp(2rem, 4.2vw, 3.7rem); }
+h1 em, h2 em { font-style: normal; color: var(--brass); }
+.lead { font-size: clamp(1.02rem, 1.35vw, 1.3rem); color: var(--muted); max-width: 32em; margin: 0; }
+.points { list-style: none; padding: 0; margin: 1.6em 0 0; display: grid; gap: .85em; }
+.points li { display: grid; grid-template-columns: 1.6em minmax(0, 1fr); gap: .5em; font-size: clamp(.95rem, 1.1vw, 1.08rem); }
+.points li::before { content: ""; width: .55em; height: .55em; margin-top: .5em; border-radius: 2px; background: var(--brass); transform: rotate(45deg); }
+.points b { color: var(--text); font-weight: 600; }
+.points span { color: var(--muted); }
+.tag { display: inline-flex; align-items: center; gap: .4em; font: 500 .74rem/1 var(--f-mono); padding: .45em .7em; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); background: rgba(255,255,255,.03); }
+.tag i { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 0 rgba(127,211,166,.6); animation: ping 2.2s infinite; }
+@keyframes ping { 70% { box-shadow: 0 0 0 8px rgba(127,211,166,0); } 100% { box-shadow: 0 0 0 0 rgba(127,211,166,0); } }
+
+/* ---------- devices ---------- */
+.tablet, .laptop .screen, .phone { position: relative; background: #070b0a; box-shadow: 0 40px 80px -30px rgba(0,0,0,.8), 0 0 0 1px rgba(255,255,255,.07) inset, 0 0 0 1px rgba(0,0,0,.6); }
+.tablet { padding: clamp(8px, 1.1vw, 16px); border-radius: clamp(18px, 2vw, 30px); width: min(100%, calc(64vh * 1.6)); }
+.tablet img, .laptop img { border-radius: clamp(8px, .9vw, 14px); width: 100%; aspect-ratio: 16 / 10; object-fit: cover; }
+.laptop { width: min(100%, calc(60vh * 1.6)); }
+.laptop .screen { padding: clamp(8px, 1vw, 14px); border-radius: 18px 18px 6px 6px; }
+.laptop .base { height: clamp(10px, 1.3vw, 18px); margin: 0 -7%; border-radius: 0 0 22px 22px; background: linear-gradient(#3a403d, #1a1e1c); box-shadow: 0 30px 40px -20px rgba(0,0,0,.9); }
+.laptop .base::after { content: ""; display: block; width: 16%; height: 40%; margin: 0 auto; background: rgba(0,0,0,.35); border-radius: 0 0 10px 10px; }
+.phone { padding: clamp(6px, .7vw, 10px); border-radius: clamp(28px, 3vw, 46px); width: clamp(150px, 15vw, 260px); }
+.phone img { border-radius: clamp(22px, 2.4vw, 37px); width: 100%; }
+.phone::before { content: ""; position: absolute; top: clamp(14px, 1.5vw, 22px); left: 50%; translate: -50% 0; width: 28%; height: clamp(14px, 1.4vw, 22px); background: #070b0a; border-radius: 99px; z-index: 2; }
+.screen-wrap { overflow: hidden; border-radius: inherit; }
+.is-active .kb { animation: kenburns 14s ease-in-out .8s infinite alternate; }
+@keyframes kenburns { to { transform: scale(1.045) translate(-1%, -1%); } }
+.tilt { transform-style: preserve-3d; transition: transform .5s var(--ease); will-change: transform; }
+
+/* floating cards */
+.float { position: absolute; z-index: 3; background: rgba(19,36,31,.86); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); border: 1px solid var(--line); border-radius: 16px; padding: .9em 1.1em; box-shadow: 0 24px 50px -20px rgba(0,0,0,.8); font-size: .9rem; }
+.float b { display: block; font-family: var(--f-display); font-size: 1.05rem; }
+.float small { color: var(--muted); font-family: var(--f-mono); font-size: .72rem; }
+.is-active .bob { animation: bob 6s ease-in-out infinite; }
+@keyframes bob { 50% { transform: translateY(-8px); } }
+
+/* hotspot pins */
+.pin { position: absolute; z-index: 4; display: flex; align-items: center; gap: .5em; translate: -11px -11px; }
+.pin::before { content: ""; width: 22px; height: 22px; border-radius: 50%; background: var(--brass); box-shadow: 0 0 0 6px rgba(216,171,95,.25); animation: pin 2.4s ease-out infinite; flex: none; }
+.pin span { font: 600 .74rem/1.2 var(--f-mono); background: var(--ink); border: 1px solid var(--brass); color: var(--text); padding: .4em .6em; border-radius: 8px; white-space: nowrap; }
+.pin.left { flex-direction: row-reverse; translate: calc(-100% + 11px) -11px; }
+@keyframes pin { 0% { box-shadow: 0 0 0 0 rgba(216,171,95,.55); } 70% { box-shadow: 0 0 0 14px rgba(216,171,95,0); } 100% { box-shadow: 0 0 0 0 rgba(216,171,95,0); } }
+
+/* ---------- slide specifics ---------- */
+.hero-visual { width: 100%; height: 100%; display: grid; place-items: center; perspective: 1400px; }
+.hero-visual .tablet { width: min(92%, calc(60vh * 1.6)); }
+.hero-visual .phone { position: absolute; right: 0; bottom: -2%; width: clamp(130px, 13vw, 220px); }
+.hero-visual .f1 { left: -2%; top: 10%; }
+.hero-visual .f2 { right: 6%; top: 2%; }
+.brandline { display: flex; align-items: center; gap: .8rem; margin-top: 2rem; flex-wrap: wrap; }
+.brandline img { width: 46px; height: 46px; border-radius: 12px; }
+.brandline div { font-size: .88rem; color: var(--muted); line-height: 1.35; }
+.brandline b { color: var(--text); font-weight: 600; display: block; }
+
+/* flow */
+.flow { position: relative; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: clamp(10px, 1.4vw, 22px); margin-top: clamp(24px, 5vh, 56px); }
+.flow::before { content: ""; position: absolute; left: 6%; right: 6%; top: 38px; height: 2px; background: linear-gradient(90deg, var(--brass), rgba(216,171,95,.15)); transform-origin: left; transform: scaleX(0); }
+.is-active .flow::before { animation: draw 1.6s var(--ease) .5s forwards; }
+@keyframes draw { to { transform: scaleX(1); } }
+.flow .runner { position: absolute; top: 33px; left: 6%; width: 12px; height: 12px; border-radius: 50%; background: var(--brass); box-shadow: 0 0 18px 4px rgba(216,171,95,.6); opacity: 0; }
+.is-active .flow .runner { animation: run 5.5s ease-in-out 2.2s infinite; }
+@keyframes run { 0% { left: 6%; opacity: 0; } 8% { opacity: 1; } 92% { opacity: 1; } 100% { left: 93%; opacity: 0; } }
+.step { position: relative; display: grid; gap: .7em; justify-items: start; }
+.step .num { width: 76px; height: 76px; border-radius: 22px; display: grid; place-items: center; background: var(--ink-3); border: 1px solid var(--line); font: 800 1.6rem var(--f-display); color: var(--brass); position: relative; z-index: 1; }
+.step h3 { margin: .2em 0 0; font: 600 clamp(1rem, 1.3vw, 1.2rem)/1.2 var(--f-display); }
+.step p { margin: 0; color: var(--muted); font-size: clamp(.85rem, .95vw, .95rem); }
+.step .thumb { width: 100%; border-radius: 12px; overflow: hidden; border: 1px solid var(--line); aspect-ratio: 16/10; background: var(--ink-2); }
+.step .thumb img { width: 100%; height: 100%; object-fit: cover; object-position: top center; }
+.step .thumb.tall img { object-position: center 18%; }
+
+/* stacked cards (order + modifiers) */
+.stack { position: relative; width: 100%; display: grid; place-items: center; }
+.stack .tablet { width: min(88%, calc(56vh * 1.6)); }
+.stack .over { position: absolute; right: -2%; bottom: -6%; width: 46%; border-radius: 16px; overflow: hidden; box-shadow: 0 30px 70px -20px rgba(0,0,0,.9), 0 0 0 1px var(--line); }
+.stack .over img { aspect-ratio: auto; }
+
+/* receipt */
+.pay { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: clamp(14px, 2vw, 28px); width: 100%; }
+.pay .tablet { width: 100%; }
+.receipt { width: clamp(190px, 17vw, 270px); background: var(--paper); color: var(--paper-ink); font: 400 clamp(.62rem, .72vw, .76rem)/1.45 var(--f-mono); padding: 1.2em 1.1em 1.6em; position: relative; box-shadow: 0 30px 60px -20px rgba(0,0,0,.85);
+  clip-path: inset(0 0 0 0); --tooth: 8px;
+  -webkit-mask: radial-gradient(circle at 50% 100%, transparent 4px, #000 4.5px) bottom / var(--tooth) 8px repeat-x, linear-gradient(#000, #000) top / 100% calc(100% - 7px) no-repeat;
+          mask: radial-gradient(circle at 50% 100%, transparent 4px, #000 4.5px) bottom / var(--tooth) 8px repeat-x, linear-gradient(#000, #000) top / 100% calc(100% - 7px) no-repeat; }
+.is-active .receipt { animation: print 2.6s steps(26, end) .9s both; }
+@keyframes print { from { clip-path: inset(0 0 100% 0); transform: translateY(-14px); } to { clip-path: inset(0 0 0 0); transform: none; } }
+.receipt .c { text-align: center; }
+.receipt .h { font-weight: 600; font-size: 1.1em; }
+.receipt .row { display: flex; justify-content: space-between; gap: 1em; }
+.receipt .rule { border-top: 1px dashed rgba(0,0,0,.45); margin: .6em 0; }
+.receipt .tot { font-weight: 600; font-size: 1.15em; }
+.receipt .qr { width: 54px; height: 54px; margin: .7em auto 0; background:
+  conic-gradient(from 90deg at 30% 30%, #000 25%, transparent 0) 0 0 / 12px 12px,
+  conic-gradient(from 0deg at 70% 60%, #000 25%, transparent 0) 3px 5px / 9px 9px; outline: 4px solid #fff; }
+.receipt .demo { position: absolute; top: 12px; right: -30px; rotate: 35deg; background: var(--brass); color: var(--ink); font-weight: 600; font-size: .7em; padding: 2px 34px; letter-spacing: .1em; }
+
+/* phones fan */
+.fan { display: flex; justify-content: center; align-items: flex-end; gap: clamp(8px, 1.4vw, 20px); width: 100%; perspective: 1600px; }
+.fan .phone:nth-child(1) { transform: rotate(-6deg) translateY(18px); }
+.fan .phone:nth-child(3) { transform: rotate(6deg) translateY(18px); }
+.fan .phone:nth-child(2) { z-index: 2; width: clamp(160px, 16.5vw, 280px); }
+.fan.four .phone { transform: none; width: clamp(120px, 12vw, 210px); }
+.fan.four .phone:nth-child(even) { translate: 0 -24px; }
+
+/* stats */
+.stats { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) minmax(0, 1fr); gap: 1px; background: var(--line); border: 1px solid var(--line); border-radius: 18px; overflow: hidden; margin-top: 1.8em; }
+.stat { background: var(--ink-2); padding: 1.1em 1.1em 1em; }
+.stat .v { white-space: nowrap; font: 800 clamp(1.15rem, 1.9vw, 2rem)/1.05 var(--f-display); font-variant-numeric: tabular-nums; letter-spacing: -.02em; }
+.stat .v small { font: 500 .45em var(--f-mono); color: var(--muted); letter-spacing: 0; margin-left: .25em; }
+.stat .k { color: var(--muted); font-size: .82rem; margin-top: .3em; }
+.note { margin-top: .9em; font: 400 .72rem var(--f-mono); color: var(--muted); }
+
+/* bento */
+.bento { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); grid-auto-rows: minmax(0, 1fr); gap: clamp(10px, 1.2vw, 16px); width: 100%; height: 100%; max-height: 66vh; }
+.tile { position: relative; overflow: hidden; border-radius: 20px; background: var(--ink-2); border: 1px solid var(--line); padding: clamp(14px, 1.4vw, 22px); display: flex; flex-direction: column; justify-content: flex-end; min-height: 0; transition: transform .5s var(--ease), border-color .4s; }
+.tile:hover { transform: translateY(-4px); border-color: rgba(216,171,95,.45); }
+.tile h3 { margin: 0; font: 600 clamp(.95rem, 1.2vw, 1.15rem)/1.2 var(--f-display); position: relative; }
+.tile p { margin: .35em 0 0; color: var(--muted); font-size: clamp(.78rem, .85vw, .88rem); position: relative; }
+.tile img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 78% 0; opacity: .42; transition: opacity .5s, transform 1.2s var(--ease); }
+.tile:hover img { opacity: .7; transform: scale(1.04); }
+.tile.has-img::after { content: ""; position: absolute; inset: 0; background: linear-gradient(180deg, rgba(13,25,22,.1) 0%, rgba(13,25,22,.55) 45%, rgba(13,25,22,.97) 78%); }
+.tile.has-img > * { z-index: 1; }
+.tile .ic { width: 38px; height: 38px; border-radius: 12px; display: grid; place-items: center; background: var(--brass-soft); color: var(--brass); margin-bottom: auto; }
+.tile .ic svg { width: 20px; height: 20px; }
+.t-a { grid-column: span 3; grid-row: span 2; } .t-b { grid-column: span 3; } .t-s { grid-column: span 2; }
+
+/* offline diagram */
+.arch { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: clamp(10px, 2vw, 28px); width: 100%; }
+.zone { border: 1px solid var(--line); border-radius: 22px; padding: clamp(16px, 2vw, 26px); background: var(--ink-2); }
+.zone h3 { margin: 0 0 .3em; font: 600 1.15rem var(--f-display); }
+.zone small { font: 500 .72rem var(--f-mono); color: var(--brass); letter-spacing: .1em; text-transform: uppercase; }
+.zone ul { list-style: none; margin: .8em 0 0; padding: 0; display: grid; gap: .45em; font-size: .92rem; color: var(--muted); }
+.zone li::before { content: "✓"; color: var(--ok); margin-right: .55em; font-weight: 700; }
+.link { display: grid; justify-items: center; gap: .4em; font: 500 .7rem var(--f-mono); color: var(--muted); text-align: center; }
+.link .wire { width: clamp(50px, 7vw, 110px); height: 2px; background: repeating-linear-gradient(90deg, var(--brass) 0 8px, transparent 8px 14px); background-size: 28px 2px; }
+.is-active .link .wire { animation: wire 1s linear infinite; }
+@keyframes wire { to { background-position: 28px 0; } }
+.link .cut { color: var(--late); }
+
+/* closing */
+.closing { text-align: center; justify-items: center; display: grid; }
+.closing h1 { font-size: clamp(2.8rem, 7vw, 6.4rem); }
+.closing .lead { margin-inline: auto; }
+.cta { display: flex; gap: .8rem; flex-wrap: wrap; justify-content: center; margin-top: 2rem; }
+.btn { font: 600 1rem var(--f-body); padding: .95em 1.5em; border-radius: 14px; border: 1px solid var(--line); background: rgba(255,255,255,.04); color: var(--text); text-decoration: none; transition: transform .3s var(--ease), background .3s; cursor: pointer; }
+.btn:hover { transform: translateY(-2px); background: rgba(255,255,255,.08); }
+.btn.primary { background: var(--brass); color: var(--ink); border-color: transparent; }
+.btn.primary:hover { background: #e3bb76; }
+.addr { margin-top: 2.4rem; display: flex; gap: 1rem; align-items: center; justify-content: center; color: var(--muted); font-size: .9rem; flex-wrap: wrap; }
+.addr img { width: 54px; height: 54px; border-radius: 14px; }
+.addr span { text-align: left; }
+.addr b { color: var(--text); display: block; }
+
+/* ---------- controls ---------- */
+.bar { position: fixed; left: 0; right: 0; bottom: 0; padding: 14px clamp(16px, 4vw, 64px) calc(14px + env(safe-area-inset-bottom, 0px)); display: flex; align-items: center; gap: 18px; z-index: 10; }
+.bar .mark { font: 600 .8rem var(--f-mono); color: var(--muted); white-space: nowrap; display: flex; gap: .5em; align-items: center; }
+.bar .mark b { color: var(--text); }
+.prog { flex: 1; display: flex; gap: 5px; min-width: 0; }
+.prog button { flex: 1; height: 22px; border: 0; background: transparent; padding: 0; cursor: pointer; position: relative; }
+.prog button::before { content: ""; position: absolute; left: 0; right: 0; top: 10px; height: 3px; border-radius: 3px; background: rgba(255,255,255,.12); transition: background .4s; }
+.prog button.done::before { background: rgba(216,171,95,.55); }
+.prog button.on::before { background: var(--brass); }
+.prog button:hover::before { background: rgba(216,171,95,.8); }
+.count { font: 600 .82rem var(--f-mono); font-variant-numeric: tabular-nums; color: var(--muted); min-width: 4.4em; text-align: right; }
+.count b { color: var(--text); }
+.nav { display: flex; gap: 6px; }
+.nav button { width: 40px; height: 40px; border-radius: 12px; border: 1px solid var(--line); background: rgba(255,255,255,.04); color: var(--text); cursor: pointer; display: grid; place-items: center; transition: background .3s; }
+.nav button:hover { background: rgba(255,255,255,.1); }
+.nav svg { width: 18px; height: 18px; }
+.hint { position: fixed; top: 18px; right: clamp(16px, 4vw, 64px); font: 500 .7rem var(--f-mono); color: var(--muted); opacity: .7; z-index: 10; }
+.hint kbd { border: 1px solid var(--line); border-radius: 5px; padding: 1px 6px; font: inherit; }
+
+/* ---------- stacked mode (phones, short screens) ---------- */
+.stacked body { overflow: auto; }
+.stacked .deck { position: static; }
+.stacked .slide { position: relative; inset: auto; visibility: visible; opacity: 1; transform: none; grid-template-columns: minmax(0, 1fr) !important; padding: 56px 16px; border-bottom: 1px solid var(--line); }
+.stacked .slide.flip .copy { order: 0; }
+.stacked .visual { max-height: none; height: auto; }
+.stacked .bar, .stacked .hint { display: none; }
+.stacked .flow { grid-template-columns: minmax(0, 1fr); }
+.stacked .flow::before, .stacked .flow .runner { display: none; }
+.stacked .bento { grid-template-columns: repeat(2, minmax(0, 1fr)); max-height: none; grid-auto-rows: auto; }
+.stacked .bento .tile { grid-column: span 2; grid-row: auto; min-height: 150px; }
+.stacked .arch { grid-template-columns: minmax(0, 1fr); }
+.stacked .link .wire { width: 2px; height: 40px; background: repeating-linear-gradient(180deg, var(--brass) 0 8px, transparent 8px 14px); }
+.stacked .pay { grid-template-columns: minmax(0, 1fr); justify-items: center; }
+.stacked .hero-visual .phone { position: relative; right: auto; bottom: auto; margin-top: -30%; justify-self: end; }
+.stacked .float { position: relative; inset: auto; margin-top: 12px; }
+.stacked .pin span { display: none; }
+.stacked .fan .phone { width: 30%; }
+.stacked .fan.four { flex-wrap: wrap; }
+.stacked .fan.four .phone { width: 44%; translate: none; }
+.stacked .stack .over { position: relative; right: auto; bottom: auto; width: 80%; margin-top: -12%; justify-self: end; }
+.stacked .stats { grid-template-columns: minmax(0, 1fr); }
+.stacked .tablet, .stacked .laptop { width: 100%; }
+.stacked .laptop .base { margin: 0 -3%; }
+.stacked .slide { overflow-x: clip; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+  .flow::before { transform: none; }
+}
+</style>
+
+<div class="ambient" aria-hidden="true"></div>
+<div class="grain" aria-hidden="true"></div>
+<div class="hint" aria-hidden="true"><kbd>←</kbd> <kbd>→</kbd> listanje · <kbd>F</kbd> ceo ekran</div>
+
+<main class="deck" id="deck">
+
+  <!-- 1 -->
+  <section class="slide" id="s1" aria-label="Naslovni slajd">
+    <div class="copy">
+      <span class="eyebrow" data-a style="--i:0">Ugostiteljski POS</span>
+      <h1 data-a style="--i:1">Ceo restoran u <em>jednom</em> sistemu.</h1>
+      <p class="lead" data-a style="--i:2">Kasa, kuhinja, QR meni, lager i izveštaji rade zajedno i u realnom vremenu. Od prve domaće kafe do dnevnog izveštaja koji stiže vlasniku na telefon.</p>
+      <div class="brandline" data-a style="--i:3">
+        <img src="img/logo.svg" alt="Logo restorana Pazarište">
+        <div><b>Demo pripremljen za Restoran „Pazarište“</b>Turističko naselje Ras, Novi Pazar</div>
+      </div>
+    </div>
+    <div class="visual">
+      <div class="hero-visual tilt" id="heroTilt">
+        <div class="tablet" data-a="device" style="--i:0"><div class="screen-wrap"><img class="kb" src="img/p-03-tables.webp" alt="Kasa: raspored stolova u sali sa statusima"></div></div>
+        <div class="phone" data-a="device" style="--i:2"><div class="screen-wrap"><img src="img/g-01-menu.webp" alt="QR meni na telefonu gosta"></div></div>
+        <div class="float f1 bob" data-a style="--i:5"><small>SALA · 11:05</small><b>Sto 4 traži račun</b></div>
+        <div class="float f2 bob" data-a style="--i:6; animation-delay: 1.4s"><small>DANAS</small><b>66 računa · 99.279 RSD</b></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 2 -->
+  <section class="slide center" id="s2" aria-label="Put jedne porudžbine">
+    <div class="copy" style="max-width:none">
+      <span class="eyebrow" data-a style="--i:0">Kako sve radi zajedno</span>
+      <h2 data-a style="--i:1">Put jedne porudžbine, <em>bez papira i dovikivanja</em>.</h2>
+      <p class="lead" data-a style="--i:2">Svaki korak vidi onaj ko treba, u trenutku kada treba.</p>
+    </div>
+    <div class="flow">
+      <span class="runner" aria-hidden="true"></span>
+      <div class="step" data-a style="--i:3"><div class="num">1</div><div class="thumb tall"><img src="img/g-01-menu.webp" alt=""></div><h3>Gost naručuje</h3><p>Skenira QR kod na stolu ili poziva konobara.</p></div>
+      <div class="step" data-a style="--i:4"><div class="num">2</div><div class="thumb"><img src="img/p-06-order-cart.webp" alt=""></div><h3>Konobar kuca</h3><p>Sto, jela, dodaci i napomene u tri dodira.</p></div>
+      <div class="step" data-a style="--i:5"><div class="num">3</div><div class="thumb"><img src="img/k-03-board.webp" alt=""></div><h3>Kuhinja sprema</h3><p>Tiket stiže na ekran stanice sa tajmerom.</p></div>
+      <div class="step" data-a style="--i:6"><div class="num">4</div><div class="thumb"><img src="img/p-10-fiscal.webp" alt=""></div><h3>Naplata</h3><p>Gotovina ili kartica, fiskalni račun odmah.</p></div>
+      <div class="step" data-a style="--i:7"><div class="num">5</div><div class="thumb tall"><img src="img/o-02-home.webp" alt=""></div><h3>Vlasnik vidi</h3><p>Promet i upozorenja uživo, sa bilo kog mesta.</p></div>
+    </div>
+  </section>
+
+  <!-- 3 -->
+  <section class="slide flip" id="s3" aria-label="Kasa i stolovi">
+    <div class="copy">
+      <span class="eyebrow" data-a style="--i:0">Kasa · Izbor stola</span>
+      <h2 data-a style="--i:1">Cela sala <em>na jedan pogled</em>.</h2>
+      <p class="lead" data-a style="--i:2">Stolovi su raspoređeni kao u restoranu, po zonama: sala, terasa, šank. Boja odmah kaže koji je sto slobodan, a koji zauzet.</p>
+      <ul class="points" data-a style="--i:3">
+        <li><div><b>Zahtevi gostiju u realnom vremenu.</b> <span>„Sto 4 traži račun“ iskače na kasi čim gost pritisne dugme.</span></div></li>
+        <li><div><b>Prijava šifrom i PIN-om.</b> <span>Svaki konobar radi pod svojim imenom, svaka stavka ima autora.</span></div></li>
+        <li><div><b>Svetla i tamna tema.</b> <span>Za dnevnu salu i za večernju smenu.</span></div></li>
+      </ul>
+    </div>
+    <div class="visual">
+      <div class="tablet" data-a="device" style="--i:1">
+        <div class="screen-wrap"><img class="kb" src="img/p-03-tables.webp" alt="Raspored stolova sa statusima i obaveštenjem gosta"></div>
+        <span class="pin" style="left:13%; top:16%"><span>Statusi stolova</span></span>
+        <span class="pin left" style="left:74%; top:16%"><span>Gost traži račun</span></span>
+        <span class="pin" style="left:15.5%; top:42%"><span>Zauzet sto</span></span>
+        <span class="pin" style="left:61.5%; top:84%"><span>Slobodan sto</span></span>
+      </div>
+    </div>
+  </section>
+
+  <!-- 4 -->
+  <section class="slide" id="s4" aria-label="Narudžba i dodaci">
+    <div class="copy">
+      <span class="eyebrow" data-a style="--i:0">Kasa · Narudžba</span>
+      <h2 data-a style="--i:1">Tačno onako <em>kako je gost tražio</em>.</h2>
+      <p class="lead" data-a style="--i:2">Jela sa slikama, po kategorijama. Uz svako jelo idu veličina, prilog i napomena za kuhinju, a cena se računa sama.</p>
+      <ul class="points" data-a style="--i:3">
+        <li><div><b>Dodaci sa cenom.</b> <span>Srednja +100 din., ovseno mleko +50 din., extra kajmak.</span></div></li>
+        <li><div><b>Brze napomene.</b> <span>„Bez luka“, „Ljuto“, „Za poneti“, „Alergija“ jednim dodirom.</span></div></li>
+        <li><div><b>Statusi stavki.</b> <span>Novo, poslato, spremno. Ništa se ne kuca dva puta.</span></div></li>
+      </ul>
+    </div>
+    <div class="visual">
+      <div class="stack">
+        <div class="tablet" data-a="device" style="--i:0"><div class="screen-wrap"><img class="kb" src="img/p-06-order-cart.webp" alt="Narudžba sa računom: kapučino, domaća kafa, mantije, ćevapi"></div></div>
+        <div class="over" data-a="device" style="--i:3"><img src="img/p-05-modifiers.webp" alt="Dijalog za izbor veličine, mleka i napomena"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 5 -->
+  <section class="slide flip" id="s5" aria-label="Kuhinjski ekran">
+    <div class="copy">
+      <span class="eyebrow" data-a style="--i:0">Kuhinja · KDS</span>
+      <h2 data-a style="--i:1">Kuhinja zna šta je sledeće. <em>I šta kasni.</em></h2>
+      <p class="lead" data-a style="--i:2">Porudžbine stižu na ekran stanice čim konobar pritisne „Pošalji u kuhinju“. Kuvar dodirne „Start“, pa „Gotovo“, a konobar odmah zna da jelo čeka.</p>
+      <ul class="points" data-a style="--i:3">
+        <li><div><b>Odvojene stanice.</b> <span>Kuhinja, piće, poslastičarnica. Svako vidi samo svoje.</span></div></li>
+        <li><div><b>Tajmer po stavci.</b> <span>Posle zadatog praga tiket postaje crven: „KASNI“.</span></div></li>
+        <li><div><b>Porudžbine sa QR menija</b> <span>stižu na isti ekran, bez konobara u sredini.</span></div></li>
+      </ul>
+    </div>
+    <div class="visual">
+      <div class="laptop" data-a="device" style="--i:1">
+        <div class="screen"><div class="screen-wrap"><img class="kb" src="img/k-03-board.webp" alt="Kuhinjski ekran sa tiketima i tajmerima"></div></div>
+        <div class="base"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 6 -->
+  <section class="slide" id="s6" aria-label="Naplata i fiskalizacija">
+    <div class="copy">
+      <span class="eyebrow" data-a style="--i:0">Naplata · Fiskalizacija</span>
+      <h2 data-a style="--i:1">Naplata za <em>nekoliko sekundi</em>.</h2>
+      <p class="lead" data-a style="--i:2">Kasa sama računa kusur, deli račun na više delova i izdaje fiskalni račun preko PFR-a čim je naplata gotova.</p>
+      <ul class="points" data-a style="--i:3">
+        <li><div><b>Gotovina, kartica ili oboje.</b> <span>Delimične uplate i podela na 2, 3 ili više gostiju.</span></div></li>
+        <li><div><b>Fiskalni račun odmah.</b> <span>Podržani su LPFR i VPFR. Ako PFR ne odgovori, kasa nudi ponovni pokušaj.</span></div></li>
+        <li><div><b>Storno sa tragom.</b> <span>Svako storniranje beleži ko i zašto.</span></div></li>
+      </ul>
+    </div>
+    <div class="visual">
+      <div class="pay">
+        <div class="tablet" data-a="device" style="--i:0"><div class="screen-wrap"><img class="kb" src="img/p-09-cash-change.webp" alt="Naplata gotovinom sa obračunom kusura"></div></div>
+        <div class="receipt" aria-label="Primer fiskalnog računa">
+          <span class="demo">DEMO</span>
+          <div class="c h">Restoran „Pazarište“</div>
+          <div class="c">Pazarište bb, Novi Pazar</div>
+          <div class="rule"></div>
+          <div class="c">PROMET PRODAJA</div>
+          <div class="rule"></div>
+          <div class="row"><span>2× Kapučino</span><span>800,00</span></div>
+          <div class="row"><span>2× Domaća kafa</span><span>360,00</span></div>
+          <div class="row"><span>1× Mantije</span><span>980,00</span></div>
+          <div class="row"><span>2× Ćevapi (10)</span><span>1.380,00</span></div>
+          <div class="row"><span>1× Sudžuk</span><span>1.150,00</span></div>
+          <div class="row"><span>2× Tufahija</span><span>640,00</span></div>
+          <div class="rule"></div>
+          <div class="row tot"><span>UKUPNO</span><span>5.310,00</span></div>
+          <div class="row"><span>Gotovina</span><span>6.000,00</span></div>
+          <div class="row"><span>Kusur</span><span>690,00</span></div>
+          <div class="rule"></div>
+          <div class="c">KRAJ FISKALNOG RAČUNA</div>
+          <div class="qr" aria-hidden="true"></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 7 -->
+  <section class="slide flip" id="s7" aria-label="QR meni za goste">
+    <div class="copy">
+      <span class="eyebrow" data-a style="--i:0">Gosti · QR meni</span>
+      <h2 data-a style="--i:1">Gost naruči <em>sa svog telefona</em>.</h2>
+      <p class="lead" data-a style="--i:2">Na svakom stolu je QR kod. Gost ga skenira kamerom, bez instaliranja aplikacije, i vidi meni sa slikama i cenama.</p>
+      <ul class="points" data-a style="--i:3">
+        <li><div><b>Porudžbina ide pravo u kuhinju.</b> <span>Konobar je vidi na kasi, kuvar na svom ekranu.</span></div></li>
+        <li><div><b>„Pozovi konobara“ i „Zatraži račun“.</b> <span>Bez mahanja preko cele sale.</span></div></li>
+        <li><div><b>Vaš logo i boje.</b> <span>Meni izgleda kao deo vašeg restorana.</span></div></li>
+      </ul>
+    </div>
+    <div class="visual">
+      <div class="fan">
+        <div class="phone" data-a="device" style="--i:0"><div class="screen-wrap"><img src="img/g-03-grill.webp" alt="Kategorija roštilj na QR meniju"></div></div>
+        <div class="phone" data-a="device" style="--i:1"><div class="screen-wrap"><img src="img/g-04-cart.webp" alt="Korpa sa porudžbinom gosta"></div></div>
+        <div class="phone" data-a="device" style="--i:2"><div class="screen-wrap"><img src="img/g-05-sent.webp" alt="Potvrda: poslato u kuhinju"></div></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 8 -->
+  <section class="slide" id="s8" aria-label="Meni i katalog">
+    <div class="copy">
+      <span class="eyebrow" data-a style="--i:0">Administracija · Katalog</span>
+      <h2 data-a style="--i:1">Promenite meni <em>za minut</em>.</h2>
+      <p class="lead" data-a style="--i:2">Novo jelo, nova cena ili nova slika vidi se istog trenutka na svim kasama i na QR meniju.</p>
+      <ul class="points" data-a style="--i:3">
+        <li><div><b>Kategorije, slike, alergeni.</b> <span>PNG, JPEG ili WebP fotografija do 8 MB.</span></div></li>
+        <li><div><b>Dodaci i obavezni izbori.</b> <span>Veličine, prilozi, vrsta mleka, sa cenom ili bez.</span></div></li>
+        <li><div><b>Raspored stolova.</b> <span>Zone i stolovi kao u stvarnoj sali.</span></div></li>
+      </ul>
+    </div>
+    <div class="visual">
+      <div class="laptop" data-a="device" style="--i:1">
+        <div class="screen"><div class="screen-wrap"><img class="kb" src="img/a-catalog.webp" alt="Katalog proizvoda sa slikama u administraciji"></div></div>
+        <div class="base"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 9 -->
+  <section class="slide flip" id="s9" aria-label="Izveštaji">
+    <div class="copy">
+      <span class="eyebrow" data-a style="--i:0">Administracija · Izveštaji</span>
+      <h2 data-a style="--i:1">Brojevi koje <em>zaista gledate</em>.</h2>
+      <p class="lead" data-a style="--i:2">Dnevna prodaja, prodaja po artiklu, po zaposlenom i po načinu plaćanja, uz gotovinsku rekonsilijaciju i maržu. Svaki izveštaj se izvozi u CSV.</p>
+      <div class="stats" data-a style="--i:3">
+        <div class="stat"><div class="v"><span data-count="1017013">1.017.013</span><small>RSD</small></div><div class="k">promet za 7 dana</div></div>
+        <div class="stat"><div class="v"><span data-count="625">625</span></div><div class="k">izdatih računa</div></div>
+        <div class="stat"><div class="v"><span data-count="1627">1.627</span><small>RSD</small></div><div class="k">prosečan račun</div></div>
+      </div>
+      <div class="note" data-a style="--i:4">Demo podaci restorana „Pazarište“, 30. 9. – 6. 10. 2026.</div>
+    </div>
+    <div class="visual">
+      <div class="laptop" data-a="device" style="--i:1">
+        <div class="screen"><div class="screen-wrap"><img class="kb" src="img/a-reports.webp" alt="Izveštaj dnevne prodaje"></div></div>
+        <div class="base"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 10 -->
+  <section class="slide" id="s10" aria-label="Lager, magacin i nabavka">
+    <div class="copy">
+      <span class="eyebrow" data-a style="--i:0">Lager · Magacin · Nabavka</span>
+      <h2 data-a style="--i:1">Znate šta imate <em>pre nego što ponestane</em>.</h2>
+      <p class="lead" data-a style="--i:2">Zalihe sirovina se prate po magacinu i jedinici mere. Kad nešto padne ispod minimuma, sistem upozori, a narudžbenica za dobavljača je spremna u nekoliko klikova.</p>
+      <ul class="points" data-a style="--i:3">
+        <li><div><b>Minimalne zalihe.</b> <span>Status „Nizak nivo“ pre nego što kuhinja ostane bez kajmaka.</span></div></li>
+        <li><div><b>Prijemnice, popis, povraćaj.</b> <span>Ceo tok robe na jednom mestu.</span></div></li>
+      </ul>
+    </div>
+    <div class="visual">
+      <div class="bento" style="grid-template-rows: repeat(2, minmax(0, 1fr));">
+        <div class="tile has-img t-a" data-a style="--i:1"><img src="img/a-inventory.webp" alt=""><h3>Lager</h3><p>8 artikala · 3 ispod minimuma</p></div>
+        <div class="tile has-img t-b" data-a style="--i:2"><img src="img/a-procurement.webp" alt=""><h3>Nabavka</h3><p>Narudžbenice, prijemnice, popis</p></div>
+        <div class="tile has-img t-b" data-a style="--i:3"><img src="img/a-items.webp" alt=""><h3>Zalihe artikala</h3><p>Nabavna cena i minimalna zaliha</p></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 11 -->
+  <section class="slide flip" id="s11" aria-label="Aplikacija za vlasnika">
+    <div class="copy">
+      <span class="eyebrow" data-a style="--i:0">Vlasnik · Mobilna aplikacija</span>
+      <h2 data-a style="--i:1">Restoran <em>u džepu</em>.</h2>
+      <p class="lead" data-a style="--i:2">Prihod, broj porudžbina, gotovina i kartice, zauzeti stolovi. Sve uživo, i kad niste u restoranu.</p>
+      <ul class="points" data-a style="--i:3">
+        <li><div><b>Upozorenja.</b> <span>Kada tiket u kuhinji kasni, kada zaliha padne, kada nešto zahteva vašu odluku.</span></div></li>
+        <li><div><b>Više restorana.</b> <span>Svaka lokacija sa svojim prometom, jedna pored druge.</span></div></li>
+      </ul>
+    </div>
+    <div class="visual">
+      <div class="fan four">
+        <div class="phone" data-a="device" style="--i:0"><div class="screen-wrap"><img src="img/o-02-home.webp" alt="Pregled poslovanja"></div></div>
+        <div class="phone" data-a="device" style="--i:1"><div class="screen-wrap"><img src="img/o-03-reports.webp" alt="Izveštaji na telefonu"></div></div>
+        <div class="phone" data-a="device" style="--i:2"><div class="screen-wrap"><img src="img/o-04-alerts.webp" alt="Upozorenja o kašnjenju u kuhinji"></div></div>
+        <div class="phone" data-a="device" style="--i:3"><div class="screen-wrap"><img src="img/o-05-restaurants.webp" alt="Lista restorana"></div></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 12 -->
+  <section class="slide" id="s12" aria-label="Rad bez interneta">
+    <div class="copy">
+      <span class="eyebrow" data-a style="--i:0">Pouzdanost</span>
+      <h2 data-a style="--i:1">Internet padne. <em>Restoran radi.</em></h2>
+      <p class="lead" data-a style="--i:2">U restoranu radi mali lokalni server. Kase, kuhinjski ekrani, štampa i fiskalizacija idu preko njega, pa sala radi i kada veza sa internetom nestane. Kada se veza vrati, sve se samo sinhronizuje sa oblakom.</p>
+    </div>
+    <div class="visual">
+      <div class="arch">
+        <div class="zone" data-a style="--i:2"><small>U restoranu</small><h3>Lokalni gateway</h3><ul><li>Porudžbine sa kasa</li><li>Kuhinjski ekrani</li><li>Štampa bonova</li><li>Fiskalizacija</li></ul></div>
+        <div class="link" data-a style="--i:3"><div class="wire"></div><span>sinhronizacija</span><span class="cut">bez veze: čeka u redu</span></div>
+        <div class="zone" data-a style="--i:4"><small>U oblaku</small><h3>Centralni sistem</h3><ul><li>Administracija i meni</li><li>Izveštaji i analitika</li><li>Aplikacija za vlasnika</li><li>Više lokacija</li></ul></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 13 -->
+  <section class="slide center" id="s13" aria-label="Sve funkcije">
+    <div class="copy" style="max-width:none">
+      <span class="eyebrow" data-a style="--i:0">Sve na jednom mestu</span>
+      <h2 data-a style="--i:1; margin-bottom:.6em">Jedan sistem umesto <em>pet programa</em>.</h2>
+    </div>
+    <div class="bento" style="grid-template-rows: repeat(4, minmax(0, 1fr)); max-height: 62vh;">
+      <div class="tile has-img t-a" data-a style="--i:2"><img src="img/p-12-tables-dark.webp" alt=""><h3>Kasa i stolovi</h3><p>Zone, statusi, zahtevi gostiju, svetla i tamna tema</p></div>
+      <div class="tile has-img t-b" data-a style="--i:3"><img src="img/k-04-bar.webp" alt=""><h3>Kuhinja i šank</h3><p>Stanice, tajmeri, upozorenje o kašnjenju</p></div>
+      <div class="tile t-b" data-a style="--i:4"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><path d="M14 14h3v3h-3zM20 20h1M17 20h1M20 17h1"/></svg></div><h3>QR naručivanje</h3><p>Meni, korpa, poziv konobara</p></div>
+      <div class="tile t-s" data-a style="--i:5"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2h12v20l-3-2-3 2-3-2-3 2z"/><path d="M9 7h6M9 11h6M9 15h4"/></svg></div><h3>Fiskalizacija</h3><p>LPFR i VPFR, odmah po naplati</p></div>
+      <div class="tile t-s" data-a style="--i:6"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="17" r="3"/><circle cx="18" cy="17" r="3"/><path d="M9 17h6M6 14l3-7h5l4 10"/></svg></div><h3>Wolt i Glovo</h3><p>Dostave u istoj kasi</p></div>
+      <div class="tile t-s" data-a style="--i:7"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8l-9-5-9 5 9 5 9-5z"/><path d="M3 8v8l9 5 9-5V8"/></svg></div><h3>Lager i nabavka</h3><p>Zalihe, minimum, narudžbenice</p></div>
+      <div class="tile t-s" data-a style="--i:8"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="4"/><path d="M2 21c0-4 3-6 7-6s7 2 7 6M17 11l2 2 4-4"/></svg></div><h3>Zaposleni i dozvole</h3><p>Uloge, PIN, ko šta sme</p></div>
+      <div class="tile t-s" data-a style="--i:9"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21V9l9-6 9 6v12"/><path d="M9 21v-6h6v6"/></svg></div><h3>Više lokacija</h3><p>Poređenje prometa po objektima</p></div>
+          <div class="tile t-s" data-a style="--i:10"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/></svg></div><h3>Aplikacija za vlasnika</h3><p>Promet i upozorenja na telefonu</p></div>
+    </div>
+  </section>
+
+  <!-- 14 -->
+  <section class="slide center closing" id="s14" aria-label="Završni slajd">
+    <span class="eyebrow" data-a style="--i:0">Sledeći korak</span>
+    <h1 data-a style="--i:1">Probajte ga <em>u svojoj sali</em>.</h1>
+    <p class="lead" data-a style="--i:2">Demo sa vašim menijem, stolovima i logom podešavamo za jedan dan. Vaš tim proba sve uživo, na pravim tabletima.</p>
+    <div class="cta" data-a style="--i:3">
+      <a class="btn primary" href="https://ald1n.com/" target="_blank" rel="noopener">Zakažite demo</a>
+      <a class="btn" href="uputstvo.html" target="_blank" rel="noopener">Uputstvo za korišćenje</a>
+    </div>
+    <div class="addr" data-a style="--i:4">
+      <img src="img/logo.svg" alt="">
+      <span><b>Restoran „Pazarište“</b>Turističko naselje Ras, Pazarište bb, 36300 Novi Pazar · +381 64 85 75 273</span>
+    </div>
+  </section>
+</main>
+
+<nav class="bar" aria-label="Kontrole prezentacije">
+  <div class="mark"><b>Ugostiteljski POS</b></div>
+  <div class="prog" id="prog"></div>
+  <div class="count" id="count" aria-live="polite"><b>01</b> / 14</div>
+  <div class="nav">
+    <button type="button" id="prev" aria-label="Prethodni slajd"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg></button>
+    <button type="button" id="next" aria-label="Sledeći slajd"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18l6-6-6-6"/></svg></button>
+    <button type="button" id="fs" aria-label="Ceo ekran"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+  </div>
+</nav>
+
+<script>
+(() => {
+  const root = document.documentElement;
+  const slides = [...document.querySelectorAll('.slide')];
+  const prog = document.getElementById('prog');
+  const count = document.getElementById('count');
+  const total = slides.length;
+  let cur = 0;
+  const pad = (n) => String(n).padStart(2, '0');
+  const fmt = new Intl.NumberFormat('sr-RS');
+
+  const stackedQ = matchMedia('(max-width: 860px), (max-height: 520px)');
+  const applyMode = () => root.classList.toggle('stacked', stackedQ.matches);
+  applyMode();
+  stackedQ.addEventListener?.('change', applyMode);
+
+  slides.forEach((s, i) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.setAttribute('aria-label', 'Slajd ' + (i + 1) + ': ' + (s.getAttribute('aria-label') || ''));
+    b.addEventListener('click', () => go(i));
+    prog.appendChild(b);
+  });
+
+  function countUp(slide) {
+    slide.querySelectorAll('[data-count]').forEach((el) => {
+      const target = +el.dataset.count;
+      if (matchMedia('(prefers-reduced-motion: reduce)').matches) { el.textContent = fmt.format(target); return; }
+      const t0 = performance.now(), dur = 1600;
+      const tick = (t) => {
+        const k = Math.min(1, (t - t0) / dur);
+        const e = 1 - Math.pow(1 - k, 3);
+        el.textContent = fmt.format(Math.round(target * e));
+        if (k < 1) requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+    });
+  }
+
+  function go(i, fromHash) {
+    i = Math.max(0, Math.min(total - 1, i));
+    slides[cur].classList.remove('is-active');
+    cur = i;
+    // restart entrance animations on revisit
+    const s = slides[cur];
+    s.classList.remove('is-active'); void s.offsetWidth; s.classList.add('is-active');
+    [...prog.children].forEach((b, k) => { b.classList.toggle('on', k === cur); b.classList.toggle('done', k < cur); });
+    count.innerHTML = '<b>' + pad(cur + 1) + '</b> / ' + total;
+    countUp(s);
+    if (!fromHash) { try { history.replaceState(null, '', '#s' + (cur + 1)); } catch (e) {} }
+  }
+
+  const fromHash = () => { const m = /^#s(\d+)$/.exec(location.hash); return m ? +m[1] - 1 : 0; };
+  go(fromHash(), true);
+  addEventListener('hashchange', () => go(fromHash(), true));
+
+  document.getElementById('prev').addEventListener('click', () => go(cur - 1));
+  document.getElementById('next').addEventListener('click', () => go(cur + 1));
+  document.getElementById('fs').addEventListener('click', toggleFs);
+  function toggleFs() {
+    try {
+      if (document.fullscreenElement) document.exitFullscreen?.();
+      else document.documentElement.requestFullscreen?.().catch(() => {});
+    } catch (e) {}
+  }
+
+  addEventListener('keydown', (e) => {
+    if (root.classList.contains('stacked')) return;
+    if (['ArrowRight', 'PageDown', ' ', 'Enter'].includes(e.key)) { e.preventDefault(); go(cur + 1); }
+    else if (['ArrowLeft', 'PageUp', 'Backspace'].includes(e.key)) { e.preventDefault(); go(cur - 1); }
+    else if (e.key === 'Home') go(0);
+    else if (e.key === 'End') go(total - 1);
+    else if (e.key === 'f' || e.key === 'F') toggleFs();
+  });
+
+  let tx = null;
+  addEventListener('touchstart', (e) => { tx = e.touches[0].clientX; }, { passive: true });
+  addEventListener('touchend', (e) => {
+    if (tx === null || root.classList.contains('stacked')) return;
+    const dx = e.changedTouches[0].clientX - tx;
+    if (Math.abs(dx) > 50) go(cur + (dx < 0 ? 1 : -1));
+    tx = null;
+  });
+
+  let wheelLock = 0;
+  addEventListener('wheel', (e) => {
+    if (root.classList.contains('stacked')) return;
+    const now = Date.now();
+    if (now - wheelLock < 900 || Math.abs(e.deltaY) < 30) return;
+    wheelLock = now;
+    go(cur + (e.deltaY > 0 ? 1 : -1));
+  }, { passive: true });
+
+  // gentle 3D tilt on the opening visual
+  const tilt = document.getElementById('heroTilt');
+  if (tilt && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    addEventListener('pointermove', (e) => {
+      if (cur !== 0 || root.classList.contains('stacked')) return;
+      const x = e.clientX / innerWidth - .5, y = e.clientY / innerHeight - .5;
+      tilt.style.transform = 'rotateY(' + (x * 7) + 'deg) rotateX(' + (-y * 5) + 'deg)';
+    });
+  }
+})();
+</script>

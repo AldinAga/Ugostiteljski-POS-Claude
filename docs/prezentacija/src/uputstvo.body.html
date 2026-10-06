@@ -1,0 +1,674 @@
+<title>Ugostiteljski POS uputstvo</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,800&family=Onest:wght@400;500;600&family=JetBrains+Mono:wght@500;600&display=swap">
+<style>
+/* Layout: help-center reading page; sticky role-grouped sidebar, one readable column, screenshots break wider with numbered pins tied to the steps */
+:root {
+  --bg: #f3f6f4;
+  --surface: #ffffff;
+  --surface-2: #e9efeb;
+  --text: #13201b;
+  --muted: #56685f;
+  --line: #d5dfd9;
+  --accent: #8d5f17;        /* brass, darkened for contrast on light */
+  --accent-bg: #f3e6cd;
+  --green: #1d5a45;
+  --pin: #c4892c;
+  --tip: #e3f1e9; --tip-line: #2f7a57;
+  --warn: #fbe9e3; --warn-line: #c4492d;
+  --shadow: 0 18px 40px -24px rgba(19, 32, 27, .45);
+  --f-display: "Bricolage Grotesque", "Avenir Next", "Segoe UI", system-ui, sans-serif;
+  --f-body: "Onest", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --f-mono: "JetBrains Mono", ui-monospace, Consolas, monospace;
+  --ease: cubic-bezier(.2, .8, .2, 1);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0d1916; --surface: #13241f; --surface-2: #1b322b; --text: #edf2ee; --muted: #9fb3a9; --line: #26413a;
+    --accent: #d8ab5f; --accent-bg: rgba(216,171,95,.14); --green: #7fd3a6; --pin: #d8ab5f;
+    --tip: rgba(127,211,166,.10); --tip-line: #7fd3a6; --warn: rgba(239,107,78,.12); --warn-line: #ef6b4e;
+    --shadow: 0 18px 40px -20px rgba(0,0,0,.8); color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0d1916; --surface: #13241f; --surface-2: #1b322b; --text: #edf2ee; --muted: #9fb3a9; --line: #26413a;
+  --accent: #d8ab5f; --accent-bg: rgba(216,171,95,.14); --green: #7fd3a6; --pin: #d8ab5f;
+  --tip: rgba(127,211,166,.10); --tip-line: #7fd3a6; --warn: rgba(239,107,78,.12); --warn-line: #ef6b4e;
+  --shadow: 0 18px 40px -20px rgba(0,0,0,.8); color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; scroll-padding-top: 84px; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 400 16.5px/1.65 var(--f-body); -webkit-font-smoothing: antialiased; }
+img { max-width: 100%; display: block; }
+a { color: var(--accent); text-underline-offset: 3px; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 6px; }
+
+/* top */
+.progress { position: fixed; top: env(safe-area-inset-top, 0px); left: 0; height: 3px; width: 100%; transform-origin: left; transform: scaleX(0); background: var(--accent); z-index: 30; }
+header.top { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 20; display: flex; align-items: center; gap: 14px; padding: 12px clamp(16px, 3vw, 32px); background: color-mix(in srgb, var(--bg) 82%, transparent); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); border-bottom: 1px solid var(--line); }
+.logo { display: flex; align-items: center; gap: 10px; text-decoration: none; color: var(--text); font: 800 1.05rem var(--f-display); white-space: nowrap; }
+.logo i { width: 30px; height: 30px; border-radius: 9px; background: var(--green); display: grid; place-items: center; color: var(--bg); font-style: normal; }
+.logo i svg { width: 17px; height: 17px; }
+.logo span { color: var(--muted); font: 500 .8rem var(--f-mono); margin-left: 4px; }
+.search { flex: 1 1 0; min-width: 0; max-width: 420px; margin-left: auto; position: relative; }
+@media (max-width: 480px) { .logo { font-size: 0; gap: 0; } }
+.search input { width: 100%; font: inherit; font-size: .95rem; padding: 9px 12px 9px 36px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface); color: var(--text); }
+.search svg { position: absolute; left: 11px; top: 50%; translate: 0 -50%; width: 16px; height: 16px; color: var(--muted); }
+.iconbtn { width: 40px; height: 40px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface); color: var(--text); display: grid; place-items: center; cursor: pointer; flex: none; }
+.iconbtn svg { width: 18px; height: 18px; }
+.menu-btn { display: none; }
+
+/* shell */
+.shell { display: grid; grid-template-columns: 270px minmax(0, 1fr); gap: clamp(20px, 4vw, 56px); max-width: 1320px; margin: 0 auto; padding-inline: clamp(16px, 3vw, 32px); }
+aside.side { position: sticky; top: 76px; align-self: start; max-height: calc(100vh - 92px); overflow: auto; padding-block: 28px 40px; }
+.side h4 { margin: 1.4em 0 .4em; font: 600 .72rem var(--f-mono); letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
+.side h4:first-child { margin-top: 0; }
+.side a { display: block; padding: 6px 12px; margin-left: -12px; border-radius: 9px; color: var(--text); text-decoration: none; font-size: .93rem; transition: background .2s, color .2s; border-left: 2px solid transparent; }
+.side a:hover { background: var(--surface-2); }
+.side a.on { background: var(--accent-bg); color: var(--accent); border-left-color: var(--accent); font-weight: 600; }
+.side a[hidden] { display: none; }
+main { min-width: 0; padding-block: 28px 120px; }
+
+/* hero */
+.hero { position: relative; padding: clamp(28px, 5vw, 56px) clamp(20px, 4vw, 48px); border-radius: 28px; background: var(--green); color: #eef5f0; overflow: hidden; margin-bottom: 40px; }
+:root[data-theme="dark"] .hero { background: #13241f; border: 1px solid var(--line); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .hero { background: #13241f; border: 1px solid var(--line); } }
+.hero::after { content: ""; position: absolute; right: -10%; top: -40%; width: 60%; aspect-ratio: 1; border-radius: 50%; background: radial-gradient(circle, rgba(216,171,95,.35), transparent 62%); animation: glow 14s ease-in-out infinite alternate; pointer-events: none; }
+@keyframes glow { to { transform: translate(-8%, 12%) scale(1.1); } }
+.hero .eyebrow { font: 600 .75rem var(--f-mono); letter-spacing: .14em; text-transform: uppercase; color: #e6c287; }
+.hero h1 { font: 800 clamp(2.2rem, 5vw, 3.8rem)/1.02 var(--f-display); letter-spacing: -.02em; margin: .35em 0 .3em; text-wrap: balance; max-width: 14em; }
+.hero p { max-width: 36em; margin: 0; color: rgba(238,245,240,.82); font-size: 1.05rem; position: relative; z-index: 1; }
+.roles { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; margin-top: 30px; position: relative; z-index: 1; }
+.role { display: grid; gap: 8px; text-decoration: none; color: #eef5f0; background: rgba(255,255,255,.07); border: 1px solid rgba(255,255,255,.12); border-radius: 16px; padding: 10px; transition: transform .4s var(--ease), background .3s; }
+.role:hover { transform: translateY(-4px); background: rgba(255,255,255,.12); }
+.role .th { aspect-ratio: 16/10; border-radius: 10px; overflow: hidden; background: rgba(0,0,0,.25); }
+.role .th img { width: 100%; height: 100%; object-fit: cover; object-position: top center; transition: transform 1.2s var(--ease); }
+.role:hover .th img { transform: scale(1.06); }
+.role b { font: 600 .98rem var(--f-display); }
+.role small { color: rgba(238,245,240,.7); font-size: .8rem; line-height: 1.35; }
+
+/* content */
+section.doc { padding-top: 24px; margin-top: 24px; border-top: 1px solid var(--line); }
+section.doc:first-of-type { border-top: 0; }
+.kicker { font: 600 .74rem var(--f-mono); letter-spacing: .13em; text-transform: uppercase; color: var(--accent); }
+h2 { font: 800 clamp(1.7rem, 3vw, 2.4rem)/1.1 var(--f-display); letter-spacing: -.015em; margin: .3em 0 .5em; text-wrap: balance; }
+h3 { font: 600 1.28rem/1.25 var(--f-display); margin: 2em 0 .5em; text-wrap: balance; scroll-margin-top: 90px; }
+.prose { max-width: 66ch; }
+.prose p { margin: .7em 0; }
+.prose ul { padding-left: 1.2em; }
+.prose li { margin: .3em 0; }
+kbd, .ui { font: 600 .84em var(--f-mono); padding: .12em .45em; border-radius: 6px; border: 1px solid var(--line); background: var(--surface); white-space: nowrap; }
+.ui { color: var(--accent); }
+
+ol.steps { list-style: none; counter-reset: s; padding: 0; margin: 1em 0; display: grid; gap: 12px; max-width: 66ch; }
+ol.steps li { counter-increment: s; display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 12px; align-items: start; }
+ol.steps li::before { content: counter(s); width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; background: var(--pin); color: #1a140a; font: 600 .82rem var(--f-mono); box-shadow: 0 0 0 4px var(--accent-bg); }
+ol.steps li > div { padding-top: 3px; }
+
+.callout { max-width: 66ch; border-radius: 14px; padding: 14px 16px 14px 18px; margin: 1.2em 0; border-left: 4px solid var(--tip-line); background: var(--tip); font-size: .95rem; }
+.callout.warn { border-left-color: var(--warn-line); background: var(--warn); }
+.callout b:first-child { display: block; font-family: var(--f-display); font-size: 1rem; margin-bottom: 2px; }
+
+/* figures */
+figure.shot { margin: 1.4em 0 1.8em; max-width: 980px; }
+.frame { position: relative; border-radius: 16px; overflow: hidden; border: 1px solid var(--line); background: var(--surface); box-shadow: var(--shadow); cursor: zoom-in; }
+.frame img { width: 100%; transition: transform .9s var(--ease); }
+.frame:hover img { transform: scale(1.012); }
+.frame .zoom { position: absolute; right: 10px; top: 10px; z-index: 3; font: 600 .7rem var(--f-mono); background: rgba(13,25,22,.78); color: #fff; padding: 5px 8px; border-radius: 8px; opacity: 0; transition: opacity .3s; }
+.frame:hover .zoom, .frame:focus-visible .zoom { opacity: 1; }
+figcaption { font-size: .86rem; color: var(--muted); margin-top: 10px; max-width: 70ch; }
+.dot { position: absolute; z-index: 2; width: 26px; height: 26px; translate: -13px -13px; border-radius: 50%; background: var(--pin); color: #1a140a; display: grid; place-items: center; font: 600 .76rem var(--f-mono); box-shadow: 0 0 0 3px rgba(255,255,255,.85), 0 6px 14px rgba(0,0,0,.35); }
+.dot::after { content: ""; position: absolute; inset: -3px; border-radius: 50%; border: 2px solid var(--pin); animation: ripple 2.6s ease-out infinite; animation-delay: calc(var(--d, 0) * .25s); }
+@keyframes ripple { from { opacity: .9; transform: scale(1); } to { opacity: 0; transform: scale(2.1); } }
+.phones { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; max-width: 900px; margin: 1.4em 0 1.8em; }
+.phones.three { grid-template-columns: repeat(3, minmax(0, 1fr)); max-width: 700px; }
+.phones figure { margin: 0; }
+.phones .frame { border-radius: 26px; border-width: 6px; border-color: var(--surface-2); }
+.duo { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; max-width: 980px; }
+.duo figure.shot { margin: 1em 0; }
+
+/* apps table */
+.apps { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; margin: 1.2em 0; }
+.app { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 16px; }
+.app b { font: 600 1rem var(--f-display); display: block; }
+.app small { font: 500 .72rem var(--f-mono); color: var(--accent); text-transform: uppercase; letter-spacing: .08em; }
+.app p { margin: .4em 0 0; color: var(--muted); font-size: .9rem; line-height: 1.5; }
+
+/* faq */
+details { max-width: 66ch; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); margin: 10px 0; overflow: hidden; }
+summary { cursor: pointer; padding: 14px 18px; font-weight: 600; list-style: none; display: flex; justify-content: space-between; gap: 12px; }
+summary::-webkit-details-marker { display: none; }
+summary::after { content: "+"; font: 600 1.2rem/1 var(--f-mono); color: var(--accent); transition: transform .3s var(--ease); }
+details[open] summary::after { transform: rotate(45deg); }
+details .a { padding: 0 18px 16px; color: var(--muted); }
+
+.empty { padding: 40px 0; color: var(--muted); }
+footer { margin-top: 60px; padding-top: 24px; border-top: 1px solid var(--line); color: var(--muted); font-size: .88rem; display: flex; gap: 12px; flex-wrap: wrap; justify-content: space-between; }
+
+/* reveal: elements are visible by default; JS adds .rv only to content below the fold */
+.rv { opacity: 0; transform: translateY(18px); transition: opacity .8s var(--ease), transform .8s var(--ease); }
+.rv.in { opacity: 1; transform: none; }
+
+/* lightbox */
+.lb { position: fixed; inset: 0; z-index: 50; background: rgba(8,14,12,.88); backdrop-filter: blur(6px); display: grid; place-items: center; padding: 24px 16px; opacity: 0; transition: opacity .3s; }
+.lb.open { opacity: 1; }
+.lb img { max-height: 88vh; width: auto; max-width: 100%; border-radius: 14px; box-shadow: 0 40px 80px rgba(0,0,0,.6); transform: scale(.96); transition: transform .4s var(--ease); }
+.lb.open img { transform: none; }
+.lb p { color: #dfe9e3; font-size: .9rem; margin: 12px 0 0; text-align: center; max-width: 70ch; }
+.lb button { position: absolute; top: calc(14px + env(safe-area-inset-top, 0px)); right: 16px; }
+
+@media (max-width: 1000px) {
+  .roles { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 860px) {
+  .shell { grid-template-columns: minmax(0, 1fr); }
+  .menu-btn { display: grid; }
+  aside.side { position: fixed; top: 0; left: 0; bottom: 0; width: min(86vw, 320px); max-height: none; z-index: 40; background: var(--surface); padding: calc(20px + env(safe-area-inset-top, 0px)) 20px 40px 32px; transform: translateX(-102%); transition: transform .35s var(--ease); box-shadow: var(--shadow); }
+  aside.side.open { transform: none; }
+  .logo span { display: none; }
+  .roles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .phones { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .phones.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .duo { grid-template-columns: minmax(0, 1fr); }
+  .dot { width: 20px; height: 20px; translate: -10px -10px; font-size: .62rem; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+  html { scroll-behavior: auto; }
+  .rv { opacity: 1; transform: none; }
+}
+</style>
+
+<div class="progress" id="progress" aria-hidden="true"></div>
+<header class="top">
+  <button class="iconbtn menu-btn" id="menuBtn" type="button" aria-label="Sadržaj" aria-controls="side" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+  <a class="logo" href="#pocetak"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 3v8a2 2 0 0 0 4 0V3M9 11v10M17 3c-2 2-2 6 0 8v10"/></svg></i>Ugostiteljski POS <span>uputstvo</span></a>
+  <label class="search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg><input id="q" type="search" placeholder="Pretraži uputstvo, npr. „naplata“" aria-label="Pretraži uputstvo"></label>
+  <button class="iconbtn" id="themeBtn" type="button" aria-label="Promeni temu"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg></button>
+</header>
+
+<div class="shell">
+  <aside class="side" id="side" aria-label="Sadržaj uputstva">
+    <h4>Prvi koraci</h4>
+    <a href="#sistem">Delovi sistema</a>
+    <a href="#povezivanje">Povezivanje kase</a>
+    <a href="#prijava">Prijava zaposlenog</a>
+    <h4>Kasa</h4>
+    <a href="#stolovi">Izbor stola</a>
+    <a href="#narudzba">Nova narudžba</a>
+    <a href="#dodaci">Dodaci i napomene</a>
+    <a href="#kuhinja-slanje">Slanje u kuhinju</a>
+    <a href="#naplata">Naplata</a>
+    <a href="#fiskal">Fiskalni račun i storno</a>
+    <a href="#qr-kodovi">QR kodovi stolova</a>
+    <a href="#tema">Tamna tema</a>
+    <h4>Kuhinja</h4>
+    <a href="#kds-prijava">Prijava i stanica</a>
+    <a href="#kds-tabla">Rad sa tiketima</a>
+    <h4>Gosti</h4>
+    <a href="#qr-meni">Naručivanje preko QR koda</a>
+    <h4>Administracija</h4>
+    <a href="#nadzorna">Nadzorna ploča</a>
+    <a href="#katalog">Katalog i slike jela</a>
+    <a href="#raspored">Raspored stolova</a>
+    <a href="#zaposleni">Zaposleni i uloge</a>
+    <a href="#lager">Lager, magacin, nabavka</a>
+    <a href="#izvestaji">Izveštaji</a>
+    <a href="#postavke">Postavke i brending</a>
+    <h4>Vlasnik</h4>
+    <a href="#mobilna">Mobilna aplikacija</a>
+    <h4>Pomoć</h4>
+    <a href="#pitanja">Česta pitanja</a>
+  </aside>
+
+  <main id="pocetak">
+    <div class="hero">
+      <div class="eyebrow">Uputstvo za korišćenje · Demo: Restoran „Pazarište“</div>
+      <h1>Sve što vaš tim treba da zna, korak po korak.</h1>
+      <p>Izaberite svoju ulogu i krenite od nje. Svaki ekran na ovoj strani je pravi ekran iz sistema, sa obeleženim mestima o kojima tekst govori. Kliknite na sliku da je uvećate.</p>
+      <div class="roles">
+        <a class="role" href="#stolovi"><div class="th"><img src="img/p-03-tables.webp" alt=""></div><b>Konobar i kasir</b><small>Stolovi, narudžbe, naplata</small></a>
+        <a class="role" href="#kds-prijava"><div class="th"><img src="img/k-03-board.webp" alt=""></div><b>Kuhinja i šank</b><small>Tiketi, tajmeri, „Gotovo“</small></a>
+        <a class="role" href="#qr-meni"><div class="th"><img src="img/g-01-menu.webp" alt="" style="object-position:center 20%"></div><b>Gost</b><small>QR meni i poziv konobara</small></a>
+        <a class="role" href="#nadzorna"><div class="th"><img src="img/a-catalog.webp" alt=""></div><b>Administrator</b><small>Meni, zaposleni, lager</small></a>
+        <a class="role" href="#mobilna"><div class="th"><img src="img/o-02-home.webp" alt="" style="object-position:center 30%"></div><b>Vlasnik</b><small>Promet i upozorenja</small></a>
+      </div>
+    </div>
+
+    <!-- ================= PRVI KORACI ================= -->
+    <section class="doc" id="sistem" data-section>
+      <div class="kicker">Prvi koraci</div>
+      <h2>Delovi sistema</h2>
+      <div class="prose"><p>Ugostiteljski POS čini pet aplikacija koje dele iste podatke. Kada konobar doda jelo, kuhinja ga vidi za sekundu, a vlasnik ga vidi u prometu.</p></div>
+      <div class="apps">
+        <div class="app"><small>Tablet na šanku</small><b>Kasa</b><p>Stolovi, narudžbe, naplata i fiskalni račun.</p></div>
+        <div class="app"><small>Ekran u kuhinji</small><b>Kuhinjski ekran (KDS)</b><p>Tiketi po stanicama, sa tajmerom za svaku stavku.</p></div>
+        <div class="app"><small>Telefon gosta</small><b>QR meni</b><p>Meni sa slikama, korpa, poziv konobara.</p></div>
+        <div class="app"><small>Računar u kancelariji</small><b>Administracija</b><p>Meni, cene, zaposleni, lager, izveštaji.</p></div>
+        <div class="app"><small>Telefon vlasnika</small><b>Aplikacija za vlasnika</b><p>Promet uživo i upozorenja.</p></div>
+      </div>
+      <div class="callout"><b>Radi i bez interneta</b>Kase i kuhinjski ekrani rade preko lokalnog servera u restoranu. Ako internet nestane, sala nastavlja da radi, a podaci se pošalju u oblak čim se veza vrati.</div>
+    </section>
+
+    <section class="doc" id="povezivanje" data-section>
+      <div class="kicker">Prvi koraci</div>
+      <h2>Povezivanje kase</h2>
+      <div class="prose"><p>Svaki tablet se jednom poveže sa lokalnim serverom restorana. Posle toga se otvara direktno na ekranu za prijavu.</p></div>
+      <ol class="steps">
+        <li><div>Administrator na lokalnom serveru napravi <b>šestocifreni kod za povezivanje</b>.</div></li>
+        <li><div>Na novom tabletu otvorite kasu i ukucajte kod na tastaturi na ekranu.</div></li>
+        <li><div>Dodirnite <span class="ui">Poveži terminal</span>. Kasa prelazi na ekran za prijavu.</div></li>
+      </ol>
+      <figure class="shot">
+        <div class="frame" tabindex="0" role="button" aria-label="Uvećaj sliku"><img src="img/p-01-pairing.webp" alt="Ekran za povezivanje terminala sa poljem za kod i tastaturom" loading="lazy"><span class="zoom">Uvećaj</span>
+          <span class="dot" style="left:61.7%;top:35%">1</span><span class="dot" style="left:36.5%;top:64%;--d:1">2</span></div>
+        <figcaption>Ekran „Povezivanje terminala“. Kod se unosi samo jednom.</figcaption>
+      </figure>
+      <div class="callout warn"><b>Kod važi kratko i samo jednom</b>Ako kod istekne ili je već upotrebljen, kasa to javi. Napravite novi kod i pokušajte ponovo.</div>
+    </section>
+
+    <section class="doc" id="prijava" data-section>
+      <div class="kicker">Prvi koraci</div>
+      <h2>Prijava zaposlenog</h2>
+      <ol class="steps">
+        <li><div>Dodirnite polje <span class="ui">Šifra zaposlenog</span> i unesite svoju šifru, na primer <kbd>EMP002</kbd>. Ako je na kasu priključena tastatura, šifru možete i otkucati.</div></li>
+        <li><div>Dodirnite polje <span class="ui">PIN</span> i unesite četvorocifreni PIN.</div></li>
+        <li><div>Dodirnite <span class="ui">Prijava</span>. Otvara se izbor stola, a vaše ime stoji u zaglavlju.</div></li>
+      </ol>
+      <figure class="shot">
+        <div class="frame" tabindex="0" role="button" aria-label="Uvećaj sliku"><img src="img/p-02-login.webp" alt="Prijava zaposlenog šifrom i PIN-om" loading="lazy"><span class="zoom">Uvećaj</span>
+          <span class="dot" style="left:62%;top:35%">1</span><span class="dot" style="left:62%;top:43.6%;--d:1">2</span><span class="dot" style="left:35.5%;top:64%;--d:2">3</span></div>
+        <figcaption>Svaka stavka i svaka naplata beleže ko ih je uradio. Ne delite PIN sa kolegama.</figcaption>
+      </figure>
+      <div class="callout"><b>Savet</b>Kada završite smenu ili se udaljite od kase, dodirnite <span class="ui">Odjava</span> u gornjem desnom uglu.</div>
+    </section>
+
+    <!-- ================= KASA ================= -->
+    <section class="doc" id="stolovi" data-section>
+      <div class="kicker">Kasa · konobar i kasir</div>
+      <h2>Izbor stola</h2>
+      <div class="prose"><p>Posle prijave vidite raspored stolova po zonama. Boja i oblik kažu stanje stola, a brojač na vrhu pokazuje koliko je stolova slobodno ili zauzeto.</p></div>
+      <figure class="shot">
+        <div class="frame" tabindex="0" role="button" aria-label="Uvećaj sliku"><img src="img/p-03-tables.webp" alt="Raspored stolova u sali, sa obaveštenjem da sto 4 traži račun" loading="lazy"><span class="zoom">Uvećaj</span>
+          <span class="dot" style="left:1.5%;top:16.6%">1</span><span class="dot" style="left:1.5%;top:24%;--d:1">2</span><span class="dot" style="left:12.5%;top:31%;--d:2">3</span><span class="dot" style="left:69.2%;top:16.8%;--d:3">4</span><span class="dot" style="left:89%;top:10.5%;--d:4">5</span></div>
+        <figcaption>Sala restorana „Pazarište“ u 10:56. Šest stolova je zauzeto, a gost za stolom 4 traži račun.</figcaption>
+      </figure>
+      <ol class="steps">
+        <li><div><b>Brojač stanja.</b> Slobodno (zeleno), zauzeto (crveno), rezervisano i nedostupno.</div></li>
+        <li><div><b>Zone.</b> Sala, terasa i šank. Broj pored zone pokazuje slobodne stolove u njoj.</div></li>
+        <li><div><b>Sto.</b> Veliki broj je oznaka stola, manji je broj mesta. Dodirnite sto da otvorite narudžbu.</div></li>
+        <li><div><b>Zahtev gosta.</b> Kada gost preko QR menija pozove konobara ili zatraži račun, poruka iskače ovde. Dodirnite <span class="ui">Preuzeto</span> da kolege znaju da ste krenuli.</div></li>
+        <li><div><b>QR kodovi</b> otvaraju režim za štampu QR koda za svaki sto.</div></li>
+      </ol>
+    </section>
+
+    <section class="doc" id="narudzba" data-section>
+      <div class="kicker">Kasa · konobar i kasir</div>
+      <h2>Nova narudžba</h2>
+      <ol class="steps">
+        <li><div>Na rasporedu dodirnite slobodan sto. Otvara se ekran <span class="ui">Narudžba</span> sa nazivom stola.</div></li>
+        <li><div>Izaberite kategoriju na vrhu, na primer <span class="ui">Roštilj i specijaliteti</span>.</div></li>
+        <li><div>Dodirnite jelo. U dijalogu izaberite količinu i dodatke, pa dodirnite <span class="ui">Dodaj</span>.</div></li>
+        <li><div>Stavka se pojavljuje u računu desno, sa oznakom <b>NOVO</b>. Dok nije poslata u kuhinju, možete je obrisati dugmetom <span class="ui">Ukloni</span>.</div></li>
+      </ol>
+      <figure class="shot">
+        <div class="frame" tabindex="0" role="button" aria-label="Uvećaj sliku"><img src="img/p-06-order-cart.webp" alt="Ekran narudžbe sa kategorijama, jelima i računom" loading="lazy"><span class="zoom">Uvećaj</span>
+          <span class="dot" style="left:1.3%;top:15.5%;--d:1">2</span><span class="dot" style="left:2.5%;top:27.5%;--d:2">3</span><span class="dot" style="left:72.6%;top:24%;--d:3">4</span></div>
+        <figcaption>Sala, sto 7: dva kapučina, dve domaće kafe, mantije, ćevapi i sudžuk. Ukupno 5.310,00 din.</figcaption>
+      </figure>
+    </section>
+
+    <section class="doc" id="dodaci" data-section>
+      <div class="kicker">Kasa · konobar i kasir</div>
+      <h2>Dodaci i napomene za kuhinju</h2>
+      <div class="prose"><p>Jela koja imaju izbore otvaraju dijalog. Obavezne grupe su označene rečju <b>obavezno</b> i već imaju podrazumevani izbor. Cena na dugmetu <span class="ui">Dodaj</span> se menja kako birate.</p></div>
+      <figure class="shot">
+        <div class="frame" tabindex="0" role="button" aria-label="Uvećaj sliku"><img src="img/p-05-modifiers.webp" alt="Dijalog za kapučino: količina, veličina, mleko, napomene" loading="lazy"><span class="zoom">Uvećaj</span>
+          <span class="dot" style="left:24.6%;top:20%">1</span><span class="dot" style="left:24.6%;top:27.4%;--d:1">2</span><span class="dot" style="left:24.6%;top:38.8%;--d:2">3</span><span class="dot" style="left:24.6%;top:56.8%;--d:3">4</span><span class="dot" style="left:24.6%;top:75.8%;--d:4">5</span><span class="dot" style="left:72.4%;top:86.5%;--d:5">6</span></div>
+        <figcaption>Kapučino, srednji, sa ovsenim mlekom i napomenom „Bez šećera“.</figcaption>
+      </figure>
+      <ol class="steps">
+        <li><div><b>Količina:</b> dugmad <kbd>−</kbd> i <kbd>+</kbd>.</div></li>
+        <li><div><b>Veličina</b> sa doplatom, npr. srednja +100,00 din.</div></li>
+        <li><div><b>Obavezan izbor</b>, npr. vrsta mleka. Bez njega se jelo ne može dodati.</div></li>
+        <li><div><b>Brze napomene</b>: Bez luka, Ljuto, Dobro pečeno, Alergija, Za poneti.</div></li>
+        <li><div><b>Slobodan tekst</b> za sve ostalo.</div></li>
+        <li><div><span class="ui">Dodaj</span> prikazuje konačnu cenu stavke.</div></li>
+      </ol>
+    </section>
+
+    <section class="doc" id="kuhinja-slanje" data-section>
+      <div class="kicker">Kasa · konobar i kasir</div>
+      <h2>Slanje u kuhinju</h2>
+      <div class="prose"><p>Dugme <span class="ui">Pošalji u kuhinju (6)</span> pokazuje koliko novih stavki čeka. Kada ga dodirnete, svaka stavka ide na ekran svoje stanice: jela u kuhinju, piće na šank. U računu stavke dobijaju oznaku <b>POSLATO</b>.</p></div>
+      <figure class="shot">
+        <div class="frame" tabindex="0" role="button" aria-label="Uvećaj sliku"><img src="img/p-07-sent.webp" alt="Račun posle slanja u kuhinju, sve stavke imaju status poslato" loading="lazy"><span class="zoom">Uvećaj</span>
+          <span class="dot" style="left:72.6%;top:28%">1</span><span class="dot" style="left:73.4%;top:91%;--d:1">2</span></div>
+        <figcaption>(1) Stavke su poslate. (2) Sto je spreman za naplatu kad god gost zatraži.</figcaption>
+      </figure>
+      <div class="callout"><b>Dopuna narudžbe</b>Gost naručio još jednu turu? Otvorite isti sto, dodajte stavke i ponovo dodirnite <span class="ui">Pošalji u kuhinju</span>. Kuhinja dobija samo nove stavke.</div>
+    </section>
+
+    <section class="doc" id="naplata" data-section>
+      <div class="kicker">Kasa · konobar i kasir</div>
+      <h2>Naplata</h2>
+      <ol class="steps">
+        <li><div>Na ekranu narudžbe dodirnite <span class="ui">Naplati</span>.</div></li>
+        <li><div>Izaberite <span class="ui">Gotovina</span> ili <span class="ui">Kartica</span>.</div></li>
+        <li><div>Izaberite iznos: <span class="ui">Ceo ostatak</span>, <span class="ui">Podeli na 3</span> (sa <kbd>−</kbd> i <kbd>+</kbd> menjate broj delova) ili <span class="ui">Drugi iznos</span>.</div></li>
+        <li><div>Za gotovinu ukucajte iznos koji ste primili. Kasa odmah računa <b>kusur</b>.</div></li>
+        <li><div>Dodirnite <span class="ui">Naplati gotovinom</span>.</div></li>
+      </ol>
+      <figure class="shot">
+        <div class="frame" tabindex="0" role="button" aria-label="Uvećaj sliku"><img src="img/p-09-cash-change.webp" alt="Naplata gotovinom: primljeno 6.000 din, kusur 690 din" loading="lazy"><span class="zoom">Uvećaj</span>
+          <span class="dot" style="left:43.2%;top:15.4%;--d:1">2</span><span class="dot" style="left:43.2%;top:24%;--d:2">3</span><span class="dot" style="left:43.2%;top:38.6%;--d:3">4</span><span class="dot" style="left:43.2%;top:92%;--d:4">5</span></div>
+        <figcaption>Račun od 5.310,00 din., gost daje 6.000,00 din., kusur je 690,00 din.</figcaption>
+      </figure>
+      <div class="callout warn"><b>Iznos se kuca sa parama</b>Poslednje dve cifre su pare. Za 6.000,00 din. otkucajte <kbd>600000</kbd>. Ako otkucate samo <kbd>6000</kbd>, kasa to shvata kao 60,00 din. i beleži delimičnu uplatu.</div>
+      <div class="callout"><b>Delimične uplate</b>Svaka uplata se prikazuje levo, ispod iznosa „Preostalo“. Ostatak naplatite drugim načinom plaćanja ili od drugog gosta.</div>
+    </section>
+
+    <section class="doc" id="fiskal" data-section>
+      <div class="kicker">Kasa · konobar i kasir</div>
+      <h2>Fiskalni račun i storno</h2>
+      <div class="prose"><p>Kada je ceo iznos plaćen, kasa sama izdaje fiskalni račun preko PFR-a i prikazuje njegov broj.</p></div>
+      <figure class="shot">
+        <div class="frame" tabindex="0" role="button" aria-label="Uvećaj sliku"><img src="img/p-10-fiscal.webp" alt="Potvrda: fiskalni račun izdat, sa brojem računa" loading="lazy"><span class="zoom">Uvećaj</span>
+          <span class="dot" style="left:44.2%;top:32%">1</span><span class="dot" style="left:40.5%;top:36%;--d:1">2</span><span class="dot" style="left:42.3%;top:52%;--d:2">3</span></div>
+        <figcaption>(1) Fiskalni račun je izdat. (2) Storno pojedinačne uplate. (3) <span class="ui">Nastavi</span> vraća na stolove. U demo okruženju broj računa počinje sa „MOCK-“.</figcaption>
+      </figure>
+      <div class="callout warn"><b>Ako fiskalizacija ne uspe</b>Kasa prikazuje poruku i dva dugmeta. <span class="ui">Pokušaj ponovo (fiskalizacija)</span> šalje račun ponovo. <span class="ui">Nastavi bez fiskalizacije (supervizor)</span> sme da koristi samo zaposleni sa tim ovlašćenjem.</div>
+    </section>
+
+    <section class="doc" id="qr-kodovi" data-section>
+      <div class="kicker">Kasa · konobar i kasir</div>
+      <h2>QR kodovi stolova</h2>
+      <ol class="steps">
+        <li><div>Na ekranu sa stolovima dodirnite <span class="ui">QR kodovi</span>.</div></li>
+        <li><div>Dodirnite sto. Otvara se QR kod tog stola.</div></li>
+        <li><div>Dodirnite <span class="ui">Odštampaj</span> i postavite kod na sto.</div></li>
+      </ol>
+      <figure class="shot">
+        <div class="frame" tabindex="0" role="button" aria-label="Uvećaj sliku"><img src="img/p-11-qr.webp" alt="QR kod za sto 7 sa dugmetom za štampu" loading="lazy"><span class="zoom">Uvećaj</span>
+          <span class="dot" style="left:41%;top:40%;--d:1">2</span><span class="dot" style="left:62.5%;top:76%;--d:2">3</span></div>
+        <figcaption>Svaki sto ima svoj kod. Porudžbina gosta zato uvek stiže na pravi sto.</figcaption>
+      </figure>
+    </section>
+
+    <section class="doc" id="tema" data-section>
+      <div class="kicker">Kasa · konobar i kasir</div>
+      <h2>Tamna tema</h2>
+      <div class="prose"><p>Ikonica sunca ili meseca u zaglavlju menja temu kase. Tamna tema manje zamara oči u večernjoj smeni i ne bleska u polumračnoj sali.</p></div>
+      <div class="duo">
+        <figure class="shot"><div class="frame" tabindex="0" role="button" aria-label="Uvećaj sliku"><img src="img/p-12-tables-dark.webp" alt="Raspored stolova u tamnoj temi" loading="lazy"><span class="zoom">Uvećaj</span></div><figcaption>Sala u tamnoj temi.</figcaption></figure>
+        <figure class="shot"><div class="frame" tabindex="0" role="button" aria-label="Uvećaj sliku"><img src="img/p-14-order-dark.webp" alt="Narudžba u tamnoj temi sa mantijama i pitom" loading="lazy"><span class="zoom">Uvećaj</span></div><figcaption>Terasa, sto 2: mantije sa kajmakom i ajvarom.</figcaption></figure>
+      </div>
+    </section>
+
+    <!-- ================= KUHINJA ================= -->
+    <section class="doc" id="kds-prijava" data-section>
+      <div class="kicker">Kuhinja i šank</div>
+      <h2>Prijava i izbor stanice</h2>
+      <ol class="steps">
+        <li><div>Na kuhinjskom ekranu unesite <b>ID klijenta</b>, email i lozinku koje ste dobili od administratora, pa dodirnite <span class="ui">Prijava</span>.</div></li>
+        <li><div>Izaberite stanicu: <span class="ui">Kuhinja</span>, <span class="ui">Piće</span> ili <span class="ui">Poslastičarnica</span>.</div></li>
+      </ol>
+      <div class="duo">
+        <figure class="shot"><div class="frame" tabindex="0" role="button" aria-label="Uvećaj sliku"><img src="img/k-01-login.webp" alt="Prijava na kuhinjski ekran" loading="lazy"><span class="zoom">Uvećaj</span></div><figcaption>Prijava na kuhinjski ekran.</figcaption></figure>
+        <figure class="shot"><div class="frame" tabindex="0" role="button" aria-label="Uvećaj sliku"><img src="img/k-02-stations.webp" alt="Izbor stanice: kuhinja, piće, poslastičarnica" loading="lazy"><span class="zoom">Uvećaj</span></div><figcaption>Svaka stanica vidi samo svoje stavke.</figcaption></figure>
+      </div>
+    </section>
+
+    <section class="doc" id="kds-tabla" data-section>
+      <div class="kicker">Kuhinja i šank</div>
+      <h2>Rad sa tiketima</h2>
+      <figure class="shot">
+        <div class="frame" tabindex="0" role="button" aria-label="Uvećaj sliku"><img src="img/k-03-board.webp" alt="Kuhinjski ekran sa tri tiketa" loading="lazy"><span class="zoom">Uvećaj</span>
+          <span class="dot" style="left:47%;top:5.6%">1</span><span class="dot" style="left:2.5%;top:33.5%;--d:1">2</span><span class="dot" style="left:64.5%;top:45.6%;--d:2">3</span><span class="dot" style="left:31.5%;top:69%;--d:3">4</span><span class="dot" style="left:39.5%;top:69%;--d:4">5</span></div>
+        <figcaption>Stanica Kuhinja. Tiket #67 je stigao sa QR menija pre 24 sekunde, tiketi #61 i #62 kasne.</figcaption>
+      </figure>
+      <ol class="steps">
+        <li><div><b>Uživo</b> znači da je ekran povezan i prima nove tikete. <b>Oflajn</b> znači da veze nema i da treba proveriti mrežu.</div></li>
+        <li><div><b>Zaglavlje tiketa:</b> broj porudžbine i sto. Tiketi su poređani od najstarijeg.</div></li>
+        <li><div><b>Ukupno vreme čekanja.</b> Posle zadatog praga tiket dobija crveni okvir i oznaku <b>Dugo čeka</b>.</div></li>
+        <li><div><span class="ui">Start</span> kad počnete pripremu, pa <span class="ui">Gotovo</span> kad je jelo spremno. Konobar to odmah vidi.</div></li>
+        <li><div><b>KASNI</b> se odnosi na pojedinačnu stavku. Vlasnik o kašnjenju dobija upozorenje na telefon.</div></li>
+      </ol>
+      <div class="callout"><b>Dodaci i napomene</b>Ispod naziva stavke stoje izabrani dodaci, npr. „Kajmak“, i napomene konobara, npr. „Bez luka“.</div>
+      <figure class="shot"><div class="frame" tabindex="0" role="button" aria-label="Uvećaj sliku"><img src="img/k-04-bar.webp" alt="Stanica piće sa jednim kapučinom" loading="lazy"><span class="zoom">Uvećaj</span></div><figcaption>Stanica Piće vidi samo napitke, ovde kapučino sa stola 7.</figcaption></figure>
+    </section>
+
+    <!-- ================= GOSTI ================= -->
+    <section class="doc" id="qr-meni" data-section>
+      <div class="kicker">Gosti</div>
+      <h2>Naručivanje preko QR koda</h2>
+      <div class="prose"><p>Gost skenira QR kod na stolu kamerom telefona. Meni se otvara u pregledaču, bez instaliranja aplikacije, i već zna za koji sto je vezan.</p></div>
+      <ol class="steps">
+        <li><div>Gost bira kategoriju i dodaje jela dugmetom <kbd>+</kbd>.</div></li>
+        <li><div>Traka <span class="ui">Vaša korpa</span> pokazuje broj stavki i ukupan iznos. Dodirom se otvara korpa.</div></li>
+        <li><div><span class="ui">Pošalji narudžbinu</span> šalje porudžbinu pravo na kuhinjske ekrane.</div></li>
+        <li><div>Dugmad <span class="ui">Pozovi konobara</span> i <span class="ui">Zatraži račun</span> šalju obaveštenje na kasu.</div></li>
+      </ol>
+      <div class="phones">
+        <figure><div class="frame" tabindex="0" role="button" aria-label="Uvećaj sliku"><img src="img/g-01-menu.webp" alt="QR meni, topli napici" loading="lazy"></div><figcaption>Meni sa slikama.</figcaption></figure>
+        <figure><div class="frame" tabindex="0" role="button" aria-label="Uvećaj sliku"><img src="img/g-03-grill.webp" alt="QR meni, roštilj, korpa sa dve stavke" loading="lazy"></div><figcaption>Korpa raste dok gost bira.</figcaption></figure>
+        <figure><div class="frame" tabindex="0" role="button" aria-label="Uvećaj sliku"><img src="img/g-04-cart.webp" alt="Korpa gosta sa tri stavke" loading="lazy"></div><figcaption>Pregled pre slanja.</figcaption></figure>
+        <figure><div class="frame" tabindex="0" role="button" aria-label="Uvećaj sliku"><img src="img/g-05-sent.webp" alt="Potvrda: poslato u kuhinju" loading="lazy"></div><figcaption>Potvrda za gosta.</figcaption></figure>
+      </div>
+    </section>
+
+    <!-- ================= ADMIN ================= -->
+    <section class="doc" id="nadzorna" data-section>
+      <div class="kicker">Administracija</div>
+      <h2>Nadzorna ploča</h2>
+      <div class="prose"><p>Administraciju otvarate u pregledaču na računaru, sa email adresom i lozinkom. Prva strana prikazuje današnju prodaju, broj narudžbi, aktivne lokacije i zaposlene, a ispod njih prodaju za poslednjih sedam dana.</p></div>
+      <figure class="shot">
+        <div class="frame" tabindex="0" role="button" aria-label="Uvećaj sliku"><img src="img/a-dashboard.webp" alt="Nadzorna ploča administracije" loading="lazy"><span class="zoom">Uvećaj</span>
+          <span class="dot" style="left:20%;top:18%">1</span><span class="dot" style="left:20.7%;top:64%;--d:1">2</span><span class="dot" style="left:12%;top:40%;--d:2">3</span></div>
+        <figcaption>(1) Današnji brojevi. (2) Poslednjih 7 dana. (3) Glavni meni sa svim delovima administracije.</figcaption>
+      </figure>
+    </section>
+
+    <section class="doc" id="katalog" data-section>
+      <div class="kicker">Administracija</div>
+      <h2>Katalog i slike jela</h2>
+      <ol class="steps">
+        <li><div><span class="ui">Nova kategorija</span> dodaje grupu jela, sa bojom i ikonicom.</div></li>
+        <li><div>Kategorije služe i kao filter za listu ispod.</div></li>
+        <li><div><span class="ui">Novi proizvod</span> otvara formu: naziv, cena, kategorija, opis, kuhinjska stanica, alergeni i oznake.</div></li>
+        <li><div>Olovka na kartici menja proizvod. Tu se dodaje i slika: kliknite na polje za sliku i izaberite fotografiju.</div></li>
+      </ol>
+      <figure class="shot">
+        <div class="frame" tabindex="0" role="button" aria-label="Uvećaj sliku"><img src="img/a-catalog.webp" alt="Katalog sa kategorijama i proizvodima sa slikama" loading="lazy"><span class="zoom">Uvećaj</span>
+          <span class="dot" style="left:84.7%;top:24%">1</span><span class="dot" style="left:21%;top:30%;--d:1">2</span><span class="dot" style="left:91.6%;top:39%;--d:2">3</span><span class="dot" style="left:20%;top:52%;--d:3">4</span></div>
+        <figcaption>Promene se odmah vide na svim kasama i na QR meniju.</figcaption>
+      </figure>
+      <div class="callout"><b>Slike jela</b>Podržani formati su PNG, JPEG i WebP, do 8 MB. Kod postojećeg proizvoda slika se čuva odmah po izboru, bez klika na <span class="ui">Sačuvaj</span>. Najbolje izgledaju slike položene 4:3.</div>
+    </section>
+
+    <section class="doc" id="raspored" data-section>
+      <div class="kicker">Administracija</div>
+      <h2>Raspored stolova</h2>
+      <div class="prose"><p>Izaberite lokaciju i zonu, pa prevucite sto na mesto gde stoji u sali. Isti raspored vide konobari na kasi.</p></div>
+      <figure class="shot"><div class="frame" tabindex="0" role="button" aria-label="Uvećaj sliku"><img src="img/a-tables.webp" alt="Uređivanje rasporeda stolova" loading="lazy"><span class="zoom">Uvećaj</span></div><figcaption>Zone Sala, Terasa i Šank, sa stolovima na svojim mestima.</figcaption></figure>
+    </section>
+
+    <section class="doc" id="zaposleni" data-section>
+      <div class="kicker">Administracija</div>
+      <h2>Zaposleni i uloge</h2>
+      <div class="prose"><p>Svaki zaposleni ima šifru, PIN i ulogu. Uloga određuje šta sme da radi, na primer da li sme da stornira naplatu ili da nastavi bez fiskalizacije. <span class="ui">Uredi</span> menja podatke, <span class="ui">Uloge</span> menja ovlašćenja, a <span class="ui">Deaktiviraj</span> isključuje nalog bez brisanja istorije.</p></div>
+      <figure class="shot"><div class="frame" tabindex="0" role="button" aria-label="Uvećaj sliku"><img src="img/a-staff.webp" alt="Lista zaposlenih sa šiframa i ulogama" loading="lazy"><span class="zoom">Uvećaj</span></div><figcaption>Vlasnik, kasir i konobar demo restorana.</figcaption></figure>
+    </section>
+
+    <section class="doc" id="lager" data-section>
+      <div class="kicker">Administracija</div>
+      <h2>Lager, magacin i nabavka</h2>
+      <div class="prose">
+        <p><b>Lager</b> pokazuje stanje svake sirovine, minimum i status. Oznaka <b>Nizak nivo</b> znači da je vreme za narudžbu.</p>
+        <p><b>Magacin</b> sadrži skladišta, dobavljače, artikle i promet zaliha.</p>
+        <p><b>Nabavka</b> služi za narudžbenice dobavljačima, prijemnice, popis i povraćaj robe.</p>
+      </div>
+      <figure class="shot"><div class="frame" tabindex="0" role="button" aria-label="Uvećaj sliku"><img src="img/a-inventory.webp" alt="Lager sa statusima zaliha" loading="lazy"><span class="zoom">Uvećaj</span></div><figcaption>Kafa i kačkavalj su ispod minimuma.</figcaption></figure>
+      <div class="duo">
+        <figure class="shot"><div class="frame" tabindex="0" role="button" aria-label="Uvećaj sliku"><img src="img/a-magacin.webp" alt="Magacin, lista skladišta" loading="lazy"><span class="zoom">Uvećaj</span></div><figcaption>Magacin.</figcaption></figure>
+        <figure class="shot"><div class="frame" tabindex="0" role="button" aria-label="Uvećaj sliku"><img src="img/a-procurement.webp" alt="Nabavka, nova narudžbenica" loading="lazy"><span class="zoom">Uvećaj</span></div><figcaption>Nova narudžbenica.</figcaption></figure>
+      </div>
+    </section>
+
+    <section class="doc" id="izvestaji" data-section>
+      <div class="kicker">Administracija</div>
+      <h2>Izveštaji</h2>
+      <ol class="steps">
+        <li><div>Izaberite lokaciju i period, ili dodirnite <span class="ui">Zadnjih 7 dana</span>.</div></li>
+        <li><div>Izaberite izveštaj: dnevna prodaja, po artiklu, po zaposlenom, po načinu plaćanja, gotovinska rekonsilijacija, KDS performanse, marža i rad zaposlenih.</div></li>
+        <li><div><span class="ui">Izvezi CSV</span> preuzima tabelu za Excel ili knjigovođu.</div></li>
+      </ol>
+      <figure class="shot">
+        <div class="frame" tabindex="0" role="button" aria-label="Uvećaj sliku"><img src="img/a-reports.webp" alt="Izveštaj dnevne prodaje za sedam dana" loading="lazy"><span class="zoom">Uvećaj</span>
+          <span class="dot" style="left:21%;top:23%">1</span><span class="dot" style="left:20.2%;top:31.7%;--d:1">2</span><span class="dot" style="left:97.2%;top:44.8%;--d:2">3</span></div>
+        <figcaption>Dnevna prodaja restorana „Pazarište“ od 30. 9. do 6. 10. 2026 (demo podaci).</figcaption>
+      </figure>
+    </section>
+
+    <section class="doc" id="postavke" data-section>
+      <div class="kicker">Administracija</div>
+      <h2>Postavke i brending</h2>
+      <div class="prose"><p>U postavkama menjate naziv restorana i izgled koji vide gosti: logo, akcentnu boju i naslovnu fotografiju QR menija. Logo se prikazuje i u administraciji.</p></div>
+      <figure class="shot">
+        <div class="frame" tabindex="0" role="button" aria-label="Uvećaj sliku"><img src="img/a-settings.webp" alt="Postavke organizacije i brendiranja" loading="lazy"><span class="zoom">Uvećaj</span>
+          <span class="dot" style="left:21.4%;top:28.6%">1</span><span class="dot" style="left:21.6%;top:58.5%;--d:1">2</span><span class="dot" style="left:77%;top:75%;--d:2">3</span></div>
+        <figcaption>(1) Naziv restorana. (2) Logo. (3) Naslovna fotografija za meni gostiju.</figcaption>
+      </figure>
+    </section>
+
+    <!-- ================= VLASNIK ================= -->
+    <section class="doc" id="mobilna" data-section>
+      <div class="kicker">Vlasnik</div>
+      <h2>Mobilna aplikacija za vlasnika</h2>
+      <div class="prose"><p>Prijavite se istom email adresom i lozinkom kao u administraciji. Aplikacija se sama osvežava, a zelena traka <b>Ažurno</b> pokazuje vreme poslednjeg osvežavanja.</p></div>
+      <div class="phones">
+        <figure><div class="frame" tabindex="0" role="button" aria-label="Uvećaj sliku"><img src="img/o-02-home.webp" alt="Pregled poslovanja" loading="lazy"></div><figcaption><b>Početna:</b> prihod, porudžbine, gotovina i kartice, zauzeti stolovi.</figcaption></figure>
+        <figure><div class="frame" tabindex="0" role="button" aria-label="Uvećaj sliku"><img src="img/o-03-reports.webp" alt="Izveštaji za 7 dana" loading="lazy"></div><figcaption><b>Izveštaji:</b> dnevno, po artiklu i po zaposlenom, za 7 ili 30 dana.</figcaption></figure>
+        <figure><div class="frame" tabindex="0" role="button" aria-label="Uvećaj sliku"><img src="img/o-04-alerts.webp" alt="Upozorenja o kašnjenju u kuhinji" loading="lazy"></div><figcaption><b>Upozorenja:</b> npr. kritično kašnjenje tiketa u kuhinji.</figcaption></figure>
+        <figure><div class="frame" tabindex="0" role="button" aria-label="Uvećaj sliku"><img src="img/o-05-restaurants.webp" alt="Lista restorana" loading="lazy"></div><figcaption><b>Restorani:</b> sve lokacije sa današnjim prometom.</figcaption></figure>
+      </div>
+    </section>
+
+    <!-- ================= FAQ ================= -->
+    <section class="doc" id="pitanja" data-section>
+      <div class="kicker">Pomoć</div>
+      <h2>Česta pitanja</h2>
+      <details><summary>Šta se dešava ako nestane interneta?</summary><div class="a">Kase, kuhinjski ekrani, štampa i fiskalizacija rade preko lokalnog servera u restoranu, pa sala nastavlja da radi. Administracija i aplikacija za vlasnika prikažu nove podatke kada se veza vrati.</div></details>
+      <details><summary>Kako da podelim račun na više gostiju?</summary><div class="a">Na ekranu naplate dodirnite <span class="ui">Podeli na 3</span> i dugmadima <kbd>−</kbd> i <kbd>+</kbd> podesite broj delova. Naplatite svaki deo posebno, gotovinom ili karticom.</div></details>
+      <details><summary>Pogrešio sam stavku. Kako da je uklonim?</summary><div class="a">Dok stavka ima oznaku <b>NOVO</b>, dodirnite <span class="ui">Ukloni</span>. Kada je poslata u kuhinju, otkazivanje zavisi od ovlašćenja vaše uloge. Obratite se šefu smene.</div></details>
+      <details><summary>Ukucao sam 6000, a kasa piše 60,00 din. Zašto?</summary><div class="a">Iznos se unosi sa parama. Poslednje dve cifre su pare, pa za 6.000,00 din. kucate <kbd>600000</kbd>. Pogrešnu uplatu poništite dugmetom <span class="ui">Storniraj</span> pored nje.</div></details>
+      <details><summary>Šta znači oznaka „KASNI“ na kuhinjskom ekranu?</summary><div class="a">Stavka čeka duže od praga postavljenog za tu stanicu. Ako čeka znatno duže, vlasnik dobija upozorenje u mobilnoj aplikaciji.</div></details>
+      <details><summary>Slika jela se ne učitava. Šta da proverim?</summary><div class="a">Proverite da je fajl PNG, JPEG ili WebP i da je manji od 8 MB. Ako i dalje ne uspeva, poruka ispod slike kaže tačan razlog. Pošaljite je administratoru sistema.</div></details>
+      <details><summary>Fiskalizacija nije uspela. Da li je račun naplaćen?</summary><div class="a">Jeste, uplata je zabeležena. Dodirnite <span class="ui">Pokušaj ponovo (fiskalizacija)</span>. Ako PFR i dalje ne odgovara, supervizor može da nastavi bez fiskalizacije. Zabeležite takav račun i javite administratoru.</div></details>
+      <p class="empty" id="empty" hidden>Nema rezultata. Pokušajte drugu reč, na primer „sto“, „kuhinja“ ili „slika“.</p>
+    </section>
+
+    <footer>
+      <span>Ugostiteljski POS · Uputstvo za korišćenje · Demo: Restoran „Pazarište“, Novi Pazar</span>
+      <span>Razvoj: <a href="https://ald1n.com/" target="_blank" rel="noopener">Ald1n</a></span>
+    </footer>
+  </main>
+</div>
+
+<div class="lb" id="lb" hidden role="dialog" aria-modal="true" aria-label="Uvećana slika">
+  <button class="iconbtn" id="lbClose" type="button" aria-label="Zatvori"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+  <div><img id="lbImg" alt=""><p id="lbCap"></p></div>
+</div>
+
+<script>
+(() => {
+  const root = document.documentElement;
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  // theme toggle (explicit choice remembered per viewer)
+  const themeBtn = document.getElementById('themeBtn');
+  try { const t = localStorage.getItem('pos-uputstvo-tema'); if (t) root.dataset.theme = t; } catch (e) {}
+  themeBtn.addEventListener('click', () => {
+    const dark = root.dataset.theme ? root.dataset.theme === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
+    root.dataset.theme = dark ? 'light' : 'dark';
+    try { localStorage.setItem('pos-uputstvo-tema', root.dataset.theme); } catch (e) {}
+  });
+
+  // mobile drawer
+  const side = document.getElementById('side');
+  const menuBtn = document.getElementById('menuBtn');
+  menuBtn.addEventListener('click', () => { const o = side.classList.toggle('open'); menuBtn.setAttribute('aria-expanded', o); });
+  side.addEventListener('click', (e) => { if (e.target.closest('a')) { side.classList.remove('open'); menuBtn.setAttribute('aria-expanded', 'false'); } });
+
+  // reading progress
+  const bar = document.getElementById('progress');
+  const onScroll = () => {
+    const h = document.documentElement.scrollHeight - innerHeight;
+    bar.style.transform = 'scaleX(' + (h > 0 ? Math.min(1, scrollY / h) : 0) + ')';
+  };
+  addEventListener('scroll', onScroll, { passive: true }); onScroll();
+
+  // scroll spy
+  const links = [...side.querySelectorAll('a')];
+  const byId = new Map(links.map((a) => [a.getAttribute('href').slice(1), a]));
+  const sections = [...document.querySelectorAll('[data-section]')];
+  if ('IntersectionObserver' in window) {
+    const spy = new IntersectionObserver((entries) => {
+      entries.forEach((en) => {
+        if (en.isIntersecting) { links.forEach((a) => a.classList.remove('on')); byId.get(en.target.id)?.classList.add('on'); }
+      });
+    }, { rootMargin: '-30% 0px -60% 0px' });
+    sections.forEach((s) => spy.observe(s));
+
+    // reveal only what is below the fold; anything left after 2.5s is shown regardless
+    if (!reduce) {
+      const items = [...document.querySelectorAll('figure.shot, .phones, ol.steps, .callout, .apps, details')]
+        .filter((el) => el.getBoundingClientRect().top > innerHeight);
+      items.forEach((el) => el.classList.add('rv'));
+      const io = new IntersectionObserver((entries) => entries.forEach((en) => { if (en.isIntersecting) { en.target.classList.add('in'); io.unobserve(en.target); } }), { rootMargin: '0px 0px -8% 0px' });
+      items.forEach((el) => io.observe(el));
+      addEventListener('scroll', function once() { setTimeout(() => items.forEach((el) => el.classList.add('in')), 2500); removeEventListener('scroll', once); }, { passive: true });
+    }
+  }
+
+  // search
+  const q = document.getElementById('q');
+  const empty = document.getElementById('empty');
+  const norm = (s) => s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/đ/g, 'dj');
+  const texts = sections.map((s) => norm(s.textContent));
+  q.addEventListener('input', () => {
+    const term = norm(q.value.trim());
+    let shown = 0;
+    sections.forEach((s, i) => {
+      const hit = !term || texts[i].includes(term);
+      s.hidden = !hit && s.id !== 'pitanja';
+      byId.get(s.id).hidden = !hit;
+      if (hit) shown++;
+      if (s.id === 'pitanja') s.querySelectorAll('details').forEach((d) => { const h = !term || norm(d.textContent).includes(term); d.hidden = !h; if (term && h) d.open = true; });
+    });
+    const faqHits = [...document.querySelectorAll('#pitanja details')].some((d) => !d.hidden);
+    empty.hidden = !(term && shown === 0 && !faqHits);
+    document.querySelectorAll('.rv').forEach((el) => el.classList.add('in'));
+  });
+
+  // lightbox
+  const lb = document.getElementById('lb'), lbImg = document.getElementById('lbImg'), lbCap = document.getElementById('lbCap');
+  let last = null;
+  function open(frame) {
+    const img = frame.querySelector('img');
+    last = frame;
+    lbImg.src = img.src; lbImg.alt = img.alt;
+    lbCap.textContent = frame.closest('figure')?.querySelector('figcaption')?.textContent || img.alt;
+    lb.hidden = false; requestAnimationFrame(() => lb.classList.add('open'));
+    document.getElementById('lbClose').focus();
+  }
+  function close() { lb.classList.remove('open'); setTimeout(() => { lb.hidden = true; }, 250); last?.focus(); }
+  document.querySelectorAll('.frame').forEach((f) => {
+    f.addEventListener('click', () => open(f));
+    f.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(f); } });
+  });
+  lb.addEventListener('click', (e) => { if (e.target === lb || e.target.closest('#lbClose')) close(); });
+  addEventListener('keydown', (e) => { if (e.key === 'Escape' && !lb.hidden) close(); if (e.key === '/' && document.activeElement !== q) { e.preventDefault(); q.focus(); } });
+})();
+</script>
