@@ -55,6 +55,7 @@ a { color: var(--brass); }
   visibility: hidden; opacity: 0; transform: scale(.985);
   transition: opacity .7s var(--ease), transform .9s var(--ease), visibility 0s .7s;
 }
+.slide { isolation: isolate; }
 .slide.flip { grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); }
 .slide.flip .copy { order: 2; }
 .slide.center { grid-template-columns: minmax(0, 1fr); align-content: center; }
@@ -128,6 +129,8 @@ h1 em, h2 em { font-style: normal; color: var(--brass); }
 .brandline div { font-size: .88rem; color: var(--muted); line-height: 1.35; }
 .brandline b { color: var(--text); font-weight: 600; display: block; }
 
+.s1-bg { position: absolute; inset: 0; z-index: -1; background: linear-gradient(90deg, var(--ink) 30%, rgba(13,25,22,.82) 60%, rgba(13,25,22,.55)), url("img/sala.webp") center / cover; opacity: .55; }
+.is-active .s1-bg { animation: kenburns 20s ease-in-out infinite alternate; }
 /* flow */
 .flow { position: relative; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: clamp(10px, 1.4vw, 22px); margin-top: clamp(24px, 5vh, 56px); }
 .flow::before { content: ""; position: absolute; left: 6%; right: 6%; top: 38px; height: 2px; background: linear-gradient(90deg, var(--brass), rgba(216,171,95,.15)); transform-origin: left; transform: scaleX(0); }
@@ -213,7 +216,8 @@ h1 em, h2 em { font-style: normal; color: var(--brass); }
 .link .cut { color: var(--late); }
 
 /* closing */
-.closing { text-align: center; justify-items: center; display: grid; }
+.closing { text-align: center; justify-items: center; display: grid; padding-bottom: clamp(120px, 17vh, 160px) !important; }
+.closing .note { max-width: 70ch; }
 .closing h1 { font-size: clamp(2.8rem, 7vw, 6.4rem); }
 .closing .lead { margin-inline: auto; }
 .cta { display: flex; gap: .8rem; flex-wrap: wrap; justify-content: center; margin-top: 2rem; }
@@ -284,13 +288,13 @@ h1 em, h2 em { font-style: normal; color: var(--brass); }
 <main class="deck" id="deck">
 
   <!-- 1 -->
-  <section class="slide" id="s1" aria-label="Naslovni slajd">
+  <section class="slide" id="s1" aria-label="Naslovni slajd"><div class="s1-bg" aria-hidden="true"></div>
     <div class="copy">
       <span class="eyebrow" data-a style="--i:0">Ugostiteljski POS</span>
       <h1 data-a style="--i:1">Ceo restoran u <em>jednom</em> sistemu.</h1>
       <p class="lead" data-a style="--i:2">Kasa, kuhinja, QR meni, lager i izveštaji rade zajedno i u realnom vremenu. Od prve domaće kafe do dnevnog izveštaja koji stiže vlasniku na telefon.</p>
       <div class="brandline" data-a style="--i:3">
-        <img src="img/logo.svg" alt="Logo restorana Pazarište">
+        <img src="img/logo.svg" alt="Logo Turističkog naselja Ras">
         <div><b>Demo pripremljen za Restoran „Pazarište“</b>Turističko naselje Ras, Novi Pazar</div>
       </div>
     </div>
@@ -298,7 +302,7 @@ h1 em, h2 em { font-style: normal; color: var(--brass); }
       <div class="hero-visual tilt" id="heroTilt">
         <div class="tablet" data-a="device" style="--i:0"><div class="screen-wrap"><img class="kb" src="img/p-03-tables.webp" alt="Kasa: raspored stolova u sali sa statusima"></div></div>
         <div class="phone" data-a="device" style="--i:2"><div class="screen-wrap"><img src="img/g-01-menu.webp" alt="QR meni na telefonu gosta"></div></div>
-        <div class="float f1 bob" data-a style="--i:5"><small>SALA · 11:05</small><b>Sto 4 traži račun</b></div>
+        <div class="float f1 bob" data-a style="--i:5"><small>SALA · 11:53</small><b>Sto 5 traži račun</b></div>
         <div class="float f2 bob" data-a style="--i:6; animation-delay: 1.4s"><small>DANAS</small><b>66 računa · 99.279 RSD</b></div>
       </div>
     </div>
@@ -408,14 +412,14 @@ h1 em, h2 em { font-style: normal; color: var(--brass); }
           <div class="rule"></div>
           <div class="row"><span>2× Kapučino</span><span>800,00</span></div>
           <div class="row"><span>2× Domaća kafa</span><span>360,00</span></div>
-          <div class="row"><span>1× Mantije</span><span>980,00</span></div>
+          <div class="row"><span>1× Mantije, kajmak</span><span>1.040,00</span></div>
           <div class="row"><span>2× Ćevapi (10)</span><span>1.380,00</span></div>
-          <div class="row"><span>1× Sudžuk</span><span>1.150,00</span></div>
+          <div class="row"><span>1× Karađorđeva</span><span>1.150,00</span></div>
           <div class="row"><span>2× Tufahija</span><span>640,00</span></div>
           <div class="rule"></div>
-          <div class="row tot"><span>UKUPNO</span><span>5.310,00</span></div>
+          <div class="row tot"><span>UKUPNO</span><span>5.370,00</span></div>
           <div class="row"><span>Gotovina</span><span>6.000,00</span></div>
-          <div class="row"><span>Kusur</span><span>690,00</span></div>
+          <div class="row"><span>Kusur</span><span>630,00</span></div>
           <div class="rule"></div>
           <div class="c">KRAJ FISKALNOG RAČUNA</div>
           <div class="qr" aria-hidden="true"></div>
@@ -572,9 +576,10 @@ h1 em, h2 em { font-style: normal; color: var(--brass); }
       <a class="btn" href="uputstvo.html" target="_blank" rel="noopener">Uputstvo za korišćenje</a>
     </div>
     <div class="addr" data-a style="--i:4">
-      <img src="img/logo.svg" alt="">
+      <img src="img/logo-ras.svg" alt="Logo Turističkog naselja Ras" style="width:120px;height:auto;border-radius:0">
       <span><b>Restoran „Pazarište“</b>Turističko naselje Ras, Pazarište bb, 36300 Novi Pazar · +381 64 85 75 273</span>
     </div>
+    <p class="note" data-a style="--i:5">Fotografije: Restoran „Pazarište“ (pazariste.rs); Wikimedia Commons: Miomir Magdevski, Milica Buha, Binin Sahan (CC BY-SA 4.0), „Tufahija.jpg“ (CC BY 2.5); Pexels.</p>
   </section>
 </main>
 
