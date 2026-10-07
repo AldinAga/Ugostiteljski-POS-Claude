@@ -197,6 +197,7 @@ footer { margin-top: 60px; padding-top: 24px; border-top: 1px solid var(--line);
   <aside class="side" id="side" aria-label="Sadržaj uputstva">
     <h4>Prvi koraci</h4>
     <a href="#sistem">Delovi sistema</a>
+    <a href="#restoran">Povezivanje restorana</a>
     <a href="#povezivanje">Povezivanje kase</a>
     <a href="#prijava">Prijava zaposlenog</a>
     <h4>Kasa</h4>
@@ -256,12 +257,46 @@ footer { margin-top: 60px; padding-top: 24px; border-top: 1px solid var(--line);
       <div class="callout"><b>Radi i bez interneta</b>Kase i kuhinjski ekrani rade preko lokalnog servera u restoranu. Ako internet nestane, sala nastavlja da radi, a podaci se pošalju u oblak čim se veza vrati.</div>
     </section>
 
+    <section class="doc" id="restoran" data-section>
+      <div class="kicker">Prvi koraci · jednom po restoranu</div>
+      <h2>Povezivanje restorana</h2>
+      <div class="prose"><p>Lokalni server (gateway) u restoranu se jednom poveže sa oblakom. Od tada narudžbe i uplate idu u administraciju i u aplikaciju za vlasnika, a licenca se proverava sama. Ceo postupak vodi čarobnjak i traje par minuta. Ne treba ništa da kucate u podešavanja servera.</p></div>
+      <ol class="steps">
+        <li><div>U administraciji otvorite <span class="ui">Povezivanje restorana</span> i izaberite lokaciju. Dodirnite <span class="ui">Napravi kod za gateway</span>.</div></li>
+        <li><div>Čarobnjak prikaže kod od 10 znakova koji važi 10 minuta.</div></li>
+      </ol>
+      <figure class="shot">
+        <div class="frame" tabindex="0" role="button" aria-label="Uvećaj sliku"><img src="img/a-connect-2-code.webp" alt="Čarobnjak za povezivanje restorana prikazuje kod za gateway" loading="lazy"><span class="zoom">Uvećaj</span>
+          <span class="dot" style="left:40%;top:38.5%">1</span><span class="dot" style="left:83.6%;top:61.2%;--d:1">2</span><span class="dot" style="left:32.5%;top:78%;--d:2">3</span></div>
+        <figcaption>(1) Kod za restoran „Pazarište“. (2) Adresa stranice gateway-a, sa prečicom <span class="ui">Otvori</span>. (3) Čarobnjak čeka i sam prelazi dalje kada gateway iskoristi kod.</figcaption>
+      </figure>
+      <ol class="steps" start="3" style="counter-reset: s 2">
+        <li><div>Na računaru u restoranu otvorite stranicu gateway-a, na primer <kbd>http://localhost:3100/admin</kbd>, i upišite <b>administratorski token</b> iz instalacije.</div></li>
+        <li><div>U kartici <span class="ui">Veza sa oblakom</span> unesite kod, po želji promenite naziv gateway-a, pa dodirnite <span class="ui">Poveži sa oblakom</span>.</div></li>
+        <li><div>Gateway se sam ponovo pokrene, a oznaka u kartici postane <b>Povezan</b>.</div></li>
+      </ol>
+      <div class="duo">
+        <figure class="shot"><div class="frame" tabindex="0" role="button" aria-label="Uvećaj sliku"><img src="img/gw-cloud-form.webp" alt="Stranica gateway-a: unos koda u kartici Veza sa oblakom" loading="lazy"><span class="zoom">Uvećaj</span>
+          <span class="dot" style="left:14%;top:29.5%">3</span><span class="dot" style="left:12.3%;top:67.7%;--d:1">4</span></div><figcaption>Pre povezivanja: token i kod.</figcaption></figure>
+        <figure class="shot"><div class="frame" tabindex="0" role="button" aria-label="Uvećaj sliku"><img src="img/gw-cloud-link.webp" alt="Stranica gateway-a: gateway je povezan sa oblakom" loading="lazy"><span class="zoom">Uvećaj</span>
+          <span class="dot" style="left:68.5%;top:50.5%">5</span></div><figcaption>Posle povezivanja: naziv, oblak i lokacija.</figcaption></figure>
+      </div>
+      <ol class="steps" start="6" style="counter-reset: s 5">
+        <li><div>Vratite se u administraciju. Kada stigne prvi signal sa gateway-a, obično za manje od minute, čarobnjak pokaže <b>Gateway je na mreži</b>. Dodirnite <span class="ui">Dalje: kase i kuhinja</span>.</div></li>
+      </ol>
+      <div class="duo">
+        <figure class="shot"><div class="frame" tabindex="0" role="button" aria-label="Uvećaj sliku"><img src="img/a-connect-3-online.webp" alt="Provera veze: kod je iskorišćen i gateway je na mreži" loading="lazy"><span class="zoom">Uvećaj</span></div><figcaption>Obe kvačice znače da gateway radi sa novim podešavanjima.</figcaption></figure>
+        <figure class="shot"><div class="frame" tabindex="0" role="button" aria-label="Uvećaj sliku"><img src="img/a-connect-4-terminals.webp" alt="Poslednji korak: uputstvo za povezivanje kasa i kuhinje" loading="lazy"><span class="zoom">Uvećaj</span></div><figcaption>Poslednji korak vodi na povezivanje kasa i kuhinje.</figcaption></figure>
+      </div>
+      <div class="callout warn"><b>Gateway se ne javlja?</b>Ako posle dva minuta nema druge kvačice, proverite da je gateway ponovo pokrenut i da računar u restoranu ima internet. Kartica <span class="ui">Veza sa oblakom</span> na stranici gateway-a pokazuje stanje. Ako je kod istekao, čarobnjak nudi dugme <span class="ui">Novi kod</span>.</div>
+    </section>
+
     <section class="doc" id="povezivanje" data-section>
       <div class="kicker">Prvi koraci</div>
       <h2>Povezivanje kase</h2>
-      <div class="prose"><p>Svaki tablet se jednom poveže sa lokalnim serverom restorana. Posle toga se otvara direktno na ekranu za prijavu.</p></div>
+      <div class="prose"><p>Svaki tablet se jednom poveže sa lokalnim serverom restorana. Posle toga se otvara direktno na ekranu za prijavu. Prvo povežite restoran sa oblakom (prethodni odeljak).</p></div>
       <ol class="steps">
-        <li><div>Administrator na lokalnom serveru napravi <b>šestocifreni kod za povezivanje</b>.</div></li>
+        <li><div>Administrator na stranici gateway-a, u kartici <span class="ui">Kod za kasu ili kuhinju</span>, izabere tip uređaja i napravi <b>šestocifreni kod za povezivanje</b>.</div></li>
         <li><div>Na novom tabletu otvorite kasu i ukucajte kod na tastaturi na ekranu.</div></li>
         <li><div>Dodirnite <span class="ui">Poveži terminal</span>. Kasa prelazi na ekran za prijavu.</div></li>
       </ol>
@@ -564,6 +599,7 @@ footer { margin-top: 60px; padding-top: 24px; border-top: 1px solid var(--line);
     <section class="doc" id="pitanja" data-section>
       <div class="kicker">Pomoć</div>
       <h2>Česta pitanja</h2>
+      <details><summary>Otvaramo novi objekat. Šta prvo?</summary><div class="a">Dodajte lokaciju u <span class="ui">Lokacije</span>, pa pokrenite <span class="ui">Povezivanje restorana</span> i pratite čarobnjak. Kada gateway bude na mreži, povežite kase i kuhinjske ekrane.</div></details>
       <details><summary>Šta se dešava ako nestane interneta?</summary><div class="a">Kase, kuhinjski ekrani, štampa i fiskalizacija rade preko lokalnog servera u restoranu, pa sala nastavlja da radi. Administracija i aplikacija za vlasnika prikažu nove podatke kada se veza vrati.</div></details>
       <details><summary>Kako da podelim račun na više gostiju?</summary><div class="a">Na ekranu naplate dodirnite <span class="ui">Podeli na 3</span> i dugmadima <kbd>−</kbd> i <kbd>+</kbd> podesite broj delova. Naplatite svaki deo posebno, gotovinom ili karticom.</div></details>
       <details><summary>Pogrešio sam stavku. Kako da je uklonim?</summary><div class="a">Dok stavka ima oznaku <b>NOVO</b>, dodirnite <span class="ui">Ukloni</span>. Kada je poslata u kuhinju, otkazivanje zavisi od ovlašćenja vaše uloge. Obratite se šefu smene.</div></details>
