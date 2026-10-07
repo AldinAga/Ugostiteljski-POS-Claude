@@ -13,9 +13,11 @@
  *   - GS V n       (0x1D 0x56 n)    paper cut (full / partial)
  *   - ESC p m t1 t2(0x1B 0x70 ...)  cash drawer kick pulse
  *
- * Text bytes are encoded as Latin-1 (ISO-8859-1), which matches the default/CP437-adjacent
- * single-byte code page most thermal printers boot into. Full code-page switching (ESC t n) and
- * raster logo printing (GS v 0) are out of scope for this round and are documented as future work.
+ * Text is encoded in code page PC852 (Latin-2), selected with ESC t 18 right after ESC @ on every
+ * job. PC852 is the single-byte table that holds the Serbian/Bosnian/Croatian letters (Č Ć Đ Š Ž);
+ * the Latin-1 this used to send has none of them, so a receipt for "Karađorđeva šnicla" came out
+ * garbled. Table 18 is PC852 on Epson and on the common ESC/POS clones (Xprinter, Rongta, HPRT).
+ * Raster logo printing (GS v 0) is still out of scope.
  */
 
 export const ESC = 0x1b;
@@ -31,6 +33,8 @@ export type CutMode = 'full' | 'partial';
 export const CMD = {
   /** ESC @ — reset the printer to its power-on default state. Always the first bytes of a job. */
   INIT: Buffer.from([ESC, 0x40]),
+  /** ESC t 18 — select character code table PC852 (Latin-2). Sent after INIT, which resets it. */
+  CODE_PAGE_PC852: Buffer.from([ESC, 0x74, 18]),
   /** ESC E 1 / ESC E 0 — bold emphasis on/off. */
   BOLD_ON: Buffer.from([ESC, 0x45, 0x01]),
   BOLD_OFF: Buffer.from([ESC, 0x45, 0x00]),
@@ -67,9 +71,61 @@ export function cutCommand(mode: CutMode): Buffer {
   return mode === 'partial' ? CMD.CUT_PARTIAL : CMD.CUT_FULL;
 }
 
-/** Encode text as Latin-1 bytes — the safe common-denominator single-byte code page. */
+/**
+ * PC852 upper half: the character at index i is byte 0x80 + i. Generated from Python's cp852
+ * codec rather than typed by hand, so a single wrong byte cannot hide in it.
+ */
+const PC852_HIGH =
+  'ÇüéâäůćçłëŐőîŹÄĆÉĹĺôöĽľŚśÖÜŤťŁ×čáíóúĄąŽžĘę¬źČş«»░▒▓│┤ÁÂĚŞ╣║╗╝Żż┐└┴┬├─┼Ăă╚╔╩╦╠═╬¤đĐĎËďŇÍÎě┘┌█▄ŢŮ▀ÓßÔŃńňŠšŔÚŕŰýÝţ´\u00ad˝˛ˇ˘§÷¸°¨˙űŘř■\u00a0';
+
+const PC852_BYTE = new Map<string, number>(
+  Array.from(PC852_HIGH, (ch, i) => [ch, 0x80 + i] as [string, number])
+);
+
+/**
+ * Characters PC852 lacks but that turn up in menu names and formatted amounts. Mapping them to
+ * the nearest ASCII keeps the line readable instead of printing a wrong glyph.
+ */
+const PRINT_FALLBACK: Record<string, string> = {
+  '\u201e': '"',
+  '\u201c': '"',
+  '\u201d': '"',
+  '\u2018': "'",
+  '\u2019': "'",
+  '\u201a': "'",
+  '\u2013': '-',
+  '\u2014': '-',
+  '\u2212': '-',
+  '\u2026': '...',
+  '\u20ac': 'EUR',
+  '\u202f': ' ',
+  '\u2009': ' ',
+  '\u2022': '*',
+  '\u00b7': '.',
+};
+
+/** Encode text for a printer switched to PC852; anything unprintable becomes '?'. */
 export function encodeText(text: string): Buffer {
-  return Buffer.from(text, 'latin1');
+  const bytes: number[] = [];
+  for (const ch of text.normalize('NFC')) {
+    const code = ch.codePointAt(0)!;
+    if (code < 0x80) {
+      bytes.push(code);
+      continue;
+    }
+    const mapped = PC852_BYTE.get(ch);
+    if (mapped !== undefined) {
+      bytes.push(mapped);
+      continue;
+    }
+    const fallback = PRINT_FALLBACK[ch];
+    if (fallback !== undefined) {
+      for (const c of fallback) bytes.push(c.charCodeAt(0));
+      continue;
+    }
+    bytes.push(0x3f); // '?'
+  }
+  return Buffer.from(bytes);
 }
 
 export interface ReceiptLine {
@@ -90,7 +146,7 @@ export interface ReceiptOptions {
  * around the text and a trailing LF), then an optional cash-drawer kick and paper cut.
  */
 export function buildReceipt(options: ReceiptOptions): Buffer {
-  const parts: Buffer[] = [CMD.INIT];
+  const parts: Buffer[] = [CMD.INIT, CMD.CODE_PAGE_PC852];
   let currentAlign: Align = 'left';
 
   for (const line of options.lines) {

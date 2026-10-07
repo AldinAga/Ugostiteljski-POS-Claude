@@ -22,6 +22,8 @@ const LF = 0x0a;
 const CMD = {
   /** ESC @ — reset the printer to its power-on default state. */
   INIT: [ESC, 0x40],
+  /** ESC t 18 — character code table PC852 (Latin-2), which holds Č Ć Đ Š Ž. INIT resets it. */
+  CODE_PAGE_PC852: [ESC, 0x74, 18],
   /** ESC E 1 / ESC E 0 — bold emphasis on/off. */
   BOLD_ON: [ESC, 0x45, 0x01],
   BOLD_OFF: [ESC, 0x45, 0x00],
@@ -53,17 +55,66 @@ function alignCommand(align: Align): readonly number[] {
   }
 }
 
-/** Encode text as Latin-1 bytes, matching escpos.ts's encodeText() on the gateway side. */
-function encodeTextBytes(text: string): number[] {
+/**
+ * PC852 upper half: the character at index i is byte 0x80 + i. Same table, generated from
+ * Python's cp852 codec, as encodeText() in the gateway's escpos.ts; keep the two identical.
+ */
+const PC852_HIGH =
+  'ÇüéâäůćçłëŐőîŹÄĆÉĹĺôöĽľŚśÖÜŤťŁ×čáíóúĄąŽžĘę¬źČş«»░▒▓│┤ÁÂĚŞ╣║╗╝Żż┐└┴┬├─┼Ăă╚╔╩╦╠═╬¤đĐĎËďŇÍÎě┘┌█▄ŢŮ▀ÓßÔŃńňŠšŔÚŕŰýÝţ´\u00ad˝˛ˇ˘§÷¸°¨˙űŘř■\u00a0';
+
+const PC852_BYTE = new Map<string, number>(
+  Array.from(PC852_HIGH, (ch, i) => [ch, 0x80 + i] as [string, number])
+);
+
+/** Characters PC852 lacks, printed as their nearest ASCII instead of a wrong glyph. */
+const PRINT_FALLBACK: Record<string, string> = {
+  '\u201e': '"',
+  '\u201c': '"',
+  '\u201d': '"',
+  '\u2018': "'",
+  '\u2019': "'",
+  '\u201a': "'",
+  '\u2013': '-',
+  '\u2014': '-',
+  '\u2212': '-',
+  '\u2026': '...',
+  '\u20ac': 'EUR',
+  '\u202f': ' ',
+  '\u2009': ' ',
+  '\u2022': '*',
+  '\u00b7': '.',
+};
+
+/**
+ * Encode text for a printer switched to PC852 (see CMD.CODE_PAGE_PC852). Latin-1, used
+ * before, has no Č Ć Đ Š Ž, so "Karađorđeva šnicla" printed garbled. Unknown characters
+ * become '?'.
+ */
+export function encodeTextBytes(text: string): number[] {
   const bytes: number[] = [];
-  for (let i = 0; i < text.length; i++) {
-    bytes.push(text.charCodeAt(i) & 0xff);
+  for (const ch of text.normalize('NFC')) {
+    const code = ch.codePointAt(0)!;
+    if (code < 0x80) {
+      bytes.push(code);
+      continue;
+    }
+    const mapped = PC852_BYTE.get(ch);
+    if (mapped !== undefined) {
+      bytes.push(mapped);
+      continue;
+    }
+    const fallback = PRINT_FALLBACK[ch];
+    if (fallback !== undefined) {
+      for (const c of fallback) bytes.push(c.charCodeAt(0));
+      continue;
+    }
+    bytes.push(0x3f); // '?'
   }
   return bytes;
 }
 
 function buildReceiptBytes(lines: ReceiptLine[]): Uint8Array {
-  const bytes: number[] = [...CMD.INIT];
+  const bytes: number[] = [...CMD.INIT, ...CMD.CODE_PAGE_PC852];
   let currentAlign: Align = 'left';
 
   for (const line of lines) {
@@ -121,12 +172,7 @@ export interface EnqueueReceiptPrintInput {
 }
 
 function buildReceiptLines(input: EnqueueReceiptPrintInput): ReceiptLine[] {
-  // Plain ASCII on purpose: the printer's Latin-1/CP437-adjacent code page (see
-  // encodeTextBytes below, mirroring escpos.ts on the gateway side) doesn't reliably
-  // round-trip Serbian diacritics (Č, Ć, Š, Đ, Ž) without code-page switching, which is
-  // documented as future work on the gateway side too. Product names typed with
-  // diacritics will still be sent as-is (best effort), same limitation as upstream.
-  const lines: ReceiptLine[] = [{ text: 'RACUN', bold: true, align: 'center' }];
+  const lines: ReceiptLine[] = [{ text: 'RAČUN', bold: true, align: 'center' }];
 
   for (const item of input.items) {
     lines.push({ text: `${item.quantity} x ${item.name}` });

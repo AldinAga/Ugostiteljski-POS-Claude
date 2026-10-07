@@ -53,9 +53,45 @@ describe('ESC/POS command bytes', () => {
     expect(CMD.LF).toEqual(Buffer.from([0x0a]));
   });
 
-  it('encodes text as Latin-1 bytes', () => {
+  it('selects code table PC852 with ESC t 18', () => {
+    expect(CMD.CODE_PAGE_PC852).toEqual(Buffer.from([0x1b, 0x74, 0x12]));
+  });
+
+  it('passes ASCII through unchanged', () => {
     expect(encodeText('AB')).toEqual(Buffer.from([0x41, 0x42]));
     expect(encodeText('')).toEqual(Buffer.alloc(0));
+  });
+
+  it('encodes every Serbian Latin letter to its PC852 byte', () => {
+    // Reference bytes from the PC852 code chart; Latin-1 has none of these letters.
+    expect(encodeText('ČčĆćĐđŠšŽž')).toEqual(
+      Buffer.from([0xac, 0x9f, 0x8f, 0x86, 0xd1, 0xd0, 0xe6, 0xe7, 0xa6, 0xa7])
+    );
+    expect(encodeText('Karađorđeva šnicla')).toEqual(
+      Buffer.from([
+        ...Buffer.from('Kara'),
+        0xd0,
+        ...Buffer.from('or'),
+        0xd0,
+        ...Buffer.from('eva '),
+        0xe7,
+        ...Buffer.from('nicla'),
+      ])
+    );
+  });
+
+  it('accepts a decomposed letter (č typed as c + combining caron) as the same byte', () => {
+    expect(encodeText('c\u030c')).toEqual(Buffer.from([0x9f]));
+  });
+
+  it('prints typographic quotes, dashes and the euro sign as their ASCII stand-ins', () => {
+    expect(encodeText('\u201ePazarište\u201c \u2013 5\u20ac')).toEqual(
+      Buffer.concat([Buffer.from('"Pazari'), Buffer.from([0xe7]), Buffer.from('te" - 5EUR')])
+    );
+  });
+
+  it('prints a character with no PC852 byte and no stand-in as "?"', () => {
+    expect(encodeText('a\u0436b')).toEqual(Buffer.from('a?b'));
   });
 });
 
@@ -65,6 +101,7 @@ describe('buildReceipt', () => {
 
     const expected = Buffer.concat([
       Buffer.from([0x1b, 0x40]), // INIT
+      Buffer.from([0x1b, 0x74, 0x12]), // code table PC852
       Buffer.from('HI', 'latin1'),
       Buffer.from([0x0a]), // LF after the line
       Buffer.from([0x0a]), // blank feed line before cut
@@ -80,6 +117,7 @@ describe('buildReceipt', () => {
 
     const expected = Buffer.concat([
       Buffer.from([0x1b, 0x40]),
+      Buffer.from([0x1b, 0x74, 0x12]),
       Buffer.from([0x1b, 0x45, 0x01]), // bold on
       Buffer.from('X', 'latin1'),
       Buffer.from([0x1b, 0x45, 0x00]), // bold off
@@ -101,6 +139,7 @@ describe('buildReceipt', () => {
 
     const expected = Buffer.concat([
       Buffer.from([0x1b, 0x40]),
+      Buffer.from([0x1b, 0x74, 0x12]),
       Buffer.from([0x1b, 0x61, 0x01]), // switch to center (once)
       Buffer.from('A', 'latin1'),
       Buffer.from([0x0a]),
@@ -120,6 +159,7 @@ describe('buildReceipt', () => {
 
     const expected = Buffer.concat([
       Buffer.from([0x1b, 0x40]),
+      Buffer.from([0x1b, 0x74, 0x12]),
       Buffer.from([0x1d, 0x21, 0x11]), // double size on
       Buffer.from('Y', 'latin1'),
       Buffer.from([0x1d, 0x21, 0x00]), // size normal
@@ -134,6 +174,7 @@ describe('buildReceipt', () => {
 
     const expected = Buffer.concat([
       Buffer.from([0x1b, 0x40]),
+      Buffer.from([0x1b, 0x74, 0x12]),
       Buffer.from('Z', 'latin1'),
       Buffer.from([0x0a]),
       Buffer.from([0x1b, 0x70, 0x00, 0x19, 0xfa]), // drawer kick
@@ -148,7 +189,11 @@ describe('buildReceipt', () => {
   it('omits the cut sequence entirely when cut is "none"', () => {
     const result = buildReceipt({ lines: [{ text: 'Q' }], cut: 'none' });
     expect(result).toEqual(
-      Buffer.concat([Buffer.from([0x1b, 0x40]), Buffer.from('Q', 'latin1'), Buffer.from([0x0a])])
+      Buffer.concat([
+        Buffer.from([0x1b, 0x40, 0x1b, 0x74, 0x12]),
+        Buffer.from('Q', 'latin1'),
+        Buffer.from([0x0a]),
+      ])
     );
   });
 });
@@ -156,7 +201,7 @@ describe('buildReceipt', () => {
 describe('renderInternalReceipt', () => {
   it('produces a valid ESC/POS byte stream starting with INIT and ending with a full cut', () => {
     const bytes = renderInternalReceipt({
-      title: 'INTERNI RACUN',
+      title: 'INTERNI RAČUN',
       lines: ['Stavka 1', 'Stavka 2'],
       totalLabel: 'UKUPNO',
       totalValue: '1000.00',
@@ -166,8 +211,9 @@ describe('renderInternalReceipt', () => {
     expect(bytes.subarray(0, 2)).toEqual(Buffer.from([0x1b, 0x40]));
     expect(bytes.subarray(bytes.length - 3)).toEqual(Buffer.from([0x1d, 0x56, 0x00]));
 
-    // Title bold + double-size + centered bytes must appear right after INIT.
-    const afterInit = bytes.subarray(2);
+    // The code table follows INIT, then the centered title.
+    expect(bytes.subarray(2, 5)).toEqual(Buffer.from([0x1b, 0x74, 0x12]));
+    const afterInit = bytes.subarray(5);
     expect(afterInit.subarray(0, 3)).toEqual(Buffer.from([0x1b, 0x61, 0x01])); // align center
   });
 });

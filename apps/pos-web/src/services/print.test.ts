@@ -13,6 +13,7 @@ vi.mock('@/api/gatewayClient', () => ({
 const {
   printReceipt,
   buildReceiptPayloadBase64,
+  encodeTextBytes,
   getDefaultPrinterId,
   __resetPrinterCacheForTests,
 } = await import('./print');
@@ -62,17 +63,47 @@ describe('print service', () => {
       expect(base64.length).toBeGreaterThan(0);
 
       const decoded = Buffer.from(base64, 'base64');
-      // ESC @ (init) must be the first two bytes.
-      expect(decoded[0]).toBe(0x1b);
-      expect(decoded[1]).toBe(0x40);
+      // ESC @ (init), then ESC t 18 selecting code table PC852.
+      expect(decoded.subarray(0, 5)).toEqual(Buffer.from([0x1b, 0x40, 0x1b, 0x74, 0x12]));
       // GS V 0 (full cut) must be the last three bytes.
       expect(decoded.subarray(decoded.length - 3)).toEqual(Buffer.from([0x1d, 0x56, 0x00]));
 
+      // 0xAC is Č in PC852.
+      expect(decoded.includes(Buffer.from([0x52, 0x41, 0xac, 0x55, 0x4e]))).toBe(true);
       const text = decoded.toString('latin1');
-      expect(text).toContain('RACUN');
       expect(text).toContain('Espresso');
       expect(text).toContain('UKUPNO');
       expect(text).toContain('Kusur');
+    });
+
+    it('prints Serbian letters in item names as PC852 bytes, not Latin-1', () => {
+      const base64 = buildReceiptPayloadBase64({
+        orderId: 'order-3',
+        items: [
+          {
+            name: 'Karađorđeva šnicla',
+            quantity: 1,
+            unitPriceMinor: 115000,
+            lineTotalMinor: 115000,
+          },
+          {
+            name: 'Ćevapi, čorba, žele',
+            quantity: 1,
+            unitPriceMinor: 69000,
+            lineTotalMinor: 69000,
+          },
+        ],
+        totalMinor: 184000,
+        currency: 'RSD',
+      });
+      const decoded = Buffer.from(base64, 'base64');
+      expect(decoded.includes(Buffer.from(encodeTextBytes('1 x Karađorđeva šnicla')))).toBe(true);
+      expect(encodeTextBytes('đ š Ć č ž')).toEqual([
+        0xd0, 0x20, 0xe7, 0x20, 0x8f, 0x20, 0x9f, 0x20, 0xa7,
+      ]);
+      expect(decoded.includes(Buffer.from([0x8f]))).toBe(true); // Ć
+      expect(decoded.includes(Buffer.from([0x9f]))).toBe(true); // č
+      expect(decoded.includes(Buffer.from([0xa7]))).toBe(true); // ž
     });
 
     it('omits tendered/change lines when not provided (e.g. non-cash tender)', () => {
