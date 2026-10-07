@@ -216,6 +216,9 @@ export async function fillEveryTenantTable(
     notificationEventId: event.id,
     channel: 'in_app',
     status: 'delivered',
+    // Every real code path that sets 'delivered' also sets deliveredAt; without it this row
+    // broke notification-invariants' table-wide scan on a server shared across spec files.
+    deliveredAt: new Date(),
   });
   await db
     .insert(schema.notificationPreferences)

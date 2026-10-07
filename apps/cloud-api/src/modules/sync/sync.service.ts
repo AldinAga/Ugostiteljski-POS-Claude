@@ -16,6 +16,7 @@ import {
   PaymentService,
 } from '../payments/payment.service';
 import { EmployeeAssertionService } from '../auth/employee-assertion.service';
+import { parseEventTime } from './event-time';
 
 /** The acting-employee fields every offline void event carries. */
 interface OfflineVoidActor {
@@ -35,17 +36,9 @@ function withoutBearer(payload: SyncEventDto['payload']): SyncEventDto['payload'
   return rest as SyncEventDto['payload'];
 }
 
-/**
- * The event's occurredAt as a Date. The gateway sends its outbox row's SQLite `created_at`
- * ("YYYY-MM-DD HH:MM:SS", UTC, no zone suffix); `new Date()` would read that as LOCAL time, so it
- * is pinned to UTC explicitly. Null when absent or unparseable.
- */
-export function parseEventTime(value: string | undefined): Date | null {
-  if (!value) return null;
-  const sqlite = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(\.\d+)?$/.test(value);
-  const date = new Date(sqlite ? `${value.replace(' ', 'T')}Z` : value);
-  return Number.isNaN(date.getTime()) ? null : date;
-}
+// Lives in its own dependency-free module so a test can load it in a child process
+// under a forced time zone; re-exported so existing importers keep working.
+export { parseEventTime };
 
 export interface SyncIngestResult {
   /**

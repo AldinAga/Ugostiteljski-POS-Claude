@@ -6,6 +6,8 @@ import {
   ValidationPipe,
 } from '@nestjs/common';
 import { parseEventTime, SyncService } from './sync.service';
+import { execFileSync } from 'node:child_process';
+import * as path from 'node:path';
 import { OrderItemNotFoundError, OrderNotOpenError } from '../orders/order.service';
 import { SyncEventDto } from './sync.dto';
 import { PaymentNotFoundError, PaymentOrderMismatchError } from '../payments/payment.service';
@@ -1085,28 +1087,36 @@ describe('SyncService', () => {
        * Review N5: the test above only failed without the fix on a machine east of UTC. This one
        * forces such a zone, proves the forcing took effect (a bare local-time parse no longer equals
        * the UTC instant), and pins the parser's answer to the explicit instant.
+       *
+       * The zone is forced in a child process. Setting process.env.TZ inside a Jest test does not
+       * reach Node's clock (the test sees a copy of the environment), so the in-process version of
+       * this check only passed on machines already east of UTC and failed on every UTC server.
        */
       it('parseEventTime reads the SQLite form as UTC whatever the process time zone', () => {
-        const previous = process.env.TZ;
-        process.env.TZ = 'Asia/Tokyo'; // UTC+9, no DST
-        try {
-          // Liveness of the forcing: in UTC+9 a zone-less local parse is 9 h off the UTC instant.
-          expect(new Date('2026-10-01T10:00:00').toISOString()).not.toBe(
-            '2026-10-01T10:00:00.000Z'
-          );
-          expect(parseEventTime('2026-10-01 10:00:00')?.toISOString()).toBe(
-            '2026-10-01T10:00:00.000Z'
-          );
-          // An explicit zone is honoured as given.
-          expect(parseEventTime('2026-10-01T10:00:00+02:00')?.toISOString()).toBe(
-            '2026-10-01T08:00:00.000Z'
-          );
-          expect(parseEventTime('not a date')).toBeNull();
-          expect(parseEventTime(undefined)).toBeNull();
-        } finally {
-          if (previous === undefined) delete process.env.TZ;
-          else process.env.TZ = previous;
-        }
+        const script = `
+          const { parseEventTime } = require(${JSON.stringify(require.resolve('./event-time'))});
+          const iso = (d) => (d ? d.toISOString() : null);
+          process.stdout.write(JSON.stringify({
+            localParse: new Date('2026-10-01T10:00:00').toISOString(),
+            sqlite: iso(parseEventTime('2026-10-01 10:00:00')),
+            explicit: iso(parseEventTime('2026-10-01T10:00:00+02:00')),
+          }));
+        `;
+        const out = JSON.parse(
+          execFileSync(process.execPath, ['-r', 'ts-node/register/transpile-only', '-e', script], {
+            cwd: path.resolve(__dirname, '../../..'),
+            env: { ...process.env, TZ: 'Asia/Tokyo' }, // UTC+9, no DST
+            encoding: 'utf8',
+          })
+        );
+
+        // Liveness of the forcing: in UTC+9 a zone-less local parse is 9 h off the UTC instant.
+        expect(out.localParse).not.toBe('2026-10-01T10:00:00.000Z');
+        expect(out.sqlite).toBe('2026-10-01T10:00:00.000Z');
+        // An explicit zone is honoured as given.
+        expect(out.explicit).toBe('2026-10-01T08:00:00.000Z');
+        expect(parseEventTime('not a date')).toBeNull();
+        expect(parseEventTime(undefined)).toBeNull();
       });
     });
 
