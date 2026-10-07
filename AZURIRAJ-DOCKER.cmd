@@ -5,7 +5,7 @@ chcp 65001 >nul
 cd /d "%~dp0"
 
 echo.
-echo === 1/4  Provera da li Docker Desktop radi ===
+echo === 1/5  Provera da li Docker Desktop radi ===
 docker info >nul 2>&1
 if errorlevel 1 (
   echo.
@@ -18,7 +18,7 @@ if errorlevel 1 (
 echo  OK
 
 echo.
-echo === 2/4  Preuzimanje najnovijeg koda (git pull) ===
+echo === 2/5  Preuzimanje najnovijeg koda (git pull) ===
 git checkout master
 git pull origin master
 if errorlevel 1 (
@@ -29,8 +29,20 @@ if errorlevel 1 (
 )
 
 echo.
-echo === 3/4  Ponovna izgradnja i pokretanje servisa (moze potrajati 5-15 min) ===
-docker compose -f infrastructure\docker\docker-compose.yml up -d --build
+echo === 3/5  Token za lokalni server (gateway) ===
+powershell -NoProfile -ExecutionPolicy Bypass -File infrastructure\docker\scripts\ensure-gateway-token.ps1 -EnvFile infrastructure\docker\.env
+if errorlevel 1 (
+  pause
+  exit /b 1
+)
+set /p GWTOKEN=<"%TEMP%\ugpos-gateway-token.txt"
+del "%TEMP%\ugpos-gateway-token.txt" >nul 2>&1
+echo  OK
+
+echo.
+echo === 4/5  Ponovna izgradnja i pokretanje servisa, ukljucujuci gateway (moze potrajati 5-15 min) ===
+rem --profile full-stack-dev ukljucuje i lokalni server (site-gateway) na portu 3100.
+docker compose -f infrastructure\docker\docker-compose.yml --profile full-stack-dev up -d --build
 if errorlevel 1 (
   echo.
   echo  Izgradnja nije uspela - posalji ovaj ekran Claude-u.
@@ -39,11 +51,18 @@ if errorlevel 1 (
 )
 
 echo.
-echo === 4/4  Poslednjih 40 linija loga cloud-api servisa ===
+echo === 5/5  Poslednje linije logova ===
 timeout /t 15 /nobreak >nul
-docker logs ugpos-cloud-api --tail 40
+docker logs ugpos-cloud-api --tail 20
+echo.
+docker logs ugpos-site-gateway --tail 15
 
 echo.
-echo  GOTOVO. Osvezi admin panel u browseru (Ctrl+F5) i probaj ponovo.
+echo  GOTOVO. Osvezi admin panel u browseru (Ctrl+F5).
+echo.
+echo  Carobnjak za povezivanje restorana:
+echo    1. Admin panel:        http://localhost:3001/locations/connect
+echo    2. Stranica gateway-a: http://localhost:3100/admin
+echo    3. Token gateway-a:    %GWTOKEN%
 echo.
 pause
