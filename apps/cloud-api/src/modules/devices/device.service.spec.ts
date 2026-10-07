@@ -340,9 +340,9 @@ describe('DeviceService', () => {
         from: () => ({ where: () => ({ limit: jest.fn().mockResolvedValue([]) }) }),
       });
 
-      await expect(
-        service.getUpdateChannel('missing', plaintextCredential)
-      ).rejects.toBeInstanceOf(NotFoundException);
+      await expect(service.getUpdateChannel('missing', plaintextCredential)).rejects.toBeInstanceOf(
+        NotFoundException
+      );
     });
 
     it('throws UnauthorizedException on a spoofed credential', async () => {
@@ -559,6 +559,95 @@ describe('DeviceService', () => {
 
       const device = await service.findByIdForCredentialAuth('dev-1');
       expect(device?.id).toBe('dev-1');
+    });
+  });
+
+  describe('getPairingCodeStatus', () => {
+    const issued = new Date('2026-10-07T10:00:00Z');
+    const redeemedAt = new Date('2026-10-07T10:02:00Z');
+
+    function selectSequence(...results: Row[][]) {
+      const limit = jest.fn();
+      for (const r of results) limit.mockResolvedValueOnce(r);
+      db.select.mockReturnValue({ from: () => ({ where: () => ({ limit }) }) });
+    }
+
+    function code(overrides: Row = {}): Row {
+      return {
+        id: 'pc-1',
+        tenantId: 't1',
+        locationId: 'loc-1',
+        deviceType: 'site_gateway',
+        expiresAt: new Date(issued.getTime() + 10 * 60_000),
+        redeemedAt: null,
+        redeemedDeviceId: null,
+        ...overrides,
+      };
+    }
+
+    it('404s a code the tenant does not own', async () => {
+      selectSequence([]);
+      await expect(service.getPairingCodeStatus('pc-1', 't2')).rejects.toBeInstanceOf(
+        NotFoundException
+      );
+    });
+
+    it('reports an unredeemed code past its expiry as expired', async () => {
+      selectSequence([code({ expiresAt: new Date(Date.now() - 1000) })]);
+      const status = await service.getPairingCodeStatus('pc-1', 't1');
+      expect(status).toMatchObject({ expired: true, redeemedAt: null, device: null });
+      expect(status.heardFromSince).toBe(false);
+    });
+
+    it('does not count the redemption instant itself as the device being heard from', async () => {
+      selectSequence(
+        [code({ redeemedAt, redeemedDeviceId: 'dev-1' })],
+        [
+          {
+            id: 'dev-1',
+            name: 'Gateway',
+            status: 'active',
+            lastSeenAt: redeemedAt,
+            credentialHash: 'x',
+          },
+        ]
+      );
+      const status = await service.getPairingCodeStatus('pc-1', 't1');
+      expect(status.device).toMatchObject({ id: 'dev-1', name: 'Gateway' });
+      expect(status.device).not.toHaveProperty('credentialHash');
+      expect(status.heardFromSince).toBe(false);
+      expect(status.expired).toBe(false);
+    });
+
+    it('reports a heartbeat after redemption as heard from', async () => {
+      selectSequence(
+        [code({ redeemedAt, redeemedDeviceId: 'dev-1' })],
+        [
+          {
+            id: 'dev-1',
+            name: 'Gateway',
+            status: 'active',
+            lastSeenAt: new Date(redeemedAt.getTime() + 45_000),
+            credentialHash: 'x',
+          },
+        ]
+      );
+      expect((await service.getPairingCodeStatus('pc-1', 't1')).heardFromSince).toBe(true);
+    });
+
+    it('never reports a revoked device as heard from', async () => {
+      selectSequence(
+        [code({ redeemedAt, redeemedDeviceId: 'dev-1' })],
+        [
+          {
+            id: 'dev-1',
+            status: 'revoked',
+            lastSeenAt: new Date(redeemedAt.getTime() + 45_000),
+            credentialHash: 'x',
+          },
+        ]
+      );
+      expect((await service.getPairingCodeStatus('pc-1', 't1')).heardFromSince).toBe(false);
     });
   });
 });

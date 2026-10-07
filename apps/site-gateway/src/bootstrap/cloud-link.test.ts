@@ -1,0 +1,403 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import Fastify from 'fastify';
+import Database from 'better-sqlite3';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  applyCloudLink,
+  cloudLinkPath,
+  CloudLinkError,
+  linkToCloud,
+  normalizeCloudApiUrl,
+  readCloudLink,
+  type CloudLink,
+} from './cloud-link.js';
+import { registerCloudLinkRoutes } from '../api/cloud-link-routes.js';
+import { DeviceAuthService, registerDeviceAuth, sha256Hex } from '../core/device-auth.js';
+import { runMigrations } from '../database/migrate.js';
+import { GATEWAY_AJV_OPTIONS } from '../core/gateway.js';
+import type { Config } from '../config/index.js';
+
+const TENANT = '11111111-1111-4111-8111-111111111111';
+const LOCATION = '22222222-2222-4222-8222-222222222222';
+const DEVICE = '33333333-3333-4333-8333-333333333333';
+
+let dataDir: string;
+
+beforeEach(() => {
+  dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cloud-link-'));
+});
+afterEach(() => {
+  fs.rmSync(dataDir, { recursive: true, force: true });
+});
+
+function storedLink(overrides: Partial<CloudLink> = {}): CloudLink {
+  return {
+    cloudApiUrl: 'https://cloud.example.rs',
+    deviceId: DEVICE,
+    deviceCredential: 'c'.repeat(64),
+    tenantId: TENANT,
+    locationId: LOCATION,
+    entitlementPublicKey: 'PUBKEY',
+    deviceName: 'Gateway',
+    linkedAt: '2026-10-07T10:00:00.000Z',
+    ...overrides,
+  };
+}
+
+function writeLink(link: CloudLink = storedLink()) {
+  fs.writeFileSync(cloudLinkPath(dataDir), JSON.stringify(link));
+}
+
+function json(status: number, body: unknown): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'content-type': 'application/json' },
+  });
+}
+
+/** A cloud-api double answering by path, recording what was asked. */
+function fakeCloud(routes: Record<string, () => Response | Promise<Response>>) {
+  const calls: Array<{ url: string; body?: any }> = [];
+  const fetchImpl = vi.fn(async (input: any, init?: any) => {
+    const url = String(input);
+    calls.push({ url, body: init?.body ? JSON.parse(init.body) : undefined });
+    const key = Object.keys(routes).find((k) => url.endsWith(k));
+    if (!key) return json(404, { message: 'not found' });
+    return routes[key]();
+  }) as unknown as typeof fetch;
+  return { fetchImpl, calls };
+}
+
+function redeemOk(deviceType = 'site_gateway') {
+  return json(201, {
+    deviceId: DEVICE,
+    credential: 'f'.repeat(64),
+    device: { id: DEVICE, tenantId: TENANT, locationId: LOCATION, deviceType },
+  });
+}
+
+describe('applyCloudLink', () => {
+  it('fills an empty environment from the stored link', () => {
+    writeLink();
+    const env: Record<string, string | undefined> = {};
+    const result = applyCloudLink(dataDir, env);
+    expect(env).toMatchObject({
+      DEVICE_ID: DEVICE,
+      DEVICE_CREDENTIAL: 'c'.repeat(64),
+      SITE_ID: DEVICE,
+      TENANT_ID: TENANT,
+      LOCATION_ID: LOCATION,
+      CLOUD_API_URL: 'https://cloud.example.rs',
+      ENTITLEMENT_PUBLIC_KEY: 'PUBKEY',
+    });
+    expect(result.applied).toContain('DEVICE_CREDENTIAL');
+  });
+
+  it('treats the empty strings docker-compose passes for unset variables as unset', () => {
+    writeLink();
+    const env: Record<string, string | undefined> = {
+      DEVICE_ID: '',
+      DEVICE_CREDENTIAL: '',
+      TENANT_ID: '',
+    };
+    applyCloudLink(dataDir, env);
+    expect(env.DEVICE_ID).toBe(DEVICE);
+    expect(env.TENANT_ID).toBe(TENANT);
+  });
+
+  it('leaves values the operator set in the environment alone', () => {
+    writeLink();
+    const env: Record<string, string | undefined> = { CLOUD_API_URL: 'http://cloud-api:3000' };
+    applyCloudLink(dataDir, env);
+    expect(env.CLOUD_API_URL).toBe('http://cloud-api:3000');
+    expect(env.DEVICE_ID).toBe(DEVICE);
+  });
+
+  it('never mixes an env identity with the stored one', () => {
+    writeLink();
+    const env: Record<string, string | undefined> = { DEVICE_ID: 'env-device' };
+    const result = applyCloudLink(dataDir, env);
+    expect(env.DEVICE_CREDENTIAL).toBeUndefined();
+    expect(env.TENANT_ID).toBeUndefined();
+    expect(result.applied).toEqual([]);
+    expect(result.skipped).toMatch(/precedence/);
+  });
+
+  it('runs unlinked, with a reason, when the file is corrupt', () => {
+    fs.writeFileSync(cloudLinkPath(dataDir), '{not json');
+    const env: Record<string, string | undefined> = {};
+    const result = applyCloudLink(dataDir, env);
+    expect(env.DEVICE_ID).toBeUndefined();
+    expect(result.skipped).toMatch(/unreadable/);
+  });
+});
+
+describe('normalizeCloudApiUrl', () => {
+  it('accepts the origin with or without the api prefix and trailing slash', () => {
+    expect(normalizeCloudApiUrl('https://pos.example.rs/')).toBe('https://pos.example.rs');
+    expect(normalizeCloudApiUrl(' https://pos.example.rs/api/v1/ ')).toBe('https://pos.example.rs');
+  });
+
+  it('refuses something that is not an http(s) address', () => {
+    expect(() => normalizeCloudApiUrl('pos.example.rs')).toThrow(CloudLinkError);
+    expect(() => normalizeCloudApiUrl('ftp://pos.example.rs')).toThrow(CloudLinkError);
+  });
+});
+
+describe('linkToCloud', () => {
+  it('redeems the code as this gateway and stores the identity privately', async () => {
+    const { fetchImpl, calls } = fakeCloud({
+      '/devices/pairing-codes/redeem': () => redeemOk(),
+      '/entitlements/trust-keys': () => json(200, { keys: [{ keyId: 'k1', publicKey: 'PUB1' }] }),
+    });
+
+    const result = await linkToCloud({
+      dataDir,
+      cloudApiUrl: 'https://cloud.example.rs/',
+      code: ' k7qm-4xp2ra ',
+      name: 'Gateway sala',
+      fetchImpl,
+    });
+
+    expect(calls[0].url).toBe('https://cloud.example.rs/api/v1/devices/pairing-codes/redeem');
+    expect(calls[0].body).toMatchObject({ code: 'K7QM4XP2RA', name: 'Gateway sala' });
+    expect(result.warnings).toEqual([]);
+    expect(readCloudLink(dataDir)).toMatchObject({
+      deviceId: DEVICE,
+      deviceCredential: 'f'.repeat(64),
+      tenantId: TENANT,
+      locationId: LOCATION,
+      entitlementPublicKey: 'PUB1',
+      cloudApiUrl: 'https://cloud.example.rs',
+    });
+    if (process.platform !== 'win32') {
+      expect(fs.statSync(cloudLinkPath(dataDir)).mode & 0o077).toBe(0);
+    }
+    // No temp file is left next to it.
+    expect(fs.readdirSync(dataDir)).toEqual(['cloud-link.json']);
+  });
+
+  it('refuses a code minted for another kind of device and stores nothing', async () => {
+    const { fetchImpl } = fakeCloud({
+      '/devices/pairing-codes/redeem': () => redeemOk('pos'),
+    });
+    await expect(
+      linkToCloud({ dataDir, cloudApiUrl: 'https://c.rs', code: 'X', name: 'G', fetchImpl })
+    ).rejects.toThrow(/drugi tip uređaja \(pos\)/);
+    expect(readCloudLink(dataDir)).toBeNull();
+  });
+
+  it.each([
+    ['Pairing code has expired', /istekao/],
+    ['Pairing code has already been used', /već iskorišćen/],
+    ['Invalid pairing code', /nije ispravan/],
+  ])('explains "%s" in Serbian', async (message, expected) => {
+    const { fetchImpl } = fakeCloud({
+      '/devices/pairing-codes/redeem': () => json(400, { statusCode: 400, message }),
+    });
+    await expect(
+      linkToCloud({ dataDir, cloudApiUrl: 'https://c.rs', code: 'X', name: 'G', fetchImpl })
+    ).rejects.toThrow(expected);
+    expect(readCloudLink(dataDir)).toBeNull();
+  });
+
+  it('says the cloud is unreachable when the request never gets an answer', async () => {
+    const fetchImpl = vi.fn(async () => {
+      throw new TypeError('fetch failed');
+    }) as unknown as typeof fetch;
+    await expect(
+      linkToCloud({ dataDir, cloudApiUrl: 'https://c.rs', code: 'X', name: 'G', fetchImpl })
+    ).rejects.toMatchObject({ status: 502, message: expect.stringMatching(/nije dostupan/) });
+  });
+
+  it('does not redeem a second code once linked', async () => {
+    writeLink();
+    const { fetchImpl, calls } = fakeCloud({ '/devices/pairing-codes/redeem': () => redeemOk() });
+    await expect(
+      linkToCloud({ dataDir, cloudApiUrl: 'https://c.rs', code: 'X', name: 'G', fetchImpl })
+    ).rejects.toMatchObject({ status: 409 });
+    expect(calls).toHaveLength(0);
+  });
+
+  it('picks the key that signed the tenant snapshot during a key rotation', async () => {
+    const { fetchImpl } = fakeCloud({
+      '/devices/pairing-codes/redeem': () => redeemOk(),
+      '/entitlements/trust-keys': () =>
+        json(200, {
+          keys: [
+            { keyId: 'old', publicKey: 'PUB-OLD' },
+            { keyId: 'new', publicKey: 'PUB-NEW' },
+          ],
+        }),
+      [`/entitlements/current/${TENANT}`]: () =>
+        json(200, { snapshot: { issuerKeyId: 'new', payload: {} } }),
+    });
+    const { link } = await linkToCloud({
+      dataDir,
+      cloudApiUrl: 'https://c.rs',
+      code: 'X',
+      name: 'G',
+      fetchImpl,
+    });
+    expect(link.entitlementPublicKey).toBe('PUB-NEW');
+  });
+
+  it('links anyway but warns when no entitlement key can be fetched', async () => {
+    const { fetchImpl } = fakeCloud({
+      '/devices/pairing-codes/redeem': () => redeemOk(),
+      '/entitlements/trust-keys': () => json(200, { keys: [] }),
+    });
+    const result = await linkToCloud({
+      dataDir,
+      cloudApiUrl: 'https://c.rs',
+      code: 'X',
+      name: 'G',
+      fetchImpl,
+    });
+    expect(result.link.entitlementPublicKey).toBeNull();
+    expect(result.warnings.join(' ')).toMatch(/ENTITLEMENT_PUBLIC_KEY/);
+  });
+});
+
+describe('cloud-link routes', () => {
+  const ADMIN_TOKEN = 'operator-token-123';
+  const TILL = 'till-1';
+  const TILL_CREDENTIAL = 'd'.repeat(64);
+
+  async function makeApp(configOverrides: Partial<Config> = {}, link?: any) {
+    const db = new Database(':memory:');
+    runMigrations(db);
+    db.prepare(
+      `INSERT INTO device (id, site_id, name, credential_hash, tenant_id, location_id, status)
+       VALUES (?, 'site', 'Kasa', ?, ?, ?, 'active')`
+    ).run(TILL, sha256Hex(TILL_CREDENTIAL), TENANT, LOCATION);
+    const logger = { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} } as any;
+    const app = Fastify({ ajv: { customOptions: { ...GATEWAY_AJV_OPTIONS } } });
+    registerDeviceAuth(app, new DeviceAuthService(db, logger), logger, { adminToken: ADMIN_TOKEN });
+    const onLinked = vi.fn();
+    const config = {
+      dataDir,
+      CLOUD_API_URL: 'http://cloud-api:3000',
+      ...configOverrides,
+    } as unknown as Config;
+    registerCloudLinkRoutes(app, { config, logger, onLinked, link });
+    await app.ready();
+    return { app, onLinked };
+  }
+
+  const admin = { 'x-gateway-admin-token': ADMIN_TOKEN };
+
+  it('is closed to anyone without the admin token', async () => {
+    const { app } = await makeApp();
+    const get = await app.inject({ method: 'GET', url: '/api/cloud-link' });
+    const post = await app.inject({
+      method: 'POST',
+      url: '/api/cloud-link',
+      payload: { code: 'X' },
+    });
+    expect(get.statusCode).toBe(401);
+    expect(post.statusCode).toBe(401);
+  });
+
+  it('is closed to a paired till too: linking picks the tenant money is written into', async () => {
+    const link = vi.fn();
+    const { app } = await makeApp({}, link);
+    const till = { 'x-device-id': TILL, 'x-device-credential': TILL_CREDENTIAL };
+    const get = await app.inject({ method: 'GET', url: '/api/cloud-link', headers: till });
+    const post = await app.inject({
+      method: 'POST',
+      url: '/api/cloud-link',
+      headers: till,
+      payload: { code: 'X' },
+    });
+    expect(get.statusCode).toBe(401);
+    expect(post.statusCode).toBe(401);
+    expect(link).not.toHaveBeenCalled();
+  });
+
+  it('links, answers, and only then asks to be restarted', async () => {
+    const link = vi.fn(async () => ({ link: storedLink(), warnings: [] }));
+    const { app, onLinked } = await makeApp({}, link);
+
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/cloud-link',
+      headers: admin,
+      payload: { code: 'K7QM4XP2RA' },
+    });
+
+    expect(res.statusCode).toBe(201);
+    expect(res.json()).toMatchObject({ linked: true, deviceId: DEVICE, restarting: true });
+    // Defaults to the configured cloud address when the page sends none.
+    expect(link).toHaveBeenCalledWith(
+      expect.objectContaining({ cloudApiUrl: 'http://cloud-api:3000', code: 'K7QM4XP2RA' })
+    );
+    await vi.waitFor(() => expect(onLinked).toHaveBeenCalledTimes(1), { timeout: 2000 });
+  });
+
+  it('refuses to re-link a gateway that already runs with an identity', async () => {
+    const link = vi.fn();
+    const { app } = await makeApp({ DEVICE_ID: DEVICE, DEVICE_CREDENTIAL: 'x' } as any, link);
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/cloud-link',
+      headers: admin,
+      payload: { code: 'X' },
+    });
+    expect(res.statusCode).toBe(409);
+    expect(link).not.toHaveBeenCalled();
+  });
+
+  it('passes a cloud refusal through with its message and does not restart', async () => {
+    const link = vi.fn(async () => {
+      throw new CloudLinkError('Kod je istekao. U admin panelu napravite novi.', 400);
+    });
+    const { app, onLinked } = await makeApp({}, link);
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/cloud-link',
+      headers: admin,
+      payload: { code: 'X' },
+    });
+    expect(res.statusCode).toBe(400);
+    expect(res.json().error.message).toMatch(/istekao/);
+    await new Promise((r) => setTimeout(r, 700));
+    expect(onLinked).not.toHaveBeenCalled();
+  });
+
+  it('lets only one link attempt run at a time', async () => {
+    let release!: () => void;
+    const link = vi.fn(
+      () =>
+        new Promise<any>((resolve) => {
+          release = () => resolve({ link: storedLink(), warnings: [] });
+        })
+    );
+    const { app } = await makeApp({}, link);
+    const first = app.inject({
+      method: 'POST',
+      url: '/api/cloud-link',
+      headers: admin,
+      payload: { code: 'X' },
+    });
+    await vi.waitFor(() => expect(link).toHaveBeenCalledTimes(1));
+    const second = await app.inject({
+      method: 'POST',
+      url: '/api/cloud-link',
+      headers: admin,
+      payload: { code: 'X' },
+    });
+    expect(second.statusCode).toBe(409);
+    release();
+    expect((await first).statusCode).toBe(201);
+  });
+
+  it('reports a stored link that is not running yet as waiting for a restart', async () => {
+    writeLink();
+    const { app } = await makeApp();
+    const res = await app.inject({ method: 'GET', url: '/api/cloud-link', headers: admin });
+    expect(res.json()).toMatchObject({ linked: true, source: 'admin', pendingRestart: true });
+  });
+});

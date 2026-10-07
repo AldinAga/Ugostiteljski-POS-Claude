@@ -1216,6 +1216,40 @@ describe('Tenant isolation — real SQL', () => {
       expect(row.status).toBe('active');
       expect(row.revokedAt).toBeNull();
     });
+
+    it('does not let one tenant watch another tenant pairing code', async () => {
+      // The connection wizard polls this by code id; the id travels through the browser.
+      const issued = await devices.generatePairingCode({
+        tenantId: b.tenantId,
+        locationId: b.locationId,
+        deviceType: 'site_gateway',
+      });
+
+      await expect(
+        devices.getPairingCodeStatus(issued.pairingCodeId, a.tenantId)
+      ).rejects.toBeInstanceOf(NotFoundException);
+      await expect(
+        devices.getPairingCodeStatus(issued.pairingCodeId, b.tenantId)
+      ).resolves.toMatchObject({ pairingCodeId: issued.pairingCodeId, redeemedAt: null });
+    });
+
+    it('reports a redeemed code with its device, and a heartbeat only once it is later', async () => {
+      const issued = await devices.generatePairingCode({
+        tenantId: b.tenantId,
+        locationId: b.locationId,
+        deviceType: 'site_gateway',
+      });
+      const redeemed = await devices.redeemPairingCode({ code: issued.code, name: 'Gateway B' });
+
+      const right = await devices.getPairingCodeStatus(issued.pairingCodeId, b.tenantId);
+      expect(right.device).toMatchObject({ id: redeemed.deviceId, name: 'Gateway B' });
+      expect(right.heardFromSince).toBe(false);
+
+      await new Promise((r) => setTimeout(r, 5));
+      await devices.heartbeat(redeemed.deviceId, { credential: redeemed.credential });
+      const after = await devices.getPairingCodeStatus(issued.pairingCodeId, b.tenantId);
+      expect(after.heardFromSince).toBe(true);
+    });
   });
 
   describe('audit', () => {

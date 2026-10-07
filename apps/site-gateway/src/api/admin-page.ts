@@ -1,8 +1,9 @@
 import type { FastifyInstance } from 'fastify';
 
 /**
- * Local operator page for minting pairing codes and for the cloud-sync dead letters (events
- * the cloud refused, with a requeue button): GET /admin on the gateway.
+ * Local operator page for linking this gateway to the cloud (the code from admin-web's
+ * "Povezivanje restorana" wizard), minting terminal pairing codes, and the cloud-sync dead
+ * letters (events the cloud refused, with a requeue button): GET /admin on the gateway.
  *
  * Why here and not in admin-web: pairing codes are issued by THIS gateway, which in
  * production sits behind the restaurant's router — the cloud admin panel cannot reach it.
@@ -94,6 +95,10 @@ const PAGE_HTML = `<!doctype html>
   #failed-list li, #stuck-list li { flex-direction: column; gap: .2rem; }
   #failed-list li > span, #stuck-list li > span { overflow-wrap: anywhere; }
   #failed-list li code, #stuck-list li code { font: .78rem ui-monospace, Consolas, monospace; color: var(--muted); overflow-wrap: anywhere; }
+  .badge { font-size: .78rem; font-weight: 700; padding: .25rem .6rem; border-radius: 999px; background: rgba(127,127,127,.15); color: var(--muted); white-space: nowrap; }
+  .badge.ok { background: color-mix(in srgb, var(--ok) 18%, transparent); color: var(--ok); }
+  .badge.warn { background: color-mix(in srgb, #d97706 20%, transparent); color: #d97706; }
+  .code-input { font: 700 1.35rem ui-monospace, "Cascadia Mono", Consolas, monospace; letter-spacing: .14em; text-transform: uppercase; }
   [hidden] { display: none !important; }
   @media (prefers-reduced-motion: reduce) {
     .code { animation: none; }
@@ -106,16 +111,46 @@ const PAGE_HTML = `<!doctype html>
 <main>
   <header>
     <h1>Povezivanje uređaja</h1>
-    <p class="sub">Generišite kod i unesite ga na POS kasi ili kuhinjskom ekranu (KDS).</p>
+    <p class="sub">Prvo povežite gateway sa oblakom, zatim generišite kod za svaku POS kasu ili kuhinjski ekran (KDS).</p>
   </header>
 
-  <section class="card" aria-labelledby="gen-title">
-    <h2 id="gen-title" hidden>Novi kod</h2>
-    <div class="field">
-      <label for="token">Administratorski token gateway-a</label>
-      <input id="token" type="password" autocomplete="off" placeholder="GATEWAY_ADMIN_TOKEN" />
-      <p class="hint">Pamti se u ovom pregledaču. Nalazi se u pristupnim podacima (GATEWAY_ADMIN_TOKEN).</p>
+  <section class="card">
+    <label for="token">Administratorski token gateway-a</label>
+    <input id="token" type="password" autocomplete="off" placeholder="GATEWAY_ADMIN_TOKEN" />
+    <p class="hint">Pamti se u ovom pregledaču. Nalazi se u pristupnim podacima (GATEWAY_ADMIN_TOKEN).</p>
+  </section>
+
+  <section class="card" aria-labelledby="cloud-title">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:.75rem;margin-bottom:.75rem">
+      <h2 id="cloud-title" style="margin:0;font-size:1.05rem">Veza sa oblakom</h2>
+      <span id="cloud-badge" class="badge">–</span>
     </div>
+    <div id="cloud-linked" hidden>
+      <ul id="cloud-facts"></ul>
+    </div>
+    <form id="cloud-form" hidden>
+      <p class="hint" style="margin:0 0 1rem">U admin panelu otvorite <b>Povezivanje restorana</b>, izaberite lokaciju i prepišite kod ovde.</p>
+      <div class="field">
+        <label for="cloud-code">Kod iz admin panela</label>
+        <input id="cloud-code" class="code-input" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="32" placeholder="npr. K7QM4XP2RA" />
+      </div>
+      <div class="row">
+        <div class="field">
+          <label for="cloud-url">Adresa oblaka</label>
+          <input id="cloud-url" type="url" placeholder="https://pos.example.rs" />
+        </div>
+        <div class="field">
+          <label for="cloud-name">Naziv gateway-a</label>
+          <input id="cloud-name" type="text" maxlength="100" value="Gateway" />
+        </div>
+      </div>
+      <button id="cloud-link" class="btn" type="submit">Poveži sa oblakom</button>
+    </form>
+    <p id="cloud-msg" class="msg" role="status"></p>
+  </section>
+
+  <section class="card" aria-labelledby="gen-title">
+    <h2 id="gen-title" style="margin:0 0 .9rem;font-size:1.05rem">Kod za kasu ili kuhinju</h2>
     <div class="field">
       <span id="type-label" style="display:block;font-size:.85rem;color:var(--muted);margin-bottom:.35rem">Tip uređaja</span>
       <div class="seg" role="group" aria-labelledby="type-label">
@@ -414,6 +449,115 @@ const PAGE_JS = `(() => {
     try { await navigator.clipboard.writeText(codeEl.textContent); setMsg('Kod je kopiran.', 'ok'); }
     catch (e) { setMsg('Kopiranje nije uspelo — prepišite kod ručno.', 'err'); }
   });
+  const cloudForm = $('cloud-form');
+  const cloudBtn = $('cloud-link');
+  const cloudMsg = $('cloud-msg');
+  const cloudBadge = $('cloud-badge');
+
+  function setCloudMsg(text, kind) {
+    cloudMsg.textContent = text || '';
+    cloudMsg.className = 'msg' + (kind ? ' ' + kind : '');
+  }
+
+  function setBadge(text, kind) {
+    cloudBadge.textContent = text;
+    cloudBadge.className = 'badge' + (kind ? ' ' + kind : '');
+  }
+
+  function fact(label, value) {
+    const li = document.createElement('li');
+    const k = document.createElement('small');
+    k.textContent = label;
+    const v = document.createElement('span');
+    v.textContent = value;
+    v.style.overflowWrap = 'anywhere';
+    v.style.textAlign = 'right';
+    li.append(k, v);
+    return li;
+  }
+
+  async function loadCloud() {
+    if (!tokenInput.value.trim()) { setBadge('Unesite token'); return; }
+    try {
+      const res = await fetch('/api/cloud-link', { headers: headers() });
+      if (res.status === 401) { setBadge('Pogrešan token'); cloudForm.hidden = true; return; }
+      if (!res.ok) { setBadge('Nedostupno'); return; }
+      const s = await res.json();
+      $('cloud-linked').hidden = !s.linked;
+      cloudForm.hidden = s.linked;
+      if (s.linked) {
+        setBadge(s.pendingRestart ? 'Čeka restart' : 'Povezan', s.pendingRestart ? 'warn' : 'ok');
+        const facts = $('cloud-facts');
+        facts.innerHTML = '';
+        if (s.deviceName) facts.append(fact('Naziv', s.deviceName));
+        facts.append(fact('Oblak', s.cloudApiUrl || '–'));
+        facts.append(fact('Lokacija', s.locationId || 'sve lokacije'));
+        facts.append(fact('ID uređaja', s.deviceId || '–'));
+        if (s.linkedAt) facts.append(fact('Povezan', new Date(s.linkedAt).toLocaleString('sr-Latn-RS')));
+        if (!s.entitlementKeyConfigured && !s.pendingRestart) {
+          setCloudMsg('Javni ključ licence nije podešen — licenca se ne može proveriti.', 'err');
+        } else if (s.pendingRestart) {
+          setCloudMsg('Veza je sačuvana, ali gateway još radi sa starim podešavanjima. Pokrenite ga ponovo.', 'err');
+        }
+      } else {
+        setBadge('Nije povezan', 'warn');
+        const url = $('cloud-url');
+        if (!url.value && s.cloudApiUrl) url.value = s.cloudApiUrl;
+      }
+    } catch (e) {
+      setBadge('Nedostupno');
+    }
+  }
+
+  async function waitForRestart() {
+    // The gateway exits right after answering and its supervisor starts it again.
+    await new Promise((r) => setTimeout(r, 2500));
+    for (let i = 0; i < 40; i++) {
+      try {
+        const res = await fetch('/api/cloud-link', { headers: headers() });
+        if (res.ok) {
+          const s = await res.json();
+          if (s.linked && !s.pendingRestart) return true;
+        }
+      } catch (e) {}
+      await new Promise((r) => setTimeout(r, 1500));
+    }
+    return false;
+  }
+
+  cloudForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (!tokenInput.value.trim()) { setCloudMsg('Unesite administratorski token.', 'err'); tokenInput.focus(); return; }
+    const code = $('cloud-code').value.trim();
+    if (!code) { setCloudMsg('Unesite kod iz admin panela.', 'err'); $('cloud-code').focus(); return; }
+    cloudBtn.disabled = true;
+    cloudBtn.innerHTML = '<span class="spinner" aria-hidden="true"></span> Povezujem…';
+    setCloudMsg('');
+    try {
+      const body = { code, name: $('cloud-name').value.trim() || 'Gateway' };
+      const url = $('cloud-url').value.trim();
+      if (url) body.cloudApiUrl = url;
+      const res = await fetch('/api/cloud-link', { method: 'POST', headers: headers(), body: JSON.stringify(body) });
+      const data = await res.json().catch(() => ({}));
+      if (res.status === 401) throw new Error('Pogrešan administratorski token.');
+      if (!res.ok) throw new Error((data.error && data.error.message) || ('Gateway je odbio zahtev (' + res.status + ').'));
+      setBadge('Ponovo se pokreće…', 'warn');
+      setCloudMsg('Povezano! Gateway se ponovo pokreće sa novim podešavanjima…', 'ok');
+      const back = await waitForRestart();
+      await loadCloud();
+      const warn = (data.warnings || []).join(' ');
+      if (back) setCloudMsg('Gateway je povezan sa oblakom. Vratite se u admin panel — čarobnjak će to potvrditi.' + (warn ? ' ' + warn : ''), warn ? 'err' : 'ok');
+      else setCloudMsg('Veza je sačuvana, ali se gateway nije sam pokrenuo. Pokrenite ga ponovo (servis ili Docker).', 'err');
+    } catch (err) {
+      setCloudMsg(err.message || 'Povezivanje nije uspelo.', 'err');
+    } finally {
+      cloudBtn.disabled = false;
+      cloudBtn.textContent = 'Poveži sa oblakom';
+    }
+  });
+  tokenInput.addEventListener('change', loadCloud);
+
+  loadCloud();
   loadDevices();
   loadSync();
 })();`;

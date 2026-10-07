@@ -6,6 +6,8 @@ import { createDatabase } from './database/connection.js';
 import { registerHealthRoutes } from './api/health.js';
 import { registerApiRoutes } from './api/routes.js';
 import { registerAdminPage } from './api/admin-page.js';
+import { registerCloudLinkRoutes } from './api/cloud-link-routes.js';
+import { applyCloudLink } from './bootstrap/cloud-link.js';
 import { registerMetricsRoutes } from './api/metrics-routes.js';
 import { setupWebSocket } from './api/websocket.js';
 import { MetricsService } from './components/metrics.service.js';
@@ -42,8 +44,16 @@ async function bootstrap() {
   // loadConfig() reads process.env synchronously at call time, not later.
   await resolveGatewaySecrets();
 
+  // The first pass resolves DATA_DIR (possibly from .env); the stored cloud link then fills
+  // whatever identity the environment leaves empty, and the second pass picks that up.
+  const linkResult = applyCloudLink(loadConfig().dataDir);
   const config = loadConfig();
   const logger = createLogger(config);
+  if (linkResult.applied.length > 0) {
+    logger.info({ keys: linkResult.applied }, 'Cloud link loaded from cloud-link.json');
+  } else if (linkResult.skipped) {
+    logger.warn(linkResult.skipped);
+  }
 
   logger.info({ config: { port: config.PORT, host: config.HOST } }, 'Starting site gateway');
 
@@ -129,6 +139,11 @@ async function bootstrap() {
     { pairingLimiter }
   );
   registerAdminPage(gateway);
+  registerCloudLinkRoutes(gateway, {
+    config,
+    logger,
+    onLinked: () => void shutdown('cloud-link'),
+  });
 
   registerPrintRoutes(gateway, printQueue, logger);
   registerFiscalRoutes(gateway, fiscalService, logger);

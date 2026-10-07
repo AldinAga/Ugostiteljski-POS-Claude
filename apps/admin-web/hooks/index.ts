@@ -38,6 +38,8 @@ export {
   useReorderReport,
   useStockLevels,
   useLocations,
+  useGeneratePairingCode,
+  usePairingCodeStatus,
   useCreateLocation,
   useUpdateLocation,
   useDeactivateLocation,

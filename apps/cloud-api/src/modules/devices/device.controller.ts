@@ -42,6 +42,23 @@ export class DeviceController {
     );
   }
 
+  @Get('pairing-codes/:id')
+  @RequirePermission('settings.manage')
+  @ApiOperation({
+    summary: 'Status of a pairing code this tenant issued — redeemed yet, and by which device',
+  })
+  @ApiResponse({ status: 200, description: 'Pairing code status' })
+  @ApiResponse({
+    status: 404,
+    description: "Pairing code not found (or does not belong to the caller's tenant)",
+  })
+  async getPairingCodeStatus(@Param('id') id: string, @Req() request: any) {
+    // The admin-web connection wizard polls this while the operator types the code into the
+    // gateway. Scoped to request.tenantId like findById: a code id from another tenant reads
+    // as missing, so the route cannot be used to watch someone else's onboarding.
+    return this.deviceService.getPairingCodeStatus(id, request.tenantId);
+  }
+
   @Post('pairing-codes/redeem')
   @SkipAuth()
   @SkipTenancy()

@@ -359,6 +359,14 @@ body {
   }
 }
 
+/* Connection wizard: each step slides in from just below. */
+@keyframes wizard-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
 @keyframes btn-spin {
   to {
     transform: rotate(360deg);

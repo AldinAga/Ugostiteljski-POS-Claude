@@ -52,6 +52,20 @@ Environment variables (all optional; sensible defaults provided):
 
 On Windows the data directory defaults to `%LOCALAPPDATA%\ugostiteljski-pos\site-gateway`. Override with `DATA_DIR` for full control.
 
+## Connecting to the cloud
+
+No env editing is needed to link a new gateway. In admin-web open **Povezivanje
+restorana**, pick the location, and type the code it shows into the gateway's own
+page (`http://<gateway>:3100/admin`, card "Veza sa oblakom", needs
+`GATEWAY_ADMIN_TOKEN`). The gateway redeems the code, stores its identity in
+`${DATA_DIR}/cloud-link.json` (mode 0600) and restarts; its supervisor (Docker
+`restart: unless-stopped` or the Windows service) brings it back linked.
+
+The file only fills variables the environment leaves empty, and the identity
+(`DEVICE_ID`/`DEVICE_CREDENTIAL`/`TENANT_ID`/`LOCATION_ID`) is taken from it whole
+or not at all. To re-link, stop the gateway, delete `cloud-link.json`, revoke the
+old device in the cloud, and run the wizard again.
+
 ## Health Endpoints
 
 - `GET /live` — liveness probe (process is running)

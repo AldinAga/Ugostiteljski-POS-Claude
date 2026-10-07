@@ -222,6 +222,10 @@ const ADMIN_ONLY_ROUTES = new Set<string>([
   'GET /api/outbox/failed',
   'POST /api/outbox/requeue',
   'POST /api/outbox/skip',
+  // Linking decides which tenant this gateway writes orders and payments into. A paired till
+  // must never be able to re-point it.
+  'GET /api/cloud-link',
+  'POST /api/cloud-link',
 ]);
 
 function readHeader(value: unknown): string | undefined {

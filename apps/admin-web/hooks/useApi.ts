@@ -80,6 +80,8 @@ import type {
   DeliverySettings,
   UpsertDeliverySettingsDto,
   OwnerDashboard,
+  DevicePairingCode,
+  PairingCodeStatus,
 } from '@/types';
 
 // Base generic hooks
@@ -1425,5 +1427,34 @@ export function useRemoveLoginBackgroundImage() {
         `/platform/login-background/image?url=${encodeURIComponent(url)}`
       ),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['platform', 'login-background'] }),
+  });
+}
+
+// ============================================
+// Device pairing (restaurant connection wizard)
+// ============================================
+
+// POST /devices/pairing-codes — @RequirePermission('settings.manage'). The DTO
+// still validates `tenantId`, but DeviceController overwrites it with the
+// authenticated tenant, so the value sent here only has to be well-formed.
+export function useGeneratePairingCode() {
+  return useMutation({
+    mutationFn: (data: { tenantId: string; locationId: string; deviceType: 'site_gateway' }) =>
+      apiClient.post<DevicePairingCode>('/devices/pairing-codes', data),
+  });
+}
+
+// GET /devices/pairing-codes/:id — polled while the operator types the code
+// into the gateway; stops once the gateway has been heard from or the code died.
+export function usePairingCodeStatus(pairingCodeId: string | null, intervalMs = 3000) {
+  return useQuery({
+    queryKey: ['devices', 'pairing-codes', pairingCodeId],
+    queryFn: () => apiClient.get<PairingCodeStatus>(`/devices/pairing-codes/${pairingCodeId}`),
+    enabled: Boolean(pairingCodeId),
+    refetchInterval: (query) => {
+      const data = query.state.data;
+      if (data?.heardFromSince || (data?.expired && !data.redeemedAt)) return false;
+      return intervalMs;
+    },
   });
 }

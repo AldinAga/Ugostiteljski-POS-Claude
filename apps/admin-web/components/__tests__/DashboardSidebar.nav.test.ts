@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { navigation, visibleNavigation } from '../DashboardSidebar';
+import { activeHref, navigation, visibleNavigation } from '../DashboardSidebar';
 
 // Permission sets as /auth/me returns them. The cashier set is the seed's
 // "Kasir" role after migration 0032; the owner set is every key, which is how
@@ -49,6 +49,7 @@ describe('admin-web sidebar gating', () => {
       'Izvještaji',
       'Postavke',
       'Poređenje lokacija',
+      'Povezivanje restorana',
     ]) {
       expect(visible, hidden).not.toContain(hidden);
     }
@@ -68,5 +69,14 @@ describe('admin-web sidebar gating', () => {
 
   it('an employee with no permissions sees only the dashboard', () => {
     expect(names([])).toEqual(['Nadzorna ploča']);
+  });
+});
+
+describe('admin-web sidebar highlight', () => {
+  it('marks only the most specific item for a nested page', () => {
+    expect(activeHref('/locations/connect', navigation)).toBe('/locations/connect');
+    expect(activeHref('/locations', navigation)).toBe('/locations');
+    expect(activeHref('/locations/abc', navigation)).toBe('/locations');
+    expect(activeHref('/', navigation)).toBe('/');
   });
 });

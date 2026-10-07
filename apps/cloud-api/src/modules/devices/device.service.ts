@@ -89,6 +89,56 @@ export class DeviceService {
   }
 
   /**
+   * What the admin-web connection wizard needs to move on: has the code been redeemed, by which
+   * device, and has that device been heard from since. `heardFromSince` is the proof the device
+   * is actually running with its new credential -- redemption alone sets last_seen_at to the
+   * redemption instant, so only a LATER heartbeat counts.
+   */
+  async getPairingCodeStatus(id: string, tenantId: string) {
+    const [code] = await this.db
+      .select()
+      .from(schema.devicePairingCodes)
+      .where(
+        and(eq(schema.devicePairingCodes.id, id), eq(schema.devicePairingCodes.tenantId, tenantId))
+      )
+      .limit(1);
+    if (!code) {
+      throw new NotFoundException('Pairing code not found');
+    }
+
+    let device: ReturnType<typeof toPublicDevice> | null = null;
+    if (code.redeemedDeviceId) {
+      const row = await this.findById(code.redeemedDeviceId, tenantId);
+      device = row ? toPublicDevice(row) : null;
+    }
+
+    const redeemedAt = code.redeemedAt ? new Date(code.redeemedAt) : null;
+    const lastSeenAt = device?.lastSeenAt ? new Date(device.lastSeenAt) : null;
+
+    return {
+      pairingCodeId: code.id,
+      deviceType: code.deviceType,
+      locationId: code.locationId,
+      expiresAt: code.expiresAt,
+      expired: !redeemedAt && new Date(code.expiresAt).getTime() <= Date.now(),
+      redeemedAt: code.redeemedAt,
+      device: device
+        ? {
+            id: device.id,
+            name: device.name,
+            status: device.status,
+            platform: device.platform,
+            appVersion: device.appVersion,
+            lastSeenAt: device.lastSeenAt,
+          }
+        : null,
+      heardFromSince: Boolean(
+        redeemedAt && lastSeenAt && device?.status !== 'revoked' && lastSeenAt > redeemedAt
+      ),
+    };
+  }
+
+  /**
    * Redeem a one-time pairing code and register the device it authorizes.
    *
    * Atomic: the whole read-check-insert-claim sequence runs inside a single

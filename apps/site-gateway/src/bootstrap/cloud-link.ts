@@ -1,0 +1,310 @@
+/**
+ * Gateway <-> cloud link, made from a pairing code instead of hand-edited env vars.
+ *
+ * WHY THIS EXISTS
+ * ---------------
+ * Connecting a new restaurant used to mean: call POST /devices/pairing-codes and
+ * /pairing-codes/redeem by hand, then copy DEVICE_ID, DEVICE_CREDENTIAL, TENANT_ID,
+ * LOCATION_ID and ENTITLEMENT_PUBLIC_KEY into the gateway's environment. Nobody setting up a
+ * restaurant can be expected to do that. Now admin-web mints the code, the operator types it
+ * into the gateway's own /admin page, and the gateway redeems it itself and keeps the result
+ * in `${DATA_DIR}/cloud-link.json`.
+ *
+ * The file only fills in values the environment leaves EMPTY, so an operator who configured
+ * the gateway by env keeps full control. The identity is applied as a whole or not at all: a
+ * DEVICE_ID from one pairing with a credential from another would authenticate as nobody.
+ */
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+export const CLOUD_LINK_FILENAME = 'cloud-link.json';
+
+export interface CloudLink {
+  cloudApiUrl: string;
+  deviceId: string;
+  deviceCredential: string;
+  tenantId: string;
+  locationId: string | null;
+  entitlementPublicKey: string | null;
+  deviceName: string;
+  linkedAt: string;
+}
+
+type Env = Record<string, string | undefined>;
+
+function isUnset(value: string | undefined): boolean {
+  // docker-compose's `${VAR:-}` passes an empty string, not an absent variable.
+  return value === undefined || value.trim() === '';
+}
+
+export function cloudLinkPath(dataDir: string): string {
+  return path.join(dataDir, CLOUD_LINK_FILENAME);
+}
+
+export function readCloudLink(dataDir: string): CloudLink | null {
+  let raw: string;
+  try {
+    raw = fs.readFileSync(cloudLinkPath(dataDir), 'utf8');
+  } catch (err: any) {
+    if (err?.code === 'ENOENT') return null;
+    throw err;
+  }
+  const parsed = JSON.parse(raw) as Partial<CloudLink>;
+  if (!parsed.deviceId || !parsed.deviceCredential || !parsed.tenantId || !parsed.cloudApiUrl) {
+    throw new Error(`${CLOUD_LINK_FILENAME} is missing required fields`);
+  }
+  return parsed as CloudLink;
+}
+
+export interface ApplyCloudLinkResult {
+  /** The env keys this call filled in from the file. */
+  applied: string[];
+  /** Set when the file exists but was not used, with the reason, for a startup warning. */
+  skipped?: string;
+}
+
+/**
+ * Fills empty env vars from the stored link. Call between two loadConfig() passes: the first
+ * resolves DATA_DIR (which may itself come from .env), the second sees the applied values.
+ */
+export function applyCloudLink(dataDir: string, env: Env = process.env): ApplyCloudLinkResult {
+  let link: CloudLink | null;
+  try {
+    link = readCloudLink(dataDir);
+  } catch (err: any) {
+    return {
+      applied: [],
+      skipped: `${cloudLinkPath(dataDir)} is unreadable (${err?.message ?? err}); the gateway runs unlinked`,
+    };
+  }
+  if (!link) return { applied: [] };
+
+  if (!isUnset(env.DEVICE_CREDENTIAL) || !isUnset(env.DEVICE_ID)) {
+    return {
+      applied: [],
+      skipped:
+        'DEVICE_ID/DEVICE_CREDENTIAL are set in the environment, which takes precedence over cloud-link.json',
+    };
+  }
+
+  const values: Record<string, string | null> = {
+    DEVICE_ID: link.deviceId,
+    DEVICE_CREDENTIAL: link.deviceCredential,
+    // The gateway's site identity is the cloud device it was registered as.
+    SITE_ID: link.deviceId,
+    TENANT_ID: link.tenantId,
+    LOCATION_ID: link.locationId,
+    CLOUD_API_URL: link.cloudApiUrl,
+    ENTITLEMENT_PUBLIC_KEY: link.entitlementPublicKey,
+  };
+
+  const applied: string[] = [];
+  for (const [key, value] of Object.entries(values)) {
+    if (value && isUnset(env[key])) {
+      env[key] = value;
+      applied.push(key);
+    }
+  }
+  return { applied };
+}
+
+/** A failure the operator can act on; `message` is shown on the gateway page as is. */
+export class CloudLinkError extends Error {
+  constructor(
+    message: string,
+    readonly status: number
+  ) {
+    super(message);
+    this.name = 'CloudLinkError';
+  }
+}
+
+/** Accepts `https://host`, `https://host/` and `https://host/api/v1`; returns the bare origin+path. */
+export function normalizeCloudApiUrl(input: string): string {
+  let url: URL;
+  try {
+    url = new URL(input.trim());
+  } catch {
+    throw new CloudLinkError('Adresa oblaka nije ispravna (primer: https://pos.example.rs).', 400);
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+    throw new CloudLinkError('Adresa oblaka mora počinjati sa http:// ili https://.', 400);
+  }
+  const pathname = url.pathname.replace(/\/+$/, '').replace(/\/api\/v1$/, '');
+  return `${url.origin}${pathname}`;
+}
+
+/** cloud-api's English BadRequest messages for a code, in the words the operator needs. */
+function describeRedeemFailure(status: number, message: string): string {
+  if (/already been used/i.test(message)) {
+    return 'Ovaj kod je već iskorišćen. U admin panelu napravite novi.';
+  }
+  if (/expired/i.test(message)) return 'Kod je istekao. U admin panelu napravite novi.';
+  if (/invalid pairing code/i.test(message)) {
+    return 'Kod nije ispravan. Proverite da li ste ga dobro prepisali.';
+  }
+  if (status === 429) return 'Previše pokušaja. Sačekajte minut pa pokušajte ponovo.';
+  return `Oblak je odbio kod (${status}${message ? `: ${message}` : ''}).`;
+}
+
+async function readJson(res: Response): Promise<any> {
+  try {
+    return await res.json();
+  } catch {
+    return null;
+  }
+}
+
+export interface LinkToCloudInput {
+  dataDir: string;
+  cloudApiUrl: string;
+  code: string;
+  name: string;
+  appVersion?: string;
+  fetchImpl?: typeof fetch;
+  timeoutMs?: number;
+}
+
+export interface LinkToCloudResult {
+  link: CloudLink;
+  /** Things that work but need attention, in Serbian, for the operator page. */
+  warnings: string[];
+}
+
+/**
+ * Redeems a cloud pairing code as this gateway and stores the resulting identity.
+ *
+ * The file is created with link(2) from a temp file, which fails if it already exists: two
+ * concurrent attempts cannot both store an identity, and a crash mid-write never leaves a
+ * half-written credential file under the real name.
+ */
+export async function linkToCloud(input: LinkToCloudInput): Promise<LinkToCloudResult> {
+  const fetchImpl = input.fetchImpl ?? fetch;
+  const timeoutMs = input.timeoutMs ?? 15000;
+  const cloudApiUrl = normalizeCloudApiUrl(input.cloudApiUrl);
+  const apiBase = `${cloudApiUrl}/api/v1`;
+  const code = input.code.replace(/[\s-]/g, '').toUpperCase();
+  if (!code) throw new CloudLinkError('Unesite kod iz admin panela.', 400);
+
+  const target = cloudLinkPath(input.dataDir);
+  if (fs.existsSync(target)) {
+    throw new CloudLinkError('Gateway je već povezan sa oblakom.', 409);
+  }
+
+  let res: Response;
+  try {
+    res = await fetchImpl(`${apiBase}/devices/pairing-codes/redeem`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        code,
+        name: input.name,
+        platform: os.platform(),
+        appVersion: input.appVersion,
+      }),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  } catch {
+    throw new CloudLinkError(
+      `Oblak nije dostupan na ${cloudApiUrl}. Proverite adresu i internet vezu.`,
+      502
+    );
+  }
+
+  const body = await readJson(res);
+  if (!res.ok) {
+    const message = Array.isArray(body?.message)
+      ? body.message.join(', ')
+      : String(body?.message ?? '');
+    throw new CloudLinkError(
+      describeRedeemFailure(res.status, message),
+      res.status === 429 ? 429 : 400
+    );
+  }
+
+  const deviceId: unknown = body?.deviceId;
+  const credential: unknown = body?.credential;
+  const device = body?.device ?? {};
+  if (typeof deviceId !== 'string' || typeof credential !== 'string' || !device.tenantId) {
+    throw new CloudLinkError('Oblak je vratio neočekivan odgovor na kod.', 502);
+  }
+  if (device.deviceType !== 'site_gateway') {
+    // The cloud already registered a device for this code; it just is not a gateway. Saying so
+    // lets the operator revoke it rather than wonder about a stray entry in the device list.
+    throw new CloudLinkError(
+      `Ovaj kod je napravljen za drugi tip uređaja (${device.deviceType}). ` +
+        'U admin panelu pokrenite „Povezivanje restorana” i iskoristite taj kod.',
+      400
+    );
+  }
+
+  const warnings: string[] = [];
+  const entitlementPublicKey = await fetchEntitlementKey(
+    fetchImpl,
+    apiBase,
+    device.tenantId,
+    timeoutMs
+  ).catch(() => null);
+  if (!entitlementPublicKey) {
+    warnings.push(
+      'Javni ključ licence nije preuzet; gateway će raditi, ali licencu ne može da proveri ' +
+        'dok se ENTITLEMENT_PUBLIC_KEY ne podesi.'
+    );
+  }
+
+  const link: CloudLink = {
+    cloudApiUrl,
+    deviceId,
+    deviceCredential: credential,
+    tenantId: device.tenantId,
+    locationId: device.locationId ?? null,
+    entitlementPublicKey,
+    deviceName: input.name,
+    linkedAt: new Date().toISOString(),
+  };
+
+  fs.mkdirSync(input.dataDir, { recursive: true });
+  const temp = `${target}.${process.pid}.${Date.now()}.tmp`;
+  fs.writeFileSync(temp, JSON.stringify(link, null, 2), { mode: 0o600 });
+  try {
+    fs.linkSync(temp, target);
+  } catch (err: any) {
+    if (err?.code === 'EEXIST') {
+      throw new CloudLinkError('Gateway je već povezan sa oblakom.', 409);
+    }
+    throw err;
+  } finally {
+    fs.rmSync(temp, { force: true });
+  }
+
+  return { link, warnings };
+}
+
+/**
+ * The key to verify entitlement snapshots with. With one active key there is nothing to
+ * choose; during a rotation, the one that signed this tenant's current snapshot is the one the
+ * gateway will be handed first.
+ */
+async function fetchEntitlementKey(
+  fetchImpl: typeof fetch,
+  apiBase: string,
+  tenantId: string,
+  timeoutMs: number
+): Promise<string | null> {
+  const res = await fetchImpl(`${apiBase}/entitlements/trust-keys`, {
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  if (!res.ok) return null;
+  const keys: Array<{ keyId: string; publicKey: string }> = (await readJson(res))?.keys ?? [];
+  if (keys.length === 0) return null;
+  if (keys.length === 1) return keys[0].publicKey;
+
+  const current = await fetchImpl(
+    `${apiBase}/entitlements/current/${encodeURIComponent(tenantId)}`,
+    { signal: AbortSignal.timeout(timeoutMs) }
+  ).catch(() => null);
+  const snapshot = current?.ok ? (await readJson(current))?.snapshot : null;
+  const signingKeyId = snapshot?.issuerKeyId ?? snapshot?.payload?.key_id;
+  return (keys.find((k) => k.keyId === signingKeyId) ?? keys[0]).publicKey;
+}

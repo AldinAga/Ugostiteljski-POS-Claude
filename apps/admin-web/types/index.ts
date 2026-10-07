@@ -1119,3 +1119,36 @@ export interface OwnerDashboard {
   recentActivity: OwnerActivityItem[];
   byLocation: OwnerLocationMetrics[];
 }
+
+// ============================================
+// Device pairing (connection wizard)
+// ============================================
+
+// POST /devices/pairing-codes — `settings.manage`. The plaintext code is
+// returned exactly once, here; the server keeps only its hash.
+export interface DevicePairingCode {
+  pairingCodeId: string;
+  code: string;
+  deviceType: string;
+  expiresAt: string;
+}
+
+// GET /devices/pairing-codes/:id — `settings.manage`, tenant-scoped.
+export interface PairingCodeStatus {
+  pairingCodeId: string;
+  deviceType: string;
+  locationId: string | null;
+  expiresAt: string;
+  expired: boolean;
+  redeemedAt: string | null;
+  device: {
+    id: string;
+    name: string;
+    status: string;
+    platform: string | null;
+    appVersion: string | null;
+    lastSeenAt: string | null;
+  } | null;
+  /** A heartbeat arrived after redemption: the device is running with its new credential. */
+  heardFromSince: boolean;
+}

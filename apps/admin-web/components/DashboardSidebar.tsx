@@ -13,6 +13,7 @@ import {
   LayoutDashboard,
   LogOut,
   Package,
+  PlugZap,
   Scale,
   Settings,
   ShoppingCart,
@@ -62,6 +63,14 @@ export const navigation: readonly NavItem[] = [
     icon: GitCompareArrows,
     anyOf: [PERMISSIONS.OWNER_DASHBOARD_VIEW],
   },
+  // Gateway <-> cloud pairing mints a code with POST /devices/pairing-codes,
+  // which is settings.manage.
+  {
+    name: 'Povezivanje restorana',
+    href: '/locations/connect',
+    icon: PlugZap,
+    anyOf: [PERMISSIONS.SETTINGS_MANAGE],
+  },
   { name: 'Katalog', href: '/catalog', icon: BookOpen, anyOf: [PERMISSIONS.CATALOG_VIEW] },
   { name: 'Artikli', href: '/items', icon: Package, anyOf: [STOCK] },
   { name: 'Jedinice mjere', href: '/units-of-measure', icon: Scale, anyOf: [STOCK] },
@@ -90,6 +99,20 @@ export function visibleNavigation(
   items: readonly NavItem[] = navigation
 ): NavItem[] {
   return items.filter((item) => hasAnyPermission(permissions, item.anyOf ?? []));
+}
+
+/**
+ * The one nav item to highlight: the longest href the path falls under, so
+ * `/locations/connect` marks "Povezivanje restorana" and not also "Lokacije".
+ */
+export function activeHref(pathname: string, items: readonly NavItem[]): string | undefined {
+  let best: string | undefined;
+  for (const { href } of items) {
+    const matches =
+      href === '/' ? pathname === '/' : pathname === href || pathname.startsWith(href + '/');
+    if (matches && (!best || href.length > best.length)) best = href;
+  }
+  return best;
 }
 
 export default function DashboardSidebar() {
@@ -143,10 +166,7 @@ export default function DashboardSidebar() {
         <nav className="flex-1 py-4 px-2 overflow-y-auto" aria-label="Glavna navigacija">
           <ul className="space-y-1" role="list">
             {items.map((item) => {
-              const isActive =
-                item.href === '/'
-                  ? pathname === '/'
-                  : pathname === item.href || pathname.startsWith(item.href + '/');
+              const isActive = activeHref(pathname, items) === item.href;
               const Icon = item.icon;
               return (
                 <li key={item.name}>
