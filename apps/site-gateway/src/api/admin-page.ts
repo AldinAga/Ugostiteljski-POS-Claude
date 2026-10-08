@@ -563,6 +563,8 @@ const PAGE_JS = `(() => {
 })();`;
 
 export function registerAdminPage(gateway: FastifyInstance): void {
+  gateway.get('/', async (_request, reply) => reply.redirect('/admin'));
+
   gateway.get('/admin', async (_request, reply) => {
     return reply
       .type('text/html; charset=utf-8')

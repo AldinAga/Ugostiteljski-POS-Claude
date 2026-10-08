@@ -457,6 +457,12 @@ describe('pairing bootstrap', () => {
     expect(res.statusCode).toBe(401);
   });
 
+  it('sends an operator who opens the bare gateway address to the page', async () => {
+    const res = await h.app.inject({ method: 'GET', url: '/' });
+    expect(res.statusCode).toBe(302);
+    expect(res.headers.location).toBe('/admin');
+  });
+
   it('serves the operator page and its script without any credential (they carry no data)', async () => {
     const page = await h.app.inject({ method: 'GET', url: '/admin' });
     const script = await h.app.inject({ method: 'GET', url: '/admin/app.js' });

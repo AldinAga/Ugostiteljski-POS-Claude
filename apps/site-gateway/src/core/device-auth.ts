@@ -196,6 +196,9 @@ const EXEMPT_ROUTES = new Set<string>([
   // secret. Everything the page DOES goes through the protected API with the admin token.
   'GET /admin',
   'GET /admin/app.js',
+  // Bare redirect to /admin, so an operator who types only the gateway's address lands on the
+  // page instead of a 401 body. Carries nothing.
+  'GET /',
 ]);
 
 /**
