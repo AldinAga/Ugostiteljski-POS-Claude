@@ -57,12 +57,23 @@ docker logs ugpos-cloud-api --tail 20
 echo.
 docker logs ugpos-site-gateway --tail 15
 
+rem Read the ports Docker actually published: .env may override the defaults.
+set ADMINPORT=
+set GWPORT=
+for /f "tokens=2 delims=:" %%P in ('docker port ugpos-admin-web 3000 2^>nul ^| findstr /b "0.0.0.0"') do set ADMINPORT=%%P
+for /f "tokens=2 delims=:" %%P in ('docker port ugpos-site-gateway 3100 2^>nul ^| findstr /b "0.0.0.0"') do set GWPORT=%%P
+
 echo.
 echo  GOTOVO. Osvezi admin panel u browseru (Ctrl+F5).
 echo.
+if "%ADMINPORT%"=="" echo  PAZNJA: admin panel (ugpos-admin-web) ne radi - posalji ovaj ekran Claude-u.
+if "%GWPORT%"=="" echo  PAZNJA: gateway (ugpos-site-gateway) ne radi - posalji ovaj ekran Claude-u.
 echo  Carobnjak za povezivanje restorana:
-echo    1. Admin panel:        http://localhost:3001/locations/connect
-echo    2. Stranica gateway-a: http://localhost:3100/admin
+echo    1. Admin panel:        http://localhost:%ADMINPORT%/locations/connect
+echo    2. Stranica gateway-a: http://localhost:%GWPORT%/admin
+echo       (ovu adresu upisite i u polje "adresa gateway-a" u carobnjaku)
 echo    3. Token gateway-a:    %GWTOKEN%
+echo.
+docker compose -f infrastructure\docker\docker-compose.yml --profile full-stack-dev ps --format "table {{.Name}}\t{{.Status}}\t{{.Ports}}"
 echo.
 pause
