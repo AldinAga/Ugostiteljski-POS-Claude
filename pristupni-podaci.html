@@ -1,0 +1,318 @@
+<!doctype html>
+<html lang="sr">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Pristupni podaci — Ugostiteljski POS</title>
+<style>
+  :root {
+    --bg: #0f0f1a;
+    --bg-card: linear-gradient(165deg, #1f2246 0%, #1a1a2e 45%);
+    --border: #2a2a4a;
+    --text: #ffffff;
+    --text-secondary: #b0b0b0;
+    --text-muted: #8b8ba7;
+    --accent: #60a5fa;
+    --accent-fill: #2563eb;
+    --success: #4ade80;
+    --warning: #fbbf24;
+    --danger: #f87171;
+    --mono: ui-monospace, "SFMono-Regular", Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding-block: 2.5rem;
+    padding-inline: 1.25rem;
+    background: radial-gradient(120% 60% at 50% 0%, rgba(96,165,250,0.08) 0%, transparent 55%), var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    line-height: 1.5;
+  }
+  .wrap { max-width: 980px; margin: 0 auto; }
+  header { text-align: center; margin-bottom: 2.5rem; }
+  header .logo {
+    width: 56px; height: 56px; border-radius: 16px;
+    background: linear-gradient(135deg, var(--accent-fill), #1d4ed8);
+    display: inline-flex; align-items: center; justify-content: center;
+    font-size: 1.75rem; margin-bottom: 0.75rem;
+    box-shadow: 0 8px 24px rgba(37,99,235,0.35);
+  }
+  h1 {
+    font-size: 1.9rem; margin: 0 0 0.35rem;
+    background: linear-gradient(90deg, var(--accent), var(--accent-fill));
+    background-clip: text; -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+  }
+  header p { color: var(--text-secondary); margin: 0; }
+  .banner {
+    display: flex; gap: 0.75rem; align-items: flex-start;
+    border-radius: 12px; padding: 1rem 1.25rem; margin-bottom: 1rem; font-size: 0.92rem;
+  }
+  .banner .icon { font-size: 1.3rem; flex-shrink: 0; }
+  .banner--ok { background: rgba(74,222,128,0.08); border: 1px solid var(--success); }
+  .banner--warn { background: rgba(251,191,36,0.1); border: 1px solid var(--warning); margin-bottom: 2rem; }
+  section { margin-bottom: 2.25rem; }
+  h2 {
+    font-size: 1.15rem; margin: 0 0 1rem;
+    padding-bottom: 0.5rem; border-bottom: 1px solid var(--border);
+    display: flex; align-items: center; gap: 0.5rem;
+  }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 1rem; }
+  .card {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 1.25rem 1.4rem;
+    box-shadow: 0 4px 16px rgba(0,0,0,0.3), inset 0 1px 0 rgba(255,255,255,0.03);
+  }
+  .card--highlight { border-color: rgba(96,165,250,0.55); box-shadow: 0 8px 28px -8px rgba(37,99,235,0.5); }
+  .card-title { display: flex; align-items: center; justify-content: space-between; gap: .5rem; margin-bottom: 0.85rem; }
+  .card-title .name { font-weight: 700; font-size: 1.05rem; }
+  .badge {
+    font-size: 0.7rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.03em;
+    padding: 0.2rem 0.55rem; border-radius: 999px; white-space: nowrap;
+  }
+  .badge--staff { background: rgba(96,165,250,0.15); color: var(--accent); border: 1px solid rgba(96,165,250,0.4); }
+  .badge--admin { background: rgba(74,222,128,0.15); color: var(--success); border: 1px solid rgba(74,222,128,0.4); }
+  .badge--guest { background: rgba(251,191,36,0.15); color: var(--warning); border: 1px solid rgba(251,191,36,0.4); }
+  .badge--infra { background: rgba(139,139,167,0.15); color: var(--text-muted); border: 1px solid rgba(139,139,167,0.4); }
+  a.link { color: var(--accent); text-decoration: none; font-family: var(--mono); font-size: 0.9rem; word-break: break-all; }
+  a.link:hover { text-decoration: underline; }
+  .row { display: flex; justify-content: space-between; gap: 1rem; padding: 0.4rem 0; font-size: 0.9rem; }
+  .row + .row { border-top: 1px solid rgba(255,255,255,0.05); }
+  .row .k { color: var(--text-muted); flex-shrink: 0; }
+  .row .v { font-family: var(--mono); text-align: right; word-break: break-all; }
+  .desc { color: var(--text-secondary); font-size: 0.85rem; margin: 0.6rem 0 0; }
+  table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+  th, td { text-align: left; padding: 0.6rem 0.75rem; border-bottom: 1px solid var(--border); }
+  th { color: var(--text-muted); font-weight: 600; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.03em; }
+  td.mono, th.mono { font-family: var(--mono); }
+  .pill { display: inline-block; padding: 0.15rem 0.5rem; border-radius: 6px; font-size: 0.78rem; font-weight: 600; }
+  .pill--owner { background: rgba(74,222,128,0.15); color: var(--success); }
+  .pill--cashier { background: rgba(96,165,250,0.15); color: var(--accent); }
+  .pill--waiter { background: rgba(251,191,36,0.15); color: var(--warning); }
+  code {
+    background: rgba(255,255,255,0.06); padding: 0.1rem 0.4rem; border-radius: 4px;
+    font-family: var(--mono); font-size: 0.85em; word-break: break-all;
+  }
+  pre {
+    background: rgba(0,0,0,0.35); border: 1px solid var(--border); border-radius: 10px;
+    padding: .8rem 1rem; overflow-x: auto; font-family: var(--mono); font-size: .85rem; margin: .5rem 0 0;
+  }
+  ol.steps { margin: 0; padding-left: 1.2rem; color: var(--text-secondary); font-size: .92rem; }
+  ol.steps li { margin: .35rem 0; }
+  ol.steps strong { color: var(--text); }
+  footer { text-align: center; color: var(--text-muted); font-size: 0.8rem; margin-top: 3rem; padding-top: 1.5rem; border-top: 1px solid var(--border); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="logo">🍽️</div>
+    <h1>Ugostiteljski POS — pristupni podaci</h1>
+    <p>Lokalni Docker sistem · demo klijent · ažurirano 30.09.2026.</p>
+  </header>
+
+  <div class="banner banner--ok">
+    <span class="icon">🐳</span>
+    <div>
+      Ceo sistem radi u <strong>lokalnom Dockeru</strong> (11 kontejnera, svi „healthy" — nov je
+      <code>owner-mobile-web</code>, mobilna aplikacija za vlasnike u pregledaču). Prijava na Admin panel
+      i Centralnu administraciju je proverena kroz kontejnere, nad pravom PostgreSQL bazom.
+    </div>
+  </div>
+
+  <div class="banner banner--warn">
+    <span class="icon">⚠️</span>
+    <div>
+      Ovo su <strong>lokalne demo lozinke i tokeni</strong>, ne proizvodni nalozi. Fajl sadrži osetljive
+      podatke — čuvajte ga lokalno i ne delite ga van tima.
+    </div>
+  </div>
+
+  <section>
+    <h2>🔗 Aplikacije (Docker)</h2>
+    <div class="grid">
+      <div class="card">
+        <div class="card-title"><span class="name">POS terminal (kasa)</span><span class="badge badge--staff">Osoblje</span></div>
+        <a class="link" href="http://localhost:18081" target="_blank">http://localhost:18081</a>
+        <p class="desc">Izbor stola, naručivanje, naplata. Pri prvom otvaranju traži kod za povezivanje (vidi ispod).</p>
+      </div>
+      <div class="card">
+        <div class="card-title"><span class="name">Admin panel</span><span class="badge badge--admin">Administracija</span></div>
+        <a class="link" href="http://localhost:13001" target="_blank">http://localhost:13001</a>
+        <p class="desc">Lokacije, katalog, magacin, stolovi, zaposleni, izveštaji, podešavanja, webhook integracije.</p>
+      </div>
+      <div class="card">
+        <div class="card-title"><span class="name">Kuhinjski ekran (KDS)</span><span class="badge badge--staff">Osoblje</span></div>
+        <a class="link" href="http://localhost:18082" target="_blank">http://localhost:18082</a>
+        <p class="desc">Aktivne narudžbine po kuhinjskim stanicama.</p>
+      </div>
+      <div class="card">
+        <div class="card-title"><span class="name">Gostinski meni (QR)</span><span class="badge badge--guest">Gost</span></div>
+        <a class="link" href="http://localhost:13005" target="_blank">http://localhost:13005</a>
+        <p class="desc">Bez prijave — otvara se skeniranjem QR koda stola (POS → „QR kodovi").</p>
+      </div>
+      <div class="card">
+        <div class="card-title"><span class="name">Centralna administracija</span><span class="badge badge--admin">Administracija</span></div>
+        <a class="link" href="http://localhost:13002" target="_blank">http://localhost:13002</a>
+        <p class="desc">Klijenti, pretplate, licence, uređaji — na nivou cele platforme.</p>
+      </div>
+      <div class="card card--highlight">
+        <div class="card-title"><span class="name">Mobilna aplikacija vlasnika</span><span class="badge badge--admin">Vlasnik</span></div>
+        <a class="link" href="http://localhost:13006" target="_blank">http://localhost:13006</a>
+        <p class="desc">Web verzija aplikacije za telefon (najbolje u prikazu telefona, F12 → mobilni prikaz). Prijava samo emailom i lozinkom vlasnika — restoran se pronalazi sam.</p>
+      </div>
+      <div class="card card--highlight">
+        <div class="card-title"><span class="name">Povezivanje uređaja</span><span class="badge badge--admin">Gateway admin</span></div>
+        <a class="link" href="http://localhost:13100/admin" target="_blank">http://localhost:13100/admin</a>
+        <p class="desc">Ovde sami generišete kod za povezivanje POS kase ili KDS ekrana, bez čekanja.</p>
+      </div>
+      <div class="card">
+        <div class="card-title"><span class="name">Cloud API (backend)</span><span class="badge badge--infra">Infrastruktura</span></div>
+        <a class="link" href="http://localhost:13000/api/docs" target="_blank">http://localhost:13000</a>
+        <p class="desc">Centralni backend. Swagger dokumentacija na <code>/api/docs</code>.</p>
+      </div>
+      <div class="card">
+        <div class="card-title"><span class="name">Site Gateway (lokalni)</span><span class="badge badge--infra">Infrastruktura</span></div>
+        <a class="link" href="http://localhost:13100/health" target="_blank">http://localhost:13100</a>
+        <p class="desc">Lokalni server restorana — povezivanje uređaja, štampa, fiskalizacija, rad bez interneta.</p>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2>📲 Povezivanje POS kase / KDS ekrana</h2>
+    <div class="card card--highlight">
+      <ol class="steps">
+        <li>Otvorite <a class="link" href="http://localhost:13100/admin" target="_blank">localhost:13100/admin</a>.</li>
+        <li>Unesite <strong>administratorski token gateway-a</strong> (ispod) — pregledač ga zapamti, unosi se samo prvi put.</li>
+        <li>Izaberite tip uređaja (<strong>POS kasa</strong> ili <strong>Kuhinja</strong>) i kliknite <strong>Generiši kod</strong>.</li>
+        <li>Šestocifreni kod unesite na ekranu „Povezivanje terminala" u roku od <strong>5 minuta</strong>. Kod važi jednom.</li>
+      </ol>
+      <div class="row" style="margin-top:.9rem"><span class="k">Token (Docker gateway)</span><span class="v">f1fb1ef3c819f27aef4ccc38a901720cecef</span></div>
+      <p class="desc">Link do ove stranice piše i na samom ekranu za povezivanje na kasi („Nemate kod?").</p>
+    </div>
+  </section>
+
+  <section>
+    <h2>🔑 Zaposleni — POS kasa (šifra + PIN)</h2>
+    <div class="card">
+      <table>
+        <thead><tr><th>Ime</th><th class="mono">Šifra</th><th class="mono">PIN</th><th>Uloga</th></tr></thead>
+        <tbody>
+          <tr><td>Marko Marković</td><td class="mono">EMP001</td><td class="mono">1234</td><td><span class="pill pill--owner">Vlasnik</span></td></tr>
+          <tr><td>Jelena Jovanović</td><td class="mono">EMP002</td><td class="mono">1234</td><td><span class="pill pill--cashier">Kasir</span></td></tr>
+          <tr><td>Nikola Nikolić</td><td class="mono">EMP003</td><td class="mono">1234</td><td><span class="pill pill--waiter">Konobar</span></td></tr>
+        </tbody>
+      </table>
+      <p class="desc">Šifra se može kucati i sa fizičke tastature (Tab prelazi na PIN, Enter prijavljuje).</p>
+    </div>
+  </section>
+
+  <section>
+    <h2>🔑 Zaposleni — Admin panel / KDS (email + lozinka)</h2>
+    <div class="card">
+      <table>
+        <thead><tr><th>Ime</th><th class="mono">Email</th><th class="mono">Lozinka</th><th>Uloga</th></tr></thead>
+        <tbody>
+          <tr><td>Marko Marković</td><td class="mono">marko@demo.rs</td><td class="mono">Demo!1234</td><td><span class="pill pill--owner">Vlasnik</span></td></tr>
+          <tr><td>Jelena Jovanović</td><td class="mono">jelena@demo.rs</td><td class="mono">Demo!1234</td><td><span class="pill pill--cashier">Kasir</span></td></tr>
+          <tr><td>Nikola Nikolić</td><td class="mono">nikola@demo.rs</td><td class="mono">Demo!1234</td><td><span class="pill pill--waiter">Konobar</span></td></tr>
+        </tbody>
+      </table>
+      <p class="desc">KDS traži i <strong>ID klijenta</strong> (ispod). Admin panel ga već ima ugrađenog.
+        Mobilna aplikacija vlasnika: <code>marko@demo.rs</code> / <code>Demo!1234</code>.</p>
+      <p class="desc"><strong>Prava po ulogama (novo):</strong> svaka ruta sada traži dozvolu. Konobar i kasir u admin panelu vide samo
+        Nadzornu ploču, Lokacije, Katalog i Raspored stolova; audit, pravna lica i podešavanja vidi samo vlasnik.</p>
+    </div>
+  </section>
+
+  <section>
+    <h2>👑 Centralna administracija</h2>
+    <div class="card">
+      <div class="row"><span class="k">Email</span><span class="v">central-admin@ugostiteljski-pos.local</span></div>
+      <div class="row"><span class="k">Lozinka</span><span class="v">CentralAdmin!1234</span></div>
+      <p class="desc">Nova stranica <strong>Demo restorani</strong>: pravljenje, reset i brisanje demo restorana za prezentacije.</p>
+    </div>
+  </section>
+
+  <section>
+    <h2>🎭 Demo restorani (za prodajne prezentacije)</h2>
+    <div class="card card--highlight">
+      <p class="desc" style="margin-top:0">Pristupni podaci demo restorana su <strong>nasumični i menjaju se pri svakom resetu</strong>.
+        Prikazuju se samo jednom, u Centralnoj administraciji → Demo restorani (posle „Napravi“ ili „Resetuj“) — kopirajte ih tada.
+        Zato ih ovaj fajl namerno ne sadrži.</p>
+      <div class="row"><span class="k">Aktivni demo</span><span class="v">a5298814-c4d9-4d58-bb54-e71f602e8aa4</span></div>
+      <div class="row"><span class="k">Stari demo (za brisanje)</span><span class="v">1bf1334e-407c-4f9b-a1e7-be55ae8af276</span></div>
+      <p class="desc">Demo zaposleni imaju iste šifre (EMP001–EMP003) kao pravi, ali svoje PIN-ove i lozinku vlasnika.
+        Da bi kasa radila nad demo restoranom, gateway se mora upariti sa demo klijentom.</p>
+    </div>
+  </section>
+
+  <section>
+    <h2>📦 Paketi (planovi)</h2>
+    <div class="card">
+      <table>
+        <thead><tr><th>Paket</th><th>Dodaje</th></tr></thead>
+        <tbody>
+          <tr><td>Free</td><td>kasa, porudžbine, plaćanje, katalog, uređaji, računi, QR meni</td></tr>
+          <tr><td>Starter</td><td>KDS, smene i kasa, izveštaji, obaveštenja</td></tr>
+          <tr><td>Pro</td><td>zalihe, nabavka, dostava</td></tr>
+          <tr><td>Enterprise</td><td>fiskalizacija, audit (sve)</td></tr>
+        </tbody>
+      </table>
+      <p class="desc">Demo klijent <code>028c8e60…</code> je na paketu <strong>Pro</strong>; demo restorani iz Centralne administracije su <strong>Enterprise</strong>.
+        Posle promene paketa licence se ponovo izdaju komandom:</p>
+      <pre>docker exec ugpos-cloud-api node dist/scripts/reissue-entitlements.js</pre>
+    </div>
+  </section>
+
+  <section>
+    <h2>🏢 Demo klijent</h2>
+    <div class="card">
+      <div class="row"><span class="k">Naziv</span><span class="v">Demo Restoran &amp; Bar — Terazije</span></div>
+      <div class="row"><span class="k">ID klijenta (Docker)</span><span class="v">028c8e60-6fee-4c04-b199-a7398d7a3cbb</span></div>
+      <div class="row"><span class="k">ID lokacije (Docker)</span><span class="v">6a5beedc-bf23-4b4c-a68a-127b067c3035</span></div>
+      <div class="row"><span class="k">Valuta</span><span class="v">RSD</span></div>
+      <p class="desc">Lokalna dev baza (bez Dockera) ima iste naloge ali druge ID-jeve: klijent <code>36e8ac79-262f-4ded-adb3-7952dcf7feb4</code>.</p>
+    </div>
+  </section>
+
+  <section>
+    <h2>🗄️ Infrastruktura</h2>
+    <div class="grid">
+      <div class="card">
+        <div class="card-title"><span class="name">Docker</span><span class="badge badge--infra">Glavno</span></div>
+        <div class="row"><span class="k">PostgreSQL</span><span class="v">localhost:15432</span></div>
+        <div class="row"><span class="k">Korisnik / lozinka</span><span class="v">postgres / postgres</span></div>
+        <div class="row"><span class="k">Baza</span><span class="v">ugostiteljski_pos</span></div>
+        <div class="row"><span class="k">Redis</span><span class="v">localhost:16379</span></div>
+        <div class="row"><span class="k">Mobilna (web)</span><span class="v">localhost:13006</span></div>
+        <p class="desc">Tajne (JWT, tokeni, <code>INTERNAL_JOB_TOKEN</code> za dnevni zbir prometa) su u
+          <code>infrastructure/docker/.env</code> — nije u git-u.</p>
+      </div>
+      <div class="card">
+        <div class="card-title"><span class="name">Dev serveri (bez Dockera)</span><span class="badge badge--infra">Razvoj</span></div>
+        <div class="row"><span class="k">API / Admin / Central</span><span class="v">3000 / 3001 / 3002</span></div>
+        <div class="row"><span class="k">KDS / POS / Gost</span><span class="v">3003 / 3004 / 3005</span></div>
+        <div class="row"><span class="k">Gateway</span><span class="v">3100 (admin: /admin)</span></div>
+        <div class="row"><span class="k">Token dev gateway-a</span><span class="v">7bffdae4fce1af8fe7a73e5776794e24851c80ee78108cba6e9ec55e2092ae51</span></div>
+        <div class="row"><span class="k">PostgreSQL / Redis</span><span class="v">5432 / 6379</span></div>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2>▶️ Pokretanje i gašenje (iz <code>infrastructure/docker</code>)</h2>
+    <div class="card">
+      <p class="desc" style="margin-top:0">Docker Desktop mora biti pokrenut. Podaci ostaju sačuvani i posle gašenja.</p>
+      <pre>docker compose --env-file .env --profile full-stack-dev up -d</pre>
+      <pre>docker compose --env-file .env --profile full-stack-dev down</pre>
+    </div>
+  </section>
+
+  <footer>Generisano lokalno za razvojno okruženje — Ugostiteljski POS</footer>
+</div>
+</body>
+</html>

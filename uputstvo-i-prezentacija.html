@@ -1,0 +1,384 @@
+<!doctype html>
+<html lang="sr">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Uputstvo i prezentacija — Ugostiteljski POS</title>
+<style>
+  :root {
+    --bg: #0f0f1a;
+    --bg-card: linear-gradient(165deg, #1f2246 0%, #1a1a2e 45%);
+    --border: #2a2a4a;
+    --text: #ffffff;
+    --text-secondary: #b0b0b0;
+    --text-muted: #8b8ba7;
+    --accent: #60a5fa;
+    --accent-fill: #2563eb;
+    --success: #4ade80;
+    --success-fill: #167c3c;
+    --warning: #fbbf24;
+    --danger: #f87171;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    line-height: 1.6;
+  }
+  .layout { display: flex; min-height: 100vh; }
+
+  /* Sidebar nav */
+  nav.toc {
+    width: 240px; flex-shrink: 0;
+    background: linear-gradient(180deg, #1a1a2e 0%, #12121e 100%);
+    border-right: 1px solid var(--border);
+    padding: 1.5rem 1rem;
+    position: sticky; top: 0; height: 100vh; overflow-y: auto;
+  }
+  nav.toc .brand {
+    display: flex; align-items: center; gap: 0.6rem; margin-bottom: 1.75rem; padding: 0 0.5rem;
+  }
+  nav.toc .brand .mark {
+    width: 34px; height: 34px; border-radius: 10px; flex-shrink: 0;
+    background: linear-gradient(135deg, var(--accent-fill), #1d4ed8);
+    display: flex; align-items: center; justify-content: center; font-size: 1.1rem;
+  }
+  nav.toc .brand .title { font-weight: 700; font-size: 0.95rem; }
+  nav.toc a {
+    display: block; padding: 0.5rem 0.6rem; border-radius: 8px;
+    color: var(--text-secondary); text-decoration: none; font-size: 0.88rem;
+    margin-bottom: 0.15rem; transition: background-color 0.15s ease, color 0.15s ease;
+  }
+  nav.toc a:hover { background: rgba(255,255,255,0.05); color: var(--text); }
+  nav.toc .section-label {
+    font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.05em;
+    color: var(--text-muted); margin: 1.1rem 0 0.4rem 0.6rem;
+  }
+
+  main { flex: 1; padding: 2.5rem 3rem 5rem; max-width: 920px; }
+
+  header.hero { margin-bottom: 3rem; }
+  header.hero h1 {
+    font-size: 2.1rem; margin: 0 0 0.5rem;
+    background: linear-gradient(90deg, var(--accent), var(--accent-fill));
+    background-clip: text; -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+  }
+  header.hero p { color: var(--text-secondary); font-size: 1.05rem; margin: 0; max-width: 640px; }
+
+  section { margin-bottom: 3.5rem; scroll-margin-top: 1.5rem; }
+  h2 {
+    font-size: 1.5rem; margin: 0 0 1.25rem;
+    display: flex; align-items: center; gap: 0.6rem;
+  }
+  h2 .num {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 32px; height: 32px; border-radius: 9px; flex-shrink: 0;
+    background: linear-gradient(135deg, var(--accent-fill), #1d4ed8);
+    font-size: 0.95rem; font-weight: 700;
+  }
+  h3 { font-size: 1.1rem; margin: 1.75rem 0 0.75rem; color: var(--text); }
+  p { color: var(--text-secondary); }
+  strong { color: var(--text); }
+
+  .card {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 1.5rem 1.75rem;
+    box-shadow: 0 4px 16px rgba(0,0,0,0.3), inset 0 1px 0 rgba(255,255,255,0.03);
+    margin-bottom: 1.25rem;
+  }
+
+  .app-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 1rem; }
+  .app-card {
+    background: var(--bg-card); border: 1px solid var(--border); border-radius: 14px;
+    padding: 1.25rem 1.4rem; box-shadow: 0 4px 16px rgba(0,0,0,0.3);
+  }
+  .app-card .icon { font-size: 1.6rem; margin-bottom: 0.5rem; }
+  .app-card .name { font-weight: 700; margin-bottom: 0.35rem; }
+  .app-card p { font-size: 0.88rem; margin: 0; }
+
+  ol.steps { counter-reset: step; list-style: none; padding: 0; margin: 0; }
+  ol.steps li {
+    counter-increment: step;
+    position: relative;
+    padding: 0.9rem 0 0.9rem 3rem;
+    border-bottom: 1px solid var(--border);
+  }
+  ol.steps li:last-child { border-bottom: none; }
+  ol.steps li::before {
+    content: counter(step);
+    position: absolute; left: 0; top: 0.7rem;
+    width: 26px; height: 26px; border-radius: 50%;
+    background: linear-gradient(135deg, var(--accent-fill), #1d4ed8);
+    color: #fff; font-weight: 700; font-size: 0.82rem;
+    display: flex; align-items: center; justify-content: center;
+  }
+  ol.steps li strong { display: block; margin-bottom: 0.15rem; }
+
+  .flow-diagram {
+    display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center;
+    margin: 1.25rem 0; font-size: 0.85rem;
+  }
+  .flow-step {
+    background: var(--bg-card); border: 1px solid var(--border); border-radius: 10px;
+    padding: 0.55rem 0.9rem; white-space: nowrap;
+  }
+  .flow-arrow { color: var(--text-muted); }
+
+  table { width: 100%; border-collapse: collapse; font-size: 0.9rem; margin: 1rem 0; }
+  th, td { text-align: left; padding: 0.6rem 0.75rem; border-bottom: 1px solid var(--border); }
+  th { color: var(--text-muted); font-weight: 600; font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.03em; }
+
+  .tip {
+    display: flex; gap: 0.75rem; align-items: flex-start;
+    background: rgba(96,165,250,0.08); border: 1px solid rgba(96,165,250,0.35);
+    border-radius: 12px; padding: 1rem 1.25rem; margin: 1.25rem 0; font-size: 0.9rem;
+  }
+  .tip.success { background: rgba(74,222,128,0.08); border-color: rgba(74,222,128,0.35); }
+  .tip.warning { background: rgba(251,191,36,0.08); border-color: rgba(251,191,36,0.35); }
+  .tip .icon { font-size: 1.2rem; flex-shrink: 0; }
+
+  .talking-points { list-style: none; padding: 0; margin: 0; }
+  .talking-points li {
+    padding: 0.7rem 0; border-bottom: 1px solid var(--border);
+    display: flex; gap: 0.75rem; align-items: flex-start;
+  }
+  .talking-points li:last-child { border-bottom: none; }
+  .talking-points .check { color: var(--success); flex-shrink: 0; font-weight: 700; }
+
+  code {
+    background: rgba(255,255,255,0.06); padding: 0.1rem 0.4rem; border-radius: 4px;
+    font-family: ui-monospace, Consolas, monospace; font-size: 0.88em; color: var(--accent);
+  }
+
+  footer { color: var(--text-muted); font-size: 0.82rem; text-align: center; padding-top: 2rem; border-top: 1px solid var(--border); }
+
+  @media (max-width: 800px) {
+    .layout { flex-direction: column; }
+    nav.toc { width: 100%; height: auto; position: static; }
+    main { padding: 2rem 1.25rem 3rem; }
+  }
+</style>
+</head>
+<body>
+<div class="layout">
+  <nav class="toc">
+    <div class="brand">
+      <span class="mark">🍽️</span>
+      <span class="title">Ugostiteljski POS</span>
+    </div>
+    <a href="#pregled">Pregled sistema</a>
+    <a href="#aplikacije">Aplikacije</a>
+    <div class="section-label">Svakodnevna upotreba</div>
+    <a href="#tok-rada">Tipičan tok rada</a>
+    <a href="#povezivanje">Povezivanje uređaja</a>
+    <a href="#kasir">Rad kasira</a>
+    <a href="#kuhinja">Kuhinjski ekran</a>
+    <a href="#gost">Gost i QR meni</a>
+    <a href="#admin">Administracija</a>
+    <a href="#centralna">Centralna administracija</a>
+    <div class="section-label">Prezentacija</div>
+    <a href="#demo-scenario">Scenario za demo</a>
+    <a href="#isticanje">Šta istaći</a>
+  </nav>
+
+  <main>
+    <header class="hero">
+      <h1>Uputstvo i prezentacija</h1>
+      <p>Kratak vodič kroz sistem — kako se svaki deo koristi u svakodnevnom radu i kako ga predstaviti nekome ko ga prvi put vidi.</p>
+    </header>
+
+    <section id="pregled">
+      <h2><span class="num">1</span>Pregled sistema</h2>
+      <p>
+        Ugostiteljski POS je sistem sastavljen od nekoliko povezanih aplikacija koje pokrivaju ceo tok rada u
+        restoranu ili kafiću — od naručivanja za stolom do naplate, kuhinje i administracije. Sve aplikacije
+        dele istu bazu podataka u realnom vremenu, pa promena na jednom mestu (npr. status stola) odmah utiče
+        na ostale.
+      </p>
+      <div class="tip">
+        <span class="icon">💡</span>
+        <div>Za spisak svih linkova i pristupnih podataka (email/lozinka, PIN kodovi), pogledaj fajl
+        <strong>pristupni-podaci.html</strong> koji ide uz ovo uputstvo.</div>
+      </div>
+    </section>
+
+    <section id="aplikacije">
+      <h2><span class="num">2</span>Aplikacije u sistemu</h2>
+      <div class="app-grid">
+        <div class="app-card">
+          <div class="icon">🧾</div>
+          <div class="name">POS terminal</div>
+          <p>Ekran za kasira/konobara na tabletu ili računaru u lokalu. Biranje stola, kucanje narudžbine, slanje u kuhinju, naplata.</p>
+        </div>
+        <div class="app-card">
+          <div class="icon">👨‍🍳</div>
+          <div class="name">Kuhinjski ekran (KDS)</div>
+          <p>Ekran u kuhinji koji prikazuje sve aktivne narudžbine po stanicama (kuhinja, šank, poslastičarnica...).</p>
+        </div>
+        <div class="app-card">
+          <div class="icon">📱</div>
+          <div class="name">Gostinski meni (QR)</div>
+          <p>Gost skenira QR kod na stolu i sam naručuje sa telefona — bez instalacije aplikacije, bez prijave.</p>
+        </div>
+        <div class="app-card">
+          <div class="icon">⚙️</div>
+          <div class="name">Admin panel</div>
+          <p>Upravljanje celim restoranom — katalog jela, magacin, raspored stolova, zaposleni, izveštaji.</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="tok-rada">
+      <h2><span class="num">3</span>Tipičan tok rada</h2>
+      <div class="flow-diagram">
+        <span class="flow-step">Gost seda za sto</span>
+        <span class="flow-arrow">→</span>
+        <span class="flow-step">Konobar (POS) ili gost (QR) naručuje</span>
+        <span class="flow-arrow">→</span>
+        <span class="flow-step">Narudžbina stiže na KDS</span>
+        <span class="flow-arrow">→</span>
+        <span class="flow-step">Kuhinja priprema i označava gotovo</span>
+        <span class="flow-arrow">→</span>
+        <span class="flow-step">Konobar naplaćuje na POS-u</span>
+      </div>
+      <p>Sve ovo se prati uživo — narudžbina poslata sa gostovog telefona pojavljuje se na kuhinjskom ekranu isto kao i ona koju je uneo konobar.</p>
+    </section>
+
+    <section id="povezivanje">
+      <h2><span class="num">4</span>Povezivanje uređaja (prvi put)</h2>
+      <p>
+        Svaka POS kasa i kuhinjski ekran se jednom <strong>povezuju sa lokalnim serverom restorana</strong> (Site Gateway).
+        Kod za povezivanje sada generišete sami, bez čekanja.
+      </p>
+      <ol class="steps">
+        <li><strong>Otvorite stranicu za povezivanje</strong>Na računaru u lokalu: <code>http://localhost:13100/admin</code> (link piše i na samoj kasi, ispod dugmeta „Poveži terminal").</li>
+        <li><strong>Unesite administratorski token</strong>Samo prvi put — pregledač ga pamti. Token je u fajlu <strong>pristupni-podaci.html</strong>.</li>
+        <li><strong>Izaberite tip uređaja i generišite kod</strong>POS kasa, Kuhinja (KDS) ili Mobilni. Kod je šestocifren, ispis prati odbrojavanje od 5 minuta.</li>
+        <li><strong>Unesite kod na uređaju</strong>Na ekranu „Povezivanje terminala". Kod važi jednom; posle toga uređaj ostaje povezan.</li>
+      </ol>
+      <div class="tip">
+        <span class="icon">📋</span>
+        <div>Na istoj stranici je i spisak <strong>povezanih uređaja</strong>, pa se odmah vidi da li je kasa uspešno dodata.</div>
+      </div>
+    </section>
+
+    <section id="kasir">
+      <h2><span class="num">5</span>Rad kasira (POS terminal)</h2>
+      <ol class="steps">
+        <li><strong>Prijava</strong>Unos šifre zaposlenog (npr. EMP003) i PIN-a preko ekranske tastature.</li>
+        <li><strong>Pregled sale</strong>Na vrhu su pozdrav, sat i brojači stolova (Slobodno / Zauzeto / Rezervisano / Nedostupno). Dodir na brojač ističe samo te stolove na planu; na svakoj prostoriji piše koliko je stolova slobodno.</li>
+        <li><strong>Izbor stola</strong>Klik na slobodan (zeleni, sa zelenim sjajem) sto na planu prostorije otvara novu narudžbinu.</li>
+        <li><strong>Dodavanje artikala</strong>Klik na kategoriju pa na artikal — unosi se količina i dodaje u račun sa desne strane.</li>
+        <li><strong>Slanje u kuhinju</strong>Dugme „Pošalji u kuhinju" prosleđuje nove stavke na kuhinjski ekran.</li>
+        <li><strong>Naplata</strong>Dugme „Naplati" otvara ekran za unos primljene gotovine i obračun kusura, uz automatsku fiskalizaciju.</li>
+      </ol>
+      <div class="tip">
+        <span class="icon">🖨️</span>
+        <div>Dugme <strong>„QR kodovi"</strong> u zaglavlju prebacuje plan stolova u režim za prikaz i štampu QR koda svakog stola — to je kod koji gosti skeniraju za samostalno naručivanje.</div>
+      </div>
+      <div class="tip">
+        <span class="icon">🌗</span>
+        <div>Dugme <strong>sunce / mesec</strong> u zaglavlju menja <strong>svetlu i tamnu temu</strong> — nova tema se „razlije" preko ekrana iz mesta dodira. Izbor se pamti.</div>
+      </div>
+    </section>
+
+    <section id="kuhinja">
+      <h2><span class="num">6</span>Kuhinjski ekran (KDS)</h2>
+      <p>
+        Svaka kuhinjska stanica (npr. „Kuhinja", „Šank") ima svoju tablu sa aktivnim narudžbinama. Svaka
+        stavka prikazuje vreme čekanja i menja boju kada predugo čeka (upozorenje, pa kritično). Kuhar dodirom
+        na dugme <strong>„Start"</strong> označava da je počeo pripremu, a zatim <strong>„Gotovo"</strong> kada je stavka spremna —
+        i kasir i gost to odmah vide.
+      </p>
+    </section>
+
+    <section id="gost">
+      <h2><span class="num">7</span>Gost i QR samostalno naručivanje</h2>
+      <ol class="steps">
+        <li><strong>Skeniranje</strong>Gost telefonom skenira QR kod odštampan i postavljen na stolu.</li>
+        <li><strong>Otvara se meni</strong>Bez ikakve prijave — sistem prepoznaje sto na osnovu koda.</li>
+        <li><strong>Biranje jela</strong>Isti meni kao na POS terminalu, podeljen po kategorijama.</li>
+        <li><strong>Slanje narudžbine</strong>Narudžbina odmah stiže na kuhinjski ekran, potpuno isto kao da ju je uneo konobar.</li>
+      </ol>
+    </section>
+
+    <section id="admin">
+      <h2><span class="num">8</span>Administracija (Admin panel)</h2>
+      <table>
+        <thead><tr><th>Sekcija</th><th>Čemu služi</th></tr></thead>
+        <tbody>
+          <tr><td>Lokacije</td><td>Podaci o restoranu/filijalama (adresa, valuta, vremenska zona)</td></tr>
+          <tr><td>Artikli</td><td>Katalog jela i pića, cene, kategorije</td></tr>
+          <tr><td>Magacin</td><td>Skladišta, dobavljači, zalihe, promet</td></tr>
+          <tr><td><strong>Raspored stolova</strong></td><td>Vizuelni plan prostorije — prevlačenjem se menja pozicija stola, dodaju/uklanjaju stolovi</td></tr>
+          <tr><td>Zaposlenici</td><td>Nalozi i uloge (vlasnik, kasir, konobar)</td></tr>
+          <tr><td>Izveštaji</td><td>Dnevna prodaja, prodaja po artiklu/zaposlenom, gotovinske sesije, margina i nabavna varijansa, rad po zaposlenom (sati/kašnjenje/trošak)</td></tr>
+          <tr><td>Podešavanja</td><td>Osnovni podaci organizacije, uključivanje/isključivanje modula</td></tr>
+          <tr><td><strong>Webhook integracije</strong></td><td>U Podešavanjima: adresa na koju sistem šalje potpisane događaje (npr. nova narudžba) — za povezivanje sa ERP-om ili knjigovodstvom. Tajni ključ se prikazuje samo jednom.</td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section id="centralna">
+      <h2><span class="num">9</span>Centralna administracija</h2>
+      <p>
+        Pogled na celu platformu — svi <strong>klijenti</strong> (restorani i kafići koji koriste sistem), njihove
+        pretplate, <strong>licence</strong> (potpisan spisak modula koje klijent sme da koristi) i uređaji na terenu.
+      </p>
+      <table>
+        <thead><tr><th>Sekcija</th><th>Čemu služi</th></tr></thead>
+        <tbody>
+          <tr><td>Klijenti</td><td>Lista svih klijenata; klik na „Detalji" otvara pregled klijenta — pravni podaci, pretplata, tehnički status (može se menjati), lokacije, uređaji i moduli</td></tr>
+          <tr><td>Pretplate</td><td>Promena plana, suspenzija, produženje, otkazivanje</td></tr>
+          <tr><td>Licence</td><td>Izdate licence i da li su ih uređaji na lokaciji potvrdili</td></tr>
+          <tr><td>Uređaji</td><td>Svi uređaji na terenu i kanal ažuriranja (stabilni / pilot / interni)</td></tr>
+          <tr><td>Stanje sistema · Dnevnik aktivnosti</td><td>Zdravlje flote i trag svih administrativnih akcija</td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section id="demo-scenario">
+      <h2><span class="num">10</span>Predložen scenario za demo (5–7 min)</h2>
+      <ol class="steps">
+        <li><strong>Počni sa planom stolova (POS terminal)</strong>Prijavi se kao konobar, pokaži plan prostorije sa statusima stolova u boji, dodirni brojač „Slobodno" da se istaknu slobodni stolovi, pa prebaci svetlu/tamnu temu.</li>
+        <li><strong>Napravi narudžbinu</strong>Izaberi slobodan sto, dodaj 2–3 artikla iz različitih kategorija, pošalji u kuhinju.</li>
+        <li><strong>Prebaci se na kuhinjski ekran</strong>Pokaži kako se narudžbina odmah pojavila, klikni „Start" pa „Gotovo" na jednoj stavci.</li>
+        <li><strong>Pokaži QR samostalno naručivanje</strong>Vrati se na POS, otvori „QR kodovi", skeniraj (ili otvori link ručno) i naruči nešto sa „gostovog" telefona — pokaži da se i to pojavljuje na kuhinjskom ekranu.</li>
+        <li><strong>Naplati narudžbinu</strong>Vrati se na POS, klikni „Naplati", unesi iznos, pokaži obračun kusura i fiskalni račun.</li>
+        <li><strong>Završi u Admin panelu</strong>Pokaži raspored stolova (prevuci jedan sto), pa kratko izveštaje o dnevnoj prodaji.</li>
+      </ol>
+    </section>
+
+    <section id="isticanje">
+      <h2><span class="num">11</span>Šta posebno istaći</h2>
+      <ul class="talking-points">
+        <li><span class="check">✓</span><div><strong>Sve radi uživo, bez osvežavanja stranice</strong> — promena na jednom ekranu se odmah vidi na drugom (narudžbina, status stola, spremnost jela).</div></li>
+        <li><span class="check">✓</span><div><strong>Gost može sam da naruči</strong> preko QR koda, bez instaliranja ičega — smanjuje gužvu i greške pri prenosu narudžbine.</div></li>
+        <li><span class="check">✓</span><div><strong>Vizuelni raspored stolova</strong> koji menadžer uređuje prevlačenjem, umesto ručnog unosa koordinata.</div></li>
+        <li><span class="check">✓</span><div><strong>Automatska fiskalizacija</strong> pri svakoj naplati, u skladu sa zakonskim zahtevima.</div></li>
+        <li><span class="check">✓</span><div><strong>Jedinstven vizuelni identitet</strong> kroz sve aplikacije — kasir, kuhinja, gost i administracija deluju kao jedan proizvod.</div></li>
+        <li><span class="check">✓</span><div><strong>Radi i offline</strong> na nivou lokala (Site Gateway) — pad interneta ne zaustavlja rad kase.</div></li>
+        <li><span class="check">✓</span><div><strong>Nova kasa za minut</strong> — kod za povezivanje se generiše na stranici gateway-a u samom lokalu, bez poziva podršci.</div></li>
+        <li><span class="check">✓</span><div><strong>Svetla i tamna tema</strong> na kasi, stakleni izgled prijave i sale, i pregled sale na prvi pogled (koliko je stolova slobodno, po prostoriji).</div></li>
+        <li><span class="check">✓</span><div><strong>Integracije</strong> — webhook-ovi šalju potpisane događaje u ERP ili knjigovodstvo klijenta.</div></li>
+      </ul>
+      <div class="tip success">
+        <span class="icon">✅</span>
+        <div>Prijava na Admin panel i Centralnu administraciju je verifikovana protiv prave lokalne PostgreSQL baze (22.09.2026) — nije više demo protiv mock podataka.</div>
+      </div>
+      <div class="tip warning">
+        <span class="icon">⚠️</span>
+        <div>Ovo je razvojna verzija koja radi lokalno u Dockeru — pre prezentacije pokreni Docker Desktop i ceo sistem (komanda je u <strong>pristupni-podaci.html</strong>), pa proveri da je kasa povezana i da demo podaci (stolovi, artikli) izgledaju uredno.</div>
+      </div>
+    </section>
+
+    <footer>Interno uputstvo — Ugostiteljski POS</footer>
+  </main>
+</div>
+</body>
+</html>
