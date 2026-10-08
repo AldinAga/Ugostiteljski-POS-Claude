@@ -73,6 +73,13 @@ describe('Povezivanje restorana wizard', () => {
       deviceType: 'site_gateway',
     });
     expect(screen.getByTestId('pairing-code').textContent).toBe('K7QM4 XP2RA');
+    // The gateway page is opened with the code already in it, so nobody retypes it.
+    const href = screen.getByTestId('open-gateway').getAttribute('href')!;
+    expect(href.startsWith('http://localhost:3100/admin#')).toBe(true);
+    const sent = new URLSearchParams(href.split('#')[1]);
+    expect(sent.get('code')).toBe('K7QM4XP2RA');
+    expect(sent.get('location')).toBe('Bašta');
+    expect(sent.get('return')).toBe(window.location.href);
     expect(screen.getByText(/Čekam da gateway iskoristi kod/)).toBeTruthy();
   });
 

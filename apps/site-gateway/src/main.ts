@@ -49,6 +49,12 @@ async function bootstrap() {
   const linkResult = applyCloudLink(loadConfig().dataDir);
   const config = loadConfig();
   const logger = createLogger(config);
+  if (linkResult.replacedEnvIdentity) {
+    logger.warn(
+      { envDeviceId: linkResult.replacedEnvIdentity },
+      'cloud-link.json replaces the DEVICE_ID/DEVICE_CREDENTIAL set in the environment'
+    );
+  }
   if (linkResult.applied.length > 0) {
     logger.info({ keys: linkResult.applied }, 'Cloud link loaded from cloud-link.json');
   } else if (linkResult.skipped) {

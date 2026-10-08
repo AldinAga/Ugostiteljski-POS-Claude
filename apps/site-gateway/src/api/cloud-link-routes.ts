@@ -32,13 +32,16 @@ export function registerCloudLinkRoutes(gateway: FastifyInstance, deps: CloudLin
   const link = deps.link ?? linkToCloud;
   let inFlight = false;
 
-  gateway.get('/api/cloud-link', async (_request, reply) => {
-    let stored: CloudLink | null = null;
+  function storedLink(): CloudLink | null {
     try {
-      stored = readCloudLink(config.dataDir);
+      return readCloudLink(config.dataDir);
     } catch {
-      stored = null;
+      return null;
     }
+  }
+
+  gateway.get('/api/cloud-link', async (_request, reply) => {
+    const stored = storedLink();
     const runningIdentity = Boolean(config.DEVICE_ID && config.DEVICE_CREDENTIAL);
     return reply.send({
       linked: runningIdentity || Boolean(stored),
@@ -48,11 +51,14 @@ export function registerCloudLinkRoutes(gateway: FastifyInstance, deps: CloudLin
       pendingRestart: Boolean(stored && config.DEVICE_ID !== stored.deviceId),
       deviceId: config.DEVICE_ID ?? stored?.deviceId ?? null,
       deviceName: stored?.deviceName ?? null,
+      locationName: stored?.locationName ?? null,
       tenantId: config.TENANT_ID ?? stored?.tenantId ?? null,
       locationId: config.LOCATION_ID ?? stored?.locationId ?? null,
       linkedAt: stored?.linkedAt ?? null,
       cloudApiUrl: config.CLOUD_API_URL ?? null,
       entitlementKeyConfigured: Boolean(config.ENTITLEMENT_PUBLIC_KEY),
+      // A hand-set identity can be replaced by linking here; one made here cannot.
+      canLink: !stored,
     });
   });
 
@@ -65,15 +71,26 @@ export function registerCloudLinkRoutes(gateway: FastifyInstance, deps: CloudLin
             code: Type.String({ minLength: 1, maxLength: 32 }),
             cloudApiUrl: Type.Optional(Type.String({ minLength: 1, maxLength: 300 })),
             name: Type.Optional(Type.String({ minLength: 1, maxLength: 100 })),
+            // Display only: the wizard's link carries the location name so this page can say
+            // which restaurant it joined. The cloud's answer decides the actual location.
+            locationName: Type.Optional(Type.String({ minLength: 1, maxLength: 200 })),
           },
           { additionalProperties: false }
         ),
       },
     },
     async (request, reply) => {
-      const body = request.body as { code: string; cloudApiUrl?: string; name?: string };
+      const body = request.body as {
+        code: string;
+        cloudApiUrl?: string;
+        name?: string;
+        locationName?: string;
+      };
 
-      if (config.DEVICE_ID && config.DEVICE_CREDENTIAL) {
+      // A hand-set (env) identity may be replaced through this page; a link made here may not --
+      // undoing that is an operator decision on the box (delete cloud-link.json), see README.
+      // linkToCloud enforces the same with an atomic create, this is the friendly early answer.
+      if (storedLink()) {
         return reply.status(409).send({
           error: { code: 'ALREADY_LINKED', message: 'Gateway je već povezan sa oblakom.' },
         });
@@ -99,6 +116,7 @@ export function registerCloudLinkRoutes(gateway: FastifyInstance, deps: CloudLin
           cloudApiUrl,
           code: body.code,
           name: body.name?.trim() || 'Gateway',
+          locationName: body.locationName?.trim() || undefined,
           appVersion: config.UPDATE_CURRENT_VERSION,
           timeoutMs: config.SYNC_REQUEST_TIMEOUT_MS,
         });

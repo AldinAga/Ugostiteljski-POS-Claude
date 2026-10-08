@@ -98,6 +98,9 @@ const PAGE_HTML = `<!doctype html>
   .badge { font-size: .78rem; font-weight: 700; padding: .25rem .6rem; border-radius: 999px; background: rgba(127,127,127,.15); color: var(--muted); white-space: nowrap; }
   .badge.ok { background: color-mix(in srgb, var(--ok) 18%, transparent); color: var(--ok); }
   .badge.warn { background: color-mix(in srgb, #d97706 20%, transparent); color: #d97706; }
+  .banner { display: grid; gap: .2rem; padding: .8rem .95rem; margin-bottom: 1rem; border-radius: 12px;
+    background: color-mix(in srgb, var(--accent) 14%, transparent); border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
+    font-size: .92rem; animation: code-in 260ms var(--ease-out); }
   .code-input { font: 700 1.35rem ui-monospace, "Cascadia Mono", Consolas, monospace; letter-spacing: .14em; text-transform: uppercase; }
   [hidden] { display: none !important; }
   @media (prefers-reduced-motion: reduce) {
@@ -127,9 +130,17 @@ const PAGE_HTML = `<!doctype html>
     </div>
     <div id="cloud-linked" hidden>
       <ul id="cloud-facts"></ul>
+      <div id="cloud-env" hidden>
+        <p class="hint">Ova veza je upisana ručno u podešavanja servera. Ako ste u admin panelu pokrenuli <b>Povezivanje restorana</b>, povežite gateway preko čarobnjaka — nova veza zamenjuje ručnu.</p>
+        <button id="cloud-relink" class="btn btn-ghost" type="button" style="margin-top:.75rem">Poveži preko čarobnjaka</button>
+      </div>
     </div>
     <form id="cloud-form" hidden>
-      <p class="hint" style="margin:0 0 1rem">U admin panelu otvorite <b>Povezivanje restorana</b>, izaberite lokaciju i prepišite kod ovde.</p>
+      <div id="cloud-from-wizard" class="banner" hidden>
+        <b>Kod je stigao iz admin panela</b>
+        <span id="cloud-wizard-text"></span>
+      </div>
+      <p id="cloud-manual-hint" class="hint" style="margin:0 0 1rem">U admin panelu otvorite <b>Povezivanje restorana</b>, izaberite lokaciju i kliknite <b>Otvori gateway</b> — kod će ovde biti upisan sam. Ili ga prepišite ručno.</p>
       <div class="field">
         <label for="cloud-code">Kod iz admin panela</label>
         <input id="cloud-code" class="code-input" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="32" placeholder="npr. K7QM4XP2RA" />
@@ -147,6 +158,7 @@ const PAGE_HTML = `<!doctype html>
       <button id="cloud-link" class="btn" type="submit">Poveži sa oblakom</button>
     </form>
     <p id="cloud-msg" class="msg" role="status"></p>
+    <a id="cloud-return" class="btn" hidden style="margin-top:.9rem;text-decoration:none">Nazad u admin panel</a>
   </section>
 
   <section class="card" aria-labelledby="gen-title">
@@ -449,6 +461,21 @@ const PAGE_JS = `(() => {
     try { await navigator.clipboard.writeText(codeEl.textContent); setMsg('Kod je kopiran.', 'ok'); }
     catch (e) { setMsg('Kopiranje nije uspelo — prepišite kod ručno.', 'err'); }
   });
+  // The admin-web wizard opens this page as /admin#code=…&location=…&return=…, so the operator
+  // never retypes the code. The fragment never reaches the server or its logs; it is read once
+  // and removed from the address bar.
+  const fromWizard = (() => {
+    const p = new URLSearchParams(location.hash.slice(1));
+    const code = (p.get('code') || '').trim();
+    if (!code) return null;
+    history.replaceState(null, '', location.pathname);
+    const back = p.get('return') || '';
+    return {
+      code,
+      location: (p.get('location') || '').slice(0, 200),
+      returnUrl: /^https?:[/][/]/i.test(back) ? back : '',
+    };
+  })();
   const cloudForm = $('cloud-form');
   const cloudBtn = $('cloud-link');
   const cloudMsg = $('cloud-msg');
@@ -483,15 +510,22 @@ const PAGE_JS = `(() => {
       if (res.status === 401) { setBadge('Pogrešan token'); cloudForm.hidden = true; return; }
       if (!res.ok) { setBadge('Nedostupno'); return; }
       const s = await res.json();
+      const byHand = s.linked && s.source === 'env' && s.canLink;
       $('cloud-linked').hidden = !s.linked;
-      cloudForm.hidden = s.linked;
+      $('cloud-env').hidden = !byHand;
+      // A hand-set link can be replaced: open the form straight away when the wizard sent a code.
+      cloudForm.hidden = s.linked && !(byHand && fromWizard);
+      if (!cloudForm.hidden) showWizardCode();
+      $('cloud-relink').hidden = !cloudForm.hidden;
+      const urlInput = $('cloud-url');
+      if (!urlInput.value && s.cloudApiUrl) urlInput.value = s.cloudApiUrl;
       if (s.linked) {
-        setBadge(s.pendingRestart ? 'Čeka restart' : 'Povezan', s.pendingRestart ? 'warn' : 'ok');
+        setBadge(s.pendingRestart ? 'Čeka restart' : byHand ? 'Povezan ručno' : 'Povezan', s.pendingRestart || byHand ? 'warn' : 'ok');
         const facts = $('cloud-facts');
         facts.innerHTML = '';
         if (s.deviceName) facts.append(fact('Naziv', s.deviceName));
         facts.append(fact('Oblak', s.cloudApiUrl || '–'));
-        facts.append(fact('Lokacija', s.locationId || 'sve lokacije'));
+        facts.append(fact('Lokacija', s.locationName || s.locationId || 'sve lokacije'));
         facts.append(fact('ID uređaja', s.deviceId || '–'));
         if (s.linkedAt) facts.append(fact('Povezan', new Date(s.linkedAt).toLocaleString('sr-Latn-RS')));
         if (!s.entitlementKeyConfigured && !s.pendingRestart) {
@@ -508,6 +542,24 @@ const PAGE_JS = `(() => {
       setBadge('Nedostupno');
     }
   }
+
+  function showWizardCode() {
+    if (!fromWizard) return;
+    $('cloud-code').value = fromWizard.code;
+    $('cloud-wizard-text').textContent = fromWizard.location
+      ? 'Za restoran „' + fromWizard.location + '”. Kliknite „Poveži sa oblakom”.'
+      : 'Kliknite „Poveži sa oblakom”.';
+    $('cloud-from-wizard').hidden = false;
+    $('cloud-manual-hint').hidden = true;
+    (tokenInput.value.trim() ? cloudBtn : tokenInput).focus();
+  }
+
+  $('cloud-relink').addEventListener('click', () => {
+    cloudForm.hidden = false;
+    $('cloud-relink').hidden = true;
+    showWizardCode();
+    if (!fromWizard) $('cloud-code').focus();
+  });
 
   async function waitForRestart() {
     // The gateway exits right after answering and its supervisor starts it again.
@@ -535,6 +587,7 @@ const PAGE_JS = `(() => {
     setCloudMsg('');
     try {
       const body = { code, name: $('cloud-name').value.trim() || 'Gateway' };
+      if (fromWizard && fromWizard.location && code === fromWizard.code) body.locationName = fromWizard.location;
       const url = $('cloud-url').value.trim();
       if (url) body.cloudApiUrl = url;
       const res = await fetch('/api/cloud-link', { method: 'POST', headers: headers(), body: JSON.stringify(body) });
@@ -546,7 +599,15 @@ const PAGE_JS = `(() => {
       const back = await waitForRestart();
       await loadCloud();
       const warn = (data.warnings || []).join(' ');
-      if (back) setCloudMsg('Gateway je povezan sa oblakom. Vratite se u admin panel — čarobnjak će to potvrditi.' + (warn ? ' ' + warn : ''), warn ? 'err' : 'ok');
+      if (back) {
+        setCloudMsg('Gateway je povezan sa oblakom. Čarobnjak u admin panelu će to potvrditi za manje od minute.' + (warn ? ' ' + warn : ''), warn ? 'err' : 'ok');
+        $('cloud-from-wizard').hidden = true;
+        if (fromWizard && fromWizard.returnUrl) {
+          const ret = $('cloud-return');
+          ret.href = fromWizard.returnUrl;
+          ret.hidden = false;
+        }
+      }
       else setCloudMsg('Veza je sačuvana, ali se gateway nije sam pokrenuo. Pokrenite ga ponovo (servis ili Docker).', 'err');
     } catch (err) {
       setCloudMsg(err.message || 'Povezivanje nije uspelo.', 'err');

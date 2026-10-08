@@ -14,6 +14,7 @@ import {
   type CloudLink,
 } from './cloud-link.js';
 import { registerCloudLinkRoutes } from '../api/cloud-link-routes.js';
+import { HardLockManager } from '../components/hard-lock.js';
 import { DeviceAuthService, registerDeviceAuth, sha256Hex } from '../core/device-auth.js';
 import { runMigrations } from '../database/migrate.js';
 import { GATEWAY_AJV_OPTIONS } from '../core/gateway.js';
@@ -126,14 +127,21 @@ describe('applyCloudLink', () => {
     expect(env.LOCATION_ID).toBe(LOCATION);
   });
 
-  it('never mixes an env identity with the stored one', () => {
+  it('replaces a hand-set env identity with the stored one, whole', () => {
     writeLink();
-    const env: Record<string, string | undefined> = { DEVICE_ID: 'env-device' };
+    const env: Record<string, string | undefined> = {
+      DEVICE_ID: 'env-device',
+      DEVICE_CREDENTIAL: 'env-credential',
+      SITE_ID: 'env-site',
+    };
     const result = applyCloudLink(dataDir, env);
-    expect(env.DEVICE_CREDENTIAL).toBeUndefined();
-    expect(env.TENANT_ID).toBeUndefined();
-    expect(result.applied).toEqual([]);
-    expect(result.skipped).toMatch(/precedence/);
+    expect(env).toMatchObject({
+      DEVICE_ID: DEVICE,
+      DEVICE_CREDENTIAL: 'c'.repeat(64),
+      SITE_ID: DEVICE,
+      TENANT_ID: TENANT,
+    });
+    expect(result.replacedEnvIdentity).toBe('env-device');
   });
 
   it('runs unlinked, with a reason, when the file is corrupt', () => {
@@ -348,9 +356,28 @@ describe('cloud-link routes', () => {
     await vi.waitFor(() => expect(onLinked).toHaveBeenCalledTimes(1), { timeout: 2000 });
   });
 
-  it('refuses to re-link a gateway that already runs with an identity', async () => {
+  it('lets a gateway paired by hand (env) be linked through the page', async () => {
+    const link = vi.fn(async () => ({ link: storedLink(), warnings: [] }));
+    const { app } = await makeApp({ DEVICE_ID: 'env-device', DEVICE_CREDENTIAL: 'x' } as any, link);
+    const status = await app.inject({ method: 'GET', url: '/api/cloud-link', headers: admin });
+    expect(status.json()).toMatchObject({ linked: true, source: 'env', canLink: true });
+
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/cloud-link',
+      headers: admin,
+      payload: { code: 'X', locationName: 'Demo Restoran' },
+    });
+    expect(res.statusCode).toBe(201);
+    expect(link).toHaveBeenCalledWith(expect.objectContaining({ locationName: 'Demo Restoran' }));
+  });
+
+  it('refuses to link again once linked through the page', async () => {
+    writeLink();
     const link = vi.fn();
     const { app } = await makeApp({ DEVICE_ID: DEVICE, DEVICE_CREDENTIAL: 'x' } as any, link);
+    const status = await app.inject({ method: 'GET', url: '/api/cloud-link', headers: admin });
+    expect(status.json()).toMatchObject({ source: 'admin', canLink: false });
     const res = await app.inject({
       method: 'POST',
       url: '/api/cloud-link',
@@ -410,5 +437,26 @@ describe('cloud-link routes', () => {
     const { app } = await makeApp();
     const res = await app.inject({ method: 'GET', url: '/api/cloud-link', headers: admin });
     expect(res.json()).toMatchObject({ linked: true, source: 'admin', pendingRestart: true });
+  });
+});
+
+describe('hard lock', () => {
+  it('never blocks linking: a locked gateway gets its licence by linking', async () => {
+    const lock = new HardLockManager(
+      {} as Config,
+      {} as any,
+      { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} } as any
+    );
+    vi.spyOn(lock, 'getHardLockState').mockResolvedValue({ isLocked: true } as any);
+    const answer = (url: string) => {
+      const reply = { code: vi.fn(() => ({ send: vi.fn() })) };
+      return lock
+        .hardLockMiddleware({ method: 'POST', url, headers: {}, body: {} } as any, reply as any)
+        .then(() => reply.code);
+    };
+
+    expect(await answer('/api/cloud-link')).not.toHaveBeenCalled();
+    // The exemption is that route only, not everything sharing its prefix.
+    expect(await answer('/api/cloud-linkage')).toHaveBeenCalledWith(423);
   });
 });

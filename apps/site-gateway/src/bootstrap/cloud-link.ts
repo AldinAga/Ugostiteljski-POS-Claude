@@ -10,10 +10,10 @@
  * into the gateway's own /admin page, and the gateway redeems it itself and keeps the result
  * in `${DATA_DIR}/cloud-link.json`.
  *
- * A DEVICE_ID/DEVICE_CREDENTIAL set in the environment wins, and the file is then ignored.
- * Otherwise the file's identity (device, credential, tenant, location) is applied as a whole --
- * a DEVICE_ID from one pairing with a credential or location from another would authenticate
- * as nobody -- while CLOUD_API_URL and ENTITLEMENT_PUBLIC_KEY only fill empty values.
+ * When the file exists, its identity (device, credential, tenant, location) is applied as a
+ * whole, replacing a hand-set one in the environment: a DEVICE_ID from one pairing with a
+ * credential or location from another would authenticate as nobody, and the file is the later,
+ * deliberate choice. CLOUD_API_URL and ENTITLEMENT_PUBLIC_KEY only fill empty values.
  */
 import fs from 'node:fs';
 import os from 'node:os';
@@ -29,6 +29,8 @@ export interface CloudLink {
   locationId: string | null;
   entitlementPublicKey: string | null;
   deviceName: string;
+  /** The location's name as admin-web showed it, for the operator page only. Never trusted. */
+  locationName?: string | null;
   linkedAt: string;
 }
 
@@ -63,6 +65,8 @@ export interface ApplyCloudLinkResult {
   applied: string[];
   /** Set when the file exists but was not used, with the reason, for a startup warning. */
   skipped?: string;
+  /** The env DEVICE_ID the stored link replaced, for a startup log line. */
+  replacedEnvIdentity?: string;
 }
 
 /**
@@ -81,13 +85,11 @@ export function applyCloudLink(dataDir: string, env: Env = process.env): ApplyCl
   }
   if (!link) return { applied: [] };
 
-  if (!isUnset(env.DEVICE_CREDENTIAL) || !isUnset(env.DEVICE_ID)) {
-    return {
-      applied: [],
-      skipped:
-        'DEVICE_ID/DEVICE_CREDENTIAL are set in the environment, which takes precedence over cloud-link.json',
-    };
-  }
+  // The file exists only because an operator linked this gateway through its /admin page, which
+  // is offered on top of a hand-set identity on purpose ("Poveži preko čarobnjaka"). That later,
+  // deliberate act wins over whatever was typed into the environment earlier.
+  const replacedEnvIdentity =
+    !isUnset(env.DEVICE_ID) && env.DEVICE_ID !== link.deviceId ? env.DEVICE_ID : undefined;
 
   // The identity is one unit: the cloud registered this device for exactly this tenant and
   // location, so a TENANT_ID/LOCATION_ID left in the environment (docker-compose also feeds them
@@ -117,7 +119,7 @@ export function applyCloudLink(dataDir: string, env: Env = process.env): ApplyCl
       applied.push(key);
     }
   }
-  return { applied };
+  return { applied, replacedEnvIdentity };
 }
 
 /** A failure the operator can act on; `message` is shown on the gateway page as is. */
@@ -172,6 +174,7 @@ export interface LinkToCloudInput {
   cloudApiUrl: string;
   code: string;
   name: string;
+  locationName?: string;
   appVersion?: string;
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
@@ -272,6 +275,7 @@ export async function linkToCloud(input: LinkToCloudInput): Promise<LinkToCloudR
     locationId: device.locationId ?? null,
     entitlementPublicKey,
     deviceName: input.name,
+    locationName: input.locationName ?? null,
     linkedAt: new Date().toISOString(),
   };
 

@@ -212,7 +212,10 @@ export class HardLockManager {
       url.startsWith('/metrics') ||
       url.includes('/entitlement/refresh') ||
       url.includes('/hard-lock') ||
-      url.includes('/pairing')
+      url.includes('/pairing') ||
+      // Linking to the cloud is how a locked gateway gets an identity and a licence at all;
+      // locking it out would make the lock permanent. The route itself is admin-token only.
+      url.split('?')[0] === '/api/cloud-link'
     ) {
       return;
     }

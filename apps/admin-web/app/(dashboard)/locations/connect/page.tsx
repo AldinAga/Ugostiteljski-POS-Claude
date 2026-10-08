@@ -160,6 +160,15 @@ export default function ConnectRestaurantPage() {
 
   const stepIndex = STEPS.findIndex((s) => s.id === step);
   const gatewayAdminUrl = `${gatewayUrl.replace(/\/+$/, '')}/admin`;
+  // The gateway page reads the code from the fragment (never sent to the server), fills its
+  // form, and offers a way back here once linked.
+  const gatewayLinkUrl = issued
+    ? `${gatewayAdminUrl}#${new URLSearchParams({
+        code: issued.code,
+        location: selectedLocation?.name ?? '',
+        return: typeof window === 'undefined' ? '' : window.location.href,
+      }).toString()}`
+    : gatewayAdminUrl;
 
   return (
     <div className="mx-auto max-w-3xl">
@@ -343,44 +352,45 @@ export default function ConnectRestaurantPage() {
               </div>
             </div>
 
-            <ol className="space-y-3 text-sm text-gray-700 dark:text-gray-200">
+            <ol className="space-y-4 text-sm text-gray-700 dark:text-gray-200">
               <li className="flex gap-3">
                 <span className="icon-chip h-6 w-6 flex-shrink-0 text-xs font-bold">1</span>
                 <div className="min-w-0 flex-1">
-                  Na računaru u restoranu otvorite stranicu gateway-a:
-                  <div className="mt-2 flex flex-wrap items-center gap-2">
-                    <label htmlFor="gateway-url" className="sr-only">
-                      Adresa gateway-a
-                    </label>
-                    <input
-                      id="gateway-url"
-                      value={gatewayUrl}
-                      onChange={(e) => saveGatewayUrl(e.target.value)}
-                      className="min-w-0 flex-1 rounded-lg border px-3 py-1.5 font-mono text-xs dark:border-gray-600 dark:bg-gray-900"
-                    />
-                    <a
-                      href={gatewayAdminUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex items-center gap-1 text-sm font-medium text-primary-600 underline"
-                    >
-                      Otvori <ExternalLink className="h-3.5 w-3.5" aria-hidden />
-                    </a>
-                  </div>
+                  <label htmlFor="gateway-url">Adresa gateway-a u restoranu:</label>
+                  <input
+                    id="gateway-url"
+                    value={gatewayUrl}
+                    onChange={(e) => saveGatewayUrl(e.target.value)}
+                    className="mt-2 w-full rounded-lg border px-3 py-1.5 font-mono text-xs dark:border-gray-600 dark:bg-gray-900"
+                  />
+                  <p className="mt-1 text-xs text-gray-500">
+                    Upisuje se jednom; ova stranica je pamti.
+                  </p>
                 </div>
               </li>
               <li className="flex gap-3">
                 <span className="icon-chip h-6 w-6 flex-shrink-0 text-xs font-bold">2</span>
-                <span>
-                  Upišite administratorski token gateway-a (<code>GATEWAY_ADMIN_TOKEN</code> iz
-                  instalacije).
-                </span>
+                <div className="min-w-0 flex-1">
+                  <a
+                    href={gatewayLinkUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    data-testid="open-gateway"
+                    className="btn-primary btn-shine inline-flex items-center gap-2"
+                    aria-disabled={expired}
+                    onClick={(e) => expired && e.preventDefault()}
+                  >
+                    <ExternalLink className="h-4 w-4" aria-hidden /> Otvori gateway — kod je već
+                    upisan
+                  </a>
+                </div>
               </li>
               <li className="flex gap-3">
                 <span className="icon-chip h-6 w-6 flex-shrink-0 text-xs font-bold">3</span>
                 <span>
-                  U kartici <b>„Veza sa oblakom”</b> unesite kod i kliknite <b>Poveži sa oblakom</b>
-                  .
+                  Na stranici gateway-a upišite administratorski token (samo prvi put) i kliknite{' '}
+                  <b>Poveži sa oblakom</b>. Ako se stranica gateway-a ne otvori na ovom računaru,
+                  otvorite je u restoranu i prepišite kod sa vrha.
                 </span>
               </li>
             </ol>

@@ -55,16 +55,23 @@ On Windows the data directory defaults to `%LOCALAPPDATA%\ugostiteljski-pos\site
 ## Connecting to the cloud
 
 No env editing is needed to link a new gateway. In admin-web open **Povezivanje
-restorana**, pick the location, and type the code it shows into the gateway's own
-page (`http://<gateway>:3100/admin`, card "Veza sa oblakom", needs
-`GATEWAY_ADMIN_TOKEN`). The gateway redeems the code, stores its identity in
-`${DATA_DIR}/cloud-link.json` (mode 0600) and restarts; its supervisor (Docker
-`restart: unless-stopped` or the Windows service) brings it back linked.
+restorana**, pick the location, enter the gateway's address once and click
+**Otvori gateway — kod je već upisan**: the gateway's own page
+(`http://<gateway>:3100/admin`) opens with the code in its "Veza sa oblakom"
+card (passed in the URL fragment, which never reaches the server). Enter
+`GATEWAY_ADMIN_TOKEN` and click **Poveži sa oblakom**. The gateway redeems the
+code, stores its identity in `${DATA_DIR}/cloud-link.json` (mode 0600) and
+restarts; its supervisor (Docker `restart: unless-stopped` or the Windows
+service) brings it back linked. If the page cannot be opened from the admin
+computer, the code can be typed in by hand.
 
-The file only fills variables the environment leaves empty, and the identity
-(`DEVICE_ID`/`DEVICE_CREDENTIAL`/`TENANT_ID`/`LOCATION_ID`) is taken from it whole
-or not at all. To re-link, stop the gateway, delete `cloud-link.json`, revoke the
-old device in the cloud, and run the wizard again.
+The stored identity (`DEVICE_ID`/`DEVICE_CREDENTIAL`/`SITE_ID`/`TENANT_ID`/
+`LOCATION_ID`) is applied as a whole and replaces one set by hand in the
+environment: a gateway paired the old way shows "Povezan ručno" and can still be
+linked through the wizard. `CLOUD_API_URL` and `ENTITLEMENT_PUBLIC_KEY` from the
+environment are kept. The linking route is exempt from hard lock, since linking
+is how a locked gateway obtains a licence. To re-link, stop the gateway, delete
+`cloud-link.json`, revoke the old device in the cloud, and run the wizard again.
 
 ## Health Endpoints
 
