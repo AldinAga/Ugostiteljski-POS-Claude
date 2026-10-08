@@ -10,9 +10,10 @@
  * into the gateway's own /admin page, and the gateway redeems it itself and keeps the result
  * in `${DATA_DIR}/cloud-link.json`.
  *
- * The file only fills in values the environment leaves EMPTY, so an operator who configured
- * the gateway by env keeps full control. The identity is applied as a whole or not at all: a
- * DEVICE_ID from one pairing with a credential from another would authenticate as nobody.
+ * A DEVICE_ID/DEVICE_CREDENTIAL set in the environment wins, and the file is then ignored.
+ * Otherwise the file's identity (device, credential, tenant, location) is applied as a whole --
+ * a DEVICE_ID from one pairing with a credential or location from another would authenticate
+ * as nobody -- while CLOUD_API_URL and ENTITLEMENT_PUBLIC_KEY only fill empty values.
  */
 import fs from 'node:fs';
 import os from 'node:os';
@@ -88,19 +89,29 @@ export function applyCloudLink(dataDir: string, env: Env = process.env): ApplyCl
     };
   }
 
-  const values: Record<string, string | null> = {
+  // The identity is one unit: the cloud registered this device for exactly this tenant and
+  // location, so a TENANT_ID/LOCATION_ID left in the environment (docker-compose also feeds them
+  // to the POS and KDS builds) must not pair the stored credential with another location.
+  const identity: Record<string, string> = {
     DEVICE_ID: link.deviceId,
     DEVICE_CREDENTIAL: link.deviceCredential,
     // The gateway's site identity is the cloud device it was registered as.
     SITE_ID: link.deviceId,
     TENANT_ID: link.tenantId,
-    LOCATION_ID: link.locationId,
+    LOCATION_ID: link.locationId ?? '',
+  };
+  // Where to reach the cloud and how to verify it stay the operator's call when set.
+  const fallbacks: Record<string, string | null> = {
     CLOUD_API_URL: link.cloudApiUrl,
     ENTITLEMENT_PUBLIC_KEY: link.entitlementPublicKey,
   };
 
   const applied: string[] = [];
-  for (const [key, value] of Object.entries(values)) {
+  for (const [key, value] of Object.entries(identity)) {
+    env[key] = value;
+    applied.push(key);
+  }
+  for (const [key, value] of Object.entries(fallbacks)) {
     if (value && isUnset(env[key])) {
       env[key] = value;
       applied.push(key);

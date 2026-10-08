@@ -115,6 +115,17 @@ describe('applyCloudLink', () => {
     expect(env.DEVICE_ID).toBe(DEVICE);
   });
 
+  it('takes tenant and location from the link even when the environment names others', () => {
+    writeLink();
+    const env: Record<string, string | undefined> = {
+      TENANT_ID: 'tenant-from-compose',
+      LOCATION_ID: 'other-location',
+    };
+    applyCloudLink(dataDir, env);
+    expect(env.TENANT_ID).toBe(TENANT);
+    expect(env.LOCATION_ID).toBe(LOCATION);
+  });
+
   it('never mixes an env identity with the stored one', () => {
     writeLink();
     const env: Record<string, string | undefined> = { DEVICE_ID: 'env-device' };
