@@ -35,6 +35,21 @@ export NEXT_TELEMETRY_DISABLED=1
 
 cd "$SRC"
 
+# pnpm 9.6's deploy mis-resolves a target that is a sibling of the workspace:
+# deploying to /ci/pos/stage/... from /ci/pos/src died with
+# "EACCES: mkdir '/stage'" (it re-based "../stage" on /). A target under /tmp
+# works, so deploy there and copy the result — pnpm's symlinks are relative,
+# so the copied tree stays intact.
+pnpm_deploy() {
+  pkg="$1"
+  name="$2"
+  rm -rf "/tmp/pos-deploy/$name"
+  mkdir -p /tmp/pos-deploy
+  pnpm --filter "$pkg" --prod deploy "/tmp/pos-deploy/$name"
+  cp -a "/tmp/pos-deploy/$name" "$STAGE/api/app/$name"
+  rm -rf "/tmp/pos-deploy/$name"
+}
+
 backend() {
   # The whole workspace in one install: the frontends phase reuses it, and the
   # shared store (/ci/pnpm-store) makes repeat deploys mostly hard links.
@@ -52,13 +67,13 @@ backend() {
   # `pnpm deploy` resolves workspace:* into real files and re-runs native
   # install scripts for the target, exactly as infrastructure/docker/Dockerfile.*
   # does in its build stage.
-  pnpm --filter @ugostiteljski-pos/cloud-api --prod deploy "$STAGE/api/app/cloud-api"
+  pnpm_deploy @ugostiteljski-pos/cloud-api cloud-api
   cp -r apps/cloud-api/src/database/migrations "$STAGE/api/app/cloud-api/migrations"
   cp infrastructure/docker/migrate.js "$STAGE/api/app/cloud-api/migrate.js"
 
-  pnpm --filter @pos/cloud-worker --prod deploy "$STAGE/api/app/cloud-worker"
+  pnpm_deploy @pos/cloud-worker cloud-worker
 
-  pnpm --filter @ugostiteljski-pos/site-gateway --prod deploy "$STAGE/api/app/site-gateway"
+  pnpm_deploy @ugostiteljski-pos/site-gateway site-gateway
   # tsc does not copy non-TS assets; runMigrations() reads schema.sql next to
   # dist/database/migrate.js at boot.
   cp apps/site-gateway/src/database/schema.sql "$STAGE/api/app/site-gateway/dist/database/schema.sql"
