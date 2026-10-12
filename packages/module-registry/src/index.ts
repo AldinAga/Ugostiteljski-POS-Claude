@@ -27,6 +27,14 @@ export {
   getModuleDependencies,
 } from './registry';
 
+// Manifest published to Centralni admin
+export {
+  buildPosManifest,
+  type ProductManifest,
+  type ManifestModule,
+  type ManifestLimitType,
+} from './manifest';
+
 // Validation
 export { ModuleValidationError, validateModuleConfig, assertNoCycles } from './validation';
 
