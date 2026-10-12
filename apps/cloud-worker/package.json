@@ -30,8 +30,8 @@
     "pg": "^8.12.0"
   },
   "devDependencies": {
-    "@types/node": "^20.14.10",
-    "typescript": "^5.5.3",
+    "@types/node": "^26.6.5",
+    "typescript": "^7.0.2",
     "vitest": "^1.6.0",
     "eslint": "^8.57.0",
     "tsx": "^4.15.0",
