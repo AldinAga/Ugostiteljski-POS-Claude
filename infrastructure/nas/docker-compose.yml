@@ -8,7 +8,7 @@
 #     is obvious which containers on the NAS belong to it. Service names stay
 #     cloud-api/postgres/redis because nginx-spa.conf and the Next.js rewrites
 #     (frozen at build time) address cloud-api by that name.
-#   - Images are built from artefacts produced in ci-runner-claude (build.sh)
+#   - Images are built from artefacts produced in pos-builder-claude (build.sh)
 #     and are never pulled (pull_policy: never).
 #   - Nothing here ever exits on purpose: Container Manager mails "stopped
 #     unexpectedly" for every container that stops, exit 0 included. So there

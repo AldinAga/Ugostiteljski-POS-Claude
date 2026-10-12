@@ -4,7 +4,7 @@
  *
  *   node infrastructure/nas/gen-secrets.js /ci/pos/staging.env
  *
- * Runs inside ci-runner-claude (as claude-ci), so the file lands in
+ * Runs inside pos-builder-claude (as claude-ci), so the file lands in
  * /volume1/ci/pos/ owned by claude-ci with mode 600. An existing file is left
  * untouched: regenerating would change the password of a database that already
  * has data and invalidate every issued token and entitlement signature.

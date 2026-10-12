@@ -9,8 +9,8 @@
 #
 # Nothing started here may exit (Container Manager mails "stopped unexpectedly"
 # for every stopped container): builds run via `docker exec` in the long-running
-# ci-runner-claude, the seed runs via `docker exec` in pos-cloud-api-claude, and
-# the only `docker build`s are COPY-only Dockerfiles.
+# pos-builder-claude (builder-compose.yml), the seed runs via `docker exec` in
+# pos-cloud-api-claude, and the only `docker build`s are COPY-only Dockerfiles.
 set -eu
 
 SHA="${1:?usage: remote-deploy.sh <sha> [nas-host]}"
@@ -26,12 +26,12 @@ export BUILD_TIMESTAMP
 
 compose() { "$DOCKER" compose -f "$HERE/docker-compose.yml" --env-file "$ENV_FILE" "$@"; }
 psql_q() { "$DOCKER" exec pos-postgres-claude psql -U postgres -d ugostiteljski_pos -tAc "$1"; }
-# ci-runner-claude belongs to the shared claude-ci project (Admin Panel repo,
-# infra/staging/ci-compose.yml). This script only uses it, never (re)starts it.
+# Builds run in pos-builder-claude (builder-compose.yml explains why not the
+# shared ci-runner-claude: a native compile needs a toolchain it lacks).
 runner() {
   "$DOCKER" exec -w /ci/pos/src \
     -e NAS_HOST="$NAS_HOST" -e TENANT_ID="${TENANT_ID:-}" -e LOCATION_ID="${LOCATION_ID:-}" \
-    ci-runner-claude "$@"
+    pos-builder-claude "$@"
 }
 build_image() {
   # DOCKER_BUILDKIT=0: there is no buildx on the NAS; say so instead of relying
@@ -39,17 +39,17 @@ build_image() {
   DOCKER_BUILDKIT=0 "$DOCKER" build -q -f "$HERE/$1" -t "$2:staging" -t "$2:$SHA" "$3"
 }
 
-if [ "$("$DOCKER" inspect -f '{{.State.Running}}' ci-runner-claude 2>/dev/null)" != "true" ]; then
-  echo "ci-runner-claude is not running. It is owned by the claude-ci project" >&2
-  echo "(Admin Panel repo, infra/staging/ci-compose.yml); start it from there." >&2
-  exit 1
-fi
+# Started once and then left running; `up -d` is a no-op when nothing changed.
+echo "==> build container (pos-builder-claude)"
+mkdir -p /volume1/ci/pnpm-store
+CI_UID="$(id -u)" CI_GID="$(id -g)" \
+  "$DOCKER" compose -f "$HERE/builder-compose.yml" up -d --wait
 
 echo "==> secrets (created once, then never changed)"
 runner node infrastructure/nas/gen-secrets.js /ci/pos/staging.env
 chmod 600 "$ENV_FILE"
 
-echo "==> backend build in ci-runner-claude"
+echo "==> backend build in pos-builder-claude"
 runner sh infrastructure/nas/build.sh backend
 build_image Dockerfile.node pos-api-claude "$ROOT/stage/api"
 
@@ -75,7 +75,7 @@ fi
 export TENANT_ID LOCATION_ID
 echo "    demo tenant $TENANT_ID, location $LOCATION_ID"
 
-echo "==> frontend build in ci-runner-claude"
+echo "==> frontend build in pos-builder-claude"
 runner sh infrastructure/nas/build.sh frontends
 build_image Dockerfile.node pos-next-claude "$ROOT/stage/next"
 build_image Dockerfile.spa pos-spa-claude "$ROOT/stage/spa"

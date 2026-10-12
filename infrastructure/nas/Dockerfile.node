@@ -5,8 +5,8 @@
 # COPY only, no RUN: Synology's Container Manager mails "stopped unexpectedly"
 # for every container that exits, and the legacy builder (the NAS has no buildx)
 # runs each RUN step in a temporary container. infrastructure/nas/build.sh
-# installs and builds everything inside the long-running ci-runner-claude
-# (node:20-bookworm-slim, so native addons match this base image).
+# installs and builds everything inside the long-running pos-builder-claude
+# (node:20-bookworm: same glibc, so compiled addons load in this base image).
 FROM node:20-bookworm-slim
 ENV NODE_ENV=production
 # runtime/ holds the empty data/ and uploads/ directories; owned by `node` here

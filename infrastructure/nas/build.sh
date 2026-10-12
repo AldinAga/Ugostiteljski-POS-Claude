@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds the staging artefacts INSIDE ci-runner-claude (never on the NAS host,
+# Builds the staging artefacts INSIDE pos-builder-claude (never on the NAS host,
 # never in a throwaway container) and lays out the three image build contexts
 # under /ci/pos/stage/. Called by remote-deploy.sh via `docker exec`:
 #
@@ -13,8 +13,9 @@
 # "stopped unexpectedly" for every container that exits, and the legacy builder
 # (the NAS has no buildx) runs every Dockerfile RUN step in a temporary
 # container. The Dockerfiles in this directory therefore only COPY what this
-# script produced. The runner is node:20-bookworm-slim, the same libc as the
-# runtime image, so native addons (argon2, better-sqlite3) built here load there.
+# script produced. The builder is node:20-bookworm, the same glibc as the
+# node:20-bookworm-slim runtime image, so native addons (argon2,
+# better-sqlite3) compiled here load there.
 set -eu
 
 PHASE="${1:?usage: build.sh backend|frontends}"
