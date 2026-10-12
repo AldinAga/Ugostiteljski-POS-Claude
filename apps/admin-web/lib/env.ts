@@ -3,7 +3,7 @@ export function getApiUrl(): string {
 }
 
 export function getAppName(): string {
-  return process.env.NEXT_PUBLIC_APP_NAME || 'Ugostiteljski POS - Admin';
+  return process.env.NEXT_PUBLIC_APP_NAME || 'Upravljanje lokalom';
 }
 
 export function getCrashReportUrl(): string {

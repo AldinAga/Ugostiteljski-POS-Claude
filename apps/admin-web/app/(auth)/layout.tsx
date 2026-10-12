@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import { LoginBackground } from '@/components/LoginBackground';
 
 export const metadata: Metadata = {
-  title: 'Prijava - Ugostiteljski POS Admin',
+  title: 'Prijava - Upravljanje lokalom',
 };
 
 export default function AuthLayout({ children }: { children: React.ReactNode }) {
@@ -18,7 +18,7 @@ export default function AuthLayout({ children }: { children: React.ReactNode }) 
       {/* Brand header */}
       <div className="mb-8 text-center">
         <h1 className="text-2xl font-bold text-white drop-shadow-sm">Ugostiteljski POS</h1>
-        <p className="text-sm text-white/70 mt-1">Administracija sistema</p>
+        <p className="text-sm text-white/70 mt-1">Upravljanje lokalom</p>
       </div>
 
       <div className="w-full max-w-md">{children}</div>

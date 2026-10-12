@@ -390,7 +390,7 @@ describe('cloud-link routes', () => {
 
   it('passes a cloud refusal through with its message and does not restart', async () => {
     const link = vi.fn(async () => {
-      throw new CloudLinkError('Kod je istekao. U admin panelu napravite novi.', 400);
+      throw new CloudLinkError('Kod je istekao. U Upravljanju lokalom napravite novi.', 400);
     });
     const { app, onLinked } = await makeApp({}, link);
     const res = await app.inject({

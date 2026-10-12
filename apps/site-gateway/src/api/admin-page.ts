@@ -131,18 +131,18 @@ const PAGE_HTML = `<!doctype html>
     <div id="cloud-linked" hidden>
       <ul id="cloud-facts"></ul>
       <div id="cloud-env" hidden>
-        <p class="hint">Ova veza je upisana ručno u podešavanja servera. Ako ste u admin panelu pokrenuli <b>Povezivanje restorana</b>, povežite gateway preko čarobnjaka — nova veza zamenjuje ručnu.</p>
+        <p class="hint">Ova veza je upisana ručno u podešavanja servera. Ako ste u Upravljanju lokalom pokrenuli <b>Povezivanje restorana</b>, povežite gateway preko čarobnjaka — nova veza zamenjuje ručnu.</p>
         <button id="cloud-relink" class="btn btn-ghost" type="button" style="margin-top:.75rem">Poveži preko čarobnjaka</button>
       </div>
     </div>
     <form id="cloud-form" hidden>
       <div id="cloud-from-wizard" class="banner" hidden>
-        <b>Kod je stigao iz admin panela</b>
+        <b>Kod je stigao iz Upravljanja lokalom</b>
         <span id="cloud-wizard-text"></span>
       </div>
-      <p id="cloud-manual-hint" class="hint" style="margin:0 0 1rem">U admin panelu otvorite <b>Povezivanje restorana</b>, izaberite lokaciju i kliknite <b>Otvori gateway</b> — kod će ovde biti upisan sam. Ili ga prepišite ručno.</p>
+      <p id="cloud-manual-hint" class="hint" style="margin:0 0 1rem">U Upravljanju lokalom otvorite <b>Povezivanje restorana</b>, izaberite lokaciju i kliknite <b>Otvori gateway</b> — kod će ovde biti upisan sam. Ili ga prepišite ručno.</p>
       <div class="field">
-        <label for="cloud-code">Kod iz admin panela</label>
+        <label for="cloud-code">Kod iz Upravljanja lokalom</label>
         <input id="cloud-code" class="code-input" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="32" placeholder="npr. K7QM4XP2RA" />
       </div>
       <div class="row">
@@ -158,7 +158,7 @@ const PAGE_HTML = `<!doctype html>
       <button id="cloud-link" class="btn" type="submit">Poveži sa oblakom</button>
     </form>
     <p id="cloud-msg" class="msg" role="status"></p>
-    <a id="cloud-return" class="btn" hidden style="margin-top:.9rem;text-decoration:none">Nazad u admin panel</a>
+    <a id="cloud-return" class="btn" hidden style="margin-top:.9rem;text-decoration:none">Nazad u Upravljanje lokalom</a>
   </section>
 
   <section class="card" aria-labelledby="gen-title">
@@ -581,7 +581,7 @@ const PAGE_JS = `(() => {
     event.preventDefault();
     if (!tokenInput.value.trim()) { setCloudMsg('Unesite administratorski token.', 'err'); tokenInput.focus(); return; }
     const code = $('cloud-code').value.trim();
-    if (!code) { setCloudMsg('Unesite kod iz admin panela.', 'err'); $('cloud-code').focus(); return; }
+    if (!code) { setCloudMsg('Unesite kod iz Upravljanja lokalom.', 'err'); $('cloud-code').focus(); return; }
     cloudBtn.disabled = true;
     cloudBtn.innerHTML = '<span class="spinner" aria-hidden="true"></span> Povezujem…';
     setCloudMsg('');
@@ -600,7 +600,7 @@ const PAGE_JS = `(() => {
       await loadCloud();
       const warn = (data.warnings || []).join(' ');
       if (back) {
-        setCloudMsg('Gateway je povezan sa oblakom. Čarobnjak u admin panelu će to potvrditi za manje od minute.' + (warn ? ' ' + warn : ''), warn ? 'err' : 'ok');
+        setCloudMsg('Gateway je povezan sa oblakom. Čarobnjak u Upravljanju lokalom će to potvrditi za manje od minute.' + (warn ? ' ' + warn : ''), warn ? 'err' : 'ok');
         $('cloud-from-wizard').hidden = true;
         if (fromWizard && fromWizard.returnUrl) {
           const ret = $('cloud-return');

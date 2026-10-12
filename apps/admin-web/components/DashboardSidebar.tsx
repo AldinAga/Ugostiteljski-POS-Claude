@@ -146,7 +146,7 @@ export default function DashboardSidebar() {
                   <UtensilsCrossed className="h-5 w-5" strokeWidth={2.25} />
                 </span>
               )}
-              <span className="font-bold text-lg admin-heading">POS Admin</span>
+              <span className="font-bold text-lg admin-heading">Upravljanje lokalom</span>
             </Link>
           )}
           <button

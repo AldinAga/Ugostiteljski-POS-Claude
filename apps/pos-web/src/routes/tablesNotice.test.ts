@@ -37,7 +37,7 @@ describe('tablesNotice', () => {
   it('gives a venue-wide empty state when the location has no tables', () => {
     expect(tablesNotice({ ...base, loaded: true })).toEqual({
       kind: 'empty',
-      text: 'Ovaj objekat još nema stolova. Dodajte ih u administraciji.',
+      text: 'Ovaj objekat još nema stolova. Dodajte ih u Upravljanju lokalom.',
     });
   });
 
