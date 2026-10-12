@@ -270,7 +270,7 @@ function BrandingSection({ canEdit }: { canEdit: boolean }) {
       </h2>
       <p className="mb-4 text-sm text-gray-500 dark:text-gray-400">
         Vaš logo, boja i naslovna fotografija prikazuju se gostu u meniju kojeg otvara skeniranjem
-        QR koda, kao i ovdje u administraciji.
+        QR koda, kao i ovdje u Upravljanju lokalom.
       </p>
 
       <div className="grid gap-6 sm:grid-cols-2">

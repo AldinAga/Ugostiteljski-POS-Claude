@@ -151,9 +151,9 @@ export function normalizeCloudApiUrl(input: string): string {
 /** cloud-api's English BadRequest messages for a code, in the words the operator needs. */
 function describeRedeemFailure(status: number, message: string): string {
   if (/already been used/i.test(message)) {
-    return 'Ovaj kod je već iskorišćen. U admin panelu napravite novi.';
+    return 'Ovaj kod je već iskorišćen. U Upravljanju lokalom napravite novi.';
   }
-  if (/expired/i.test(message)) return 'Kod je istekao. U admin panelu napravite novi.';
+  if (/expired/i.test(message)) return 'Kod je istekao. U Upravljanju lokalom napravite novi.';
   if (/invalid pairing code/i.test(message)) {
     return 'Kod nije ispravan. Proverite da li ste ga dobro prepisali.';
   }
@@ -199,7 +199,7 @@ export async function linkToCloud(input: LinkToCloudInput): Promise<LinkToCloudR
   const cloudApiUrl = normalizeCloudApiUrl(input.cloudApiUrl);
   const apiBase = `${cloudApiUrl}/api/v1`;
   const code = input.code.replace(/[\s-]/g, '').toUpperCase();
-  if (!code) throw new CloudLinkError('Unesite kod iz admin panela.', 400);
+  if (!code) throw new CloudLinkError('Unesite kod iz Upravljanja lokalom.', 400);
 
   const target = cloudLinkPath(input.dataDir);
   if (fs.existsSync(target)) {
@@ -248,7 +248,7 @@ export async function linkToCloud(input: LinkToCloudInput): Promise<LinkToCloudR
     // lets the operator revoke it rather than wonder about a stray entry in the device list.
     throw new CloudLinkError(
       `Ovaj kod je napravljen za drugi tip uređaja (${device.deviceType}). ` +
-        'U admin panelu pokrenite „Povezivanje restorana” i iskoristite taj kod.',
+        'U Upravljanju lokalom pokrenite „Povezivanje restorana” i iskoristite taj kod.',
       400
     );
   }

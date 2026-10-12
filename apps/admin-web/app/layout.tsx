@@ -5,8 +5,8 @@ import ThemeScript from './theme-script';
 import Footer from '@/components/Footer';
 
 export const metadata: Metadata = {
-  title: process.env.NEXT_PUBLIC_APP_NAME || 'Ugostiteljski POS - Admin',
-  description: 'Administracija Ugostiteljskog POS sistema',
+  title: process.env.NEXT_PUBLIC_APP_NAME || 'Upravljanje lokalom',
+  description: 'Upravljanje lokalom - Ugostiteljski POS',
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

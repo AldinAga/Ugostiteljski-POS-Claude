@@ -22,7 +22,7 @@ export function tablesNotice(s: TablesNoticeInput): TablesNotice {
   if (s.tableCount === 0) {
     return {
       kind: 'empty',
-      text: 'Ovaj objekat još nema stolova. Dodajte ih u administraciji.',
+      text: 'Ovaj objekat još nema stolova. Dodajte ih u Upravljanju lokalom.',
     };
   }
   if (s.visibleCount === 0) return { kind: 'empty', text: 'Nema stolova u ovoj prostoriji.' };

@@ -121,7 +121,7 @@ export function CashSessionsScreen() {
       <EmptyState
         icon="business-outline"
         title="Nema lokacija"
-        description="Kase se vode po lokaciji. Dodajte lokaciju u administraciji."
+        description="Kase se vode po lokaciji. Dodajte lokaciju u Upravljanju lokalom."
       />
     );
   }

@@ -33,7 +33,7 @@ export class SessionBootstrapError extends Error {
 
 export function sessionBootstrapMessage(status: number): string {
   if (status === 403) {
-    return 'Nalog je prijavljen, ali restoran trenutno nema pristup administraciji (pretplata ne uključuje potreban modul). Obratite se podršci.';
+    return 'Nalog je prijavljen, ali restoran trenutno nema pristup Upravljanju lokalom (pretplata ne uključuje potreban modul). Obratite se podršci.';
   }
   if (status === 402) {
     return 'Pretplata za ovaj restoran nije aktivna. Obratite se podršci da biste nastavili.';
