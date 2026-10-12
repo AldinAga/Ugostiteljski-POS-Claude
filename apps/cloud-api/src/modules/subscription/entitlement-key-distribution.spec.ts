@@ -1,5 +1,5 @@
 import { EntitlementService } from './entitlement.service';
-import { Ed25519Service } from './crypto/ed25519.service';
+import { Ed25519Service } from '../../common/crypto/ed25519.service';
 import { EntitlementSignerService } from './entitlement-signer.service';
 import { CentralEntitlementKeyService } from '../central-admin/central-entitlement-key.service';
 import { chain } from '../central-admin/test-helpers';

@@ -153,14 +153,14 @@ async function bootstrap() {
 
   registerPrintRoutes(gateway, printQueue, logger);
   registerFiscalRoutes(gateway, fiscalService, logger);
-  // Void routes verify the acting employee offline with the entitlement public key, against the
-  // same rollback-resistant clock the entitlement cache uses.
+  // Void routes verify the acting employee offline with the employee assertion public key (not
+  // the licence key), against the same rollback-resistant clock the entitlement cache uses.
   registerOrderRoutes(
     gateway,
     localOrderService,
     logger,
     new EmployeeAssertionVerifier({
-      publicKey: config.ENTITLEMENT_PUBLIC_KEY,
+      publicKey: config.EMPLOYEE_ASSERTION_PUBLIC_KEY,
       now: () => entitlementCache.getTrustedNow(),
       logger,
       observeIssuedAt: (issuedAt) => entitlementCache.observeTrustedTime(issuedAt),

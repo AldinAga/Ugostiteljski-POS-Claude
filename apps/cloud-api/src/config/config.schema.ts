@@ -114,6 +114,16 @@ export const configSchema = z.object({
     algorithm: z.enum(['Ed25519']).default('Ed25519'),
   }),
 
+  // Signs employee assertions (void / payment authorisations the site gateway verifies offline).
+  // A key of its own, NOT the entitlement key: the licence key is being retired with the old
+  // central admin, and a gateway that trusted one key for both could never drop it. Empty when
+  // unset; production refuses to start without it (bootstrap/resolve-secrets.ts) and the signer
+  // answers 503 rather than falling back to another key.
+  employeeAssertion: z.object({
+    privateKey: z.string(),
+    keyId: z.string().min(1),
+  }),
+
   // S3-compatible object storage (AWS S3, MinIO, Backblaze B2, DigitalOcean
   // Spaces, Cloudflare R2, etc. — see docs/architecture/deployment-topology.md
   // §2.1, which is explicitly provider-neutral). The whole section is
@@ -218,6 +228,8 @@ export interface EnvConfig {
   ENTITLEMENT_PRIVATE_KEY?: string;
   ENTITLEMENT_KEY_ID?: string;
   ENTITLEMENT_KEY_PUBLIC?: string;
+  EMPLOYEE_ASSERTION_PRIVATE_KEY?: string;
+  EMPLOYEE_ASSERTION_KEY_ID?: string;
   OBJECT_STORAGE_ENDPOINT?: string;
   OBJECT_STORAGE_REGION?: string;
   OBJECT_STORAGE_BUCKET?: string;
@@ -311,6 +323,11 @@ export function parseConfig(env: EnvConfig): AppConfig {
       privateKey: env.ENTITLEMENT_PRIVATE_KEY || '',
       keyId: env.ENTITLEMENT_KEY_ID || 'default',
       publicKey: env.ENTITLEMENT_KEY_PUBLIC || '',
+    },
+
+    employeeAssertion: {
+      privateKey: env.EMPLOYEE_ASSERTION_PRIVATE_KEY || '',
+      keyId: env.EMPLOYEE_ASSERTION_KEY_ID || 'default',
     },
 
     // Only build the objectStorage config object when at least one

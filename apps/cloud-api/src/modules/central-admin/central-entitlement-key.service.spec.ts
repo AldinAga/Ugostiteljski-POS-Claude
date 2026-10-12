@@ -1,6 +1,6 @@
 import { BadRequestException, ConflictException } from '@nestjs/common';
 import { CentralEntitlementKeyService } from './central-entitlement-key.service';
-import { Ed25519Service } from '../subscription/crypto/ed25519.service';
+import { Ed25519Service } from '../../common/crypto/ed25519.service';
 import { chain } from './test-helpers';
 
 describe('CentralEntitlementKeyService', () => {

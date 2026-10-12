@@ -3,7 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { createHash } from 'crypto';
 import * as schema from '../../database/schema';
 import { eq, and, desc, isNull, gt } from 'drizzle-orm';
-import { Ed25519Service } from './crypto/ed25519.service';
+import { Ed25519Service } from '../../common/crypto/ed25519.service';
 import { EntitlementSignerService } from './entitlement-signer.service';
 import type { EntitlementPayload, SignedEntitlementResult } from './entitlement-signer.service';
 

@@ -25,6 +25,9 @@ const ConfigSchema = Type.Object({
   LOCATION_TIMEZONE: Type.Optional(Type.String({ default: 'Europe/Belgrade' })),
   CLOUD_API_URL: Type.Optional(Type.String({ default: 'http://localhost:3000' })),
   ENTITLEMENT_PUBLIC_KEY: Type.Optional(Type.String()),
+  // Verifies employee assertions (voids). Normally stored at pairing from cloud-api
+  // GET /devices/trust-keys; the env var is the fallback. Never the licence key.
+  EMPLOYEE_ASSERTION_PUBLIC_KEY: Type.Optional(Type.String()),
   ENTITLEMENT_REFRESH_INTERVAL_MS: Type.Optional(Type.Number({ default: 300000 })),
   ENTITLEMENT_HARD_LOCK_ACTIONS: Type.Optional(
     Type.String({

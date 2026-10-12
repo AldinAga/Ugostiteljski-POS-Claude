@@ -6,7 +6,7 @@ import { CentralPlanService } from '../../src/modules/central-admin/central-plan
 import { SubscriptionService } from '../../src/modules/subscription/subscription.service';
 import { EntitlementService } from '../../src/modules/subscription/entitlement.service';
 import { EntitlementSignerService } from '../../src/modules/subscription/entitlement-signer.service';
-import { Ed25519Service } from '../../src/modules/subscription/crypto/ed25519.service';
+import { Ed25519Service } from '../../src/common/crypto/ed25519.service';
 import { closePostgresTestDb, getPostgresTestDb } from './db';
 
 /**

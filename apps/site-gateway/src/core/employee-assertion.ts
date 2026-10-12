@@ -14,17 +14,18 @@
  * ---------
  * After a PIN login the till asks cloud-api (POST /auth/gateway-assertion, behind the normal
  * employee session) for a short statement: this employee, this tenant, these void permissions,
- * valid until T. cloud-api signs it with the entitlement Ed25519 key. The till sends it back to
- * the gateway as `X-Employee-Assertion`, and the gateway verifies it with the public key it
- * already holds for entitlement snapshots (`ENTITLEMENT_PUBLIC_KEY`). No cloud call is needed to
+ * valid until T. cloud-api signs it with its own employee-assertion Ed25519 key. The till sends
+ * it back to the gateway as `X-Employee-Assertion`, and the gateway verifies it with the public
+ * key it stored when it was paired (`EMPLOYEE_ASSERTION_PUBLIC_KEY`, from cloud-api
+ * GET /devices/trust-keys). It is NOT the licence key, which is retired separately. No cloud call is needed to
  * verify, so voids keep working with the WAN down for as long as the assertion is valid (12 h --
  * one shift). The employee written to the outbox is the ASSERTED one, never the body's.
  *
  * DOMAIN SEPARATION
  * -----------------
- * The key also signs entitlement snapshots. The signed message is
- * `pos.employee_assertion.v1\n` + canonical(payload), while an entitlement signs canonical(payload)
- * alone, so no signature is valid as both; `typ` is checked as well. The prefix is mirrored in
+ * The signed message is `pos.employee_assertion.v1\n` + canonical(payload), while other signed
+ * documents sign canonical(payload) alone, so no signature is valid as both even if a key were
+ * ever reused; `typ` is checked as well. The prefix is mirrored in
  * cloud-api's EmployeeAssertionService and pinned by literal in both test suites.
  *
  * Every refusal is a 403, never a 401: pos-web treats a gateway 401 as "this till is unpaired" and
@@ -100,7 +101,7 @@ export type EmployeeAssertionResult =
   | { ok: false; reason: EmployeeAssertionFailure };
 
 export interface EmployeeAssertionVerifierOptions {
-  /** ENTITLEMENT_PUBLIC_KEY. Unset means every assertion is refused (fail closed). */
+  /** EMPLOYEE_ASSERTION_PUBLIC_KEY. Unset means every assertion is refused (fail closed). */
   publicKey: string | undefined;
   /** Trusted clock -- EntitlementCacheService.getTrustedNow in production (rollback-resistant). */
   now: () => Date;
@@ -120,7 +121,7 @@ export class EmployeeAssertionVerifier {
     this.publicKey = (options.publicKey ?? '').trim();
     if (!this.publicKey) {
       options.logger.warn(
-        'ENTITLEMENT_PUBLIC_KEY is not set: employee assertions cannot be verified, so every ' +
+        'EMPLOYEE_ASSERTION_PUBLIC_KEY is not set: employee assertions cannot be verified, so every ' +
           'payment and item void on this gateway will be refused.'
       );
     }

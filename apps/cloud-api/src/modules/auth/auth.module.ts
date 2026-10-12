@@ -19,7 +19,7 @@ import { PlatformModule } from '../platform/platform.module';
 import { LoginDiscoveryController } from './login-discovery.controller';
 import { LoginDiscoveryService } from './login-discovery.service';
 import { EmployeeAssertionService } from './employee-assertion.service';
-import { Ed25519Service } from '../subscription/crypto/ed25519.service';
+import { Ed25519Service } from '../../common/crypto/ed25519.service';
 
 // Fail closed in production: unlike dev/test/staging, there is no acceptable fallback
 // here — the dev secret below is checked into source control, so signing/verifying

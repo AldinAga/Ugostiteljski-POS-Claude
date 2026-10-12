@@ -36,6 +36,7 @@ describe('@SkipAuth without @SkipTenancy route matrix', () => {
   const routes = [
     ['POST /employees/verify-pin', EmployeeController, 'verifyPin'],
     ['POST /devices/pairing-codes/redeem', DeviceController, 'redeemPairingCode'],
+    ['GET /devices/trust-keys', DeviceController, 'trustKeys'],
     ['GET /entitlements/current/:tenantId', EntitlementController, 'getCurrent'],
     ['GET /entitlements/trust-keys', EntitlementController, 'listTrustKeys'],
     ['POST /entitlements/webhooks/subscription', EntitlementController, 'webhook'],

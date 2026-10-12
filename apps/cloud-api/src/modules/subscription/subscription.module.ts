@@ -1,6 +1,6 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
-import { Ed25519Service } from './crypto/ed25519.service';
+import { Ed25519Service } from '../../common/crypto/ed25519.service';
 import { EntitlementSignerService } from './entitlement-signer.service';
 import { EntitlementService } from './entitlement.service';
 import { PlanService } from './plan.service';

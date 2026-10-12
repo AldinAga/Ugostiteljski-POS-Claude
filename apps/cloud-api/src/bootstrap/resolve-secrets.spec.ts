@@ -25,6 +25,7 @@ describe('resolveRequiredSecrets', () => {
     delete process.env.CSRF_SECRET;
     delete process.env.GUEST_QR_SECRET;
     delete process.env.ENTITLEMENT_PRIVATE_KEY;
+    delete process.env.EMPLOYEE_ASSERTION_PRIVATE_KEY;
     delete process.env.SUBSCRIPTION_WEBHOOK_SECRET;
     delete process.env.APP_ENV;
     delete process.env.SECRETS_PROVIDER;
@@ -85,9 +86,27 @@ describe('resolveRequiredSecrets', () => {
       CSRF_SECRET: 'prod-csrf',
       GUEST_QR_SECRET: 'prod-guest-qr',
       ENTITLEMENT_PRIVATE_KEY: 'prod-entitlement-key',
+      EMPLOYEE_ASSERTION_PRIVATE_KEY: 'prod-assertion-key',
     });
 
     await expect(resolveRequiredSecrets(logger as any)).resolves.toBeUndefined();
     expect(logger.log).toHaveBeenCalled();
+  });
+
+  // Task 6: employee assertions have their own signing key. Without it every void on every
+  // gateway would be refused at runtime, so production must refuse to start and say which one.
+  it('refuses to start in production without EMPLOYEE_ASSERTION_PRIVATE_KEY, naming it', async () => {
+    process.env.APP_ENV = 'production';
+    getMany.mockResolvedValue({
+      DATABASE_URL: 'postgres://prod',
+      JWT_SECRET: 'prod-jwt',
+      CSRF_SECRET: 'prod-csrf',
+      GUEST_QR_SECRET: 'prod-guest-qr',
+      ENTITLEMENT_PRIVATE_KEY: 'prod-entitlement-key',
+    });
+
+    await expect(resolveRequiredSecrets(logger as any)).rejects.toThrow(
+      /EMPLOYEE_ASSERTION_PRIVATE_KEY/
+    );
   });
 });

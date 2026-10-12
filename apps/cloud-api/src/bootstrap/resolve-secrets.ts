@@ -27,6 +27,7 @@ const SECRET_KEYS = [
   'CSRF_SECRET',
   'GUEST_QR_SECRET',
   'ENTITLEMENT_PRIVATE_KEY',
+  'EMPLOYEE_ASSERTION_PRIVATE_KEY',
   'SUBSCRIPTION_WEBHOOK_SECRET',
 ] as const;
 
@@ -49,6 +50,8 @@ const REQUIRED_IN_PRODUCTION = new Set([
   'CSRF_SECRET',
   'GUEST_QR_SECRET',
   'ENTITLEMENT_PRIVATE_KEY',
+  // Without it every payment/item void on every gateway would be refused at runtime.
+  'EMPLOYEE_ASSERTION_PRIVATE_KEY',
 ]);
 
 /**

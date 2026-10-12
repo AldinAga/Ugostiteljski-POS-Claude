@@ -152,3 +152,22 @@ describe('parseConfig — proxy identity origins', () => {
     expect(() => parseConfig(baseEnv({ PROXY_IDENTITY_POS_WEB: 'pos-secret' }))).toThrow();
   });
 });
+
+describe('parseConfig — employee assertion signing key', () => {
+  it('reads the assertion key and id from their own variables, not the licence key', () => {
+    const config = parseConfig(
+      baseEnv({
+        EMPLOYEE_ASSERTION_PRIVATE_KEY: 'assertion-priv',
+        EMPLOYEE_ASSERTION_KEY_ID: 'ea-1',
+      })
+    );
+    expect(config.employeeAssertion).toEqual({ privateKey: 'assertion-priv', keyId: 'ea-1' });
+    expect(config.employeeAssertion.privateKey).not.toBe(config.entitlement.privateKey);
+  });
+
+  it('leaves the key empty when unset, so the signer refuses instead of using the licence key', () => {
+    const config = parseConfig(baseEnv());
+    expect(config.employeeAssertion.privateKey).toBe('');
+    expect(config.employeeAssertion.keyId).toBe('default');
+  });
+});

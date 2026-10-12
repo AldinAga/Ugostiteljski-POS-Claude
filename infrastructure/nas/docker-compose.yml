@@ -121,6 +121,8 @@ services:
       ENTITLEMENT_PRIVATE_KEY: ${ENTITLEMENT_PRIVATE_KEY:?set in staging.env}
       ENTITLEMENT_KEY_ID: ${ENTITLEMENT_KEY_ID:-nas-staging-key-1}
       ENTITLEMENT_KEY_PUBLIC: ${ENTITLEMENT_KEY_PUBLIC:?set in staging.env}
+      EMPLOYEE_ASSERTION_PRIVATE_KEY: ${EMPLOYEE_ASSERTION_PRIVATE_KEY:?set in staging.env}
+      EMPLOYEE_ASSERTION_KEY_ID: ${EMPLOYEE_ASSERTION_KEY_ID:-nas-staging-assertion-key-1}
       BUILD_VERSION: 0.0.1
       BUILD_COMMIT: ${BUILD_COMMIT:-unknown}
       BUILD_TIMESTAMP: ${BUILD_TIMESTAMP:-}
@@ -201,6 +203,8 @@ services:
       TENANT_ID: ${TENANT_ID:-}
       LOCATION_ID: ${LOCATION_ID:-}
       ENTITLEMENT_PUBLIC_KEY: ${ENTITLEMENT_KEY_PUBLIC:?set in staging.env}
+      # Fallback only; a wizard link stores the key cloud-api hands out at pairing.
+      EMPLOYEE_ASSERTION_PUBLIC_KEY: ${EMPLOYEE_ASSERTION_PUBLIC_KEY:?set in staging.env}
       GATEWAY_ADMIN_TOKEN: ${SITE_GATEWAY_ADMIN_TOKEN:?set in staging.env}
     volumes:
       - gateway_data:/var/lib/pos/data

@@ -1,7 +1,7 @@
 import * as crypto from 'node:crypto';
 import { ForbiddenException, ServiceUnavailableException } from '@nestjs/common';
 import { EmployeeAssertionService } from './employee-assertion.service';
-import { Ed25519Service } from '../subscription/crypto/ed25519.service';
+import { Ed25519Service } from '../../common/crypto/ed25519.service';
 
 /**
  * The signed statement the Site Gateway checks before a payment or item void (security
@@ -54,9 +54,9 @@ describe('EmployeeAssertionService', () => {
     };
     config = {
       get: jest.fn((key: string) =>
-        key === 'entitlement.privateKey'
+        key === 'employeeAssertion.privateKey'
           ? keys.privateKeyB64
-          : key === 'entitlement.keyId'
+          : key === 'employeeAssertion.keyId'
             ? 'key-1'
             : undefined
       ),
@@ -235,5 +235,44 @@ describe('EmployeeAssertionService', () => {
     await expect(service.issue(TENANT, EMPLOYEE)).rejects.toBeInstanceOf(
       ServiceUnavailableException
     );
+  });
+
+  // Task 6: the licence key is being deleted, so assertions must not depend on it. With only the
+  // old entitlement.* settings present the service must refuse rather than quietly sign with them.
+  it('never falls back to the licence (entitlement) key when the assertion key is unset', async () => {
+    config.get.mockImplementation((key: string) =>
+      key === 'entitlement.privateKey'
+        ? keys.privateKeyB64
+        : key === 'entitlement.keyId'
+          ? 'licence-key'
+          : undefined
+    );
+    await expect(service.issue(TENANT, EMPLOYEE)).rejects.toBeInstanceOf(
+      ServiceUnavailableException
+    );
+    expect(() =>
+      service.verify('x', { tenantId: TENANT, employeeId: EMPLOYEE, at: new Date() })
+    ).toThrow(ServiceUnavailableException);
+  });
+
+  it('does not verify an assertion signed by a different (licence) key', async () => {
+    const licence = keyPair();
+    const { assertion } = await service.issue(TENANT, EMPLOYEE);
+    const { payload } = decode(assertion);
+    const signature = crypto
+      .sign(
+        null,
+        Buffer.from(SIGNING_PREFIX + canonical(payload), 'utf8'),
+        crypto.createPrivateKey({
+          key: Buffer.from(licence.privateKeyB64, 'base64'),
+          format: 'der',
+          type: 'pkcs8',
+        })
+      )
+      .toString('base64');
+    const forged = Buffer.from(JSON.stringify({ payload, signature })).toString('base64url');
+    expect(
+      service.verify(forged, { tenantId: TENANT, employeeId: EMPLOYEE, at: new Date() })
+    ).toEqual({ ok: false, reason: 'INVALID_SIGNATURE' });
   });
 });

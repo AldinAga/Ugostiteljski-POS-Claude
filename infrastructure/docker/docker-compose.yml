@@ -141,6 +141,10 @@ services:
       ENTITLEMENT_PRIVATE_KEY: ${ENTITLEMENT_PRIVATE_KEY:?ENTITLEMENT_PRIVATE_KEY must be set in .env - see .env.example for how to generate a dev keypair}
       ENTITLEMENT_KEY_ID: ${ENTITLEMENT_KEY_ID:-dev-key-1}
       ENTITLEMENT_KEY_PUBLIC: ${ENTITLEMENT_KEY_PUBLIC:-}
+      # Signs employee assertions (voids). Its own key, not the entitlement key; unset means voids
+      # answer 503 until it is set (see .env.example).
+      EMPLOYEE_ASSERTION_PRIVATE_KEY: ${EMPLOYEE_ASSERTION_PRIVATE_KEY:-}
+      EMPLOYEE_ASSERTION_KEY_ID: ${EMPLOYEE_ASSERTION_KEY_ID:-dev-assertion-key-1}
       BUILD_VERSION: ${BUILD_VERSION:-0.0.1}
       BUILD_COMMIT: ${BUILD_COMMIT:-local}
       BUILD_TIMESTAMP: ${BUILD_TIMESTAMP:-}
@@ -417,7 +421,10 @@ services:
       # Verifies entitlement snapshots AND the employee assertions every payment/item void
       # needs. Without it the gateway refuses every void (fail closed), including a waiter
       # removing a line they just added, so the stack refuses to start instead.
-      ENTITLEMENT_PUBLIC_KEY: ${ENTITLEMENT_KEY_PUBLIC:?ENTITLEMENT_KEY_PUBLIC must be set in .env (the public half of ENTITLEMENT_PRIVATE_KEY) - without it the site gateway refuses every void; see .env.example}
+      ENTITLEMENT_PUBLIC_KEY: ${ENTITLEMENT_KEY_PUBLIC:?ENTITLEMENT_KEY_PUBLIC must be set in .env (the public half of ENTITLEMENT_PRIVATE_KEY); see .env.example}
+      # Fallback for the employee assertion public key. A gateway paired through its /admin page
+      # fetches it from cloud-api (GET /devices/trust-keys) and does not need this.
+      EMPLOYEE_ASSERTION_PUBLIC_KEY: ${EMPLOYEE_ASSERTION_PUBLIC_KEY:-}
       # Operator token for minting pairing codes (the /admin page and
       # POST /api/pairing/generate). Without it a fresh gateway can never
       # pair its first terminal.

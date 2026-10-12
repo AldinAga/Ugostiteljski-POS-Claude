@@ -3,7 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import * as crypto from 'node:crypto';
 import { RbacService } from './rbac.service';
 import { EmployeeService } from './employee.service';
-import { Ed25519Service } from '../subscription/crypto/ed25519.service';
+import { Ed25519Service } from '../../common/crypto/ed25519.service';
 
 /**
  * Issues the signed "employee assertion" the Site Gateway requires before a payment or item void.
@@ -11,11 +11,12 @@ import { Ed25519Service } from '../subscription/crypto/ed25519.service';
  * The gateway authenticates the TILL (device credential); it had no way to know which employee was
  * at it, so a void needed only the device and `payments.void` was enforced by pos-web hiding a
  * button. The gateway must decide offline, so it cannot ask this API per request. Instead the till
- * fetches this statement after login and the gateway verifies it with the entitlement public key
- * it already holds (apps/site-gateway/src/core/employee-assertion.ts).
+ * fetches this statement after login and the gateway verifies it with the assertion public key it
+ * received when it was paired (GET /devices/trust-keys; apps/site-gateway/src/core/employee-assertion.ts).
  *
- * Signed with the entitlement key under a domain prefix, so no assertion signature is ever valid
- * as an entitlement snapshot signature (those sign the canonical payload alone) or vice versa.
+ * Signed with a key of its own (EMPLOYEE_ASSERTION_PRIVATE_KEY), never the licence key, which is
+ * retired separately. The domain prefix is kept as defence in depth: no assertion signature can
+ * be valid as any other kind of signed document, whichever key it was made with.
  */
 export const EMPLOYEE_ASSERTION_SIGNING_PREFIX = 'pos.employee_assertion.v1\n';
 
@@ -191,8 +192,10 @@ export class EmployeeAssertionService {
   }
 
   private signingKey(): { privateKey: string; keyId: string } {
-    const privateKey = this.config.get<string>('entitlement.privateKey');
-    const keyId = this.config.get<string>('entitlement.keyId');
+    // Deliberately NOT entitlement.*: the licence key is retired separately, and silently
+    // signing with it would keep a key alive that gateways are told to stop trusting.
+    const privateKey = this.config.get<string>('employeeAssertion.privateKey');
+    const keyId = this.config.get<string>('employeeAssertion.keyId');
     if (!privateKey || !keyId) {
       // An unsigned assertion would be refused by every gateway anyway; say why instead.
       throw new ServiceUnavailableException(

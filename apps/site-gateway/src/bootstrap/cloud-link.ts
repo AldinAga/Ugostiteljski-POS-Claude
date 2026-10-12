@@ -28,6 +28,8 @@ export interface CloudLink {
   tenantId: string;
   locationId: string | null;
   entitlementPublicKey: string | null;
+  /** Verifies employee assertions; a different key from the licence one. Null if not fetched. */
+  employeeAssertionPublicKey?: string | null;
   deviceName: string;
   /** The location's name as admin-web showed it, for the operator page only. Never trusted. */
   locationName?: string | null;
@@ -106,6 +108,7 @@ export function applyCloudLink(dataDir: string, env: Env = process.env): ApplyCl
   const fallbacks: Record<string, string | null> = {
     CLOUD_API_URL: link.cloudApiUrl,
     ENTITLEMENT_PUBLIC_KEY: link.entitlementPublicKey,
+    EMPLOYEE_ASSERTION_PUBLIC_KEY: link.employeeAssertionPublicKey ?? null,
   };
 
   const applied: string[] = [];
@@ -267,6 +270,18 @@ export async function linkToCloud(input: LinkToCloudInput): Promise<LinkToCloudR
     );
   }
 
+  const employeeAssertionPublicKey = await fetchEmployeeAssertionKey(
+    fetchImpl,
+    apiBase,
+    timeoutMs
+  ).catch(() => null);
+  if (!employeeAssertionPublicKey) {
+    warnings.push(
+      'Javni ključ za potvrde zaposlenih nije preuzet; storniranje na kasi neće raditi ' +
+        'dok se EMPLOYEE_ASSERTION_PUBLIC_KEY ne podesi.'
+    );
+  }
+
   const link: CloudLink = {
     cloudApiUrl,
     deviceId,
@@ -274,6 +289,7 @@ export async function linkToCloud(input: LinkToCloudInput): Promise<LinkToCloudR
     tenantId: device.tenantId,
     locationId: device.locationId ?? null,
     entitlementPublicKey,
+    employeeAssertionPublicKey,
     deviceName: input.name,
     locationName: input.locationName ?? null,
     linkedAt: new Date().toISOString(),
@@ -322,4 +338,21 @@ async function fetchEntitlementKey(
   const snapshot = current?.ok ? (await readJson(current))?.snapshot : null;
   const signingKeyId = snapshot?.issuerKeyId ?? snapshot?.payload?.key_id;
   return (keys.find((k) => k.keyId === signingKeyId) ?? keys[0]).publicKey;
+}
+
+/**
+ * The key employee assertions (voids) are verified with. cloud-api signs them with a key of
+ * their own, so this is NOT the licence key fetched above; with one it would verify nothing.
+ */
+async function fetchEmployeeAssertionKey(
+  fetchImpl: typeof fetch,
+  apiBase: string,
+  timeoutMs: number
+): Promise<string | null> {
+  const res = await fetchImpl(`${apiBase}/devices/trust-keys`, {
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  if (!res.ok) return null;
+  const key = (await readJson(res))?.employeeAssertion?.publicKey;
+  return typeof key === 'string' && key.length > 0 ? key : null;
 }

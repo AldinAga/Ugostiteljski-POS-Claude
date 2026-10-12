@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import * as crypto from 'node:crypto';
-import { Ed25519Service } from './crypto/ed25519.service';
+import { Ed25519Service } from '../../common/crypto/ed25519.service';
 import type { EntitlementSnapshot } from '@pos/entitlement-contracts';
 
 /**

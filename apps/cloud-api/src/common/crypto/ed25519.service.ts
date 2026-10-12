@@ -55,6 +55,22 @@ export class Ed25519Service {
   }
 
   /**
+   * Derives the base64 SPKI public key from a base64 PKCS8 private key, so a deployment only
+   * has to configure the private half.
+   */
+  publicKeyFromPrivate(privateKeyB64: string): string {
+    const privateKey = crypto.createPrivateKey({
+      key: Buffer.from(privateKeyB64, 'base64'),
+      format: 'der',
+      type: 'pkcs8',
+    });
+    return crypto
+      .createPublicKey(privateKey)
+      .export({ type: 'spki', format: 'der' })
+      .toString('base64');
+  }
+
+  /**
    * SHA-256 fingerprint of a base64 public key, hex-encoded.
    */
   fingerprint(publicKeyB64: string): string {

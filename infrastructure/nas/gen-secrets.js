@@ -22,13 +22,38 @@ if (!file) {
   console.error('usage: gen-secrets.js <env-file>');
   process.exit(2);
 }
-if (fs.existsSync(file)) {
-  console.log(`secrets: ${file} already exists, left unchanged`);
-  process.exit(0);
-}
-
 const hex = (n) => crypto.randomBytes(n).toString('hex');
 const b64 = (n) => crypto.randomBytes(n).toString('base64');
+
+// Employee assertions (voids) are signed with a key of their own, separate from the entitlement
+// key above, so the licence key can be retired without touching them.
+function assertionKeyLines() {
+  const pair = crypto.generateKeyPairSync('ed25519');
+  return [
+    `EMPLOYEE_ASSERTION_PRIVATE_KEY=${pair.privateKey.export({ type: 'pkcs8', format: 'der' }).toString('base64')}`,
+    `EMPLOYEE_ASSERTION_PUBLIC_KEY=${pair.publicKey.export({ type: 'spki', format: 'der' }).toString('base64')}`,
+    'EMPLOYEE_ASSERTION_KEY_ID=nas-staging-assertion-key-1',
+  ];
+}
+
+if (fs.existsSync(file)) {
+  // An env file from before the assertion key existed gets ONLY that keypair appended: every
+  // other value stays, because changing any of them would break data already in the volumes.
+  // The pair is all-or-nothing so a private key can never be paired with a stale public one.
+  const existing = fs.readFileSync(file, 'utf8');
+  if (/^EMPLOYEE_ASSERTION_PRIVATE_KEY=./m.test(existing)) {
+    console.log(`secrets: ${file} already exists, left unchanged`);
+  } else {
+    const kept = existing
+      .split('\n')
+      .filter((l) => !/^EMPLOYEE_ASSERTION_/.test(l))
+      .join('\n')
+      .replace(/\n*$/, '\n');
+    fs.writeFileSync(file, kept + assertionKeyLines().join('\n') + '\n', { mode: 0o600 });
+    console.log(`secrets: added the employee assertion keypair to ${file}`);
+  }
+  process.exit(0);
+}
 // Same generator as infrastructure/docker/.env.example documents for the
 // entitlement keypair (Ed25519, DER, base64).
 const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
@@ -50,6 +75,7 @@ const lines = [
   `ENTITLEMENT_PRIVATE_KEY=${privateKey.export({ type: 'pkcs8', format: 'der' }).toString('base64')}`,
   `ENTITLEMENT_KEY_PUBLIC=${publicKey.export({ type: 'spki', format: 'der' }).toString('base64')}`,
   'ENTITLEMENT_KEY_ID=nas-staging-key-1',
+  ...assertionKeyLines(),
   `SITE_GATEWAY_ADMIN_TOKEN=${hex(32)}`,
   `INTERNAL_JOB_TOKEN=${hex(32)}`,
   '',

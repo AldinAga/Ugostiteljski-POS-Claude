@@ -2,7 +2,7 @@ import { BadRequestException, ConflictException, Inject, Injectable } from '@nes
 import { ConfigService } from '@nestjs/config';
 import * as schema from '../../database/schema';
 import { desc, eq } from 'drizzle-orm';
-import { Ed25519Service } from '../subscription/crypto/ed25519.service';
+import { Ed25519Service } from '../../common/crypto/ed25519.service';
 
 export interface EntitlementKeyView {
   id: string;

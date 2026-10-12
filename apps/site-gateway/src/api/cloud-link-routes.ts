@@ -57,6 +57,7 @@ export function registerCloudLinkRoutes(gateway: FastifyInstance, deps: CloudLin
       linkedAt: stored?.linkedAt ?? null,
       cloudApiUrl: config.CLOUD_API_URL ?? null,
       entitlementKeyConfigured: Boolean(config.ENTITLEMENT_PUBLIC_KEY),
+      employeeAssertionKeyConfigured: Boolean(config.EMPLOYEE_ASSERTION_PUBLIC_KEY),
       // A hand-set identity can be replaced by linking here; one made here cannot.
       canLink: !stored,
     });

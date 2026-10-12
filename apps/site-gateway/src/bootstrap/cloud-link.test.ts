@@ -41,6 +41,7 @@ function storedLink(overrides: Partial<CloudLink> = {}): CloudLink {
     tenantId: TENANT,
     locationId: LOCATION,
     entitlementPublicKey: 'PUBKEY',
+    employeeAssertionPublicKey: 'ASSERTKEY',
     deviceName: 'Gateway',
     linkedAt: '2026-10-07T10:00:00.000Z',
     ...overrides,
@@ -92,6 +93,7 @@ describe('applyCloudLink', () => {
       LOCATION_ID: LOCATION,
       CLOUD_API_URL: 'https://cloud.example.rs',
       ENTITLEMENT_PUBLIC_KEY: 'PUBKEY',
+      EMPLOYEE_ASSERTION_PUBLIC_KEY: 'ASSERTKEY',
     });
     expect(result.applied).toContain('DEVICE_CREDENTIAL');
   });
@@ -170,6 +172,8 @@ describe('linkToCloud', () => {
     const { fetchImpl, calls } = fakeCloud({
       '/devices/pairing-codes/redeem': () => redeemOk(),
       '/entitlements/trust-keys': () => json(200, { keys: [{ keyId: 'k1', publicKey: 'PUB1' }] }),
+      '/devices/trust-keys': () =>
+        json(200, { employeeAssertion: { keyId: 'ea1', publicKey: 'ASSERT1' } }),
     });
 
     const result = await linkToCloud({
@@ -189,6 +193,7 @@ describe('linkToCloud', () => {
       tenantId: TENANT,
       locationId: LOCATION,
       entitlementPublicKey: 'PUB1',
+      employeeAssertionPublicKey: 'ASSERT1',
       cloudApiUrl: 'https://cloud.example.rs',
     });
     if (process.platform !== 'win32') {
@@ -277,6 +282,47 @@ describe('linkToCloud', () => {
     });
     expect(result.link.entitlementPublicKey).toBeNull();
     expect(result.warnings.join(' ')).toMatch(/ENTITLEMENT_PUBLIC_KEY/);
+  });
+
+  // Task 6: the assertion key is a different key from the licence key and is fetched on its own.
+  it('stores the employee assertion public key apart from the licence key', async () => {
+    const { fetchImpl, calls } = fakeCloud({
+      '/devices/pairing-codes/redeem': () => redeemOk(),
+      '/entitlements/trust-keys': () =>
+        json(200, { keys: [{ keyId: 'k1', publicKey: 'LICENCE' }] }),
+      '/devices/trust-keys': () =>
+        json(200, { employeeAssertion: { keyId: 'ea1', publicKey: 'ASSERT' } }),
+    });
+    const { link, warnings } = await linkToCloud({
+      dataDir,
+      cloudApiUrl: 'https://c.rs',
+      code: 'X',
+      name: 'G',
+      fetchImpl,
+    });
+    expect(calls.map((c) => c.url)).toContain('https://c.rs/api/v1/devices/trust-keys');
+    expect(link.employeeAssertionPublicKey).toBe('ASSERT');
+    expect(link.entitlementPublicKey).toBe('LICENCE');
+    expect(readCloudLink(dataDir)?.employeeAssertionPublicKey).toBe('ASSERT');
+    expect(warnings).toEqual([]);
+  });
+
+  it('links anyway but warns when the assertion key cannot be fetched', async () => {
+    const { fetchImpl } = fakeCloud({
+      '/devices/pairing-codes/redeem': () => redeemOk(),
+      '/entitlements/trust-keys': () =>
+        json(200, { keys: [{ keyId: 'k1', publicKey: 'LICENCE' }] }),
+      '/devices/trust-keys': () => json(503, { message: 'no key' }),
+    });
+    const result = await linkToCloud({
+      dataDir,
+      cloudApiUrl: 'https://c.rs',
+      code: 'X',
+      name: 'G',
+      fetchImpl,
+    });
+    expect(result.link.employeeAssertionPublicKey).toBeNull();
+    expect(result.warnings.join(' ')).toMatch(/EMPLOYEE_ASSERTION_PUBLIC_KEY/);
   });
 });
 

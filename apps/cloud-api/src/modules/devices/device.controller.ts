@@ -8,10 +8,13 @@ import {
   Param,
   Post,
   Req,
+  ServiceUnavailableException,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import { DeviceService } from './device.service';
+import { Ed25519Service } from '../../common/crypto/ed25519.service';
 import { GeneratePairingCodeDto, RedeemPairingCodeDto, DeviceHeartbeatDto } from './device.dto';
 import { RequirePermission } from '../../common/guards/permissions.decorator';
 import { SkipAuth } from '../../common/guards/jwt-auth.decorator';
@@ -20,7 +23,36 @@ import { SkipTenancy } from '../../common/guards/tenancy.decorator';
 @ApiTags('devices')
 @Controller('devices')
 export class DeviceController {
-  constructor(private readonly deviceService: DeviceService) {}
+  constructor(
+    private readonly deviceService: DeviceService,
+    private readonly config: ConfigService,
+    private readonly ed25519: Ed25519Service
+  ) {}
+
+  @Get('trust-keys')
+  @SkipAuth()
+  @SkipTenancy()
+  @ApiOperation({
+    summary:
+      'Public key a site gateway verifies employee assertions with (read once when it pairs). ' +
+      'Public by design, like GET /entitlements/trust-keys: it is a public key, and a gateway ' +
+      'asks before it has any credential. Never returns private key material.',
+  })
+  @ApiResponse({ status: 200, description: 'Employee assertion public key and its id' })
+  @ApiResponse({ status: 503, description: 'No assertion signing key configured' })
+  trustKeys() {
+    const privateKey = this.config.get<string>('employeeAssertion.privateKey');
+    const keyId = this.config.get<string>('employeeAssertion.keyId');
+    if (!privateKey || !keyId) {
+      // An empty answer would let a gateway pair and then refuse every void with no explanation.
+      throw new ServiceUnavailableException(
+        'Ključ za potvrde zaposlenih nije podešen; povezivanje gateway-a trenutno nije moguće.'
+      );
+    }
+    return {
+      employeeAssertion: { keyId, publicKey: this.ed25519.publicKeyFromPrivate(privateKey) },
+    };
+  }
 
   @Post('pairing-codes')
   @RequirePermission('settings.manage')

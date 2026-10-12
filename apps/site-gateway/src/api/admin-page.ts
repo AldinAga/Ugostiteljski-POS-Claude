@@ -530,6 +530,8 @@ const PAGE_JS = `(() => {
         if (s.linkedAt) facts.append(fact('Povezan', new Date(s.linkedAt).toLocaleString('sr-Latn-RS')));
         if (!s.entitlementKeyConfigured && !s.pendingRestart) {
           setCloudMsg('Javni ključ licence nije podešen — licenca se ne može proveriti.', 'err');
+        } else if (!s.employeeAssertionKeyConfigured && !s.pendingRestart) {
+          setCloudMsg('Javni ključ za potvrde zaposlenih nije podešen — storniranje na kasi neće raditi.', 'err');
         } else if (s.pendingRestart) {
           setCloudMsg('Veza je sačuvana, ali gateway još radi sa starim podešavanjima. Pokrenite ga ponovo.', 'err');
         }

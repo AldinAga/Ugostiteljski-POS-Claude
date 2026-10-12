@@ -34,7 +34,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as schema from './schema';
 import { calculateOrderItemTotals, sumTotals } from '../modules/orders/order-pricing';
-import { Ed25519Service } from '../modules/subscription/crypto/ed25519.service';
+import { Ed25519Service } from '../common/crypto/ed25519.service';
 import { EntitlementSignerService } from '../modules/subscription/entitlement-signer.service';
 import { ALL_MODULES } from '@pos/module-registry';
 import { PLAN_TIER_MODULES } from '../modules/subscription/plan-tiers';
