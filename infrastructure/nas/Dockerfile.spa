@@ -1,0 +1,11 @@
+# NAS staging image serving pos-web, kds-web, guest-web and owner-mobile-web
+# (pos-spa-claude). Context: /volume1/ci/pos/stage/spa, produced by build.sh.
+#
+# COPY only, no RUN (see Dockerfile.node for why). Each app has its own
+# template directory; a service selects it with NGINX_ENVSUBST_TEMPLATE_DIR and
+# the stock nginx entrypoint renders it to /etc/nginx/conf.d/default.conf,
+# replacing the stock default server, with ${PROXY_IDENTITY} filled in from
+# that container's environment.
+FROM nginx:1.27-alpine
+COPY html/ /usr/share/nginx/
+COPY templates/ /etc/nginx/templates/

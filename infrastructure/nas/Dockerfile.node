@@ -1,0 +1,17 @@
+# NAS staging image for the Node services. Built twice from different contexts:
+#   /volume1/ci/pos/stage/api   -> pos-api-claude   (cloud-api, cloud-worker, site-gateway)
+#   /volume1/ci/pos/stage/next  -> pos-next-claude  (admin-web, central-admin-web)
+#
+# COPY only, no RUN: Synology's Container Manager mails "stopped unexpectedly"
+# for every container that exits, and the legacy builder (the NAS has no buildx)
+# runs each RUN step in a temporary container. infrastructure/nas/build.sh
+# installs and builds everything inside the long-running ci-runner-claude
+# (node:20-bookworm-slim, so native addons match this base image).
+FROM node:20-bookworm-slim
+ENV NODE_ENV=production
+# runtime/ holds the empty data/ and uploads/ directories; owned by `node` here
+# so a named volume mounted on them starts out writable for the non-root user.
+COPY --chown=node:node runtime/ /var/lib/pos/
+COPY --chown=node:node app/ /app/
+USER node
+WORKDIR /app

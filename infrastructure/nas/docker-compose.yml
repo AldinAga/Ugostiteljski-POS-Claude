@@ -1,0 +1,346 @@
+##############################################################################
+# Ugostiteljski POS — always-on staging on the Synology NAS (project claude-pos)
+#
+# The NAS counterpart of infrastructure/docker/docker-compose.yml (the local
+# ugpos-* stack), deployed by infrastructure/nas/deploy.sh. Differences that
+# matter, all forced by the NAS:
+#   - A compose project of its own; every container name ends in -claude so it
+#     is obvious which containers on the NAS belong to it. Service names stay
+#     cloud-api/postgres/redis because nginx-spa.conf and the Next.js rewrites
+#     (frozen at build time) address cloud-api by that name.
+#   - Images are built from artefacts produced in ci-runner-claude (build.sh)
+#     and are never pulled (pull_policy: never).
+#   - Nothing here ever exits on purpose: Container Manager mails "stopped
+#     unexpectedly" for every container that stops, exit 0 included. So there
+#     are no one-shot services — cloud-api migrates inside its own long-running
+#     container before it listens, and dependents wait on its healthcheck.
+#   - Postgres and Redis publish no port; only this project's network reaches
+#     them.
+#   - Browser-facing origins are http://${NAS_HOST}:<port>, matching the URLs
+#     build.sh baked into the frontend bundles.
+#
+# Secrets come from /volume1/ci/pos/staging.env (gen-secrets.js, mode 600,
+# never in git). NAS_HOST is exported by remote-deploy.sh.
+##############################################################################
+name: claude-pos
+
+x-node: &node
+  image: pos-api-claude:staging
+  pull_policy: never
+  restart: unless-stopped
+  init: true
+
+x-db-url: &db-url postgresql://postgres:${POSTGRES_PASSWORD:?set in staging.env}@postgres:5432/ugostiteljski_pos
+x-redis-url: &redis-url redis://:${REDIS_PASSWORD:?set in staging.env}@redis:6379/0
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: pos-postgres-claude
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ugostiteljski_pos
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set in staging.env}
+      PGDATA: /var/lib/postgresql/data/pgdata
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U postgres -d ugostiteljski_pos']
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  redis:
+    image: redis:7-alpine
+    container_name: pos-redis-claude
+    restart: unless-stopped
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?set in staging.env}
+      # redis-cli reads this, so the healthcheck needs no password on its argv.
+      REDISCLI_AUTH: ${REDIS_PASSWORD:?set in staging.env}
+    command:
+      - sh
+      - -c
+      - exec redis-server --appendonly yes --maxmemory 256mb --maxmemory-policy allkeys-lru --requirepass "$$REDIS_PASSWORD"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  # Migrations run here, before the server listens (migrate.js holds an advisory
+  # lock and skips applied journal entries, so a restart re-running it is
+  # harmless). A failed migration keeps the healthcheck red, and everything
+  # that depends on cloud-api — and `up --wait` in remote-deploy.sh — never
+  # meets a half-migrated schema.
+  cloud-api:
+    <<: *node
+    container_name: pos-cloud-api-claude
+    working_dir: /app/cloud-api
+    command: ['sh', '-c', 'node migrate.js && exec node dist/main.js']
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    ports:
+      # Published like the local stack's CLOUD_API_PORT: the admin bundles call
+      # it directly and kds-web opens its WebSocket here.
+      - '13000:3000'
+    environment:
+      # development (as in the local stack): cookies are marked Secure unless
+      # APP_ENV is development/test, and staging is plain HTTP on the LAN.
+      NODE_ENV: development
+      APP_ENV: development
+      LOG_LEVEL: info
+      PORT: '3000'
+      PUBLIC_BASE_URL: http://${NAS_HOST:-192.168.1.199}:13000
+      DATABASE_URL: *db-url
+      REDIS_URL: *redis-url
+      UPLOADS_DIR: /var/lib/pos/uploads
+      JWT_SECRET: ${JWT_SECRET:?set in staging.env}
+      JWT_ACCESS_TTL_SECONDS: '900'
+      CSRF_SECRET: ''
+      AUTH_OMIT_TOKEN_FROM_LOGIN_BODY_ENABLED: 'false'
+      CORS_ORIGINS: http://${NAS_HOST:-192.168.1.199}:13001,http://${NAS_HOST:-192.168.1.199}:13002,http://${NAS_HOST:-192.168.1.199}:18081,http://${NAS_HOST:-192.168.1.199}:18082,http://${NAS_HOST:-192.168.1.199}:13005,http://${NAS_HOST:-192.168.1.199}:13006
+      CENTRAL_JWT_SECRET: ${CENTRAL_JWT_SECRET:?set in staging.env}
+      CENTRAL_JWT_TTL_SECONDS: '3600'
+      PROXY_IDENTITY_ENFORCEMENT_ENABLED: 'true'
+      PROXY_IDENTITY_POS_WEB: ${PROXY_IDENTITY_POS_WEB:?set in staging.env}
+      PROXY_IDENTITY_POS_WEB_ORIGIN: http://${NAS_HOST:-192.168.1.199}:18081
+      PROXY_IDENTITY_KDS_WEB: ${PROXY_IDENTITY_KDS_WEB:?set in staging.env}
+      PROXY_IDENTITY_KDS_WEB_ORIGIN: http://${NAS_HOST:-192.168.1.199}:18082
+      PROXY_IDENTITY_ADMIN_WEB: ${PROXY_IDENTITY_ADMIN_WEB:?set in staging.env}
+      PROXY_IDENTITY_ADMIN_WEB_ORIGIN: http://${NAS_HOST:-192.168.1.199}:13001
+      PROXY_IDENTITY_CENTRAL_ADMIN_WEB: ${PROXY_IDENTITY_CENTRAL_ADMIN_WEB:?set in staging.env}
+      PROXY_IDENTITY_CENTRAL_ADMIN_WEB_ORIGIN: http://${NAS_HOST:-192.168.1.199}:13002
+      ENTITLEMENT_PRIVATE_KEY: ${ENTITLEMENT_PRIVATE_KEY:?set in staging.env}
+      ENTITLEMENT_KEY_ID: ${ENTITLEMENT_KEY_ID:-nas-staging-key-1}
+      ENTITLEMENT_KEY_PUBLIC: ${ENTITLEMENT_KEY_PUBLIC:?set in staging.env}
+      BUILD_VERSION: 0.0.1
+      BUILD_COMMIT: ${BUILD_COMMIT:-unknown}
+      BUILD_TIMESTAMP: ${BUILD_TIMESTAMP:-}
+      INTERNAL_JOB_TOKEN: ${INTERNAL_JOB_TOKEN:?set in staging.env}
+    volumes:
+      - api_uploads:/var/lib/pos/uploads
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:3000/api/v1/health/live').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      # Migrations on a fresh database on the NAS's HDD take a while.
+      start_period: 120s
+
+  cloud-worker:
+    <<: *node
+    container_name: pos-cloud-worker-claude
+    working_dir: /app/cloud-worker
+    command: ['node', 'dist/bootstrap.js']
+    depends_on:
+      cloud-api:
+        condition: service_healthy
+    environment:
+      NODE_ENV: development
+      APP_ENV: development
+      LOG_LEVEL: info
+      HEALTH_PORT: '8081'
+      DATABASE_URL: *db-url
+      REDIS_URL: *redis-url
+      ENTITLEMENT_PRIVATE_KEY: ${ENTITLEMENT_PRIVATE_KEY:?set in staging.env}
+      ENTITLEMENT_KEY_ID: ${ENTITLEMENT_KEY_ID:-nas-staging-key-1}
+      # Noop providers record honest failures; no mail or webhook leaves staging.
+      EMAIL_PROVIDER: noop
+      WEBHOOK_PROVIDER: noop
+      CLOUD_API_INTERNAL_URL: http://cloud-api:3000
+      INTERNAL_JOB_TOKEN: ${INTERNAL_JOB_TOKEN:?set in staging.env}
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:8081/healthz').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  # Part of `up` here (it is the full-stack-dev profile locally): staging should
+  # mirror the whole local chain. Its cloud identity comes from admin-web's
+  # connection wizard and lives in the gateway_data volume (cloud-link.json).
+  site-gateway:
+    <<: *node
+    container_name: pos-site-gateway-claude
+    working_dir: /app/site-gateway
+    command: ['node', 'dist/main.js']
+    depends_on:
+      cloud-api:
+        condition: service_healthy
+    ports:
+      - '13100:3100'
+    environment:
+      NODE_ENV: development
+      PORT: '3100'
+      HOST: 0.0.0.0
+      LOG_LEVEL: info
+      DATA_DIR: /var/lib/pos/data
+      CORS_ORIGINS: http://${NAS_HOST:-192.168.1.199}:18081,http://${NAS_HOST:-192.168.1.199}:18082
+      CLOUD_API_URL: http://cloud-api:3000
+      DEVICE_ID: ''
+      DEVICE_CREDENTIAL: ''
+      SITE_ID: ''
+      # Seeded demo tenant/location (looked up by remote-deploy.sh); a wizard
+      # link stored in the data volume takes precedence over these.
+      TENANT_ID: ${TENANT_ID:-}
+      LOCATION_ID: ${LOCATION_ID:-}
+      ENTITLEMENT_PUBLIC_KEY: ${ENTITLEMENT_KEY_PUBLIC:?set in staging.env}
+      GATEWAY_ADMIN_TOKEN: ${SITE_GATEWAY_ADMIN_TOKEN:?set in staging.env}
+    volumes:
+      - gateway_data:/var/lib/pos/data
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:3100/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  admin-web:
+    image: pos-next-claude:staging
+    pull_policy: never
+    container_name: pos-admin-web-claude
+    restart: unless-stopped
+    init: true
+    working_dir: /app/admin-web
+    command: ['node', 'apps/admin-web/server.js']
+    depends_on:
+      cloud-api:
+        condition: service_healthy
+    ports:
+      - '13001:3000'
+    environment:
+      NODE_ENV: production
+      PORT: '3000'
+      HOSTNAME: 0.0.0.0
+      CLOUD_API_INTERNAL_URL: http://cloud-api:3000
+      PROXY_IDENTITY_ADMIN_WEB: ${PROXY_IDENTITY_ADMIN_WEB:?set in staging.env}
+    healthcheck: &next-health
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:3000/',{redirect:'manual'}).then(r=>process.exit(r.status<500?0:1),()=>process.exit(1))"
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  central-admin-web:
+    image: pos-next-claude:staging
+    pull_policy: never
+    container_name: pos-central-admin-web-claude
+    restart: unless-stopped
+    init: true
+    working_dir: /app/central-admin-web
+    command: ['node', 'apps/central-admin-web/server.js']
+    depends_on:
+      cloud-api:
+        condition: service_healthy
+    ports:
+      - '13002:3000'
+    environment:
+      NODE_ENV: production
+      PORT: '3000'
+      HOSTNAME: 0.0.0.0
+      CLOUD_API_INTERNAL_URL: http://cloud-api:3000
+      PROXY_IDENTITY_CENTRAL_ADMIN_WEB: ${PROXY_IDENTITY_CENTRAL_ADMIN_WEB:?set in staging.env}
+    healthcheck: *next-health
+
+  pos-web:
+    image: pos-spa-claude:staging
+    pull_policy: never
+    container_name: pos-pos-web-claude
+    restart: unless-stopped
+    depends_on:
+      cloud-api:
+        condition: service_healthy
+    ports:
+      - '18081:80'
+    environment:
+      NGINX_ENVSUBST_TEMPLATE_DIR: /etc/nginx/templates/pos-web
+      NGINX_ENVSUBST_FILTER: ^PROXY_IDENTITY$$
+      PROXY_IDENTITY: ${PROXY_IDENTITY_POS_WEB:?set in staging.env}
+    healthcheck: &spa-health
+      test: ['CMD', 'wget', '-qO-', 'http://127.0.0.1:80/healthz']
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+
+  kds-web:
+    image: pos-spa-claude:staging
+    pull_policy: never
+    container_name: pos-kds-web-claude
+    restart: unless-stopped
+    depends_on:
+      cloud-api:
+        condition: service_healthy
+    ports:
+      - '18082:80'
+    environment:
+      NGINX_ENVSUBST_TEMPLATE_DIR: /etc/nginx/templates/kds-web
+      NGINX_ENVSUBST_FILTER: ^PROXY_IDENTITY$$
+      PROXY_IDENTITY: ${PROXY_IDENTITY_KDS_WEB:?set in staging.env}
+    healthcheck: *spa-health
+
+  # Anonymous by design: the empty identity renders as an empty header value,
+  # so nginx drops any browser-supplied x-proxy-identity instead of forwarding it.
+  guest-web:
+    image: pos-spa-claude:staging
+    pull_policy: never
+    container_name: pos-guest-web-claude
+    restart: unless-stopped
+    depends_on:
+      cloud-api:
+        condition: service_healthy
+    ports:
+      - '13005:80'
+    environment:
+      NGINX_ENVSUBST_TEMPLATE_DIR: /etc/nginx/templates/guest-web
+      NGINX_ENVSUBST_FILTER: ^PROXY_IDENTITY$$
+      PROXY_IDENTITY: ''
+    healthcheck: *spa-health
+
+  # Expo web export, verification only (the product is a native app). Bearer
+  # auth, no proxy identity — same trust shape as the native app.
+  owner-mobile-web:
+    image: pos-spa-claude:staging
+    pull_policy: never
+    container_name: pos-owner-mobile-web-claude
+    restart: unless-stopped
+    depends_on:
+      cloud-api:
+        condition: service_healthy
+    ports:
+      - '13006:80'
+    environment:
+      NGINX_ENVSUBST_TEMPLATE_DIR: /etc/nginx/templates/owner-mobile-web
+      NGINX_ENVSUBST_FILTER: ^PROXY_IDENTITY$$
+      PROXY_IDENTITY: ''
+    healthcheck: *spa-health
+
+volumes:
+  pgdata:
+  redis_data:
+  api_uploads:
+  gateway_data:
