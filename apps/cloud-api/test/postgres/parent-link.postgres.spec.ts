@@ -12,7 +12,10 @@ import {
   ParentRequestError,
   ParentUnavailableError,
 } from '../../src/modules/parent-link/parent-link.errors';
-import { TenantProvisioningService } from '../../src/modules/parent-link/tenant-provisioning.service';
+import {
+  slugFor,
+  TenantProvisioningService,
+} from '../../src/modules/parent-link/tenant-provisioning.service';
 import { ParentSyncService } from '../../src/modules/parent-link/parent-sync.service';
 import { closePostgresTestDb, getPostgresTestDb } from './db';
 
@@ -43,7 +46,13 @@ class FakeParent extends ParentLinkClient {
     const rows = this.feed.filter((c) => c.seq > since).sort((a, b) => a.seq - b.seq);
     return { changes: rows, nextSince: rows.length ? rows[rows.length - 1].seq : since };
   }
+  queue: Array<{ verdict: LicenceVerdict; gate?: Promise<void> }> = [];
   async checkLicence(clientId: string): Promise<LicenceVerdict> {
+    const next = this.queue.shift();
+    if (next) {
+      await next.gate;
+      return next.verdict;
+    }
     const v = this.verdicts.get(clientId) ?? ACTIVE;
     if (v instanceof Error) throw v;
     return v;
@@ -113,6 +122,7 @@ describe('Parent link: provisioning and feed sync (Postgres)', () => {
     provisioning = new TenantProvisioningService(db as any, parent);
     sync = new ParentSyncService(db as any, parent, provisioning);
     await db.delete(schema.parentFeedCursor);
+    await db.delete(schema.parentFeedSkipped);
   });
 
   it('a "created" row makes a restaurant whose id is the client id, with roles, legal entity and licence', async () => {
@@ -273,6 +283,92 @@ describe('Parent link: provisioning and feed sync (Postgres)', () => {
     parent.verdicts.set(b.clientId, new ParentUnavailableError('pao'));
     await expect(sync.refreshAllLicences()).rejects.toBeInstanceOf(ParentUnavailableError);
     expect((await stateOf(a.clientId)).status).toBe('expired');
+  });
+
+  it('a permanently refused row is retried, then skipped on the 5th attempt, and the next row is processed', async () => {
+    const ghost = { clientId: randomUUID(), subscriptionId: randomUUID() }; // parent answers 404
+    const ok = newClient('Posle');
+    parent.feed = [
+      { seq: 10, kind: 'created', ...ghost },
+      { seq: 11, kind: 'created', clientId: ok.clientId, subscriptionId: ok.subscriptionId },
+    ];
+
+    for (let attempt = 1; attempt <= 4; attempt++) {
+      const out = await sync.syncFeed();
+      expect(out.stuck).toMatchObject({ seq: 10, attempts: attempt, code: 'client_not_found' });
+      expect((await cursor()) ?? 0).toBe(0);
+      expect(await tenantRows(ok.clientId)).toHaveLength(0);
+      expect(await db.select().from(schema.parentFeedSkipped)).toHaveLength(0);
+    }
+
+    const fifth = await sync.syncFeed();
+    expect(fifth.skipped).toBe(1);
+    expect(fifth.stuck).toBeUndefined();
+    const skipped = await db
+      .select()
+      .from(schema.parentFeedSkipped)
+      .where(eq(schema.parentFeedSkipped.seq, 10));
+    expect(skipped).toHaveLength(1);
+    expect(skipped[0]).toMatchObject({
+      clientId: ghost.clientId,
+      kind: 'created',
+      code: 'client_not_found',
+    });
+    expect(await cursor()).toBe(11);
+    expect(await tenantRows(ok.clientId)).toHaveLength(1);
+    const [row] = await db.select().from(schema.parentFeedCursor);
+    expect(row.stuckSeq).toBeNull();
+    expect(row.stuckAttempts).toBe(0);
+  });
+
+  it('a database constraint failure while provisioning counts as permanent too', async () => {
+    const a = newClient('Isto Ime');
+    parent.feed = [
+      { seq: 20, kind: 'created', clientId: a.clientId, subscriptionId: a.subscriptionId },
+    ];
+    // Another tenant already owns the slug this client would get: a unique violation.
+    await db
+      .insert(schema.tenants)
+      .values({ id: randomUUID(), name: 'x', slug: slugFor('Isto Ime', a.clientId) });
+    const out = await sync.syncFeed();
+    expect(out.stuck).toMatchObject({ seq: 20, attempts: 1 });
+    expect(await tenantRows(a.clientId)).toHaveLength(0);
+  });
+
+  it('a transient failure 10 times in a row never skips and never counts as an attempt', async () => {
+    const a = newClient('Prolazno');
+    parent.feed = [
+      { seq: 30, kind: 'created', clientId: a.clientId, subscriptionId: a.subscriptionId },
+    ];
+    parent.getClientFails.add(a.clientId);
+    for (let i = 0; i < 10; i++) {
+      await expect(sync.syncFeed()).rejects.toBeInstanceOf(ParentUnavailableError);
+    }
+    expect(await cursor()).toBeUndefined();
+    expect(await db.select().from(schema.parentFeedSkipped)).toHaveLength(0);
+    const rows = await db.select().from(schema.parentFeedCursor);
+    expect(rows.every((r) => r.stuckAttempts === 0)).toBe(true);
+    parent.getClientFails.clear();
+    await sync.syncFeed();
+    expect(await tenantRows(a.clientId)).toHaveLength(1);
+  });
+
+  it('a slow older licence answer cannot overwrite a newer one', async () => {
+    const { clientId, subscriptionId } = newClient();
+    await provisioning.provision(clientId, subscriptionId);
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const expired = { status: 'expired', modules: [], limits: {} } as LicenceVerdict;
+    parent.queue = [
+      { verdict: ACTIVE, gate }, // asked first, answers last
+      { verdict: expired },
+    ];
+    const slow = sync.refreshLicence(clientId);
+    await new Promise((r) => setTimeout(r, 15));
+    await sync.refreshLicence(clientId); // asked later, answers first
+    release();
+    await slow;
+    expect((await stateOf(clientId)).status).toBe('expired');
   });
 
   it('migration 0037 tables exist with a tenant FK (deleting a tenant removes its licence row)', async () => {

@@ -6,6 +6,13 @@
 -- product ('pos'). The feed is read by sequence number, so the cursor is what makes a worker
 -- restart resume instead of replay. It is only advanced after the row it points past was
 -- handled; a row that failed stays ahead of the cursor and is retried on the next poll.
+-- stuck_seq / stuck_attempts / last_error remember which row keeps failing permanently (the
+-- parent refused it, or a constraint rejected it) so that after 5 consecutive attempts it can be
+-- skipped instead of blocking every later subscription forever; transient failures (parent
+-- unreachable) never touch them.
+--
+-- parent_feed_skipped: the audit trail of every row that was skipped that way, so a skipped
+-- subscription is never silently lost and can be provisioned by hand.
 --
 -- tenant_licence_state: the last licence verdict the parent gave for a restaurant (tenants.id is
 -- the parent's client id). subscription_id is kept because the parent's licence check is keyed by
@@ -15,7 +22,20 @@
 CREATE TABLE IF NOT EXISTS "parent_feed_cursor" (
   "product" text PRIMARY KEY NOT NULL,
   "since" bigint NOT NULL,
+  "stuck_seq" bigint,
+  "stuck_attempts" integer DEFAULT 0 NOT NULL,
+  "last_error" text,
   "updated_at" timestamp with time zone DEFAULT now() NOT NULL
+);
+--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "parent_feed_skipped" (
+  "seq" bigint PRIMARY KEY NOT NULL,
+  "client_id" uuid,
+  "subscription_id" uuid,
+  "kind" text,
+  "code" text,
+  "message" text,
+  "skipped_at" timestamp with time zone DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
 CREATE TABLE IF NOT EXISTS "tenant_licence_state" (

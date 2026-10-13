@@ -47,6 +47,7 @@ export const DEMO_TABLE_POLICY: Readonly<Record<string, DemoTablePolicy>> = {
   platform_login_background: global('platform branding'),
   platform_turnstile_settings: global('platform anti-bot settings'),
   crash_reports: global('anonymous client crash ingest, no tenant column'),
+  parent_feed_skipped: global('feed rows given up on, parent bookkeeping, not tenant data'),
   parent_feed_cursor: global('how far the parent change feed was read, not tenant data'),
 
   // --- preserve (identity; survives reset, removed only by teardown) ---

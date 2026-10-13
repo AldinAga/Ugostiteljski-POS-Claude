@@ -9,9 +9,16 @@ export const PARENT_PRODUCT = 'pos';
 /** Bound one poll so a long backlog cannot hold a worker request open indefinitely. */
 const MAX_PAGES_PER_RUN = 20;
 
+/** Permanent failures before a feed row is given up on (transient ones never count). */
+export const MAX_STUCK_ATTEMPTS = 5;
+
 export interface FeedSyncResult {
   configured: boolean;
   processed: number;
+  /** Rows skipped in this run after MAX_STUCK_ATTEMPTS permanent failures. */
+  skipped?: number;
+  /** Set when a row failed permanently and is still blocking the feed (not yet skipped). */
+  stuck?: { seq: number; clientId: string; kind: string; attempts: number; code: string };
 }
 export interface LicenceSweepResult {
   configured: boolean;
@@ -48,10 +55,26 @@ export class ParentSyncService {
 
     let cursor = await this.readCursor();
     let processed = 0;
+    let skipped = 0;
     for (let page = 0; page < MAX_PAGES_PER_RUN; page++) {
       const { changes, nextSince } = await this.parent.changes(cursor);
       for (const change of [...changes].sort((a, b) => a.seq - b.seq)) {
-        await this.handle(change);
+        try {
+          await this.handle(change);
+        } catch (e) {
+          // Transient: the parent just cannot answer. Never skip, never count; the same row
+          // is retried on the next poll.
+          if (e instanceof ParentUnavailableError) throw e;
+          // Permanent (the parent refused it, or a constraint rejected it): retrying forever
+          // would block every later subscription, so count it and give up after a few tries.
+          const outcome = await this.recordPermanentFailure(change, e);
+          if (outcome.skipped) {
+            skipped++;
+            cursor = Math.max(cursor, change.seq);
+            continue;
+          }
+          return { configured: true, processed, skipped, stuck: outcome.stuck };
+        }
         // Only now is the row done; a throw above leaves the cursor before it.
         await this.advanceCursor(change.seq);
         cursor = Math.max(cursor, change.seq);
@@ -63,7 +86,7 @@ export class ParentSyncService {
       }
       if (changes.length === 0) break;
     }
-    return { configured: true, processed };
+    return { configured: true, processed, skipped };
   }
 
   /**
@@ -84,6 +107,9 @@ export class ParentSyncService {
     const subId = subscriptionId ?? existing?.subscriptionId;
     if (!subId) throw new Error(`Restoran ${tenantId} nema poznatu pretplatu`);
 
+    // checked_at is when the parent was ASKED, not when the answer arrived: a slow older answer
+    // must not overwrite a newer one that overtook it.
+    const askedAt = new Date();
     const verdict = await this.parent.checkLicence(tenantId);
 
     const values = {
@@ -94,12 +120,16 @@ export class ParentSyncService {
       limits: verdict.limits,
       currentPeriodEnd: verdict.currentPeriodEnd ? new Date(verdict.currentPeriodEnd) : null,
       graceUntil: verdict.graceUntil ? new Date(verdict.graceUntil) : null,
-      checkedAt: new Date(),
+      checkedAt: askedAt,
     };
     await this.db
       .insert(schema.tenantLicenceState)
       .values({ tenantId, ...values })
-      .onConflictDoUpdate({ target: schema.tenantLicenceState.tenantId, set: values });
+      .onConflictDoUpdate({
+        target: schema.tenantLicenceState.tenantId,
+        set: values,
+        setWhere: sql`${schema.tenantLicenceState.checkedAt} is null or ${schema.tenantLicenceState.checkedAt} <= excluded.checked_at`,
+      });
   }
 
   /** Hourly sweep: catches licences that lapse by date, which produce no feed row. */
@@ -169,15 +199,81 @@ export class ParentSyncService {
     return row?.since ?? 0;
   }
 
-  /** Monotone: two workers can never move the cursor backwards. */
-  private async advanceCursor(since: number): Promise<void> {
-    await this.db
+  /**
+   * Count one permanent failure of this row; on the MAX_STUCK_ATTEMPTS-th consecutive one,
+   * record it in parent_feed_skipped and move the cursor past it. The counter is one statement
+   * (reset when the row changes), so racing workers cannot both think they are on attempt 1.
+   */
+  private async recordPermanentFailure(
+    change: ParentChange,
+    error: unknown
+  ): Promise<{ skipped: true } | { skipped: false; stuck: NonNullable<FeedSyncResult['stuck']> }> {
+    const code = errorCode(error);
+    const message = ((error as Error)?.message ?? String(error)).slice(0, 500);
+    const lastError = `${code}: ${message}`;
+    const [row] = await this.db
+      .insert(schema.parentFeedCursor)
+      .values({
+        product: PARENT_PRODUCT,
+        since: 0,
+        stuckSeq: change.seq,
+        stuckAttempts: 1,
+        lastError,
+      })
+      .onConflictDoUpdate({
+        target: schema.parentFeedCursor.product,
+        set: {
+          stuckAttempts: sql`case when ${schema.parentFeedCursor.stuckSeq} = ${change.seq} then ${schema.parentFeedCursor.stuckAttempts} + 1 else 1 end`,
+          stuckSeq: change.seq,
+          lastError,
+          updatedAt: new Date(),
+        },
+      })
+      .returning({ attempts: schema.parentFeedCursor.stuckAttempts });
+    const attempts: number = row.attempts;
+
+    this.logger.error(
+      `Red feeda nije obrađen (seq=${change.seq}, klijent=${change.clientId}, vrsta=${change.kind}, kod=${code}), pokušaj ${attempts}/${MAX_STUCK_ATTEMPTS}: ${message}`
+    );
+    if (attempts < MAX_STUCK_ATTEMPTS) {
+      return {
+        skipped: false,
+        stuck: { seq: change.seq, clientId: change.clientId, kind: change.kind, attempts, code },
+      };
+    }
+
+    await this.db.transaction(async (tx: any) => {
+      await tx
+        .insert(schema.parentFeedSkipped)
+        .values({
+          seq: change.seq,
+          clientId: change.clientId,
+          subscriptionId: change.subscriptionId,
+          kind: change.kind,
+          code,
+          message,
+        })
+        .onConflictDoNothing({ target: schema.parentFeedSkipped.seq });
+      await this.advanceCursor(change.seq, tx);
+    });
+    this.logger.error(
+      `red feeda preskočen posle ${MAX_STUCK_ATTEMPTS} pokušaja (seq=${change.seq}, klijent=${change.clientId}, vrsta=${change.kind}, kod=${code}); ručno proveriti parent_feed_skipped`
+    );
+    return { skipped: true };
+  }
+
+  /** Monotone: two workers can never move the cursor backwards. Clears the stuck marker. */
+  private async advanceCursor(since: number, executor: any = this.db): Promise<void> {
+    await executor
       .insert(schema.parentFeedCursor)
       .values({ product: PARENT_PRODUCT, since })
       .onConflictDoUpdate({
         target: schema.parentFeedCursor.product,
         set: {
           since: sql`GREATEST(${schema.parentFeedCursor.since}, excluded.since)`,
+          stuckSeq: null,
+          stuckAttempts: 0,
+          lastError: null,
           updatedAt: new Date(),
         },
       });
@@ -192,4 +288,17 @@ export class ParentSyncService {
     }
     return result;
   }
+}
+
+/** ParentRequestError code, a Postgres SQLSTATE, or the error class as a last resort. */
+function errorCode(e: unknown): string {
+  if (e instanceof ParentRequestError) return e.code;
+  const err = e as { code?: unknown; cause?: { code?: unknown }; name?: string };
+  const pg =
+    typeof err?.code === 'string'
+      ? err.code
+      : typeof err?.cause?.code === 'string'
+        ? err.cause.code
+        : undefined;
+  return pg ?? err?.name ?? 'unknown';
 }

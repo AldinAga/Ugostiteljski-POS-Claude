@@ -3327,7 +3327,22 @@ export const guestRequests = pgTable(
 export const parentFeedCursor = pgTable('parent_feed_cursor', {
   product: text('product').primaryKey(),
   since: bigint('since', { mode: 'number' }).notNull(),
+  // The row that keeps failing permanently, and how many times in a row (5 = skipped).
+  stuckSeq: bigint('stuck_seq', { mode: 'number' }),
+  stuckAttempts: integer('stuck_attempts').notNull().default(0),
+  lastError: text('last_error'),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+// Migration 0037. Feed rows given up on after repeated permanent failure; kept for follow-up.
+export const parentFeedSkipped = pgTable('parent_feed_skipped', {
+  seq: bigint('seq', { mode: 'number' }).primaryKey(),
+  clientId: uuid('client_id'),
+  subscriptionId: uuid('subscription_id'),
+  kind: text('kind'),
+  code: text('code'),
+  message: text('message'),
+  skippedAt: timestamp('skipped_at', { withTimezone: true }).notNull().defaultNow(),
 });
 
 // Migration 0037. Last licence verdict the parent gave for a restaurant. A row
