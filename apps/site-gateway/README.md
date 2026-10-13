@@ -68,10 +68,50 @@ computer, the code can be typed in by hand.
 The stored identity (`DEVICE_ID`/`DEVICE_CREDENTIAL`/`SITE_ID`/`TENANT_ID`/
 `LOCATION_ID`) is applied as a whole and replaces one set by hand in the
 environment: a gateway paired the old way shows "Povezan ručno" and can still be
-linked through the wizard. `CLOUD_API_URL` and `ENTITLEMENT_PUBLIC_KEY` from the
-environment are kept. The linking route is exempt from hard lock, since linking
+linked through the wizard. `CLOUD_API_URL` and `EMPLOYEE_ASSERTION_PUBLIC_KEY`
+from the environment are kept. The linking route is exempt from hard lock, since linking
 is how a locked gateway obtains a licence. To re-link, stop the gateway, delete
 `cloud-link.json`, revoke the old device in the cloud, and run the wizard again.
+
+## Licence (Centralni admin installation)
+
+The gateway is an on-prem installation of Centralni admin. When a gateway pairing
+code is redeemed, cloud-api asks Centralni admin for an installation and returns
+its activation code (valid 72 h) with the device identity. The gateway then
+generates its own Ed25519 key pair, calls `POST {CENTRAL_ADMIN_URL}/v1/installations/activate`
+with the code and its public key, and stores what comes back:
+
+- `site-gateway.db`, table `installation_licence`: installation id, the signed
+  licence, the trusted key set and the verifier memory (all public, self-authenticating);
+- `${DATA_DIR}/installation-key.json` (mode 0600): the installation private key
+  and an activation code still waiting to be used. Never in the database, so never
+  in a snapshot. Back it up only to somewhere as private as the box itself; losing
+  it means the installation must be revoked and the gateway paired again.
+
+The licence is verified offline with `@platform/licensing` on every evaluation,
+so a gateway with no internet keeps running on it until `grace_until`, then
+hard-locks. Refresh is through signed requests: a heartbeat every 5 minutes
+(records the server's time, which anchors clock-rollback detection) and
+`GET /v1/license` (with `If-None-Match`) when the heartbeat reports a newer
+revision or at least hourly. New signing keys are picked up by walking
+`GET /v1/keys?since=`. Requests are signed over the exact path the server sees:
+a reverse proxy in front of Centralni admin must not strip or add a path prefix.
+
+**Configuration.** `CENTRAL_ADMIN_URL` and `CENTRAL_ADMIN_ROOT_KEYSET`. The root
+key set is pinned at install time: take the output of `curl -s {CENTRAL_ADMIN_URL}/v1/keys`
+over TLS (or from the operator's handover sheet) and put it, as JSON or base64 of
+it, in `CENTRAL_ADMIN_ROOT_KEYSET`. A signed set is checked against its own keys at
+startup, so a truncated paste fails loudly. Without it nothing can be verified and
+the gateway stays hard-locked; an activation code received meanwhile is kept and
+used once the key set is configured and the gateway restarted.
+
+**Hard-lock reasons** (`reasonCode`, Serbian `reason` shown on the till):
+`ENTITLEMENT_MISSING` / `ENTITLEMENT_MISSING_OFFLINE` (not activated, or no
+verifiable licence), `ENTITLEMENT_EXPIRED`, `ENTITLEMENT_SUSPENDED`,
+`CLOCK_TAMPER_SUSPECTED` (clock set back behind trusted server time),
+`INSTALLATION_REVOKED` (the installation was revoked in Centralni admin; permanent
+for this installation, the gateway must be paired again as a new one). In every
+locked state the allow-list (`ENTITLEMENT_HARD_LOCK_ACTIONS`) keeps working.
 
 ## Health Endpoints
 

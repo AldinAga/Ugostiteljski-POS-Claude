@@ -36,7 +36,7 @@ describe('runMigrations v12 — local_order_items modifiers/note', () => {
     expect(row.product_name).toBe('Espresso');
     expect(row.modifiers_json).toBe('[]');
     expect(row.note).toBeNull();
-    expect((db.prepare('SELECT version FROM schema_version').get() as any).version).toBe(16);
+    expect((db.prepare('SELECT version FROM schema_version').get() as any).version).toBe(17);
     expect((db.prepare('SELECT COUNT(*) AS c FROM schema_version').get() as any).c).toBe(1);
     db.close();
   });
@@ -62,7 +62,7 @@ describe('runMigrations v12 — local_order_items modifiers/note', () => {
 
     // Read as MAX(version) = 12 (not 11), so only the v13 step runs -- and the row count must
     // collapse to exactly one, proving the fix self-heals the pre-fix double-row state.
-    expect((db.prepare('SELECT version FROM schema_version').get() as any).version).toBe(16);
+    expect((db.prepare('SELECT version FROM schema_version').get() as any).version).toBe(17);
     expect((db.prepare('SELECT COUNT(*) AS c FROM schema_version').get() as any).c).toBe(1);
     db.close();
   });
@@ -102,7 +102,7 @@ describe('runMigrations v13 — payment status/void and order closed_at', () => 
     expect(pay.voided_at).toBeNull();
     const order = db.prepare('SELECT * FROM local_orders WHERE id = ?').get('order-1') as any;
     expect(order.closed_at).toBeNull();
-    expect((db.prepare('SELECT version FROM schema_version').get() as any).version).toBe(16);
+    expect((db.prepare('SELECT version FROM schema_version').get() as any).version).toBe(17);
     db.close();
   });
 });
@@ -132,7 +132,7 @@ describe('runMigrations v14 — outbox dead-letter columns', () => {
     expect(row.retry_count).toBe(8);
     expect(row.rejection_count).toBe(0);
     expect(row.dead_lettered_at).toBeNull();
-    expect((db.prepare('SELECT version FROM schema_version').get() as any).version).toBe(16);
+    expect((db.prepare('SELECT version FROM schema_version').get() as any).version).toBe(17);
     db.close();
   });
 });
@@ -168,7 +168,7 @@ describe('runMigrations v15 — adopted cloud orders', () => {
     expect(order.stale_at).toBeNull();
     const pay = db.prepare('SELECT * FROM local_payments WHERE id = ?').get('pay-1') as any;
     expect(pay.adopted).toBe(0);
-    expect((db.prepare('SELECT version FROM schema_version').get() as any).version).toBe(16);
+    expect((db.prepare('SELECT version FROM schema_version').get() as any).version).toBe(17);
     db.close();
   });
 });
@@ -199,7 +199,43 @@ describe('runMigrations v16 — stale_at for gateways that ran the earlier v15',
     expect(
       db.prepare('SELECT COUNT(*) AS n FROM local_orders WHERE stale_at IS NULL').get()
     ).toEqual({ n: 1 });
-    expect((db.prepare('SELECT version FROM schema_version').get() as any).version).toBe(16);
+    expect((db.prepare('SELECT version FROM schema_version').get() as any).version).toBe(17);
+    db.close();
+  });
+});
+
+describe('runMigrations v17 — the licence comes from Centralni admin', () => {
+  const tables = (db: Database.Database) =>
+    (
+      db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all() as Array<{
+        name: string;
+      }>
+    ).map((t) => t.name);
+
+  it('a v16 database loses the retired entitlement cache and gains installation_licence', () => {
+    const db = new Database(':memory:');
+    db.exec(`CREATE TABLE schema_version (version INTEGER PRIMARY KEY);
+             INSERT INTO schema_version (version) VALUES (16);
+             CREATE TABLE entitlement_cache (tenant_id TEXT NOT NULL, snapshot_hash TEXT NOT NULL,
+               payload TEXT NOT NULL, PRIMARY KEY (tenant_id, snapshot_hash));
+             INSERT INTO entitlement_cache VALUES ('t', 'h', '{}');`);
+
+    runMigrations(db);
+
+    expect(tables(db)).not.toContain('entitlement_cache');
+    expect(columns(db, 'installation_licence')).toEqual(
+      expect.arrayContaining(['installation_id', 'envelope', 'key_set', 'memory', 'revoked_at'])
+    );
+    // No private key column: the installation key lives in a 0600 file, never in the database.
+    expect(columns(db, 'installation_licence').some((c) => /private|secret/.test(c))).toBe(false);
+    db.close();
+  });
+
+  it('a fresh database has no entitlement cache at all', () => {
+    const db = new Database(':memory:');
+    runMigrations(db);
+    expect(tables(db)).not.toContain('entitlement_cache');
+    expect(tables(db)).toContain('installation_licence');
     db.close();
   });
 });

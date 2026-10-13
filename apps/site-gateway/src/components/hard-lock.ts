@@ -1,6 +1,6 @@
 import type { Config } from '../config/index.js';
 import type { Logger } from '../core/logger.js';
-import { EntitlementCacheService, type EntitlementCacheResult } from './entitlement-cache.js';
+import type { LicenceSnapshot } from '../licensing/licence-manager.js';
 
 export interface HardLockConfig {
   allowlistedActions: string[];
@@ -8,11 +8,28 @@ export interface HardLockConfig {
 
 export interface HardLockState {
   isLocked: boolean;
+  /** Serbian, shown on the till as is. */
   reason: string;
   reasonCode?: string;
   allowlistedActions: string[];
-  snapshot?: EntitlementCacheResult;
+  licence?: LicenceSnapshot;
   clockTamperSuspected?: boolean;
+}
+
+/** What the hard lock reads: the licence, verified offline on every evaluation. */
+export interface LicenceSource {
+  evaluate(): LicenceSnapshot;
+}
+
+/** The rollback-resistant clock (licensing/trusted-clock.ts). */
+export interface TrustedClockLike {
+  isRollbackSuspected(): boolean;
+  getLastTrustedTime(): string | null;
+}
+
+export interface HardLockDeps {
+  licence: LicenceSource;
+  clock: TrustedClockLike;
 }
 
 const DEFAULT_ALLOWLIST = [
@@ -26,17 +43,43 @@ const DEFAULT_ALLOWLIST = [
 ];
 
 /**
+ * The allow-list from ENTITLEMENT_HARD_LOCK_ACTIONS. Also the licence resolver's safe-mode set:
+ * what must keep working when locked is a legal/operational list, the same either way.
+ */
+export function hardLockAllowlist(config: Pick<Config, 'ENTITLEMENT_HARD_LOCK_ACTIONS'>): string[] {
+  const list = (config.ENTITLEMENT_HARD_LOCK_ACTIONS ?? DEFAULT_ALLOWLIST.join(','))
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return list.length > 0 ? list : [...DEFAULT_ALLOWLIST];
+}
+
+function formatDate(iso: string | null): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime())
+    ? ''
+    : d.toLocaleDateString('sr-Latn-RS', { timeZone: 'Europe/Belgrade' });
+}
+
+/**
  * Hard Lock Manager
  *
- * Offline-first hard-lock:
- * - Expired / revoked / missing entitlement → lock business writes
- * - Clock tamper suspicion → lock until online re-verification
- * - Allowlisted reactivation/diagnostic actions still permitted
- * - Reads remain allowed
+ * Offline-first hard lock driven by the Centralni admin licence (licensing/licence-manager.ts),
+ * which is verified locally with @platform/licensing on every evaluation:
+ * - not activated / no verifiable licence -> ENTITLEMENT_MISSING (…_OFFLINE when the parent is
+ *   unreachable): lock business writes. Never "unlocked because I don't know".
+ * - installation revoked in Centralni admin -> INSTALLATION_REVOKED
+ * - clock set back behind trusted time -> CLOCK_TAMPER_SUSPECTED, until online re-verification
+ * - licence EXPIRED -> ENTITLEMENT_EXPIRED (ENTITLEMENT_SUSPENDED for a suspended subscription)
+ * - VALID or GRACE -> unlocked (grace is the parent's own promise to keep working)
+ * The allow-list (closing a bill, printing the receipt, login, licence refresh, status, health)
+ * keeps working in every locked state; reads remain allowed. The reason codes are the ones the
+ * till already knows; INSTALLATION_REVOKED is the only new one.
  */
 export class HardLockManager {
   private config: Config;
-  private entitlementCache: EntitlementCacheService;
+  private deps: HardLockDeps;
   private logger: Logger;
   private hardLockConfig: HardLockConfig;
   private lastCloudReachable = true;
@@ -46,19 +89,12 @@ export class HardLockManager {
   private stateCacheTtl = 5_000;
   private cachedHardLockState: HardLockState | null = null;
 
-  constructor(config: Config, entitlementCache: EntitlementCacheService, logger: Logger) {
+  constructor(config: Config, deps: HardLockDeps, logger: Logger) {
     this.config = config;
-    this.entitlementCache = entitlementCache;
+    this.deps = deps;
     this.logger = logger;
 
-    const allowlist = (config.ENTITLEMENT_HARD_LOCK_ACTIONS ?? DEFAULT_ALLOWLIST.join(','))
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean);
-
-    this.hardLockConfig = {
-      allowlistedActions: allowlist.length > 0 ? allowlist : DEFAULT_ALLOWLIST,
-    };
+    this.hardLockConfig = { allowlistedActions: hardLockAllowlist(config) };
   }
 
   async checkCloudReachable(): Promise<boolean> {
@@ -90,6 +126,74 @@ export class HardLockManager {
     }
   }
 
+  private classify(
+    licence: LicenceSnapshot,
+    clockTamper: boolean
+  ): {
+    isLocked: boolean;
+    reason: string;
+    reasonCode: string;
+  } {
+    if (licence.revoked) {
+      return {
+        isLocked: true,
+        reasonCode: 'INSTALLATION_REVOKED',
+        reason:
+          'Ova instalacija je opozvana u Centralnom adminu. Kasa može samo da zatvori ' +
+          'otvorene račune i odštampa račun; obratite se podršci.',
+      };
+    }
+    if (clockTamper) {
+      return {
+        isLocked: true,
+        reasonCode: 'CLOCK_TAMPER_SUSPECTED',
+        reason:
+          'Sat gateway-a je vraćen unazad. Podesite tačno vreme i povežite gateway na internet ' +
+          'radi ponovne provere licence.',
+      };
+    }
+    const offline = licence.centralAdminReachable === false;
+    if (!licence.activated) {
+      return {
+        isLocked: true,
+        reasonCode: offline ? 'ENTITLEMENT_MISSING_OFFLINE' : 'ENTITLEMENT_MISSING',
+        reason: `Licenca nije aktivirana.${licence.activationError ? ` ${licence.activationError}` : ''}`,
+      };
+    }
+    if (licence.state === 'INVALID') {
+      return {
+        isLocked: true,
+        reasonCode: offline ? 'ENTITLEMENT_MISSING_OFFLINE' : 'ENTITLEMENT_MISSING',
+        reason: `Licenca nije važeća (${licence.reason ?? 'nepoznato'}); potrebna je provera sa Centralnim adminom.`,
+      };
+    }
+    if (licence.state === 'EXPIRED') {
+      if (licence.subscriptionStatus === 'suspended') {
+        return {
+          isLocked: true,
+          reasonCode: 'ENTITLEMENT_SUSPENDED',
+          reason: 'Pretplata je suspendovana.',
+        };
+      }
+      return {
+        isLocked: true,
+        reasonCode: 'ENTITLEMENT_EXPIRED',
+        reason:
+          licence.subscriptionStatus === 'cancelled'
+            ? 'Pretplata je otkazana.'
+            : 'Licenca je istekla. Obnovite pretplatu u Centralnom adminu.',
+      };
+    }
+    if (licence.state === 'GRACE') {
+      return {
+        isLocked: false,
+        reasonCode: 'OK',
+        reason: `Licenca je istekla ${formatDate(licence.validUntil)}; rad je dozvoljen do ${formatDate(licence.graceUntil)}.`,
+      };
+    }
+    return { isLocked: false, reasonCode: 'OK', reason: 'OK' };
+  }
+
   async getHardLockState(): Promise<HardLockState> {
     const now = Date.now();
 
@@ -104,75 +208,26 @@ export class HardLockManager {
       this.lastCloudCheckAt = now;
     }
 
-    const tenantId = this.config.TENANT_ID;
-    if (!tenantId) {
-      // Development without tenant: do not hard-lock
-      this.cachedHardLockState = {
-        isLocked: false,
-        reason: 'No tenant configured',
-        reasonCode: 'NO_TENANT',
-        allowlistedActions: this.hardLockConfig.allowlistedActions,
-      };
-      return this.cachedHardLockState;
-    }
-
-    const clockTamper = this.entitlementCache.isClockTamperSuspected();
-    const snapshot = this.entitlementCache.getActiveSnapshot(tenantId);
-    const trustedNow = this.entitlementCache.getTrustedNow().toISOString();
-
-    let isLocked = false;
-    let reason = 'OK';
-    let reasonCode = 'OK';
-
-    if (clockTamper) {
-      isLocked = true;
-      reason = 'Local clock rollback suspected; online re-verification required';
-      reasonCode = 'CLOCK_TAMPER_SUSPECTED';
-    } else if (!snapshot.snapshot) {
-      // No valid active snapshot
-      if (snapshot.error === 'CLOCK_TAMPER_SUSPECTED') {
-        isLocked = true;
-        reason = 'Clock tamper suspected';
-        reasonCode = 'CLOCK_TAMPER_SUSPECTED';
-      } else if (!this.lastCloudReachable) {
-        isLocked = true;
-        reason = 'No valid entitlement snapshot and cloud unreachable';
-        reasonCode = 'ENTITLEMENT_MISSING_OFFLINE';
-      } else {
-        // Cloud reachable — grace: still lock business until we have a snapshot,
-        // but reason reflects that refresh may fix it.
-        isLocked = true;
-        reason = 'No valid entitlement snapshot';
-        reasonCode = 'ENTITLEMENT_MISSING';
-      }
-    } else {
-      const s = snapshot.snapshot;
-      if (s.status === 'suspended') {
-        isLocked = true;
-        reason = 'Subscription suspended';
-        reasonCode = 'ENTITLEMENT_SUSPENDED';
-      } else if (s.status === 'expired' || s.valid_until <= trustedNow) {
-        isLocked = true;
-        reason = 'Entitlement expired';
-        reasonCode = 'ENTITLEMENT_EXPIRED';
-      } else if (s.status !== 'active' && s.status !== 'trial') {
-        isLocked = true;
-        reason = `Entitlement status is ${s.status}`;
-        reasonCode = 'ENTITLEMENT_INACTIVE';
-      }
-    }
+    const licence = this.deps.licence.evaluate();
+    // Two independent rollback signals: the SDK's (against Centralni admin's server time and
+    // the licence's issued_at, 10 min tolerance) and the trusted clock's (which also carries
+    // cloud-api's employee assertion times, 1 h slack).
+    const clockTamper =
+      (licence.state === 'INVALID' && licence.reason === 'clock_rollback') ||
+      this.deps.clock.isRollbackSuspected();
+    const { isLocked, reason, reasonCode } = this.classify(licence, clockTamper);
 
     this.cachedHardLockState = {
       isLocked,
       reason,
       reasonCode,
       allowlistedActions: this.hardLockConfig.allowlistedActions,
-      snapshot,
+      licence,
       clockTamperSuspected: clockTamper,
     };
 
     if (isLocked) {
-      this.logger.warn({ reason, reasonCode, tenantId }, 'Hard lock active');
+      this.logger.warn({ reasonCode, licenceReason: licence.reason }, 'Hard lock active');
     }
 
     return this.cachedHardLockState;
@@ -236,7 +291,7 @@ export class HardLockManager {
 
     reply.code(423).send({
       error: 'Locked',
-      message: 'Gateway is in hard-lock mode. Only allowlisted actions permitted.',
+      message: 'Gateway je zaključan; dozvoljene su samo radnje sa liste.',
       reason: state.reason,
       reasonCode: state.reasonCode,
       allowlistedActions: state.allowlistedActions,
@@ -280,7 +335,7 @@ export class HardLockManager {
     clockTamperSuspected: boolean;
     lastTrustedCentralTime: string | null;
     lastActivatedRevision: number;
-    entitlement: EntitlementCacheResult | null;
+    licence: LicenceSnapshot | null;
   }> {
     const state = await this.getHardLockState();
     return {
@@ -290,9 +345,9 @@ export class HardLockManager {
       lastCloudCheck: new Date(this.lastCloudCheckAt).toISOString(),
       cloudReachable: this.lastCloudReachable,
       clockTamperSuspected: state.clockTamperSuspected ?? false,
-      lastTrustedCentralTime: this.entitlementCache.getLastTrustedCentralTime(),
-      lastActivatedRevision: this.entitlementCache.getLastActivatedRevision(),
-      entitlement: state.snapshot ?? null,
+      lastTrustedCentralTime: this.deps.clock.getLastTrustedTime(),
+      lastActivatedRevision: state.licence?.revision ?? 0,
+      licence: state.licence ?? null,
     };
   }
 }

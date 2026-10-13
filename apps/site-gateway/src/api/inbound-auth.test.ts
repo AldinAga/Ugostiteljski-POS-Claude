@@ -16,7 +16,10 @@ import { registerAdminPage } from './admin-page.js';
 import { registerHealthRoutes } from './health.js';
 import { registerMetricsRoutes } from './metrics-routes.js';
 import { MetricsService } from '../components/metrics.service.js';
-import { EntitlementCacheService } from '../components/entitlement-cache.js';
+import { LicenceStore } from '../licensing/licence-store.js';
+import { LicenceManager } from '../licensing/licence-manager.js';
+import { TrustedClock } from '../licensing/trusted-clock.js';
+import { ModuleAccessResolver } from '../components/module-access-resolver.js';
 import { HardLockManager } from '../components/hard-lock.js';
 import { DevicePairingService } from '../components/device-pairing.js';
 import { LocalOrderService } from '../components/orders/local-order.service.js';
@@ -91,8 +94,15 @@ async function buildHarness(options: { config?: Partial<Config> } = {}): Promise
   const logger = makeLogger();
   const config = makeConfig(options.config);
 
-  const entitlementCache = new EntitlementCacheService(config, db, logger);
-  const hardLock = new HardLockManager(config, entitlementCache, logger);
+  // An unactivated licence (no parent): these tests are about inbound auth, not licensing.
+  const licence = new LicenceManager({
+    store: new LicenceStore(db, '.'),
+    client: null,
+    rootKeySet: null,
+    logger,
+    version: 'test',
+  });
+  const hardLock = new HardLockManager(config, { licence, clock: new TrustedClock(db) }, logger);
   const pairing = new DevicePairingService(config, db, logger);
   const printQueue = new PrintQueueService(db, logger);
   const fiscal = new FiscalizationService(db, logger);
@@ -105,9 +115,18 @@ async function buildHarness(options: { config?: Partial<Config> } = {}): Promise
   // Order matters and mirrors main.ts: auth hook first, then every route.
   registerDeviceAuth(app, new DeviceAuthService(db, logger), logger, { adminToken: ADMIN_TOKEN });
   registerHealthRoutes(app, config, hardLock, pairing);
-  registerApiRoutes(app, db, logger, entitlementCache, hardLock, pairing, undefined, {
-    pairingLimiter: limiter,
-  });
+  registerApiRoutes(
+    app,
+    db,
+    logger,
+    licence,
+    hardLock,
+    pairing,
+    new ModuleAccessResolver(config, licence),
+    {
+      pairingLimiter: limiter,
+    }
+  );
   registerAdminPage(app);
   // Device-auth tests only; employee checks are covered in void-authorization.test.ts.
   registerOrderRoutes(
@@ -189,7 +208,6 @@ const PROTECTED_ROUTES: Array<{
   { method: 'GET', url: '/api/entitlement/status' },
   { method: 'POST', url: '/api/entitlement/refresh' },
   { method: 'GET', url: '/api/entitlement/module/orders' },
-  { method: 'GET', url: '/api/entitlement/feature/split_bill' },
   { method: 'GET', url: '/api/hard-lock/status' },
   { method: 'POST', url: '/api/hard-lock/refresh' },
   { method: 'POST', url: '/api/pairing/generate', payload: { deviceType: 'pos' } },

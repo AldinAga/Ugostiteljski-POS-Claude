@@ -1,6 +1,5 @@
 import type Database from 'better-sqlite3';
 import type { Logger } from '../core/logger.js';
-import type { SignedEntitlement } from './entitlement-cache.js';
 
 const POLL_INTERVAL_MS = 1000;
 const MAX_RETRY_COUNT = 8;
@@ -17,15 +16,17 @@ interface InboxRow {
   last_error: string | null;
 }
 
-/** Minimal surface of EntitlementCacheService this processor depends on (kept narrow for testability). */
-export interface EntitlementCacheLike {
-  verifySignature(signed: SignedEntitlement): { valid: boolean; reason?: string };
-  store(signed: SignedEntitlement): void;
-  getLastActivatedRevision(): number;
+/**
+ * Minimal surface of LicenceManager this processor depends on (kept narrow for testability).
+ * applyEnvelope verifies the licence with @platform/licensing and stores it only if it is
+ * authentic, for this installation, and not older than one already seen.
+ */
+export interface LicenceSink {
+  applyEnvelope(envelope: unknown): Promise<'applied' | 'stale' | 'invalid'>;
 }
 
 export interface InboxProcessorOptions {
-  entitlementCache?: EntitlementCacheLike;
+  licence?: LicenceSink;
   maxRetryCount?: number;
 }
 
@@ -37,11 +38,12 @@ export interface InboxProcessorOptions {
  * `INSERT OR IGNORE` — a redelivered event with the same id is dropped at insertion
  * time and never reaches processing twice, even across a Gateway restart.
  *
- * Out-of-order / stale handling: revision-bearing messages (currently: entitlement
- * snapshot updates) are routed through EntitlementCacheService, which already
- * enforces "reject revision < last activated revision" (Phase 0 §26). A stale
- * revision is acknowledged (marked processed) rather than retried forever, because
- * it is a legitimate old duplicate, not a transient failure.
+ * Out-of-order / stale handling: revision-bearing messages (currently: a Centralni admin
+ * licence envelope) go through LicenceManager.applyEnvelope, whose verifier memory rejects a
+ * revision lower than the highest seen. A stale revision is acknowledged (marked processed)
+ * rather than retried forever, because it is a legitimate old duplicate, not a transient
+ * failure. The old `entitlement.*` messages carried cloud-api's retired snapshot format and
+ * are no longer applied (phase 2: the licence comes only from Centralni admin).
  */
 export class InboxProcessor {
   private db: Database.Database;
@@ -49,13 +51,13 @@ export class InboxProcessor {
   private running = false;
   private intervalId: NodeJS.Timeout | null = null;
   private polling = false;
-  private entitlementCache?: EntitlementCacheLike;
+  private licence?: LicenceSink;
   private maxRetryCount: number;
 
   constructor(db: Database.Database, logger: Logger, options: InboxProcessorOptions = {}) {
     this.db = db;
     this.logger = logger;
-    this.entitlementCache = options.entitlementCache;
+    this.licence = options.licence;
     this.maxRetryCount = options.maxRetryCount ?? MAX_RETRY_COUNT;
   }
 
@@ -188,15 +190,14 @@ export class InboxProcessor {
 
   /**
    * Route a message to the real handler for its type. Returns a short outcome string
-   * for logging. Throws only for genuinely retryable failures (e.g. malformed cache
-   * state); invalid-signature / stale-revision are terminal-but-not-errors and resolve
-   * as 'rejected' / 'stale' so the message is still marked processed (acknowledged).
+   * for logging. Throws only for genuinely retryable failures (e.g. unreadable licence
+   * store); invalid / stale licences are terminal-but-not-errors and resolve as
+   * 'invalid' / 'stale' so the message is still marked processed (acknowledged).
    */
   private async dispatch(message: InboxRow): Promise<string> {
     switch (message.message_type) {
-      case 'entitlement.revision':
-      case 'entitlement.snapshot':
-        return this.applyEntitlementRevision(message);
+      case 'licence.envelope':
+        return this.applyLicence(message);
       default:
         this.logger.warn(
           { messageId: message.id, messageType: message.message_type },
@@ -206,48 +207,40 @@ export class InboxProcessor {
     }
   }
 
-  private applyEntitlementRevision(message: InboxRow): string {
-    if (!this.entitlementCache) {
+  private async applyLicence(message: InboxRow): Promise<string> {
+    if (!this.licence) {
       this.logger.warn(
         { messageId: message.id },
-        'Received entitlement revision but no EntitlementCacheService is wired; acknowledging without applying'
+        'Received a licence but no LicenceManager is wired; acknowledging without applying'
       );
-      return 'no_entitlement_cache';
+      return 'no_licence_manager';
     }
 
-    let signed: SignedEntitlement;
+    let envelope: unknown;
     try {
-      signed = JSON.parse(message.payload) as SignedEntitlement;
+      envelope = JSON.parse(message.payload);
     } catch {
       this.logger.error(
         { messageId: message.id },
-        'Entitlement inbox payload is not valid JSON; rejecting'
+        'Licence inbox payload is not valid JSON; rejecting'
       );
       return 'malformed_payload';
     }
 
-    const verification = this.entitlementCache.verifySignature(signed);
-    if (!verification.valid) {
-      this.logger.warn(
-        { messageId: message.id, reason: verification.reason },
-        'Entitlement inbox message failed signature verification; rejecting'
-      );
-      return 'invalid_signature';
-    }
-
-    const revision = signed.payload?.revision ?? message.revision ?? 0;
-    const lastActivated = this.entitlementCache.getLastActivatedRevision();
-    if (revision < lastActivated) {
+    const outcome = await this.licence.applyEnvelope(envelope);
+    if (outcome === 'stale') {
       // Out-of-order delivery: an older revision arriving after a newer one was
       // already applied does not corrupt state (Phase 0 §26). Acknowledge, don't apply.
-      this.logger.info(
-        { messageId: message.id, revision, lastActivated },
-        'Stale entitlement revision received; not applying (already have a newer revision)'
-      );
+      this.logger.info({ messageId: message.id }, 'Stale licence revision received; not applying');
       return 'stale_revision';
     }
-
-    this.entitlementCache.store(signed);
+    if (outcome === 'invalid') {
+      this.logger.warn(
+        { messageId: message.id },
+        'Licence inbox message failed verification; rejecting'
+      );
+      return 'invalid_licence';
+    }
     return 'applied';
   }
 }

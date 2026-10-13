@@ -205,7 +205,10 @@ services:
       # link stored in the data volume takes precedence over these.
       TENANT_ID: ${TENANT_ID:-}
       LOCATION_ID: ${LOCATION_ID:-}
-      ENTITLEMENT_PUBLIC_KEY: ${ENTITLEMENT_KEY_PUBLIC:?set in staging.env}
+      # Licence from Centralni admin (apps/site-gateway/README.md "Licence"); both empty = the
+      # gateway runs hard-locked, which is the honest state of an unlicensed box.
+      CENTRAL_ADMIN_URL: ${CENTRAL_ADMIN_URL:-}
+      CENTRAL_ADMIN_ROOT_KEYSET: ${CENTRAL_ADMIN_ROOT_KEYSET:-}
       # Fallback only; a wizard link stores the key cloud-api hands out at pairing.
       EMPLOYEE_ASSERTION_PUBLIC_KEY: ${EMPLOYEE_ASSERTION_PUBLIC_KEY:?set in staging.env}
       GATEWAY_ADMIN_TOKEN: ${SITE_GATEWAY_ADMIN_TOKEN:?set in staging.env}

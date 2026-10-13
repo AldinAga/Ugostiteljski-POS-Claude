@@ -528,8 +528,10 @@ const PAGE_JS = `(() => {
         facts.append(fact('Lokacija', s.locationName || s.locationId || 'sve lokacije'));
         facts.append(fact('ID uređaja', s.deviceId || '–'));
         if (s.linkedAt) facts.append(fact('Povezan', new Date(s.linkedAt).toLocaleString('sr-Latn-RS')));
-        if (!s.entitlementKeyConfigured && !s.pendingRestart) {
-          setCloudMsg('Javni ključ licence nije podešen — licenca se ne može proveriti.', 'err');
+        if (s.licence && !s.licence.activated && !s.pendingRestart) {
+          setCloudMsg('Licenca nije aktivirana — gateway je zaključan.' + (s.licence.activationError ? ' ' + s.licence.activationError : ''), 'err');
+        } else if (s.licence && s.licence.state === 'INVALID' && !s.pendingRestart) {
+          setCloudMsg('Licenca nije važeća (' + (s.licence.reason || 'nepoznato') + ') — gateway je zaključan.', 'err');
         } else if (!s.employeeAssertionKeyConfigured && !s.pendingRestart) {
           setCloudMsg('Javni ključ za potvrde zaposlenih nije podešen — storniranje na kasi neće raditi.', 'err');
         } else if (s.pendingRestart) {

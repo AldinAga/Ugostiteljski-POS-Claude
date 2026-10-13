@@ -421,10 +421,12 @@ services:
       SITE_ID: ${SITE_GATEWAY_SITE_ID:-}
       TENANT_ID: ${SITE_GATEWAY_TENANT_ID:-}
       LOCATION_ID: ${SITE_GATEWAY_LOCATION_ID:-}
-      # Verifies entitlement snapshots AND the employee assertions every payment/item void
-      # needs. Without it the gateway refuses every void (fail closed), including a waiter
-      # removing a line they just added, so the stack refuses to start instead.
-      ENTITLEMENT_PUBLIC_KEY: ${ENTITLEMENT_KEY_PUBLIC:?ENTITLEMENT_KEY_PUBLIC must be set in .env (the public half of ENTITLEMENT_PRIVATE_KEY); see .env.example}
+      # The licence comes from Centralni admin: the gateway activates itself there at pairing
+      # and verifies the signed licence offline against the pinned root key set (the output
+      # of GET ${CENTRAL_ADMIN_URL}/v1/keys). Either unset = hard-locked ("Licenca nije
+      # aktivirana"); see apps/site-gateway/README.md "Licence".
+      CENTRAL_ADMIN_URL: ${SITE_GATEWAY_CENTRAL_ADMIN_URL:-${CENTRAL_ADMIN_URL:-}}
+      CENTRAL_ADMIN_ROOT_KEYSET: ${SITE_GATEWAY_CENTRAL_ADMIN_ROOT_KEYSET:-}
       # Fallback for the employee assertion public key. A gateway paired through its /admin page
       # fetches it from cloud-api (GET /devices/trust-keys) and does not need this.
       EMPLOYEE_ASSERTION_PUBLIC_KEY: ${EMPLOYEE_ASSERTION_PUBLIC_KEY:-}

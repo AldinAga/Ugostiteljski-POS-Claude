@@ -40,7 +40,6 @@ function storedLink(overrides: Partial<CloudLink> = {}): CloudLink {
     deviceCredential: 'c'.repeat(64),
     tenantId: TENANT,
     locationId: LOCATION,
-    entitlementPublicKey: 'PUBKEY',
     employeeAssertionPublicKey: 'ASSERTKEY',
     deviceName: 'Gateway',
     linkedAt: '2026-10-07T10:00:00.000Z',
@@ -72,11 +71,13 @@ function fakeCloud(routes: Record<string, () => Response | Promise<Response>>) {
   return { fetchImpl, calls };
 }
 
-function redeemOk(deviceType = 'site_gateway') {
+function redeemOk(deviceType = 'site_gateway', extra: Record<string, unknown> = {}) {
   return json(201, {
     deviceId: DEVICE,
     credential: 'f'.repeat(64),
     device: { id: DEVICE, tenantId: TENANT, locationId: LOCATION, deviceType },
+    activationCode: 'AKT7Q2M9XP',
+    ...extra,
   });
 }
 
@@ -92,7 +93,6 @@ describe('applyCloudLink', () => {
       TENANT_ID: TENANT,
       LOCATION_ID: LOCATION,
       CLOUD_API_URL: 'https://cloud.example.rs',
-      ENTITLEMENT_PUBLIC_KEY: 'PUBKEY',
       EMPLOYEE_ASSERTION_PUBLIC_KEY: 'ASSERTKEY',
     });
     expect(result.applied).toContain('DEVICE_CREDENTIAL');
@@ -171,7 +171,6 @@ describe('linkToCloud', () => {
   it('redeems the code as this gateway and stores the identity privately', async () => {
     const { fetchImpl, calls } = fakeCloud({
       '/devices/pairing-codes/redeem': () => redeemOk(),
-      '/entitlements/trust-keys': () => json(200, { keys: [{ keyId: 'k1', publicKey: 'PUB1' }] }),
       '/devices/trust-keys': () =>
         json(200, { employeeAssertion: { keyId: 'ea1', publicKey: 'ASSERT1' } }),
     });
@@ -182,6 +181,7 @@ describe('linkToCloud', () => {
       code: ' k7qm-4xp2ra ',
       name: 'Gateway sala',
       fetchImpl,
+      activateLicence: async () => ({ ok: true }),
     });
 
     expect(calls[0].url).toBe('https://cloud.example.rs/api/v1/devices/pairing-codes/redeem');
@@ -192,10 +192,11 @@ describe('linkToCloud', () => {
       deviceCredential: 'f'.repeat(64),
       tenantId: TENANT,
       locationId: LOCATION,
-      entitlementPublicKey: 'PUB1',
       employeeAssertionPublicKey: 'ASSERT1',
       cloudApiUrl: 'https://cloud.example.rs',
     });
+    // The activation code is a secret for the licence step only; it is never kept in the link.
+    expect(fs.readFileSync(cloudLinkPath(dataDir), 'utf8')).not.toContain('AKT7Q2M9XP');
     if (process.platform !== 'win32') {
       expect(fs.statSync(cloudLinkPath(dataDir)).mode & 0o077).toBe(0);
     }
@@ -245,73 +246,72 @@ describe('linkToCloud', () => {
     expect(calls).toHaveLength(0);
   });
 
-  it('picks the key that signed the tenant snapshot during a key rotation', async () => {
+  // Task 10: the redeem answer carries the installation activation code from Centralni admin.
+  it('activates the licence with the code the redeem returned', async () => {
     const { fetchImpl } = fakeCloud({
       '/devices/pairing-codes/redeem': () => redeemOk(),
-      '/entitlements/trust-keys': () =>
-        json(200, {
-          keys: [
-            { keyId: 'old', publicKey: 'PUB-OLD' },
-            { keyId: 'new', publicKey: 'PUB-NEW' },
-          ],
-        }),
-      [`/entitlements/current/${TENANT}`]: () =>
-        json(200, { snapshot: { issuerKeyId: 'new', payload: {} } }),
+      '/devices/trust-keys': () =>
+        json(200, { employeeAssertion: { keyId: 'ea1', publicKey: 'ASSERT' } }),
     });
-    const { link } = await linkToCloud({
-      dataDir,
-      cloudApiUrl: 'https://c.rs',
-      code: 'X',
-      name: 'G',
-      fetchImpl,
-    });
-    expect(link.entitlementPublicKey).toBe('PUB-NEW');
-  });
-
-  it('links anyway but warns when no entitlement key can be fetched', async () => {
-    const { fetchImpl } = fakeCloud({
-      '/devices/pairing-codes/redeem': () => redeemOk(),
-      '/entitlements/trust-keys': () => json(200, { keys: [] }),
-    });
+    const activateLicence = vi.fn(async () => ({ ok: true as const }));
     const result = await linkToCloud({
       dataDir,
       cloudApiUrl: 'https://c.rs',
       code: 'X',
       name: 'G',
       fetchImpl,
+      activateLicence,
     });
-    expect(result.link.entitlementPublicKey).toBeNull();
-    expect(result.warnings.join(' ')).toMatch(/ENTITLEMENT_PUBLIC_KEY/);
+    expect(activateLicence).toHaveBeenCalledWith('AKT7Q2M9XP');
+    expect(result.licenceActivated).toBe(true);
+    expect(result.warnings).toEqual([]);
   });
 
-  // Task 6: the assertion key is a different key from the licence key and is fetched on its own.
-  it('stores the employee assertion public key apart from the licence key', async () => {
-    const { fetchImpl, calls } = fakeCloud({
-      '/devices/pairing-codes/redeem': () => redeemOk(),
-      '/entitlements/trust-keys': () =>
-        json(200, { keys: [{ keyId: 'k1', publicKey: 'LICENCE' }] }),
-      '/devices/trust-keys': () =>
-        json(200, { employeeAssertion: { keyId: 'ea1', publicKey: 'ASSERT' } }),
+  it('links but warns, unlicensed, when the cloud could not get an activation code', async () => {
+    const { fetchImpl } = fakeCloud({
+      '/devices/pairing-codes/redeem': () =>
+        redeemOk('site_gateway', {
+          activationCode: undefined,
+          activationCodeError: 'Centralni admin trenutno nije dostupan.',
+        }),
     });
-    const { link, warnings } = await linkToCloud({
+    const activateLicence = vi.fn();
+    const result = await linkToCloud({
       dataDir,
       cloudApiUrl: 'https://c.rs',
       code: 'X',
       name: 'G',
       fetchImpl,
+      activateLicence,
     });
-    expect(calls.map((c) => c.url)).toContain('https://c.rs/api/v1/devices/trust-keys');
-    expect(link.employeeAssertionPublicKey).toBe('ASSERT');
-    expect(link.entitlementPublicKey).toBe('LICENCE');
-    expect(readCloudLink(dataDir)?.employeeAssertionPublicKey).toBe('ASSERT');
-    expect(warnings).toEqual([]);
+    expect(activateLicence).not.toHaveBeenCalled();
+    expect(result.licenceActivated).toBe(false);
+    expect(readCloudLink(dataDir)?.deviceId).toBe(DEVICE);
+    expect(result.warnings.join(' ')).toMatch(/Licenca nije aktivirana.*nije dostupan/);
+  });
+
+  it('links but warns when the activation itself fails: the device pairing is not lost', async () => {
+    const { fetchImpl } = fakeCloud({ '/devices/pairing-codes/redeem': () => redeemOk() });
+    const result = await linkToCloud({
+      dataDir,
+      cloudApiUrl: 'https://c.rs',
+      code: 'X',
+      name: 'G',
+      fetchImpl,
+      activateLicence: async () => ({
+        ok: false,
+        retryable: true,
+        message: 'Centralni admin nije dostupan; gateway će pokušati ponovo.',
+      }),
+    });
+    expect(readCloudLink(dataDir)?.deviceCredential).toBe('f'.repeat(64));
+    expect(result.licenceActivated).toBe(false);
+    expect(result.warnings.join(' ')).toMatch(/Licenca nije aktivirana.*pokušati ponovo/);
   });
 
   it('links anyway but warns when the assertion key cannot be fetched', async () => {
     const { fetchImpl } = fakeCloud({
       '/devices/pairing-codes/redeem': () => redeemOk(),
-      '/entitlements/trust-keys': () =>
-        json(200, { keys: [{ keyId: 'k1', publicKey: 'LICENCE' }] }),
       '/devices/trust-keys': () => json(503, { message: 'no key' }),
     });
     const result = await linkToCloud({
@@ -320,6 +320,7 @@ describe('linkToCloud', () => {
       code: 'X',
       name: 'G',
       fetchImpl,
+      activateLicence: async () => ({ ok: true }),
     });
     expect(result.link.employeeAssertionPublicKey).toBeNull();
     expect(result.warnings.join(' ')).toMatch(/EMPLOYEE_ASSERTION_PUBLIC_KEY/);
@@ -347,9 +348,10 @@ describe('cloud-link routes', () => {
       CLOUD_API_URL: 'http://cloud-api:3000',
       ...configOverrides,
     } as unknown as Config;
-    registerCloudLinkRoutes(app, { config, logger, onLinked, link });
+    const activateLicence = vi.fn(async () => ({ ok: true as const }));
+    registerCloudLinkRoutes(app, { config, logger, onLinked, link, activateLicence });
     await app.ready();
-    return { app, onLinked };
+    return { app, onLinked, activateLicence };
   }
 
   const admin = { 'x-gateway-admin-token': ADMIN_TOKEN };
@@ -383,8 +385,8 @@ describe('cloud-link routes', () => {
   });
 
   it('links, answers, and only then asks to be restarted', async () => {
-    const link = vi.fn(async () => ({ link: storedLink(), warnings: [] }));
-    const { app, onLinked } = await makeApp({}, link);
+    const link = vi.fn(async () => ({ link: storedLink(), warnings: [], licenceActivated: true }));
+    const { app, onLinked, activateLicence } = await makeApp({}, link);
 
     const res = await app.inject({
       method: 'POST',
@@ -394,10 +396,20 @@ describe('cloud-link routes', () => {
     });
 
     expect(res.statusCode).toBe(201);
-    expect(res.json()).toMatchObject({ linked: true, deviceId: DEVICE, restarting: true });
+    expect(res.json()).toMatchObject({
+      linked: true,
+      deviceId: DEVICE,
+      restarting: true,
+      licenceActivated: true,
+    });
     // Defaults to the configured cloud address when the page sends none.
     expect(link).toHaveBeenCalledWith(
-      expect.objectContaining({ cloudApiUrl: 'http://cloud-api:3000', code: 'K7QM4XP2RA' })
+      expect.objectContaining({
+        cloudApiUrl: 'http://cloud-api:3000',
+        code: 'K7QM4XP2RA',
+        // The licence is activated with the code the redeem returns, inside the same attempt.
+        activateLicence,
+      })
     );
     await vi.waitFor(() => expect(onLinked).toHaveBeenCalledTimes(1), { timeout: 2000 });
   });

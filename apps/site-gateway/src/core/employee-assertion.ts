@@ -33,7 +33,7 @@
  */
 
 import type { FastifyReply, FastifyRequest } from 'fastify';
-import { canonicalize, verifyEd25519Signature } from '../components/entitlement-cache.js';
+import { canonicalize, verifyEd25519Signature } from './signed-json.js';
 import type { Logger } from './logger.js';
 
 export const EMPLOYEE_ASSERTION_HEADER = 'x-employee-assertion';
@@ -103,12 +103,12 @@ export type EmployeeAssertionResult =
 export interface EmployeeAssertionVerifierOptions {
   /** EMPLOYEE_ASSERTION_PUBLIC_KEY. Unset means every assertion is refused (fail closed). */
   publicKey: string | undefined;
-  /** Trusted clock -- EntitlementCacheService.getTrustedNow in production (rollback-resistant). */
+  /** Trusted clock -- TrustedClock.getTrustedNow in production (rollback-resistant). */
   now: () => Date;
   logger: Logger;
   /**
    * Called with the cloud-signed issued_at of every verified assertion. Production raises the
-   * entitlement cache's trusted-time floor with it (EntitlementCacheService.observeTrustedTime),
+   * gateway's trusted-time floor with it (TrustedClock.observeTrustedTime),
    * so rolling the OS clock back cannot revive an assertion that has expired by cloud time.
    */
   observeIssuedAt: (issuedAt: Date) => void;

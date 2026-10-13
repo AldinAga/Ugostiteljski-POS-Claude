@@ -103,18 +103,18 @@ export const printJobs = sqliteTable('print_jobs', {
   // is enforced in schema.sql for duplicate-print protection.
 });
 
-export const entitlementCache = sqliteTable('entitlement_cache', {
-  tenantId: text('tenant_id').notNull(),
-  snapshotHash: text('snapshot_hash').notNull(),
-  payload: text('payload').notNull(),
-  signature: text('signature').notNull(),
-  issuerKeyId: text('issuer_key_id').notNull(),
-  issuedAt: text('issued_at').notNull(),
-  expiresAt: text('expires_at').notNull(),
+// One row (id = 1); see schema.sql and licensing/licence-store.ts. The installation's private
+// key is deliberately not a column: it lives in DATA_DIR/installation-key.json (0600).
+export const installationLicence = sqliteTable('installation_licence', {
+  id: integer('id').primaryKey(),
+  installationId: text('installation_id'),
+  envelope: text('envelope'),
+  keySet: text('key_set'),
+  memory: text('memory'),
   revokedAt: text('revoked_at'),
-  fetchedAt: text('fetched_at')
-    .notNull()
-    .$defaultFn(() => new Date().toISOString()),
+  activationError: text('activation_error'),
+  lastRefreshAt: text('last_refresh_at'),
   lastRefreshError: text('last_refresh_error'),
-  // Composite PK (tenant_id, snapshot_hash) is enforced in schema.sql
+  lastContactAt: text('last_contact_at'),
+  updatedAt: text('updated_at').notNull(),
 });

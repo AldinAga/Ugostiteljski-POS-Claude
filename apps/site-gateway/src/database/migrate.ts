@@ -6,7 +6,7 @@ import type Database from 'better-sqlite3';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const SCHEMA_VERSION = 16;
+const SCHEMA_VERSION = 17;
 
 /**
  * Add a column to an existing table if it isn't already there.
@@ -176,6 +176,15 @@ function applyAlterSteps(db: Database.Database, fromVersion: number): void {
   // v15 it ran. Never set on existing rows: nothing has asked the cloud about them yet.
   if (fromVersion > 0 && fromVersion < 16 && tableExistsSync(db, 'local_orders')) {
     addColumnIfMissing(db, 'local_orders', 'stale_at', 'stale_at TEXT');
+  }
+
+  // v16 -> v17: the licence comes from Centralni admin (installation_licence, created by
+  // schema.sql). cloud-api's entitlement snapshots are a retired format no code reads any more,
+  // so the cache is dropped rather than migrated: POS is not in production and the phase-2
+  // spec keeps no compatibility with old gateways. Its rows could never verify against the new
+  // key set anyway, so carrying them would only look like a licence that isn't one.
+  if (fromVersion > 0 && fromVersion < 17) {
+    db.exec('DROP TABLE IF EXISTS entitlement_cache');
   }
 }
 
