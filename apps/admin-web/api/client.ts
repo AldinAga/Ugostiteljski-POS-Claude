@@ -38,7 +38,12 @@ class ApiClient {
 
     if (!response.ok) {
       const error = await response.json().catch(() => ({ message: 'API Error' }));
-      throw new Error(error.message || `HTTP ${response.status}`);
+      // The machine-readable `code` (when the server sends one) rides along so a screen can show
+      // its own wording instead of the raw message.
+      throw Object.assign(new Error(error.message || `HTTP ${response.status}`), {
+        code: typeof error.code === 'string' ? error.code : undefined,
+        status: response.status,
+      });
     }
 
     if (response.status === 204) {

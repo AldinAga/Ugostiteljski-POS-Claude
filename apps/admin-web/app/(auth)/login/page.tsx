@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Lock, LogIn, Mail, UtensilsCrossed } from 'lucide-react';
 import { useAuthStore } from '@/stores/auth-store';
@@ -106,6 +107,16 @@ export default function LoginPage() {
           )}
           {loading ? 'Prijava…' : 'Prijavi se'}
         </button>
+
+        <p className="text-center text-sm text-gray-600 dark:text-gray-400">
+          Imate pozivnicu za novi lokal?{' '}
+          <Link
+            href="/aktivacija"
+            className="font-medium text-primary-600 hover:underline dark:text-primary-400"
+          >
+            Aktivirajte nalog
+          </Link>
+        </p>
       </form>
     </div>
   );

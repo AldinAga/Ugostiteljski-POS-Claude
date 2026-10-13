@@ -2,6 +2,9 @@ import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { JwtModule } from '@nestjs/jwt';
 import { AuthController } from './auth.controller';
+import { OwnerActivationController } from './owner-activation.controller';
+import { OwnerActivationService } from './owner-activation.service';
+import { ParentLinkModule } from '../parent-link/parent-link.module';
 import { RoleService } from './role.service';
 import { PermissionService } from './permission.service';
 import { EmployeeService } from './employee.service';
@@ -41,6 +44,8 @@ if (!process.env.JWT_SECRET && process.env.APP_ENV === 'production') {
     ConfigModule,
     SessionAuthModule,
     PlatformModule,
+    // ParentLinkClient, for verifying owner invites at Centralni admin.
+    ParentLinkModule,
     // NOTE: JWT_SECRET is required in any real deployment. The fallback below is
     // acceptable for local dev/test/staging only (production is refused above),
     // matching this codebase's existing env-var-with-dev-fallback convention
@@ -83,8 +88,15 @@ if (!process.env.JWT_SECRET && process.env.APP_ENV === 'production') {
     // Stateless Ed25519 wrapper (also provided by SubscriptionModule); signs gateway assertions.
     Ed25519Service,
     EmployeeAssertionService,
+    OwnerActivationService,
   ],
-  controllers: [AuthController, LoginDiscoveryController, RoleController, EmployeeController],
+  controllers: [
+    AuthController,
+    OwnerActivationController,
+    LoginDiscoveryController,
+    RoleController,
+    EmployeeController,
+  ],
   exports: [
     RoleService,
     PermissionService,

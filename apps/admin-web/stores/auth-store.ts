@@ -42,6 +42,8 @@ interface AuthState {
   permissionsLoaded: boolean;
   permissionsError: string | null;
   login: (email: string, password: string, turnstileToken?: string) => Promise<void>;
+  /** New restaurant owner: e-mail + one-time invite code + chosen password; signs them in. */
+  activateOwner: (email: string, code: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
   bootstrap: () => Promise<void>;
   clearSession: () => void;
@@ -145,6 +147,36 @@ export const useAuthStore = create<AuthState>()((set, get) => ({
       clearSessionMemory();
       const message =
         error instanceof Error ? error.message : 'Prijava nije uspela. Pokušajte ponovo.';
+      set({ ...emptySessionState, isLoading: false, error: message, hasBootstrapped: true });
+      throw error instanceof Error ? error : new Error(message);
+    }
+  },
+
+  activateOwner: async (email: string, code: string, password: string) => {
+    set({ isLoading: true, error: null });
+    try {
+      // No tenant id on purpose: the server finds the restaurant from the invite.
+      const response = await apiClient.post<LoginResponse>('/auth/owner-activation', {
+        email,
+        code,
+        password,
+      });
+      acceptSession(response.csrfToken);
+      const session = await bootstrapSession();
+      if (!session) throw new Error('Aktivacija nije uspostavila valjanu sesiju.');
+      set({
+        user: toUser(session),
+        isAuthenticated: true,
+        isLoading: false,
+        error: null,
+        hasBootstrapped: true,
+        permissionsLoaded: true,
+        permissionsError: null,
+      });
+    } catch (error) {
+      clearSessionMemory();
+      const message =
+        error instanceof Error ? error.message : 'Aktivacija nije uspela. Pokušajte ponovo.';
       set({ ...emptySessionState, isLoading: false, error: message, hasBootstrapped: true });
       throw error instanceof Error ? error : new Error(message);
     }

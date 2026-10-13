@@ -24,6 +24,7 @@ import { EmployeeAssertionService } from './employee-assertion.service';
 import { LoginDto, RegisterDto } from './auth.dto';
 import { CsrfService, ProxyIdentityService, SessionCookieService } from '../../common/auth';
 import { TurnstileService } from '../platform/turnstile.service';
+import { issueLoginSession } from './login-session';
 import { RequirePermission } from '../../common/guards/permissions.decorator';
 
 @ApiTags('auth')
@@ -98,35 +99,17 @@ export class AuthController {
     if (!employee) {
       throw new UnauthorizedException('Invalid email or password');
     }
-    const { token, expiresIn } = this.authTokenService.issueAccessToken(
-      employee.id,
-      employee.tenantId
-    );
-    const result = {
-      accessToken: token,
-      expiresIn,
-      employee: {
-        id: employee.id,
-        firstName: employee.firstName,
-        lastName: employee.lastName,
-        email: employee.email,
+    return issueLoginSession(
+      {
+        authTokenService: this.authTokenService,
+        proxyIdentity: this.proxyIdentity,
+        sessionCookies: this.sessionCookies,
+        csrfService: this.csrfService,
       },
-    };
-    if (!request || !response || !this.proxyIdentity.isCookieCapable(request)) return result;
-
-    this.csrfService.assertTrustedOrigin(request);
-    this.sessionCookies.setTenant(request, response, token, expiresIn);
-    const sessionResult = {
-      ...result,
-      csrfToken: this.csrfService.issue(this.authTokenService.verifyAccessToken(token)!.jti),
-    };
-    if (!this.proxyIdentity.omitTokenFromLoginBodyEnabled) return sessionResult;
-
-    const { accessToken: _omitted, ...browserResult } = result;
-    return {
-      ...browserResult,
-      csrfToken: sessionResult.csrfToken,
-    };
+      employee,
+      request,
+      response
+    );
   }
 
   @Get('me')

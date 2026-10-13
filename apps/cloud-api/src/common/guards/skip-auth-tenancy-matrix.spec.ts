@@ -2,6 +2,7 @@ import { ExecutionContext } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { SessionCookieService } from '../auth';
 import { AuthTokenService } from '../../modules/auth/auth-token.service';
+import { OwnerActivationController } from '../../modules/auth/owner-activation.controller';
 import { EmployeeController } from '../../modules/auth/employee.controller';
 import { DeviceController } from '../../modules/devices/device.controller';
 import { MetricsService } from '../../modules/metrics/metrics.service';
@@ -34,6 +35,7 @@ describe('@SkipAuth without @SkipTenancy route matrix', () => {
   const tenancyGuard = new TenancyGuard(reflector);
 
   const routes = [
+    ['POST /auth/owner-activation', OwnerActivationController, 'activate'],
     ['POST /employees/verify-pin', EmployeeController, 'verifyPin'],
     ['POST /devices/pairing-codes/redeem', DeviceController, 'redeemPairingCode'],
     ['GET /devices/trust-keys', DeviceController, 'trustKeys'],
