@@ -5,6 +5,7 @@ import {
   EMPTY_MEMORY,
   type KeySet,
   type LicenseEnvelope,
+  type SignedKeySet,
   type VerifierMemory,
 } from '@platform/licensing';
 
@@ -39,6 +40,11 @@ export interface LicenceRecord {
   installationId: string | null;
   envelope: LicenseEnvelope | null;
   keySet: KeySet | null;
+  /**
+   * The stored envelope, key set or key chain is not readable JSON. Callers treat it like
+   * corrupt verifier state (locked, `verifier_state_corrupt`), never as "no licence yet".
+   */
+  corrupt: boolean;
   revokedAt: string | null;
   activationError: string | null;
   lastRefreshAt: string | null;
@@ -50,12 +56,43 @@ interface Row {
   installation_id: string | null;
   envelope: string | null;
   key_set: string | null;
+  key_chain: string | null;
   memory: string | null;
   revoked_at: string | null;
   activation_error: string | null;
   last_refresh_at: string | null;
   last_refresh_error: string | null;
   last_contact_at: string | null;
+}
+
+const CORRUPT = Symbol('corrupt');
+
+function parseJson<T>(raw: string | null): T | null | typeof CORRUPT {
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return CORRUPT;
+  }
+}
+
+function laterOf(a: string | null, b: string | null): string | null {
+  if (a === null) return b;
+  if (b === null) return a;
+  return Date.parse(b) > Date.parse(a) ? b : a;
+}
+
+/**
+ * Field-wise max of two verifier memories. Every field only ever moves forward (highest
+ * revision, latest issue time, latest server time), so whichever writer was slower can never
+ * roll the guards back by saving the memory it read before someone else advanced it.
+ */
+export function mergeMemory(a: VerifierMemory, b: VerifierMemory): VerifierMemory {
+  return {
+    highestRevision: Math.max(a.highestRevision, b.highestRevision),
+    maxIssuedAt: laterOf(a.maxIssuedAt, b.maxIssuedAt),
+    lastServerTime: laterOf(a.lastServerTime, b.lastServerTime),
+  };
 }
 
 export class LicenceStore {
@@ -83,14 +120,22 @@ export class LicenceStore {
     return this.row().installation_id;
   }
 
+  /** Null when absent or unreadable; getRecord().corrupt tells the two apart. */
   getEnvelope(): LicenseEnvelope | null {
-    const raw = this.row().envelope;
-    return raw ? (JSON.parse(raw) as LicenseEnvelope) : null;
+    const parsed = parseJson<LicenseEnvelope>(this.row().envelope);
+    return parsed === CORRUPT ? null : parsed;
   }
 
+  /** Null when absent or unreadable; getRecord().corrupt tells the two apart. */
   getKeySet(): KeySet | null {
-    const raw = this.row().key_set;
-    return raw ? (JSON.parse(raw) as KeySet) : null;
+    const parsed = parseJson<KeySet>(this.row().key_set);
+    return parsed === CORRUPT ? null : parsed;
+  }
+
+  /** The signed key sets accepted after the pinned root, oldest first (replayed at startup). */
+  getKeyChain(): SignedKeySet[] {
+    const parsed = parseJson<SignedKeySet[]>(this.row().key_chain);
+    return parsed === CORRUPT || !Array.isArray(parsed) ? [] : parsed;
   }
 
   /**
@@ -103,8 +148,11 @@ export class LicenceStore {
     return JSON.parse(raw) as VerifierMemory;
   }
 
+  /** Merges (never lowers) into the stored memory. */
   saveMemory(memory: VerifierMemory): void {
-    this.update({ memory: JSON.stringify(memory) });
+    this.db.transaction(() => {
+      this.update({ memory: JSON.stringify(mergeMemory(this.getMemory(), memory)) });
+    })();
   }
 
   /**
@@ -112,18 +160,19 @@ export class LicenceStore {
    * reads this field; writing it is the transport's job (SPEC 6, memory update).
    */
   raiseLastServerTime(serverTime: string): void {
-    const memory = this.getMemory();
-    const current = memory.lastServerTime ? Date.parse(memory.lastServerTime) : -Infinity;
-    if (!(Date.parse(serverTime) > current)) return;
-    this.saveMemory({ ...memory, lastServerTime: serverTime });
+    this.saveMemory({ ...this.getMemory(), lastServerTime: serverTime });
   }
 
   getRecord(): LicenceRecord {
     const row = this.row();
+    const envelope = parseJson<LicenseEnvelope>(row.envelope);
+    const keySet = parseJson<KeySet>(row.key_set);
+    const chain = parseJson<SignedKeySet[]>(row.key_chain);
     return {
       installationId: row.installation_id,
-      envelope: row.envelope ? (JSON.parse(row.envelope) as LicenseEnvelope) : null,
-      keySet: row.key_set ? (JSON.parse(row.key_set) as KeySet) : null,
+      envelope: envelope === CORRUPT ? null : envelope,
+      keySet: keySet === CORRUPT ? null : keySet,
+      corrupt: envelope === CORRUPT || keySet === CORRUPT || chain === CORRUPT,
       revokedAt: row.revoked_at,
       activationError: row.activation_error,
       lastRefreshAt: row.last_refresh_at,
@@ -135,13 +184,14 @@ export class LicenceStore {
   /**
    * Everything an activation produced, in one transaction: a crash halfway must not leave an
    * installation id without its licence or the other way round. A new activation also clears a
-   * revocation -- it is a different installation.
+   * revocation -- it is a different installation -- and starts a fresh memory and key chain.
    */
   saveActivation(input: {
     installationId: string;
     /** Null when the licence from activation failed verification (the id must still be kept). */
     envelope: LicenseEnvelope | null;
     keySet: KeySet;
+    keyChain: SignedKeySet[];
     memory: VerifierMemory;
     at: string;
   }): void {
@@ -150,6 +200,7 @@ export class LicenceStore {
         installation_id: input.installationId,
         envelope: input.envelope ? JSON.stringify(input.envelope) : null,
         key_set: JSON.stringify(input.keySet),
+        key_chain: JSON.stringify(input.keyChain),
         memory: JSON.stringify(input.memory),
         revoked_at: null,
         activation_error: null,
@@ -160,12 +211,42 @@ export class LicenceStore {
     })();
   }
 
-  saveLicence(envelope: LicenseEnvelope, memory: VerifierMemory): void {
-    this.update({ envelope: JSON.stringify(envelope), memory: JSON.stringify(memory) });
+  /**
+   * Stores a verified licence unless a newer one is already stored, and merges its memory.
+   * Defensive on purpose: the caller verified against the memory it read, and another apply may
+   * have committed a higher revision since. Returns false when the envelope was not stored.
+   */
+  saveLicence(envelope: LicenseEnvelope, memory: VerifierMemory): boolean {
+    return this.db.transaction(() => {
+      const current = this.getEnvelope();
+      const merged = mergeMemory(this.getMemory(), memory);
+      if (current && current.payload.revision > envelope.payload.revision) {
+        this.update({ memory: JSON.stringify(merged) });
+        return false;
+      }
+      this.update({ envelope: JSON.stringify(envelope), memory: JSON.stringify(merged) });
+      return true;
+    })();
   }
 
-  saveKeySet(keySet: KeySet): void {
-    this.update({ key_set: JSON.stringify(keySet) });
+  /**
+   * Stores a key set reached by accepting `accepted` (appended to the chain), unless the stored
+   * one is already as new: two walks racing must not leave the older result.
+   */
+  saveKeySet(keySet: KeySet, accepted: SignedKeySet[]): void {
+    this.db.transaction(() => {
+      const current = this.getKeySet();
+      if (current && !(Date.parse(keySet.issued_at) > Date.parse(current.issued_at))) return;
+      this.update({
+        key_set: JSON.stringify(keySet),
+        key_chain: JSON.stringify([...this.getKeyChain(), ...accepted]),
+      });
+    })();
+  }
+
+  /** Startup re-validation result: the key set and chain that actually chain from the root. */
+  replaceKeySet(keySet: KeySet, chain: SignedKeySet[]): void {
+    this.update({ key_set: JSON.stringify(keySet), key_chain: JSON.stringify(chain) });
   }
 
   markRevoked(at: string): void {
@@ -204,8 +285,15 @@ export class LicenceStore {
       if (err?.code === 'ENOENT') return null;
       throw err;
     }
-    const parsed = JSON.parse(raw) as Partial<InstallationSecret>;
-    if (typeof parsed.privateKey !== 'string' || typeof parsed.publicKey !== 'string') {
+    let parsed: Partial<InstallationSecret>;
+    try {
+      parsed = JSON.parse(raw) as Partial<InstallationSecret>;
+    } catch {
+      // No cause and no parser message: a JSON error can quote the text around the fault, and
+      // that text is the private key. This error ends up in logs.
+      throw new Error(`${INSTALLATION_KEY_FILENAME} is unreadable (not valid JSON)`);
+    }
+    if (typeof parsed?.privateKey !== 'string' || typeof parsed?.publicKey !== 'string') {
       throw new Error(`${INSTALLATION_KEY_FILENAME} is missing the installation key`);
     }
     return {

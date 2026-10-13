@@ -61,6 +61,12 @@ export class CentralAdminDouble {
   now: () => Date = () => new Date();
   /** When true, every request fails as a network error, like an unplugged WAN. */
   offline = false;
+  /** Heartbeat answers with this serverTime instead of the double's clock (a glitch or MITM). */
+  serverTimeOverride: string | null = null;
+  /** Awaited before answering the n-th GET /v1/keys (0-based). */
+  keysHook: ((n: number) => Promise<void>) | null = null;
+  private keysCalls = 0;
+  private forgedActivation: SigningKey | null = null;
 
   readonly activationCodes = new Map<string, { used: boolean; subscriptionLive: boolean }>();
   readonly installations = new Map<string, DoubleInstallation>();
@@ -156,6 +162,8 @@ export class CentralAdminDouble {
     const path = url.pathname;
     if (method === 'POST' && path === '/v1/installations/activate') return this.activate(body);
     if (method === 'GET' && path === '/v1/keys') {
+      // Lets a test hold one particular key request open (concurrency scenarios).
+      if (this.keysHook) await this.keysHook(this.keysCalls++);
       const since = url.searchParams.get('since');
       if (since === null) return json(200, this.keySets[this.keySets.length - 1]);
       const t = Date.parse(since);
@@ -181,7 +189,7 @@ export class CentralAdminDouble {
           return json(422, { code: 'validation_failed', message: 'Neispravno telo.' });
         }
         return json(200, {
-          serverTime: iso(this.now()),
+          serverTime: this.serverTimeOverride ?? iso(this.now()),
           latestRevision: this.licence?.payload.revision ?? null,
         });
       }
@@ -216,12 +224,39 @@ export class CentralAdminDouble {
     entry.used = true;
     const id = randomUUID();
     this.installations.set(id, { id, publicKey, status: 'active' });
+    if (this.forgedActivation) {
+      // A man in the middle: a key set signed by a key the root never vouched for, and a
+      // licence signed by that same key. Only a gateway that trusts the response as is accepts.
+      const attacker = this.forgedActivation;
+      const keySet = signKeySet(
+        {
+          type: 'keyset',
+          issued_at: iso(new Date(this.now().getTime() + DAY)),
+          keys: [
+            {
+              key_id: attacker.keyId,
+              public_key: attacker.publicKey,
+              active_from: attacker.activeFrom,
+              active_until: null,
+            },
+          ],
+        },
+        { keyId: attacker.keyId, privateKeyPem: attacker.privateKeyPem }
+      );
+      const license = this.sign(id, this.terms, undefined, attacker);
+      return json(201, { installationId: id, license, keySet });
+    }
     this.licence = this.sign(id, this.terms);
     return json(201, {
       installationId: id,
       license: this.licence,
       keySet: this.keySets[this.keySets.length - 1],
     });
+  }
+
+  /** Makes the next activation answer with a forged key set and a licence signed by it. */
+  forgeNextActivation(): void {
+    this.forgedActivation = this.newKey('attacker', new Date(this.now().getTime() - DAY));
   }
 
   private authenticate(
@@ -258,9 +293,14 @@ export class CentralAdminDouble {
     return inst;
   }
 
-  private sign(installationId: string, terms: LicenceTerms, revision?: number): LicenseEnvelope {
+  private sign(
+    installationId: string,
+    terms: LicenceTerms,
+    revision?: number,
+    signingKey?: SigningKey
+  ): LicenseEnvelope {
     const rev = revision ?? ++this.revision;
-    const key = this.keys[this.keys.length - 1];
+    const key = signingKey ?? this.keys[this.keys.length - 1];
     return signLicense(
       {
         type: 'license',

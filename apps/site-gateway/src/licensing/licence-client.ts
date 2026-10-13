@@ -52,6 +52,31 @@ export interface LicenceClientOptions {
   timeoutMs?: number;
   /** Clock for X-Timestamp; injectable for tests. */
   now?: () => Date;
+  /** CENTRAL_ADMIN_ALLOW_INSECURE=1: permit plain http to a non-local host. Staging only. */
+  allowInsecure?: boolean;
+}
+
+const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
+
+/**
+ * Activation sends the code that creates the installation, and every refresh carries what the
+ * hard lock trusts; over plain http on a restaurant network both are readable and the server's
+ * time is forgeable. So https is required, except to this machine itself, or with the explicit
+ * staging flag (the NAS staging parent is plain http on the LAN).
+ */
+export function assertSecureCentralAdminUrl(baseUrl: string, allowInsecure: boolean): void {
+  let url: URL;
+  try {
+    url = new URL(baseUrl);
+  } catch {
+    throw new Error(`CENTRAL_ADMIN_URL is not a valid URL`);
+  }
+  if (url.protocol === 'https:') return;
+  if (url.protocol === 'http:' && (LOCAL_HOSTS.has(url.hostname) || allowInsecure)) return;
+  throw new Error(
+    `CENTRAL_ADMIN_URL must use https (got ${url.protocol}//${url.host}); plain http is allowed ` +
+      'only to localhost, or with CENTRAL_ADMIN_ALLOW_INSECURE=1 (staging only)'
+  );
 }
 
 export class LicenceClient {
@@ -62,6 +87,7 @@ export class LicenceClient {
 
   constructor(options: LicenceClientOptions) {
     this.baseUrl = options.baseUrl.trim().replace(/\/+$/, '');
+    assertSecureCentralAdminUrl(this.baseUrl, options.allowInsecure === true);
     this.fetchImpl = options.fetchImpl ?? fetch;
     this.timeoutMs = options.timeoutMs ?? 15_000;
     this.now = options.now ?? (() => new Date());

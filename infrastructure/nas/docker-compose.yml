@@ -209,6 +209,8 @@ services:
       # gateway runs hard-locked, which is the honest state of an unlicensed box.
       CENTRAL_ADMIN_URL: ${CENTRAL_ADMIN_URL:-}
       CENTRAL_ADMIN_ROOT_KEYSET: ${CENTRAL_ADMIN_ROOT_KEYSET:-}
+      # Staging only: the NAS staging parent is plain http on the LAN. Never on a restaurant box.
+      CENTRAL_ADMIN_ALLOW_INSECURE: '1'
       # Fallback only; a wizard link stores the key cloud-api hands out at pairing.
       EMPLOYEE_ASSERTION_PUBLIC_KEY: ${EMPLOYEE_ASSERTION_PUBLIC_KEY:?set in staging.env}
       GATEWAY_ADMIN_TOKEN: ${SITE_GATEWAY_ADMIN_TOKEN:?set in staging.env}

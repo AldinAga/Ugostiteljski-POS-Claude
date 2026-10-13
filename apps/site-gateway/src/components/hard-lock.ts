@@ -191,7 +191,15 @@ export class HardLockManager {
         reason: `Licenca je istekla ${formatDate(licence.validUntil)}; rad je dozvoljen do ${formatDate(licence.graceUntil)}.`,
       };
     }
-    return { isLocked: false, reasonCode: 'OK', reason: 'OK' };
+    if (licence.state === 'VALID') {
+      return { isLocked: false, reasonCode: 'OK', reason: 'OK' };
+    }
+    // Unlock is an allow-list of two explicit states; a state this code does not know locks.
+    return {
+      isLocked: true,
+      reasonCode: 'ENTITLEMENT_MISSING',
+      reason: 'Stanje licence nije prepoznato; potrebna je provera sa Centralnim adminom.',
+    };
   }
 
   async getHardLockState(): Promise<HardLockState> {

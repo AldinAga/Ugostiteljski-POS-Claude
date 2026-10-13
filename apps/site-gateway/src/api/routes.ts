@@ -35,6 +35,33 @@ const KeyParams = Type.Object(
 
 export interface ApiRouteDeps {
   pairingLimiter?: PairingAttemptLimiter;
+  refreshThrottle?: RefreshThrottle;
+}
+
+/**
+ * Sliding one-minute window per caller. In memory, like PairingAttemptLimiter: the window is
+ * a minute and a restart that resets it needs host access anyway.
+ */
+export class RefreshThrottle {
+  private readonly hits = new Map<string, number[]>();
+
+  constructor(
+    private readonly limit = 6,
+    private readonly windowMs = 60_000,
+    private readonly now: () => number = () => Date.now()
+  ) {}
+
+  take(key: string): boolean {
+    const t = this.now();
+    const recent = (this.hits.get(key) ?? []).filter((h) => t - h < this.windowMs);
+    if (recent.length >= this.limit) {
+      this.hits.set(key, recent);
+      return false;
+    }
+    recent.push(t);
+    this.hits.set(key, recent);
+    return true;
+  }
 }
 
 /** The slice of LicenceManager the licence routes use. */
@@ -54,6 +81,7 @@ export function registerApiRoutes(
   deps: ApiRouteDeps = {}
 ): void {
   const pairingLimiter = deps.pairingLimiter ?? new PairingAttemptLimiter();
+  const refreshThrottle = deps.refreshThrottle ?? new RefreshThrottle();
 
   // Device identity (legacy single-row helpers)
   gateway.get('/api/device', async (_request, reply) => {
@@ -261,7 +289,18 @@ export function registerApiRoutes(
     });
   });
 
-  gateway.post('/api/entitlement/refresh', async (_request, reply) => {
+  gateway.post('/api/entitlement/refresh', async (request, reply) => {
+    // Exempt from hard lock, so always reachable by a paired till, and each call is a signed
+    // request to Centralni admin: a stuck client must not turn it into a flood.
+    const key = request.device?.id ?? request.ip;
+    if (!refreshThrottle.take(key)) {
+      return reply.status(429).send({
+        error: {
+          code: 'TOO_MANY_REFRESHES',
+          message: 'Previše zahteva za osvežavanje licence. Sačekajte minut pa pokušajte ponovo.',
+        },
+      });
+    }
     await licence.refreshLicence();
     const state = await hardLockManager.forceRefresh();
     const snapshot = licence.evaluate();

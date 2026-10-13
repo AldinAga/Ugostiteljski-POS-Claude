@@ -427,6 +427,8 @@ services:
       # aktivirana"); see apps/site-gateway/README.md "Licence".
       CENTRAL_ADMIN_URL: ${SITE_GATEWAY_CENTRAL_ADMIN_URL:-${CENTRAL_ADMIN_URL:-}}
       CENTRAL_ADMIN_ROOT_KEYSET: ${SITE_GATEWAY_CENTRAL_ADMIN_ROOT_KEYSET:-}
+      # Dev/staging only (plain http to a non-localhost parent); see the gateway README.
+      CENTRAL_ADMIN_ALLOW_INSECURE: ${SITE_GATEWAY_CENTRAL_ADMIN_ALLOW_INSECURE:-}
       # Fallback for the employee assertion public key. A gateway paired through its /admin page
       # fetches it from cloud-api (GET /devices/trust-keys) and does not need this.
       EMPLOYEE_ASSERTION_PUBLIC_KEY: ${EMPLOYEE_ASSERTION_PUBLIC_KEY:-}

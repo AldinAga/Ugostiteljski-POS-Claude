@@ -34,6 +34,9 @@ const ConfigSchema = Type.Object({
   // licence can be verified and the gateway stays hard-locked (fail closed).
   CENTRAL_ADMIN_URL: Type.Optional(Type.String()),
   CENTRAL_ADMIN_ROOT_KEYSET: Type.Optional(Type.String()),
+  // CENTRAL_ADMIN_URL must be https (or localhost). '1' permits plain http to a LAN host --
+  // STAGING ONLY (the NAS staging parent); never set it on a restaurant's gateway.
+  CENTRAL_ADMIN_ALLOW_INSECURE: Type.Optional(Type.String()),
   LICENCE_HEARTBEAT_INTERVAL_MS: Type.Optional(Type.Number({ default: 300000, minimum: 10000 })),
   ENTITLEMENT_HARD_LOCK_ACTIONS: Type.Optional(
     Type.String({

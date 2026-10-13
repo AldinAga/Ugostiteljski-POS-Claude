@@ -86,14 +86,23 @@ async function bootstrap() {
     logger.warn('CENTRAL_ADMIN_URL is not set: the licence can be neither activated nor refreshed');
   }
   const licenceStore = new LicenceStore(db, config.dataDir);
+  // An insecure CENTRAL_ADMIN_URL leaves the gateway without a parent (it runs on a stored
+  // licence or stays locked) rather than talking to it over plain http.
+  let licenceClient: LicenceClient | null = null;
+  if (config.CENTRAL_ADMIN_URL) {
+    try {
+      licenceClient = new LicenceClient({
+        baseUrl: config.CENTRAL_ADMIN_URL,
+        timeoutMs: config.SYNC_REQUEST_TIMEOUT_MS ?? 15000,
+        allowInsecure: config.CENTRAL_ADMIN_ALLOW_INSECURE === '1',
+      });
+    } catch (err) {
+      logger.error((err as Error).message);
+    }
+  }
   const licence = new LicenceManager({
     store: licenceStore,
-    client: config.CENTRAL_ADMIN_URL
-      ? new LicenceClient({
-          baseUrl: config.CENTRAL_ADMIN_URL,
-          timeoutMs: config.SYNC_REQUEST_TIMEOUT_MS ?? 15000,
-        })
-      : null,
+    client: licenceClient,
     rootKeySet,
     logger,
     version: config.UPDATE_CURRENT_VERSION ?? '0.0.0',

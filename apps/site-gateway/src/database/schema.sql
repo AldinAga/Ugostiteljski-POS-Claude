@@ -96,11 +96,14 @@ CREATE TABLE IF NOT EXISTS schema_version (
 -- @platform/licensing on every evaluation), so they are not secret; the installation's private
 -- key is NOT here but in DATA_DIR/installation-key.json (0600), which keeps it out of snapshots.
 -- memory is the SDK's VerifierMemory (highest revision, max issued_at, last server time).
+-- key_chain holds the signed key sets accepted after the pinned root; it is replayed from the
+-- root at every start, so a key_set edited in the database is not trusted as is.
 CREATE TABLE IF NOT EXISTS installation_licence (
   id INTEGER PRIMARY KEY CHECK (id = 1),
   installation_id TEXT,
   envelope TEXT,
   key_set TEXT,
+  key_chain TEXT,
   memory TEXT,
   revoked_at TEXT,
   activation_error TEXT,

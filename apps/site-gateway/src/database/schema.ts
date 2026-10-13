@@ -110,6 +110,7 @@ export const installationLicence = sqliteTable('installation_licence', {
   installationId: text('installation_id'),
   envelope: text('envelope'),
   keySet: text('key_set'),
+  keyChain: text('key_chain'),
   memory: text('memory'),
   revokedAt: text('revoked_at'),
   activationError: text('activation_error'),

@@ -97,7 +97,14 @@ revision or at least hourly. New signing keys are picked up by walking
 `GET /v1/keys?since=`. Requests are signed over the exact path the server sees:
 a reverse proxy in front of Centralni admin must not strip or add a path prefix.
 
-**Configuration.** `CENTRAL_ADMIN_URL` and `CENTRAL_ADMIN_ROOT_KEYSET`. The root
+**Configuration.** `CENTRAL_ADMIN_URL` and `CENTRAL_ADMIN_ROOT_KEYSET`.
+`CENTRAL_ADMIN_URL` must be `https://` (plain `http://` only to localhost);
+`CENTRAL_ADMIN_ALLOW_INSECURE=1` permits plain http to a LAN host and exists for
+**staging only** (the NAS staging parent, `http://192.168.1.199:4100`) — never set
+it on a restaurant's gateway. With an insecure URL and no flag the gateway logs
+an error and runs without a parent (stored licence only, or hard-locked). A
+heartbeat `serverTime` more than 24 h ahead of the local clock and the newest
+licence is ignored with a warning, so one bad value cannot lock the till. The root
 key set is pinned at install time: take the output of `curl -s {CENTRAL_ADMIN_URL}/v1/keys`
 over TLS (or from the operator's handover sheet) and put it, as JSON or base64 of
 it, in `CENTRAL_ADMIN_ROOT_KEYSET`. A signed set is checked against its own keys at

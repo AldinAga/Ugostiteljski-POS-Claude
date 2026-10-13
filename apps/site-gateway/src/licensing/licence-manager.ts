@@ -10,6 +10,7 @@ import {
   type LicenseEnvelope,
   type LicenseEvaluation,
   type LicensePayload,
+  type SignedKeySet,
   type VerifierMemory,
 } from '@platform/licensing';
 import type { Logger } from '../core/logger.js';
@@ -84,6 +85,9 @@ export interface LicenceManagerOptions {
 }
 
 const ISO_UTC = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z$/;
+
+/** See recordServerTime. */
+const MAX_SERVER_TIME_LEAD_MS = 24 * 60 * 60 * 1000;
 
 /** Activation refusals that do not burn the code: the same code can work later. */
 const RETRYABLE_ACTIVATION_CODES = new Set(['subscription_not_live', 'too_many_requests']);
@@ -189,18 +193,64 @@ export class LicenceManager {
     });
     this.heartbeatIntervalMs = options.heartbeatIntervalMs ?? 5 * 60 * 1000;
     this.licenceIntervalMs = options.licenceIntervalMs ?? 60 * 60 * 1000;
+    this.revalidateKeySet();
   }
 
   // ---- offline evaluation ---------------------------------------------------------------------
 
-  /** The key set licences are checked against: the stored one, else the pinned root. */
+  /**
+   * The key set licences are checked against: the stored one (re-validated from the root at
+   * startup), else the pinned root. With no root pinned nothing is trusted, not even a stored
+   * set: its authority came from a root this process can no longer check it against.
+   */
   private trustedKeySet(): KeySet | null {
+    if (!this.rootKeySet) return null;
     return this.store.getKeySet() ?? this.rootKeySet;
+  }
+
+  /**
+   * Replays the stored key chain from the pinned root and keeps only what actually chains. The
+   * database is not a trust anchor: a key set written into it by hand (or a different root
+   * pinned since) must not be believed as is. Whatever does not chain falls back to the root.
+   */
+  private revalidateKeySet(): void {
+    if (!this.rootKeySet || !this.store.getInstallationId()) return;
+    let trusted = this.rootKeySet;
+    const kept: SignedKeySet[] = [];
+    try {
+      for (const set of this.store.getKeyChain()) {
+        const acceptance = acceptKeySet(set, trusted);
+        if (acceptance.ok) {
+          trusted = acceptance.keySet;
+          kept.push(set);
+        } else if (acceptance.reason !== 'stale_keyset') {
+          break;
+        }
+      }
+    } catch (err) {
+      this.logger.error(
+        { err },
+        'Stored key chain could not be replayed; falling back to the root'
+      );
+      trusted = this.rootKeySet;
+      kept.length = 0;
+    }
+    const stored = this.store.getKeySet();
+    if (JSON.stringify(stored) !== JSON.stringify(trusted)) {
+      if (stored) {
+        this.logger.warn(
+          'Stored key set does not chain from the pinned root; using what does (re-validated)'
+        );
+      }
+      this.store.replaceKeySet(trusted, kept);
+    }
   }
 
   private runEvaluation(): { evaluation: LicenseEvaluation | null; reason?: string } {
     const record = this.store.getRecord();
     if (record.revokedAt) return { evaluation: null, reason: 'installation_revoked' };
+    // Unreadable stored state is corruption, never "no licence yet": the reason says so.
+    if (record.corrupt) return { evaluation: null, reason: 'verifier_state_corrupt' };
     if (!record.installationId) return { evaluation: null, reason: 'not_activated' };
     if (!record.envelope) return { evaluation: null, reason: 'no_licence' };
     const keySet = this.trustedKeySet();
@@ -338,9 +388,12 @@ export class LicenceManager {
       // The code is spent now, whatever follows: record the installation id no matter what, or
       // this gateway could never sign a request for the installation it just created.
       let trusted = this.rootKeySet;
+      const chain: SignedKeySet[] = [];
       const acceptance = acceptKeySet(response.keySet, trusted);
-      if (acceptance.ok) trusted = acceptance.keySet;
-      else if (acceptance.reason !== 'stale_keyset') {
+      if (acceptance.ok) {
+        trusted = acceptance.keySet;
+        chain.push(response.keySet);
+      } else if (acceptance.reason !== 'stale_keyset') {
         this.logger.warn(
           { reason: acceptance.reason },
           'Key set from activation is not trusted by the pinned root; keeping the root'
@@ -353,7 +406,9 @@ export class LicenceManager {
         EMPTY_MEMORY
       );
       if (evaluation.state === 'INVALID' && evaluation.reason === 'unknown_key') {
-        trusted = await this.walkKeyChain(trusted);
+        const walked = await this.walkKeyChain(trusted);
+        trusted = walked.keySet;
+        chain.push(...walked.accepted);
         evaluation = this.evaluateWith(
           response.license,
           response.installationId,
@@ -368,6 +423,7 @@ export class LicenceManager {
           installationId: response.installationId,
           envelope: null,
           keySet: trusted,
+          keyChain: chain,
           memory: { ...EMPTY_MEMORY },
           at,
         });
@@ -383,6 +439,7 @@ export class LicenceManager {
         installationId: response.installationId,
         envelope: response.license,
         keySet: trusted,
+        keyChain: chain,
         memory: evaluation.memory,
         at,
       });
@@ -437,25 +494,39 @@ export class LicenceManager {
    */
   async applyEnvelope(envelope: unknown): Promise<ApplyOutcome> {
     const installationId = this.store.getInstallationId();
-    let keySet = this.trustedKeySet();
-    if (!installationId || !keySet || this.store.getRecord().revokedAt) return 'invalid';
-    const memory = this.store.getMemory();
-    let evaluation = this.evaluateWith(envelope, installationId, keySet, memory);
-    if (evaluation.state === 'INVALID' && evaluation.reason === 'unknown_key') {
-      keySet = await this.walkKeyChain(keySet);
-      evaluation = this.evaluateWith(envelope, installationId, keySet, memory);
+    if (!installationId || !this.trustedKeySet()) return 'invalid';
+    const first = this.evaluateWith(
+      envelope,
+      installationId,
+      this.trustedKeySet()!,
+      this.store.getMemory()
+    );
+    if (first.state === 'INVALID' && first.reason === 'unknown_key') {
+      // The only await on this path. Everything another apply, heartbeat or evaluation may have
+      // stored meanwhile is re-read below, so this call cannot roll it back.
+      await this.syncKeys();
     }
+    // From here to the save there is no await: read, verify and store are one synchronous step
+    // (and saveLicence additionally refuses to replace a newer revision, merging memory by max).
+    const keySet = this.trustedKeySet();
+    if (!keySet || this.store.getRecord().revokedAt) return 'invalid';
+    const evaluation = this.evaluateWith(envelope, installationId, keySet, this.store.getMemory());
     if (evaluation.state === 'INVALID') {
       this.logger.warn({ reason: evaluation.reason }, 'Licence from Centralni admin not accepted');
       return evaluation.reason === 'stale_revision' ? 'stale' : 'invalid';
     }
-    this.store.saveLicence(envelope as LicenseEnvelope, evaluation.memory);
-    return 'applied';
+    return this.store.saveLicence(envelope as LicenseEnvelope, evaluation.memory)
+      ? 'applied'
+      : 'stale';
   }
 
-  /** Walks `GET /v1/keys?since=` one accepted set at a time (SPEC 5.1). Returns the result. */
-  private async walkKeyChain(start: KeySet): Promise<KeySet> {
-    if (!this.client) return start;
+  /**
+   * Walks `GET /v1/keys?since=` one accepted set at a time (SPEC 5.1). Pure: returns the
+   * resulting set and the signed sets accepted on the way; the caller decides what to store.
+   */
+  private async walkKeyChain(start: KeySet): Promise<{ keySet: KeySet; accepted: SignedKeySet[] }> {
+    const accepted: SignedKeySet[] = [];
+    if (!this.client) return { keySet: start, accepted };
     let trusted = start;
     try {
       for (let page = 0; page < 10; page++) {
@@ -465,6 +536,7 @@ export class LicenceManager {
           const acceptance = acceptKeySet(set, trusted);
           if (acceptance.ok) {
             trusted = acceptance.keySet;
+            accepted.push(set);
             progressed = true;
           } else if (acceptance.reason !== 'stale_keyset') {
             this.logger.warn(
@@ -479,14 +551,15 @@ export class LicenceManager {
     } catch (err) {
       this.logger.warn({ err: (err as Error).message }, 'Could not fetch newer key sets');
     }
-    // Only stored once the installation exists; during activation saveActivation stores it.
-    if (trusted !== start && this.store.getInstallationId()) this.store.saveKeySet(trusted);
-    return trusted;
+    return { keySet: trusted, accepted };
   }
 
+  /** Walks from the trusted set and stores the result (only if newer than what is stored). */
   async syncKeys(): Promise<void> {
     const trusted = this.trustedKeySet();
-    if (trusted) await this.walkKeyChain(trusted);
+    if (!trusted || !this.store.getInstallationId()) return;
+    const walked = await this.walkKeyChain(trusted);
+    if (walked.accepted.length > 0) this.store.saveKeySet(walked.keySet, walked.accepted);
   }
 
   private handleCallError(err: unknown, at: string): void {
@@ -513,6 +586,30 @@ export class LicenceManager {
     this.logger.warn(`Licence refresh failed: ${message}`);
   }
 
+  /**
+   * lastServerTime only ever rises, and anything below it reads as a clock rollback, so one bad
+   * value would lock the till until real time caught up. A serverTime more than a day ahead of
+   * every time we otherwise trust (local clock, newest licence issued_at) is a glitch or a
+   * forgery, not a clock: it is ignored, loudly.
+   */
+  private recordServerTime(serverTime: string): void {
+    let maxIssuedAt: string | null = null;
+    try {
+      maxIssuedAt = this.store.getMemory().maxIssuedAt;
+    } catch {
+      maxIssuedAt = null;
+    }
+    const reference = Math.max(this.now().getTime(), maxIssuedAt ? Date.parse(maxIssuedAt) : 0);
+    if (Date.parse(serverTime) > reference + MAX_SERVER_TIME_LEAD_MS) {
+      this.logger.warn(
+        { serverTime, reference: new Date(reference).toISOString() },
+        'Heartbeat serverTime is more than 24 h ahead; ignored'
+      );
+      return;
+    }
+    this.store.raiseLastServerTime(serverTime);
+  }
+
   /** POST /v1/heartbeat; records serverTime; pulls the licence when a newer revision exists. */
   async heartbeat(): Promise<void> {
     if (this.store.getRecord().revokedAt || !this.client) return;
@@ -527,7 +624,7 @@ export class LicenceManager {
       const answer = await this.client.heartbeat(auth, this.version);
       this.reachable = true;
       const serverTime = normalizeServerTime(answer.serverTime);
-      if (serverTime) this.store.raiseLastServerTime(serverTime);
+      if (serverTime) this.recordServerTime(serverTime);
       this.store.recordRefresh(at, null, true);
       latestRevision = answer.latestRevision;
     } catch (err) {

@@ -1322,3 +1322,42 @@ describe('v10 -> v11 migration', () => {
     db.close();
   });
 });
+
+// Task 10 review M9: the licence refresh route is exempt from hard lock (a locked gateway must be
+// able to refresh), so it is the one write a paired till can always reach. Each call is a signed
+// request to Centralni admin; a stuck client must not turn it into a request flood.
+describe('licence refresh throttle', () => {
+  let h: Harness;
+
+  beforeEach(async () => {
+    h = await buildHarness();
+  });
+
+  afterEach(async () => {
+    await h.app.close();
+    h.db.close();
+  });
+
+  it('allows 6 refreshes a minute per device, then answers 429 in Serbian', async () => {
+    const till = pairDevice(h.db, { id: 'dev-till', tenantId: TENANT_A });
+    const other = pairDevice(h.db, { id: 'dev-other', tenantId: TENANT_A });
+    const codes: number[] = [];
+    for (let i = 0; i < 7; i++) {
+      const res = await h.app.inject({
+        method: 'POST',
+        url: '/api/entitlement/refresh',
+        headers: till.headers,
+      });
+      codes.push(res.statusCode);
+      if (i === 6) expect(res.json().error.message).toMatch(/Previše/);
+    }
+    expect(codes).toEqual([200, 200, 200, 200, 200, 200, 429]);
+    // Per device: another till is not throttled by the first one.
+    const res = await h.app.inject({
+      method: 'POST',
+      url: '/api/entitlement/refresh',
+      headers: other.headers,
+    });
+    expect(res.statusCode).toBe(200);
+  });
+});
