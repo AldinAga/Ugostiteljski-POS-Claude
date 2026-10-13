@@ -34,7 +34,9 @@ export class LicenceGuard implements CanActivate {
     if (skip) return true;
 
     const request = context.switchToHttp().getRequest();
-    const tenantId = request.tenantId ?? request.headers['x-tenant-id'];
+    // Only the tenant JwtAuthGuard/TenancyGuard verified: a client-sent header must never pick
+    // whose licence applies.
+    const tenantId = request.tenantId;
     if (!tenantId) {
       throw new HttpException(
         'Tenant context required for subscription check',

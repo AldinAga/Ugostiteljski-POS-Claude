@@ -88,7 +88,6 @@ describe('LicenceGuard — hard-lock (e2e proof)', () => {
   const EMPLOYEE = 'emp-1';
 
   beforeAll(async () => {
-
     const moduleRef = await Test.createTestingModule({
       controllers: [HardLockTestController],
       providers: [

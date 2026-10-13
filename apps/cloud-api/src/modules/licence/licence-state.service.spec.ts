@@ -57,6 +57,10 @@ describe('resolveLicence', () => {
     ).toBe('EXPIRED');
   });
 
+  it('active with NULL grace_until is EXPIRED (fail closed), even inside the paid period', () => {
+    expect(resolveLicence(row({ graceUntil: null }), NOW).state).toBe('EXPIRED');
+  });
+
   it.each(['expired', 'suspended'])("status '%s' -> EXPIRED even if dates are in the future", (s) => {
     expect(resolveLicence(row({ status: s }), NOW).state).toBe('EXPIRED');
   });

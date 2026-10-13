@@ -37,12 +37,13 @@ export function resolveLicence(row: LicenceRow | undefined, now: Date): RequestL
   if (row.status !== 'active') return expired;
 
   const nowMs = now.getTime();
-  if (row.graceUntil && nowMs > row.graceUntil.getTime()) return expired;
+  // The parent always sends grace_until for an active licence; without it we cannot bound the
+  // licence in time, and an unbounded 'active' would never lock. Fail closed.
+  if (!row.graceUntil || nowMs > row.graceUntil.getTime()) return expired;
 
   let state: LicenceStateName = 'VALID';
   if (row.currentPeriodEnd && nowMs > row.currentPeriodEnd.getTime()) {
     // Past the paid period: only the parent's grace window keeps the restaurant running.
-    if (!row.graceUntil) return expired;
     state = 'GRACE';
   }
 

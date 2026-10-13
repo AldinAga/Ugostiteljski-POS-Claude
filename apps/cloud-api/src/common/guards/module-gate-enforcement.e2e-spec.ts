@@ -56,7 +56,7 @@ class FakeLicenceAttachGuard implements CanActivate {
 
   canActivate(context: ExecutionContext): boolean {
     const request = context.switchToHttp().getRequest();
-    const tenantId = request.tenantId ?? request.headers['x-tenant-id'];
+    const tenantId = request.tenantId;
     const licence = FakeLicenceAttachGuard.licencesByTenant[tenantId];
     if (licence) request.licence = licence;
     return true;
@@ -122,7 +122,7 @@ describe('Module-entitlement enforcement — ModuleGuard (e2e proof)', () => {
   let app: INestApplication;
   let authTokenService: AuthTokenService;
 
-  const NO_SNAPSHOT_TENANT = 'tenant-no-licence';
+  const NO_LICENCE_TENANT = 'tenant-no-licence';
   const CATALOG_ONLY_TENANT = 'tenant-catalog-only';
   const ORDERS_OFF_TENANT = 'tenant-orders-off';
   const FULL_CHAIN_TENANT = 'tenant-full-chain';
@@ -197,19 +197,19 @@ describe('Module-entitlement enforcement — ModuleGuard (e2e proof)', () => {
   });
 
   it('denies with 403 when the tenant has no licence on the request at all (fail closed)', async () => {
-    const { token } = authTokenService.issueAccessToken(EMPLOYEE, NO_SNAPSHOT_TENANT);
+    const { token } = authTokenService.issueAccessToken(EMPLOYEE, NO_LICENCE_TENANT);
     const res = await httpCall(app, 'GET', '/module-gate-test/catalog-only', {
       authorization: `Bearer ${token}`,
-      'x-tenant-id': NO_SNAPSHOT_TENANT,
+      'x-tenant-id': NO_LICENCE_TENANT,
     });
     expect(res.status).toBe(403);
   });
 
   it('allows a route with no @RequireModule() through without a snapshot', async () => {
-    const { token } = authTokenService.issueAccessToken(EMPLOYEE, NO_SNAPSHOT_TENANT);
+    const { token } = authTokenService.issueAccessToken(EMPLOYEE, NO_LICENCE_TENANT);
     const res = await httpCall(app, 'GET', '/module-gate-test/open', {
       authorization: `Bearer ${token}`,
-      'x-tenant-id': NO_SNAPSHOT_TENANT,
+      'x-tenant-id': NO_LICENCE_TENANT,
     });
     expect(res.status).toBe(200);
   });
