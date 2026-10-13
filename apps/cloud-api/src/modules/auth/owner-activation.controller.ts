@@ -6,6 +6,7 @@ import { IsNotEmpty, IsString, MaxLength } from 'class-validator';
 import { CsrfService, ProxyIdentityService, SessionCookieService } from '../../common/auth';
 import { SkipTenancy } from '../../common/guards';
 import { SkipAuth } from '../../common/guards/jwt-auth.decorator';
+import { RequireModule } from '../../common/guards/module.decorator';
 import { AuthTokenService } from './auth-token.service';
 import { issueLoginSession } from './login-session';
 import { OwnerActivationService } from './owner-activation.service';
@@ -31,6 +32,9 @@ export class OwnerActivationDto {
 
 @ApiTags('auth')
 @Controller('auth')
+// Same declaration as AuthController. A no-op for this route (ModuleGuard returns early for
+// @SkipAuth), kept so the two controllers on /auth cannot drift apart.
+@RequireModule('identity')
 export class OwnerActivationController {
   constructor(
     private readonly activation: OwnerActivationService,

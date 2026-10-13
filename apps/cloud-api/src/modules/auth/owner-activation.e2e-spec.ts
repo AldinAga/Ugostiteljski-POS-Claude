@@ -53,7 +53,9 @@ describe('POST /auth/owner-activation (HTTP layer)', () => {
     password: 'dovoljno-dugacka-lozinka',
   };
 
-  beforeAll(async () => {
+  // A fresh app per test: the throttler counter lives in the module, so no test depends on how
+  // many requests an earlier one made.
+  beforeEach(async () => {
     const moduleRef = await Test.createTestingModule({
       // Same global default as app.module.ts; the route's own @Throttle must override it.
       imports: [ThrottlerModule.forRoot([{ name: 'default', ttl: 60_000, limit: 100 }])],
@@ -75,7 +77,7 @@ describe('POST /auth/owner-activation (HTTP layer)', () => {
     await app.init();
     await app.listen(0);
   });
-  afterAll(async () => {
+  afterEach(async () => {
     await app.close();
   });
   beforeEach(() => {
@@ -107,10 +109,7 @@ describe('POST /auth/owner-activation (HTTP layer)', () => {
   });
 
   it('allows five attempts a minute and answers the sixth with 429', async () => {
-    // One request was already made by each test above; the counter is shared per IP, so
-    // top up to exactly five total before the sixth.
-    const made = 2; // the two requests that reached the controller or DTO in the tests above
-    for (let i = made; i < 5; i++) {
+    for (let i = 0; i < 5; i++) {
       expect((await post(app, valid)).status).toBe(200);
     }
     expect((await post(app, valid)).status).toBe(429);

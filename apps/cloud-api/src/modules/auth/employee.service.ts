@@ -1,6 +1,6 @@
 import { Injectable, Inject, NotFoundException } from '@nestjs/common';
 import * as schema from '../../database/schema';
-import { eq, and, desc } from 'drizzle-orm';
+import { eq, and, desc, sql } from 'drizzle-orm';
 import * as crypto from 'node:crypto';
 import { PasswordHasherService } from '../../common/security/password-hasher.service';
 
@@ -238,7 +238,14 @@ export class EmployeeService {
     const [employee] = await this.db
       .select()
       .from(schema.employees)
-      .where(and(eq(schema.employees.tenantId, tenantId), eq(schema.employees.email, email)))
+      .where(
+        and(
+          eq(schema.employees.tenantId, tenantId),
+          // Case-insensitive: owner activation stores the e-mail lower-cased, and people type
+          // their address with whatever casing they remember.
+          sql`lower(${schema.employees.email}) = lower(${email})`
+        )
+      )
       .limit(1);
     return employee;
   }

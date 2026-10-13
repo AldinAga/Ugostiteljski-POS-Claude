@@ -1,5 +1,5 @@
 import { Inject, Injectable, OnModuleInit } from '@nestjs/common';
-import { and, asc, eq, isNotNull } from 'drizzle-orm';
+import { and, asc, eq, isNotNull, sql } from 'drizzle-orm';
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import * as schema from '../../database/schema';
 import { DRIZZLE_DB } from '../../database/database.module';
@@ -75,7 +75,7 @@ export class LoginDiscoveryService implements OnModuleInit {
   }
 
   async discover(email: string, password: string): Promise<DiscoveredTenant[]> {
-    // Exact match after trim, same as EmployeeService.findByEmail, so a tenant
+    // Case-insensitive match after trim, same as EmployeeService.findByEmail, so a tenant
     // discovered here is one /auth/login will then accept with the same email.
     const candidates = await this.findCandidates(email.trim());
     return selectVerifiedTenants(
@@ -97,7 +97,7 @@ export class LoginDiscoveryService implements OnModuleInit {
       .innerJoin(schema.tenants, eq(schema.tenants.id, schema.employees.tenantId))
       .where(
         and(
-          eq(schema.employees.email, email),
+          sql`lower(${schema.employees.email}) = lower(${email})`,
           eq(schema.employees.isActive, true),
           isNotNull(schema.employees.passwordHash),
           eq(schema.tenants.status, 'active')
