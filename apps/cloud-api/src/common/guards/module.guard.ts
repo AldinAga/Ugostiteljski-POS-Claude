@@ -14,14 +14,14 @@ import { SKIP_AUTH_KEY } from './jwt-auth.decorator';
 import { MODULE_KEY } from './module.decorator';
 
 /**
- * Guard that asserts the tenant's active entitlement snapshot entitles the
+ * Guard that asserts the tenant's licence (request.licence, set by LicenceGuard from Centralni admin's verdict) entitles the
  * module (and every module it transitively depends on, per
  * `@pos/module-registry`'s dependency graph) required by the route's
  * `@RequireModule()` decorator, then walks the rest of Phase 1 §7's
  * precedence chain on top of that:
  *
  * ```text
- * 4. CENTRAL PLAN ENTITLEMENT   (signed snapshot + static dependency graph)
+ * 4. CENTRAL LICENCE            (request.licence.modules + static dependency graph)
  * 5. CENTRAL TENANT OVERRIDE    (tenant_module_settings, set_by_actor_type='central_admin')
  * 6. MODULE DEPENDENCIES        (folded into the chain walk below)
  * 7. LOCAL TENANT DISABLE       (tenant_module_settings, set_by_actor_type='tenant_admin')
@@ -30,7 +30,7 @@ import { MODULE_KEY } from './module.decorator';
  *
  * Tiers 1-3 (global platform block / subscription hard lock / module not
  * installed) and 9-10 (RBAC, device capability) are handled elsewhere in the
- * guard chain (SubscriptionSnapshotGuard, PermissionGuard) — see
+ * guard chain (LicenceGuard, PermissionGuard) — see
  * app.module.ts's APP_GUARD ordering.
  *
  * Precedence rule (Phase 1 §7): "a lower tier can further restrict access,
@@ -65,13 +65,13 @@ import { MODULE_KEY } from './module.decorator';
  * not a hidden failure) — wiring a real location-context guard/decorator
  * end-to-end is out of scope for this change.
  *
- * Must run after `SubscriptionSnapshotGuard` (which attaches
- * `request.entitlementSnapshot`) and `TenancyGuard` (which attaches
+ * Must run after `LicenceGuard` (which attaches
+ * `request.licence`) and `TenancyGuard` (which attaches
  * `request.tenantId`), and before `PermissionGuard` in the guard chain —
  * see app.module.ts's APP_GUARD ordering.
  *
  * Reuses `SkipAuth()`'s metadata key as its own allowlist, matching
- * `SubscriptionSnapshotGuard`'s pattern: routes that must work without a
+ * `LicenceGuard`'s pattern: routes that must work without a
  * subscription (login, health, entitlement status/webhook) must also work
  * without a module check.
  */
@@ -100,21 +100,22 @@ export class ModuleGuard implements CanActivate {
     if (skip) return true;
 
     const request = context.switchToHttp().getRequest();
-    const snapshot = request.entitlementSnapshot;
+    const licence = request.licence as
+      | { modules: ReadonlySet<string> }
+      | undefined;
 
-    if (!snapshot?.payload) {
-      // Should not happen: SubscriptionSnapshotGuard runs first and would
-      // already have thrown if there were no valid snapshot. Fail closed.
-      throw new ForbiddenException('No entitlement snapshot available for module check');
+    if (!licence) {
+      // Should not happen: LicenceGuard runs first and would already have thrown if the
+      // restaurant had no usable licence. Fail closed.
+      throw new ForbiddenException('No licence available for module check');
     }
 
-    const payload = snapshot.payload;
     const chain = this.collectDependencyChain(requiredModule);
 
-    // Tier 4: CENTRAL PLAN ENTITLEMENT (+ tier 6 MODULE DEPENDENCIES: every
-    // module in the transitive chain, including the target, must be plan-entitled).
+    // Tier 4: CENTRAL LICENCE (+ tier 6 MODULE DEPENDENCIES: every module in the transitive
+    // chain, including the target, must be on the licence Centralni admin granted).
     for (const key of chain) {
-      if (!this.isModuleEntitled(payload, key)) {
+      if (!licence.modules.has(key)) {
         throw new ForbiddenException(
           key === requiredModule
             ? `Module '${requiredModule}' is not entitled for this tenant`
@@ -226,17 +227,5 @@ export class ModuleGuard implements CanActivate {
     }
 
     return Array.from(seen);
-  }
-
-  private isModuleEntitled(
-    payload: {
-      module_entitlements?: Array<{ moduleId: string; entitled: boolean }>;
-      features?: string[];
-    },
-    key: ModuleKey
-  ): boolean {
-    const detailed = payload.module_entitlements?.find((m) => m.moduleId === key);
-    if (detailed) return detailed.entitled;
-    return payload.features?.includes(key) ?? false;
   }
 }

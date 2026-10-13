@@ -38,7 +38,8 @@ import { JwtAuthGuard } from './common/guards/jwt-auth.guard';
 import { GuestTokenGuard } from './common/guards/guest-token.guard';
 import { PermissionGuard } from './common/guards/permission.guard';
 import { ModuleGuard } from './common/guards/module.guard';
-import { SubscriptionSnapshotGuard } from './modules/subscription/subscription.guard';
+import { LicenceGuard } from './modules/licence/licence.guard';
+import { LicenceModule } from './modules/licence/licence.module';
 import { IdempotencyModule } from './common/idempotency/idempotency.module';
 import { IdempotencyInterceptor } from './common/idempotency/idempotency.interceptor';
 import { MetricsModule } from './modules/metrics/metrics.module';
@@ -82,6 +83,7 @@ import { CsrfInterceptor, ProxyIdentityGuard, SessionAuthModule } from './common
     TenantModule,
     AuditModule,
     SubscriptionModule,
+    LicenceModule,
     CatalogModule,
     OrdersModule,
     GuestModule,
@@ -150,12 +152,12 @@ import { CsrfInterceptor, ProxyIdentityGuard, SessionAuthModule } from './common
       provide: APP_GUARD,
       useClass: TenancyGuard,
     },
-    // Global subscription hard-lock guard, between JwtAuthGuard and PermissionGuard
+    // Global licence hard-lock guard (state from Centralni admin), between JwtAuthGuard and PermissionGuard
     {
       provide: APP_GUARD,
-      useClass: SubscriptionSnapshotGuard,
+      useClass: LicenceGuard,
     },
-    // Global module-entitlement guard, between SubscriptionSnapshotGuard and
+    // Global module-entitlement guard, between LicenceGuard and
     // PermissionGuard. No-op unless a route/controller has @RequireModule().
     {
       provide: APP_GUARD,

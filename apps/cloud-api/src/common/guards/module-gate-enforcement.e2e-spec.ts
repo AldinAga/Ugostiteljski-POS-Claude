@@ -1,17 +1,17 @@
 /**
  * Module-entitlement enforcement — end-to-end proof.
  *
- * Proves that JwtAuthGuard + a snapshot-attaching stub (standing in for
- * SubscriptionSnapshotGuard, which attaches `request.entitlementSnapshot`)
+ * Proves that JwtAuthGuard + a licence-attaching stub (standing in for
+ * LicenceGuard, which attaches `request.licence`)
  * + ModuleGuard, wired together the same way app.module.ts wires them
- * globally (JwtAuthGuard, then SubscriptionSnapshotGuard, then ModuleGuard,
+ * globally (JwtAuthGuard, then LicenceGuard, then ModuleGuard,
  * then PermissionGuard), actually enforce:
  *   - no token -> 401 (JwtAuthGuard), ModuleGuard never reached
- *   - authenticated, but the target module isn't in the entitlement snapshot -> 403
+ *   - authenticated, but the target module isn't in the licence -> 403
  *   - authenticated, target module entitled but a dependency isn't -> 403 naming the dependency
  *   - authenticated, target module + full dependency chain entitled -> 200
  *   - a route with no @RequireModule() is allowed through untouched
- *   - a route with @SkipAuth() bypasses the module check even with no snapshot
+ *   - a route with @SkipAuth() bypasses the module check even with no licence
  *
  * This does NOT reuse the existing per-module e2e specs, because those
  * bootstrap an isolated `Test.createTestingModule` with only
@@ -45,20 +45,20 @@ import { ConfigService } from '@nestjs/config';
 import { SessionCookieService } from '../auth/session-cookie.service';
 
 /**
- * Stand-in for SubscriptionSnapshotGuard: attaches a fixed
- * `request.entitlementSnapshot` (or none, for the "no snapshot" tenant) so
+ * Stand-in for LicenceGuard: attaches a fixed
+ * `request.licence` (or none, for the "no licence" tenant) so
  * this spec can exercise ModuleGuard in isolation without needing a real DB
- * / EntitlementService.
+ * / LicenceStateService.
  */
 @Injectable()
-class FakeSnapshotAttachGuard implements CanActivate {
-  static snapshotsByTenant: Record<string, any> = {};
+class FakeLicenceAttachGuard implements CanActivate {
+  static licencesByTenant: Record<string, any> = {};
 
   canActivate(context: ExecutionContext): boolean {
     const request = context.switchToHttp().getRequest();
     const tenantId = request.tenantId ?? request.headers['x-tenant-id'];
-    const snapshot = FakeSnapshotAttachGuard.snapshotsByTenant[tenantId];
-    if (snapshot) request.entitlementSnapshot = snapshot;
+    const licence = FakeLicenceAttachGuard.licencesByTenant[tenantId];
+    if (licence) request.licence = licence;
     return true;
   }
 }
@@ -122,36 +122,22 @@ describe('Module-entitlement enforcement — ModuleGuard (e2e proof)', () => {
   let app: INestApplication;
   let authTokenService: AuthTokenService;
 
-  const NO_SNAPSHOT_TENANT = 'tenant-no-snapshot';
+  const NO_SNAPSHOT_TENANT = 'tenant-no-licence';
   const CATALOG_ONLY_TENANT = 'tenant-catalog-only';
+  const ORDERS_OFF_TENANT = 'tenant-orders-off';
   const FULL_CHAIN_TENANT = 'tenant-full-chain';
   const EMPLOYEE = 'emp-1';
 
   beforeAll(async () => {
-    FakeSnapshotAttachGuard.snapshotsByTenant = {
-      [CATALOG_ONLY_TENANT]: {
-        payload: {
-          // 'orders' itself and 'catalog' are entitled, but 'identity'
-          // (and its own dependency 'tenancy') are not — exercises the
-          // "target entitled, dependency missing" branch.
-          module_entitlements: [
-            { moduleId: 'orders', entitled: true },
-            { moduleId: 'catalog', entitled: true },
-          ],
-          features: [],
-        },
+    FakeLicenceAttachGuard.licencesByTenant = {
+      [CATALOG_ONLY_TENANT]: { state: 'VALID', modules: new Set(['orders','catalog']), limits: {} },
+      // Centralni admin switched orders off; everything else stays on.
+      [ORDERS_OFF_TENANT]: {
+        state: 'VALID',
+        modules: new Set(['catalog', 'identity', 'tenancy']),
+        limits: {},
       },
-      [FULL_CHAIN_TENANT]: {
-        payload: {
-          module_entitlements: [
-            { moduleId: 'orders', entitled: true },
-            { moduleId: 'catalog', entitled: true },
-            { moduleId: 'identity', entitled: true },
-            { moduleId: 'tenancy', entitled: true },
-          ],
-          features: [],
-        },
-      },
+      [FULL_CHAIN_TENANT]: { state: 'VALID', modules: new Set(['orders','catalog','identity','tenancy']), limits: {} },
     };
 
     const moduleRef = await Test.createTestingModule({
@@ -180,7 +166,7 @@ describe('Module-entitlement enforcement — ModuleGuard (e2e proof)', () => {
         // the one test that gets far enough to reach them.
         //
         // It returns no rows, which is the state this spec wants: no override
-        // and no disable anywhere, so entitlement is decided by the snapshot
+        // and no disable anywhere, so entitlement is decided by the licence
         // alone, exactly as the assertions below assume.
         {
           provide: 'DRIZZLE_DB',
@@ -189,7 +175,7 @@ describe('Module-entitlement enforcement — ModuleGuard (e2e proof)', () => {
           },
         },
         { provide: APP_GUARD, useClass: JwtAuthGuard },
-        { provide: APP_GUARD, useClass: FakeSnapshotAttachGuard },
+        { provide: APP_GUARD, useClass: FakeLicenceAttachGuard },
         { provide: APP_GUARD, useClass: ModuleGuard },
       ],
     }).compile();
@@ -210,7 +196,7 @@ describe('Module-entitlement enforcement — ModuleGuard (e2e proof)', () => {
     expect(res.status).toBe(401);
   });
 
-  it('denies with 403 when the tenant has no entitlement snapshot at all (fail closed)', async () => {
+  it('denies with 403 when the tenant has no licence on the request at all (fail closed)', async () => {
     const { token } = authTokenService.issueAccessToken(EMPLOYEE, NO_SNAPSHOT_TENANT);
     const res = await httpCall(app, 'GET', '/module-gate-test/catalog-only', {
       authorization: `Bearer ${token}`,
@@ -228,7 +214,7 @@ describe('Module-entitlement enforcement — ModuleGuard (e2e proof)', () => {
     expect(res.status).toBe(200);
   });
 
-  it('allows a @SkipAuth() + @RequireModule() route through even with no snapshot', async () => {
+  it('allows a @SkipAuth() + @RequireModule() route through even with no licence', async () => {
     const res = await httpCall(app, 'GET', '/module-gate-test/skip-auth');
     expect(res.status).toBe(200);
   });
@@ -243,6 +229,17 @@ describe('Module-entitlement enforcement — ModuleGuard (e2e proof)', () => {
     });
     expect(res.status).toBe(403);
     expect(res.body.message).toMatch(/dependency/);
+  });
+
+it('names the switched-off module in the 403, while the tenant keeps reading through another module', async () => {
+    const { token } = authTokenService.issueAccessToken(EMPLOYEE, ORDERS_OFF_TENANT);
+    const headers = { authorization: `Bearer ${token}`, 'x-tenant-id': ORDERS_OFF_TENANT };
+    const off = await httpCall(app, 'GET', '/module-gate-test/orders-chain', headers);
+    expect(off.status).toBe(403);
+    expect(off.body.message).toMatch(/'orders'/);
+    // Switching a module off must never lock the rest of the restaurant out of its own data.
+    const other = await httpCall(app, 'GET', '/module-gate-test/catalog-only', headers);
+    expect(other.status).toBe(200);
   });
 
   it('allows through when the module and its full dependency chain are entitled', async () => {

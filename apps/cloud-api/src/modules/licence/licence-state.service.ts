@@ -1,0 +1,76 @@
+import { Inject, Injectable } from '@nestjs/common';
+import { eq } from 'drizzle-orm';
+import * as schema from '../../database/schema';
+
+export type LicenceStateName = 'VALID' | 'GRACE' | 'EXPIRED' | 'NONE';
+
+/** What guards downstream of LicenceGuard read from `request.licence`. */
+export interface RequestLicence {
+  state: LicenceStateName;
+  modules: ReadonlySet<string>;
+  limits: Record<string, number | null>;
+}
+
+const EMPTY: RequestLicence = { state: 'NONE', modules: new Set(), limits: {} };
+
+interface LicenceRow {
+  status: string | null;
+  modules: unknown;
+  limits: unknown;
+  currentPeriodEnd: Date | null;
+  graceUntil: Date | null;
+}
+
+/**
+ * Turns the stored copy of the parent's verdict into a request licence.
+ *
+ * Time is part of the decision on purpose: the parent may be unreachable for days, and a stored
+ * 'active' must not outlive its own grace window. "Don't know" is never "unlocked" - a row
+ * whose grace_until has passed is EXPIRED even though nobody told us so.
+ */
+export function resolveLicence(row: LicenceRow | undefined, now: Date): RequestLicence {
+  // No row, never checked (status NULL) and the parent's own 'none' all mean "not licensed".
+  if (!row || !row.status || row.status === 'none') return EMPTY;
+
+  // The lapsed states keep their name but carry no modules, so nothing can be entitled by accident.
+  const expired: RequestLicence = { state: 'EXPIRED', modules: new Set(), limits: {} };
+  if (row.status !== 'active') return expired;
+
+  const nowMs = now.getTime();
+  if (row.graceUntil && nowMs > row.graceUntil.getTime()) return expired;
+
+  let state: LicenceStateName = 'VALID';
+  if (row.currentPeriodEnd && nowMs > row.currentPeriodEnd.getTime()) {
+    // Past the paid period: only the parent's grace window keeps the restaurant running.
+    if (!row.graceUntil) return expired;
+    state = 'GRACE';
+  }
+
+  const modules = new Set<string>(
+    Array.isArray(row.modules)
+      ? row.modules.filter((m): m is string => typeof m === 'string')
+      : []
+  );
+  const limits: Record<string, number | null> = {};
+  if (row.limits && typeof row.limits === 'object') {
+    for (const [k, v] of Object.entries(row.limits as Record<string, unknown>)) {
+      if (v === null || typeof v === 'number') limits[k] = v;
+    }
+  }
+  return { state, modules, limits };
+}
+
+@Injectable()
+export class LicenceStateService {
+  constructor(@Inject('DRIZZLE_DB') private readonly db: any) {}
+
+  /** One primary-key lookup per request; the row is refreshed out of band by ParentSyncService. */
+  async getForTenant(tenantId: string, now: Date = new Date()): Promise<RequestLicence> {
+    const [row] = await this.db
+      .select()
+      .from(schema.tenantLicenceState)
+      .where(eq(schema.tenantLicenceState.tenantId, tenantId))
+      .limit(1);
+    return resolveLicence(row, now);
+  }
+}

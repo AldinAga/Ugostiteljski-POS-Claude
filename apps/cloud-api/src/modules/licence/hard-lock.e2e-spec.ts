@@ -1,10 +1,10 @@
 /**
- * SubscriptionSnapshotGuard — hard-lock e2e proof.
+ * LicenceGuard — hard-lock e2e proof.
  *
- * Proves that once SubscriptionSnapshotGuard is wired in front of a route
+ * Proves that once LicenceGuard is wired in front of a route
  * (same guard order as app.module.ts: JwtAuthGuard, then
- * SubscriptionSnapshotGuard), an authenticated request for a tenant whose
- * entitlement snapshot is expired/invalid is hard-locked with 402
+ * LicenceGuard), an authenticated request for a tenant whose
+ * licence state (tenant_licence_state, mirrored from Centralni admin) is expired is hard-locked with 402
  * `code: 'subscription_expired'`, while @SkipAuth() routes (health,
  * entitlement status, login, PIN-verify) keep working for that same tenant.
  *
@@ -21,8 +21,8 @@ import * as http from 'http';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { SkipAuth } from '../../common/guards/jwt-auth.decorator';
 import { AuthTokenService } from '../auth/auth-token.service';
-import { SubscriptionSnapshotGuard } from './subscription.guard';
-import { EntitlementService } from './entitlement.service';
+import { LicenceGuard } from './licence.guard';
+import { LicenceStateService } from './licence-state.service';
 import { MetricsService } from '../metrics/metrics.service';
 // JwtAuthGuard/CentralAuthGuard gained this dependency in the httpOnly-cookie
 // auth migration; this module builds its provider list by hand.
@@ -77,18 +77,17 @@ function httpCall(
   });
 }
 
-describe('SubscriptionSnapshotGuard — hard-lock (e2e proof)', () => {
+describe('LicenceGuard — hard-lock (e2e proof)', () => {
   let app: INestApplication;
   let authTokenService: AuthTokenService;
-  let getActiveSnapshotMock: jest.Mock;
-  let verifySnapshotMock: jest.Mock;
+  // The real LicenceStateService over a one-row fake table, so the state the guard acts on is
+  // computed by the production resolver (dates included), not stubbed.
+  let storedRow: Record<string, unknown> | undefined;
 
   const EXPIRED_TENANT = 'tenant-expired';
   const EMPLOYEE = 'emp-1';
 
   beforeAll(async () => {
-    getActiveSnapshotMock = jest.fn();
-    verifySnapshotMock = jest.fn();
 
     const moduleRef = await Test.createTestingModule({
       controllers: [HardLockTestController],
@@ -105,14 +104,16 @@ describe('SubscriptionSnapshotGuard — hard-lock (e2e proof)', () => {
         AuthTokenService,
         MetricsService,
         {
-          provide: EntitlementService,
+          provide: 'DRIZZLE_DB',
           useValue: {
-            getActiveSnapshotForTenant: getActiveSnapshotMock,
-            verifySnapshot: verifySnapshotMock,
+            select: () => ({
+              from: () => ({ where: () => ({ limit: async () => (storedRow ? [storedRow] : []) }) }),
+            }),
           },
         },
+        LicenceStateService,
         { provide: APP_GUARD, useClass: JwtAuthGuard },
-        { provide: APP_GUARD, useClass: SubscriptionSnapshotGuard },
+        { provide: APP_GUARD, useClass: LicenceGuard },
       ],
     }).compile();
 
@@ -127,18 +128,71 @@ describe('SubscriptionSnapshotGuard — hard-lock (e2e proof)', () => {
     await app.close();
   });
 
-  it('hard-locks a non-skip route with 402 subscription_expired for an expired tenant', async () => {
-    getActiveSnapshotMock.mockResolvedValueOnce({ payload: {}, signature: 'sig' });
-    verifySnapshotMock.mockResolvedValueOnce({ valid: false, reason: 'expired' });
-
+  const HOUR = 3_600_000;
+  const licenceRow = (over: Record<string, unknown> = {}) => ({
+    tenantId: EXPIRED_TENANT,
+    subscriptionId: 'sub-1',
+    status: 'active',
+    subscriptionStatus: 'active',
+    modules: ['orders'],
+    limits: {},
+    currentPeriodEnd: new Date(Date.now() + HOUR),
+    graceUntil: new Date(Date.now() + 2 * HOUR),
+    checkedAt: new Date(),
+    ...over,
+  });
+  const call = async () => {
     const { token } = authTokenService.issueAccessToken(EMPLOYEE, EXPIRED_TENANT);
-    const res = await httpCall(app, 'GET', '/orders', {
+    return httpCall(app, 'GET', '/orders', {
       authorization: `Bearer ${token}`,
       'x-tenant-id': EXPIRED_TENANT,
     });
+  };
 
+  it('hard-locks a non-skip route with 402 subscription_expired for an expired tenant', async () => {
+    storedRow = licenceRow({ status: 'expired' });
+    const res = await call();
     expect(res.status).toBe(402);
     expect(res.body.code).toBe('subscription_expired');
+  });
+
+  it('hard-locks a suspended tenant the same way', async () => {
+    storedRow = licenceRow({ status: 'suspended' });
+    const res = await call();
+    expect(res.status).toBe(402);
+    expect(res.body.code).toBe('subscription_expired');
+  });
+
+  it('hard-locks when the stored state is older than grace_until and was never refreshed (Centralni admin unreachable)', async () => {
+    storedRow = licenceRow({
+      currentPeriodEnd: new Date(Date.now() - 30 * HOUR),
+      graceUntil: new Date(Date.now() - HOUR),
+      checkedAt: new Date(Date.now() - 31 * HOUR),
+    });
+    const res = await call();
+    expect(res.status).toBe(402);
+    expect(res.body.code).toBe('subscription_expired');
+  });
+
+  it('answers 402 no_entitlement when there is no licence row at all', async () => {
+    storedRow = undefined;
+    const res = await call();
+    expect(res.status).toBe(402);
+    expect(res.body.code).toBe('no_entitlement');
+  });
+
+  it('answers 402 no_entitlement for a restaurant whose licence was never checked (status NULL)', async () => {
+    storedRow = licenceRow({ status: null });
+    const res = await call();
+    expect(res.status).toBe(402);
+    expect(res.body.code).toBe('no_entitlement');
+  });
+
+  it('lets a valid licence through, and keeps serving inside the grace window', async () => {
+    storedRow = licenceRow();
+    expect((await call()).status).toBe(200);
+    storedRow = licenceRow({ currentPeriodEnd: new Date(Date.now() - HOUR) });
+    expect((await call()).status).toBe(200);
   });
 
   it('still allows GET /health/live for the same expired tenant', async () => {
