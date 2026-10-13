@@ -10,7 +10,7 @@ import {
 } from '../queue/index.js';
 import { OutboxPublisherWorker } from './OutboxPublisherWorker.js';
 import { SyncWorker } from './SyncWorker.js';
-import { EntitlementRefreshWorker } from './EntitlementRefreshWorker.js';
+import { ParentFeedWorker, type ParentFeedPayload } from './ParentFeedWorker.js';
 import { NotificationWorker } from './NotificationWorker.js';
 import { NotificationReceiptWorker } from './NotificationReceiptWorker.js';
 import { AnalyticsWorker } from './AnalyticsWorker.js';
@@ -21,7 +21,7 @@ import type { JobData } from '../types/jobs.js';
 
 export * from './OutboxPublisherWorker.js';
 export * from './SyncWorker.js';
-export * from './EntitlementRefreshWorker.js';
+export * from './ParentFeedWorker.js';
 export * from './NotificationWorker.js';
 export * from './NotificationReceiptWorker.js';
 export * from './AnalyticsWorker.js';
@@ -53,7 +53,7 @@ export async function buildWorkerRegistry(): Promise<WorkerRegistry> {
   // Consumed queues
   const outboxQueue = createQueue(QUEUE_NAMES.OUTBOX_PUBLISHER);
   const syncQueue = createQueue(QUEUE_NAMES.SYNC);
-  const entitlementQueue = createQueue(QUEUE_NAMES.ENTITLEMENT_REFRESH);
+  const parentFeedQueue = createQueue<JobData<ParentFeedPayload>>(QUEUE_NAMES.PARENT_FEED);
   const notificationQueue = createQueue(QUEUE_NAMES.NOTIFICATION);
   // Delayed push-receipt polls. Its own queue because createWorker binds one
   // processor per queue; see QUEUE_NAMES.NOTIFICATION_RECEIPTS.
@@ -69,7 +69,7 @@ export async function buildWorkerRegistry(): Promise<WorkerRegistry> {
   const queues = [
     outboxQueue,
     syncQueue,
-    entitlementQueue,
+    parentFeedQueue,
     notificationQueue,
     notificationReceiptsQueue,
     analyticsQueue,
@@ -79,7 +79,7 @@ export async function buildWorkerRegistry(): Promise<WorkerRegistry> {
   const byName: Record<string, Queue> = {
     [QUEUE_NAMES.OUTBOX_PUBLISHER]: outboxQueue,
     [QUEUE_NAMES.SYNC]: syncQueue,
-    [QUEUE_NAMES.ENTITLEMENT_REFRESH]: entitlementQueue,
+    [QUEUE_NAMES.PARENT_FEED]: parentFeedQueue,
     [QUEUE_NAMES.NOTIFICATION]: notificationQueue,
     [QUEUE_NAMES.NOTIFICATION_RECEIPTS]: notificationReceiptsQueue,
     [QUEUE_NAMES.ANALYTICS]: analyticsQueue,
@@ -90,10 +90,7 @@ export async function buildWorkerRegistry(): Promise<WorkerRegistry> {
   // Processors + workers
   const outboxWorker = createWorker(QUEUE_NAMES.OUTBOX_PUBLISHER, new OutboxPublisherWorker());
   const syncWorker = createWorker(QUEUE_NAMES.SYNC, new SyncWorker());
-  const entitlementWorker = createWorker(
-    QUEUE_NAMES.ENTITLEMENT_REFRESH,
-    new EntitlementRefreshWorker()
-  );
+  const parentFeedWorker = createWorker(QUEUE_NAMES.PARENT_FEED, new ParentFeedWorker());
   // The scheduler is what makes notification_deliveries.status='delivered'
   // reachable: a successful send enqueues a DELAYED job on this queue, and the
   // receipts worker re-enqueues another one while receipts are still pending.
@@ -116,7 +113,7 @@ export async function buildWorkerRegistry(): Promise<WorkerRegistry> {
   const workers = [
     outboxWorker,
     syncWorker,
-    entitlementWorker,
+    parentFeedWorker,
     notificationWorker,
     notificationReceiptWorker,
     analyticsWorker,
@@ -140,7 +137,7 @@ export async function buildWorkerRegistry(): Promise<WorkerRegistry> {
   // `redisConfig` comment) and namespaces purely via BullMQ's own `prefix`
   // option (queueConfig.prefix). No new Redis connection, no new keyPrefix,
   // and no change to how queues/workers are constructed was introduced for
-  // this job — it follows the exact registration shape EntitlementRefreshWorker
+  // this job — it follows the exact registration shape ParentFeedWorker
   // and AnalyticsWorker already use.
   //
   // AWAITED, not fire-and-forget: this schedule is the ONLY bound on
@@ -183,6 +180,26 @@ export async function buildWorkerRegistry(): Promise<WorkerRegistry> {
   } catch (error) {
     logger.error({ error }, 'Failed to register the owner daily-summary schedule');
     throw error;
+  }
+
+  // Parent link: poll the change feed every minute and sweep every licence hourly (the sweep
+  // is what notices a licence that lapsed by date, which writes no feed row). Awaited like the
+  // schedules above: a failed registration must crash-loop, not silently stop the link.
+  const parentLinkJobs: Array<[string, string, ParentFeedPayload, string]> = [
+    [JOB_TYPES.PARENT_FEED_POLL, 'parent-feed-poll', { task: 'feed' }, '* * * * *'],
+    [JOB_TYPES.PARENT_LICENCE_SWEEP, 'parent-licence-sweep', { task: 'sweep' }, '0 * * * *'],
+  ];
+  for (const [type, jobId, payload, pattern] of parentLinkJobs) {
+    try {
+      await parentFeedQueue.add(
+        type,
+        { type, payload, metadata: createJobMetadata() } as JobData<ParentFeedPayload>,
+        { repeat: { pattern }, jobId, removeOnComplete: true, removeOnFail: 100 }
+      );
+    } catch (error) {
+      logger.error({ error }, 'Failed to register the parent link schedule: ' + jobId);
+      throw error;
+    }
   }
 
   return { queues, workers, byName, deadLetterQueue };

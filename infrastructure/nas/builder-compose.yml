@@ -33,3 +33,6 @@ services:
     volumes:
       - /volume1/ci/pos:/ci/pos
       - /volume1/ci/pnpm-store:/ci/pnpm-store
+      # Read-only registry token for @platform/* (the private Verdaccio on this
+      # NAS); never baked into an image, never in git.
+      - /volume1/ci/.npmrc:/tmp/.npmrc:ro

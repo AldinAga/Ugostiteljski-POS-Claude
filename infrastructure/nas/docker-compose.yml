@@ -127,6 +127,9 @@ services:
       BUILD_COMMIT: ${BUILD_COMMIT:-unknown}
       BUILD_TIMESTAMP: ${BUILD_TIMESTAMP:-}
       INTERNAL_JOB_TOKEN: ${INTERNAL_JOB_TOKEN:?set in staging.env}
+      # Parent link (Centralni admin); optional, empty = not configured.
+      CENTRAL_ADMIN_URL: ${CENTRAL_ADMIN_URL:-}
+      CENTRAL_ADMIN_SERVICE_TOKEN: ${CENTRAL_ADMIN_SERVICE_TOKEN:-}
     volumes:
       - api_uploads:/var/lib/pos/uploads
     healthcheck:

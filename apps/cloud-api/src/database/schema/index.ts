@@ -7,6 +7,7 @@ import {
   timestamp,
   boolean,
   integer,
+  bigint,
   numeric,
   index,
   uniqueIndex,
@@ -3320,3 +3321,28 @@ export const guestRequests = pgTable(
     ),
   })
 );
+
+// Migration 0037. How far this installation has read its parent's change feed
+// (one row per product). Advanced only after the row it points at was handled.
+export const parentFeedCursor = pgTable('parent_feed_cursor', {
+  product: text('product').primaryKey(),
+  since: bigint('since', { mode: 'number' }).notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+// Migration 0037. Last licence verdict the parent gave for a restaurant. A row
+// is written at provisioning (status NULL = never checked, which readers must
+// treat as locked) and refreshed by checks; an unreachable parent never edits it.
+export const tenantLicenceState = pgTable('tenant_licence_state', {
+  tenantId: uuid('tenant_id')
+    .primaryKey()
+    .references(() => tenants.id, { onDelete: 'cascade' }),
+  subscriptionId: uuid('subscription_id').notNull(),
+  status: text('status'),
+  subscriptionStatus: text('subscription_status'),
+  modules: jsonb('modules').notNull().default([]),
+  limits: jsonb('limits').notNull().default({}),
+  currentPeriodEnd: timestamp('current_period_end', { withTimezone: true }),
+  graceUntil: timestamp('grace_until', { withTimezone: true }),
+  checkedAt: timestamp('checked_at', { withTimezone: true }),
+});

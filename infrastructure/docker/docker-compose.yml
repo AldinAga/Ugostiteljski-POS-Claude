@@ -151,6 +151,9 @@ services:
       # Shared secret for cloud-worker -> cloud-api scheduled triggers
       # (POST /internal/jobs/*). Empty = those routes answer 503.
       INTERNAL_JOB_TOKEN: ${INTERNAL_JOB_TOKEN:-}
+      # Parent link (Centralni admin). Empty = link not configured, nothing syncs.
+      CENTRAL_ADMIN_URL: ${CENTRAL_ADMIN_URL:-}
+      CENTRAL_ADMIN_SERVICE_TOKEN: ${CENTRAL_ADMIN_SERVICE_TOKEN:-}
     # Uploaded images (local-disk storage mode) must survive a rebuild; the
     # container filesystem does not.
     volumes:

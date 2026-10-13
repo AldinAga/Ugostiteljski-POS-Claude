@@ -47,6 +47,7 @@ export const DEMO_TABLE_POLICY: Readonly<Record<string, DemoTablePolicy>> = {
   platform_login_background: global('platform branding'),
   platform_turnstile_settings: global('platform anti-bot settings'),
   crash_reports: global('anonymous client crash ingest, no tenant column'),
+  parent_feed_cursor: global('how far the parent change feed was read, not tenant data'),
 
   // --- preserve (identity; survives reset, removed only by teardown) ---
   tenants: preserve('the demo tenant itself', { via: 'self' }),
@@ -57,6 +58,7 @@ export const DEMO_TABLE_POLICY: Readonly<Record<string, DemoTablePolicy>> = {
   devices: preserve('spec §3.3: a paired gateway keeps working after reset'),
   device_pairing_codes: preserve('spec §3.3: pairing survives reset'),
   tenant_module_settings: preserve('central-admin overrides, not demo content'),
+  tenant_licence_state: preserve('licence verdict mirrored from the parent, not demo content'),
   location_module_settings: preserve('module config, not demo content'),
   delivery_platform_configs: preserve('integration config, not demo content'),
   notification_rules: preserve('alert configuration, not demo content'),
@@ -189,6 +191,7 @@ export const DEMO_TEARDOWN_DELETE_ORDER: readonly string[] = [
   'delivery_platform_configs',
   'location_module_settings',
   'tenant_module_settings',
+  'tenant_licence_state',
   'notification_rules',
   'notification_webhook_endpoints',
   'entitlement_snapshots',

@@ -184,6 +184,7 @@ export async function fillEveryTenantTable(
     codeHash: u(),
     expiresAt: now,
   });
+  await db.insert(schema.tenantLicenceState).values({ tenantId, subscriptionId: u() });
   await db.insert(schema.tenantModuleSettings).values({
     tenantId,
     moduleKey: 'kds',
