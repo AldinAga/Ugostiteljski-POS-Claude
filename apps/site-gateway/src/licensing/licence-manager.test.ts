@@ -207,6 +207,15 @@ describe('clock rollback', () => {
     const state = await rolledBack.hardLock.forceRefresh();
     expect(state).toMatchObject({ isLocked: true, reasonCode: 'CLOCK_TAMPER_SUSPECTED' });
   });
+
+  it('a rollback inside the trusted clock slack is still caught by the licence verifier', async () => {
+    await activated(); // activation heartbeats, recording serverTime
+    // 30 minutes back: beyond the SDK's 10-minute tolerance, inside the trusted clock's hour.
+    const rolledBack = gateway({ clock: () => new Date(nowMs - 30 * 60 * 1000) });
+    expect(rolledBack.clock.isRollbackSuspected()).toBe(false);
+    const state = await rolledBack.hardLock.forceRefresh();
+    expect(state).toMatchObject({ isLocked: true, reasonCode: 'CLOCK_TAMPER_SUSPECTED' });
+  });
 });
 
 describe('revoked installation (Review Focus 5)', () => {
@@ -280,6 +289,8 @@ describe('licence refresh', () => {
   it('persists the verifier memory after every evaluation', async () => {
     const g = await activated();
     const issuedAt = g.store.getEnvelope()!.payload.issued_at;
+    // Wipe what activation stored, so only evaluate() itself can bring it back.
+    g.store.saveMemory({ highestRevision: 0, maxIssuedAt: null, lastServerTime: null });
     g.licence.evaluate();
     expect(g.store.getMemory()).toMatchObject({ highestRevision: 1, maxIssuedAt: issuedAt });
 
