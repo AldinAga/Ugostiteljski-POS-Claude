@@ -59,8 +59,9 @@ describe('demo tenant schema (Postgres)', () => {
 
   it('classifies every table in the public schema (a new table without a policy fails here)', async () => {
     const tables = await publicTables();
-    // Guard against a vacuous pass on an unmigrated database.
-    expect(tables.length).toBeGreaterThanOrEqual(71);
+    // Guard against a vacuous pass on an unmigrated database. 67 since migration 0038 dropped
+    // the seven tables of POS's own central admin and licence signer.
+    expect(tables.length).toBeGreaterThanOrEqual(65);
     expect(Object.keys(DEMO_TABLE_POLICY).sort()).toEqual(tables);
   });
 

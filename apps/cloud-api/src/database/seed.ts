@@ -15,9 +15,7 @@
  */
 // Unlike the running app (whose ConfigModule loads .env via dotenv), this
 // script is a standalone ts-node entrypoint with no framework bootstrap —
-// nothing else populates process.env from apps/cloud-api/.env. Without this,
-// entitlement snapshot issuance below silently used an empty
-// ENTITLEMENT_PRIVATE_KEY. Node's built-in loader (stable since 20.12/22.6);
+// nothing else populates process.env from apps/cloud-api/.env (DATABASE_URL). Node's built-in loader (stable since 20.12/22.6);
 // wrapped because CI/shell-exported-env runs have no .env file to find.
 try {
   process.loadEnvFile();
@@ -28,17 +26,12 @@ try {
 import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { eq, and } from 'drizzle-orm';
-import * as argon2 from 'argon2';
 import { DEMO_EMPLOYEE_PASSWORD, hashPassword, hashPin } from './seed-credentials';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as schema from './schema';
 import { calculateOrderItemTotals, sumTotals } from '../modules/orders/order-pricing';
-import { Ed25519Service } from '../common/crypto/ed25519.service';
-import { EntitlementSignerService } from '../modules/subscription/entitlement-signer.service';
-import { ALL_MODULES } from '@pos/module-registry';
-import { PLAN_TIER_MODULES } from '../modules/subscription/plan-tiers';
-import { entitledModuleKeys } from '../modules/subscription/plan-features';
+import { writeDemoLicence } from '../modules/demo-tenant/demo-licence';
 import { roleSpecs as ROLE_SPECS } from './seed-role-specs';
 
 // ---------------------------------------------------------------------------
@@ -90,7 +83,7 @@ async function getOrCreate<T = any>(
 }
 
 // ---------------------------------------------------------------------------
-// Seed — plans & permissions (tenant-less)
+// Seed — permissions (tenant-less)
 // ---------------------------------------------------------------------------
 const PERMISSION_DEFAULTS: Array<{ key: string; module: string; description: string }> = [
   { key: 'pos.orders.create', module: 'pos', description: 'Create orders' },
@@ -277,30 +270,6 @@ const PERMISSION_DEFAULTS: Array<{ key: string; module: string; description: str
   { key: 'audit.view', module: 'tenancy', description: 'Read and export the audit log' },
 ];
 
-const PLANS: Array<{
-  code: string;
-  name: string;
-  priceMonthlyCents: number;
-  features: string[];
-}> = [
-  // Module lists come from PLAN_TIER_MODULES, shared with migration 0034's spec so the
-  // seeded and the migrated plans cannot drift.
-  { code: 'free', name: 'Besplatni', priceMonthlyCents: 0, features: [...PLAN_TIER_MODULES.free] },
-  {
-    code: 'starter',
-    name: 'Start',
-    priceMonthlyCents: 1990,
-    features: [...PLAN_TIER_MODULES.starter],
-  },
-  { code: 'pro', name: 'Pro', priceMonthlyCents: 4990, features: [...PLAN_TIER_MODULES.pro] },
-  {
-    code: 'enterprise',
-    name: 'Enterprise',
-    priceMonthlyCents: 12990,
-    features: [...PLAN_TIER_MODULES.enterprise],
-  },
-];
-
 // ---------------------------------------------------------------------------
 // Seed — tenant graph
 // ---------------------------------------------------------------------------
@@ -324,6 +293,9 @@ async function seedTenantGraph(tx: Tx) {
           id: uuid(),
           name: 'Demo Restoran & Bar',
           slug: 'demo',
+          // A demo: its licence is local (seeded below), and the parent sweep skips is_demo
+          // tenants -- Centralni admin has never heard of this restaurant.
+          isDemo: true,
           branding: {
             primaryColor: '#C0392B',
             secondaryColor: '#2C3E50',
@@ -337,6 +309,11 @@ async function seedTenantGraph(tx: Tx) {
         .returning()
   );
   created.tenant = true;
+  // A database seeded before demos carried a local licence has this tenant with is_demo false;
+  // flag it so the parent sweep leaves its seeded licence alone.
+  if (!tenant.isDemo) {
+    await tx.update(schema.tenants).set({ isDemo: true }).where(eq(schema.tenants.id, tenant.id));
+  }
 
   // --- Legal entity ---
   const legalEntity = await getOrCreate(
@@ -1039,9 +1016,9 @@ async function seedCatalog(tx: Tx, tenantId: string, locationId: string) {
 }
 
 // ---------------------------------------------------------------------------
-// Seed — RBAC (roles, employees) & subscription
+// Seed — RBAC (roles, employees) & licence
 // ---------------------------------------------------------------------------
-async function seedRbacAndSubscription(tx: Tx, tenantId: string, locationId: string) {
+async function seedRbacAndLicence(tx: Tx, tenantId: string, locationId: string) {
   const ts = now();
 
   // --- Payment methods ---
@@ -1189,125 +1166,11 @@ async function seedRbacAndSubscription(tx: Tx, tenantId: string, locationId: str
       .onConflictDoNothing();
   }
 
-  // --- Subscription (Pro) ---
-  const plan = await tx.select().from(schema.plans).where(eq(schema.plans.code, 'pro')).limit(1);
-  if (plan.length > 0) {
-    const existingSub = await tx
-      .select()
-      .from(schema.subscriptions)
-      .where(
-        and(
-          eq(schema.subscriptions.tenantId, tenantId),
-          eq(schema.subscriptions.planId, plan[0].id)
-        )
-      )
-      .limit(1);
-    let subscription = existingSub[0];
-    if (!subscription) {
-      const [inserted] = await tx
-        .insert(schema.subscriptions)
-        .values({
-          id: uuid(),
-          tenantId,
-          planId: plan[0].id,
-          status: 'active',
-          currentPeriodStart: ts,
-          currentPeriodEnd: new Date(ts.getTime() + 30 * 24 * 60 * 60 * 1000),
-          cancelAtPeriodEnd: false,
-          createdAt: ts,
-          updatedAt: ts,
-        })
-        .returning();
-      subscription = inserted;
-    }
-
-    // --- Entitlement snapshot ---
-    // SubscriptionSnapshotGuard (subscription.guard.ts) requires a valid,
-    // signed entitlement snapshot on every authenticated request past login
-    // -- the subscription row above is necessary but not sufficient. Without
-    // this, the seeded tenant's first real request after logging in 402s
-    // with "No active subscription. Subscription required." even though a
-    // subscription genuinely exists (this is what admin-web's "Session
-    // bootstrap failed (402)" traced back to). Mirrors
-    // CentralSubscriptionService.issueSnapshotFor's shape (entitled = the
-    // 'pro' plan's modules plus core, from PLAN_TIER_MODULES), with one
-    // deliberate simplification: no revision-conflict retry loop, since this
-    // is a single-writer seed script, not a concurrent API path.
-    const existingSnapshot = await tx
-      .select()
-      .from(schema.entitlementSnapshots)
-      .where(eq(schema.entitlementSnapshots.tenantId, tenantId))
-      .limit(1);
-    if (existingSnapshot.length === 0) {
-      const privateKey = process.env.ENTITLEMENT_PRIVATE_KEY;
-      const publicKey = process.env.ENTITLEMENT_KEY_PUBLIC;
-      const keyId = process.env.ENTITLEMENT_KEY_ID || 'default';
-      if (!privateKey || !publicKey) {
-        console.warn(
-          '[seed] ENTITLEMENT_PRIVATE_KEY/ENTITLEMENT_KEY_PUBLIC not set -- skipping ' +
-            'entitlement snapshot; every login for this tenant will 402 until one is issued.'
-        );
-      } else {
-        // EntitlementService.verifySnapshot looks up the signing key in the
-        // entitlement_public_keys TABLE (by key_id + is_active) -- it does
-        // NOT trust config's ENTITLEMENT_KEY_PUBLIC directly at verify time.
-        // That table is normally populated by CentralEntitlementKeyService's
-        // rotate() through a central-admin action; nothing registers it
-        // automatically at boot. Without this insert, a snapshot signed with
-        // the configured key still fails verification with "No active
-        // public key for key_id: <keyId>" -- the second half of the 402
-        // this seed traced through (issueSnapshot succeeding was not
-        // enough). onConflictDoNothing: a second seed run must not clobber
-        // a key an operator has since rotated by hand.
-        await tx
-          .insert(schema.entitlementPublicKeys)
-          .values({
-            id: uuid(),
-            keyId,
-            publicKey,
-            algorithm: 'Ed25519',
-            isActive: true,
-            createdAt: ts,
-          })
-          .onConflictDoNothing({ target: schema.entitlementPublicKeys.keyId });
-
-        const signer = new EntitlementSignerService(new Ed25519Service());
-        // Same derivation as CentralSubscriptionService.issueSnapshotFor: the pro plan's
-        // modules plus the always-on core set.
-        const entitled = new Set<string>(entitledModuleKeys(PLAN_TIER_MODULES.pro));
-        const moduleEntitlements = Object.keys(ALL_MODULES).map((moduleId) => ({
-          moduleId,
-          entitled: entitled.has(moduleId),
-        }));
-        const features = [...entitled];
-        const validFrom = subscription.currentPeriodStart ?? ts;
-        const validUntil =
-          subscription.currentPeriodEnd ?? new Date(ts.getTime() + 30 * 24 * 60 * 60 * 1000);
-        const signed = signer.sign(
-          tenantId,
-          subscription.id,
-          'active',
-          validFrom,
-          validUntil,
-          features,
-          moduleEntitlements,
-          { revision: 1, locationsLimit: null, usersLimit: null, privateKey, keyId }
-        );
-        await tx.insert(schema.entitlementSnapshots).values({
-          id: uuid(),
-          tenantId,
-          subscriptionId: subscription.id,
-          snapshotHash: signed.snapshotHash,
-          payload: signed.payload,
-          signature: signed.signature,
-          issuerKeyId: signed.issuerKeyId,
-          issuedAt: signed.issuedAt,
-          expiresAt: signed.expiresAt,
-          createdAt: ts,
-        });
-      }
-    }
-  }
+  // --- Licence ---
+  // LicenceGuard refuses every business route (402 no_entitlement) without an active
+  // tenant_licence_state row. Real restaurants get theirs from Centralni admin; the seeded
+  // demo gets a local one with every module (renewed on each seed run).
+  await writeDemoLicence(tx, tenantId, ts);
 
   return { payMethods, roles, employees };
 }
@@ -2189,23 +2052,7 @@ async function main() {
 
   try {
     const summary = await db.transaction(async (tx) => {
-      // 1. Plans (tenant-less)
-      for (const p of PLANS) {
-        await tx
-          .insert(schema.plans)
-          .values({
-            id: uuid(),
-            code: p.code,
-            name: p.name,
-            priceMonthlyCents: p.priceMonthlyCents,
-            features: p.features,
-            isActive: true,
-            createdAt: now(),
-            updatedAt: now(),
-          })
-          .onConflictDoNothing();
-      }
-      // 2. Permissions (tenant-less)
+      // 1. Permissions (tenant-less)
       for (const perm of PERMISSION_DEFAULTS) {
         await tx
           .insert(schema.permissions)
@@ -2218,47 +2065,6 @@ async function main() {
           })
           .onConflictDoNothing();
       }
-
-      // 2b. Central admin user (Phase 7) — dev-only default credentials, its own
-      // identity space (central_admin_users), separate from tenant employees.
-      //
-      // MFA (Phase 8) is left DISABLED for this seed account so the existing
-      // `email + password` dev login flow keeps working out of the box. To
-      // exercise the MFA flow locally against this account:
-      //   1. POST /central/auth/login with the credentials below (mfaEnabled
-      //      is false, so this returns a normal { token, expiresIn } — use it
-      //      to call the next steps).
-      //   2. POST /central/auth/mfa/setup (Bearer <token>) -> { secret, otpauthUri }.
-      //      Feed `secret` into any RFC 6238 TOTP generator (e.g. `otplib`'s
-      //      authenticator.generate(secret)` in a node REPL, or scan
-      //      `otpauthUri` as a QR code with Google Authenticator/Authy).
-      //   3. POST /central/auth/mfa/confirm (Bearer <token>) with { code:
-      //      <6-digit code from step 2> } -> flips mfa_enabled to true.
-      //   4. Subsequent POST /central/auth/login calls now return
-      //      { mfaRequired: true, pendingToken, expiresIn } instead of a
-      //      token; exchange it via POST /central/auth/mfa/verify with
-      //      { pendingToken, code } to get the real access token.
-      const centralAdminPasswordHash = await argon2.hash('CentralAdmin!1234', {
-        type: argon2.argon2id,
-        memoryCost: 19456,
-        timeCost: 2,
-        parallelism: 1,
-      });
-      await tx
-        .insert(schema.centralAdminUsers)
-        .values({
-          id: uuid(),
-          email: 'central-admin@ugostiteljski-pos.local',
-          passwordHash: centralAdminPasswordHash,
-          displayName: 'Central Admin (dev)',
-          role: 'super_admin',
-          isActive: true,
-          mfaEnabled: false,
-          mfaSecret: null,
-          createdAt: now(),
-          updatedAt: now(),
-        })
-        .onConflictDoNothing();
 
       // 3. Tenant graph
       const graph = await seedTenantGraph(tx);
@@ -2277,8 +2083,8 @@ async function main() {
         products: catalog.products,
       });
 
-      // 5. RBAC + subscription + payment methods
-      const rbac = await seedRbacAndSubscription(tx, tenant.id, location.id);
+      // 5. RBAC + licence + payment methods
+      const rbac = await seedRbacAndLicence(tx, tenant.id, location.id);
 
       // 6. POS demo data
       const pos = await seedPosDemo(tx, {
@@ -2326,7 +2132,6 @@ async function main() {
     // iz NEXT_PUBLIC_DEFAULT_TENANT_ID, koji je u .env.example prazan. Bez
     // ovog ispisa nema načina da se sazna vrednost osim upitom nad bazom.
     console.log(`admin-web NEXT_PUBLIC_DEFAULT_TENANT_ID=${graph.tenant.id}`);
-    console.log('Central admin login: central-admin@ugostiteljski-pos.local / CentralAdmin!1234');
   } finally {
     await pool.end();
   }

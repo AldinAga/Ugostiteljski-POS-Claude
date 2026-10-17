@@ -300,164 +300,9 @@ export const syncInboxEvents = pgTable(
   })
 );
 
-// ----------------------------------------------------------------------------
-// Subscription & Entitlement tables
-// ----------------------------------------------------------------------------
-
-export const planCodeEnum = pgEnum('plan_code', ['free', 'starter', 'pro', 'enterprise']);
-export const subscriptionStatusEnum = pgEnum('subscription_status', [
-  'active',
-  'past_due',
-  'canceled',
-  'suspended',
-  'trialing',
-]);
-
-export const plans = pgTable(
-  'plans',
-  {
-    id: uuid('id').primaryKey().defaultRandom(),
-    code: varchar('code', { length: 50 }).notNull().unique(),
-    name: varchar('name', { length: 100 }).notNull(),
-    priceMonthlyCents: integer('price_monthly_cents').notNull().default(0),
-    features: jsonb('features').notNull().default({}),
-    isActive: boolean('is_active').notNull().default(true),
-    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
-    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
-  },
-  (table) => ({
-    activeIdx: index('plans_active_idx').on(table.isActive),
-  })
-);
-
-export const subscriptions = pgTable(
-  'subscriptions',
-  {
-    id: uuid('id').primaryKey().defaultRandom(),
-    tenantId: uuid('tenant_id')
-      .notNull()
-      .references(() => tenants.id, { onDelete: 'cascade' }),
-    planId: uuid('plan_id')
-      .notNull()
-      .references(() => plans.id, { onDelete: 'restrict' }),
-    status: subscriptionStatusEnum('status').notNull().default('active'),
-    currentPeriodStart: timestamp('current_period_start', { withTimezone: true }),
-    currentPeriodEnd: timestamp('current_period_end', { withTimezone: true }),
-    cancelAtPeriodEnd: boolean('cancel_at_period_end').notNull().default(false),
-    trialEnd: timestamp('trial_end', { withTimezone: true }),
-    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
-    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
-  },
-  (table) => ({
-    tenantIdx: index('subscriptions_tenant_idx').on(table.tenantId),
-    statusIdx: index('subscriptions_status_idx').on(table.status),
-  })
-);
-
-export const entitlementSnapshots = pgTable(
-  'entitlement_snapshots',
-  {
-    id: uuid('id').primaryKey().defaultRandom(),
-    tenantId: uuid('tenant_id')
-      .notNull()
-      .references(() => tenants.id, { onDelete: 'cascade' }),
-    subscriptionId: uuid('subscription_id').references(() => subscriptions.id, {
-      onDelete: 'cascade',
-    }),
-    snapshotHash: varchar('snapshot_hash', { length: 64 }).notNull().unique(),
-    payload: jsonb('payload').notNull(),
-    signature: text('signature').notNull(),
-    issuerKeyId: varchar('issuer_key_id', { length: 100 }).notNull(),
-    issuedAt: timestamp('issued_at', { withTimezone: true }).notNull(),
-    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
-    revokedAt: timestamp('revoked_at', { withTimezone: true }),
-    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
-  },
-  (table) => ({
-    tenantIdx: index('entitlement_snapshots_tenant_idx').on(table.tenantId),
-    issuedIdx: index('entitlement_snapshots_issued_idx').on(table.issuedAt),
-    // Also present in the database, but NOT declarable here: the UNIQUE expression index
-    // `entitlement_snapshots_tenant_revision_idx` on (tenant_id, (payload->>'revision')::int),
-    // added by migration 0015_entitlement_snapshot_revision_unique.sql. `revision` lives inside
-    // the signed `payload` jsonb rather than in a column, and drizzle's index builder cannot
-    // express an index over a jsonb expression — so it is hand-authored in SQL only. It is what
-    // stops two concurrent subscription mutations for one tenant from issuing two distinct
-    // signed snapshots claiming the same revision (see CentralSubscriptionService.issueSnapshotFor).
-  })
-);
-
-export const entitlementPublicKeys = pgTable(
-  'entitlement_public_keys',
-  {
-    id: uuid('id').primaryKey().defaultRandom(),
-    keyId: varchar('key_id', { length: 100 }).notNull().unique(),
-    publicKey: text('public_key').notNull(),
-    algorithm: varchar('algorithm', { length: 30 }).notNull().default('Ed25519'),
-    isActive: boolean('is_active').notNull().default(true),
-    rotatedAt: timestamp('rotated_at', { withTimezone: true }),
-    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
-  },
-  (table) => ({
-    activeIdx: index('entitlement_public_keys_active_idx').on(table.isActive),
-  })
-);
-
-export const planRelations = relations(plans, ({ many }) => ({
-  subscriptions: many(subscriptions),
-}));
-
-export const subscriptionRelations = relations(subscriptions, ({ one, many }) => ({
-  tenant: one(tenants, { fields: [subscriptions.tenantId], references: [tenants.id] }),
-  plan: one(plans, { fields: [subscriptions.planId], references: [plans.id] }),
-  snapshots: many(entitlementSnapshots),
-}));
-
-export const entitlementSnapshotRelations = relations(entitlementSnapshots, ({ one }) => ({
-  tenant: one(tenants, { fields: [entitlementSnapshots.tenantId], references: [tenants.id] }),
-  subscription: one(subscriptions, {
-    fields: [entitlementSnapshots.subscriptionId],
-    references: [subscriptions.id],
-  }),
-}));
-
-// ----------------------------------------------------------------------------
-// Central Admin identity (Phase 7). Deliberately its own identity space, not a
-// row in `employees` — central admins operate across ALL tenants and are
-// authenticated by a completely separate JWT secret/scope
-// (see modules/central-auth), so a tenant employee's token can never be
-// replayed here and vice versa.
-// ----------------------------------------------------------------------------
-
-export const centralAdminRoleEnum = pgEnum('central_admin_role', ['super_admin', 'support']);
-
-export const centralAdminUsers = pgTable(
-  'central_admin_users',
-  {
-    id: uuid('id').primaryKey().defaultRandom(),
-    email: varchar('email', { length: 255 }).notNull().unique(),
-    passwordHash: varchar('password_hash', { length: 255 }).notNull(),
-    displayName: varchar('display_name', { length: 200 }),
-    role: centralAdminRoleEnum('role').notNull().default('support'),
-    isActive: boolean('is_active').notNull().default(true),
-    // --- MFA (Phase 8) --------------------------------------------------------
-    // mfaSecret holds the TOTP shared secret ENCRYPTED at rest (AES-256-GCM, see
-    // common/security/mfa-encryption.service.ts) — not hashed, because unlike a
-    // password/PIN the server must recover the original secret on every login
-    // to compute the expected 6-digit code, so a one-way hash cannot be used
-    // here. Column name deliberately avoids "plaintext"/"raw" to make clear at
-    // a glance that the stored value is ciphertext, not the usable secret.
-    // Populated (in "pending" state, mfaEnabled still false) by POST
-    // /central/auth/mfa/setup, and only takes effect for login once POST
-    // /central/auth/mfa/confirm verifies a real code against it.
-    mfaSecret: text('mfa_secret'),
-    mfaEnabled: boolean('mfa_enabled').notNull().default(false),
-    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
-    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
-  },
-  (table) => ({
-    emailIdx: uniqueIndex('central_admin_users_email_idx').on(table.email),
-  })
-);
+// Subscriptions, plans, signed entitlement snapshots and POS's own operator accounts were
+// dropped in migration 0038: restaurants and their licences now come from Centralni admin
+// (tenant_licence_state, below).
 
 // ----------------------------------------------------------------------------
 // RBAC tables (roles, permissions, employees)
@@ -596,14 +441,6 @@ export type Table = typeof tables.$inferSelect;
 export type NewTable = typeof tables.$inferInsert;
 export type AuditLog = typeof auditLogs.$inferSelect;
 export type NewAuditLog = typeof auditLogs.$inferInsert;
-export type Plan = typeof plans.$inferSelect;
-export type NewPlan = typeof plans.$inferInsert;
-export type Subscription = typeof subscriptions.$inferSelect;
-export type NewSubscription = typeof subscriptions.$inferInsert;
-export type EntitlementSnapshotRecord = typeof entitlementSnapshots.$inferSelect;
-export type NewEntitlementSnapshotRecord = typeof entitlementSnapshots.$inferInsert;
-export type EntitlementPublicKey = typeof entitlementPublicKeys.$inferSelect;
-export type NewEntitlementPublicKey = typeof entitlementPublicKeys.$inferInsert;
 export type Role = typeof roles.$inferSelect;
 export type NewRole = typeof roles.$inferInsert;
 export type Permission = typeof permissions.$inferSelect;
@@ -2380,10 +2217,10 @@ export const deviceTypeEnum = pgEnum('device_type', [
   'owner_mobile',
 ]);
 export const deviceStatusEnum = pgEnum('device_status', ['active', 'revoked']);
-// ADR-0021 §"staged rollout is a central-admin-web concern" — which release
+// ADR-0021 staged rollout — which release
 // channel this device's Gateway/POS/KDS build pulls from. Default 'stable' so
-// every existing/newly-registered device is conservative until a central
-// admin deliberately moves it into 'pilot'/'internal' for early rollout.
+// every existing/newly-registered device is conservative until an operator
+// deliberately moves it into 'pilot'/'internal' for early rollout.
 export const deviceUpdateChannelEnum = pgEnum('device_update_channel', [
   'internal',
   'pilot',
@@ -2453,7 +2290,7 @@ export const devicePairingCodes = pgTable(
 // site-gateway version for this channel". A stand-in for a real release
 // manifest feed (ADR-0021's UpdateManager fetches a per-device manifest URL
 // from object storage, not this table directly) — this is only what backs
-// GET /central/devices/:id/update-channel's `latestVersionForChannel` until
+// POST /devices/:id/update-channel's `latestVersionForChannel` until
 // that manifest feed exists. `channel` is both PK and FK-shaped (references
 // the same 3 enum values as devices.update_channel) by construction, not by
 // a DB constraint, since Postgres enums don't support cross-table FK syntax.
@@ -2488,27 +2325,16 @@ export type DevicePairingCode = typeof devicePairingCodes.$inferSelect;
 export type NewDevicePairingCode = typeof devicePairingCodes.$inferInsert;
 
 // ---------------------------------------------------------------------------
-// Module-entitlement precedence chain (Phase 1 §7): CENTRAL TENANT OVERRIDE
-// and LOCAL TENANT DISABLE / LOCATION DISABLE tiers.
+// Module-entitlement precedence chain (Phase 1 §7): LOCAL TENANT DISABLE /
+// LOCATION DISABLE tiers, below the licence from Centralni admin (see ModuleGuard).
 //
-// Phase 1 §24.3 specs a single `tenant_module_settings` table
-// (id/tenant_id/module_key/local_enabled/...) without a column distinguishing
-// "central admin forced this" from "the tenant's own admin voluntarily
-// disabled this" — but §6/§7 name these as two DIFFERENT precedence tiers
-// (E. CENTRAL TENANT OVERRIDE vs F. LOCAL TENANT SETTING) with different
-// actors and different precedence (central beats local). Since the DDL
-// doesn't prescribe how to carry that distinction, we add
-// `set_by_actor_type` ('central_admin' | 'tenant_admin') to this one table:
-// a central-admin row and a tenant-admin row for the same (tenant, module)
-// can coexist, and ModuleGuard checks the central-admin row first. This
-// also implements §7's example directly: "centralni sistem ponovo dozvoli
-// Inventory -> ako ga je lokalni admin prethodno isključio, on ostaje
-// lokalno isključen" — because the tenant-admin row is untouched by a
-// central-admin row being removed/re-enabled, and vice versa.
-export const moduleSettingActorTypeEnum = pgEnum('module_setting_actor_type', [
-  'central_admin',
-  'tenant_admin',
-]);
+// `set_by_actor_type` used to separate a central operator's override from the
+// restaurant's own switch. That operator UI is gone -- Centralni admin switches
+// modules on the licence itself -- and migration 0038 deleted the operator rows.
+// The database enum keeps the retired label (Postgres has no DROP VALUE, and
+// rewriting the column buys nothing); leaving it out here means the code can
+// never write it again. The column and the unique index stay as they are.
+export const moduleSettingActorTypeEnum = pgEnum('module_setting_actor_type', ['tenant_admin']);
 
 export const tenantModuleSettings = pgTable(
   'tenant_module_settings',
@@ -2518,15 +2344,12 @@ export const tenantModuleSettings = pgTable(
       .notNull()
       .references(() => tenants.id, { onDelete: 'cascade' }),
     moduleKey: varchar('module_key', { length: 100 }).notNull(),
-    // true = force ON (only meaningful for the tenant_admin row re-enabling a
-    // plan-entitled module it had previously disabled; a central_admin row can
-    // never grant something the plan didn't already include — see
-    // ModuleGuard's precedence comment), false = force OFF.
+    // true = re-enable a licensed module the restaurant had switched off itself
+    // (never beyond the licence — see ModuleGuard), false = switched off.
     enabled: boolean('enabled').notNull(),
     setByActorType: moduleSettingActorTypeEnum('set_by_actor_type').notNull(),
-    // Central-admin id or employee id of whoever set this row, as a string
-    // (mirrors `auditLogs.actorId`'s convention of not FK-ing across the
-    // central/tenant identity boundary).
+    // Employee id of whoever set this row, as a string (mirrors
+    // `auditLogs.actorId`'s convention of not FK-ing the actor).
     setBy: varchar('set_by', { length: 100 }).notNull(),
     setAt: timestamp('set_at', { withTimezone: true }).notNull().defaultNow(),
     reason: text('reason'),
@@ -2921,46 +2744,9 @@ export const deliveryPlatformConfigs = pgTable(
   })
 );
 
-/**
- * Singleton row (id is always the literal 'default') holding the LOGIN SCREEN background for
- * admin-web and central-admin-web -- platform-level presentation, not tenant branding (see
- * `tenants.branding` for the per-restaurant guest-web theme). Configured by a central-admin
- * operator (src/modules/platform), read publicly by both apps' (auth)/layout.tsx BEFORE any
- * login happens, so this table intentionally carries no tenantId.
- */
-export const platformLoginBackground = pgTable('platform_login_background', {
-  id: varchar('id', { length: 20 }).primaryKey().default('default'),
-  mode: varchar('mode', { length: 20 }).notNull().default('image'), // 'image' | 'slideshow' | 'youtube'
-  images: jsonb('images').notNull().default([]), // string[] of uploaded photo URLs
-  youtubeVideoId: varchar('youtube_video_id', { length: 50 }),
-  // Playback controls for the youtube mode's embed -- see modules/platform/platform.dto.ts
-  // for the accepted ranges/defaults each maps to on the embed URL.
-  youtubeStartSeconds: integer('youtube_start_seconds').notNull().default(0),
-  youtubeEndSeconds: integer('youtube_end_seconds'), // null = play to the end, then loop
-  youtubeLoop: boolean('youtube_loop').notNull().default(true),
-  youtubeControls: boolean('youtube_controls').notNull().default(false),
-  youtubeMuted: boolean('youtube_muted').notNull().default(true),
-  youtubeAutoplay: boolean('youtube_autoplay').notNull().default(true),
-  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
-});
-
-/**
- * Singleton row (id is always the literal 'default') holding Cloudflare Turnstile
- * credentials for the staff login forms (admin-web + central-admin-web) -- platform-wide,
- * central-admin-only (see modules/platform/central-platform.controller.ts): unlike
- * platform_login_background this protects the login flow itself, so it is deliberately NOT
- * tenant-writable the way the background is. `secretKeyEncrypted` follows the same
- * "*_encrypted, never the raw value" convention as delivery_platform_configs
- * (TurnstileSecretEncryptionService, its own key/domain). Turnstile is only actually active
- * when BOTH keys are set AND the file-based kill switch (see turnstile.service.ts) is absent
- * -- see that service for the "never fake success" reasoning.
- */
-export const platformTurnstileSettings = pgTable('platform_turnstile_settings', {
-  id: varchar('id', { length: 20 }).primaryKey().default('default'),
-  siteKey: varchar('site_key', { length: 200 }),
-  secretKeyEncrypted: text('secret_key_encrypted'),
-  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
-});
+// platform_login_background and platform_turnstile_settings were dropped in migration 0038:
+// the login background and Turnstile keys are environment configuration now
+// (LOGIN_BACKGROUND_URL, TURNSTILE_SITE_KEY, TURNSTILE_SECRET -- see modules/platform).
 
 export const notificationRuleRelations = relations(notificationRules, ({ one, many }) => ({
   tenant: one(tenants, { fields: [notificationRules.tenantId], references: [tenants.id] }),
@@ -3049,7 +2835,9 @@ export const crashReportAppEnum = pgEnum('crash_report_app', [
   'pos-web',
   'kds-web',
   'admin-web',
-  'central-admin-web',
+  // The database enum still has the retired central web app's label (Postgres cannot drop an
+  // enum value without rewriting crash_reports, whose rows are kept for Centralni admin's
+  // phase-3 viewer). Leaving it out here means ingest no longer accepts it.
   'owner-mobile',
 ]);
 
@@ -3119,10 +2907,6 @@ export const schema = {
   areas,
   tables,
   auditLogs,
-  plans,
-  subscriptions,
-  entitlementSnapshots,
-  entitlementPublicKeys,
   roles,
   permissions,
   employees,
@@ -3153,8 +2937,6 @@ export const schema = {
   areaTypeEnum,
   tableStatusEnum,
   actorTypeEnum,
-  planCodeEnum,
-  subscriptionStatusEnum,
   taxRateTypeEnum,
   productStatusEnum,
   priceListScopeEnum,
@@ -3166,9 +2948,6 @@ export const schema = {
   cashSessionStatusEnum,
   cashMovementTypeEnum,
   auditLogRelations,
-  planRelations,
-  subscriptionRelations,
-  entitlementSnapshotRelations,
   roleRelations,
   permissionRelations,
   employeeRelations,
