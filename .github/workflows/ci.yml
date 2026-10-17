@@ -683,7 +683,7 @@ jobs:
         run: pnpm config set store-dir ~/.pnpm-store && pnpm install --frozen-lockfile --prefer-offline
 
       # The suite runs the real Vite DEV server, so pos-web itself needs no build — but the
-      # workspace packages it imports (@pos/money, @pos/ui-web, ...) resolve to their `dist/`,
+      # workspace packages it imports (@pos/ui-web, @pos/contracts, ...) resolve to their `dist/`,
       # which does not exist in a clean checkout. `@pos/pos-web^...` selects exactly pos-web's
       # dependencies, without rebuilding pos-web itself (the `build` job already covers that).
       - name: Build workspace dependencies of pos-web

@@ -1,5 +1,12 @@
 # Production Deployment Runbook
 
+> **Superseded in part (phase 2, migration 0038).** POS no longer has its own central admin
+> (`central-admin-web`, `/central/*`), plans, subscriptions or licence signing
+> (`ENTITLEMENT_*`, `CENTRAL_JWT_*`, `SUBSCRIPTION_WEBHOOK_SECRET`). Restaurants, modules and
+> licences come from Centralni admin (`CENTRAL_ADMIN_URL`, `CENTRAL_ADMIN_SERVICE_TOKEN`;
+> `tenant_licence_state`, `LicenceGuard`); the site gateway verifies Centralni admin's licence
+> offline. Sections below that describe the removed pieces are historical.
+
 **Status:** Draft, covers the state of the system as of 2026-08-17.
 **Provider-neutral:** per `docs/architecture/deployment-topology.md` §2.1,
 this runbook targets "any container runtime + managed PostgreSQL/Redis/S3".
@@ -375,7 +382,7 @@ that connects to an internal address.
 
 ---
 
-## 3. NEXT_PUBLIC_ / VITE_ build-time URLs — production values
+## 3. NEXT*PUBLIC* / VITE\_ build-time URLs — production values
 
 Same reasoning as the local Compose stack
 (`infrastructure/docker/docker-compose.yml` comments), but pointed at the

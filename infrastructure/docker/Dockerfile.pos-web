@@ -3,8 +3,9 @@
 #
 # IMPORTANT: This is a pnpm-workspace monorepo. apps/pos-web depends on
 # workspace packages (@pos/api-client, @pos/contracts, @pos/logging,
-# @pos/money, @pos/ui-web) that only resolve via pnpm's workspace linking —
-# they do not exist on any registry. The build context therefore MUST be the
+# @pos/ui-web) that only resolve via pnpm's workspace linking —
+# they do not exist on any registry. It also needs @platform/money from the
+# private registry (.npmrc), whose token is not in the image (see Task 12). The build context therefore MUST be the
 # REPO ROOT, not apps/pos-web. Build it like this from the repo root:
 #
 #   docker build -f infrastructure/docker/Dockerfile.pos-web -t pos-pos-web .
@@ -52,7 +53,7 @@ RUN rm -rf node_modules .git \
 
 RUN pnpm install --offline --frozen-lockfile --ignore-scripts --filter "@pos/pos-web..."
 
-# Build @pos/api-client, @pos/contracts, @pos/logging, @pos/money,
+# Build @pos/api-client, @pos/contracts, @pos/logging,
 # @pos/ui-web first, then pos-web itself (topological "<pkg>..." filter).
 # apps/pos-web's build script is `tsc --noEmit && vite build`.
 ARG VITE_API_BASE_URL

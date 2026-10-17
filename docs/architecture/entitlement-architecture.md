@@ -1,5 +1,12 @@
 # Entitlement Architecture
 
+> **Superseded in part (phase 2, migration 0038).** POS no longer has its own central admin
+> (`central-admin-web`, `/central/*`), plans, subscriptions or licence signing
+> (`ENTITLEMENT_*`, `CENTRAL_JWT_*`, `SUBSCRIPTION_WEBHOOK_SECRET`). Restaurants, modules and
+> licences come from Centralni admin (`CENTRAL_ADMIN_URL`, `CENTRAL_ADMIN_SERVICE_TOKEN`;
+> `tenant_licence_state`, `LicenceGuard`); the site gateway verifies Centralni admin's licence
+> offline. Sections below that describe the removed pieces are historical.
+
 **Faza:** 0 — Technical Bootstrap & Architecture
 **Status:** Dokumentovano, baseline
 

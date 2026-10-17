@@ -12,12 +12,12 @@ Monorepo za potpuni POS (Point of Sale) sistem namenjen ugostiteljskim objektima
 ## Struktura Projekta
 
 ```
-/apps                   # Aplikacije
+/apps                   # Aplikacije (restorani i licence dolaze iz Centralnog admina)
   /cloud-api           # Backend API server
   /cloud-worker        # Background job worker
   /site-gateway        # API Gateway za lokacije
-  /admin-web           # Admin panel (web)
-  /central-admin-web   # Centralna administracija
+  /admin-web           # Upravljanje lokalom (web)
+  /guest-web           # QR meni za goste
   /pos-web             # POS terminal (web)
   /kds-web             # Kitchen Display System
   /owner-mobile        # Mobile app za vlasnike
@@ -25,11 +25,8 @@ Monorepo za potpuni POS (Point of Sale) sistem namenjen ugostiteljskim objektima
 /packages              # Deljeni paketi
   /contracts           # API contracts (types, DTOs)
   /event-contracts     # Event definitions
-  /entitlement-contracts # Licenses, subscriptions
   /module-registry     # Module discovery & loading
   /api-client          # Generated API clients
-  /money               # Currency, pricing logic
-  /time                # Date/time utilities
   /logging             # Structured logging
   /config              # Configuration management
   /testing             # Test utilities

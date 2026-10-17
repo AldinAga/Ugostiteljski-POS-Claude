@@ -2,8 +2,7 @@
 # Ugostiteljski POS - Full Local Development Stack
 #
 # Cloud-side services only, by default: postgres, redis, cloud-api,
-# cloud-worker, and the four frontend apps (admin-web, central-admin-web,
-# pos-web, kds-web). This mirrors the cloud topology in
+# cloud-worker, and the frontend apps (admin-web, pos-web, kds-web, ...). This mirrors the cloud topology in
 # docs/architecture/deployment-topology.md (Load Balancer -> Cloud API /
 # Cloud Worker -> managed Postgres / Redis / S3).
 #
@@ -121,14 +120,12 @@ services:
       # independent CSRF-secret rotation is desired.
       CSRF_SECRET: ${CSRF_SECRET:-}
       AUTH_OMIT_TOKEN_FROM_LOGIN_BODY_ENABLED: ${AUTH_OMIT_TOKEN_FROM_LOGIN_BODY_ENABLED:-false}
-      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3001,http://localhost:3002,http://localhost:8081,http://localhost:8082}
-      CENTRAL_JWT_SECRET: ${CENTRAL_JWT_SECRET:?CENTRAL_JWT_SECRET must be set in .env}
-      CENTRAL_JWT_TTL_SECONDS: ${CENTRAL_JWT_TTL_SECONDS:-3600}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3001,http://localhost:8081,http://localhost:8082}
       # A fresh Compose stack has no legacy direct browser traffic, so enforce
       # the proxy route-class boundary immediately. Override only while
       # deliberately exercising PLAN.md's phased-rollout compatibility path.
       PROXY_IDENTITY_ENFORCEMENT_ENABLED: ${PROXY_IDENTITY_ENFORCEMENT_ENABLED:-true}
-      # Provision four different values. Reusing one would let a compromised
+      # Provision three different values. Reusing one would let a compromised
       # proxy authenticate as another frontend's trust boundary.
       PROXY_IDENTITY_POS_WEB: ${PROXY_IDENTITY_POS_WEB:?PROXY_IDENTITY_POS_WEB must be set in .env}
       PROXY_IDENTITY_POS_WEB_ORIGIN: ${PROXY_IDENTITY_POS_WEB_ORIGIN:-http://localhost:8081}
@@ -136,12 +133,7 @@ services:
       PROXY_IDENTITY_KDS_WEB_ORIGIN: ${PROXY_IDENTITY_KDS_WEB_ORIGIN:-http://localhost:8082}
       PROXY_IDENTITY_ADMIN_WEB: ${PROXY_IDENTITY_ADMIN_WEB:?PROXY_IDENTITY_ADMIN_WEB must be set in .env}
       PROXY_IDENTITY_ADMIN_WEB_ORIGIN: ${PROXY_IDENTITY_ADMIN_WEB_ORIGIN:-http://localhost:3001}
-      PROXY_IDENTITY_CENTRAL_ADMIN_WEB: ${PROXY_IDENTITY_CENTRAL_ADMIN_WEB:?PROXY_IDENTITY_CENTRAL_ADMIN_WEB must be set in .env}
-      PROXY_IDENTITY_CENTRAL_ADMIN_WEB_ORIGIN: ${PROXY_IDENTITY_CENTRAL_ADMIN_WEB_ORIGIN:-http://localhost:3002}
-      ENTITLEMENT_PRIVATE_KEY: ${ENTITLEMENT_PRIVATE_KEY:?ENTITLEMENT_PRIVATE_KEY must be set in .env - see .env.example for how to generate a dev keypair}
-      ENTITLEMENT_KEY_ID: ${ENTITLEMENT_KEY_ID:-dev-key-1}
-      ENTITLEMENT_KEY_PUBLIC: ${ENTITLEMENT_KEY_PUBLIC:-}
-      # Signs employee assertions (voids). Its own key, not the entitlement key; unset means voids
+      # Signs employee assertions (voids). Unset means voids
       # answer 503 until it is set (see .env.example).
       EMPLOYEE_ASSERTION_PRIVATE_KEY: ${EMPLOYEE_ASSERTION_PRIVATE_KEY:-}
       EMPLOYEE_ASSERTION_KEY_ID: ${EMPLOYEE_ASSERTION_KEY_ID:-dev-assertion-key-1}
@@ -154,6 +146,10 @@ services:
       # Parent link (Centralni admin). Empty = link not configured, nothing syncs.
       CENTRAL_ADMIN_URL: ${CENTRAL_ADMIN_URL:-}
       CENTRAL_ADMIN_SERVICE_TOKEN: ${CENTRAL_ADMIN_SERVICE_TOKEN:-}
+      # Login screen (admin-web): Turnstile bot-check and background, both optional.
+      TURNSTILE_SITE_KEY: ${TURNSTILE_SITE_KEY:-}
+      TURNSTILE_SECRET: ${TURNSTILE_SECRET:-}
+      LOGIN_BACKGROUND_URL: ${LOGIN_BACKGROUND_URL:-}
     # Uploaded images (local-disk storage mode) must survive a rebuild; the
     # container filesystem does not.
     volumes:
@@ -187,11 +183,6 @@ services:
       LOG_LEVEL: ${LOG_LEVEL:-debug}
       DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-ugostiteljski_pos}
       REDIS_URL: redis://:${REDIS_PASSWORD:-ugpos_redis_secret}@redis:6379/0
-      # cloud-worker shares the same entitlement signing key as cloud-api so
-      # any subscription/entitlement recomputation jobs it runs produce
-      # tokens the API can verify.
-      ENTITLEMENT_PRIVATE_KEY: ${ENTITLEMENT_PRIVATE_KEY:?ENTITLEMENT_PRIVATE_KEY must be set in .env}
-      ENTITLEMENT_KEY_ID: ${ENTITLEMENT_KEY_ID:-dev-key-1}
       # Email notification channel. This block is an explicit allowlist with no
       # env_file, so anything not named here simply does not reach the
       # container — without these pass-throughs a Compose operator could not
@@ -252,29 +243,6 @@ services:
       NODE_ENV: ${NODE_ENV:-development}
       CLOUD_API_INTERNAL_URL: http://cloud-api:3000
       PROXY_IDENTITY_ADMIN_WEB: ${PROXY_IDENTITY_ADMIN_WEB:?PROXY_IDENTITY_ADMIN_WEB must be set in .env}
-    networks:
-      - ugpos-net
-
-  # ─── central-admin-web (Next.js, central/operator console) ─────────────
-  central-admin-web:
-    build:
-      context: ../..
-      dockerfile: infrastructure/docker/Dockerfile.central-admin-web
-      args:
-        # Same browser-vs-docker-network reasoning as admin-web above.
-        NEXT_PUBLIC_API_URL: ${CENTRAL_ADMIN_WEB_PUBLIC_API_URL:-http://localhost:3000/api/v1/central}
-        CLOUD_API_INTERNAL_URL: ${CLOUD_API_INTERNAL_URL:-http://cloud-api:3000}
-    container_name: ugpos-central-admin-web
-    restart: unless-stopped
-    depends_on:
-      cloud-api:
-        condition: service_healthy
-    ports:
-      - '${CENTRAL_ADMIN_WEB_PORT:-3002}:3000'
-    environment:
-      NODE_ENV: ${NODE_ENV:-development}
-      CLOUD_API_INTERNAL_URL: http://cloud-api:3000
-      PROXY_IDENTITY_CENTRAL_ADMIN_WEB: ${PROXY_IDENTITY_CENTRAL_ADMIN_WEB:?PROXY_IDENTITY_CENTRAL_ADMIN_WEB must be set in .env}
     networks:
       - ugpos-net
 

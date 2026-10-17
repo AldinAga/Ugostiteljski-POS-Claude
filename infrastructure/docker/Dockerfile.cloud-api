@@ -2,7 +2,7 @@
 # cloud-api — pnpm workspace aware multi-stage build
 #
 # IMPORTANT: This is a pnpm-workspace monorepo. apps/cloud-api depends on
-# workspace packages (@pos/entitlement-contracts, @pos/module-registry) that
+# workspace packages (@pos/contracts, @pos/module-registry) that
 # only resolve via pnpm's workspace linking — they do not exist on any
 # registry. The build context therefore MUST be the REPO ROOT, not
 # apps/cloud-api. Build it like this from the repo root:
@@ -57,7 +57,7 @@ RUN rm -rf node_modules .git \
 
 RUN pnpm install --offline --frozen-lockfile --filter "@ugostiteljski-pos/cloud-api..."
 
-# Build @pos/entitlement-contracts and @pos/module-registry first, then
+# Build @pos/contracts and @pos/module-registry first, then
 # cloud-api itself — pnpm's "<pkg>..." filter selects the package plus every
 # workspace package it depends on, in topological order.
 RUN pnpm --filter "@ugostiteljski-pos/cloud-api..." run build

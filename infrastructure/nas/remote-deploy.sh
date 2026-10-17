@@ -60,10 +60,13 @@ build_image Dockerfile.node pos-api-claude "$ROOT/stage/api"
 echo "==> postgres, redis, cloud-api (migrations run at cloud-api start)"
 compose up -d --wait postgres redis cloud-api
 
-# Seed only a database that has no demo tenant yet: the seed is idempotent, but
-# a staging database people work in should not be touched on every deploy.
-if [ "$(psql_q "select count(*) from tenants where slug = 'demo'")" = "0" ]; then
-  echo "==> empty database: seeding demo data"
+# Seed only a database that has no licensed demo tenant yet: the seed is
+# idempotent, but a staging database people work in should not be touched on
+# every deploy. "Licensed" because a database seeded before migration 0038 has
+# the demo tenant but no local licence row, and LicenceGuard would refuse every
+# login (402) -- the seed writes that row (and flags the tenant is_demo).
+if [ "$(psql_q "select count(*) from tenants t join tenant_licence_state l on l.tenant_id = t.id where t.slug = 'demo' and l.status = 'active'")" = "0" ]; then
+  echo "==> no licensed demo tenant: seeding demo data"
   "$DOCKER" exec -w /app/cloud-api pos-cloud-api-claude node dist/database/seed.js
 fi
 TENANT_ID="$(psql_q "select id from tenants where slug = 'demo'")"

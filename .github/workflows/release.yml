@@ -21,9 +21,8 @@
 # What this builds: container images for the three backend services that
 # actually have a deploy target today (cloud-api, site-gateway,
 # cloud-worker — see infrastructure/docker/Dockerfile.*). admin-web/
-# central-admin-web/pos-web/kds-web also have Dockerfiles
-# (infrastructure/docker/Dockerfile.{admin-web,central-admin-web,pos-web,
-# kds-web}) but are static/SSR frontends typically served straight from a
+# pos-web/kds-web/guest-web also have Dockerfiles
+# (infrastructure/docker/Dockerfile.{admin-web,pos-web,kds-web,guest-web}) but are static/SSR frontends typically served straight from a
 # CDN/edge build step rather than a versioned backend release train; adding
 # them to this pipeline is a natural follow-up, intentionally out of scope
 # here to keep this change reviewable.
@@ -123,8 +122,8 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
-      packages: write   # push to GHCR
-      id-token: write   # cosign keyless OIDC signing
+      packages: write # push to GHCR
+      id-token: write # cosign keyless OIDC signing
       attestations: write
     strategy:
       fail-fast: false

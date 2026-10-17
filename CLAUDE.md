@@ -4,12 +4,11 @@ Multi-tenant hospitality POS. pnpm + turbo monorepo, 8 apps, 12 shared packages.
 
 ## Before you run anything
 
-**cloud-api's tests and `tsc` need three workspace packages built first:**
+**cloud-api's tests and `tsc` need two workspace packages built first:**
 
 ```bash
 npm run build --prefix packages/module-registry
 npm run build --prefix packages/contracts
-npm run build --prefix packages/entitlement-contracts
 ```
 
 Without them you get ~16 failed suites of `TS2307: Cannot find module
@@ -20,12 +19,12 @@ whose `node_modules` has no built `dist/`.
 
 Run each app's suite from inside that app's directory:
 
-| App                                        | Runner              | Command                                     |
-| ------------------------------------------ | ------------------- | ------------------------------------------- |
-| `apps/cloud-api`                           | Jest                | `npx jest` (build the packages above first) |
-| `apps/cloud-worker`                        | Vitest              | `npx vitest run`                            |
-| `apps/admin-web`, `apps/central-admin-web` | Vitest              | `npx vitest run`                            |
-| `apps/pos-web`                             | Vitest + Playwright | `npx vitest run`, `npm run test:browser`    |
+| App                 | Runner              | Command                                     |
+| ------------------- | ------------------- | ------------------------------------------- |
+| `apps/cloud-api`    | Jest                | `npx jest` (build the packages above first) |
+| `apps/cloud-worker` | Vitest              | `npx vitest run`                            |
+| `apps/admin-web`    | Vitest              | `npx vitest run`                            |
+| `apps/pos-web`      | Vitest + Playwright | `npx vitest run`, `npm run test:browser`    |
 
 ## What this machine can and cannot do
 
@@ -171,8 +170,7 @@ were being broken while written down, and because `ci.yml` has never run here
   disabled, and a disabled audit is the state this file exists to prevent.
 
   Two exceptions are read from the code rather than from a list of filenames:
-  `@SkipTenancy()` on a handler (the route has no authenticated tenant — the
-  Site Gateway entitlement endpoint), and a body that compares the client's
+  `@SkipTenancy()` on a handler (the route has no authenticated tenant), and a body that compares the client's
   value against `request.tenantId` (the value is checked, not trusted). A
   service that is legitimately tenant-free goes in `TENANT_FREE_SERVICES` in
   the hook, **with its reason** — an entry without one cannot be told apart

@@ -3,7 +3,7 @@
 #
 # IMPORTANT: This is a pnpm-workspace monorepo. apps/admin-web depends on
 # workspace packages (@pos/api-client, @pos/contracts, @pos/logging,
-# @pos/ui-web, and transitively @pos/money via @pos/ui-web) that only
+# @pos/ui-web) that only
 # resolve via pnpm's workspace linking. The build context therefore MUST be
 # the REPO ROOT, not apps/admin-web. Build it like this from the repo root:
 #
@@ -82,7 +82,7 @@ ENV CLOUD_API_INTERNAL_URL=${CLOUD_API_INTERNAL_URL} \
     NEXT_PUBLIC_ENABLE_MULTI_TENANT=${NEXT_PUBLIC_ENABLE_MULTI_TENANT} \
     NEXT_TELEMETRY_DISABLED=1
 
-# Build @pos/api-client, @pos/contracts, @pos/logging, @pos/money,
+# Build @pos/api-client, @pos/contracts, @pos/logging,
 # @pos/ui-web first, then admin-web itself (topological "<pkg>..." filter),
 # producing apps/admin-web/.next/standalone + .next/static.
 RUN pnpm --filter "@pos/admin-web..." run build

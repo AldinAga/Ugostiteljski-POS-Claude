@@ -1,5 +1,11 @@
 # Client crash reporting
 
+> **Phase 2 change.** `central-admin-web` and its `/central/crash-reports` read routes were
+> removed with POS's own central admin. Ingest (`POST /api/v1/telemetry/crash`) and the
+> `crash_reports` table are unchanged; the viewer moves to Centralni admin in phase 3. Reports
+> claiming `app: central-admin-web` are now rejected by ingest. Sections below that describe the
+> old viewer are historical.
+
 ## Status
 
 The **client half is implemented and disabled by default.** The **server half
@@ -256,6 +262,7 @@ proxy', ...)`, no custom `getTracker`). Behind the documented reverse
    throttler (`app.module.ts`) use `@nestjs/throttler`'s default storage,
    which is **process-local** (an in-memory `Map`/store per process — no
    `storage:` option is configured anywhere in this repo). This means:
+
    - With N replicas, the real ceiling is **N × the stated limits** — 120/60s
      and 300/1h become N × those numbers in aggregate, because each replica
      counts independently.
@@ -266,6 +273,7 @@ fingerprint)` mints a new row, this is a storage-exhaustion path for the
      `crash_reports` table, not just a rate-limit accounting nuance.
 
    One of the following must hold before enabling the route:
+
    - **Recommended: the reverse proxy enforces the deployment-wide burst and
      sustained limits itself**, with a trustworthy client-IP configuration
      (satisfying precondition 1 above at the same time). This is the only

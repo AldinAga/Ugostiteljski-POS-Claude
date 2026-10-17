@@ -1,8 +1,9 @@
 # ═══════════════════════════════════════════════════════════════════════════
 # guest-web — pnpm workspace aware multi-stage build (Vite static SPA)
 #
-# Guest-facing QR menu / self-service ordering app. Depends on @pos/money
-# (workspace package), so the build context MUST be the REPO ROOT:
+# Guest-facing QR menu / self-service ordering app. Depends on workspace packages and on
+# @platform/money from the private registry (.npmrc; its token is not in the image, see
+# Task 12), so the build context MUST be the REPO ROOT:
 #
 #   docker build -f infrastructure/docker/Dockerfile.guest-web -t pos-guest-web .
 #

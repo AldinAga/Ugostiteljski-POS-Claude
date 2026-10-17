@@ -4,16 +4,15 @@ An always-on copy of the local Docker dev stack (`infrastructure/docker/`,
 `ugpos-*`) on the Synology NAS at 192.168.1.199. Same apps, same host ports,
 reachable from the LAN by IP:port. No reverse proxy, plain HTTP.
 
-| App               | URL                                           |
-| ----------------- | --------------------------------------------- |
-| admin-web         | http://192.168.1.199:13001                    |
-| central-admin-web | http://192.168.1.199:13002                    |
-| guest-web         | http://192.168.1.199:13005                    |
-| owner-mobile-web  | http://192.168.1.199:13006                    |
-| pos-web           | http://192.168.1.199:18081                    |
-| kds-web           | http://192.168.1.199:18082                    |
-| site-gateway      | http://192.168.1.199:13100/admin              |
-| cloud-api         | http://192.168.1.199:13000/api/v1/health/live |
+| App              | URL                                           |
+| ---------------- | --------------------------------------------- |
+| admin-web        | http://192.168.1.199:13001                    |
+| guest-web        | http://192.168.1.199:13005                    |
+| owner-mobile-web | http://192.168.1.199:13006                    |
+| pos-web          | http://192.168.1.199:18081                    |
+| kds-web          | http://192.168.1.199:18082                    |
+| site-gateway     | http://192.168.1.199:13100/admin              |
+| cloud-api        | http://192.168.1.199:13000/api/v1/health/live |
 
 Postgres and Redis publish no port. A fresh database is seeded with the demo
 data (`apps/cloud-api/src/database/seed.ts`; employees log in with the demo
@@ -43,7 +42,7 @@ reuse the pnpm store.
    builds `pos-api-claude` from that output;
 4. brings up postgres, redis and cloud-api; cloud-api applies migrations
    before it listens, and `up --wait` waits for its healthcheck;
-5. seeds the demo data if the database has no demo tenant, and reads the demo
+5. seeds the demo data if the database has no licensed demo tenant, and reads the demo
    tenant and location ids;
 6. builds the frontends with those ids and the NAS URLs baked in
    (`build.sh frontends`), then `pos-next-claude` and `pos-spa-claude`;
