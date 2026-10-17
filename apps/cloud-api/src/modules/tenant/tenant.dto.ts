@@ -6,6 +6,7 @@ import {
   IsOptional,
   IsString,
   IsUUID,
+  MaxLength,
   Min,
 } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
@@ -230,10 +231,11 @@ export class CreateTableDto {
   @Min(1)
   number!: number;
 
-  @ApiPropertyOptional()
+  @ApiPropertyOptional({ description: 'Naziv stola; prazan/null znači bez naziva', nullable: true })
   @IsOptional()
   @IsString()
-  name?: string;
+  @MaxLength(100)
+  name?: string | null;
 
   @ApiPropertyOptional()
   @IsOptional()
@@ -271,10 +273,12 @@ export class UpdateTableDto {
   @Min(1)
   number?: number;
 
-  @ApiPropertyOptional()
+  // IsOptional also lets null through, which is how the admin form clears a name.
+  @ApiPropertyOptional({ description: 'Naziv stola; null briše naziv', nullable: true })
   @IsOptional()
   @IsString()
-  name?: string;
+  @MaxLength(100)
+  name?: string | null;
 
   @ApiPropertyOptional()
   @IsOptional()

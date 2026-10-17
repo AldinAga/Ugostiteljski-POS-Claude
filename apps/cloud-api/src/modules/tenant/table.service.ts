@@ -2,6 +2,18 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { Inject } from '@nestjs/common';
 import * as schema from '../../database/schema';
 import { eq, and, asc, inArray } from 'drizzle-orm';
+import { validateTableSettings } from './table-settings';
+
+/**
+ * A cleared name arrives as null (or blank text) and must be stored as NULL, so the UI falls
+ * back to "Sto N". Returning undefined for an absent name keeps drizzle from touching the
+ * column, which is what a partial update that never mentioned the name needs.
+ */
+function normalizeName(name: string | null | undefined): string | null | undefined {
+  if (name === undefined) return undefined;
+  if (name === null) return null;
+  return name.trim() || null;
+}
 
 /**
  * TENANT SCOPING HERE IS A TWO-HOP SUBQUERY.
@@ -53,7 +65,7 @@ export class TableService {
     data: {
       areaId: string;
       number: number;
-      name?: string;
+      name?: string | null;
       capacity?: number;
       status?: string;
       position?: Record<string, unknown>;
@@ -74,13 +86,16 @@ export class TableService {
       throw new NotFoundException('Area not found');
     }
 
+    // Rejected before the insert so a bad size never reaches the row.
+    validateTableSettings(data.settings);
+
     const [table] = await this.db
       .insert(schema.tables)
       .values({
         id: crypto.randomUUID(),
         areaId: data.areaId,
         number: data.number,
-        name: data.name,
+        name: normalizeName(data.name) ?? null,
         capacity: data.capacity || 4,
         status: data.status || 'available',
         position: data.position || {},
@@ -151,7 +166,7 @@ export class TableService {
     id: string,
     data: Partial<{
       number: number;
-      name: string;
+      name: string | null;
       capacity: number;
       position: Record<string, unknown>;
       settings: Record<string, unknown>;
@@ -159,9 +174,13 @@ export class TableService {
     }>,
     tenantId: string
   ) {
+    validateTableSettings(data.settings);
+    const set: Record<string, unknown> = { ...data, updatedAt: new Date() };
+    if ('name' in data) set.name = normalizeName(data.name);
+
     const [table] = await this.db
       .update(schema.tables)
-      .set({ ...data, updatedAt: new Date() })
+      .set(set)
       .where(
         and(eq(schema.tables.id, id), inArray(schema.tables.areaId, this.tenantAreaIds(tenantId)))
       )

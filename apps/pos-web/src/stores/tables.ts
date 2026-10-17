@@ -12,12 +12,7 @@ export interface Area {
 }
 
 export type TableStatus =
-  | 'available'
-  | 'occupied'
-  | 'reserved'
-  | 'cleaning'
-  | 'maintenance'
-  | 'closed';
+  'available' | 'occupied' | 'reserved' | 'cleaning' | 'maintenance' | 'closed';
 
 export type TableShape = 'round' | 'square' | 'rectangle';
 
@@ -30,8 +25,9 @@ export interface VenueTable {
   status: TableStatus;
   position: { x?: number; y?: number };
   // Not a real DB column -- rides in schema.tables' free-form `settings` jsonb
-  // (settings.shape), same as admin-web's floor-plan editor writes it.
-  settings?: { shape?: TableShape } & Record<string, unknown>;
+  // (settings.shape, settings.size), same as admin-web's floor-plan editor writes them.
+  // size is in the editor's logical canvas units; absent means the shape's default.
+  settings?: { shape?: TableShape; size?: { w: number; h: number } } & Record<string, unknown>;
   isActive: boolean;
 }
 

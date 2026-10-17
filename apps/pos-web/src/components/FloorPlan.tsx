@@ -1,3 +1,4 @@
+import type { CSSProperties } from 'react';
 import type { VenueTable } from '@/stores';
 import type { GuestRequestType } from '@/stores/guestRequests';
 import { GuestRequestIcon } from './GuestRequestIcon';
@@ -24,6 +25,42 @@ const STATUS_LABELS: Record<VenueTable['status'], string> = {
  */
 function resolveShape(table: VenueTable): 'round' | 'square' | 'rectangle' {
   return table.settings?.shape ?? (table.capacity > 4 ? 'square' : 'round');
+}
+
+/**
+ * Today's visual size of each shape, in the admin floor-plan editor's logical canvas units
+ * (1000 x 620). A table without `settings.size` is drawn at exactly these, so plans created
+ * before sizes existed look unchanged; a table WITH one is drawn at size / default times the
+ * CSS size it always had (see `.floor-table` in styles/index.css), which keeps it scaling
+ * with the plan and keeps the proportions between tables true. Same numbers as cloud-api's
+ * `table-settings.ts` and admin-web's tables page -- change all three together.
+ */
+const DEFAULT_SIZE = {
+  round: { w: 84, h: 84 },
+  square: { w: 84, h: 84 },
+  rectangle: { w: 128, h: 64 },
+} as const;
+
+// cloud-api rejects anything outside 0.5x..3x, so this only ever bites on corrupt data.
+const MIN_SCALE = 0.5;
+const MAX_SCALE = 3;
+
+/** Scale factors relative to the shape's default; 1/1 when there is no usable size. */
+export function resolveScale(table: VenueTable): { sx: number; sy: number } {
+  const size = table.settings?.size as { w?: unknown; h?: unknown } | undefined;
+  const w = size?.w;
+  const h = size?.h;
+  if (
+    typeof w !== 'number' ||
+    typeof h !== 'number' ||
+    !Number.isFinite(w) ||
+    !Number.isFinite(h)
+  ) {
+    return { sx: 1, sy: 1 };
+  }
+  const def = DEFAULT_SIZE[resolveShape(table)];
+  const clampScale = (v: number) => Math.min(MAX_SCALE, Math.max(MIN_SCALE, v));
+  return { sx: clampScale(w / def.w), sy: clampScale(h / def.h) };
 }
 
 interface FloorPlanProps {
@@ -79,13 +116,33 @@ export function FloorPlan({
   const PAD = 14;
   const USABLE = 100 - PAD * 2;
 
+  const placed = tables.map((t) => ({
+    id: t.id,
+    px: spanX === 0 ? 50 : PAD + (((t.position?.x ?? 0) - minX) / spanX) * USABLE,
+    py: spanY === 0 ? 50 : PAD + (((t.position?.y ?? 0) - minY) / spanY) * USABLE,
+  }));
+
+  // How wide (in % of plan width) a table's name may grow before it would run into the name of
+  // its nearest neighbour in the same row. Labels are centred on their table, so two labels
+  // that are each at most the distance between their centres wide never overlap. The CSS
+  // floors this at the table's own width, so a name is never narrower than its table.
+  const ROW_BAND = 12;
+  const MAX_ROOM = 40;
+  function labelRoom(id: string): number {
+    const me = placed.find((p) => p.id === id)!;
+    let room = MAX_ROOM;
+    for (const other of placed) {
+      if (other.id === id || Math.abs(other.py - me.py) >= ROW_BAND) continue;
+      room = Math.min(room, Math.abs(other.px - me.px) * 0.95);
+    }
+    return Number(room.toFixed(1));
+  }
+
   return (
     <div className="floor-plan">
       {tables.map((table) => {
-        const x = table.position?.x ?? 0;
-        const y = table.position?.y ?? 0;
-        const px = spanX === 0 ? 50 : PAD + ((x - minX) / spanX) * USABLE;
-        const py = spanY === 0 ? 50 : PAD + ((y - minY) / spanY) * USABLE;
+        const { px, py } = placed.find((p) => p.id === table.id)!;
+        const { sx, sy } = resolveScale(table);
         const shape = resolveShape(table);
         const label = table.name?.trim() || `Sto ${table.number}`;
         const selectable = isSelectable(table);
@@ -95,8 +152,17 @@ export function FloorPlan({
         return (
           <div
             key={table.id}
-            className={`floor-table-wrap${dimmed ? ' floor-table-wrap--dimmed' : ''}`}
-            style={{ left: `${px}%`, top: `${py}%` }}
+            className={`floor-table-wrap floor-table-wrap--${shape}${dimmed ? ' floor-table-wrap--dimmed' : ''}`}
+            data-table-id={table.id}
+            style={
+              {
+                left: `${px}%`,
+                top: `${py}%`,
+                '--table-sx': sx,
+                '--table-sy': sy,
+                '--label-room': labelRoom(table.id),
+              } as CSSProperties
+            }
           >
             <button
               type="button"
@@ -108,7 +174,11 @@ export function FloorPlan({
               <span className="floor-table-number">{table.number}</span>
               <span className="floor-table-capacity">{table.capacity}</span>
             </button>
-            <span className="floor-table-label">{label}</span>
+            {/* The full name is always in the title: the label may still be ellipsised on a crowded
+                plan, and a cashier can long-press / hover to read the rest. */}
+            <span className="floor-table-label" title={label}>
+              {label}
+            </span>
             {requestTypes.length > 0 && (
               <button
                 type="button"

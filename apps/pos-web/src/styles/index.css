@@ -1223,6 +1223,8 @@ body {
  */
 .floor-plan {
   position: relative;
+  /* Lets a table name size itself against the PLAN's width (cqw) rather than the viewport. */
+  container-type: inline-size;
   width: 100%;
   min-height: 360px;
   aspect-ratio: 4 / 3;
@@ -1258,6 +1260,17 @@ body {
 }
 
 .floor-table-wrap {
+  /*
+   * A table's footprint is its original clamp() size times a per-table factor (--table-sx/-sy,
+   * set by FloorPlan.tsx from settings.size; 1 = default). Scaling the clamp, not px, keeps the
+   * table growing with the plan, so proportions between tables stay true. max(48px, ...) is the
+   * touch-target floor: the smallest allowed size (0.5x) would otherwise dip under it.
+   * The variables live on the wrap (not the button) so the name below can read the table width.
+   */
+  --floor-table-base-w: clamp(56px, 9vw, 92px);
+  --floor-table-base-h: clamp(56px, 9vw, 92px);
+  --floor-table-w: max(48px, calc(var(--floor-table-base-w) * var(--table-sx, 1)));
+  --floor-table-h: max(48px, calc(var(--floor-table-base-h) * var(--table-sy, 1)));
   position: absolute;
   transform: translate(-50%, -50%);
   display: flex;
@@ -1288,8 +1301,8 @@ body {
   align-items: center;
   justify-content: center;
   gap: 2px;
-  width: clamp(56px, 9vw, 92px);
-  height: clamp(56px, 9vw, 92px);
+  width: var(--floor-table-w);
+  height: var(--floor-table-h);
   border: 3px solid var(--color-border-strong);
   border-radius: 50%;
   /*
@@ -1319,9 +1332,12 @@ body {
   border-radius: var(--radius-lg);
 }
 
+.floor-table-wrap--rectangle {
+  --floor-table-base-w: clamp(76px, 12vw, 128px);
+  --floor-table-base-h: clamp(48px, 7vw, 76px);
+}
+
 .floor-table--rectangle {
-  width: clamp(76px, 12vw, 128px);
-  height: clamp(48px, 7vw, 76px);
   border-radius: var(--radius-lg);
 }
 
@@ -1340,7 +1356,15 @@ body {
   font-size: var(--font-size-xs);
   color: var(--color-text-secondary);
   text-align: center;
-  max-width: 110px;
+  /*
+   * The name must be visible whenever there is room for it: never narrower than the table it
+   * names, and growing into the free space beside it. --label-room (% of plan width, from
+   * FloorPlan.tsx) is the distance to the nearest neighbour in the same row, so two names
+   * cannot run into each other. The 140px line is the fallback where cqw is unsupported.
+   * Ellipsis only kicks in when even that does not fit; the full name is in the title.
+   */
+  max-width: max(var(--floor-table-w), 140px);
+  max-width: max(var(--floor-table-w), calc(var(--label-room, 40) * 1cqw));
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
