@@ -79,7 +79,11 @@ describe('ModuleGuard', () => {
   it('allows through when the module and its full dependency chain are entitled', async () => {
     // orders depends on catalog, identity (which depends on tenancy)
     const request = {
-      licence: { state: 'VALID', modules: new Set(['orders','catalog','identity','tenancy']), limits: {} },
+      licence: {
+        state: 'VALID',
+        modules: new Set(['orders', 'catalog', 'identity', 'tenancy']),
+        limits: {},
+      },
     };
     const { context, reflector } = makeContext(request, { [MODULE_KEY]: 'orders' });
     const guard = new ModuleGuard(reflector, NO_OP_DB);
@@ -98,7 +102,7 @@ describe('ModuleGuard', () => {
   it('denies naming the missing dependency when the target module is entitled but a dependency is not', async () => {
     // orders depends on catalog + identity; catalog is missing here
     const request = {
-      licence: { state: 'VALID', modules: new Set(['orders','identity','tenancy']), limits: {} },
+      licence: { state: 'VALID', modules: new Set(['orders', 'identity', 'tenancy']), limits: {} },
     };
     const { context, reflector } = makeContext(request, { [MODULE_KEY]: 'orders' });
     const guard = new ModuleGuard(reflector, NO_OP_DB);
@@ -115,28 +119,13 @@ describe('ModuleGuard', () => {
     await expect(guard.canActivate(context)).resolves.toBe(true);
   });
 
-  describe('precedence chain: central-tenant-override / local-tenant-disable / location-disable', () => {
+  describe('precedence chain: local-tenant-disable / location-disable', () => {
     // 'tenancy' has no dependencies, so these exercise each tier in isolation.
     const entitledTenancyRequest = (extra: Record<string, unknown> = {}) => ({
       tenantId: 'tenant-1',
       licence: { state: 'VALID', modules: new Set(['tenancy']), limits: {} },
       headers: {},
       ...extra,
-    });
-
-    it('blocks a plan-entitled module that a central admin has forced off (central-tenant-override)', async () => {
-      const db = makeDb({
-        tenantModuleSettings: [
-          { moduleKey: 'tenancy', setByActorType: 'central_admin', enabled: false },
-        ],
-      });
-      const { context, reflector } = makeContext(entitledTenancyRequest(), {
-        [MODULE_KEY]: 'tenancy',
-      });
-      const guard = new ModuleGuard(reflector, db);
-      await expect(guard.canActivate(context)).rejects.toThrow(
-        /disabled for this tenant by central override/
-      );
     });
 
     it('blocks a plan-entitled module the tenant admin voluntarily disabled (local-tenant-disable)', async () => {
@@ -184,22 +173,6 @@ describe('ModuleGuard', () => {
       });
       const guardAllowed = new ModuleGuard(allowedReflector, db);
       await expect(guardAllowed.canActivate(allowedCtx)).resolves.toBe(true);
-    });
-
-    it('a central override forcing a module off beats a later tenant-admin attempt to re-enable it', async () => {
-      const db = makeDb({
-        tenantModuleSettings: [
-          { moduleKey: 'tenancy', setByActorType: 'central_admin', enabled: false },
-          { moduleKey: 'tenancy', setByActorType: 'tenant_admin', enabled: true },
-        ],
-      });
-      const { context, reflector } = makeContext(entitledTenancyRequest(), {
-        [MODULE_KEY]: 'tenancy',
-      });
-      const guard = new ModuleGuard(reflector, db);
-      await expect(guard.canActivate(context)).rejects.toThrow(
-        /disabled for this tenant by central override/
-      );
     });
 
     it('allows through when no override/disable rows exist for the tenant', async () => {

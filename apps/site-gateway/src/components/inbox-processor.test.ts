@@ -5,7 +5,7 @@ import Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { runMigrations } from '../database/migrate.js';
 import { InboxProcessor, type LicenceSink } from './inbox-processor.js';
-import { CentralAdminDouble } from '../test-support/central-admin-double.js';
+import { ParentDouble } from '../test-support/parent-double.js';
 import { LicenceStore } from '../licensing/licence-store.js';
 import { LicenceClient } from '../licensing/licence-client.js';
 import { LicenceManager } from '../licensing/licence-manager.js';
@@ -31,11 +31,11 @@ function getRow(db: Database.Database, id: string) {
 }
 
 /**
- * A real activated LicenceManager against CentralAdminDouble, so the revision rules below are
+ * A real activated LicenceManager against ParentDouble, so the revision rules below are
  * the SDK's (signature, installation, monotonic revision), not a fake that was told the answer.
  */
 async function activatedLicence(db: Database.Database, dataDir: string) {
-  const double = new CentralAdminDouble();
+  const double = new ParentDouble();
   const store = new LicenceStore(db, dataDir);
   const licence = new LicenceManager({
     store,

@@ -299,7 +299,7 @@ describe('Shifts — e2e (real ShiftController + real JwtAuthGuard/PermissionGua
         { provide: NotificationsService, useValue: { raiseEvent: jest.fn() } },
         // Guard chain wiring — SessionCookieService/JwtService/AuthTokenService/
         // MetricsService built by hand, same as rbac-enforcement.e2e-spec.ts,
-        // because JwtAuthGuard/CentralAuthGuard need this provider list and
+        // because JwtAuthGuard need this provider list and
         // this harness does not import AppModule.
         { provide: SessionCookieService, useValue: new SessionCookieService(new ConfigService()) },
         Reflector,

@@ -1,8 +1,8 @@
 import * as crypto from 'node:crypto';
 
 /**
- * Update channels, per ADR-0021 / Phase 8 §22 (same channel model as
- * central-admin-web's staged rollout: internal -> pilot -> stable).
+ * Update channels, per ADR-0021 / Phase 8 §22 (staged rollout:
+ * internal -> pilot -> stable).
  */
 export type UpdateChannel = 'internal' | 'pilot' | 'stable';
 

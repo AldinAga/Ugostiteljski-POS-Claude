@@ -7,16 +7,14 @@ import { RequireModule } from '../../common/guards/module.decorator';
 
 /**
  * `/modules/:moduleKey` — the tenant's OWN admin voluntarily disabling (or
- * re-enabling) a module their plan already entitles them to (Phase 1 §7
+ * re-enabling) a module their licence already includes (Phase 1 §7
  * tier 7, LOCAL TENANT DISABLE). Runs through the normal tenant-scoped guard
- * chain (TenancyGuard/JwtAuthGuard/SubscriptionSnapshotGuard/ModuleGuard/
- * PermissionGuard) — unlike `/central/tenants/:tenantId/modules/:moduleKey`,
- * which is central-admin-only and bypasses all of that.
+ * chain (TenancyGuard/JwtAuthGuard/LicenceGuard/ModuleGuard/PermissionGuard).
  *
  * `set_by_actor_type` is hardcoded server-side to `'tenant_admin'` — this
- * endpoint has no field a caller can set to write a `'central_admin'` row,
- * by design (see `ModuleGuard`'s precedence doc comment for why that
- * distinction matters: central beats tenant, always).
+ * endpoint has no field a caller can set to write any other actor type.
+ * Switching a module off for the whole restaurant from above is Centralni
+ * admin's job, on the licence itself (see `ModuleGuard`).
  */
 @ApiTags('tenant-modules')
 @Controller('modules')

@@ -55,7 +55,7 @@ function json(status: number, body: unknown, headers: Record<string, string> = {
   });
 }
 
-export class CentralAdminDouble {
+export class ParentDouble {
   readonly baseUrl = 'https://centralni.example.rs';
   /** The clock the double signs and checks skew with; tests move it. */
   now: () => Date = () => new Date();

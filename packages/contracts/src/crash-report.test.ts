@@ -7,17 +7,11 @@ import {
 import { createPaginatedResponse, decodeCursor } from './pagination';
 
 describe('CRASH_REPORT_APPS', () => {
-  it('matches the five client crash reporters / the cloud-api DB enum', () => {
+  it('matches the four client crash reporters', () => {
     // Kept in sync by hand with `crashReportAppEnum` in
     // apps/cloud-api/src/database/schema/index.ts - a drift here means the DTO
     // and the DB enum can silently diverge.
-    expect(CRASH_REPORT_APPS).toEqual([
-      'pos-web',
-      'kds-web',
-      'admin-web',
-      'central-admin-web',
-      'owner-mobile',
-    ]);
+    expect(CRASH_REPORT_APPS).toEqual(['pos-web', 'kds-web', 'admin-web', 'owner-mobile']);
   });
 });
 

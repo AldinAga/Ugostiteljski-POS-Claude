@@ -24,9 +24,7 @@ describe('resolveRequiredSecrets', () => {
     delete process.env.JWT_SECRET;
     delete process.env.CSRF_SECRET;
     delete process.env.GUEST_QR_SECRET;
-    delete process.env.ENTITLEMENT_PRIVATE_KEY;
     delete process.env.EMPLOYEE_ASSERTION_PRIVATE_KEY;
-    delete process.env.SUBSCRIPTION_WEBHOOK_SECRET;
     delete process.env.APP_ENV;
     delete process.env.SECRETS_PROVIDER;
   });
@@ -69,12 +67,12 @@ describe('resolveRequiredSecrets', () => {
     await expect(resolveRequiredSecrets(logger as any)).resolves.toBeUndefined();
   });
 
-  it('requires JWT_SECRET/CSRF_SECRET/GUEST_QR_SECRET/ENTITLEMENT_PRIVATE_KEY in production', async () => {
+  it('requires JWT_SECRET/CSRF_SECRET/GUEST_QR_SECRET in production', async () => {
     process.env.APP_ENV = 'production';
     getMany.mockResolvedValue({ DATABASE_URL: 'postgres://prod' });
 
     await expect(resolveRequiredSecrets(logger as any)).rejects.toThrow(
-      /JWT_SECRET.*CSRF_SECRET.*GUEST_QR_SECRET.*ENTITLEMENT_PRIVATE_KEY|ENTITLEMENT_PRIVATE_KEY/
+      /JWT_SECRET.*CSRF_SECRET.*GUEST_QR_SECRET/
     );
   });
 
@@ -85,12 +83,27 @@ describe('resolveRequiredSecrets', () => {
       JWT_SECRET: 'prod-jwt',
       CSRF_SECRET: 'prod-csrf',
       GUEST_QR_SECRET: 'prod-guest-qr',
-      ENTITLEMENT_PRIVATE_KEY: 'prod-entitlement-key',
       EMPLOYEE_ASSERTION_PRIVATE_KEY: 'prod-assertion-key',
     });
 
     await expect(resolveRequiredSecrets(logger as any)).resolves.toBeUndefined();
     expect(logger.log).toHaveBeenCalled();
+  });
+
+  // The licence signing key left with POS's own central admin; licences come from Centralni
+  // admin, so a production deploy without it must start.
+  it('no longer requires ENTITLEMENT_PRIVATE_KEY in production', async () => {
+    process.env.APP_ENV = 'production';
+    delete process.env.ENTITLEMENT_PRIVATE_KEY;
+    getMany.mockResolvedValue({
+      DATABASE_URL: 'postgres://prod',
+      JWT_SECRET: 'prod-jwt',
+      CSRF_SECRET: 'prod-csrf',
+      GUEST_QR_SECRET: 'prod-guest-qr',
+      EMPLOYEE_ASSERTION_PRIVATE_KEY: 'prod-assertion-key',
+    });
+
+    await expect(resolveRequiredSecrets(logger as any)).resolves.toBeUndefined();
   });
 
   // Task 6: employee assertions have their own signing key. Without it every void on every
@@ -102,7 +115,6 @@ describe('resolveRequiredSecrets', () => {
       JWT_SECRET: 'prod-jwt',
       CSRF_SECRET: 'prod-csrf',
       GUEST_QR_SECRET: 'prod-guest-qr',
-      ENTITLEMENT_PRIVATE_KEY: 'prod-entitlement-key',
     });
 
     await expect(resolveRequiredSecrets(logger as any)).rejects.toThrow(

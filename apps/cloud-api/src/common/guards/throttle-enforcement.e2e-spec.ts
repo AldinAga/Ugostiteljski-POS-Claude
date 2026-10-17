@@ -6,8 +6,8 @@
  * JwtAuthGuard/etc — see app.module.ts), actually rejects requests once a
  * client exceeds the configured limit within the window, and that a route
  * decorated with a stricter @Throttle() (the pattern used on the
- * brute-force-sensitive login endpoints in auth.controller.ts,
- * employee.controller.ts and central-auth.controller.ts) is capped at its
+ * brute-force-sensitive login endpoints in auth.controller.ts and
+ * employee.controller.ts) is capped at its
  * own, tighter limit rather than the module-wide default.
  *
  * This does NOT reuse the existing per-module e2e specs, because those
@@ -23,7 +23,7 @@ import { Test } from '@nestjs/testing';
 import { APP_GUARD } from '@nestjs/core';
 import { ThrottlerModule, ThrottlerGuard, Throttle } from '@nestjs/throttler';
 import * as http from 'http';
-// JwtAuthGuard/CentralAuthGuard gained this dependency in the httpOnly-cookie
+// JwtAuthGuard gained this dependency in the httpOnly-cookie
 // auth migration; this module builds its provider list by hand.
 import { ConfigService } from '@nestjs/config';
 import { SessionCookieService } from '../auth/session-cookie.service';

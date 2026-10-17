@@ -12,7 +12,7 @@
  * payments), because those bootstrap an isolated `Test.createTestingModule`
  * with only [DatabaseModule, <FeatureModule>] — they never import AppModule,
  * so the globally-registered APP_GUARD providers (TenancyGuard, JwtAuthGuard,
- * PermissionGuard, SubscriptionSnapshotGuard) never run in those tests either
+ * PermissionGuard, LicenceGuard) never run in those tests either
  * way. This spec instead builds a minimal app with the real guard classes
  * applied explicitly, against a throwaway controller, to prove the guard
  * chain's wiring/order/behavior directly.
@@ -28,7 +28,7 @@ import { AuthTokenService } from '../../modules/auth/auth-token.service';
 import { MetricsService } from '../../modules/metrics/metrics.service';
 import { PermissionGuard } from './permission.guard';
 import { RbacService } from '../../modules/auth/rbac.service';
-// JwtAuthGuard/CentralAuthGuard gained this dependency in the httpOnly-cookie
+// JwtAuthGuard gained this dependency in the httpOnly-cookie
 // auth migration; this module builds its provider list by hand.
 import { ConfigService } from '@nestjs/config';
 import { SessionCookieService } from '../auth/session-cookie.service';

@@ -9,7 +9,6 @@ import { HealthModule } from './modules/health/health.module';
 import { AuthModule } from './modules/auth/auth.module';
 import { TenantModule } from './modules/tenant/tenant.module';
 import { AuditModule } from './modules/audit/audit.module';
-import { SubscriptionModule } from './modules/subscription/subscription.module';
 import { CatalogModule } from './modules/catalog/catalog.module';
 import { OrdersModule } from './modules/orders/orders.module';
 import { GuestModule } from './modules/guest/guest.module';
@@ -26,9 +25,6 @@ import { ParentLinkModule } from './modules/parent-link/parent-link.module';
 import { DevicesModule } from './modules/devices/devices.module';
 import { SyncModule } from './modules/sync/sync.module';
 import { TelemetryModule } from './modules/telemetry/telemetry.module';
-import { CentralAuthModule } from './modules/central-auth/central-auth.module';
-import { CentralAdminModule } from './modules/central-admin/central-admin.module';
-import { DemoTenantModule } from './modules/demo-tenant/demo-tenant.module';
 import { PlatformModule } from './modules/platform/platform.module';
 import { CorrelationIdMiddleware } from './common/middleware/correlation-id.middleware';
 import { RequestLoggingMiddleware } from './common/middleware/request-logging.middleware';
@@ -59,7 +55,7 @@ import { CsrfInterceptor, ProxyIdentityGuard, SessionAuthModule } from './common
     // Global rate limiting. Default: 100 requests / 60s per IP+route-set.
     // Brute-force-sensitive endpoints (login/PIN endpoints) override this
     // with a stricter @Throttle() on the route itself — see auth.controller.ts,
-    // employee.controller.ts (verify-pin) and central-auth.controller.ts.
+    // and employee.controller.ts (verify-pin).
     ThrottlerModule.forRoot([
       {
         name: 'default',
@@ -82,7 +78,6 @@ import { CsrfInterceptor, ProxyIdentityGuard, SessionAuthModule } from './common
     AuthModule,
     TenantModule,
     AuditModule,
-    SubscriptionModule,
     LicenceModule,
     CatalogModule,
     OrdersModule,
@@ -105,9 +100,6 @@ import { CsrfInterceptor, ProxyIdentityGuard, SessionAuthModule } from './common
     // CRASH_REPORTING_ENABLED=true. See telemetry.module.ts.
     TelemetryModule,
     IdempotencyModule,
-    CentralAuthModule,
-    CentralAdminModule,
-    DemoTenantModule,
     PlatformModule,
     MetricsModule,
   ],
@@ -121,8 +113,7 @@ import { CsrfInterceptor, ProxyIdentityGuard, SessionAuthModule } from './common
     // TenancyGuard/JwtAuthGuard/etc. A flood of requests (or a brute-force
     // login attempt) gets rejected with 429 before any tenancy resolution,
     // auth verification, or DB work happens. Per-route limits are set via
-    // @Throttle() (see auth.controller.ts, employee.controller.ts,
-    // central-auth.controller.ts) which override the ThrottlerModule.forRoot
+    // @Throttle() (see auth.controller.ts, employee.controller.ts) which override the ThrottlerModule.forRoot
     // default declared above.
     {
       provide: APP_GUARD,

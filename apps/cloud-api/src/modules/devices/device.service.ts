@@ -299,7 +299,7 @@ export class DeviceService {
   }
 
   /**
-   * Device heartbeat — refreshes `devices.last_seen_at` so central-admin can derive a real
+   * Device heartbeat — refreshes `devices.last_seen_at` so the server can derive a real
    * ONLINE/OFFLINE status instead of the "no heartbeat mechanism" placeholder. Authenticated
    * by the device's own credential (issued once at pairing-code redemption), not by device ID
    * alone — an unauthenticated `deviceId` would let any device spoof any other device's
@@ -337,11 +337,9 @@ export class DeviceService {
 
   /**
    * ADR-0021 — device-credential-authenticated read of "what channel am I on,
-   * what's the latest version for it". Deliberately NOT the central-admin
-   * `GET /central/devices/:id/update-channel` route (CentralDeviceService) —
-   * that one sits behind CentralAuthGuard for OPERATORS; a Site Gateway has
-   * only its pairing-issued device credential, never a central-admin JWT, so
-   * it needs this device-facing counterpart. Same credential-check shape as
+   * what's the latest version for it". A Site Gateway has only its pairing-issued
+   * device credential, so this route authenticates with it rather than with
+   * any operator session. Same credential-check shape as
    * heartbeat() above (this file has no extracted helper for it yet).
    */
   async getUpdateChannel(id: string, credential: string) {

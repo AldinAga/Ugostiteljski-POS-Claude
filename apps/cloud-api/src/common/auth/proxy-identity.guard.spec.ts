@@ -18,34 +18,27 @@ function create(enforcementEnabled: boolean) {
         posWeb: { identity: 'pos-secret', origin: 'https://pos.example.test' },
         kdsWeb: { identity: 'kds-secret', origin: 'https://kds.example.test' },
         adminWeb: { identity: 'admin-secret', origin: 'https://admin.example.test' },
-        centralAdminWeb: {
-          identity: 'central-secret',
-          origin: 'https://central.example.test',
-        },
       },
     })
   );
   return { service, guard: new ProxyIdentityGuard(service) };
 }
 
-describe('ProxyIdentityGuard route-class matrix', () => {
+describe('ProxyIdentityGuard', () => {
   it('does not reject headerless or mismatched requests while rollout enforcement is disabled', () => {
     const { guard } = create(false);
-    expect(
-      guard.canActivate(context({ originalUrl: '/api/v1/central/auth/me', headers: {} }))
-    ).toBe(true);
+    expect(guard.canActivate(context({ originalUrl: '/api/v1/orders', headers: {} }))).toBe(true);
     expect(
       guard.canActivate(
         context({
-          originalUrl: '/api/v1/central/auth/me',
-          headers: { [PROXY_IDENTITY_HEADER]: 'pos-secret' },
+          originalUrl: '/api/v1/orders',
+          headers: { [PROXY_IDENTITY_HEADER]: 'unknown-secret' },
         })
       )
     ).toBe(true);
   });
 
   it.each([
-    ['/api/v1/central/auth/me', 'central-secret'],
     ['/api/v1/auth/me', 'pos-secret'],
     ['/api/v1/auth/me', 'kds-secret'],
     ['/api/v1/auth/me', 'admin-secret'],
@@ -57,10 +50,9 @@ describe('ProxyIdentityGuard route-class matrix', () => {
   });
 
   it.each([
-    ['/api/v1/central/auth/me', 'pos-secret'],
-    ['/api/v1/auth/me', 'central-secret'],
-    ['/api/v1/central/auth/me', 'unknown-secret'],
     ['/api/v1/auth/me', 'unknown-secret'],
+    // The retired central admin's identity no longer exists: an old secret is just unknown.
+    ['/api/v1/auth/me', 'central-secret'],
   ])('rejects %s for wrong/unknown identity %s', (originalUrl, identity) => {
     const { guard } = create(true);
     expect(() =>
@@ -68,12 +60,9 @@ describe('ProxyIdentityGuard route-class matrix', () => {
     ).toThrow(ForbiddenException);
   });
 
-  it('allows a headerless tenant request but rejects a headerless central request when enabled', () => {
+  it('allows a headerless direct request (owner-mobile, Site Gateway) when enabled', () => {
     const { guard } = create(true);
     expect(guard.canActivate(context({ originalUrl: '/api/v1/auth/me', headers: {} }))).toBe(true);
-    expect(() =>
-      guard.canActivate(context({ originalUrl: '/api/v1/central/auth/me', headers: {} }))
-    ).toThrow(ForbiddenException);
   });
 
   it('rejects app A proxy identity paired with app B browser Origin', () => {

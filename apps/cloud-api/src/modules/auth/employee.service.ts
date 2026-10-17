@@ -94,7 +94,7 @@ export class EmployeeService {
   }
 
   /**
-   * Whether the tenant is a central-admin demo (feature #9). Read from the
+   * Whether the tenant is a demo (feature #9, tenants.is_demo). Read from the
    * authenticated tenant id only, so the DEMO chip can never be toggled by a client.
    */
   async isDemoTenant(tenantId: string): Promise<boolean> {

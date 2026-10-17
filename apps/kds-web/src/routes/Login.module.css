@@ -240,7 +240,7 @@
   cursor: default;
 }
 
-/* Diagonal light sweep on hover -- same trick as admin-web/central-admin-web's .btn-shine. */
+/* Diagonal light sweep on hover -- same trick as admin-web's .btn-shine. */
 .submit::after {
   content: '';
   position: absolute;

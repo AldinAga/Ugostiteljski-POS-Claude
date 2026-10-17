@@ -24,7 +24,7 @@ import { AuthTokenService } from '../auth/auth-token.service';
 import { LicenceGuard } from './licence.guard';
 import { LicenceStateService } from './licence-state.service';
 import { MetricsService } from '../metrics/metrics.service';
-// JwtAuthGuard/CentralAuthGuard gained this dependency in the httpOnly-cookie
+// JwtAuthGuard gained this dependency in the httpOnly-cookie
 // auth migration; this module builds its provider list by hand.
 import { ConfigService } from '@nestjs/config';
 import { SessionCookieService } from '../../common/auth/session-cookie.service';
@@ -106,7 +106,9 @@ describe('LicenceGuard — hard-lock (e2e proof)', () => {
           provide: 'DRIZZLE_DB',
           useValue: {
             select: () => ({
-              from: () => ({ where: () => ({ limit: async () => (storedRow ? [storedRow] : []) }) }),
+              from: () => ({
+                where: () => ({ limit: async () => (storedRow ? [storedRow] : []) }),
+              }),
             }),
           },
         },

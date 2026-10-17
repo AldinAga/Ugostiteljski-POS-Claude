@@ -72,14 +72,14 @@ export default defineConfig(({ mode }) => {
       // 3000 is cloud-api's own port (see apps/cloud-api/.env's PORT=3000) --
       // pos-web needs a real, reachable backend to proxy to, so it cannot
       // also claim that port. 3004 is the next free one after
-      // admin-web/central-admin-web/kds-web's 3001-3003.
+      // admin-web/kds-web's 3001/3003.
       port: 3004,
       host: true,
       proxy: {
         // Cloud API is always reached through same-origin /api/backend (see
         // .env.example) -- production's nginx does this rewrite; dev had no
         // equivalent, so every API call 404'd against pos-web's own dev
-        // server with nothing to catch it. Mirrors admin-web/central-admin-web's
+        // server with nothing to catch it. Mirrors admin-web's
         // next.config.js rewrite (/api/backend/:path* -> cloud-api's /api/v1/:path*).
         '/api/backend': {
           target: env.CLOUD_API_INTERNAL_URL || 'http://localhost:3000',
@@ -87,7 +87,7 @@ export default defineConfig(({ mode }) => {
           rewrite: (path) => path.replace(/^\/api\/backend/, '/api/v1'),
           // Identifies this proxy to cloud-api's ProxyIdentityService so it
           // treats the request as cookie-capable (same mechanism
-          // admin-web/central-admin-web's own middleware.ts provides via a
+          // admin-web's own middleware.ts provides via a
           // real reverse proxy in production). Without this,
           // POST /employees/verify-pin still authenticates correctly but
           // silently omits csrfToken from its response (falls back to the

@@ -39,7 +39,7 @@ import { NoopNotificationQueueProvider } from './providers/noop-queue.provider';
 import { DatabaseModule, DRIZZLE_DB, DATABASE_CONNECTION } from '../../database/database.module';
 import { ErrorFilter } from '../../common/filters/error.filter';
 import { createNotificationsTestStore } from './notifications.test-store';
-// JwtAuthGuard/CentralAuthGuard gained this dependency in the httpOnly-cookie
+// JwtAuthGuard gained this dependency in the httpOnly-cookie
 // auth migration; this module builds its provider list by hand.
 import { ConfigService } from '@nestjs/config';
 import { SessionCookieService } from '../../common/auth/session-cookie.service';
@@ -302,7 +302,13 @@ describe('Notifications — e2e (pravi app + in-memory baza)', () => {
   });
 
   it('GET /notification-webhook-endpoints — lists endpoints WITHOUT the secret field', async () => {
-    const res = await httpCall(app, 'GET', `${BASE}/notification-webhook-endpoints`, undefined, AUTH);
+    const res = await httpCall(
+      app,
+      'GET',
+      `${BASE}/notification-webhook-endpoints`,
+      undefined,
+      AUTH
+    );
     expect(res.status).toBe(200);
     expect(res.body.length).toBeGreaterThan(0);
     for (const row of res.body) {
@@ -350,7 +356,7 @@ describe('Notifications — e2e (pravi app + in-memory baza)', () => {
     expect(res.body.secret).not.toBe(created.body.secret);
   });
 
-  it('PATCH /notification-webhook-endpoints/:id — another tenant\'s id → 404, never leaks whether it exists', async () => {
+  it("PATCH /notification-webhook-endpoints/:id — another tenant's id → 404, never leaks whether it exists", async () => {
     const created = await httpCall(
       app,
       'POST',

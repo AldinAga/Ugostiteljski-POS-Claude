@@ -19,18 +19,12 @@ export const configSchema = z.object({
   // Explicit CORS allowlist. Reflecting `origin: true` (any origin) together
   // with `credentials: true` is a CORS misconfiguration — this must be a
   // concrete list of trusted frontend origins. The dev default covers the
-  // local dev ports of admin-web (3001), central-admin-web (3002), pos-web
-  // (3000) and kds-web (3003). PRODUCTION MUST SET CORS_ORIGINS EXPLICITLY
+  // local dev ports of admin-web (3001), pos-web (3000) and kds-web (3003). PRODUCTION MUST SET CORS_ORIGINS EXPLICITLY
   // to the real deployed frontend origin(s) — the dev default is not safe
   // for production use.
   corsOrigins: z
     .array(z.string())
-    .default([
-      'http://localhost:3000',
-      'http://localhost:3001',
-      'http://localhost:3002',
-      'http://localhost:3003',
-    ]),
+    .default(['http://localhost:3000', 'http://localhost:3001', 'http://localhost:3003']),
 
   database: z.object({
     url: z.string().min(1),
@@ -51,8 +45,7 @@ export const configSchema = z.object({
   // Tenant-employee JWT signing (AuthModule). READ THIS BEFORE CHANGING:
   //
   // The real enforcement for `secret` is NOT here — it's the module-level
-  // fail-fast in modules/auth/auth.module.ts (and its central-admin twin in
-  // modules/central-auth/central-auth.module.ts). That ordering is deliberate
+  // fail-fast in modules/auth/auth.module.ts. That ordering is deliberate
   // and cannot be inverted: AppModule's `imports: [...]` array evaluates
   // AuthModule at import time, which is strictly BEFORE ConfigModule.forRoot's
   // validate() ever runs. A `.min(1)` here would therefore fire second, and
@@ -92,8 +85,8 @@ export const configSchema = z.object({
   // rest with DeliverySecretEncryptionService — there is no global fallback credential,
   // since every tenant has its own separate contract with each platform. The only
   // delivery-related env var is DELIVERY_SECRET_ENCRYPTION_KEY, read directly from
-  // process.env by that service (same pattern as CENTRAL_MFA_ENCRYPTION_KEY), not through
-  // this schema.
+  // process.env by that service (same pattern as TURNSTILE_SITE_KEY/TURNSTILE_SECRET and
+  // LOGIN_BACKGROUND_URL, read by modules/platform), not through this schema.
 
   auth: z.object({
     omitTokenFromLoginBodyEnabled: z.boolean().default(false),
@@ -104,19 +97,11 @@ export const configSchema = z.object({
     posWeb: proxyIdentityAppSchema,
     kdsWeb: proxyIdentityAppSchema,
     adminWeb: proxyIdentityAppSchema,
-    centralAdminWeb: proxyIdentityAppSchema,
-  }),
-
-  entitlement: z.object({
-    privateKey: z.string().min(1),
-    keyId: z.string().min(1),
-    publicKey: z.string().min(1),
-    algorithm: z.enum(['Ed25519']).default('Ed25519'),
   }),
 
   // Signs employee assertions (void / payment authorisations the site gateway verifies offline).
-  // A key of its own, NOT the entitlement key: the licence key is being retired with the old
-  // central admin, and a gateway that trusted one key for both could never drop it. Empty when
+  // A key of its own: the old entitlement (licence) key was retired with POS's own central admin
+  // -- licences now come from Centralni admin -- and assertions never shared it. Empty when
   // unset; production refuses to start without it (bootstrap/resolve-secrets.ts) and the signer
   // answers 503 rather than falling back to another key.
   employeeAssertion: z.object({
@@ -160,29 +145,6 @@ export const configSchema = z.object({
     })
     .optional(),
 
-  // Subscription/billing provider webhook signature verification
-  // (EntitlementController POST /entitlements/webhooks/subscription). No
-  // specific payment/subscription provider is wired into this codebase yet —
-  // there is no STRIPE_*/PADDLE_*/etc. config anywhere and the webhook
-  // handler has never parsed a provider-specific payload — so this is a
-  // provider-agnostic HMAC-SHA256 verifier (shared secret + timestamped
-  // signature, the near-universal webhook-auth pattern) rather than a fake
-  // vendor-specific scheme. Once a real provider is chosen, replace
-  // SubscriptionWebhookSignatureService with that provider's actual scheme.
-  // Optional at the top level, same `redis.enabled`/`objectStorage` pattern:
-  // the endpoint must still boot without it configured, but
-  // SubscriptionWebhookSignatureService.verify() REJECTS every webhook with
-  // 503 while unset rather than silently accepting unsigned requests — see
-  // that service for the "fail honest, not fake" rationale.
-  subscriptionWebhook: z
-    .object({
-      secret: z.string().min(1),
-      // Replay-protection window: how far a webhook's `X-Webhook-Timestamp`
-      // header may drift from "now" (either direction) before it's rejected.
-      toleranceSeconds: z.number().int().positive().default(300),
-    })
-    .optional(),
-
   // Client crash reporting (docs/crash-reporting.md, POST /api/v1/telemetry/crash).
   // Disabled by default — PLAN.md B2/C3: the route is unauthenticated and its
   // per-IP rate limiter (see modules/telemetry/crash-throttle.guard.ts) is
@@ -223,11 +185,6 @@ export interface EnvConfig {
   PROXY_IDENTITY_KDS_WEB_ORIGIN?: string;
   PROXY_IDENTITY_ADMIN_WEB?: string;
   PROXY_IDENTITY_ADMIN_WEB_ORIGIN?: string;
-  PROXY_IDENTITY_CENTRAL_ADMIN_WEB?: string;
-  PROXY_IDENTITY_CENTRAL_ADMIN_WEB_ORIGIN?: string;
-  ENTITLEMENT_PRIVATE_KEY?: string;
-  ENTITLEMENT_KEY_ID?: string;
-  ENTITLEMENT_KEY_PUBLIC?: string;
   EMPLOYEE_ASSERTION_PRIVATE_KEY?: string;
   EMPLOYEE_ASSERTION_KEY_ID?: string;
   OBJECT_STORAGE_ENDPOINT?: string;
@@ -237,8 +194,6 @@ export interface EnvConfig {
   OBJECT_STORAGE_SECRET_ACCESS_KEY?: string;
   OBJECT_STORAGE_FORCE_PATH_STYLE?: string;
   FCM_SERVER_KEY?: string;
-  SUBSCRIPTION_WEBHOOK_SECRET?: string;
-  SUBSCRIPTION_WEBHOOK_TOLERANCE_SECONDS?: string;
   CRASH_REPORTING_ENABLED?: string;
 }
 
@@ -313,16 +268,6 @@ export function parseConfig(env: EnvConfig): AppConfig {
         identity: env.PROXY_IDENTITY_ADMIN_WEB || undefined,
         origin: env.PROXY_IDENTITY_ADMIN_WEB_ORIGIN || undefined,
       },
-      centralAdminWeb: {
-        identity: env.PROXY_IDENTITY_CENTRAL_ADMIN_WEB || undefined,
-        origin: env.PROXY_IDENTITY_CENTRAL_ADMIN_WEB_ORIGIN || undefined,
-      },
-    },
-
-    entitlement: {
-      privateKey: env.ENTITLEMENT_PRIVATE_KEY || '',
-      keyId: env.ENTITLEMENT_KEY_ID || 'default',
-      publicKey: env.ENTITLEMENT_KEY_PUBLIC || '',
     },
 
     employeeAssertion: {
@@ -353,15 +298,6 @@ export function parseConfig(env: EnvConfig): AppConfig {
     push: env.FCM_SERVER_KEY
       ? {
           fcmServerKey: env.FCM_SERVER_KEY,
-        }
-      : undefined,
-
-    subscriptionWebhook: env.SUBSCRIPTION_WEBHOOK_SECRET
-      ? {
-          secret: env.SUBSCRIPTION_WEBHOOK_SECRET,
-          toleranceSeconds: env.SUBSCRIPTION_WEBHOOK_TOLERANCE_SECONDS
-            ? parseInt(env.SUBSCRIPTION_WEBHOOK_TOLERANCE_SECONDS, 10)
-            : undefined,
         }
       : undefined,
 

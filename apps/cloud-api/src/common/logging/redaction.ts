@@ -52,12 +52,12 @@ export const REDACTED = '[REDACTED]';
  * Sourced from an audit of what actually reaches this process:
  *   • `authorization` / `cookie`             — every authenticated HTTP request
  *   • `xdevicecredential` / `credential`     — SyncDeviceAuthGuard (site-gateway → cloud-api)
- *   • `xwebhooksignature` / `signature`      — SubscriptionWebhookSignatureService
+ *   • `xwebhooksignature` / `signature`      — inbound/outbound webhook signatures
  *   • `password` / `pin` / their hashes      — AuthController login bodies, EmployeeService
- *   • `mfasecret` / `totpsecret` / `otp`     — CentralAuthTotpService, MfaEncryptionService
+ *   • `mfasecret` / `totpsecret` / `otp`     — one-time codes (kept: cheap, and any future MFA)
  *   • `token` family                         — AuthTokenService, KdsGateway handshakes
- *   • `*key` / `*secret` family              — JWT_SECRET, ENTITLEMENT_PRIVATE_KEY,
- *                                              CENTRAL_MFA_ENCRYPTION_KEY, FCM_SERVER_KEY,
+ *   • `*key` / `*secret` family              — JWT_SECRET, EMPLOYEE_ASSERTION_PRIVATE_KEY,
+ *                                              TURNSTILE_SECRET, FCM_SERVER_KEY,
  *                                              OBJECT_STORAGE_SECRET_ACCESS_KEY
  *   • `databaseurl` / `redisurl` / `dsn`     — connection strings embed a password
  */

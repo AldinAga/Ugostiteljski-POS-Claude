@@ -6,7 +6,6 @@ import { OwnerActivationController } from '../../modules/auth/owner-activation.c
 import { EmployeeController } from '../../modules/auth/employee.controller';
 import { DeviceController } from '../../modules/devices/device.controller';
 import { MetricsService } from '../../modules/metrics/metrics.service';
-import { EntitlementController } from '../../modules/subscription/entitlement.controller';
 import { SyncController } from '../../modules/sync/sync.controller';
 import { SKIP_AUTH_KEY } from './jwt-auth.decorator';
 import { JwtAuthGuard } from './jwt-auth.guard';
@@ -39,9 +38,6 @@ describe('@SkipAuth without @SkipTenancy route matrix', () => {
     ['POST /employees/verify-pin', EmployeeController, 'verifyPin'],
     ['POST /devices/pairing-codes/redeem', DeviceController, 'redeemPairingCode'],
     ['GET /devices/trust-keys', DeviceController, 'trustKeys'],
-    ['GET /entitlements/current/:tenantId', EntitlementController, 'getCurrent'],
-    ['GET /entitlements/trust-keys', EntitlementController, 'listTrustKeys'],
-    ['POST /entitlements/webhooks/subscription', EntitlementController, 'webhook'],
     ['POST /sync/events', SyncController, 'ingestEvent'],
   ] as const;
 

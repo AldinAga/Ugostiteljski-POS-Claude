@@ -16,8 +16,8 @@ import {
 import type { Logger } from '../core/logger.js';
 import type { LicenceStore, InstallationSecret } from './licence-store.js';
 import {
-  CentralAdminRefusal,
-  CentralAdminUnavailable,
+  ParentRefusal,
+  ParentUnavailable,
   type InstallationAuth,
   type LicenceClient,
 } from './licence-client.js';
@@ -375,7 +375,7 @@ export class LicenceManager {
         response = await this.client.activate(trimmed, secret.publicKey);
         this.reachable = true;
       } catch (err) {
-        if (err instanceof CentralAdminRefusal) {
+        if (err instanceof ParentRefusal) {
           this.reachable = true;
           const retryable = RETRYABLE_ACTIVATION_CODES.has(err.code) || err.status === 429;
           if (!retryable) this.store.writeSecret({ ...secret, pendingActivationCode: null });
@@ -563,7 +563,7 @@ export class LicenceManager {
   }
 
   private handleCallError(err: unknown, at: string): void {
-    if (err instanceof CentralAdminRefusal) {
+    if (err instanceof ParentRefusal) {
       this.reachable = true;
       if (err.code === 'installation_revoked') {
         this.store.markRevoked(at);
@@ -581,7 +581,7 @@ export class LicenceManager {
     }
     this.reachable = false;
     const message =
-      err instanceof CentralAdminUnavailable ? err.message : 'Centralni admin nije dostupan';
+      err instanceof ParentUnavailable ? err.message : 'Centralni admin nije dostupan';
     this.store.recordRefresh(at, message, false);
     this.logger.warn(`Licence refresh failed: ${message}`);
   }

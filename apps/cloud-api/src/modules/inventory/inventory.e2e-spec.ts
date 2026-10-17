@@ -41,7 +41,7 @@ import { DatabaseModule, DRIZZLE_DB, DATABASE_CONNECTION } from '../../database/
 import { ErrorFilter } from '../../common/filters/error.filter';
 import { TenancyGuard } from '../../common/guards/tenancy.guard';
 import { NotificationsService } from '../notifications/notifications.service';
-// JwtAuthGuard/CentralAuthGuard gained this dependency in the httpOnly-cookie
+// JwtAuthGuard gained this dependency in the httpOnly-cookie
 // auth migration; this module builds its provider list by hand.
 import { ConfigService } from '@nestjs/config';
 import { SessionCookieService } from '../../common/auth/session-cookie.service';

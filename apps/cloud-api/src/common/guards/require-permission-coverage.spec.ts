@@ -17,8 +17,7 @@ import { PERMISSION_KEY, RequirePermission } from './permissions.decorator';
  * on ALLOWLIST below with a written reason.
  *
  * @SkipAuth() routes are out of scope: they either carry no tenant principal at
- * all (public, webhook, device-pairing, site-gateway) or are guarded by a
- * different principal (CentralAuthGuard for /central/*), so PermissionGuard has
+ * all (public, device-pairing, site-gateway, internal job triggers), so PermissionGuard has
  * nothing to check on them.
  */
 
@@ -133,9 +132,11 @@ describe('@RequirePermission coverage (fail-closed PermissionGuard)', () => {
 
   it('actually found the controllers (guards against an empty scan)', () => {
     // Independent count by a different means: file names on disk, not metadata.
-    expect(controllerFiles.length).toBeGreaterThanOrEqual(45);
-    expect(routes.length).toBeGreaterThanOrEqual(250);
-    expect(routes.filter((r) => !r.skipAuth).length).toBeGreaterThanOrEqual(200);
+    // Lowered when POS's own central-admin/central-auth/subscription controllers were removed
+    // (phase 2): 36 controller files and ~229 route decorators remained.
+    expect(controllerFiles.length).toBeGreaterThanOrEqual(30);
+    expect(routes.length).toBeGreaterThanOrEqual(200);
+    expect(routes.filter((r) => !r.skipAuth).length).toBeGreaterThanOrEqual(170);
   });
 
   it('every authenticated handler requires a permission or is allowlisted with a reason', () => {

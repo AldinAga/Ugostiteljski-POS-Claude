@@ -129,8 +129,8 @@ async function bootstrap() {
   //     response has none, so they are inert; COEP would additionally break
   //     the Swagger UI. Off.
   //   • crossOriginResourcePolicy is forced to 'cross-origin' rather than
-  //     helmet's 'same-origin' default. pos-web, kds-web, admin-web and
-  //     central-admin-web are all served from different origins than this API
+  //     helmet's 'same-origin' default. pos-web, kds-web and admin-web
+  //     are all served from different origins than this API
   //     (see their VITE_/NEXT_PUBLIC_ API base URLs), and CORS — configured
   //     just below from an explicit allowlist — is the control that actually
   //     gates who may read these responses.

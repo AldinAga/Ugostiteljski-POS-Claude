@@ -11,7 +11,6 @@ import {
 } from '../../common/auth';
 import { AuthController } from './auth.controller';
 import { EmployeeController } from './employee.controller';
-import { CentralAuthController } from '../central-auth/central-auth.controller';
 import { TurnstileService } from '../platform/turnstile.service';
 
 const disabledTurnstile = {
@@ -29,7 +28,6 @@ function testConfig(omitTokenFromLoginBodyEnabled?: boolean): ConfigService {
     proxyIdentity: {
       enforcementEnabled: false,
       posWeb: { identity: 'pos-secret', origin: 'https://app.example.test' },
-      centralAdminWeb: { identity: 'central-secret', origin: 'https://app.example.test' },
     },
   });
 }
@@ -206,149 +204,6 @@ describe('independent cookie-issuance and body-token gates', () => {
     expect('csrfToken' in result).toBe(cookie);
     expect(response.cookie).toHaveBeenCalledTimes(cookie ? 1 : 0);
   });
-
-  function centralController(omitTokenFromLoginBodyEnabled?: boolean) {
-    const localConfig = testConfig(omitTokenFromLoginBodyEnabled);
-    const centralService = {
-      login: jest.fn().mockResolvedValue({ token: 'central-token', expiresIn: 3600 }),
-      verifyMfaLogin: jest.fn().mockResolvedValue({ token: 'central-token', expiresIn: 3600 }),
-      verifyToken: jest.fn().mockReturnValue({
-        centralAdminId: 'admin-1',
-        scope: 'central_admin',
-        tokenType: 'access',
-        jti: 'central-jti',
-      }),
-    };
-    return new CentralAuthController(
-      centralService as any,
-      new ProxyIdentityService(localConfig),
-      new SessionCookieService(localConfig),
-      new CsrfService(localConfig),
-      disabledTurnstile
-    );
-  }
-
-  it.each([
-    {
-      flow: 'login',
-      name: 'flag off by default with both signals',
-      omitEnabled: undefined,
-      capable: true,
-      token: true,
-      cookie: true,
-    },
-    {
-      flow: 'login',
-      name: 'flag off by default with a missing marker',
-      omitEnabled: undefined,
-      capable: false,
-      token: true,
-      cookie: false,
-    },
-    {
-      flow: 'login',
-      name: 'flag on with both signals',
-      omitEnabled: true,
-      capable: true,
-      token: false,
-      cookie: true,
-    },
-    {
-      flow: 'login',
-      name: 'flag on with a missing marker',
-      omitEnabled: true,
-      capable: false,
-      token: true,
-      cookie: false,
-    },
-    {
-      flow: 'MFA verify',
-      name: 'flag off by default with both signals',
-      omitEnabled: undefined,
-      capable: true,
-      token: true,
-      cookie: true,
-    },
-    {
-      flow: 'MFA verify',
-      name: 'flag off by default with a missing marker',
-      omitEnabled: undefined,
-      capable: false,
-      token: true,
-      cookie: false,
-    },
-    {
-      flow: 'MFA verify',
-      name: 'flag on with both signals',
-      omitEnabled: true,
-      capable: true,
-      token: false,
-      cookie: true,
-    },
-    {
-      flow: 'MFA verify',
-      name: 'flag on with a missing marker',
-      omitEnabled: true,
-      capable: false,
-      token: true,
-      cookie: false,
-    },
-  ])('central $flow: $name', async ({ flow, omitEnabled, capable, token, cookie }) => {
-    const controller = centralController(omitEnabled);
-    const response = responseMock();
-    const request = requestFor(
-      flow === 'login' ? '/api/v1/central/auth/login' : '/api/v1/central/auth/mfa/verify',
-      'central-secret',
-      capable
-    );
-    const result =
-      flow === 'login'
-        ? await controller.login(
-            { email: 'admin@example.test', password: 'pw' },
-            request,
-            response as any
-          )
-        : await controller.verifyMfa(
-            { pendingToken: 'pending-token', code: '123456' },
-            request,
-            response as any
-          );
-
-    expect('token' in result).toBe(token);
-    expect(result).not.toHaveProperty('accessToken');
-    expect('csrfToken' in result).toBe(cookie);
-    expect(response.cookie).toHaveBeenCalledTimes(cookie ? 1 : 0);
-  });
-
-  it('central /me returns only the real role model plus jti-bound CSRF', async () => {
-    const proxyIdentity = new ProxyIdentityService(config);
-    const cookies = new SessionCookieService(config);
-    const csrf = new CsrfService(config);
-    const centralService = {
-      getCurrentUser: jest.fn().mockResolvedValue({
-        id: 'admin-1',
-        email: 'admin@example.test',
-        displayName: 'Admin',
-        role: 'support',
-      }),
-    };
-    const controller = new CentralAuthController(
-      centralService as any,
-      proxyIdentity,
-      cookies,
-      csrf,
-      disabledTurnstile
-    );
-    const result = await controller.me({ centralAdminId: 'admin-1', jti: 'central-jti' });
-    expect(result).toEqual({
-      id: 'admin-1',
-      email: 'admin@example.test',
-      displayName: 'Admin',
-      role: 'support',
-      csrfToken: csrf.issue('central-jti'),
-    });
-    expect(result).not.toHaveProperty('permissions');
-  });
 });
 
 describe('logout CSRF and cookie clearing semantics', () => {
@@ -414,32 +269,6 @@ describe('logout CSRF and cookie clearing semantics', () => {
       instance.logout(requestFor('/api/v1/auth/logout', 'pos-secret'), responseMock() as any)
     ).resolves.toBeUndefined();
     expect(cookieService.clearTenant).toHaveBeenCalledTimes(1);
-  });
-
-  it('central logout uses the central cookie and the same CSRF rules', async () => {
-    const centralService = {
-      verifyToken: jest.fn().mockReturnValue({
-        centralAdminId: 'admin-1',
-        scope: 'central_admin',
-        tokenType: 'access',
-        jti: 'central-jti',
-      }),
-    };
-    const cookieService = {
-      readCentral: jest.fn().mockReturnValue('central-token'),
-      clearCentral: jest.fn(),
-    };
-    const instance = new CentralAuthController(
-      centralService as any,
-      proxyIdentity,
-      cookieService as any,
-      csrf,
-      disabledTurnstile
-    );
-    const request = requestFor('/api/v1/central/auth/logout', 'central-secret');
-    request.headers[CSRF_HEADER] = csrf.issue('central-jti');
-    await expect(instance.logout(request, responseMock() as any)).resolves.toBeUndefined();
-    expect(cookieService.clearCentral).toHaveBeenCalledTimes(1);
   });
 
   it('uses host-only, httpOnly, Path=/ cookies with matching clear options', () => {

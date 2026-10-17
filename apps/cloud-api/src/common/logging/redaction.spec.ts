@@ -71,7 +71,7 @@ describe('log redaction', () => {
       'method',
       'path',
       'orderId',
-      'keyId', // ENTITLEMENT_KEY_ID is a public key *identifier*, not key material
+      'keyId', // a key id (e.g. EMPLOYEE_ASSERTION_KEY_ID) is an identifier, not key material
     ])('leaves %s alone', (name) => {
       expect(isSensitiveFieldName(name)).toBe(false);
     });

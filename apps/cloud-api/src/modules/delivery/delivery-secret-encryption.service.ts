@@ -3,17 +3,14 @@ import * as crypto from 'node:crypto';
 
 /**
  * Encrypts/decrypts Wolt/Glovo API keys and webhook secrets at rest
- * (AES-256-GCM), same construction as MfaEncryptionService
- * (common/security/mfa-encryption.service.ts) but with its OWN key
- * (DELIVERY_SECRET_ENCRYPTION_KEY) rather than reusing
- * CENTRAL_MFA_ENCRYPTION_KEY -- this repo's convention is one key per
- * secret domain (CENTRAL_JWT_SECRET vs CENTRAL_MFA_ENCRYPTION_KEY are
- * likewise separate), so a leak of one domain's key never exposes another.
+ * (AES-256-GCM) with its OWN key (DELIVERY_SECRET_ENCRYPTION_KEY) -- this
+ * repo's convention is one key per secret domain, so a leak of one domain's
+ * key never exposes another.
  *
  * These secrets are entered by a restaurant owner through admin-web's own
  * Settings page (delivery_platform_configs.apiKeyEncrypted/
- * webhookSecretEncrypted), not through a .env file -- unlike JWT_SECRET/
- * CENTRAL_MFA_ENCRYPTION_KEY this key only protects tenant-supplied
+ * webhookSecretEncrypted), not through a .env file -- unlike JWT_SECRET
+ * this key only protects tenant-supplied
  * third-party credentials, but it still deserves encryption at rest for
  * the same "DB read access should not equal credential access" reason.
  *

@@ -25,19 +25,12 @@ export class ProxyIdentityGuard implements CanActivate {
 
     if (!this.proxyIdentity.enforcementEnabled) return true;
 
-    const routeClass = this.proxyIdentity.routeClass(request);
-    const identityClass = this.proxyIdentity.classifyRequest(request);
-
-    // Direct tenant callers (notably owner-mobile and Site Gateway) remain valid.
-    // Central routes have no legitimate direct caller and always require the
-    // central-admin proxy once enforcement is enabled.
-    if (
-      (routeClass === 'tenant' && !identityWasSupplied) ||
-      (identityWasSupplied && identityClass === routeClass)
-    ) {
+    // Direct callers (notably owner-mobile and Site Gateway) send no identity and remain
+    // valid; a supplied identity must be one of the configured tenant proxies.
+    if (!identityWasSupplied || this.proxyIdentity.classifyRequest(request) === 'tenant') {
       return true;
     }
 
-    throw new ForbiddenException('Proxy identity is not authorized for this route class');
+    throw new ForbiddenException('Proxy identity is not authorized for this route');
   }
 }

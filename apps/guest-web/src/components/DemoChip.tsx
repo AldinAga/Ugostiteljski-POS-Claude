@@ -1,5 +1,5 @@
 /**
- * Marks a central-admin demo tenant (feature #9). `isDemo` is optional because
+ * Marks a demo tenant (tenants.is_demo) (feature #9). `isDemo` is optional because
  * guest sessions stored before the field existed lack it — those show nothing.
  * Not dismissible by design.
  */

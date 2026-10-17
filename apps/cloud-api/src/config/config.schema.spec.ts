@@ -6,20 +6,16 @@ function baseEnv(overrides: Partial<EnvConfig> = {}): EnvConfig {
     DATABASE_URL: 'postgresql://postgres:postgres@localhost:5432/test',
     LOG_LEVEL: 'debug',
     PUBLIC_BASE_URL: 'http://localhost:3000',
-    ENTITLEMENT_PRIVATE_KEY: 'priv',
-    ENTITLEMENT_KEY_ID: 'key-1',
-    ENTITLEMENT_KEY_PUBLIC: 'pub',
     ...overrides,
   };
 }
 
 describe('parseConfig — CORS origin parsing', () => {
-  it('defaults to the local dev ports of admin-web, central-admin-web, pos-web and kds-web when CORS_ORIGINS is unset', () => {
+  it('defaults to the local dev ports of admin-web, pos-web and kds-web when CORS_ORIGINS is unset', () => {
     const config = parseConfig(baseEnv());
     expect(config.corsOrigins).toEqual([
       'http://localhost:3000',
       'http://localhost:3001',
-      'http://localhost:3002',
       'http://localhost:3003',
     ]);
   });
@@ -59,7 +55,6 @@ describe('parseConfig — CORS origin parsing', () => {
     expect(config.corsOrigins).toEqual([
       'http://localhost:3000',
       'http://localhost:3001',
-      'http://localhost:3002',
       'http://localhost:3003',
     ]);
   });
@@ -154,7 +149,7 @@ describe('parseConfig — proxy identity origins', () => {
 });
 
 describe('parseConfig — employee assertion signing key', () => {
-  it('reads the assertion key and id from their own variables, not the licence key', () => {
+  it('reads the assertion key and id from their own variables', () => {
     const config = parseConfig(
       baseEnv({
         EMPLOYEE_ASSERTION_PRIVATE_KEY: 'assertion-priv',
@@ -162,10 +157,11 @@ describe('parseConfig — employee assertion signing key', () => {
       })
     );
     expect(config.employeeAssertion).toEqual({ privateKey: 'assertion-priv', keyId: 'ea-1' });
-    expect(config.employeeAssertion.privateKey).not.toBe(config.entitlement.privateKey);
+    // The retired licence key has no config entry left to fall back to.
+    expect(config).not.toHaveProperty('entitlement');
   });
 
-  it('leaves the key empty when unset, so the signer refuses instead of using the licence key', () => {
+  it('leaves the key empty when unset, so the signer refuses instead of using another key', () => {
     const config = parseConfig(baseEnv());
     expect(config.employeeAssertion.privateKey).toBe('');
     expect(config.employeeAssertion.keyId).toBe('default');

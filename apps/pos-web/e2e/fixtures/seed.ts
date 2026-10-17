@@ -3,7 +3,7 @@
  * see the field-by-field provenance notes in fixtures/backend.ts.
  *
  * All money is in INTEGER MINOR units, matching the whole codebase. RSD formatting is
- * deterministic (packages/money has its own currency registry, it does not use Intl),
+ * deterministic (@platform/money has its own currency registry, it does not use Intl),
  * so tests can assert on exact strings: 12000 -> "120,00 din.", 24000 -> "240,00 din.".
  */
 import { E2E_TENANT_ID } from './endpoints';

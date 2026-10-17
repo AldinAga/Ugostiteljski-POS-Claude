@@ -11,9 +11,9 @@ import {
 
 /**
  * ADR-0021 step 1: "what's latest for my channel" lookup. The real
- * implementation is `GET /central/devices/:id/update-channel` on the
- * central API — deliberately out of scope for this module (a separate,
- * parallel task owns the central-api endpoint). This interface is the seam
+ * implementation is the device-credential route
+ * `POST /devices/:id/update-channel` on cloud-api — deliberately out of scope
+ * for this module. This interface is the seam
  * a follow-up wires a real HTTP client into.
  */
 export interface UpdateInfoProvider {
@@ -44,7 +44,7 @@ export interface BundleDownloader {
  * TODO(ADR-0021 step 6 / Negative consequences): replace with a real check
  * against active payment/fiscal reconciliation state, disk space (>= 2x
  * bundle size), and the configured maintenance window (with Owner/Admin
- * force-approve override from central-admin-web's device panel).
+ * force-approve override from an operator screen).
  */
 export class AlwaysAllowPreconditionGate {
   async canProceed(): Promise<{ allowed: boolean; reason?: string }> {
@@ -204,7 +204,10 @@ export class UpdateManagerService {
     return this.installAndVerify(manifest, bundleDir);
   }
 
-  private async installAndVerify(manifest: UpdateManifest, bundleDir: string): Promise<UpdateOutcome> {
+  private async installAndVerify(
+    manifest: UpdateManifest,
+    bundleDir: string
+  ): Promise<UpdateOutcome> {
     // Step 5
     const previousVersion =
       (await backupCurrentInstall(this.deps.installLayout)) ??

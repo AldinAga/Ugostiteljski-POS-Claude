@@ -39,7 +39,7 @@ import { RequireModule } from './module.decorator';
 import { ModuleGuard } from './module.guard';
 import { AuthTokenService } from '../../modules/auth/auth-token.service';
 import { MetricsService } from '../../modules/metrics/metrics.service';
-// JwtAuthGuard/CentralAuthGuard gained this dependency in the httpOnly-cookie
+// JwtAuthGuard gained this dependency in the httpOnly-cookie
 // auth migration; this module builds its provider list by hand.
 import { ConfigService } from '@nestjs/config';
 import { SessionCookieService } from '../auth/session-cookie.service';
@@ -130,14 +130,22 @@ describe('Module-entitlement enforcement — ModuleGuard (e2e proof)', () => {
 
   beforeAll(async () => {
     FakeLicenceAttachGuard.licencesByTenant = {
-      [CATALOG_ONLY_TENANT]: { state: 'VALID', modules: new Set(['orders','catalog']), limits: {} },
+      [CATALOG_ONLY_TENANT]: {
+        state: 'VALID',
+        modules: new Set(['orders', 'catalog']),
+        limits: {},
+      },
       // Centralni admin switched orders off; everything else stays on.
       [ORDERS_OFF_TENANT]: {
         state: 'VALID',
         modules: new Set(['catalog', 'identity', 'tenancy']),
         limits: {},
       },
-      [FULL_CHAIN_TENANT]: { state: 'VALID', modules: new Set(['orders','catalog','identity','tenancy']), limits: {} },
+      [FULL_CHAIN_TENANT]: {
+        state: 'VALID',
+        modules: new Set(['orders', 'catalog', 'identity', 'tenancy']),
+        limits: {},
+      },
     };
 
     const moduleRef = await Test.createTestingModule({
@@ -154,7 +162,7 @@ describe('Module-entitlement enforcement — ModuleGuard (e2e proof)', () => {
         },
         AuthTokenService,
         MetricsService,
-        // ModuleGuard reads the central-tenant-override / local-tenant-disable
+        // ModuleGuard reads the local-tenant-disable
         // / location-disable tiers from the database (see module.guard.ts).
         //
         // This stub used to be a bare `{}`, on the stated grounds that "this
@@ -231,7 +239,7 @@ describe('Module-entitlement enforcement — ModuleGuard (e2e proof)', () => {
     expect(res.body.message).toMatch(/dependency/);
   });
 
-it('names the switched-off module in the 403, while the tenant keeps reading through another module', async () => {
+  it('names the switched-off module in the 403, while the tenant keeps reading through another module', async () => {
     const { token } = authTokenService.issueAccessToken(EMPLOYEE, ORDERS_OFF_TENANT);
     const headers = { authorization: `Bearer ${token}`, 'x-tenant-id': ORDERS_OFF_TENANT };
     const off = await httpCall(app, 'GET', '/module-gate-test/orders-chain', headers);

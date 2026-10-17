@@ -92,8 +92,7 @@ describe('shouldUsePrettyTransport — APP_ENV gating', () => {
   });
 
   it('fails loudly rather than pretty-printing in production', () => {
-    // Same posture as JWT_SECRET in auth.module.ts and
-    // CENTRAL_MFA_ENCRYPTION_KEY in mfa-encryption.service.ts.
+    // Same posture as JWT_SECRET in auth.module.ts.
     expect(() => shouldUsePrettyTransport('production', 'true')).toThrow(/APP_ENV=production/);
   });
 

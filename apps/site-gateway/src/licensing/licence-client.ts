@@ -7,27 +7,27 @@ import { signRequest, type LicenseEnvelope, type SignedKeySet } from '@platform/
  * signRequest, so the bytes match what the server verifies.
  *
  * Errors come in exactly two kinds, and callers must keep them apart:
- *  - CentralAdminRefusal: the parent understood and said no (`{code, message}`, 4xx). Some of
+ *  - ParentRefusal: the parent understood and said no (`{code, message}`, 4xx). Some of
  *    these are verdicts (installation_revoked), some are ours to fix (request_unauthenticated).
- *  - CentralAdminUnavailable: no answer we can trust (network, timeout, 5xx, odd shape). This is
+ *  - ParentUnavailable: no answer we can trust (network, timeout, 5xx, odd shape). This is
  *    "I don't know" and must never be read as a verdict either way.
  */
 
-export class CentralAdminRefusal extends Error {
+export class ParentRefusal extends Error {
   constructor(
     readonly code: string,
     readonly status: number,
     message: string
   ) {
     super(message);
-    this.name = 'CentralAdminRefusal';
+    this.name = 'ParentRefusal';
   }
 }
 
-export class CentralAdminUnavailable extends Error {
+export class ParentUnavailable extends Error {
   constructor(message: string) {
     super(message);
-    this.name = 'CentralAdminUnavailable';
+    this.name = 'ParentUnavailable';
   }
 }
 
@@ -64,7 +64,7 @@ const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
  * time is forgeable. So https is required, except to this machine itself, or with the explicit
  * staging flag (the NAS staging parent is plain http on the LAN).
  */
-export function assertSecureCentralAdminUrl(baseUrl: string, allowInsecure: boolean): void {
+export function assertSecureParentUrl(baseUrl: string, allowInsecure: boolean): void {
   let url: URL;
   try {
     url = new URL(baseUrl);
@@ -87,7 +87,7 @@ export class LicenceClient {
 
   constructor(options: LicenceClientOptions) {
     this.baseUrl = options.baseUrl.trim().replace(/\/+$/, '');
-    assertSecureCentralAdminUrl(this.baseUrl, options.allowInsecure === true);
+    assertSecureParentUrl(this.baseUrl, options.allowInsecure === true);
     this.fetchImpl = options.fetchImpl ?? fetch;
     this.timeoutMs = options.timeoutMs ?? 15_000;
     this.now = options.now ?? (() => new Date());
@@ -106,9 +106,7 @@ export class LicenceClient {
       typeof body?.license !== 'object' ||
       typeof body?.keySet !== 'object'
     ) {
-      throw new CentralAdminUnavailable(
-        'Centralni admin je vratio neočekivan odgovor na aktivaciju'
-      );
+      throw new ParentUnavailable('Centralni admin je vratio neočekivan odgovor na aktivaciju');
     }
     return body as ActivationResponse;
   }
@@ -121,9 +119,7 @@ export class LicenceClient {
     if (res.status === 304) return { status: 'not_modified' };
     const envelope = await this.readBody(res);
     if (!envelope || typeof envelope !== 'object') {
-      throw new CentralAdminUnavailable(
-        'Centralni admin je vratio licencu koja se ne može pročitati'
-      );
+      throw new ParentUnavailable('Centralni admin je vratio licencu koja se ne može pročitati');
     }
     return { status: 'ok', envelope, refreshError: res.headers.get('x-license-refresh-error') };
   }
@@ -140,9 +136,7 @@ export class LicenceClient {
       typeof body?.serverTime !== 'string' ||
       !(latest === null || (typeof latest === 'number' && Number.isSafeInteger(latest)))
     ) {
-      throw new CentralAdminUnavailable(
-        'Centralni admin je vratio neočekivan odgovor na heartbeat'
-      );
+      throw new ParentUnavailable('Centralni admin je vratio neočekivan odgovor na heartbeat');
     }
     return { serverTime: body.serverTime, latestRevision: latest };
   }
@@ -152,7 +146,7 @@ export class LicenceClient {
     const res = await this.send('GET', `/v1/keys?since=${encodeURIComponent(since)}`, '');
     const body = await this.readBody(res);
     if (!Array.isArray(body?.keySets)) {
-      throw new CentralAdminUnavailable('Centralni admin je vratio neočekivan skup ključeva');
+      throw new ParentUnavailable('Centralni admin je vratio neočekivan skup ključeva');
     }
     return body.keySets as SignedKeySet[];
   }
@@ -193,22 +187,20 @@ export class LicenceClient {
       });
     } catch (e) {
       // Not echoing the error text: network errors can quote request details.
-      throw new CentralAdminUnavailable(
+      throw new ParentUnavailable(
         `Centralni admin nije dostupan (${(e as Error)?.name ?? 'greška'})`
       );
     }
     if (res.status === 304 || (res.status >= 200 && res.status < 300)) return res;
     const err = await this.readBody(res);
     if (res.status >= 400 && res.status < 500 && typeof err?.code === 'string') {
-      throw new CentralAdminRefusal(
+      throw new ParentRefusal(
         err.code,
         res.status,
         typeof err.message === 'string' ? err.message : err.code
       );
     }
-    throw new CentralAdminUnavailable(
-      `Centralni admin je odgovorio neočekivano (HTTP ${res.status})`
-    );
+    throw new ParentUnavailable(`Centralni admin je odgovorio neočekivano (HTTP ${res.status})`);
   }
 
   private async readBody(res: Response): Promise<any> {

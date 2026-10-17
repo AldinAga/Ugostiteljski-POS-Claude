@@ -4,7 +4,7 @@ import path from 'node:path';
 import Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { runMigrations } from '../database/migrate.js';
-import { CentralAdminDouble } from '../test-support/central-admin-double.js';
+import { ParentDouble } from '../test-support/parent-double.js';
 import { HardLockManager } from '../components/hard-lock.js';
 import { ModuleAccessResolver } from '../components/module-access-resolver.js';
 import type { Config } from '../config/index.js';
@@ -15,7 +15,7 @@ import { TrustedClock } from './trusted-clock.js';
 
 /**
  * The site gateway as an on-prem installation of Centralni admin (phase 2, Task 10). The parent
- * here is CentralAdminDouble: licences and key sets are signed with the real SDK and every
+ * here is ParentDouble: licences and key sets are signed with the real SDK and every
  * signed request is verified with the SDK's verifier, so "VALID" below means a real Ed25519
  * signature checked out, not a mock that said so.
  */
@@ -27,7 +27,7 @@ const config = {} as Config;
 
 let dataDir: string;
 let db: Database.Database;
-let double: CentralAdminDouble;
+let double: ParentDouble;
 let nowMs: number;
 const now = () => new Date(nowMs);
 
@@ -36,7 +36,7 @@ beforeEach(() => {
   db = new Database(path.join(dataDir, 'site-gateway.db'));
   runMigrations(db);
   nowMs = Date.parse('2026-10-13T10:00:00.000Z');
-  double = new CentralAdminDouble(now());
+  double = new ParentDouble(now());
   double.now = now;
 });
 afterEach(() => {
@@ -47,7 +47,7 @@ afterEach(() => {
 function gateway(
   opts: {
     fetchImpl?: typeof fetch;
-    rootKeySet?: ReturnType<CentralAdminDouble['rootKeySet']> | null;
+    rootKeySet?: ReturnType<ParentDouble['rootKeySet']> | null;
     clock?: () => Date;
     database?: Database.Database;
   } = {}
@@ -467,7 +467,7 @@ describe('stored state hardening (review M3, M4, M8)', () => {
     const g = await activated();
     const installationId = g.store.getInstallationId()!;
     // Someone with write access to the database swaps in their own key and licence.
-    const forger = new CentralAdminDouble(now());
+    const forger = new ParentDouble(now());
     const forged = forger.signFor(installationId, { modules: ['everything'] }, 9);
     db.prepare('UPDATE installation_licence SET key_set = ?, envelope = ?').run(
       JSON.stringify(forger.rootKeySet()),

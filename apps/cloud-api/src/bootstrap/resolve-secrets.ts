@@ -16,7 +16,7 @@ import { createSecretsProvider } from '@pos/config';
 
 // The small, fixed set of true secrets this service needs (ADR-0022's
 // "Startup sequence" step 2): DB credentials, JWT signing secret, webhook
-// secrets, entitlement signing key reference. Fiscal/payment provider API
+// secrets and the employee-assertion signing key. Fiscal/payment provider API
 // keys are not yet read from process.env anywhere in cloud-api (delivery
 // platform credentials are per-tenant and encrypted at rest instead — see
 // config.schema.ts's comment above the `auth` block), so there is nothing to
@@ -26,13 +26,11 @@ const SECRET_KEYS = [
   'JWT_SECRET',
   'CSRF_SECRET',
   'GUEST_QR_SECRET',
-  'ENTITLEMENT_PRIVATE_KEY',
   'EMPLOYEE_ASSERTION_PRIVATE_KEY',
-  'SUBSCRIPTION_WEBHOOK_SECRET',
 ] as const;
 
 // Required in every environment: without a database there is nothing to
-// serve. The rest (JWT/CSRF/guestQr/entitlement/webhook secrets) have
+// serve. The rest (JWT/CSRF/guestQr secrets) have
 // documented insecure-but-functional dev fallbacks in config.schema.ts
 // (parseConfig) for local dev and the e2e suites, and their own more
 // specific fail-fast guards already exist downstream (e.g.
@@ -49,7 +47,6 @@ const REQUIRED_IN_PRODUCTION = new Set([
   'JWT_SECRET',
   'CSRF_SECRET',
   'GUEST_QR_SECRET',
-  'ENTITLEMENT_PRIVATE_KEY',
   // Without it every payment/item void on every gateway would be refused at runtime.
   'EMPLOYEE_ASSERTION_PRIVATE_KEY',
 ]);

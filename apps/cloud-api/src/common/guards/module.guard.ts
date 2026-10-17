@@ -22,7 +22,8 @@ import { MODULE_KEY } from './module.decorator';
  *
  * ```text
  * 4. CENTRAL LICENCE            (request.licence.modules + static dependency graph)
- * 5. CENTRAL TENANT OVERRIDE    (tenant_module_settings, set_by_actor_type='central_admin')
+ * 5. (retired) CENTRAL TENANT OVERRIDE -- Centralni admin now switches modules on the licence
+ *    itself (tier 4), so POS keeps no per-tenant central override rows (migration 0038).
  * 6. MODULE DEPENDENCIES        (folded into the chain walk below)
  * 7. LOCAL TENANT DISABLE       (tenant_module_settings, set_by_actor_type='tenant_admin')
  * 8. LOCATION DISABLE           (location_module_settings, scoped to request.locationId)
@@ -35,24 +36,11 @@ import { MODULE_KEY } from './module.decorator';
  *
  * Precedence rule (Phase 1 §7): "a lower tier can further restrict access,
  * but can never override a higher tier's restriction." Concretely:
- *   - a central-admin row with `enabled: false` blocks the module outright,
- *     regardless of what the tenant's own admin or a location later set;
- *   - a central-admin row with `enabled: true` (or no row at all) does NOT
- *     grant anything beyond the plan — CENTRAL TENANT OVERRIDE sits *below*
- *     CENTRAL PLAN ENTITLEMENT in the precedence order, so it can only take
- *     away access the plan already granted, never add access the plan
- *     didn't. This is a judgment call: the spec's worked example ("central
- *     system re-allows Inventory -> if the tenant admin had disabled it
- *     locally, it stays locally disabled") confirms a central "re-allow" is
- *     equivalent to *clearing the central block*, not an active grant that
- *     would outrank the tenant's own later disable — so `enabled: true`
- *     central rows are treated as "not blocking" rather than "force on";
- *   - a tenant-admin row with `enabled: false` blocks the module unless a
- *     central-admin row already did (central always wins);
- *   - a tenant-admin row with `enabled: true` re-enables a module the
- *     tenant previously disabled themselves, but (per the rule above) still
- *     cannot exceed the plan or an active central block;
- *   - a location-module-settings row (always `enabled: false` — there is no
+ *   - a module missing from the licence (or one of its dependencies) is refused outright;
+ *   - a tenant-admin row with `enabled: false` blocks the module;
+ *   - a tenant-admin row with `enabled: true` re-enables a module the tenant
+ *     previously disabled themselves, but never beyond the licence;
+ *   - a location-module-settings row (always `enabled: false` -- there is no
  *     location-level "force on", see schema comment) blocks the module only
  *     for requests resolved to that location.
  *
@@ -100,9 +88,7 @@ export class ModuleGuard implements CanActivate {
     if (skip) return true;
 
     const request = context.switchToHttp().getRequest();
-    const licence = request.licence as
-      | { modules: ReadonlySet<string> }
-      | undefined;
+    const licence = request.licence as { modules: ReadonlySet<string> } | undefined;
 
     if (!licence) {
       // Should not happen: LicenceGuard runs first and would already have thrown if the
@@ -130,8 +116,7 @@ export class ModuleGuard implements CanActivate {
   }
 
   /**
-   * Tiers 5/7/8: central-tenant-override / local-tenant-disable /
-   * location-disable. Only runs when `request.tenantId` is resolvable (it
+   * Tiers 7/8: local-tenant-disable / location-disable. Only runs when `request.tenantId` is resolvable (it
    * always is on a real request, via `TenancyGuard`) — tests/contexts with
    * no tenant context skip straight through, same fail-open-on-missing-context
    * behavior as the rest of this codebase's optional tiers.
@@ -173,17 +158,6 @@ export class ModuleGuard implements CanActivate {
         key === requiredModule
           ? `Module '${requiredModule}'`
           : `Module '${requiredModule}''s dependency '${key}'`;
-
-      // Tier 5: CENTRAL TENANT OVERRIDE. `enabled: false` blocks outright;
-      // `enabled: true` (or no row) means "not centrally blocked" — see the
-      // class-level doc comment for why central override can only take
-      // access away, never grant it.
-      const centralRow = tenantRows.find(
-        (r: any) => r.moduleKey === key && r.setByActorType === 'central_admin'
-      );
-      if (centralRow && centralRow.enabled === false) {
-        throw new ForbiddenException(`${label} is disabled for this tenant by central override`);
-      }
 
       // Tier 7: LOCAL TENANT DISABLE. The tenant's own admin voluntarily
       // turned this module off.
