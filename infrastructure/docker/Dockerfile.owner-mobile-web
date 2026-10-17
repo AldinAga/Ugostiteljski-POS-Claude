@@ -1,3 +1,4 @@
+# syntax=docker/dockerfile:1
 # ═══════════════════════════════════════════════════════════════════════════
 # owner-mobile as an Expo WEB export, for local verification on the Docker
 # stack only (the product ships as native EAS builds). Same shape as
@@ -16,12 +17,16 @@ RUN corepack enable && corepack prepare pnpm@9.6.0 --activate
 ENV PNPM_HOME="/pnpm"
 ENV PATH="$PNPM_HOME:$PATH"
 RUN pnpm config set store-dir /pnpm/store
+# Also as an env var: the npmrc secret is mounted over /root/.npmrc while fetching,
+# which would hide a store-dir written to that file and send the fetch to another store.
+ENV npm_config_store_dir=/pnpm/store
 
 FROM base AS fetch
 WORKDIR /app
-COPY pnpm-lock.yaml ./
+COPY pnpm-lock.yaml .npmrc ./
 # --ignore-scripts: skip compiling the lockfile's backend-only native modules.
-RUN pnpm fetch --ignore-scripts
+RUN --mount=type=secret,id=npmrc,target=/root/.npmrc \
+    pnpm fetch --ignore-scripts
 
 FROM base AS build
 WORKDIR /app

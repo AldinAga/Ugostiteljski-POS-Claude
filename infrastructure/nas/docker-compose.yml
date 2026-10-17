@@ -120,8 +120,14 @@ services:
       BUILD_COMMIT: ${BUILD_COMMIT:-unknown}
       BUILD_TIMESTAMP: ${BUILD_TIMESTAMP:-}
       INTERNAL_JOB_TOKEN: ${INTERNAL_JOB_TOKEN:?set in staging.env}
-      # Parent link (Centralni admin); optional, empty = not configured.
-      CENTRAL_ADMIN_URL: ${CENTRAL_ADMIN_URL:-}
+      # Parent link (Centralni admin). The URL defaults to the NAS LAN address of the staging parent (project
+      # claude-staging, API :4100) rather than joining its docker network: that keeps the two compose
+      # projects independently deployable (no deploy order, no external network to exist first) and is
+      # the same kind of address a real restaurant gateway uses to reach its parent. Reaching the
+      # host-published port from a container works on this NAS (checked from pos-cloud-api-claude).
+      # The service token is empty until the operator creates it in Centralni admin (README, "Prvo
+      # podešavanje"); cloud-api then logs that the link is not configured instead of pretending.
+      CENTRAL_ADMIN_URL: ${CENTRAL_ADMIN_URL:-http://${NAS_HOST:-192.168.1.199}:4100}
       CENTRAL_ADMIN_SERVICE_TOKEN: ${CENTRAL_ADMIN_SERVICE_TOKEN:-}
       # Login screen (admin-web); optional.
       TURNSTILE_SITE_KEY: ${TURNSTILE_SITE_KEY:-}
@@ -202,7 +208,9 @@ services:
       LOCATION_ID: ${LOCATION_ID:-}
       # Licence from Centralni admin (apps/site-gateway/README.md "Licence"); both empty = the
       # gateway runs hard-locked, which is the honest state of an unlicensed box.
-      CENTRAL_ADMIN_URL: ${CENTRAL_ADMIN_URL:-}
+      CENTRAL_ADMIN_URL: ${CENTRAL_ADMIN_URL:-http://${NAS_HOST:-192.168.1.199}:4100}
+      # Pinned trust anchor. remote-deploy.sh fills it from the parent's GET /v1/keys when staging.env does
+      # not set it (trust on first use over the LAN: acceptable on staging, never for a restaurant box).
       CENTRAL_ADMIN_ROOT_KEYSET: ${CENTRAL_ADMIN_ROOT_KEYSET:-}
       # Staging only: the NAS staging parent is plain http on the LAN. Never on a restaurant box.
       CENTRAL_ADMIN_ALLOW_INSECURE: '1'

@@ -92,6 +92,8 @@ services:
     build:
       context: ../..
       dockerfile: infrastructure/docker/Dockerfile.cloud-api
+      secrets:
+        - npmrc
     container_name: ugpos-cloud-api
     restart: unless-stopped
     depends_on:
@@ -168,6 +170,8 @@ services:
     build:
       context: ../..
       dockerfile: infrastructure/docker/Dockerfile.cloud-worker
+      secrets:
+        - npmrc
     container_name: ugpos-cloud-worker
     restart: unless-stopped
     depends_on:
@@ -214,6 +218,8 @@ services:
     build:
       context: ../..
       dockerfile: infrastructure/docker/Dockerfile.admin-web
+      secrets:
+        - npmrc
       args:
         # NEXT_PUBLIC_* vars are inlined into the JS bundle at BUILD time
         # and that bundle runs in the END USER'S BROWSER, not inside the
@@ -251,6 +257,8 @@ services:
     build:
       context: ../..
       dockerfile: infrastructure/docker/Dockerfile.pos-web
+      secrets:
+        - npmrc
       args:
         # VITE_* vars are also inlined at build time and shipped to the
         # browser (Vite's `import.meta.env`) — same reasoning as
@@ -285,6 +293,8 @@ services:
     build:
       context: ../..
       dockerfile: infrastructure/docker/Dockerfile.kds-web
+      secrets:
+        - npmrc
       args:
         # Same browser-vs-docker-network reasoning. KDS talks to cloud-api's
         # WebSocket gateway at /ws/kds (see apps/kds-web/.env.example) which
@@ -315,6 +325,8 @@ services:
     build:
       context: ../..
       dockerfile: infrastructure/docker/Dockerfile.guest-web
+      secrets:
+        - npmrc
     container_name: ugpos-guest-web
     restart: unless-stopped
     depends_on:
@@ -333,6 +345,8 @@ services:
     build:
       context: ../..
       dockerfile: infrastructure/docker/Dockerfile.owner-mobile-web
+      secrets:
+        - npmrc
     container_name: ugpos-owner-mobile-web
     restart: unless-stopped
     depends_on:
@@ -357,6 +371,8 @@ services:
     build:
       context: ../..
       dockerfile: infrastructure/docker/Dockerfile.site-gateway
+      secrets:
+        - npmrc
     container_name: ugpos-site-gateway
     restart: unless-stopped
     profiles:
@@ -452,6 +468,13 @@ volumes:
     driver: local
   cloud_api_uploads:
     driver: local
+
+# Registry token for @platform/* (private Verdaccio), read by `pnpm fetch` in every image's fetch
+# stage through a BuildKit secret mount, so it never lands in an image layer or build arg.
+# NPMRC_PATH overrides the default; see README.md.
+secrets:
+  npmrc:
+    file: ${NPMRC_PATH:-~/.npmrc}
 
 networks:
   ugpos-net:

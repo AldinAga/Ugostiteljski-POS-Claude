@@ -68,6 +68,11 @@ const lines = [
   ...assertionKeyLines(),
   `SITE_GATEWAY_ADMIN_TOKEN=${hex(32)}`,
   `INTERNAL_JOB_TOKEN=${hex(32)}`,
+  // Deliberately NOT generated: these two tokens are issued by Centralni admin and shown once
+  // (README "Prvo podešavanje"). Absent/empty is a supported state -- cloud-api then logs that the
+  // parent link is not configured and the deploy skips publishing the manifest, both honestly.
+  '# CENTRAL_ADMIN_SERVICE_TOKEN=     (token "hosted_service" from Centralni admin)',
+  '# CENTRAL_ADMIN_PUBLISHER_TOKEN=   (token "product_publisher" from Centralni admin)',
   '',
 ];
 

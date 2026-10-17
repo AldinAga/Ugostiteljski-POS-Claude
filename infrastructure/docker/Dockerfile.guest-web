@@ -1,9 +1,10 @@
+# syntax=docker/dockerfile:1
 # ═══════════════════════════════════════════════════════════════════════════
 # guest-web — pnpm workspace aware multi-stage build (Vite static SPA)
 #
 # Guest-facing QR menu / self-service ordering app. Depends on workspace packages and on
-# @platform/money from the private registry (.npmrc; its token is not in the image, see
-# Task 12), so the build context MUST be the REPO ROOT:
+# @platform/money from the private registry (.npmrc; the token reaches `pnpm fetch` only
+# through a BuildKit secret, never an image layer), so the build context MUST be the REPO ROOT:
 #
 #   docker build -f infrastructure/docker/Dockerfile.guest-web -t pos-guest-web .
 #
@@ -20,13 +21,17 @@ RUN corepack enable && corepack prepare pnpm@9.6.0 --activate
 ENV PNPM_HOME="/pnpm"
 ENV PATH="$PNPM_HOME:$PATH"
 RUN pnpm config set store-dir /pnpm/store
+# Also as an env var: the npmrc secret is mounted over /root/.npmrc while fetching,
+# which would hide a store-dir written to that file and send the fetch to another store.
+ENV npm_config_store_dir=/pnpm/store
 
 FROM base AS fetch
 WORKDIR /app
-COPY pnpm-lock.yaml ./
+COPY pnpm-lock.yaml .npmrc ./
 # --ignore-scripts: skip compiling the lockfile's backend-only native modules
 # (argon2, better-sqlite3), which would fail without python/make/g++.
-RUN pnpm fetch --ignore-scripts
+RUN --mount=type=secret,id=npmrc,target=/root/.npmrc \
+    pnpm fetch --ignore-scripts
 
 FROM base AS build
 WORKDIR /app

@@ -46,8 +46,64 @@ reuse the pnpm store.
    tenant and location ids;
 6. builds the frontends with those ids and the NAS URLs baked in
    (`build.sh frontends`), then `pos-next-claude` and `pos-spa-claude`;
-7. `up -d --remove-orphans --wait` for the whole stack, and keeps only the three
-   newest commit tags of each `pos-*-claude` image.
+7. `up -d --remove-orphans --wait` for the whole stack (this is also what removes the
+   retired `pos-central-admin-web-claude` and its port 13002), and keeps only the three
+   newest commit tags of each `pos-*-claude` image;
+8. publishes the module manifest to Centralni admin when
+   `CENTRAL_ADMIN_PUBLISHER_TOKEN` is set in `staging.env`; a failed publish makes
+   the script exit non-zero after the stack is up.
+
+Before step 4 it also fetches the parent's key set (see "Prvo podešavanje" below).
+
+## Prvo podešavanje: veza sa Centralnim adminom (jednom, ručno)
+
+POS je „dete“ Centralnog admina (staging roditelj: http://192.168.1.199:3100, API :4100, projekat
+`claude-staging`). Dok operater ne napravi proizvod i servisne tokene, staging radi, ali bez veze:
+cloud-api u logu piše „veza sa Centralnim adminom nije podešena“, ne sinhronizuje ništa, a deploy
+piše „manifest NOT published“. To je namerno iskreno stanje, ne greška.
+
+Koraci (operater, jednom):
+
+1. Prijavi se u Centralni admin (http://192.168.1.199:3100) kao vlasnik (lozinka + TOTP). Ako
+   `curl http://192.168.1.199:4100/v1/keys` odgovara `503 no_key_set`, prvo napravi prvu rotaciju
+   ključa (Centralni admin, README, „Prva rotacija ključa“); bez ključeva gateway ne može da
+   proveri licencu, a deploy POS-a (korak 5) tada ponovo preuzima skup ključeva.
+2. Napravi proizvod: ključ `pos`, naziv „Ugostiteljski POS“, istek `hard_lock`, vrste isporuke
+   `hosted` i `on_prem`, trajanje licence i grace period ostaju na podrazumevanim vrednostima.
+3. Na stranici proizvoda napravi dva servisna tokena: `hosted_service` (za cloud-api) i
+   `product_publisher` (za objavu manifesta). Svaki token se prikazuje **samo jednom**, odmah ga
+   upiši u sledeći korak.
+4. Upiši ih u `/volume1/ci/pos/staging.env` (mod 600) na NAS-u, bez ostavljanja tokena u istoriji
+   komandi (`read -rs` ne ispisuje ono što upišeš):
+
+   ```bash
+   ssh -i ~/.ssh/synology_claude_ci claude-ci@192.168.1.199
+   cd /volume1/ci/pos
+   sed -i '/^CENTRAL_ADMIN_SERVICE_TOKEN=/d;/^CENTRAL_ADMIN_PUBLISHER_TOKEN=/d' staging.env
+   read -rs T && printf 'CENTRAL_ADMIN_SERVICE_TOKEN=%s\n' "$T" >> staging.env; unset T
+   read -rs T && printf 'CENTRAL_ADMIN_PUBLISHER_TOKEN=%s\n' "$T" >> staging.env; unset T
+   chmod 600 staging.env
+   ```
+
+5. Ponovo pokreni deploy POS-a (`infrastructure/nas/deploy.sh`). Posle starta on objavljuje
+   manifest modula (`publish:manifest`), pa Centralni admin prvi put vidi 18 modula i njihove
+   prekidače, a cloud-api sa tokenom počinje da čita feed pretplata.
+6. U Centralnom adminu napravi plan (sa modulima), klijenta i pretplatu za proizvod `pos`, pa
+   pozivnicu za vlasnika restorana. POS sam pravi restoran (do 2 min), a vlasnik se aktivira na
+   `/aktivacija`.
+
+Kako je povezano i zašto:
+
+- `CENTRAL_ADMIN_URL` podrazumevano pokazuje na LAN adresu NAS-a (`http://192.168.1.199:4100`), a ne
+  na Docker mrežu drugog projekta. Tako se `claude-pos` i `claude-staging` deployuju nezavisno
+  (nema redosleda ni spoljne mreže koja prvo mora da postoji), a adresa je iste vrste kao ona koju
+  ima pravi gateway u restoranu. Može se pregaziti redom u `staging.env`.
+- Gateway dobija `CENTRAL_ADMIN_ALLOW_INSECURE=1` (roditelj je običan http na LAN-u; samo staging,
+  nikad na kutiji u restoranu).
+- `CENTRAL_ADMIN_ROOT_KEYSET` (ključevi kojima gateway proverava licencu) deploy sam preuzima sa
+  `GET /v1/keys` roditelja ako ga ne postaviš u `staging.env`. Dok roditelj nema objavljen skup
+  ključeva (odgovara 503), gateway ostaje zaključan i deploy to upozorenjem kaže.
+- Nijedan token nije u gitu, u slici ni u komandnoj liniji; prazni su podržano stanje.
 
 ## Why it is built this way
 

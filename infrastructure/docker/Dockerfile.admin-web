@@ -1,3 +1,4 @@
+# syntax=docker/dockerfile:1
 # ═══════════════════════════════════════════════════════════════════════════
 # admin-web — pnpm workspace aware multi-stage build (Next.js 14, standalone)
 #
@@ -33,15 +34,19 @@ RUN corepack enable && corepack prepare pnpm@9.6.0 --activate
 ENV PNPM_HOME="/pnpm"
 ENV PATH="$PNPM_HOME:$PATH"
 RUN pnpm config set store-dir /pnpm/store
+# Also as an env var: the npmrc secret is mounted over /root/.npmrc while fetching,
+# which would hide a store-dir written to that file and send the fetch to another store.
+ENV npm_config_store_dir=/pnpm/store
 
 # ─── Fetch Stage ────────────────────────────────────────────────────────────
 FROM base AS fetch
 WORKDIR /app
-COPY pnpm-lock.yaml ./
+COPY pnpm-lock.yaml .npmrc ./
 # --ignore-scripts: pnpm fetch/install would otherwise try to compile the
 # lockfile's native modules (argon2, better-sqlite3 - cloud-api/site-gateway
 # deps) and fail for lack of python/make/g++. No frontend needs them.
-RUN pnpm fetch --ignore-scripts
+RUN --mount=type=secret,id=npmrc,target=/root/.npmrc \
+    pnpm fetch --ignore-scripts
 
 # ─── Build Stage ────────────────────────────────────────────────────────────
 FROM base AS build

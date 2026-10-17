@@ -459,7 +459,13 @@ describe('Owner activation (Postgres)', () => {
 
       expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
       const lost = results.find((r) => r.status === 'rejected') as PromiseRejectedResult;
-      expect(lost.reason.getResponse().code).toBe('invite_used');
+      // Two outcomes are both correct, and which one the loser gets depends on timing (found by the
+      // first run on a real Postgres 16, 2026-10-17): if it passed the candidate scan before the
+      // winner claimed, the parent answers invite_used; if it scanned after, the used invite and the
+      // restaurant that now has an owner are filtered out BY DESIGN (a used invite must look like any
+      // other wrong e-mail), so it gets invite_invalid. What must hold either way is the refusal and
+      // the single owner below.
+      expect(['invite_used', 'invite_invalid']).toContain(lost.reason.getResponse().code);
       expect(await employeesOf(tenantId)).toHaveLength(1);
     });
 

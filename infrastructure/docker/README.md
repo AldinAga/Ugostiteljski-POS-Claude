@@ -20,6 +20,25 @@ integration testing (see the `full-stack-dev` Compose profile).
 | `nginx-spa.conf`          | shared by `Dockerfile.pos-web` / `Dockerfile.kds-web`                                            | —                    | SPA fallback (routes everything to `index.html`)                                                     |
 | `docker-compose.yml`      | wires all of the above into a local "cloud" stack (+ optional `full-stack-dev`/`tools` profiles) | —                    | see `.env.example` in this directory                                                                 |
 
+## Registry token for `@platform/*` (BuildKit secret)
+
+`pos-web`, `guest-web` and `site-gateway` depend on `@platform/*` packages from the
+private Verdaccio registry (`.npmrc` in the repo root names the registry; the token is
+not in git). `pnpm fetch` walks the whole lockfile, so **every** image's fetch stage needs
+the token, not only those three. It is passed as a BuildKit secret:
+
+- each Dockerfile starts with `# syntax=docker/dockerfile:1` and its fetch stage runs
+  `RUN --mount=type=secret,id=npmrc,target=/root/.npmrc pnpm fetch ...`. The secret exists
+  only while that one step runs; it is not in any layer, build arg or `docker history`.
+  The later `pnpm install --offline` needs no network, so it gets no secret.
+- `docker-compose.yml` hands the file to every build (`build.secrets: [npmrc]`) from
+  `secrets.npmrc.file`, which defaults to `~/.npmrc`. That file must contain the line
+  `//192.168.1.199:4873/:_authToken=...`. Another location: `NPMRC_PATH=/path/to/.npmrc docker compose build`.
+- Building one image by hand: `docker build --secret id=npmrc,src=$HOME/.npmrc -f infrastructure/docker/Dockerfile.pos-web .`
+- The registry address is on the LAN, so the machine running the build must reach `192.168.1.199:4873`.
+- The NAS staging does not use these Dockerfiles for the install: `infrastructure/nas/` builds
+  inside `pos-builder-claude`, which has the same token mounted read-only.
+
 ## Build context: REPO ROOT, always
 
 Every Dockerfile above **must** be built with the repo root as build

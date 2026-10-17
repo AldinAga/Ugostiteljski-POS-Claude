@@ -1,3 +1,4 @@
+# syntax=docker/dockerfile:1
 # ═══════════════════════════════════════════════════════════════════════════
 # site-gateway — pnpm workspace aware multi-stage build
 #
@@ -22,6 +23,9 @@ RUN corepack enable && corepack prepare pnpm@9.6.0 --activate
 ENV PNPM_HOME="/pnpm"
 ENV PATH="$PNPM_HOME:$PATH"
 RUN pnpm config set store-dir /pnpm/store
+# Also as an env var: the npmrc secret is mounted over /root/.npmrc while fetching,
+# which would hide a store-dir written to that file and send the fetch to another store.
+ENV npm_config_store_dir=/pnpm/store
 
 # ─── Fetch Stage ────────────────────────────────────────────────────────────
 # `pnpm fetch` only needs the lockfile to populate the content-addressable
@@ -29,8 +33,9 @@ RUN pnpm config set store-dir /pnpm/store
 # changes.
 FROM base AS fetch
 WORKDIR /app
-COPY pnpm-lock.yaml ./
-RUN pnpm fetch --ignore-scripts
+COPY pnpm-lock.yaml .npmrc ./
+RUN --mount=type=secret,id=npmrc,target=/root/.npmrc \
+    pnpm fetch --ignore-scripts
 
 # ─── Build Stage ────────────────────────────────────────────────────────────
 FROM base AS build
