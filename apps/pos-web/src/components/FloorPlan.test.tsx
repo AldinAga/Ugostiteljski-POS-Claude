@@ -193,6 +193,68 @@ describe('FloorPlan table name label', () => {
   });
 });
 
+describe('guest-request badge stays on the table, not on its name', () => {
+  // jsdom has no layout, so the geometry itself is proved in the Playwright tier
+  // (e2e/tests/floor-plan-badge.spec.ts). What can be proved here is the structure that makes
+  // the geometry right: the badge shares a box with the table button, and the name is outside
+  // that box, so a long name has no way to widen what the badge is anchored to.
+  const longNamed = {
+    ...table('t9', 9),
+    name: 'Veliki sto kod prozora na terasi',
+  };
+  const markup = () =>
+    renderToStaticMarkup(
+      <FloorPlan
+        tables={[longNamed]}
+        onSelect={() => undefined}
+        requestTypesByTable={{ t9: ['call_waiter'] }}
+        onRequestsTap={() => undefined}
+      />
+    );
+
+  it('puts the table button and the badge in the same table-sized box', () => {
+    const box = markup().match(
+      /<div class="floor-table-box">([\s\S]*?)<\/div><span class="floor-table-label"/
+    );
+    expect(box, 'box closes right before the label').not.toBeNull();
+    expect(box![1]).toContain('class="floor-table floor-table--');
+    expect(box![1]).toContain('class="floor-table-request"');
+    expect(box![1]).not.toContain('floor-table-label');
+  });
+
+  it('keeps the name out of the box, as a sibling after it', () => {
+    const html = markup();
+    expect(html.indexOf('floor-table-box')).toBeLessThan(html.indexOf('floor-table-label'));
+    expect(html).toMatch(/<\/div><span class="floor-table-label"/);
+  });
+
+  it('takes the label out of flow and gives the box the exact table size in CSS', () => {
+    const css = readFileSync(path.resolve(__dirname, '../styles/index.css'), 'utf8');
+    const body = (sel: string) =>
+      css.match(new RegExp(`\\n${sel.replace('.', '\\.')} \\{([^}]*)\\}`))![1];
+    expect(body('.floor-table-label')).toMatch(/position:\s*absolute/);
+    expect(body('.floor-table-label')).toMatch(/left:\s*50%/);
+    expect(body('.floor-table-label')).toMatch(/translateX\(-50%\)/);
+    expect(body('.floor-table-box')).toMatch(/position:\s*relative/);
+    expect(body('.floor-table-box')).toMatch(/width:\s*var\(--floor-table-w\)/);
+    expect(body('.floor-table-box')).toMatch(/height:\s*var\(--floor-table-h\)/);
+    // The wrap must not size itself to its widest child again.
+    expect(body('.floor-table-wrap')).not.toMatch(/display:\s*flex/);
+  });
+
+  it('caps the label room by the distance to the plan edge', () => {
+    // Two tables: the left one lands at the 14% padding line, so 2 * 14 = 28% at most.
+    const html = render([
+      { ...table('l', 1), position: { x: 0, y: 0 } },
+      { ...table('r', 2), position: { x: 1000, y: 1000 } },
+    ]);
+    const room = (id: string) =>
+      Number(html.match(new RegExp(`data-table-id="${id}"[^>]*--label-room:([0-9.]+)`))![1]);
+    expect(room('l')).toBe(28);
+    expect(room('r')).toBe(28);
+  });
+});
+
 describe('floor plan label CSS', () => {
   const css = readFileSync(path.resolve(__dirname, '../styles/index.css'), 'utf8');
   const rulesFor = (selector: string) =>

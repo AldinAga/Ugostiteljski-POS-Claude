@@ -1,4 +1,10 @@
 import type { CSSProperties } from 'react';
+import {
+  TABLE_SIZE_DEFAULTS,
+  TABLE_SIZE_MAX_FACTOR,
+  TABLE_SIZE_MIN_FACTOR,
+  isUsableSize,
+} from '@pos/contracts';
 import type { VenueTable } from '@/stores';
 import type { GuestRequestType } from '@/stores/guestRequests';
 import { GuestRequestIcon } from './GuestRequestIcon';
@@ -28,39 +34,22 @@ function resolveShape(table: VenueTable): 'round' | 'square' | 'rectangle' {
 }
 
 /**
- * Today's visual size of each shape, in the admin floor-plan editor's logical canvas units
- * (1000 x 620). A table without `settings.size` is drawn at exactly these, so plans created
- * before sizes existed look unchanged; a table WITH one is drawn at size / default times the
- * CSS size it always had (see `.floor-table` in styles/index.css), which keeps it scaling
- * with the plan and keeps the proportions between tables true. Same numbers as cloud-api's
- * `table-settings.ts` and admin-web's tables page -- change all three together.
+ * Scale factors relative to the shape's default size (@pos/contracts, in the admin floor-plan
+ * editor's logical canvas units); 1/1 when the table has no usable `settings.size`.
+ *
+ * A table without a size is drawn at exactly the CSS size it always had (see `.floor-table` in
+ * styles/index.css), so plans created before sizes existed look unchanged; a table WITH one is
+ * that size times size / default, which keeps it scaling with the plan and keeps the
+ * proportions between tables true. cloud-api rejects anything outside 0.5x..3x, so the clamp
+ * here only ever bites on corrupt data.
  */
-const DEFAULT_SIZE = {
-  round: { w: 84, h: 84 },
-  square: { w: 84, h: 84 },
-  rectangle: { w: 128, h: 64 },
-} as const;
-
-// cloud-api rejects anything outside 0.5x..3x, so this only ever bites on corrupt data.
-const MIN_SCALE = 0.5;
-const MAX_SCALE = 3;
-
-/** Scale factors relative to the shape's default; 1/1 when there is no usable size. */
 export function resolveScale(table: VenueTable): { sx: number; sy: number } {
-  const size = table.settings?.size as { w?: unknown; h?: unknown } | undefined;
-  const w = size?.w;
-  const h = size?.h;
-  if (
-    typeof w !== 'number' ||
-    typeof h !== 'number' ||
-    !Number.isFinite(w) ||
-    !Number.isFinite(h)
-  ) {
-    return { sx: 1, sy: 1 };
-  }
-  const def = DEFAULT_SIZE[resolveShape(table)];
-  const clampScale = (v: number) => Math.min(MAX_SCALE, Math.max(MIN_SCALE, v));
-  return { sx: clampScale(w / def.w), sy: clampScale(h / def.h) };
+  const size = table.settings?.size;
+  if (!isUsableSize(size)) return { sx: 1, sy: 1 };
+  const def = TABLE_SIZE_DEFAULTS[resolveShape(table)];
+  const clampScale = (v: number) =>
+    Math.min(TABLE_SIZE_MAX_FACTOR, Math.max(TABLE_SIZE_MIN_FACTOR, v));
+  return { sx: clampScale(size.w / def.w), sy: clampScale(size.h / def.h) };
 }
 
 interface FloorPlanProps {
@@ -126,6 +115,8 @@ export function FloorPlan({
   // its nearest neighbour in the same row. Labels are centred on their table, so two labels
   // that are each at most the distance between their centres wide never overlap. The CSS
   // floors this at the table's own width, so a name is never narrower than its table.
+  // The room is also capped by the distance to the plan's nearer edge (twice that, since the
+  // label is centred), so a long name on an outer table cannot run off the plan.
   const ROW_BAND = 12;
   const MAX_ROOM = 40;
   function labelRoom(id: string): number {
@@ -135,6 +126,7 @@ export function FloorPlan({
       if (other.id === id || Math.abs(other.py - me.py) >= ROW_BAND) continue;
       room = Math.min(room, Math.abs(other.px - me.px) * 0.95);
     }
+    room = Math.min(room, 2 * Math.min(me.px, 100 - me.px));
     return Number(room.toFixed(1));
   }
 
@@ -164,37 +156,43 @@ export function FloorPlan({
               } as CSSProperties
             }
           >
-            <button
-              type="button"
-              className={`floor-table floor-table--${shape} floor-table--${table.status}`}
-              disabled={!selectable}
-              onClick={() => onSelect(table)}
-              aria-label={`${label}, ${table.capacity} mesta, ${STATUS_LABELS[table.status]}`}
-            >
-              <span className="floor-table-number">{table.number}</span>
-              <span className="floor-table-capacity">{table.capacity}</span>
-            </button>
+            {/* The box is exactly the table's size and is what the button and the guest-request
+                badge are anchored to. The name below may be much wider than the table; it is
+                taken out of flow so it can never stretch the wrapper (which would drag the badge
+                to the label's corner). */}
+            <div className="floor-table-box">
+              <button
+                type="button"
+                className={`floor-table floor-table--${shape} floor-table--${table.status}`}
+                disabled={!selectable}
+                onClick={() => onSelect(table)}
+                aria-label={`${label}, ${table.capacity} mesta, ${STATUS_LABELS[table.status]}`}
+              >
+                <span className="floor-table-number">{table.number}</span>
+                <span className="floor-table-capacity">{table.capacity}</span>
+              </button>
+              {requestTypes.length > 0 && (
+                <button
+                  type="button"
+                  className="floor-table-request"
+                  onClick={() => onRequestsTap?.(table.id)}
+                  aria-label={`${label}: ${requestTypes.map((t) => REQUEST_TEXT[t]).join(', ')}`}
+                >
+                  {/* The button is the 48px hit area; this ~36px pill is all that is drawn,
+                    so the badge does not cover neighbouring tables. */}
+                  <span className="floor-table-request-pill" aria-hidden="true">
+                    {requestTypes.map((t) => (
+                      <GuestRequestIcon key={t} type={t} size={20} />
+                    ))}
+                  </span>
+                </button>
+              )}
+            </div>
             {/* The full name is always in the title: the label may still be ellipsised on a crowded
                 plan, and a cashier can long-press / hover to read the rest. */}
             <span className="floor-table-label" title={label}>
               {label}
             </span>
-            {requestTypes.length > 0 && (
-              <button
-                type="button"
-                className="floor-table-request"
-                onClick={() => onRequestsTap?.(table.id)}
-                aria-label={`${label}: ${requestTypes.map((t) => REQUEST_TEXT[t]).join(', ')}`}
-              >
-                {/* The button is the 48px hit area; this ~36px pill is all that is drawn,
-                    so the badge does not cover neighbouring tables. */}
-                <span className="floor-table-request-pill" aria-hidden="true">
-                  {requestTypes.map((t) => (
-                    <GuestRequestIcon key={t} type={t} size={20} />
-                  ))}
-                </span>
-              </button>
-            )}
           </div>
         );
       })}

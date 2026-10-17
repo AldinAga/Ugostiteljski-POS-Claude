@@ -20,15 +20,8 @@ import {
 import { PERMISSIONS } from '@/lib/permissions';
 import { usePermission } from '@/components/PermissionGate';
 import type { TableSettings, TableShape, VenueTable } from '@/types';
-import {
-  DEFAULT_TABLE_SIZE,
-  clampSize,
-  effectiveSize,
-  labelRoomPercent,
-  shapeOf,
-  sizeBounds,
-  type TableSize,
-} from '@/lib/table-size';
+import { TABLE_SIZE_DEFAULTS, clampSize, sizeBounds, type TableSize } from '@pos/contracts';
+import { effectiveSize, labelRoomPercent, shapeOf } from '@/lib/table-size';
 
 // The editor's own logical coordinate space. Chosen to match the grid
 // seed.ts already lays tables out in (FLOOR_PLAN_SPACING=170, 4 columns,
@@ -65,11 +58,7 @@ export default function TablesLayoutPage() {
   const tenantId = useAuthStore((s) => s.user?.tenantId ?? '');
   const canManage = usePermission(PERMISSIONS.SETTINGS_MANAGE);
 
-  const locationsQuery = useLocations(
-    tenantId,
-    { activeOnly: true },
-    { enabled: Boolean(tenantId) }
-  );
+  const locationsQuery = useLocations(tenantId, { activeOnly: true }, { enabled: Boolean(tenantId) });
   const locations = locationsQuery.data ?? [];
   const [locationId, setLocationId] = useState<string>('');
   const activeLocationId = locationId || locations[0]?.id || '';
@@ -177,7 +166,9 @@ function FloorPlanEditor({ areaId, tables, canManage }: FloorPlanEditorProps) {
   // `position` from the query is used as the source of truth otherwise -- this only
   // overrides it locally between pointerdown and the PUT settling, so a slow network
   // doesn't make the token snap backward mid-drag.
-  const [dragPositions, setDragPositions] = useState<Record<string, { x: number; y: number }>>({});
+  const [dragPositions, setDragPositions] = useState<Record<string, { x: number; y: number }>>(
+    {}
+  );
   const draggingId = useRef<string | null>(null);
 
   // The table whose resize handle is showing. Set on pointerdown/focus, so both a tap and the
@@ -187,18 +178,20 @@ function FloorPlanEditor({ areaId, tables, canManage }: FloorPlanEditorProps) {
   // table id -- same idea as dragPositions: the table follows the pointer without waiting for
   // the PUT, and the override is dropped once the save settles.
   const [liveSizes, setLiveSizes] = useState<Record<string, TableSize>>({});
+  // Mirror of liveSizes for callbacks that run after a render has moved on (a save settling).
+  const liveSizesRef = useRef(liveSizes);
+  liveSizesRef.current = liveSizes;
+  // What a resize in progress needs to survive across pointer events: which table, and how far
+  // the pointer was from the table's corner when it grabbed the handle, so the first move does
+  // not jump the corner to the pointer.
   const resizingId = useRef<string | null>(null);
+  const grabOffset = useRef({ dx: 0, dy: 0 });
   const [editingTable, setEditingTable] = useState<VenueTable | 'new' | null>(null);
 
   const visibleTables = useMemo(() => tables.filter((t) => t.isActive), [tables]);
 
   function positionOf(table: VenueTable): { x: number; y: number } {
-    return (
-      dragPositions[table.id] ?? {
-        x: table.position?.x ?? CANVAS_W / 2,
-        y: table.position?.y ?? CANVAS_H / 2,
-      }
-    );
+    return dragPositions[table.id] ?? { x: table.position?.x ?? CANVAS_W / 2, y: table.position?.y ?? CANVAS_H / 2 };
   }
 
   function sizeOf(table: VenueTable): TableSize {
@@ -250,8 +243,7 @@ function FloorPlanEditor({ areaId, tables, canManage }: FloorPlanEditorProps) {
 
     const point = dragPositions[table.id];
     const original = { x: table.position?.x ?? CANVAS_W / 2, y: table.position?.y ?? CANVAS_H / 2 };
-    const moved =
-      point && (Math.abs(point.x - original.x) >= 2 || Math.abs(point.y - original.y) >= 2);
+    const moved = point && (Math.abs(point.x - original.x) >= 2 || Math.abs(point.y - original.y) >= 2);
 
     if (!moved || !point) {
       clearDragPosition(table.id);
@@ -265,6 +257,15 @@ function FloorPlanEditor({ areaId, tables, canManage }: FloorPlanEditorProps) {
       { id: table.id, data: { position: point } },
       { onSettled: () => clearDragPosition(table.id) }
     );
+  }
+
+  // Drops the live size once a save has settled -- but only if it is still the size that was
+  // saved. If the user kept resizing while the PUT was in flight, the live size is newer than
+  // what the server confirmed, and clearing it would flicker the table back to a stale size.
+  function clearLiveSizeIfSettled(id: string, saved: TableSize) {
+    const live = liveSizesRef.current[id];
+    if (live && (live.w !== saved.w || live.h !== saved.h)) return;
+    clearLiveSize(id);
   }
 
   function clearLiveSize(id: string) {
@@ -286,7 +287,7 @@ function FloorPlanEditor({ areaId, tables, canManage }: FloorPlanEditorProps) {
     // goes over the wire: a resize never carries a position, so it cannot move the table.
     updateTable.mutate(
       { id: table.id, data: { settings: { ...table.settings, size } } },
-      { onSettled: () => clearLiveSize(table.id) }
+      { onSettled: () => clearLiveSizeIfSettled(table.id, size) }
     );
   }
 
@@ -300,14 +301,33 @@ function FloorPlanEditor({ areaId, tables, canManage }: FloorPlanEditorProps) {
     event.stopPropagation();
     event.currentTarget.setPointerCapture?.(event.pointerId);
     resizingId.current = table.id;
-    setLiveSizes((prev) => ({ ...prev, [table.id]: sizeOf(table) }));
+    const pointer = toCanvasPoint(event.clientX, event.clientY);
+    const pos = positionOf(table);
+    const size = sizeOf(table);
+    grabOffset.current = {
+      dx: pointer.x - (pos.x + size.w / 2),
+      dy: pointer.y - (pos.y + size.h / 2),
+    };
+    setLiveSizes((prev) => ({ ...prev, [table.id]: size }));
+  }
+
+  // The browser took the gesture away (touch scroll, a system dialog, the element unmounting) or
+  // pointer capture was lost: nothing was confirmed, so nothing is saved and the table goes back
+  // to the size it has on the server.
+  function handleResizeCancel(table: VenueTable) {
+    if (resizingId.current !== table.id) return;
+    resizingId.current = null;
+    clearLiveSize(table.id);
   }
 
   function handleResizeMove(table: VenueTable, event: ReactPointerEvent<HTMLButtonElement>) {
     if (resizingId.current !== table.id) return;
     const point = toCanvasPoint(event.clientX, event.clientY);
     const pos = positionOf(table);
-    const size = clampSize(shapeOf(table), { w: 2 * (point.x - pos.x), h: 2 * (point.y - pos.y) });
+    const size = clampSize(shapeOf(table), {
+      w: 2 * (point.x - grabOffset.current.dx - pos.x),
+      h: 2 * (point.y - grabOffset.current.dy - pos.y),
+    });
     setLiveSizes((prev) => ({ ...prev, [table.id]: size }));
   }
 
@@ -352,7 +372,8 @@ function FloorPlanEditor({ areaId, tables, canManage }: FloorPlanEditorProps) {
         className="relative w-full overflow-hidden rounded-2xl border border-gray-200 bg-gradient-to-br from-white to-gray-50 shadow-inner dark:border-slate-700 dark:from-slate-800 dark:to-slate-900"
         style={{
           aspectRatio: `${CANVAS_W} / ${CANVAS_H}`,
-          backgroundImage: 'radial-gradient(circle, rgba(148,163,184,0.35) 1px, transparent 1px)',
+          backgroundImage:
+            'radial-gradient(circle, rgba(148,163,184,0.35) 1px, transparent 1px)',
           backgroundSize: '28px 28px',
           // Lets a table's name size itself against the canvas (cqw), not the viewport.
           containerType: 'inline-size',
@@ -389,9 +410,9 @@ function FloorPlanEditor({ areaId, tables, canManage }: FloorPlanEditorProps) {
                 top: `${(pos.y / CANVAS_H) * 100}%`,
                 width: `${(size.w / CANVAS_W) * 100}%`,
                 height: `${(size.h / CANVAS_H) * 100}%`,
-                // Never smaller than a fingertip, however small the canvas is on screen.
-                minWidth: 44,
-                minHeight: 44,
+                // Never smaller than a fingertip (48px, as on the POS), however small the canvas is.
+                minWidth: 48,
+                minHeight: 48,
               }}
             >
               <button
@@ -436,10 +457,16 @@ function FloorPlanEditor({ areaId, tables, canManage }: FloorPlanEditorProps) {
                   onPointerDown={(e) => handleResizeDown(table, e)}
                   onPointerMove={(e) => handleResizeMove(table, e)}
                   onPointerUp={(e) => handleResizeUp(table, e)}
+                  onPointerCancel={() => handleResizeCancel(table)}
+                  onLostPointerCapture={() => handleResizeCancel(table)}
                   onKeyDown={(e) => handleResizeKeyDown(table, e)}
                   onKeyUp={(e) => handleResizeKeyUp(table, e)}
-                  className="absolute -bottom-2 -right-2 z-20 h-5 w-5 cursor-nwse-resize touch-none rounded-sm border-2 border-primary-500 bg-white shadow focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-400 dark:bg-slate-800"
-                />
+                  // A 20px square is all that is drawn, but a finger needs more: on coarse pointers
+                  // the (transparent) button grows to 44px around the same corner.
+                  className="group absolute bottom-0 right-0 z-20 flex h-5 w-5 translate-x-1/2 translate-y-1/2 cursor-nwse-resize touch-none items-center justify-center focus:outline-none [@media(pointer:coarse)]:h-11 [@media(pointer:coarse)]:w-11"
+                >
+                  <span className="pointer-events-none h-5 w-5 rounded-sm border-2 border-primary-500 bg-white shadow group-focus-visible:ring-2 group-focus-visible:ring-primary-400 dark:bg-slate-800" />
+                </button>
               )}
             </div>
           );
@@ -449,11 +476,7 @@ function FloorPlanEditor({ areaId, tables, canManage }: FloorPlanEditorProps) {
       <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
         <Legend />
         {canManage && (
-          <button
-            type="button"
-            className={primaryButtonClass}
-            onClick={() => setEditingTable('new')}
-          >
+          <button type="button" className={primaryButtonClass} onClick={() => setEditingTable('new')}>
             + Novi sto
           </button>
         )}
@@ -536,14 +559,7 @@ interface TableFormModalProps {
   onDeactivate: (id: string) => Promise<unknown>;
 }
 
-function TableFormModal({
-  areaId,
-  table,
-  onClose,
-  onCreate,
-  onUpdate,
-  onDeactivate,
-}: TableFormModalProps) {
+function TableFormModal({ areaId, table, onClose, onCreate, onUpdate, onDeactivate }: TableFormModalProps) {
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const originalShape: TableShape = table ? shapeOf(table) : 'round';
@@ -551,7 +567,7 @@ function TableFormModal({
   // The size fields are text so a half-typed number is not fought by the input. They start at
   // the table's effective size (stored or the shape's default); sizeTouched records whether
   // the user ever edited them, so an untouched default is never written as an explicit size.
-  const initialSize = table ? effectiveSize(table) : DEFAULT_TABLE_SIZE[shape];
+  const initialSize = table ? effectiveSize(table) : TABLE_SIZE_DEFAULTS[shape];
   const [width, setWidth] = useState(String(initialSize.w));
   const [height, setHeight] = useState(String(initialSize.h));
   const [sizeTouched, setSizeTouched] = useState(false);
@@ -561,8 +577,8 @@ function TableFormModal({
     setShape(next);
     // A different shape has a different default footprint (and a round one a single
     // diameter), so the old numbers would be meaningless. Start from the new default.
-    setWidth(String(DEFAULT_TABLE_SIZE[next].w));
-    setHeight(String(DEFAULT_TABLE_SIZE[next].h));
+    setWidth(String(TABLE_SIZE_DEFAULTS[next].w));
+    setHeight(String(TABLE_SIZE_DEFAULTS[next].h));
     setSizeTouched(false);
   }
 

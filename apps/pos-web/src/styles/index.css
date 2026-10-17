@@ -1273,15 +1273,24 @@ body {
   --floor-table-h: max(48px, calc(var(--floor-table-base-h) * var(--table-sy, 1)));
   position: absolute;
   transform: translate(-50%, -50%);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: var(--spacing-xs);
+  /* The wrap's footprint is exactly the table (its only in-flow child is .floor-table-box);
+     the name is absolutely positioned and may overflow it. */
   /* Tables fade/scale in together rather than staggered -- unlike the product grid, the
      floor plan is read as one map, not a scanned list, so a stagger would just look like
      lag. */
   opacity: 0;
   animation: floor-table-in var(--duration-modal) var(--ease-out) forwards;
+}
+
+/*
+ * Exactly the table's size, and the positioning context for the button and the guest-request
+ * badge. Before this box existed the wrap sized itself to its widest child, so a long name
+ * stretched it and the badge (absolute, top/right of the wrap) jumped to the name's corner.
+ */
+.floor-table-box {
+  position: relative;
+  width: var(--floor-table-w);
+  height: var(--floor-table-h);
 }
 
 @keyframes floor-table-in {
@@ -1301,8 +1310,8 @@ body {
   align-items: center;
   justify-content: center;
   gap: 2px;
-  width: var(--floor-table-w);
-  height: var(--floor-table-h);
+  width: 100%;
+  height: 100%;
   border: 3px solid var(--color-border-strong);
   border-radius: 50%;
   /*
@@ -1353,14 +1362,20 @@ body {
 }
 
 .floor-table-label {
+  /* Out of flow, centred under the table box, free to be wider than it. */
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  margin-top: var(--spacing-xs);
+  transform: translateX(-50%);
   font-size: var(--font-size-xs);
   color: var(--color-text-secondary);
   text-align: center;
   /*
    * The name must be visible whenever there is room for it: never narrower than the table it
    * names, and growing into the free space beside it. --label-room (% of plan width, from
-   * FloorPlan.tsx) is the distance to the nearest neighbour in the same row, so two names
-   * cannot run into each other. The 140px line is the fallback where cqw is unsupported.
+   * FloorPlan.tsx) is the distance to the nearest neighbour in the same row, and to the plan
+   * edge, so two names cannot run into each other and a name cannot leave the plan. The 140px line is the fallback where cqw is unsupported.
    * Ellipsis only kicks in when even that does not fit; the full name is in the title.
    */
   max-width: max(var(--floor-table-w), 140px);
@@ -3378,7 +3393,7 @@ body {
 
 /* ── Guest requests (feature #4) ─────────────────────────────────────────── */
 /*
- * Absolutely positioned inside .floor-table-wrap (itself absolute), so the badge
+ * Absolutely positioned inside .floor-table-box (exactly the table's size), so the badge
  * appearing or disappearing never moves a table or its label.
  */
 /*

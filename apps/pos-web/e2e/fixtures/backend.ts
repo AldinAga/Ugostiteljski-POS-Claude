@@ -115,6 +115,10 @@ export interface BackendScenario {
    * page; 'forbidden' -> 403, the answer a waiter without payments.view gets (ruling R1).
    */
   cashSession: 'open' | 'none' | 'forbidden';
+  /** Name of the one seeded table (GET /tables); null = unnamed, shown as "Sto 1". */
+  tableName: string | null;
+  /** When true, GET /guest-requests reports one open "call waiter" request on the seeded table. */
+  openGuestRequest: boolean;
   /** GET /auth/me -> effective permissions of the logged-in employee (gates e.g. payment voids). */
   permissions: string[];
 }
@@ -128,6 +132,8 @@ const DEFAULT_SCENARIO: BackendScenario = {
   printer: 'available',
   createOrderDelayMs: 0,
   cashSession: 'open',
+  tableName: null,
+  openGuestRequest: false,
   permissions: [
     'orders.create',
     'orders.read',
@@ -635,13 +641,33 @@ async function installBackend(page: Page, backend: Backend, scenario: BackendSce
       }
       if (method === 'GET' && path === '/tables') {
         const areaId = url.searchParams.get('areaId');
-        await json(route, 200, areaId === AREA_HALL.id ? [TABLE_ONE] : []);
+        await json(
+          route,
+          200,
+          areaId === AREA_HALL.id ? [{ ...TABLE_ONE, name: scenario.tableName }] : []
+        );
         return;
       }
 
       // Contract: guest-request controller GET /guest-requests -> bare array of open requests.
       if (method === 'GET' && path === '/guest-requests') {
-        await json(route, 200, []);
+        await json(
+          route,
+          200,
+          scenario.openGuestRequest
+            ? [
+                {
+                  id: '55555555-5555-4555-8555-555555555501',
+                  locationId: LOCATION_ID,
+                  tableId: TABLE_ONE.id,
+                  tableLabel: scenario.tableName ?? 'Sto 1',
+                  type: 'call_waiter',
+                  status: 'open',
+                  createdAt: new Date().toISOString(),
+                },
+              ]
+            : []
+        );
         return;
       }
 

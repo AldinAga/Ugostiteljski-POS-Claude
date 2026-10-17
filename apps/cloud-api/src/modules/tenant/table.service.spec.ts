@@ -84,8 +84,8 @@ describe('TableService name handling', () => {
 });
 
 describe('TableService settings.size validation', () => {
-  const update = (settings: Record<string, unknown>) => {
-    const { db, writes } = makeDb();
+  const update = (settings: Record<string, unknown>, stored?: Record<string, unknown>) => {
+    const { db, writes } = makeDb(stored ? { selectResult: [{ settings: stored }] } : {});
     const service = new TableService(db);
     return { run: () => service.update('t1', { settings }, TENANT), writes };
   };
@@ -152,6 +152,70 @@ describe('TableService settings.size validation', () => {
       const { run } = update({ shape: 'round', size: { w: d, h: d } });
       await expect(run()).resolves.toBeDefined();
     }
+  });
+});
+
+describe('TableService settings.size against the STORED shape', () => {
+  const update = (settings: Record<string, unknown>, stored?: Record<string, unknown>) => {
+    const { db, writes } = makeDb({ selectResult: [{ settings: stored }] });
+    const service = new TableService(db);
+    return { run: () => service.update('t1', { settings }, TENANT), writes };
+  };
+
+  it('rejects a size that breaks the stored round shape when the payload omits the shape', async () => {
+    const { run, writes } = update({ size: { w: 100, h: 60 } }, { shape: 'round' });
+    await expect(run()).rejects.toBeInstanceOf(BadRequestException);
+    expect(writes.set).toBeUndefined();
+  });
+
+  it('holds the size to the bounds of the stored shape, not the widest range', async () => {
+    // 300 wide is legal for a rectangle but far beyond a square's 252.
+    const { run } = update({ size: { w: 300, h: 80 } }, { shape: 'square' });
+    await expect(run()).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it('accepts the same size when the stored shape allows it', async () => {
+    const { run, writes } = update({ size: { w: 300, h: 80 } }, { shape: 'rectangle' });
+    await run();
+    expect(writes.set.settings).toEqual({ size: { w: 300, h: 80 } });
+  });
+
+  it('keeps a legacy shapeless table shapeless: no shape is invented, widest range applies', async () => {
+    const { run, writes } = update({ size: { w: 300, h: 80 } }, {});
+    await run();
+    expect(writes.set.settings).toEqual({ size: { w: 300, h: 80 } });
+    expect(writes.set.settings).not.toHaveProperty('shape');
+  });
+
+  it('lets a shape in the payload win over the stored one', async () => {
+    const { run } = update({ shape: 'rectangle', size: { w: 300, h: 80 } }, { shape: 'round' });
+    await expect(run()).resolves.toBeDefined();
+  });
+
+  it('stores exactly {w,h}: stray keys inside size are dropped', async () => {
+    const { run, writes } = update({ shape: 'square', size: { w: 100, h: 100, junk: 'x' } });
+    await run();
+    expect(writes.set.settings.size).toEqual({ w: 100, h: 100 });
+  });
+
+  it('scopes the stored-shape read to the caller tenant, like the update itself', async () => {
+    jest.clearAllMocks();
+    const { run } = update({ size: { w: 100, h: 100 } }, { shape: 'round' });
+    await run();
+    // One tenant-area predicate for the stored-shape read, one for the update.
+    expect(drizzle.inArray).toHaveBeenCalledTimes(2);
+    for (const call of (drizzle.inArray as jest.Mock).mock.calls) {
+      expect(call[0]).toBe(schema.tables.areaId);
+    }
+    expect(drizzle.eq).toHaveBeenCalledWith(schema.locations.tenantId, TENANT);
+  });
+
+  it('does not look the stored row up when the payload carries no size', async () => {
+    const { db } = makeDb();
+    const service = new TableService(db);
+    await service.update('t1', { settings: { shape: 'round' } }, TENANT);
+    // Only the tenant-area subquery selects; no extra read of the table row.
+    expect(db.select).toHaveBeenCalledTimes(1);
   });
 });
 

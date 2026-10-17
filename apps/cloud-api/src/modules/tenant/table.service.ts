@@ -87,7 +87,7 @@ export class TableService {
     }
 
     // Rejected before the insert so a bad size never reaches the row.
-    validateTableSettings(data.settings);
+    const settings = validateTableSettings(data.settings);
 
     const [table] = await this.db
       .insert(schema.tables)
@@ -99,7 +99,7 @@ export class TableService {
         capacity: data.capacity || 4,
         status: data.status || 'available',
         position: data.position || {},
-        settings: data.settings || {},
+        settings: settings || {},
         isActive: true,
         createdAt: new Date(),
         updatedAt: new Date(),
@@ -174,8 +174,28 @@ export class TableService {
     }>,
     tenantId: string
   ) {
-    validateTableSettings(data.settings);
     const set: Record<string, unknown> = { ...data, updatedAt: new Date() };
+    if (data.settings) {
+      // A size sent without a shape must still be held to the shape already stored on the row,
+      // or a round table could be saved as 100x60 by a partial update. The read carries the
+      // same tenant predicate as the update below; a foreign or missing id finds nothing and
+      // falls through to the update, which then matches no row either.
+      let storedShape: unknown;
+      if ('size' in data.settings && data.settings.shape === undefined) {
+        const [row] = await this.db
+          .select({ settings: schema.tables.settings })
+          .from(schema.tables)
+          .where(
+            and(
+              eq(schema.tables.id, id),
+              inArray(schema.tables.areaId, this.tenantAreaIds(tenantId))
+            )
+          )
+          .limit(1);
+        storedShape = (row?.settings as Record<string, unknown> | undefined)?.shape;
+      }
+      set.settings = validateTableSettings(data.settings, storedShape);
+    }
     if ('name' in data) set.name = normalizeName(data.name);
 
     const [table] = await this.db

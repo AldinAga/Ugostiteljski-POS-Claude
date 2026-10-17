@@ -90,6 +90,17 @@ describe('table name in the editor', () => {
     expect(label.className).not.toMatch(/opacity-0|hidden/);
   });
 
+  it('keeps the name inside the canvas: room is capped at twice the distance to the nearer edge', () => {
+    tables = [baseTable({ position: { x: 100, y: 200 } })]; // 10% from the left edge
+    render(<TablesLayoutPage />);
+    expect(screen.getByText('Terasa').style.maxWidth).toBe('max(100%, 20cqw)');
+  });
+
+  it('gives a table away from every edge and neighbour the widest room (40% of the canvas)', () => {
+    render(<TablesLayoutPage />); // x = 300 of 1000 -> 2 * 30% = 60% > 40%
+    expect(screen.getByText('Terasa').style.maxWidth).toBe('max(100%, 40cqw)');
+  });
+
   it('falls back to "Sto N" when the table has no name', () => {
     tables = [baseTable({ name: null })];
     render(<TablesLayoutPage />);
@@ -298,6 +309,112 @@ describe('resize handle', () => {
     fireEvent.keyDown(handle, { key: 'ArrowRight' });
     fireEvent.keyUp(handle, { key: 'ArrowRight' });
     expect(updateMutate).not.toHaveBeenCalled();
+  });
+
+  it('does not jump on the first move: the corner stays under the pointer offset it was grabbed at', () => {
+    render(<TablesLayoutPage />);
+    selectTable();
+    const handle = screen.getByTestId('resize-handle');
+    // Grabbed 6px right and 4px below the corner (364, 232); a move of +30/+16 from there
+    // must grow the table by exactly 2 x that, not by 2 x (distance from the centre).
+    pointer(handle, 'pointerdown', 370, 236);
+    pointer(handle, 'pointermove', 400, 252);
+    pointer(handle, 'pointerup', 400, 252);
+    expect((updateMutate.mock.calls[0][0] as any).data.settings.size).toEqual({
+      w: 128 + 60,
+      h: 64 + 32,
+    });
+  });
+
+  it('a move event with no movement leaves the size exactly as it was', () => {
+    render(<TablesLayoutPage />);
+    selectTable();
+    const handle = screen.getByTestId('resize-handle');
+    pointer(handle, 'pointerdown', 370, 236);
+    pointer(handle, 'pointermove', 370, 236);
+    expect(screen.getByRole('button', { name: /^5/ }).parentElement!.style.width).toBe('12.8%');
+  });
+
+  it.each(['pointercancel', 'lostpointercapture'])(
+    'reverts cleanly and saves nothing when the gesture ends with %s',
+    (type) => {
+      render(<TablesLayoutPage />);
+      selectTable();
+      const handle = screen.getByTestId('resize-handle');
+      const box = screen.getByRole('button', { name: /^5/ }).parentElement!;
+      pointer(handle, 'pointerdown', 364, 232);
+      pointer(handle, 'pointermove', 400, 250);
+      expect(box.style.width).toBe('20%'); // live size is showing
+      fireEvent(handle, new Event(type, { bubbles: true }));
+      expect(box.style.width).toBe('12.8%'); // back to the stored size
+      expect(updateMutate).not.toHaveBeenCalled();
+      // A late pointerup for the dead gesture must not resurrect and save it.
+      pointer(handle, 'pointerup', 400, 250);
+      expect(updateMutate).not.toHaveBeenCalled();
+    }
+  );
+
+  it('a normal release is not mistaken for a cancel (lostpointercapture follows pointerup)', () => {
+    render(<TablesLayoutPage />);
+    selectTable();
+    const handle = screen.getByTestId('resize-handle');
+    pointer(handle, 'pointerdown', 364, 232);
+    pointer(handle, 'pointermove', 400, 250);
+    pointer(handle, 'pointerup', 400, 250);
+    fireEvent(handle, new Event('lostpointercapture', { bubbles: true }));
+    // The save went out; the stray lostpointercapture did not cancel it.
+    expect(updateMutate).toHaveBeenCalledTimes(1);
+  });
+
+  it('has a 44px hit area on coarse pointers around the 20px drawn handle', () => {
+    render(<TablesLayoutPage />);
+    selectTable();
+    const handle = screen.getByTestId('resize-handle');
+    expect(handle.className).toContain('[@media(pointer:coarse)]:h-11');
+    expect(handle.className).toContain('[@media(pointer:coarse)]:w-11');
+    // The visible square is a child, so the enlarged hit area stays transparent.
+    expect(handle.querySelector('span')!.className).toContain('border-primary-500');
+  });
+
+  it('keeps the newest live size when an earlier save settles after more keys were pressed', () => {
+    let settle: (() => void) | undefined;
+    updateMutate.mockImplementationOnce((_vars, opts) => {
+      settle = opts?.onSettled;
+    });
+    render(<TablesLayoutPage />);
+    selectTable();
+    const handle = screen.getByTestId('resize-handle');
+    const box = screen.getByRole('button', { name: /^5/ }).parentElement!;
+    fireEvent.keyDown(handle, { key: 'ArrowRight', shiftKey: true });
+    fireEvent.keyUp(handle, { key: 'ArrowRight', shiftKey: true }); // saves 144 x 64
+    fireEvent.keyDown(handle, { key: 'ArrowRight', shiftKey: true }); // now 160 x 64, unsaved
+    expect(box.style.width).toBe('16%');
+    act(() => settle!());
+    expect(box.style.width).toBe('16%'); // not flicked back to the stale 14.4% / 12.8%
+    fireEvent.keyUp(handle, { key: 'ArrowRight', shiftKey: true });
+    expect((updateMutate.mock.calls[1][0] as any).data.settings.size).toEqual({ w: 160, h: 64 });
+  });
+
+  it('drops the live size once the save settles with nothing newer', () => {
+    let settle: (() => void) | undefined;
+    updateMutate.mockImplementationOnce((_vars, opts) => {
+      settle = opts?.onSettled;
+    });
+    render(<TablesLayoutPage />);
+    selectTable();
+    const handle = screen.getByTestId('resize-handle');
+    fireEvent.keyDown(handle, { key: 'ArrowRight', shiftKey: true });
+    fireEvent.keyUp(handle, { key: 'ArrowRight', shiftKey: true });
+    act(() => settle!());
+    // The mocked query still returns the old table, so the box is back at the stored width.
+    expect(screen.getByRole('button', { name: /^5/ }).parentElement!.style.width).toBe('12.8%');
+  });
+
+  it('keeps tokens at least 48px, like the POS', () => {
+    render(<TablesLayoutPage />);
+    const box = screen.getByRole('button', { name: /^5/ }).parentElement!;
+    expect(box.style.minWidth).toBe('48px');
+    expect(box.style.minHeight).toBe('48px');
   });
 
   it('renders each token at its stored size, as a share of the canvas', () => {
