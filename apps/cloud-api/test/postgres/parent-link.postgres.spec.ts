@@ -312,6 +312,38 @@ describe('Parent link: provisioning and feed sync (Postgres)', () => {
     expect((await stateOf(demoId)).status).toBe('active');
   });
 
+  it('a feed event naming a demo restaurant never asks the parent and leaves its licence untouched', async () => {
+    const demoId = randomUUID();
+    await db.insert(schema.tenants).values({
+      id: demoId,
+      name: 'Demo feed',
+      slug: `demo-feed-${demoId.slice(0, 8)}`,
+      isDemo: true,
+    });
+    await writeDemoLicence(db, demoId, new Date());
+    const before = await stateOf(demoId);
+    parent.verdicts.set(demoId, { ...ACTIVE, status: 'none', modules: [] } as LicenceVerdict);
+    const asked: string[] = [];
+    const original = parent.checkLicence.bind(parent);
+    parent.checkLicence = async (id: string) => {
+      asked.push(id);
+      return original(id);
+    };
+    parent.feed = [
+      { seq: 1, kind: 'updated', clientId: demoId, subscriptionId: randomUUID() },
+      { seq: 2, kind: 'cancelled', clientId: demoId, subscriptionId: randomUUID() },
+    ];
+    try {
+      await sync.syncFeed();
+    } finally {
+      parent.checkLicence = original;
+    }
+    expect(asked).toEqual([]);
+    expect(await stateOf(demoId)).toEqual(before);
+    // Handled, not stuck: the feed moves past both rows.
+    expect(await cursor()).toBe(2);
+  });
+
   it('a permanently refused row is retried, then skipped on the 5th attempt, and the next row is processed', async () => {
     const ghost = { clientId: randomUUID(), subscriptionId: randomUUID() }; // parent answers 404
     const ok = newClient('Posle');

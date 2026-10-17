@@ -99,6 +99,18 @@ export class ParentSyncService {
       this.noteUnconfigured(undefined);
       return;
     }
+    // Every path into the parent passes here (feed events as well as the hourly sweep), so the
+    // demo guard lives here too: a demo restaurant's licence is local (demo-licence.ts) and the
+    // parent has never heard of it -- asking would overwrite that licence and lock the demo.
+    const [tenant] = await this.db
+      .select({ isDemo: schema.tenants.isDemo })
+      .from(schema.tenants)
+      .where(eq(schema.tenants.id, tenantId))
+      .limit(1);
+    if (tenant?.isDemo) {
+      this.logger.debug(`Restoran ${tenantId} je demo; licenca je lokalna, roditelj se ne pita`);
+      return;
+    }
     const [existing] = await this.db
       .select({ subscriptionId: schema.tenantLicenceState.subscriptionId })
       .from(schema.tenantLicenceState)
