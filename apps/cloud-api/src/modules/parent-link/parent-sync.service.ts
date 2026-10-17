@@ -42,7 +42,9 @@ export class ParentSyncService {
 
   constructor(
     @Inject('DRIZZLE_DB') private readonly db: any,
-    @Optional() private readonly parent: ParentLinkClient | null,
+    // Explicit token: a union type is emitted as `Object` by emitDecoratorMetadata, so without
+    // @Inject Nest would look up the wrong provider and @Optional() would inject undefined.
+    @Optional() @Inject(ParentLinkClient) private readonly parent: ParentLinkClient | null,
     private readonly provisioning: TenantProvisioningService
   ) {}
 
