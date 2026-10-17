@@ -17,6 +17,7 @@ import {
   TenantProvisioningService,
 } from '../../src/modules/parent-link/tenant-provisioning.service';
 import { ParentSyncService } from '../../src/modules/parent-link/parent-sync.service';
+import { writeDemoLicence } from '../../src/modules/demo-tenant/demo-licence';
 import { closePostgresTestDb, getPostgresTestDb } from './db';
 
 /**
@@ -283,6 +284,32 @@ describe('Parent link: provisioning and feed sync (Postgres)', () => {
     parent.verdicts.set(b.clientId, new ParentUnavailableError('pao'));
     await expect(sync.refreshAllLicences()).rejects.toBeInstanceOf(ParentUnavailableError);
     expect((await stateOf(a.clientId)).status).toBe('expired');
+  });
+
+  it('the hourly sweep never asks the parent about a demo restaurant (its seeded licence stays)', async () => {
+    const demoId = randomUUID();
+    await db.insert(schema.tenants).values({
+      id: demoId,
+      name: 'Demo sweep',
+      slug: `demo-sweep-${demoId.slice(0, 8)}`,
+      isDemo: true,
+    });
+    await writeDemoLicence(db, demoId, new Date());
+    // The parent has never heard of this tenant: were it asked, the row would be overwritten.
+    parent.verdicts.set(demoId, { ...ACTIVE, status: 'none', modules: [] } as LicenceVerdict);
+    const asked: string[] = [];
+    const original = parent.checkLicence.bind(parent);
+    parent.checkLicence = async (id: string) => {
+      asked.push(id);
+      return original(id);
+    };
+    try {
+      await sync.refreshAllLicences();
+    } finally {
+      parent.checkLicence = original;
+    }
+    expect(asked).not.toContain(demoId);
+    expect((await stateOf(demoId)).status).toBe('active');
   });
 
   it('a permanently refused row is retried, then skipped on the 5th attempt, and the next row is processed', async () => {

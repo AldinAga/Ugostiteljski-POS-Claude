@@ -1,9 +1,9 @@
-import { ConflictException, Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { ConflictException, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { randomBytes, randomInt } from 'node:crypto';
 import { and, asc, desc, eq, sql } from 'drizzle-orm';
 import * as schema from '../../database/schema';
 import { hashPassword, hashPin } from '../../database/seed-credentials';
-import { CentralSubscriptionService } from '../central-admin/central-subscription.service';
+import { writeDemoLicence } from './demo-licence';
 import {
   NOT_A_DEMO_TENANT_MESSAGE,
   purgeDemoBusinessData,
@@ -17,8 +17,8 @@ import { DEMO_EMPLOYEES, DEMO_ROLES } from './scenario/demo-menu';
 const DEFAULT_NAME = 'Demo Restoran & Bar';
 const TIMEZONE = 'Europe/Belgrade';
 /**
- * Every default-named demo used to be „Demo Restoran & Bar“, so central admin
- * listed indistinguishable rows. The default carries the slug's first 4 hex
+ * Every default-named demo used to be „Demo Restoran & Bar“, so a list of demos
+ * showed indistinguishable rows. The default carries the slug's first 4 hex
  * chars (the slug is already unique and shown next to the name); a name the
  * salesperson typed is theirs and kept.
  */
@@ -84,7 +84,8 @@ async function generateDemoSecrets(
 }
 
 /**
- * Central-admin-only lifecycle of demo tenants (feature #9). The safety property
+ * Lifecycle of demo tenants (feature #9), driven only by the seed script
+ * (src/scripts/demo-tenant.ts, `npm run db:seed:demo`) -- there is no HTTP route. The safety property
  * is that reset/remove can never touch a real tenant. That guard is owned by the
  * purger: purgeDemoBusinessData / teardownDemoTenant open with
  * `SELECT … WHERE is_demo FOR UPDATE` inside the transaction that deletes, so a
@@ -95,12 +96,7 @@ async function generateDemoSecrets(
  */
 @Injectable()
 export class DemoTenantService {
-  private readonly logger = new Logger(DemoTenantService.name);
-
-  constructor(
-    @Inject('DRIZZLE_DB') private readonly db: DemoTx,
-    private readonly subscriptions: CentralSubscriptionService
-  ) {}
+  constructor(@Inject('DRIZZLE_DB') private readonly db: DemoTx) {}
 
   async list(): Promise<DemoTenantView[]> {
     // One row per tenant: a demo tenant may gain a second location, and a join
@@ -129,14 +125,6 @@ export class DemoTenantService {
   }
 
   async create(input: { name?: string }): Promise<DemoCredentials> {
-    const [plan] = await this.db
-      .select()
-      .from(schema.plans)
-      .where(eq(schema.plans.isActive, true))
-      .orderBy(desc(schema.plans.priceMonthlyCents))
-      .limit(1);
-    if (!plan) throw new ConflictException('Nema aktivnog plana za demo restoran.');
-
     const slug = `demo-${randomBytes(4).toString('hex')}`;
     const name = demoTenantName(input.name, slug);
     const now = new Date();
@@ -192,28 +180,11 @@ export class DemoTenantService {
         scenario,
         secrets,
       });
+      // Same transaction as the tenant: a demo can never exist without its licence
+      // (LicenceGuard would 402 every login), so there is nothing to compensate.
+      await writeDemoLicence(tx, tenant.id, now);
       return { tenantId: tenant.id, locationId: location.id };
     });
-
-    // CentralSubscriptionService owns its own writes (no tx handle), so it runs
-    // after commit. If it fails the tenant would exist without entitlements and
-    // every login would 402 — remove it instead of leaving a half-made demo.
-    try {
-      await this.subscriptions.create({ tenantId, planId: plan.id });
-    } catch (error) {
-      try {
-        await this.db.transaction((tx) => teardownDemoTenant(tx as DemoTx, tenantId));
-      } catch (teardownError) {
-        // The caller needs the subscription error (the cause); the orphaned demo
-        // is recorded here so an operator can delete it from the list.
-        this.logger.error(
-          `Demo tenant ${tenantId} left behind: teardown after failed subscription failed: ${
-            (teardownError as Error)?.message ?? teardownError
-          }`
-        );
-      }
-      throw error;
-    }
 
     return this.credentials(tenantId, name, locationId, now, plain);
   }
@@ -247,12 +218,10 @@ export class DemoTenantService {
         .where(and(eq(schema.tenants.id, tenantId), eq(schema.tenants.isDemo, true)))
         .returning({ id: schema.tenants.id });
       if (stamped.length !== 1) throw new ConflictException(RESET_REFUSAL);
+      // A reset must always leave a currently valid licence, never a stale one.
+      await writeDemoLicence(tx, tenantId, now);
       return { name: tenant.name, locationId: location.id };
     });
-
-    // After commit (the subscription service owns its own writes): a reset must always
-    // leave a currently-valid snapshot, never whatever stale one the tenant had before.
-    await this.subscriptions.reissueSnapshotForTenant(tenantId);
 
     return this.credentials(tenantId, name, locationId, now, plain);
   }

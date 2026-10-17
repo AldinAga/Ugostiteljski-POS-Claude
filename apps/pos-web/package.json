@@ -22,7 +22,7 @@
     "@pos/api-client": "workspace:*",
     "@pos/contracts": "workspace:*",
     "@pos/logging": "workspace:*",
-    "@pos/money": "workspace:*",
+    "@platform/money": "0.2.1",
     "@pos/ui-web": "workspace:*",
     "axios": "^1.7.2",
     "clsx": "^2.1.1",

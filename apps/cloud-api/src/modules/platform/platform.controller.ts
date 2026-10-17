@@ -6,15 +6,9 @@ import { PlatformService } from './platform.service';
 import { TurnstileService } from './turnstile.service';
 
 /**
- * `/platform/login-background` -- genuinely public, no guard at all: admin-web's and
- * central-admin-web's own login screens call this BEFORE anyone is authenticated. Mutating
- * this config is a SEPARATE controller (CentralPlatformController, `/central/platform/...`),
- * gated by CentralAuthGuard like the rest of central-admin -- split into two controllers
- * (rather than one with per-method guards) because central-admin-web's own API proxy
- * (next.config.js `/api/backend/:path* -> .../api/v1/central/:path*`) always prepends
- * `/central`, so the authenticated write routes MUST live under that prefix to be reachable
- * from central-admin-web's normal authenticated client, while this read route must NOT, to
- * stay reachable pre-login.
+ * `/platform/*` -- genuinely public, no guard at all: admin-web's login screen calls these
+ * BEFORE anyone is authenticated. Both values come from the environment (see PlatformService
+ * and TurnstileService); there is no write route.
  */
 @ApiTags('platform')
 @Controller('platform')

@@ -3,7 +3,7 @@ import { and, eq, inArray } from 'drizzle-orm';
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import * as schema from '../../database/schema';
 import { DRIZZLE_DB } from '../../database/database.module';
-import { entitledModuleKeys } from '../subscription/plan-features';
+import { resolveLicence } from '../licence/licence-state.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { OwnerRecipientsService } from '../notifications/owner-recipients.service';
 import { OwnerService } from './owner.service';
@@ -13,10 +13,29 @@ import { isDailySummaryDue } from './daily-summary';
  * Raises `sales.daily_summary` for every location whose local time is in its
  * 23:00 hour. Cross-tenant by nature (it is a job, not a request), but every
  * per-location query below is still scoped by that location's own tenantId.
- * Only tenants whose plan entitles `notifications` are considered: the owner
- * of a Free tenant must not get a Starter feature through the back door.
+ * Only tenants whose licence from Centralni admin currently includes
+ * `notifications` are considered: a restaurant that did not buy the module (or
+ * whose licence lapsed) must not get it through the back door.
  * Idempotency comes from the rule engine: per-day dedupKey + 20h cooldown.
  */
+export function tenantsWithNotifications(
+  rows: Array<{
+    tenantId: string;
+    status: string | null;
+    modules: unknown;
+    limits: unknown;
+    currentPeriodEnd: Date | null;
+    graceUntil: Date | null;
+  }>,
+  now: Date
+): string[] {
+  // resolveLicence is the same verdict LicenceGuard gives a request, so the job can never
+  // treat a stored licence more generously than the API would (expired/NULL -> no modules).
+  return rows
+    .filter((row) => resolveLicence(row, now).modules.has('notifications'))
+    .map((row) => row.tenantId);
+}
+
 @Injectable()
 export class OwnerDigestService {
   private readonly logger = new Logger(OwnerDigestService.name);
@@ -29,24 +48,19 @@ export class OwnerDigestService {
   ) {}
 
   async raiseDue(now: Date = new Date()): Promise<{ raised: number; skipped: number }> {
-    const subs = await this.db
-      .select({ tenantId: schema.subscriptions.tenantId, features: schema.plans.features })
-      .from(schema.subscriptions)
-      .innerJoin(schema.plans, eq(schema.plans.id, schema.subscriptions.planId))
-      .innerJoin(schema.tenants, eq(schema.tenants.id, schema.subscriptions.tenantId))
-      .where(
-        and(
-          inArray(schema.subscriptions.status, ['active', 'trialing']),
-          eq(schema.tenants.status, 'active')
-        )
-      );
-    const tenantIds: string[] = [
-      ...new Set<string>(
-        subs
-          .filter((s: any) => entitledModuleKeys(s.features).includes('notifications'))
-          .map((s: any) => s.tenantId as string)
-      ),
-    ];
+    const licences = await this.db
+      .select({
+        tenantId: schema.tenantLicenceState.tenantId,
+        status: schema.tenantLicenceState.status,
+        modules: schema.tenantLicenceState.modules,
+        limits: schema.tenantLicenceState.limits,
+        currentPeriodEnd: schema.tenantLicenceState.currentPeriodEnd,
+        graceUntil: schema.tenantLicenceState.graceUntil,
+      })
+      .from(schema.tenantLicenceState)
+      .innerJoin(schema.tenants, eq(schema.tenants.id, schema.tenantLicenceState.tenantId))
+      .where(eq(schema.tenants.status, 'active'));
+    const tenantIds = tenantsWithNotifications(licences, now);
     if (tenantIds.length === 0) return { raised: 0, skipped: 0 };
 
     const locations = await this.db

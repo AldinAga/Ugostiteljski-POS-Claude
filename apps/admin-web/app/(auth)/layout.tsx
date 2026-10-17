@@ -8,12 +8,14 @@ export const metadata: Metadata = {
 export default function AuthLayout({ children }: { children: React.ReactNode }) {
   return (
     <div className="relative min-h-screen flex flex-col items-center justify-center px-4 overflow-hidden">
-      {/* Configurable in central-admin-web (Postavke > Login pozadina): one photo, a
-          slideshow, or an autoplaying YouTube video -- falls back to a fixed default photo
-          until an operator sets one. A dark gradient scrim keeps the form/text readable in
+      {/* Configured by the deployment (LOGIN_BACKGROUND_URL on cloud-api): one photo or a
+          slideshow -- falls back to a fixed default photo when unset. A dark gradient scrim keeps the form/text readable in
           both themes regardless of which mode is active. */}
       <LoginBackground />
-      <div className="absolute inset-0 -z-10 bg-gradient-to-b from-gray-950/55 via-gray-950/45 to-gray-950/75" aria-hidden="true" />
+      <div
+        className="absolute inset-0 -z-10 bg-gradient-to-b from-gray-950/55 via-gray-950/45 to-gray-950/75"
+        aria-hidden="true"
+      />
 
       {/* Brand header */}
       <div className="mb-8 text-center">

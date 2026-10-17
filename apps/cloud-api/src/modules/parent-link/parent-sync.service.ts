@@ -141,7 +141,11 @@ export class ParentSyncService {
         tenantId: schema.tenantLicenceState.tenantId,
         subscriptionId: schema.tenantLicenceState.subscriptionId,
       })
-      .from(schema.tenantLicenceState);
+      .from(schema.tenantLicenceState)
+      // Demo restaurants carry a local licence from the seed (demo-tenant/demo-licence.ts) and
+      // do not exist at the parent; asking about them would lock every demo.
+      .innerJoin(schema.tenants, eq(schema.tenants.id, schema.tenantLicenceState.tenantId))
+      .where(eq(schema.tenants.isDemo, false));
     let refreshed = 0;
     let failed = 0;
     for (const row of rows) {

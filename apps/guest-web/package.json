@@ -14,7 +14,7 @@
     "clean": "rm -rf dist node_modules"
   },
   "dependencies": {
-    "@pos/money": "workspace:*",
+    "@platform/money": "0.2.1",
     "axios": "^1.7.2",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",

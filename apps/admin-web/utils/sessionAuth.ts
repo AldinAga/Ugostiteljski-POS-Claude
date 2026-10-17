@@ -11,7 +11,7 @@ export interface TenantSessionUser {
   tenantId: string;
   permissions: string[];
   csrfToken: string;
-  /** From GET /auth/me — true only for a central-admin demo tenant. */
+  /** From GET /auth/me — true only for a demo tenant (tenants.is_demo). */
   tenant?: { isDemo: boolean };
 }
 

@@ -12,6 +12,8 @@ import {
   type DemoCredentials,
 } from '../../src/modules/demo-tenant/demo-tenant.service';
 import { PasswordHasherService } from '../../src/common/security/password-hasher.service';
+import { ALL_MODULES } from '@pos/module-registry';
+import { LicenceStateService } from '../../src/modules/licence/licence-state.service';
 import { closePostgresTestDb, getPostgresTestDb } from './db';
 import { countTenantRows, createTenantShell, fillEveryTenantTable } from './demo-fixtures';
 
@@ -25,10 +27,6 @@ import { countTenantRows, createTenantShell, fillEveryTenantTable } from './demo
 describe('DemoTenantService reset/delete (Postgres)', () => {
   let db: Awaited<ReturnType<typeof getPostgresTestDb>>;
   let service: DemoTenantService;
-  const subscriptions = {
-    create: jest.fn().mockResolvedValue({}),
-    reissueSnapshotForTenant: jest.fn().mockResolvedValue({}),
-  };
 
   const nonGlobal = Object.entries(DEMO_TABLE_POLICY)
     .filter(([, p]) => p.kind !== 'global')
@@ -55,7 +53,7 @@ describe('DemoTenantService reset/delete (Postgres)', () => {
 
   beforeAll(async () => {
     db = await getPostgresTestDb();
-    service = new DemoTenantService(db as any, subscriptions as any);
+    service = new DemoTenantService(db as any);
   });
   afterAll(async () => {
     await closePostgresTestDb();
@@ -96,7 +94,18 @@ describe('DemoTenantService reset/delete (Postgres)', () => {
     for (const t of preserveTables) expect({ t, n: after[t] }).toEqual({ t, n: demo.counts[t] });
   });
 
-  it('preserves devices, pairing codes, location and subscription', async () => {
+  it('renews the demo licence on reset so the demo is never left locked', async () => {
+    const demo = await populated('licence', true);
+    // The fixture row has status NULL (never checked), which LicenceGuard treats as locked.
+    const licences = new LicenceStateService(db as any);
+    expect((await licences.getForTenant(demo.tenantId)).state).toBe('NONE');
+    await service.reset(demo.tenantId);
+    const after = await licences.getForTenant(demo.tenantId);
+    expect(after.state).toBe('VALID');
+    expect([...after.modules].sort()).toEqual(Object.keys(ALL_MODULES).sort());
+  });
+
+  it('preserves devices, pairing codes, location and licence row', async () => {
     const demo = await populated('device', true);
     const [deviceBefore] = await db
       .select()
@@ -164,34 +173,20 @@ describe('DemoTenantService reset/delete (Postgres)', () => {
   });
 
   describe('create', () => {
-    beforeAll(async () => {
-      await db
-        .insert(schema.plans)
-        .values({ code: `demo-plan-${Date.now()}`, name: 'Demo plan', priceMonthlyCents: 1 })
-        .onConflictDoNothing();
-    });
-
-    it('creates a seeded demo tenant and subscribes it', async () => {
-      subscriptions.create.mockClear();
+    it('creates a seeded demo tenant with a valid licence for every module', async () => {
       const creds = await service.create({ name: 'Proba Demo' });
       const [tenant] = await db
         .select()
         .from(schema.tenants)
         .where(eq(schema.tenants.id, creds.tenantId));
       expect(tenant).toMatchObject({ isDemo: true, name: 'Proba Demo', demoSeedVersion: 1 });
-      expect(subscriptions.create).toHaveBeenCalledWith(
-        expect.objectContaining({ tenantId: creds.tenantId })
-      );
+      // What LicenceGuard reads: without this the demo's first login would get 402.
+      const licence = await new LicenceStateService(db as any).getForTenant(creds.tenantId);
+      expect(licence.state).toBe('VALID');
+      expect([...licence.modules].sort()).toEqual(Object.keys(ALL_MODULES).sort());
       const counts = await countTenantRows(db, creds.tenantId);
       expect(counts.orders).toBeGreaterThan(0);
       expect(creds.employees.length).toBeGreaterThan(0);
-    });
-
-    it('tears the tenant down when the subscription cannot be created', async () => {
-      const before = (await service.list()).length;
-      subscriptions.create.mockRejectedValueOnce(new Error('no subscription'));
-      await expect(service.create({})).rejects.toThrow('no subscription');
-      expect((await service.list()).length).toBe(before);
     });
   });
 

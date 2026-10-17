@@ -90,18 +90,9 @@ export {
   useUpsertDeliverySettings,
   useUploadTenantLogo,
   useUploadTenantBackground,
-  useLoginBackground,
-  useUpdateLoginBackground,
-  useUploadLoginBackgroundImage,
-  useRemoveLoginBackgroundImage,
   useOwnerDashboard,
   useWebhookEndpoints,
   useCreateWebhookEndpoint,
   useUpdateWebhookEndpoint,
   useDeleteWebhookEndpoint,
-} from './useApi';
-export type {
-  LoginBackgroundMode,
-  LoginBackgroundConfig,
-  UpdateLoginBackgroundInput,
 } from './useApi';
