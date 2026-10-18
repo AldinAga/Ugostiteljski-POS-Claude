@@ -83,6 +83,49 @@ describe('Povezivanje restorana wizard', () => {
     expect(screen.getByText(/Čekam da gateway iskoristi kod/)).toBeTruthy();
   });
 
+  describe('Kopiraj kod', () => {
+    function env(clipboard: unknown, secure: boolean) {
+      Object.defineProperty(navigator, 'clipboard', { value: clipboard, configurable: true });
+      Object.defineProperty(window, 'isSecureContext', { value: secure, configurable: true });
+    }
+    const copy = async () => {
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: /Kopiraj kod/ }));
+      });
+    };
+
+    it('copies through the Clipboard API in a secure context and says so', async () => {
+      const writeText = vi.fn().mockResolvedValue(undefined);
+      env({ writeText }, true);
+      render(<ConnectRestaurantPage />);
+      await issueCode();
+      await copy();
+      expect(writeText).toHaveBeenCalledWith('K7QM4XP2RA');
+      expect(screen.getByRole('button', { name: /Kopirano/ })).toBeTruthy();
+    });
+
+    it('still copies on plain http (no navigator.clipboard) through the textarea fallback', async () => {
+      env(undefined, false);
+      document.execCommand = vi.fn(() => true);
+      render(<ConnectRestaurantPage />);
+      await issueCode();
+      await copy();
+      expect(document.execCommand).toHaveBeenCalledWith('copy');
+      expect(screen.getByRole('button', { name: /Kopirano/ })).toBeTruthy();
+    });
+
+    it('reports failure honestly and selects the code so Ctrl+C works', async () => {
+      env(undefined, false);
+      document.execCommand = vi.fn(() => false);
+      render(<ConnectRestaurantPage />);
+      await issueCode();
+      await copy();
+      expect(screen.queryByRole('button', { name: /Kopirano/ })).toBeNull();
+      expect(screen.getByText(/Kopiranje nije uspelo/)).toBeTruthy();
+      expect(window.getSelection()?.toString()).toBe('K7QM4 XP2RA');
+    });
+  });
+
   it('moves on by itself once the gateway redeems the code, and waits for its heartbeat', async () => {
     const { rerender } = render(<ConnectRestaurantPage />);
     await issueCode();

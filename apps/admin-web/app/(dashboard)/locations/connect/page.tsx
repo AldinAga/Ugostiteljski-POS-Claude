@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
   Check,
@@ -17,6 +17,7 @@ import {
 import { useAuthStore } from '@/stores/auth-store';
 import { useGeneratePairingCode, useLocations, usePairingCodeStatus } from '@/hooks';
 import { PERMISSIONS } from '@/lib/permissions';
+import { copyText, selectElementText } from '@/lib/clipboard';
 import { usePermission } from '@/components/PermissionGate';
 import type { DevicePairingCode } from '@/types';
 
@@ -77,6 +78,7 @@ export default function ConnectRestaurantPage() {
   const [issued, setIssued] = useState<DevicePairingCode | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const codeRef = useRef<HTMLParagraphElement>(null);
   const [gatewayUrl, setGatewayUrl] = useState(DEFAULT_GATEWAY_URL);
 
   useEffect(() => setGatewayUrl(readStoredGatewayUrl()), []);
@@ -123,13 +125,15 @@ export default function ConnectRestaurantPage() {
 
   async function copyCode() {
     if (!issued) return;
-    try {
-      await navigator.clipboard.writeText(issued.code);
+    // Plain-http staging has no navigator.clipboard; copyText falls back to a textarea.
+    if (await copyText(issued.code)) {
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
-    } catch {
-      setError('Kopiranje nije uspjelo — prepišite kod ručno.');
+      return;
     }
+    // Nothing worked: select the code on screen so the user can finish with Ctrl+C.
+    selectElementText(codeRef.current);
+    setError('Kopiranje nije uspelo — kod je izabran, pritisnite Ctrl+C.');
   }
 
   function saveGatewayUrl(value: string) {
@@ -312,6 +316,7 @@ export default function ConnectRestaurantPage() {
               </p>
               <p
                 data-testid="pairing-code"
+                ref={codeRef}
                 className={`my-3 select-all font-mono text-4xl font-bold tracking-[0.2em] text-gray-900 transition-opacity dark:text-white sm:text-5xl ${
                   expired ? 'opacity-30' : ''
                 }`}
