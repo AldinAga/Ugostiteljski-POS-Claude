@@ -278,6 +278,13 @@ describe('floor plan label CSS', () => {
     expect(base.body).toMatch(/max-width:[^;]*--floor-table-w/);
   });
 
+  it('leaves bottom room under the plan for the name of the lowest row', () => {
+    const plan = rulesFor('.floor-plan').find((r) => r.body.includes('aspect-ratio'))!;
+    expect(plan.body).toMatch(
+      /margin-bottom:[^;]*--font-size-xs[^;]*--spacing-xs|margin-bottom:[^;]*--spacing-xs[^;]*--font-size-xs/
+    );
+  });
+
   it('keeps the tap target at 48px minimum', () => {
     expect(css).toMatch(/--floor-table-w:\s*max\(48px/);
     expect(css).toMatch(/--floor-table-h:\s*max\(48px/);

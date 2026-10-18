@@ -24,6 +24,9 @@ test.describe('floor plan badge geometry', () => {
   }) => {
     backend.scenario.tableName = LONG_NAME;
     backend.scenario.openGuestRequest = true;
+    // .floor-table-wrap plays a 220ms scale-in; under reduced motion it only fades, so the boxes
+    // measured below are final. Set before the page renders, or the first frames still animate.
+    await page.emulateMedia({ reducedMotion: 'reduce' });
     await page.goto('/');
     await loginAsCashier(page);
 
@@ -32,6 +35,24 @@ test.describe('floor plan badge geometry', () => {
     const label = page.locator('.floor-table-label', { hasText: LONG_NAME });
     await expect(table).toBeVisible();
     await expect(badge).toBeVisible();
+
+    // Belt and braces next to reduced motion: wait until two consecutive reads of all three
+    // boxes agree before asserting on them.
+    const read = async () =>
+      JSON.stringify([
+        await table.boundingBox(),
+        await badge.boundingBox(),
+        await label.boundingBox(),
+      ]);
+    let previous = '';
+    await expect
+      .poll(async () => {
+        const now = await read();
+        const stable = now === previous;
+        previous = now;
+        return stable;
+      })
+      .toBe(true);
 
     const t = (await table.boundingBox())!;
     const b = (await badge.boundingBox())!;

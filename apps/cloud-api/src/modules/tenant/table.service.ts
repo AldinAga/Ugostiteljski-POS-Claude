@@ -181,6 +181,9 @@ export class TableService {
       // same tenant predicate as the update below; a foreign or missing id finds nothing and
       // falls through to the update, which then matches no row either.
       let storedShape: unknown;
+      // Only an ABSENT shape falls back to the stored one. A shape of null or an unknown string
+      // in the payload deliberately overrides it (and is treated as shapeless): update replaces
+      // settings wholesale, so what the payload says is what will be stored.
       if ('size' in data.settings && data.settings.shape === undefined) {
         const [row] = await this.db
           .select({ settings: schema.tables.settings })

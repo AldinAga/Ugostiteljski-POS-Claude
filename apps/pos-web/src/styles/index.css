@@ -1235,6 +1235,13 @@ body {
    * one screen; coordinates are percentages, so the layout just compresses vertically.
    */
   max-height: max(360px, calc(100dvh - 320px));
+  /*
+   * Room for the name of the lowest row. Names hang below their table (absolute, out of flow),
+   * and at the minimum plan height the bottom row sits only 14% (~50px) from the edge, which a
+   * large table plus a one-line name can exceed. Percent coordinates anchor to the padding box,
+   * so padding here would move nothing; margin keeps the overhang off whatever follows the plan.
+   */
+  margin-bottom: calc(var(--spacing-xs) + var(--font-size-xs) * 2 + 8px);
   border-radius: var(--radius-xl);
   border: 1px solid var(--color-border);
   /*
