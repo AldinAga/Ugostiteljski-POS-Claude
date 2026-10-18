@@ -1,11 +1,11 @@
-import { Injectable, Inject, NotFoundException } from '@nestjs/common';
+import { Injectable, Inject, NotFoundException, OnModuleInit } from '@nestjs/common';
 import * as schema from '../../database/schema';
 import { eq, and, desc, sql } from 'drizzle-orm';
 import * as crypto from 'node:crypto';
 import { PasswordHasherService } from '../../common/security/password-hasher.service';
 
 @Injectable()
-export class EmployeeService {
+export class EmployeeService implements OnModuleInit {
   constructor(
     @Inject('DRIZZLE_DB') private db: any,
     private readonly passwordHasher: PasswordHasherService
@@ -250,6 +250,16 @@ export class EmployeeService {
     return employee;
   }
 
+  /** Pre-warmed at boot (like LoginDiscoveryService) so the first miss is not the slow one. */
+  async onModuleInit(): Promise<void> {
+    await this.dummy();
+  }
+
+  private dummy(): Promise<string> {
+    this.dummyHash ??= this.passwordHasher.hash('employee-service-dummy');
+    return this.dummyHash;
+  }
+
   /** Hashed once per process: a constant-cost target when there is no real hash to check. */
   private dummyHash: Promise<string> | null = null;
 
@@ -279,8 +289,7 @@ export class EmployeeService {
       .limit(1);
     const employee: schema.Employee | undefined = row?.employee;
     if (!employee || !employee.isActive || !employee.passwordHash) {
-      this.dummyHash ??= this.passwordHasher.hash('employee-service-dummy');
-      await this.passwordHasher.verify(password, await this.dummyHash);
+      await this.passwordHasher.verify(password, await this.dummy());
       return null;
     }
     return (await this.passwordHasher.verify(password, employee.passwordHash)) ? employee : null;

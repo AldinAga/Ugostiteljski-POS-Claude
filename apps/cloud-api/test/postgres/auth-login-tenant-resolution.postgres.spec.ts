@@ -182,6 +182,18 @@ describe('EmployeeService.verifyPassword (real Postgres)', () => {
     expect(verify.mock.calls[0][1]).toMatch(/^\$argon2/);
   });
 
+  it('hashes the dummy once at start-up, so the first unknown e-mail does not pay for it', async () => {
+    const hash = jest.fn((p: string) => real.hash(p));
+    const fresh = new EmployeeService(db as any, { hash, verify } as any);
+    await fresh.onModuleInit();
+    expect(hash).toHaveBeenCalledTimes(1);
+
+    const t = await tenantWith('active', `warm-${run}@demo.rs`, 'lozinka-za-test-4');
+    await fresh.verifyPassword(t, `nobody2-${run}@demo.rs`, 'x');
+    await fresh.verifyPassword(t, `nobody3-${run}@demo.rs`, 'x');
+    expect(hash).toHaveBeenCalledTimes(1); // never again
+  });
+
   it('a known account costs the same single verify', async () => {
     const email = `known2-${run}@demo.rs`;
     const t = await tenantWith('active', email, 'lozinka-za-test-2');
