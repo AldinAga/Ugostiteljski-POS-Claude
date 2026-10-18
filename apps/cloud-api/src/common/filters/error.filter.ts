@@ -23,6 +23,10 @@ export interface ErrorEnvelope {
   correlationId?: string;
   timestamp: string;
   path: string;
+  /** Machine-readable reason from a deliberate HttpException body, e.g. 'tenant_choice_required'. */
+  code?: string;
+  /** Restaurant choice list of 409 tenant_choice_required (only tenants the caller proved a password for). */
+  tenants?: Array<{ id: string; name: string }>;
 }
 
 @Catch()
@@ -37,6 +41,8 @@ export class ErrorFilter implements ExceptionFilter {
     let statusCode = HttpStatus.INTERNAL_SERVER_ERROR;
     let message = 'Internal server error';
     let error = 'Internal Server Error';
+    let code: string | undefined;
+    let tenants: ErrorEnvelope['tenants'];
 
     if (exception instanceof HttpException) {
       statusCode = exception.getStatus();
@@ -48,6 +54,11 @@ export class ErrorFilter implements ExceptionFilter {
       } else if (typeof exceptionResponse === 'object') {
         message = (exceptionResponse as any).message || message;
         error = (exceptionResponse as any).error || error;
+        // Only these two, only in their documented shapes: bodies are written by hand and may
+        // hold more than a client should see, so nothing else is forwarded.
+        const body = exceptionResponse as { code?: unknown; tenants?: unknown };
+        if (typeof body.code === 'string') code = body.code;
+        if (Array.isArray(body.tenants)) tenants = body.tenants as ErrorEnvelope['tenants'];
       }
     } else if (exception instanceof Error) {
       // Deliberately do NOT echo `exception.message` to the client. Raw
@@ -85,6 +96,8 @@ export class ErrorFilter implements ExceptionFilter {
       correlationId: request['correlationId'],
       timestamp: new Date().toISOString(),
       path: request.url,
+      ...(code ? { code } : {}),
+      ...(tenants ? { tenants } : {}),
     };
 
     response.status(statusCode).json(errorEnvelope);

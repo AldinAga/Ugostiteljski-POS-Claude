@@ -1,5 +1,6 @@
 import {
   Body,
+  ConflictException,
   Controller,
   ForbiddenException,
   Get,
@@ -21,6 +22,7 @@ import { EmployeeService } from './employee.service';
 import { AuthTokenService } from './auth-token.service';
 import { RbacService } from './rbac.service';
 import { EmployeeAssertionService } from './employee-assertion.service';
+import { LoginDiscoveryService } from './login-discovery.service';
 import { LoginDto, RegisterDto } from './auth.dto';
 import { CsrfService, ProxyIdentityService, SessionCookieService } from '../../common/auth';
 import { TurnstileService } from '../platform/turnstile.service';
@@ -53,7 +55,8 @@ export class AuthController {
     private readonly sessionCookies: SessionCookieService,
     private readonly csrfService: CsrfService,
     private readonly turnstileService: TurnstileService,
-    private readonly employeeAssertions: EmployeeAssertionService
+    private readonly employeeAssertions: EmployeeAssertionService,
+    private readonly loginDiscovery: LoginDiscoveryService
   ) {}
 
   @Post('register')
@@ -91,11 +94,8 @@ export class AuthController {
       if (!ok) throw new UnauthorizedException('Turnstile verifikacija nije uspela.');
     }
 
-    const employee = await this.employeeService.verifyPassword(
-      body.tenantId,
-      body.email,
-      body.password
-    );
+    const tenantId = body.tenantId ?? (await this.resolveTenantFromCredentials(body));
+    const employee = await this.employeeService.verifyPassword(tenantId, body.email, body.password);
     if (!employee) {
       throw new UnauthorizedException('Invalid email or password');
     }
@@ -110,6 +110,31 @@ export class AuthController {
       request,
       response
     );
+  }
+
+  /**
+   * Login without a tenant id: find which restaurant these credentials open.
+   *
+   * LoginDiscoveryService is the one cross-tenant read; it checks the password against every
+   * active account with this e-mail (capped, padded with dummy verifies so timing does not say
+   * whether the e-mail exists) and returns ONLY tenants whose password verified. So:
+   *  - none  -> the same 401 as a wrong password, never "unknown e-mail";
+   *  - one   -> that tenant, and the caller then goes through the ordinary tenant-scoped
+   *             verifyPassword, i.e. the same path as an explicit tenantId;
+   *  - many  -> 409 listing them, which is safe because each was just proven with the password;
+   *             the client re-posts with the chosen tenantId.
+   */
+  private async resolveTenantFromCredentials(body: LoginDto): Promise<string> {
+    const tenants = await this.loginDiscovery.discover(body.email, body.password);
+    if (tenants.length === 0) throw new UnauthorizedException('Invalid email or password');
+    if (tenants.length > 1) {
+      throw new ConflictException({
+        code: 'tenant_choice_required',
+        message: 'Nalog postoji u više restorana. Izaberite restoran u koji se prijavljujete.',
+        tenants: tenants.map((t) => ({ id: t.tenantId, name: t.tenantName })),
+      });
+    }
+    return tenants[0].tenantId;
   }
 
   @Get('me')

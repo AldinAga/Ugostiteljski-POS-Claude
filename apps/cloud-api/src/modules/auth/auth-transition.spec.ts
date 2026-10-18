@@ -82,6 +82,7 @@ describe('independent cookie-issuance and body-token gates', () => {
       new SessionCookieService(localConfig),
       new CsrfService(localConfig),
       disabledTurnstile,
+      {} as any,
       {} as any
     );
   }
@@ -227,6 +228,7 @@ describe('logout CSRF and cookie clearing semantics', () => {
         cookieService as any,
         csrf,
         disabledTurnstile,
+        {} as any,
         {} as any
       ),
     };
