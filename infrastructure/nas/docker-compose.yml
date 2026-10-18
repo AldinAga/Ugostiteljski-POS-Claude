@@ -130,7 +130,8 @@ services:
       CENTRAL_ADMIN_URL: ${CENTRAL_ADMIN_URL:-http://${NAS_HOST:-192.168.1.199}:4100}
       CENTRAL_ADMIN_SERVICE_TOKEN: ${CENTRAL_ADMIN_SERVICE_TOKEN:-}
       # The staging parent is plain http on the LAN; cloud-api requires https unless this flag is set
-      # (the gateway below has had it from the start). Staging only.
+      # (the gateway below has had it from the start). Staging only: this service runs NODE_ENV and
+      # APP_ENV development, and it refuses to start with the flag if either is production.
       CENTRAL_ADMIN_ALLOW_INSECURE: '1'
       # Login screen (admin-web); optional.
       TURNSTILE_SITE_KEY: ${TURNSTILE_SITE_KEY:-}

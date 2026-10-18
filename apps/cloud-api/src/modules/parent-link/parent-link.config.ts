@@ -4,6 +4,8 @@ export interface ParentLinkEnv {
   CENTRAL_ADMIN_URL?: string;
   CENTRAL_ADMIN_SERVICE_TOKEN?: string;
   CENTRAL_ADMIN_ALLOW_INSECURE?: string;
+  NODE_ENV?: string;
+  APP_ENV?: string;
 }
 
 /**
@@ -18,6 +20,17 @@ export interface ParentLinkEnv {
  * ParentSyncService reports it honestly instead.
  */
 export function assertParentLinkConfig(env: ParentLinkEnv): void {
+  // Checked before anything else and whatever the URL is: the flag exists for a LAN staging
+  // parent, so seeing it in production means a staging file was copied to a real deployment.
+  if (
+    env.CENTRAL_ADMIN_ALLOW_INSECURE === '1' &&
+    (env.NODE_ENV === 'production' || env.APP_ENV === 'production')
+  ) {
+    throw new Error(
+      'CENTRAL_ADMIN_ALLOW_INSECURE=1 is set while NODE_ENV/APP_ENV=production. The flag permits ' +
+        'plain http to Centralni admin and is for staging only; remove it and use an https CENTRAL_ADMIN_URL.'
+    );
+  }
   const rawUrl = env.CENTRAL_ADMIN_URL?.trim();
   if (!rawUrl || !env.CENTRAL_ADMIN_SERVICE_TOKEN) return;
 

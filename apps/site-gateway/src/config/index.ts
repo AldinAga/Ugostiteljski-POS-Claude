@@ -167,8 +167,26 @@ export function assertValidTimeZone(timeZone: string): void {
   }
 }
 
+/**
+ * The insecure flag permits plain http to Centralni admin so the NAS staging parent (LAN, no
+ * TLS) can be reached. On a production box it would let anyone on the restaurant network read
+ * the activation code and forge the parent's clock, so the gateway refuses to start with it.
+ */
+export function assertInsecureParentAllowed(env: {
+  NODE_ENV?: string;
+  CENTRAL_ADMIN_ALLOW_INSECURE?: string;
+}): void {
+  if (env.CENTRAL_ADMIN_ALLOW_INSECURE === '1' && env.NODE_ENV === 'production') {
+    throw new Error(
+      'CENTRAL_ADMIN_ALLOW_INSECURE=1 is set with NODE_ENV=production. The flag permits plain ' +
+        'http to Centralni admin and is for staging only; remove it and use an https CENTRAL_ADMIN_URL.'
+    );
+  }
+}
+
 export function loadConfig(): Config {
   const env = envSchema({ schema: ConfigSchema, dotenv: true }) as EnvConfig;
+  assertInsecureParentAllowed(env);
   assertValidTimeZone(env.LOCATION_TIMEZONE ?? 'Europe/Belgrade');
 
   const dataDir = env.DATA_DIR ?? getDefaultDataDir();
