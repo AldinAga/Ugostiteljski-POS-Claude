@@ -1,4 +1,8 @@
-import { ParentRequestError, ParentUnavailableError } from './parent-link.errors';
+import {
+  ParentLicenceUnknownError,
+  ParentRequestError,
+  ParentUnavailableError,
+} from './parent-link.errors';
 
 export interface ParentChange {
   seq: number;
@@ -19,7 +23,7 @@ export interface ParentClientInfo {
 
 /**
  * What the parent says a client may use. `error` from the parent is deliberately not part of
- * this type: the client turns it into ParentUnavailableError so an "I don't know" can never be
+ * this type: the client turns it into ParentLicenceUnknownError so an "I don't know" can never be
  * stored as a verdict.
  */
 export interface LicenceVerdict {
@@ -96,9 +100,13 @@ export class HttpParentLinkClient extends ParentLinkClient {
     const body = await this.request<Record<string, unknown>>('POST', '/v1/licenses/check', {
       clientId,
     });
+    if (body.status === 'error') {
+      // The parent answered that it cannot tell: unknown is not a verdict, but it is not an
+      // outage either, so it gets its own class (see ParentLicenceUnknownError).
+      throw new ParentLicenceUnknownError('Centralni admin nije uspeo da proveri licencu');
+    }
     if (typeof body.status !== 'string' || !LICENCE_STATUSES.has(body.status)) {
-      // Includes the parent's own `{status:'error'}`: unknown is not a verdict.
-      throw new ParentUnavailableError('Centralni admin nije uspeo da proveri licencu');
+      throw new ParentUnavailableError('Centralni admin je vratio neočekivan odgovor o licenci');
     }
     return {
       status: body.status as LicenceVerdict['status'],

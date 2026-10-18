@@ -1,5 +1,9 @@
 import { HttpParentLinkClient } from './parent-link.client';
-import { ParentRequestError, ParentUnavailableError } from './parent-link.errors';
+import {
+  ParentLicenceUnknownError,
+  ParentRequestError,
+  ParentUnavailableError,
+} from './parent-link.errors';
 
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
@@ -42,7 +46,13 @@ describe('HttpParentLinkClient', () => {
     expect((ok.mock.calls[0] as any)[1].body).toBe(JSON.stringify({ clientId: 'c1' }));
 
     const err = jest.fn(async () => json(200, { status: 'error', code: 'db_down' }));
-    await expect(clientWith(err).checkLicence('c1')).rejects.toBeInstanceOf(ParentUnavailableError);
+    // Its own class: the parent ANSWERED that it cannot tell, which is not an outage and must
+    // not stop a feed or a sweep (see ParentSyncService).
+    const rejected = await clientWith(err)
+      .checkLicence('c1')
+      .catch((e) => e);
+    expect(rejected).toBeInstanceOf(ParentLicenceUnknownError);
+    expect(rejected).not.toBeInstanceOf(ParentUnavailableError);
   });
 
   it('network failures, timeouts and 5xx become ParentUnavailableError - never a result', async () => {

@@ -2,7 +2,11 @@ import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { eq, sql } from 'drizzle-orm';
 import * as schema from '../../database/schema';
 import { ParentLinkClient, type ParentChange } from './parent-link.client';
-import { ParentRequestError, ParentUnavailableError } from './parent-link.errors';
+import {
+  ParentLicenceUnknownError,
+  ParentRequestError,
+  ParentUnavailableError,
+} from './parent-link.errors';
 import { TenantProvisioningService } from './tenant-provisioning.service';
 
 export const PARENT_PRODUCT = 'pos';
@@ -181,6 +185,8 @@ export class ParentSyncService {
         // the job so it is visible; a refusal about one restaurant must not stop the others.
         if (e instanceof ParentUnavailableError) throw e;
         failed++;
+        // "Cannot tell" (ParentLicenceUnknownError) lands here too: counted as failed, stored
+        // state untouched, next restaurant.
         const code = e instanceof ParentRequestError ? e.code : (e as Error).message;
         this.logger.warn(`Provera licence za restoran ${row.tenantId} nije uspela: ${code}`);
       }
@@ -188,10 +194,27 @@ export class ParentSyncService {
     return { configured: true, refreshed, failed };
   }
 
+  /**
+   * refreshLicence for a feed row. When the parent answers "cannot tell" the row is still
+   * handled: the restaurant exists (provisioned just before), its stored licence is untouched
+   * (a freshly provisioned one has status NULL, so it stays locked rather than guessed open),
+   * and the hourly sweep asks again. Retrying here would only hold up every later row.
+   */
+  private async refreshForRow(change: ParentChange): Promise<void> {
+    try {
+      await this.refreshLicence(change.clientId, change.subscriptionId);
+    } catch (e) {
+      if (!(e instanceof ParentLicenceUnknownError)) throw e;
+      this.logger.warn(
+        `Centralni admin ne može da potvrdi licencu restorana ${change.clientId} (seq=${change.seq}); stanje se ne menja, sledeća provera je u satnom prolazu`
+      );
+    }
+  }
+
   private async handle(change: ParentChange): Promise<void> {
     if (change.kind === 'created') {
       await this.provisioning.provision(change.clientId, change.subscriptionId);
-      await this.refreshLicence(change.clientId, change.subscriptionId);
+      await this.refreshForRow(change);
       return;
     }
     const known = await this.tenantExists(change.clientId);
@@ -206,7 +229,7 @@ export class ParentSyncService {
       // An update for a restaurant we never saw created: heal by provisioning it now.
       await this.provisioning.provision(change.clientId, change.subscriptionId);
     }
-    await this.refreshLicence(change.clientId, change.subscriptionId);
+    await this.refreshForRow(change);
   }
 
   private async tenantExists(id: string): Promise<boolean> {

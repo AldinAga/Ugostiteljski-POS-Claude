@@ -21,3 +21,16 @@ export class ParentRequestError extends Error {
     this.name = 'ParentRequestError';
   }
 }
+
+/**
+ * The parent answered, and the answer was "I cannot tell" (`{status:'error'}` from the licence
+ * check, e.g. its own database was down for that call). That is not an outage of the link --
+ * other calls are fine -- so it must not abort a whole feed or sweep, and it is not a verdict,
+ * so callers must leave the stored licence state exactly as it was.
+ */
+export class ParentLicenceUnknownError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'ParentLicenceUnknownError';
+  }
+}
