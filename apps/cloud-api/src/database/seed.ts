@@ -2128,10 +2128,9 @@ async function main() {
     console.log(
       `admin-web prijava: marko@demo.rs / ${DEMO_EMPLOYEE_PASSWORD}  (owner; isto važi za jelena@demo.rs — cashier i nikola@demo.rs — waiter)`
     );
-    // admin-web šalje tenantId uz email i lozinku (vidi LoginDto), a čita ga
-    // iz NEXT_PUBLIC_DEFAULT_TENANT_ID, koji je u .env.example prazan. Bez
-    // ovog ispisa nema načina da se sazna vrednost osim upitom nad bazom.
-    console.log(`admin-web NEXT_PUBLIC_DEFAULT_TENANT_ID=${graph.tenant.id}`);
+    // admin-web i kds-web više ne traže tenantId (server ga nalazi iz naloga). Ispis ostaje
+    // za razvojni pos-web koji nije uparen (VITE_DEFAULT_TENANT_ID) i za upite nad bazom.
+    console.log(`demo tenantId=${graph.tenant.id}  (pos-web dev: VITE_DEFAULT_TENANT_ID)`);
   } finally {
     await pool.end();
   }

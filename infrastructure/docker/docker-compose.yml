@@ -238,9 +238,6 @@ services:
         # here since no such server-side fetch exists yet.)
         NEXT_PUBLIC_API_URL: ${ADMIN_WEB_PUBLIC_API_URL:-http://localhost:3000/api/v1}
         CLOUD_API_INTERNAL_URL: ${CLOUD_API_INTERNAL_URL:-http://cloud-api:3000}
-        # LoginDto requires a UUID tenantId and admin-web inlines it at build
-        # time; defaults to the seeded demo tenant.
-        NEXT_PUBLIC_DEFAULT_TENANT_ID: ${ADMIN_WEB_DEFAULT_TENANT_ID:-36e8ac79-262f-4ded-adb3-7952dcf7feb4}
     container_name: ugpos-admin-web
     restart: unless-stopped
     depends_on:

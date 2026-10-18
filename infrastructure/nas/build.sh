@@ -121,7 +121,6 @@ frontends() {
   # CLOUD_API_INTERNAL_URL is frozen into routes-manifest.json by `next build`.
   env NEXT_PUBLIC_API_URL="$api" \
     CLOUD_API_INTERNAL_URL=http://cloud-api:3000 \
-    NEXT_PUBLIC_DEFAULT_TENANT_ID="$TENANT_ID" \
     NEXT_PUBLIC_APP_NAME="Ugostiteljski POS - Admin" \
     NEXT_PUBLIC_AUTH_PROVIDER=local \
     NEXT_PUBLIC_ENABLE_ANALYTICS=false \

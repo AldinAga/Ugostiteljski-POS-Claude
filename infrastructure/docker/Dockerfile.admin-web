@@ -72,14 +72,10 @@ ARG NEXT_PUBLIC_APP_NAME="Ugostiteljski POS - Admin"
 ARG NEXT_PUBLIC_AUTH_PROVIDER=local
 ARG NEXT_PUBLIC_ENABLE_ANALYTICS=false
 ARG NEXT_PUBLIC_ENABLE_MULTI_TENANT=true
-# Tenant the login form signs into (lib/env.ts). Inlined at build time, so
-# an empty value here means the login screen has no tenant in the image.
-ARG NEXT_PUBLIC_DEFAULT_TENANT_ID=""
 # CLOUD_API_INTERNAL_URL is consumed by next.config.js rewrites(), which
 # `next build` evaluates once and freezes into routes-manifest.json - the
 # runtime env var of the same name does NOT change the proxy target.
 ENV CLOUD_API_INTERNAL_URL=${CLOUD_API_INTERNAL_URL} \
-    NEXT_PUBLIC_DEFAULT_TENANT_ID=${NEXT_PUBLIC_DEFAULT_TENANT_ID} \
     NEXT_PUBLIC_API_URL=${NEXT_PUBLIC_API_URL} \
     NEXT_PUBLIC_APP_NAME=${NEXT_PUBLIC_APP_NAME} \
     NEXT_PUBLIC_AUTH_PROVIDER=${NEXT_PUBLIC_AUTH_PROVIDER} \
