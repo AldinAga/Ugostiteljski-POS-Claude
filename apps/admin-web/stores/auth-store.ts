@@ -1,6 +1,5 @@
 import { create } from 'zustand';
 import { apiClient } from '@/api/client';
-import { getDefaultTenantId } from '@/lib/env';
 import { hasPermission } from '@/lib/permissions';
 import {
   acceptSession,
@@ -33,6 +32,14 @@ interface LoginResponse {
   csrfToken?: string;
 }
 
+/** POST /auth/login answered 409: these restaurants all accept the password; pick one. */
+export class TenantChoiceRequiredError extends Error {
+  constructor(readonly tenants: Array<{ id: string; name: string }>) {
+    super('Izaberite restoran.');
+    this.name = 'TenantChoiceRequiredError';
+  }
+}
+
 interface AuthState {
   user: User | null;
   isAuthenticated: boolean;
@@ -41,7 +48,13 @@ interface AuthState {
   hasBootstrapped: boolean;
   permissionsLoaded: boolean;
   permissionsError: string | null;
-  login: (email: string, password: string, turnstileToken?: string) => Promise<void>;
+  /** tenantId only after the user picked a restaurant from a TenantChoiceRequiredError. */
+  login: (
+    email: string,
+    password: string,
+    turnstileToken?: string,
+    tenantId?: string
+  ) => Promise<void>;
   /** New restaurant owner: e-mail + one-time invite code + chosen password; signs them in. */
   activateOwner: (email: string, code: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
@@ -113,19 +126,13 @@ export const useAuthStore = create<AuthState>()((set, get) => ({
     }
   },
 
-  login: async (email: string, password: string, turnstileToken?: string) => {
+  login: async (email: string, password: string, turnstileToken?: string, tenantId?: string) => {
     set({ isLoading: true, error: null });
-    const tenantId = getDefaultTenantId();
-    if (!tenantId) {
-      const message =
-        'Aplikacija nije podešena: nedostaje NEXT_PUBLIC_DEFAULT_TENANT_ID. Obratite se administratoru.';
-      set({ ...emptySessionState, isLoading: false, error: message });
-      throw new Error(message);
-    }
-
     try {
       const response = await apiClient.post<LoginResponse>('/auth/login', {
-        tenantId,
+        // No tenant unless the user chose one: the server finds the restaurant from the
+        // credentials. A build-time default pinned every real restaurant to the demo tenant.
+        ...(tenantId ? { tenantId } : {}),
         email,
         password,
         ...(turnstileToken ? { turnstileToken } : {}),
@@ -145,6 +152,15 @@ export const useAuthStore = create<AuthState>()((set, get) => ({
       });
     } catch (error) {
       clearSessionMemory();
+      const choice = error as { status?: number; code?: string; tenants?: unknown };
+      if (choice?.status === 409 && choice.code === 'tenant_choice_required') {
+        // Not a failure: the password opens several restaurants and the user must pick one.
+        const tenants = Array.isArray(choice.tenants)
+          ? (choice.tenants as Array<{ id: string; name: string }>)
+          : [];
+        set({ ...emptySessionState, isLoading: false, error: null, hasBootstrapped: true });
+        throw new TenantChoiceRequiredError(tenants);
+      }
       const message =
         error instanceof Error ? error.message : 'Prijava nije uspela. Pokušajte ponovo.';
       set({ ...emptySessionState, isLoading: false, error: message, hasBootstrapped: true });

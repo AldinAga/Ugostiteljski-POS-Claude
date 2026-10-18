@@ -24,8 +24,6 @@ vi.mock('@/utils/sessionAuth', () => ({
   },
 }));
 
-vi.mock('@/lib/env', () => ({ getDefaultTenantId: () => 'tenant-1' }));
-
 const { useAuthStore } = await import('../auth-store');
 
 const session = {
@@ -69,7 +67,7 @@ describe('admin auth store', () => {
     expect(localStorage.getItem('auth-storage')).toBeNull();
   });
 
-  it('uses the tenant login DTO and authenticates only from GET /auth/me', async () => {
+  it('logs in with e-mail and password only (no tenant id) and authenticates only from GET /auth/me', async () => {
     postMock.mockResolvedValue({
       accessToken: 'must-not-be-stored',
       expiresIn: 900,
@@ -81,7 +79,6 @@ describe('admin auth store', () => {
     await useAuthStore.getState().login('ana@pos.local', 'correct-password');
 
     expect(postMock).toHaveBeenCalledWith('/auth/login', {
-      tenantId: 'tenant-1',
       email: 'ana@pos.local',
       password: 'correct-password',
     });
@@ -100,6 +97,62 @@ describe('admin auth store', () => {
     });
     expect('token' in useAuthStore.getState()).toBe(false);
     expect(localStorage.getItem('auth-storage')).toBeNull();
+  });
+
+  it('never puts a tenant id in the login request unless the user chose one', async () => {
+    postMock.mockResolvedValue({ expiresIn: 900, employee: session, csrfToken: 'csrf-1' });
+    bootstrapSessionMock.mockResolvedValue(session);
+
+    await useAuthStore.getState().login('ana@pos.local', 'pw');
+    expect(postMock.mock.calls[0][1]).not.toHaveProperty('tenantId');
+
+    postMock.mockClear();
+    await useAuthStore.getState().login('ana@pos.local', 'pw', undefined, 'tenant-2');
+    expect(postMock).toHaveBeenCalledWith('/auth/login', {
+      tenantId: 'tenant-2',
+      email: 'ana@pos.local',
+      password: 'pw',
+    });
+  });
+
+  it('turns a 409 tenant_choice_required into a typed error with the restaurants, without an error banner', async () => {
+    const tenants = [
+      { id: 't-1', name: 'Kafana' },
+      { id: 't-2', name: 'Bistro' },
+    ];
+    postMock.mockRejectedValue(
+      Object.assign(new Error('Izaberite restoran.'), {
+        status: 409,
+        code: 'tenant_choice_required',
+        tenants,
+      })
+    );
+
+    const err = await useAuthStore
+      .getState()
+      .login('ana@pos.local', 'pw')
+      .catch((e) => e);
+
+    // By name: an earlier test resets the module registry, so the class from a fresh import is not
+    // the one the store instance throws.
+    expect(err.name).toBe('TenantChoiceRequiredError');
+    expect(err.tenants).toEqual(tenants);
+    expect(useAuthStore.getState()).toMatchObject({
+      isAuthenticated: false,
+      isLoading: false,
+      error: null,
+    });
+    expect(acceptSessionMock).not.toHaveBeenCalled();
+  });
+
+  it('treats any other 409 as an ordinary failed login', async () => {
+    postMock.mockRejectedValue(Object.assign(new Error('Sukob'), { status: 409, code: 'other' }));
+    const err = await useAuthStore
+      .getState()
+      .login('ana@pos.local', 'pw')
+      .catch((e) => e);
+    expect(err.name).not.toBe('TenantChoiceRequiredError');
+    expect(useAuthStore.getState().error).toBe('Sukob');
   });
 
   it('does not grant authenticated state when bootstrap fails', async () => {

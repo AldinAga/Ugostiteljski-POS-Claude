@@ -43,6 +43,8 @@ class ApiClient {
       throw Object.assign(new Error(error.message || `HTTP ${response.status}`), {
         code: typeof error.code === 'string' ? error.code : undefined,
         status: response.status,
+        // 409 tenant_choice_required lists the restaurants a login can continue in.
+        tenants: Array.isArray(error.tenants) ? error.tenants : undefined,
       });
     }
 
