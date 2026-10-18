@@ -61,6 +61,7 @@ describe('pairing store', () => {
     expect(readDeviceCredential()).toEqual({
       deviceId: 'dev-1234abcd',
       credential: 'a'.repeat(64),
+      tenantId: 'tenant-1',
     });
     expect(usePairingStore.getState().isPaired).toBe(true);
     expect(usePairingStore.getState().error).toBeNull();
@@ -162,5 +163,35 @@ describe('retry-after formatting', () => {
   it('speaks seconds for short waits and minutes for long ones', () => {
     expect(formatRetryAfter(45)).toContain('45 sekundi');
     expect(formatRetryAfter(300)).toContain('5 minuta');
+  });
+});
+
+describe('pairing keeps the device tenant', () => {
+  beforeEach(() => {
+    postMock.mockReset();
+    localStorage.clear();
+    resetStore();
+  });
+
+  it('persists the tenant the gateway reports for the paired device', async () => {
+    postMock.mockResolvedValueOnce(verifyResponse({ tenantId: 'tenant-real' }));
+    await usePairingStore.getState().pair('123456');
+    expect(readDeviceCredential()?.tenantId).toBe('tenant-real');
+  });
+
+  it('re-pairing to another restaurant replaces the stored tenant', async () => {
+    postMock.mockResolvedValueOnce(verifyResponse({ id: 'dev-a', tenantId: 'tenant-a' }));
+    await usePairingStore.getState().pair('111111');
+    postMock.mockResolvedValueOnce(verifyResponse({ id: 'dev-b', tenantId: 'tenant-b' }));
+    await usePairingStore.getState().pair('222222');
+    expect(readDeviceCredential()).toMatchObject({ deviceId: 'dev-b', tenantId: 'tenant-b' });
+  });
+
+  it('forgets the tenant together with the credential on un-pair', async () => {
+    postMock.mockResolvedValueOnce(verifyResponse({ tenantId: 'tenant-real' }));
+    await usePairingStore.getState().pair('123456');
+    usePairingStore.getState().unpair();
+    expect(readDeviceCredential()).toBeNull();
+    expect(localStorage.getItem('gateway_device_tenant_id')).toBeNull();
   });
 });

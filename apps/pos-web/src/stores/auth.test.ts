@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { clearSessionMemory } from '@/utils/sessionAuth';
+import { saveDeviceCredential } from '@/utils/deviceCredential';
 import {
   clearEmployeeAssertion,
   readEmployeeAssertion,
@@ -43,6 +44,38 @@ describe('POS auth store', () => {
     });
     expect(setItem).not.toHaveBeenCalled();
     expect(localStorage.getItem('auth_token')).toBeNull();
+  });
+
+  it("signs the PIN in to the PAIRED device's tenant, not the build-time one", async () => {
+    saveDeviceCredential({
+      deviceId: 'dev-1',
+      credential: 'c'.repeat(64),
+      tenantId: 'tenant-real',
+    });
+    postMock.mockResolvedValueOnce({ verified: true, employeeId: 'emp-1', csrfToken: 'csrf-1' });
+
+    await useAuthStore.getState().loginWithPin('EMP001', '1234');
+
+    expect(postMock).toHaveBeenCalledWith('/employees/verify-pin', {
+      tenantId: 'tenant-real',
+      employeeCode: 'EMP001',
+      pin: '1234',
+    });
+    expect(useAuthStore.getState().user?.tenantId).toBe('tenant-real');
+  });
+
+  it('after re-pairing to another restaurant the next PIN login uses the new tenant', async () => {
+    postMock.mockResolvedValue({ verified: true, employeeId: 'emp-1', csrfToken: 'csrf-1' });
+    saveDeviceCredential({ deviceId: 'dev-1', credential: 'c'.repeat(64), tenantId: 'tenant-a' });
+    await useAuthStore.getState().loginWithPin('EMP001', '1234');
+    saveDeviceCredential({ deviceId: 'dev-2', credential: 'd'.repeat(64), tenantId: 'tenant-b' });
+    await useAuthStore.getState().loginWithPin('EMP001', '1234');
+
+    const verifyCalls = postMock.mock.calls.filter((c) => c[0] === '/employees/verify-pin');
+    expect(verifyCalls.map((c) => (c[1] as { tenantId: string }).tenantId)).toEqual([
+      'tenant-a',
+      'tenant-b',
+    ]);
   });
 
   // Final review I1: the till hides payment voids from users without payments.void, which needs

@@ -146,6 +146,8 @@ export const usePairingStore = create<PairingState>((set) => {
         saveDeviceCredential({
           deviceId: response.device.id,
           credential: response.credential,
+          // The gateway's own device row says which restaurant this terminal belongs to.
+          tenantId: response.device.tenantId,
         });
         set({
           deviceId: response.device.id,

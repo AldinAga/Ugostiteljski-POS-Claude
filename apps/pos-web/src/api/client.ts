@@ -5,6 +5,7 @@ import axios, {
   InternalAxiosRequestConfig,
 } from 'axios';
 import { config as appConfig } from '@/utils/config';
+import { getActiveTenantId } from '@/utils/tenant';
 import {
   bootstrapSession,
   COOKIE_CAPABLE_HEADER,
@@ -32,6 +33,13 @@ export async function withSessionHeaders<T extends InternalAxiosRequestConfig>(
   return config;
 }
 
+/** Sends the terminal's restaurant (see utils/tenant.ts) unless the caller already set one. */
+export function withTenantHeader<T extends InternalAxiosRequestConfig>(config: T): T {
+  const tenantId = getActiveTenantId();
+  if (tenantId && !config.headers['x-tenant-id']) config.headers['x-tenant-id'] = tenantId;
+  return config;
+}
+
 class ApiClient {
   private instance: AxiosInstance;
 
@@ -51,12 +59,9 @@ class ApiClient {
   private setupInterceptors() {
     this.instance.interceptors.request.use(
       async (config) => {
-        // Single-tenant-per-terminal for this round (see utils/config.ts).
-        // Individual calls may still override via their own headers.
-        if (appConfig.tenant.defaultTenantId && !config.headers['x-tenant-id']) {
-          config.headers['x-tenant-id'] = appConfig.tenant.defaultTenantId;
-        }
-        return withSessionHeaders(config);
+        // The terminal's restaurant comes from its pairing (utils/tenant.ts). Individual calls
+        // may still override via their own headers.
+        return withSessionHeaders(withTenantHeader(config));
       },
       (error) => Promise.reject(error)
     );

@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { apiClient } from '@/api/client';
-import { config } from '@/utils/config';
+import { getActiveTenantId } from '@/utils/tenant';
 import { extractErrorMessage } from '@/utils/errors';
 import {
   acceptSession,
@@ -139,10 +139,10 @@ export const useAuthStore = create<AuthState>((set) => ({
 
   loginWithPin: async (employeeCode: string, pin: string) => {
     set({ isLoading: true, error: null });
-    const tenantId = config.tenant.defaultTenantId;
+    const tenantId = getActiveTenantId();
     if (!tenantId) {
       const message =
-        'Terminal nije podešen: nedostaje VITE_DEFAULT_TENANT_ID. Obratite se administratoru.';
+        'Terminal nije povezan sa restoranom. Povežite ga kodom iz Upravljanja lokalom.';
       set({ isLoading: false, error: message });
       throw new Error(message);
     }

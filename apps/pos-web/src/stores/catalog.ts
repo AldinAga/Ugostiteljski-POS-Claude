@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { apiClient } from '@/api/client';
-import { config } from '@/utils/config';
+import { getActiveTenantId } from '@/utils/tenant';
 import { extractErrorMessage } from '@/utils/errors';
 
 export interface Category {
@@ -64,9 +64,12 @@ export const useCatalogStore = create<CatalogState>((set, get) => ({
 
   fetchCatalog: async () => {
     if (get().isLoading) return;
-    const tenantId = config.tenant.defaultTenantId;
+    const tenantId = getActiveTenantId();
     if (!tenantId) {
-      set({ error: 'Terminal nije podešen: nedostaje VITE_DEFAULT_TENANT_ID.', isLoading: false });
+      set({
+        error: 'Terminal nije povezan sa restoranom. Povežite ga kodom iz Upravljanja lokalom.',
+        isLoading: false,
+      });
       return;
     }
 
@@ -76,7 +79,7 @@ export const useCatalogStore = create<CatalogState>((set, get) => ({
       // the request. apiClient's interceptor already sends it as the
       // x-tenant-id header on every call (see api/client.ts); this was a
       // redundant second copy. The guard above still protects a terminal
-      // whose VITE_DEFAULT_TENANT_ID is unset from firing a request at all.
+      // that has no tenant (neither paired nor built) from firing a request at all.
       const [categories, productsPage] = await Promise.all([
         apiClient.get<Category[]>('/catalog/categories', {
           params: { activeOnly: 'true' },

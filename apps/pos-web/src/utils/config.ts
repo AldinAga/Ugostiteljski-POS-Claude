@@ -15,8 +15,8 @@ export const config = {
     url: '/ws/kds',
   },
   tenant: {
-    // Single hardcoded tenant for this round — no terminal-side tenant
-    // selection UI exists yet. See VITE_DEFAULT_TENANT_ID in .env.example.
+    // Fallback ONLY for an unpaired dev build. A paired terminal uses the tenant of its gateway
+    // device (utils/tenant.ts getActiveTenantId); never read this directly. See .env.example.
     defaultTenantId: import.meta.env.VITE_DEFAULT_TENANT_ID || '',
   },
   guest: {
