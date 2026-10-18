@@ -140,3 +140,61 @@ describe('Login without a tenantId (real Postgres)', () => {
     );
   });
 });
+
+/**
+ * The explicit-tenant path (a client that already knows the restaurant) must not be a cheaper
+ * oracle than the tenant-less one: an absent, inactive or password-less account costs the same
+ * argon2 work as a real one, and a restaurant that is not active admits nobody.
+ */
+describe('EmployeeService.verifyPassword (real Postgres)', () => {
+  const run = randomUUID().slice(0, 8);
+  const real = new PasswordHasherService();
+  const verify = jest.fn((plain: string, stored: string) => real.verify(plain, stored));
+  const hasher: any = { hash: (p: string) => real.hash(p), verify };
+  let db: Awaited<ReturnType<typeof getPostgresTestDb>>;
+  let service: EmployeeService;
+
+  async function tenantWith(status: string, email: string, password: string) {
+    const id = randomUUID();
+    await db.execute(
+      sql`insert into tenants (id, name, slug, status) values (${id}, ${'V ' + status + run}, ${'v-' + id}, ${status})`
+    );
+    await db.execute(
+      sql`insert into employees (id, tenant_id, first_name, email, password_hash, is_active)
+          values (${randomUUID()}, ${id}, 'x', ${email}, ${await real.hash(password)}, true)`
+    );
+    return id;
+  }
+
+  beforeAll(async () => {
+    db = await getPostgresTestDb();
+    service = new EmployeeService(db as any, hasher);
+  });
+  afterAll(async () => {
+    await closePostgresTestDb();
+  });
+  beforeEach(() => verify.mockClear());
+
+  it('an unknown e-mail still runs one argon2 verify (against a dummy hash) and returns null', async () => {
+    const t = await tenantWith('active', `known-${run}@demo.rs`, 'lozinka-za-test-1');
+    await expect(service.verifyPassword(t, `nobody-${run}@demo.rs`, 'x')).resolves.toBeNull();
+    expect(verify).toHaveBeenCalledTimes(1);
+    expect(verify.mock.calls[0][1]).toMatch(/^\$argon2/);
+  });
+
+  it('a known account costs the same single verify', async () => {
+    const email = `known2-${run}@demo.rs`;
+    const t = await tenantWith('active', email, 'lozinka-za-test-2');
+    await expect(service.verifyPassword(t, email, 'lozinka-za-test-2')).resolves.toMatchObject({
+      email,
+    });
+    expect(verify).toHaveBeenCalledTimes(1);
+  });
+
+  it('a restaurant that is not active admits nobody, with the same single verify', async () => {
+    const email = `susp-${run}@demo.rs`;
+    const t = await tenantWith('suspended', email, 'lozinka-za-test-3');
+    await expect(service.verifyPassword(t, email, 'lozinka-za-test-3')).resolves.toBeNull();
+    expect(verify).toHaveBeenCalledTimes(1);
+  });
+});

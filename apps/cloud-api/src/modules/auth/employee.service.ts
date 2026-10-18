@@ -250,13 +250,39 @@ export class EmployeeService {
     return employee;
   }
 
+  /** Hashed once per process: a constant-cost target when there is no real hash to check. */
+  private dummyHash: Promise<string> | null = null;
+
+  /**
+   * Email + password inside ONE restaurant, which must be active. Whatever is missing (no such
+   * account, inactive, no password, restaurant not active) one argon2 verify still runs, against
+   * a dummy hash, so response time does not tell a caller which e-mails exist in a tenant; the
+   * tenant-less login (LoginDiscoveryService) pads its verifies for the same reason.
+   */
   async verifyPassword(
     tenantId: string,
     email: string,
     password: string
   ): Promise<schema.Employee | null> {
-    const employee = await this.findByEmail(tenantId, email);
-    if (!employee || !employee.isActive || !employee.passwordHash) return null;
+    const [row] = await this.db
+      .select({ employee: schema.employees })
+      .from(schema.employees)
+      .innerJoin(schema.tenants, eq(schema.tenants.id, schema.employees.tenantId))
+      .where(
+        and(
+          eq(schema.employees.tenantId, tenantId),
+          eq(schema.tenants.status, 'active'),
+          // Same case-insensitive match as findByEmail.
+          sql`lower(${schema.employees.email}) = lower(${email})`
+        )
+      )
+      .limit(1);
+    const employee: schema.Employee | undefined = row?.employee;
+    if (!employee || !employee.isActive || !employee.passwordHash) {
+      this.dummyHash ??= this.passwordHasher.hash('employee-service-dummy');
+      await this.passwordHasher.verify(password, await this.dummyHash);
+      return null;
+    }
     return (await this.passwordHasher.verify(password, employee.passwordHash)) ? employee : null;
   }
 
