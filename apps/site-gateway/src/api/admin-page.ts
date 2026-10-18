@@ -79,6 +79,49 @@ function describeCloudStatus(s) {
 }
 `;
 
+/**
+ * Copying a code to the clipboard from this page. navigator.clipboard exists only in secure
+ * contexts, and the gateway page is normally plain http on the restaurant LAN, so the Clipboard
+ * API alone fails exactly where it is used. Falls back to a hidden textarea and
+ * document.execCommand('copy'), and resolves true only when one path really copied. Plain
+ * browser JavaScript text (no backticks or template placeholders), run verbatim by the tests.
+ */
+export const COPY_TEXT_JS = `
+async function copyText(text) {
+  if (navigator.clipboard && window.isSecureContext) {
+    try { await navigator.clipboard.writeText(text); return true; } catch (e) { /* try the fallback */ }
+  }
+  var area = document.createElement('textarea');
+  area.value = text;
+  area.setAttribute('readonly', '');
+  area.setAttribute('aria-hidden', 'true');
+  area.style.position = 'fixed';
+  area.style.top = '-1000px';
+  area.style.opacity = '0';
+  var previous = document.activeElement;
+  document.body.appendChild(area);
+  try {
+    area.focus();
+    area.select();
+    area.setSelectionRange(0, text.length);
+    return document.execCommand('copy') === true;
+  } catch (e) {
+    return false;
+  } finally {
+    document.body.removeChild(area);
+    if (previous && previous.focus) previous.focus();
+  }
+}
+function selectNodeText(node) {
+  var selection = window.getSelection();
+  if (!node || !selection) return;
+  var range = document.createRange();
+  range.selectNodeContents(node);
+  selection.removeAllRanges();
+  selection.addRange(range);
+}
+`;
+
 const PAGE_HTML = `<!doctype html>
 <html lang="sr">
 <head>
@@ -297,6 +340,7 @@ const PAGE_HTML = `<!doctype html>
 
 const PAGE_JS = `(() => {
 ${CLOUD_STATUS_JS}
+${COPY_TEXT_JS}
   const $ = (id) => document.getElementById(id);
   const tokenInput = $('token');
   const nameInput = $('name');
@@ -527,8 +571,10 @@ ${CLOUD_STATUS_JS}
   $('again').addEventListener('click', generate);
   $('refresh').addEventListener('click', loadDevices);
   $('copy').addEventListener('click', async () => {
-    try { await navigator.clipboard.writeText(codeEl.textContent); setMsg('Kod je kopiran.', 'ok'); }
-    catch (e) { setMsg('Kopiranje nije uspelo — prepišite kod ručno.', 'err'); }
+    if (await copyText(codeEl.textContent)) { setMsg('Kod je kopiran.', 'ok'); return; }
+    // Nothing worked: select the code so the operator can finish with Ctrl+C.
+    selectNodeText(codeEl);
+    setMsg('Kopiranje nije uspelo — kod je izabran, pritisnite Ctrl+C.', 'err');
   });
   // The admin-web wizard opens this page as /admin#code=…&location=…&return=…, so the operator
   // never retypes the code. The fragment never reaches the server or its logs; it is read once

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import Fastify from 'fastify';
-import { CLOUD_STATUS_JS, registerAdminPage } from './admin-page.js';
+import { CLOUD_STATUS_JS, COPY_TEXT_JS, registerAdminPage } from './admin-page.js';
 
 /**
  * The operator page's "Veza sa oblakom" card must never read as connected while the licence is
@@ -222,5 +222,108 @@ describe('the served page', () => {
     expect(js).toContain('function describeCloudStatus');
     expect(js).toContain('describeCloudStatus(s)');
     expect(js).not.toContain("fact('ID uređaja'");
+  });
+});
+
+/**
+ * The page copies the pairing code on plain-http LANs, where navigator.clipboard is undefined.
+ * The copy logic is shipped as text like the status function, so it runs here against stubbed
+ * browser globals.
+ */
+describe('copyText in the page script', () => {
+  function build(opts: { clipboard?: unknown; secure: boolean; execResult?: boolean }) {
+    const appended: any[] = [];
+    const removed: any[] = [];
+    const area: any = {
+      style: {},
+      attrs: {} as Record<string, string>,
+      selected: false,
+      range: null as null | [number, number],
+      setAttribute(k: string, v: string) {
+        this.attrs[k] = v;
+      },
+      focus() {},
+      select() {
+        this.selected = true;
+      },
+      setSelectionRange(a: number, b: number) {
+        this.range = [a, b];
+      },
+    };
+    const document = {
+      createElement: () => area,
+      body: {
+        appendChild: (n: unknown) => appended.push(n),
+        removeChild: (n: unknown) => removed.push(n),
+      },
+      activeElement: null,
+      execCommand: (cmd: string) => {
+        expect(cmd).toBe('copy');
+        return opts.execResult ?? true;
+      },
+    };
+    const navigator = { clipboard: opts.clipboard };
+    const window = { isSecureContext: opts.secure };
+    const api = new Function(
+      'navigator',
+      'window',
+      'document',
+      COPY_TEXT_JS + '; return { copyText };'
+    )(navigator, window, document) as { copyText: (t: string) => Promise<boolean> };
+    return { api, area, appended, removed };
+  }
+
+  it('uses the Clipboard API in a secure context', async () => {
+    const writeText = async (t: string) => {
+      calls.push(t);
+    };
+    const calls: string[] = [];
+    const { api, appended } = build({ clipboard: { writeText }, secure: true });
+    expect(await api.copyText('123456')).toBe(true);
+    expect(calls).toEqual(['123456']);
+    expect(appended).toHaveLength(0);
+  });
+
+  it('on plain http falls back to a hidden textarea, selects it fully and cleans up', async () => {
+    const { api, area, appended, removed } = build({ secure: false });
+    expect(await api.copyText('123456')).toBe(true);
+    expect(area.value).toBe('123456');
+    expect(area.selected).toBe(true);
+    expect(area.range).toEqual([0, 6]);
+    expect(appended).toEqual([area]);
+    expect(removed).toEqual([area]);
+  });
+
+  it('falls back when the Clipboard API rejects', async () => {
+    const { api, area } = build({
+      clipboard: {
+        writeText: async () => {
+          throw new Error('denied');
+        },
+      },
+      secure: true,
+    });
+    expect(await api.copyText('x')).toBe(true);
+    expect(area.value).toBe('x');
+  });
+
+  it('reports failure when the fallback is refused, so the page never claims success', async () => {
+    const { api, removed, area } = build({ secure: false, execResult: false });
+    expect(await api.copyText('x')).toBe(false);
+    expect(removed).toEqual([area]);
+  });
+
+  it('the page only says "Kod je kopiran." after a successful copy and selects the code otherwise', async () => {
+    const js = await (async () => {
+      const app = Fastify();
+      registerAdminPage(app);
+      const res = await app.inject({ method: 'GET', url: '/admin/app.js' });
+      await app.close();
+      return res.body;
+    })();
+    expect(js).not.toContain('navigator.clipboard.writeText(codeEl');
+    expect(js).toMatch(/if \(await copyText\(codeEl\.textContent\)\)/);
+    expect(js).toContain('selectNodeText(codeEl)');
+    expect(js).toContain('Ctrl+C');
   });
 });
