@@ -37,6 +37,8 @@ const ConfigSchema = Type.Object({
   // CENTRAL_ADMIN_URL must be https (or localhost). '1' permits plain http to a LAN host --
   // STAGING ONLY (the NAS staging parent); never set it on a restaurant's gateway.
   CENTRAL_ADMIN_ALLOW_INSECURE: Type.Optional(Type.String()),
+  // Only read by assertInsecureParentAllowed (parity with cloud-api, which checks it too).
+  APP_ENV: Type.Optional(Type.String()),
   LICENCE_HEARTBEAT_INTERVAL_MS: Type.Optional(Type.Number({ default: 300000, minimum: 10000 })),
   ENTITLEMENT_HARD_LOCK_ACTIONS: Type.Optional(
     Type.String({
@@ -174,11 +176,16 @@ export function assertValidTimeZone(timeZone: string): void {
  */
 export function assertInsecureParentAllowed(env: {
   NODE_ENV?: string;
+  APP_ENV?: string;
   CENTRAL_ADMIN_ALLOW_INSECURE?: string;
 }): void {
-  if (env.CENTRAL_ADMIN_ALLOW_INSECURE === '1' && env.NODE_ENV === 'production') {
+  // APP_ENV as well as NODE_ENV, the same pair cloud-api checks: a compose file may set either.
+  if (
+    env.CENTRAL_ADMIN_ALLOW_INSECURE === '1' &&
+    (env.NODE_ENV === 'production' || env.APP_ENV === 'production')
+  ) {
     throw new Error(
-      'CENTRAL_ADMIN_ALLOW_INSECURE=1 is set with NODE_ENV=production. The flag permits plain ' +
+      'CENTRAL_ADMIN_ALLOW_INSECURE=1 is set with NODE_ENV/APP_ENV=production. The flag permits plain ' +
         'http to Centralni admin and is for staging only; remove it and use an https CENTRAL_ADMIN_URL.'
     );
   }
