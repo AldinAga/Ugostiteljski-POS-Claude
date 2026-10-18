@@ -1,0 +1,14 @@
+{
+  // Second emit of the same sources as ES modules, for bundlers (Vite, webpack/Next) that load a
+  // workspace package as-is and cannot named-import from CommonJS. See "exports" in package.json.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "outDir": "./dist/esm",
+    "composite": false,
+    "declaration": false,
+    "declarationMap": false,
+    "sourceMap": false
+  }
+}
