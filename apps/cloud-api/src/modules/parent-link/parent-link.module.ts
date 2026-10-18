@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { HttpParentLinkClient, ParentLinkClient } from './parent-link.client';
+import { assertParentLinkConfig } from './parent-link.config';
 import { ParentLinkJobsController, PARENT_LINK_JOB_TOKEN } from './parent-link-jobs.controller';
 import { ParentSyncService } from './parent-sync.service';
 import { TenantProvisioningService } from './tenant-provisioning.service';
@@ -17,6 +18,8 @@ import { TenantProvisioningService } from './tenant-provisioning.service';
       useFactory: () => {
         const url = process.env.CENTRAL_ADMIN_URL;
         const token = process.env.CENTRAL_ADMIN_SERVICE_TOKEN;
+        // Throws, so a bad transport stops the boot instead of surfacing as failed jobs later.
+        assertParentLinkConfig(process.env);
         return url && token ? new HttpParentLinkClient(url, token) : null;
       },
     },

@@ -148,6 +148,9 @@ services:
       # Parent link (Centralni admin). Empty = link not configured, nothing syncs.
       CENTRAL_ADMIN_URL: ${CENTRAL_ADMIN_URL:-}
       CENTRAL_ADMIN_SERVICE_TOKEN: ${CENTRAL_ADMIN_SERVICE_TOKEN:-}
+      # https is required except to localhost; 1 permits plain http to a LAN parent. Dev/staging
+      # only.
+      CENTRAL_ADMIN_ALLOW_INSECURE: ${CENTRAL_ADMIN_ALLOW_INSECURE:-}
       # Login screen (admin-web): Turnstile bot-check and background, both optional.
       TURNSTILE_SITE_KEY: ${TURNSTILE_SITE_KEY:-}
       TURNSTILE_SECRET: ${TURNSTILE_SECRET:-}

@@ -48,7 +48,7 @@ describe('ParentLinkClient wiring through the real Nest container', () => {
   });
 
   it('hands the configured client to ParentSyncService, OwnerActivationService and DeviceService', async () => {
-    process.env.CENTRAL_ADMIN_URL = 'http://parent.invalid';
+    process.env.CENTRAL_ADMIN_URL = 'https://parent.invalid';
     process.env.CENTRAL_ADMIN_SERVICE_TOKEN = 'test-token';
     const moduleRef = await compile();
 
@@ -70,5 +70,30 @@ describe('ParentLinkClient wiring through the real Nest container', () => {
     expect(moduleRef.get(ParentSyncService).isConfigured()).toBe(false);
     expect((moduleRef.get(OwnerActivationService) as any).parent).toBeNull();
     expect((moduleRef.get(DeviceService) as any).parentLink).toBeNull();
+  });
+});
+
+describe('ParentLinkModule refuses an insecure transport at boot', () => {
+  const saved: Record<string, string | undefined> = {};
+  const KEYS = [...ENV_KEYS, 'CENTRAL_ADMIN_ALLOW_INSECURE'];
+  beforeEach(() => {
+    for (const k of KEYS) saved[k] = process.env[k];
+  });
+  afterEach(() => {
+    for (const k of KEYS) {
+      if (saved[k] === undefined) delete process.env[k];
+      else process.env[k] = saved[k];
+    }
+  });
+
+  it('fails the Nest compile for plain http to a LAN host, and starts with the staging flag', async () => {
+    process.env.CENTRAL_ADMIN_URL = 'http://192.168.1.199:4100';
+    process.env.CENTRAL_ADMIN_SERVICE_TOKEN = 'test-token';
+    delete process.env.CENTRAL_ADMIN_ALLOW_INSECURE;
+    await expect(compile()).rejects.toThrow(/CENTRAL_ADMIN_URL must use https/);
+
+    process.env.CENTRAL_ADMIN_ALLOW_INSECURE = '1';
+    const moduleRef = await compile();
+    expect(moduleRef.get(ParentSyncService).isConfigured()).toBe(true);
   });
 });

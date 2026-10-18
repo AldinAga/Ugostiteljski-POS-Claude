@@ -25,6 +25,7 @@ describe('resolveRequiredSecrets', () => {
     delete process.env.CSRF_SECRET;
     delete process.env.GUEST_QR_SECRET;
     delete process.env.EMPLOYEE_ASSERTION_PRIVATE_KEY;
+    delete process.env.CENTRAL_ADMIN_SERVICE_TOKEN;
     delete process.env.APP_ENV;
     delete process.env.SECRETS_PROVIDER;
   });
@@ -43,6 +44,29 @@ describe('resolveRequiredSecrets', () => {
 
     expect(process.env.DATABASE_URL).toBe('postgres://resolved');
     expect(process.env.JWT_SECRET).toBe('resolved-jwt');
+  });
+
+  it('asks the provider for the parent service token, so it can live in SSM, and merges it', async () => {
+    getMany.mockResolvedValue({
+      DATABASE_URL: 'postgres://resolved',
+      CENTRAL_ADMIN_SERVICE_TOKEN: 'svc-token-from-ssm',
+    });
+
+    await resolveRequiredSecrets(logger as any);
+
+    expect(getMany).toHaveBeenCalledWith(expect.arrayContaining(['CENTRAL_ADMIN_SERVICE_TOKEN']));
+    expect(process.env.CENTRAL_ADMIN_SERVICE_TOKEN).toBe('svc-token-from-ssm');
+  });
+
+  it('does not require the parent service token (unconfigured is a supported, honest state)', async () => {
+    process.env.APP_ENV = 'production';
+    process.env.JWT_SECRET = 'a';
+    process.env.CSRF_SECRET = 'b';
+    process.env.GUEST_QR_SECRET = 'c';
+    process.env.EMPLOYEE_ASSERTION_PRIVATE_KEY = 'd';
+    getMany.mockResolvedValue({ DATABASE_URL: 'postgres://prod' });
+
+    await expect(resolveRequiredSecrets(logger as any)).resolves.toBeUndefined();
   });
 
   it('does not override an env var already set (operator override wins)', async () => {

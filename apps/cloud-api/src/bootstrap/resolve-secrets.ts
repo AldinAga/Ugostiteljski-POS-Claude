@@ -27,6 +27,9 @@ const SECRET_KEYS = [
   'CSRF_SECRET',
   'GUEST_QR_SECRET',
   'EMPLOYEE_ASSERTION_PRIVATE_KEY',
+  // Bearer credential for Centralni admin. Optional everywhere: without it the parent link is
+  // simply not configured (reported honestly), so it is deliberately not in the required sets.
+  'CENTRAL_ADMIN_SERVICE_TOKEN',
 ] as const;
 
 // Required in every environment: without a database there is nothing to
