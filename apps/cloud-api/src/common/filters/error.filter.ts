@@ -58,7 +58,13 @@ export class ErrorFilter implements ExceptionFilter {
         // hold more than a client should see, so nothing else is forwarded.
         const body = exceptionResponse as { code?: unknown; tenants?: unknown };
         if (typeof body.code === 'string') code = body.code;
-        if (Array.isArray(body.tenants)) tenants = body.tenants as ErrorEnvelope['tenants'];
+        if (Array.isArray(body.tenants)) {
+          tenants = body.tenants.flatMap((t: { id?: unknown; name?: unknown } | null) =>
+            typeof t?.id === 'string' && typeof t?.name === 'string'
+              ? [{ id: t.id, name: t.name }]
+              : []
+          );
+        }
       }
     } else if (exception instanceof Error) {
       // Deliberately do NOT echo `exception.message` to the client. Raw

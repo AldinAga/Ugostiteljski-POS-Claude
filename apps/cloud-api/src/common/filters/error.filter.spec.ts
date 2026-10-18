@@ -87,6 +87,30 @@ describe('ErrorFilter', () => {
     );
   });
 
+  it('reduces `tenants` to {id, name} strings: extra fields and malformed entries are dropped', () => {
+    const { host, json } = makeHost();
+
+    filter.catch(
+      new HttpException(
+        {
+          code: 'tenant_choice_required',
+          message: 'x',
+          tenants: [
+            { id: 't-1', name: 'Kafana', taxId: '123456789', passwordHash: 'leak' },
+            { id: 7, name: 'bad id' },
+            { id: 't-2' },
+            null,
+            'text',
+          ],
+        },
+        HttpStatus.CONFLICT
+      ),
+      host
+    );
+
+    expect(json.mock.calls[0][0].tenants).toEqual([{ id: 't-1', name: 'Kafana' }]);
+  });
+
   it('forwards nothing else from the body (no accidental leak of extra fields)', () => {
     const { host, json } = makeHost();
 
