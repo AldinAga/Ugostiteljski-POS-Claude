@@ -2,7 +2,8 @@ import { api } from './client';
 import { BoardResponse, BumpRequest, KDSStation, RecallRequest } from '@/types/kds';
 
 export interface LoginRequest {
-  tenantId: string;
+  /** Only after the user chose one of the restaurants of a 409 tenant_choice_required. */
+  tenantId?: string;
   email: string;
   password: string;
 }

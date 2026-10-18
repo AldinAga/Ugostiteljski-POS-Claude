@@ -5,7 +5,7 @@ interface AuthContextValue {
   isAuthenticated: boolean;
   isLoading: boolean;
   error: string | null;
-  login: (tenantId: string, email: string, password: string) => Promise<void>;
+  login: (email: string, password: string, tenantId?: string) => Promise<void>;
   logout: () => Promise<void>;
 }
 
@@ -42,7 +42,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         isAuthenticated,
         isLoading,
         error,
-        login: (tenantId, email, password) => login({ tenantId, email, password }),
+        login: (email, password, tenantId) =>
+          login(tenantId ? { email, password, tenantId } : { email, password }),
         logout,
       }}
     >

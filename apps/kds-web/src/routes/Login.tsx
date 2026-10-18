@@ -2,18 +2,11 @@ import { useState } from 'react';
 import { Navigate, useNavigate } from 'react-router-dom';
 import { useAuth } from '@/components/AuthProvider';
 import { useShake } from '@/hooks/useShake';
+import { TenantChoiceRequiredError, type TenantChoice } from '@/stores/authStore';
 import styles from './Login.module.css';
 
 // kds-web has no lucide-react dependency -- small inline SVGs (same visual style) rather
 // than pulling in a new package for three icons.
-function BuildingIcon(props: React.SVGProps<SVGSVGElement>) {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" {...props}>
-      <rect x="4" y="2" width="16" height="20" rx="1" />
-      <path d="M9 22v-4h6v4M8 6h.01M12 6h.01M16 6h.01M8 10h.01M12 10h.01M16 10h.01M8 14h.01M12 14h.01M16 14h.01" />
-    </svg>
-  );
-}
 function MailIcon(props: React.SVGProps<SVGSVGElement>) {
   return (
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" {...props}>
@@ -32,37 +25,85 @@ function LockIcon(props: React.SVGProps<SVGSVGElement>) {
 }
 
 export function Login() {
-  const [tenantId, setTenantId] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  // Set when the same credentials open several restaurants (409 from the server).
+  const [choices, setChoices] = useState<TenantChoice[] | null>(null);
   const { login, isAuthenticated, error: authError } = useAuth();
   const navigate = useNavigate();
   const [cardRef, shake] = useShake<HTMLFormElement>();
 
   if (isAuthenticated) return <Navigate to="/dashboard" replace />;
 
-  const handleSubmit = async (event: React.FormEvent): Promise<void> => {
-    event.preventDefault();
+  const attempt = async (tenantId?: string): Promise<void> => {
     setError(null);
-    if (!tenantId || !email || !password) {
-      setError('Molimo unesite ID klijenta, email i lozinku');
+    if (!email || !password) {
+      setError('Molimo unesite email i lozinku');
       shake();
       return;
     }
 
     setIsSubmitting(true);
     try {
-      await login(tenantId, email, password);
+      await login(email, password, tenantId);
       navigate('/dashboard');
-    } catch {
-      // The store exposes the real-login failure through authError.
-      shake();
+    } catch (err) {
+      if (err instanceof TenantChoiceRequiredError) {
+        setChoices(err.tenants);
+      } else {
+        // The store exposes the real-login failure through authError.
+        shake();
+      }
     } finally {
       setIsSubmitting(false);
     }
   };
+
+  const handleSubmit = (event: React.FormEvent): void => {
+    event.preventDefault();
+    void attempt();
+  };
+
+  if (choices) {
+    return (
+      <div className={styles.page}>
+        <div className={styles.card}>
+          <h1 className={styles.title}>KDS</h1>
+          <h2 className={styles.subtitle}>Izaberite restoran</h2>
+          <div role="group" aria-label="Restorani" style={{ display: 'grid', gap: '0.75rem' }}>
+            {choices.map((tenant) => (
+              <button
+                key={tenant.id}
+                type="button"
+                className={styles.submit}
+                disabled={isSubmitting}
+                onClick={() => void attempt(tenant.id)}
+              >
+                {tenant.name}
+              </button>
+            ))}
+          </div>
+          {(error || authError) && (
+            <p role="alert" className={styles.error}>
+              {error || authError}
+            </p>
+          )}
+          <button
+            type="button"
+            className={styles.submit}
+            onClick={() => {
+              setChoices(null);
+              setError(null);
+            }}
+          >
+            Nazad
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className={styles.page}>
@@ -70,17 +111,6 @@ export function Login() {
         <h1 className={styles.title}>KDS</h1>
         <h2 className={styles.subtitle}>Kuhinjski ekran</h2>
 
-        <div className={styles.field}>
-          <BuildingIcon className={styles.fieldIcon} />
-          <input
-            type="text"
-            value={tenantId}
-            onChange={(event) => setTenantId(event.target.value)}
-            placeholder="ID klijenta"
-            autoComplete="organization"
-            className={styles.input}
-          />
-        </div>
         <div className={styles.field}>
           <MailIcon className={styles.fieldIcon} />
           <input
