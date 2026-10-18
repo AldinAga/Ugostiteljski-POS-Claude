@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { authApi } from '@/api/endpoints';
-import { clearSessionMemory } from '@/utils/sessionAuth';
+import { clearSessionMemory, getCsrfToken } from '@/utils/sessionAuth';
 import { useAuthStore } from './authStore';
 
 describe('KDS auth store login without a tenant', () => {
@@ -36,6 +36,24 @@ describe('KDS auth store login without a tenant', () => {
 
     expect(useAuthStore.getState().user?.tenantId).toBe('tenant-from-server');
     expect(useAuthStore.getState().isAuthenticated).toBe(true);
+  });
+
+  it('drops the CSRF token and session memory when the login succeeded but the session probe fails', async () => {
+    vi.spyOn(authApi, 'login').mockResolvedValue({
+      accessToken: 'x',
+      expiresIn: 900,
+      csrfToken: 'csrf-from-login',
+      employee: { id: 'e1', firstName: 'A', lastName: 'B', email: 'a@b.test' },
+    });
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 500 }));
+
+    await expect(
+      useAuthStore.getState().login({ email: 'a@b.test', password: 'pw' })
+    ).rejects.toThrow();
+
+    expect(useAuthStore.getState().isAuthenticated).toBe(false);
+    expect(useAuthStore.getState().error).toBeTruthy();
+    expect(getCsrfToken()).toBeNull();
   });
 
   it('a 409 tenant_choice_required is a typed error, not a failed-login banner', async () => {

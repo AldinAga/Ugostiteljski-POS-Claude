@@ -125,6 +125,9 @@ export const useAuthStore = create<AuthState>((set) => ({
           throw new TenantChoiceRequiredError(tenants);
         }
       }
+      // The cookie may already be set and a CSRF token accepted: forget both so a half-finished
+      // login cannot leave the client believing it has a session.
+      clearSessionMemory();
       set({
         user: null,
         isAuthenticated: false,
