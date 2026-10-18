@@ -12,18 +12,11 @@
  * a unit test cannot afford, and because the backfill script needs the same table.
  */
 
+import { DEMO_CATALOG_PRODUCTS } from './demo-catalog';
+
 /** The seeded demo tenant is identified by slug AND is_demo, exactly as seed.ts creates it. */
 export const DEMO_TENANT_SLUG = 'demo';
 
-export const DEMO_MENU_IMAGES: Readonly<Record<string, string>> = {
-  'B-ESPR': '/menu/espresso.webp',
-  'B-CAPP': '/menu/kapucino.webp',
-  'B-LATT': '/menu/latte.webp',
-  'B-COKE': '/menu/coca-cola.webp',
-  'B-WATER': '/menu/mineralna-voda.webp',
-  'P-MARG': '/menu/pica-margarita.webp',
-  'P-CAPR': '/menu/pica-kapricoza.webp',
-  'G-CEVAP': '/menu/cevapi.webp',
-  'G-PILE': '/menu/piletina-na-zaru.webp',
-  'D-TIRA': '/menu/tiramisu.webp',
-};
+export const DEMO_MENU_IMAGES: Readonly<Record<string, string>> = Object.fromEntries(
+  DEMO_CATALOG_PRODUCTS.map((p) => [p.sku, `/menu/${p.image}`])
+);

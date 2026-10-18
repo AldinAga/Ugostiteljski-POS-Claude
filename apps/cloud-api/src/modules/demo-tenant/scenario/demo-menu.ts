@@ -11,6 +11,9 @@ import type {
   DemoTaxProfile,
 } from './demo-scenario.types';
 
+import { DEMO_CATALOG_CATEGORIES, DEMO_CATALOG_PRODUCTS } from '../../../database/demo-catalog';
+import { DEMO_MENU_IMAGES } from '../../../database/menu-images';
+
 const rsd = (dinars: number): number => Math.round(dinars * 100);
 
 export const DEMO_TAX_PROFILES: DemoTaxProfile[] = [
@@ -32,27 +35,15 @@ export const DEMO_TAX_PROFILES: DemoTaxProfile[] = [
   },
 ];
 
-export const DEMO_CATEGORIES: DemoCategory[] = [
-  {
-    key: 'HOT',
-    code: 'HOT',
-    name: 'Topli napitci',
-    displayOrder: 1,
-    color: '#A0522D',
-    icon: 'coffee',
-  },
-  {
-    key: 'COLD',
-    code: 'COLD',
-    name: 'Hladni napitci',
-    displayOrder: 2,
-    color: '#1E90FF',
-    icon: 'glass',
-  },
-  { key: 'PIZZA', code: 'PIZZA', name: 'Pice', displayOrder: 3, color: '#D2691E', icon: 'pizza' },
-  { key: 'GRILL', code: 'GRILL', name: 'Roštilj', displayOrder: 4, color: '#8B0000', icon: 'meat' },
-  { key: 'DES', code: 'DES', name: 'Dezerti', displayOrder: 5, color: '#C71585', icon: 'cake' },
-];
+// One menu for both demo paths (this scenario and seed.ts): see database/demo-catalog.ts.
+export const DEMO_CATEGORIES: DemoCategory[] = DEMO_CATALOG_CATEGORIES.map((c) => ({
+  key: c.code,
+  code: c.code,
+  name: c.name,
+  displayOrder: c.order,
+  color: c.color,
+  icon: c.icon,
+}));
 
 export const DEMO_MODIFIER_GROUPS: DemoModifierGroup[] = [
   {
@@ -161,118 +152,52 @@ export const DEMO_MODIFIER_GROUPS: DemoModifierGroup[] = [
   },
 ];
 
-const p = (
-  sku: string,
-  name: string,
-  categoryKey: string,
-  dinars: number,
-  taxKey: 'VAT20' | 'VAT10',
-  kitchenStation: DemoProduct['kitchenStation'],
-  preparationMinutes: number,
-  allergens: string[],
-  tags: string[],
-  displayOrder: number,
-  modifierGroupKeys: string[] = [],
-  variants: DemoProduct['variants'] = []
-): DemoProduct => ({
-  key: sku,
-  sku,
-  name,
-  categoryKey,
-  taxKey,
-  basePriceMinor: rsd(dinars),
-  kitchenStation,
-  preparationMinutes,
-  allergens,
-  tags,
-  displayOrder,
-  modifierGroupKeys,
-  variants,
-});
+// Modifier groups and variants are scenario-specific (seed.ts links the same ones by SKU).
+const MODIFIERS_BY_SKU: Record<string, string[]> = {
+  'B-ESPR': ['SIZE', 'MILK'],
+  'B-CAPP': ['SIZE', 'MILK'],
+  'B-LATT': ['SIZE', 'MILK'],
+  'P-MARG': ['CRUST', 'EXTRAS'],
+  'P-CAPR': ['CRUST', 'EXTRAS'],
+};
 
-export const DEMO_PRODUCTS: DemoProduct[] = [
-  p('B-ESPR', 'Espresso', 'HOT', 180, 'VAT20', 'Beverages', 2, [], ['coffee'], 1, ['SIZE', 'MILK']),
-  p('B-CAPP', 'Kapučino', 'HOT', 250, 'VAT20', 'Beverages', 3, ['milk'], ['coffee'], 2, [
-    'SIZE',
-    'MILK',
-  ]),
-  p('B-LATT', 'Latte', 'HOT', 280, 'VAT20', 'Beverages', 3, ['milk'], ['coffee'], 3, [
-    'SIZE',
-    'MILK',
-  ]),
-  p(
-    'B-COKE',
-    'Coca-Cola',
-    'COLD',
-    220,
-    'VAT20',
-    'Beverages',
-    1,
-    [],
-    ['soda'],
-    4,
-    [],
-    [
-      {
-        key: 'B-COKE-033',
-        name: '0.33 l',
-        sku: 'B-COKE-033',
-        priceDeltaMinor: 0,
-        isDefault: true,
-        displayOrder: 1,
-      },
-      {
-        key: 'B-COKE-050',
-        name: '0.5 l',
-        sku: 'B-COKE-050',
-        priceDeltaMinor: rsd(80),
-        isDefault: false,
-        displayOrder: 2,
-      },
-    ]
-  ),
-  p('B-WATER', 'Mineralna voda', 'COLD', 180, 'VAT10', 'Beverages', 1, [], ['water'], 5),
-  p(
-    'P-MARG',
-    'Pica Margarita',
-    'PIZZA',
-    850,
-    'VAT10',
-    'Kitchen',
-    20,
-    ['gluten', 'milk'],
-    ['pizza'],
-    6,
-    ['CRUST', 'EXTRAS']
-  ),
-  p(
-    'P-CAPR',
-    'Pica Kaprićoza',
-    'PIZZA',
-    980,
-    'VAT10',
-    'Kitchen',
-    22,
-    ['gluten', 'milk'],
-    ['pizza'],
-    7,
-    ['CRUST', 'EXTRAS']
-  ),
-  p('G-CEVAP', 'Ćevapi (10)', 'GRILL', 690, 'VAT10', 'Kitchen', 15, [], ['grill'], 8),
-  p('G-PILE', 'Piletina na žaru', 'GRILL', 1150, 'VAT10', 'Kitchen', 25, [], ['grill'], 9),
-  p(
-    'D-TIRA',
-    'Tiramisu',
-    'DES',
-    320,
-    'VAT20',
-    'Pastry',
-    2,
-    ['egg', 'milk', 'gluten'],
-    ['dessert'],
-    10
-  ),
-];
+const VARIANTS_BY_SKU: Record<string, DemoProduct['variants']> = {
+  'B-COKE': [
+    {
+      key: 'B-COKE-033',
+      name: '0.33 l',
+      sku: 'B-COKE-033',
+      priceDeltaMinor: 0,
+      isDefault: true,
+      displayOrder: 1,
+    },
+    {
+      key: 'B-COKE-050',
+      name: '0.5 l',
+      sku: 'B-COKE-050',
+      priceDeltaMinor: rsd(80),
+      isDefault: false,
+      displayOrder: 2,
+    },
+  ],
+};
+
+export const DEMO_PRODUCTS: DemoProduct[] = DEMO_CATALOG_PRODUCTS.map((c) => ({
+  key: c.sku,
+  sku: c.sku,
+  name: c.name,
+  categoryKey: c.cat,
+  taxKey: c.taxKey,
+  basePriceMinor: rsd(c.priceDinars),
+  kitchenStation: c.station,
+  preparationMinutes: c.prep,
+  allergens: [...c.allergens],
+  tags: [...c.tags],
+  displayOrder: c.order,
+  modifierGroupKeys: [...(MODIFIERS_BY_SKU[c.sku] ?? [])],
+  variants: (VARIANTS_BY_SKU[c.sku] ?? []).map((v) => ({ ...v })),
+  imageUrl: DEMO_MENU_IMAGES[c.sku] ?? null,
+}));
 
 export const DEMO_PAYMENT_METHODS: DemoPaymentMethod[] = [
   { key: 'CASH', name: 'Gotovina', type: 'cash', requiresReference: false, displayOrder: 1 },

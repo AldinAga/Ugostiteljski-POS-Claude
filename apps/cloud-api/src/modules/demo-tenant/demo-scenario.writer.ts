@@ -143,6 +143,7 @@ export async function writeDemoScenario(
       allergens: p.allergens,
       tags: p.tags,
       displayOrder: p.displayOrder,
+      imageUrl: p.imageUrl,
       metadata: {},
       isActive: true,
       createdAt: ts,

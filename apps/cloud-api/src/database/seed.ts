@@ -34,6 +34,7 @@ import { calculateOrderItemTotals, sumTotals } from '../modules/orders/order-pri
 import { writeDemoLicence } from '../modules/demo-tenant/demo-licence';
 import { roleSpecs as ROLE_SPECS } from './seed-role-specs';
 import { DEMO_MENU_IMAGES, DEMO_TENANT_SLUG } from './menu-images';
+import { DEMO_CATALOG_CATEGORIES, DEMO_CATALOG_PRODUCTS } from './demo-catalog';
 
 // ---------------------------------------------------------------------------
 // Minimalan .env loader (bez dotenv zavisnosti). .env je gitignored.
@@ -566,19 +567,8 @@ async function seedCatalog(tx: Tx, tenantId: string, locationId: string) {
   );
 
   // --- Categories ---
-  const catSpecs: Array<{
-    code: string;
-    name: string;
-    order: number;
-    color: string;
-    icon: string;
-  }> = [
-    { code: 'HOT', name: 'Topli napitci', order: 1, color: '#A0522D', icon: 'coffee' },
-    { code: 'COLD', name: 'Hladni napitci', order: 2, color: '#1E90FF', icon: 'glass' },
-    { code: 'PIZZA', name: 'Pice', order: 3, color: '#D2691E', icon: 'pizza' },
-    { code: 'GRILL', name: 'Roštilj', order: 4, color: '#8B0000', icon: 'meat' },
-    { code: 'DES', name: 'Dezerti', order: 5, color: '#C71585', icon: 'cake' },
-  ];
+  // Shared with the sales-demo menu: see demo-catalog.ts.
+  const catSpecs = DEMO_CATALOG_CATEGORIES;
   const cats: Record<string, any> = {};
   for (const c of catSpecs) {
     cats[c.code] = await getOrCreate(
@@ -722,139 +712,12 @@ async function seedCatalog(tx: Tx, tenantId: string, locationId: string) {
   }
 
   // --- Products ---
-  const productSpecs: Array<{
-    sku: string;
-    name: string;
-    cat: string;
-    price: number;
-    tax: any;
-    station: string;
-    prep: number;
-    allergens?: string[];
-    tags?: string[];
-    order: number;
-  }> = [
-    {
-      sku: 'B-ESPR',
-      name: 'Espresso',
-      cat: 'HOT',
-      price: rsd(180),
-      tax: vat20,
-      station: 'Beverages',
-      prep: 2,
-      allergens: [],
-      tags: ['coffee'],
-      order: 1,
-    },
-    {
-      sku: 'B-CAPP',
-      name: 'Kapučino',
-      cat: 'HOT',
-      price: rsd(250),
-      tax: vat20,
-      station: 'Beverages',
-      prep: 3,
-      allergens: ['milk'],
-      tags: ['coffee'],
-      order: 2,
-    },
-    {
-      sku: 'B-LATT',
-      name: 'Latte',
-      cat: 'HOT',
-      price: rsd(280),
-      tax: vat20,
-      station: 'Beverages',
-      prep: 3,
-      allergens: ['milk'],
-      tags: ['coffee'],
-      order: 3,
-    },
-    {
-      sku: 'B-COKE',
-      name: 'Coca-Cola',
-      cat: 'COLD',
-      price: rsd(220),
-      tax: vat20,
-      station: 'Beverages',
-      prep: 1,
-      allergens: [],
-      tags: ['soda'],
-      order: 4,
-    },
-    {
-      sku: 'B-WATER',
-      name: 'Mineralna voda',
-      cat: 'COLD',
-      price: rsd(180),
-      tax: vat10,
-      station: 'Beverages',
-      prep: 1,
-      allergens: [],
-      tags: ['water'],
-      order: 5,
-    },
-    {
-      sku: 'P-MARG',
-      name: 'Pica Margarita',
-      cat: 'PIZZA',
-      price: rsd(850),
-      tax: vat10,
-      station: 'Kitchen',
-      prep: 20,
-      allergens: ['gluten', 'milk'],
-      tags: ['pizza'],
-      order: 6,
-    },
-    {
-      sku: 'P-CAPR',
-      name: 'Pica Kaprićoza',
-      cat: 'PIZZA',
-      price: rsd(980),
-      tax: vat10,
-      station: 'Kitchen',
-      prep: 22,
-      allergens: ['gluten', 'milk'],
-      tags: ['pizza'],
-      order: 7,
-    },
-    {
-      sku: 'G-CEVAP',
-      name: 'Ćevapi (10)',
-      cat: 'GRILL',
-      price: rsd(690),
-      tax: vat10,
-      station: 'Kitchen',
-      prep: 15,
-      allergens: [],
-      tags: ['grill'],
-      order: 8,
-    },
-    {
-      sku: 'G-PILE',
-      name: 'Piletina na žaru',
-      cat: 'GRILL',
-      price: rsd(1150),
-      tax: vat10,
-      station: 'Kitchen',
-      prep: 25,
-      allergens: [],
-      tags: ['grill'],
-      order: 9,
-    },
-    {
-      sku: 'D-TIRA',
-      name: 'Tiramisu',
-      cat: 'DES',
-      price: rsd(320),
-      tax: vat20,
-      station: 'Pastry',
-      prep: 2,
-      allergens: ['egg', 'milk', 'gluten'],
-      tags: ['dessert'],
-      order: 10,
-    },
-  ];
+  const taxByKey = { VAT20: vat20, VAT10: vat10 };
+  const productSpecs = DEMO_CATALOG_PRODUCTS.map((p) => ({
+    ...p,
+    price: rsd(p.priceDinars),
+    tax: taxByKey[p.taxKey],
+  }));
 
   const products: Record<string, any> = {};
   for (const p of productSpecs) {

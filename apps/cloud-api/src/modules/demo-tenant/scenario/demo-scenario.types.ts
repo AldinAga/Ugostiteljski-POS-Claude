@@ -60,6 +60,8 @@ export interface DemoProduct {
   displayOrder: number;
   modifierGroupKeys: string[];
   variants: DemoVariant[];
+  /** Origin-relative photo URL (database/menu-images.ts); null when the product has none. */
+  imageUrl: string | null;
 }
 export interface DemoPaymentMethod {
   key: 'CASH' | 'CARD' | 'VOUCHER';

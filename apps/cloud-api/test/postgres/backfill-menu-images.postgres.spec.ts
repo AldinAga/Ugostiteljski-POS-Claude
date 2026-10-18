@@ -19,6 +19,7 @@ describe('backfillMenuImages (Postgres)', () => {
   let realId: string;
   let salesDemoId: string;
   const OWNER_PHOTO = '/uploads/owner-espresso.jpg';
+  const SKU_COUNT = Object.keys(DEMO_MENU_IMAGES).length;
 
   async function tenant(slug: string, isDemo: boolean): Promise<string> {
     const [t] = await db
@@ -59,8 +60,8 @@ describe('backfillMenuImages (Postgres)', () => {
   it('fills the demo tenant, keeps an existing photo, and leaves every other tenant untouched', async () => {
     const result = await backfillMenuImages(db, { demoSlug });
 
-    // 10 products, one already had a photo.
-    expect(result).toEqual({ tenantFound: true, updated: 9 });
+    // Every menu product, one of which already had a photo.
+    expect(result).toEqual({ tenantFound: true, updated: SKU_COUNT - 1 });
 
     const demo = await imagesOf(demoId);
     expect(demo['B-ESPR']).toBe(OWNER_PHOTO);
@@ -71,7 +72,7 @@ describe('backfillMenuImages (Postgres)', () => {
     // Same SKUs, other tenants: nothing may have moved.
     for (const id of [realId, salesDemoId]) {
       const other = await imagesOf(id);
-      expect(Object.keys(other)).toHaveLength(10);
+      expect(Object.keys(other)).toHaveLength(SKU_COUNT);
       expect(Object.values(other).every((u) => u === null)).toBe(true);
     }
   });
