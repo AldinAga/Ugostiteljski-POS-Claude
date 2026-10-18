@@ -204,6 +204,34 @@ describe('Parent link: provisioning and feed sync (Postgres)', () => {
     // FakeParent.getOwnerInvite throws if touched, so reaching here proves it was not.
   });
 
+  it('a resubscribe (new subscription id, same client) replaces the stored id and nothing else', async () => {
+    const { clientId, subscriptionId } = newClient();
+    await provisioning.provision(clientId, subscriptionId);
+    // The last licence check left real state behind; only the id may change.
+    const checkedAt = new Date('2026-10-01T00:00:00.000Z');
+    await db
+      .update(schema.tenantLicenceState)
+      .set({ status: 'active', modules: ['orders'], checkedAt })
+      .where(eq(schema.tenantLicenceState.tenantId, clientId));
+
+    const newer = randomUUID();
+    expect(await provisioning.provision(clientId, newer)).toBe('exists');
+
+    const row = await stateOf(clientId);
+    expect(row.subscriptionId).toBe(newer);
+    expect(row.status).toBe('active');
+    expect(row.modules).toEqual(['orders']);
+    expect(row.checkedAt?.toISOString()).toBe(checkedAt.toISOString());
+    expect(await tenantRows(clientId)).toHaveLength(1);
+
+    // The same row seen again is a no-op, and another client is never touched.
+    const other = newClient('Drugi');
+    await provisioning.provision(other.clientId, other.subscriptionId);
+    await provisioning.provision(clientId, newer);
+    expect((await stateOf(clientId)).subscriptionId).toBe(newer);
+    expect((await stateOf(other.clientId)).subscriptionId).toBe(other.subscriptionId);
+  });
+
   it('a failure on the second row does not move the cursor past it, and the next run resumes there', async () => {
     const a = newClient('Prvi');
     const b = newClient('Drugi');

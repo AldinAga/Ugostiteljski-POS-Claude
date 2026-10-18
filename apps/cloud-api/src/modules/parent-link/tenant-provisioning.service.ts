@@ -1,5 +1,6 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
+import { sql } from 'drizzle-orm';
 import * as schema from '../../database/schema';
 import { roleSpecs } from '../../database/seed-role-specs';
 import { ParentLinkClient } from './parent-link.client';
@@ -74,10 +75,21 @@ export class TenantProvisioningService {
 
       // Remember which subscription this restaurant belongs to (the owner invite is keyed by
       // it). status stays NULL until the first licence check: unknown is not licensed.
+      //
+      // A resubscribe gives the same client a NEW subscription id, and the owner invite is keyed
+      // by that id, so keeping the first one would aim activation at a dead subscription. The
+      // feed is processed in seq order and `created` is the parent's statement that this is the
+      // client's current subscription, so the later row wins: the UPDATE is conditional on the
+      // id actually differing (one statement inside this transaction, no read first), and it
+      // touches nothing else -- status, modules and checked_at stay as the last check left them.
       await tx
         .insert(schema.tenantLicenceState)
         .values({ tenantId: clientId, subscriptionId })
-        .onConflictDoNothing({ target: schema.tenantLicenceState.tenantId });
+        .onConflictDoUpdate({
+          target: schema.tenantLicenceState.tenantId,
+          set: { subscriptionId },
+          setWhere: sql`${schema.tenantLicenceState.subscriptionId} <> excluded.subscription_id`,
+        });
 
       return created ? ('created' as const) : ('exists' as const);
     });
