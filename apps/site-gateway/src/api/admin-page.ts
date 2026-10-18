@@ -224,6 +224,7 @@ const PAGE_HTML = `<!doctype html>
         </div>
       </div>
       <button id="cloud-link" class="btn" type="submit">Poveži sa oblakom</button>
+      <p id="cloud-form-msg" class="msg" role="status"></p>
     </form>
     <a id="cloud-return" class="btn" hidden style="margin-top:.9rem;text-decoration:none">Nazad u Upravljanje lokalom</a>
   </section>
@@ -549,6 +550,12 @@ ${CLOUD_STATUS_JS}
   const cloudMsg = $('cloud-msg');
   const cloudBadge = $('cloud-badge');
 
+  const formMsg = $('cloud-form-msg');
+  function setFormMsg(text, kind) {
+    formMsg.textContent = text || '';
+    formMsg.className = 'msg' + (kind ? ' ' + kind : '');
+  }
+
   function setCloudMsg(text, kind) {
     cloudMsg.textContent = text || '';
     cloudMsg.className = 'msg lead' + (kind ? ' ' + kind : '');
@@ -645,12 +652,12 @@ ${CLOUD_STATUS_JS}
 
   cloudForm.addEventListener('submit', async (event) => {
     event.preventDefault();
-    if (!tokenInput.value.trim()) { setCloudMsg('Unesite administratorski token.', 'err'); tokenInput.focus(); return; }
+    if (!tokenInput.value.trim()) { setFormMsg('Unesite administratorski token.', 'err'); tokenInput.focus(); return; }
     const code = $('cloud-code').value.trim();
-    if (!code) { setCloudMsg('Unesite kod iz Upravljanja lokalom.', 'err'); $('cloud-code').focus(); return; }
+    if (!code) { setFormMsg('Unesite kod iz Upravljanja lokalom.', 'err'); $('cloud-code').focus(); return; }
     cloudBtn.disabled = true;
     cloudBtn.innerHTML = '<span class="spinner" aria-hidden="true"></span> Povezujem…';
-    setCloudMsg('');
+    setFormMsg('');
     try {
       const body = { code, name: $('cloud-name').value.trim() || 'Gateway' };
       if (fromWizard && fromWizard.location && code === fromWizard.code) body.locationName = fromWizard.location;
@@ -676,7 +683,7 @@ ${CLOUD_STATUS_JS}
       }
       else setCloudMsg('Veza je sačuvana, ali se gateway nije sam pokrenuo. Pokrenite ga ponovo (servis ili Docker).', 'err');
     } catch (err) {
-      setCloudMsg(err.message || 'Povezivanje nije uspelo.', 'err');
+      setFormMsg(err.message || 'Povezivanje nije uspelo.', 'err');
     } finally {
       cloudBtn.disabled = false;
       cloudBtn.textContent = 'Poveži sa oblakom';

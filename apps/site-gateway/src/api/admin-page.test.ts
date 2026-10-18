@@ -193,6 +193,25 @@ describe('the served page', () => {
     expect(html).toContain('Tehnički detalji');
   });
 
+  it('keeps form errors next to the form and the lead style for the status sentence only', async () => {
+    const html = await get('/admin');
+    const statusAt = html.indexOf('id="cloud-msg"');
+    const formAt = html.indexOf('id="cloud-form"');
+    const formMsgAt = html.indexOf('id="cloud-form-msg"');
+    expect(statusAt).toBeGreaterThan(-1);
+    expect(formMsgAt).toBeGreaterThan(formAt); // after the form, not above the card
+    expect(statusAt).toBeLessThan(formAt); // the status sentence leads
+    expect(html).toMatch(/id="cloud-msg" class="msg lead"/);
+    expect(html).not.toMatch(/id="cloud-form-msg" class="[^"]*lead/);
+
+    const js = await get('/admin/app.js');
+    // Validation and link failures go to the form message...
+    expect(js).toMatch(/setFormMsg\('Unesite kod iz Upravljanja lokalom\.', 'err'\)/);
+    expect(js).toMatch(/setFormMsg\(err\.message \|\| 'Povezivanje nije uspelo\.', 'err'\)/);
+    // ...and the status message is only ever written from the status description.
+    expect(js).not.toMatch(/setCloudMsg\('Unesite/);
+  });
+
   it('serves a script that parses', async () => {
     const js = await get('/admin/app.js');
     expect(() => new Function(js)).not.toThrow();
