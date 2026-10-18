@@ -12,6 +12,9 @@ out/
 build/
 *.tsbuildinfo
 
+# Copied from assets/menu-images by scripts/sync-menu-images.mjs on dev/build
+apps/*/public/menu/
+
 # Cache
 .turbo/
 .cache/

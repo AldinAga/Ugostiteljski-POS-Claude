@@ -24,6 +24,7 @@
     "db:push": "drizzle-kit push",
     "db:studio": "drizzle-kit studio",
     "db:seed": "ts-node -r tsconfig-paths/register src/database/seed.ts",
+    "db:backfill:menu-images": "ts-node -r tsconfig-paths/register src/database/backfill-menu-images.ts",
     "db:seed:demo": "ts-node -r tsconfig-paths/register src/scripts/demo-tenant.ts",
     "publish:manifest": "node dist/scripts/publish-manifest.js"
   },

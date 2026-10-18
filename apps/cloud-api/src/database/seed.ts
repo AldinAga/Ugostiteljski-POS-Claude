@@ -33,6 +33,7 @@ import * as schema from './schema';
 import { calculateOrderItemTotals, sumTotals } from '../modules/orders/order-pricing';
 import { writeDemoLicence } from '../modules/demo-tenant/demo-licence';
 import { roleSpecs as ROLE_SPECS } from './seed-role-specs';
+import { DEMO_MENU_IMAGES, DEMO_TENANT_SLUG } from './menu-images';
 
 // ---------------------------------------------------------------------------
 // Minimalan .env loader (bez dotenv zavisnosti). .env je gitignored.
@@ -285,14 +286,15 @@ async function seedTenantGraph(tx: Tx) {
 
   // --- Tenant ---
   const tenant = await getOrCreate(
-    () => tx.select().from(schema.tenants).where(eq(schema.tenants.slug, 'demo')).limit(1),
+    () =>
+      tx.select().from(schema.tenants).where(eq(schema.tenants.slug, DEMO_TENANT_SLUG)).limit(1),
     () =>
       tx
         .insert(schema.tenants)
         .values({
           id: uuid(),
           name: 'Demo Restoran & Bar',
-          slug: 'demo',
+          slug: DEMO_TENANT_SLUG,
           // A demo: its licence is local (seeded below), and the parent sweep skips is_demo
           // tenants -- Centralni admin has never heard of this restaurant.
           isDemo: true,
@@ -882,6 +884,9 @@ async function seedCatalog(tx: Tx, tenantId: string, locationId: string) {
             allergens: p.allergens ?? [],
             tags: p.tags ?? [],
             displayOrder: p.order,
+            // Origin-relative; see menu-images.ts. Rows seeded before this existed are
+            // filled by backfill-menu-images.ts (getOrCreate never updates an existing row).
+            imageUrl: DEMO_MENU_IMAGES[p.sku] ?? null,
             metadata: {},
             isActive: true,
             createdAt: ts,

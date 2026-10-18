@@ -4,8 +4,8 @@
   "private": true,
   "description": "Admin web application for Ugostiteljski POS system",
   "scripts": {
-    "dev": "next dev --port 3001 --turbopack",
-    "build": "next build",
+    "dev": "node ../../scripts/sync-menu-images.mjs && next dev --port 3001 --turbopack",
+    "build": "node ../../scripts/sync-menu-images.mjs && next build",
     "start": "next start",
     "lint": "next lint",
     "typecheck": "tsc --noEmit",
