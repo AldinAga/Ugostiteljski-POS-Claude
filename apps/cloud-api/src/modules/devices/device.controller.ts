@@ -40,8 +40,8 @@ export class DeviceController {
   @ApiOperation({
     summary:
       'Public key a site gateway verifies employee assertions with (read once when it pairs). ' +
-      'Public by design, like GET /entitlements/trust-keys: it is a public key, and a gateway ' +
-      'asks before it has any credential. Never returns private key material.',
+      'Public by design: it is a public key, and a gateway asks before it has any credential. ' +
+      'Never returns private key material.',
   })
   @ApiResponse({ status: 200, description: 'Employee assertion public key and its id' })
   @ApiResponse({ status: 503, description: 'No assertion signing key configured' })

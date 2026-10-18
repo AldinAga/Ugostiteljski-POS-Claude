@@ -5,8 +5,8 @@
  * (same guard order as app.module.ts: JwtAuthGuard, then
  * LicenceGuard), an authenticated request for a tenant whose
  * licence state (tenant_licence_state, mirrored from Centralni admin) is expired is hard-locked with 402
- * `code: 'subscription_expired'`, while @SkipAuth() routes (health,
- * entitlement status, login, PIN-verify) keep working for that same tenant.
+ * `code: 'subscription_expired'`, while @SkipAuth() routes (the real health probe;
+ * login and PIN-verify are SkipAuth the same way) keep working for that same tenant.
  *
  * Bootstraps a minimal app with the real guard classes (rather than the
  * existing per-module e2e specs' isolated [DatabaseModule, FeatureModule]
@@ -19,11 +19,11 @@ import { APP_GUARD, Reflector } from '@nestjs/core';
 import { JwtService } from '@nestjs/jwt';
 import * as http from 'http';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
-import { SkipAuth } from '../../common/guards/jwt-auth.decorator';
 import { AuthTokenService } from '../auth/auth-token.service';
 import { LicenceGuard } from './licence.guard';
 import { LicenceStateService } from './licence-state.service';
 import { MetricsService } from '../metrics/metrics.service';
+import { HealthController } from '../health/health.controller';
 // JwtAuthGuard gained this dependency in the httpOnly-cookie
 // auth migration; this module builds its provider list by hand.
 import { ConfigService } from '@nestjs/config';
@@ -34,18 +34,6 @@ class HardLockTestController {
   @Get('orders')
   orders() {
     return { ok: true };
-  }
-
-  @Get('health/live')
-  @SkipAuth()
-  healthLive() {
-    return { status: 'ok' };
-  }
-
-  @Get('entitlements/current/:tenantId')
-  @SkipAuth()
-  entitlementsCurrent() {
-    return { locked: true };
   }
 }
 
@@ -89,7 +77,9 @@ describe('LicenceGuard — hard-lock (e2e proof)', () => {
 
   beforeAll(async () => {
     const moduleRef = await Test.createTestingModule({
-      controllers: [HardLockTestController],
+      // HealthController is the REAL @SkipAuth route the lock must leave alone; the fake controller
+      // only supplies a locked, authenticated route.
+      controllers: [HardLockTestController, HealthController],
       providers: [
         {
           provide: SessionCookieService,
@@ -102,6 +92,7 @@ describe('LicenceGuard — hard-lock (e2e proof)', () => {
         },
         AuthTokenService,
         MetricsService,
+        { provide: ConfigService, useValue: new ConfigService() },
         {
           provide: 'DRIZZLE_DB',
           useValue: {
@@ -198,11 +189,6 @@ describe('LicenceGuard — hard-lock (e2e proof)', () => {
 
   it('still allows GET /health/live for the same expired tenant', async () => {
     const res = await httpCall(app, 'GET', '/health/live');
-    expect(res.status).toBe(200);
-  });
-
-  it('still allows GET /entitlements/current/:tenantId for the same expired tenant', async () => {
-    const res = await httpCall(app, 'GET', `/entitlements/current/${EXPIRED_TENANT}`);
     expect(res.status).toBe(200);
   });
 });

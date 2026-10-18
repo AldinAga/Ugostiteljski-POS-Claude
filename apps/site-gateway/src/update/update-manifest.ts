@@ -12,14 +12,12 @@ export type UpdateChannel = 'internal' | 'pilot' | 'stable';
  * reuse the existing release pipeline's artifacts").
  *
  * `signature` is a base64 Ed25519 signature over the canonicalized JSON of
- * every OTHER field (see `canonicalize`/`manifestPayload`), produced with the
- * same keypair/algorithm as EntitlementSignerService
- * (apps/cloud-api/src/modules/subscription/entitlement-signer.service.ts):
- * raw Ed25519 (node:crypto `sign(null, ...)` / `verify(null, ...)`), public
- * key as base64-encoded SPKI DER. Site Gateway has no dependency on
- * cloud-api's Nest module, so the verification primitive is reimplemented
- * here against Node's built-in `crypto` using the exact same key format and
- * algorithm rather than inventing a new scheme.
+ * every OTHER field (see `canonicalize`/`manifestPayload`): raw Ed25519
+ * (node:crypto `sign(null, ...)` / `verify(null, ...)`), public key as
+ * base64-encoded SPKI DER. (Phase 2 removed the entitlement signer this scheme
+ * was first copied from; the format stands on its own and is checked by
+ * update-manifest.test.ts.) Site Gateway has no dependency on cloud-api, so the
+ * verification primitive lives here against Node's built-in `crypto`.
  */
 export interface UpdateManifest {
   version: string;
