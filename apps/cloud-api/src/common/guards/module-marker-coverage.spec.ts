@@ -50,7 +50,6 @@ export const EXEMPT: Record<string, string> = {
   'GET /shifts/current': STAFF_SHIFTS_REASON,
   'GET /shifts': STAFF_SHIFTS_REASON,
   'GET /shifts/reports/labor-summary': STAFF_SHIFTS_REASON,
-  'GET /shifts/:id/cash-sessions': STAFF_SHIFTS_REASON,
   'POST /roster': STAFF_SHIFTS_REASON,
   'GET /roster': STAFF_SHIFTS_REASON,
   'DELETE /roster/:id': STAFF_SHIFTS_REASON,
@@ -170,6 +169,18 @@ describe('@RequireModule coverage (fail-closed ModuleGuard)', () => {
       'POST /devices/pairing-codes': 'devices',
       'GET /devices': 'devices',
       'GET /guest-requests': 'orders',
+      // The cash drawer is its own switchable module ('Kasa i gotovina'). It depends on payments,
+      // so a handler-level 'cash' marker (which replaces the class-level 'payments' one) still
+      // requires both through the dependency chain -- see module-gate-enforcement.e2e-spec.ts.
+      'POST /payments': 'payments',
+      'POST /payments/cash-sessions': 'cash',
+      'GET /payments/cash-sessions': 'cash',
+      'POST /payments/cash-sessions/:id/close': 'cash',
+      'POST /payments/cash-sessions/:id/reconcile': 'cash',
+      'POST /payments/cash-sessions/:id/movements': 'cash',
+      'GET /payments/cash-sessions/:id/movements': 'cash',
+      'GET /payments/cash-sessions/:id/summary': 'cash',
+      'GET /shifts/:id/cash-sessions': 'cash',
     };
     const actual = Object.fromEntries(
       Object.keys(expected).map((id) => [id, byId.get(id)?.module])

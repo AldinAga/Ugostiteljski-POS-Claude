@@ -45,6 +45,8 @@ import { ConfigService } from '@nestjs/config';
 import { SessionCookieService } from '../auth/session-cookie.service';
 import { InventoryController } from '../../modules/inventory/inventory.controller';
 import { InventoryService } from '../../modules/inventory/inventory.service';
+import { PaymentController } from '../../modules/payments/payment.controller';
+import { PaymentService } from '../../modules/payments/payment.service';
 
 /**
  * Stand-in for LicenceGuard: attaches a fixed
@@ -130,6 +132,8 @@ describe('Module-entitlement enforcement — ModuleGuard (e2e proof)', () => {
   const FULL_CHAIN_TENANT = 'tenant-full-chain';
   const INVENTORY_OFF_TENANT = 'tenant-inventory-off';
   const PROCUREMENT_OFF_TENANT = 'tenant-procurement-off';
+  const CASH_OFF_TENANT = 'tenant-cash-off';
+  const CASH_ON_TENANT = 'tenant-cash-on';
   const EMPLOYEE = 'emp-1';
 
   beforeAll(async () => {
@@ -163,13 +167,34 @@ describe('Module-entitlement enforcement — ModuleGuard (e2e proof)', () => {
         modules: new Set(['catalog', 'identity', 'tenancy', 'inventory']),
         limits: {},
       },
+      // The cash drawer switched off ('Kasa i gotovina'); payments stay on.
+      [CASH_OFF_TENANT]: {
+        state: 'VALID',
+        modules: new Set(['identity', 'tenancy', 'catalog', 'orders', 'payments']),
+        limits: {},
+      },
+      [CASH_ON_TENANT]: {
+        state: 'VALID',
+        modules: new Set(['identity', 'tenancy', 'catalog', 'orders', 'payments', 'cash']),
+        limits: {},
+      },
     };
 
     const moduleRef = await Test.createTestingModule({
-      controllers: [ModuleGateTestController, InventoryController],
+      controllers: [ModuleGateTestController, InventoryController, PaymentController],
       providers: [
         // The real controller, a service that answers every call with an empty list: this spec
         // proves the guard chain in front of the REAL route, not the inventory logic.
+        {
+          provide: PaymentService,
+          useValue: new Proxy(
+            {},
+            {
+              get: (_t, prop) =>
+                typeof prop === 'string' && prop !== 'then' ? async () => [] : undefined,
+            }
+          ),
+        },
         {
           provide: InventoryService,
           // 'then' must stay undefined or Nest awaits the provider as a thenable forever.
@@ -300,6 +325,32 @@ describe('Module-entitlement enforcement — ModuleGuard (e2e proof)', () => {
     expect(po.status).toBe(403);
     expect(po.body.message).toMatch(/'procurement'/);
     expect((await httpCall(app, 'GET', '/inventory/suppliers', headers)).status).toBe(403);
+  });
+
+  it('with cash switched off, opening a cash session is refused while a card payment still works', async () => {
+    const { token } = authTokenService.issueAccessToken(EMPLOYEE, CASH_OFF_TENANT);
+    const headers = { authorization: `Bearer ${token}`, 'x-tenant-id': CASH_OFF_TENANT };
+    const open = await httpCall(app, 'POST', '/payments/cash-sessions', headers);
+    expect(open.status).toBe(403);
+    expect(open.body.message).toMatch(/'cash'/);
+    // Every cash-drawer route is behind the same switch, not only the opening one.
+    for (const [method, path] of [
+      ['GET', '/payments/cash-sessions'],
+      ['POST', '/payments/cash-sessions/s-1/close'],
+      ['POST', '/payments/cash-sessions/s-1/movements'],
+      ['GET', '/payments/cash-sessions/s-1/summary'],
+    ]) {
+      expect((await httpCall(app, method, path, headers)).status).toBe(403);
+    }
+    // Capturing a (card) payment is the payments module and must keep working.
+    expect((await httpCall(app, 'POST', '/payments', headers)).status).toBe(201);
+    expect((await httpCall(app, 'GET', '/payments/methods', headers)).status).toBe(200);
+  });
+
+  it('with cash and payments both on, opening a cash session is allowed', async () => {
+    const { token } = authTokenService.issueAccessToken(EMPLOYEE, CASH_ON_TENANT);
+    const headers = { authorization: `Bearer ${token}`, 'x-tenant-id': CASH_ON_TENANT };
+    expect((await httpCall(app, 'POST', '/payments/cash-sessions', headers)).status).toBe(201);
   });
 
   it('allows through when the module and its full dependency chain are entitled', async () => {
