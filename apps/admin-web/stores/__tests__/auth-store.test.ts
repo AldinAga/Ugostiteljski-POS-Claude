@@ -145,6 +145,37 @@ describe('admin auth store', () => {
     expect(acceptSessionMock).not.toHaveBeenCalled();
   });
 
+  it('treats a 409 tenant_choice_required with no restaurants as an ordinary failed login', async () => {
+    postMock.mockRejectedValue(
+      Object.assign(new Error('Izaberite restoran.'), {
+        status: 409,
+        code: 'tenant_choice_required',
+        tenants: [],
+      })
+    );
+    const err = await useAuthStore
+      .getState()
+      .login('ana@pos.local', 'pw')
+      .catch((e) => e);
+    expect(err.name).not.toBe('TenantChoiceRequiredError');
+    expect(useAuthStore.getState().error).toBe('Izaberite restoran.');
+  });
+
+  it('ignores restaurant entries that are not {id, name} strings', async () => {
+    postMock.mockRejectedValue(
+      Object.assign(new Error('x'), {
+        status: 409,
+        code: 'tenant_choice_required',
+        tenants: [{ id: 't-1', name: 'Kafana', extra: 'no' }, { id: 5 }, null, 'text'],
+      })
+    );
+    const err = await useAuthStore
+      .getState()
+      .login('ana@pos.local', 'pw')
+      .catch((e) => e);
+    expect(err.tenants).toEqual([{ id: 't-1', name: 'Kafana' }]);
+  });
+
   it('treats any other 409 as an ordinary failed login', async () => {
     postMock.mockRejectedValue(Object.assign(new Error('Sukob'), { status: 409, code: 'other' }));
     const err = await useAuthStore

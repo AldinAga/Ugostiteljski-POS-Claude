@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Lock, LogIn, Mail, UtensilsCrossed } from 'lucide-react';
@@ -20,6 +20,10 @@ export default function LoginPage() {
   const [choices, setChoices] = useState<Array<{ id: string; name: string }> | null>(null);
   // A Turnstile token is single use: after a 409 the widget is remounted for a fresh one.
   const [widgetKey, setWidgetKey] = useState(0);
+  // Whether the server has Turnstile on, as reported by the widget. When it is, a request needs
+  // a fresh token, so the restaurant buttons wait for one.
+  const [turnstileEnabled, setTurnstileEnabled] = useState(false);
+  const choiceHeadingRef = useRef<HTMLHeadingElement>(null);
   const [cardRef, shake] = useShake<HTMLDivElement>();
 
   const attempt = async (tenantId?: string) => {
@@ -38,6 +42,9 @@ export default function LoginPage() {
         setWidgetKey((k) => k + 1);
       } else {
         setError(err instanceof Error ? err.message : 'Neispravan email ili lozinka.');
+        // The server has already consumed this token (or refused it): never send it again.
+        setTurnstileToken(undefined);
+        setWidgetKey((k) => k + 1);
         shake();
       }
     } finally {
@@ -50,6 +57,11 @@ export default function LoginPage() {
     void attempt();
   };
 
+  // Keyboard and screen-reader users land on the new step, not on a vanished form.
+  useEffect(() => {
+    if (choices) choiceHeadingRef.current?.focus();
+  }, [choices]);
+
   if (choices) {
     return (
       <div ref={cardRef} className="login-card">
@@ -57,19 +69,24 @@ export default function LoginPage() {
           <span className="login-logo-glow mb-3">
             <UtensilsCrossed className="h-5 w-5" strokeWidth={2.25} />
           </span>
-          <h2 className="text-xl font-semibold text-gray-900 dark:text-white">
+          <h2
+            id="choice-heading"
+            ref={choiceHeadingRef}
+            tabIndex={-1}
+            className="text-xl font-semibold text-gray-900 outline-none dark:text-white"
+          >
             Izaberite restoran
           </h2>
           <p className="mt-1 text-sm text-gray-600 dark:text-gray-400">
             Ovaj nalog postoji u više restorana.
           </p>
         </div>
-        <div className="space-y-2">
+        <div role="group" aria-labelledby="choice-heading" className="space-y-2">
           {choices.map((t) => (
             <button
               key={t.id}
               type="button"
-              disabled={loading}
+              disabled={loading || (turnstileEnabled && !turnstileToken)}
               onClick={() => void attempt(t.id)}
               className="btn-primary press flex w-full items-center justify-center gap-2 disabled:cursor-not-allowed"
             >
@@ -82,9 +99,14 @@ export default function LoginPage() {
           <TurnstileWidget
             key={widgetKey}
             onToken={(token) => setTurnstileToken(token ?? undefined)}
+            onEnabled={setTurnstileEnabled}
           />
         </div>
-        {error && <p className="mt-3 text-sm text-red-600 dark:text-red-400">{error}</p>}
+        {error && (
+          <p role="alert" className="mt-3 text-sm text-red-600 dark:text-red-400">
+            {error}
+          </p>
+        )}
         <button
           type="button"
           onClick={() => {
@@ -155,10 +177,15 @@ export default function LoginPage() {
           <TurnstileWidget
             key={widgetKey}
             onToken={(token) => setTurnstileToken(token ?? undefined)}
+            onEnabled={setTurnstileEnabled}
           />
         </div>
 
-        {error && <p className="text-sm text-red-600 dark:text-red-400">{error}</p>}
+        {error && (
+          <p role="alert" className="text-sm text-red-600 dark:text-red-400">
+            {error}
+          </p>
+        )}
 
         <button
           type="submit"

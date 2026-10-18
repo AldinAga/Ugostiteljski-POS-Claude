@@ -32,6 +32,14 @@ interface LoginResponse {
   csrfToken?: string;
 }
 
+/** Only well-formed {id, name} entries; anything else from the wire is dropped. */
+function parseTenantChoices(raw: unknown): Array<{ id: string; name: string }> {
+  if (!Array.isArray(raw)) return [];
+  return raw.flatMap((t) =>
+    typeof t?.id === 'string' && typeof t?.name === 'string' ? [{ id: t.id, name: t.name }] : []
+  );
+}
+
 /** POST /auth/login answered 409: these restaurants all accept the password; pick one. */
 export class TenantChoiceRequiredError extends Error {
   constructor(readonly tenants: Array<{ id: string; name: string }>) {
@@ -155,11 +163,12 @@ export const useAuthStore = create<AuthState>()((set, get) => ({
       const choice = error as { status?: number; code?: string; tenants?: unknown };
       if (choice?.status === 409 && choice.code === 'tenant_choice_required') {
         // Not a failure: the password opens several restaurants and the user must pick one.
-        const tenants = Array.isArray(choice.tenants)
-          ? (choice.tenants as Array<{ id: string; name: string }>)
-          : [];
-        set({ ...emptySessionState, isLoading: false, error: null, hasBootstrapped: true });
-        throw new TenantChoiceRequiredError(tenants);
+        const tenants = parseTenantChoices(choice.tenants);
+        // An empty list leaves nothing to choose from: that is an ordinary failed login.
+        if (tenants.length > 0) {
+          set({ ...emptySessionState, isLoading: false, error: null, hasBootstrapped: true });
+          throw new TenantChoiceRequiredError(tenants);
+        }
       }
       const message =
         error instanceof Error ? error.message : 'Prijava nije uspela. Pokušajte ponovo.';
