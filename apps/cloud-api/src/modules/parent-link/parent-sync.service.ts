@@ -64,11 +64,21 @@ export class ParentSyncService {
         try {
           await this.handle(change);
         } catch (e) {
-          // Transient: the parent just cannot answer. Never skip, never count; the same row
-          // is retried on the next poll.
-          if (e instanceof ParentUnavailableError) throw e;
-          // Permanent (the parent refused it, or a constraint rejected it): retrying forever
-          // would block every later subscription, so count it and give up after a few tries.
+          // Anything not provably permanent is transient: the parent cannot answer right now
+          // (outage, 429, 401/403 from a rotated token), or the database hiccuped (deadlock,
+          // reset). Never skip and never count: skipping a good row because of a bad minute
+          // loses a restaurant. The same row is retried on the next poll.
+          if (!isPermanentFailure(e)) {
+            if (e instanceof ParentRequestError) {
+              throw new ParentUnavailableError(
+                `Centralni admin je odbio zahtev za red feeda (HTTP ${e.status}, ${e.code}); pokušaće se ponovo`
+              );
+            }
+            throw e;
+          }
+          // Permanent (the parent says the request itself is wrong, or a constraint/data rule
+          // rejected it): retrying forever would block every later subscription, so count it
+          // and give up after a few tries.
           const outcome = await this.recordPermanentFailure(change, e);
           if (outcome.skipped) {
             skipped++;
@@ -308,15 +318,31 @@ export class ParentSyncService {
   }
 }
 
+/** Statuses where the parent says the request itself is wrong; retrying cannot change that. */
+const PERMANENT_PARENT_STATUSES = new Set([400, 404, 409, 422]);
+
+/** The Postgres SQLSTATE of a DB error (drizzle wraps the driver error in `cause`). */
+function sqlState(e: unknown): string | undefined {
+  const err = e as { code?: unknown; cause?: { code?: unknown } };
+  if (typeof err?.code === 'string') return err.code;
+  if (typeof err?.cause?.code === 'string') return err.cause.code;
+  return undefined;
+}
+
+/**
+ * Permanent means the same input will fail the same way: the parent refused it with 400/404/409/422,
+ * or Postgres rejected it with class 22 (data exception) or 23 (integrity constraint). Everything
+ * else -- 429, 401/403, 5xx, network errors, deadlocks (40P01), connection resets -- is transient.
+ */
+function isPermanentFailure(e: unknown): boolean {
+  if (e instanceof ParentRequestError) return PERMANENT_PARENT_STATUSES.has(e.status);
+  if (e instanceof ParentUnavailableError) return false;
+  const state = sqlState(e);
+  return state !== undefined && /^(22|23)[0-9A-Z]{3}$/.test(state);
+}
+
 /** ParentRequestError code, a Postgres SQLSTATE, or the error class as a last resort. */
 function errorCode(e: unknown): string {
   if (e instanceof ParentRequestError) return e.code;
-  const err = e as { code?: unknown; cause?: { code?: unknown }; name?: string };
-  const pg =
-    typeof err?.code === 'string'
-      ? err.code
-      : typeof err?.cause?.code === 'string'
-        ? err.cause.code
-        : undefined;
-  return pg ?? err?.name ?? 'unknown';
+  return sqlState(e) ?? (e as { name?: string })?.name ?? 'unknown';
 }
