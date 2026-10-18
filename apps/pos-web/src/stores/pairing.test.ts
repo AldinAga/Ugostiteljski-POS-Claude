@@ -195,3 +195,36 @@ describe('pairing keeps the device tenant', () => {
     expect(localStorage.getItem('gateway_device_tenant_id')).toBeNull();
   });
 });
+
+describe('a pairing stored without a tenant (older bundle)', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    vi.resetModules();
+  });
+
+  it('is treated as unpaired: credential dropped, Serbian re-pair message', async () => {
+    localStorage.setItem('gateway_device_id', 'old-dev');
+    localStorage.setItem('gateway_device_credential', 'a'.repeat(64));
+
+    const { usePairingStore: fresh } = await import('./pairing');
+
+    expect(fresh.getState().isPaired).toBe(false);
+    expect(fresh.getState().deviceId).toBeNull();
+    expect(fresh.getState().error).toBe(
+      'Terminal treba ponovo povezati — zatražite novi kod od menadžera.'
+    );
+    expect(localStorage.getItem('gateway_device_id')).toBeNull();
+    expect(localStorage.getItem('gateway_device_credential')).toBeNull();
+  });
+
+  it('a complete pairing stays paired with no message', async () => {
+    localStorage.setItem('gateway_device_id', 'dev');
+    localStorage.setItem('gateway_device_credential', 'a'.repeat(64));
+    localStorage.setItem('gateway_device_tenant_id', 'tenant-1');
+
+    const { usePairingStore: fresh } = await import('./pairing');
+
+    expect(fresh.getState().isPaired).toBe(true);
+    expect(fresh.getState().error).toBeNull();
+  });
+});

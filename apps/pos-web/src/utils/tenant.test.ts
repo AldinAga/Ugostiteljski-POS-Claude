@@ -28,8 +28,8 @@ describe('getActiveTenantId', () => {
     expect(getActiveTenantId()).toBe('build-tenant');
   });
 
-  it('a pairing saved by an older bundle (no tenant stored) still falls back to the build value', () => {
+  it('a pairing without a stored tenant gets NO tenant: never the build one', () => {
     saveDeviceCredential({ deviceId: 'd1', credential: 'c'.repeat(64) });
-    expect(getActiveTenantId()).toBe('build-tenant');
+    expect(getActiveTenantId()).toBe('');
   });
 });
