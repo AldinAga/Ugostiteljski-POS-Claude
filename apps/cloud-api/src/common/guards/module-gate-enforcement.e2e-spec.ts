@@ -43,6 +43,8 @@ import { MetricsService } from '../../modules/metrics/metrics.service';
 // auth migration; this module builds its provider list by hand.
 import { ConfigService } from '@nestjs/config';
 import { SessionCookieService } from '../auth/session-cookie.service';
+import { InventoryController } from '../../modules/inventory/inventory.controller';
+import { InventoryService } from '../../modules/inventory/inventory.service';
 
 /**
  * Stand-in for LicenceGuard: attaches a fixed
@@ -126,6 +128,8 @@ describe('Module-entitlement enforcement — ModuleGuard (e2e proof)', () => {
   const CATALOG_ONLY_TENANT = 'tenant-catalog-only';
   const ORDERS_OFF_TENANT = 'tenant-orders-off';
   const FULL_CHAIN_TENANT = 'tenant-full-chain';
+  const INVENTORY_OFF_TENANT = 'tenant-inventory-off';
+  const PROCUREMENT_OFF_TENANT = 'tenant-procurement-off';
   const EMPLOYEE = 'emp-1';
 
   beforeAll(async () => {
@@ -146,11 +150,37 @@ describe('Module-entitlement enforcement — ModuleGuard (e2e proof)', () => {
         modules: new Set(['orders', 'catalog', 'identity', 'tenancy']),
         limits: {},
       },
+      // Inventory switched off: the final review found InventoryController had no marker at
+      // all, so these routes kept answering after the switch was flipped.
+      [INVENTORY_OFF_TENANT]: {
+        state: 'VALID',
+        modules: new Set(['catalog', 'identity', 'tenancy', 'procurement']),
+        limits: {},
+      },
+      // Inventory on, procurement off: stock routes work, purchase orders do not.
+      [PROCUREMENT_OFF_TENANT]: {
+        state: 'VALID',
+        modules: new Set(['catalog', 'identity', 'tenancy', 'inventory']),
+        limits: {},
+      },
     };
 
     const moduleRef = await Test.createTestingModule({
-      controllers: [ModuleGateTestController],
+      controllers: [ModuleGateTestController, InventoryController],
       providers: [
+        // The real controller, a service that answers every call with an empty list: this spec
+        // proves the guard chain in front of the REAL route, not the inventory logic.
+        {
+          provide: InventoryService,
+          // 'then' must stay undefined or Nest awaits the provider as a thenable forever.
+          useValue: new Proxy(
+            {},
+            {
+              get: (_t, prop) =>
+                typeof prop === 'string' && prop !== 'then' ? async () => [] : undefined,
+            }
+          ),
+        },
         {
           provide: SessionCookieService,
           useValue: new SessionCookieService(new ConfigService()),
@@ -248,6 +278,28 @@ describe('Module-entitlement enforcement — ModuleGuard (e2e proof)', () => {
     // Switching a module off must never lock the rest of the restaurant out of its own data.
     const other = await httpCall(app, 'GET', '/module-gate-test/catalog-only', headers);
     expect(other.status).toBe(200);
+  });
+
+  it('refuses a REAL inventory route when the inventory module is switched off', async () => {
+    const { token } = authTokenService.issueAccessToken(EMPLOYEE, INVENTORY_OFF_TENANT);
+    const headers = { authorization: `Bearer ${token}`, 'x-tenant-id': INVENTORY_OFF_TENANT };
+    const stock = await httpCall(app, 'GET', '/inventory/warehouses', headers);
+    expect(stock.status).toBe(403);
+    expect(stock.body.message).toMatch(/'inventory'/);
+    // Procurement depends on inventory, so a purchase order is refused for the same reason.
+    const po = await httpCall(app, 'GET', '/inventory/purchase-orders', headers);
+    expect(po.status).toBe(403);
+    expect(po.body.message).toMatch(/inventory/);
+  });
+
+  it('lets stock routes through but refuses purchase orders when only procurement is off', async () => {
+    const { token } = authTokenService.issueAccessToken(EMPLOYEE, PROCUREMENT_OFF_TENANT);
+    const headers = { authorization: `Bearer ${token}`, 'x-tenant-id': PROCUREMENT_OFF_TENANT };
+    expect((await httpCall(app, 'GET', '/inventory/warehouses', headers)).status).toBe(200);
+    const po = await httpCall(app, 'GET', '/inventory/purchase-orders', headers);
+    expect(po.status).toBe(403);
+    expect(po.body.message).toMatch(/'procurement'/);
+    expect((await httpCall(app, 'GET', '/inventory/suppliers', headers)).status).toBe(403);
   });
 
   it('allows through when the module and its full dependency chain are entitled', async () => {

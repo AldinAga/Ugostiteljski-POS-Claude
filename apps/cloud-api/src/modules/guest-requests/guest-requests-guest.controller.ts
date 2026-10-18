@@ -8,6 +8,7 @@ import { GuestRequestThrottleGuard, GuestThrottle } from './guest-request-thrott
 import { AuthenticatedRequest, requireGuestTable } from './guest-principal';
 import { GuestRequestsService } from './guest-requests.service';
 import { GUEST_REQUEST_TYPES, GuestRequestType } from './guest-requests.types';
+import { RequireModule } from '../../common/guards/module.decorator';
 import { RequirePermission } from '../../common/guards/permissions.decorator';
 
 class CreateGuestRequestDto {
@@ -36,6 +37,7 @@ class CreateGuestRequestDto {
  *    IP backstop above.
  */
 @ApiTags('guest')
+@RequireModule('orders') // same module as the staff side that answers these requests
 @Controller('guest/requests')
 @Throttle({ default: { limit: 300, ttl: 60_000 } })
 @UseGuards(GuestRequestThrottleGuard)

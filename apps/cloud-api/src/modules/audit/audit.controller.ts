@@ -1,9 +1,11 @@
 import { BadRequestException, Controller, Get, Query, Param, Req } from '@nestjs/common';
 import { AuditService } from './audit.service';
 import { ApiTags, ApiOperation, ApiResponse, ApiQuery } from '@nestjs/swagger';
+import { RequireModule } from '../../common/guards/module.decorator';
 import { RequirePermission } from '../../common/guards/permissions.decorator';
 
 @ApiTags('audit')
+@RequireModule('audit')
 @Controller('audit')
 export class AuditController {
   constructor(private readonly auditService: AuditService) {}

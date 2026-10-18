@@ -16,11 +16,16 @@ import { Throttle } from '@nestjs/throttler';
 import { DeviceService } from './device.service';
 import { Ed25519Service } from '../../common/crypto/ed25519.service';
 import { GeneratePairingCodeDto, RedeemPairingCodeDto, DeviceHeartbeatDto } from './device.dto';
+import { RequireModule } from '../../common/guards/module.decorator';
 import { RequirePermission } from '../../common/guards/permissions.decorator';
 import { SkipAuth } from '../../common/guards/jwt-auth.decorator';
 import { SkipTenancy } from '../../common/guards/tenancy.decorator';
 
 @ApiTags('devices')
+// Pairing codes, the device list and revoking are the 'devices' module. The SkipAuth routes (public
+// key, redeem, heartbeat, update channel) carry no restaurant principal, so ModuleGuard cannot
+// and does not look at them: a box that is already paired keeps reporting in.
+@RequireModule('devices')
 @Controller('devices')
 export class DeviceController {
   constructor(

@@ -1,5 +1,6 @@
 import { Controller, Get, Post, Put, Patch, Delete, Param, Body, Query, Req } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse, ApiQuery } from '@nestjs/swagger';
+import { RequireModule } from '../../common/guards/module.decorator';
 import { RequirePermission } from '../../common/guards/permissions.decorator';
 import { InventoryService } from './inventory.service';
 
@@ -18,6 +19,10 @@ import { InventoryService } from './inventory.service';
  * kao u orders/payments/devices/catalog/employees modulima.
  */
 @ApiTags('inventory')
+// Stock, warehouses and counts are 'inventory'; suppliers, purchase orders and goods receipts
+// override it with 'procurement' per handler (procurement depends on inventory, so a
+// procurement route still needs both on the licence).
+@RequireModule('inventory')
 @Controller('inventory')
 export class InventoryController {
   constructor(private readonly inventoryService: InventoryService) {}
@@ -192,6 +197,7 @@ export class InventoryController {
   // Suppliers
   // ============================================
 
+  @RequireModule('procurement')
   @Post('suppliers')
   @RequirePermission('procurement.supplier.create')
   @ApiOperation({ summary: 'Create a supplier' })
@@ -210,6 +216,7 @@ export class InventoryController {
     return this.inventoryService.createSupplier({ ...data, tenantId: request.tenantId });
   }
 
+  @RequireModule('procurement')
   @Get('suppliers')
   @RequirePermission('inventory.stock.read')
   @ApiOperation({ summary: 'List suppliers' })
@@ -218,6 +225,7 @@ export class InventoryController {
     return this.inventoryService.listSuppliers(request.tenantId);
   }
 
+  @RequireModule('procurement')
   @Get('suppliers/:id')
   @RequirePermission('inventory.stock.read')
   @ApiOperation({ summary: 'Get a supplier by ID' })
@@ -230,6 +238,7 @@ export class InventoryController {
     return this.inventoryService.getSupplier(id, request.tenantId);
   }
 
+  @RequireModule('procurement')
   @Patch('suppliers/:id')
   @RequirePermission('procurement.supplier.update')
   @ApiOperation({ summary: 'Update a supplier' })
@@ -253,6 +262,7 @@ export class InventoryController {
     return this.inventoryService.updateSupplier(id, request.tenantId, data);
   }
 
+  @RequireModule('procurement')
   @Delete('suppliers/:id')
   @RequirePermission('procurement.supplier.update')
   @ApiOperation({ summary: 'Delete a supplier' })
@@ -502,6 +512,7 @@ export class InventoryController {
   // Purchase Orders
   // ============================================
 
+  @RequireModule('procurement')
   @Post('purchase-orders')
   @RequirePermission('procurement.po.create')
   @ApiOperation({ summary: 'Create a purchase order' })
@@ -524,6 +535,7 @@ export class InventoryController {
     return this.inventoryService.createPurchaseOrder({ ...data, tenantId: request.tenantId });
   }
 
+  @RequireModule('procurement')
   @Get('purchase-orders')
   @RequirePermission('inventory.stock.read')
   @ApiQuery({ name: 'status', required: false, type: String })
@@ -538,6 +550,7 @@ export class InventoryController {
     return this.inventoryService.listPurchaseOrders(request.tenantId, { status, supplierId });
   }
 
+  @RequireModule('procurement')
   @Get('purchase-orders/:id')
   @RequirePermission('inventory.stock.read')
   @ApiOperation({ summary: 'Get a purchase order by ID' })
@@ -550,6 +563,7 @@ export class InventoryController {
     return this.inventoryService.getPurchaseOrder(id, request.tenantId);
   }
 
+  @RequireModule('procurement')
   @Patch('purchase-orders/:id')
   @RequirePermission('procurement.po.update_draft')
   @ApiOperation({ summary: 'Update a purchase order' })
@@ -573,6 +587,7 @@ export class InventoryController {
     return this.inventoryService.updatePurchaseOrder(id, request.tenantId, data);
   }
 
+  @RequireModule('procurement')
   @Delete('purchase-orders/:id')
   @RequirePermission('procurement.po.cancel')
   @ApiOperation({ summary: 'Delete a purchase order' })
@@ -585,6 +600,7 @@ export class InventoryController {
     return this.inventoryService.deletePurchaseOrder(id, request.tenantId);
   }
 
+  @RequireModule('procurement')
   @Patch('purchase-orders/:id/submit')
   @RequirePermission('procurement.po.submit')
   @ApiOperation({ summary: 'Submit a purchase order' })
@@ -597,6 +613,7 @@ export class InventoryController {
     return this.inventoryService.submitPurchaseOrder(id, request.tenantId);
   }
 
+  @RequireModule('procurement')
   @Patch('purchase-orders/:id/receive')
   @RequirePermission('procurement.goods_receipt.post')
   @ApiOperation({ summary: 'Receive goods from a purchase order' })
@@ -617,6 +634,7 @@ export class InventoryController {
     return this.inventoryService.receivePurchaseOrder(id, request.tenantId, data);
   }
 
+  @RequireModule('procurement')
   @Patch('purchase-orders/:id/cancel')
   @RequirePermission('procurement.po.cancel')
   @ApiOperation({ summary: 'Cancel a purchase order' })
@@ -633,6 +651,7 @@ export class InventoryController {
   // Stock Receipts
   // ============================================
 
+  @RequireModule('procurement')
   @Post('stock-receipts')
   @RequirePermission('procurement.goods_receipt.create')
   @ApiOperation({ summary: 'Create a stock receipt' })
@@ -651,6 +670,7 @@ export class InventoryController {
     return this.inventoryService.createStockReceipt({ ...data, tenantId: request.tenantId });
   }
 
+  @RequireModule('procurement')
   @Patch('stock-receipts/:id/post')
   @RequirePermission('procurement.goods_receipt.post')
   @ApiOperation({ summary: 'Post a stock receipt' })
@@ -663,6 +683,7 @@ export class InventoryController {
     return this.inventoryService.postStockReceipt(id, request.tenantId);
   }
 
+  @RequireModule('procurement')
   @Get('stock-receipts')
   @RequirePermission('inventory.stock.read')
   @ApiQuery({ name: 'status', required: false, type: String })
