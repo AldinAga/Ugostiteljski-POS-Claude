@@ -19,6 +19,66 @@ import type { FastifyInstance } from 'fastify';
  * (`script-src 'self'`) blocks inline scripts — deliberately left strict.
  */
 
+/**
+ * Decides what the "Veza sa oblakom" card says, from GET /api/cloud-link. Kept as plain
+ * browser JavaScript text so the page runs exactly the function the tests run (no backticks,
+ * template placeholders or backslashes in here: it is embedded in a template literal).
+ *
+ * The rule it enforces is the repo's never-fake-success one: the badge may only say
+ * "Povezan" while the licence is actually usable. A hand-set or failed link shows
+ * "Nije povezan sa restoranom", a locked licence shows "Zaključan", and either way one plain
+ * sentence says what to do next. Raw ids go to `details` (collapsed in the page).
+ */
+export const CLOUD_STATUS_JS = `
+function describeCloudStatus(s) {
+  var NEXT = 'Otvorite Upravljanje lokalom \u2192 Povezivanje restorana i kliknite Otvori gateway.';
+  var byHand = !!(s.linked && s.source === 'env' && s.canLink);
+  var lic = s.licence || null;
+  var badge;
+  var message = null;
+  if (s.pendingRestart) {
+    badge = { text: 'Čeka restart', kind: 'warn' };
+    message = { text: 'Veza je sačuvana, ali gateway još radi sa starim podešavanjima. Pokrenite ga ponovo.', kind: 'err' };
+  } else if (lic && !lic.activated) {
+    badge = { text: byHand ? 'Nije povezan sa restoranom' : 'Licenca nije aktivirana', kind: 'err' };
+    message = {
+      text: (byHand ? 'Ovaj gateway još nije povezan sa restoranom i zaključan je. ' : 'Licenca nije aktivirana, gateway je zaključan. ') +
+        (lic.activationError ? lic.activationError + ' ' : '') + NEXT,
+      kind: 'err'
+    };
+  } else if (lic && lic.state === 'INVALID') {
+    badge = { text: 'Zaključan', kind: 'err' };
+    message = { text: 'Licenca nije važeća (' + (lic.reason || 'nepoznato') + '), gateway je zaključan. Proverite pretplatu u Upravljanju lokalom.', kind: 'err' };
+  } else if (lic && lic.state === 'EXPIRED') {
+    badge = { text: 'Zaključan', kind: 'err' };
+    message = { text: 'Licenca je istekla, gateway je zaključan. Proverite pretplatu u Upravljanju lokalom.', kind: 'err' };
+  } else if (lic && lic.state === 'GRACE') {
+    badge = { text: 'Licenca ističe', kind: 'warn' };
+    message = { text: 'Licenca je istekla, ali gateway još radi u prelaznom periodu. Proverite pretplatu u Upravljanju lokalom.', kind: 'err' };
+  } else if (!lic) {
+    badge = { text: 'Licenca nije proverena', kind: 'warn' };
+  } else if (!s.employeeAssertionKeyConfigured) {
+    badge = { text: byHand ? 'Povezan ručno' : 'Povezan', kind: 'warn' };
+    message = { text: 'Javni ključ za potvrde zaposlenih nije podešen \u2014 storniranje na kasi neće raditi.', kind: 'err' };
+  } else {
+    badge = byHand ? { text: 'Povezan ručno', kind: 'warn' } : { text: 'Povezan', kind: 'ok' };
+  }
+  var facts = [];
+  if (s.deviceName) facts.push(['Naziv', s.deviceName]);
+  facts.push(['Oblak', s.cloudApiUrl || '\u2013']);
+  if (s.locationName) facts.push(['Lokacija', s.locationName]);
+  else if (!s.locationId) facts.push(['Lokacija', 'sve lokacije']);
+  if (s.linkedAt) facts.push(['Povezan', new Date(s.linkedAt).toLocaleString('sr-Latn-RS')]);
+  var details = [];
+  details.push(['ID uređaja', s.deviceId || '\u2013']);
+  if (s.locationId) details.push(['ID lokacije', s.locationId]);
+  if (s.tenantId) details.push(['ID restorana', s.tenantId]);
+  details.push(['Način povezivanja', s.source === 'env' ? 'ručno (podešavanja servera)' : s.source === 'admin' ? 'čarobnjak' : '\u2013']);
+  if (lic) details.push(['Stanje licence', lic.state + (lic.reason ? ' (' + lic.reason + ')' : '')]);
+  return { badge: badge, message: message, facts: facts, details: details };
+}
+`;
+
 const PAGE_HTML = `<!doctype html>
 <html lang="sr">
 <head>
@@ -97,6 +157,9 @@ const PAGE_HTML = `<!doctype html>
   #failed-list li code, #stuck-list li code { font: .78rem ui-monospace, Consolas, monospace; color: var(--muted); overflow-wrap: anywhere; }
   .badge { font-size: .78rem; font-weight: 700; padding: .25rem .6rem; border-radius: 999px; background: rgba(127,127,127,.15); color: var(--muted); white-space: nowrap; }
   .badge.ok { background: color-mix(in srgb, var(--ok) 18%, transparent); color: var(--ok); }
+  .badge.err { background: color-mix(in srgb, var(--err) 16%, transparent); color: var(--err); }
+  .msg:empty { display: none; }
+  .msg.lead { font-size: 1rem; font-weight: 600; margin: 0 0 .9rem; }
   .badge.warn { background: color-mix(in srgb, #d97706 20%, transparent); color: #d97706; }
   .banner { display: grid; gap: .2rem; padding: .8rem .95rem; margin-bottom: 1rem; border-radius: 12px;
     background: color-mix(in srgb, var(--accent) 14%, transparent); border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
@@ -128,8 +191,13 @@ const PAGE_HTML = `<!doctype html>
       <h2 id="cloud-title" style="margin:0;font-size:1.05rem">Veza sa oblakom</h2>
       <span id="cloud-badge" class="badge">–</span>
     </div>
+    <p id="cloud-msg" class="msg lead" role="status"></p>
     <div id="cloud-linked" hidden>
       <ul id="cloud-facts"></ul>
+      <details id="cloud-details" style="margin-top:.75rem">
+        <summary class="hint" style="cursor:pointer">Tehnički detalji</summary>
+        <ul id="cloud-details-list" style="margin-top:.5rem"></ul>
+      </details>
       <div id="cloud-env" hidden>
         <p class="hint">Ova veza je upisana ručno u podešavanja servera. Ako ste u Upravljanju lokalom pokrenuli <b>Povezivanje restorana</b>, povežite gateway preko čarobnjaka — nova veza zamenjuje ručnu.</p>
         <button id="cloud-relink" class="btn btn-ghost" type="button" style="margin-top:.75rem">Poveži preko čarobnjaka</button>
@@ -157,7 +225,6 @@ const PAGE_HTML = `<!doctype html>
       </div>
       <button id="cloud-link" class="btn" type="submit">Poveži sa oblakom</button>
     </form>
-    <p id="cloud-msg" class="msg" role="status"></p>
     <a id="cloud-return" class="btn" hidden style="margin-top:.9rem;text-decoration:none">Nazad u Upravljanje lokalom</a>
   </section>
 
@@ -228,6 +295,7 @@ const PAGE_HTML = `<!doctype html>
 </html>`;
 
 const PAGE_JS = `(() => {
+${CLOUD_STATUS_JS}
   const $ = (id) => document.getElementById(id);
   const tokenInput = $('token');
   const nameInput = $('name');
@@ -483,7 +551,7 @@ const PAGE_JS = `(() => {
 
   function setCloudMsg(text, kind) {
     cloudMsg.textContent = text || '';
-    cloudMsg.className = 'msg' + (kind ? ' ' + kind : '');
+    cloudMsg.className = 'msg lead' + (kind ? ' ' + kind : '');
   }
 
   function setBadge(text, kind) {
@@ -520,23 +588,17 @@ const PAGE_JS = `(() => {
       const urlInput = $('cloud-url');
       if (!urlInput.value && s.cloudApiUrl) urlInput.value = s.cloudApiUrl;
       if (s.linked) {
-        setBadge(s.pendingRestart ? 'Čeka restart' : byHand ? 'Povezan ručno' : 'Povezan', s.pendingRestart || byHand ? 'warn' : 'ok');
+        const d = describeCloudStatus(s);
+        setBadge(d.badge.text, d.badge.kind);
         const facts = $('cloud-facts');
         facts.innerHTML = '';
-        if (s.deviceName) facts.append(fact('Naziv', s.deviceName));
-        facts.append(fact('Oblak', s.cloudApiUrl || '–'));
-        facts.append(fact('Lokacija', s.locationName || s.locationId || 'sve lokacije'));
-        facts.append(fact('ID uređaja', s.deviceId || '–'));
-        if (s.linkedAt) facts.append(fact('Povezan', new Date(s.linkedAt).toLocaleString('sr-Latn-RS')));
-        if (s.licence && !s.licence.activated && !s.pendingRestart) {
-          setCloudMsg('Licenca nije aktivirana — gateway je zaključan.' + (s.licence.activationError ? ' ' + s.licence.activationError : ''), 'err');
-        } else if (s.licence && s.licence.state === 'INVALID' && !s.pendingRestart) {
-          setCloudMsg('Licenca nije važeća (' + (s.licence.reason || 'nepoznato') + ') — gateway je zaključan.', 'err');
-        } else if (!s.employeeAssertionKeyConfigured && !s.pendingRestart) {
-          setCloudMsg('Javni ključ za potvrde zaposlenih nije podešen — storniranje na kasi neće raditi.', 'err');
-        } else if (s.pendingRestart) {
-          setCloudMsg('Veza je sačuvana, ali gateway još radi sa starim podešavanjima. Pokrenite ga ponovo.', 'err');
-        }
+        d.facts.forEach((f) => facts.append(fact(f[0], f[1])));
+        const details = $('cloud-details-list');
+        details.innerHTML = '';
+        d.details.forEach((f) => details.append(fact(f[0], f[1])));
+        // The next step comes first, in its own line above the facts.
+        if (d.message) setCloudMsg(d.message.text, d.message.kind);
+        else setCloudMsg('');
       } else {
         setBadge('Nije povezan', 'warn');
         const url = $('cloud-url');
