@@ -11,6 +11,8 @@ import {
   numeric,
   index,
   uniqueIndex,
+  primaryKey,
+  check,
   pgEnum,
 } from 'drizzle-orm/pg-core';
 import { relations, sql } from 'drizzle-orm';
@@ -3140,3 +3142,22 @@ export const tenantLicenceState = pgTable('tenant_licence_state', {
   graceUntil: timestamp('grace_until', { withTimezone: true }),
   checkedAt: timestamp('checked_at', { withTimezone: true }),
 });
+
+// First-run wizard progress (migration 0039). "Pending" is the absence of a row; the primary key
+// is the claim that makes every step idempotent. See the migration for the full rationale.
+export const onboardingSteps = pgTable(
+  'onboarding_steps',
+  {
+    tenantId: uuid('tenant_id')
+      .notNull()
+      .references(() => tenants.id, { onDelete: 'cascade' }),
+    stepKey: varchar('step_key', { length: 40 }).notNull(),
+    status: varchar('status', { length: 10 }).notNull(),
+    resultRef: varchar('result_ref', { length: 100 }),
+    completedAt: timestamp('completed_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    primaryKey({ name: 'onboarding_steps_pk', columns: [table.tenantId, table.stepKey] }),
+    check('onboarding_steps_status_check', sql`${table.status} IN ('done', 'skipped')`),
+  ]
+);

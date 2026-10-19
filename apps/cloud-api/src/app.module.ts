@@ -21,6 +21,7 @@ import { InventoryModule } from './modules/inventory/inventory.module';
 import { AnalyticsModule } from './modules/analytics/analytics.module';
 import { NotificationsModule } from './modules/notifications/notifications.module';
 import { OwnerModule } from './modules/owner/owner.module';
+import { OnboardingModule } from './modules/onboarding/onboarding.module';
 import { ParentLinkModule } from './modules/parent-link/parent-link.module';
 import { DevicesModule } from './modules/devices/devices.module';
 import { SyncModule } from './modules/sync/sync.module';
@@ -91,6 +92,7 @@ import { CsrfInterceptor, ProxyIdentityGuard, SessionAuthModule } from './common
     AnalyticsModule,
     NotificationsModule,
     OwnerModule,
+    OnboardingModule,
     ParentLinkModule,
     DevicesModule,
     SyncModule,
