@@ -67,13 +67,14 @@ export class OnboardingService {
     }
   }
 
-  async getProgress(tenantId: string): Promise<OnboardingProgress> {
+  /** `exec` lets a step read its own progress through the transaction that holds the claim. */
+  async getProgress(tenantId: string, exec: any = this.db): Promise<OnboardingProgress> {
     const rows: Array<{
       stepKey: string;
       status: string;
       resultRef: string | null;
       completedAt: Date;
-    }> = await this.db.select().from(onboardingSteps).where(eq(onboardingSteps.tenantId, tenantId));
+    }> = await exec.select().from(onboardingSteps).where(eq(onboardingSteps.tenantId, tenantId));
     const byKey = new Map(rows.map((r) => [r.stepKey, r]));
 
     const steps = ONBOARDING_STEP_KEYS.map((key) => {

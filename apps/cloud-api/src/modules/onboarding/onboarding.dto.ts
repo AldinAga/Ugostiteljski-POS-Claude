@@ -1,3 +1,26 @@
+import { IsOptional, IsString, IsUUID, MaxLength } from 'class-validator';
+
+/**
+ * Either a name (create) or an existing location id (adopt). Every field is optional here because
+ * the either/or rule lives in FirstRunStepsService, which is also the only place that can check
+ * an adopted id against the authenticated tenant.
+ */
+export class CreateLocationDto {
+  @IsOptional()
+  @IsString()
+  @MaxLength(255)
+  name?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(255)
+  address?: string;
+
+  @IsOptional()
+  @IsUUID()
+  useExistingLocationId?: string;
+}
+
 export const ONBOARDING_STEP_KEYS = [
   'location',
   'stations',

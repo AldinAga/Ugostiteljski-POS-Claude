@@ -1,6 +1,8 @@
-import { Controller, Get, HttpCode, HttpStatus, Param, Post, Req } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, HttpStatus, Param, Post, Req } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { RequirePermission } from '../../common/guards/permissions.decorator';
+import { CreateLocationDto } from './onboarding.dto';
+import { FirstRunStepsService } from './first-run-steps.service';
 import { OnboardingService } from './onboarding.service';
 
 /**
@@ -10,13 +12,31 @@ import { OnboardingService } from './onboarding.service';
 @ApiTags('onboarding')
 @Controller('onboarding')
 export class OnboardingController {
-  constructor(private readonly onboarding: OnboardingService) {}
+  constructor(
+    private readonly onboarding: OnboardingService,
+    private readonly steps: FirstRunStepsService
+  ) {}
 
   @Get('progress')
   @RequirePermission('settings.manage')
   @ApiOperation({ summary: 'Napredak prvog pokretanja' })
   getProgress(@Req() request: any) {
     return this.onboarding.getProgress(request.tenantId);
+  }
+
+  @Get('prefill')
+  @RequirePermission('settings.manage')
+  @ApiOperation({ summary: 'Podaci pravnog lica za popunjavanje koraka Lokal' })
+  prefill(@Req() request: any) {
+    return this.steps.prefill(request.tenantId);
+  }
+
+  @Post('steps/location')
+  @RequirePermission('settings.manage')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Korak Lokal: napravi lokal ili preuzmi postojeći' })
+  createLocation(@Body() body: CreateLocationDto, @Req() request: any) {
+    return this.steps.createLocation(request.tenantId, body as any);
   }
 
   @Post('steps/:key/skip')
