@@ -1,4 +1,16 @@
-import { IsOptional, IsString, IsUUID, MaxLength } from 'class-validator';
+import { Type } from 'class-transformer';
+import {
+  ArrayMaxSize,
+  ArrayMinSize,
+  IsArray,
+  IsIn,
+  IsOptional,
+  IsString,
+  IsUUID,
+  MaxLength,
+  MinLength,
+  ValidateNested,
+} from 'class-validator';
 
 /**
  * Either a name (create) or an existing location id (adopt). Every field is optional here because
@@ -19,6 +31,25 @@ export class CreateLocationDto {
   @IsOptional()
   @IsUUID()
   useExistingLocationId?: string;
+}
+
+export class StationInputDto {
+  @IsIn(['Kitchen', 'Beverages', 'Pastry'])
+  code!: 'Kitchen' | 'Beverages' | 'Pastry';
+
+  @IsString()
+  @MinLength(1)
+  @MaxLength(50)
+  name!: string;
+}
+
+export class CreateStationsDto {
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(3)
+  @ValidateNested({ each: true })
+  @Type(() => StationInputDto)
+  stations!: StationInputDto[];
 }
 
 export const ONBOARDING_STEP_KEYS = [

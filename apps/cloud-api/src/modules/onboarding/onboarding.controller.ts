@@ -1,7 +1,7 @@
 import { Body, Controller, Get, HttpCode, HttpStatus, Param, Post, Req } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { RequirePermission } from '../../common/guards/permissions.decorator';
-import { CreateLocationDto } from './onboarding.dto';
+import { CreateLocationDto, CreateStationsDto } from './onboarding.dto';
 import { FirstRunStepsService } from './first-run-steps.service';
 import { OnboardingService } from './onboarding.service';
 
@@ -37,6 +37,14 @@ export class OnboardingController {
   @ApiOperation({ summary: 'Korak Lokal: napravi lokal ili preuzmi postojeći' })
   createLocation(@Body() body: CreateLocationDto, @Req() request: any) {
     return this.steps.createLocation(request.tenantId, body as any);
+  }
+
+  @Post('steps/stations')
+  @RequirePermission('settings.manage')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Korak Stanice: napravi podrazumevane stanice' })
+  createStations(@Body() body: CreateStationsDto, @Req() request: any) {
+    return this.steps.createStations(request.tenantId, body as any);
   }
 
   @Post('steps/:key/skip')

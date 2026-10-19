@@ -6,8 +6,25 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { and, asc, eq } from 'drizzle-orm';
-import { legalEntities, locations } from '../../database/schema';
+import { kitchenStations, legalEntities, locations } from '../../database/schema';
 import { OnboardingService } from './onboarding.service';
+
+export type StationCode = 'Kitchen' | 'Beverages' | 'Pastry';
+
+export interface CreateStationsInput {
+  stations: { code: StationCode; name: string }[];
+}
+
+export interface CreateStationsResult {
+  stationIdsByCode: Record<string, string>;
+}
+
+/** The fixed station codes and their display order; the client may only rename, never add codes. */
+const STATION_CATALOG: ReadonlyArray<{ code: StationCode; displayOrder: number }> = [
+  { code: 'Kitchen', displayOrder: 1 },
+  { code: 'Beverages', displayOrder: 2 },
+  { code: 'Pastry', displayOrder: 3 },
+];
 
 export type CreateLocationInput =
   { name: string; address?: string } | { useExistingLocationId: string };
@@ -135,6 +152,69 @@ export class FirstRunStepsService {
         address: street ? { street } : {},
       });
       return { locationId, created: true };
+    });
+  }
+
+  async createStations(
+    tenantId: string,
+    input: CreateStationsInput
+  ): Promise<CreateStationsResult> {
+    // Shape is validated before a transaction opens: a refused input must cost nothing.
+    const wanted = new Map<StationCode, string>();
+    const list: unknown = (input as any)?.stations;
+    if (!Array.isArray(list) || list.length === 0 || list.length > STATION_CATALOG.length) {
+      throw new BadRequestException('Navedite od jedne do tri stanice.');
+    }
+    for (const item of list) {
+      const code = item?.code as StationCode;
+      const name = typeof item?.name === 'string' ? item.name.trim() : '';
+      if (!STATION_CATALOG.some((s) => s.code === code)) {
+        throw new BadRequestException('Nepoznata stanica.');
+      }
+      if (!name || name.length > 50) {
+        throw new BadRequestException('Naziv stanice mora imati od 1 do 50 znakova.');
+      }
+      // First occurrence of a code wins, so a duplicate cannot make two writers disagree.
+      if (!wanted.has(code)) wanted.set(code, name);
+    }
+
+    return this.db.transaction(async (tx: any): Promise<CreateStationsResult> => {
+      // Stations hang off the location the location step produced; without it there is nothing
+      // to attach them to. This reads a claimed, tenant-scoped result_ref, never a client id.
+      const locationId = await this.storedLocationId(tx, tenantId);
+      if (!locationId) throw new ConflictException('Prvo napravite lokal.');
+
+      const won = await this.onboarding.claimStep(tx, tenantId, 'stations', 'done', null);
+      if (won) {
+        // DO NOTHING, not DO UPDATE: a station that already exists (made by hand before the
+        // wizard) keeps its name. Only the first create sets names.
+        await tx
+          .insert(kitchenStations)
+          .values(
+            STATION_CATALOG.filter((s) => wanted.has(s.code)).map((s) => ({
+              tenantId,
+              locationId,
+              code: s.code,
+              name: wanted.get(s.code) as string,
+              displayOrder: s.displayOrder,
+            }))
+          )
+          .onConflictDoNothing({ target: [kitchenStations.locationId, kitchenStations.code] });
+      }
+
+      // Lost claim: an earlier or concurrent call already did the work, so only report it.
+      const rows: Array<{ id: string; code: string }> = await tx
+        .select({ id: kitchenStations.id, code: kitchenStations.code })
+        .from(kitchenStations)
+        .where(
+          and(eq(kitchenStations.tenantId, tenantId), eq(kitchenStations.locationId, locationId))
+        );
+      const stationIdsByCode: Record<string, string> = {};
+      for (const r of rows) stationIdsByCode[r.code] = r.id;
+      if (!won && rows.length === 0) {
+        throw new ConflictException('Korak "Stanice" je već obrađen, ali stanice nisu pronađene.');
+      }
+      return { stationIdsByCode };
     });
   }
 
