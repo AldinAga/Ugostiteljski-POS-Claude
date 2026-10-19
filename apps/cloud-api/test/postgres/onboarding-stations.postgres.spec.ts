@@ -165,7 +165,7 @@ describe('first-run step "Stanice"', () => {
     );
     await db.execute(
       sql`insert into kitchen_stations (tenant_id, location_id, code, name)
-          values (${a.tenantId}, ${otherLoc}, 'Kitchen', 'Tudja kuhinja'),
+          values (${a.tenantId}, ${otherLoc}, 'Pastry', 'Tudja kuhinja'),
                  (${b.tenantId}, ${a.locationId}, 'Extra', 'Tudja stanica')`
     );
 
