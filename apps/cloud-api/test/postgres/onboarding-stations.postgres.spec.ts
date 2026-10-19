@@ -76,7 +76,11 @@ describe('first-run step "Stanice"', () => {
 
     const second = await service.createStations(tenantId, { stations: DEFAULTS });
 
-    expect(second).toEqual(first);
+    expect(second.stationIdsByCode).toEqual(first.stationIdsByCode);
+    expect(first.created).toEqual(['Kitchen', 'Beverages', 'Pastry']);
+    expect(first.kept).toEqual([]);
+    expect(second.created).toEqual([]);
+    expect(second.kept).toEqual(['Kitchen', 'Beverages', 'Pastry']);
     expect(await stationRows(tenantId)).toHaveLength(3);
   });
 
@@ -93,6 +97,61 @@ describe('first-run step "Stanice"', () => {
     const rows = await stationRows(tenantId);
     expect(rows.find((r) => r.code === 'Beverages')?.name).toBe('Bar');
     expect(rows.map((r) => r.code)).toEqual(['Kitchen', 'Beverages']);
+  });
+
+  it('keeps a station that already exists at the location and reports it as kept', async () => {
+    const { tenantId, locationId } = await seedTenantWithLocation();
+    await db.execute(
+      sql`insert into kitchen_stations (tenant_id, location_id, code, name, display_order)
+          values (${tenantId}, ${locationId}, 'Beverages', 'Moj šank', 7)`
+    );
+
+    // Resolves (the controller answers 200 for it) instead of failing on the unique index.
+    const result = await service.createStations(tenantId, { stations: DEFAULTS });
+
+    const rows = await stationRows(tenantId);
+    expect(rows).toHaveLength(3);
+    expect(rows.find((r) => r.code === 'Beverages')?.name).toBe('Moj šank');
+    expect(result.kept).toEqual(['Beverages']);
+    expect(result.created).toEqual(['Kitchen', 'Pastry']);
+    expect(result.stationIdsByCode.Beverages).toBe(rows.find((r) => r.code === 'Beverages')?.id);
+    const progress = await onboarding.getProgress(tenantId);
+    expect(progress.steps.find((s) => s.key === 'stations')?.status).toBe('done');
+  });
+
+  it('counts an inactive station as existing: kept, not reactivated or renamed', async () => {
+    const { tenantId, locationId } = await seedTenantWithLocation();
+    await db.execute(
+      sql`insert into kitchen_stations (tenant_id, location_id, code, name, is_active)
+          values (${tenantId}, ${locationId}, 'Kitchen', 'Stara kuhinja', false)`
+    );
+
+    const result = await service.createStations(tenantId, { stations: DEFAULTS });
+
+    expect(result.kept).toEqual(['Kitchen']);
+    const row: any = await db.execute(
+      sql`select name, is_active from kitchen_stations where location_id = ${locationId} and code = 'Kitchen'`
+    );
+    expect(row.rows).toEqual([{ name: 'Stara kuhinja', is_active: false }]);
+  });
+
+  it('a requested code the tenant cannot see rolls the claim back', async () => {
+    const a = await seedTenantWithLocation();
+    const b = await seedTenantWithLocation();
+    // A row on A's location that carries tenant B: the insert is skipped by the unique index,
+    // and A's tenant-filtered read cannot see it.
+    await db.execute(
+      sql`insert into kitchen_stations (tenant_id, location_id, code, name)
+          values (${b.tenantId}, ${a.locationId}, 'Kitchen', 'Tudja')`
+    );
+
+    await expect(service.createStations(a.tenantId, { stations: DEFAULTS })).rejects.toBeInstanceOf(
+      ConflictException
+    );
+
+    expect(await stationRows(a.tenantId)).toHaveLength(0);
+    const progress = await onboarding.getProgress(a.tenantId);
+    expect(progress.steps.find((s) => s.key === 'stations')?.status).toBe('pending');
   });
 
   it('a repeat call never renames: only the first create sets the names', async () => {

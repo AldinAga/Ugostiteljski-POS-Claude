@@ -5,7 +5,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { and, asc, eq } from 'drizzle-orm';
+import { and, asc, eq, inArray } from 'drizzle-orm';
 import { kitchenStations, legalEntities, locations } from '../../database/schema';
 import { OnboardingService } from './onboarding.service';
 
@@ -16,7 +16,12 @@ export interface CreateStationsInput {
 }
 
 export interface CreateStationsResult {
+  /** Requested codes only. */
   stationIdsByCode: Record<string, string>;
+  /** Codes this call inserted. */
+  created: string[];
+  /** Requested codes that already existed (incl. inactive) and were left untouched. */
+  kept: string[];
 }
 
 /** The fixed station codes and their display order; the client may only rename, never add codes. */
@@ -185,13 +190,16 @@ export class FirstRunStepsService {
       if (!locationId) throw new ConflictException('Prvo napravite lokal.');
 
       const won = await this.onboarding.claimStep(tx, tenantId, 'stations', 'done', null);
+      const requested = STATION_CATALOG.filter((s) => wanted.has(s.code));
+      let created: string[] = [];
       if (won) {
         // DO NOTHING, not DO UPDATE: a station that already exists (made by hand before the
-        // wizard) keeps its name. Only the first create sets names.
-        await tx
+        // wizard) keeps its name. Only the first create sets names. RETURNING lists exactly the
+        // rows this call inserted, so "created" never claims a pre-existing row.
+        const inserted: Array<{ code: string }> = await tx
           .insert(kitchenStations)
           .values(
-            STATION_CATALOG.filter((s) => wanted.has(s.code)).map((s) => ({
+            requested.map((s) => ({
               tenantId,
               locationId,
               code: s.code,
@@ -199,22 +207,45 @@ export class FirstRunStepsService {
               displayOrder: s.displayOrder,
             }))
           )
-          .onConflictDoNothing({ target: [kitchenStations.locationId, kitchenStations.code] });
+          .onConflictDoNothing({ target: [kitchenStations.locationId, kitchenStations.code] })
+          .returning({ code: kitchenStations.code });
+        created = inserted.map((r) => r.code);
       }
 
-      // Lost claim: an earlier or concurrent call already did the work, so only report it.
+      // Inactive rows count as existing on purpose: the unique index spans (location_id, code)
+      // regardless of is_active, so a deactivated station cannot be re-created, and silently
+      // reactivating or renaming it is not this step's call. They are reported as kept.
       const rows: Array<{ id: string; code: string }> = await tx
         .select({ id: kitchenStations.id, code: kitchenStations.code })
         .from(kitchenStations)
         .where(
-          and(eq(kitchenStations.tenantId, tenantId), eq(kitchenStations.locationId, locationId))
+          and(
+            eq(kitchenStations.tenantId, tenantId),
+            eq(kitchenStations.locationId, locationId),
+            inArray(
+              kitchenStations.code,
+              requested.map((s) => s.code)
+            )
+          )
         );
       const stationIdsByCode: Record<string, string> = {};
       for (const r of rows) stationIdsByCode[r.code] = r.id;
-      if (!won && rows.length === 0) {
+      if (won) {
+        // A requested code with no tenant-visible row means the insert hit a row that is not
+        // ours (or vanished). Throwing rolls the claim back instead of marking the step done.
+        const missing = requested.filter((s) => !(s.code in stationIdsByCode));
+        if (missing.length > 0) {
+          throw new ConflictException(
+            'Stanice nisu napravljene: ' + missing.map((s) => s.code).join(', ') + '.'
+          );
+        }
+      } else if (rows.length === 0) {
         throw new ConflictException('Korak "Stanice" je već obrađen, ali stanice nisu pronađene.');
       }
-      return { stationIdsByCode };
+      const kept = requested
+        .map((s) => s.code)
+        .filter((c) => c in stationIdsByCode && !created.includes(c));
+      return { stationIdsByCode, created, kept };
     });
   }
 
