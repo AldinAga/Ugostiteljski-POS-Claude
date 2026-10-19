@@ -137,6 +137,37 @@ describe('first-run step "Lokal"', () => {
     expect(progress.steps.find((s) => s.key === 'location')?.status).toBe('pending');
   });
 
+  it('useExistingLocationId after the step is settled returns the stored location, not the id passed', async () => {
+    const t = randomUUID();
+    await seedTenant(t, { name: 'Vec gotov' });
+    const first = await service.createLocation(t, { name: 'Prvi' });
+    const le: any = await db.execute(sql`select id from legal_entities where tenant_id = ${t}`);
+    const other = randomUUID();
+    await db.execute(
+      sql`insert into locations (id, tenant_id, legal_entity_id, name, code) values (${other}, ${t}, ${le.rows[0].id}, 'Drugi', 'L9')`
+    );
+
+    const result = await service.createLocation(t, { useExistingLocationId: other });
+
+    expect(result).toEqual({ locationId: first.locationId, created: false });
+    expect((await onboarding.getProgress(t)).locationId).toBe(first.locationId);
+  });
+
+  it('refuses the tenant own location when it is inactive', async () => {
+    const t = randomUUID();
+    await seedTenant(t, { name: 'Neaktivan' });
+    const le: any = await db.execute(sql`select id from legal_entities where tenant_id = ${t}`);
+    const locId = randomUUID();
+    await db.execute(
+      sql`insert into locations (id, tenant_id, legal_entity_id, name, code, is_active) values (${locId}, ${t}, ${le.rows[0].id}, 'Ugasen', 'L1', false)`
+    );
+
+    await expect(
+      service.createLocation(t, { useExistingLocationId: locId })
+    ).rejects.toBeInstanceOf(NotFoundException);
+    expect((await onboarding.getProgress(t)).locationId).toBeNull();
+  });
+
   it('prefill returns the legal entity name and street', async () => {
     expect(await service.prefill(tenantA)).toEqual({
       name: 'Gostionica A d.o.o.',

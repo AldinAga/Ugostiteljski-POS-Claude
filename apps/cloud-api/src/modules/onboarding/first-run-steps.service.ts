@@ -65,6 +65,25 @@ export class FirstRunStepsService {
     }
     const street = typeof (input as any)?.address === 'string' ? (input as any).address.trim() : '';
 
+    try {
+      return await this.runCreateLocation(tenantId, existingId as string | null, name, street);
+    } catch (err) {
+      // Outside the transaction on purpose: a unique violation aborts it, so only after the
+      // rollback is it safe to answer. drizzle may wrap the driver error in `cause`.
+      const code = (err as any)?.code ?? (err as any)?.cause?.code;
+      if (code === '23505') {
+        throw new ConflictException('Lokal je upravo napravljen drugim putem. Pokušajte ponovo.');
+      }
+      throw err;
+    }
+  }
+
+  private runCreateLocation(
+    tenantId: string,
+    existingId: string | null,
+    name: string,
+    street: string
+  ): Promise<CreateLocationResult> {
     return this.db.transaction(async (tx: any): Promise<CreateLocationResult> => {
       // Adoption is checked against the AUTHENTICATED tenant. The id comes from the client and is
       // not authorisation; another tenant's id looks exactly like a missing one.
