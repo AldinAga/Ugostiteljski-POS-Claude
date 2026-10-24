@@ -295,7 +295,7 @@ describe('Devices — e2e (real app + in-memory store)', () => {
     const genRes = await httpCall(app, 'POST', `${BASE}/pairing-codes`, {
       tenantId: TENANT,
       locationId: LOCATION,
-      deviceType: 'pos',
+      deviceType: 'backoffice_terminal',
     });
     expect(genRes.status).toBe(201);
     expect(typeof genRes.body.code).toBe('string');
@@ -345,7 +345,7 @@ describe('Devices — e2e (real app + in-memory store)', () => {
   it('POST /pairing-codes/redeem — reusing an already-redeemed code fails', async () => {
     const genRes = await httpCall(app, 'POST', `${BASE}/pairing-codes`, {
       tenantId: TENANT,
-      deviceType: 'kds',
+      deviceType: 'backoffice_terminal',
     });
     const code = genRes.body.code;
 
@@ -388,7 +388,7 @@ describe('Devices — e2e (real app + in-memory store)', () => {
   it('POST /pairing-codes/redeem — concurrent double-redemption of the same code creates exactly ONE device', async () => {
     const genRes = await httpCall(app, 'POST', `${BASE}/pairing-codes`, {
       tenantId: TENANT,
-      deviceType: 'pos',
+      deviceType: 'backoffice_terminal',
     });
     const code = genRes.body.code;
 
@@ -412,6 +412,15 @@ describe('Devices — e2e (real app + in-memory store)', () => {
       name: 'Ghost device',
     });
     expect(res.status).toBe(400);
+  });
+
+  it('POST /pairing-codes — a till code without a gateway is a 400 with a Serbian message', async () => {
+    const res = await httpCall(app, 'POST', `${BASE}/pairing-codes`, {
+      locationId: LOCATION,
+      deviceType: 'pos',
+    });
+    expect(res.status).toBe(400);
+    expect(res.body.message).toBe('Gateway nije pronađen za ovaj lokal.');
   });
 
   it('POST /pairing-codes — rejects a locationId from another tenant', async () => {

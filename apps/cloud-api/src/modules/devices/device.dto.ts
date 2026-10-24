@@ -1,4 +1,4 @@
-import { IsIn, IsNotEmpty, IsOptional, IsString, IsUUID } from 'class-validator';
+import { IsIn, IsNotEmpty, IsOptional, IsString, IsUUID, MaxLength } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 export const DEVICE_TYPES = [
@@ -12,9 +12,12 @@ export const DEVICE_TYPES = [
 export type DeviceType = (typeof DEVICE_TYPES)[number];
 
 export class GeneratePairingCodeDto {
-  @ApiProperty()
+  // Never the scope: the controller overwrites it with the authenticated tenant. Still accepted
+  // (and optional) so callers that already send it keep working.
+  @ApiPropertyOptional()
+  @IsOptional()
   @IsUUID()
-  tenantId!: string;
+  tenantId?: string;
 
   @ApiPropertyOptional()
   @IsOptional()
@@ -24,6 +27,27 @@ export class GeneratePairingCodeDto {
   @ApiProperty({ enum: DEVICE_TYPES })
   @IsIn(DEVICE_TYPES)
   deviceType!: DeviceType;
+
+  @ApiPropertyOptional({
+    description:
+      'Required for pos and kds: the site_gateway of this location that will vouch for the terminal',
+  })
+  @IsOptional()
+  @IsUUID()
+  gatewayDeviceId?: string;
+
+  @ApiPropertyOptional({ description: 'kds only: the kitchen station the screen will show' })
+  @IsOptional()
+  @IsUUID()
+  kitchenStationId?: string;
+
+  @ApiPropertyOptional({
+    description: 'Operator-facing name given to the device that redeems the code',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(150)
+  displayName?: string;
 }
 
 export class DeviceHeartbeatDto {

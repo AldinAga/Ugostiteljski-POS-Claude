@@ -53,26 +53,50 @@ describe('DeviceService', () => {
         id: 'pc-1',
         tenantId: 't1',
         locationId: null,
-        deviceType: 'pos',
+        deviceType: 'backoffice_terminal',
         codeHash: 'irrelevant',
         expiresAt: new Date(Date.now() + 10 * 60 * 1000),
       };
       db.insert.mockReturnValueOnce(makeInsertReturning([insertedRow]));
 
-      const result = await service.generatePairingCode({ tenantId: 't1', deviceType: 'pos' });
+      const result = await service.generatePairingCode({
+        tenantId: 't1',
+        deviceType: 'backoffice_terminal',
+      });
 
       expect(result.pairingCodeId).toBe('pc-1');
       expect(typeof result.code).toBe('string');
       expect(result.code).toMatch(/^[A-HJ-NP-Z2-9]{8}$/);
-      expect(result.deviceType).toBe('pos');
+      expect(result.displayCode).toBe(`${result.code.slice(0, 4)} ${result.code.slice(4)}`);
+      expect(result.deviceType).toBe('backoffice_terminal');
       expect(result.expiresAt).toBeInstanceOf(Date);
+    });
+
+    // The tenant/location predicates of the gateway and station lookups are proven against real
+    // SQL in test/postgres/terminal-grants.postgres.spec.ts; these only pin the flow.
+    it('refuses a pos code without a gateway before touching the database', async () => {
+      await expect(
+        service.generatePairingCode({ tenantId: 't1', locationId: undefined, deviceType: 'pos' })
+      ).rejects.toThrow('Gateway nije pronađen za ovaj lokal.');
+      expect(db.insert).not.toHaveBeenCalled();
+    });
+
+    it('refuses a gateway id on a type that has no gateway', async () => {
+      await expect(
+        service.generatePairingCode({
+          tenantId: 't1',
+          deviceType: 'owner_mobile',
+          gatewayDeviceId: 'gw-1',
+        })
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(db.insert).not.toHaveBeenCalled();
     });
 
     it('does not query locations when locationId is omitted', async () => {
       db.insert.mockReturnValueOnce(
         makeInsertReturning([{ id: 'pc-1', deviceType: 'kds', expiresAt: new Date() }])
       );
-      await service.generatePairingCode({ tenantId: 't1', deviceType: 'kds' });
+      await service.generatePairingCode({ tenantId: 't1', deviceType: 'print_agent' });
       expect(db.select).not.toHaveBeenCalled();
     });
   });

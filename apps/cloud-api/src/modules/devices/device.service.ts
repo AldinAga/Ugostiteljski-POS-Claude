@@ -8,7 +8,12 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import * as crypto from 'node:crypto';
-import { PAIRING_CODE_TTL_MS, generatePairingCode, normalizeCode } from '@pos/contracts';
+import {
+  PAIRING_CODE_TTL_MS,
+  formatCode,
+  generatePairingCode,
+  normalizeCode,
+} from '@pos/contracts';
 import * as schema from '../../database/schema';
 import { and, eq, isNull } from 'drizzle-orm';
 import { GeneratePairingCodeDto, RedeemPairingCodeDto, DeviceHeartbeatDto } from './device.dto';
@@ -16,6 +21,15 @@ import { ParentLinkClient } from '../parent-link/parent-link.client';
 import { ParentRequestError } from '../parent-link/parent-link.errors';
 
 const CREDENTIAL_BYTES = 32;
+
+/** Terminals that run behind a site gateway; the gateway vouches for them. */
+const GATEWAY_BOUND_TYPES: ReadonlyArray<string> = ['pos', 'kds'];
+
+const GATEWAY_NOT_FOUND = 'Gateway nije pronađen za ovaj lokal.';
+const STATION_NOT_FOUND = 'Stanica ne pripada ovom lokalu.';
+
+/** The tenant always comes from the authenticated request, never from the body. */
+export type GeneratePairingCodeInput = GeneratePairingCodeDto & { tenantId: string };
 
 /** SHA-256 hex digest — deterministic lookup hash for high-entropy random secrets
  * (pairing codes, device credentials). NOT for human-chosen passwords/PINs, which
@@ -57,7 +71,7 @@ export class DeviceService {
     private readonly parentLink: ParentLinkClient | null = null
   ) {}
 
-  async generatePairingCode(data: GeneratePairingCodeDto, createdByEmployeeId?: string) {
+  async generatePairingCode(data: GeneratePairingCodeInput, createdByEmployeeId?: string) {
     if (data.locationId) {
       const [location] = await this.db
         .select()
@@ -70,8 +84,66 @@ export class DeviceService {
         )
         .limit(1);
       if (!location) {
-        throw new BadRequestException('locationId does not belong to tenantId');
+        throw new BadRequestException('Lokal ne pripada ovom restoranu.');
       }
+    }
+
+    const gatewayBound = GATEWAY_BOUND_TYPES.includes(data.deviceType);
+    if (!gatewayBound && data.gatewayDeviceId) {
+      throw new BadRequestException(GATEWAY_NOT_FOUND);
+    }
+    if (data.kitchenStationId && data.deviceType !== 'kds') {
+      throw new BadRequestException(STATION_NOT_FOUND);
+    }
+
+    // The foreign keys on device_pairing_codes (authority, station) do not look at tenants, and
+    // both ids come from the client, so they are only lookup keys here: each is resolved with the
+    // authenticated tenant (and location) in the predicate, or the request is refused. This is
+    // read-only validation; the redeem claim is the write guard.
+    let authorityDeviceId: string | null = null;
+    if (gatewayBound) {
+      if (!data.gatewayDeviceId || !data.locationId) {
+        throw new BadRequestException(GATEWAY_NOT_FOUND);
+      }
+      const [gateway] = await this.db
+        .select({ id: schema.devices.id })
+        .from(schema.devices)
+        .where(
+          and(
+            eq(schema.devices.id, data.gatewayDeviceId),
+            eq(schema.devices.tenantId, data.tenantId),
+            eq(schema.devices.locationId, data.locationId),
+            eq(schema.devices.deviceType, 'site_gateway'),
+            eq(schema.devices.status, 'active')
+          )
+        )
+        .limit(1);
+      if (!gateway) {
+        throw new BadRequestException(GATEWAY_NOT_FOUND);
+      }
+      authorityDeviceId = gateway.id;
+    }
+
+    let kitchenStationId: string | null = null;
+    if (data.kitchenStationId) {
+      if (!data.locationId) {
+        throw new BadRequestException(STATION_NOT_FOUND);
+      }
+      const [station] = await this.db
+        .select({ id: schema.kitchenStations.id })
+        .from(schema.kitchenStations)
+        .where(
+          and(
+            eq(schema.kitchenStations.id, data.kitchenStationId),
+            eq(schema.kitchenStations.tenantId, data.tenantId),
+            eq(schema.kitchenStations.locationId, data.locationId)
+          )
+        )
+        .limit(1);
+      if (!station) {
+        throw new BadRequestException(STATION_NOT_FOUND);
+      }
+      kitchenStationId = station.id;
     }
 
     const plaintextCode = generatePairingCode();
@@ -86,6 +158,9 @@ export class DeviceService {
         deviceType: data.deviceType,
         codeHash: sha256Hex(plaintextCode),
         createdByEmployeeId: createdByEmployeeId ?? null,
+        authorityDeviceId,
+        kitchenStationId,
+        displayName: data.displayName?.trim() || null,
         expiresAt,
         createdAt: new Date(),
       })
@@ -94,6 +169,7 @@ export class DeviceService {
     return {
       pairingCodeId: row.id,
       code: plaintextCode,
+      displayCode: formatCode(plaintextCode),
       deviceType: row.deviceType,
       expiresAt: row.expiresAt,
     };
