@@ -245,6 +245,14 @@ describe('pairing copy', () => {
     );
   });
 
+  it('the pairing page does not tell the cashier an administrator makes the code', async () => {
+    const { readFileSync } = await import('node:fs');
+    const { join } = await import('node:path');
+    const source = readFileSync(join(__dirname, '..', 'routes', 'PairingPage.tsx'), 'utf8');
+    expect(source).not.toMatch(/administrator/i);
+    expect(source).toContain('Kod napravite u Upravljanju lokalom');
+  });
+
   it('the cart store does not send a cashier to an administrator', async () => {
     const { readFileSync } = await import('node:fs');
     const { join } = await import('node:path');

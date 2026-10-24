@@ -14,6 +14,12 @@ describe('user-facing copy avoids administrator wording', () => {
     expect(source).toContain('vlasniku lokala');
   });
 
+  it('settings module copy is ekavian and avoids Croatian words', () => {
+    const source = read('app/(dashboard)/settings/page.tsx');
+    expect(source).not.toMatch(/poslužitelj|omogućuje|Promjena modula|uspjela/);
+    expect(source).toContain('Promena modula nije uspela.');
+  });
+
   it('settings refers to the Centralni admin, not a central administrator', () => {
     const source = read('app/(dashboard)/settings/page.tsx');
     expect(source).not.toMatch(/administrator/i);

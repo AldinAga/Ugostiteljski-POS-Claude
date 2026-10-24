@@ -117,7 +117,7 @@ export function PairingPage() {
         </TouchButton>
 
         <p className="pairing-hint">
-          Nemate kod? Administrator ga generiše na{' '}
+          Nemate kod? Kod napravite u Upravljanju lokalom na{' '}
           <a href={PAIRING_ADMIN_URL} target="_blank" rel="noreferrer">
             {PAIRING_ADMIN_URL.replace(/^https?:\/\//, '')}
           </a>
