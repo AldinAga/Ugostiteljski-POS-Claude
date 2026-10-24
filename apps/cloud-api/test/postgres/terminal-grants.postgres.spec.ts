@@ -119,6 +119,42 @@ describe('terminal pairing codes bound to a gateway (Postgres)', () => {
     expect(await codeCount(b.tenantId)).toBe(0);
   });
 
+  it('a foreign tenant gateway row that points at THIS location is still refused', async () => {
+    // device.location_id is a plain FK, so nothing stops a row of tenant B from naming tenant A's
+    // location. The location predicate alone would wave it through; only the tenant predicate
+    // refuses it.
+    const id = randomUUID();
+    await db.execute(
+      sql`insert into devices (id, tenant_id, location_id, device_type, name, credential_hash)
+          values (${id}, ${b.tenantId}, ${a.locA}, 'site_gateway', 'Tuđ', ${'e'.repeat(64)})`
+    );
+    await expect(
+      service.generatePairingCode({
+        tenantId: a.tenantId,
+        locationId: a.locA,
+        deviceType: 'pos',
+        gatewayDeviceId: id,
+      })
+    ).rejects.toThrow('Gateway nije pronađen za ovaj lokal.');
+  });
+
+  it('a foreign tenant station row that points at THIS location is still refused', async () => {
+    const id = randomUUID();
+    await db.execute(
+      sql`insert into kitchen_stations (id, tenant_id, location_id, code, name)
+          values (${id}, ${b.tenantId}, ${a.locA}, 'X', 'Tuđa kuhinja')`
+    );
+    await expect(
+      service.generatePairingCode({
+        tenantId: a.tenantId,
+        locationId: a.locA,
+        deviceType: 'kds',
+        gatewayDeviceId: a.gatewayA,
+        kitchenStationId: id,
+      })
+    ).rejects.toThrow('Stanica ne pripada ovom lokalu.');
+  });
+
   it('gateway of another location of the same tenant is refused', async () => {
     await expect(
       service.generatePairingCode({
