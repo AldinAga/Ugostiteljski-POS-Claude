@@ -140,7 +140,7 @@ test.describe('Unpaired terminal', () => {
     await page.goto('/pairing');
     await pairTerminal(page, PAIRING_CODE);
 
-    await expect(pos.errorAlert(page)).toContainText('TENANT_ID');
+    await expect(pos.errorAlert(page)).toContainText('još nije povezan sa oblakom');
     await expect(page).toHaveURL(/\/pairing$/);
     expect(await page.evaluate(() => localStorage.getItem('gateway_device_credential'))).toBeNull();
   });

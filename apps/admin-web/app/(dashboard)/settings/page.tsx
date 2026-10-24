@@ -398,8 +398,8 @@ function ModuleTogglesSection() {
     <section className="mt-6 admin-card p-6" aria-label="Moduli">
       <h2 className="mb-2 text-lg font-semibold text-gray-900 dark:text-white">Moduli</h2>
       <p className="mb-4 text-sm text-gray-500 dark:text-gray-400">
-        Ovdje možete dobrovoljno isključiti modul koji vaš paket omogućuje. Ova postavka nikada ne
-        može nadjačati ograničenja paketa ni odluku središnjeg administratora. Trenutno stanje nije
+        Ovde možete dobrovoljno isključiti modul koji vaš paket omogućuje. Ova postavka nikada ne
+        može nadjačati ograničenja paketa ni odluku Centralnog admina. Trenutno stanje nije
         prikazano jer ga poslužitelj ne izlaže putem API-ja.
       </p>
 

@@ -1,0 +1,22 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+
+// Only "Centralni admin" may be called an admin in copy the owner reads. These pages are
+// shared by every module, so the check is on the shipped source rather than one rendering.
+const root = join(__dirname, '..', '..');
+const read = (p: string) => readFileSync(join(root, p), 'utf8');
+
+describe('user-facing copy avoids administrator wording', () => {
+  it('PermissionGate sends the user to the venue owner', () => {
+    const source = read('components/PermissionGate.tsx');
+    expect(source).not.toMatch(/administrator/i);
+    expect(source).toContain('vlasniku lokala');
+  });
+
+  it('settings refers to the Centralni admin, not a central administrator', () => {
+    const source = read('app/(dashboard)/settings/page.tsx');
+    expect(source).not.toMatch(/administrator/i);
+    expect(source).toContain('Centralnog admina');
+  });
+});

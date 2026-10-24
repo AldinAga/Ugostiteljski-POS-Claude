@@ -7,8 +7,13 @@ vi.mock('@/api/gatewayClient', () => ({
   PAIRING_VERIFY_PATH: '/api/pairing/verify',
 }));
 
-const { usePairingStore, classifyPairingError, formatRetryAfter, parseRetryAfterSeconds } =
-  await import('./pairing');
+const {
+  usePairingStore,
+  classifyPairingError,
+  formatRetryAfter,
+  parseRetryAfterSeconds,
+  PAIRING_MESSAGES,
+} = await import('./pairing');
 const { readDeviceCredential } = await import('@/utils/deviceCredential');
 
 /** Contract: apps/site-gateway/src/api/routes.ts POST /api/pairing/verify -> 200. */
@@ -89,7 +94,7 @@ describe('pairing store', () => {
     expect(readDeviceCredential()).toBeNull();
     expect(usePairingStore.getState().isPaired).toBe(false);
     expect(usePairingStore.getState().errorKind).toBe('unconfigured-gateway');
-    expect(usePairingStore.getState().error).toContain('TENANT_ID');
+    expect(usePairingStore.getState().error).toBe(PAIRING_MESSAGES['unconfigured-gateway']);
   });
 
   it('maps a 400 to Serbian "get a new code" copy, not the gateway English string', async () => {
@@ -226,5 +231,25 @@ describe('a pairing stored without a tenant (older bundle)', () => {
 
     expect(fresh.getState().isPaired).toBe(true);
     expect(fresh.getState().error).toBeNull();
+  });
+});
+
+describe('pairing copy', () => {
+  it('no pairing message names an admin', () => {
+    for (const message of Object.values(PAIRING_MESSAGES)) {
+      expect(message).not.toMatch(/admin/i);
+      expect(message).not.toMatch(/TENANT_ID/);
+    }
+    expect(PAIRING_MESSAGES['unconfigured-gateway']).toBe(
+      'Gateway još nije povezan sa oblakom, pa se ovaj uređaj ne može povezati. Kod je iskorišćen — u Upravljanju lokalom napravite novi.'
+    );
+  });
+
+  it('the cart store does not send a cashier to an administrator', async () => {
+    const { readFileSync } = await import('node:fs');
+    const { join } = await import('node:path');
+    const source = readFileSync(join(__dirname, 'cart.ts'), 'utf8');
+    expect(source).not.toMatch(/administrator/i);
+    expect(source).toContain('Obratite se menadžeru.');
   });
 });

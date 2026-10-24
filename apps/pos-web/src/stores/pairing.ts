@@ -47,7 +47,7 @@ export const PAIRING_MESSAGES: Record<PairingErrorKind, string> = {
   'rate-limited': 'Previše neuspešnih pokušaja. Sačekajte pre novog pokušaja.',
   // Reachable only on an otherwise SUCCESSFUL redemption, see below.
   'unconfigured-gateway':
-    'Gateway nije podešen (nedostaje TENANT_ID) pa terminal ne može da se poveže. Pozovite administratora — kod je iskorišćen, biće potreban novi.',
+    'Gateway još nije povezan sa oblakom, pa se ovaj uređaj ne može povezati. Kod je iskorišćen — u Upravljanju lokalom napravite novi.',
   network:
     'Nema veze sa lokalnim Gateway uređajem. Proverite da li je uključen i povezan na mrežu.',
 };

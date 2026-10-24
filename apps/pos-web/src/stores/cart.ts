@@ -297,7 +297,7 @@ export const useCartStore = create<CartState>((set, get) => {
         });
         const first = locations[0];
         if (!first) {
-          throw new Error('Nema aktivne lokacije za ovaj tenant. Obratite se administratoru.');
+          throw new Error('Nema aktivne lokacije za ovaj tenant. Obratite se menadžeru.');
         }
         set({ locationId: first.id, isResolvingLocation: false });
         return first.id;

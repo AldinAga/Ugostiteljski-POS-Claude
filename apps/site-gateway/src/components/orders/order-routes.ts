@@ -309,7 +309,7 @@ export function registerOrderRoutes(
         if (error instanceof CloudConfigError) {
           return reply.status(502).send({
             error:
-              'Kasa nije ispravno povezana sa serverom (konfiguracija) — obratite se administratoru.',
+              'Kasa nije ispravno povezana sa serverom (konfiguracija) — obratite se menadžeru.',
             code: 'CLOUD_CONFIG',
           });
         }

@@ -466,3 +466,13 @@ describe('payments — card, split bill, void (v13)', () => {
     expect(res.json()).toMatchObject({ code: 'ORDER_CLOSED', error: 'Račun je plaćen' });
   });
 });
+
+describe('order route copy', () => {
+  it('does not send the cashier to an administrator', async () => {
+    const { readFileSync } = await import('node:fs');
+    const { join } = await import('node:path');
+    const source = readFileSync(join(__dirname, 'order-routes.ts'), 'utf8');
+    expect(source).not.toMatch(/administrator/i);
+    expect(source).toContain('obratite se menadžeru.');
+  });
+});
