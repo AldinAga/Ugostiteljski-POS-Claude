@@ -1,14 +1,16 @@
 'use client';
 
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { Check, CircleCheck, Loader2 } from 'lucide-react';
 import {
+  useLocations,
   useOnboardingPrefill,
   useOnboardingProgress,
   useOnboardingStep,
   useSkipOnboardingStep,
 } from '@/hooks';
+import { useAuthStore } from '@/stores/auth-store';
 import { PERMISSIONS } from '@/lib/permissions';
 import { usePermission } from '@/components/PermissionGate';
 import type { OnboardingStepKey } from '@/types';
@@ -24,6 +26,8 @@ const STEP_TITLES: Record<OnboardingStepKey, string> = {
 
 const PIN_TAKEN_MESSAGE = 'Ovaj PIN već koristi drugi zaposleni. Izaberite drugi.';
 const PIN_FORMAT_MESSAGE = 'PIN mora imati 4 do 6 cifara.';
+const PIN_ALREADY_SET_MESSAGE = 'PIN je već postavljen. Osvežite stranicu.';
+const THROTTLED_MESSAGE = 'Previše pokušaja. Sačekajte minut pa pokušajte ponovo.';
 
 const STATION_OPTIONS = [
   { code: 'Kitchen', name: 'Kuhinja' },
@@ -35,6 +39,8 @@ type StepError = { code?: string; status?: number; message?: string };
 
 function errorText(err: unknown, fallback: string): string {
   const e = err as StepError | null;
+  // The throttler's own text is English; every throttled step gets the same Serbian answer.
+  if (e?.status === 429) return THROTTLED_MESSAGE;
   return e?.message ? e.message : fallback;
 }
 
@@ -118,23 +124,64 @@ function LocationStep() {
   const nameValue = name ?? prefill.data?.name ?? '';
   const addressValue = address ?? prefill.data?.address ?? '';
 
+  // An owner who already has a location adopts it instead of getting a second one. Names only: the
+  // id is the option's value, never its text.
+  const tenantId = useAuthStore((s) => s.user?.tenantId ?? '');
+  const locationsQuery = useLocations(tenantId, undefined, { enabled: Boolean(tenantId) });
+  const existing = (locationsQuery.data ?? []).filter((l) => l.isActive);
+  const [adopt, setAdopt] = useState(false);
+  const [existingId, setExistingId] = useState('');
+  const adopting = adopt && existing.length > 0;
+  const chosenId = existingId || existing[0]?.id || '';
+
   return (
     <form
       className="space-y-4"
       onSubmit={(event) => {
         event.preventDefault();
         void guard.run(() =>
-          step.mutateAsync({
-            name: nameValue.trim(),
-            ...(addressValue.trim() ? { address: addressValue.trim() } : {}),
-          })
+          step.mutateAsync(
+            adopting
+              ? { useExistingLocationId: chosenId }
+              : {
+                  name: nameValue.trim(),
+                  ...(addressValue.trim() ? { address: addressValue.trim() } : {}),
+                }
+          )
         );
       }}
     >
       <p className="text-sm text-gray-600 dark:text-gray-300">
         Kako se zove vaš lokal? Podatke možete kasnije izmeniti.
       </p>
-      <div>
+      {existing.length > 0 && (
+        <div className="space-y-2">
+          <label className="flex items-center gap-3 text-sm">
+            <input type="checkbox" checked={adopt} onChange={(e) => setAdopt(e.target.checked)} />
+            Koristi postojeći lokal
+          </label>
+          {adopting && (
+            <div>
+              <label htmlFor="fr-existing" className="mb-1 block text-sm font-medium">
+                Postojeći lokal
+              </label>
+              <select
+                id="fr-existing"
+                className={INPUT_CLASS}
+                value={chosenId}
+                onChange={(e) => setExistingId(e.target.value)}
+              >
+                {existing.map((l) => (
+                  <option key={l.id} value={l.id}>
+                    {l.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+        </div>
+      )}
+      <div hidden={adopting}>
         <label htmlFor="fr-name" className="mb-1 block text-sm font-medium">
           Naziv lokala
         </label>
@@ -146,7 +193,7 @@ function LocationStep() {
           onChange={(e) => setName(e.target.value)}
         />
       </div>
-      <div>
+      <div hidden={adopting}>
         <label htmlFor="fr-address" className="mb-1 block text-sm font-medium">
           Adresa
         </label>
@@ -163,7 +210,7 @@ function LocationStep() {
         <button
           type="submit"
           className="btn-primary inline-flex items-center gap-2"
-          disabled={guard.pending || !nameValue.trim()}
+          disabled={guard.pending || (!adopting && !nameValue.trim())}
         >
           <Spinner show={guard.pending} />
           Dalje
@@ -245,9 +292,10 @@ function OwnerPinStep() {
             const e = err as StepError | null;
             if (e?.code === 'PIN_TAKEN') return PIN_TAKEN_MESSAGE;
             if (e?.code === 'PIN_FORMAT') return PIN_FORMAT_MESSAGE;
-            // A repeat call on a settled step answers 409: the PIN is already set, so this is the
-            // progress refetch's job (it moves the wizard on), not an error to show.
-            if (e?.status === 409) return null;
+            // A repeat call on a settled step answers 409: the PIN is already set. The progress
+            // refetch moves the wizard on and unmounts this step; if it is still here, the
+            // refetch did not move it, so say so rather than staying silent.
+            if (e?.status === 409) return PIN_ALREADY_SET_MESSAGE;
             return errorText(err, 'PIN nije sačuvan. Pokušajte ponovo.');
           }
         );
@@ -368,6 +416,39 @@ function TablesStep() {
   );
 }
 
+/**
+ * The progress view does not record whether the menu step was answered with the sample or with an
+ * empty menu, so this is offered whenever setup is finished and the server decides: it answers 409
+ * "Meni već postoji" when products exist, and that text is shown as it is.
+ */
+function SampleMenuAction() {
+  const step = useOnboardingStep<{ copied: boolean }>('menu');
+  const guard = useGuardedRun();
+  const [result, setResult] = useState<string | null>(null);
+
+  return (
+    <div className="space-y-2 text-sm text-gray-600 dark:text-gray-300">
+      <p>Počeli ste sa praznim menijem? Primer menija možete učitati i sada.</p>
+      <ErrorLine message={guard.error} />
+      {result && <p>{result}</p>}
+      <button
+        type="button"
+        className="rounded-lg border px-4 py-2 text-sm font-medium disabled:opacity-50 dark:border-gray-600"
+        disabled={guard.pending}
+        onClick={() =>
+          guard.run(async () => {
+            setResult(null);
+            const res = (await step.mutateAsync({ mode: 'sample' })) as { copied?: boolean };
+            setResult(res?.copied ? 'Primer menija je učitan.' : 'Primer menija je već učitan.');
+          })
+        }
+      >
+        Učitaj primer menija
+      </button>
+    </div>
+  );
+}
+
 function ConnectStep() {
   return (
     <div className="space-y-4">
@@ -402,6 +483,14 @@ export default function PrvoPokretanjePage() {
   const canManage = usePermission(PERMISSIONS.SETTINGS_MANAGE);
   const progressQuery = useOnboardingProgress({ enabled: canManage });
   const progress = progressQuery.data;
+  const current = progress?.steps.find((s) => s.status === 'pending');
+  const headingRef = useRef<HTMLHeadingElement>(null);
+
+  // Moving on to the next step replaces the form the keyboard or screen reader was in; put focus
+  // on the new step heading so they land where the content changed, not on a vanished button.
+  useEffect(() => {
+    headingRef.current?.focus();
+  }, [current?.key]);
 
   if (!canManage) {
     return (
@@ -414,6 +503,17 @@ export default function PrvoPokretanjePage() {
     );
   }
 
+  if (!progress && progressQuery.isError) {
+    return (
+      <div className="admin-card space-y-3 p-6">
+        <ErrorLine message="Ne mogu da učitam napredak." />
+        <button type="button" className="btn-primary" onClick={() => void progressQuery.refetch()}>
+          Pokušaj ponovo
+        </button>
+      </div>
+    );
+  }
+
   if (!progress) {
     return (
       <p role="status" className="flex items-center gap-2 text-sm text-gray-500">
@@ -422,7 +522,6 @@ export default function PrvoPokretanjePage() {
     );
   }
 
-  const current = progress.steps.find((s) => s.status === 'pending');
   const Body = current ? STEP_BODIES[current.key] : null;
 
   return (
@@ -449,7 +548,9 @@ export default function PrvoPokretanjePage() {
           >
             {s.status === 'pending' ? null : <Check className="h-3.5 w-3.5" aria-hidden />}
             <span>{STEP_TITLES[s.key]}</span>
-            {s.status === 'skipped' && <span className="sr-only"> (preskočeno)</span>}
+            {s.status === 'skipped' && (
+              <span className="font-normal text-gray-400">(preskočeno)</span>
+            )}
           </li>
         ))}
       </ol>
@@ -457,16 +558,21 @@ export default function PrvoPokretanjePage() {
       <div className="admin-card p-6">
         {current && Body ? (
           <>
-            <h2 className="mb-4 text-lg font-semibold text-gray-900 dark:text-white">
+            <h2
+              ref={headingRef}
+              tabIndex={-1}
+              className="mb-4 text-lg font-semibold text-gray-900 outline-none dark:text-white"
+            >
               {STEP_TITLES[current.key]}
             </h2>
             {/* Keyed by step so a step's typed values and error never leak into the next one. */}
             <Body key={current.key} />
           </>
         ) : (
-          <div className="space-y-3 text-center">
+          <div role="status" className="space-y-3 text-center">
             <CircleCheck className="mx-auto h-8 w-8 text-emerald-500" aria-hidden />
             <h2 className="text-lg font-semibold">Prvo pokretanje je završeno</h2>
+            <SampleMenuAction />
             <Link href="/" className="btn-primary inline-flex items-center gap-2">
               Na početnu
             </Link>
