@@ -266,6 +266,27 @@ describe('first-run step "Meni"', () => {
     expect(await productCount(tenantId)).toBe(DEMO_CATALOG_PRODUCTS.length);
   });
 
+  it('a sample that was copied once is never copied again, even if the owner deleted every product', async () => {
+    const { tenantId } = await seedTenant();
+    await service.loadMenu(tenantId, 'sample');
+    await db.execute(
+      sql`delete from price_list_items where product_id in (select id from products where tenant_id = ${tenantId})`
+    );
+    await db.execute(
+      sql`delete from product_variants where product_id in (select id from products where tenant_id = ${tenantId})`
+    );
+    await db.execute(
+      sql`delete from product_modifier_groups where product_id in (select id from products where tenant_id = ${tenantId})`
+    );
+    await db.execute(sql`delete from products where tenant_id = ${tenantId}`);
+
+    const result = await service.loadMenu(tenantId, 'sample');
+
+    expect(result.copied).toBe(false);
+    expect(await productCount(tenantId)).toBe(0);
+    expect(await stepRef(tenantId)).toBe('sample');
+  });
+
   it('after an empty menu the sample is not copied once the owner has products', async () => {
     const { tenantId } = await seedTenant();
     await service.loadMenu(tenantId, 'empty');
