@@ -30,6 +30,7 @@ import { RequireModule } from '../../common/guards/module.decorator';
 import { RequirePermission } from '../../common/guards/permissions.decorator';
 import { SkipTenancy } from '../../common/guards/tenancy.decorator';
 import { CsrfService, ProxyIdentityService, SessionCookieService } from '../../common/auth';
+import { AuditService } from '../audit/audit.service';
 
 /**
  * Sve rute (osim `/verify-pin`, koja je `@SkipAuth`) su tenant-scoped preko
@@ -46,7 +47,8 @@ export class EmployeeController {
     private readonly authTokenService: AuthTokenService,
     private readonly proxyIdentity: ProxyIdentityService,
     private readonly sessionCookies: SessionCookieService,
-    private readonly csrfService: CsrfService
+    private readonly csrfService: CsrfService,
+    private readonly audit: AuditService
   ) {}
 
   @Post()
@@ -85,6 +87,9 @@ export class EmployeeController {
   @Put(':id/pin')
   @RequirePermission('tenancy.users.manage')
   @Header('Cache-Control', 'no-store')
+  // Same limit as verify-pin. Without it a manager's session could try PINs one after another and
+  // read "taken" / "set" as an answer to which PINs the restaurant's staff use.
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
   @ApiOperation({ summary: "Set an employee's PIN (manager)" })
   @ApiResponse({ status: 200, description: 'PIN set' })
   @ApiResponse({ status: 400, description: 'PIN_FORMAT: not 4 to 6 digits' })
@@ -95,6 +100,21 @@ export class EmployeeController {
   })
   async setPin(@Param('id') id: string, @Body() body: SetEmployeePinDto, @Req() request: any) {
     await this.employeeService.setPin(request.tenantId, id, body.pin);
+    // Attributed to the manager (request.employeeId from JwtAuthGuard). The global audit
+    // interceptor also writes a generic row for every PUT, but it reads the actor from fields this
+    // guard never sets, so that row has no author. Neither the PIN nor its hash is recorded.
+    await this.audit.log({
+      tenantId: request.tenantId,
+      actorType: 'employee',
+      actorId: request.employeeId,
+      action: 'employee.pin.set',
+      resourceType: 'employee',
+      resourceId: id,
+      requestId: request.requestId,
+      correlationId: request.correlationId,
+      ipAddress: request.ip,
+      userAgent: request.headers?.['user-agent'],
+    });
     return { updated: true };
   }
 

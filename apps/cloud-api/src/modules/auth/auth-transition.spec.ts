@@ -192,7 +192,8 @@ describe('independent cookie-issuance and body-token gates', () => {
       tokenService as any,
       new ProxyIdentityService(localConfig),
       new SessionCookieService(localConfig),
-      new CsrfService(localConfig)
+      new CsrfService(localConfig),
+      { log: jest.fn() } as any
     );
     const response = responseMock();
     const result = await controller.verifyPin(

@@ -41,7 +41,8 @@ export function hashPassword(plaintext: string): Promise<string> {
  * PBKDF2 PIN hash in the legacy `salt:hash` format that
  * PasswordHasherService.verify() still accepts — 32 hex characters of salt, a
  * colon, 128 hex characters of hash. That exact shape is what makes the demo
- * PIN "1234" work on pos-web and kds-web; the service tests it with a regex
+ * PINs work on pos-web and kds-web (each seeded employee has their own PIN, since PINs are
+ * unique per restaurant); the service tests it with a regex
  * and falls through to `return false` on anything else, silently.
  */
 export function hashPin(pin: string): string {

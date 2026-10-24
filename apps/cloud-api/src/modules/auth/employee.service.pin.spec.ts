@@ -131,3 +131,28 @@ describe('EmployeeService.create — PIN handling', () => {
     expect(db.insert).not.toHaveBeenCalled();
   });
 });
+
+describe('EmployeeService: deactivation drops the PIN', () => {
+  it('delete (deactivate) nulls pin_hash and pin_lookup in the same UPDATE', async () => {
+    const { db, written } = writeDb({ rows: [{ id: 'e1' }] });
+    const service = new EmployeeService(db as any, hasher, PIN_KEY);
+    await service.delete('e1', 't1');
+    expect(db.update).toHaveBeenCalledTimes(1);
+    expect(written.set).toMatchObject({ isActive: false, pinHash: null, pinLookup: null });
+  });
+
+  it('update with isActive:false does the same', async () => {
+    const { db, written } = writeDb({ rows: [{ id: 'e1' }] });
+    const service = new EmployeeService(db as any, hasher, PIN_KEY);
+    await service.update('e1', { isActive: false }, 't1');
+    expect(written.set).toMatchObject({ isActive: false, pinHash: null, pinLookup: null });
+  });
+
+  it('update that keeps the employee active leaves the PIN alone', async () => {
+    const { db, written } = writeDb({ rows: [{ id: 'e1' }] });
+    const service = new EmployeeService(db as any, hasher, PIN_KEY);
+    await service.update('e1', { firstName: 'Ana' }, 't1');
+    expect(written.set).not.toHaveProperty('pinHash');
+    expect(written.set).not.toHaveProperty('pinLookup');
+  });
+});

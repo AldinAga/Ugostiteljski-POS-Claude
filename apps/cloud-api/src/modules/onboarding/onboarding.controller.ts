@@ -1,5 +1,6 @@
 import { Body, Controller, Get, HttpCode, HttpStatus, Param, Post, Req } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
+import { RequireModule } from '../../common/guards/module.decorator';
 import { RequirePermission } from '../../common/guards/permissions.decorator';
 import { CreateLocationDto, CreateStationsDto } from './onboarding.dto';
 import { FirstRunStepsService } from './first-run-steps.service';
@@ -11,6 +12,9 @@ import { OnboardingService } from './onboarding.service';
  */
 @ApiTags('onboarding')
 @Controller('onboarding')
+// tenancy is a core module, always on: first-run setup must work before any optional module is
+// licensed, so it gates on the always-present module rather than being exempt from the gate.
+@RequireModule('tenancy')
 export class OnboardingController {
   constructor(
     private readonly onboarding: OnboardingService,

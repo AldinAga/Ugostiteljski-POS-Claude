@@ -23,6 +23,7 @@ import { LoginDiscoveryController } from './login-discovery.controller';
 import { LoginDiscoveryService } from './login-discovery.service';
 import { EmployeeAssertionService } from './employee-assertion.service';
 import { Ed25519Service } from '../../common/crypto/ed25519.service';
+import { AuditModule } from '../audit/audit.module';
 import { PIN_LOOKUP_KEY, requirePinLookupKey } from '../../common/auth/pin-lookup';
 
 // Fail closed in production: unlike dev/test/staging, there is no acceptable fallback
@@ -44,6 +45,8 @@ if (!process.env.JWT_SECRET && process.env.APP_ENV === 'production') {
     ConfigModule,
     SessionAuthModule,
     PlatformModule,
+    // AuditService, for the attributed "PIN set" row of PUT /employees/:id/pin.
+    AuditModule,
     // ParentLinkClient, for verifying owner invites at Centralni admin.
     ParentLinkModule,
     // NOTE: JWT_SECRET is required in any real deployment. The fallback below is

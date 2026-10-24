@@ -14,6 +14,9 @@ import { isValidPin, PIN_LOOKUP_KEY, pinLookup } from '../../common/auth/pin-loo
 
 const PIN_INDEX = 'employees_pin_lookup_tenant_idx';
 
+/** What an employee without a PIN looks like in both PIN columns. */
+const NO_PIN = { pinHash: null, pinLookup: null };
+
 /** The two answers a PIN write can refuse with; the codes are what the UI switches on. */
 function pinFormatError(): BadRequestException {
   return new BadRequestException({ code: 'PIN_FORMAT', message: 'PIN mora imati 4 do 6 cifara.' });
@@ -252,7 +255,8 @@ export class EmployeeService implements OnModuleInit {
   ) {
     const [employee] = await this.db
       .update(schema.employees)
-      .set({ ...data, updatedAt: new Date() })
+      // A deactivated employee gives up their PIN in the same statement (see delete()).
+      .set({ ...data, ...(data.isActive === false ? NO_PIN : {}), updatedAt: new Date() })
       .where(and(eq(schema.employees.id, id), eq(schema.employees.tenantId, tenantId)))
       .returning();
     if (!employee) throw new NotFoundException('Employee not found');
@@ -262,7 +266,10 @@ export class EmployeeService implements OnModuleInit {
   async delete(id: string, tenantId: string) {
     const updated = await this.db
       .update(schema.employees)
-      .set({ isActive: false, updatedAt: new Date() })
+      // pin_lookup is unique per restaurant, so a leaver who keeps theirs would hold a PIN nobody
+      // else can ever be given. Cleared together with the flag: one statement, no window in which
+      // an inactive employee still owns a PIN.
+      .set({ isActive: false, ...NO_PIN, updatedAt: new Date() })
       .where(and(eq(schema.employees.id, id), eq(schema.employees.tenantId, tenantId)))
       .returning({ id: schema.employees.id });
     if (!updated.length) throw new NotFoundException('Employee not found');

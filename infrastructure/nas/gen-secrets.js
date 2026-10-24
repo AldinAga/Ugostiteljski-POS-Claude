@@ -63,7 +63,13 @@ if (fs.existsSync(file)) {
   if (added.length === 0) {
     console.log(`secrets: ${file} already exists, left unchanged`);
   } else {
-    fs.writeFileSync(file, existing, { mode: 0o600 });
+    // Written beside the original and renamed over it, so a crash mid-write can never leave a
+    // truncated staging.env (it holds the database password). chmod after the rename because the
+    // mode of writeFileSync only applies when it creates the file.
+    const tmp = `${file}.tmp-${process.pid}`;
+    fs.writeFileSync(tmp, existing, { mode: 0o600 });
+    fs.renameSync(tmp, file);
+    fs.chmodSync(file, 0o600);
     console.log(`secrets: added ${added.join(' and ')} to ${file}`);
   }
   process.exit(0);

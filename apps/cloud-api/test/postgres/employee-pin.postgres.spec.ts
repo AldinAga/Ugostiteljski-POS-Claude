@@ -117,6 +117,29 @@ describe('employee PINs (unique per tenant)', () => {
     expect(await service.findByCode(t, 'A2')).toBeUndefined();
   });
 
+  it('deactivating an employee frees their PIN for someone else', async () => {
+    const t = await tenant('deactivate');
+    const leaver = await employee(t, 'A1', '4821');
+    const newcomer = await employee(t, 'A2');
+
+    await service.delete(leaver.id, t);
+
+    expect(await stored(leaver.id)).toEqual({ pinHash: null, pinLookup: null });
+    await expect(service.setPin(t, newcomer.id, '4821')).resolves.toBeUndefined();
+    expect((await service.findByPin(t, '4821'))?.id).toBe(newcomer.id);
+  });
+
+  it('update with isActive:false frees the PIN the same way', async () => {
+    const t = await tenant('update-deactivate');
+    const leaver = await employee(t, 'A1', '1593');
+    const newcomer = await employee(t, 'A2');
+
+    await service.update(leaver.id, { isActive: false }, t);
+
+    expect(await stored(leaver.id)).toEqual({ pinHash: null, pinLookup: null });
+    await expect(service.setPin(t, newcomer.id, '1593')).resolves.toBeUndefined();
+  });
+
   describe('findByPin', () => {
     it('returns the employee for the right PIN and null for a wrong one', async () => {
       const t = await tenant('find');
