@@ -23,17 +23,19 @@
 name: CI
 
 concurrency:
-  # Cancel a running pipeline when a newer commit lands on the same branch.
+  # Cancel a running pipeline when a newer commit lands on the same branch. On the
+  # single NAS runner this also frees it for the next queued run instead of
+  # finishing a stale one first.
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
 on:
-  # Automatic runs on push / pull_request deactivated on the owner's request
-  # (2026-09-30): verification happens on the local Docker stack, and failed
-  # runs only produced e-mail noise. To re-enable, restore:
-  #   push:         { branches: [master, develop] }
-  #   pull_request: { branches: [master, develop] }
-  # Manual runs from the Actions tab still work.
+  # Re-enabled for the NAS self-hosted runner (it costs no GitHub minutes and the
+  # LAN-only Verdaccio registry is reachable). Pull requests only: pushes to
+  # master are already covered by the PR that produced them, and every extra run
+  # is one more failure e-mail. Add `push: { branches: [master] }` to widen.
+  pull_request:
+    branches: [master, develop]
   workflow_dispatch:
 
 permissions:
@@ -47,6 +49,8 @@ env:
   POSTGRES_USER: postgres
   POSTGRES_PASSWORD: postgres
   POSTGRES_DB: ugostiteljski_pos
+  # cloud-api requires this key and has no default. CI-only placeholder; protects nothing.
+  PIN_LOOKUP_KEY: ci-only-pin-lookup-key-not-a-secret-0123456789
 
 jobs:
   #############################################################################
@@ -54,10 +58,8 @@ jobs:
   #############################################################################
   setup:
     name: Setup workspace
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, nas]
     timeout-minutes: 15
-    outputs:
-      store-cache-hit: ${{ steps.pnpm-store.outputs.cache-hit }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -71,7 +73,6 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: ${{ env.NODE_VERSION }}
-          cache: pnpm
 
       - name: Install dependencies (frozen)
         run: pnpm install --frozen-lockfile
@@ -79,38 +80,17 @@ jobs:
           # Allow build scripts for native deps (better-sqlite3 etc.) during install.
           CI: true
 
-      # Upload the store so all dependent jobs can hydrate the cache in parallel
-      # instead of each running pnpm install from scratch.
-      - name: Cache pnpm store
-        id: pnpm-store
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.pnpm-store
-            node_modules
-          key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
-          restore-keys: |
-            pnpm-store-${{ runner.os }}-
-
   #############################################################################
   # format - Prettier
   #############################################################################
   format:
     name: Format (Prettier)
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, nas]
     timeout-minutes: 10
     needs: [setup]
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-
-      - name: Restore pnpm cache
-        uses: actions/cache@v4
-        with:
-          path: ~/.pnpm-store
-          key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
-          restore-keys: |
-            pnpm-store-${{ runner.os }}-
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
@@ -133,7 +113,7 @@ jobs:
   #############################################################################
   lint:
     name: Lint (ESLint)
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, nas]
     timeout-minutes: 15
     needs: [setup]
     steps:
@@ -149,14 +129,6 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: ${{ env.NODE_VERSION }}
-
-      - name: Restore pnpm cache
-        uses: actions/cache@v4
-        with:
-          path: ~/.pnpm-store
-          key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
-          restore-keys: |
-            pnpm-store-${{ runner.os }}-
 
       - name: Enable pnpm store
         run: pnpm config set store-dir ~/.pnpm-store && pnpm install --frozen-lockfile --prefer-offline
@@ -199,7 +171,7 @@ jobs:
   #############################################################################
   typecheck:
     name: Typecheck (tsc)
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, nas]
     timeout-minutes: 20
     needs: [setup]
     steps:
@@ -215,14 +187,6 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: ${{ env.NODE_VERSION }}
-
-      - name: Restore pnpm cache
-        uses: actions/cache@v4
-        with:
-          path: ~/.pnpm-store
-          key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
-          restore-keys: |
-            pnpm-store-${{ runner.os }}-
 
       - name: Enable pnpm store
         run: pnpm config set store-dir ~/.pnpm-store && pnpm install --frozen-lockfile --prefer-offline
@@ -251,7 +215,7 @@ jobs:
   #############################################################################
   unit:
     name: Unit tests
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, nas]
     timeout-minutes: 25
     needs: [setup]
     steps:
@@ -267,14 +231,6 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: ${{ env.NODE_VERSION }}
-
-      - name: Restore pnpm cache
-        uses: actions/cache@v4
-        with:
-          path: ~/.pnpm-store
-          key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
-          restore-keys: |
-            pnpm-store-${{ runner.os }}-
 
       - name: Enable pnpm store
         run: pnpm config set store-dir ~/.pnpm-store && pnpm install --frozen-lockfile --prefer-offline
@@ -301,7 +257,7 @@ jobs:
   #############################################################################
   contract:
     name: Schema / contract tests
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, nas]
     timeout-minutes: 20
     needs: [setup]
     steps:
@@ -317,14 +273,6 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: ${{ env.NODE_VERSION }}
-
-      - name: Restore pnpm cache
-        uses: actions/cache@v4
-        with:
-          path: ~/.pnpm-store
-          key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
-          restore-keys: |
-            pnpm-store-${{ runner.os }}-
 
       - name: Enable pnpm store
         run: pnpm config set store-dir ~/.pnpm-store && pnpm install --frozen-lockfile --prefer-offline
@@ -396,28 +344,19 @@ jobs:
   #############################################################################
   migrations:
     name: Migration validation
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, nas]
     timeout-minutes: 25
-    services:
-      postgres:
-        image: postgres:16-alpine
-        env:
-          POSTGRES_USER: ${{ env.POSTGRES_USER }}
-          POSTGRES_PASSWORD: ${{ env.POSTGRES_PASSWORD }}
-          POSTGRES_DB: ${{ env.POSTGRES_DB }}
-        ports:
-          - 5432:5432
-        # The `env` context is not available inside `services.*.options` (GitHub
-        # Actions rejects the whole workflow file with "Unrecognized named-value:
-        # 'env'" at parse time -- confirmed the hard way: this caused every job
-        # to fail to even start). `services.*.env` (above) can reference it;
-        # `options` cannot. POSTGRES_USER is hardcoded to match the literal
-        # workflow-level default (postgres) it always resolves to anyway.
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
+    # No `services:` block: GitHub's service containers need a Docker socket
+    # (which the runner deliberately does not have) and would be throwaway
+    # containers, each of which e-mails the owner when it stops. Instead the job
+    # creates its own database on the NAS's long-running postgres-test-claude
+    # (tmpfs, fsync off) and drops it at the end, so concurrent runs and the
+    # other repos' suites never share a database.
+    env:
+      PGHOST: postgres-test-claude
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      DATABASE_URL: postgresql://postgres:postgres@postgres-test-claude:5432/pos_ci_${{ github.run_id }}_${{ github.run_attempt }}_mig
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -432,16 +371,11 @@ jobs:
         with:
           node-version: ${{ env.NODE_VERSION }}
 
-      - name: Restore pnpm cache
-        uses: actions/cache@v4
-        with:
-          path: ~/.pnpm-store
-          key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
-          restore-keys: |
-            pnpm-store-${{ runner.os }}-
-
       - name: Enable pnpm store
         run: pnpm config set store-dir ~/.pnpm-store && pnpm install --frozen-lockfile --prefer-offline
+
+      - name: Create per-run database
+        run: psql -d postgres -v ON_ERROR_STOP=1 -c "CREATE DATABASE \"${DATABASE_URL##*/}\""
 
       # `pnpm --filter <name>` EXITS 0 when the name matches no package (verified
       # locally: `pnpm --filter @pos/cloud-api exec ...` prints "No projects matched
@@ -465,8 +399,6 @@ jobs:
 
       # `drizzle-kit migrate` is forward-only; there is no down step.
       - name: Apply full migration history to a fresh database
-        env:
-          DATABASE_URL: postgresql://${{ env.POSTGRES_USER }}:${{ env.POSTGRES_PASSWORD }}@localhost:5432/${{ env.POSTGRES_DB }}
         # Apply the full migration history to a fresh DB to prove the migrations
         # are additive and forward-compatible.
         #
@@ -490,12 +422,16 @@ jobs:
         # wanted, it needs its own job and a real CLI entrypoint in that file.
         run: pnpm --filter @ugostiteljski-pos/cloud-api db:migrate
 
+      - name: Drop per-run database
+        if: always()
+        run: psql -d postgres -c "DROP DATABASE IF EXISTS \"${DATABASE_URL##*/}\" WITH (FORCE)"
+
   #############################################################################
   # build - compile all packages
   #############################################################################
   build:
     name: Build
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, nas]
     timeout-minutes: 30
     needs: [setup]
     steps:
@@ -511,14 +447,6 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: ${{ env.NODE_VERSION }}
-
-      - name: Restore pnpm cache
-        uses: actions/cache@v4
-        with:
-          path: ~/.pnpm-store
-          key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
-          restore-keys: |
-            pnpm-store-${{ runner.os }}-
 
       - name: Enable pnpm store
         run: pnpm config set store-dir ~/.pnpm-store && pnpm install --frozen-lockfile --prefer-offline
@@ -547,41 +475,18 @@ jobs:
     # below replaces the database with in-memory doubles in every spec. Only the
     # real-Postgres tier at the end of this job touches the services.
     name: Service suite (in-memory DB) + real-Postgres tier
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, nas]
     timeout-minutes: 40
     needs: [build]
-    services:
-      postgres:
-        image: postgres:16-alpine
-        env:
-          POSTGRES_USER: ${{ env.POSTGRES_USER }}
-          POSTGRES_PASSWORD: ${{ env.POSTGRES_PASSWORD }}
-          POSTGRES_DB: ${{ env.POSTGRES_DB }}
-        ports:
-          - 5432:5432
-        # See the migrations job's identical comment: `env` context is not
-        # available inside `services.*.options`.
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
-      redis:
-        image: redis:7-alpine
-        ports:
-          - 6379:6379
-        options: >-
-          --health-cmd "redis-cli ping"
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
-    # `env` context is also unavailable when building another value inside a
-    # job-level `env:` block (same restriction as `services.*.options` above).
-    # POSTGRES_USER/PASSWORD/DB are hardcoded here to match the literal
-    # workflow-level defaults they always resolve to.
+    # See the migrations job: per-run database on postgres-test-claude instead of
+    # service containers. There is no Redis here: the only Redis-backed test
+    # (apps/cloud-worker notification-worker.redis.test.ts) lives in the unit job,
+    # pings Redis in beforeAll and skips itself when unreachable.
     env:
-      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/ugostiteljski_pos
-      REDIS_URL: redis://localhost:6379
+      PGHOST: postgres-test-claude
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      DATABASE_URL: postgresql://postgres:postgres@postgres-test-claude:5432/pos_ci_${{ github.run_id }}_${{ github.run_attempt }}_int
       NODE_ENV: test
     steps:
       - name: Checkout
@@ -597,16 +502,11 @@ jobs:
         with:
           node-version: ${{ env.NODE_VERSION }}
 
-      - name: Restore pnpm cache
-        uses: actions/cache@v4
-        with:
-          path: ~/.pnpm-store
-          key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
-          restore-keys: |
-            pnpm-store-${{ runner.os }}-
-
       - name: Enable pnpm store
         run: pnpm config set store-dir ~/.pnpm-store && pnpm install --frozen-lockfile --prefer-offline
+
+      - name: Create per-run database
+        run: psql -d postgres -v ON_ERROR_STOP=1 -c "CREATE DATABASE \"${DATABASE_URL##*/}\""
 
       # NOTE: pos-web's browser (Playwright) suite is deliberately NOT run here — it has its
       # own `browser` job below, and its own script name (`test:browser`, not `test:e2e`), so
@@ -640,6 +540,10 @@ jobs:
       - name: Run real-Postgres tier
         run: pnpm --filter @ugostiteljski-pos/cloud-api test:postgres
 
+      - name: Drop per-run database
+        if: always()
+        run: psql -d postgres -c "DROP DATABASE IF EXISTS \"${DATABASE_URL##*/}\" WITH (FORCE)"
+
   #############################################################################
   # browser - pos-web Playwright suite (real Chromium, real Vite dev server)
   #
@@ -654,7 +558,7 @@ jobs:
   #############################################################################
   browser:
     name: Browser tests (pos-web / Playwright)
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, nas]
     timeout-minutes: 25
     needs: [setup]
     steps:
@@ -671,14 +575,6 @@ jobs:
         with:
           node-version: ${{ env.NODE_VERSION }}
 
-      - name: Restore pnpm cache
-        uses: actions/cache@v4
-        with:
-          path: ~/.pnpm-store
-          key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
-          restore-keys: |
-            pnpm-store-${{ runner.os }}-
-
       - name: Enable pnpm store
         run: pnpm config set store-dir ~/.pnpm-store && pnpm install --frozen-lockfile --prefer-offline
 
@@ -694,30 +590,12 @@ jobs:
       - name: Typecheck the browser suite
         run: pnpm --filter @pos/pos-web test:browser:typecheck
 
-      # Cache the browser binaries against the resolved Playwright version so a green run
-      # does not re-download ~150MB of Chromium every time.
-      - name: Resolve Playwright version
-        id: pw
-        run: |
-          VERSION=$(pnpm --filter @pos/pos-web exec playwright --version | grep -oE '[0-9]+\.[0-9]+\.[0-9]+')
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-
-      - name: Cache Playwright browsers
-        id: pw-cache
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ steps.pw.outputs.version }}
-
-      - name: Install Chromium (+ OS deps)
-        if: steps.pw-cache.outputs.cache-hit != 'true'
-        run: pnpm --filter @pos/pos-web exec playwright install --with-deps chromium
-
-      # System libraries are not part of the cached binary directory, so they still have to be
-      # installed on a cache hit.
-      - name: Install Chromium OS deps (cache hit)
-        if: steps.pw-cache.outputs.cache-hit == 'true'
-        run: pnpm --filter @pos/pos-web exec playwright install-deps chromium
+      # Browsers are stored in the runner's persistent PLAYWRIGHT_BROWSERS_PATH
+      # (a no-op when the matching version is already there) and the Chromium OS
+      # libraries are installed in the runner container, so there is no actions/cache
+      # step and no --with-deps (that needs sudo, which the runner does not have).
+      - name: Install Chromium
+        run: pnpm --filter @pos/pos-web exec playwright install chromium
 
       - name: Run browser tests
         run: pnpm --filter @pos/pos-web test:browser
@@ -738,7 +616,7 @@ jobs:
   #############################################################################
   security:
     name: Security & dependency check
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, nas]
     timeout-minutes: 20
     needs: [setup]
     steps:
@@ -754,14 +632,6 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: ${{ env.NODE_VERSION }}
-
-      - name: Restore pnpm cache
-        uses: actions/cache@v4
-        with:
-          path: ~/.pnpm-store
-          key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
-          restore-keys: |
-            pnpm-store-${{ runner.os }}-
 
       - name: Enable pnpm store
         run: pnpm config set store-dir ~/.pnpm-store && pnpm install --frozen-lockfile --prefer-offline
@@ -805,7 +675,7 @@ jobs:
   #############################################################################
   security-advisory:
     name: Security advisory (OSV — informational, does not gate merges)
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, nas]
     timeout-minutes: 20
     steps:
       - name: Checkout
@@ -829,7 +699,7 @@ jobs:
   #############################################################################
   ci-gate:
     name: CI gate
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, nas]
     needs:
       - setup
       - format
