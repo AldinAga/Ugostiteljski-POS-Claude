@@ -7,6 +7,7 @@ import { useDailySalesReport, useEmployees, useLocations } from '@/hooks';
 import { PERMISSIONS } from '@/lib/permissions';
 import { usePermission } from '@/components/PermissionGate';
 import type { DailySalesReportRow } from '@/types';
+import FirstRunCard from '@/components/FirstRunCard';
 
 function toIsoDate(date: Date) {
   return date.toISOString().slice(0, 10);
@@ -71,6 +72,8 @@ export default function DashboardPage() {
       <h1 className="mb-6 text-2xl font-bold admin-heading">
         Dobrodošli, {user?.name || 'Korisnik'}!
       </h1>
+
+      <FirstRunCard />
 
       {permissionsError && (
         <p

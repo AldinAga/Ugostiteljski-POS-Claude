@@ -57,6 +57,9 @@ import type {
   CreateLocationDto,
   UpdateLocationDto,
   LegalEntity,
+  OnboardingProgress,
+  OnboardingPrefill,
+  OnboardingStepKey,
   Employee,
   CreateEmployeeDto,
   UpdateEmployeeDto,
@@ -1397,5 +1400,46 @@ export function usePairingCodeStatus(pairingCodeId: string | null, intervalMs = 
       if (data?.heardFromSince || (data?.expired && !data.redeemedAt)) return false;
       return intervalMs;
     },
+  });
+}
+
+// ============================================
+// First-run onboarding ("Prvo pokretanje")
+// ============================================
+
+const ONBOARDING_PROGRESS_KEY = ['onboarding', 'progress'];
+
+/** GET /onboarding/progress. Behind settings.manage, so callers pass `enabled` from that permission. */
+export function useOnboardingProgress(options?: { enabled?: boolean }) {
+  return useApiQuery<OnboardingProgress>(ONBOARDING_PROGRESS_KEY, '/onboarding/progress', options);
+}
+
+/** GET /onboarding/prefill: the legal entity's name and street for the "Lokal" step. */
+export function useOnboardingPrefill(options?: { enabled?: boolean }) {
+  return useApiQuery<OnboardingPrefill>(['onboarding', 'prefill'], '/onboarding/prefill', options);
+}
+
+/**
+ * POST /onboarding/steps/:key. Progress is refetched when the call settles, success or not: a 409
+ * ("already set", "menu already exists") means the server's state moved, and the wizard must show
+ * what the server now says rather than what this tab believed.
+ */
+export function useOnboardingStep<TResult = unknown>(key: Exclude<OnboardingStepKey, 'connect'>) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (body: Record<string, unknown>) =>
+      apiClient.post<TResult>(`/onboarding/steps/${key}`, body),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ONBOARDING_PROGRESS_KEY }),
+  });
+}
+
+/** POST /onboarding/steps/:key/skip returns the refreshed progress; "location" is refused (400). */
+export function useSkipOnboardingStep() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (key: OnboardingStepKey) =>
+      apiClient.post<OnboardingProgress>(`/onboarding/steps/${key}/skip`, {}),
+    onSuccess: (progress) => queryClient.setQueryData(ONBOARDING_PROGRESS_KEY, progress),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ONBOARDING_PROGRESS_KEY }),
   });
 }

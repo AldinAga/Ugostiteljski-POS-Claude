@@ -1,0 +1,485 @@
+'use client';
+
+import { useCallback, useRef, useState } from 'react';
+import Link from 'next/link';
+import { Check, CircleCheck, Loader2 } from 'lucide-react';
+import {
+  useOnboardingPrefill,
+  useOnboardingProgress,
+  useOnboardingStep,
+  useSkipOnboardingStep,
+} from '@/hooks';
+import { PERMISSIONS } from '@/lib/permissions';
+import { usePermission } from '@/components/PermissionGate';
+import type { OnboardingStepKey } from '@/types';
+
+const STEP_TITLES: Record<OnboardingStepKey, string> = {
+  location: 'Lokal',
+  stations: 'Stanice',
+  owner_pin: 'Vaš PIN za kasu',
+  menu: 'Meni',
+  tables: 'Stolovi',
+  connect: 'Povezivanje',
+};
+
+const PIN_TAKEN_MESSAGE = 'Ovaj PIN već koristi drugi zaposleni. Izaberite drugi.';
+const PIN_FORMAT_MESSAGE = 'PIN mora imati 4 do 6 cifara.';
+
+const STATION_OPTIONS = [
+  { code: 'Kitchen', name: 'Kuhinja' },
+  { code: 'Beverages', name: 'Šank' },
+  { code: 'Pastry', name: 'Poslastičarnica' },
+] as const;
+
+type StepError = { code?: string; status?: number; message?: string };
+
+function errorText(err: unknown, fallback: string): string {
+  const e = err as StepError | null;
+  return e?.message ? e.message : fallback;
+}
+
+/**
+ * Runs one request at a time for a step. The ref is the real guard: two clicks in the same tick
+ * both see the same render, so `disabled` alone cannot stop the second one. The result is one
+ * request and one outcome, which is what a double press or a slow connection should give.
+ */
+function useGuardedRun() {
+  const busy = useRef(false);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const run = useCallback(
+    async (action: () => Promise<unknown>, onError?: (err: unknown) => string | null) => {
+      if (busy.current) return;
+      busy.current = true;
+      setPending(true);
+      setError(null);
+      try {
+        await action();
+      } catch (err) {
+        setError(
+          onError ? onError(err) : errorText(err, 'Nešto je pošlo naopako. Pokušajte ponovo.')
+        );
+      } finally {
+        busy.current = false;
+        setPending(false);
+      }
+    },
+    []
+  );
+
+  return { run, pending, error };
+}
+
+function ErrorLine({ message }: { message: string | null }) {
+  if (!message) return null;
+  return (
+    <p
+      role="alert"
+      className="rounded-lg bg-red-50 px-4 py-3 text-sm text-red-700 dark:bg-red-950/40 dark:text-red-300"
+    >
+      {message}
+    </p>
+  );
+}
+
+function Spinner({ show }: { show: boolean }) {
+  return show ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : null;
+}
+
+function SkipButton({ stepKey, busy }: { stepKey: OnboardingStepKey; busy: boolean }) {
+  const skip = useSkipOnboardingStep();
+  const guard = useGuardedRun();
+  return (
+    <>
+      <button
+        type="button"
+        className="rounded-lg px-4 py-2 text-sm font-medium text-gray-600 hover:bg-gray-100 disabled:opacity-50 dark:text-gray-300 dark:hover:bg-white/10"
+        disabled={busy || guard.pending}
+        onClick={() => guard.run(() => skip.mutateAsync(stepKey))}
+      >
+        Preskoči
+      </button>
+      {guard.error && <ErrorLine message={guard.error} />}
+    </>
+  );
+}
+
+const INPUT_CLASS =
+  'w-full rounded-lg border px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-900';
+
+function LocationStep() {
+  const prefill = useOnboardingPrefill();
+  const step = useOnboardingStep('location');
+  const guard = useGuardedRun();
+  // Typed values win; until the owner types, the legal entity's data is offered.
+  const [name, setName] = useState<string | null>(null);
+  const [address, setAddress] = useState<string | null>(null);
+  const nameValue = name ?? prefill.data?.name ?? '';
+  const addressValue = address ?? prefill.data?.address ?? '';
+
+  return (
+    <form
+      className="space-y-4"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void guard.run(() =>
+          step.mutateAsync({
+            name: nameValue.trim(),
+            ...(addressValue.trim() ? { address: addressValue.trim() } : {}),
+          })
+        );
+      }}
+    >
+      <p className="text-sm text-gray-600 dark:text-gray-300">
+        Kako se zove vaš lokal? Podatke možete kasnije izmeniti.
+      </p>
+      <div>
+        <label htmlFor="fr-name" className="mb-1 block text-sm font-medium">
+          Naziv lokala
+        </label>
+        <input
+          id="fr-name"
+          className={INPUT_CLASS}
+          value={nameValue}
+          maxLength={255}
+          onChange={(e) => setName(e.target.value)}
+        />
+      </div>
+      <div>
+        <label htmlFor="fr-address" className="mb-1 block text-sm font-medium">
+          Adresa
+        </label>
+        <input
+          id="fr-address"
+          className={INPUT_CLASS}
+          value={addressValue}
+          maxLength={255}
+          onChange={(e) => setAddress(e.target.value)}
+        />
+      </div>
+      <ErrorLine message={guard.error} />
+      <div className="flex justify-end">
+        <button
+          type="submit"
+          className="btn-primary inline-flex items-center gap-2"
+          disabled={guard.pending || !nameValue.trim()}
+        >
+          <Spinner show={guard.pending} />
+          Dalje
+        </button>
+      </div>
+    </form>
+  );
+}
+
+function StationsStep() {
+  const step = useOnboardingStep('stations');
+  const guard = useGuardedRun();
+  const [chosen, setChosen] = useState<string[]>(STATION_OPTIONS.map((s) => s.code));
+
+  return (
+    <div className="space-y-4">
+      <p className="text-sm text-gray-600 dark:text-gray-300">
+        Gde se priprema porudžbina? Izaberite stanice koje imate.
+      </p>
+      <div className="space-y-2">
+        {STATION_OPTIONS.map((station) => (
+          <label key={station.code} className="flex items-center gap-3 text-sm">
+            <input
+              type="checkbox"
+              checked={chosen.includes(station.code)}
+              onChange={(e) =>
+                setChosen((prev) =>
+                  e.target.checked
+                    ? [...prev, station.code]
+                    : prev.filter((c) => c !== station.code)
+                )
+              }
+            />
+            {station.name}
+          </label>
+        ))}
+      </div>
+      <ErrorLine message={guard.error} />
+      <div className="flex justify-end gap-2">
+        <SkipButton stepKey="stations" busy={guard.pending} />
+        <button
+          type="button"
+          className="btn-primary inline-flex items-center gap-2"
+          disabled={guard.pending || chosen.length === 0}
+          onClick={() =>
+            guard.run(() =>
+              step.mutateAsync({
+                stations: STATION_OPTIONS.filter((s) => chosen.includes(s.code)).map((s) => ({
+                  code: s.code,
+                  name: s.name,
+                })),
+              })
+            )
+          }
+        >
+          <Spinner show={guard.pending} />
+          Dalje
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function OwnerPinStep() {
+  const step = useOnboardingStep('owner_pin');
+  const guard = useGuardedRun();
+  const [pin, setPin] = useState('');
+  const valid = /^[0-9]{4,6}$/.test(pin);
+
+  return (
+    <form
+      className="space-y-4"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (!valid) return;
+        void guard.run(
+          () => step.mutateAsync({ pin }),
+          (err) => {
+            const e = err as StepError | null;
+            if (e?.code === 'PIN_TAKEN') return PIN_TAKEN_MESSAGE;
+            if (e?.code === 'PIN_FORMAT') return PIN_FORMAT_MESSAGE;
+            // A repeat call on a settled step answers 409: the PIN is already set, so this is the
+            // progress refetch's job (it moves the wizard on), not an error to show.
+            if (e?.status === 409) return null;
+            return errorText(err, 'PIN nije sačuvan. Pokušajte ponovo.');
+          }
+        );
+      }}
+    >
+      <p className="text-sm text-gray-600 dark:text-gray-300">Izaberite PIN od 4 do 6 cifara.</p>
+      <p className="text-sm text-gray-600 dark:text-gray-300">
+        Na kasi se prijavljujete samo ovim PIN-om.
+      </p>
+      <div>
+        <label htmlFor="fr-pin" className="mb-1 block text-sm font-medium">
+          PIN
+        </label>
+        <input
+          id="fr-pin"
+          className={`${INPUT_CLASS} max-w-xs tracking-widest`}
+          type="password"
+          inputMode="numeric"
+          autoComplete="new-password"
+          maxLength={6}
+          value={pin}
+          onChange={(e) => setPin(e.target.value.replace(/\D/g, ''))}
+        />
+      </div>
+      <ErrorLine message={guard.error} />
+      <div className="flex justify-end gap-2">
+        <SkipButton stepKey="owner_pin" busy={guard.pending} />
+        <button
+          type="submit"
+          className="btn-primary inline-flex items-center gap-2"
+          disabled={guard.pending || !valid}
+        >
+          <Spinner show={guard.pending} />
+          Dalje
+        </button>
+      </div>
+    </form>
+  );
+}
+
+function MenuStep() {
+  const step = useOnboardingStep('menu');
+  const guard = useGuardedRun();
+
+  return (
+    <div className="space-y-4">
+      <p className="text-sm text-gray-600 dark:text-gray-300">
+        Primer menija je kopija koju možete izmeniti. Možete početi i sa praznim menijem.
+      </p>
+      <ErrorLine message={guard.error} />
+      <div className="flex flex-wrap justify-end gap-2">
+        <SkipButton stepKey="menu" busy={guard.pending} />
+        <button
+          type="button"
+          className="rounded-lg border px-4 py-2 text-sm font-medium disabled:opacity-50 dark:border-gray-600"
+          disabled={guard.pending}
+          onClick={() => guard.run(() => step.mutateAsync({ mode: 'empty' }))}
+        >
+          Počni sa praznim menijem
+        </button>
+        <button
+          type="button"
+          className="btn-primary inline-flex items-center gap-2"
+          disabled={guard.pending}
+          onClick={() => guard.run(() => step.mutateAsync({ mode: 'sample' }))}
+        >
+          <Spinner show={guard.pending} />
+          Učitaj primer menija
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function TablesStep() {
+  const step = useOnboardingStep('tables');
+  const guard = useGuardedRun();
+  const [count, setCount] = useState('10');
+  const n = Number(count);
+  const valid = Number.isInteger(n) && n >= 1 && n <= 200;
+
+  return (
+    <form
+      className="space-y-4"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (valid) void guard.run(() => step.mutateAsync({ count: n }));
+      }}
+    >
+      <div>
+        <label htmlFor="fr-tables" className="mb-1 block text-sm font-medium">
+          Koliko stolova imate?
+        </label>
+        <input
+          id="fr-tables"
+          className={`${INPUT_CLASS} max-w-[8rem]`}
+          type="number"
+          min={1}
+          max={200}
+          value={count}
+          onChange={(e) => setCount(e.target.value)}
+        />
+        <p className="mt-1 text-xs text-gray-500">Napravićemo stolove 1 do {valid ? n : 'N'}.</p>
+      </div>
+      <ErrorLine message={guard.error} />
+      <div className="flex justify-end gap-2">
+        <SkipButton stepKey="tables" busy={guard.pending} />
+        <button
+          type="submit"
+          className="btn-primary inline-flex items-center gap-2"
+          disabled={guard.pending || !valid}
+        >
+          <Spinner show={guard.pending} />
+          Dalje
+        </button>
+      </div>
+    </form>
+  );
+}
+
+function ConnectStep() {
+  return (
+    <div className="space-y-4">
+      <p className="text-sm text-gray-600 dark:text-gray-300">
+        Povežite kasu i kuhinju sa lokalom. Vodič vas vodi korak po korak.
+      </p>
+      <div className="flex justify-end gap-2">
+        <SkipButton stepKey="connect" busy={false} />
+        <Link href="/locations/connect" className="btn-primary inline-flex items-center gap-2">
+          Povežite restoran
+        </Link>
+      </div>
+    </div>
+  );
+}
+
+const STEP_BODIES: Record<OnboardingStepKey, () => JSX.Element> = {
+  location: LocationStep,
+  stations: StationsStep,
+  owner_pin: OwnerPinStep,
+  menu: MenuStep,
+  tables: TablesStep,
+  connect: ConnectStep,
+};
+
+/**
+ * First-run setup for a new owner. The server is the only record of progress: the current step is
+ * always "the first one the server still calls pending", so a reload, a second tab or a half-done
+ * request all land on the same step instead of a position remembered in this browser.
+ */
+export default function PrvoPokretanjePage() {
+  const canManage = usePermission(PERMISSIONS.SETTINGS_MANAGE);
+  const progressQuery = useOnboardingProgress({ enabled: canManage });
+  const progress = progressQuery.data;
+
+  if (!canManage) {
+    return (
+      <div className="admin-card p-6">
+        <h1 className="text-xl font-bold admin-heading">Prvo pokretanje</h1>
+        <p className="mt-2 text-sm text-gray-600 dark:text-gray-300">
+          Prvo pokretanje može da obavi vlasnik lokala.
+        </p>
+      </div>
+    );
+  }
+
+  if (!progress) {
+    return (
+      <p role="status" className="flex items-center gap-2 text-sm text-gray-500">
+        <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> Učitavam…
+      </p>
+    );
+  }
+
+  const current = progress.steps.find((s) => s.status === 'pending');
+  const Body = current ? STEP_BODIES[current.key] : null;
+
+  return (
+    <div className="mx-auto max-w-3xl">
+      <div className="mb-6">
+        <h1 className="text-2xl font-bold admin-heading">Prvo pokretanje</h1>
+        <p className="mt-1 text-sm text-gray-600 dark:text-gray-300">
+          Nekoliko koraka do prve porudžbine. Napredak se čuva, pa možete nastaviti kad god želite.
+        </p>
+      </div>
+
+      <ol className="mb-6 grid grid-cols-3 gap-2 sm:grid-cols-6" aria-label="Koraci">
+        {progress.steps.map((s) => (
+          <li
+            key={s.key}
+            aria-current={current?.key === s.key ? 'step' : undefined}
+            className={`flex items-center gap-1 text-xs font-medium ${
+              current?.key === s.key
+                ? 'text-primary-600'
+                : s.status === 'pending'
+                  ? 'text-gray-400'
+                  : 'text-gray-600 dark:text-gray-300'
+            }`}
+          >
+            {s.status === 'pending' ? null : <Check className="h-3.5 w-3.5" aria-hidden />}
+            <span>{STEP_TITLES[s.key]}</span>
+            {s.status === 'skipped' && <span className="sr-only"> (preskočeno)</span>}
+          </li>
+        ))}
+      </ol>
+
+      <div className="admin-card p-6">
+        {current && Body ? (
+          <>
+            <h2 className="mb-4 text-lg font-semibold text-gray-900 dark:text-white">
+              {STEP_TITLES[current.key]}
+            </h2>
+            {/* Keyed by step so a step's typed values and error never leak into the next one. */}
+            <Body key={current.key} />
+          </>
+        ) : (
+          <div className="space-y-3 text-center">
+            <CircleCheck className="mx-auto h-8 w-8 text-emerald-500" aria-hidden />
+            <h2 className="text-lg font-semibold">Prvo pokretanje je završeno</h2>
+            <Link href="/" className="btn-primary inline-flex items-center gap-2">
+              Na početnu
+            </Link>
+          </div>
+        )}
+      </div>
+
+      {progress.locationId && (
+        <details className="mt-4 text-xs text-gray-500">
+          <summary className="cursor-pointer">Tehnički detalji</summary>
+          <p className="mt-2 break-all font-mono">Lokal: {progress.locationId}</p>
+        </details>
+      )}
+    </div>
+  );
+}

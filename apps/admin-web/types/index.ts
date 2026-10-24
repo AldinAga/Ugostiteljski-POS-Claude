@@ -1152,3 +1152,28 @@ export interface PairingCodeStatus {
   /** A heartbeat arrived after redemption: the device is running with its new credential. */
   heardFromSince: boolean;
 }
+
+// ============================================
+// First-run onboarding (GET /onboarding/progress and the step routes)
+// ============================================
+
+export type OnboardingStepKey =
+  'location' | 'stations' | 'owner_pin' | 'menu' | 'tables' | 'connect';
+export type OnboardingStepStatus = 'pending' | 'done' | 'skipped';
+
+export interface OnboardingStepView {
+  key: OnboardingStepKey;
+  status: OnboardingStepStatus;
+  completedAt: string | null;
+}
+
+export interface OnboardingProgress {
+  steps: OnboardingStepView[];
+  locationId: string | null;
+  complete: boolean;
+}
+
+export interface OnboardingPrefill {
+  name: string | null;
+  address: string | null;
+}
