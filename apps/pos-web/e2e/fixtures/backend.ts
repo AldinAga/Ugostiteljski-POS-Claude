@@ -358,6 +358,7 @@ const PAIRING_VERIFY_PATH = '/api/pairing/verify';
  */
 const DEVICE_ID_KEY = 'gateway_device_id';
 const DEVICE_CREDENTIAL_KEY = 'gateway_device_credential';
+const DEVICE_TENANT_KEY = 'gateway_device_tenant_id';
 
 /**
  * Sentinel making the seed fire exactly ONCE per tab, not on every navigation.
@@ -372,13 +373,23 @@ const SEED_SENTINEL_KEY = 'e2e_device_credential_seeded';
 
 async function seedDeviceCredential(page: Page): Promise<void> {
   await page.addInitScript(
-    ([sentinelKey, idKey, credKey, deviceId, credential]) => {
+    ([sentinelKey, idKey, credKey, tenantKey, deviceId, credential, tenantId]) => {
       if (sessionStorage.getItem(sentinelKey)) return;
       sessionStorage.setItem(sentinelKey, '1');
       localStorage.setItem(idKey, deviceId);
       localStorage.setItem(credKey, credential);
+      // The terminal's restaurant comes from its pairing, not from the build.
+      localStorage.setItem(tenantKey, tenantId);
     },
-    [SEED_SENTINEL_KEY, DEVICE_ID_KEY, DEVICE_CREDENTIAL_KEY, DEVICE_ID, DEVICE_CREDENTIAL]
+    [
+      SEED_SENTINEL_KEY,
+      DEVICE_ID_KEY,
+      DEVICE_CREDENTIAL_KEY,
+      DEVICE_TENANT_KEY,
+      DEVICE_ID,
+      DEVICE_CREDENTIAL,
+      TENANT_ID,
+    ]
   );
 }
 

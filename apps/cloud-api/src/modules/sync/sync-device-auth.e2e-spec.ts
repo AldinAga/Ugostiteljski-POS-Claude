@@ -15,6 +15,7 @@
  */
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
+import { ConfigModule } from '@nestjs/config';
 import * as http from 'http';
 import { randomUUID } from 'crypto';
 import * as schema from '../../database/schema';
@@ -332,7 +333,13 @@ describe('POST /sync/events — device-credential authentication (real app + in-
     };
 
     const moduleRef = await Test.createTestingModule({
-      imports: [DatabaseModule, DevicesModule],
+      imports: [
+        // DeviceController reads employeeAssertion.* through ConfigService; no env file, so the
+        // harness stays hermetic and trust-keys answers 503 (not configured) as in a bare install.
+        ConfigModule.forRoot({ isGlobal: true, ignoreEnvFile: true }),
+        DatabaseModule,
+        DevicesModule,
+      ],
       controllers: [SyncController],
       providers: [
         SyncService,

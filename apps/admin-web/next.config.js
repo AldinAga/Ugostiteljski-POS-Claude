@@ -52,13 +52,13 @@ const contentSecurityPolicy = [
   "object-src 'none'",
   "base-uri 'none'",
   "form-action 'self'",
-  // Was 'none'. The login-screen background can be configured (from central-admin-web) as a
+  // Was 'none'. The login-screen background component can render a
   // YouTube video -- youtube-nocookie.com is the ONLY origin allowed to be framed, not a
   // broad relaxation of this policy. See components/LoginBackground.tsx.
   // https://challenges.cloudflare.com added alongside youtube-nocookie.com: the
   // Turnstile bot-check widget on the login form renders its (visible or
   // invisible) challenge in an iframe from that origin.
-  "frame-src https://www.youtube-nocookie.com https://challenges.cloudflare.com",
+  'frame-src https://www.youtube-nocookie.com https://challenges.cloudflare.com',
   "frame-ancestors 'none'",
 ]
   .join('; ')

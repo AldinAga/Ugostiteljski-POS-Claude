@@ -84,38 +84,6 @@ export async function fillEveryTenantTable(
   const now = new Date();
   const u = () => randomUUID();
 
-  let [plan] = await db.select().from(schema.plans).limit(1);
-  if (!plan) {
-    [plan] = await db
-      .insert(schema.plans)
-      .values({
-        code: `p-${u().slice(0, 8)}`,
-        name: 'Test plan',
-        priceMonthlyCents: 100,
-        features: [],
-      })
-      .returning();
-  }
-  const [subscription] = await db
-    .insert(schema.subscriptions)
-    .values({
-      tenantId,
-      planId: plan.id,
-      status: 'active',
-      currentPeriodStart: now,
-      currentPeriodEnd: now,
-    })
-    .returning();
-  await db.insert(schema.entitlementSnapshots).values({
-    tenantId,
-    subscriptionId: subscription.id,
-    snapshotHash: u(),
-    payload: { revision: 1 },
-    signature: 'sig',
-    issuerKeyId: 'test',
-    issuedAt: now,
-    expiresAt: now,
-  });
   await db
     .insert(schema.auditLogs)
     .values({ tenantId, actorType: 'system', action: 'test.fixture' });
@@ -184,11 +152,12 @@ export async function fillEveryTenantTable(
     codeHash: u(),
     expiresAt: now,
   });
+  await db.insert(schema.tenantLicenceState).values({ tenantId, subscriptionId: u() });
   await db.insert(schema.tenantModuleSettings).values({
     tenantId,
     moduleKey: 'kds',
     enabled: true,
-    setByActorType: 'central_admin',
+    setByActorType: 'tenant_admin',
     setBy: 'test',
   });
   await db

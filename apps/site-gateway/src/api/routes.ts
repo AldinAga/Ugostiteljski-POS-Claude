@@ -2,7 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import type Database from 'better-sqlite3';
 import { Type } from '@sinclair/typebox';
 import type { Logger } from '../core/logger.js';
-import type { EntitlementCacheService } from '../components/entitlement-cache.js';
+import type { LicenceSnapshot } from '../licensing/licence-manager.js';
 import type { HardLockManager } from '../components/hard-lock.js';
 import type { DevicePairingService } from '../components/device-pairing.js';
 import type { ModuleAccessResolver } from '../components/module-access-resolver.js';
@@ -35,19 +35,53 @@ const KeyParams = Type.Object(
 
 export interface ApiRouteDeps {
   pairingLimiter?: PairingAttemptLimiter;
+  refreshThrottle?: RefreshThrottle;
+}
+
+/**
+ * Sliding one-minute window per caller. In memory, like PairingAttemptLimiter: the window is
+ * a minute and a restart that resets it needs host access anyway.
+ */
+export class RefreshThrottle {
+  private readonly hits = new Map<string, number[]>();
+
+  constructor(
+    private readonly limit = 6,
+    private readonly windowMs = 60_000,
+    private readonly now: () => number = () => Date.now()
+  ) {}
+
+  take(key: string): boolean {
+    const t = this.now();
+    const recent = (this.hits.get(key) ?? []).filter((h) => t - h < this.windowMs);
+    if (recent.length >= this.limit) {
+      this.hits.set(key, recent);
+      return false;
+    }
+    recent.push(t);
+    this.hits.set(key, recent);
+    return true;
+  }
+}
+
+/** The slice of LicenceManager the licence routes use. */
+export interface LicenceRouteSource {
+  evaluate(): LicenceSnapshot;
+  refreshLicence(): Promise<void>;
 }
 
 export function registerApiRoutes(
   gateway: FastifyInstance,
   db: Database.Database,
   logger: Logger,
-  entitlementCache: EntitlementCacheService,
+  licence: LicenceRouteSource,
   hardLockManager: HardLockManager,
   devicePairing: DevicePairingService,
-  moduleAccess?: ModuleAccessResolver,
+  moduleAccess: ModuleAccessResolver,
   deps: ApiRouteDeps = {}
 ): void {
   const pairingLimiter = deps.pairingLimiter ?? new PairingAttemptLimiter();
+  const refreshThrottle = deps.refreshThrottle ?? new RefreshThrottle();
 
   // Device identity (legacy single-row helpers)
   gateway.get('/api/device', async (_request, reply) => {
@@ -222,35 +256,29 @@ export function registerApiRoutes(
     });
   });
 
-  // Entitlement routes. The tenant comes from the authenticated device -- the old
-  // `x-tenant-id` header let any caller read any tenant's entitlement snapshot.
-  gateway.get('/api/entitlement/status', async (request, reply) => {
+  // Licence routes (the paths keep their historical "entitlement" name; POS clients and the
+  // hard-lock allow-list's `refresh_entitlement` know them). The licence is this gateway's own
+  // Centralni admin installation licence, verified offline; nothing here is per-tenant input,
+  // and nothing secret (the installation key) is ever part of the answer.
+  gateway.get('/api/entitlement/status', async (_request, reply) => {
     const hl = await hardLockManager.getStatus();
-    const effectiveTenant = request.tenantId;
-
-    if (effectiveTenant) {
-      const snap = entitlementCache.getActiveSnapshot(effectiveTenant);
-      return reply.send({
-        snapshot: snap.snapshot,
-        snapshotHash: snap.snapshotHash,
-        isFresh: snap.isFresh,
-        revision: snap.revision,
-        error: snap.error,
-        hardLock: {
-          isLocked: hl.isLocked,
-          reason: hl.reason,
-          reasonCode: hl.reasonCode,
-        },
-      });
-    }
-
-    const result = hl.entitlement;
+    const licence = hl.licence;
     return reply.send({
-      snapshot: result?.snapshot ?? null,
-      snapshotHash: result?.snapshotHash ?? '',
-      isFresh: result?.isFresh ?? false,
-      revision: result?.revision,
-      error: result?.error,
+      licence: licence && {
+        state: licence.state,
+        reason: licence.reason ?? null,
+        modules: licence.modules,
+        installationId: licence.installationId,
+        revision: licence.revision,
+        subscriptionStatus: licence.subscriptionStatus,
+        validUntil: licence.validUntil,
+        graceUntil: licence.graceUntil,
+        activated: licence.activated,
+        revoked: licence.revoked,
+        activationError: licence.activationError,
+        lastRefreshAt: licence.lastRefreshAt,
+        lastRefreshError: licence.lastRefreshError,
+      },
       hardLock: {
         isLocked: hl.isLocked,
         reason: hl.reason,
@@ -261,15 +289,27 @@ export function registerApiRoutes(
     });
   });
 
-  gateway.post('/api/entitlement/refresh', async (_request, reply) => {
-    const result = await entitlementCache.refresh();
-    await hardLockManager.forceRefresh();
+  gateway.post('/api/entitlement/refresh', async (request, reply) => {
+    // Exempt from hard lock, so always reachable by a paired till, and each call is a signed
+    // request to Centralni admin: a stuck client must not turn it into a flood.
+    const key = request.device?.id ?? request.ip;
+    if (!refreshThrottle.take(key)) {
+      return reply.status(429).send({
+        error: {
+          code: 'TOO_MANY_REFRESHES',
+          message: 'Previše zahteva za osvežavanje licence. Sačekajte minut pa pokušajte ponovo.',
+        },
+      });
+    }
+    await licence.refreshLicence();
+    const state = await hardLockManager.forceRefresh();
+    const snapshot = licence.evaluate();
     return reply.send({
-      snapshot: result.snapshot,
-      snapshotHash: result.snapshotHash,
-      isFresh: result.isFresh,
-      revision: result.revision,
-      error: result.error,
+      state: snapshot.state,
+      reason: snapshot.reason ?? null,
+      revision: snapshot.revision,
+      error: snapshot.lastRefreshError,
+      hardLock: { isLocked: state.isLocked, reason: state.reason, reasonCode: state.reasonCode },
     });
   });
 
@@ -285,37 +325,16 @@ export function registerApiRoutes(
     },
     async (request, reply) => {
       const params = request.params as { moduleId: string };
-      if (moduleAccess) {
-        const access = moduleAccess.resolve({
-          tenantId: request.tenantId ?? '',
-          moduleKey: params.moduleId,
-        });
-        return reply.send({
-          moduleId: params.moduleId,
-          enabled: access.enabled,
-          reason: access.reason,
-          config: access.config,
-        });
-      }
-      const enabled = entitlementCache.isModuleEnabled(params.moduleId);
-      return reply.send({ moduleId: params.moduleId, enabled });
-    }
-  );
-
-  gateway.get(
-    '/api/entitlement/feature/:featureKey',
-    {
-      schema: {
-        params: Type.Object(
-          { featureKey: Type.String({ minLength: 1, maxLength: 128 }) },
-          { additionalProperties: false }
-        ),
-      },
-    },
-    async (request, reply) => {
-      const params = request.params as { featureKey: string };
-      const enabled = entitlementCache.isFeatureEnabled(params.featureKey);
-      return reply.send({ featureKey: params.featureKey, enabled });
+      const access = moduleAccess.resolve({
+        tenantId: request.tenantId ?? '',
+        moduleKey: params.moduleId,
+      });
+      return reply.send({
+        moduleId: params.moduleId,
+        enabled: access.enabled,
+        reason: access.reason,
+        config: access.config,
+      });
     }
   );
 

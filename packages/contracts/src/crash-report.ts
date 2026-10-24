@@ -1,8 +1,8 @@
 /**
  * Crash Report Types
  *
- * Wire types for the central-admin read routes over `crash_reports`
- * (`apps/cloud-api/src/modules/central-admin/central-crash-report.*`). One row
+ * Wire types for reading `crash_reports` (the viewer moves to Centralni admin in phase 3;
+ * POS itself only ingests, see apps/cloud-api/src/modules/telemetry). One row
  * per deduplicated incident, keyed on `(app, appVersion, fingerprint)` - see
  * `docs/crash-reporting.md` for the full contract the ingest route implements.
  *
@@ -20,17 +20,12 @@ import { type Cursor, type PaginatedResponse, decodeCursor, encodeCursor } from 
 /**
  * `crash_reports.app` enum values on the wire - mirrors cloud-api's
  * `crashReportAppEnum` (`apps/cloud-api/src/database/schema/index.ts`) and
- * the five client crash reporters. Kept as a runtime array (not a bare union)
+ * the four client crash reporters (the database enum still carries the retired central web
+ * app's label for historical rows; it is no longer accepted on ingest). Kept as a runtime array (not a bare union)
  * so a consumer can validate/enumerate it, matching this package's
  * `ERROR_CODES` convention.
  */
-export const CRASH_REPORT_APPS = [
-  'pos-web',
-  'kds-web',
-  'admin-web',
-  'central-admin-web',
-  'owner-mobile',
-] as const;
+export const CRASH_REPORT_APPS = ['pos-web', 'kds-web', 'admin-web', 'owner-mobile'] as const;
 
 export type CrashReportApp = (typeof CRASH_REPORT_APPS)[number];
 
@@ -61,7 +56,7 @@ export interface CrashReportSample {
 }
 
 /**
- * One row of `GET /central/crash-reports`. `message` is the latest-received
+ * One row of a crash-report list. `message` is the latest-received
  * sample's `errorMessage` - the list view cannot show both samples, so it
  * shows the one that reflects what is currently happening.
  */
@@ -84,7 +79,7 @@ export interface CrashReportListItem {
 
 export type CrashReportListResponse = PaginatedResponse<CrashReportListItem>;
 
-/** `GET /central/crash-reports/:id` - both samples in full, plus counters/clocks. */
+/** One crash report - both samples in full, plus counters/clocks. */
 export interface CrashReportDetail {
   readonly id: string;
   readonly app: CrashReportApp;

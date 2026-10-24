@@ -396,7 +396,7 @@ export class UpdateLegalEntityDto {
 export class SetTenantModuleLocalDisableDto {
   @ApiProperty({
     description:
-      "Force this module off tenant-wide (or re-enable it, if the tenant's own admin previously disabled it). Can never exceed plan entitlement or an active central-admin override.",
+      "Force this module off tenant-wide (or re-enable it, if the tenant's own admin previously disabled it). Can never exceed the licence from Centralni admin.",
   })
   @IsBoolean()
   enabled!: boolean;

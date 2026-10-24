@@ -1,18 +1,13 @@
-import { Module, forwardRef } from '@nestjs/common';
-import { CentralAuthModule } from '../central-auth/central-auth.module';
+import { Module } from '@nestjs/common';
 import { PlatformController } from './platform.controller';
-import { CentralPlatformController } from './central-platform.controller';
-import { TenantPlatformController } from './tenant-platform.controller';
 import { PlatformService } from './platform.service';
 import { TurnstileService } from './turnstile.service';
-import { TurnstileSecretEncryptionService } from './turnstile-secret-encryption.service';
 
+// Public, read-only login-screen configuration (Turnstile keys and background), both from the
+// environment. TurnstileService is exported for AuthModule's login controllers.
 @Module({
-  imports: [forwardRef(() => CentralAuthModule)],
-  controllers: [PlatformController, CentralPlatformController, TenantPlatformController],
-  providers: [PlatformService, TurnstileService, TurnstileSecretEncryptionService],
-  // TurnstileService is consumed by AuthModule/CentralAuthModule's own login controllers to
-  // enforce the bot-check when configured -- see those modules' imports.
+  controllers: [PlatformController],
+  providers: [PlatformService, TurnstileService],
   exports: [TurnstileService],
 })
 export class PlatformModule {}

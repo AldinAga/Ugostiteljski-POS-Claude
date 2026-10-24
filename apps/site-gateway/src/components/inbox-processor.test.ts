@@ -1,8 +1,14 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { runMigrations } from '../database/migrate.js';
-import { InboxProcessor, type EntitlementCacheLike } from './inbox-processor.js';
-import type { SignedEntitlement } from './entitlement-cache.js';
+import { InboxProcessor, type LicenceSink } from './inbox-processor.js';
+import { ParentDouble } from '../test-support/parent-double.js';
+import { LicenceStore } from '../licensing/licence-store.js';
+import { LicenceClient } from '../licensing/licence-client.js';
+import { LicenceManager } from '../licensing/licence-manager.js';
 
 function makeLogger() {
   return {
@@ -24,26 +30,23 @@ function getRow(db: Database.Database, id: string) {
   return db.prepare('SELECT * FROM inbox WHERE id = ?').get(id) as any;
 }
 
-function makeSignedEntitlement(revision: number): SignedEntitlement {
-  return {
-    payload: {
-      tenant_id: 'tenant-1',
-      subscription_id: 'sub-1',
-      status: 'active',
-      revision,
-      valid_from: new Date().toISOString(),
-      valid_until: new Date(Date.now() + 86400000).toISOString(),
-      issued_at: new Date().toISOString(),
-      features: [],
-      locations_limit: null,
-      users_limit: null,
-      module_entitlements: [],
-      nonce: `nonce-${revision}`,
-      key_id: 'key-1',
-    },
-    signature: 'sig',
-    issuerKeyId: 'key-1',
-  };
+/**
+ * A real activated LicenceManager against ParentDouble, so the revision rules below are
+ * the SDK's (signature, installation, monotonic revision), not a fake that was told the answer.
+ */
+async function activatedLicence(db: Database.Database, dataDir: string) {
+  const double = new ParentDouble();
+  const store = new LicenceStore(db, dataDir);
+  const licence = new LicenceManager({
+    store,
+    client: new LicenceClient({ baseUrl: double.baseUrl, fetchImpl: double.fetch }),
+    rootKeySet: double.rootKeySet(),
+    logger: { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} } as any,
+    version: '1.0.0',
+  });
+  const outcome = await licence.activate(double.issueActivationCode());
+  if (!outcome.ok) throw new Error(outcome.message);
+  return { double, store, licence, installationId: store.getInstallationId()! };
 }
 
 describe('InboxProcessor', () => {
@@ -149,111 +152,95 @@ describe('InboxProcessor', () => {
     });
   });
 
-  describe('entitlement revision handling (out-of-order / stale protection)', () => {
-    function makeFakeEntitlementCache(
-      initialRevision = 0
-    ): EntitlementCacheLike & { stored: SignedEntitlement[] } {
-      let lastActivated = initialRevision;
-      const stored: SignedEntitlement[] = [];
-      return {
-        stored,
-        verifySignature: () => ({ valid: true }),
-        store: (signed: SignedEntitlement) => {
-          stored.push(signed);
-          if (signed.payload.revision > lastActivated) lastActivated = signed.payload.revision;
-        },
-        getLastActivatedRevision: () => lastActivated,
-      };
-    }
+  describe('licence revision handling (out-of-order / stale protection)', () => {
+    let dataDir: string;
+    beforeEach(() => {
+      dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'inbox-licence-'));
+    });
+    afterEach(() => fs.rmSync(dataDir, { recursive: true, force: true }));
 
-    it('applies a fresh entitlement revision', async () => {
-      const cache = makeFakeEntitlementCache(0);
-      const processor = new InboxProcessor(db, logger, { entitlementCache: cache });
+    it('applies a fresh, authentic licence revision', async () => {
+      const { double, store, licence, installationId } = await activatedLicence(db, dataDir);
+      const processor = new InboxProcessor(db, logger, { licence });
       processor.enqueue({
         id: 'evt-rev-10',
-        messageType: 'entitlement.revision',
+        messageType: 'licence.envelope',
         source: 'cloud',
-        payload: makeSignedEntitlement(10),
+        payload: double.signFor(installationId, { modules: ['orders'] }, 10),
         revision: 10,
       });
 
       await processor.pollOnce();
 
-      expect(cache.stored).toHaveLength(1);
-      expect(cache.stored[0].payload.revision).toBe(10);
+      expect(store.getEnvelope()?.payload.revision).toBe(10);
       expect(getRow(db, 'evt-rev-10').processed_at).not.toBeNull();
     });
 
-    it('does not corrupt state when an older revision arrives after a newer one was already applied (out-of-order delivery)', async () => {
-      const cache = makeFakeEntitlementCache(0);
-      const processor = new InboxProcessor(db, logger, { entitlementCache: cache });
+    it('does not corrupt state when an older revision arrives after a newer one (out-of-order delivery)', async () => {
+      const { double, store, licence, installationId } = await activatedLicence(db, dataDir);
+      const processor = new InboxProcessor(db, logger, { licence });
 
-      // Revision 10 arrives and is applied first.
       processor.enqueue({
         id: 'evt-10',
-        messageType: 'entitlement.revision',
+        messageType: 'licence.envelope',
         source: 'cloud',
-        payload: makeSignedEntitlement(10),
+        payload: double.signFor(installationId, {}, 10),
         revision: 10,
       });
       await processor.pollOnce();
-      expect(cache.getLastActivatedRevision()).toBe(10);
+      expect(store.getEnvelope()?.payload.revision).toBe(10);
 
-      // Revision 9 arrives late (out of order) — must NOT be applied over revision 10.
+      // Revision 9 arrives late — authentic, but must NOT be applied over revision 10.
       processor.enqueue({
         id: 'evt-9',
-        messageType: 'entitlement.revision',
+        messageType: 'licence.envelope',
         source: 'cloud',
-        payload: makeSignedEntitlement(9),
+        payload: double.signFor(installationId, {}, 9),
         revision: 9,
       });
       await processor.pollOnce();
 
-      expect(cache.stored.map((s) => s.payload.revision)).toEqual([10]); // rev 9 never stored
-      expect(cache.getLastActivatedRevision()).toBe(10); // unchanged
-      // Still acknowledged (processed) — it's a legitimate stale duplicate, not a retryable error.
+      expect(store.getEnvelope()?.payload.revision).toBe(10);
+      expect(store.getMemory().highestRevision).toBe(10);
+      // Still acknowledged — a legitimate stale duplicate, not a retryable error.
       expect(getRow(db, 'evt-9').processed_at).not.toBeNull();
     });
 
-    it('rejects an entitlement message with an invalid signature and does not apply it', async () => {
-      const cache: EntitlementCacheLike = {
-        verifySignature: () => ({ valid: false, reason: 'INVALID_SIGNATURE' }),
-        store: vi.fn(),
-        getLastActivatedRevision: () => 0,
-      };
-      const processor = new InboxProcessor(db, logger, { entitlementCache: cache });
+    it('rejects a tampered licence and does not apply it', async () => {
+      const { double, store, licence, installationId } = await activatedLicence(db, dataDir);
+      const forged = double.signFor(installationId, {}, 7);
+      forged.payload.modules = [...forged.payload.modules, 'everything'];
+      const processor = new InboxProcessor(db, logger, { licence });
       processor.enqueue({
         id: 'evt-bad-sig',
-        messageType: 'entitlement.revision',
+        messageType: 'licence.envelope',
         source: 'cloud',
-        payload: makeSignedEntitlement(5),
-        revision: 5,
+        payload: forged,
+        revision: 7,
       });
 
       await processor.pollOnce();
 
-      expect(cache.store).not.toHaveBeenCalled();
-      // Rejected (not applied) but still acknowledged — a permanently-invalid message
-      // must not be retried forever.
+      expect(store.getEnvelope()?.payload.revision).toBe(1);
+      // Rejected (not applied) but acknowledged — a permanently invalid message must not be
+      // retried forever.
       expect(getRow(db, 'evt-bad-sig').processed_at).not.toBeNull();
     });
   });
 
   describe('retry semantics for genuine processing failures', () => {
     it('leaves the message unprocessed and increments retry_count when the handler throws', async () => {
-      const cache: EntitlementCacheLike = {
-        verifySignature: () => {
-          throw new Error('cache backend unavailable');
+      const licence: LicenceSink = {
+        applyEnvelope: async () => {
+          throw new Error('licence store unavailable');
         },
-        store: vi.fn(),
-        getLastActivatedRevision: () => 0,
       };
-      const processor = new InboxProcessor(db, logger, { entitlementCache: cache });
+      const processor = new InboxProcessor(db, logger, { licence });
       processor.enqueue({
         id: 'evt-1',
-        messageType: 'entitlement.revision',
+        messageType: 'licence.envelope',
         source: 'cloud',
-        payload: makeSignedEntitlement(1),
+        payload: {},
         revision: 1,
       });
 
@@ -262,7 +249,7 @@ describe('InboxProcessor', () => {
       const row = getRow(db, 'evt-1');
       expect(row.processed_at).toBeNull();
       expect(row.retry_count).toBe(1);
-      expect(row.last_error).toContain('cache backend unavailable');
+      expect(row.last_error).toContain('licence store unavailable');
     });
   });
 });

@@ -18,8 +18,7 @@ interface LoginBackgroundConfig {
 
 const SLIDESHOW_INTERVAL_MS = 7000;
 
-/** Default photography, used until an operator configures something in central-admin's
- *  Postavke > Login pozadina (or if that fetch fails) -- the login screen must never render
+/** Default photography, used while LOGIN_BACKGROUND_URL is unset on cloud-api (or if that fetch fails) -- the login screen must never render
  *  with no background at all. Photo: Pexels (royalty-free), id 30682986. */
 const FALLBACK_IMAGE =
   'https://images.pexels.com/photos/30682986/pexels-photo-30682986.jpeg?auto=compress&cs=tinysrgb&w=1920';
@@ -47,7 +46,7 @@ function buildEmbedUrl(config: LoginBackgroundConfig, videoId: string): string {
 /**
  * Fetches the platform-wide login-background config (GET /platform/login-background, public,
  * no auth -- see cloud-api's PlatformController) and renders whichever of the three modes an
- * operator picked in central-admin-web: one photo, a cross-fading slideshow of several, or a
+ * deployment configured: one photo, a cross-fading slideshow of several, or a
  * YouTube video with configurable start/end/loop/controls/muted/autoplay. Falls back to a
  * fixed default photo if nothing has been configured yet, or if the fetch fails -- this must
  * never leave the login screen blank.

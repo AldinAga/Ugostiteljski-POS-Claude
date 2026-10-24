@@ -31,7 +31,8 @@ describe('site-gateway REDACT_PATHS', () => {
     for (const key of [
       'DEVICE_CREDENTIAL',
       'GATEWAY_ADMIN_TOKEN',
-      'ENTITLEMENT_PUBLIC_KEY',
+      'CENTRAL_ADMIN_ROOT_KEYSET',
+      'EMPLOYEE_ASSERTION_PUBLIC_KEY',
       'UPDATE_TRUSTED_PUBLIC_KEY',
     ]) {
       expect(REDACT_PATHS).toContain(key);

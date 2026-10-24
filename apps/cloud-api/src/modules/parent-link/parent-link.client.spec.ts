@@ -1,0 +1,109 @@
+import { HttpParentLinkClient } from './parent-link.client';
+import {
+  ParentLicenceUnknownError,
+  ParentRequestError,
+  ParentUnavailableError,
+} from './parent-link.errors';
+
+const json = (status: number, body: unknown) =>
+  new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+
+function clientWith(fetchImpl: jest.Mock) {
+  return new HttpParentLinkClient('http://parent.test/', 'sekret-token', fetchImpl as any);
+}
+
+describe('HttpParentLinkClient', () => {
+  it('sends the bearer token and reads the change feed from a cursor', async () => {
+    const fetchImpl = jest.fn(async () =>
+      json(200, {
+        changes: [{ seq: 4, kind: 'created', clientId: 'c', subscriptionId: 's' }],
+        nextSince: 4,
+      })
+    );
+    const out = await clientWith(fetchImpl).changes(3);
+
+    expect(out.nextSince).toBe(4);
+    const [url, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe('http://parent.test/v1/products/pos/changes?since=3&limit=200');
+    expect((init.headers as Record<string, string>).authorization).toBe('Bearer sekret-token');
+  });
+
+  it('maps a licence verdict and refuses to treat the parent\'s own "error" as an answer', async () => {
+    const ok = jest.fn(async () =>
+      json(200, {
+        status: 'active',
+        subscriptionStatus: 'active',
+        modules: ['orders'],
+        limits: { a: 1 },
+        currentPeriodEnd: 'x',
+        graceUntil: 'y',
+      })
+    );
+    expect(await clientWith(ok).checkLicence('c1')).toMatchObject({
+      status: 'active',
+      modules: ['orders'],
+    });
+    expect((ok.mock.calls[0] as any)[1].body).toBe(JSON.stringify({ clientId: 'c1' }));
+
+    const err = jest.fn(async () => json(200, { status: 'error', code: 'db_down' }));
+    // Its own class: the parent ANSWERED that it cannot tell, which is not an outage and must
+    // not stop a feed or a sweep (see ParentSyncService).
+    const rejected = await clientWith(err)
+      .checkLicence('c1')
+      .catch((e) => e);
+    expect(rejected).toBeInstanceOf(ParentLicenceUnknownError);
+    expect(rejected).not.toBeInstanceOf(ParentUnavailableError);
+  });
+
+  it('network failures, timeouts and 5xx become ParentUnavailableError - never a result', async () => {
+    await expect(
+      clientWith(
+        jest.fn(async () => {
+          throw new TypeError('fetch failed');
+        })
+      ).changes(0)
+    ).rejects.toBeInstanceOf(ParentUnavailableError);
+    await expect(
+      clientWith(jest.fn(async () => json(503, { code: 'x', message: 'y' }))).getClient('c')
+    ).rejects.toBeInstanceOf(ParentUnavailableError);
+    // An unparseable or unknown-shaped answer is not a success either.
+    await expect(
+      clientWith(jest.fn(async () => new Response('<html>proxy</html>', { status: 200 }))).changes(
+        0
+      )
+    ).rejects.toBeInstanceOf(ParentUnavailableError);
+    await expect(clientWith(jest.fn(async () => json(302, {}))).changes(0)).rejects.toBeInstanceOf(
+      ParentUnavailableError
+    );
+  });
+
+  it('a 4xx with {code,message} becomes a typed ParentRequestError', async () => {
+    const e = await clientWith(
+      jest.fn(async () => json(404, { code: 'client_not_found', message: 'Nema klijenta' }))
+    )
+      .getClient('c')
+      .catch((x) => x);
+    expect(e).toBeInstanceOf(ParentRequestError);
+    expect(e).toMatchObject({ code: 'client_not_found', status: 404 });
+  });
+
+  it("claimOwnerInvite surfaces the parent's 409 codes", async () => {
+    const e = await clientWith(
+      jest.fn(async () => json(409, { code: 'invite_locked', message: 'Zaključano' }))
+    )
+      .claimOwnerInvite('sub', { code: 'ABC', email: 'a@b.rs' })
+      .catch((x) => x);
+    expect(e).toMatchObject({ code: 'invite_locked', status: 409 });
+  });
+
+  it('never puts the service token into an error message', async () => {
+    const e = await clientWith(
+      jest.fn(async () => {
+        throw new Error('connect ECONNREFUSED with sekret-token');
+      })
+    )
+      .changes(0)
+      .catch((x) => x);
+    expect(String(e.message)).not.toContain('sekret-token');
+  });
+});

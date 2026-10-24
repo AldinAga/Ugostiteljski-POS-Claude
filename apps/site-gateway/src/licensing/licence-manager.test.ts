@@ -1,0 +1,550 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import Database from 'better-sqlite3';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { runMigrations } from '../database/migrate.js';
+import { ParentDouble } from '../test-support/parent-double.js';
+import { HardLockManager } from '../components/hard-lock.js';
+import { ModuleAccessResolver } from '../components/module-access-resolver.js';
+import type { Config } from '../config/index.js';
+import { LicenceStore, INSTALLATION_KEY_FILENAME } from './licence-store.js';
+import { LicenceClient } from './licence-client.js';
+import { LicenceManager, parseRootKeySet } from './licence-manager.js';
+import { TrustedClock } from './trusted-clock.js';
+
+/**
+ * The site gateway as an on-prem installation of Centralni admin (phase 2, Task 10). The parent
+ * here is ParentDouble: licences and key sets are signed with the real SDK and every
+ * signed request is verified with the SDK's verifier, so "VALID" below means a real Ed25519
+ * signature checked out, not a mock that said so.
+ */
+
+const HOUR = 60 * 60 * 1000;
+const DAY = 24 * HOUR;
+const logger = { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} } as any;
+const config = {} as Config;
+
+let dataDir: string;
+let db: Database.Database;
+let double: ParentDouble;
+let nowMs: number;
+const now = () => new Date(nowMs);
+
+beforeEach(() => {
+  dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'licence-'));
+  db = new Database(path.join(dataDir, 'site-gateway.db'));
+  runMigrations(db);
+  nowMs = Date.parse('2026-10-13T10:00:00.000Z');
+  double = new ParentDouble(now());
+  double.now = now;
+});
+afterEach(() => {
+  db.close();
+  fs.rmSync(dataDir, { recursive: true, force: true });
+});
+
+function gateway(
+  opts: {
+    fetchImpl?: typeof fetch;
+    rootKeySet?: ReturnType<ParentDouble['rootKeySet']> | null;
+    clock?: () => Date;
+    database?: Database.Database;
+  } = {}
+) {
+  const clockFn = opts.clock ?? now;
+  const database = opts.database ?? db;
+  const store = new LicenceStore(database, dataDir);
+  const client = new LicenceClient({
+    baseUrl: double.baseUrl,
+    fetchImpl: opts.fetchImpl ?? double.fetch,
+    now: clockFn,
+  });
+  const licence = new LicenceManager({
+    store,
+    client,
+    rootKeySet: opts.rootKeySet === undefined ? double.rootKeySet() : opts.rootKeySet,
+    logger,
+    version: '1.4.0',
+    now: clockFn,
+  });
+  const clock = new TrustedClock(database, { memory: () => store.getMemory(), now: clockFn });
+  const hardLock = new HardLockManager(config, { licence, clock }, logger);
+  const modules = new ModuleAccessResolver(config, licence);
+  return { store, client, licence, clock, hardLock, modules };
+}
+
+async function activated() {
+  const g = gateway();
+  const code = double.issueActivationCode();
+  const outcome = await g.licence.activate(code);
+  expect(outcome).toMatchObject({ ok: true });
+  return g;
+}
+
+describe('pairing activates the installation', () => {
+  it('activates with a fresh key pair and stores the signed licence', async () => {
+    const g = await activated();
+
+    const [inst] = [...double.installations.values()];
+    expect(g.store.getInstallationId()).toBe(inst.id);
+    expect(g.store.getEnvelope()?.payload.installation_id).toBe(inst.id);
+    expect(g.licence.evaluate()).toMatchObject({
+      state: 'VALID',
+      modules: expect.arrayContaining(['orders', 'kds']),
+    });
+    // The private half matches the registered public key: a signed heartbeat is accepted.
+    await g.licence.heartbeat();
+    expect(double.calls.at(-1)).toMatchObject({ path: '/v1/heartbeat', status: 200 });
+    expect((await g.hardLock.forceRefresh()).isLocked).toBe(false);
+  });
+
+  it('keeps the private key out of the database, in a file only the gateway can read', async () => {
+    const g = await activated();
+    const secret = JSON.parse(
+      fs.readFileSync(path.join(dataDir, INSTALLATION_KEY_FILENAME), 'utf8')
+    );
+    expect(secret.privateKey).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(secret.pendingActivationCode ?? null).toBeNull();
+    const dump = JSON.stringify(db.prepare('SELECT * FROM installation_licence').all());
+    expect(dump).not.toContain(secret.privateKey);
+    if (process.platform !== 'win32') {
+      expect(fs.statSync(path.join(dataDir, INSTALLATION_KEY_FILENAME)).mode & 0o077).toBe(0);
+    }
+    expect(g.store.getInstallationId()).toBeTruthy();
+  });
+
+  it('refuses to activate without a pinned root key set, and keeps the code for later', async () => {
+    const g = gateway({ rootKeySet: null });
+    const code = double.issueActivationCode();
+    const outcome = await g.licence.activate(code);
+    expect(outcome).toMatchObject({
+      ok: false,
+      message: expect.stringMatching(/CENTRAL_ADMIN_ROOT_KEYSET/),
+    });
+    // The parent was never asked, so the 72 h code is not burned.
+    expect(double.calls).toHaveLength(0);
+    expect(double.activationCodes.get(code)?.used).toBe(false);
+    const state = await g.hardLock.forceRefresh();
+    expect(state).toMatchObject({ isLocked: true, reasonCode: 'ENTITLEMENT_MISSING' });
+    expect(state.reason).toMatch(/Licenca nije aktivirana/);
+  });
+
+  it('stays hard-locked with "licenca nije aktivirana" when the parent is unreachable, and retries', async () => {
+    double.offline = true;
+    const g = gateway();
+    const code = double.issueActivationCode();
+    const outcome = await g.licence.activate(code);
+    expect(outcome).toMatchObject({ ok: false, retryable: true });
+    const locked = await g.hardLock.forceRefresh();
+    expect(locked.isLocked).toBe(true);
+    expect(locked.reason).toMatch(/Licenca nije aktivirana/);
+
+    double.offline = false;
+    await g.licence.retryPendingActivation();
+    expect(g.licence.evaluate().state).toBe('VALID');
+    expect((await g.hardLock.forceRefresh()).isLocked).toBe(false);
+  });
+
+  it('records a refused code in Serbian and stops retrying it', async () => {
+    const code = double.issueActivationCode();
+    double.activationCodes.get(code)!.used = true;
+    const g = gateway();
+    const outcome = await g.licence.activate(code);
+    expect(outcome).toMatchObject({ ok: false, retryable: false });
+    expect(outcome.ok === false && outcome.message).toMatch(/već iskorišćen/);
+    const calls = double.calls.length;
+    await g.licence.retryPendingActivation();
+    expect(double.calls.length).toBe(calls);
+    expect((await g.hardLock.forceRefresh()).reason).toMatch(/već iskorišćen/);
+  });
+});
+
+describe('offline operation on the stored licence', () => {
+  it('a restarted gateway with no network still runs on the stored, signed licence', async () => {
+    await activated();
+
+    const restarted = gateway({
+      fetchImpl: (async () => {
+        throw new TypeError('fetch failed');
+      }) as unknown as typeof fetch,
+    });
+    await restarted.licence.heartbeat();
+    await restarted.licence.refreshLicence();
+
+    expect(restarted.licence.evaluate().state).toBe('VALID');
+    expect((await restarted.hardLock.forceRefresh()).isLocked).toBe(false);
+  });
+
+  it('keeps working through grace while the parent is down, then hard-locks (Review Focus 2)', async () => {
+    const g = await activated();
+    double.offline = true;
+
+    nowMs += 33 * DAY; // past valid_until (30 d), inside grace (37 d)
+    expect(g.licence.evaluate().state).toBe('GRACE');
+    expect((await g.hardLock.forceRefresh()).isLocked).toBe(false);
+
+    nowMs += 5 * DAY; // past grace
+    const state = await g.hardLock.forceRefresh();
+    expect(state).toMatchObject({ isLocked: true, reasonCode: 'ENTITLEMENT_EXPIRED' });
+    // The legal allow-list keeps working in hard lock.
+    expect(g.hardLock.isActionAllowed('close_order')).toBe(true);
+    expect(g.hardLock.isActionAllowed('create_orders')).toBe(false);
+  });
+});
+
+describe('clock rollback', () => {
+  it('a clock set back behind the last server time is CLOCK_TAMPER_SUSPECTED', async () => {
+    const g = await activated();
+    await g.licence.heartbeat(); // records serverTime as lastServerTime
+    expect(g.store.getMemory().lastServerTime).toBe(now().toISOString());
+
+    const rolledBack = gateway({ clock: () => new Date(nowMs - 2 * HOUR) });
+    expect(rolledBack.licence.evaluate()).toMatchObject({
+      state: 'INVALID',
+      reason: 'clock_rollback',
+    });
+    const state = await rolledBack.hardLock.forceRefresh();
+    expect(state).toMatchObject({ isLocked: true, reasonCode: 'CLOCK_TAMPER_SUSPECTED' });
+  });
+
+  it('a rollback inside the trusted clock slack is still caught by the licence verifier', async () => {
+    await activated(); // activation heartbeats, recording serverTime
+    // 30 minutes back: beyond the SDK's 10-minute tolerance, inside the trusted clock's hour.
+    const rolledBack = gateway({ clock: () => new Date(nowMs - 30 * 60 * 1000) });
+    expect(rolledBack.clock.isRollbackSuspected()).toBe(false);
+    const state = await rolledBack.hardLock.forceRefresh();
+    expect(state).toMatchObject({ isLocked: true, reasonCode: 'CLOCK_TAMPER_SUSPECTED' });
+  });
+});
+
+describe('revoked installation (Review Focus 5)', () => {
+  it('a 403 installation_revoked on the next refresh hard-locks with a Serbian reason', async () => {
+    const g = await activated();
+    double.revoke(g.store.getInstallationId()!);
+
+    await g.licence.heartbeat();
+
+    const state = await g.hardLock.forceRefresh();
+    expect(state).toMatchObject({ isLocked: true, reasonCode: 'INSTALLATION_REVOKED' });
+    expect(state.reason).toMatch(/opozvana/);
+    expect(g.licence.evaluate()).toMatchObject({
+      state: 'INVALID',
+      reason: 'installation_revoked',
+    });
+
+    // Survives a restart: a revoked box must not come back unlocked from its stored licence.
+    const restarted = gateway();
+    expect((await restarted.hardLock.forceRefresh()).reasonCode).toBe('INSTALLATION_REVOKED');
+  });
+
+  it('the till sees the revocation reason on a refused business write', async () => {
+    const g = await activated();
+    double.revoke(g.store.getInstallationId()!);
+    await g.licence.refreshLicence();
+
+    let status = 0;
+    let body: any;
+    const reply = {
+      code: (n: number) => ({
+        send: (b: unknown) => {
+          status = n;
+          body = b;
+        },
+      }),
+    };
+    await g.hardLock.hardLockMiddleware({ method: 'POST', url: '/api/orders', headers: {} }, reply);
+    expect(status).toBe(423);
+    expect(body).toMatchObject({
+      reasonCode: 'INSTALLATION_REVOKED',
+      reason: expect.stringMatching(/opozvana/),
+    });
+  });
+});
+
+describe('licence refresh', () => {
+  it('a module switched off in a new revision is refused after the refresh', async () => {
+    const g = await activated();
+    expect(g.modules.resolve({ tenantId: 't', moduleKey: 'kds' }).enabled).toBe(true);
+
+    double.reissue({ modules: ['identity', 'tenancy', 'modules', 'subscription', 'orders'] });
+    // The heartbeat reports a newer revision, which pulls the licence.
+    await g.licence.heartbeat();
+
+    expect(g.store.getEnvelope()?.payload.revision).toBe(2);
+    expect(g.modules.resolve({ tenantId: 't', moduleKey: 'kds' })).toMatchObject({
+      enabled: false,
+      reason: 'MODULE_DISABLED_BY_CENTRAL',
+    });
+    expect(g.modules.resolve({ tenantId: 't', moduleKey: 'orders' }).enabled).toBe(true);
+  });
+
+  it('asks with If-None-Match and keeps the licence on 304', async () => {
+    const g = await activated();
+    await g.licence.refreshLicence();
+    expect(double.calls.at(-1)).toMatchObject({ path: '/v1/license', status: 304 });
+    expect(g.licence.evaluate().state).toBe('VALID');
+  });
+
+  it('persists the verifier memory after every evaluation', async () => {
+    const g = await activated();
+    const issuedAt = g.store.getEnvelope()!.payload.issued_at;
+    // Wipe what activation stored (raw, past the store's never-lower merge), so only
+    // evaluate() itself can bring it back.
+    db.prepare('UPDATE installation_licence SET memory = NULL').run();
+    g.licence.evaluate();
+    expect(g.store.getMemory()).toMatchObject({ highestRevision: 1, maxIssuedAt: issuedAt });
+
+    nowMs += HOUR;
+    double.reissue({});
+    await g.licence.refreshLicence();
+    g.licence.evaluate();
+    expect(g.store.getMemory()).toMatchObject({
+      highestRevision: 2,
+      maxIssuedAt: new Date(nowMs).toISOString(),
+    });
+  });
+
+  it('refuses a licence issued to another installation and keeps its own', async () => {
+    const g = await activated();
+    const foreign = double.signFor('99999999-9999-4999-8999-999999999999', {}, 5);
+
+    expect(await g.licence.applyEnvelope(foreign)).toBe('invalid');
+    expect(g.store.getEnvelope()?.payload.revision).toBe(1);
+    expect(g.licence.evaluate().state).toBe('VALID');
+  });
+
+  it('a stored licence for another installation evaluates INVALID and locks', async () => {
+    const g = await activated();
+    const foreign = double.signFor('99999999-9999-4999-8999-999999999999', {}, 1);
+    // As if the database had been copied from another restaurant's gateway.
+    db.prepare('UPDATE installation_licence SET envelope = ?').run(JSON.stringify(foreign));
+
+    expect(g.licence.evaluate()).toMatchObject({ state: 'INVALID', reason: 'wrong_installation' });
+    expect((await g.hardLock.forceRefresh()).isLocked).toBe(true);
+  });
+
+  it('acknowledges an older revision without applying it', async () => {
+    const g = await activated();
+    double.reissue({});
+    await g.licence.refreshLicence();
+    const old = double.signFor(g.store.getInstallationId()!, {}, 1);
+    expect(await g.licence.applyEnvelope(old)).toBe('stale');
+    expect(g.store.getEnvelope()?.payload.revision).toBe(2);
+  });
+
+  it('walks the key chain when a licence is signed by a key it does not trust yet', async () => {
+    const g = await activated();
+    nowMs += HOUR;
+    double.rotateKey();
+    double.reissue({});
+
+    await g.licence.refreshLicence();
+
+    expect(g.store.getEnvelope()?.payload.revision).toBe(2);
+    expect(g.store.getKeySet()?.keys.map((k) => k.key_id)).toContain('key-2');
+    expect(g.licence.evaluate().state).toBe('VALID');
+  });
+});
+
+// ---- Task 10 review, fix round 1 ------------------------------------------------------------
+
+describe('concurrent licence applies (review I1)', () => {
+  it('two applies racing through the key walk end on the newer revision; server time is not lowered', async () => {
+    const g = await activated();
+    nowMs += HOUR;
+    double.rotateKey();
+    const installationId = g.store.getInstallationId()!;
+    const rev6 = double.signFor(installationId, {}, 6);
+    const rev5 = double.signFor(installationId, {}, 5);
+
+    // Hold the second key request (the rev-5 apply's walk) until the rev-6 apply has finished.
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    double.keysHook = async (n) => {
+      if (n === 1) await held;
+    };
+
+    const apply6 = g.licence.applyEnvelope(rev6);
+    const apply5 = g.licence.applyEnvelope(rev5);
+    expect(await apply6).toBe('applied');
+    // A heartbeat lands while the rev-5 apply is still walking.
+    const serverTime = new Date(nowMs + 60_000).toISOString();
+    g.store.raiseLastServerTime(serverTime);
+    release();
+    expect(await apply5).toBe('stale');
+
+    expect(g.store.getEnvelope()?.payload.revision).toBe(6);
+    expect(g.store.getMemory()).toMatchObject({ highestRevision: 6, lastServerTime: serverTime });
+  });
+
+  it('the store never replaces a newer licence with an older one, and never lowers memory', async () => {
+    const g = await activated();
+    const installationId = g.store.getInstallationId()!;
+    const rev3 = double.signFor(installationId, {}, 3);
+    const rev2 = double.signFor(installationId, {}, 2);
+    g.store.saveLicence(rev3, {
+      highestRevision: 3,
+      maxIssuedAt: rev3.payload.issued_at,
+      lastServerTime: null,
+    });
+    g.store.saveLicence(rev2, { highestRevision: 2, maxIssuedAt: null, lastServerTime: null });
+    expect(g.store.getEnvelope()?.payload.revision).toBe(3);
+    expect(g.store.getMemory()).toMatchObject({
+      highestRevision: 3,
+      maxIssuedAt: rev3.payload.issued_at,
+    });
+  });
+});
+
+describe('activation key set (review M1)', () => {
+  it('a key set in the activation response signed by an unrelated key is not trusted', async () => {
+    double.forgeNextActivation();
+    const g = gateway();
+    const outcome = await g.licence.activate(double.issueActivationCode());
+
+    expect(outcome).toMatchObject({ ok: false });
+    expect(g.store.getKeySet()?.keys.map((k) => k.key_id)).not.toContain('attacker');
+    expect(g.store.getKeySet()?.issued_at).toBe(double.rootKeySet().issued_at);
+    expect(g.licence.evaluate().state).toBe('INVALID');
+    expect((await g.hardLock.forceRefresh()).isLocked).toBe(true);
+  });
+});
+
+describe('transport hardening (review M2)', () => {
+  it('refuses a plain-http Centralni admin address except localhost or the staging flag', () => {
+    expect(() => new LicenceClient({ baseUrl: 'http://192.168.1.199:4100' })).toThrow(
+      /CENTRAL_ADMIN_ALLOW_INSECURE/
+    );
+    expect(() => new LicenceClient({ baseUrl: 'https://centralni.example.rs' })).not.toThrow();
+    expect(() => new LicenceClient({ baseUrl: 'http://localhost:4100' })).not.toThrow();
+    expect(() => new LicenceClient({ baseUrl: 'http://127.0.0.1:4100' })).not.toThrow();
+    expect(() => new LicenceClient({ baseUrl: 'http://[::1]:4100' })).not.toThrow();
+    expect(
+      () => new LicenceClient({ baseUrl: 'http://192.168.1.199:4100', allowInsecure: true })
+    ).not.toThrow();
+  });
+
+  it('ignores a heartbeat serverTime more than 24 h ahead, so a glitch cannot brick the clock floor', async () => {
+    const g = await activated();
+    const before = g.store.getMemory().lastServerTime;
+    double.serverTimeOverride = new Date(nowMs + 3 * DAY).toISOString();
+
+    await g.licence.heartbeat();
+
+    expect(g.store.getMemory().lastServerTime).toBe(before);
+    expect(g.licence.evaluate().state).toBe('VALID');
+    expect((await g.hardLock.forceRefresh()).isLocked).toBe(false);
+  });
+
+  it('still takes a serverTime that is ahead but within 24 h', async () => {
+    const g = await activated();
+    const ahead = new Date(nowMs + 2 * HOUR).toISOString();
+    double.serverTimeOverride = ahead;
+    await g.licence.heartbeat();
+    expect(g.store.getMemory().lastServerTime).toBe(ahead);
+  });
+});
+
+describe('stored state hardening (review M3, M4, M8)', () => {
+  it('a corrupt key file fails with a generic error that quotes none of its content', () => {
+    const store = new LicenceStore(db, dataDir);
+    fs.writeFileSync(
+      path.join(dataDir, INSTALLATION_KEY_FILENAME),
+      '{"privateKey":"SECRETSEEDVALUE'
+    );
+    let message = '';
+    try {
+      store.readSecret();
+    } catch (err) {
+      message = String((err as Error).message) + String((err as any).cause ?? '');
+    }
+    expect(message).toMatch(/installation-key\.json/);
+    expect(message).not.toContain('SECRETSEEDVALUE');
+  });
+
+  it('re-validates a stored key set against the pinned root at startup', async () => {
+    const g = await activated();
+    const installationId = g.store.getInstallationId()!;
+    // Someone with write access to the database swaps in their own key and licence.
+    const forger = new ParentDouble(now());
+    const forged = forger.signFor(installationId, { modules: ['everything'] }, 9);
+    db.prepare('UPDATE installation_licence SET key_set = ?, envelope = ?').run(
+      JSON.stringify(forger.rootKeySet()),
+      JSON.stringify(forged)
+    );
+
+    const restarted = gateway();
+
+    expect(restarted.licence.evaluate().state).toBe('INVALID');
+    // Both sets name their key "root-1"; only the public key tells the forger's from the root.
+    expect(restarted.store.getKeySet()?.keys[0].public_key).toBe(
+      double.rootKeySet().keys[0].public_key
+    );
+    expect((await restarted.hardLock.forceRefresh()).isLocked).toBe(true);
+  });
+
+  it('a legitimately rotated key set survives the startup re-validation', async () => {
+    const g = await activated();
+    nowMs += HOUR;
+    double.rotateKey();
+    double.reissue({});
+    await g.licence.refreshLicence();
+    expect(g.licence.evaluate().state).toBe('VALID');
+
+    const restarted = gateway({
+      fetchImpl: (async () => {
+        throw new TypeError('fetch failed');
+      }) as unknown as typeof fetch,
+    });
+    expect(restarted.store.getKeySet()?.keys.map((k) => k.key_id)).toContain('key-2');
+    expect(restarted.licence.evaluate().state).toBe('VALID');
+  });
+
+  it('unreadable stored licence JSON locks as verifier_state_corrupt instead of throwing', async () => {
+    const g = await activated();
+    db.prepare("UPDATE installation_licence SET envelope = '{not json'").run();
+
+    expect(g.licence.evaluate()).toMatchObject({
+      state: 'INVALID',
+      reason: 'verifier_state_corrupt',
+    });
+    expect((await g.hardLock.forceRefresh()).isLocked).toBe(true);
+  });
+});
+
+describe('hard lock unlocks only on explicit states (review M6)', () => {
+  it('an unrecognised licence state locks', async () => {
+    const licence = {
+      evaluate: () =>
+        ({
+          state: 'SOMETHING_NEW',
+          modules: [],
+          activated: true,
+          revoked: false,
+          centralAdminReachable: true,
+        }) as any,
+    };
+    const clock = { isRollbackSuspected: () => false, getLastTrustedTime: () => null };
+    const lock = new HardLockManager(config, { licence, clock }, logger);
+    expect((await lock.forceRefresh()).isLocked).toBe(true);
+  });
+});
+
+describe('parseRootKeySet', () => {
+  it('accepts the GET /v1/keys output as is, raw JSON or base64', () => {
+    const envelope = double.rootKeySetEnvelope();
+    const expected = double.rootKeySet();
+    expect(parseRootKeySet(JSON.stringify(envelope))).toEqual(expected);
+    expect(parseRootKeySet(Buffer.from(JSON.stringify(envelope)).toString('base64'))).toEqual(
+      expected
+    );
+    expect(parseRootKeySet(JSON.stringify(expected))).toEqual(expected);
+  });
+
+  it('refuses something that is not a key set', () => {
+    expect(() => parseRootKeySet('{"hello":1}')).toThrow(/CENTRAL_ADMIN_ROOT_KEYSET/);
+    expect(parseRootKeySet(undefined)).toBeNull();
+    expect(parseRootKeySet('  ')).toBeNull();
+  });
+});

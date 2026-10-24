@@ -39,7 +39,7 @@
 }
 
 /*
- * Feature #9: marks a central-admin demo tenant. Token colours only -- amber
+ * Feature #9: marks a demo tenant (tenants.is_demo). Token colours only -- amber
  * (--color-pending) carries dark text, never white (see OrderCard.module.css's
  * .slaBadge_warning). Sized off the KDS type scale so it reads across a kitchen.
  */

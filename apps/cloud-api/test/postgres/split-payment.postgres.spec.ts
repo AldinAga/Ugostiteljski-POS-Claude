@@ -20,7 +20,7 @@ import { SyncService } from '../../src/modules/sync/sync.service';
 import { RbacService } from '../../src/modules/auth/rbac.service';
 import { EmployeeService } from '../../src/modules/auth/employee.service';
 import { EmployeeAssertionService } from '../../src/modules/auth/employee-assertion.service';
-import { Ed25519Service } from '../../src/modules/subscription/crypto/ed25519.service';
+import { Ed25519Service } from '../../src/common/crypto/ed25519.service';
 import { requireRealConcurrency } from './concurrency-guard';
 import { closePostgresTestDb, getPostgresTestDb } from './db';
 
@@ -356,9 +356,9 @@ describe('Split payment (PaymentService) on Postgres', () => {
       new EmployeeService(db, undefined as any),
       {
         get: (k: string) =>
-          k === 'entitlement.privateKey'
+          k === 'employeeAssertion.privateKey'
             ? PG_SIGNING_KEY
-            : k === 'entitlement.keyId'
+            : k === 'employeeAssertion.keyId'
               ? 'pg'
               : undefined,
       } as any,

@@ -33,9 +33,13 @@ export class RegisterDto {
 }
 
 export class LoginDto {
-  @ApiProperty()
+  // Optional: without it the restaurant is resolved from the credentials (see
+  // AuthController.login). A client that already knows the restaurant (a paired terminal, the
+  // choice step after a 409) sends it and gets the tenant-scoped login unchanged.
+  @ApiPropertyOptional()
+  @IsOptional()
   @IsUUID()
-  tenantId!: string;
+  tenantId?: string;
 
   @ApiProperty()
   @IsString()

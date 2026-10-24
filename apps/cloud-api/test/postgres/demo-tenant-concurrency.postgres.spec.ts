@@ -1,5 +1,6 @@
 import { ConflictException } from '@nestjs/common';
 import { Client } from 'pg';
+import { writeDemoLicence } from '../../src/modules/demo-tenant/demo-licence';
 import { DemoTenantService } from '../../src/modules/demo-tenant/demo-tenant.service';
 import {
   hashDemoSecrets,
@@ -26,15 +27,14 @@ describe('DemoTenantService concurrent reset (Postgres, real server)', () => {
   });
 
   it('both resets succeed serially and leave exactly one scenario', async () => {
-    const service = new DemoTenantService(
-      db as any,
-      { create: jest.fn(), reissueSnapshotForTenant: jest.fn() } as any
-    );
+    const service = new DemoTenantService(db as any);
     const demo = await createTenantShell(db, 'race', true);
     const scenario = buildDemoScenario(new Date(), 3);
     await db.transaction(async (tx) =>
       writeDemoScenario(tx as any, { ...demo, scenario, secrets: await hashDemoSecrets(scenario) })
     );
+    // As create() would: the licence row exists before any reset, and reset renews it in place.
+    await writeDemoLicence(db, demo.tenantId, new Date());
     const single = await countTenantRows(db, demo.tenantId);
 
     // Same seed as the initial write, so "exactly one scenario" means identical counts.
@@ -109,10 +109,7 @@ describe('DemoTenantService concurrent reset (Postgres, real server)', () => {
     }
 
     it('delete ends in 409 and deletes nothing', async () => {
-      const service = new DemoTenantService(
-        db as any,
-        { create: jest.fn(), reissueSnapshotForTenant: jest.fn() } as any
-      );
+      const service = new DemoTenantService(db as any);
       const t = await seeded('flip-delete');
       const outcome = await raceAgainstFlip(t.tenantId, () => service.remove(t.tenantId));
       expect(outcome).toBeInstanceOf(ConflictException);
@@ -120,10 +117,7 @@ describe('DemoTenantService concurrent reset (Postgres, real server)', () => {
     });
 
     it('reset ends in 409 and deletes nothing', async () => {
-      const service = new DemoTenantService(
-        db as any,
-        { create: jest.fn(), reissueSnapshotForTenant: jest.fn() } as any
-      );
+      const service = new DemoTenantService(db as any);
       const t = await seeded('flip-reset');
       const outcome = await raceAgainstFlip(t.tenantId, () =>
         service.reset(t.tenantId, { rngSeed: 3 })

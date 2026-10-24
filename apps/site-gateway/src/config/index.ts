@@ -24,8 +24,22 @@ const ConfigSchema = Type.Object({
   // turns at local midnight, the same clock cloud-api uses.
   LOCATION_TIMEZONE: Type.Optional(Type.String({ default: 'Europe/Belgrade' })),
   CLOUD_API_URL: Type.Optional(Type.String({ default: 'http://localhost:3000' })),
-  ENTITLEMENT_PUBLIC_KEY: Type.Optional(Type.String()),
-  ENTITLEMENT_REFRESH_INTERVAL_MS: Type.Optional(Type.Number({ default: 300000 })),
+  // Verifies employee assertions (voids). Normally stored at pairing from cloud-api
+  // GET /devices/trust-keys; the env var is the fallback. Never the licence key.
+  EMPLOYEE_ASSERTION_PUBLIC_KEY: Type.Optional(Type.String()),
+  // The licence comes from Centralni admin (phase 2): this gateway is an on-prem installation
+  // of it. CENTRAL_ADMIN_URL is where it activates and refreshes (signed requests);
+  // CENTRAL_ADMIN_ROOT_KEYSET is the key set it trusts, pinned at install time -- the output of
+  // `GET {CENTRAL_ADMIN_URL}/v1/keys`, as JSON or base64 of it. Without the root key set no
+  // licence can be verified and the gateway stays hard-locked (fail closed).
+  CENTRAL_ADMIN_URL: Type.Optional(Type.String()),
+  CENTRAL_ADMIN_ROOT_KEYSET: Type.Optional(Type.String()),
+  // CENTRAL_ADMIN_URL must be https (or localhost). '1' permits plain http to a LAN host --
+  // STAGING ONLY (the NAS staging parent); never set it on a restaurant's gateway.
+  CENTRAL_ADMIN_ALLOW_INSECURE: Type.Optional(Type.String()),
+  // Only read by assertInsecureParentAllowed (parity with cloud-api, which checks it too).
+  APP_ENV: Type.Optional(Type.String()),
+  LICENCE_HEARTBEAT_INTERVAL_MS: Type.Optional(Type.Number({ default: 300000, minimum: 10000 })),
   ENTITLEMENT_HARD_LOCK_ACTIONS: Type.Optional(
     Type.String({
       default:
@@ -72,11 +86,10 @@ const ConfigSchema = Type.Object({
   SNAPSHOT_INTERVAL_MS: Type.Optional(Type.Number({ default: 6 * 60 * 60 * 1000 })),
   SNAPSHOT_RETENTION_COUNT: Type.Optional(Type.Number({ default: 14 })),
 
-  // ADR-0021 field-device updates. UPDATE_TRUSTED_PUBLIC_KEY follows the exact same
-  // pattern as ENTITLEMENT_PUBLIC_KEY above (Ed25519, base64 SPKI DER) — a DIFFERENT
-  // keypair than entitlement signing, since a compromised update-signing key and a
-  // compromised entitlement-signing key should not be the same blast radius. Both
-  // unset means the update worker stays off, same fail-safe posture as
+  // ADR-0021 field-device updates. UPDATE_TRUSTED_PUBLIC_KEY is an Ed25519 public key (base64
+  // SPKI DER) — a DIFFERENT keypair than licence signing, since a compromised update-signing
+  // key and a compromised licence-signing key should not be the same blast radius. Unset
+  // means the update worker stays off, same fail-safe posture as
   // HeartbeatWorker's DEVICE_CREDENTIAL check above.
   UPDATE_TRUSTED_PUBLIC_KEY: Type.Optional(Type.String()),
   UPDATE_CHECK_INTERVAL_MS: Type.Optional(Type.Number({ default: 6 * 60 * 60 * 1000 })),
@@ -99,9 +112,9 @@ export type Config = EnvConfig & {
   /**
    * `CLOUD_API_URL` (trailing slash stripped) plus cloud-api's global route
    * prefix. cloud-api mounts every route -- including /health/live,
-   * /entitlements/*, /sync/events and /devices/:id/heartbeat -- under
+   * /sync/events and /devices/:id/heartbeat -- under
    * `api/v1` via `app.setGlobalPrefix('api/v1')` in its own main.ts, with no
-   * exceptions. Every consumer here (entitlement-cache.ts, hard-lock.ts,
+   * exceptions. Every consumer here (hard-lock.ts,
    * syncEndpointUrl, heartbeatEndpointUrl below) must build its URL from
    * THIS, not the raw CLOUD_API_URL -- omitting the prefix 404s every one
    * of those calls, which is exactly what silently happened before this
@@ -156,8 +169,31 @@ export function assertValidTimeZone(timeZone: string): void {
   }
 }
 
+/**
+ * The insecure flag permits plain http to Centralni admin so the NAS staging parent (LAN, no
+ * TLS) can be reached. On a production box it would let anyone on the restaurant network read
+ * the activation code and forge the parent's clock, so the gateway refuses to start with it.
+ */
+export function assertInsecureParentAllowed(env: {
+  NODE_ENV?: string;
+  APP_ENV?: string;
+  CENTRAL_ADMIN_ALLOW_INSECURE?: string;
+}): void {
+  // APP_ENV as well as NODE_ENV, the same pair cloud-api checks: a compose file may set either.
+  if (
+    env.CENTRAL_ADMIN_ALLOW_INSECURE === '1' &&
+    (env.NODE_ENV === 'production' || env.APP_ENV === 'production')
+  ) {
+    throw new Error(
+      'CENTRAL_ADMIN_ALLOW_INSECURE=1 is set with NODE_ENV/APP_ENV=production. The flag permits plain ' +
+        'http to Centralni admin and is for staging only; remove it and use an https CENTRAL_ADMIN_URL.'
+    );
+  }
+}
+
 export function loadConfig(): Config {
   const env = envSchema({ schema: ConfigSchema, dotenv: true }) as EnvConfig;
+  assertInsecureParentAllowed(env);
   assertValidTimeZone(env.LOCATION_TIMEZONE ?? 'Europe/Belgrade');
 
   const dataDir = env.DATA_DIR ?? getDefaultDataDir();

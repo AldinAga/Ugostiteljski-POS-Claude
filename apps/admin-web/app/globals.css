@@ -48,7 +48,7 @@
   --color-on-warning: #12121c;
 }
 
-/* Feature #9: marks a central-admin demo tenant. Token colours only. */
+/* Feature #9: marks a demo tenant (tenants.is_demo). Token colours only. */
 .demo-chip {
   display: inline-flex;
   align-items: center;

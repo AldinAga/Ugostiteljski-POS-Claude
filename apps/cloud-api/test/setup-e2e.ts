@@ -35,6 +35,3 @@ if (!process.env.DATABASE_URL) {
 
 process.env.PUBLIC_BASE_URL = 'http://localhost:3000';
 process.env.LOG_LEVEL = 'error';
-process.env.ENTITLEMENT_PRIVATE_KEY = 'test-private-key';
-process.env.ENTITLEMENT_KEY_ID = 'test-key';
-process.env.ENTITLEMENT_KEY_PUBLIC = 'test-public-key';

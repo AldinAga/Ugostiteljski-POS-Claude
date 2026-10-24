@@ -1,6 +1,8 @@
 import { DeviceService } from './device.service';
 import { BadRequestException, NotFoundException, UnauthorizedException } from '@nestjs/common';
 import * as crypto from 'node:crypto';
+import { ParentLinkClient } from '../parent-link/parent-link.client';
+import { ParentRequestError, ParentUnavailableError } from '../parent-link/parent-link.errors';
 
 function sha256Hex(value: string): string {
   return crypto.createHash('sha256').update(value).digest('hex');
@@ -256,6 +258,140 @@ describe('DeviceService', () => {
       expect(fulfilled).toHaveLength(1);
       expect(rejected).toHaveLength(1);
       expect((rejected[0] as PromiseRejectedResult).reason).toBeInstanceOf(BadRequestException);
+    });
+  });
+
+  // Phase 2 Task 10: a site gateway is an on-prem installation of Centralni admin. Redeeming its
+  // pairing code also asks the parent for an installation activation code, which the gateway
+  // then activates itself with. The device pairing never depends on the parent being up.
+  describe('redeemPairingCode — site gateway activation code', () => {
+    function arrangeRedeem(deviceType: string) {
+      db.select.mockReturnValue({
+        from: () => ({
+          where: () => ({
+            limit: jest.fn().mockResolvedValue([
+              {
+                id: 'pc-1',
+                tenantId: 'client-1',
+                locationId: 'loc-1',
+                deviceType,
+                redeemedAt: null,
+                expiresAt: new Date(Date.now() + 10000),
+              },
+            ]),
+          }),
+        }),
+      });
+      db.insert.mockReturnValueOnce(
+        makeInsertReturning([
+          {
+            id: 'dev-1',
+            tenantId: 'client-1',
+            locationId: 'loc-1',
+            deviceType,
+            name: 'Gateway sala',
+            credentialHash: 'hashed',
+            status: 'active',
+          },
+        ])
+      );
+      db.update.mockReturnValue({
+        set: jest.fn(() => ({
+          where: jest.fn(() => ({ returning: jest.fn().mockResolvedValue([{ id: 'pc-1' }]) })),
+        })),
+      });
+    }
+
+    function parent(requestInstallation: jest.Mock) {
+      return { requestInstallation } as unknown as ParentLinkClient;
+    }
+
+    it('returns the activation code the parent issued for this tenant (= client id)', async () => {
+      const requestInstallation = jest.fn().mockResolvedValue({
+        installationId: 'inst-1',
+        activationCode: 'AKT7Q2M9XP',
+        activationCodeExpiresAt: '2026-10-16T10:00:00.000Z',
+      });
+      service = new DeviceService(db, parent(requestInstallation));
+      arrangeRedeem('site_gateway');
+
+      const result = await service.redeemPairingCode({ code: 'ABCDEFGHJK', name: 'Gateway sala' });
+
+      expect(requestInstallation).toHaveBeenCalledWith('client-1', 'Gateway sala');
+      expect(result).toMatchObject({
+        deviceId: 'dev-1',
+        activationCode: 'AKT7Q2M9XP',
+        activationCodeExpiresAt: '2026-10-16T10:00:00.000Z',
+      });
+      expect(result).not.toHaveProperty('activationCodeError');
+    });
+
+    it('still pairs the gateway, with an honest Serbian reason, when the parent is down', async () => {
+      const requestInstallation = jest
+        .fn()
+        .mockRejectedValue(new ParentUnavailableError('Centralni admin nije dostupan (TypeError)'));
+      service = new DeviceService(db, parent(requestInstallation));
+      arrangeRedeem('site_gateway');
+
+      const result = await service.redeemPairingCode({ code: 'ABCDEFGHJK', name: 'Gateway sala' });
+
+      expect(result.deviceId).toBe('dev-1');
+      expect(typeof result.credential).toBe('string');
+      expect(result).not.toHaveProperty('activationCode');
+      expect(result.activationCodeError).toMatch(/Centralni admin.*nije dostupan/);
+    });
+
+    it('passes a refusal from the parent through in Serbian, without a code', async () => {
+      const requestInstallation = jest
+        .fn()
+        .mockRejectedValue(
+          new ParentRequestError('subscription_not_live', 409, 'Pretplata nije aktivna.')
+        );
+      service = new DeviceService(db, parent(requestInstallation));
+      arrangeRedeem('site_gateway');
+
+      const result = await service.redeemPairingCode({ code: 'ABCDEFGHJK', name: 'Gateway sala' });
+
+      expect(result).not.toHaveProperty('activationCode');
+      expect(result.activationCodeError).toMatch(/Pretplata nije aktivna/);
+    });
+
+    it('says so when the link to the parent is not configured at all', async () => {
+      service = new DeviceService(db, null);
+      arrangeRedeem('site_gateway');
+
+      const result = await service.redeemPairingCode({ code: 'ABCDEFGHJK', name: 'Gateway sala' });
+
+      expect(result.deviceId).toBe('dev-1');
+      expect(result.activationCodeError).toMatch(/CENTRAL_ADMIN_URL/);
+    });
+
+    it('does not ask the parent for a till or a kitchen screen', async () => {
+      const requestInstallation = jest.fn();
+      service = new DeviceService(db, parent(requestInstallation));
+      arrangeRedeem('pos');
+
+      const result = await service.redeemPairingCode({ code: 'ABCDEFGHJK', name: 'Kasa 1' });
+
+      expect(requestInstallation).not.toHaveBeenCalled();
+      expect(result).not.toHaveProperty('activationCode');
+      expect(result).not.toHaveProperty('activationCodeError');
+    });
+
+    it('asks the parent only after the pairing committed, never for a lost race', async () => {
+      const requestInstallation = jest.fn();
+      service = new DeviceService(db, parent(requestInstallation));
+      arrangeRedeem('site_gateway');
+      db.update.mockReturnValue({
+        set: jest.fn(() => ({
+          where: jest.fn(() => ({ returning: jest.fn().mockResolvedValue([]) })),
+        })),
+      });
+
+      await expect(
+        service.redeemPairingCode({ code: 'ABCDEFGHJK', name: 'Gateway sala' })
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(requestInstallation).not.toHaveBeenCalled();
     });
   });
 

@@ -1,5 +1,5 @@
 import { defineConfig, devices } from '@playwright/test';
-import { E2E_TENANT_ID, GATEWAY_BASE_URL } from './e2e/fixtures/endpoints';
+import { GATEWAY_BASE_URL } from './e2e/fixtures/endpoints';
 
 /**
  * Browser test configuration for pos-web.
@@ -57,9 +57,8 @@ export default defineConfig({
     stdout: 'pipe',
     stderr: 'pipe',
     env: {
-      // pos-web has no tenant-selection UI; the tenant is baked into the terminal.
-      // Login and catalog loading both hard-fail without this.
-      VITE_DEFAULT_TENANT_ID: E2E_TENANT_ID,
+      // No VITE_DEFAULT_TENANT_ID: the terminal gets its restaurant from the pairing (the
+      // fixture seeds gateway_device_tenant_id), exactly as on a real till.
       // Point the gateway at a dedicated port so that (a) it never collides with the dev
       // server's own port and (b) any request the fixture does not model fails as a
       // visible connection error instead of quietly receiving Vite's index.html.

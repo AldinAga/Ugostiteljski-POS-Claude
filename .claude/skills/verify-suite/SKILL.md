@@ -1,6 +1,6 @@
 ---
 name: verify-suite
-description: Run this monorepo's test suites the way they actually work — building the three workspace packages cloud-api depends on before touching Jest, and using each app's own runner from inside its own directory. Use before claiming a change is verified, and whenever a suite fails with TS2307 "Cannot find module '@pos/...'".
+description: Run this monorepo's test suites the way they actually work — building the two workspace packages cloud-api depends on before touching Jest, and using each app's own runner from inside its own directory. Use before claiming a change is verified, and whenever a suite fails with TS2307 "Cannot find module '@pos/...'".
 disable-model-invocation: true
 ---
 
@@ -8,13 +8,12 @@ disable-model-invocation: true
 
 ## The one thing this exists for
 
-`apps/cloud-api`'s Jest suite and `tsc` need three workspace packages **built**
+`apps/cloud-api`'s Jest suite and `tsc` need two workspace packages **built**
 first:
 
 ```bash
 npm run build --prefix packages/module-registry
 npm run build --prefix packages/contracts
-npm run build --prefix packages/entitlement-contracts
 ```
 
 Without them you get roughly **16 failed suites** of
@@ -27,26 +26,25 @@ about it, and it still recurred in a later session, where it was written up a
 second time as an "environment finding". It bites hardest in a fresh
 `git worktree`, whose `node_modules` has no built `dist/`.
 
-If you see TS2307 for a `@pos/*` package: build these three, then run again.
+If you see TS2307 for a `@pos/*` package: build these two, then run again.
 Do not investigate the branch.
 
 ## Runners
 
 Run each from **inside that app's directory** — not from the repo root.
 
-| App                      | Runner              | Command                                       |
-| ------------------------ | ------------------- | --------------------------------------------- |
-| `apps/cloud-api`         | Jest                | `npx jest` (build the three packages first)   |
-| `apps/cloud-worker`      | Vitest              | `npx vitest run`                              |
-| `apps/admin-web`         | Vitest              | `npx vitest run`                              |
-| `apps/central-admin-web` | Vitest              | `npx vitest run`                              |
-| `apps/pos-web`           | Vitest + Playwright | `npx vitest run`, then `npm run test:browser` |
+| App                 | Runner              | Command                                       |
+| ------------------- | ------------------- | --------------------------------------------- |
+| `apps/cloud-api`    | Jest                | `npx jest` (build the two packages first)     |
+| `apps/cloud-worker` | Vitest              | `npx vitest run`                              |
+| `apps/admin-web`    | Vitest              | `npx vitest run`                              |
+| `apps/pos-web`      | Vitest + Playwright | `npx vitest run`, then `npm run test:browser` |
 
 Type checks: `npx tsc --noEmit` from inside the app.
 
 ## Procedure
 
-1. Build the three packages above. Each must exit 0 — a failed build here makes
+1. Build the two packages above. Each must exit 0 — a failed build here makes
    every later failure meaningless.
 2. Run the suite for every app your change touched, plus `cloud-api` if you
    touched anything shared.

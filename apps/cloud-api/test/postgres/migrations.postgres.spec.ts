@@ -149,8 +149,26 @@ describe('Migrations produce the declared schema', () => {
     // assertions above have already been made against a database no one
     // re-applied anything to.
     const db = await getPostgresTestDb();
+
+    // Migrations whose only objects a LATER migration dropped (0038 removed POS's own central
+    // admin and licence signer). Re-running them against a fully migrated database would act on
+    // tables that no longer exist -- a situation drizzle's journal never produces, since it
+    // never re-runs an applied file -- and their text must not be edited (it is applied history).
+    // Each entry names the dropped table it depends on, and that table's absence is asserted:
+    // if the table ever comes back, the exemption stops being true and this fails.
+    const SUPERSEDED_BY_DROP: Record<string, string> = {
+      '0015_entitlement_snapshot_revision_unique': 'entitlement_snapshots',
+      '0034_explicit_plan_modules': 'plans',
+    };
+    const present = new Set(await actualTableNames());
+    for (const [tag, table] of Object.entries(SUPERSEDED_BY_DROP)) {
+      expect({ tag, tablePresent: present.has(table) }).toEqual({ tag, tablePresent: false });
+    }
+
     const migrations = readMigrationFiles().filter(
-      (migration) => Number(migration.tag.slice(0, 4)) >= FIRST_HAND_WRITTEN
+      (migration) =>
+        Number(migration.tag.slice(0, 4)) >= FIRST_HAND_WRITTEN &&
+        !(migration.tag in SUPERSEDED_BY_DROP)
     );
 
     // Non-vacuity: a tag-parsing slip would leave this list empty and the loop

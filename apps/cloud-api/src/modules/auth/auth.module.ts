@@ -2,6 +2,9 @@ import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { JwtModule } from '@nestjs/jwt';
 import { AuthController } from './auth.controller';
+import { OwnerActivationController } from './owner-activation.controller';
+import { OwnerActivationService } from './owner-activation.service';
+import { ParentLinkModule } from '../parent-link/parent-link.module';
 import { RoleService } from './role.service';
 import { PermissionService } from './permission.service';
 import { EmployeeService } from './employee.service';
@@ -19,13 +22,12 @@ import { PlatformModule } from '../platform/platform.module';
 import { LoginDiscoveryController } from './login-discovery.controller';
 import { LoginDiscoveryService } from './login-discovery.service';
 import { EmployeeAssertionService } from './employee-assertion.service';
-import { Ed25519Service } from '../subscription/crypto/ed25519.service';
+import { Ed25519Service } from '../../common/crypto/ed25519.service';
 
 // Fail closed in production: unlike dev/test/staging, there is no acceptable fallback
 // here — the dev secret below is checked into source control, so signing/verifying
 // tenant-employee JWTs with it in production would let anyone with repo access forge a
 // token for ANY tenant/employee and gain POS, KDS, admin-web and owner-mobile API access.
-// Mirrors CentralAuthModule's and MfaEncryptionService's APP_ENV=production fail-fast.
 // Runs at module import time (not inside a class) since JwtModule.register() below is a
 // static config object evaluated once, not a factory — and it deliberately runs BEFORE
 // ConfigModule's validate() ever sees the environment.
@@ -41,10 +43,12 @@ if (!process.env.JWT_SECRET && process.env.APP_ENV === 'production') {
     ConfigModule,
     SessionAuthModule,
     PlatformModule,
+    // ParentLinkClient, for verifying owner invites at Centralni admin.
+    ParentLinkModule,
     // NOTE: JWT_SECRET is required in any real deployment. The fallback below is
     // acceptable for local dev/test/staging only (production is refused above),
     // matching this codebase's existing env-var-with-dev-fallback convention
-    // (see src/config/ and CentralAuthModule).
+    // (see src/config/).
     JwtModule.register({
       secret: process.env.JWT_SECRET ?? 'dev-only-insecure-default-secret-change-in-production',
       signOptions: { expiresIn: (process.env.JWT_ACCESS_TTL_SECONDS ?? '900s') as any },
@@ -83,8 +87,15 @@ if (!process.env.JWT_SECRET && process.env.APP_ENV === 'production') {
     // Stateless Ed25519 wrapper (also provided by SubscriptionModule); signs gateway assertions.
     Ed25519Service,
     EmployeeAssertionService,
+    OwnerActivationService,
   ],
-  controllers: [AuthController, LoginDiscoveryController, RoleController, EmployeeController],
+  controllers: [
+    AuthController,
+    OwnerActivationController,
+    LoginDiscoveryController,
+    RoleController,
+    EmployeeController,
+  ],
   exports: [
     RoleService,
     PermissionService,

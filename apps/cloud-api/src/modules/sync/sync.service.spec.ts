@@ -14,7 +14,7 @@ import { PaymentNotFoundError, PaymentOrderMismatchError } from '../payments/pay
 import * as schemaModule from '../../database/schema';
 import * as crypto from 'node:crypto';
 import { EmployeeAssertionService } from '../auth/employee-assertion.service';
-import { Ed25519Service } from '../subscription/crypto/ed25519.service';
+import { Ed25519Service } from '../../common/crypto/ed25519.service';
 
 /**
  * Tenant of the AUTHENTICATED device that delivered the event — what
@@ -100,9 +100,9 @@ function makeAssertions() {
     .toString('base64');
   const config = {
     get: (key: string) =>
-      key === 'entitlement.privateKey'
+      key === 'employeeAssertion.privateKey'
         ? privateKey
-        : key === 'entitlement.keyId'
+        : key === 'employeeAssertion.keyId'
           ? 'k1'
           : undefined,
   };

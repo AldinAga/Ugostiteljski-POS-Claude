@@ -72,9 +72,11 @@ function loadTurnstileScript(): Promise<void> {
 export interface TurnstileWidgetProps {
   /** Called with the solved token, or `null` when it expires / resets. */
   onToken: (_token: string | null) => void;
+  /** Told once whether the server has Turnstile switched on (false also when the check fails). */
+  onEnabled?: (_enabled: boolean) => void;
 }
 
-export default function TurnstileWidget({ onToken }: TurnstileWidgetProps) {
+export default function TurnstileWidget({ onToken, onEnabled }: TurnstileWidgetProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const widgetIdRef = useRef<string | null>(null);
 
@@ -90,7 +92,9 @@ export default function TurnstileWidget({ onToken }: TurnstileWidgetProps) {
       } catch {
         return;
       }
-      if (cancelled || !config.enabled || !config.siteKey) return;
+      if (cancelled) return;
+      onEnabled?.(Boolean(config.enabled && config.siteKey));
+      if (!config.enabled || !config.siteKey) return;
 
       try {
         await loadTurnstileScript();

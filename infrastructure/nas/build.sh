@@ -5,7 +5,7 @@
 #
 #   build.sh backend      install, build cloud-api/cloud-worker/site-gateway,
 #                         `pnpm deploy` each into stage/api
-#   build.sh frontends    build admin-web, central-admin-web (stage/next) and
+#   build.sh frontends    build admin-web (stage/next) and
 #                         pos-web, kds-web, guest-web, owner-mobile web export
 #                         (stage/spa). Needs NAS_HOST, TENANT_ID, LOCATION_ID.
 #
@@ -121,24 +121,12 @@ frontends() {
   # CLOUD_API_INTERNAL_URL is frozen into routes-manifest.json by `next build`.
   env NEXT_PUBLIC_API_URL="$api" \
     CLOUD_API_INTERNAL_URL=http://cloud-api:3000 \
-    NEXT_PUBLIC_DEFAULT_TENANT_ID="$TENANT_ID" \
     NEXT_PUBLIC_APP_NAME="Ugostiteljski POS - Admin" \
     NEXT_PUBLIC_AUTH_PROVIDER=local \
     NEXT_PUBLIC_ENABLE_ANALYTICS=false \
     NEXT_PUBLIC_ENABLE_MULTI_TENANT=true \
     pnpm --filter "@pos/admin-web..." run build
   stage_next admin-web
-
-  env NEXT_PUBLIC_API_URL="$api/central" \
-    CLOUD_API_INTERNAL_URL=http://cloud-api:3000 \
-    NEXT_PUBLIC_APP_NAME="Ugostiteljski POS - Central Admin" \
-    NEXT_PUBLIC_USE_MOCK_API=false \
-    NEXT_PUBLIC_AUTH_PROVIDER=central \
-    NEXT_PUBLIC_ENABLE_TENANT_MANAGEMENT=true \
-    NEXT_PUBLIC_ENABLE_ANALYTICS=true \
-    NEXT_PUBLIC_ENABLE_BILLING=true \
-    pnpm --filter "@pos/central-admin-web..." run build
-  stage_next central-admin-web
 
   env VITE_API_BASE_URL="$api" \
     VITE_GATEWAY_BASE_URL="http://$NAS_HOST:13100" \

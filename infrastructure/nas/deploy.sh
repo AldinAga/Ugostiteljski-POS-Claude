@@ -37,7 +37,6 @@ nas "sh $ROOT/src/infrastructure/nas/remote-deploy.sh $SHA $NAS_HOST" </dev/null
 
 echo "==> staging $SHA:"
 echo "    admin-web          http://$NAS_HOST:13001"
-echo "    central-admin-web  http://$NAS_HOST:13002"
 echo "    guest-web          http://$NAS_HOST:13005"
 echo "    owner-mobile-web   http://$NAS_HOST:13006"
 echo "    pos-web            http://$NAS_HOST:18081"

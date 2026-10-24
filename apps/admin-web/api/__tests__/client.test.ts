@@ -36,4 +36,21 @@ describe('admin ApiClient session headers', () => {
     expect(headers.get('x-csrf-token')).toBe('csrf-1');
     expect(headers.has('authorization')).toBe(false);
   });
+
+  it('keeps the server error code and status on the thrown error', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: false,
+        status: 409,
+        json: async () => ({ code: 'invite_used', message: 'Iskorišćena.' }),
+      })
+    );
+
+    await expect(apiClient.post('/auth/owner-activation', {})).rejects.toMatchObject({
+      message: 'Iskorišćena.',
+      code: 'invite_used',
+      status: 409,
+    });
+  });
 });

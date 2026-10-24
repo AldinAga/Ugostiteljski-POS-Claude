@@ -12,8 +12,8 @@ import { sql, type SQL } from 'drizzle-orm';
  *
  * - global:   not tenant data at all; reset and delete never touch it.
  * - preserve: tenant identity that must survive reset (spec §3.3: devices and
- *             pairing keep the demo till working; location id and subscription
- *             keep logins and entitlements valid). Only deleted by teardown.
+ *             pairing keep the demo till working; location id and the demo licence
+ *             keep logins valid). Only deleted by teardown.
  * - reset:    business data, deleted and regenerated on every reset.
  *
  * Every DELETE is scoped through `tenantScopeSql`, which follows `scope` up to a
@@ -39,24 +39,22 @@ const global = (reason: string): DemoTablePolicy => ({ kind: 'global', reason })
 
 export const DEMO_TABLE_POLICY: Readonly<Record<string, DemoTablePolicy>> = {
   // --- global (platform-wide, no tenant) ---
-  plans: global('subscription plan catalog'),
-  entitlement_public_keys: global('platform signing keys'),
-  central_admin_users: global('platform operators'),
   permissions: global('permission key catalog'),
   device_update_channel_versions: global('release channel catalog'),
-  platform_login_background: global('platform branding'),
-  platform_turnstile_settings: global('platform anti-bot settings'),
   crash_reports: global('anonymous client crash ingest, no tenant column'),
+  parent_feed_skipped: global('feed rows given up on, parent bookkeeping, not tenant data'),
+  parent_feed_cursor: global('how far the parent change feed was read, not tenant data'),
 
   // --- preserve (identity; survives reset, removed only by teardown) ---
   tenants: preserve('the demo tenant itself', { via: 'self' }),
   legal_entities: preserve('location.legal_entity_id is RESTRICT; identity'),
   locations: preserve('device, KDS and login config point at this id'),
-  subscriptions: preserve('keeps logins entitled across resets'),
-  entitlement_snapshots: preserve('signed entitlement for the subscription'),
   devices: preserve('spec §3.3: a paired gateway keeps working after reset'),
   device_pairing_codes: preserve('spec §3.3: pairing survives reset'),
-  tenant_module_settings: preserve('central-admin overrides, not demo content'),
+  tenant_module_settings: preserve("the restaurant's own module switches, not demo content"),
+  tenant_licence_state: preserve(
+    'keeps logins licensed across resets (demo licence, see demo-licence.ts)'
+  ),
   location_module_settings: preserve('module config, not demo content'),
   delivery_platform_configs: preserve('integration config, not demo content'),
   notification_rules: preserve('alert configuration, not demo content'),
@@ -189,10 +187,9 @@ export const DEMO_TEARDOWN_DELETE_ORDER: readonly string[] = [
   'delivery_platform_configs',
   'location_module_settings',
   'tenant_module_settings',
+  'tenant_licence_state',
   'notification_rules',
   'notification_webhook_endpoints',
-  'entitlement_snapshots',
-  'subscriptions',
   'locations',
   'legal_entities',
 ];

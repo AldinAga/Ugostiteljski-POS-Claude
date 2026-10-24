@@ -1,8 +1,9 @@
+# syntax=docker/dockerfile:1
 # ═══════════════════════════════════════════════════════════════════════════
 # cloud-api — pnpm workspace aware multi-stage build
 #
 # IMPORTANT: This is a pnpm-workspace monorepo. apps/cloud-api depends on
-# workspace packages (@pos/entitlement-contracts, @pos/module-registry) that
+# workspace packages (@pos/contracts, @pos/module-registry) that
 # only resolve via pnpm's workspace linking — they do not exist on any
 # registry. The build context therefore MUST be the REPO ROOT, not
 # apps/cloud-api. Build it like this from the repo root:
@@ -19,6 +20,9 @@ RUN corepack enable && corepack prepare pnpm@9.6.0 --activate
 ENV PNPM_HOME="/pnpm"
 ENV PATH="$PNPM_HOME:$PATH"
 RUN pnpm config set store-dir /pnpm/store
+# Also as an env var: the npmrc secret is mounted over /root/.npmrc while fetching,
+# which would hide a store-dir written to that file and send the fetch to another store.
+ENV npm_config_store_dir=/pnpm/store
 
 # ─── Fetch Stage ────────────────────────────────────────────────────────────
 # `pnpm fetch` only needs the lockfile to populate the content-addressable
@@ -27,8 +31,9 @@ RUN pnpm config set store-dir /pnpm/store
 # changes (the recommended pnpm Docker pattern).
 FROM base AS fetch
 WORKDIR /app
-COPY pnpm-lock.yaml ./
-RUN pnpm fetch --ignore-scripts
+COPY pnpm-lock.yaml .npmrc ./
+RUN --mount=type=secret,id=npmrc,target=/root/.npmrc \
+    pnpm fetch --ignore-scripts
 
 # ─── Build Stage ────────────────────────────────────────────────────────────
 FROM base AS build
@@ -57,7 +62,7 @@ RUN rm -rf node_modules .git \
 
 RUN pnpm install --offline --frozen-lockfile --filter "@ugostiteljski-pos/cloud-api..."
 
-# Build @pos/entitlement-contracts and @pos/module-registry first, then
+# Build @pos/contracts and @pos/module-registry first, then
 # cloud-api itself — pnpm's "<pkg>..." filter selects the package plus every
 # workspace package it depends on, in topological order.
 RUN pnpm --filter "@ugostiteljski-pos/cloud-api..." run build

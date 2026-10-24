@@ -1,3 +1,6 @@
+import * as crypto from 'node:crypto';
+import { ServiceUnavailableException } from '@nestjs/common';
+import { Ed25519Service } from '../../common/crypto/ed25519.service';
 import { DeviceController } from './device.controller';
 
 /**
@@ -31,7 +34,7 @@ describe('DeviceController — tenant-scoping (IDOR fixes)', () => {
   describe('generatePairingCode', () => {
     it('overrides a body-supplied tenantId with the authenticated request.tenantId (same-tenant call still works)', async () => {
       const deviceService = makeService();
-      const controller = new DeviceController(deviceService as any);
+      const controller = new DeviceController(deviceService as any, {} as any, {} as any);
       const request = { tenantId: 'tenant-a', employeeId: 'emp-1' };
 
       await controller.generatePairingCode(
@@ -47,7 +50,7 @@ describe('DeviceController — tenant-scoping (IDOR fixes)', () => {
 
     it('rejects a cross-tenant body tenantId: the pairing code is generated for the CALLER tenant, not the body tenant', async () => {
       const deviceService = makeService();
-      const controller = new DeviceController(deviceService as any);
+      const controller = new DeviceController(deviceService as any, {} as any, {} as any);
       const request = { tenantId: 'tenant-a', employeeId: 'emp-1' };
 
       // Attacker authorized in tenant-a tries to smuggle tenant-b into the body.
@@ -65,7 +68,7 @@ describe('DeviceController — tenant-scoping (IDOR fixes)', () => {
   describe('revoke', () => {
     it('threads request.tenantId into DeviceService.revoke', async () => {
       const deviceService = makeService();
-      const controller = new DeviceController(deviceService as any);
+      const controller = new DeviceController(deviceService as any, {} as any, {} as any);
       const request = { tenantId: 'tenant-a' };
 
       await controller.revoke('dev-1', request);
@@ -77,12 +80,33 @@ describe('DeviceController — tenant-scoping (IDOR fixes)', () => {
   describe('findById', () => {
     it('threads request.tenantId into DeviceService.findByIdPublic', async () => {
       const deviceService = makeService();
-      const controller = new DeviceController(deviceService as any);
+      const controller = new DeviceController(deviceService as any, {} as any, {} as any);
       const request = { tenantId: 'tenant-a' };
 
       await controller.findById('dev-1', request);
 
       expect(deviceService.findByIdPublic).toHaveBeenCalledWith('dev-1', 'tenant-a');
     });
+  });
+});
+
+describe('DeviceController — GET /devices/trust-keys', () => {
+  const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
+  const privateB64 = privateKey.export({ type: 'pkcs8', format: 'der' }).toString('base64');
+  const publicB64 = publicKey.export({ type: 'spki', format: 'der' }).toString('base64');
+  const make = (values: Record<string, string>) =>
+    new DeviceController({} as any, { get: (k: string) => values[k] } as any, new Ed25519Service());
+
+  it('returns the public half of the employee assertion key with its id, never the private key', () => {
+    const body = make({
+      'employeeAssertion.privateKey': privateB64,
+      'employeeAssertion.keyId': 'ea-1',
+    }).trustKeys();
+    expect(body).toEqual({ employeeAssertion: { keyId: 'ea-1', publicKey: publicB64 } });
+    expect(JSON.stringify(body)).not.toContain(privateB64);
+  });
+
+  it('answers 503 honestly when no assertion key is configured', () => {
+    expect(() => make({}).trustKeys()).toThrow(ServiceUnavailableException);
   });
 });

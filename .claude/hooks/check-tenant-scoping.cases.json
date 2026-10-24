@@ -14,7 +14,6 @@
     "label": "LIVE NEGATIVE (was a LIVE positive): catalog.controller.listProducts (and its four siblings) now read tenantOf(request)",
     "file": "apps/cloud-api/src/modules/catalog/catalog.controller.ts"
   },
-
   {
     "expect": "warn",
     "label": "FIXTURE (was the LIVE case above, before the client-supplied-tenant plan fixed it): findAll(@Query('tenantId')) reading a scoping-free tenant straight off the query string, location.controller's exact pre-fix shape",
@@ -36,7 +35,6 @@
     "contains": "listProducts() takes the TENANT ITSELF",
     "fixture": "@Controller('catalog')\nexport class CatalogController {\n  @Get('products')\n  async listProducts(\n    @Query('tenantId') tenantId: string,\n    @Query('categoryId') categoryId?: string,\n    @Query('activeOnly') activeOnly?: string\n  ) {\n    return this.catalogService.listProducts({ tenantId, categoryId, activeOnly: activeOnly !== 'false' });\n  }\n}\n"
   },
-
   {
     "expect": "silent",
     "label": "LIVE NEGATIVE: table.controller, the same shape after R2 fixed it",
@@ -54,18 +52,22 @@
   },
   {
     "expect": "silent",
-    "label": "LIVE NEGATIVE: subscription.controller takes @Param('tenantId') but compares it to request.tenantId and throws",
-    "file": "apps/cloud-api/src/modules/subscription/subscription.controller.ts"
+    "label": "FIXTURE NEGATIVE (was a LIVE negative until the old subscription module was removed): takes @Param('tenantId') but compares it to request.tenantId and throws — the value is checked, not trusted",
+    "relPath": "fixture/compared-tenant.controller.ts",
+    "fixture": "@Controller('subscriptions')\nexport class SubscriptionController {\n  @Get('tenant/:tenantId')\n  async getCurrent(@Param('tenantId') tenantId: string, @Req() request: any) {\n    if (tenantId !== request.tenantId) {\n      throw new ForbiddenException('nope');\n    }\n    return this.subscriptionService.getCurrentForTenant(request.tenantId);\n  }\n}\n"
   },
   {
     "expect": "silent",
-    "label": "LIVE NEGATIVE: entitlement.controller's Site Gateway route is @SkipTenancy — unauthenticated by design, so there is no principal to read",
-    "file": "apps/cloud-api/src/modules/subscription/entitlement.controller.ts"
+    "label": "FIXTURE NEGATIVE (was a LIVE negative until the old licence signer was removed): a @SkipTenancy route has no authenticated tenant, so there is no principal to read",
+    "relPath": "fixture/skip-tenancy.controller.ts",
+    "fixture": "@Controller('entitlements')\nexport class EntitlementController {\n  @Get('current/:tenantId')\n  @SkipAuth()\n  @SkipTenancy()\n  async getCurrent(@Param('tenantId') tenantId: string) {\n    return this.entitlementService.getActiveSnapshotForTenant(tenantId);\n  }\n}\n"
   },
   {
-    "expect": "silent",
-    "label": "LIVE NEGATIVE: central-tenant.controller is cross-tenant by design",
-    "file": "apps/cloud-api/src/modules/central-admin/central-tenant.controller.ts"
+    "expect": "warn",
+    "label": "FIXTURE (was a LIVE negative under the removed cross-tenant directory exemption): a controller taking @Param('tenantId') with no comparison and no @SkipTenancy now warns wherever it lives",
+    "relPath": "fixture/cross-tenant.controller.ts",
+    "contains": "TENANT ITSELF",
+    "fixture": "@Controller('central/tenants')\nexport class CentralTenantController {\n  @Get(':tenantId')\n  async findOne(@Param('tenantId') tenantId: string) {\n    return this.tenantService.findById(tenantId);\n  }\n}\n"
   },
   {
     "expect": "silent",
@@ -77,7 +79,6 @@
     "label": "LIVE NEGATIVE (DTO-binding blind spot, closed): payment.controller.listPayments takes @Query() query: ListPaymentsDto, whose locationId field never appears as a literal on the handler signature — this must now be SEEN via the DTO but stays silent because the body reads request.tenantId. Proves the fix does not manufacture a false positive on the shape it can now see.",
     "file": "apps/cloud-api/src/modules/payments/payment.controller.ts"
   },
-
   {
     "expect": "warn",
     "label": "FIXTURE (path fix regression, observation 0016-shaped): the SAME defective fixture reached via an ABSOLUTE path — this must still warn after the relativeModulePath fix, proving the fix did not change absolute-path behaviour",
@@ -93,7 +94,6 @@
     "contains": "reads areaId from the client and never touches the authenticated principal",
     "fixture": "@Controller('x')\nexport class RelPathCheckController {\n  @Get()\n  async findAll(@Query('areaId') areaId?: string) {\n    return this.svc.findByArea(areaId);\n  }\n}\n"
   },
-
   {
     "expect": "warn",
     "label": "FIXTURE: scoping id read from the client, no @Req() parameter at all — the pre-R2 table.controller.findAll shape, which no live file carries any more",
@@ -122,7 +122,6 @@
     "contains": "mentions tenantId NOWHERE",
     "fixture": "@Injectable()\nexport class ThingService {\n  async findByArea(areaId: string) {\n    return this.db.select().from(things).where(eq(things.areaId, areaId));\n  }\n}\n"
   },
-
   {
     "expect": "silent",
     "label": "FIXTURE NEGATIVE CONTROL (observation 0004): the forbidden shape appears only as a COMMENT and a string. Text a file discusses is not code a file runs — a guard that cannot tell them apart fires hardest on whoever documents it, and gets weakened to make the noise stop.",

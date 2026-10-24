@@ -6,6 +6,7 @@ import { RbacService } from './rbac.service';
 import { CsrfService, ProxyIdentityService, SessionCookieService } from '../../common/auth';
 import { TurnstileService } from '../platform/turnstile.service';
 import { EmployeeAssertionService } from './employee-assertion.service';
+import { LoginDiscoveryService } from './login-discovery.service';
 
 const disabledTurnstile = {
   isEnabled: jest.fn().mockResolvedValue(false),
@@ -35,7 +36,8 @@ describe('AuthController.login', () => {
       {} as SessionCookieService,
       {} as CsrfService,
       disabledTurnstile,
-      {} as EmployeeAssertionService
+      {} as EmployeeAssertionService,
+      {} as LoginDiscoveryService
     );
 
     const result = await controller.login({
@@ -67,7 +69,8 @@ describe('AuthController.login', () => {
       {} as SessionCookieService,
       {} as CsrfService,
       disabledTurnstile,
-      {} as EmployeeAssertionService
+      {} as EmployeeAssertionService,
+      {} as LoginDiscoveryService
     );
 
     await expect(
@@ -100,7 +103,8 @@ describe('AuthController.me', () => {
       {} as SessionCookieService,
       csrf,
       disabledTurnstile,
-      {} as EmployeeAssertionService
+      {} as EmployeeAssertionService,
+      {} as LoginDiscoveryService
     );
     return { controller, employeeService };
   }
@@ -129,7 +133,8 @@ describe('AuthController.issueGatewayAssertion', () => {
       {} as SessionCookieService,
       {} as CsrfService,
       disabledTurnstile,
-      { issue } as unknown as EmployeeAssertionService
+      { issue } as unknown as EmployeeAssertionService,
+      {} as LoginDiscoveryService
     );
   }
 

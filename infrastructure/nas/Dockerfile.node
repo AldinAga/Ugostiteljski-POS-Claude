@@ -1,6 +1,6 @@
 # NAS staging image for the Node services. Built twice from different contexts:
 #   /volume1/ci/pos/stage/api   -> pos-api-claude   (cloud-api, cloud-worker, site-gateway)
-#   /volume1/ci/pos/stage/next  -> pos-next-claude  (admin-web, central-admin-web)
+#   /volume1/ci/pos/stage/next  -> pos-next-claude  (admin-web)
 #
 # COPY only, no RUN: Synology's Container Manager mails "stopped unexpectedly"
 # for every container that exits, and the legacy builder (the NAS has no buildx)

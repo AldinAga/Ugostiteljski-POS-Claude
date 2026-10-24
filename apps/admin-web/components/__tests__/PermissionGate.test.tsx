@@ -4,7 +4,6 @@ import { render, screen } from '@testing-library/react';
 vi.mock('@/api/client', () => ({
   apiClient: { get: vi.fn(), post: vi.fn(), setToken: vi.fn() },
 }));
-vi.mock('@/lib/env', () => ({ getDefaultTenantId: () => 'tenant-1' }));
 
 const { useAuthStore } = await import('@/stores/auth-store');
 const { default: PermissionGate, PermissionRequired } = await import('../PermissionGate');

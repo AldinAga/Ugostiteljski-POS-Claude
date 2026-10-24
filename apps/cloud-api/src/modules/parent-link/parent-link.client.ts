@@ -1,0 +1,195 @@
+import {
+  ParentLicenceUnknownError,
+  ParentRequestError,
+  ParentUnavailableError,
+} from './parent-link.errors';
+
+export interface ParentChange {
+  seq: number;
+  kind: 'created' | 'updated' | 'cancelled';
+  clientId: string;
+  subscriptionId: string;
+}
+
+export interface ParentClientInfo {
+  id: string;
+  name: string;
+  legalName: string | null;
+  pib: string | null;
+  email: string | null;
+  address: string | null;
+  status: string;
+}
+
+/**
+ * What the parent says a client may use. `error` from the parent is deliberately not part of
+ * this type: the client turns it into ParentLicenceUnknownError so an "I don't know" can never be
+ * stored as a verdict.
+ */
+export interface LicenceVerdict {
+  status: 'active' | 'expired' | 'suspended' | 'none';
+  subscriptionStatus?: string | null;
+  modules: string[];
+  limits: Record<string, unknown>;
+  currentPeriodEnd?: string | null;
+  graceUntil?: string | null;
+}
+
+export interface OwnerInviteInfo {
+  email: string;
+  expiresAt: string;
+  usedAt: string | null;
+}
+
+export interface InstallationGrant {
+  installationId: string;
+  activationCode: string;
+  activationCodeExpiresAt: string;
+}
+
+/**
+ * Abstract class (not an interface) so it doubles as the Nest injection token and tests can
+ * extend it with a fake.
+ */
+export abstract class ParentLinkClient {
+  abstract changes(
+    since: number,
+    limit?: number
+  ): Promise<{ changes: ParentChange[]; nextSince: number }>;
+  abstract checkLicence(clientId: string): Promise<LicenceVerdict>;
+  abstract getClient(clientId: string): Promise<ParentClientInfo>;
+  abstract requestInstallation(clientId: string, name: string): Promise<InstallationGrant>;
+  abstract getOwnerInvite(subscriptionId: string): Promise<OwnerInviteInfo>;
+  abstract claimOwnerInvite(
+    subscriptionId: string,
+    input: { code: string; email: string }
+  ): Promise<void>;
+}
+
+const LICENCE_STATUSES = new Set(['active', 'expired', 'suspended', 'none']);
+
+/**
+ * Thin HTTP wrapper over the parent's hosted-service API. The service token goes only into the
+ * Authorization header; it is never placed in a URL, a log line or an error message.
+ */
+export class HttpParentLinkClient extends ParentLinkClient {
+  private readonly baseUrl: string;
+
+  constructor(
+    baseUrl: string,
+    private readonly token: string,
+    private readonly fetchImpl: typeof fetch = fetch,
+    private readonly timeoutMs = 15_000
+  ) {
+    super();
+    this.baseUrl = baseUrl.replace(/\/+$/, '');
+  }
+
+  async changes(since: number, limit = 200) {
+    const body = await this.request<{ changes?: unknown; nextSince?: unknown }>(
+      'GET',
+      `/v1/products/pos/changes?since=${encodeURIComponent(String(since))}&limit=${limit}`
+    );
+    if (!Array.isArray(body.changes) || typeof body.nextSince !== 'number') {
+      throw new ParentUnavailableError('Centralni admin je vratio neočekivan odgovor za promene');
+    }
+    return { changes: body.changes as ParentChange[], nextSince: body.nextSince };
+  }
+
+  async checkLicence(clientId: string): Promise<LicenceVerdict> {
+    const body = await this.request<Record<string, unknown>>('POST', '/v1/licenses/check', {
+      clientId,
+    });
+    if (body.status === 'error') {
+      // The parent answered that it cannot tell: unknown is not a verdict, but it is not an
+      // outage either, so it gets its own class (see ParentLicenceUnknownError).
+      throw new ParentLicenceUnknownError('Centralni admin nije uspeo da proveri licencu');
+    }
+    if (typeof body.status !== 'string' || !LICENCE_STATUSES.has(body.status)) {
+      throw new ParentUnavailableError('Centralni admin je vratio neočekivan odgovor o licenci');
+    }
+    return {
+      status: body.status as LicenceVerdict['status'],
+      subscriptionStatus: (body.subscriptionStatus as string | undefined) ?? null,
+      modules: Array.isArray(body.modules) ? (body.modules as string[]) : [],
+      limits: (body.limits as Record<string, unknown> | undefined) ?? {},
+      currentPeriodEnd: (body.currentPeriodEnd as string | undefined) ?? null,
+      graceUntil: (body.graceUntil as string | undefined) ?? null,
+    };
+  }
+
+  getClient(clientId: string): Promise<ParentClientInfo> {
+    return this.request('GET', `/v1/products/pos/clients/${encodeURIComponent(clientId)}`);
+  }
+
+  requestInstallation(clientId: string, name: string): Promise<InstallationGrant> {
+    return this.request('POST', '/v1/products/pos/installations', { clientId, name });
+  }
+
+  getOwnerInvite(subscriptionId: string): Promise<OwnerInviteInfo> {
+    return this.request(
+      'GET',
+      `/v1/products/pos/subscriptions/${encodeURIComponent(subscriptionId)}/owner-invite`
+    );
+  }
+
+  async claimOwnerInvite(
+    subscriptionId: string,
+    input: { code: string; email: string }
+  ): Promise<void> {
+    await this.request(
+      'POST',
+      `/v1/products/pos/subscriptions/${encodeURIComponent(subscriptionId)}/owner-invite/claim`,
+      input
+    );
+  }
+
+  private async request<T>(method: 'GET' | 'POST', path: string, body?: unknown): Promise<T> {
+    let res: Response;
+    try {
+      res = await this.fetchImpl(`${this.baseUrl}${path}`, {
+        method,
+        headers: {
+          authorization: `Bearer ${this.token}`,
+          ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+        },
+        body: body === undefined ? undefined : JSON.stringify(body),
+        signal: AbortSignal.timeout(this.timeoutMs),
+      });
+    } catch (e) {
+      // Deliberately not echoing e.message: some network errors quote request details.
+      throw new ParentUnavailableError(
+        `Centralni admin nije dostupan (${(e as Error)?.name ?? 'greška'})`
+      );
+    }
+
+    let parsed: unknown;
+    try {
+      parsed = await res.json();
+    } catch {
+      parsed = undefined;
+    }
+
+    if (res.status >= 200 && res.status < 300) {
+      if (parsed === undefined || parsed === null) {
+        if (res.status === 204) return undefined as T;
+        throw new ParentUnavailableError(
+          'Centralni admin je vratio odgovor koji se ne može pročitati'
+        );
+      }
+      return parsed as T;
+    }
+    const err = parsed as { code?: unknown; message?: unknown } | undefined;
+    if (res.status >= 400 && res.status < 500 && typeof err?.code === 'string') {
+      throw new ParentRequestError(
+        err.code,
+        res.status,
+        typeof err.message === 'string' ? err.message : undefined
+      );
+    }
+    // 5xx, redirects, 4xx without the documented shape: we do not know what happened.
+    throw new ParentUnavailableError(
+      `Centralni admin je odgovorio neočekivano (HTTP ${res.status})`
+    );
+  }
+}

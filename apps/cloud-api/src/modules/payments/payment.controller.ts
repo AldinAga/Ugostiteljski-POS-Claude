@@ -102,6 +102,7 @@ export class PaymentController {
   }
 
   // Cash sessions
+  @RequireModule('cash')
   @Post('cash-sessions')
   @RequirePermission('cash_shifts.open')
   @ApiOperation({ summary: 'Otvori kasu (cash session)' })
@@ -113,6 +114,7 @@ export class PaymentController {
     return this.paymentService.openCashSession({ ...data, tenantId: request.tenantId });
   }
 
+  @RequireModule('cash')
   @Get('cash-sessions')
   @RequirePermission('payments.view')
   @ApiOperation({ summary: 'Listaj kase (pagirano)' })
@@ -136,6 +138,7 @@ export class PaymentController {
     );
   }
 
+  @RequireModule('cash')
   @Post('cash-sessions/:id/close')
   @RequirePermission('cash_shifts.close')
   @Idempotent('cash_shift.close')
@@ -153,6 +156,7 @@ export class PaymentController {
     return this.paymentService.closeCashSession(id, data, request.tenantId);
   }
 
+  @RequireModule('cash')
   @Post('cash-sessions/:id/reconcile')
   @RequirePermission('cash_shifts.approve_difference')
   @ApiOperation({ summary: 'Usagladi kasu' })
@@ -166,6 +170,7 @@ export class PaymentController {
   }
 
   // Cash movements
+  @RequireModule('cash')
   @Post('cash-sessions/:id/movements')
   @RequirePermission('cash_shifts.cash_in')
   @ApiOperation({ summary: 'Evidentiraj kretanje kase (pay_in/pay_out/refund/tip)' })
@@ -186,6 +191,7 @@ export class PaymentController {
     });
   }
 
+  @RequireModule('cash')
   @Get('cash-sessions/:id/movements')
   @RequirePermission('payments.view')
   @ApiOperation({ summary: 'Listaj kretanja kase (pagirano)' })
@@ -212,6 +218,7 @@ export class PaymentController {
   }
 
   // Statična pod-ruta kase; mora ostati iznad `@Get(':id')` (vidi napomenu tamo).
+  @RequireModule('cash')
   @Get('cash-sessions/:id/summary')
   @RequirePermission('payments.view')
   @ApiOperation({ summary: 'Presek smene: očekivana gotovina, gotovina i kartica odvojeno' })

@@ -1,10 +1,12 @@
+# syntax=docker/dockerfile:1
 # ═══════════════════════════════════════════════════════════════════════════
 # pos-web — pnpm workspace aware multi-stage build (Vite static SPA)
 #
 # IMPORTANT: This is a pnpm-workspace monorepo. apps/pos-web depends on
 # workspace packages (@pos/api-client, @pos/contracts, @pos/logging,
-# @pos/money, @pos/ui-web) that only resolve via pnpm's workspace linking —
-# they do not exist on any registry. The build context therefore MUST be the
+# @pos/ui-web) that only resolve via pnpm's workspace linking —
+# they do not exist on any registry. It also needs @platform/money from the
+# private registry (.npmrc), whose token reaches `pnpm fetch` only through a BuildKit secret (npmrc), never an image layer. The build context therefore MUST be the
 # REPO ROOT, not apps/pos-web. Build it like this from the repo root:
 #
 #   docker build -f infrastructure/docker/Dockerfile.pos-web -t pos-pos-web .
@@ -25,15 +27,19 @@ RUN corepack enable && corepack prepare pnpm@9.6.0 --activate
 ENV PNPM_HOME="/pnpm"
 ENV PATH="$PNPM_HOME:$PATH"
 RUN pnpm config set store-dir /pnpm/store
+# Also as an env var: the npmrc secret is mounted over /root/.npmrc while fetching,
+# which would hide a store-dir written to that file and send the fetch to another store.
+ENV npm_config_store_dir=/pnpm/store
 
 # ─── Fetch Stage ────────────────────────────────────────────────────────────
 FROM base AS fetch
 WORKDIR /app
-COPY pnpm-lock.yaml ./
+COPY pnpm-lock.yaml .npmrc ./
 # --ignore-scripts: pnpm fetch/install would otherwise try to compile the
 # lockfile's native modules (argon2, better-sqlite3 - cloud-api/site-gateway
 # deps) and fail for lack of python/make/g++. No frontend needs them.
-RUN pnpm fetch --ignore-scripts
+RUN --mount=type=secret,id=npmrc,target=/root/.npmrc \
+    pnpm fetch --ignore-scripts
 
 # ─── Build Stage ────────────────────────────────────────────────────────────
 FROM base AS build
@@ -52,7 +58,7 @@ RUN rm -rf node_modules .git \
 
 RUN pnpm install --offline --frozen-lockfile --ignore-scripts --filter "@pos/pos-web..."
 
-# Build @pos/api-client, @pos/contracts, @pos/logging, @pos/money,
+# Build @pos/api-client, @pos/contracts, @pos/logging,
 # @pos/ui-web first, then pos-web itself (topological "<pkg>..." filter).
 # apps/pos-web's build script is `tsc --noEmit && vite build`.
 ARG VITE_API_BASE_URL

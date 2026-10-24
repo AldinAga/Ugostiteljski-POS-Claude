@@ -52,6 +52,8 @@ export const PAIRING_MESSAGES: Record<PairingErrorKind, string> = {
     'Nema veze sa lokalnim Gateway uređajem. Proverite da li je uključen i povezan na mrežu.',
 };
 
+export const REPAIR_MESSAGE = 'Terminal treba ponovo povezati — zatražite novi kod od menadžera.';
+
 interface PairingState {
   /** Null when unpaired. Shown on the pairing screen after success so an operator can log it. */
   deviceId: string | null;
@@ -110,14 +112,22 @@ export const usePairingStore = create<PairingState>((set) => {
   // Read synchronously at store creation rather than in a mount effect: an async "am I paired?"
   // check would flash the pairing screen (or the orders screen) on every boot of an already
   // paired till. localStorage is synchronous, so there is no reason to have a loading state.
-  const stored = readDeviceCredential();
+  let stored = readDeviceCredential();
+  // A pairing saved by an older bundle has no tenant, and without one the terminal would have
+  // to guess a restaurant. Drop it and ask for a new code instead.
+  let initialError: string | null = null;
+  if (stored && !stored.tenantId) {
+    clearDeviceCredential();
+    stored = null;
+    initialError = REPAIR_MESSAGE;
+  }
 
   return {
     deviceId: stored?.deviceId ?? null,
     isPaired: stored !== null,
     isSubmitting: false,
     errorKind: null,
-    error: null,
+    error: initialError,
     retryAfterSeconds: null,
 
     pair: async (code: string, name?: string) => {
@@ -146,6 +156,8 @@ export const usePairingStore = create<PairingState>((set) => {
         saveDeviceCredential({
           deviceId: response.device.id,
           credential: response.credential,
+          // The gateway's own device row says which restaurant this terminal belongs to.
+          tenantId: response.device.tenantId,
         });
         set({
           deviceId: response.device.id,

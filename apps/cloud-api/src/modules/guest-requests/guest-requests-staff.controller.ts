@@ -13,6 +13,7 @@ import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { IsIn, IsOptional, IsUUID } from 'class-validator';
 import { AuthenticatedRequest, requireStaffPrincipal } from './guest-principal';
 import { GuestRequestsService } from './guest-requests.service';
+import { RequireModule } from '../../common/guards/module.decorator';
 import { RequirePermission } from '../../common/guards/permissions.decorator';
 
 class ListGuestRequestsQueryDto {
@@ -28,6 +29,8 @@ class ListGuestRequestsQueryDto {
 
 /** Staff side. Every handler goes through requireStaffPrincipal, which refuses the QR-guest token. */
 @ApiTags('guest-requests')
+// A waiter call or bill request is part of the QR ordering flow, so it follows 'orders'.
+@RequireModule('orders')
 @Controller('guest-requests')
 export class GuestRequestsStaffController {
   constructor(private readonly service: GuestRequestsService) {}

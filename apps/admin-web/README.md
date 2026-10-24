@@ -13,23 +13,16 @@ Admin web aplikacija za Ugostiteljski POS sistem.
 
 ## Podešavanje pre prve prijave
 
-Ova aplikacija se prijavljuje email adresom i lozinkom, uz `tenantId` koji
-`cloud-api` zahteva kao obavezan UUID. Oba podatka dolaze iz seed-a:
+Ova aplikacija se prijavljuje email adresom i lozinkom. Restoran se ne podešava: `cloud-api`
+ga pronalazi na osnovu naloga, a ako ista prijava otvara više restorana, ekran traži da se
+izabere jedan („Izaberite restoran"). Demo nalog ispisuje seed:
 
 ```bash
 pnpm --filter @ugostiteljski-pos/cloud-api db:seed
 ```
 
-Na kraju ispisa stoje demo kredencijali i tenant id. Prekopiraj tenant id u
-`NEXT_PUBLIC_DEFAULT_TENANT_ID` u `.env` (šablon je u `.env.example`), pa se
-prijavi ispisanim nalogom.
+Jedna stvar se ovde lako pogrešno dijagnostikuje, jer izgleda kao netačna lozinka:
 
-Dve stvari koje se ovde lako pogrešno dijagnostikuju, jer obe izgledaju kao
-netačna lozinka:
-
-- **Prazan `NEXT_PUBLIC_DEFAULT_TENANT_ID`.** Prazan string pada na
-  `@IsUUID()` proveri u `LoginDto`, zahtev biva odbijen pre nego što se
-  kredencijali uopšte pročitaju, a ekran javlja „Neispravan email ili lozinka".
 - **Zaposleni bez lozinke.** Prijava ide kroz
   `EmployeeService.validateByPassword()`, koje vraća `null` kada je
   `employees.password_hash` prazan. Seed ga popunjava za sve demo zaposlene;

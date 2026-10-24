@@ -1,11 +1,11 @@
-import { Injectable, Inject, NotFoundException } from '@nestjs/common';
+import { Injectable, Inject, NotFoundException, OnModuleInit } from '@nestjs/common';
 import * as schema from '../../database/schema';
-import { eq, and, desc } from 'drizzle-orm';
+import { eq, and, desc, sql } from 'drizzle-orm';
 import * as crypto from 'node:crypto';
 import { PasswordHasherService } from '../../common/security/password-hasher.service';
 
 @Injectable()
-export class EmployeeService {
+export class EmployeeService implements OnModuleInit {
   constructor(
     @Inject('DRIZZLE_DB') private db: any,
     private readonly passwordHasher: PasswordHasherService
@@ -94,7 +94,7 @@ export class EmployeeService {
   }
 
   /**
-   * Whether the tenant is a central-admin demo (feature #9). Read from the
+   * Whether the tenant is a demo (feature #9, tenants.is_demo). Read from the
    * authenticated tenant id only, so the DEMO chip can never be toggled by a client.
    */
   async isDemoTenant(tenantId: string): Promise<boolean> {
@@ -238,18 +238,60 @@ export class EmployeeService {
     const [employee] = await this.db
       .select()
       .from(schema.employees)
-      .where(and(eq(schema.employees.tenantId, tenantId), eq(schema.employees.email, email)))
+      .where(
+        and(
+          eq(schema.employees.tenantId, tenantId),
+          // Case-insensitive: owner activation stores the e-mail lower-cased, and people type
+          // their address with whatever casing they remember.
+          sql`lower(${schema.employees.email}) = lower(${email})`
+        )
+      )
       .limit(1);
     return employee;
   }
 
+  /** Pre-warmed at boot (like LoginDiscoveryService) so the first miss is not the slow one. */
+  async onModuleInit(): Promise<void> {
+    await this.dummy();
+  }
+
+  private dummy(): Promise<string> {
+    this.dummyHash ??= this.passwordHasher.hash('employee-service-dummy');
+    return this.dummyHash;
+  }
+
+  /** Hashed once per process: a constant-cost target when there is no real hash to check. */
+  private dummyHash: Promise<string> | null = null;
+
+  /**
+   * Email + password inside ONE restaurant, which must be active. Whatever is missing (no such
+   * account, inactive, no password, restaurant not active) one argon2 verify still runs, against
+   * a dummy hash, so response time does not tell a caller which e-mails exist in a tenant; the
+   * tenant-less login (LoginDiscoveryService) pads its verifies for the same reason.
+   */
   async verifyPassword(
     tenantId: string,
     email: string,
     password: string
   ): Promise<schema.Employee | null> {
-    const employee = await this.findByEmail(tenantId, email);
-    if (!employee || !employee.isActive || !employee.passwordHash) return null;
+    const [row] = await this.db
+      .select({ employee: schema.employees })
+      .from(schema.employees)
+      .innerJoin(schema.tenants, eq(schema.tenants.id, schema.employees.tenantId))
+      .where(
+        and(
+          eq(schema.employees.tenantId, tenantId),
+          eq(schema.tenants.status, 'active'),
+          // Same case-insensitive match as findByEmail.
+          sql`lower(${schema.employees.email}) = lower(${email})`
+        )
+      )
+      .limit(1);
+    const employee: schema.Employee | undefined = row?.employee;
+    if (!employee || !employee.isActive || !employee.passwordHash) {
+      await this.passwordHasher.verify(password, await this.dummy());
+      return null;
+    }
     return (await this.passwordHasher.verify(password, employee.passwordHash)) ? employee : null;
   }
 

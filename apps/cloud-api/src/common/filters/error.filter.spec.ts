@@ -65,6 +65,66 @@ describe('ErrorFilter', () => {
     );
   });
 
+  it('forwards the machine-readable `code` and the `tenants` choice list of a deliberate body', () => {
+    const { host, json } = makeHost();
+    const tenants = [{ id: 't-1', name: 'Kafana' }];
+
+    filter.catch(
+      new HttpException(
+        { code: 'tenant_choice_required', message: 'Izaberite restoran.', tenants },
+        HttpStatus.CONFLICT
+      ),
+      host
+    );
+
+    expect(json).toHaveBeenCalledWith(
+      expect.objectContaining({
+        statusCode: 409,
+        code: 'tenant_choice_required',
+        tenants,
+        message: 'Izaberite restoran.',
+      })
+    );
+  });
+
+  it('reduces `tenants` to {id, name} strings: extra fields and malformed entries are dropped', () => {
+    const { host, json } = makeHost();
+
+    filter.catch(
+      new HttpException(
+        {
+          code: 'tenant_choice_required',
+          message: 'x',
+          tenants: [
+            { id: 't-1', name: 'Kafana', taxId: '123456789', passwordHash: 'leak' },
+            { id: 7, name: 'bad id' },
+            { id: 't-2' },
+            null,
+            'text',
+          ],
+        },
+        HttpStatus.CONFLICT
+      ),
+      host
+    );
+
+    expect(json.mock.calls[0][0].tenants).toEqual([{ id: 't-1', name: 'Kafana' }]);
+  });
+
+  it('forwards nothing else from the body (no accidental leak of extra fields)', () => {
+    const { host, json } = makeHost();
+
+    filter.catch(
+      new HttpException({ message: 'x', secret: 'do-not-send', code: 42 }, HttpStatus.BAD_REQUEST),
+      host
+    );
+
+    const sent = json.mock.calls[0][0];
+    expect(sent).not.toHaveProperty('secret');
+    // a non-string code is not forwarded either
+    expect(sent).not.toHaveProperty('code');
+  });
+
   it('preserves a string-response HttpException', () => {
     const { host, json } = makeHost();
 

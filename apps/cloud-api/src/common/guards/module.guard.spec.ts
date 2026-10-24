@@ -61,7 +61,7 @@ describe('ModuleGuard', () => {
     await expect(guard.canActivate(context)).resolves.toBe(true);
   });
 
-  it('allows through when @SkipAuth() is set, even without a snapshot', async () => {
+  it('allows through when @SkipAuth() is set, even without a licence', async () => {
     const { context, reflector } = makeContext(
       {},
       { [MODULE_KEY]: 'catalog', [SKIP_AUTH_KEY]: true }
@@ -70,7 +70,7 @@ describe('ModuleGuard', () => {
     await expect(guard.canActivate(context)).resolves.toBe(true);
   });
 
-  it('fails closed with 403 when there is no entitlement snapshot on the request', async () => {
+  it('fails closed with 403 when there is no licence on the request', async () => {
     const { context, reflector } = makeContext({}, { [MODULE_KEY]: 'catalog' });
     const guard = new ModuleGuard(reflector, NO_OP_DB);
     await expect(guard.canActivate(context)).rejects.toThrow(ForbiddenException);
@@ -79,16 +79,10 @@ describe('ModuleGuard', () => {
   it('allows through when the module and its full dependency chain are entitled', async () => {
     // orders depends on catalog, identity (which depends on tenancy)
     const request = {
-      entitlementSnapshot: {
-        payload: {
-          module_entitlements: [
-            { moduleId: 'orders', entitled: true },
-            { moduleId: 'catalog', entitled: true },
-            { moduleId: 'identity', entitled: true },
-            { moduleId: 'tenancy', entitled: true },
-          ],
-          features: [],
-        },
+      licence: {
+        state: 'VALID',
+        modules: new Set(['orders', 'catalog', 'identity', 'tenancy']),
+        limits: {},
       },
     };
     const { context, reflector } = makeContext(request, { [MODULE_KEY]: 'orders' });
@@ -98,9 +92,7 @@ describe('ModuleGuard', () => {
 
   it('denies naming the target module when it itself is not entitled', async () => {
     const request = {
-      entitlementSnapshot: {
-        payload: { module_entitlements: [{ moduleId: 'catalog', entitled: false }], features: [] },
-      },
+      licence: { state: 'VALID', modules: new Set([]), limits: {} },
     };
     const { context, reflector } = makeContext(request, { [MODULE_KEY]: 'catalog' });
     const guard = new ModuleGuard(reflector, NO_OP_DB);
@@ -110,58 +102,30 @@ describe('ModuleGuard', () => {
   it('denies naming the missing dependency when the target module is entitled but a dependency is not', async () => {
     // orders depends on catalog + identity; catalog is missing here
     const request = {
-      entitlementSnapshot: {
-        payload: {
-          module_entitlements: [
-            { moduleId: 'orders', entitled: true },
-            { moduleId: 'identity', entitled: true },
-            { moduleId: 'tenancy', entitled: true },
-          ],
-          features: [],
-        },
-      },
+      licence: { state: 'VALID', modules: new Set(['orders', 'identity', 'tenancy']), limits: {} },
     };
     const { context, reflector } = makeContext(request, { [MODULE_KEY]: 'orders' });
     const guard = new ModuleGuard(reflector, NO_OP_DB);
     await expect(guard.canActivate(context)).rejects.toThrow(/dependency 'catalog'/);
   });
 
-  it('falls back to the features[] array when no detailed module_entitlements entry exists', async () => {
-    // 'tenancy' has no dependencies, so this exercises the features[] fallback in isolation.
+  it('allows a dependency-free module that the licence lists', async () => {
+    // 'tenancy' has no dependencies, so this keeps the check isolated from dependency walking.
     const request = {
-      entitlementSnapshot: {
-        payload: { module_entitlements: [], features: ['tenancy'] },
-      },
+      licence: { state: 'VALID', modules: new Set(['tenancy']), limits: {} },
     };
     const { context, reflector } = makeContext(request, { [MODULE_KEY]: 'tenancy' });
     const guard = new ModuleGuard(reflector, NO_OP_DB);
     await expect(guard.canActivate(context)).resolves.toBe(true);
   });
 
-  describe('precedence chain: central-tenant-override / local-tenant-disable / location-disable', () => {
+  describe('precedence chain: local-tenant-disable / location-disable', () => {
     // 'tenancy' has no dependencies, so these exercise each tier in isolation.
     const entitledTenancyRequest = (extra: Record<string, unknown> = {}) => ({
       tenantId: 'tenant-1',
-      entitlementSnapshot: {
-        payload: { module_entitlements: [{ moduleId: 'tenancy', entitled: true }], features: [] },
-      },
+      licence: { state: 'VALID', modules: new Set(['tenancy']), limits: {} },
       headers: {},
       ...extra,
-    });
-
-    it('blocks a plan-entitled module that a central admin has forced off (central-tenant-override)', async () => {
-      const db = makeDb({
-        tenantModuleSettings: [
-          { moduleKey: 'tenancy', setByActorType: 'central_admin', enabled: false },
-        ],
-      });
-      const { context, reflector } = makeContext(entitledTenancyRequest(), {
-        [MODULE_KEY]: 'tenancy',
-      });
-      const guard = new ModuleGuard(reflector, db);
-      await expect(guard.canActivate(context)).rejects.toThrow(
-        /disabled for this tenant by central override/
-      );
     });
 
     it('blocks a plan-entitled module the tenant admin voluntarily disabled (local-tenant-disable)', async () => {
@@ -211,22 +175,6 @@ describe('ModuleGuard', () => {
       await expect(guardAllowed.canActivate(allowedCtx)).resolves.toBe(true);
     });
 
-    it('a central override forcing a module off beats a later tenant-admin attempt to re-enable it', async () => {
-      const db = makeDb({
-        tenantModuleSettings: [
-          { moduleKey: 'tenancy', setByActorType: 'central_admin', enabled: false },
-          { moduleKey: 'tenancy', setByActorType: 'tenant_admin', enabled: true },
-        ],
-      });
-      const { context, reflector } = makeContext(entitledTenancyRequest(), {
-        [MODULE_KEY]: 'tenancy',
-      });
-      const guard = new ModuleGuard(reflector, db);
-      await expect(guard.canActivate(context)).rejects.toThrow(
-        /disabled for this tenant by central override/
-      );
-    });
-
     it('allows through when no override/disable rows exist for the tenant', async () => {
       const db = makeDb({ tenantModuleSettings: [], locationModuleSettings: [] });
       const { context, reflector } = makeContext(entitledTenancyRequest(), {
@@ -238,9 +186,7 @@ describe('ModuleGuard', () => {
 
     it('skips the override tiers entirely when request.tenantId is not resolvable (no DB call needed)', async () => {
       const request = {
-        entitlementSnapshot: {
-          payload: { module_entitlements: [{ moduleId: 'tenancy', entitled: true }], features: [] },
-        },
+        licence: { state: 'VALID', modules: new Set(['tenancy']), limits: {} },
       };
       const { context, reflector } = makeContext(request, { [MODULE_KEY]: 'tenancy' });
       const guard = new ModuleGuard(reflector, NO_OP_DB);

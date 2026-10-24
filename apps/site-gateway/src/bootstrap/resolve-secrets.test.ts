@@ -14,7 +14,8 @@ describe('resolveGatewaySecrets', () => {
   const SECRET_KEYS = [
     'DEVICE_CREDENTIAL',
     'GATEWAY_ADMIN_TOKEN',
-    'ENTITLEMENT_PUBLIC_KEY',
+    'CENTRAL_ADMIN_ROOT_KEYSET',
+    'EMPLOYEE_ASSERTION_PUBLIC_KEY',
     'UPDATE_TRUSTED_PUBLIC_KEY',
   ] as const;
 

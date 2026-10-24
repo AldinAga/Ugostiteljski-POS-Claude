@@ -9,7 +9,7 @@ import { RestaurantListQueryDto } from './owner.dto';
  * `/restaurants` — owner-mobile terminologija za cloud-api "location": tenant
  * može imati više lokacija, owner-mobile ih prikazuje kao "restorane". Sve
  * rute su tenant-scoped preko normalnog JwtAuthGuard/TenancyGuard/PermissionGuard
- * lanca (NE CentralAuthGuard) — `request.tenantId` dolazi iz autentifikovanog
+ * lanca — `request.tenantId` dolazi iz autentifikovanog
  * tenant zaposlenog (owner-level uloga), nikad iz URL/body parametra.
  */
 @ApiTags('owner-restaurants')

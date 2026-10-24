@@ -1,7 +1,7 @@
 import { generateKeyPairSync } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { EmployeeAssertionVerifier } from './employee-assertion.js';
 
 /**
@@ -18,10 +18,7 @@ const CLOUD_SERVICE = path.resolve(
   here,
   '../../../cloud-api/src/modules/auth/employee-assertion.service.ts'
 );
-const CLOUD_ED25519 = path.resolve(
-  here,
-  '../../../cloud-api/src/modules/subscription/crypto/ed25519.service.ts'
-);
+const CLOUD_ED25519 = path.resolve(here, '../../../cloud-api/src/common/crypto/ed25519.service.ts');
 
 async function cloudIssuer(locationId: string | null) {
   // A plain filesystem path: vite's loader does not decode a file URL's %20 (this repo's path
@@ -31,9 +28,9 @@ async function cloudIssuer(locationId: string | null) {
   const { publicKey, privateKey } = generateKeyPairSync('ed25519');
   const config = {
     get: (key: string) =>
-      key === 'entitlement.privateKey'
+      key === 'employeeAssertion.privateKey'
         ? privateKey.export({ type: 'pkcs8', format: 'der' }).toString('base64')
-        : key === 'entitlement.keyId'
+        : key === 'employeeAssertion.keyId'
           ? 'roundtrip'
           : undefined,
   };
@@ -76,6 +73,39 @@ describe('cloud-issued assertion verified by the gateway', () => {
     const { assertion } = await service.issue('tenant-rt', 'emp-rt');
     const { payload } = JSON.parse(Buffer.from(assertion, 'base64url').toString('utf8'));
     expect(payload).not.toHaveProperty('location_id');
+  });
+
+  // Task 6: the licence key no longer vouches for employees. An assertion signed with the cloud
+  // assertion key must fail against the licence public key (the old ENTITLEMENT_PUBLIC_KEY).
+  it('is refused when the gateway holds only a licence key', async () => {
+    const { service } = await cloudIssuer(null);
+    const licence = generateKeyPairSync('ed25519');
+    const { assertion } = await service.issue('tenant-rt', 'emp-rt');
+    const verifier = new EmployeeAssertionVerifier({
+      publicKey: licence.publicKey.export({ type: 'spki', format: 'der' }).toString('base64'),
+      now: () => new Date(),
+      logger,
+      observeIssuedAt: () => {},
+    });
+    expect(verifier.verify(assertion, { tenantId: 'tenant-rt' })).toEqual({
+      ok: false,
+      reason: 'INVALID_SIGNATURE',
+    });
+  });
+
+  it('names EMPLOYEE_ASSERTION_PUBLIC_KEY when no key is configured', () => {
+    const warn = vi.fn();
+    const verifier = new EmployeeAssertionVerifier({
+      publicKey: undefined,
+      now: () => new Date(),
+      logger: { ...logger, warn } as any,
+      observeIssuedAt: () => {},
+    });
+    expect(warn.mock.calls[0][0]).toMatch(/EMPLOYEE_ASSERTION_PUBLIC_KEY/);
+    expect(verifier.verify('x', { tenantId: 't' })).toEqual({
+      ok: false,
+      reason: 'NO_PUBLIC_KEY',
+    });
   });
 
   it('is refused for another tenant', async () => {

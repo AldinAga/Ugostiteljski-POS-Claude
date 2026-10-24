@@ -3,7 +3,6 @@ import { ConfigService } from '@nestjs/config';
 import type { CookieOptions, Request, Response } from 'express';
 import {
   ADMIN_SESSION_COOKIE,
-  CENTRAL_SESSION_COOKIE,
   KDS_SESSION_COOKIE,
   POS_SESSION_COOKIE,
   TENANT_SESSION_COOKIE,
@@ -56,10 +55,6 @@ export class SessionCookieService {
     return parseCookies(request.headers.cookie)[this.tenantCookieName(request)] || null;
   }
 
-  readCentral(request: Pick<Request, 'headers'>): string | null {
-    return parseCookies(request.headers.cookie)[CENTRAL_SESSION_COOKIE] || null;
-  }
-
   setTenant(
     request: Pick<Request, 'headers'>,
     response: Response,
@@ -69,16 +64,8 @@ export class SessionCookieService {
     response.cookie(this.tenantCookieName(request), token, this.options(expiresIn));
   }
 
-  setCentral(response: Response, token: string, expiresIn: number): void {
-    response.cookie(CENTRAL_SESSION_COOKIE, token, this.options(expiresIn));
-  }
-
   clearTenant(request: Pick<Request, 'headers'>, response: Response): void {
     response.clearCookie(this.tenantCookieName(request), this.options());
-  }
-
-  clearCentral(response: Response): void {
-    response.clearCookie(CENTRAL_SESSION_COOKIE, this.options());
   }
 
   private tenantCookieName(request: Pick<Request, 'headers'>): string {

@@ -34,12 +34,11 @@ import { dirname, resolve as resolvePath } from 'node:path';
 /** Client-supplied identifiers that scope a query but do not authorize it. */
 const SCOPING_IDS = ['locationId', 'areaId', 'tableId', 'warehouseId', 'stationId'];
 
-/**
- * Directories whose controllers legitimately take a tenant id from the client:
- * central-admin and central-auth operate ACROSS tenants by design, so naming a
- * tenant in a route is their whole job.
+/*
+ * There is no cross-tenant directory exemption any more: POS's own operator modules (which
+ * named a tenant in their routes by design) were removed when Centralni admin took over, so
+ * every controller under modules/ is tenant-scoped.
  */
-const CROSS_TENANT_DIRS = ['central-admin/', 'central-auth/'];
 
 /**
  * Services that legitimately never mention a tenant. Each entry is a claim
@@ -48,17 +47,10 @@ const CROSS_TENANT_DIRS = ['central-admin/', 'central-auth/'];
  */
 const TENANT_FREE_SERVICES = new Map([
   ['auth/permission.service.ts', 'permissions are global reference data'],
-  ['central-admin/central-crash-report.service.ts', 'central admin is cross-tenant by design'],
-  ['central-admin/central-entitlement-key.service.ts', 'central admin is cross-tenant by design'],
-  ['central-admin/central-health.service.ts', 'central admin is cross-tenant by design'],
-  ['central-admin/central-plan.service.ts', 'plans are global'],
-  ['central-auth/central-auth-totp.service.ts', 'central admin is cross-tenant by design'],
-  ['central-auth/central-auth.service.ts', 'central admin is cross-tenant by design'],
   ['metrics/metrics.service.ts', 'infrastructure, no tenant rows'],
   ['storage/object-storage.service.ts', 'infrastructure, no tenant rows'],
-  ['subscription/plan.service.ts', 'plans are global'],
-  ['subscription/subscription-webhook-signature.service.ts', 'crypto, no tenant rows'],
-  ['subscription/crypto/ed25519.service.ts', 'crypto, no tenant rows'],
+  ['platform/platform.service.ts', 'login-screen config from the environment, no tenant rows'],
+  ['platform/turnstile.service.ts', 'login bot-check keys from the environment, no tenant rows'],
   ['telemetry/crash-report.service.ts', 'anonymous ingest, no authenticated tenant'],
   ['tenant/tenant.service.ts', 'operates ON tenants — the tenant is the row, not a filter'],
 ]);
@@ -317,13 +309,12 @@ function auditController(relPath, src, filePath) {
     // out loud — silence here is indistinguishable from a broken extractor.
     return { parseFailed: false, findings: [], empty: true };
   }
-  const crossTenant = CROSS_TENANT_DIRS.some((dir) => relPath.startsWith(dir));
   const findings = [];
   for (const handler of handlers) {
     const req = REQ_PARAM.exec(handler.params);
     // The client value is CHECKED, not trusted, when the body reads the
-    // authenticated tenant too — SubscriptionController.getCurrent compares the
-    // two and throws. Requiring the comparison's exact shape would be guessing;
+    // authenticated tenant too — e.g. a handler that compares the two and throws
+    // (the removed SubscriptionController.getCurrent; kept as a fixture case). Requiring the comparison's exact shape would be guessing;
     // requiring that the authenticated tenant is read at all is not.
     const authenticatedTenantRead =
       req !== null && new RegExp(`\\b${req[1]}\\.tenantId\\b`).test(handler.body);
@@ -334,7 +325,7 @@ function auditController(relPath, src, filePath) {
     const tenancySkipped = /@SkipTenancy\s*\(/.test(handler.decorators);
     const clientTenant =
       CLIENT_TENANT.test(handler.params) || BARE_TENANT_PARAM.test(handler.params);
-    if (clientTenant && !crossTenant && !authenticatedTenantRead && !tenancySkipped) {
+    if (clientTenant && !authenticatedTenantRead && !tenancySkipped) {
       findings.push(
         `${relPath} :: ${handler.name}() takes the TENANT ITSELF from the client. ` +
           'A client-supplied tenant id is not authorization — read request.tenantId, which TenancyGuard establishes.'
@@ -446,7 +437,9 @@ else if (/\.service\.ts$/.test(relPath)) result = auditService(relPath, source);
 if (result === null) process.exit(0);
 
 if (result.empty) {
-  warn([`${relPath} is a controller with no route handlers the audit could find — check the extractor.`]);
+  warn([
+    `${relPath} is a controller with no route handlers the audit could find — check the extractor.`,
+  ]);
   process.exit(0);
 }
 if (result.findings.length === 0) process.exit(0);

@@ -2,9 +2,8 @@ import { NotFoundException } from '@nestjs/common';
 import { TenantService } from './tenant.service';
 
 /**
- * Minimal drizzle-style chainable mock, same shape as
- * central-admin/test-helpers.ts `chain()` — kept local here since tenant
- * module has no shared test-helpers file yet.
+ * Minimal drizzle-style chainable mock (the query builder is thenable at any
+ * point in the chain).
  */
 function chain(result: any): any {
   const obj: any = {

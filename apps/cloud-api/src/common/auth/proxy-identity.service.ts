@@ -7,7 +7,6 @@ import {
   PROXY_IDENTITY_HEADER,
   ProxyIdentityApp,
   ProxyIdentityClass,
-  ProxyRouteClass,
 } from './session-auth.constants';
 
 function singleHeader(value: string | string[] | undefined): string | null {
@@ -36,7 +35,7 @@ export class ProxyIdentityService {
     const identity = singleHeader(request.headers[PROXY_IDENTITY_HEADER]);
     if (!identity) return null;
 
-    const apps: ProxyIdentityApp[] = ['posWeb', 'kdsWeb', 'adminWeb', 'centralAdminWeb'];
+    const apps: ProxyIdentityApp[] = ['posWeb', 'kdsWeb', 'adminWeb'];
     return (
       apps.find((app) => {
         const known = this.configService.get<string>(`proxyIdentity.${app}.identity`);
@@ -46,9 +45,7 @@ export class ProxyIdentityService {
   }
 
   classifyRequest(request: Pick<Request, 'headers'>): ProxyIdentityClass | null {
-    const app = this.identifyRequest(request);
-    if (!app) return null;
-    return app === 'centralAdminWeb' ? 'central' : 'tenant';
+    return this.identifyRequest(request) ? 'tenant' : null;
   }
 
   expectedOrigin(request: Pick<Request, 'headers'>): string | null {
@@ -63,13 +60,8 @@ export class ProxyIdentityService {
     return Boolean(expected && safeEqual(origin, expected));
   }
 
-  routeClass(request: Pick<Request, 'originalUrl' | 'url'>): ProxyRouteClass {
-    const path = (request.originalUrl || request.url || '').split('?', 1)[0];
-    return /(?:^|\/)central(?:\/|$)/.test(path) ? 'central' : 'tenant';
-  }
-
   hasValidIdentityForRoute(request: Pick<Request, 'headers' | 'originalUrl' | 'url'>): boolean {
-    return this.classifyRequest(request) === this.routeClass(request);
+    return this.classifyRequest(request) === 'tenant';
   }
 
   isCookieCapable(request: Pick<Request, 'headers' | 'originalUrl' | 'url'>): boolean {

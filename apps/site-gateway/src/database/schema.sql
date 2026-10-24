@@ -91,24 +91,27 @@ CREATE TABLE IF NOT EXISTS schema_version (
   applied_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
--- Entitlement snapshot cache (signed by cloud, fetched and verified locally)
--- This is the authoritative local source of truth for hard-lock decisions.
-CREATE TABLE IF NOT EXISTS entitlement_cache (
-  tenant_id TEXT NOT NULL,
-  snapshot_hash TEXT NOT NULL,
-  payload TEXT NOT NULL,
-  signature TEXT NOT NULL,
-  issuer_key_id TEXT NOT NULL,
-  issued_at TEXT NOT NULL,
-  expires_at TEXT NOT NULL,
+-- This gateway as an on-prem installation of Centralni admin (licensing/licence-store.ts).
+-- One row. The envelope and key set are self-authenticating (verified offline with
+-- @platform/licensing on every evaluation), so they are not secret; the installation's private
+-- key is NOT here but in DATA_DIR/installation-key.json (0600), which keeps it out of snapshots.
+-- memory is the SDK's VerifierMemory (highest revision, max issued_at, last server time).
+-- key_chain holds the signed key sets accepted after the pinned root; it is replayed from the
+-- root at every start, so a key_set edited in the database is not trusted as is.
+CREATE TABLE IF NOT EXISTS installation_licence (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  installation_id TEXT,
+  envelope TEXT,
+  key_set TEXT,
+  key_chain TEXT,
+  memory TEXT,
   revoked_at TEXT,
-  fetched_at TEXT NOT NULL DEFAULT (datetime('now')),
+  activation_error TEXT,
+  last_refresh_at TEXT,
   last_refresh_error TEXT,
-  PRIMARY KEY (tenant_id, snapshot_hash)
+  last_contact_at TEXT,
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
-
-CREATE INDEX IF NOT EXISTS idx_entitlement_active ON entitlement_cache(tenant_id, expires_at);
-CREATE INDEX IF NOT EXISTS idx_entitlement_fetched ON entitlement_cache(fetched_at);
 
 -- Printers registered at this site.
 -- This round implements real support only for connection_type = 'network' (raw ESC/POS over TCP,

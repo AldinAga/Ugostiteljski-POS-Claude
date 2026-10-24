@@ -17,6 +17,26 @@ export interface AuthUser {
   permissions: string[];
 }
 
+export interface TenantChoice {
+  id: string;
+  name: string;
+}
+
+/** POST /auth/login answered 409: the password opens several restaurants; the user picks one. */
+export class TenantChoiceRequiredError extends Error {
+  constructor(readonly tenants: TenantChoice[]) {
+    super('Izaberite restoran.');
+    this.name = 'TenantChoiceRequiredError';
+  }
+}
+
+function parseTenantChoices(raw: unknown): TenantChoice[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.flatMap((t) =>
+    typeof t?.id === 'string' && typeof t?.name === 'string' ? [{ id: t.id, name: t.name }] : []
+  );
+}
+
 interface AuthState {
   user: AuthUser | null;
   isAuthenticated: boolean;
@@ -81,17 +101,33 @@ export const useAuthStore = create<AuthState>((set) => ({
   },
 
   login: async (request) => {
-    set({ isLoading: true, error: null });
+    // Not isLoading: AuthProvider swaps the whole app for a spinner while it is set, which
+    // would unmount the login page and lose its "Izaberite restoran" step.
+    set({ error: null });
     try {
       const result = await authApi.login(request);
       if (!result.csrfToken) throw new Error('Login response did not establish a cookie session');
       acceptSession(result.csrfToken);
-      set({
-        user: { ...result.employee, tenantId: request.tenantId, permissions: [] },
-        isAuthenticated: true,
-        isLoading: false,
-      });
+      // The restaurant is not known to the client any more (the server resolves it from the
+      // credentials), so identity and tenant come from the same /auth/me probe a reload uses.
+      const session = await bootstrapSession();
+      if (!session) throw new Error('Login did not establish a valid session');
+      set({ user: toAuthUser(session), isAuthenticated: true, isLoading: false });
     } catch (error) {
+      const response = (error as { response?: { status?: number; data?: unknown } })?.response;
+      const data = response?.data as { code?: string; tenants?: unknown } | undefined;
+      if (response?.status === 409 && data?.code === 'tenant_choice_required') {
+        const tenants = parseTenantChoices(data.tenants);
+        // An empty list gives the user nothing to choose: an ordinary failure, not a step.
+        if (tenants.length > 0) {
+          clearSessionMemory();
+          set({ user: null, isAuthenticated: false, isLoading: false, error: null });
+          throw new TenantChoiceRequiredError(tenants);
+        }
+      }
+      // The cookie may already be set and a CSRF token accepted: forget both so a half-finished
+      // login cannot leave the client believing it has a session.
+      clearSessionMemory();
       set({
         user: null,
         isAuthenticated: false,

@@ -1,5 +1,6 @@
 import { Body, Controller, Get, Param, Post, Query, Req } from '@nestjs/common';
 import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { RequireModule } from '../../common/guards/module.decorator';
 import { RequirePermission } from '../../common/guards/permissions.decorator';
 import { tenantOf } from '../../common/tenant/tenant-of';
 import { ShiftService } from './shift.service';
@@ -116,6 +117,7 @@ export class ShiftController {
     });
   }
 
+  @RequireModule('cash')
   @Get(':id/cash-sessions')
   @RequirePermission('work_shifts.manage')
   @ApiOperation({ summary: 'Kase koje su se preklapale sa ovom smenom' })

@@ -20,6 +20,15 @@ export interface CloudLinkRouteDeps {
    */
   onLinked: () => void;
   link?: (input: LinkToCloudInput) => ReturnType<typeof linkToCloud>;
+  /** LicenceManager.activate: the licence step of linking, with the code the redeem returns. */
+  activateLicence?: LinkToCloudInput['activateLicence'];
+  /** The licence as the gateway verifies it now, for the operator page. */
+  licenceStatus?: () => {
+    activated: boolean;
+    state: string;
+    reason?: string;
+    activationError: string | null;
+  };
 }
 
 /**
@@ -31,6 +40,21 @@ export function registerCloudLinkRoutes(gateway: FastifyInstance, deps: CloudLin
   const { config, logger } = deps;
   const link = deps.link ?? linkToCloud;
   let inFlight = false;
+
+  function licenceSummary() {
+    if (!deps.licenceStatus) return null;
+    try {
+      const s = deps.licenceStatus();
+      return {
+        activated: s.activated,
+        state: s.state,
+        reason: s.reason ?? null,
+        activationError: s.activationError,
+      };
+    } catch {
+      return null;
+    }
+  }
 
   function storedLink(): CloudLink | null {
     try {
@@ -56,7 +80,8 @@ export function registerCloudLinkRoutes(gateway: FastifyInstance, deps: CloudLin
       locationId: config.LOCATION_ID ?? stored?.locationId ?? null,
       linkedAt: stored?.linkedAt ?? null,
       cloudApiUrl: config.CLOUD_API_URL ?? null,
-      entitlementKeyConfigured: Boolean(config.ENTITLEMENT_PUBLIC_KEY),
+      licence: licenceSummary(),
+      employeeAssertionKeyConfigured: Boolean(config.EMPLOYEE_ASSERTION_PUBLIC_KEY),
       // A hand-set identity can be replaced by linking here; one made here cannot.
       canLink: !stored,
     });
@@ -119,6 +144,7 @@ export function registerCloudLinkRoutes(gateway: FastifyInstance, deps: CloudLin
           locationName: body.locationName?.trim() || undefined,
           appVersion: config.UPDATE_CURRENT_VERSION,
           timeoutMs: config.SYNC_REQUEST_TIMEOUT_MS,
+          activateLicence: deps.activateLicence,
         });
         logger.info(
           {
@@ -135,6 +161,7 @@ export function registerCloudLinkRoutes(gateway: FastifyInstance, deps: CloudLin
           tenantId: result.link.tenantId,
           locationId: result.link.locationId,
           warnings: result.warnings,
+          licenceActivated: result.licenceActivated,
           restarting: true,
         });
       } catch (err) {

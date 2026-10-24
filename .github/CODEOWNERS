@@ -26,7 +26,6 @@
 # Frontend apps
 #####################################################
 /apps/admin-web/            @ugostiteljski-pos/frontend
-/apps/central-admin-web/   @ugostiteljski-pos/frontend
 /apps/pos-web/              @ugostiteljski-pos/frontend
 /apps/kds-web/              @ugostiteljski-pos/frontend
 /apps/owner-mobile/         @ugostiteljski-pos/mobile
@@ -36,8 +35,6 @@
 #####################################################
 /packages/contracts/        @ugostiteljski-pos/backend
 /packages/event-contracts/   @ugostiteljski-pos/backend
-/packages/money/            @ugostiteljski-pos/backend
-/packages/time/             @ugostiteljski-pos/backend
 /packages/logging/          @ugostiteljski-pos/backend
 
 #####################################################

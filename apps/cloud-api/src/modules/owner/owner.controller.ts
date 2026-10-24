@@ -10,7 +10,7 @@ import { OwnerLiveService } from './owner-live.service';
  * `/owner/*` — cross-location owner dashboard for the CALLER'S OWN tenant
  * (an authenticated tenant employee with an owner-level role). This is
  * per-tenant aggregation across that tenant's own locations — NOT
- * cross-tenant like `/central/*` (CentralAuthGuard), and NOT single-location
+ * cross-tenant, and NOT single-location
  * like `/analytics/*`. Auth goes through the normal tenant guard chain
  * (TenancyGuard/JwtAuthGuard/PermissionGuard); `request.tenantId` always
  * comes from the authenticated caller, never from a query/body param.

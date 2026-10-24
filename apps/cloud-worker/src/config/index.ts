@@ -266,7 +266,8 @@ export const webhookConfig = {
 export const QUEUE_NAMES = {
   OUTBOX_PUBLISHER: 'outbox-publisher',
   SYNC: 'sync',
-  ENTITLEMENT_REFRESH: 'entitlement-refresh',
+  // Replaces the old no-op entitlement-refresh queue: polls the parent's change feed.
+  PARENT_FEED: 'parent-feed',
   NOTIFICATION: 'notification',
   // Separate queue, not a second job type on `notification`: createWorker binds
   // ONE processor to a whole queue, so a receipts job landing on `notification`
@@ -287,7 +288,8 @@ export const JOB_TYPES = {
   SYNC_TENANT: 'sync:tenant',
   SYNC_MENU: 'sync:menu',
   SYNC_PRODUCTS: 'sync:products',
-  ENTITLEMENT_REFRESH: 'entitlement:refresh',
+  PARENT_FEED_POLL: 'parent-link:feed',
+  PARENT_LICENCE_SWEEP: 'parent-link:licence-sweep',
   NOTIFICATION_SEND: 'notification:send',
   NOTIFICATION_EMAIL: 'notification:email',
   NOTIFICATION_PUSH: 'notification:push',

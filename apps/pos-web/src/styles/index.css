@@ -440,7 +440,7 @@ body {
   }
 }
 
-/* Slow-rotating glow ring behind the glass, same technique as admin-web/central-admin-web's
+/* Slow-rotating glow ring behind the glass, same technique as admin-web's
    own .login-card -- kept subtle (low opacity, ~9s revolution) since this screen is a
    touchscreen terminal seen all shift, not a once-a-day login. */
 .login-card::before {
@@ -2836,7 +2836,7 @@ body {
 }
 
 /*
- * Feature #9: marks a central-admin demo tenant. Token colours only; amber fill
+ * Feature #9: marks a demo tenant (tenants.is_demo). Token colours only; amber fill
  * with --color-on-warning is the same readable pair in light and dark. A row
  * sibling in .pos-header-brand (not inside the column .pos-header-titles), so
  * it appearing after the /auth/me probe adds width, never header height.

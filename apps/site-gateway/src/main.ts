@@ -16,8 +16,11 @@ import { SnapshotWorker } from './components/snapshot-worker.js';
 import { HeartbeatWorker } from './components/heartbeat-worker.js';
 import { UpdateWorker, defaultInstallsRoot, hasTrustedPublicKey } from './update/update-worker.js';
 import { InboxProcessor } from './components/inbox-processor.js';
-import { EntitlementCacheService } from './components/entitlement-cache.js';
-import { HardLockManager } from './components/hard-lock.js';
+import { HardLockManager, hardLockAllowlist } from './components/hard-lock.js';
+import { LicenceStore } from './licensing/licence-store.js';
+import { LicenceClient } from './licensing/licence-client.js';
+import { LicenceManager, parseRootKeySet } from './licensing/licence-manager.js';
+import { TrustedClock } from './licensing/trusted-clock.js';
 import { DevicePairingService } from './components/device-pairing.js';
 import { DeviceAuthService, registerDeviceAuth } from './core/device-auth.js';
 import { EmployeeAssertionVerifier } from './core/employee-assertion.js';
@@ -66,11 +69,58 @@ async function bootstrap() {
   const db = createDatabase(config.database);
   logger.info('Database connected');
 
-  // Initialize entitlement / pairing components (shared SQLite connection)
-  const entitlementCache = new EntitlementCacheService(config, db, logger);
-  const hardLockManager = new HardLockManager(config, entitlementCache, logger);
+  // The licence: this gateway is an on-prem installation of Centralni admin (phase 2). It runs
+  // on the stored signed licence offline; the parent only refreshes it.
+  let rootKeySet = null;
+  try {
+    rootKeySet = parseRootKeySet(config.CENTRAL_ADMIN_ROOT_KEYSET);
+  } catch (err) {
+    logger.error((err as Error).message);
+  }
+  if (!rootKeySet) {
+    logger.warn(
+      'CENTRAL_ADMIN_ROOT_KEYSET is not set or invalid: no licence can be verified, the gateway stays hard-locked'
+    );
+  }
+  if (!config.CENTRAL_ADMIN_URL) {
+    logger.warn('CENTRAL_ADMIN_URL is not set: the licence can be neither activated nor refreshed');
+  }
+  const licenceStore = new LicenceStore(db, config.dataDir);
+  // An insecure CENTRAL_ADMIN_URL leaves the gateway without a parent (it runs on a stored
+  // licence or stays locked) rather than talking to it over plain http.
+  let licenceClient: LicenceClient | null = null;
+  if (config.CENTRAL_ADMIN_URL) {
+    try {
+      licenceClient = new LicenceClient({
+        baseUrl: config.CENTRAL_ADMIN_URL,
+        timeoutMs: config.SYNC_REQUEST_TIMEOUT_MS ?? 15000,
+        allowInsecure: config.CENTRAL_ADMIN_ALLOW_INSECURE === '1',
+      });
+    } catch (err) {
+      logger.error((err as Error).message);
+    }
+  }
+  const licence = new LicenceManager({
+    store: licenceStore,
+    client: licenceClient,
+    rootKeySet,
+    logger,
+    version: config.UPDATE_CURRENT_VERSION ?? '0.0.0',
+    safeModeAllowed: hardLockAllowlist(config),
+    heartbeatIntervalMs: config.LICENCE_HEARTBEAT_INTERVAL_MS,
+  });
+  const trustedClock = new TrustedClock(db, {
+    memory: () => {
+      try {
+        return licenceStore.getMemory();
+      } catch {
+        return null;
+      }
+    },
+  });
+  const hardLockManager = new HardLockManager(config, { licence, clock: trustedClock }, logger);
   const devicePairing = new DevicePairingService(config, db, logger);
-  const moduleAccess = new ModuleAccessResolver(config, entitlementCache);
+  const moduleAccess = new ModuleAccessResolver(config, licence);
   const printQueue = new PrintQueueService(db, logger);
   const fiscalService = new FiscalizationService(db, logger);
   const localOrderService = new LocalOrderService(db, logger, {
@@ -90,21 +140,18 @@ async function bootstrap() {
       : new UnconfiguredCloudOrderClient();
   const metricsService = new MetricsService(db);
 
-  // Initial entitlement fetch (non-fatal)
-  logger.info('Fetching initial entitlement snapshot...');
-  const initialResult = await entitlementCache.refresh();
-  if (initialResult.error && !initialResult.snapshot) {
-    logger.warn({ error: initialResult.error }, 'Initial entitlement fetch failed (will retry)');
-  } else if (initialResult.snapshot) {
-    logger.info(
-      {
-        status: initialResult.snapshot.status,
-        revision: initialResult.snapshot.revision,
-        modules: initialResult.snapshot.features,
-      },
-      'Entitlement snapshot loaded'
-    );
-  }
+  // The stored licence, verified offline before any network call.
+  const initialLicence = licence.evaluate();
+  logger.info(
+    {
+      state: initialLicence.state,
+      reason: initialLicence.reason,
+      revision: initialLicence.revision,
+      installationId: initialLicence.installationId,
+      modules: initialLicence.modules,
+    },
+    'Licence loaded'
+  );
 
   // `metricsService` is passed in so the HTTP request-duration hook is the first onRequest hook
   // on the instance (ahead of device-auth and hard-lock) -- see components/http-metrics.ts.
@@ -134,36 +181,31 @@ async function bootstrap() {
   });
 
   registerHealthRoutes(gateway, config, hardLockManager, devicePairing);
-  registerApiRoutes(
-    gateway,
-    db,
-    logger,
-    entitlementCache,
-    hardLockManager,
-    devicePairing,
-    moduleAccess,
-    { pairingLimiter }
-  );
+  registerApiRoutes(gateway, db, logger, licence, hardLockManager, devicePairing, moduleAccess, {
+    pairingLimiter,
+  });
   registerAdminPage(gateway);
   registerCloudLinkRoutes(gateway, {
     config,
     logger,
     onLinked: () => void shutdown('cloud-link'),
+    activateLicence: (code) => licence.activate(code),
+    licenceStatus: () => licence.evaluate(),
   });
 
   registerPrintRoutes(gateway, printQueue, logger);
   registerFiscalRoutes(gateway, fiscalService, logger);
-  // Void routes verify the acting employee offline with the entitlement public key, against the
-  // same rollback-resistant clock the entitlement cache uses.
+  // Void routes verify the acting employee offline with the employee assertion public key (not
+  // the licence key), against the same rollback-resistant clock the hard lock uses.
   registerOrderRoutes(
     gateway,
     localOrderService,
     logger,
     new EmployeeAssertionVerifier({
-      publicKey: config.ENTITLEMENT_PUBLIC_KEY,
-      now: () => entitlementCache.getTrustedNow(),
+      publicKey: config.EMPLOYEE_ASSERTION_PUBLIC_KEY,
+      now: () => trustedClock.getTrustedNow(),
       logger,
-      observeIssuedAt: (issuedAt) => entitlementCache.observeTrustedTime(issuedAt),
+      observeIssuedAt: (issuedAt) => trustedClock.observeTrustedTime(issuedAt),
     }),
     cloudOrders
   );
@@ -191,7 +233,7 @@ async function bootstrap() {
     retryMaxMs: config.SYNC_RETRY_MAX_MS,
     requestTimeoutMs: config.SYNC_REQUEST_TIMEOUT_MS,
   });
-  const inboxProcessor = new InboxProcessor(db, logger, { entitlementCache });
+  const inboxProcessor = new InboxProcessor(db, logger, { licence });
   const snapshotWorker = new SnapshotWorker(db, logger, {
     snapshotDir: config.snapshotDir,
     intervalMs: config.SNAPSHOT_INTERVAL_MS,
@@ -256,35 +298,13 @@ async function bootstrap() {
     );
   }
 
-  // Periodic entitlement refresh
-  const refreshIntervalMs = config.ENTITLEMENT_REFRESH_INTERVAL_MS ?? 300000;
-  const entitlementRefreshTimer = setInterval(async () => {
-    try {
-      const result = await entitlementCache.refresh();
-      if (result.error && !result.snapshot) {
-        logger.warn({ error: result.error }, 'Entitlement refresh failed');
-      } else if (result.snapshot) {
-        logger.info(
-          {
-            status: result.snapshot.status,
-            revision: result.snapshot.revision,
-            isFresh: result.isFresh,
-          },
-          'Entitlement refreshed'
-        );
-        await hardLockManager.forceRefresh();
-      }
-    } catch (error) {
-      logger.error({ err: error }, 'Entitlement refresh error');
-    }
-  }, refreshIntervalMs);
-  if (typeof entitlementRefreshTimer.unref === 'function') {
-    entitlementRefreshTimer.unref();
-  }
+  // Licence heartbeat (every 5 min, records server time) and refresh (new revision or hourly);
+  // also retries an activation the parent did not answer at pairing time.
+  licence.start();
 
   const shutdown = async (signal: string) => {
     logger.info({ signal }, 'Shutting down');
-    clearInterval(entitlementRefreshTimer);
+    licence.stop();
     outboxWorker.stop();
     inboxProcessor.stop();
     printQueue.stop();

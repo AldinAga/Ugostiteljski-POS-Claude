@@ -16,7 +16,7 @@ import { createSecretsProvider } from '@pos/config';
 // values are: the pairing-issued device credential (authenticates every
 // heartbeat/sync/update-channel call to cloud-api), the operator bootstrap
 // token that gates the FIRST pairing at a fresh site, and the two Ed25519
-// TRUSTED PUBLIC KEYS used to verify entitlement snapshots and update
+// TRUST ANCHORS used to verify the licence (the pinned Centralni admin root key set) and update
 // manifests. Public keys are not secret in the confidentiality sense, but
 // they are still "do not let a misconfigured deploy silently omit this and
 // verify nothing" material, so ADR-0022's provider is the right place to
@@ -24,7 +24,8 @@ import { createSecretsProvider } from '@pos/config';
 const SECRET_KEYS = [
   'DEVICE_CREDENTIAL',
   'GATEWAY_ADMIN_TOKEN',
-  'ENTITLEMENT_PUBLIC_KEY',
+  'CENTRAL_ADMIN_ROOT_KEYSET',
+  'EMPLOYEE_ASSERTION_PUBLIC_KEY',
   'UPDATE_TRUSTED_PUBLIC_KEY',
 ] as const;
 

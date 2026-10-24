@@ -52,10 +52,14 @@
 /** Deliberately namespaced away from the `auth_*` keys — different lifetime, different owner. */
 const DEVICE_ID_KEY = 'gateway_device_id';
 const DEVICE_CREDENTIAL_KEY = 'gateway_device_credential';
+/** The tenant of the gateway device row, kept at pairing: see utils/tenant.ts. */
+const DEVICE_TENANT_KEY = 'gateway_device_tenant_id';
 
 export interface DeviceCredential {
   deviceId: string;
   credential: string;
+  /** Absent for a pairing stored by an older bundle. */
+  tenantId?: string;
 }
 
 /**
@@ -69,7 +73,8 @@ export function readDeviceCredential(): DeviceCredential | null {
     const deviceId = localStorage.getItem(DEVICE_ID_KEY);
     const credential = localStorage.getItem(DEVICE_CREDENTIAL_KEY);
     if (!deviceId || !credential) return null;
-    return { deviceId, credential };
+    const tenantId = localStorage.getItem(DEVICE_TENANT_KEY) || undefined;
+    return tenantId ? { deviceId, credential, tenantId } : { deviceId, credential };
   } catch {
     // localStorage can throw in a locked-down/private-mode browser. An unreadable store is an
     // unpaired terminal, which sends the cashier to the pairing screen rather than crashing.
@@ -80,6 +85,9 @@ export function readDeviceCredential(): DeviceCredential | null {
 export function saveDeviceCredential(value: DeviceCredential): void {
   localStorage.setItem(DEVICE_ID_KEY, value.deviceId);
   localStorage.setItem(DEVICE_CREDENTIAL_KEY, value.credential);
+  // Always written (or removed): a re-pairing must never keep the previous restaurant's tenant.
+  if (value.tenantId) localStorage.setItem(DEVICE_TENANT_KEY, value.tenantId);
+  else localStorage.removeItem(DEVICE_TENANT_KEY);
 }
 
 /**
@@ -94,6 +102,7 @@ export function clearDeviceCredential(): void {
   try {
     localStorage.removeItem(DEVICE_ID_KEY);
     localStorage.removeItem(DEVICE_CREDENTIAL_KEY);
+    localStorage.removeItem(DEVICE_TENANT_KEY);
   } catch {
     // Nothing useful to do: the redirect to /pairing below still happens.
   }

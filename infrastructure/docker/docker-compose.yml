@@ -2,8 +2,7 @@
 # Ugostiteljski POS - Full Local Development Stack
 #
 # Cloud-side services only, by default: postgres, redis, cloud-api,
-# cloud-worker, and the four frontend apps (admin-web, central-admin-web,
-# pos-web, kds-web). This mirrors the cloud topology in
+# cloud-worker, and the frontend apps (admin-web, pos-web, kds-web, ...). This mirrors the cloud topology in
 # docs/architecture/deployment-topology.md (Load Balancer -> Cloud API /
 # Cloud Worker -> managed Postgres / Redis / S3).
 #
@@ -93,6 +92,8 @@ services:
     build:
       context: ../..
       dockerfile: infrastructure/docker/Dockerfile.cloud-api
+      secrets:
+        - npmrc
     container_name: ugpos-cloud-api
     restart: unless-stopped
     depends_on:
@@ -121,14 +122,12 @@ services:
       # independent CSRF-secret rotation is desired.
       CSRF_SECRET: ${CSRF_SECRET:-}
       AUTH_OMIT_TOKEN_FROM_LOGIN_BODY_ENABLED: ${AUTH_OMIT_TOKEN_FROM_LOGIN_BODY_ENABLED:-false}
-      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3001,http://localhost:3002,http://localhost:8081,http://localhost:8082}
-      CENTRAL_JWT_SECRET: ${CENTRAL_JWT_SECRET:?CENTRAL_JWT_SECRET must be set in .env}
-      CENTRAL_JWT_TTL_SECONDS: ${CENTRAL_JWT_TTL_SECONDS:-3600}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3001,http://localhost:8081,http://localhost:8082}
       # A fresh Compose stack has no legacy direct browser traffic, so enforce
       # the proxy route-class boundary immediately. Override only while
       # deliberately exercising PLAN.md's phased-rollout compatibility path.
       PROXY_IDENTITY_ENFORCEMENT_ENABLED: ${PROXY_IDENTITY_ENFORCEMENT_ENABLED:-true}
-      # Provision four different values. Reusing one would let a compromised
+      # Provision three different values. Reusing one would let a compromised
       # proxy authenticate as another frontend's trust boundary.
       PROXY_IDENTITY_POS_WEB: ${PROXY_IDENTITY_POS_WEB:?PROXY_IDENTITY_POS_WEB must be set in .env}
       PROXY_IDENTITY_POS_WEB_ORIGIN: ${PROXY_IDENTITY_POS_WEB_ORIGIN:-http://localhost:8081}
@@ -136,17 +135,26 @@ services:
       PROXY_IDENTITY_KDS_WEB_ORIGIN: ${PROXY_IDENTITY_KDS_WEB_ORIGIN:-http://localhost:8082}
       PROXY_IDENTITY_ADMIN_WEB: ${PROXY_IDENTITY_ADMIN_WEB:?PROXY_IDENTITY_ADMIN_WEB must be set in .env}
       PROXY_IDENTITY_ADMIN_WEB_ORIGIN: ${PROXY_IDENTITY_ADMIN_WEB_ORIGIN:-http://localhost:3001}
-      PROXY_IDENTITY_CENTRAL_ADMIN_WEB: ${PROXY_IDENTITY_CENTRAL_ADMIN_WEB:?PROXY_IDENTITY_CENTRAL_ADMIN_WEB must be set in .env}
-      PROXY_IDENTITY_CENTRAL_ADMIN_WEB_ORIGIN: ${PROXY_IDENTITY_CENTRAL_ADMIN_WEB_ORIGIN:-http://localhost:3002}
-      ENTITLEMENT_PRIVATE_KEY: ${ENTITLEMENT_PRIVATE_KEY:?ENTITLEMENT_PRIVATE_KEY must be set in .env - see .env.example for how to generate a dev keypair}
-      ENTITLEMENT_KEY_ID: ${ENTITLEMENT_KEY_ID:-dev-key-1}
-      ENTITLEMENT_KEY_PUBLIC: ${ENTITLEMENT_KEY_PUBLIC:-}
+      # Signs employee assertions (voids). Unset means voids
+      # answer 503 until it is set (see .env.example).
+      EMPLOYEE_ASSERTION_PRIVATE_KEY: ${EMPLOYEE_ASSERTION_PRIVATE_KEY:-}
+      EMPLOYEE_ASSERTION_KEY_ID: ${EMPLOYEE_ASSERTION_KEY_ID:-dev-assertion-key-1}
       BUILD_VERSION: ${BUILD_VERSION:-0.0.1}
       BUILD_COMMIT: ${BUILD_COMMIT:-local}
       BUILD_TIMESTAMP: ${BUILD_TIMESTAMP:-}
       # Shared secret for cloud-worker -> cloud-api scheduled triggers
       # (POST /internal/jobs/*). Empty = those routes answer 503.
       INTERNAL_JOB_TOKEN: ${INTERNAL_JOB_TOKEN:-}
+      # Parent link (Centralni admin). Empty = link not configured, nothing syncs.
+      CENTRAL_ADMIN_URL: ${CENTRAL_ADMIN_URL:-}
+      CENTRAL_ADMIN_SERVICE_TOKEN: ${CENTRAL_ADMIN_SERVICE_TOKEN:-}
+      # https is required except to localhost; 1 permits plain http to a LAN parent. Dev/staging
+      # only; cloud-api refuses to start with it when NODE_ENV or APP_ENV is production.
+      CENTRAL_ADMIN_ALLOW_INSECURE: ${CENTRAL_ADMIN_ALLOW_INSECURE:-}
+      # Login screen (admin-web): Turnstile bot-check and background, both optional.
+      TURNSTILE_SITE_KEY: ${TURNSTILE_SITE_KEY:-}
+      TURNSTILE_SECRET: ${TURNSTILE_SECRET:-}
+      LOGIN_BACKGROUND_URL: ${LOGIN_BACKGROUND_URL:-}
     # Uploaded images (local-disk storage mode) must survive a rebuild; the
     # container filesystem does not.
     volumes:
@@ -165,6 +173,8 @@ services:
     build:
       context: ../..
       dockerfile: infrastructure/docker/Dockerfile.cloud-worker
+      secrets:
+        - npmrc
     container_name: ugpos-cloud-worker
     restart: unless-stopped
     depends_on:
@@ -180,11 +190,6 @@ services:
       LOG_LEVEL: ${LOG_LEVEL:-debug}
       DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-ugostiteljski_pos}
       REDIS_URL: redis://:${REDIS_PASSWORD:-ugpos_redis_secret}@redis:6379/0
-      # cloud-worker shares the same entitlement signing key as cloud-api so
-      # any subscription/entitlement recomputation jobs it runs produce
-      # tokens the API can verify.
-      ENTITLEMENT_PRIVATE_KEY: ${ENTITLEMENT_PRIVATE_KEY:?ENTITLEMENT_PRIVATE_KEY must be set in .env}
-      ENTITLEMENT_KEY_ID: ${ENTITLEMENT_KEY_ID:-dev-key-1}
       # Email notification channel. This block is an explicit allowlist with no
       # env_file, so anything not named here simply does not reach the
       # container — without these pass-throughs a Compose operator could not
@@ -216,6 +221,8 @@ services:
     build:
       context: ../..
       dockerfile: infrastructure/docker/Dockerfile.admin-web
+      secrets:
+        - npmrc
       args:
         # NEXT_PUBLIC_* vars are inlined into the JS bundle at BUILD time
         # and that bundle runs in the END USER'S BROWSER, not inside the
@@ -231,9 +238,6 @@ services:
         # here since no such server-side fetch exists yet.)
         NEXT_PUBLIC_API_URL: ${ADMIN_WEB_PUBLIC_API_URL:-http://localhost:3000/api/v1}
         CLOUD_API_INTERNAL_URL: ${CLOUD_API_INTERNAL_URL:-http://cloud-api:3000}
-        # LoginDto requires a UUID tenantId and admin-web inlines it at build
-        # time; defaults to the seeded demo tenant.
-        NEXT_PUBLIC_DEFAULT_TENANT_ID: ${ADMIN_WEB_DEFAULT_TENANT_ID:-36e8ac79-262f-4ded-adb3-7952dcf7feb4}
     container_name: ugpos-admin-web
     restart: unless-stopped
     depends_on:
@@ -248,34 +252,13 @@ services:
     networks:
       - ugpos-net
 
-  # ─── central-admin-web (Next.js, central/operator console) ─────────────
-  central-admin-web:
-    build:
-      context: ../..
-      dockerfile: infrastructure/docker/Dockerfile.central-admin-web
-      args:
-        # Same browser-vs-docker-network reasoning as admin-web above.
-        NEXT_PUBLIC_API_URL: ${CENTRAL_ADMIN_WEB_PUBLIC_API_URL:-http://localhost:3000/api/v1/central}
-        CLOUD_API_INTERNAL_URL: ${CLOUD_API_INTERNAL_URL:-http://cloud-api:3000}
-    container_name: ugpos-central-admin-web
-    restart: unless-stopped
-    depends_on:
-      cloud-api:
-        condition: service_healthy
-    ports:
-      - '${CENTRAL_ADMIN_WEB_PORT:-3002}:3000'
-    environment:
-      NODE_ENV: ${NODE_ENV:-development}
-      CLOUD_API_INTERNAL_URL: http://cloud-api:3000
-      PROXY_IDENTITY_CENTRAL_ADMIN_WEB: ${PROXY_IDENTITY_CENTRAL_ADMIN_WEB:?PROXY_IDENTITY_CENTRAL_ADMIN_WEB must be set in .env}
-    networks:
-      - ugpos-net
-
   # ─── pos-web (Vite SPA, kiosk) ───────────────────────────────────────────
   pos-web:
     build:
       context: ../..
       dockerfile: infrastructure/docker/Dockerfile.pos-web
+      secrets:
+        - npmrc
       args:
         # VITE_* vars are also inlined at build time and shipped to the
         # browser (Vite's `import.meta.env`) — same reasoning as
@@ -310,6 +293,8 @@ services:
     build:
       context: ../..
       dockerfile: infrastructure/docker/Dockerfile.kds-web
+      secrets:
+        - npmrc
       args:
         # Same browser-vs-docker-network reasoning. KDS talks to cloud-api's
         # WebSocket gateway at /ws/kds (see apps/kds-web/.env.example) which
@@ -340,6 +325,8 @@ services:
     build:
       context: ../..
       dockerfile: infrastructure/docker/Dockerfile.guest-web
+      secrets:
+        - npmrc
     container_name: ugpos-guest-web
     restart: unless-stopped
     depends_on:
@@ -358,6 +345,8 @@ services:
     build:
       context: ../..
       dockerfile: infrastructure/docker/Dockerfile.owner-mobile-web
+      secrets:
+        - npmrc
     container_name: ugpos-owner-mobile-web
     restart: unless-stopped
     depends_on:
@@ -382,6 +371,8 @@ services:
     build:
       context: ../..
       dockerfile: infrastructure/docker/Dockerfile.site-gateway
+      secrets:
+        - npmrc
     container_name: ugpos-site-gateway
     restart: unless-stopped
     profiles:
@@ -414,10 +405,17 @@ services:
       SITE_ID: ${SITE_GATEWAY_SITE_ID:-}
       TENANT_ID: ${SITE_GATEWAY_TENANT_ID:-}
       LOCATION_ID: ${SITE_GATEWAY_LOCATION_ID:-}
-      # Verifies entitlement snapshots AND the employee assertions every payment/item void
-      # needs. Without it the gateway refuses every void (fail closed), including a waiter
-      # removing a line they just added, so the stack refuses to start instead.
-      ENTITLEMENT_PUBLIC_KEY: ${ENTITLEMENT_KEY_PUBLIC:?ENTITLEMENT_KEY_PUBLIC must be set in .env (the public half of ENTITLEMENT_PRIVATE_KEY) - without it the site gateway refuses every void; see .env.example}
+      # The licence comes from Centralni admin: the gateway activates itself there at pairing
+      # and verifies the signed licence offline against the pinned root key set (the output
+      # of GET ${CENTRAL_ADMIN_URL}/v1/keys). Either unset = hard-locked ("Licenca nije
+      # aktivirana"); see apps/site-gateway/README.md "Licence".
+      CENTRAL_ADMIN_URL: ${SITE_GATEWAY_CENTRAL_ADMIN_URL:-${CENTRAL_ADMIN_URL:-}}
+      CENTRAL_ADMIN_ROOT_KEYSET: ${SITE_GATEWAY_CENTRAL_ADMIN_ROOT_KEYSET:-}
+      # Dev/staging only (plain http to a non-localhost parent); see the gateway README.
+      CENTRAL_ADMIN_ALLOW_INSECURE: ${SITE_GATEWAY_CENTRAL_ADMIN_ALLOW_INSECURE:-}
+      # Fallback for the employee assertion public key. A gateway paired through its /admin page
+      # fetches it from cloud-api (GET /devices/trust-keys) and does not need this.
+      EMPLOYEE_ASSERTION_PUBLIC_KEY: ${EMPLOYEE_ASSERTION_PUBLIC_KEY:-}
       # Operator token for minting pairing codes (the /admin page and
       # POST /api/pairing/generate). Without it a fresh gateway can never
       # pair its first terminal.
@@ -470,6 +468,13 @@ volumes:
     driver: local
   cloud_api_uploads:
     driver: local
+
+# Registry token for @platform/* (private Verdaccio), read by `pnpm fetch` in every image's fetch
+# stage through a BuildKit secret mount, so it never lands in an image layer or build arg.
+# NPMRC_PATH overrides the default; see README.md.
+secrets:
+  npmrc:
+    file: ${NPMRC_PATH:-~/.npmrc}
 
 networks:
   ugpos-net:

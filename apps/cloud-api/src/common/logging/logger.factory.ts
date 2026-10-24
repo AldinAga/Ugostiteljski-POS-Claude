@@ -37,7 +37,7 @@ import { redactLogObject } from './redaction';
  *
  * ─── APP_ENV gating ──────────────────────────────────────────────────────────
  * Follows the established convention in this codebase (auth.module.ts,
- * mfa-encryption.service.ts): behaviour differs on APP_ENV, and the production
+ * delivery-secret-encryption.service.ts): behaviour differs on APP_ENV, and the production
  * path fails loudly rather than silently degrading.
  *
  *   development           → pino-pretty, colourized, human-readable
@@ -73,7 +73,7 @@ export const SERVICE_NAME = 'cloud-api';
 export function shouldUsePrettyTransport(appEnv: AppEnv, logPretty?: string): boolean {
   if (appEnv === 'production') {
     if (logPretty === 'true') {
-      // Fail closed, same posture as JWT_SECRET/CENTRAL_MFA_ENCRYPTION_KEY in
+      // Fail closed, same posture as JWT_SECRET/DELIVERY_SECRET_ENCRYPTION_KEY in
       // production: a misconfiguration that quietly makes production logs
       // unqueryable is worse than a refusal to boot, because nobody notices
       // until they need the logs during an incident.

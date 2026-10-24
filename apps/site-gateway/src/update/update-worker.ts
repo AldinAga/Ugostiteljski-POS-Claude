@@ -82,7 +82,10 @@ class HttpUpdateInfoProvider implements UpdateInfoProvider {
     if (!response.ok) {
       throw new Error(`update-channel endpoint returned ${response.status}`);
     }
-    const body = (await response.json()) as { channel: UpdateChannel; latestVersion: string | null };
+    const body = (await response.json()) as {
+      channel: UpdateChannel;
+      latestVersion: string | null;
+    };
     if (!body.latestVersion || body.latestVersion === this.currentVersion) {
       return null;
     }
@@ -139,14 +142,17 @@ class HttpBundleDownloader implements BundleDownloader {
     const tmpDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'pos-update-bundle-'));
     const zip = new AdmZip(bundleBytes);
     zip.extractAllTo(tmpDir, true);
-    this.logger.debug({ bundleUrl, tmpDir, bytes: bundleBytes.length }, 'Bundle downloaded and extracted');
+    this.logger.debug(
+      { bundleUrl, tmpDir, bytes: bundleBytes.length },
+      'Bundle downloaded and extracted'
+    );
     return { bundleDir: tmpDir, bundleBytes };
   }
 }
 
 /**
  * Reports the outcome by logging it (loudly on failure). ADR-0021 step 10 also
- * wants this ACK'd to the central API so `central-admin-web`'s device panel
+ * wants this ACK'd to the central API so an operator screen
  * can show it — that HTTP call needs its own endpoint (not yet built) and is
  * explicitly deferred; logging is the honest "this is not fake success"
  * baseline per this repo's own conventions, not a stand-in that pretends to
@@ -277,7 +283,9 @@ export function defaultInstallsRoot(dataDir: string): string {
 // Re-exported so main.ts doesn't need a second import line for the crypto
 // check used at wiring time (see main.ts's "no public key configured" guard).
 export const hasTrustedPublicKey = (key: string | undefined): key is string =>
-  typeof key === 'string' && key.length > 0 && (() => {
+  typeof key === 'string' &&
+  key.length > 0 &&
+  (() => {
     try {
       crypto.createPublicKey({ key: Buffer.from(key, 'base64'), format: 'der', type: 'spki' });
       return true;

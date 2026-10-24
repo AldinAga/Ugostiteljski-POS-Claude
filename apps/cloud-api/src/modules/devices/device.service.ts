@@ -2,13 +2,17 @@ import {
   BadRequestException,
   Inject,
   Injectable,
+  Logger,
   NotFoundException,
+  Optional,
   UnauthorizedException,
 } from '@nestjs/common';
 import * as crypto from 'node:crypto';
 import * as schema from '../../database/schema';
 import { and, eq, isNull } from 'drizzle-orm';
 import { GeneratePairingCodeDto, RedeemPairingCodeDto, DeviceHeartbeatDto } from './device.dto';
+import { ParentLinkClient } from '../parent-link/parent-link.client';
+import { ParentRequestError } from '../parent-link/parent-link.errors';
 
 const PAIRING_CODE_TTL_MS = 10 * 60 * 1000; // 10 minutes — short-lived per Phase 0 §33
 // Human-typeable alphabet, ambiguous characters (0/O, 1/I) excluded.
@@ -42,9 +46,28 @@ function toPublicDevice(device: schema.Device) {
   return rest;
 }
 
+export interface RedeemResult {
+  deviceId: string;
+  credential: string;
+  device: ReturnType<typeof toPublicDevice>;
+  /** site_gateway only: the Centralni admin installation activation code (valid 72 h). */
+  activationCode?: string;
+  activationCodeExpiresAt?: string;
+  /** site_gateway only, when no code could be obtained: why, in Serbian. */
+  activationCodeError?: string;
+}
+
 @Injectable()
 export class DeviceService {
-  constructor(@Inject('DRIZZLE_DB') private db: any) {}
+  private readonly logger = new Logger(DeviceService.name);
+
+  constructor(
+    @Inject('DRIZZLE_DB') private db: any,
+    // Null when CENTRAL_ADMIN_URL / CENTRAL_ADMIN_SERVICE_TOKEN are not set (ParentLinkModule).
+    @Optional()
+    @Inject(ParentLinkClient)
+    private readonly parentLink: ParentLinkClient | null = null
+  ) {}
 
   async generatePairingCode(data: GeneratePairingCodeDto, createdByEmployeeId?: string) {
     if (data.locationId) {
@@ -151,7 +174,63 @@ export class DeviceService {
    * transaction throws and rolls back (including the just-inserted device row),
    * so exactly one device is ever created per code.
    */
-  async redeemPairingCode(data: RedeemPairingCodeDto) {
+  async redeemPairingCode(data: RedeemPairingCodeDto): Promise<RedeemResult> {
+    const paired = await this.claimPairingCode(data);
+    if (paired.device.deviceType !== 'site_gateway') return paired;
+    // After the commit, never inside it: a slow or absent parent must not hold the pairing
+    // transaction open, and a lost redemption race (rolled back above) must never mint an
+    // installation at the parent.
+    return { ...paired, ...(await this.requestGatewayActivation(paired.device)) };
+  }
+
+  /**
+   * A site gateway is an on-prem installation of Centralni admin (phase 2): ask the parent for
+   * an installation and hand its activation code to the gateway, which activates itself with
+   * it. tenants.id IS the parent's client id (spec §12), so the tenant goes in as the client.
+   *
+   * The device pairing never depends on this. When the parent cannot give a code the redeem
+   * still succeeds and says why in `activationCodeError` (Serbian, for the gateway's page); the
+   * gateway then stays hard-locked as "licenca nije aktivirana" -- it is never unlocked by
+   * default. The code is a secret: returned once, never logged.
+   */
+  private async requestGatewayActivation(device: {
+    tenantId: string;
+    name?: string | null;
+  }): Promise<
+    Pick<RedeemResult, 'activationCode' | 'activationCodeExpiresAt' | 'activationCodeError'>
+  > {
+    if (!this.parentLink) {
+      return {
+        activationCodeError:
+          'Veza sa Centralnim adminom nije podešena na serveru (CENTRAL_ADMIN_URL), pa licenca ne može da se aktivira.',
+      };
+    }
+    try {
+      const grant = await this.parentLink.requestInstallation(
+        device.tenantId,
+        device.name || 'Gateway'
+      );
+      return {
+        activationCode: grant.activationCode,
+        activationCodeExpiresAt: grant.activationCodeExpiresAt,
+      };
+    } catch (err) {
+      // Names the failure kind only; never the code, never the service token.
+      this.logger.warn(
+        `Could not obtain an installation activation code for tenant ${device.tenantId}: ${(err as Error)?.name}`
+      );
+      if (err instanceof ParentRequestError) {
+        return {
+          activationCodeError: `Centralni admin je odbio zahtev za instalaciju: ${err.message}`,
+        };
+      }
+      return {
+        activationCodeError: `${(err as Error)?.message ?? 'Centralni admin nije dostupan'}. Aktivacioni kod nije dobijen.`,
+      };
+    }
+  }
+
+  private async claimPairingCode(data: RedeemPairingCodeDto) {
     const codeHash = sha256Hex(data.code);
 
     return this.db.transaction(async (tx: any) => {
@@ -220,7 +299,7 @@ export class DeviceService {
   }
 
   /**
-   * Device heartbeat — refreshes `devices.last_seen_at` so central-admin can derive a real
+   * Device heartbeat — refreshes `devices.last_seen_at` so the server can derive a real
    * ONLINE/OFFLINE status instead of the "no heartbeat mechanism" placeholder. Authenticated
    * by the device's own credential (issued once at pairing-code redemption), not by device ID
    * alone — an unauthenticated `deviceId` would let any device spoof any other device's
@@ -258,11 +337,9 @@ export class DeviceService {
 
   /**
    * ADR-0021 — device-credential-authenticated read of "what channel am I on,
-   * what's the latest version for it". Deliberately NOT the central-admin
-   * `GET /central/devices/:id/update-channel` route (CentralDeviceService) —
-   * that one sits behind CentralAuthGuard for OPERATORS; a Site Gateway has
-   * only its pairing-issued device credential, never a central-admin JWT, so
-   * it needs this device-facing counterpart. Same credential-check shape as
+   * what's the latest version for it". A Site Gateway has only its pairing-issued
+   * device credential, so this route authenticates with it rather than with
+   * any operator session. Same credential-check shape as
    * heartbeat() above (this file has no extracted helper for it yet).
    */
   async getUpdateChannel(id: string, credential: string) {

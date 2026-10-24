@@ -106,9 +106,7 @@ services:
       JWT_ACCESS_TTL_SECONDS: '900'
       CSRF_SECRET: ''
       AUTH_OMIT_TOKEN_FROM_LOGIN_BODY_ENABLED: 'false'
-      CORS_ORIGINS: http://${NAS_HOST:-192.168.1.199}:13001,http://${NAS_HOST:-192.168.1.199}:13002,http://${NAS_HOST:-192.168.1.199}:18081,http://${NAS_HOST:-192.168.1.199}:18082,http://${NAS_HOST:-192.168.1.199}:13005,http://${NAS_HOST:-192.168.1.199}:13006
-      CENTRAL_JWT_SECRET: ${CENTRAL_JWT_SECRET:?set in staging.env}
-      CENTRAL_JWT_TTL_SECONDS: '3600'
+      CORS_ORIGINS: http://${NAS_HOST:-192.168.1.199}:13001,http://${NAS_HOST:-192.168.1.199}:18081,http://${NAS_HOST:-192.168.1.199}:18082,http://${NAS_HOST:-192.168.1.199}:13005,http://${NAS_HOST:-192.168.1.199}:13006
       PROXY_IDENTITY_ENFORCEMENT_ENABLED: 'true'
       PROXY_IDENTITY_POS_WEB: ${PROXY_IDENTITY_POS_WEB:?set in staging.env}
       PROXY_IDENTITY_POS_WEB_ORIGIN: http://${NAS_HOST:-192.168.1.199}:18081
@@ -116,15 +114,29 @@ services:
       PROXY_IDENTITY_KDS_WEB_ORIGIN: http://${NAS_HOST:-192.168.1.199}:18082
       PROXY_IDENTITY_ADMIN_WEB: ${PROXY_IDENTITY_ADMIN_WEB:?set in staging.env}
       PROXY_IDENTITY_ADMIN_WEB_ORIGIN: http://${NAS_HOST:-192.168.1.199}:13001
-      PROXY_IDENTITY_CENTRAL_ADMIN_WEB: ${PROXY_IDENTITY_CENTRAL_ADMIN_WEB:?set in staging.env}
-      PROXY_IDENTITY_CENTRAL_ADMIN_WEB_ORIGIN: http://${NAS_HOST:-192.168.1.199}:13002
-      ENTITLEMENT_PRIVATE_KEY: ${ENTITLEMENT_PRIVATE_KEY:?set in staging.env}
-      ENTITLEMENT_KEY_ID: ${ENTITLEMENT_KEY_ID:-nas-staging-key-1}
-      ENTITLEMENT_KEY_PUBLIC: ${ENTITLEMENT_KEY_PUBLIC:?set in staging.env}
+      EMPLOYEE_ASSERTION_PRIVATE_KEY: ${EMPLOYEE_ASSERTION_PRIVATE_KEY:?set in staging.env}
+      EMPLOYEE_ASSERTION_KEY_ID: ${EMPLOYEE_ASSERTION_KEY_ID:-nas-staging-assertion-key-1}
       BUILD_VERSION: 0.0.1
       BUILD_COMMIT: ${BUILD_COMMIT:-unknown}
       BUILD_TIMESTAMP: ${BUILD_TIMESTAMP:-}
       INTERNAL_JOB_TOKEN: ${INTERNAL_JOB_TOKEN:?set in staging.env}
+      # Parent link (Centralni admin). The URL defaults to the NAS LAN address of the staging parent (project
+      # claude-staging, API :4100) rather than joining its docker network: that keeps the two compose
+      # projects independently deployable (no deploy order, no external network to exist first) and is
+      # the same kind of address a real restaurant gateway uses to reach its parent. Reaching the
+      # host-published port from a container works on this NAS (checked from pos-cloud-api-claude).
+      # The service token is empty until the operator creates it in Centralni admin (README, "Prvo
+      # podešavanje"); cloud-api then logs that the link is not configured instead of pretending.
+      CENTRAL_ADMIN_URL: ${CENTRAL_ADMIN_URL:-http://${NAS_HOST:-192.168.1.199}:4100}
+      CENTRAL_ADMIN_SERVICE_TOKEN: ${CENTRAL_ADMIN_SERVICE_TOKEN:-}
+      # The staging parent is plain http on the LAN; cloud-api requires https unless this flag is set
+      # (the gateway below has had it from the start). Staging only: this service runs NODE_ENV and
+      # APP_ENV development, and it refuses to start with the flag if either is production.
+      CENTRAL_ADMIN_ALLOW_INSECURE: '1'
+      # Login screen (admin-web); optional.
+      TURNSTILE_SITE_KEY: ${TURNSTILE_SITE_KEY:-}
+      TURNSTILE_SECRET: ${TURNSTILE_SECRET:-}
+      LOGIN_BACKGROUND_URL: ${LOGIN_BACKGROUND_URL:-}
     volumes:
       - api_uploads:/var/lib/pos/uploads
     healthcheck:
@@ -154,8 +166,6 @@ services:
       HEALTH_PORT: '8081'
       DATABASE_URL: *db-url
       REDIS_URL: *redis-url
-      ENTITLEMENT_PRIVATE_KEY: ${ENTITLEMENT_PRIVATE_KEY:?set in staging.env}
-      ENTITLEMENT_KEY_ID: ${ENTITLEMENT_KEY_ID:-nas-staging-key-1}
       # Noop providers record honest failures; no mail or webhook leaves staging.
       EMAIL_PROVIDER: noop
       WEBHOOK_PROVIDER: noop
@@ -200,7 +210,16 @@ services:
       # link stored in the data volume takes precedence over these.
       TENANT_ID: ${TENANT_ID:-}
       LOCATION_ID: ${LOCATION_ID:-}
-      ENTITLEMENT_PUBLIC_KEY: ${ENTITLEMENT_KEY_PUBLIC:?set in staging.env}
+      # Licence from Centralni admin (apps/site-gateway/README.md "Licence"); both empty = the
+      # gateway runs hard-locked, which is the honest state of an unlicensed box.
+      CENTRAL_ADMIN_URL: ${CENTRAL_ADMIN_URL:-http://${NAS_HOST:-192.168.1.199}:4100}
+      # Pinned trust anchor. remote-deploy.sh fills it from the parent's GET /v1/keys when staging.env does
+      # not set it (trust on first use over the LAN: acceptable on staging, never for a restaurant box).
+      CENTRAL_ADMIN_ROOT_KEYSET: ${CENTRAL_ADMIN_ROOT_KEYSET:-}
+      # Staging only: the NAS staging parent is plain http on the LAN. Never on a restaurant box.
+      CENTRAL_ADMIN_ALLOW_INSECURE: '1'
+      # Fallback only; a wizard link stores the key cloud-api hands out at pairing.
+      EMPLOYEE_ASSERTION_PUBLIC_KEY: ${EMPLOYEE_ASSERTION_PUBLIC_KEY:?set in staging.env}
       GATEWAY_ADMIN_TOKEN: ${SITE_GATEWAY_ADMIN_TOKEN:?set in staging.env}
     volumes:
       - gateway_data:/var/lib/pos/data
@@ -244,27 +263,6 @@ services:
       timeout: 5s
       retries: 5
       start_period: 20s
-
-  central-admin-web:
-    image: pos-next-claude:staging
-    pull_policy: never
-    container_name: pos-central-admin-web-claude
-    restart: unless-stopped
-    init: true
-    working_dir: /app/central-admin-web
-    command: ['node', 'apps/central-admin-web/server.js']
-    depends_on:
-      cloud-api:
-        condition: service_healthy
-    ports:
-      - '13002:3000'
-    environment:
-      NODE_ENV: production
-      PORT: '3000'
-      HOSTNAME: 0.0.0.0
-      CLOUD_API_INTERNAL_URL: http://cloud-api:3000
-      PROXY_IDENTITY_CENTRAL_ADMIN_WEB: ${PROXY_IDENTITY_CENTRAL_ADMIN_WEB:?set in staging.env}
-    healthcheck: *next-health
 
   pos-web:
     image: pos-spa-claude:staging

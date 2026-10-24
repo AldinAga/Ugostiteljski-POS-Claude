@@ -34,8 +34,8 @@ type UploadedLogo = { buffer: Buffer; mimetype: string; originalname: string; si
 // This controller is @SkipTenancy(): its :id is not a `tenantId` selector, so
 // TenancyGuard never compares it. Every handler therefore pins the id to the
 // caller's authenticated tenant here, or any tenant owner could read, rename,
-// suspend or re-brand another tenant by guessing its id. The cross-tenant
-// operator views live under /central/tenants behind CentralAuthGuard.
+// suspend or re-brand another tenant by guessing its id. Restaurants are
+// created and listed across tenants only by Centralni admin.
 function ownTenantId(request: TenantRequest): string {
   const tenantId = String(request?.tenantId ?? '').trim();
   if (!tenantId) throw new ForbiddenException('Authenticated tenant required');
@@ -57,12 +57,12 @@ export class TenantController {
   constructor(private readonly tenantService: TenantService) {}
 
   // No POST /tenants. A tenant token belongs to one tenant, so minting another
-  // tenant from it is a platform act: it lives at POST /central/tenants behind
-  // CentralAuthGuard.
+  // tenant from it is a platform act: restaurants come from Centralni admin
+  // (parent-link provisioning).
 
   @Get()
   @RequirePermission('settings.manage')
-  @ApiOperation({ summary: "List the caller's own tenant (cross-tenant list: /central/tenants)" })
+  @ApiOperation({ summary: "List the caller's own tenant" })
   @ApiResponse({ status: 200, description: 'List of tenants' })
   async findAll(@Req() request: TenantRequest) {
     const tenant = await this.tenantService.findById(ownTenantId(request));

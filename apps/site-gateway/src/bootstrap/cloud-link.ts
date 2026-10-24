@@ -5,15 +5,22 @@
  * ---------------
  * Connecting a new restaurant used to mean: call POST /devices/pairing-codes and
  * /pairing-codes/redeem by hand, then copy DEVICE_ID, DEVICE_CREDENTIAL, TENANT_ID,
- * LOCATION_ID and ENTITLEMENT_PUBLIC_KEY into the gateway's environment. Nobody setting up a
+ * LOCATION_ID and a licence public key into the gateway's environment. Nobody setting up a
  * restaurant can be expected to do that. Now admin-web mints the code, the operator types it
  * into the gateway's own /admin page, and the gateway redeems it itself and keeps the result
  * in `${DATA_DIR}/cloud-link.json`.
  *
+ * The gateway is also an on-prem installation of Centralni admin (phase 2): for a site_gateway
+ * the redeem answer carries an installation activation code cloud-api obtained from the parent,
+ * and linking activates the licence with it (licensing/licence-manager.ts). The device pairing
+ * is stored first and never depends on the licence step: a failed activation leaves a linked,
+ * hard-locked gateway that retries, not an unlinked one whose credential was thrown away. The
+ * activation code is a secret and is never written into this file.
+ *
  * When the file exists, its identity (device, credential, tenant, location) is applied as a
  * whole, replacing a hand-set one in the environment: a DEVICE_ID from one pairing with a
  * credential or location from another would authenticate as nobody, and the file is the later,
- * deliberate choice. CLOUD_API_URL and ENTITLEMENT_PUBLIC_KEY only fill empty values.
+ * deliberate choice. CLOUD_API_URL and EMPLOYEE_ASSERTION_PUBLIC_KEY only fill empty values.
  */
 import fs from 'node:fs';
 import os from 'node:os';
@@ -27,7 +34,8 @@ export interface CloudLink {
   deviceCredential: string;
   tenantId: string;
   locationId: string | null;
-  entitlementPublicKey: string | null;
+  /** Verifies employee assertions (voids). Null if not fetched. */
+  employeeAssertionPublicKey?: string | null;
   deviceName: string;
   /** The location's name as admin-web showed it, for the operator page only. Never trusted. */
   locationName?: string | null;
@@ -105,7 +113,7 @@ export function applyCloudLink(dataDir: string, env: Env = process.env): ApplyCl
   // Where to reach the cloud and how to verify it stay the operator's call when set.
   const fallbacks: Record<string, string | null> = {
     CLOUD_API_URL: link.cloudApiUrl,
-    ENTITLEMENT_PUBLIC_KEY: link.entitlementPublicKey,
+    EMPLOYEE_ASSERTION_PUBLIC_KEY: link.employeeAssertionPublicKey ?? null,
   };
 
   const applied: string[] = [];
@@ -178,12 +186,21 @@ export interface LinkToCloudInput {
   appVersion?: string;
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
+  /**
+   * Activates the Centralni admin licence with the code the redeem returned
+   * (LicenceManager.activate). Absent = this gateway cannot activate (no licence manager).
+   */
+  activateLicence?: (
+    activationCode: string
+  ) => Promise<{ ok: true } | { ok: false; retryable?: boolean; message: string }>;
 }
 
 export interface LinkToCloudResult {
   link: CloudLink;
   /** Things that work but need attention, in Serbian, for the operator page. */
   warnings: string[];
+  /** Whether the licence was activated as part of this link. False = hard-locked until it is. */
+  licenceActivated: boolean;
 }
 
 /**
@@ -254,16 +271,15 @@ export async function linkToCloud(input: LinkToCloudInput): Promise<LinkToCloudR
   }
 
   const warnings: string[] = [];
-  const entitlementPublicKey = await fetchEntitlementKey(
+  const employeeAssertionPublicKey = await fetchEmployeeAssertionKey(
     fetchImpl,
     apiBase,
-    device.tenantId,
     timeoutMs
   ).catch(() => null);
-  if (!entitlementPublicKey) {
+  if (!employeeAssertionPublicKey) {
     warnings.push(
-      'Javni ključ licence nije preuzet; gateway će raditi, ali licencu ne može da proveri ' +
-        'dok se ENTITLEMENT_PUBLIC_KEY ne podesi.'
+      'Javni ključ za potvrde zaposlenih nije preuzet; storniranje na kasi neće raditi ' +
+        'dok se EMPLOYEE_ASSERTION_PUBLIC_KEY ne podesi.'
     );
   }
 
@@ -273,7 +289,7 @@ export async function linkToCloud(input: LinkToCloudInput): Promise<LinkToCloudR
     deviceCredential: credential,
     tenantId: device.tenantId,
     locationId: device.locationId ?? null,
-    entitlementPublicKey,
+    employeeAssertionPublicKey,
     deviceName: input.name,
     locationName: input.locationName ?? null,
     linkedAt: new Date().toISOString(),
@@ -293,33 +309,53 @@ export async function linkToCloud(input: LinkToCloudInput): Promise<LinkToCloudR
     fs.rmSync(temp, { force: true });
   }
 
-  return { link, warnings };
+  // Only now, with the device identity safely stored, the licence: an activation failure must
+  // never cost the pairing (the redeemed code is single-use, the credential is shown once).
+  const licenceActivated = await activateLicence(input, body, warnings);
+  return { link, warnings, licenceActivated };
+}
+
+async function activateLicence(
+  input: LinkToCloudInput,
+  redeemBody: any,
+  warnings: string[]
+): Promise<boolean> {
+  const activationCode: unknown = redeemBody?.activationCode;
+  if (typeof activationCode !== 'string' || activationCode === '') {
+    const why =
+      typeof redeemBody?.activationCodeError === 'string'
+        ? redeemBody.activationCodeError
+        : 'oblak nije vratio aktivacioni kod.';
+    warnings.push(`Licenca nije aktivirana: ${why} Gateway ostaje zaključan dok se ne aktivira.`);
+    return false;
+  }
+  if (!input.activateLicence) {
+    warnings.push('Licenca nije aktivirana: gateway nema podešen Centralni admin.');
+    return false;
+  }
+  try {
+    const outcome = await input.activateLicence(activationCode);
+    if (outcome.ok) return true;
+    warnings.push(`Licenca nije aktivirana: ${outcome.message}`);
+  } catch (err: any) {
+    warnings.push(`Licenca nije aktivirana: ${err?.message ?? 'greška pri aktivaciji'}`);
+  }
+  return false;
 }
 
 /**
- * The key to verify entitlement snapshots with. With one active key there is nothing to
- * choose; during a rotation, the one that signed this tenant's current snapshot is the one the
- * gateway will be handed first.
+ * The key employee assertions (voids) are verified with. cloud-api signs them with a key of
+ * their own, so this is NOT the licence key fetched above; with one it would verify nothing.
  */
-async function fetchEntitlementKey(
+async function fetchEmployeeAssertionKey(
   fetchImpl: typeof fetch,
   apiBase: string,
-  tenantId: string,
   timeoutMs: number
 ): Promise<string | null> {
-  const res = await fetchImpl(`${apiBase}/entitlements/trust-keys`, {
+  const res = await fetchImpl(`${apiBase}/devices/trust-keys`, {
     signal: AbortSignal.timeout(timeoutMs),
   });
   if (!res.ok) return null;
-  const keys: Array<{ keyId: string; publicKey: string }> = (await readJson(res))?.keys ?? [];
-  if (keys.length === 0) return null;
-  if (keys.length === 1) return keys[0].publicKey;
-
-  const current = await fetchImpl(
-    `${apiBase}/entitlements/current/${encodeURIComponent(tenantId)}`,
-    { signal: AbortSignal.timeout(timeoutMs) }
-  ).catch(() => null);
-  const snapshot = current?.ok ? (await readJson(current))?.snapshot : null;
-  const signingKeyId = snapshot?.issuerKeyId ?? snapshot?.payload?.key_id;
-  return (keys.find((k) => k.keyId === signingKeyId) ?? keys[0]).publicKey;
+  const key = (await readJson(res))?.employeeAssertion?.publicKey;
+  return typeof key === 'string' && key.length > 0 ? key : null;
 }

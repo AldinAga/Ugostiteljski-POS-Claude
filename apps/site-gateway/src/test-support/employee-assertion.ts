@@ -1,5 +1,5 @@
 import { generateKeyPairSync, randomUUID, sign } from 'node:crypto';
-import { canonicalize } from '../components/entitlement-cache.js';
+import { canonicalize } from '../core/signed-json.js';
 
 /**
  * Test-only issuer of employee assertions, standing in for cloud-api's
@@ -12,7 +12,7 @@ import { canonicalize } from '../components/entitlement-cache.js';
 export const SIGNING_PREFIX_LITERAL = 'pos.employee_assertion.v1\n';
 
 export interface TestKeyPair {
-  publicKey: string; // base64 SPKI DER, the gateway's ENTITLEMENT_PUBLIC_KEY format
+  publicKey: string; // base64 SPKI DER, the gateway's EMPLOYEE_ASSERTION_PUBLIC_KEY format
   privateKey: ReturnType<typeof generateKeyPairSync>['privateKey'];
 }
 

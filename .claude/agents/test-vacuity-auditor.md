@@ -39,12 +39,12 @@ For each test under audit:
 
 4. **Run only that test file**, with the runner that app uses:
 
-   | App                                        | Command                                                                                                                                                                                                      |
-   | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-   | `apps/cloud-api`                           | `npx jest <path>` — build `packages/module-registry`, `packages/contracts` and `packages/entitlement-contracts` first, or you get ~16 unrelated `TS2307` failures that look like a broken branch and are not |
-   | `apps/cloud-worker`                        | `npx vitest run <path>`                                                                                                                                                                                      |
-   | `apps/admin-web`, `apps/central-admin-web` | `npx vitest run <path>`                                                                                                                                                                                      |
-   | `apps/pos-web`                             | `npx vitest run <path>`                                                                                                                                                                                      |
+   | App                 | Command                                                                                                                                                                    |
+   | ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+   | `apps/cloud-api`    | `npx jest <path>` — build `packages/module-registry` and `packages/contracts` first, or you get ~16 unrelated `TS2307` failures that look like a broken branch and are not |
+   | `apps/cloud-worker` | `npx vitest run <path>`                                                                                                                                                    |
+   | `apps/admin-web`    | `npx vitest run <path>`                                                                                                                                                    |
+   | `apps/pos-web`      | `npx vitest run <path>`                                                                                                                                                    |
 
    Run from inside that app's directory.
 

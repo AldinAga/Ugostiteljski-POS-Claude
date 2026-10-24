@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { Logo, TouchButton } from '@/components';
 import { DemoChip } from '@/components/DemoChip';
 import { config } from '@/utils/config';
+import { getActiveTenantId } from '@/utils/tenant';
 import { formatMinor } from '@/utils/money';
 import { useAuthStore, useCartStore } from '@/stores';
 import {
@@ -79,7 +80,7 @@ export function PaymentPage() {
   useEffect(() => {
     if (!locationId) return;
     let cancelled = false;
-    getFiscalComplianceMode(config.tenant.defaultTenantId, locationId).then((mode) => {
+    getFiscalComplianceMode(getActiveTenantId(), locationId).then((mode) => {
       if (!cancelled) complianceModeRef.current = mode;
     });
     return () => {
@@ -154,7 +155,7 @@ export function PaymentPage() {
     let outcome;
     try {
       const document = await issueFiscalInvoice({
-        tenantId: config.tenant.defaultTenantId,
+        tenantId: getActiveTenantId(),
         locationId: locationIdArg,
         orderId: orderId as string,
         totalAmountMinor: summary.totalMinor,
@@ -224,7 +225,7 @@ export function PaymentPage() {
     // initial enqueue — a lightweight status line is enough, no blocking UI.
     try {
       await printReceipt({
-        tenantId: config.tenant.defaultTenantId,
+        tenantId: getActiveTenantId(),
         locationId,
         orderId: orderId as string,
         items: billItems.map((item) => ({
