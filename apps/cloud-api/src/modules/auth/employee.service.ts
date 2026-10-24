@@ -101,13 +101,20 @@ export class EmployeeService implements OnModuleInit {
    * (id, tenant_id), so another restaurant's employee is a NotFound and never written, and the
    * unique index on (tenant_id, pin_lookup) decides who wins when two employees race for one PIN,
    * so there is no read-then-write check to lose. pin_hash and pin_lookup change in one statement.
+   * `exec` lets a caller that holds a transaction (the first-run wizard, which must roll its step
+   * claim back with a refused PIN) run the write inside it.
    */
-  async setPin(tenantId: string, employeeId: string, pin: string): Promise<void> {
+  async setPin(
+    tenantId: string,
+    employeeId: string,
+    pin: string,
+    exec: any = this.db
+  ): Promise<void> {
     if (!isValidPin(pin)) throw pinFormatError();
     const pinHash = await this.passwordHasher.hash(pin);
     let rows: Array<{ id: string }>;
     try {
-      rows = await this.db
+      rows = await exec
         .update(schema.employees)
         .set({
           pinHash,

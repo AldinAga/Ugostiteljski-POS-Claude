@@ -12,7 +12,7 @@ describe('FirstRunStepsService.createLocation input', () => {
       throw new Error('a refused input must not open a transaction');
     },
   };
-  const service = new FirstRunStepsService(db as any, {} as any);
+  const service = new FirstRunStepsService(db as any, {} as any, {} as any);
 
   it('refuses a blank name', async () => {
     await expect(service.createLocation(tenantId, { name: '   ' })).rejects.toBeInstanceOf(
@@ -31,7 +31,7 @@ describe('FirstRunStepsService.createLocation input', () => {
     ['wrapped in cause', { cause: { code: '23505' } }],
   ])('turns a 23505 (%s) into a Serbian conflict instead of a 500', async (_label, err) => {
     const failing = { transaction: () => Promise.reject(err) };
-    const svc = new FirstRunStepsService(failing as any, {} as any);
+    const svc = new FirstRunStepsService(failing as any, {} as any, {} as any);
 
     await expect(svc.createLocation(tenantId, { name: 'Lokal' })).rejects.toThrow(
       'Lokal je upravo napravljen drugim putem. Pokušajte ponovo.'
@@ -41,7 +41,7 @@ describe('FirstRunStepsService.createLocation input', () => {
   it('lets any other database error through unchanged', async () => {
     const boom = new Error('veza prekinuta');
     const failing = { transaction: () => Promise.reject(boom) };
-    const svc = new FirstRunStepsService(failing as any, {} as any);
+    const svc = new FirstRunStepsService(failing as any, {} as any, {} as any);
 
     await expect(svc.createLocation(tenantId, { name: 'Lokal' })).rejects.toBe(boom);
   });

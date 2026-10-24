@@ -1,8 +1,20 @@
-import { Body, Controller, Get, HttpCode, HttpStatus, Param, Post, Req } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Header,
+  HttpCode,
+  HttpStatus,
+  Param,
+  Post,
+  Req,
+} from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
+import { Throttle } from '@nestjs/throttler';
 import { RequireModule } from '../../common/guards/module.decorator';
 import { RequirePermission } from '../../common/guards/permissions.decorator';
-import { CreateLocationDto, CreateStationsDto } from './onboarding.dto';
+import { AuditService } from '../audit/audit.service';
+import { CreateLocationDto, CreateStationsDto, SetOwnerPinDto } from './onboarding.dto';
 import { FirstRunStepsService } from './first-run-steps.service';
 import { OnboardingService } from './onboarding.service';
 
@@ -18,7 +30,8 @@ import { OnboardingService } from './onboarding.service';
 export class OnboardingController {
   constructor(
     private readonly onboarding: OnboardingService,
-    private readonly steps: FirstRunStepsService
+    private readonly steps: FirstRunStepsService,
+    private readonly audit: AuditService
   ) {}
 
   @Get('progress')
@@ -49,6 +62,35 @@ export class OnboardingController {
   @ApiOperation({ summary: 'Korak Stanice: napravi podrazumevane stanice' })
   createStations(@Body() body: CreateStationsDto, @Req() request: any) {
     return this.steps.createStations(request.tenantId, body as any);
+  }
+
+  @Post('steps/owner-pin')
+  @RequirePermission('settings.manage')
+  @HttpCode(HttpStatus.OK)
+  @Header('Cache-Control', 'no-store')
+  // Same limit as PUT /employees/:id/pin: "taken" / "set" is an answer to which PINs the staff use,
+  // so this route is the same oracle and must not let a session try PINs one after another.
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @ApiOperation({ summary: 'Korak Vaš PIN za kasu: postavi PIN prijavljenog korisnika' })
+  async setOwnerPin(@Body() body: SetOwnerPinDto, @Req() request: any) {
+    // The employee is the authenticated caller (request.employeeId from JwtAuthGuard), never a
+    // value from the body; the DTO whitelist refuses a body that names one.
+    await this.steps.setOwnerPin(request.tenantId, request.employeeId, body.pin);
+    // Same row as the manager route, for the same reason: the global audit interceptor reads the
+    // actor from fields this guard never sets. Neither the PIN nor its hash is recorded.
+    await this.audit.log({
+      tenantId: request.tenantId,
+      actorType: 'employee',
+      actorId: request.employeeId,
+      action: 'employee.pin.set',
+      resourceType: 'employee',
+      resourceId: request.employeeId,
+      requestId: request.requestId,
+      correlationId: request.correlationId,
+      ipAddress: request.ip,
+      userAgent: request.headers?.['user-agent'],
+    });
+    return { updated: true };
   }
 
   @Post('steps/:key/skip')

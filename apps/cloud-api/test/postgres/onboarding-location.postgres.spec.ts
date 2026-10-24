@@ -42,7 +42,7 @@ describe('first-run step "Lokal"', () => {
   beforeAll(async () => {
     db = await getPostgresTestDb();
     onboarding = new OnboardingService(db as any);
-    service = new FirstRunStepsService(db as any, onboarding);
+    service = new FirstRunStepsService(db as any, onboarding, {} as any);
     await seedTenant(tenantA, { name: 'Gostionica A d.o.o.', street: 'Terazije 23' });
     await seedTenant(tenantB, { name: 'Gostionica B d.o.o.' });
     await seedTenant(tenantC, { name: 'Gostionica C d.o.o.' });

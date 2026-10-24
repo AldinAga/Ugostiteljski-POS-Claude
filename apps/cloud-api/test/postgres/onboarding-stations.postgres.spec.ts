@@ -45,7 +45,7 @@ describe('first-run step "Stanice"', () => {
   beforeAll(async () => {
     db = await getPostgresTestDb();
     onboarding = new OnboardingService(db as any);
-    service = new FirstRunStepsService(db as any, onboarding);
+    service = new FirstRunStepsService(db as any, onboarding, {} as any);
   });
 
   afterAll(async () => {

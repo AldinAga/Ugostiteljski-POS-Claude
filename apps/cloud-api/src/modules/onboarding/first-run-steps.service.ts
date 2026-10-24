@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 import { and, asc, eq, inArray } from 'drizzle-orm';
 import { kitchenStations, legalEntities, locations } from '../../database/schema';
+import { EmployeeService } from '../auth/employee.service';
 import { OnboardingService } from './onboarding.service';
 
 export type StationCode = 'Kitchen' | 'Beverages' | 'Pastry';
@@ -56,8 +57,29 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 export class FirstRunStepsService {
   constructor(
     @Inject('DRIZZLE_DB') private readonly db: any,
-    private readonly onboarding: OnboardingService
+    private readonly onboarding: OnboardingService,
+    private readonly employees: EmployeeService
   ) {}
+
+  /**
+   * Sets the CALLER's own PIN. The employee is whoever the authenticated request is; the wizard
+   * never takes an employee id from the client. The claim comes first and the PIN write runs in the
+   * same transaction, so a refused PIN (taken, malformed, unknown employee) rolls the claim back
+   * and leaves the step pending, and a step that is already settled writes nothing at all.
+   */
+  async setOwnerPin(tenantId: string, employeeId: string, pin: string): Promise<void> {
+    await this.db.transaction(async (tx: any) => {
+      const won = await this.onboarding.claimStep(tx, tenantId, 'owner_pin', 'done', null);
+      if (!won) {
+        // A PIN that is already set is changed in the staff screen, behind the manager permission
+        // and its audit trail; re-running a finished wizard step must not silently replace it.
+        throw new ConflictException(
+          'PIN za kasu je već postavljen. Promenite ga u podešavanjima osoblja.'
+        );
+      }
+      await this.employees.setPin(tenantId, employeeId, pin, tx);
+    });
+  }
 
   /** Name and street of the tenant's default legal entity, so the wizard can pre-fill the form. */
   async prefill(tenantId: string): Promise<LocationPrefill> {
