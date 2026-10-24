@@ -1,5 +1,6 @@
 import {
   pgTable,
+  type AnyPgColumn,
   uuid,
   varchar,
   text,
@@ -2251,7 +2252,19 @@ export const devices = pgTable(
     stationId: varchar('station_id', { length: 100 }),
     // SHA-256 hex digest of the device credential issued at pairing time (lookup hash,
     // not a password hash — see docs/superpowers/specs/2026-08-17-device-registry-design.md §3).
-    credentialHash: varchar('credential_hash', { length: 128 }).notNull(),
+    // NULL only for a terminal row (parent_device_id set): the gateway vouches for it. The
+    // devices_credential_or_parent_chk constraint (migration 0041) refuses any other NULL.
+    credentialHash: varchar('credential_hash', { length: 128 }),
+    parentDeviceId: uuid('parent_device_id').references((): AnyPgColumn => devices.id),
+    locatorHash: varchar('locator_hash', { length: 128 }),
+    lanUrls: jsonb('lan_urls').$type<string[]>(),
+    pairedOffline: boolean('paired_offline').notNull().default(false),
+    kitchenStationId: uuid('kitchen_station_id').references(() => kitchenStations.id, {
+      onDelete: 'set null',
+    }),
+    // Gateway-clock time a terminal was last reported; only used to see that a report advanced.
+    gatewaySeenAt: timestamp('gateway_seen_at', { withTimezone: true }),
+    legacyTerminalCount: integer('legacy_terminal_count').notNull().default(0),
     status: deviceStatusEnum('status').notNull().default('active'),
     updateChannel: deviceUpdateChannelEnum('update_channel').notNull().default('stable'),
     lastSeenAt: timestamp('last_seen_at', { withTimezone: true }),
@@ -2286,12 +2299,33 @@ export const devicePairingCodes = pgTable(
     redeemedDeviceId: uuid('redeemed_device_id').references(() => devices.id, {
       onDelete: 'set null',
     }),
+    // Set when a gateway issued the code: the terminal it creates becomes that gateway's child.
+    authorityDeviceId: uuid('authority_device_id').references(() => devices.id),
+    kitchenStationId: uuid('kitchen_station_id').references(() => kitchenStations.id, {
+      onDelete: 'set null',
+    }),
+    displayName: varchar('display_name', { length: 150 }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => ({
     tenantIdx: index('device_pairing_codes_tenant_idx').on(table.tenantId),
     codeHashIdx: uniqueIndex('device_pairing_codes_code_hash_idx').on(table.codeHash),
     expiresIdx: index('device_pairing_codes_expires_idx').on(table.expiresAt),
+  })
+);
+
+// A gateway on a restaurant LAN announces itself so a browser on the same public IP can find it.
+export const gatewayAnnouncements = pgTable(
+  'gateway_announcements',
+  {
+    announceId: varchar('announce_id', { length: 64 }).primaryKey(),
+    publicIp: varchar('public_ip', { length: 64 }).notNull(),
+    lanUrls: jsonb('lan_urls').$type<string[]>().notNull(),
+    hostname: varchar('hostname', { length: 100 }).notNull(),
+    lastSeenAt: timestamp('last_seen_at', { withTimezone: true }).notNull(),
+  },
+  (table) => ({
+    ipSeenIdx: index('gateway_announcements_ip_seen_idx').on(table.publicIp, table.lastSeenAt),
   })
 );
 

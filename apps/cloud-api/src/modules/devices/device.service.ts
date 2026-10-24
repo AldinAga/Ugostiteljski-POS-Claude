@@ -8,16 +8,13 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import * as crypto from 'node:crypto';
+import { PAIRING_CODE_TTL_MS, generatePairingCode, normalizeCode } from '@pos/contracts';
 import * as schema from '../../database/schema';
 import { and, eq, isNull } from 'drizzle-orm';
 import { GeneratePairingCodeDto, RedeemPairingCodeDto, DeviceHeartbeatDto } from './device.dto';
 import { ParentLinkClient } from '../parent-link/parent-link.client';
 import { ParentRequestError } from '../parent-link/parent-link.errors';
 
-const PAIRING_CODE_TTL_MS = 10 * 60 * 1000; // 10 minutes — short-lived per Phase 0 §33
-// Human-typeable alphabet, ambiguous characters (0/O, 1/I) excluded.
-const PAIRING_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-const PAIRING_CODE_LENGTH = 10;
 const CREDENTIAL_BYTES = 32;
 
 /** SHA-256 hex digest — deterministic lookup hash for high-entropy random secrets
@@ -25,15 +22,6 @@ const CREDENTIAL_BYTES = 32;
  * use PasswordHasherService (Argon2id) elsewhere — see design doc §3 for rationale. */
 function sha256Hex(value: string): string {
   return crypto.createHash('sha256').update(value).digest('hex');
-}
-
-function generatePairingCode(): string {
-  let code = '';
-  const bytes = crypto.randomBytes(PAIRING_CODE_LENGTH);
-  for (let i = 0; i < PAIRING_CODE_LENGTH; i++) {
-    code += PAIRING_CODE_ALPHABET[bytes[i] % PAIRING_CODE_ALPHABET.length];
-  }
-  return code;
 }
 
 function generateCredential(): string {
@@ -231,7 +219,8 @@ export class DeviceService {
   }
 
   private async claimPairingCode(data: RedeemPairingCodeDto) {
-    const codeHash = sha256Hex(data.code);
+    // Hash the normalized form so a code typed as "k7qm-3xpa" matches the one stored for K7QM3XPA.
+    const codeHash = sha256Hex(normalizeCode(data.code));
 
     return this.db.transaction(async (tx: any) => {
       const [pairingCode] = await tx
@@ -315,6 +304,13 @@ export class DeviceService {
       throw new UnauthorizedException('Device is revoked');
     }
 
+    // A terminal row has no credential of its own (the gateway vouches for it). It must get the
+    // same 401 as a wrong credential, and must never reach Buffer.from(null), which would be a
+    // 500 that tells a prober the row exists.
+    if (!device.credentialHash) {
+      throw new UnauthorizedException('Invalid device credential');
+    }
+
     const providedHash = sha256Hex(data.credential);
     const expected = Buffer.from(device.credentialHash, 'hex');
     const provided = Buffer.from(providedHash, 'hex');
@@ -349,6 +345,13 @@ export class DeviceService {
     }
     if (device.status === 'revoked') {
       throw new UnauthorizedException('Device is revoked');
+    }
+
+    // A terminal row has no credential of its own (the gateway vouches for it). It must get the
+    // same 401 as a wrong credential, and must never reach Buffer.from(null), which would be a
+    // 500 that tells a prober the row exists.
+    if (!device.credentialHash) {
+      throw new UnauthorizedException('Invalid device credential');
     }
 
     const providedHash = sha256Hex(credential);

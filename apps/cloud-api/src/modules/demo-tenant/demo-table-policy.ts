@@ -41,6 +41,7 @@ export const DEMO_TABLE_POLICY: Readonly<Record<string, DemoTablePolicy>> = {
   // --- global (platform-wide, no tenant) ---
   permissions: global('permission key catalog'),
   device_update_channel_versions: global('release channel catalog'),
+  gateway_announcements: global('LAN discovery by public ip, short-lived, no tenant column'),
   crash_reports: global('anonymous client crash ingest, no tenant column'),
   parent_feed_skipped: global('feed rows given up on, parent bookkeeping, not tenant data'),
   parent_feed_cursor: global('how far the parent change feed was read, not tenant data'),

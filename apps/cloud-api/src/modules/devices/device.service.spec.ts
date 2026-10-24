@@ -63,7 +63,7 @@ describe('DeviceService', () => {
 
       expect(result.pairingCodeId).toBe('pc-1');
       expect(typeof result.code).toBe('string');
-      expect(result.code).toHaveLength(10);
+      expect(result.code).toMatch(/^[A-HJ-NP-Z2-9]{8}$/);
       expect(result.deviceType).toBe('pos');
       expect(result.expiresAt).toBeInstanceOf(Date);
     });
@@ -88,6 +88,20 @@ describe('DeviceService', () => {
       ).rejects.toBeInstanceOf(BadRequestException);
     });
 
+    it('looks the code up by the hash of its normalized form', async () => {
+      const where = jest.fn(() => ({ limit: jest.fn().mockResolvedValue([]) }));
+      db.select.mockReturnValue({ from: () => ({ where }) });
+
+      await expect(
+        service.redeemPairingCode({ code: ' k7qm-3xpa ', name: 'POS 1' })
+      ).rejects.toBeInstanceOf(BadRequestException);
+
+      const params = JSON.stringify((where.mock.calls[0] as unknown[])[0], (k, v) =>
+        k === 'table' || k === 'column' ? undefined : v
+      );
+      expect(params).toContain(sha256Hex('K7QM3XPA'));
+    });
+
     it('rejects an already-redeemed code', async () => {
       db.select.mockReturnValue({
         from: () => ({
@@ -107,7 +121,7 @@ describe('DeviceService', () => {
       });
 
       await expect(
-        service.redeemPairingCode({ code: 'ABCDEFGHJK', name: 'POS 1' })
+        service.redeemPairingCode({ code: 'ABCDEFGH', name: 'POS 1' })
       ).rejects.toBeInstanceOf(BadRequestException);
     });
 
@@ -399,6 +413,27 @@ describe('DeviceService', () => {
     const plaintextCredential = 'super-secret-device-credential';
     const credentialHash = sha256Hex(plaintextCredential);
 
+    it('heartbeat rejects a terminal row with a null credential hash', async () => {
+      db.select.mockReturnValue({
+        from: () => ({
+          where: () => ({
+            limit: jest
+              .fn()
+              .mockResolvedValue([
+                { id: 'dev-t', status: 'active', credentialHash: null, parentDeviceId: 'gw-1' },
+              ]),
+          }),
+        }),
+      });
+
+      // A TypeError from Buffer.from(null) would be a 500, and would tell a prober that the row
+      // exists and is credential-less; the answer must be the same 401 as any other failure.
+      await expect(
+        service.heartbeat('dev-t', { credential: plaintextCredential })
+      ).rejects.toBeInstanceOf(UnauthorizedException);
+      expect(db.update).not.toHaveBeenCalled();
+    });
+
     it('throws NotFoundException when the device does not exist', async () => {
       db.select.mockReturnValue({
         from: () => ({ where: () => ({ limit: jest.fn().mockResolvedValue([]) }) }),
@@ -470,6 +505,24 @@ describe('DeviceService', () => {
   describe('getUpdateChannel', () => {
     const plaintextCredential = 'super-secret-device-credential';
     const credentialHash = sha256Hex(plaintextCredential);
+
+    it('getUpdateChannel rejects a terminal row with a null credential hash', async () => {
+      db.select.mockReturnValueOnce({
+        from: () => ({
+          where: () => ({
+            limit: jest
+              .fn()
+              .mockResolvedValue([
+                { id: 'dev-t', status: 'active', credentialHash: null, parentDeviceId: 'gw-1' },
+              ]),
+          }),
+        }),
+      });
+
+      await expect(service.getUpdateChannel('dev-t', plaintextCredential)).rejects.toBeInstanceOf(
+        UnauthorizedException
+      );
+    });
 
     it('throws NotFoundException when the device does not exist', async () => {
       db.select.mockReturnValueOnce({

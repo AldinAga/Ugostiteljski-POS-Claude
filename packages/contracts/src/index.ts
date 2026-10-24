@@ -119,3 +119,14 @@ export {
   encodeCrashReportCursor,
   decodeCrashReportCursor,
 } from './crash-report';
+
+// Pairing codes
+export {
+  PAIRING_CODE_ALPHABET,
+  PAIRING_CODE_LENGTH,
+  PAIRING_CODE_TTL_MS,
+  generatePairingCode,
+  normalizeCode,
+  isWellFormedCode,
+  formatCode,
+} from './pairing-code';
