@@ -19,6 +19,10 @@ describe('locate / announce / where (Postgres)', () => {
 
   const sha = (v: string) => createHash('sha256').update(v).digest('hex');
   const minutes = (n: number) => n * 60_000;
+  // Fresh addresses per run: the database persists between runs, and an announcement from the
+  // previous run is still inside the 10-minute window.
+  const RUN = randomUUID().slice(0, 8);
+  const ip = (addr: string) => addr + '-' + RUN;
 
   interface Tenant {
     tenantId: string;
@@ -192,14 +196,14 @@ describe('locate / announce / where (Postgres)', () => {
     const announceId = randomBytes(12).toString('hex');
     await service.announce(
       { announceId, lanUrls: ['http://192.168.1.60:3100'], hostname: 'pos-box' },
-      '203.0.113.5'
+      ip('203.0.113.5')
     );
     const gwCode = await insertCode(a, { deviceType: 'site_gateway' });
-    expect(await service.locate(gwCode, '198.51.100.9')).toEqual({
+    expect(await service.locate(gwCode, ip('198.51.100.9'))).toEqual({
       kind: 'none',
       reason: 'no_gateway_seen',
     });
-    expect(await service.locate(gwCode, '203.0.113.5')).toEqual({
+    expect(await service.locate(gwCode, ip('203.0.113.5'))).toEqual({
       kind: 'gateway',
       candidates: [{ url: `http://192.168.1.60:3100/#kod=${gwCode}`, hostname: 'pos-box' }],
     });
@@ -209,9 +213,9 @@ describe('locate / announce / where (Postgres)', () => {
     const announceId = randomBytes(12).toString('hex');
     await service.announce(
       { announceId, lanUrls: ['http://192.168.1.61:3100'], hostname: 'tajna' },
-      '203.0.113.77'
+      ip('203.0.113.77')
     );
-    const res = await service.locate(generatePairingCode(), '203.0.113.77');
+    const res = await service.locate(generatePairingCode(), ip('203.0.113.77'));
     expect(res).toEqual({ kind: 'none', reason: 'not_found' });
     expect(JSON.stringify(res)).not.toContain('192.168.1.61');
   });
@@ -220,34 +224,52 @@ describe('locate / announce / where (Postgres)', () => {
     const announceId = randomBytes(12).toString('hex');
     await service.announce(
       { announceId, lanUrls: ['http://192.168.1.62:3100'], hostname: 'star' },
-      '203.0.113.88'
+      ip('203.0.113.88')
     );
     const gwCode = await insertCode(a, { deviceType: 'site_gateway' });
     clock = new Date(clock.getTime() + minutes(9));
-    expect((await service.locate(gwCode, '203.0.113.88')).kind).toBe('gateway');
+    expect((await service.locate(gwCode, ip('203.0.113.88'))).kind).toBe('gateway');
     clock = new Date(clock.getTime() + minutes(2));
-    expect(await service.locate(gwCode, '203.0.113.88')).toEqual({
+    expect(await service.locate(gwCode, ip('203.0.113.88'))).toEqual({
       kind: 'none',
       reason: 'no_gateway_seen',
     });
+  });
+
+  it('candidates are the newest announcements first and capped at five', async () => {
+    const callerIp = ip('203.0.113.111');
+    for (let i = 0; i < 6; i++) {
+      await service.announce(
+        {
+          announceId: randomBytes(12).toString('hex'),
+          lanUrls: ['http://192.168.2.' + (10 + i) + ':3100'],
+          hostname: 'n' + i,
+        },
+        callerIp
+      );
+      clock = new Date(clock.getTime() + 1000);
+    }
+    const gwCode = await insertCode(a, { deviceType: 'site_gateway' });
+    const res: any = await service.locate(gwCode, callerIp);
+    expect(res.candidates.map((c: any) => c.hostname)).toEqual(['n5', 'n4', 'n3', 'n2', 'n1']);
   });
 
   it('announce upserts on announce_id and refuses a non-LAN address', async () => {
     const announceId = randomBytes(12).toString('hex');
     await service.announce(
       { announceId, lanUrls: ['http://192.168.1.70:3100'], hostname: 'one' },
-      '203.0.113.1'
+      ip('203.0.113.1')
     );
     await service.announce(
       { announceId, lanUrls: ['http://192.168.1.71:3100'], hostname: 'two' },
-      '203.0.113.2'
+      ip('203.0.113.2')
     );
     const rows = await db
       .select()
       .from(schema.gatewayAnnouncements)
       .where(eq(schema.gatewayAnnouncements.announceId, announceId));
     expect(rows).toHaveLength(1);
-    expect(rows[0].publicIp).toBe('203.0.113.2');
+    expect(rows[0].publicIp).toBe(ip('203.0.113.2'));
     expect(rows[0].lanUrls).toEqual(['http://192.168.1.71:3100']);
 
     await expect(
@@ -257,7 +279,7 @@ describe('locate / announce / where (Postgres)', () => {
           lanUrls: ['http://evil.example.com'],
           hostname: 'x',
         },
-        '203.0.113.3'
+        ip('203.0.113.3')
       )
     ).rejects.toBeInstanceOf(BadRequestException);
   });
