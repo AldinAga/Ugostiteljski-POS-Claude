@@ -68,7 +68,7 @@ export class SetOwnerPinDto {
 }
 
 export class LoadMenuDto {
-  @IsIn(['empty', 'sample'])
+  @IsIn(['empty', 'sample'], { message: 'Izaberite prazan meni ili primer menija.' })
   mode!: 'empty' | 'sample';
 }
 

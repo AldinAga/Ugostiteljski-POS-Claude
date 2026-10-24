@@ -138,6 +138,7 @@ export async function fillEveryTenantTable(
     inventoryProductId: invProduct.id,
     quantityPerUnit: '0.1',
   });
+  await db.insert(schema.onboardingSteps).values({ tenantId, stepKey: 'location', status: 'done' });
   await db.insert(schema.devices).values({
     tenantId,
     locationId,

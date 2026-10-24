@@ -11,6 +11,7 @@ import {
   kitchenStations,
   legalEntities,
   locations,
+  onboardingSteps,
   products,
   tables,
 } from '../../database/schema';
@@ -56,6 +57,8 @@ export interface LoadMenuResult {
   /** True only when this call copied the sample menu. */
   copied: boolean;
   products: number;
+  /** Station codes the copied products use but this location has no station for (owner removed). */
+  missingStationCodes: string[];
 }
 
 /** Same names the stations step offers; used when the sample menu needs stations that were skipped. */
@@ -415,7 +418,17 @@ export class FirstRunStepsService {
         if (!own) throw new ConflictException('Lokal nije pronađen.');
 
         const won = await this.onboarding.claimStep(tx, tenantId, 'menu', 'done', mode);
-        if (!won) return { copied: false, products: await this.countProducts(tx, tenantId) };
+        if (!won) {
+          const existing = await this.countProducts(tx, tenantId);
+          // The owner chose an empty menu earlier and has no products yet: the sample is still on
+          // offer. The upgrade is itself a conditional UPDATE on result_ref = 'empty' whose
+          // returned row is checked, so of any number of presses exactly one copies.
+          if (mode === 'sample' && existing === 0 && (await this.upgradeEmptyToSample(tx, tenantId))) {
+            // fall through to the copy below
+          } else {
+            return { copied: false, products: existing, missingStationCodes: [] };
+          }
+        }
 
         const catalog: DemoCatalogInput = structuredClone({
           taxProfiles: DEMO_TAX_PROFILES,
@@ -438,7 +451,12 @@ export class FirstRunStepsService {
           ts: new Date(),
         });
         const { products: n } = await writeDemoCatalog(ctx, catalog, { reuseExisting: true });
-        return { copied: mode === 'sample', products: n };
+        return {
+          copied: mode === 'sample',
+          products: n,
+          missingStationCodes:
+            mode === 'sample' ? await this.missingStationCodes(tx, tenantId, own.id) : [],
+        };
       });
     } catch (err) {
       // Outside the transaction on purpose, as in createLocation.
@@ -448,6 +466,33 @@ export class FirstRunStepsService {
       }
       throw err;
     }
+  }
+
+  private async upgradeEmptyToSample(tx: any, tenantId: string): Promise<boolean> {
+    const rows: unknown[] = await tx
+      .update(onboardingSteps)
+      .set({ resultRef: 'sample' })
+      .where(
+        and(
+          eq(onboardingSteps.tenantId, tenantId),
+          eq(onboardingSteps.stepKey, 'menu'),
+          eq(onboardingSteps.resultRef, 'empty')
+        )
+      )
+      .returning({ stepKey: onboardingSteps.stepKey });
+    return rows.length === 1;
+  }
+
+  /** Station codes the sample's products use that this location has no station row for. */
+  private async missingStationCodes(tx: any, tenantId: string, locationId: string) {
+    const rows: Array<{ code: string }> = await tx
+      .select({ code: kitchenStations.code })
+      .from(kitchenStations)
+      .where(
+        and(eq(kitchenStations.tenantId, tenantId), eq(kitchenStations.locationId, locationId))
+      );
+    const have = new Set(rows.map((r) => r.code));
+    return [...new Set(DEMO_PRODUCTS.map((p) => p.kitchenStation))].filter((c) => !have.has(c));
   }
 
   private async countProducts(tx: any, tenantId: string): Promise<number> {
