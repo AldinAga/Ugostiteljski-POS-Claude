@@ -22,7 +22,10 @@ import {
   RedeemPairingCodeDto,
   DeviceHeartbeatDto,
 } from './device.dto';
-import { ThrottleByDevice } from '../../common/guards/device-throttler.guard';
+import {
+  PrincipalThrottle,
+  PrincipalThrottleGuard,
+} from '../../common/guards/principal-throttle.guard';
 import { GatewayDeviceAuthGuard } from './gateway-device-auth.guard';
 import { RequireModule } from '../../common/guards/module.decorator';
 import { RequirePermission } from '../../common/guards/permissions.decorator';
@@ -123,11 +126,12 @@ export class DeviceController {
   @SkipAuth()
   @SkipTenancy()
   // Authenticated by the gateway's own device credential, not by an employee session. A code is
-  // short enough to be typed, so the route is throttled the way a guessing target should be.
-  @UseGuards(GatewayDeviceAuthGuard)
-  // Keyed on X-Device-ID: gateways behind one proxy share an IP and must not share a bucket.
-  @ThrottleByDevice()
-  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  // short enough to be typed, so the route is throttled the way a guessing target should be:
+  // the global per-IP limit runs first for everyone (no @Throttle here on purpose), then, only
+  // AFTER the gateway is authenticated, 10/min per gateway. Order matters: the throttle guard
+  // must come second, or an unauthenticated caller could spend a real gateway's bucket.
+  @UseGuards(GatewayDeviceAuthGuard, PrincipalThrottleGuard)
+  @PrincipalThrottle({ principal: 'gateway', limit: 10, ttl: 60_000 })
   @ApiOperation({
     summary:
       'A site gateway claims the till/kitchen-screen code typed on one of its terminals (gateway credential)',

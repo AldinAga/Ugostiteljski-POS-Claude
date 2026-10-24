@@ -13,6 +13,8 @@
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { ConfigModule } from '@nestjs/config';
+import { APP_GUARD } from '@nestjs/core';
+import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import * as http from 'http';
 import * as crypto from 'node:crypto';
 import * as schema from '../../database/schema';
@@ -517,5 +519,92 @@ describe('Devices — e2e (real app + in-memory store)', () => {
       expect(res.status).toBe(400);
       expect(res.body.code).toBe('INVALID_CODE');
     });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// claim-terminal rate limits, wired the way app.module.ts wires them: the stock global per-IP
+// ThrottlerGuard (100/min) first, then the per-gateway limit after GatewayDeviceAuthGuard.
+// ---------------------------------------------------------------------------
+describe('claim-terminal rate limits (e2e)', () => {
+  let app: INestApplication;
+  const CLAIM = '/api/v1/devices/pairing-codes/claim-terminal';
+  const GW_A = '55555555-5555-4555-8555-555555555555';
+  const GW_B = '66666666-6666-4666-8666-666666666666';
+  const SECRET_A = 'secret-of-gateway-a';
+  const SECRET_B = 'secret-of-gateway-b';
+  const sha = (v: string) => crypto.createHash('sha256').update(v).digest('hex');
+  const as = (id: string, credential: string) => ({
+    'x-device-id': id,
+    'x-device-credential': credential,
+  });
+  const claim = (headers: Record<string, string>) =>
+    httpCall(app, 'POST', CLAIM, { code: 'ZZZZ2222' }, headers);
+
+  beforeAll(async () => {
+    const store = createStore();
+    const base = { tenantId: TENANT, locationId: LOCATION, deviceType: 'site_gateway', name: 'GW' };
+    store._seed(schema.locations, [{ id: LOCATION, tenantId: TENANT }]);
+    store._seed(schema.devicePairingCodes, []);
+    store._seed(schema.devices, [
+      { ...base, id: GW_A, status: 'active', credentialHash: sha(SECRET_A) },
+      { ...base, id: GW_B, status: 'active', credentialHash: sha(SECRET_B) },
+    ]);
+    const moduleRef = await Test.createTestingModule({
+      imports: [
+        ConfigModule.forRoot({ isGlobal: true, ignoreEnvFile: true }),
+        ThrottlerModule.forRoot([{ name: 'default', ttl: 60_000, limit: 100 }]),
+        DatabaseModule,
+        DevicesModule,
+      ],
+      providers: [{ provide: APP_GUARD, useClass: ThrottlerGuard }],
+    })
+      .overrideProvider(DRIZZLE_DB)
+      .useValue(store)
+      .overrideProvider(DATABASE_CONNECTION)
+      .useValue(store)
+      .compile();
+    app = moduleRef.createNestApplication();
+    app.setGlobalPrefix('api/v1');
+    app.useGlobalPipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true }));
+    await app.init();
+    await app.listen(0);
+  });
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  it('junk credentials with a valid gateway id do not consume that gateway bucket', async () => {
+    for (let i = 0; i < 15; i++) {
+      expect((await claim(as(GW_A, `junk-${i}`))).status).toBe(401);
+    }
+    // All ten of the real gateway's attempts still get through to the claim itself.
+    for (let i = 0; i < 10; i++) {
+      expect((await claim(as(GW_A, SECRET_A))).status).toBe(400);
+    }
+    expect((await claim(as(GW_A, SECRET_A))).status).toBe(429);
+  });
+
+  it('two authenticated gateways on one IP each get their own 10 per minute', async () => {
+    // GW_A is already spent by the previous test and must not affect GW_B.
+    for (let i = 0; i < 10; i++) {
+      expect((await claim(as(GW_B, SECRET_B))).status).toBe(400);
+    }
+    expect((await claim(as(GW_B, SECRET_B))).status).toBe(429);
+    expect((await claim(as(GW_A, SECRET_A))).status).toBe(429);
+  });
+
+  it('an unauthenticated flood is still limited per IP, however the id header is rotated', async () => {
+    const seen = new Set<number>();
+    let firstLimited = -1;
+    for (let i = 0; i < 160 && firstLimited < 0; i++) {
+      const id = `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`;
+      const status = (await claim(as(id, 'junk'))).status;
+      seen.add(status);
+      if (status === 429) firstLimited = i;
+    }
+    expect(seen.has(401)).toBe(true);
+    expect(firstLimited).toBeGreaterThan(0);
   });
 });
