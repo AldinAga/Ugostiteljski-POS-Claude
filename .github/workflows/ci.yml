@@ -47,6 +47,8 @@ env:
   POSTGRES_USER: postgres
   POSTGRES_PASSWORD: postgres
   POSTGRES_DB: ugostiteljski_pos
+  # cloud-api requires this key and has no default. CI-only placeholder; protects nothing.
+  PIN_LOOKUP_KEY: ci-only-pin-lookup-key-not-a-secret-0123456789
 
 jobs:
   #############################################################################

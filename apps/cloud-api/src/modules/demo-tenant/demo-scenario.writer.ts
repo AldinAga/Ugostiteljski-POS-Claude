@@ -4,11 +4,17 @@ import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import type { PgTable } from 'drizzle-orm/pg-core';
 import * as schema from '../../database/schema';
 import { DEMO_EMPLOYEE_PASSWORD, hashPassword, hashPin } from '../../database/seed-credentials';
+import { pinLookup, requirePinLookupKey } from '../../common/auth/pin-lookup';
 import type { DemoScenario } from './scenario/demo-scenario.types';
 
 export type DemoTx = NodePgDatabase<typeof schema>;
 export interface DemoSecrets {
   pinHashes: Record<string, string>;
+  /**
+   * The searchable digest of an employee's PIN, per restaurant. It depends on the tenant id, which
+   * a brand-new demo tenant only gets inside the transaction, so it is a function and not a value.
+   */
+  pinLookupFor: (employeeKey: string, tenantId: string) => string;
   passwordHash: string;
 }
 export interface DemoWriteResult {
@@ -16,10 +22,21 @@ export interface DemoWriteResult {
 }
 
 /** Hashing is slow (argon2) — done once, before the transaction opens, so the row lock is held briefly. */
-export async function hashDemoSecrets(scenario: DemoScenario): Promise<DemoSecrets> {
+export async function hashDemoSecrets(
+  scenario: DemoScenario,
+  pinKey: string = requirePinLookupKey()
+): Promise<DemoSecrets> {
   const pinHashes: Record<string, string> = {};
-  for (const e of scenario.employees) pinHashes[e.key] = hashPin(e.pin);
-  return { pinHashes, passwordHash: await hashPassword(DEMO_EMPLOYEE_PASSWORD) };
+  const pins: Record<string, string> = {};
+  for (const e of scenario.employees) {
+    pinHashes[e.key] = hashPin(e.pin);
+    pins[e.key] = e.pin;
+  }
+  return {
+    pinHashes,
+    pinLookupFor: (employeeKey, tenantId) => pinLookup(pinKey, tenantId, pins[employeeKey]),
+    passwordHash: await hashPassword(DEMO_EMPLOYEE_PASSWORD),
+  };
 }
 
 /**
@@ -262,6 +279,7 @@ export async function writeDemoScenario(
       lastName: e.lastName,
       employeeCode: e.code,
       pinHash: secrets.pinHashes[e.key],
+      pinLookup: secrets.pinLookupFor(e.key, tenantId),
       passwordHash: e.hasPassword ? secrets.passwordHash : null,
       isActive: true,
       hiredAt: ts,

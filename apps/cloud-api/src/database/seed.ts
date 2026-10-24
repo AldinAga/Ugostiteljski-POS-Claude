@@ -25,8 +25,9 @@ try {
 
 import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
-import { eq, and } from 'drizzle-orm';
+import { eq, and, isNull } from 'drizzle-orm';
 import { DEMO_EMPLOYEE_PASSWORD, hashPassword, hashPin } from './seed-credentials';
+import { pinLookup, requirePinLookupKey } from '../common/auth/pin-lookup';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as schema from './schema';
@@ -980,17 +981,36 @@ async function seedRbacAndLicence(tx: Tx, tenantId: string, locationId: string) 
     last: string;
     email: string;
     role: string;
+    // One PIN per employee: PIN-only login identifies the employee by the PIN, and the unique
+    // index on (tenant_id, pin_lookup) refuses two employees sharing one.
+    pin: string;
   }> = [
-    { code: 'EMP001', first: 'Marko', last: 'Marković', email: 'marko@demo.rs', role: 'owner' },
+    {
+      code: 'EMP001',
+      first: 'Marko',
+      last: 'Marković',
+      email: 'marko@demo.rs',
+      role: 'owner',
+      pin: '1234',
+    },
     {
       code: 'EMP002',
       first: 'Jelena',
       last: 'Jovanović',
       email: 'jelena@demo.rs',
       role: 'cashier',
+      pin: '2345',
     },
-    { code: 'EMP003', first: 'Nikola', last: 'Nikolić', email: 'nikola@demo.rs', role: 'waiter' },
+    {
+      code: 'EMP003',
+      first: 'Nikola',
+      last: 'Nikolić',
+      email: 'nikola@demo.rs',
+      role: 'waiter',
+      pin: '3456',
+    },
   ];
+  const pinKey = requirePinLookupKey();
   for (const e of empSpecs) {
     // Hashed here rather than inside the insert callback below: that callback
     // is synchronous, and argon2 is not.
@@ -1015,7 +1035,8 @@ async function seedRbacAndLicence(tx: Tx, tenantId: string, locationId: string) 
             firstName: e.first,
             lastName: e.last,
             employeeCode: e.code,
-            pinHash: hashPin('1234'),
+            pinHash: hashPin(e.pin),
+            pinLookup: pinLookup(pinKey, tenantId, e.pin),
             // Every seeded employee gets one, not just the owner: admin-web
             // gates on role, so testing what a cashier or a waiter may NOT do
             // needs an account for each of them.
@@ -1027,6 +1048,18 @@ async function seedRbacAndLicence(tx: Tx, tenantId: string, locationId: string) 
           })
           .returning()
     );
+    // A database seeded before migration 0040 has this employee without a lookup digest, which
+    // PIN-only login cannot find; fill it in (only when empty, so a PIN changed since is kept).
+    await tx
+      .update(schema.employees)
+      .set({ pinHash: hashPin(e.pin), pinLookup: pinLookup(pinKey, tenantId, e.pin) })
+      .where(
+        and(
+          eq(schema.employees.id, emp.id),
+          eq(schema.employees.tenantId, tenantId),
+          isNull(schema.employees.pinLookup)
+        )
+      );
     employees[e.role] = emp;
     await tx
       .insert(schema.employeeRoles)
@@ -1992,7 +2025,7 @@ async function main() {
       `Inventory: ${Object.keys(inventory.invProducts).length} proizvoda, magacin '${inventory.warehouse.code}', dobavljač '${inventory.supplier.code}'`
     );
     console.log('Draft narudžbenica #1 (SEED-0001) za brašno + kačkavalj');
-    console.log('Demo PIN za sve zaposlene: 1234  (pos-web, kds-web)');
+    console.log('Demo PIN-ovi (pos-web, kds-web): Marko 1234, Jelena 2345, Nikola 3456');
     console.log(
       `admin-web prijava: marko@demo.rs / ${DEMO_EMPLOYEE_PASSWORD}  (owner; isto važi za jelena@demo.rs — cashier i nikola@demo.rs — waiter)`
     );

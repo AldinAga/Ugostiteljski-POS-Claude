@@ -836,6 +836,18 @@ export function useUpdateEmployee() {
   });
 }
 
+/**
+ * PUT /employees/:id/pin sets another employee's PIN. A till signs in with the PIN alone, so this
+ * is the only way a manager can give an existing employee one. 400 PIN_FORMAT / 409 PIN_TAKEN
+ * carry a `code` on the thrown error. No query is invalidated: the PIN is never in a list row.
+ */
+export function useSetEmployeePin() {
+  return useMutation({
+    mutationFn: ({ id, pin }: { id: string; pin: string }) =>
+      apiClient.put<{ updated: true }>(`/employees/${id}/pin`, { pin }),
+  });
+}
+
 /** DELETE /employees/:id deactivates the employee (204), never hard-deletes. */
 export function useDeactivateEmployee() {
   const queryClient = useQueryClient();

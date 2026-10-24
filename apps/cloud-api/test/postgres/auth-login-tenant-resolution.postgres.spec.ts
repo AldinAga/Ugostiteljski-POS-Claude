@@ -53,7 +53,11 @@ describe('Login without a tenantId (real Postgres)', () => {
       },
     };
     controller = new AuthController(
-      new EmployeeService(db as any, hasher),
+      new EmployeeService(
+        db as any,
+        hasher,
+        'postgres-tier-pin-lookup-key-not-a-secret-0123456789'
+      ),
       tokens as any,
       {} as any,
       { isCookieCapable: () => false } as any,
@@ -168,7 +172,11 @@ describe('EmployeeService.verifyPassword (real Postgres)', () => {
 
   beforeAll(async () => {
     db = await getPostgresTestDb();
-    service = new EmployeeService(db as any, hasher);
+    service = new EmployeeService(
+      db as any,
+      hasher,
+      'postgres-tier-pin-lookup-key-not-a-secret-0123456789'
+    );
   });
   afterAll(async () => {
     await closePostgresTestDb();
@@ -184,7 +192,11 @@ describe('EmployeeService.verifyPassword (real Postgres)', () => {
 
   it('hashes the dummy once at start-up, so the first unknown e-mail does not pay for it', async () => {
     const hash = jest.fn((p: string) => real.hash(p));
-    const fresh = new EmployeeService(db as any, { hash, verify } as any);
+    const fresh = new EmployeeService(
+      db as any,
+      { hash, verify } as any,
+      'postgres-tier-pin-lookup-key-not-a-secret-0123456789'
+    );
     await fresh.onModuleInit();
     expect(hash).toHaveBeenCalledTimes(1);
 

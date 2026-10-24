@@ -156,7 +156,11 @@ describe('Owner activation (Postgres)', () => {
     expect(emp.id).toBe(owner.id);
     // Stored lower-cased whatever the invite or the typing looked like.
     expect(emp.email).toBe('vlasnik@example.rs');
-    const employees = new EmployeeService(db as any, hasher);
+    const employees = new EmployeeService(
+      db as any,
+      hasher,
+      'postgres-tier-pin-lookup-key-not-a-secret-0123456789'
+    );
     for (const typed of ['vlasnik@example.rs', 'VLASNIK@Example.RS']) {
       expect((await employees.verifyPassword(tenantId, typed, PASSWORD))?.id).toBe(owner.id);
     }

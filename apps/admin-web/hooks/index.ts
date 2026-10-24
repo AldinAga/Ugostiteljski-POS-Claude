@@ -52,6 +52,7 @@ export {
   useEmployees,
   useCreateEmployee,
   useUpdateEmployee,
+  useSetEmployeePin,
   useDeactivateEmployee,
   useEmployeeRoles,
   useAssignEmployeeRole,

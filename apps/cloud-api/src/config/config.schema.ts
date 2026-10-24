@@ -80,6 +80,18 @@ export const configSchema = z.object({
     secret: z.string().min(1),
   }),
 
+  // Key of the HMAC that makes a PIN searchable (employees.pin_lookup), so that PIN-only login can
+  // find the one employee a PIN belongs to. REQUIRED, no default, in every environment: a built-in
+  // key would sit in source control and let anyone who reads a database dump brute-force every
+  // 4-6 digit PIN offline. Create it once and never change it -- rotating it orphans every stored
+  // lookup, and PINs cannot be re-derived from their hashes, so every employee would have to set
+  // theirs again.
+  pinLookup: z.object({
+    key: z
+      .string({ required_error: 'PIN_LOOKUP_KEY is required (at least 32 characters)' })
+      .min(32, 'PIN_LOOKUP_KEY must be at least 32 characters'),
+  }),
+
   // Wolt/Glovo credentials themselves are NOT here: each restaurant owner enters their own
   // through admin-web's Settings page (modules/delivery/delivery-settings.*), encrypted at
   // rest with DeliverySecretEncryptionService — there is no global fallback credential,
@@ -177,6 +189,7 @@ export interface EnvConfig {
   JWT_ACCESS_TTL_SECONDS?: string;
   CSRF_SECRET?: string;
   GUEST_QR_SECRET?: string;
+  PIN_LOOKUP_KEY?: string;
   AUTH_OMIT_TOKEN_FROM_LOGIN_BODY_ENABLED?: string;
   PROXY_IDENTITY_ENFORCEMENT_ENABLED?: string;
   PROXY_IDENTITY_POS_WEB?: string;
@@ -245,6 +258,11 @@ export function parseConfig(env: EnvConfig): AppConfig {
         env.GUEST_QR_SECRET ||
         env.JWT_SECRET ||
         'dev-only-insecure-guest-qr-secret-change-in-production',
+    },
+
+    pinLookup: {
+      // Undefined stays undefined so the schema's own message names the variable.
+      key: env.PIN_LOOKUP_KEY || undefined,
     },
 
     auth: {

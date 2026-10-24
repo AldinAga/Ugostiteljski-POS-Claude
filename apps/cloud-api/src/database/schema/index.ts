@@ -359,6 +359,9 @@ export const employees = pgTable(
     phone: varchar('phone', { length: 50 }),
     employeeCode: varchar('employee_code', { length: 50 }),
     pinHash: varchar('pin_hash', { length: 255 }),
+    // Keyed digest of (tenant, PIN) that PIN-only login searches on; see common/auth/pin-lookup.ts.
+    // NULL until the employee's PIN is set again after migration 0040.
+    pinLookup: varchar('pin_lookup', { length: 64 }),
     passwordHash: varchar('password_hash', { length: 255 }),
     isActive: boolean('is_active').notNull().default(true),
     hiredAt: timestamp('hired_at', { withTimezone: true }),
@@ -372,6 +375,10 @@ export const employees = pgTable(
     tenantIdx: index('employees_tenant_idx').on(table.tenantId),
     codeIdx: uniqueIndex('employees_code_tenant_idx').on(table.tenantId, table.employeeCode),
     emailIdx: uniqueIndex('employees_email_tenant_idx').on(table.tenantId, table.email),
+    pinLookupIdx: uniqueIndex('employees_pin_lookup_tenant_idx').on(
+      table.tenantId,
+      table.pinLookup
+    ),
     activeIdx: index('employees_active_idx').on(table.tenantId, table.isActive),
   })
 );

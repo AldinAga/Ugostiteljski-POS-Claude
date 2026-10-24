@@ -49,13 +49,15 @@ import { Rate, Trend } from 'k6/metrics';
 //              script needs (orders.create/add_item/send, payments.create — see
 //              seed.ts's roleSpecs); EMP001 (owner) has none of these role-scoped
 //              perms in the seed data. Default below reflects that.
-// EMPLOYEE_PIN — shared PIN for all seeded demo employees (seed.ts: hashPin('1234')).
+// EMPLOYEE_PINS — comma-separated PINs, in the same order as EMPLOYEE_CODES. Seeded demo
+//              employees each have their own PIN now (PINs are unique per restaurant):
+//              EMP001 1234, EMP002 2345, EMP003 3456 (seed.ts).
 // LOCATION_ID — optional. If unset, resolved once in setup() from GET /locations.
 // PRODUCT_ID  — optional. If unset, resolved once in setup() from GET /catalog/products.
 const BASE_URL = __ENV.BASE_URL || 'http://localhost:3000/api/v1';
 const TENANT_ID = __ENV.TENANT_ID; // no default — this is a real UUID, must be provided
 const EMPLOYEE_CODES = (__ENV.EMPLOYEE_CODES || 'EMP002,EMP003').split(',').map((s) => s.trim());
-const EMPLOYEE_PIN = __ENV.EMPLOYEE_PIN || '1234';
+const EMPLOYEE_PINS = (__ENV.EMPLOYEE_PINS || '2345,3456').split(',').map((s) => s.trim());
 const LOCATION_ID_ENV = __ENV.LOCATION_ID || '';
 const PRODUCT_ID_ENV = __ENV.PRODUCT_ID || '';
 
@@ -125,10 +127,11 @@ export function setup() {
   // 1. Log in each configured employee ONCE (well under the 5/60s verify-pin
   //    throttle — see the file header comment for why this is a pool, not per-VU).
   const sessions = [];
-  for (const employeeCode of EMPLOYEE_CODES) {
+  for (let i = 0; i < EMPLOYEE_CODES.length; i++) {
+    const employeeCode = EMPLOYEE_CODES[i];
     const res = http.post(
       `${BASE_URL}/employees/verify-pin`,
-      JSON.stringify({ tenantId: TENANT_ID, employeeCode, pin: EMPLOYEE_PIN }),
+      JSON.stringify({ tenantId: TENANT_ID, employeeCode, pin: EMPLOYEE_PINS[i] }),
       { headers: { 'Content-Type': 'application/json' } }
     );
     const ok = check(res, {

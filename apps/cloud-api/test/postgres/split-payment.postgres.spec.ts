@@ -353,7 +353,11 @@ describe('Split payment (PaymentService) on Postgres', () => {
   function assertionService() {
     return new EmployeeAssertionService(
       new RbacService(db),
-      new EmployeeService(db, undefined as any),
+      new EmployeeService(
+        db,
+        undefined as any,
+        'postgres-tier-pin-lookup-key-not-a-secret-0123456789'
+      ),
       {
         get: (k: string) =>
           k === 'employeeAssertion.privateKey'

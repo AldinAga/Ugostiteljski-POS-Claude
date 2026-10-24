@@ -26,6 +26,9 @@ const SECRET_KEYS = [
   'JWT_SECRET',
   'CSRF_SECRET',
   'GUEST_QR_SECRET',
+  // Keys the employee PIN lookup digest. parseConfig requires it in every environment (no
+  // default); it is listed here only so the secrets backend can supply it.
+  'PIN_LOOKUP_KEY',
   'EMPLOYEE_ASSERTION_PRIVATE_KEY',
   // Bearer credential for Centralni admin. Optional everywhere: without it the parent link is
   // simply not configured (reported honestly), so it is deliberately not in the required sets.

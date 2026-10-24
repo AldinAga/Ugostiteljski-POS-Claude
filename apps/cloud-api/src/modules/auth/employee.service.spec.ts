@@ -51,6 +51,7 @@ function makeDb(employeeRow: Row | null, opts: { updateRows?: Row[] } = {}) {
 }
 
 const passwordHasher = {} as PasswordHasherService;
+const PIN_KEY = 'p'.repeat(40);
 
 describe('EmployeeService — tenant scoping (IDOR fix)', () => {
   const employee = { id: 'emp-1', tenantId: 't1', firstName: 'A', lastName: 'B', isActive: true };
@@ -58,13 +59,13 @@ describe('EmployeeService — tenant scoping (IDOR fix)', () => {
   describe('findById', () => {
     it('vraća zaposlenog kad tenantId odgovara (same-tenant access)', async () => {
       const db = makeDb(employee);
-      const service = new EmployeeService(db as any, passwordHasher);
+      const service = new EmployeeService(db as any, passwordHasher, PIN_KEY);
       await expect(service.findById('emp-1', 't1')).resolves.toEqual(employee);
     });
 
     it('baca NotFoundException kad zaposleni ne postoji', async () => {
       const db = makeDb(null);
-      const service = new EmployeeService(db as any, passwordHasher);
+      const service = new EmployeeService(db as any, passwordHasher, PIN_KEY);
       await expect(service.findById('nema', 't1')).rejects.toBeInstanceOf(NotFoundException);
     });
 
@@ -72,7 +73,7 @@ describe('EmployeeService — tenant scoping (IDOR fix)', () => {
       // tenant filter is applied at the query layer; simulate a miss by
       // returning no rows when a foreign tenantId is supplied.
       const db = makeDb(null);
-      const service = new EmployeeService(db as any, passwordHasher);
+      const service = new EmployeeService(db as any, passwordHasher, PIN_KEY);
       await expect(service.findById('emp-1', 't2')).rejects.toBeInstanceOf(NotFoundException);
     });
   });
@@ -80,13 +81,13 @@ describe('EmployeeService — tenant scoping (IDOR fix)', () => {
   describe('update', () => {
     it('ažurira zaposlenog istog tenanta', async () => {
       const db = makeDb(employee);
-      const service = new EmployeeService(db as any, passwordHasher);
+      const service = new EmployeeService(db as any, passwordHasher, PIN_KEY);
       await expect(service.update('emp-1', { firstName: 'X' }, 't1')).resolves.toEqual(employee);
     });
 
     it('baca NotFoundException kad update ne pogodi nijedan red (cross-tenant)', async () => {
       const db = makeDb(employee, { updateRows: [] });
-      const service = new EmployeeService(db as any, passwordHasher);
+      const service = new EmployeeService(db as any, passwordHasher, PIN_KEY);
       await expect(service.update('emp-1', { firstName: 'X' }, 't2')).rejects.toBeInstanceOf(
         NotFoundException
       );
@@ -96,13 +97,13 @@ describe('EmployeeService — tenant scoping (IDOR fix)', () => {
   describe('delete', () => {
     it('deaktivira zaposlenog istog tenanta', async () => {
       const db = makeDb(employee, { updateRows: [{ id: 'emp-1' }] });
-      const service = new EmployeeService(db as any, passwordHasher);
+      const service = new EmployeeService(db as any, passwordHasher, PIN_KEY);
       await expect(service.delete('emp-1', 't1')).resolves.toBeUndefined();
     });
 
     it('baca NotFoundException za cross-tenant delete', async () => {
       const db = makeDb(employee, { updateRows: [] });
-      const service = new EmployeeService(db as any, passwordHasher);
+      const service = new EmployeeService(db as any, passwordHasher, PIN_KEY);
       await expect(service.delete('emp-1', 't2')).rejects.toBeInstanceOf(NotFoundException);
     });
   });
@@ -110,13 +111,13 @@ describe('EmployeeService — tenant scoping (IDOR fix)', () => {
   describe('assignRole / revokeRole / getRoles', () => {
     it('assignRole radi kad zaposleni pripada tenantu', async () => {
       const db = makeDb(employee);
-      const service = new EmployeeService(db as any, passwordHasher);
+      const service = new EmployeeService(db as any, passwordHasher, PIN_KEY);
       await expect(service.assignRole('emp-1', 'role-1', 't1')).resolves.toBeUndefined();
     });
 
     it('assignRole baca NotFoundException za tuđi tenant', async () => {
       const db = makeDb(null);
-      const service = new EmployeeService(db as any, passwordHasher);
+      const service = new EmployeeService(db as any, passwordHasher, PIN_KEY);
       await expect(service.assignRole('emp-1', 'role-1', 't2')).rejects.toBeInstanceOf(
         NotFoundException
       );
@@ -124,7 +125,7 @@ describe('EmployeeService — tenant scoping (IDOR fix)', () => {
 
     it('revokeRole baca NotFoundException za tuđi tenant', async () => {
       const db = makeDb(null);
-      const service = new EmployeeService(db as any, passwordHasher);
+      const service = new EmployeeService(db as any, passwordHasher, PIN_KEY);
       await expect(service.revokeRole('emp-1', 'role-1', 't2')).rejects.toBeInstanceOf(
         NotFoundException
       );
@@ -132,13 +133,13 @@ describe('EmployeeService — tenant scoping (IDOR fix)', () => {
 
     it('getRoles baca NotFoundException za tuđi tenant', async () => {
       const db = makeDb(null);
-      const service = new EmployeeService(db as any, passwordHasher);
+      const service = new EmployeeService(db as any, passwordHasher, PIN_KEY);
       await expect(service.getRoles('emp-1', 't2')).rejects.toBeInstanceOf(NotFoundException);
     });
 
     it('getRoles radi kad zaposleni pripada tenantu', async () => {
       const db = makeDb(employee);
-      const service = new EmployeeService(db as any, passwordHasher);
+      const service = new EmployeeService(db as any, passwordHasher, PIN_KEY);
       await expect(service.getRoles('emp-1', 't1')).resolves.toEqual([]);
     });
   });

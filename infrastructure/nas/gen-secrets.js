@@ -35,21 +35,36 @@ function assertionKeyLines() {
   ];
 }
 
+// Keys the employee PIN lookup digest (employees.pin_lookup). Created once and NEVER changed: a
+// new value would orphan every stored digest, and PINs cannot be recovered from their hashes.
+const pinLookupKeyLine = () => `PIN_LOOKUP_KEY=${hex(32)}`;
+
 if (fs.existsSync(file)) {
-  // An env file from before the assertion key existed gets ONLY that keypair appended: every
-  // other value stays, because changing any of them would break data already in the volumes.
-  // The pair is all-or-nothing so a private key can never be paired with a stale public one.
-  const existing = fs.readFileSync(file, 'utf8');
-  if (/^EMPLOYEE_ASSERTION_PRIVATE_KEY=./m.test(existing)) {
-    console.log(`secrets: ${file} already exists, left unchanged`);
-  } else {
-    const kept = existing
+  // An env file from before a key existed gets ONLY that key appended: every other value stays,
+  // because changing any of them would break data already in the volumes. The assertion pair is
+  // all-or-nothing so a private key can never be paired with a stale public one.
+  let existing = fs.readFileSync(file, 'utf8');
+  const added = [];
+  if (!/^EMPLOYEE_ASSERTION_PRIVATE_KEY=./m.test(existing)) {
+    existing = existing
       .split('\n')
       .filter((l) => !/^EMPLOYEE_ASSERTION_/.test(l))
       .join('\n')
       .replace(/\n*$/, '\n');
-    fs.writeFileSync(file, kept + assertionKeyLines().join('\n') + '\n', { mode: 0o600 });
-    console.log(`secrets: added the employee assertion keypair to ${file}`);
+    existing += assertionKeyLines().join('\n') + '\n';
+    added.push('the employee assertion keypair');
+  }
+  // A key that is already there is never touched; only a missing or too-short line is replaced.
+  if (!/^PIN_LOOKUP_KEY=.{32,}/m.test(existing)) {
+    existing = existing.replace(/^PIN_LOOKUP_KEY=.*\n?/gm, '').replace(/\n*$/, '\n');
+    existing += pinLookupKeyLine() + '\n';
+    added.push('the PIN lookup key');
+  }
+  if (added.length === 0) {
+    console.log(`secrets: ${file} already exists, left unchanged`);
+  } else {
+    fs.writeFileSync(file, existing, { mode: 0o600 });
+    console.log(`secrets: added ${added.join(' and ')} to ${file}`);
   }
   process.exit(0);
 }
@@ -66,6 +81,7 @@ const lines = [
   `PROXY_IDENTITY_KDS_WEB=${hex(32)}`,
   `PROXY_IDENTITY_ADMIN_WEB=${hex(32)}`,
   ...assertionKeyLines(),
+  pinLookupKeyLine(),
   `SITE_GATEWAY_ADMIN_TOKEN=${hex(32)}`,
   `INTERNAL_JOB_TOKEN=${hex(32)}`,
   // Deliberately NOT generated: these two tokens are issued by Centralni admin and shown once

@@ -18,7 +18,13 @@ import { Throttle } from '@nestjs/throttler';
 import { EmployeeService } from './employee.service';
 import { AuthTokenService } from './auth-token.service';
 import { ApiTags, ApiOperation, ApiResponse } from '@nestjs/swagger';
-import { AssignRoleDto, CreateEmployeeDto, UpdateEmployeeDto, VerifyPinDto } from './auth.dto';
+import {
+  AssignRoleDto,
+  CreateEmployeeDto,
+  SetEmployeePinDto,
+  UpdateEmployeeDto,
+  VerifyPinDto,
+} from './auth.dto';
 import { SkipAuth } from '../../common/guards/jwt-auth.decorator';
 import { RequireModule } from '../../common/guards/module.decorator';
 import { RequirePermission } from '../../common/guards/permissions.decorator';
@@ -74,6 +80,22 @@ export class EmployeeController {
   @ApiOperation({ summary: 'Update employee' })
   async update(@Param('id') id: string, @Body() data: UpdateEmployeeDto, @Req() request: any) {
     return this.employeeService.update(id, data, request.tenantId);
+  }
+
+  @Put(':id/pin')
+  @RequirePermission('tenancy.users.manage')
+  @Header('Cache-Control', 'no-store')
+  @ApiOperation({ summary: "Set an employee's PIN (manager)" })
+  @ApiResponse({ status: 200, description: 'PIN set' })
+  @ApiResponse({ status: 400, description: 'PIN_FORMAT: not 4 to 6 digits' })
+  @ApiResponse({ status: 409, description: 'PIN_TAKEN: another employee already uses this PIN' })
+  @ApiResponse({
+    status: 404,
+    description: "Employee not found (or does not belong to the caller's tenant)",
+  })
+  async setPin(@Param('id') id: string, @Body() body: SetEmployeePinDto, @Req() request: any) {
+    await this.employeeService.setPin(request.tenantId, id, body.pin);
+    return { updated: true };
   }
 
   @Delete(':id')

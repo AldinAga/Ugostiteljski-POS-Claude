@@ -16,7 +16,7 @@ reachable from the LAN by IP:port. No reverse proxy, plain HTTP.
 
 Postgres and Redis publish no port. A fresh database is seeded with the demo
 data (`apps/cloud-api/src/database/seed.ts`; employees log in with the demo
-password defined in `seed-credentials.ts`, tills with PIN 1234).
+password defined in `seed-credentials.ts`, tills with their own PIN: Marko 1234, Jelena 2345, Nikola 3456).
 
 ## Deploy
 

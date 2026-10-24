@@ -23,6 +23,7 @@ import { LoginDiscoveryController } from './login-discovery.controller';
 import { LoginDiscoveryService } from './login-discovery.service';
 import { EmployeeAssertionService } from './employee-assertion.service';
 import { Ed25519Service } from '../../common/crypto/ed25519.service';
+import { PIN_LOOKUP_KEY, requirePinLookupKey } from '../../common/auth/pin-lookup';
 
 // Fail closed in production: unlike dev/test/staging, there is no acceptable fallback
 // here — the dev secret below is checked into source control, so signing/verifying
@@ -58,6 +59,17 @@ if (!process.env.JWT_SECRET && process.env.APP_ENV === 'production') {
     AuthController,
     RoleService,
     PermissionService,
+    {
+      // The config schema already refuses to boot without the key (required, 32+ characters, no
+      // default). The env fallback and the re-check here serve the specs that assemble this module
+      // with a hand-built ConfigModule instead of parseConfig: with no key they still fail loudly.
+      provide: PIN_LOOKUP_KEY,
+      useFactory: (configService: ConfigService) =>
+        requirePinLookupKey({
+          PIN_LOOKUP_KEY: configService.get<string>('pinLookup.key') ?? process.env.PIN_LOOKUP_KEY,
+        }),
+      inject: [ConfigService],
+    },
     EmployeeService,
     RbacService,
     PermissionGuard,

@@ -3,6 +3,7 @@ import { randomBytes, randomInt } from 'node:crypto';
 import { and, asc, desc, eq, sql } from 'drizzle-orm';
 import * as schema from '../../database/schema';
 import { hashPassword, hashPin } from '../../database/seed-credentials';
+import { pinLookup, requirePinLookupKey } from '../../common/auth/pin-lookup';
 import { writeDemoLicence } from './demo-licence';
 import {
   NOT_A_DEMO_TENANT_MESSAGE,
@@ -77,9 +78,16 @@ async function generateDemoSecrets(
   }
   const pinHashes: Record<string, string> = {};
   for (const [key, pin] of Object.entries(pins)) pinHashes[key] = hashPin(pin);
+  // Read here, once per create/reset: a missing key refuses the operation instead of writing
+  // employees whose PINs the login can never find.
+  const pinKey = requirePinLookupKey();
   return {
     plain: { password, pins },
-    secrets: { pinHashes, passwordHash: await hashPassword(password) },
+    secrets: {
+      pinHashes,
+      pinLookupFor: (employeeKey, tenantId) => pinLookup(pinKey, tenantId, pins[employeeKey]),
+      passwordHash: await hashPassword(password),
+    },
   };
 }
 

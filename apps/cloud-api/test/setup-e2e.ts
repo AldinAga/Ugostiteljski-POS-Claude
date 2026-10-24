@@ -34,4 +34,10 @@ if (!process.env.DATABASE_URL) {
 }
 
 process.env.PUBLIC_BASE_URL = 'http://localhost:3000';
+
+/**
+ * PIN_LOOKUP_KEY has no default in the app (cloud-api refuses to start without it), so a test
+ * environment has to supply one. This value is a placeholder for tests only and protects nothing.
+ */
+process.env.PIN_LOOKUP_KEY ??= 'e2e-only-pin-lookup-key-not-a-secret-0123456789';
 process.env.LOG_LEVEL = 'error';

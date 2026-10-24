@@ -109,6 +109,18 @@ export class CreateEmployeeDto {
   userId?: string;
 }
 
+/**
+ * Body of PUT /employees/:id/pin. Only the PIN: the tenant comes from the authenticated request and
+ * the employee from the URL. The 4-6 digit rule is enforced by EmployeeService.setPin, which
+ * answers with the coded PIN_FORMAT error the UI switches on, so it is not duplicated here.
+ */
+export class SetEmployeePinDto {
+  @ApiProperty({ description: 'Novi PIN, 4 do 6 cifara' })
+  @IsString()
+  @IsNotEmpty()
+  pin!: string;
+}
+
 export class UpdateEmployeeDto {
   @ApiPropertyOptional()
   @IsOptional()

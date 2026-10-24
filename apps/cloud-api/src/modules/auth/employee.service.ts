@@ -1,14 +1,52 @@
-import { Injectable, Inject, NotFoundException, OnModuleInit } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  Inject,
+  NotFoundException,
+  OnModuleInit,
+} from '@nestjs/common';
 import * as schema from '../../database/schema';
 import { eq, and, desc, sql } from 'drizzle-orm';
 import * as crypto from 'node:crypto';
 import { PasswordHasherService } from '../../common/security/password-hasher.service';
+import { isValidPin, PIN_LOOKUP_KEY, pinLookup } from '../../common/auth/pin-lookup';
+
+const PIN_INDEX = 'employees_pin_lookup_tenant_idx';
+
+/** The two answers a PIN write can refuse with; the codes are what the UI switches on. */
+function pinFormatError(): BadRequestException {
+  return new BadRequestException({ code: 'PIN_FORMAT', message: 'PIN mora imati 4 do 6 cifara.' });
+}
+
+/**
+ * Turns the unique violation of the per-restaurant PIN index into PIN_TAKEN and rethrows anything
+ * else untouched. Matched on the constraint name, not just 23505: employee code and e-mail are
+ * unique too, and calling those "PIN taken" would tell a manager the wrong thing to fix. drizzle
+ * may wrap the driver error in `cause`.
+ */
+function rethrowPinTaken(err: unknown): never {
+  for (const e of [err, (err as any)?.cause]) {
+    if (e && (e as any).code === '23505') {
+      const constraint = (e as any).constraint ?? '';
+      const message = (e as any).message ?? '';
+      if (constraint === PIN_INDEX || (!constraint && String(message).includes(PIN_INDEX))) {
+        throw new ConflictException({
+          code: 'PIN_TAKEN',
+          message: 'Ovaj PIN već koristi drugi zaposleni. Izaberite drugi.',
+        });
+      }
+    }
+  }
+  throw err;
+}
 
 @Injectable()
 export class EmployeeService implements OnModuleInit {
   constructor(
     @Inject('DRIZZLE_DB') private db: any,
-    private readonly passwordHasher: PasswordHasherService
+    private readonly passwordHasher: PasswordHasherService,
+    @Inject(PIN_LOOKUP_KEY) private readonly pinLookupKey: string
   ) {}
 
   async create(data: {
@@ -22,28 +60,92 @@ export class EmployeeService implements OnModuleInit {
     pin: string;
     userId?: string;
   }) {
+    if (!isValidPin(data.pin)) throw pinFormatError();
     const pinHash = await this.passwordHasher.hash(data.pin);
 
-    const [employee] = await this.db
-      .insert(schema.employees)
-      .values({
-        id: crypto.randomUUID(),
-        tenantId: data.tenantId,
-        locationId: data.locationId,
-        userId: data.userId,
-        email: data.email,
-        firstName: data.firstName,
-        lastName: data.lastName,
-        phone: data.phone,
-        employeeCode: data.employeeCode,
-        pinHash,
-        isActive: true,
-        hiredAt: new Date(),
-        createdAt: new Date(),
-        updatedAt: new Date(),
-      })
-      .returning();
+    // pin_hash and pin_lookup are written in the same statement: a row with one and not the other
+    // would either be unreachable by PIN-only login or escape the per-restaurant uniqueness.
+    let employee;
+    try {
+      [employee] = await this.db
+        .insert(schema.employees)
+        .values({
+          id: crypto.randomUUID(),
+          tenantId: data.tenantId,
+          locationId: data.locationId,
+          userId: data.userId,
+          email: data.email,
+          firstName: data.firstName,
+          lastName: data.lastName,
+          phone: data.phone,
+          employeeCode: data.employeeCode,
+          pinHash,
+          pinLookup: pinLookup(this.pinLookupKey, data.tenantId, data.pin),
+          isActive: true,
+          hiredAt: new Date(),
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        })
+        .returning();
+    } catch (err) {
+      return rethrowPinTaken(err);
+    }
     return employee;
+  }
+
+  /**
+   * Sets an employee's PIN. The UPDATE itself is the guard on both counts: it is filtered on
+   * (id, tenant_id), so another restaurant's employee is a NotFound and never written, and the
+   * unique index on (tenant_id, pin_lookup) decides who wins when two employees race for one PIN,
+   * so there is no read-then-write check to lose. pin_hash and pin_lookup change in one statement.
+   */
+  async setPin(tenantId: string, employeeId: string, pin: string): Promise<void> {
+    if (!isValidPin(pin)) throw pinFormatError();
+    const pinHash = await this.passwordHasher.hash(pin);
+    let rows: Array<{ id: string }>;
+    try {
+      rows = await this.db
+        .update(schema.employees)
+        .set({
+          pinHash,
+          pinLookup: pinLookup(this.pinLookupKey, tenantId, pin),
+          updatedAt: new Date(),
+        })
+        .where(and(eq(schema.employees.id, employeeId), eq(schema.employees.tenantId, tenantId)))
+        .returning({ id: schema.employees.id });
+    } catch (err) {
+      return rethrowPinTaken(err);
+    }
+    if (!rows.length) throw new NotFoundException('Employee not found');
+  }
+
+  /**
+   * The active employee of an active restaurant who holds this PIN, or null. The lookup digest
+   * finds the one candidate; the argon2 check on pin_hash is what actually authenticates, so a
+   * digest match alone never logs anyone in. Like verifyPassword, a miss still pays for one verify
+   * so response time does not reveal whether a PIN exists.
+   */
+  async findByPin(tenantId: string, pin: string): Promise<schema.Employee | null> {
+    if (!isValidPin(pin)) return null;
+    const [row] = await this.db
+      .select({ employee: schema.employees })
+      .from(schema.employees)
+      .innerJoin(schema.tenants, eq(schema.tenants.id, schema.employees.tenantId))
+      .where(
+        and(
+          eq(schema.employees.tenantId, tenantId),
+          eq(schema.employees.pinLookup, pinLookup(this.pinLookupKey, tenantId, pin)),
+          eq(schema.employees.isActive, true),
+          eq(schema.tenants.status, 'active')
+        )
+      )
+      .limit(1);
+    const employee: schema.Employee | undefined = row?.employee;
+    if (!employee || !employee.pinHash) {
+      await this.passwordHasher.verify(pin, await this.dummy());
+      return null;
+    }
+    return (await this.passwordHasher.verify(pin, employee.pinHash)) ? employee : null;
   }
 
   /**

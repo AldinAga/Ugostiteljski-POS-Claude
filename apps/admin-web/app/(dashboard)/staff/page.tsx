@@ -11,6 +11,7 @@ import {
   useLocations,
   useRevokeEmployeeRole,
   useRoles,
+  useSetEmployeePin,
   useUpdateEmployee,
 } from '@/hooks';
 import { PERMISSIONS } from '@/lib/permissions';
@@ -19,6 +20,22 @@ import type { Employee } from '@/types';
 
 function fullName(employee: Employee) {
   return `${employee.firstName ?? ''} ${employee.lastName ?? ''}`.trim() || '—';
+}
+
+const PIN_FORMAT = /^[0-9]{4,6}$/;
+const PIN_FORMAT_MESSAGE = 'PIN mora imati 4 do 6 cifara.';
+const PIN_TAKEN_MESSAGE = 'Ovaj PIN već koristi drugi zaposleni. Izaberite drugi.';
+
+/**
+ * The server answers PIN_FORMAT / PIN_TAKEN with a machine-readable `code`; the wording is chosen
+ * here so it stays right even if the server text changes. Anything else is shown as a failure to
+ * save, never as a success.
+ */
+function pinErrorMessage(err: unknown, fallback: string): string {
+  const code = (err as { code?: string } | null)?.code;
+  if (code === 'PIN_TAKEN') return PIN_TAKEN_MESSAGE;
+  if (code === 'PIN_FORMAT') return PIN_FORMAT_MESSAGE;
+  return err instanceof Error && err.message ? `${fallback} ${err.message}` : fallback;
 }
 
 /**
@@ -44,8 +61,12 @@ function StaffView() {
   const [editing, setEditing] = useState<Employee | null>(null);
   const [rolesFor, setRolesFor] = useState<Employee | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [pinFor, setPinFor] = useState<Employee | null>(null);
+  const [pinValue, setPinValue] = useState('');
+  const [pinNotice, setPinNotice] = useState<string | null>(null);
 
   const employeesQuery = useEmployees({ activeOnly });
+  const setEmployeePin = useSetEmployeePin();
   const locationsQuery = useLocations(tenantId, undefined, { enabled: Boolean(tenantId) });
   const createEmployee = useCreateEmployee();
   const updateEmployee = useUpdateEmployee();
@@ -117,7 +138,42 @@ function StaffView() {
       setShowForm(false);
       setEditing(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Spremanje zaposlenika nije uspjelo.');
+      const code = (err as { code?: string } | null)?.code;
+      setError(
+        code === 'PIN_TAKEN' || code === 'PIN_FORMAT'
+          ? pinErrorMessage(err, '')
+          : err instanceof Error
+            ? err.message
+            : 'Spremanje zaposlenika nije uspjelo.'
+      );
+    }
+  }
+
+  function openPin(employee: Employee) {
+    setPinFor(pinFor?.id === employee.id ? null : employee);
+    setPinValue('');
+    setPinNotice(null);
+    setError(null);
+  }
+
+  async function onSubmitPin(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!pinFor) return;
+    setError(null);
+    setPinNotice(null);
+    const pin = pinValue.trim();
+    if (!PIN_FORMAT.test(pin)) {
+      setError(PIN_FORMAT_MESSAGE);
+      return;
+    }
+    try {
+      await setEmployeePin.mutateAsync({ id: pinFor.id, pin });
+      // Only after the server confirmed; the typed PIN is dropped from the screen at once.
+      setPinNotice(`PIN je postavljen za ${fullName(pinFor)}.`);
+      setPinFor(null);
+      setPinValue('');
+    } catch (err) {
+      setError(pinErrorMessage(err, 'PIN nije sačuvan.'));
     }
   }
 
@@ -164,6 +220,49 @@ function StaffView() {
         <p role="alert" className="mb-4 text-sm text-red-600">
           {error}
         </p>
+      )}
+
+      {pinNotice && (
+        <p role="status" className="mb-4 text-sm text-green-700 dark:text-green-400">
+          {pinNotice}
+        </p>
+      )}
+
+      {pinFor && (
+        <form
+          onSubmit={onSubmitPin}
+          className="mb-6 flex flex-wrap items-end gap-3 admin-card p-6"
+          aria-label={`Postavi PIN: ${fullName(pinFor)}`}
+        >
+          <div className="flex flex-col">
+            <label htmlFor="newPin" className="mb-1 text-xs text-gray-500 dark:text-gray-400">
+              {`Novi PIN za ${fullName(pinFor)}`}
+            </label>
+            <input
+              id="newPin"
+              type="password"
+              inputMode="numeric"
+              autoComplete="off"
+              maxLength={6}
+              value={pinValue}
+              onChange={(e) => setPinValue(e.target.value)}
+              className="rounded border px-3 py-2 dark:border-gray-600 dark:bg-gray-900"
+            />
+            <span className="mt-1 text-xs text-gray-500 dark:text-gray-400">
+              4 do 6 cifara. Svaki zaposleni mora imati drugačiji PIN.
+            </span>
+          </div>
+          <button type="submit" disabled={setEmployeePin.isPending} className="btn-primary">
+            {setEmployeePin.isPending ? 'Čuvanje…' : 'Sačuvaj PIN'}
+          </button>
+          <button
+            type="button"
+            className="text-primary-600 hover:underline"
+            onClick={() => openPin(pinFor)}
+          >
+            Otkaži
+          </button>
+        </form>
       )}
 
       {showForm && (
@@ -272,11 +371,7 @@ function StaffView() {
           )}
 
           <div className="md:col-span-2">
-            <button
-              type="submit"
-              disabled={saving}
-              className="btn-primary"
-            >
+            <button type="submit" disabled={saving} className="btn-primary">
               {saving ? 'Spremanje…' : editing ? 'Spremi izmjene' : 'Kreiraj zaposlenika'}
             </button>
           </div>
@@ -340,6 +435,13 @@ function StaffView() {
                         onClick={() => openEdit(employee)}
                       >
                         Uredi
+                      </button>
+                      <button
+                        type="button"
+                        className="text-primary-600 hover:underline"
+                        onClick={() => openPin(employee)}
+                      >
+                        Postavi PIN
                       </button>
                       {canManageRoles && (
                         <button
@@ -408,10 +510,7 @@ function EmployeeRolesPanel({ employee, onClose }: { employee: Employee; onClose
   }
 
   return (
-    <section
-      className="mt-6 admin-card p-6"
-      aria-label={`Uloge — ${fullName(employee)}`}
-    >
+    <section className="mt-6 admin-card p-6" aria-label={`Uloge — ${fullName(employee)}`}>
       <div className="mb-4 flex items-center justify-between">
         <h2 className="font-semibold text-gray-900 dark:text-white">
           Uloge — {fullName(employee)}

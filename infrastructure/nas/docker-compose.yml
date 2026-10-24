@@ -105,6 +105,9 @@ services:
       JWT_SECRET: ${JWT_SECRET:?set in staging.env}
       JWT_ACCESS_TTL_SECONDS: '900'
       CSRF_SECRET: ''
+      # Keys the PIN lookup digest; created once by gen-secrets.js and never changed (a new value would
+      # orphan every stored digest). Without it cloud-api refuses to start.
+      PIN_LOOKUP_KEY: ${PIN_LOOKUP_KEY:?set in staging.env}
       AUTH_OMIT_TOKEN_FROM_LOGIN_BODY_ENABLED: 'false'
       CORS_ORIGINS: http://${NAS_HOST:-192.168.1.199}:13001,http://${NAS_HOST:-192.168.1.199}:18081,http://${NAS_HOST:-192.168.1.199}:18082,http://${NAS_HOST:-192.168.1.199}:13005,http://${NAS_HOST:-192.168.1.199}:13006
       PROXY_IDENTITY_ENFORCEMENT_ENABLED: 'true'

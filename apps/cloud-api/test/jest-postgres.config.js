@@ -16,6 +16,8 @@ module.exports = {
   moduleFileExtensions: ['js', 'json', 'ts'],
   rootDir: '..',
   testEnvironment: 'node',
+  // Supplies PIN_LOOKUP_KEY, which the app requires and the seed/demo writers read from the env.
+  setupFiles: ['<rootDir>/test/postgres/setup-env.ts'],
   // `testMatch` (micromatch globs) misbehaves here on Windows: `rootDir: '..'`
   // resolves to a mixed-separator absolute path (backslash after the drive
   // segment, forward slashes elsewhere), which micromatch fails to match

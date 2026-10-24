@@ -6,6 +6,7 @@ function baseEnv(overrides: Partial<EnvConfig> = {}): EnvConfig {
     DATABASE_URL: 'postgresql://postgres:postgres@localhost:5432/test',
     LOG_LEVEL: 'debug',
     PUBLIC_BASE_URL: 'http://localhost:3000',
+    PIN_LOOKUP_KEY: 'test-pin-lookup-key-0123456789abcdef',
     ...overrides,
   };
 }
@@ -166,4 +167,18 @@ describe('parseConfig — employee assertion signing key', () => {
     expect(config.employeeAssertion.privateKey).toBe('');
     expect(config.employeeAssertion.keyId).toBe('default');
   });
+});
+
+describe('parseConfig — PIN_LOOKUP_KEY', () => {
+  it('accepts a key of at least 32 characters', () => {
+    const config = parseConfig(baseEnv({ PIN_LOOKUP_KEY: 'k'.repeat(32) }));
+    expect(config.pinLookup.key).toBe('k'.repeat(32));
+  });
+
+  it.each([undefined, '', 'k'.repeat(31)])(
+    'refuses to start with PIN_LOOKUP_KEY = %j, naming the variable',
+    (value) => {
+      expect(() => parseConfig(baseEnv({ PIN_LOOKUP_KEY: value }))).toThrow(/PIN_LOOKUP_KEY/);
+    }
+  );
 });

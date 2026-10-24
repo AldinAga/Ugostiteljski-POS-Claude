@@ -351,7 +351,11 @@ describe('Tenant isolation — real SQL', () => {
     payments = new PaymentService(db);
     notifications = new NotificationsService(db, undefined as never, undefined as never);
     inventory = new InventoryService(db, undefined as never);
-    employees = new EmployeeService(db, undefined as never);
+    employees = new EmployeeService(
+      db,
+      undefined as never,
+      'postgres-tier-pin-lookup-key-not-a-secret-0123456789'
+    );
     devices = new DeviceService(db);
     catalog = new CatalogService(db);
     roles = new RoleService(db);
