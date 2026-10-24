@@ -5,7 +5,7 @@ import { OnboardingController } from './onboarding.controller';
 import { SetOwnerPinDto } from './onboarding.dto';
 
 /**
- * POST /onboarding/steps/owner-pin sets the CALLER's own PIN. It is the same PIN_TAKEN oracle as
+ * POST /onboarding/steps/owner_pin sets the CALLER's own PIN. It is the same PIN_TAKEN oracle as
  * PUT /employees/:id/pin, so it carries the same throttle and writes the same audit row.
  */
 describe('OnboardingController.setOwnerPin', () => {
@@ -22,6 +22,13 @@ describe('OnboardingController.setOwnerPin', () => {
   function controller(steps: { setOwnerPin: jest.Mock }) {
     return new OnboardingController({} as any, steps as any, audit as any);
   }
+
+  it('is routed at the step key spelling, so the URL and the step key agree', () => {
+    expect(Reflect.getMetadata('path', OnboardingController.prototype.setOwnerPin)).toBe(
+      'steps/owner_pin'
+    );
+    expect(Reflect.getMetadata('path', OnboardingController.prototype.loadMenu)).toBe('steps/menu');
+  });
 
   it('is rate limited exactly like PUT /employees/:id/pin', () => {
     class Reference {

@@ -18,6 +18,7 @@ import {
   CreateLocationDto,
   CreateStationsDto,
   CreateTablesDto,
+  LoadMenuDto,
   SetOwnerPinDto,
 } from './onboarding.dto';
 import { FirstRunStepsService } from './first-run-steps.service';
@@ -77,7 +78,15 @@ export class OnboardingController {
     return this.steps.createTables(request.tenantId, body.count);
   }
 
-  @Post('steps/owner-pin')
+  @Post('steps/menu')
+  @RequirePermission('settings.manage')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Korak Meni: prazan meni ili primer menija' })
+  loadMenu(@Body() body: LoadMenuDto, @Req() request: any) {
+    return this.steps.loadMenu(request.tenantId, body.mode);
+  }
+
+  @Post('steps/owner_pin')
   @RequirePermission('settings.manage')
   @HttpCode(HttpStatus.OK)
   @Header('Cache-Control', 'no-store')

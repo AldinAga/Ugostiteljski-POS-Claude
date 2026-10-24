@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { getTableColumns } from 'drizzle-orm';
+import { and, eq, getTableColumns, inArray } from 'drizzle-orm';
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import type { PgTable } from 'drizzle-orm/pg-core';
 import * as schema from '../../database/schema';
@@ -40,106 +40,221 @@ export async function hashDemoSecrets(
 }
 
 /**
- * Inserts one scenario for one tenant using the caller's transaction. It never
- * reads or writes a row of any other tenant: every insert carries `tenantId`
- * (or a parent id minted here), and the only UPDATE is on this tenant's tables.
- * UUIDs are minted here, not in the builder, because the same scenario is
- * written for many tenants and primary keys are global.
+ * State shared by the writer's blocks. The catalog block mints ids that the orders and inventory
+ * blocks look up by key, so it cannot own its own `key()`: it must write into the same map.
  */
-export async function writeDemoScenario(
+export interface DemoWriteContext {
+  tx: DemoTx;
+  tenantId: string;
+  locationId: string;
+  ts: Date;
+  key: (ns: string, k: string) => string;
+  /** Points a key at a row that already exists, so later blocks reference it instead of a new one. */
+  rebind: (ns: string, k: string, existingId: string) => void;
+  insert: (table: PgTable, name: string, rows: Array<Record<string, unknown>>) => Promise<void>;
+  counts: Record<string, number>;
+}
+
+export function createDemoWriteContext(
   tx: DemoTx,
-  input: { tenantId: string; locationId: string; scenario: DemoScenario; secrets: DemoSecrets }
-): Promise<DemoWriteResult> {
-  const { tenantId, locationId, scenario: s, secrets } = input;
-  const ts = s.generatedAt;
+  input: { tenantId: string; locationId: string; ts: Date }
+): DemoWriteContext {
   const id = new Map<string, string>();
   const key = (ns: string, k: string) => {
     const full = `${ns}:${k}`;
     if (!id.has(full)) id.set(full, randomUUID());
     return id.get(full)!;
   };
+  const rebind = (ns: string, k: string, existingId: string) => {
+    id.set(`${ns}:${k}`, existingId);
+  };
   const counts: Record<string, number> = {};
   const insert = async (table: PgTable, name: string, rows: Array<Record<string, unknown>>) => {
-    // Drizzle silently drops a property that is not a column, so a renamed
-    // column would turn into a quietly missing value. Refuse it instead.
-    const columns = getTableColumns(table);
-    for (const row of rows) {
-      const unknown = Object.keys(row).filter((k) => !(k in columns));
-      if (unknown.length)
-        throw new Error(`Demo writer: ${name} has no column(s) ${unknown.join(', ')}`);
-    }
+    assertKnownColumns(table, name, rows);
     counts[name] = (counts[name] ?? 0) + rows.length;
     // Chunked: 60+ orders with items and modifiers can exceed the bind-parameter limit in one statement.
     for (let i = 0; i < rows.length; i += 500)
       await tx.insert(table).values(rows.slice(i, i + 500));
   };
+  return { tx, ...input, key, rebind, insert, counts };
+}
 
-  // --- catalog ---
-  await insert(
+// Drizzle silently drops a property that is not a column, so a renamed
+// column would turn into a quietly missing value. Refuse it instead.
+function assertKnownColumns(table: PgTable, name: string, rows: Array<Record<string, unknown>>) {
+  const columns = getTableColumns(table);
+  for (const row of rows) {
+    const unknown = Object.keys(row).filter((k) => !(k in columns));
+    if (unknown.length)
+      throw new Error(`Demo writer: ${name} has no column(s) ${unknown.join(', ')}`);
+  }
+}
+
+export type DemoCatalogInput = Pick<
+  DemoScenario,
+  'taxProfiles' | 'categories' | 'modifierGroups' | 'products' | 'paymentMethods'
+>;
+
+/**
+ * Writes the sellable catalog: tax profiles, categories, modifiers, products, the standard price
+ * list and payment methods. Used by the sales demo (fresh tenant, plain inserts) and by the
+ * first-run wizard's sample menu (`reuseExisting`).
+ *
+ * `reuseExisting` is for a tenant that may already own some of the unique-coded rows (tax
+ * profiles, categories, modifier groups, the price list, payment methods): those inserts are
+ * ON CONFLICT DO NOTHING and the key then points at the row that is there, looked up by code on
+ * this tenant only. Everything keyed by code is the owner's after that, never overwritten.
+ */
+export async function writeDemoCatalog(
+  ctx: DemoWriteContext,
+  s: DemoCatalogInput,
+  opts: { reuseExisting?: boolean } = {}
+): Promise<{ products: number }> {
+  const { tx, tenantId, locationId, ts, key, insert } = ctx;
+  const reuse = opts.reuseExisting === true;
+
+  /** Returns the ids (as minted here) of the rows this call actually inserted. */
+  const insertCoded = async (
+    table: PgTable,
+    name: string,
+    entries: Array<{
+      ns: string;
+      k: string;
+      row: Record<string, unknown> & { id: string; code: string };
+    }>
+  ): Promise<Set<string>> => {
+    const rows = entries.map((e) => e.row);
+    if (!reuse) {
+      await insert(table, name, rows);
+      return new Set(rows.map((r) => r.id));
+    }
+    if (rows.length === 0) return new Set();
+    assertKnownColumns(table, name, rows);
+    const t = table as any;
+    const inserted = new Set<string>();
+    for (let i = 0; i < rows.length; i += 500) {
+      const got: Array<{ id: string }> = await tx
+        .insert(table)
+        .values(rows.slice(i, i + 500) as any)
+        .onConflictDoNothing()
+        .returning({ id: t.id });
+      for (const g of got) inserted.add(g.id);
+    }
+    ctx.counts[name] = (ctx.counts[name] ?? 0) + inserted.size;
+    const existing: Array<{ id: string; code: string }> = await tx
+      .select({ id: t.id, code: t.code })
+      .from(table)
+      .where(
+        and(
+          eq(t.tenantId, tenantId),
+          inArray(
+            t.code,
+            rows.map((r) => r.code)
+          )
+        )
+      );
+    const byCode = new Map(existing.map((r) => [r.code, r.id]));
+    for (const e of entries) {
+      const found = byCode.get(e.row.code);
+      // A conflict on some other unique index would leave no row of ours to point at; failing
+      // here rolls the whole load back instead of writing products that reference nothing.
+      if (!found) throw new Error(`Demo catalog: ${name} "${e.row.code}" was not written`);
+      if (found !== e.row.id) ctx.rebind(e.ns, e.k, found);
+    }
+    return inserted;
+  };
+
+  // A tenant that already has a default tax profile keeps it as the default.
+  let keepDefaultTax = false;
+  if (reuse) {
+    const [hasDefault] = await tx
+      .select({ id: schema.taxProfiles.id })
+      .from(schema.taxProfiles)
+      .where(and(eq(schema.taxProfiles.tenantId, tenantId), eq(schema.taxProfiles.isDefault, true)))
+      .limit(1);
+    keepDefaultTax = !!hasDefault;
+  }
+
+  await insertCoded(
     schema.taxProfiles,
     'tax_profiles',
     s.taxProfiles.map((t) => ({
-      id: key('tax', t.key),
-      tenantId,
-      code: t.code,
-      name: t.name,
-      rateBps: t.rateBps,
-      rateType: t.rateType,
-      isDefault: t.isDefault,
-      isActive: true,
-      createdAt: ts,
-      updatedAt: ts,
+      ns: 'tax',
+      k: t.key,
+      row: {
+        id: key('tax', t.key),
+        tenantId,
+        code: t.code,
+        name: t.name,
+        rateBps: t.rateBps,
+        rateType: t.rateType,
+        isDefault: keepDefaultTax ? false : t.isDefault,
+        isActive: true,
+        createdAt: ts,
+        updatedAt: ts,
+      },
     }))
   );
-  await insert(
+  await insertCoded(
     schema.categories,
     'categories',
     s.categories.map((c) => ({
-      id: key('cat', c.key),
-      tenantId,
-      code: c.code,
-      name: c.name,
-      displayOrder: c.displayOrder,
-      color: c.color,
-      icon: c.icon,
-      isActive: true,
-      createdAt: ts,
-      updatedAt: ts,
+      ns: 'cat',
+      k: c.key,
+      row: {
+        id: key('cat', c.key),
+        tenantId,
+        code: c.code,
+        name: c.name,
+        displayOrder: c.displayOrder,
+        color: c.color,
+        icon: c.icon,
+        isActive: true,
+        createdAt: ts,
+        updatedAt: ts,
+      },
     }))
   );
-  await insert(
+  const groupInserted = await insertCoded(
     schema.modifierGroups,
     'modifier_groups',
     s.modifierGroups.map((g) => ({
-      id: key('mg', g.key),
-      tenantId,
-      code: g.code,
-      name: g.name,
-      minSelect: g.minSelect,
-      maxSelect: g.maxSelect,
-      isRequired: g.isRequired,
-      displayOrder: g.displayOrder,
-      isActive: true,
-      createdAt: ts,
-      updatedAt: ts,
+      ns: 'mg',
+      k: g.key,
+      row: {
+        id: key('mg', g.key),
+        tenantId,
+        code: g.code,
+        name: g.name,
+        minSelect: g.minSelect,
+        maxSelect: g.maxSelect,
+        isRequired: g.isRequired,
+        displayOrder: g.displayOrder,
+        isActive: true,
+        createdAt: ts,
+        updatedAt: ts,
+      },
     }))
   );
   await insert(
     schema.modifiers,
     'modifiers',
-    s.modifierGroups.flatMap((g) =>
-      g.modifiers.map((m) => ({
-        id: key('mod', m.key),
-        groupId: key('mg', g.key),
-        name: m.name,
-        priceDeltaMinor: m.priceDeltaMinor,
-        isDefault: m.isDefault,
-        displayOrder: m.displayOrder,
-        isActive: true,
-        createdAt: ts,
-        updatedAt: ts,
-      }))
-    )
+    s.modifierGroups
+      // Modifiers go only under a group this call made; a group the owner already had keeps its own.
+      .filter((g) => !reuse || groupInserted.has(key('mg', g.key)))
+      .flatMap((g) =>
+        g.modifiers.map((m) => ({
+          id: key('mod', m.key),
+          groupId: key('mg', g.key),
+          name: m.name,
+          priceDeltaMinor: m.priceDeltaMinor,
+          isDefault: m.isDefault,
+          displayOrder: m.displayOrder,
+          isActive: true,
+          createdAt: ts,
+          updatedAt: ts,
+        }))
+      )
   );
   await insert(
     schema.products,
@@ -196,50 +311,80 @@ export async function writeDemoScenario(
       }))
     )
   );
-  const priceListId = key('pl', 'STANDARD');
-  await insert(schema.priceLists, 'price_lists', [
-    {
-      id: priceListId,
-      tenantId,
-      locationId,
-      code: 'STANDARD',
-      name: 'Standardna cena',
-      scope: 'location',
-      currency: 'RSD',
-      isActive: true,
-      createdAt: ts,
-      updatedAt: ts,
-    },
-  ]);
-  await insert(
-    schema.priceListItems,
-    'price_list_items',
-    s.products.map((p) => ({
-      id: randomUUID(),
-      priceListId,
-      productId: key('prod', p.key),
-      priceMinor: p.basePriceMinor,
-      createdAt: ts,
-      updatedAt: ts,
-    }))
-  );
-  await insert(
+  if (s.products.length > 0) {
+    await insertCoded(schema.priceLists, 'price_lists', [
+      {
+        ns: 'pl',
+        k: 'STANDARD',
+        row: {
+          id: key('pl', 'STANDARD'),
+          tenantId,
+          locationId,
+          code: 'STANDARD',
+          name: 'Standardna cena',
+          scope: 'location',
+          currency: 'RSD',
+          isActive: true,
+          createdAt: ts,
+          updatedAt: ts,
+        },
+      },
+    ]);
+    const priceListId = key('pl', 'STANDARD');
+    await insert(
+      schema.priceListItems,
+      'price_list_items',
+      s.products.map((p) => ({
+        id: randomUUID(),
+        priceListId,
+        productId: key('prod', p.key),
+        priceMinor: p.basePriceMinor,
+        createdAt: ts,
+        updatedAt: ts,
+      }))
+    );
+  }
+  await insertCoded(
     schema.paymentMethods,
     'payment_methods',
     s.paymentMethods.map((m) => ({
-      id: key('pm', m.key),
-      tenantId,
-      code: m.key,
-      name: m.name,
-      type: m.type,
-      isActive: true,
-      requiresReference: m.requiresReference,
-      displayOrder: m.displayOrder,
-      settings: {},
-      createdAt: ts,
-      updatedAt: ts,
+      ns: 'pm',
+      k: m.key,
+      row: {
+        id: key('pm', m.key),
+        tenantId,
+        code: m.key,
+        name: m.name,
+        type: m.type,
+        isActive: true,
+        requiresReference: m.requiresReference,
+        displayOrder: m.displayOrder,
+        settings: {},
+        createdAt: ts,
+        updatedAt: ts,
+      },
     }))
   );
+  return { products: s.products.length };
+}
+
+/**
+ * Inserts one scenario for one tenant using the caller's transaction. It never
+ * reads or writes a row of any other tenant: every insert carries `tenantId`
+ * (or a parent id minted here), and the only UPDATE is on this tenant's tables.
+ * UUIDs are minted here, not in the builder, because the same scenario is
+ * written for many tenants and primary keys are global.
+ */
+export async function writeDemoScenario(
+  tx: DemoTx,
+  input: { tenantId: string; locationId: string; scenario: DemoScenario; secrets: DemoSecrets }
+): Promise<DemoWriteResult> {
+  const { tenantId, locationId, scenario: s, secrets } = input;
+  const ctx = createDemoWriteContext(tx, { tenantId, locationId, ts: s.generatedAt });
+  const { ts, key, insert, counts } = ctx;
+
+  // --- catalog ---
+  await writeDemoCatalog(ctx, s);
 
   // --- people ---
   await insert(

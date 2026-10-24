@@ -5,8 +5,28 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { and, asc, eq, inArray } from 'drizzle-orm';
-import { areas, kitchenStations, legalEntities, locations, tables } from '../../database/schema';
+import { and, asc, eq, inArray, sql } from 'drizzle-orm';
+import {
+  areas,
+  kitchenStations,
+  legalEntities,
+  locations,
+  products,
+  tables,
+} from '../../database/schema';
+import {
+  createDemoWriteContext,
+  writeDemoCatalog,
+  type DemoCatalogInput,
+  type DemoTx,
+} from '../demo-tenant/demo-scenario.writer';
+import {
+  DEMO_CATEGORIES,
+  DEMO_MODIFIER_GROUPS,
+  DEMO_PAYMENT_METHODS,
+  DEMO_PRODUCTS,
+  DEMO_TAX_PROFILES,
+} from '../demo-tenant/scenario/demo-menu';
 import { EmployeeService } from '../auth/employee.service';
 import { OnboardingService } from './onboarding.service';
 
@@ -31,6 +51,19 @@ const STATION_CATALOG: ReadonlyArray<{ code: StationCode; displayOrder: number }
   { code: 'Beverages', displayOrder: 2 },
   { code: 'Pastry', displayOrder: 3 },
 ];
+
+export interface LoadMenuResult {
+  /** True only when this call copied the sample menu. */
+  copied: boolean;
+  products: number;
+}
+
+/** Same names the stations step offers; used when the sample menu needs stations that were skipped. */
+const DEFAULT_STATION_NAMES: Record<StationCode, string> = {
+  Kitchen: 'Kuhinja',
+  Beverages: 'Šank',
+  Pastry: 'Poslastičarnica',
+};
 
 export interface CreateTablesResult {
   areaId: string;
@@ -350,6 +383,108 @@ export class FirstRunStepsService {
         .returning({ number: tables.number });
       return { areaId: areaId as string, created: made.length, kept: count - made.length };
     });
+  }
+
+  /**
+   * Step "Meni". `sample` copies the demo menu into THIS tenant as ordinary editable rows; `empty`
+   * only settles the step.
+   *
+   * The claim comes first: a second press, or a concurrent one, loses it, writes nothing and
+   * answers `copied:false` (a harmless double press is not an error). Only the winner looks at the
+   * catalog, and a non-empty one refuses the sample with 409, which rolls the claim back so the
+   * step stays pending and the owner can still pick "empty".
+   *
+   * `empty` still creates the tax profile and the payment methods: a restaurant cannot ring up a
+   * sale without them, and they are not "menu" in the sense the owner is choosing about.
+   */
+  async loadMenu(tenantId: string, mode: 'empty' | 'sample'): Promise<LoadMenuResult> {
+    if (mode !== 'empty' && mode !== 'sample') {
+      throw new BadRequestException('Izaberite prazan meni ili primer menija.');
+    }
+    try {
+      return await this.db.transaction(async (tx: any): Promise<LoadMenuResult> => {
+        const locationId = await this.storedLocationId(tx, tenantId);
+        if (!locationId) throw new ConflictException('Prvo napravite lokal.');
+        // result_ref is claimed and tenant-scoped, but it is re-checked before anything is
+        // written under it, as in createTables.
+        const [own] = await tx
+          .select({ id: locations.id })
+          .from(locations)
+          .where(and(eq(locations.id, locationId), eq(locations.tenantId, tenantId)))
+          .limit(1);
+        if (!own) throw new ConflictException('Lokal nije pronađen.');
+
+        const won = await this.onboarding.claimStep(tx, tenantId, 'menu', 'done', mode);
+        if (!won) return { copied: false, products: await this.countProducts(tx, tenantId) };
+
+        const catalog: DemoCatalogInput = structuredClone({
+          taxProfiles: DEMO_TAX_PROFILES,
+          categories: mode === 'sample' ? DEMO_CATEGORIES : [],
+          modifierGroups: mode === 'sample' ? DEMO_MODIFIER_GROUPS : [],
+          products: mode === 'sample' ? DEMO_PRODUCTS : [],
+          paymentMethods: DEMO_PAYMENT_METHODS,
+        });
+        if (mode === 'sample') {
+          // UX guard only: what makes the copy happen at most once is the claim above.
+          if ((await this.countProducts(tx, tenantId)) > 0) {
+            throw new ConflictException('Meni već postoji, primer nije učitan.');
+          }
+          await this.ensureDefaultStations(tx, tenantId, own.id);
+        }
+
+        const ctx = createDemoWriteContext(tx as DemoTx, {
+          tenantId,
+          locationId: own.id,
+          ts: new Date(),
+        });
+        const { products: n } = await writeDemoCatalog(ctx, catalog, { reuseExisting: true });
+        return { copied: mode === 'sample', products: n };
+      });
+    } catch (err) {
+      // Outside the transaction on purpose, as in createLocation.
+      const code = (err as any)?.code ?? (err as any)?.cause?.code;
+      if (code === '23505') {
+        throw new ConflictException('Meni je upravo napravljen drugim putem. Pokušajte ponovo.');
+      }
+      throw err;
+    }
+  }
+
+  private async countProducts(tx: any, tenantId: string): Promise<number> {
+    const [row] = await tx
+      .select({ n: sql<number>`count(*)::int` })
+      .from(products)
+      .where(eq(products.tenantId, tenantId));
+    return Number(row?.n ?? 0);
+  }
+
+  /**
+   * Sample products name their station by code, so a location with no stations at all (the owner
+   * skipped "Stanice") would leave every item without one. Only an empty location gets the three
+   * defaults, with the names the stations step offers; a location that has any station is left
+   * as its owner shaped it.
+   */
+  private async ensureDefaultStations(tx: any, tenantId: string, locationId: string) {
+    const [existing] = await tx
+      .select({ id: kitchenStations.id })
+      .from(kitchenStations)
+      .where(
+        and(eq(kitchenStations.tenantId, tenantId), eq(kitchenStations.locationId, locationId))
+      )
+      .limit(1);
+    if (existing) return;
+    await tx
+      .insert(kitchenStations)
+      .values(
+        STATION_CATALOG.map((s) => ({
+          tenantId,
+          locationId,
+          code: s.code,
+          name: DEFAULT_STATION_NAMES[s.code],
+          displayOrder: s.displayOrder,
+        }))
+      )
+      .onConflictDoNothing({ target: [kitchenStations.locationId, kitchenStations.code] });
   }
 
   /** `result_ref` of this tenant's claimed location step, read inside the claiming transaction. */

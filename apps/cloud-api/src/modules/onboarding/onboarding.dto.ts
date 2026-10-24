@@ -57,7 +57,7 @@ export class CreateStationsDto {
 }
 
 /**
- * Body of POST /onboarding/steps/owner-pin. Only the PIN: the employee is the authenticated
+ * Body of POST /onboarding/steps/owner_pin. Only the PIN: the employee is the authenticated
  * caller, so a body that names one is refused by the global whitelist rather than ignored. The
  * 4-6 digit rule is EmployeeService.setPin's, which answers with the coded PIN_FORMAT error.
  */
@@ -65,6 +65,11 @@ export class SetOwnerPinDto {
   @IsString()
   @IsNotEmpty()
   pin!: string;
+}
+
+export class LoadMenuDto {
+  @IsIn(['empty', 'sample'])
+  mode!: 'empty' | 'sample';
 }
 
 export class CreateTablesDto {
