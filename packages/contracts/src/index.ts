@@ -119,3 +119,19 @@ export {
   encodeCrashReportCursor,
   decodeCrashReportCursor,
 } from './crash-report';
+
+// Table sizes on the floor plan (shared by cloud-api, admin-web and pos-web)
+export {
+  // Types
+  type TableShapeName,
+  type TableSize,
+  // Constants
+  TABLE_SIZE_DEFAULTS,
+  TABLE_SIZE_MIN_FACTOR,
+  TABLE_SIZE_MAX_FACTOR,
+  // Functions
+  isTableShape,
+  isUsableSize,
+  sizeBounds,
+  clampSize,
+} from './table-size';

@@ -2,6 +2,18 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { Inject } from '@nestjs/common';
 import * as schema from '../../database/schema';
 import { eq, and, asc, inArray } from 'drizzle-orm';
+import { validateTableSettings } from './table-settings';
+
+/**
+ * A cleared name arrives as null (or blank text) and must be stored as NULL, so the UI falls
+ * back to "Sto N". Returning undefined for an absent name keeps drizzle from touching the
+ * column, which is what a partial update that never mentioned the name needs.
+ */
+function normalizeName(name: string | null | undefined): string | null | undefined {
+  if (name === undefined) return undefined;
+  if (name === null) return null;
+  return name.trim() || null;
+}
 
 /**
  * TENANT SCOPING HERE IS A TWO-HOP SUBQUERY.
@@ -53,7 +65,7 @@ export class TableService {
     data: {
       areaId: string;
       number: number;
-      name?: string;
+      name?: string | null;
       capacity?: number;
       status?: string;
       position?: Record<string, unknown>;
@@ -74,17 +86,20 @@ export class TableService {
       throw new NotFoundException('Area not found');
     }
 
+    // Rejected before the insert so a bad size never reaches the row.
+    const settings = validateTableSettings(data.settings);
+
     const [table] = await this.db
       .insert(schema.tables)
       .values({
         id: crypto.randomUUID(),
         areaId: data.areaId,
         number: data.number,
-        name: data.name,
+        name: normalizeName(data.name) ?? null,
         capacity: data.capacity || 4,
         status: data.status || 'available',
         position: data.position || {},
-        settings: data.settings || {},
+        settings: settings || {},
         isActive: true,
         createdAt: new Date(),
         updatedAt: new Date(),
@@ -151,7 +166,7 @@ export class TableService {
     id: string,
     data: Partial<{
       number: number;
-      name: string;
+      name: string | null;
       capacity: number;
       position: Record<string, unknown>;
       settings: Record<string, unknown>;
@@ -159,9 +174,36 @@ export class TableService {
     }>,
     tenantId: string
   ) {
+    const set: Record<string, unknown> = { ...data, updatedAt: new Date() };
+    if (data.settings) {
+      // A size sent without a shape must still be held to the shape already stored on the row,
+      // or a round table could be saved as 100x60 by a partial update. The read carries the
+      // same tenant predicate as the update below; a foreign or missing id finds nothing and
+      // falls through to the update, which then matches no row either.
+      let storedShape: unknown;
+      // Only an ABSENT shape falls back to the stored one. A shape of null or an unknown string
+      // in the payload deliberately overrides it (and is treated as shapeless): update replaces
+      // settings wholesale, so what the payload says is what will be stored.
+      if ('size' in data.settings && data.settings.shape === undefined) {
+        const [row] = await this.db
+          .select({ settings: schema.tables.settings })
+          .from(schema.tables)
+          .where(
+            and(
+              eq(schema.tables.id, id),
+              inArray(schema.tables.areaId, this.tenantAreaIds(tenantId))
+            )
+          )
+          .limit(1);
+        storedShape = (row?.settings as Record<string, unknown> | undefined)?.shape;
+      }
+      set.settings = validateTableSettings(data.settings, storedShape);
+    }
+    if ('name' in data) set.name = normalizeName(data.name);
+
     const [table] = await this.db
       .update(schema.tables)
-      .set({ ...data, updatedAt: new Date() })
+      .set(set)
       .where(
         and(eq(schema.tables.id, id), inArray(schema.tables.areaId, this.tenantAreaIds(tenantId)))
       )

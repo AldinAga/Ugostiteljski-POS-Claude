@@ -1223,6 +1223,8 @@ body {
  */
 .floor-plan {
   position: relative;
+  /* Lets a table name size itself against the PLAN's width (cqw) rather than the viewport. */
+  container-type: inline-size;
   width: 100%;
   min-height: 360px;
   aspect-ratio: 4 / 3;
@@ -1233,6 +1235,13 @@ body {
    * one screen; coordinates are percentages, so the layout just compresses vertically.
    */
   max-height: max(360px, calc(100dvh - 320px));
+  /*
+   * Room for the name of the lowest row. Names hang below their table (absolute, out of flow),
+   * and at the minimum plan height the bottom row sits only 14% (~50px) from the edge, which a
+   * large table plus a one-line name can exceed. Percent coordinates anchor to the padding box,
+   * so padding here would move nothing; margin keeps the overhang off whatever follows the plan.
+   */
+  margin-bottom: calc(var(--spacing-xs) + var(--font-size-xs) * 2 + 8px);
   border-radius: var(--radius-xl);
   border: 1px solid var(--color-border);
   /*
@@ -1258,17 +1267,37 @@ body {
 }
 
 .floor-table-wrap {
+  /*
+   * A table's footprint is its original clamp() size times a per-table factor (--table-sx/-sy,
+   * set by FloorPlan.tsx from settings.size; 1 = default). Scaling the clamp, not px, keeps the
+   * table growing with the plan, so proportions between tables stay true. max(48px, ...) is the
+   * touch-target floor: the smallest allowed size (0.5x) would otherwise dip under it.
+   * The variables live on the wrap (not the button) so the name below can read the table width.
+   */
+  --floor-table-base-w: clamp(56px, 9vw, 92px);
+  --floor-table-base-h: clamp(56px, 9vw, 92px);
+  --floor-table-w: max(48px, calc(var(--floor-table-base-w) * var(--table-sx, 1)));
+  --floor-table-h: max(48px, calc(var(--floor-table-base-h) * var(--table-sy, 1)));
   position: absolute;
   transform: translate(-50%, -50%);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: var(--spacing-xs);
+  /* The wrap's footprint is exactly the table (its only in-flow child is .floor-table-box);
+     the name is absolutely positioned and may overflow it. */
   /* Tables fade/scale in together rather than staggered -- unlike the product grid, the
      floor plan is read as one map, not a scanned list, so a stagger would just look like
      lag. */
   opacity: 0;
   animation: floor-table-in var(--duration-modal) var(--ease-out) forwards;
+}
+
+/*
+ * Exactly the table's size, and the positioning context for the button and the guest-request
+ * badge. Before this box existed the wrap sized itself to its widest child, so a long name
+ * stretched it and the badge (absolute, top/right of the wrap) jumped to the name's corner.
+ */
+.floor-table-box {
+  position: relative;
+  width: var(--floor-table-w);
+  height: var(--floor-table-h);
 }
 
 @keyframes floor-table-in {
@@ -1288,8 +1317,8 @@ body {
   align-items: center;
   justify-content: center;
   gap: 2px;
-  width: clamp(56px, 9vw, 92px);
-  height: clamp(56px, 9vw, 92px);
+  width: 100%;
+  height: 100%;
   border: 3px solid var(--color-border-strong);
   border-radius: 50%;
   /*
@@ -1319,9 +1348,12 @@ body {
   border-radius: var(--radius-lg);
 }
 
+.floor-table-wrap--rectangle {
+  --floor-table-base-w: clamp(76px, 12vw, 128px);
+  --floor-table-base-h: clamp(48px, 7vw, 76px);
+}
+
 .floor-table--rectangle {
-  width: clamp(76px, 12vw, 128px);
-  height: clamp(48px, 7vw, 76px);
   border-radius: var(--radius-lg);
 }
 
@@ -1337,10 +1369,24 @@ body {
 }
 
 .floor-table-label {
+  /* Out of flow, centred under the table box, free to be wider than it. */
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  margin-top: var(--spacing-xs);
+  transform: translateX(-50%);
   font-size: var(--font-size-xs);
   color: var(--color-text-secondary);
   text-align: center;
-  max-width: 110px;
+  /*
+   * The name must be visible whenever there is room for it: never narrower than the table it
+   * names, and growing into the free space beside it. --label-room (% of plan width, from
+   * FloorPlan.tsx) is the distance to the nearest neighbour in the same row, and to the plan
+   * edge, so two names cannot run into each other and a name cannot leave the plan. The 140px line is the fallback where cqw is unsupported.
+   * Ellipsis only kicks in when even that does not fit; the full name is in the title.
+   */
+  max-width: max(var(--floor-table-w), 140px);
+  max-width: max(var(--floor-table-w), calc(var(--label-room, 40) * 1cqw));
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -3354,7 +3400,7 @@ body {
 
 /* ── Guest requests (feature #4) ─────────────────────────────────────────── */
 /*
- * Absolutely positioned inside .floor-table-wrap (itself absolute), so the badge
+ * Absolutely positioned inside .floor-table-box (exactly the table's size), so the badge
  * appearing or disappearing never moves a table or its label.
  */
 /*

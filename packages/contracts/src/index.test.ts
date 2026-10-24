@@ -60,6 +60,13 @@ const EXPECTED_RUNTIME_EXPORTS = [
   'CRASH_REPORT_APPS',
   'encodeCrashReportCursor',
   'decodeCrashReportCursor',
+  'TABLE_SIZE_DEFAULTS',
+  'TABLE_SIZE_MIN_FACTOR',
+  'TABLE_SIZE_MAX_FACTOR',
+  'isTableShape',
+  'isUsableSize',
+  'sizeBounds',
+  'clampSize',
 ].sort();
 
 describe('the @pos/contracts public surface', () => {

@@ -1038,6 +1038,14 @@ export type TableStatus =
 // 'round' (the historical default, before this was ever choosable).
 export type TableShape = 'round' | 'square' | 'rectangle';
 
+// Per-table size in the floor-plan editor's logical canvas units (settings.size). Absent means
+// the shape's default; see lib/table-size.ts for the defaults and bounds.
+export interface TableSettings {
+  shape?: TableShape;
+  size?: { w: number; h: number };
+  [key: string]: unknown;
+}
+
 // Mirrors `schema.tables` as returned by GET /tables?areaId=...
 export interface VenueTable {
   id: string;
@@ -1049,7 +1057,7 @@ export interface VenueTable {
   // Free-form canvas coordinates (design units, not pixels or percentages —
   // pos-web's FloorPlan.tsx normalises them into a percentage box per area).
   position: { x?: number; y?: number };
-  settings: { shape?: TableShape } & Record<string, unknown>;
+  settings: TableSettings;
   isActive: boolean;
 }
 
@@ -1061,16 +1069,17 @@ export interface CreateTableDto {
   capacity?: number;
   status?: TableStatus;
   position?: { x: number; y: number };
-  settings?: { shape?: TableShape } & Record<string, unknown>;
+  settings?: TableSettings;
 }
 
 // PUT /tables/:id (UpdateTableDto) — `settings.manage`.
 export interface UpdateTableDto {
   number?: number;
-  name?: string;
+  // null clears the name (the UI then shows "Sto N"); undefined leaves it alone.
+  name?: string | null;
   capacity?: number;
   position?: { x: number; y: number };
-  settings?: { shape?: TableShape } & Record<string, unknown>;
+  settings?: TableSettings;
 }
 
 // GET /owner/dashboard response shapes (OwnerController/OwnerService,

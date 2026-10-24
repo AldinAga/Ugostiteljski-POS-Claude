@@ -1,6 +1,13 @@
 'use client';
 
-import { FormEvent, PointerEvent as ReactPointerEvent, useMemo, useRef, useState } from 'react';
+import {
+  FormEvent,
+  KeyboardEvent as ReactKeyboardEvent,
+  PointerEvent as ReactPointerEvent,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { useAuthStore } from '@/stores/auth-store';
 import {
   useLocations,
@@ -12,7 +19,9 @@ import {
 } from '@/hooks';
 import { PERMISSIONS } from '@/lib/permissions';
 import { usePermission } from '@/components/PermissionGate';
-import type { TableShape, VenueTable } from '@/types';
+import type { TableSettings, TableShape, VenueTable } from '@/types';
+import { TABLE_SIZE_DEFAULTS, clampSize, sizeBounds, type TableSize } from '@pos/contracts';
+import { effectiveSize, labelRoomPercent, shapeOf } from '@/lib/table-size';
 
 // The editor's own logical coordinate space. Chosen to match the grid
 // seed.ts already lays tables out in (FLOOR_PLAN_SPACING=170, 4 columns,
@@ -24,6 +33,13 @@ import type { TableShape, VenueTable } from '@/types';
 // to convert a pointer position into a `position.x/y` to save.
 const CANVAS_W = 1000;
 const CANVAS_H = 620;
+
+// Tables whose centres are closer than this vertically (canvas units) count as one row when
+// working out how wide a name may grow; see labelRoomPercent.
+const LABEL_ROW_BAND = 75;
+
+// Shift+arrow on the resize handle: canvas units per key press.
+const KEY_RESIZE_STEP = 16;
 
 const inputClass =
   'rounded-lg border px-3 py-2 text-sm dark:border-slate-600 dark:bg-slate-900 dark:text-white';
@@ -154,12 +170,32 @@ function FloorPlanEditor({ areaId, tables, canManage }: FloorPlanEditorProps) {
     {}
   );
   const draggingId = useRef<string | null>(null);
+
+  // The table whose resize handle is showing. Set on pointerdown/focus, so both a tap and the
+  // keyboard select; cleared by pressing the empty canvas.
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  // Live size while a resize is in progress (pointer drag or held-down arrow keys), keyed by
+  // table id -- same idea as dragPositions: the table follows the pointer without waiting for
+  // the PUT, and the override is dropped once the save settles.
+  const [liveSizes, setLiveSizes] = useState<Record<string, TableSize>>({});
+  // Mirror of liveSizes for callbacks that run after a render has moved on (a save settling).
+  const liveSizesRef = useRef(liveSizes);
+  liveSizesRef.current = liveSizes;
+  // What a resize in progress needs to survive across pointer events: which table, and how far
+  // the pointer was from the table's corner when it grabbed the handle, so the first move does
+  // not jump the corner to the pointer.
+  const resizingId = useRef<string | null>(null);
+  const grabOffset = useRef({ dx: 0, dy: 0 });
   const [editingTable, setEditingTable] = useState<VenueTable | 'new' | null>(null);
 
   const visibleTables = useMemo(() => tables.filter((t) => t.isActive), [tables]);
 
   function positionOf(table: VenueTable): { x: number; y: number } {
     return dragPositions[table.id] ?? { x: table.position?.x ?? CANVAS_W / 2, y: table.position?.y ?? CANVAS_H / 2 };
+  }
+
+  function sizeOf(table: VenueTable): TableSize {
+    return liveSizes[table.id] ?? effectiveSize(table);
   }
 
   function toCanvasPoint(clientX: number, clientY: number) {
@@ -223,16 +259,124 @@ function FloorPlanEditor({ areaId, tables, canManage }: FloorPlanEditorProps) {
     );
   }
 
+  // Drops the live size once a save has settled -- but only if it is still the size that was
+  // saved. If the user kept resizing while the PUT was in flight, the live size is newer than
+  // what the server confirmed, and clearing it would flicker the table back to a stale size.
+  function clearLiveSizeIfSettled(id: string, saved: TableSize) {
+    const live = liveSizesRef.current[id];
+    if (live && (live.w !== saved.w || live.h !== saved.h)) return;
+    clearLiveSize(id);
+  }
+
+  function clearLiveSize(id: string) {
+    setLiveSizes((prev) => {
+      if (!(id in prev)) return prev;
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+  }
+
+  function saveSize(table: VenueTable, size: TableSize) {
+    const current = effectiveSize(table);
+    if (size.w === current.w && size.h === current.h) {
+      clearLiveSize(table.id);
+      return;
+    }
+    // Spread the existing settings so this save keeps shape and any other key. Only settings
+    // goes over the wire: a resize never carries a position, so it cannot move the table.
+    updateTable.mutate(
+      { id: table.id, data: { settings: { ...table.settings, size } } },
+      { onSettled: () => clearLiveSizeIfSettled(table.id, size) }
+    );
+  }
+
+  // The handle sits on the table's bottom-right corner and the table grows around its centre,
+  // so the pointer's distance from the centre is half the new width/height. Position is
+  // untouched.
+  function handleResizeDown(table: VenueTable, event: ReactPointerEvent<HTMLButtonElement>) {
+    if (!canManage) return;
+    // The handle is a sibling of the table button, but stop here anyway: nothing above it may
+    // read this press as the start of a move.
+    event.stopPropagation();
+    event.currentTarget.setPointerCapture?.(event.pointerId);
+    resizingId.current = table.id;
+    const pointer = toCanvasPoint(event.clientX, event.clientY);
+    const pos = positionOf(table);
+    const size = sizeOf(table);
+    grabOffset.current = {
+      dx: pointer.x - (pos.x + size.w / 2),
+      dy: pointer.y - (pos.y + size.h / 2),
+    };
+    setLiveSizes((prev) => ({ ...prev, [table.id]: size }));
+  }
+
+  // The browser took the gesture away (touch scroll, a system dialog, the element unmounting) or
+  // pointer capture was lost: nothing was confirmed, so nothing is saved and the table goes back
+  // to the size it has on the server.
+  function handleResizeCancel(table: VenueTable) {
+    if (resizingId.current !== table.id) return;
+    resizingId.current = null;
+    clearLiveSize(table.id);
+  }
+
+  function handleResizeMove(table: VenueTable, event: ReactPointerEvent<HTMLButtonElement>) {
+    if (resizingId.current !== table.id) return;
+    const point = toCanvasPoint(event.clientX, event.clientY);
+    const pos = positionOf(table);
+    const size = clampSize(shapeOf(table), {
+      w: 2 * (point.x - grabOffset.current.dx - pos.x),
+      h: 2 * (point.y - grabOffset.current.dy - pos.y),
+    });
+    setLiveSizes((prev) => ({ ...prev, [table.id]: size }));
+  }
+
+  function handleResizeUp(table: VenueTable, event: ReactPointerEvent<HTMLButtonElement>) {
+    if (resizingId.current !== table.id) return;
+    resizingId.current = null;
+    event.currentTarget.releasePointerCapture?.(event.pointerId);
+    saveSize(table, sizeOf(table));
+  }
+
+  // Keyboard path (the pointer path needs a pointer): Shift+arrows grow/shrink the table.
+  // Plain arrows are left alone so they keep scrolling the page. Live while keys are held,
+  // saved once when the key is released, so a held key is one PUT and not dozens.
+  function handleResizeKeyDown(table: VenueTable, event: ReactKeyboardEvent<HTMLButtonElement>) {
+    if (!canManage || !event.shiftKey) return;
+    const delta: Record<string, [number, number]> = {
+      ArrowRight: [KEY_RESIZE_STEP, 0],
+      ArrowLeft: [-KEY_RESIZE_STEP, 0],
+      ArrowDown: [0, KEY_RESIZE_STEP],
+      ArrowUp: [0, -KEY_RESIZE_STEP],
+    };
+    const d = delta[event.key];
+    if (!d) return;
+    event.preventDefault();
+    const current = sizeOf(table);
+    const next = clampSize(shapeOf(table), { w: current.w + d[0], h: current.h + d[1] });
+    setLiveSizes((prev) => ({ ...prev, [table.id]: next }));
+  }
+
+  function handleResizeKeyUp(table: VenueTable, event: ReactKeyboardEvent<HTMLButtonElement>) {
+    if (!canManage || !event.key.startsWith('Arrow') || !(table.id in liveSizes)) return;
+    saveSize(table, sizeOf(table));
+  }
+
   return (
     <div>
       <div
         ref={canvasRef}
+        onPointerDown={(e) => {
+          if (e.target === e.currentTarget) setSelectedId(null);
+        }}
         className="relative w-full overflow-hidden rounded-2xl border border-gray-200 bg-gradient-to-br from-white to-gray-50 shadow-inner dark:border-slate-700 dark:from-slate-800 dark:to-slate-900"
         style={{
           aspectRatio: `${CANVAS_W} / ${CANVAS_H}`,
           backgroundImage:
             'radial-gradient(circle, rgba(148,163,184,0.35) 1px, transparent 1px)',
           backgroundSize: '28px 28px',
+          // Lets a table's name size itself against the canvas (cqw), not the viewport.
+          containerType: 'inline-size',
         }}
       >
         {visibleTables.length === 0 && (
@@ -244,31 +388,87 @@ function FloorPlanEditor({ areaId, tables, canManage }: FloorPlanEditorProps) {
         {visibleTables.map((table) => {
           const pos = positionOf(table);
           const isDragging = draggingId.current === table.id;
-          const shape = table.settings?.shape ?? 'round';
+          const shape = shapeOf(table);
+          const size = sizeOf(table);
+          const label = tableLabel(table);
+          const showHandle = canManage && selectedId === table.id;
+          const labelRoom = labelRoomPercent(
+            { id: table.id, x: pos.x, y: pos.y },
+            visibleTables.map((t) => ({ id: t.id, ...positionOf(t) })),
+            CANVAS_W,
+            LABEL_ROW_BAND
+          );
           return (
-            <button
+            // The box carries position and size and the token button fills it. They are
+            // separate so the resize handle (also a button) can sit on the corner without
+            // being nested inside another button.
+            <div
               key={table.id}
-              type="button"
-              onPointerDown={(e) => handlePointerDown(table, e)}
-              onPointerMove={handlePointerMove}
-              onPointerUp={(e) => handlePointerUp(table, e)}
-              className={`group absolute flex -translate-x-1/2 -translate-y-1/2 flex-col items-center justify-center border-2 bg-gradient-to-br from-white to-slate-200 text-center transition-shadow dark:from-slate-500 dark:to-slate-700 ${SHAPE_CLASS[shape]} ${
-                isDragging ? 'z-10 scale-110 cursor-grabbing shadow-xl' : 'cursor-grab shadow-md hover:shadow-lg'
-              } ${STATUS_RING[table.status]}`}
+              className="absolute -translate-x-1/2 -translate-y-1/2"
               style={{
                 left: `${(pos.x / CANVAS_W) * 100}%`,
                 top: `${(pos.y / CANVAS_H) * 100}%`,
-                ...SHAPE_SIZE[shape],
+                width: `${(size.w / CANVAS_W) * 100}%`,
+                height: `${(size.h / CANVAS_H) * 100}%`,
+                // Never smaller than a fingertip (48px, as on the POS), however small the canvas is.
+                minWidth: 48,
+                minHeight: 48,
               }}
             >
-              <span className="bg-gradient-to-b from-gray-800 to-gray-600 bg-clip-text text-lg font-bold text-transparent dark:from-white dark:to-gray-300">
-                {table.number}
+              <button
+                type="button"
+                onPointerDown={(e) => {
+                  setSelectedId(table.id);
+                  handlePointerDown(table, e);
+                }}
+                onPointerMove={handlePointerMove}
+                onPointerUp={(e) => handlePointerUp(table, e)}
+                onFocus={() => setSelectedId(table.id)}
+                aria-label={`${table.number}, ${label}`}
+                className={`flex h-full w-full flex-col items-center justify-center border-2 bg-gradient-to-br from-white to-slate-200 text-center transition-shadow dark:from-slate-500 dark:to-slate-700 ${SHAPE_CLASS[shape]} ${
+                  isDragging
+                    ? 'z-10 scale-110 cursor-grabbing shadow-xl'
+                    : 'cursor-grab shadow-md hover:shadow-lg'
+                } ${STATUS_RING[table.status]}`}
+              >
+                <span className="bg-gradient-to-b from-gray-800 to-gray-600 bg-clip-text text-lg font-bold text-transparent dark:from-white dark:to-gray-300">
+                  {table.number}
+                </span>
+                <span className="text-[10px] text-gray-500 dark:text-gray-400">
+                  {table.capacity}
+                </span>
+              </button>
+              {/* The name is always shown (it used to appear on hover only). It is at least as
+                  wide as the table and grows into the free space beside it; ellipsis only when
+                  even that is not enough, with the full name in the title. */}
+              <span
+                title={label}
+                className="pointer-events-none absolute left-1/2 top-full mt-1 -translate-x-1/2 truncate text-center text-xs text-gray-600 dark:text-gray-300"
+                style={{ minWidth: '100%', maxWidth: `max(100%, ${labelRoom}cqw)` }}
+              >
+                {label}
               </span>
-              <span className="text-[10px] text-gray-500 dark:text-gray-400">{table.capacity}</span>
-              <span className="pointer-events-none absolute -bottom-6 whitespace-nowrap text-xs text-gray-500 opacity-0 transition-opacity group-hover:opacity-100 dark:text-gray-400">
-                {tableLabel(table)}
-              </span>
-            </button>
+              {showHandle && (
+                <button
+                  type="button"
+                  data-testid="resize-handle"
+                  aria-label={`Promijeni veličinu stola ${table.number}`}
+                  title="Prevucite za promjenu veličine (ili Shift + strelice)"
+                  onPointerDown={(e) => handleResizeDown(table, e)}
+                  onPointerMove={(e) => handleResizeMove(table, e)}
+                  onPointerUp={(e) => handleResizeUp(table, e)}
+                  onPointerCancel={() => handleResizeCancel(table)}
+                  onLostPointerCapture={() => handleResizeCancel(table)}
+                  onKeyDown={(e) => handleResizeKeyDown(table, e)}
+                  onKeyUp={(e) => handleResizeKeyUp(table, e)}
+                  // A 20px square is all that is drawn, but a finger needs more: on coarse pointers
+                  // the (transparent) button grows to 44px around the same corner.
+                  className="group absolute bottom-0 right-0 z-20 flex h-5 w-5 translate-x-1/2 translate-y-1/2 cursor-nwse-resize touch-none items-center justify-center focus:outline-none [@media(pointer:coarse)]:h-11 [@media(pointer:coarse)]:w-11"
+                >
+                  <span className="pointer-events-none h-5 w-5 rounded-sm border-2 border-primary-500 bg-white shadow group-focus-visible:ring-2 group-focus-visible:ring-primary-400 dark:bg-slate-800" />
+                </button>
+              )}
+            </div>
           );
         })}
       </div>
@@ -300,14 +500,6 @@ const SHAPE_CLASS: Record<TableShape, string> = {
   round: 'rounded-full',
   square: 'rounded-lg',
   rectangle: 'rounded-lg',
-};
-
-// Fixed pixel sizes rather than the old one-size clamp(): a shape choice should be
-// visually obvious on the plan, not just a corner-radius change on the same circle.
-const SHAPE_SIZE: Record<TableShape, { width: string; height: string }> = {
-  round: { width: 'clamp(52px, 8vw, 84px)', height: 'clamp(52px, 8vw, 84px)' },
-  square: { width: 'clamp(52px, 8vw, 84px)', height: 'clamp(52px, 8vw, 84px)' },
-  rectangle: { width: 'clamp(76px, 12vw, 128px)', height: 'clamp(44px, 6vw, 64px)' },
 };
 
 const SHAPE_LABEL: Record<TableShape, string> = {
@@ -358,11 +550,11 @@ interface TableFormModalProps {
     number: number;
     name?: string;
     capacity?: number;
-    settings?: { shape?: TableShape };
+    settings?: TableSettings;
   }) => Promise<unknown>;
   onUpdate: (
     id: string,
-    data: { number?: number; name?: string; capacity?: number; settings?: { shape?: TableShape } }
+    data: { number?: number; name?: string | null; capacity?: number; settings?: TableSettings }
   ) => Promise<unknown>;
   onDeactivate: (id: string) => Promise<unknown>;
 }
@@ -370,7 +562,25 @@ interface TableFormModalProps {
 function TableFormModal({ areaId, table, onClose, onCreate, onUpdate, onDeactivate }: TableFormModalProps) {
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  const [shape, setShape] = useState<TableShape>(table?.settings?.shape ?? 'round');
+  const originalShape: TableShape = table ? shapeOf(table) : 'round';
+  const [shape, setShape] = useState<TableShape>(originalShape);
+  // The size fields are text so a half-typed number is not fought by the input. They start at
+  // the table's effective size (stored or the shape's default); sizeTouched records whether
+  // the user ever edited them, so an untouched default is never written as an explicit size.
+  const initialSize = table ? effectiveSize(table) : TABLE_SIZE_DEFAULTS[shape];
+  const [width, setWidth] = useState(String(initialSize.w));
+  const [height, setHeight] = useState(String(initialSize.h));
+  const [sizeTouched, setSizeTouched] = useState(false);
+
+  function chooseShape(next: TableShape) {
+    if (next === shape) return;
+    setShape(next);
+    // A different shape has a different default footprint (and a round one a single
+    // diameter), so the old numbers would be meaningless. Start from the new default.
+    setWidth(String(TABLE_SIZE_DEFAULTS[next].w));
+    setHeight(String(TABLE_SIZE_DEFAULTS[next].h));
+    setSizeTouched(false);
+  }
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -386,16 +596,48 @@ function TableFormModal({ areaId, table, onClose, onCreate, onUpdate, onDeactiva
     }
 
     // Spread the table's existing settings first so this save never clobbers some
-    // other settings key a future feature might add there -- shape is the only one
-    // this form knows about, but it isn't necessarily the only one that exists.
-    const settings = { ...table?.settings, shape };
+    // other settings key a future feature might add there -- shape and size are the only
+    // ones this form knows about, but they aren't necessarily the only ones that exist.
+    const settings: TableSettings = { ...table?.settings, shape };
+    if (sizeTouched) {
+      const w = Number(width);
+      const h = shape === 'round' ? w : Number(height);
+      const b = sizeBounds(shape);
+      if (
+        !Number.isFinite(w) ||
+        !Number.isFinite(h) ||
+        width.trim() === '' ||
+        height.trim() === ''
+      ) {
+        setError('Širina i visina moraju biti brojevi.');
+        return;
+      }
+      if (shape === 'round') {
+        if (w < b.minW || w > b.maxW) {
+          setError(`Prečnik mora biti između ${b.minW} i ${b.maxW}.`);
+          return;
+        }
+      } else if (w < b.minW || w > b.maxW) {
+        setError(`Širina mora biti između ${b.minW} i ${b.maxW}.`);
+        return;
+      } else if (h < b.minH || h > b.maxH) {
+        setError(`Visina mora biti između ${b.minH} i ${b.maxH}.`);
+        return;
+      }
+      settings.size = { w: Math.round(w), h: Math.round(h) };
+    } else if (shape !== originalShape) {
+      // Shape changed and the size was not re-entered: the old size was for the old shape.
+      delete settings.size;
+    }
 
     setSaving(true);
     try {
       if (table) {
         await onUpdate(table.id, {
           number,
-          name: name || undefined,
+          // null (not undefined) when cleared: undefined is dropped from the JSON body, so the
+          // server never heard about it and the old name stayed.
+          name: name || null,
           capacity: capacity || undefined,
           settings,
         });
@@ -462,7 +704,13 @@ function TableFormModal({ areaId, table, onClose, onCreate, onUpdate, onDeactiva
             <label htmlFor="name" className="mb-1 text-xs text-gray-500 dark:text-gray-400">
               Naziv (opciono)
             </label>
-            <input id="name" name="name" defaultValue={table?.name ?? ''} className={inputClass} />
+            <input
+              id="name"
+              name="name"
+              maxLength={100}
+              defaultValue={table?.name ?? ''}
+              className={inputClass}
+            />
           </div>
           <div className="flex flex-col">
             <label htmlFor="capacity" className="mb-1 text-xs text-gray-500 dark:text-gray-400">
@@ -484,7 +732,7 @@ function TableFormModal({ areaId, table, onClose, onCreate, onUpdate, onDeactiva
                 <button
                   key={option}
                   type="button"
-                  onClick={() => setShape(option)}
+                  onClick={() => chooseShape(option)}
                   aria-pressed={shape === option}
                   className={`flex flex-col items-center gap-1.5 rounded-lg border-2 py-2.5 text-xs transition ${
                     shape === option
@@ -507,6 +755,73 @@ function TableFormModal({ areaId, table, onClose, onCreate, onUpdate, onDeactiva
               ))}
             </div>
           </div>
+          {/* A round table has one diameter; the others have a width and a height. Bounds (half to
+              three times the shape's default) are checked in onSubmit, with a Serbian message, and
+              again by cloud-api; no min/max attributes, since the browser's own validation bubble
+              would pre-empt that message. */}
+          {shape === 'round' ? (
+            <div className="flex flex-col">
+              <label
+                htmlFor="table-diameter"
+                className="mb-1 text-xs text-gray-500 dark:text-gray-400"
+              >
+                Prečnik
+              </label>
+              <input
+                id="table-diameter"
+                type="number"
+                inputMode="numeric"
+                value={width}
+                onChange={(e) => {
+                  setWidth(e.target.value);
+                  setHeight(e.target.value);
+                  setSizeTouched(true);
+                }}
+                className={inputClass}
+              />
+            </div>
+          ) : (
+            <div className="grid grid-cols-2 gap-3">
+              <div className="flex flex-col">
+                <label
+                  htmlFor="table-width"
+                  className="mb-1 text-xs text-gray-500 dark:text-gray-400"
+                >
+                  Širina
+                </label>
+                <input
+                  id="table-width"
+                  type="number"
+                  inputMode="numeric"
+                  value={width}
+                  onChange={(e) => {
+                    setWidth(e.target.value);
+                    setSizeTouched(true);
+                  }}
+                  className={inputClass}
+                />
+              </div>
+              <div className="flex flex-col">
+                <label
+                  htmlFor="table-height"
+                  className="mb-1 text-xs text-gray-500 dark:text-gray-400"
+                >
+                  Visina
+                </label>
+                <input
+                  id="table-height"
+                  type="number"
+                  inputMode="numeric"
+                  value={height}
+                  onChange={(e) => {
+                    setHeight(e.target.value);
+                    setSizeTouched(true);
+                  }}
+                  className={inputClass}
+                />
+              </div>
+            </div>
+          )}
         </div>
 
         {error && (
