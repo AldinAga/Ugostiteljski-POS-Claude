@@ -149,6 +149,23 @@ describe('a gateway claims a terminal grant (Postgres)', () => {
     expect((await grantRow(grant.pairingCodeId)).redeemedAt).not.toBeNull();
   });
 
+  it('the tenant predicate refuses on its own, when the authority id alone would match', async () => {
+    // authority_device_id is a plain foreign key: nothing stops a grant of tenant A from naming
+    // tenant B's gateway. Only the tenant predicate separates them here.
+    const id = randomUUID();
+    const hash = crypto.createHash('sha256').update('TENANTXX').digest('hex');
+    await db.execute(
+      sql`insert into device_pairing_codes
+            (id, tenant_id, location_id, device_type, code_hash, authority_device_id, expires_at)
+          values (${id}, ${a.tenantId}, ${a.loc1}, 'pos', ${hash}, ${b.gw1.id},
+                  now() + interval '10 minutes')`
+    );
+    const before = await deviceCount(b.tenantId);
+    expect(await refusal(service.claimTerminalGrant(b.gw1, { code: 'TENANTXX' }))).toEqual(OTHER);
+    expect((await grantRow(id)).redeemedAt).toBeNull();
+    expect(await deviceCount(b.tenantId)).toBe(before);
+  });
+
   it('a claim of an unknown, used or expired code is INVALID_CODE', async () => {
     expect(await refusal(service.claimTerminalGrant(a.gw1, { code: 'ZZZZ2222' }))).toEqual(INVALID);
 
