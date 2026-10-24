@@ -298,10 +298,12 @@ export class DeviceService {
   async heartbeat(id: string, data: DeviceHeartbeatDto) {
     const device = await this.findByIdForCredentialAuth(id);
     if (!device) {
-      throw new NotFoundException('Device not found');
+      // Unknown, revoked and credential-less devices all answer the same 401 as a wrong
+      // credential, so the response never reveals whether a device id exists.
+      throw new UnauthorizedException('Invalid device credential');
     }
     if (device.status === 'revoked') {
-      throw new UnauthorizedException('Device is revoked');
+      throw new UnauthorizedException('Invalid device credential');
     }
 
     // A terminal row has no credential of its own (the gateway vouches for it). It must get the
@@ -341,10 +343,12 @@ export class DeviceService {
   async getUpdateChannel(id: string, credential: string) {
     const device = await this.findByIdForCredentialAuth(id);
     if (!device) {
-      throw new NotFoundException('Device not found');
+      // Unknown, revoked and credential-less devices all answer the same 401 as a wrong
+      // credential, so the response never reveals whether a device id exists.
+      throw new UnauthorizedException('Invalid device credential');
     }
     if (device.status === 'revoked') {
-      throw new UnauthorizedException('Device is revoked');
+      throw new UnauthorizedException('Invalid device credential');
     }
 
     // A terminal row has no credential of its own (the gateway vouches for it). It must get the

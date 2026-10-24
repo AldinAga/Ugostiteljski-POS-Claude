@@ -428,20 +428,20 @@ describe('DeviceService', () => {
 
       // A TypeError from Buffer.from(null) would be a 500, and would tell a prober that the row
       // exists and is credential-less; the answer must be the same 401 as any other failure.
-      await expect(
-        service.heartbeat('dev-t', { credential: plaintextCredential })
-      ).rejects.toBeInstanceOf(UnauthorizedException);
+      await expect(service.heartbeat('dev-t', { credential: plaintextCredential })).rejects.toThrow(
+        new UnauthorizedException('Invalid device credential')
+      );
       expect(db.update).not.toHaveBeenCalled();
     });
 
-    it('throws NotFoundException when the device does not exist', async () => {
+    it('throws the uniform 401 when the device does not exist', async () => {
       db.select.mockReturnValue({
         from: () => ({ where: () => ({ limit: jest.fn().mockResolvedValue([]) }) }),
       });
 
       await expect(
         service.heartbeat('missing', { credential: plaintextCredential })
-      ).rejects.toBeInstanceOf(NotFoundException);
+      ).rejects.toThrow(new UnauthorizedException('Invalid device credential'));
       expect(db.update).not.toHaveBeenCalled();
     });
 
@@ -456,9 +456,9 @@ describe('DeviceService', () => {
         }),
       });
 
-      await expect(
-        service.heartbeat('dev-1', { credential: plaintextCredential })
-      ).rejects.toBeInstanceOf(UnauthorizedException);
+      await expect(service.heartbeat('dev-1', { credential: plaintextCredential })).rejects.toThrow(
+        new UnauthorizedException('Invalid device credential')
+      );
       expect(db.update).not.toHaveBeenCalled();
     });
 
@@ -519,18 +519,18 @@ describe('DeviceService', () => {
         }),
       });
 
-      await expect(service.getUpdateChannel('dev-t', plaintextCredential)).rejects.toBeInstanceOf(
-        UnauthorizedException
+      await expect(service.getUpdateChannel('dev-t', plaintextCredential)).rejects.toThrow(
+        new UnauthorizedException('Invalid device credential')
       );
     });
 
-    it('throws NotFoundException when the device does not exist', async () => {
+    it('throws the uniform 401 when the device does not exist', async () => {
       db.select.mockReturnValueOnce({
         from: () => ({ where: () => ({ limit: jest.fn().mockResolvedValue([]) }) }),
       });
 
-      await expect(service.getUpdateChannel('missing', plaintextCredential)).rejects.toBeInstanceOf(
-        NotFoundException
+      await expect(service.getUpdateChannel('missing', plaintextCredential)).rejects.toThrow(
+        new UnauthorizedException('Invalid device credential')
       );
     });
 
