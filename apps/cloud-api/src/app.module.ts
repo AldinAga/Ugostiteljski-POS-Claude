@@ -1,7 +1,8 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
-import { ThrottlerModule, ThrottlerGuard } from '@nestjs/throttler';
+import { ThrottlerModule } from '@nestjs/throttler';
+import { DeviceThrottlerGuard } from './common/guards/device-throttler.guard';
 import { parseConfig, AppConfig } from './config';
 import { DatabaseModule } from './database/database.module';
 import { StorageModule } from './modules/storage/storage.module';
@@ -119,7 +120,7 @@ import { CsrfInterceptor, ProxyIdentityGuard, SessionAuthModule } from './common
     // default declared above.
     {
       provide: APP_GUARD,
-      useClass: ThrottlerGuard,
+      useClass: DeviceThrottlerGuard,
     },
     // Proxy route-class trust boundary. Enforcement is rollout-gated; known
     // identities are still classified while disabled for cookie negotiation.

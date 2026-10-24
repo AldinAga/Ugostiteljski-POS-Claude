@@ -136,12 +136,17 @@ describe('a gateway claims a terminal grant (Postgres)', () => {
     expect((await grantRow(grant.pairingCodeId)).redeemedAt).not.toBeNull();
   });
 
-  it('a gateway of another tenant cannot claim, and gets CODE_OTHER_LOCATION', async () => {
+  it('a gateway of another tenant cannot claim, and gets INVALID_CODE (a live code of another tenant looks like a typo)', async () => {
     const grant = await posGrant(a);
     const beforeA = await deviceCount(a.tenantId);
     const beforeB = await deviceCount(b.tenantId);
 
-    expect(await refusal(service.claimTerminalGrant(b.gw1, { code: grant.code }))).toEqual(OTHER);
+    const crossTenant = await refusal(service.claimTerminalGrant(b.gw1, { code: grant.code }));
+    expect(crossTenant).toEqual(INVALID);
+    // Indistinguishable from a code that never existed.
+    expect(crossTenant).toEqual(
+      await refusal(service.claimTerminalGrant(b.gw1, { code: 'ZZZZ2222' }))
+    );
     expect((await grantRow(grant.pairingCodeId)).redeemedAt).toBeNull();
     expect(await deviceCount(a.tenantId)).toBe(beforeA);
     expect(await deviceCount(b.tenantId)).toBe(beforeB);
@@ -164,7 +169,7 @@ describe('a gateway claims a terminal grant (Postgres)', () => {
                   now() + interval '10 minutes')`
     );
     const before = await deviceCount(b.tenantId);
-    expect(await refusal(service.claimTerminalGrant(b.gw1, { code: typed }))).toEqual(OTHER);
+    expect(await refusal(service.claimTerminalGrant(b.gw1, { code: typed }))).toEqual(INVALID);
     expect((await grantRow(id)).redeemedAt).toBeNull();
     expect(await deviceCount(b.tenantId)).toBe(before);
   });
@@ -268,6 +273,25 @@ describe('a gateway claims a terminal grant (Postgres)', () => {
     expect((await grantRow(grant.pairingCodeId)).redeemedAt).toBeNull();
     const ok = await service.claimTerminalGrant(a.gw1, { code: grant.code });
     expect(ok.deviceType).toBe('pos');
+  });
+
+  it('the public redeem answers a used or expired gateway grant exactly like an unknown code', async () => {
+    const unknown = await refusal(service.redeemPairingCode({ code: 'ZZZZ2222', name: 'X' }));
+
+    const used = await posGrant(a);
+    await service.claimTerminalGrant(a.gw1, { code: used.code });
+    expect(await refusal(service.redeemPairingCode({ code: used.code, name: 'X' }))).toEqual(
+      unknown
+    );
+
+    const expired = await posGrant(a);
+    await db
+      .update(schema.devicePairingCodes)
+      .set({ expiresAt: new Date(Date.now() - 1000) })
+      .where(eq(schema.devicePairingCodes.id, expired.pairingCodeId));
+    expect(await refusal(service.redeemPairingCode({ code: expired.code, name: 'X' }))).toEqual(
+      unknown
+    );
   });
 
   it('the terminal row has the gateway as parent, the grant station and no credential', async () => {

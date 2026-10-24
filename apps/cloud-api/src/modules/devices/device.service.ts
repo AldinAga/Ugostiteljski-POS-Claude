@@ -341,8 +341,10 @@ export class DeviceService {
         .returning();
 
       if (!grant) {
-        // Read-only, deliberately unscoped: it must see a grant of another tenant to tell a
-        // stranger's till from a typo. Nothing about the row is returned, only which refusal.
+        // Read-only and scoped to the gateway's own tenant: CODE_OTHER_LOCATION means "a live code
+        // of YOUR restaurant for another location". A code of another tenant must look exactly like
+        // a typo, or any authenticated gateway could probe which codes exist elsewhere. Nothing
+        // about the row is returned, only which refusal.
         const [seen] = await tx
           .select({
             authorityDeviceId: schema.devicePairingCodes.authorityDeviceId,
@@ -350,7 +352,12 @@ export class DeviceService {
             expiresAt: schema.devicePairingCodes.expiresAt,
           })
           .from(schema.devicePairingCodes)
-          .where(eq(schema.devicePairingCodes.codeHash, codeHash))
+          .where(
+            and(
+              eq(schema.devicePairingCodes.codeHash, codeHash),
+              eq(schema.devicePairingCodes.tenantId, gateway.tenantId)
+            )
+          )
           .limit(1);
         const live = seen && !seen.redeemedAt && new Date(seen.expiresAt).getTime() > now.getTime();
         if (live && seen.authorityDeviceId) {
@@ -496,11 +503,18 @@ export class DeviceService {
       if (!pairingCode) {
         throw new BadRequestException('Invalid pairing code');
       }
+      // A gateway-issued grant never reveals its state here: used and expired answer like an
+      // unknown code. (A live one is refused by the claiming UPDATE below.)
+      const gatewayIssued = Boolean(pairingCode.authorityDeviceId);
       if (pairingCode.redeemedAt) {
-        throw new BadRequestException('Pairing code has already been used');
+        throw new BadRequestException(
+          gatewayIssued ? 'Invalid pairing code' : 'Pairing code has already been used'
+        );
       }
       if (new Date(pairingCode.expiresAt).getTime() <= Date.now()) {
-        throw new BadRequestException('Pairing code has expired');
+        throw new BadRequestException(
+          gatewayIssued ? 'Invalid pairing code' : 'Pairing code has expired'
+        );
       }
 
       const plaintextCredential = generateCredential();

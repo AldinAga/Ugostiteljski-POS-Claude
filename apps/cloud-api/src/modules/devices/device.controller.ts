@@ -22,6 +22,7 @@ import {
   RedeemPairingCodeDto,
   DeviceHeartbeatDto,
 } from './device.dto';
+import { ThrottleByDevice } from '../../common/guards/device-throttler.guard';
 import { GatewayDeviceAuthGuard } from './gateway-device-auth.guard';
 import { RequireModule } from '../../common/guards/module.decorator';
 import { RequirePermission } from '../../common/guards/permissions.decorator';
@@ -124,6 +125,8 @@ export class DeviceController {
   // Authenticated by the gateway's own device credential, not by an employee session. A code is
   // short enough to be typed, so the route is throttled the way a guessing target should be.
   @UseGuards(GatewayDeviceAuthGuard)
+  // Keyed on X-Device-ID: gateways behind one proxy share an IP and must not share a bucket.
+  @ThrottleByDevice()
   @Throttle({ default: { limit: 10, ttl: 60_000 } })
   @ApiOperation({
     summary:
