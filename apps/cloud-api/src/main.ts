@@ -33,6 +33,7 @@ import { createNestLogger } from './common/logging';
 import { crashIngestBodyLimit } from './common/middleware/crash-ingest-body-limit.middleware';
 import { resolveUploadsDir } from './modules/storage/uploads-dir';
 import { resolveRequiredSecrets } from './bootstrap/resolve-secrets';
+import { applyTrustProxy } from './common/trust-proxy';
 
 async function bootstrap() {
   const logger = new Logger('Bootstrap');
@@ -80,6 +81,10 @@ async function bootstrap() {
   const appEnv = configService.get('appEnv');
   const publicBaseUrl = configService.get('publicBaseUrl');
   const corsOrigins = configService.get<string[]>('corsOrigins') || [];
+
+  // Believe X-Forwarded-For only when an operator states how many proxies sit in front (default 0
+  // = today's behaviour). See applyTrustProxy for why this is never on by default.
+  applyTrustProxy(app, configService.get<number>('trustProxyHops') ?? 0);
 
   // WebSocket gateways (e.g. KdsGateway, path /ws/kds) share this same HTTP
   // server/port rather than opening a separate port.

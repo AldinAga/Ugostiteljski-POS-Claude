@@ -1,6 +1,8 @@
 import { Module } from '@nestjs/common';
 import { AuditModule } from '../audit/audit.module';
 import { AuthModule } from '../auth/auth.module';
+import { LocateController } from './locate.controller';
+import { LocateService } from './locate.service';
 import { OnboardingController } from './onboarding.controller';
 import { FirstRunStepsService } from './first-run-steps.service';
 import { OnboardingService } from './onboarding.service';
@@ -10,8 +12,8 @@ import { OnboardingService } from './onboarding.service';
 @Module({
   // EmployeeService for the owner-PIN step, AuditService for its attributed "PIN set" row.
   imports: [AuthModule, AuditModule],
-  controllers: [OnboardingController],
-  providers: [OnboardingService, FirstRunStepsService],
+  controllers: [OnboardingController, LocateController],
+  providers: [OnboardingService, FirstRunStepsService, LocateService],
   exports: [OnboardingService],
 })
 export class OnboardingModule {}

@@ -1,0 +1,53 @@
+import { BadRequestException } from '@nestjs/common';
+import { LocateService, normalizeLanUrl } from './locate.service';
+
+// The database behaviour (code required, tenant scoping, announcement window) is proven against
+// real SQL in test/postgres/locate.postgres.spec.ts. What is checkable without a database is
+// that a malformed code never reaches one, and the shape of the addresses we accept.
+describe('LocateService without a database', () => {
+  const throwingDb = new Proxy(
+    {},
+    {
+      get() {
+        throw new Error('the database must not be touched');
+      },
+    }
+  );
+
+  it.each(['', 'abc', '0O1I0O1I', 'K7QM3XP', 'K7QM3XPAA', '<script>'])(
+    'malformed code %p is not_found without a database read',
+    async (code) => {
+      const service = new LocateService(throwingDb, () => new Date());
+      await expect(service.locate(code, '1.1.1.1')).resolves.toEqual({
+        kind: 'none',
+        reason: 'not_found',
+      });
+    }
+  );
+
+  describe('normalizeLanUrl', () => {
+    it.each([
+      ['http://192.168.1.5:3100', 'http://192.168.1.5:3100'],
+      ['http://192.168.1.5:3100/some/path?x=1', 'http://192.168.1.5:3100'],
+      ['http://10.0.0.2', 'http://10.0.0.2'],
+      ['http://172.16.4.4:8080', 'http://172.16.4.4:8080'],
+      ['http://pos-box.local:3100', 'http://pos-box.local:3100'],
+      ['https://192.168.0.9', 'https://192.168.0.9'],
+    ])('accepts %s', (input, expected) => {
+      expect(normalizeLanUrl(input)).toBe(expected);
+    });
+
+    it.each([
+      'http://evil.example.com',
+      'http://8.8.8.8',
+      'http://172.32.0.1',
+      'javascript:alert(1)',
+      'ftp://192.168.1.5',
+      'http://user:pw@192.168.1.5',
+      'not a url',
+      '',
+    ])('refuses %p', (input) => {
+      expect(() => normalizeLanUrl(input)).toThrow(BadRequestException);
+    });
+  });
+});

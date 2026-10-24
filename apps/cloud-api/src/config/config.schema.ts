@@ -15,6 +15,8 @@ export const configSchema = z.object({
   logLevel: z.enum(['debug', 'info', 'warn', 'error']).default('info'),
   publicBaseUrl: z.string().url().default('http://localhost:3000'),
   port: z.number().int().min(1).max(65535).default(3000),
+  // Reverse proxies in front of the API whose X-Forwarded-For is believed (main.ts). 0 = none.
+  trustProxyHops: z.number().int().min(0).max(10).default(0),
 
   // Explicit CORS allowlist. Reflecting `origin: true` (any origin) together
   // with `credentials: true` is a CORS misconfiguration — this must be a
@@ -181,6 +183,7 @@ export interface EnvConfig {
   LOG_LEVEL: string;
   PUBLIC_BASE_URL: string;
   PORT?: string;
+  TRUST_PROXY_HOPS?: string;
   CORS_ORIGINS?: string;
   BUILD_VERSION?: string;
   BUILD_COMMIT?: string;
@@ -216,6 +219,7 @@ export function parseConfig(env: EnvConfig): AppConfig {
     logLevel: env.LOG_LEVEL,
     publicBaseUrl: env.PUBLIC_BASE_URL,
     port: env.PORT ? parseInt(env.PORT, 10) : 3000,
+    trustProxyHops: env.TRUST_PROXY_HOPS ? Number(env.TRUST_PROXY_HOPS) : 0,
 
     corsOrigins: env.CORS_ORIGINS
       ? env.CORS_ORIGINS.split(',')
