@@ -26,7 +26,7 @@ type Step = 'location' | 'code' | 'verify' | 'terminals';
 const STEPS: { id: Step; label: string; icon: typeof Store }[] = [
   { id: 'location', label: 'Lokacija', icon: Store },
   { id: 'code', label: 'Kod za gateway', icon: PlugZap },
-  { id: 'verify', label: 'Provjera veze', icon: Router },
+  { id: 'verify', label: 'Provera veze', icon: Router },
   { id: 'terminals', label: 'Kase i kuhinja', icon: MonitorSmartphone },
 ];
 
@@ -254,7 +254,7 @@ export default function ConnectRestaurantPage() {
                 <Link href="/locations" className="font-medium text-primary-600 underline">
                   Dodajte lokaciju
                 </Link>{' '}
-                pa se vratite ovdje.
+                pa se vratite ovde.
               </p>
             ) : (
               <div className="grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label="Lokacija">
@@ -414,11 +414,11 @@ export default function ConnectRestaurantPage() {
 
         {step === 'verify' && status && (
           <div className="space-y-5">
-            <h2 className="text-lg font-semibold text-gray-900 dark:text-white">Provjera veze</h2>
+            <h2 className="text-lg font-semibold text-gray-900 dark:text-white">Provera veze</h2>
             <ul className="space-y-3">
               <CheckRow
                 done
-                label="Kod je iskorišten"
+                label="Kod je iskorišćen"
                 detail={status.device?.name ? `Gateway „${status.device.name}”` : undefined}
               />
               <CheckRow
@@ -435,7 +435,7 @@ export default function ConnectRestaurantPage() {
             </ul>
             {quietTooLong && (
               <p className="rounded-lg bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:bg-amber-950/30 dark:text-amber-200">
-                Gateway se još nije javio. Provjerite da je ponovo pokrenut (Docker ili Windows
+                Gateway se još nije javio. Proverite da je ponovo pokrenut (Docker ili Windows
                 servis) i da računar u restoranu ima internet. Stranica gateway-a pokazuje stanje
                 veze u kartici „Veza sa oblakom”.
               </p>

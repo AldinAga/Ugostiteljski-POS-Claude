@@ -1,4 +1,6 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import type { PairingCodeStatus } from '@/types';
 
@@ -143,7 +145,7 @@ describe('Povezivanje restorana wizard', () => {
     });
     rerender(<ConnectRestaurantPage />);
 
-    expect(screen.getByRole('heading', { name: 'Provjera veze' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Provera veze' })).toBeTruthy();
     expect(screen.getByText(/Gateway „Gateway sala”/)).toBeTruthy();
     const next = screen.getByRole('button', { name: /Dalje: kase i kuhinja/ }) as HTMLButtonElement;
     // Redemption alone is not proof the gateway runs with its new identity.
@@ -173,5 +175,16 @@ describe('Povezivanje restorana wizard', () => {
     render(<ConnectRestaurantPage />);
     expect(screen.queryByRole('button', { name: /Napravi kod/ })).toBeNull();
     expect(screen.getByText(/dozvola za upravljanje postavkama/)).toBeTruthy();
+  });
+
+  // The wizard steps are one page component, so the shipped copy is checked at its source: a step
+  // the test never reaches (empty locations, a quiet gateway) cannot hide an ijekavian word.
+  it('connect page copy is ekavian', () => {
+    const source = readFileSync(join(__dirname, '..', 'page.tsx'), 'utf8');
+    expect(source).not.toMatch(/Provjer|ovdje|iskorišten/);
+    expect(source).toContain('Provera veze');
+    expect(source).toContain('pa se vratite ovde');
+    expect(source).toContain('Kod je iskorišćen');
+    expect(source).toContain('Proverite da je ponovo pokrenut');
   });
 });
