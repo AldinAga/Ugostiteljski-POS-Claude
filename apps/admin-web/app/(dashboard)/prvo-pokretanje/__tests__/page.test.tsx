@@ -188,6 +188,7 @@ describe('Prvo pokretanje wizard', () => {
     stepCall.mockResolvedValueOnce({ copied: true, products: 12, missingStationCodes: [] });
     render(<PrvoPokretanjePage />);
     expect(screen.getByRole('status')).toBeTruthy();
+    expect(screen.getByText('Primer menija možete učitati i naknadno.')).toBeTruthy();
     await press('Učitaj primer menija');
     expect(stepCall).toHaveBeenCalledWith('menu', { mode: 'sample' });
     expect(screen.getByText('Primer menija je učitan.')).toBeTruthy();

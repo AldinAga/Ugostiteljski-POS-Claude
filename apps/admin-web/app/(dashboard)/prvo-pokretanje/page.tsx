@@ -428,7 +428,7 @@ function SampleMenuAction() {
 
   return (
     <div className="space-y-2 text-sm text-gray-600 dark:text-gray-300">
-      <p>Počeli ste sa praznim menijem? Primer menija možete učitati i sada.</p>
+      <p>Primer menija možete učitati i naknadno.</p>
       <ErrorLine message={guard.error} />
       {result && <p>{result}</p>}
       <button
