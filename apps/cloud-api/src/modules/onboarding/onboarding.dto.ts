@@ -4,7 +4,10 @@ import {
   ArrayMinSize,
   IsArray,
   IsIn,
+  IsInt,
   IsNotEmpty,
+  Max,
+  Min,
   IsOptional,
   IsString,
   IsUUID,
@@ -62,6 +65,14 @@ export class SetOwnerPinDto {
   @IsString()
   @IsNotEmpty()
   pin!: string;
+}
+
+export class CreateTablesDto {
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(200)
+  count?: number;
 }
 
 export const ONBOARDING_STEP_KEYS = [

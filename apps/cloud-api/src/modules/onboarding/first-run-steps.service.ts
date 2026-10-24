@@ -6,7 +6,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { and, asc, eq, inArray } from 'drizzle-orm';
-import { kitchenStations, legalEntities, locations } from '../../database/schema';
+import { areas, kitchenStations, legalEntities, locations, tables } from '../../database/schema';
 import { EmployeeService } from '../auth/employee.service';
 import { OnboardingService } from './onboarding.service';
 
@@ -31,6 +31,18 @@ const STATION_CATALOG: ReadonlyArray<{ code: StationCode; displayOrder: number }
   { code: 'Beverages', displayOrder: 2 },
   { code: 'Pastry', displayOrder: 3 },
 ];
+
+export interface CreateTablesResult {
+  areaId: string;
+  /** Tables this call inserted. */
+  created: number;
+  /** Requested table numbers that already existed and were left untouched. */
+  kept: number;
+}
+
+const MAX_TABLES = 200;
+const SALA_NAME = 'Sala';
+const SALA_CODE = 'SALA';
 
 export type CreateLocationInput =
   { name: string; address?: string } | { useExistingLocationId: string };
@@ -268,6 +280,75 @@ export class FirstRunStepsService {
         .map((s) => s.code)
         .filter((c) => c in stationIdsByCode && !created.includes(c));
       return { stationIdsByCode, created, kept };
+    });
+  }
+
+  /**
+   * Makes area "Sala" with tables 1..count at the wizard's location. Safe to call again with a
+   * higher count: only the missing numbers are inserted, so the step is also how a restaurant adds
+   * tables later, and the answer says exactly how many this call made and how many already existed.
+   *
+   * Unlike the other steps the effect is NOT gated on winning the claim. The claim only settles the
+   * step's status; what keeps concurrent or repeated calls from duplicating anything is the pair of
+   * unique indexes (areas_code_location_idx, tables_number_area_idx) behind ON CONFLICT DO NOTHING.
+   */
+  async createTables(tenantId: string, count = 10): Promise<CreateTablesResult> {
+    // Shape is validated before a transaction opens: a refused input must cost nothing.
+    if (!Number.isInteger(count) || count < 1 || count > MAX_TABLES) {
+      throw new BadRequestException(`Broj stolova mora biti od 1 do ${MAX_TABLES}.`);
+    }
+
+    return this.db.transaction(async (tx: any): Promise<CreateTablesResult> => {
+      const locationId = await this.storedLocationId(tx, tenantId);
+      if (!locationId) throw new ConflictException('Prvo napravite lokal.');
+      // `tables` has no tenant column, so the tenant scope is this location. result_ref is a
+      // claimed, tenant-scoped value, but it is re-checked against the tenant before anything is
+      // written under it: a wrong or stale reference must not become a write into another tenant.
+      const [own] = await tx
+        .select({ id: locations.id })
+        .from(locations)
+        .where(and(eq(locations.id, locationId), eq(locations.tenantId, tenantId)))
+        .limit(1);
+      if (!own) throw new ConflictException('Lokal nije pronađen.');
+
+      const inserted: Array<{ id: string }> = await tx
+        .insert(areas)
+        .values({
+          locationId: own.id,
+          name: SALA_NAME,
+          code: SALA_CODE,
+          displayOrder: 1,
+        })
+        .onConflictDoNothing({ target: [areas.locationId, areas.code] })
+        .returning({ id: areas.id });
+      let areaId = inserted[0]?.id;
+      if (!areaId) {
+        // The area exists already (made by hand, or by an earlier call). It is looked up on this
+        // location only, never by code alone: another restaurant's "SALA" is not ours.
+        const [existing] = await tx
+          .select({ id: areas.id, isActive: areas.isActive })
+          .from(areas)
+          .where(and(eq(areas.locationId, own.id), eq(areas.code, SALA_CODE)))
+          .limit(1);
+        if (!existing) throw new ConflictException('Sala nije napravljena. Pokušajte ponovo.');
+        // Tables put into a switched-off area would be invisible; reactivating it is not this
+        // step's call, so it refuses and rolls back instead of reporting tables nobody can see.
+        if (!existing.isActive) {
+          throw new ConflictException('Sala je isključena. Uključite je pa pokušajte ponovo.');
+        }
+        areaId = existing.id as string;
+      }
+
+      await this.onboarding.claimStep(tx, tenantId, 'tables', 'done', areaId as string);
+
+      const made: Array<{ number: number }> = await tx
+        .insert(tables)
+        .values(
+          Array.from({ length: count }, (_, i) => ({ areaId: areaId as string, number: i + 1 }))
+        )
+        .onConflictDoNothing({ target: [tables.areaId, tables.number] })
+        .returning({ number: tables.number });
+      return { areaId: areaId as string, created: made.length, kept: count - made.length };
     });
   }
 

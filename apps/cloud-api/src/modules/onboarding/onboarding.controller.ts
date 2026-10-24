@@ -14,7 +14,12 @@ import { Throttle } from '@nestjs/throttler';
 import { RequireModule } from '../../common/guards/module.decorator';
 import { RequirePermission } from '../../common/guards/permissions.decorator';
 import { AuditService } from '../audit/audit.service';
-import { CreateLocationDto, CreateStationsDto, SetOwnerPinDto } from './onboarding.dto';
+import {
+  CreateLocationDto,
+  CreateStationsDto,
+  CreateTablesDto,
+  SetOwnerPinDto,
+} from './onboarding.dto';
 import { FirstRunStepsService } from './first-run-steps.service';
 import { OnboardingService } from './onboarding.service';
 
@@ -62,6 +67,14 @@ export class OnboardingController {
   @ApiOperation({ summary: 'Korak Stanice: napravi podrazumevane stanice' })
   createStations(@Body() body: CreateStationsDto, @Req() request: any) {
     return this.steps.createStations(request.tenantId, body as any);
+  }
+
+  @Post('steps/tables')
+  @RequirePermission('settings.manage')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Korak Stolovi: napravi salu i stolove 1..N' })
+  createTables(@Body() body: CreateTablesDto, @Req() request: any) {
+    return this.steps.createTables(request.tenantId, body.count);
   }
 
   @Post('steps/owner-pin')

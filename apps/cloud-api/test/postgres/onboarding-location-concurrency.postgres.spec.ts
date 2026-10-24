@@ -33,7 +33,11 @@ maybe('first-run step "Lokal" under real concurrency', () => {
     await db.execute(
       sql`insert into legal_entities (tenant_id, name, is_default) values (${tenant}, 'Race d.o.o.', true)`
     );
-    const service = new FirstRunStepsService(db as any, new OnboardingService(db as any), {} as any);
+    const service = new FirstRunStepsService(
+      db as any,
+      new OnboardingService(db as any),
+      {} as any
+    );
 
     const [a, b] = await Promise.all([
       service.createLocation(tenant, { name: 'Lokal 1' }),
