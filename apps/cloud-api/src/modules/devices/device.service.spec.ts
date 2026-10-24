@@ -433,6 +433,90 @@ describe('DeviceService', () => {
     });
   });
 
+  // A grant a gateway issued is the gateway's to claim. The predicate that enforces it sits in the
+  // claiming UPDATE and is proven against real SQL in
+  // test/postgres/terminal-claim-concurrency.postgres.spec.ts; this pins the honest refusal.
+  describe('redeemPairingCode — gateway-issued grants', () => {
+    it('answers a gateway-bound grant exactly like an unknown code and returns no device', async () => {
+      db.select.mockReturnValue({
+        from: () => ({
+          where: () => ({
+            limit: jest.fn().mockResolvedValue([
+              {
+                id: 'pc-1',
+                tenantId: 't1',
+                locationId: 'loc-1',
+                deviceType: 'pos',
+                authorityDeviceId: 'gw-1',
+                redeemedAt: null,
+                expiresAt: new Date(Date.now() + 10000),
+              },
+            ]),
+          }),
+        }),
+      });
+      db.insert.mockReturnValue(makeInsertReturning([{ id: 'dev-x', tenantId: 't1' }]));
+      db.update.mockReturnValue({
+        set: jest.fn(() => ({
+          where: jest.fn(() => ({ returning: jest.fn().mockResolvedValue([]) })),
+        })),
+      });
+
+      const err: any = await service.redeemPairingCode({ code: 'ABCDEFGHJK', name: 'X' }).then(
+        () => null,
+        (e) => e
+      );
+      expect(err).toBeInstanceOf(BadRequestException);
+      expect(err.message).toBe('Invalid pairing code');
+    });
+  });
+
+  describe('authenticateGateway', () => {
+    const credential = 'gateway-credential';
+    const gw = {
+      id: '11111111-1111-4111-8111-111111111111',
+      tenantId: 't1',
+      locationId: 'loc-1',
+      deviceType: 'site_gateway',
+      status: 'active',
+      credentialHash: sha256Hex(credential),
+    };
+    const found = (row: any) =>
+      db.select.mockReturnValue({
+        from: () => ({
+          where: () => ({ limit: jest.fn().mockResolvedValue(row ? [row] : []) }),
+        }),
+      });
+    const uniform = new UnauthorizedException('Invalid device credential');
+
+    it('returns the gateway identity for an active gateway with the right credential', async () => {
+      found(gw);
+      await expect(service.authenticateGateway(gw.id, credential)).resolves.toEqual({
+        id: gw.id,
+        tenantId: 't1',
+        locationId: 'loc-1',
+      });
+    });
+
+    it.each([
+      ['unknown device', null],
+      ['revoked gateway', { ...gw, status: 'revoked' }],
+      ['credential-less device', { ...gw, credentialHash: null }],
+      ['device that is not a gateway', { ...gw, deviceType: 'pos' }],
+    ])('answers the uniform 401 for a %s', async (_label, row) => {
+      found(row);
+      await expect(service.authenticateGateway(gw.id, credential)).rejects.toThrow(uniform);
+    });
+
+    it('answers the uniform 401 for a wrong credential and for malformed input', async () => {
+      found(gw);
+      await expect(service.authenticateGateway(gw.id, 'wrong')).rejects.toThrow(uniform);
+      await expect(service.authenticateGateway(gw.id, undefined)).rejects.toThrow(uniform);
+      await expect(service.authenticateGateway('not-a-uuid', credential)).rejects.toThrow(uniform);
+      await expect(service.authenticateGateway(undefined, credential)).rejects.toThrow(uniform);
+    });
+  });
+
   describe('heartbeat', () => {
     const plaintextCredential = 'super-secret-device-credential';
     const credentialHash = sha256Hex(plaintextCredential);

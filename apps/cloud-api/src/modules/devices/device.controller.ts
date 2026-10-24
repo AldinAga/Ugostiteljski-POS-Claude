@@ -9,13 +9,20 @@ import {
   Post,
   Req,
   ServiceUnavailableException,
+  UseGuards,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import { DeviceService } from './device.service';
 import { Ed25519Service } from '../../common/crypto/ed25519.service';
-import { GeneratePairingCodeDto, RedeemPairingCodeDto, DeviceHeartbeatDto } from './device.dto';
+import {
+  ClaimTerminalGrantDto,
+  GeneratePairingCodeDto,
+  RedeemPairingCodeDto,
+  DeviceHeartbeatDto,
+} from './device.dto';
+import { GatewayDeviceAuthGuard } from './gateway-device-auth.guard';
 import { RequireModule } from '../../common/guards/module.decorator';
 import { RequirePermission } from '../../common/guards/permissions.decorator';
 import { SkipAuth } from '../../common/guards/jwt-auth.decorator';
@@ -109,6 +116,33 @@ export class DeviceController {
   @HttpCode(HttpStatus.CREATED)
   async redeemPairingCode(@Body() data: RedeemPairingCodeDto) {
     return this.deviceService.redeemPairingCode(data);
+  }
+
+  @Post('pairing-codes/claim-terminal')
+  @SkipAuth()
+  @SkipTenancy()
+  // Authenticated by the gateway's own device credential, not by an employee session. A code is
+  // short enough to be typed, so the route is throttled the way a guessing target should be.
+  @UseGuards(GatewayDeviceAuthGuard)
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @ApiOperation({
+    summary:
+      'A site gateway claims the till/kitchen-screen code typed on one of its terminals (gateway credential)',
+  })
+  @ApiResponse({
+    status: 201,
+    description: 'Terminal registered under the gateway; locator returned once',
+  })
+  @ApiResponse({
+    status: 400,
+    description: 'INVALID_CODE, or CODE_OTHER_LOCATION for another restaurant',
+  })
+  @ApiResponse({ status: 401, description: 'Unknown/revoked gateway or invalid credential' })
+  @HttpCode(HttpStatus.CREATED)
+  async claimTerminal(@Body() data: ClaimTerminalGrantDto, @Req() request: any) {
+    // The gateway comes from the guard (request.gateway), derived from its stored row; the body
+    // carries no tenant, location or gateway id to trust.
+    return this.deviceService.claimTerminalGrant(request.gateway, data);
   }
 
   @Post(':id/heartbeat')

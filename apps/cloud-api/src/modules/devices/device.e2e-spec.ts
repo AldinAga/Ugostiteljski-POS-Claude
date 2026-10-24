@@ -195,7 +195,8 @@ function httpCall(
   app: INestApplication,
   method: string,
   path: string,
-  body?: unknown
+  body?: unknown,
+  headers: Record<string, string> = {}
 ): Promise<HTTPRes> {
   const server = app.getHttpServer();
   const addr = server.address();
@@ -210,6 +211,7 @@ function httpCall(
         path,
         headers: {
           'content-type': 'application/json',
+          ...headers,
           ...(payload !== undefined ? { 'content-length': Buffer.byteLength(payload) } : {}),
         },
       },
@@ -455,5 +457,65 @@ describe('Devices — e2e (real app + in-memory store)', () => {
   it('POST /:id/revoke — 404 for an unknown device', async () => {
     const res = await httpCall(app, 'POST', `${BASE}/99999999-9999-4999-8999-999999999999/revoke`);
     expect(res.status).toBe(404);
+  });
+
+  describe('POST /pairing-codes/claim-terminal — gateway credential', () => {
+    const CLAIM = `${BASE}/pairing-codes/claim-terminal`;
+    const GW = '33333333-3333-4333-8333-333333333333';
+    const REVOKED_GW = '44444444-4444-4444-8444-444444444444';
+    const SECRET = 'gateway-secret-credential';
+    const hash = crypto.createHash('sha256').update(SECRET).digest('hex');
+
+    beforeAll(() => {
+      const base = {
+        tenantId: TENANT,
+        locationId: LOCATION,
+        deviceType: 'site_gateway',
+        name: 'GW',
+      };
+      store
+        ._table(schema.devices)
+        .push(
+          { ...base, id: GW, status: 'active', credentialHash: hash },
+          { ...base, id: REVOKED_GW, status: 'revoked', credentialHash: hash }
+        );
+    });
+
+    const asGateway = (id: string, credential: string) => ({
+      'x-device-id': id,
+      'x-device-credential': credential,
+    });
+
+    it('claim-terminal with a revoked gateway credential returns 401', async () => {
+      const res = await httpCall(
+        app,
+        'POST',
+        CLAIM,
+        { code: 'ABCDEFGH' },
+        asGateway(REVOKED_GW, SECRET)
+      );
+      expect(res.status).toBe(401);
+      expect(res.body.message).toBe('Invalid device credential');
+    });
+
+    it('answers the same 401 for a wrong credential, an unknown id and missing headers', async () => {
+      const bodies: string[] = [];
+      for (const headers of [
+        asGateway(GW, 'wrong'),
+        asGateway('99999999-9999-4999-8999-999999999999', SECRET),
+        {},
+      ]) {
+        const res = await httpCall(app, 'POST', CLAIM, { code: 'ABCDEFGH' }, headers);
+        expect(res.status).toBe(401);
+        bodies.push(res.body.message);
+      }
+      expect(new Set(bodies)).toEqual(new Set(['Invalid device credential']));
+    });
+
+    it('an authenticated gateway reaches the claim and gets the honest invalid-code refusal', async () => {
+      const res = await httpCall(app, 'POST', CLAIM, { code: 'ZZZZ2222' }, asGateway(GW, SECRET));
+      expect(res.status).toBe(400);
+      expect(res.body.code).toBe('INVALID_CODE');
+    });
   });
 });

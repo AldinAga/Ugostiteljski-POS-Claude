@@ -15,8 +15,14 @@ import {
   normalizeCode,
 } from '@pos/contracts';
 import * as schema from '../../database/schema';
-import { and, eq, isNull } from 'drizzle-orm';
-import { GeneratePairingCodeDto, RedeemPairingCodeDto, DeviceHeartbeatDto } from './device.dto';
+import { and, eq, gt, inArray, isNull, sql } from 'drizzle-orm';
+import {
+  ClaimTerminalGrantDto,
+  GeneratePairingCodeDto,
+  RedeemPairingCodeDto,
+  DeviceHeartbeatDto,
+} from './device.dto';
+import type { AuthenticatedGateway } from './gateway-device-auth.guard';
 import { ParentLinkClient } from '../parent-link/parent-link.client';
 import { ParentRequestError } from '../parent-link/parent-link.errors';
 
@@ -24,6 +30,10 @@ const CREDENTIAL_BYTES = 32;
 
 /** Terminals that run behind a site gateway; the gateway vouches for them. */
 const GATEWAY_BOUND_TYPES: ReadonlyArray<string> = ['pos', 'kds'];
+
+const TERMINAL_TYPES = ['pos', 'kds'] as const;
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const GATEWAY_NOT_FOUND = 'Gateway nije pronađen za ovaj lokal.';
 const STATION_NOT_FOUND = 'Stanica ne pripada ovom lokalu.';
@@ -46,6 +56,18 @@ function generateCredential(): string {
 function toPublicDevice(device: schema.Device) {
   const { credentialHash: _credentialHash, ...rest } = device;
   return rest;
+}
+
+/** What a gateway gets back for a terminal it just claimed. There is no credential: the gateway vouches. */
+export interface TerminalClaimResult {
+  deviceId: string;
+  deviceType: 'pos' | 'kds';
+  name: string;
+  kitchenStationId: string | null;
+  tenantId: string;
+  locationId: string | null;
+  /** Shown once; only its SHA-256 is stored (devices.locator_hash). */
+  locatorToken: string;
 }
 
 export interface RedeemResult {
@@ -248,6 +270,172 @@ export class DeviceService {
   }
 
   /**
+   * Authenticates a site gateway by its own credential. Unknown, revoked, credential-less and
+   * not-a-gateway devices, a wrong credential and malformed input all answer the one 401, so a
+   * prober learns nothing about which device ids exist. The tenant and location come from the
+   * stored row; the caller supplies neither.
+   */
+  async authenticateGateway(
+    id: string | undefined,
+    credential: string | undefined
+  ): Promise<AuthenticatedGateway> {
+    const refuse = () => new UnauthorizedException('Invalid device credential');
+    if (
+      typeof id !== 'string' ||
+      !UUID_RE.test(id) ||
+      typeof credential !== 'string' ||
+      !credential
+    ) {
+      throw refuse();
+    }
+    const device = await this.findByIdForCredentialAuth(id);
+    if (
+      !device ||
+      device.status !== 'active' ||
+      device.deviceType !== 'site_gateway' ||
+      !device.credentialHash
+    ) {
+      throw refuse();
+    }
+    const expected = Buffer.from(device.credentialHash, 'hex');
+    const provided = Buffer.from(sha256Hex(credential), 'hex');
+    if (expected.length !== provided.length || !crypto.timingSafeEqual(expected, provided)) {
+      throw refuse();
+    }
+    return { id: device.id, tenantId: device.tenantId, locationId: device.locationId };
+  }
+
+  /**
+   * A site gateway claims the grant an operator typed on one of its terminals, and the terminal
+   * becomes a child device of that gateway. This is the only place a pos/kds grant is spent.
+   *
+   * The claim is the conditional UPDATE: the grant is taken only if it is unused, unexpired, was
+   * issued FOR THIS gateway and belongs to this gateway's tenant. Nothing is read first and then
+   * written; when the UPDATE returns no row the grant is untouched, and a read-only lookup (same
+   * transaction) only chooses the reason to give. A live grant that exists for some other
+   * gateway, of this tenant or any other, answers CODE_OTHER_LOCATION so the operator knows the
+   * code was typed on a till of a different restaurant; every other miss is INVALID_CODE and
+   * does not reveal whether the code ever existed.
+   */
+  async claimTerminalGrant(
+    gateway: AuthenticatedGateway,
+    input: Pick<ClaimTerminalGrantDto, 'code' | 'name' | 'platform' | 'appVersion'>
+  ): Promise<TerminalClaimResult> {
+    const codeHash = sha256Hex(normalizeCode(input.code));
+
+    return this.db.transaction(async (tx: any) => {
+      const now = new Date();
+      const [grant] = await tx
+        .update(schema.devicePairingCodes)
+        .set({ redeemedAt: now })
+        .where(
+          and(
+            eq(schema.devicePairingCodes.codeHash, codeHash),
+            isNull(schema.devicePairingCodes.redeemedAt),
+            gt(schema.devicePairingCodes.expiresAt, now),
+            eq(schema.devicePairingCodes.authorityDeviceId, gateway.id),
+            eq(schema.devicePairingCodes.tenantId, gateway.tenantId),
+            inArray(schema.devicePairingCodes.deviceType, [...TERMINAL_TYPES])
+          )
+        )
+        .returning();
+
+      if (!grant) {
+        // Read-only, deliberately unscoped: it must see a grant of another tenant to tell a
+        // stranger's till from a typo. Nothing about the row is returned, only which refusal.
+        const [seen] = await tx
+          .select({
+            authorityDeviceId: schema.devicePairingCodes.authorityDeviceId,
+            redeemedAt: schema.devicePairingCodes.redeemedAt,
+            expiresAt: schema.devicePairingCodes.expiresAt,
+          })
+          .from(schema.devicePairingCodes)
+          .where(eq(schema.devicePairingCodes.codeHash, codeHash))
+          .limit(1);
+        const live = seen && !seen.redeemedAt && new Date(seen.expiresAt).getTime() > now.getTime();
+        if (live && seen.authorityDeviceId) {
+          throw new BadRequestException({
+            code: 'CODE_OTHER_LOCATION',
+            message: 'Ovaj kod je napravljen za drugi lokal.',
+          });
+        }
+        throw new BadRequestException({
+          code: 'INVALID_CODE',
+          message: 'Kod nije ispravan ili je istekao.',
+        });
+      }
+
+      const deviceType = grant.deviceType as 'pos' | 'kds';
+      let name: string | null = grant.displayName?.trim() || input.name?.trim() || null;
+      if (!name) {
+        const [{ n }] = await tx
+          .select({ n: sql<number>`count(*)::int` })
+          .from(schema.devices)
+          .where(
+            and(
+              eq(schema.devices.tenantId, gateway.tenantId),
+              eq(schema.devices.parentDeviceId, gateway.id),
+              eq(schema.devices.deviceType, deviceType)
+            )
+          );
+        name = `${deviceType === 'pos' ? 'Kasa' : 'Kuhinjski ekran'} ${n + 1}`;
+      }
+
+      // A terminal has no credential of its own; this token only lets the terminal find its
+      // gateway again. Returned once, stored as a hash.
+      const locatorToken = crypto.randomBytes(CREDENTIAL_BYTES).toString('hex');
+
+      const [device] = await tx
+        .insert(schema.devices)
+        .values({
+          id: crypto.randomUUID(),
+          tenantId: grant.tenantId,
+          locationId: grant.locationId,
+          deviceType,
+          name,
+          platform: input.platform ?? null,
+          appVersion: input.appVersion ?? null,
+          credentialHash: null,
+          parentDeviceId: gateway.id,
+          kitchenStationId: grant.kitchenStationId,
+          locatorHash: sha256Hex(locatorToken),
+          status: 'active',
+          registeredAt: now,
+          createdAt: now,
+          updatedAt: now,
+        })
+        .returning();
+
+      const linked = await tx
+        .update(schema.devicePairingCodes)
+        .set({ redeemedDeviceId: device.id })
+        .where(
+          and(
+            eq(schema.devicePairingCodes.id, grant.id),
+            eq(schema.devicePairingCodes.tenantId, gateway.tenantId)
+          )
+        )
+        .returning({ id: schema.devicePairingCodes.id });
+      if (!linked.length) {
+        throw new BadRequestException({
+          code: 'INVALID_CODE',
+          message: 'Kod nije ispravan ili je istekao.',
+        });
+      }
+
+      return {
+        deviceId: device.id,
+        deviceType,
+        name: device.name,
+        kitchenStationId: device.kitchenStationId ?? null,
+        tenantId: device.tenantId,
+        locationId: device.locationId ?? null,
+        locatorToken,
+      };
+    });
+  }
+
+  /**
    * A site gateway is an on-prem installation of Centralni admin (phase 2): ask the parent for
    * an installation and hand its activation code to the gateway, which activates itself with
    * it. tenants.id IS the parent's client id (spec §12), so the tenant goes in as the client.
@@ -344,14 +532,36 @@ export class DeviceService {
         .where(
           and(
             eq(schema.devicePairingCodes.id, pairingCode.id),
-            isNull(schema.devicePairingCodes.redeemedAt)
+            isNull(schema.devicePairingCodes.redeemedAt),
+            // A grant a gateway issued (pos/kds) is the gateway's to claim, through
+            // claimTerminalGrant. This public route mints a CREDENTIALED device, so letting it
+            // redeem such a grant would bypass the gateway claim. The predicate is here, in the
+            // UPDATE that decides, and not in the read above, so no interleaving can skip it.
+            isNull(schema.devicePairingCodes.authorityDeviceId),
+            // Re-link guard: an installation that already belongs to a restaurant must not take
+            // a code issued for another one. Same place, same reason: a refusal leaves the code
+            // unclaimed and the device insert above rolls back.
+            data.expectedTenantId
+              ? eq(schema.devicePairingCodes.tenantId, data.expectedTenantId)
+              : undefined
           )
         )
         .returning({ id: schema.devicePairingCodes.id });
 
       if (!claimed.length) {
-        // Lost the race to a concurrent redemption of the same code — roll back
-        // (the device insert above is undone with this transaction) and reject.
+        // Nothing was claimed and the transaction rolls back (the device insert above is undone
+        // with it). The row read above only picks the honest reason; it decided nothing.
+        if (pairingCode.authorityDeviceId) {
+          // Same answer as an unknown code: this route must not confirm that a gateway's grant exists.
+          throw new BadRequestException('Invalid pairing code');
+        }
+        if (data.expectedTenantId && pairingCode.tenantId !== data.expectedTenantId) {
+          throw new BadRequestException({
+            code: 'TENANT_MISMATCH',
+            message: 'Ovaj kod je za drugi lokal; gateway ima neposlate račune svog lokala.',
+          });
+        }
+        // Lost the race to a concurrent redemption of the same code.
         throw new BadRequestException('Pairing code has already been used');
       }
 

@@ -166,6 +166,26 @@ describe('terminal pairing codes bound to a gateway (Postgres)', () => {
     ).rejects.toThrow('Gateway nije pronađen za ovaj lokal.');
   });
 
+  it('an active device that is not a gateway cannot be named as the gateway', async () => {
+    // Same tenant, same location, active, credentialed: only the device_type predicate stands
+    // between a till and the right to vouch for other terminals.
+    const id = randomUUID();
+    await db.execute(
+      sql`insert into devices (id, tenant_id, location_id, device_type, name, credential_hash, status)
+          values (${id}, ${a.tenantId}, ${a.locA}, 'pos', 'Obična kasa', ${'f'.repeat(64)}, 'active')`
+    );
+    const before = await codeCount(a.tenantId);
+    await expect(
+      service.generatePairingCode({
+        tenantId: a.tenantId,
+        locationId: a.locA,
+        deviceType: 'pos',
+        gatewayDeviceId: id,
+      })
+    ).rejects.toThrow('Gateway nije pronađen za ovaj lokal.');
+    expect(await codeCount(a.tenantId)).toBe(before);
+  });
+
   it('a revoked gateway is refused', async () => {
     const loc = a.locA;
     const id = randomUUID();

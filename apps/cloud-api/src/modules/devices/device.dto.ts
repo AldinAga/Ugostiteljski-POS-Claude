@@ -84,4 +84,40 @@ export class RedeemPairingCodeDto {
   @IsOptional()
   @IsString()
   stationId?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'Re-link guard: the restaurant (tenant) this installation already belongs to. A code issued ' +
+      'for any other restaurant is refused and stays unclaimed. It can only make a redeem stricter.',
+  })
+  @IsOptional()
+  @IsUUID()
+  expectedTenantId?: string;
+}
+
+/** A site gateway claiming the grant that a till or kitchen screen typed on its own page. */
+export class ClaimTerminalGrantDto {
+  @ApiProperty({ description: 'Plaintext one-time code shown to the operator by the wizard' })
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(32)
+  code!: string;
+
+  @ApiPropertyOptional({ description: 'Name typed on the terminal; a name set on the grant wins' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(150)
+  name?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  platform?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(50)
+  appVersion?: string;
 }
