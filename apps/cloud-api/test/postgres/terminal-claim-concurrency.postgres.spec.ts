@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import * as crypto from 'node:crypto';
 import { BadRequestException } from '@nestjs/common';
+import { generatePairingCode } from '@pos/contracts';
 import { eq, sql } from 'drizzle-orm';
 import * as schema from '../../src/database/schema';
 import { DeviceService } from '../../src/modules/devices/device.service';
@@ -153,7 +154,9 @@ describe('a gateway claims a terminal grant (Postgres)', () => {
     // authority_device_id is a plain foreign key: nothing stops a grant of tenant A from naming
     // tenant B's gateway. Only the tenant predicate separates them here.
     const id = randomUUID();
-    const hash = crypto.createHash('sha256').update('TENANTXX').digest('hex');
+    // Random per run: the database persists across runs and code_hash is unique.
+    const typed = generatePairingCode();
+    const hash = crypto.createHash('sha256').update(typed).digest('hex');
     await db.execute(
       sql`insert into device_pairing_codes
             (id, tenant_id, location_id, device_type, code_hash, authority_device_id, expires_at)
@@ -161,7 +164,7 @@ describe('a gateway claims a terminal grant (Postgres)', () => {
                   now() + interval '10 minutes')`
     );
     const before = await deviceCount(b.tenantId);
-    expect(await refusal(service.claimTerminalGrant(b.gw1, { code: 'TENANTXX' }))).toEqual(OTHER);
+    expect(await refusal(service.claimTerminalGrant(b.gw1, { code: typed }))).toEqual(OTHER);
     expect((await grantRow(id)).redeemedAt).toBeNull();
     expect(await deviceCount(b.tenantId)).toBe(before);
   });
