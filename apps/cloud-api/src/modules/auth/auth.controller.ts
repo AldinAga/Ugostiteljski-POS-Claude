@@ -27,7 +27,7 @@ import { LoginDto, RegisterDto } from './auth.dto';
 import { CsrfService, ProxyIdentityService, SessionCookieService } from '../../common/auth';
 import { TurnstileService } from '../platform/turnstile.service';
 import { issueLoginSession } from './login-session';
-import { RequirePermission } from '../../common/guards/permissions.decorator';
+import { AllowKdsTerminal } from '../../common/guards/permissions.decorator';
 
 @ApiTags('auth')
 @Controller('auth')
@@ -164,7 +164,12 @@ export class AuthController {
   // orders.read) -- and a route can name only one key. The ticket merely
   // authenticates the socket; KdsGateway checks the matching permission on every
   // subscription frame. Allowlisted in require-permission-coverage.spec.ts.
+  //
+  // A kitchen screen behind a gateway has no employee, and is allowed here (and nowhere else
+  // that names no permission) by @AllowKdsTerminal: its ticket carries the screen and its
+  // location, taken from the authenticated terminal, never from the request.
   @Post('ws-ticket')
+  @AllowKdsTerminal()
   @HttpCode(HttpStatus.OK)
   @Header('Cache-Control', 'no-store')
   async issueWsTicket(@Req() request: any) {
@@ -173,6 +178,13 @@ export class AuthController {
     // on /ws/kds. Guests have no WebSocket use at all (they poll).
     if (request.guestTableId) {
       throw new ForbiddenException('Gost ne može otvoriti vezu osoblja.');
+    }
+    const terminal = request.gatewayTerminal;
+    if (!request.employeeId && terminal?.terminalType === 'kds') {
+      return this.authTokenService.issueKdsTerminalWsTicket(terminal.tenantId, {
+        terminalId: terminal.terminalId,
+        locationId: terminal.locationId,
+      });
     }
     return this.authTokenService.issueWsTicket(request.employeeId, request.tenantId);
   }

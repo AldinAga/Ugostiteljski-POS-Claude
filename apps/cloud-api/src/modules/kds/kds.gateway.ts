@@ -9,7 +9,12 @@ import { KdsEventsService, KdsOrderReadyEvent } from './kds-events.service';
 import { PROXY_IDENTITY_HEADER, ProxyIdentityService } from '../../common/auth';
 import { GuestRequestsEventsService } from '../guest-requests/guest-requests-events.service';
 import type { GuestRequestEvent } from '../guest-requests/guest-requests.types';
-import type { AccessTokenPayload, WsTicketPayload } from '../auth/auth-token.service';
+import type {
+  AccessTokenPayload,
+  KdsTerminalWsTicketPayload,
+  WsTicketPayload,
+} from '../auth/auth-token.service';
+import { KDS_TERMINAL_PERMISSIONS } from '../../common/guards/permissions.decorator';
 
 const OPEN_STATE = 1;
 
@@ -45,8 +50,25 @@ const SUBSCRIPTION_PERMISSIONS: Record<string, string> = {
 /** How long a broadcast-time permission answer is trusted (see pushIfPermitted). */
 const PERMISSION_CACHE_MS = 30_000;
 
-function cacheKey(state: { tenantId: string; employeeId: string }, permission: string): string {
-  return `${state.tenantId}:${state.employeeId}:${permission}`;
+/**
+ * Who a socket is. An employee socket is identified by `employeeId` on the state and carries no
+ * `principal` (the shape every existing employee state already has); a kitchen screen has no
+ * employee and carries the terminal and the one location it is bound to. Read it through
+ * `principalOf`, never by testing the fields separately.
+ */
+type SocketPrincipal =
+  | { kind: 'employee'; employeeId: string }
+  | { kind: 'kdsTerminal'; terminalId: string; locationId: string };
+
+function principalOf(state: ClientState): SocketPrincipal {
+  return state.principal ?? { kind: 'employee', employeeId: state.employeeId ?? '' };
+}
+
+function cacheKey(state: ClientState, permission: string): string {
+  const principal = principalOf(state);
+  const who =
+    principal.kind === 'employee' ? principal.employeeId : `terminal:${principal.terminalId}`;
+  return `${state.tenantId}:${who}:${permission}`;
 }
 
 function resolveAuthTimeoutMs(): number {
@@ -56,7 +78,10 @@ function resolveAuthTimeoutMs(): number {
 
 interface ClientState {
   tenantId: string;
-  employeeId: string;
+  /** Set for an employee socket; absent for a kitchen screen (see SocketPrincipal). */
+  employeeId?: string;
+  /** Set only for a kitchen screen authenticated through its gateway. */
+  principal?: Extract<SocketPrincipal, { kind: 'kdsTerminal' }>;
   locationId?: string;
   stationId?: string;
   /**
@@ -174,7 +199,13 @@ export class KdsGateway implements OnGatewayConnection, OnGatewayDisconnect, OnM
 
   /** Fresh RbacService answer, remembered for PERMISSION_CACHE_MS. */
   private async checkPermission(state: ClientState, permission: string): Promise<boolean> {
-    const allowed = await this.rbacService.canAccess(state.tenantId, state.employeeId, permission);
+    const principal = principalOf(state);
+    // A kitchen screen has no role to look up: it holds the fixed terminal set and nothing else,
+    // the same list PermissionGuard applies to its REST calls.
+    const allowed =
+      principal.kind === 'kdsTerminal'
+        ? KDS_TERMINAL_PERMISSIONS.includes(permission)
+        : await this.rbacService.canAccess(state.tenantId, principal.employeeId, permission);
     this.permissionCache.set(cacheKey(state, permission), { allowed, at: Date.now() });
     return allowed;
   }
@@ -374,6 +405,9 @@ export class KdsGateway implements OnGatewayConnection, OnGatewayDisconnect, OnM
     if (msg.type === 'board:subscribe') {
       const payload = (msg.payload ?? {}) as { locationId?: unknown; stationId?: unknown };
       if (typeof payload.locationId !== 'string' || typeof payload.stationId !== 'string') return;
+      // A kitchen screen watches its own location's boards and no other: a location id from the
+      // frame is a request, and a request for another location is ignored like a malformed one.
+      if (state.principal && payload.locationId !== state.principal.locationId) return;
       state.locationId = payload.locationId;
       state.stationId = payload.stationId;
       await this.sendSnapshot(client, state);
@@ -418,7 +452,20 @@ export class KdsGateway implements OnGatewayConnection, OnGatewayDisconnect, OnM
     }
   }
 
-  private stateFor(decoded: AccessTokenPayload | WsTicketPayload): ClientState {
+  private stateFor(
+    decoded: AccessTokenPayload | WsTicketPayload | KdsTerminalWsTicketPayload
+  ): ClientState {
+    if ('kdsTerminal' in decoded) {
+      return {
+        tenantId: decoded.tenantId,
+        principal: {
+          kind: 'kdsTerminal',
+          terminalId: decoded.kdsTerminal.terminalId,
+          locationId: decoded.kdsTerminal.locationId,
+        },
+        isGuest: false,
+      };
+    }
     return {
       tenantId: decoded.tenantId,
       employeeId: decoded.employeeId,

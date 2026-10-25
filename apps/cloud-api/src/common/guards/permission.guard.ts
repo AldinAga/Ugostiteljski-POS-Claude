@@ -7,7 +7,11 @@ import {
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { RbacService } from '../../modules/auth/rbac.service';
-import { PERMISSION_KEY } from './permissions.decorator';
+import {
+  ALLOW_KDS_TERMINAL_KEY,
+  KDS_TERMINAL_PERMISSIONS,
+  PERMISSION_KEY,
+} from './permissions.decorator';
 
 /**
  * NestJS guard that checks whether the caller has the required permission.
@@ -31,12 +35,33 @@ export class PermissionGuard implements CanActivate {
       context.getClass(),
     ]);
 
+    const request = context.switchToHttp().getRequest();
+
+    // A kitchen screen authenticated through its gateway (no employee session). It holds a fixed
+    // set of permissions and nothing else, and is refused on a route that names none unless the
+    // route opted in, so the default for a new route is closed, not open.
+    if (!request.employeeId && request.gatewayTerminal?.terminalType === 'kds') {
+      const optedIn = this.reflector.getAllAndOverride<boolean>(ALLOW_KDS_TERMINAL_KEY, [
+        context.getHandler(),
+        context.getClass(),
+      ]);
+      const allowed = requiredPermission
+        ? KDS_TERMINAL_PERMISSIONS.includes(requiredPermission)
+        : optedIn === true;
+      if (!allowed) {
+        throw new ForbiddenException(
+          requiredPermission
+            ? `Missing required permission: ${requiredPermission}`
+            : 'Kitchen screen may not call this route'
+        );
+      }
+      return true;
+    }
+
     if (!requiredPermission) {
       // No permission requirement -> allow (guard is a no-op)
       return true;
     }
-
-    const request = context.switchToHttp().getRequest();
     const tenantId = request.tenantId ?? request.headers['x-tenant-id'];
     const employeeId = request.employeeId ?? request.employee?.id;
 

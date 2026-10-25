@@ -1,0 +1,209 @@
+import { ExecutionContext, UnauthorizedException } from '@nestjs/common';
+import { ThrottlerException } from '@nestjs/throttler';
+import { createHash, randomUUID } from 'node:crypto';
+import { FakeDevicesDb, FakeDeviceRow } from '../../../test/helpers/fake-devices-db';
+import { GatewayTerminalGuard, TERMINAL_AUTH_FAILURE_LIMIT } from './gateway-terminal.guard';
+
+const sha = (v: string) => createHash('sha256').update(v).digest('hex');
+
+function row(over: Partial<FakeDeviceRow> & Pick<FakeDeviceRow, 'deviceType'>): FakeDeviceRow {
+  return {
+    id: randomUUID(),
+    tenantId: 'tenant-1',
+    locationId: 'loc-1',
+    status: 'active',
+    credentialHash: null,
+    parentDeviceId: null,
+    kitchenStationId: null,
+    ...over,
+  };
+}
+
+function contextFor(request: any) {
+  const response = { header: jest.fn() };
+  const context = {
+    getType: () => 'http',
+    switchToHttp: () => ({ getRequest: () => request, getResponse: () => response }),
+  } as unknown as ExecutionContext;
+  return { context, response };
+}
+
+describe('GatewayTerminalGuard', () => {
+  const credential = 'gw-secret';
+  let db: FakeDevicesDb;
+  let guard: GatewayTerminalGuard;
+  let gateway: FakeDeviceRow;
+  let kds: FakeDeviceRow;
+  let pos: FakeDeviceRow;
+
+  function req(
+    over: { terminalId?: string | undefined; gatewayId?: string; credential?: string } = {}
+  ) {
+    const headers: Record<string, string> = {
+      'x-device-id': over.gatewayId ?? gateway.id,
+      'x-device-credential': over.credential ?? credential,
+    };
+    const terminalId = 'terminalId' in over ? over.terminalId : kds.id;
+    if (terminalId !== undefined) headers['x-terminal-id'] = terminalId;
+    return { headers, ip: '10.0.0.5' } as any;
+  }
+
+  beforeEach(() => {
+    db = new FakeDevicesDb();
+    guard = new GatewayTerminalGuard(db as any);
+    gateway = row({ deviceType: 'site_gateway', credentialHash: sha(credential) });
+    kds = row({ deviceType: 'kds', parentDeviceId: gateway.id, kitchenStationId: 'station-1' });
+    pos = row({ deviceType: 'pos', parentDeviceId: gateway.id });
+    db.rows.push(gateway, kds, pos);
+  });
+
+  it('leaves a request without x-terminal-id untouched, with no database work', async () => {
+    const request = req({ terminalId: undefined });
+    const { context } = contextFor(request);
+
+    await expect(guard.canActivate(context)).resolves.toBe(true);
+
+    expect(request.gatewayTerminal).toBeUndefined();
+    expect(request.tenantId).toBeUndefined();
+    expect(db.selects).toBe(0);
+  });
+
+  it('authenticates a kds terminal and sets the tenant from the stored row', async () => {
+    const request = req();
+    request.headers['x-tenant-id'] = 'some-other-tenant';
+    const { context } = contextFor(request);
+
+    await expect(guard.canActivate(context)).resolves.toBe(true);
+
+    expect(request.gatewayTerminal).toEqual({
+      gatewayId: gateway.id,
+      terminalId: kds.id,
+      terminalType: 'kds',
+      tenantId: 'tenant-1',
+      locationId: 'loc-1',
+      kitchenStationId: 'station-1',
+    });
+    expect(request.tenantId).toBe('tenant-1');
+  });
+
+  it('authenticates a pos terminal but leaves the tenant to the employee token', async () => {
+    const request = req({ terminalId: pos.id });
+    const { context } = contextFor(request);
+
+    await expect(guard.canActivate(context)).resolves.toBe(true);
+
+    expect(request.gatewayTerminal).toMatchObject({ terminalType: 'pos', terminalId: pos.id });
+    expect(request.tenantId).toBeUndefined();
+  });
+
+  const refused: Array<[string, () => any]> = [
+    [
+      'a terminal that is not a child of the presenting gateway',
+      () => {
+        const other = row({ deviceType: 'site_gateway', credentialHash: sha('x') });
+        const theirs = row({ deviceType: 'kds', parentDeviceId: other.id });
+        db.rows.push(other, theirs);
+        return req({ terminalId: theirs.id });
+      },
+    ],
+    [
+      'a child of the gateway that belongs to another tenant',
+      () => {
+        const foreign = row({
+          deviceType: 'kds',
+          parentDeviceId: gateway.id,
+          tenantId: 'tenant-2',
+        });
+        db.rows.push(foreign);
+        return req({ terminalId: foreign.id });
+      },
+    ],
+    [
+      'a revoked terminal',
+      () => {
+        kds.status = 'revoked';
+        return req();
+      },
+    ],
+    [
+      'a terminal of a revoked gateway',
+      () => {
+        gateway.status = 'revoked';
+        return req();
+      },
+    ],
+    ['a wrong gateway credential', () => req({ credential: 'nope' })],
+    ['an unknown gateway id', () => req({ gatewayId: randomUUID() })],
+    ['a terminal id that is not a uuid', () => req({ terminalId: 'not-a-uuid' })],
+    ['a terminal id that names the gateway itself', () => req({ terminalId: gateway.id })],
+    [
+      'a terminal in another location than its gateway',
+      () => {
+        gateway.locationId = 'loc-9';
+        return req();
+      },
+    ],
+    [
+      'a terminal with no location',
+      () => {
+        kds.locationId = null;
+        return req();
+      },
+    ],
+  ];
+
+  it.each(refused)('answers the one uniform 401 for %s', async (_name, build) => {
+    const request = build();
+    const { context } = contextFor(request);
+
+    const error: any = await guard.canActivate(context).catch((e) => e);
+
+    expect(error).toBeInstanceOf(UnauthorizedException);
+    expect(error.getResponse()).toMatchObject({ message: 'Invalid device credential' });
+    expect(request.gatewayTerminal).toBeUndefined();
+    expect(request.tenantId).toBeUndefined();
+  });
+
+  it('twenty failed terminal authentications from one IP answer 429 without a database lookup', async () => {
+    for (let i = 0; i < TERMINAL_AUTH_FAILURE_LIMIT; i++) {
+      const { context } = contextFor(req({ credential: 'wrong' }));
+      await expect(guard.canActivate(context)).rejects.toBeInstanceOf(UnauthorizedException);
+    }
+    const lookupsSoFar = db.selects;
+    expect(lookupsSoFar).toBeGreaterThan(0);
+
+    // Even a VALID request from that address is now refused, and no query is made for it.
+    const { context, response } = contextFor(req());
+    await expect(guard.canActivate(context)).rejects.toBeInstanceOf(ThrottlerException);
+
+    expect(db.selects).toBe(lookupsSoFar);
+    expect(response.header).toHaveBeenCalledWith('Retry-After', expect.any(String));
+  });
+
+  it('counts failures per IP: another address is not affected, and successes are not counted', async () => {
+    for (let i = 0; i < TERMINAL_AUTH_FAILURE_LIMIT - 1; i++) {
+      await guard.canActivate(contextFor(req()).context);
+    }
+    // 19 successes from 10.0.0.5 left it unthrottled.
+    await expect(guard.canActivate(contextFor(req()).context)).resolves.toBe(true);
+
+    for (let i = 0; i < TERMINAL_AUTH_FAILURE_LIMIT; i++) {
+      const bad = req({ credential: 'wrong' });
+      bad.ip = '10.0.0.99';
+      await guard.canActivate(contextFor(bad).context).catch(() => undefined);
+    }
+    const good = req();
+    good.ip = '10.0.0.5';
+    await expect(guard.canActivate(contextFor(good).context)).resolves.toBe(true);
+  });
+
+  it('turns a database error into the same 401 and counts it', async () => {
+    (db as any).select = () => {
+      throw new Error('connection refused');
+    };
+    const { context } = contextFor(req());
+    const error: any = await guard.canActivate(context).catch((e) => e);
+    expect(error).toBeInstanceOf(UnauthorizedException);
+    expect(error.message).toBe('Invalid device credential');
+  });
+});

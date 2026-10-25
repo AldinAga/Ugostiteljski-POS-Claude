@@ -108,6 +108,14 @@ const OVERALL_STATE_LABELS: Record<string, string> = {
   cancelled: 'CANCELLED',
 };
 
+/**
+ * Narrows an item action to the caller's own location. Set from the authenticated terminal, never
+ * from the request, and left empty for an employee session (whose reach is the tenant).
+ */
+export interface ItemScope {
+  locationId?: string;
+}
+
 @Injectable()
 export class KdsService {
   private readonly logger = new Logger(KdsService.name);
@@ -657,7 +665,8 @@ export class KdsService {
       employeeId?: string;
       expectedRevision?: number;
     },
-    tenantId: string
+    tenantId: string,
+    scope: ItemScope = {}
   ) {
     const toStatus = data.toStatus;
     // Populated inside the transaction only when a real transition happens,
@@ -686,6 +695,11 @@ export class KdsService {
       // comparison always runs. While it was optional this check simply
       // did not happen for a caller that omitted the tenant.
       if (order.tenantId !== tenantId) {
+        throw new NotFoundException('Narudžba nije pronađena');
+      }
+      // A terminal is bound to one location: an order of another location of the same tenant is
+      // answered exactly like one that does not exist.
+      if (scope.locationId && order.locationId !== scope.locationId) {
         throw new NotFoundException('Narudžba nije pronađena');
       }
       if (['closed', 'voided', 'cancelled'].includes(order.status as string)) {
@@ -901,7 +915,8 @@ export class KdsService {
   async recallItem(
     itemId: string,
     data: { orderId: string; employeeId?: string; expectedRevision?: number; reason?: string },
-    tenantId: string
+    tenantId: string,
+    scope: ItemScope = {}
   ) {
     let changed: { tenantId: string; locationId: string; stationId: string } | null = null;
 
@@ -911,6 +926,11 @@ export class KdsService {
       // comparison always runs. While it was optional this check simply
       // did not happen for a caller that omitted the tenant.
       if (order.tenantId !== tenantId) {
+        throw new NotFoundException('Narudžba nije pronađena');
+      }
+      // A terminal is bound to one location: an order of another location of the same tenant is
+      // answered exactly like one that does not exist.
+      if (scope.locationId && order.locationId !== scope.locationId) {
         throw new NotFoundException('Narudžba nije pronađena');
       }
       if (['closed', 'voided', 'cancelled'].includes(order.status as string)) {

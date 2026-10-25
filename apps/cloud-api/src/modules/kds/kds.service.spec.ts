@@ -389,6 +389,48 @@ describe('KdsService', () => {
       ).rejects.toBeInstanceOf(BadRequestException);
     });
 
+    describe("scoped to a terminal's location", () => {
+      async function run(action: 'bump' | 'recall', orderLocation: string, scopeLocation?: string) {
+        const tx = makeTx(
+          action === 'recall' ? 'ready' : 'queued',
+          makeOrderRow({ locationId: orderLocation })
+        );
+        db = makeDb();
+        db.transaction.mockImplementation(async (cb: any) => cb(tx));
+        service = new KdsService(db);
+        const scope = scopeLocation ? { locationId: scopeLocation } : undefined;
+        const promise =
+          action === 'bump'
+            ? service.bumpItem('item-1', { orderId: 'order-1', toStatus: 'ready' }, 't1', scope)
+            : service.recallItem('item-1', { orderId: 'order-1' }, 't1', scope);
+        return { tx, promise };
+      }
+
+      it.each(['bump', 'recall'] as const)(
+        '%s of an order in another location of the same tenant is not found and writes nothing',
+        async (action) => {
+          const { tx, promise } = await run(action, 'loc-1', 'loc-2');
+          await expect(promise).rejects.toBeInstanceOf(NotFoundException);
+          expect(tx.update).not.toHaveBeenCalled();
+          expect(tx.insert).not.toHaveBeenCalled();
+        }
+      );
+
+      it.each(['bump', 'recall'] as const)(
+        '%s in the terminal own location goes through (control for the refusal above)',
+        async (action) => {
+          const { tx, promise } = await run(action, 'loc-1', 'loc-1');
+          await expect(promise).resolves.toBeDefined();
+          expect(tx.update).toHaveBeenCalled();
+        }
+      );
+
+      it('an employee session passes no scope and reaches every location of its tenant', async () => {
+        const { promise } = await run('bump', 'loc-7');
+        await expect(promise).resolves.toBeDefined();
+      });
+    });
+
     it('odbija bump na zatvorenoj narudžbi', async () => {
       const tx = makeTx('queued', makeOrderRow({ status: 'closed' }));
       db = makeDb();

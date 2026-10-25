@@ -27,9 +27,27 @@ export interface WsTicketPayload {
   jti: string;
 }
 
-type RawTenantTokenPayload = Omit<AccessTokenPayload, 'tokenType' | 'jti' | 'legacy'> & {
+/**
+ * A ticket issued to a kitchen screen (a kds terminal behind a gateway). It has no employee: the
+ * screen was authenticated by GatewayTerminalGuard, and the ticket carries what that established,
+ * so the socket can be scoped to the screen's own location without a second lookup. The claims
+ * are signed, so a client cannot widen them.
+ */
+export interface KdsTerminalWsTicketPayload {
+  tenantId: string;
+  tokenType: 'ws-ticket';
+  jti: string;
+  kdsTerminal: { terminalId: string; locationId: string };
+}
+
+type RawTenantTokenPayload = Omit<
+  AccessTokenPayload,
+  'tokenType' | 'jti' | 'legacy' | 'employeeId'
+> & {
+  employeeId?: string;
   tokenType?: 'access' | 'ws-ticket' | 'mfa-pending';
   jti?: string;
+  kdsTerminal?: { terminalId?: unknown; locationId?: unknown };
 };
 
 const WS_TICKET_TTL_SECONDS = 30;
@@ -97,18 +115,51 @@ export class AuthTokenService {
     return { ticket, expiresIn: WS_TICKET_TTL_SECONDS };
   }
 
-  async verifyWsTicket(token: string): Promise<WsTicketPayload | null> {
+  async issueKdsTerminalWsTicket(
+    tenantId: string,
+    terminal: { terminalId: string; locationId: string }
+  ): Promise<{ ticket: string; expiresIn: number }> {
+    if (!this.wsTicketStore) throw new Error('WebSocket ticket store is not configured');
+    const jti = randomUUID();
+    const ticket = this.jwtService.sign(
+      {
+        tenantId,
+        tokenType: 'ws-ticket',
+        jti,
+        kdsTerminal: { terminalId: terminal.terminalId, locationId: terminal.locationId },
+      } satisfies KdsTerminalWsTicketPayload,
+      { expiresIn: WS_TICKET_TTL_SECONDS }
+    );
+    await this.wsTicketStore.register(jti, WS_TICKET_TTL_SECONDS);
+    return { ticket, expiresIn: WS_TICKET_TTL_SECONDS };
+  }
+
+  async verifyWsTicket(
+    token: string
+  ): Promise<WsTicketPayload | KdsTerminalWsTicketPayload | null> {
     if (!this.wsTicketStore) return null;
     try {
       const decoded = this.jwtService.verify<RawTenantTokenPayload>(token);
-      if (
-        !decoded?.employeeId ||
-        !decoded?.tenantId ||
-        decoded.tokenType !== 'ws-ticket' ||
-        !decoded.jti
-      ) {
+      if (!decoded?.tenantId || decoded.tokenType !== 'ws-ticket' || !decoded.jti) {
         return null;
       }
+      const terminal = decoded.kdsTerminal;
+      if (!decoded.employeeId) {
+        // A kitchen-screen ticket: a terminal and its location instead of an employee. Anything
+        // short of both ids is not a ticket.
+        if (typeof terminal?.terminalId !== 'string' || typeof terminal?.locationId !== 'string') {
+          return null;
+        }
+        if (!(await this.wsTicketStore.consume(decoded.jti))) return null;
+        return {
+          tenantId: decoded.tenantId,
+          tokenType: 'ws-ticket',
+          jti: decoded.jti,
+          kdsTerminal: { terminalId: terminal.terminalId, locationId: terminal.locationId },
+        };
+      }
+      // A ticket is an employee's or a terminal's, never both.
+      if (terminal !== undefined) return null;
       if (!(await this.wsTicketStore.consume(decoded.jti))) return null;
       return {
         employeeId: decoded.employeeId,
@@ -122,7 +173,9 @@ export class AuthTokenService {
   }
 
   /** Transition verifier: legacy/untyped access, typed access, or one-use ticket. */
-  async verifyWebSocketToken(token: string): Promise<AccessTokenPayload | WsTicketPayload | null> {
+  async verifyWebSocketToken(
+    token: string
+  ): Promise<AccessTokenPayload | WsTicketPayload | KdsTerminalWsTicketPayload | null> {
     const access = this.verifyAccessToken(token);
     if (access) return access;
     return this.verifyWsTicket(token);

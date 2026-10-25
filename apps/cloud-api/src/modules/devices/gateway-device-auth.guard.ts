@@ -1,12 +1,8 @@
 import { CanActivate, ExecutionContext, Injectable } from '@nestjs/common';
 import { DeviceService } from './device.service';
+import type { AuthenticatedGateway } from '../../common/auth/gateway-auth';
 
-/** Who is on the other end of a gateway-authenticated request; set on `request.gateway`. */
-export interface AuthenticatedGateway {
-  id: string;
-  tenantId: string;
-  locationId: string | null;
-}
+export type { AuthenticatedGateway };
 
 function headerValue(value: string | string[] | undefined): string | undefined {
   return typeof value === 'string' ? value : undefined;
@@ -18,6 +14,7 @@ function headerValue(value: string | string[] | undefined): string | undefined {
  * @SkipAuth (a gateway has no employee session), so this guard is the only authentication they
  * have: it never trusts a tenant or location from the body, it derives them from the stored
  * gateway row. Every failure is the same 401 as a wrong credential on any other device route.
+ * The check is common/auth's authenticateGateway, shared with GatewayTerminalGuard.
  */
 @Injectable()
 export class GatewayDeviceAuthGuard implements CanActivate {

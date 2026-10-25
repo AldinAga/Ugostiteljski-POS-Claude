@@ -66,6 +66,23 @@ export class KdsController {
     return tenantId;
   }
 
+  /**
+   * The location a request may read or act on. A till or kitchen screen that came through its
+   * gateway (GatewayTerminalGuard) is bound to its own location, so the principal's location
+   * REPLACES whatever the client put in the query: a client-supplied location id is a selector,
+   * not authorization. Employee sessions without a terminal keep the id they sent (their reach is
+   * the tenant, as before).
+   */
+  private locationOf(request: any, requested: string): string {
+    return request?.gatewayTerminal?.locationId ?? requested;
+  }
+
+  /** Item actions are narrowed to the terminal's location; empty for a plain employee session. */
+  private scopeOf(request: any): { locationId: string } | undefined {
+    const locationId = request?.gatewayTerminal?.locationId;
+    return locationId ? { locationId } : undefined;
+  }
+
   // ---------------------------------------------------------------------------
   // Stanice
   // ---------------------------------------------------------------------------
@@ -76,7 +93,7 @@ export class KdsController {
   @ApiResponse({ status: 200, description: 'Lista stanica' })
   listStations(@Query() query: ListStationsQueryDto, @Req() request: any) {
     return this.kdsService.listStations(
-      query.locationId,
+      this.locationOf(request, query.locationId),
       this.tenantOf(request),
       query.includeInactive
     );
@@ -112,7 +129,7 @@ export class KdsController {
   @ApiResponse({ status: 200, description: 'Board sa aktivnim narudžbama' })
   getBoard(@Query() query: BoardQueryDto, @Req() request: any) {
     return this.kdsService.getBoard({
-      locationId: query.locationId,
+      locationId: this.locationOf(request, query.locationId),
       stationId: query.stationId,
       businessDate: query.businessDate,
       tenantId: this.tenantOf(request),
@@ -128,7 +145,7 @@ export class KdsController {
   })
   getExpo(@Query() query: ExpoQueryDto, @Req() request: any) {
     return this.kdsService.getExpo({
-      locationId: query.locationId,
+      locationId: this.locationOf(request, query.locationId),
       businessDate: query.businessDate,
       orderId: query.orderId,
       tenantId: this.tenantOf(request),
@@ -140,7 +157,11 @@ export class KdsController {
   @ApiOperation({ summary: 'Lista stavki na stanici' })
   @ApiResponse({ status: 200, description: 'Lista stavki' })
   listItems(@Query() query: ListItemsDto, @Req() request: any) {
-    return this.kdsService.listItems({ ...query, tenantId: this.tenantOf(request) });
+    return this.kdsService.listItems({
+      ...query,
+      locationId: this.locationOf(request, query.locationId),
+      tenantId: this.tenantOf(request),
+    });
   }
 
   @Patch('items/:itemId/bump')
@@ -148,7 +169,10 @@ export class KdsController {
   @ApiOperation({ summary: 'Bump stavke (sent → preparing → ready)' })
   @ApiResponse({ status: 200, description: 'Stavka je bump-ovana' })
   bumpItem(@Param('itemId') itemId: string, @Body() body: BumpItemDto, @Req() request: any) {
-    return this.kdsService.bumpItem(itemId, body, this.tenantOf(request));
+    const scope = this.scopeOf(request);
+    return scope
+      ? this.kdsService.bumpItem(itemId, body, this.tenantOf(request), scope)
+      : this.kdsService.bumpItem(itemId, body, this.tenantOf(request));
   }
 
   @Patch('items/:itemId/recall')
@@ -158,6 +182,9 @@ export class KdsController {
   })
   @ApiResponse({ status: 200, description: 'Stavka je recall-ovana' })
   recallItem(@Param('itemId') itemId: string, @Body() body: RecallItemDto, @Req() request: any) {
-    return this.kdsService.recallItem(itemId, body, this.tenantOf(request));
+    const scope = this.scopeOf(request);
+    return scope
+      ? this.kdsService.recallItem(itemId, body, this.tenantOf(request), scope)
+      : this.kdsService.recallItem(itemId, body, this.tenantOf(request));
   }
 }

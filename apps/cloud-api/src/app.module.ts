@@ -1,7 +1,7 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
-import { ThrottlerModule, ThrottlerGuard } from '@nestjs/throttler';
+import { ThrottlerModule } from '@nestjs/throttler';
 import { parseConfig, AppConfig } from './config';
 import { DatabaseModule } from './database/database.module';
 import { StorageModule } from './modules/storage/storage.module';
@@ -41,7 +41,13 @@ import { IdempotencyModule } from './common/idempotency/idempotency.module';
 import { IdempotencyInterceptor } from './common/idempotency/idempotency.interceptor';
 import { MetricsModule } from './modules/metrics/metrics.module';
 import { MetricsMiddleware } from './modules/metrics/metrics.middleware';
-import { CsrfInterceptor, ProxyIdentityGuard, SessionAuthModule } from './common/auth';
+import {
+  CsrfInterceptor,
+  GatewayTerminalGuard,
+  ProxyIdentityGuard,
+  SessionAuthModule,
+} from './common/auth';
+import { TerminalAwareThrottlerGuard } from './common/guards/terminal-aware-throttler.guard';
 
 @Module({
   imports: [
@@ -111,7 +117,15 @@ import { CsrfInterceptor, ProxyIdentityGuard, SessionAuthModule } from './common
       provide: APP_FILTER,
       useClass: ErrorFilter,
     },
-    // Global rate-limit guard — runs FIRST in the guard chain, before
+    // Gateway terminals (a till or kitchen screen behind a site gateway) are authenticated
+    // FIRST: the rate limiter below keys on the terminal this guard establishes, and a request
+    // without X-Terminal-Id passes through it untouched. It counts its own failures per address
+    // and answers 429 before any database work, because it runs ahead of the throttler.
+    {
+      provide: APP_GUARD,
+      useClass: GatewayTerminalGuard,
+    },
+    // Global rate-limit guard — runs right after it, before
     // TenancyGuard/JwtAuthGuard/etc. A flood of requests (or a brute-force
     // login attempt) gets rejected with 429 before any tenancy resolution,
     // auth verification, or DB work happens. Per-route limits are set via
@@ -119,7 +133,7 @@ import { CsrfInterceptor, ProxyIdentityGuard, SessionAuthModule } from './common
     // default declared above.
     {
       provide: APP_GUARD,
-      useClass: ThrottlerGuard,
+      useClass: TerminalAwareThrottlerGuard,
     },
     // Proxy route-class trust boundary. Enforcement is rollout-gated; known
     // identities are still classified while disabled for cookie negotiation.

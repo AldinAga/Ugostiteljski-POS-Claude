@@ -5,3 +5,5 @@ export * from './csrf.service';
 export * from './csrf.interceptor';
 export * from './session-cookie.service';
 export * from './session-auth.module';
+export * from './gateway-auth';
+export * from './gateway-terminal.guard';

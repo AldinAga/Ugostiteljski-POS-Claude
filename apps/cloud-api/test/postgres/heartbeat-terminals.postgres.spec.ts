@@ -143,6 +143,43 @@ describe('gateway heartbeat in both directions (Postgres)', () => {
       expect((await device(foreign)).gateway_seen_at).toBeNull();
     });
 
+    it('a revoked child and a same-parent child of another tenant are not marked seen, an active own child is', async () => {
+      const gw = await makeGateway();
+      const own = await claimTerminal(gw);
+      const revoked = await claimTerminal(gw);
+      await db.execute(
+        sql`update devices set status = 'revoked', revoked_at = now() where id = ${revoked}`
+      );
+      // The foreign keys are plain, so a row can name this gateway as parent and belong to
+      // another tenant; only the tenant predicate keeps it out.
+      const strangerTenant = await makeTenant('stranger');
+      const foreignChild = randomUUID();
+      await db.execute(
+        sql`insert into devices (id, tenant_id, device_type, name, parent_device_id)
+            values (${foreignChild}, ${strangerTenant}, 'pos', 'Tuđa kasa', ${gw.id})`
+      );
+      const before = { revoked: await device(revoked), foreign: await device(foreignChild) };
+      const reportedAt = new Date().toISOString();
+
+      await beat(gw, {
+        terminals: [
+          { id: own, lastSeenAt: reportedAt },
+          { id: revoked, lastSeenAt: reportedAt },
+          { id: foreignChild, lastSeenAt: reportedAt },
+        ],
+      });
+
+      // Control: the same report did advance a legitimate child, so the two refusals below are
+      // the predicates at work and not a report that could never apply.
+      expect((await device(own)).gateway_seen_at).not.toBeNull();
+      const revokedAfter = await device(revoked);
+      expect(revokedAfter.gateway_seen_at).toBeNull();
+      expect(revokedAfter.last_seen_at).toEqual(before.revoked.last_seen_at);
+      const foreignAfter = await device(foreignChild);
+      expect(foreignAfter.gateway_seen_at).toBeNull();
+      expect(foreignAfter.last_seen_at).toEqual(before.foreign.last_seen_at);
+    });
+
     it('an advancing report sets last_seen_at to cloud time, whatever the gateway clock says', async () => {
       const gw = await makeGateway();
       const t = await claimTerminal(gw);

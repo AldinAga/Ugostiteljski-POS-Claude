@@ -37,13 +37,29 @@ export class JwtAuthGuard implements CanActivate {
       : null;
     const cookieToken = bearerToken ? null : this.sessionCookies.readTenant(request);
     const token = bearerToken ?? cookieToken;
+    const terminal = request.gatewayTerminal;
     if (!token) {
+      // A kitchen screen has no employee session: the gateway's credential plus the screen's
+      // parentage (GatewayTerminalGuard) is its whole identity, and it is scoped from there.
+      // PermissionGuard then limits it to a fixed permission set. A till (pos) always needs an
+      // employee.
+      if (terminal?.terminalType === 'kds') return true;
       this.metricsService.recordAuthFailure('jwt', 'missing_header');
       throw new UnauthorizedException('Missing access token');
     }
 
     const decoded = this.authTokenService.verifyAccessToken(token);
     if (!decoded) {
+      this.metricsService.recordAuthFailure('jwt', 'invalid_token');
+      throw new UnauthorizedException('Invalid or expired token');
+    }
+
+    // The terminal's tenant comes from stored rows, the employee's from the token. If they differ
+    // the token belongs to another restaurant's employee, presented through this restaurant's
+    // gateway: refuse it, with the same 401 as any other bad token. This has to be here, right
+    // after the token is read and before request.tenantId is set from it, because that
+    // assignment would overwrite whatever an earlier guard established.
+    if (terminal && decoded.tenantId !== terminal.tenantId) {
       this.metricsService.recordAuthFailure('jwt', 'invalid_token');
       throw new UnauthorizedException('Invalid or expired token');
     }

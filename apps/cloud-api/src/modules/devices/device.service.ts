@@ -23,7 +23,10 @@ import {
   DeviceHeartbeatDto,
   HeartbeatTerminalDto,
 } from './device.dto';
-import type { AuthenticatedGateway } from './gateway-device-auth.guard';
+import {
+  authenticateGateway as authenticateGatewayCredential,
+  type AuthenticatedGateway,
+} from '../../common/auth/gateway-auth';
 import { ParentLinkClient } from '../parent-link/parent-link.client';
 import { ParentRequestError } from '../parent-link/parent-link.errors';
 import { OnboardingService } from '../onboarding/onboarding.service';
@@ -53,8 +56,6 @@ export interface HeartbeatResult {
   /** Revoked terminals that are children of THIS gateway; always empty for other device types. */
   revokedTerminalIds: string[];
 }
-
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const GATEWAY_NOT_FOUND = 'Gateway nije pronađen za ovaj lokal.';
 const STATION_NOT_FOUND = 'Stanica ne pripada ovom lokalu.';
@@ -305,30 +306,8 @@ export class DeviceService {
     id: string | undefined,
     credential: string | undefined
   ): Promise<AuthenticatedGateway> {
-    const refuse = () => new UnauthorizedException('Invalid device credential');
-    if (
-      typeof id !== 'string' ||
-      !UUID_RE.test(id) ||
-      typeof credential !== 'string' ||
-      !credential
-    ) {
-      throw refuse();
-    }
-    const device = await this.findByIdForCredentialAuth(id);
-    if (
-      !device ||
-      device.status !== 'active' ||
-      device.deviceType !== 'site_gateway' ||
-      !device.credentialHash
-    ) {
-      throw refuse();
-    }
-    const expected = Buffer.from(device.credentialHash, 'hex');
-    const provided = Buffer.from(sha256Hex(credential), 'hex');
-    if (expected.length !== provided.length || !crypto.timingSafeEqual(expected, provided)) {
-      throw refuse();
-    }
-    return { id: device.id, tenantId: device.tenantId, locationId: device.locationId };
+    // The check itself lives in common/auth so the terminal guard runs the identical one.
+    return authenticateGatewayCredential(this.db, id, credential);
   }
 
   /**
