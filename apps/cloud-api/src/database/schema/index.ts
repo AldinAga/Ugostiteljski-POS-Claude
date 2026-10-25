@@ -2305,6 +2305,9 @@ export const devicePairingCodes = pgTable(
       onDelete: 'set null',
     }),
     displayName: varchar('display_name', { length: 150 }),
+    // The announcement the wizard operator picked for a gateway link code; when set, only the
+    // gateway holding that announcement's secret can redeem the code.
+    locatedAnnounceId: varchar('located_announce_id', { length: 64 }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => ({
@@ -2323,6 +2326,9 @@ export const gatewayAnnouncements = pgTable(
     lanUrls: jsonb('lan_urls').$type<string[]>().notNull(),
     hostname: varchar('hostname', { length: 100 }).notNull(),
     lastSeenAt: timestamp('last_seen_at', { withTimezone: true }).notNull(),
+    // SHA-256 of the secret returned once to the announcing gateway; null on pre-0042 rows.
+    secretHash: varchar('secret_hash', { length: 64 }),
+    firstSeenAt: timestamp('first_seen_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => ({
     ipSeenIdx: index('gateway_announcements_ip_seen_idx').on(table.publicIp, table.lastSeenAt),

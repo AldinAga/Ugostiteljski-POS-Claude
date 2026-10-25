@@ -182,3 +182,17 @@ describe('parseConfig — PIN_LOOKUP_KEY', () => {
     }
   );
 });
+
+describe('parseConfig — TRUST_PROXY_HOPS', () => {
+  it('defaults to 0, which keeps X-Forwarded-For ignored', () => {
+    expect(parseConfig(baseEnv()).trustProxyHops).toBe(0);
+  });
+
+  it('parses a hop count', () => {
+    expect(parseConfig(baseEnv({ TRUST_PROXY_HOPS: '2' })).trustProxyHops).toBe(2);
+  });
+
+  it.each(['abc', '1.5', '-1', '11'])('refuses %p instead of silently trusting it', (value) => {
+    expect(() => parseConfig(baseEnv({ TRUST_PROXY_HOPS: value }))).toThrow();
+  });
+});

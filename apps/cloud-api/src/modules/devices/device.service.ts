@@ -15,7 +15,7 @@ import {
   normalizeCode,
 } from '@pos/contracts';
 import * as schema from '../../database/schema';
-import { and, eq, gt, inArray, isNull, sql } from 'drizzle-orm';
+import { and, eq, gt, inArray, isNull, or, sql } from 'drizzle-orm';
 import {
   ClaimTerminalGrantDto,
   GeneratePairingCodeDto,
@@ -557,7 +557,22 @@ export class DeviceService {
             // unclaimed and the device insert above rolls back.
             data.expectedTenantId
               ? eq(schema.devicePairingCodes.tenantId, data.expectedTenantId)
-              : undefined
+              : undefined,
+            // Announcement binding: a code the wizard located through an announcement can only be
+            // redeemed by the gateway presenting THAT announcement's id and secret. Codes never
+            // located this way (located_announce_id IS NULL) behave as before. In the UPDATE, so a
+            // gateway that merely heard the code cannot slip in between a check and the claim.
+            data.announceId && data.announceSecret
+              ? or(
+                  isNull(schema.devicePairingCodes.locatedAnnounceId),
+                  and(
+                    eq(schema.devicePairingCodes.locatedAnnounceId, data.announceId),
+                    sql`exists (select 1 from ${schema.gatewayAnnouncements}
+                          where ${schema.gatewayAnnouncements.announceId} = ${data.announceId}
+                            and ${schema.gatewayAnnouncements.secretHash} = ${sha256Hex(data.announceSecret)})`
+                  )
+                )
+              : isNull(schema.devicePairingCodes.locatedAnnounceId)
           )
         )
         .returning({ id: schema.devicePairingCodes.id });
@@ -575,8 +590,30 @@ export class DeviceService {
             message: 'Ovaj kod je za drugi lokal; gateway ima neposlate račune svog lokala.',
           });
         }
+        if (pairingCode.locatedAnnounceId) {
+          // Only reached with a live, unredeemed code (checked above), so the binding is what
+          // refused it unless a concurrent redemption won; that one is told apart by a fresh read.
+          const [fresh] = await tx
+            .select({ redeemedAt: schema.devicePairingCodes.redeemedAt })
+            .from(schema.devicePairingCodes)
+            .where(eq(schema.devicePairingCodes.id, pairingCode.id))
+            .limit(1);
+          if (!fresh?.redeemedAt) {
+            throw new BadRequestException({
+              code: 'GATEWAY_MISMATCH',
+              message: 'Ovaj kod je vezan za drugi gateway od onog koji je izabran u čarobnjaku.',
+            });
+          }
+        }
         // Lost the race to a concurrent redemption of the same code.
         throw new BadRequestException('Pairing code has already been used');
+      }
+
+      if (pairingCode.locatedAnnounceId) {
+        // The announcement has done its job; its secret must not stay usable.
+        await tx
+          .delete(schema.gatewayAnnouncements)
+          .where(eq(schema.gatewayAnnouncements.announceId, pairingCode.locatedAnnounceId));
       }
 
       return {

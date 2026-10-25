@@ -1,8 +1,15 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
-import { BadRequestException, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  HttpException,
+  NotFoundException,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import { eq, sql } from 'drizzle-orm';
 import { generatePairingCode } from '@pos/contracts';
 import * as schema from '../../src/database/schema';
+import { fingerprintOf } from '../../src/modules/onboarding/locate.service';
 import { DeviceService } from '../../src/modules/devices/device.service';
 import { LocateService } from '../../src/modules/onboarding/locate.service';
 import { closePostgresTestDb, getPostgresTestDb } from './db';
@@ -192,12 +199,15 @@ describe('locate / announce / where (Postgres)', () => {
     });
   });
 
-  it('unlinked gateways are visible only from the same public IP', async () => {
+  async function announceOne(callerIp: string, hostname: string, url = 'http://192.168.1.60:3100') {
     const announceId = randomBytes(12).toString('hex');
-    await service.announce(
-      { announceId, lanUrls: ['http://192.168.1.60:3100'], hostname: 'pos-box' },
-      ip('203.0.113.5')
-    );
+    const res = await service.announce({ announceId, lanUrls: [url], hostname }, callerIp);
+    return { announceId, secret: res.secret as string };
+  }
+
+  it('unlinked gateways are visible only from the same public IP', async () => {
+    const { announceId, secret } = await announceOne(ip('203.0.113.5'), 'pos-box');
+    expect(secret).toMatch(/^[0-9a-f]{64}$/);
     const gwCode = await insertCode(a, { deviceType: 'site_gateway' });
     expect(await service.locate(gwCode, ip('198.51.100.9'))).toEqual({
       kind: 'none',
@@ -205,27 +215,58 @@ describe('locate / announce / where (Postgres)', () => {
     });
     expect(await service.locate(gwCode, ip('203.0.113.5'))).toEqual({
       kind: 'gateway',
-      candidates: [{ url: `http://192.168.1.60:3100/#kod=${gwCode}`, hostname: 'pos-box' }],
+      candidates: [
+        {
+          url: `http://192.168.1.60:3100/#kod=${gwCode}`,
+          hostname: 'pos-box',
+          announceId,
+          fingerprint: fingerprintOf(sha(secret)),
+        },
+      ],
     });
   });
 
-  it('a caller with no valid code is shown no LAN address even from the announcing IP', async () => {
-    const announceId = randomBytes(12).toString('hex');
-    await service.announce(
-      { announceId, lanUrls: ['http://192.168.1.61:3100'], hostname: 'tajna' },
-      ip('203.0.113.77')
+  it('the announcement secret is returned once and only its hash is stored', async () => {
+    const callerIp = ip('203.0.113.6');
+    const { announceId, secret } = await announceOne(callerIp, 'one');
+    const [row] = await db
+      .select()
+      .from(schema.gatewayAnnouncements)
+      .where(eq(schema.gatewayAnnouncements.announceId, announceId));
+    expect(row.secretHash).toBe(sha(secret));
+    expect(JSON.stringify(row)).not.toContain(secret);
+    // Re-announcing with the secret refreshes the row and issues no new secret.
+    const again = await service.announce(
+      { announceId, lanUrls: ['http://192.168.1.61:3100'], hostname: 'two', secret },
+      callerIp
     );
+    expect(again.secret).toBeUndefined();
+    // Without it, or with a wrong one, an existing id cannot be taken over or rewritten.
+    for (const bad of [undefined, 'f'.repeat(64)]) {
+      await expect(
+        service.announce(
+          { announceId, lanUrls: ['http://192.168.1.99:3100'], hostname: 'x', secret: bad },
+          callerIp
+        )
+      ).rejects.toBeInstanceOf(ConflictException);
+    }
+    const [after] = await db
+      .select()
+      .from(schema.gatewayAnnouncements)
+      .where(eq(schema.gatewayAnnouncements.announceId, announceId));
+    expect(after.lanUrls).toEqual(['http://192.168.1.61:3100']);
+    expect(after.hostname).toBe('two');
+  });
+
+  it('a caller with no valid code is shown no LAN address even from the announcing IP', async () => {
+    await announceOne(ip('203.0.113.77'), 'tajna', 'http://192.168.1.61:3100');
     const res = await service.locate(generatePairingCode(), ip('203.0.113.77'));
     expect(res).toEqual({ kind: 'none', reason: 'not_found' });
     expect(JSON.stringify(res)).not.toContain('192.168.1.61');
   });
 
   it('announcements older than 10 minutes are ignored', async () => {
-    const announceId = randomBytes(12).toString('hex');
-    await service.announce(
-      { announceId, lanUrls: ['http://192.168.1.62:3100'], hostname: 'star' },
-      ip('203.0.113.88')
-    );
+    await announceOne(ip('203.0.113.88'), 'star', 'http://192.168.1.62:3100');
     const gwCode = await insertCode(a, { deviceType: 'site_gateway' });
     clock = new Date(clock.getTime() + minutes(9));
     expect((await service.locate(gwCode, ip('203.0.113.88'))).kind).toBe('gateway');
@@ -236,42 +277,70 @@ describe('locate / announce / where (Postgres)', () => {
     });
   });
 
-  it('candidates are the newest announcements first and capped at five', async () => {
+  it('candidates are listed oldest first, so later announcements cannot displace the real one', async () => {
     const callerIp = ip('203.0.113.111');
-    for (let i = 0; i < 6; i++) {
-      await service.announce(
-        {
-          announceId: randomBytes(12).toString('hex'),
-          lanUrls: ['http://192.168.2.' + (10 + i) + ':3100'],
-          hostname: 'n' + i,
-        },
-        callerIp
-      );
+    for (let i = 0; i < 5; i++) {
+      await announceOne(callerIp, 'n' + i, 'http://192.168.2.' + (10 + i) + ':3100');
       clock = new Date(clock.getTime() + 1000);
     }
     const gwCode = await insertCode(a, { deviceType: 'site_gateway' });
     const res: any = await service.locate(gwCode, callerIp);
-    expect(res.candidates.map((c: any) => c.hostname)).toEqual(['n5', 'n4', 'n3', 'n2', 'n1']);
+    expect(res.candidates.map((c: any) => c.hostname)).toEqual(['n0', 'n1', 'n2', 'n3', 'n4']);
   });
 
-  it('announce upserts on announce_id and refuses a non-LAN address', async () => {
-    const announceId = randomBytes(12).toString('hex');
-    await service.announce(
-      { announceId, lanUrls: ['http://192.168.1.70:3100'], hostname: 'one' },
-      ip('203.0.113.1')
-    );
-    await service.announce(
-      { announceId, lanUrls: ['http://192.168.1.71:3100'], hostname: 'two' },
-      ip('203.0.113.2')
-    );
-    const rows = await db
-      .select()
-      .from(schema.gatewayAnnouncements)
-      .where(eq(schema.gatewayAnnouncements.announceId, announceId));
-    expect(rows).toHaveLength(1);
-    expect(rows[0].publicIp).toBe(ip('203.0.113.2'));
-    expect(rows[0].lanUrls).toEqual(['http://192.168.1.71:3100']);
+  it('refuses a sixth live announcement from one public IP, but not a refresh of an existing one', async () => {
+    const callerIp = ip('203.0.113.112');
+    const first = await announceOne(callerIp, 'k0');
+    for (let i = 1; i < 5; i++) await announceOne(callerIp, 'k' + i);
+    await expect(announceOne(callerIp, 'k5')).rejects.toBeInstanceOf(HttpException);
+    await expect(announceOne(callerIp, 'k5')).rejects.toMatchObject({ status: 429 });
+    // The existing five keep working.
+    await expect(
+      service.announce(
+        {
+          announceId: first.announceId,
+          lanUrls: ['http://192.168.1.60:3100'],
+          hostname: 'k0',
+          secret: first.secret,
+        },
+        callerIp
+      )
+    ).resolves.toEqual({ ok: true });
+    // Once the live ones age out, the IP may announce again.
+    clock = new Date(clock.getTime() + minutes(11));
+    await expect(announceOne(callerIp, 'k6')).resolves.toBeDefined();
+  });
 
+  it('fails closed when the caller address is private or loopback (proxy not trusted)', async () => {
+    const gwCode = await insertCode(a, { deviceType: 'site_gateway' });
+    for (const bad of ['127.0.0.1', '::1', '::ffff:10.0.0.7', '172.18.0.2', '192.168.1.4', '']) {
+      await expect(
+        service.announce(
+          {
+            announceId: randomBytes(12).toString('hex'),
+            lanUrls: ['http://192.168.1.60:3100'],
+            hostname: 'x',
+          },
+          bad
+        )
+      ).rejects.toBeInstanceOf(ServiceUnavailableException);
+      // Even with an announcement stored under that very address, locate shows nothing.
+      await db.insert(schema.gatewayAnnouncements).values({
+        announceId: randomBytes(12).toString('hex'),
+        publicIp: bad,
+        lanUrls: ['http://192.168.1.60:3100'],
+        hostname: 'planted',
+        lastSeenAt: clock,
+        secretHash: sha('x'),
+      } as any);
+      expect(await service.locate(gwCode, bad)).toEqual({
+        kind: 'none',
+        reason: 'no_gateway_seen',
+      });
+    }
+  });
+
+  it('announce refuses a non-LAN address', async () => {
     await expect(
       service.announce(
         {
@@ -282,6 +351,83 @@ describe('locate / announce / where (Postgres)', () => {
         ip('203.0.113.3')
       )
     ).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  describe('binding a gateway link code to the announcement the wizard picked', () => {
+    const device = () => new DeviceService(db as any);
+    const redeem = (code: string, extra: Record<string, string | undefined> = {}) =>
+      device().redeemPairingCode({ code, name: 'GW', ...extra } as any);
+    const codeRow = async (code: string) => {
+      const [r] = await db
+        .select()
+        .from(schema.devicePairingCodes)
+        .where(eq(schema.devicePairingCodes.codeHash, sha(code)));
+      return r;
+    };
+
+    it('the right id and secret redeem; a wrong secret or another announcement does not', async () => {
+      const callerIp = ip('203.0.113.120');
+      const real = await announceOne(callerIp, 'pravi');
+      const fake = await announceOne(callerIp, 'lazni');
+      const code = await insertCode(a, { deviceType: 'site_gateway' });
+      await service.selectCandidate(code, real.announceId, callerIp);
+      expect((await codeRow(code)).locatedAnnounceId).toBe(real.announceId);
+
+      // The impostor holds a valid announcement of its own and has heard the code.
+      for (const attempt of [
+        {},
+        { announceId: real.announceId },
+        { announceId: real.announceId, announceSecret: 'f'.repeat(64) },
+        { announceId: real.announceId, announceSecret: fake.secret },
+        { announceId: fake.announceId, announceSecret: fake.secret },
+      ]) {
+        await expect(redeem(code, attempt)).rejects.toBeInstanceOf(BadRequestException);
+        expect((await codeRow(code)).redeemedAt).toBeNull();
+      }
+
+      const ok: any = await redeem(code, {
+        announceId: real.announceId,
+        announceSecret: real.secret,
+      });
+      expect(ok.device.deviceType).toBe('site_gateway');
+      expect((await codeRow(code)).redeemedAt).not.toBeNull();
+      // The announcement is spent with the code.
+      const left = await db
+        .select()
+        .from(schema.gatewayAnnouncements)
+        .where(eq(schema.gatewayAnnouncements.announceId, real.announceId));
+      expect(left).toHaveLength(0);
+    });
+
+    it('a code never located through an announcement redeems as before', async () => {
+      const code = await insertCode(a, { deviceType: 'site_gateway' });
+      const ok: any = await redeem(code);
+      expect(ok.device.deviceType).toBe('site_gateway');
+    });
+
+    it('select only works for a live announcement from the caller IP and a live gateway code', async () => {
+      const callerIp = ip('203.0.113.121');
+      const mine = await announceOne(callerIp, 'm');
+      const code = await insertCode(a, { deviceType: 'site_gateway' });
+      await expect(
+        service.selectCandidate(code, mine.announceId, ip('198.51.100.20'))
+      ).rejects.toBeInstanceOf(NotFoundException);
+      await expect(
+        service.selectCandidate(code, randomBytes(12).toString('hex'), callerIp)
+      ).rejects.toBeInstanceOf(NotFoundException);
+      const expired = await insertCode(a, {
+        deviceType: 'site_gateway',
+        expiresAt: new Date(clock.getTime() - 1000),
+      });
+      await expect(
+        service.selectCandidate(expired, mine.announceId, callerIp)
+      ).rejects.toBeInstanceOf(NotFoundException);
+      const terminal = await insertCode(a, { deviceType: 'pos' });
+      await expect(
+        service.selectCandidate(terminal, mine.announceId, callerIp)
+      ).rejects.toBeInstanceOf(NotFoundException);
+      expect((await codeRow(code)).locatedAnnounceId).toBeNull();
+    });
   });
 
   describe('where', () => {

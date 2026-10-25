@@ -1,13 +1,17 @@
 import {
   BadRequestException,
+  ConflictException,
+  HttpException,
+  HttpStatus,
   Inject,
   Injectable,
   NotFoundException,
   Optional,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import * as crypto from 'node:crypto';
-import { isWellFormedCode, normalizeCode } from '@pos/contracts';
-import { and, desc, eq, gt, isNull, lt } from 'drizzle-orm';
+import { PAIRING_CODE_ALPHABET, isWellFormedCode, normalizeCode } from '@pos/contracts';
+import { and, asc, eq, gt, isNotNull, isNull, lt, ne, sql } from 'drizzle-orm';
 import * as schema from '../../database/schema';
 
 /** Injection token for the clock, so tests can move time instead of sleeping. */
@@ -17,11 +21,15 @@ const ANNOUNCEMENT_WINDOW_MS = 10 * 60 * 1000;
 /** Rows older than this are noise; pruned per public IP on each announce so the table stays small. */
 const ANNOUNCEMENT_RETENTION_MS = 60 * 60 * 1000;
 const STALE_AFTER_MS = 2 * 60 * 1000;
+/** Also the cap on live announcements per public IP, so a flood cannot crowd out the real one. */
 const MAX_CANDIDATES = 5;
 
 export type LocateResult =
   | { kind: 'terminal'; url: string; stale: boolean }
-  | { kind: 'gateway'; candidates: { url: string; hostname: string }[] }
+  | {
+      kind: 'gateway';
+      candidates: { url: string; hostname: string; announceId: string; fingerprint: string }[];
+    }
   | { kind: 'none'; reason: 'not_found' | 'no_gateway_seen' };
 
 // One answer for every reason a code does not resolve (malformed, unknown, used, expired, the
@@ -30,11 +38,52 @@ export type LocateResult =
 const NOT_FOUND: LocateResult = { kind: 'none', reason: 'not_found' };
 const NO_GATEWAY: LocateResult = { kind: 'none', reason: 'no_gateway_seen' };
 
+const SELECT_NOT_FOUND = 'Kod ili objava nisu pronađeni.';
 const WHERE_NOT_FOUND = 'Uređaj nije pronađen.';
 const LOCATOR_RE = /^[0-9a-f]{64}$/i;
 
 function sha256Hex(value: string): string {
   return crypto.createHash('sha256').update(value).digest('hex');
+}
+
+/**
+ * Four characters of the code alphabet derived from the announcement's secret hash. The gateway
+ * shows the same four on its own screen, so the operator can tell the real gateway from a fake
+ * announcement on the same network without anyone typing a secret.
+ */
+export function fingerprintOf(secretHash: string): string {
+  let out = '';
+  for (let i = 0; i < 4; i++) {
+    const byte = parseInt(secretHash.slice(i * 2, i * 2 + 2), 16);
+    out += PAIRING_CODE_ALPHABET[byte % PAIRING_CODE_ALPHABET.length];
+  }
+  return out;
+}
+
+/**
+ * True when the address cannot be a real client on the public internet: loopback, RFC 1918,
+ * link-local, CGNAT, unique-local IPv6, or no address at all. If request.ip looks like this, the
+ * API sits behind a proxy and TRUST_PROXY_HOPS is wrong, so every client would share one "public
+ * IP" and the announcement match would hand LAN URLs to strangers. Both routes fail closed.
+ */
+export function isPrivateOrLoopbackIp(ip: unknown): boolean {
+  if (typeof ip !== 'string' || !ip) return true;
+  const v = ip.toLowerCase().replace(/^::ffff:/, '');
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(v);
+  if (m) {
+    const a = Number(m[1]);
+    const b = Number(m[2]);
+    return (
+      a === 0 ||
+      a === 10 ||
+      a === 127 ||
+      (a === 100 && b >= 64 && b <= 127) ||
+      (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168)
+    );
+  }
+  return v === '::1' || v === '::' || /^f[cd]/.test(v) || /^fe[89ab]/.test(v);
 }
 
 function isPrivateIpv4(host: string): boolean {
@@ -136,26 +185,43 @@ export class LocateService {
     }
 
     if (grant.deviceType === 'site_gateway' && !grant.authorityDeviceId) {
-      const rows: { lanUrls: string[]; hostname: string }[] = await this.db
+      // Behind a mis-set proxy every caller shares one address; matching on it would show LAN
+      // URLs to strangers. Say nothing rather than guess.
+      if (isPrivateOrLoopbackIp(callerIp)) return NO_GATEWAY;
+      const rows: {
+        announceId: string;
+        lanUrls: string[];
+        hostname: string;
+        secretHash: string | null;
+      }[] = await this.db
         .select({
+          announceId: schema.gatewayAnnouncements.announceId,
           lanUrls: schema.gatewayAnnouncements.lanUrls,
           hostname: schema.gatewayAnnouncements.hostname,
+          secretHash: schema.gatewayAnnouncements.secretHash,
         })
         .from(schema.gatewayAnnouncements)
         .where(
           and(
             eq(schema.gatewayAnnouncements.publicIp, callerIp),
+            isNotNull(schema.gatewayAnnouncements.secretHash),
             gt(
               schema.gatewayAnnouncements.lastSeenAt,
               new Date(now.getTime() - ANNOUNCEMENT_WINDOW_MS)
             )
           )
         )
-        .orderBy(desc(schema.gatewayAnnouncements.lastSeenAt))
+        // Oldest first: an attacker's fresh announcements must not displace the real gateway's.
+        .orderBy(asc(schema.gatewayAnnouncements.firstSeenAt))
         .limit(MAX_CANDIDATES);
       const candidates = rows
-        .filter((r) => r.lanUrls?.[0])
-        .map((r) => ({ url: `${origin(r.lanUrls[0])}/#kod=${code}`, hostname: r.hostname }));
+        .filter((r) => r.lanUrls?.[0] && r.secretHash)
+        .map((r) => ({
+          url: `${origin(r.lanUrls[0])}/#kod=${code}`,
+          hostname: r.hostname,
+          announceId: r.announceId,
+          fingerprint: fingerprintOf(r.secretHash as string),
+        }));
       return candidates.length ? { kind: 'gateway', candidates } : NO_GATEWAY;
     }
 
@@ -163,38 +229,128 @@ export class LocateService {
     return NOT_FOUND;
   }
 
-  /** Public: an unlinked gateway says where it is. One row per announce id, last write wins. */
-  async announce(
-    input: { announceId: string; lanUrls: string[]; hostname: string },
+  /**
+   * Public: the wizard records which announcement the operator picked for this gateway link
+   * code. Separate from locate, which never writes. That the announcement is live, from the
+   * caller's IP and has a secret is part of the UPDATE itself, so the grant is only touched when
+   * it is still a live, unredeemed gateway link code. Every miss is the same answer.
+   */
+  async selectCandidate(
+    rawCode: string,
+    announceId: string,
     callerIp: string
   ): Promise<{ ok: true }> {
-    const lanUrls = input.lanUrls.map(normalizeLanUrl);
+    if (
+      typeof rawCode !== 'string' ||
+      !isWellFormedCode(rawCode) ||
+      isPrivateOrLoopbackIp(callerIp)
+    ) {
+      throw new NotFoundException(SELECT_NOT_FOUND);
+    }
     const now = this.now();
-    await this.db
-      .insert(schema.gatewayAnnouncements)
-      .values({
-        announceId: input.announceId,
-        publicIp: callerIp,
-        lanUrls,
-        hostname: input.hostname,
-        lastSeenAt: now,
-      })
-      .onConflictDoUpdate({
-        target: schema.gatewayAnnouncements.announceId,
-        set: { publicIp: callerIp, lanUrls, hostname: input.hostname, lastSeenAt: now },
-      });
-    await this.db
-      .delete(schema.gatewayAnnouncements)
+    const liveSince = new Date(now.getTime() - ANNOUNCEMENT_WINDOW_MS);
+    const updated = await this.db
+      .update(schema.devicePairingCodes)
+      .set({ locatedAnnounceId: announceId })
       .where(
         and(
-          eq(schema.gatewayAnnouncements.publicIp, callerIp),
-          lt(
-            schema.gatewayAnnouncements.lastSeenAt,
-            new Date(now.getTime() - ANNOUNCEMENT_RETENTION_MS)
-          )
+          eq(schema.devicePairingCodes.codeHash, sha256Hex(normalizeCode(rawCode))),
+          eq(schema.devicePairingCodes.deviceType, 'site_gateway'),
+          isNull(schema.devicePairingCodes.authorityDeviceId),
+          isNull(schema.devicePairingCodes.redeemedAt),
+          gt(schema.devicePairingCodes.expiresAt, now),
+          sql`exists (select 1 from ${schema.gatewayAnnouncements}
+                where ${schema.gatewayAnnouncements.announceId} = ${announceId}
+                  and ${schema.gatewayAnnouncements.publicIp} = ${callerIp}
+                  and ${schema.gatewayAnnouncements.secretHash} is not null
+                  and ${schema.gatewayAnnouncements.lastSeenAt} > ${liveSince})`
         )
-      );
+      )
+      .returning({ id: schema.devicePairingCodes.id });
+    if (!updated.length) throw new NotFoundException(SELECT_NOT_FOUND);
     return { ok: true };
+  }
+
+  /**
+   * Public: an unlinked gateway says where it is. The first announce of an id creates the row and
+   * returns its secret ONCE (only the hash is stored); a repeat announce must present that secret,
+   * so nobody can take over or rewrite another gateway's announcement. At most five live ids per
+   * public IP; the count and the write run under one per-IP advisory lock so two simultaneous
+   * announces cannot both slip under the cap.
+   */
+  async announce(
+    input: { announceId: string; lanUrls: string[]; hostname: string; secret?: string },
+    callerIp: string
+  ): Promise<{ ok: true; secret?: string }> {
+    if (isPrivateOrLoopbackIp(callerIp)) {
+      throw new ServiceUnavailableException(
+        'Server ne vidi javnu adresu uređaja (proxy nije ispravno podešen), pa gateway ne može da se objavi.'
+      );
+    }
+    const lanUrls = input.lanUrls.map(normalizeLanUrl);
+    const now = this.now();
+    const liveSince = new Date(now.getTime() - ANNOUNCEMENT_WINDOW_MS);
+    return this.db.transaction(async (tx: any) => {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'gw-announce:' + callerIp}))`);
+      const [existing] = await tx
+        .select({ secretHash: schema.gatewayAnnouncements.secretHash })
+        .from(schema.gatewayAnnouncements)
+        .where(eq(schema.gatewayAnnouncements.announceId, input.announceId))
+        .limit(1);
+      if (existing) {
+        const presented = input.secret ? sha256Hex(input.secret) : '';
+        const stored: string = existing.secretHash ?? '';
+        const same =
+          stored.length > 0 &&
+          stored.length === presented.length &&
+          crypto.timingSafeEqual(Buffer.from(stored), Buffer.from(presented));
+        if (!same) throw new ConflictException('Ovaj identifikator objave je već u upotrebi.');
+      }
+      const [live] = await tx
+        .select({ n: sql<number>`count(*)::int` })
+        .from(schema.gatewayAnnouncements)
+        .where(
+          and(
+            eq(schema.gatewayAnnouncements.publicIp, callerIp),
+            gt(schema.gatewayAnnouncements.lastSeenAt, liveSince),
+            ne(schema.gatewayAnnouncements.announceId, input.announceId)
+          )
+        );
+      if ((live?.n ?? 0) >= MAX_CANDIDATES) {
+        throw new HttpException(
+          'Sa ove mreže je već objavljeno previše uređaja. Sačekajte nekoliko minuta i pokušajte ponovo.',
+          HttpStatus.TOO_MANY_REQUESTS
+        );
+      }
+      const secret = existing ? undefined : crypto.randomBytes(32).toString('hex');
+      await tx
+        .insert(schema.gatewayAnnouncements)
+        .values({
+          announceId: input.announceId,
+          publicIp: callerIp,
+          lanUrls,
+          hostname: input.hostname,
+          lastSeenAt: now,
+          firstSeenAt: now,
+          secretHash: secret ? sha256Hex(secret) : null,
+        })
+        .onConflictDoUpdate({
+          target: schema.gatewayAnnouncements.announceId,
+          set: { publicIp: callerIp, lanUrls, hostname: input.hostname, lastSeenAt: now },
+        });
+      await tx
+        .delete(schema.gatewayAnnouncements)
+        .where(
+          and(
+            eq(schema.gatewayAnnouncements.publicIp, callerIp),
+            lt(
+              schema.gatewayAnnouncements.lastSeenAt,
+              new Date(now.getTime() - ANNOUNCEMENT_RETENTION_MS)
+            )
+          )
+        );
+      return secret ? { ok: true as const, secret } : { ok: true as const };
+    });
   }
 
   /**

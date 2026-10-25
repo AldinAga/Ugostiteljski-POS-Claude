@@ -80,6 +80,20 @@ export class RedeemPairingCodeDto {
   @IsString()
   appVersion?: string;
 
+  @ApiPropertyOptional({
+    description: 'Gateway link codes located through an announcement: that announcement id',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  announceId?: string;
+
+  @ApiPropertyOptional({ description: 'The secret returned when that announcement was created' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(128)
+  announceSecret?: string;
+
   @ApiPropertyOptional({ description: 'Physical station/terminal identifier at the location' })
   @IsOptional()
   @IsString()

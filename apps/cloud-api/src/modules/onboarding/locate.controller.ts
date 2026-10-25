@@ -4,7 +4,7 @@ import { Throttle } from '@nestjs/throttler';
 import { SkipAuth } from '../../common/guards/jwt-auth.decorator';
 import { RequireModule } from '../../common/guards/module.decorator';
 import { SkipTenancy } from '../../common/guards/tenancy.decorator';
-import { AnnounceGatewayDto, LocateDto, WhereDto } from './locate.dto';
+import { AnnounceGatewayDto, LocateDto, SelectCandidateDto, WhereDto } from './locate.dto';
 import { LocateService } from './locate.service';
 
 /**
@@ -30,6 +30,16 @@ export class LocateController {
   @ApiOperation({ summary: 'Find the gateway for a code. Never consumes the code.' })
   locate(@Body() body: LocateDto, @Req() request: any) {
     return this.locateService.locate(body.code, request.ip);
+  }
+
+  @Post('locate/select')
+  @SkipAuth()
+  @SkipTenancy()
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Record which announced gateway the operator picked for a link code' })
+  select(@Body() body: SelectCandidateDto, @Req() request: any) {
+    return this.locateService.selectCandidate(body.code, body.announceId, request.ip);
   }
 
   @Post('gateways/announce')

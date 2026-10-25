@@ -295,6 +295,13 @@
       "when": 1788900000000,
       "tag": "0041_device_grants",
       "breakpoints": true
+    },
+    {
+      "idx": 42,
+      "version": "7",
+      "when": 1789000000000,
+      "tag": "0042_announcement_secret",
+      "breakpoints": true
     }
   ]
 }

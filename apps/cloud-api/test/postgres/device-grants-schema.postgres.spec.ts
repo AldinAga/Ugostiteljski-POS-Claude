@@ -83,10 +83,12 @@ describe('device grants schema (0041)', () => {
       select column_name from information_schema.columns where table_name = 'gateway_announcements'`);
     expect(ann.rows.map((r: any) => r.column_name).sort()).toEqual([
       'announce_id',
+      'first_seen_at',
       'hostname',
       'lan_urls',
       'last_seen_at',
       'public_ip',
+      'secret_hash',
     ]);
   });
 });

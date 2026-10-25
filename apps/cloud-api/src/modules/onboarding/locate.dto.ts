@@ -1,5 +1,13 @@
-import { ApiProperty } from '@nestjs/swagger';
-import { ArrayMaxSize, ArrayMinSize, IsArray, IsString, Length, MaxLength } from 'class-validator';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import {
+  ArrayMaxSize,
+  ArrayMinSize,
+  IsArray,
+  IsOptional,
+  IsString,
+  Length,
+  MaxLength,
+} from 'class-validator';
 
 export class LocateDto {
   // Length is deliberately not validated here: a code of the wrong shape must get the same
@@ -28,6 +36,24 @@ export class AnnounceGatewayDto {
   @IsString()
   @Length(1, 100)
   hostname!: string;
+
+  @ApiPropertyOptional({ description: 'Required when this announceId was announced before' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(128)
+  secret?: string;
+}
+
+export class SelectCandidateDto {
+  @ApiProperty()
+  @IsString()
+  @MaxLength(200)
+  code!: string;
+
+  @ApiProperty()
+  @IsString()
+  @Length(16, 64)
+  announceId!: string;
 }
 
 export class WhereDto {
