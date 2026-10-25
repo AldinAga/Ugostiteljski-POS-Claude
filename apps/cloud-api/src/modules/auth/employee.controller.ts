@@ -12,25 +12,47 @@ import {
   HttpStatus,
   Header,
   Res,
+  BadRequestException,
+  ForbiddenException,
+  HttpException,
+  UnauthorizedException,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import type { Request, Response } from 'express';
 import { Throttle } from '@nestjs/throttler';
 import { EmployeeService } from './employee.service';
 import { AuthTokenService } from './auth-token.service';
+import { RbacService } from './rbac.service';
+import { PinAttemptLimiter, pinLimiterKey } from './pin-attempt-limiter';
 import { ApiTags, ApiOperation, ApiResponse } from '@nestjs/swagger';
 import {
   AssignRoleDto,
   CreateEmployeeDto,
   SetEmployeePinDto,
   UpdateEmployeeDto,
+  VerifyManagerPinDto,
   VerifyPinDto,
 } from './auth.dto';
 import { SkipAuth } from '../../common/guards/jwt-auth.decorator';
 import { RequireModule } from '../../common/guards/module.decorator';
-import { RequirePermission } from '../../common/guards/permissions.decorator';
+import { AllowKdsTerminal, RequirePermission } from '../../common/guards/permissions.decorator';
 import { SkipTenancy } from '../../common/guards/tenancy.decorator';
 import { CsrfService, ProxyIdentityService, SessionCookieService } from '../../common/auth';
+import type { GatewayTerminalPrincipal } from '../../common/auth/gateway-terminal.guard';
 import { AuditService } from '../audit/audit.service';
+import type * as schema from '../../database/schema';
+
+/**
+ * The answer to every PIN that did not log anyone in on a paired till. It is the same for a
+ * wrong PIN, an employee of another location and a legacy PIN that has no lookup digest, so it
+ * is no oracle; it also tells the one person who can be affected by the upgrade what to do. A
+ * legacy PIN cannot be named here: without an employee code the server cannot know who typed it.
+ */
+export const PIN_REFUSED_MESSAGE =
+  'PIN nije prihvaćen. Ako ste imali PIN pre nadogradnje, menadžer mora ponovo da ga postavi u Upravljanju lokalom (Zaposleni → Postavi PIN).';
+
+/** The permission that makes a PIN a manager's PIN for the kitchen screen's "PIN menadžera" dialog. */
+const MANAGER_PERMISSION = 'settings.manage';
 
 /**
  * Sve rute (osim `/verify-pin`, koja je `@SkipAuth`) su tenant-scoped preko
@@ -48,7 +70,10 @@ export class EmployeeController {
     private readonly proxyIdentity: ProxyIdentityService,
     private readonly sessionCookies: SessionCookieService,
     private readonly csrfService: CsrfService,
-    private readonly audit: AuditService
+    private readonly audit: AuditService,
+    private readonly rbac: RbacService,
+    private readonly pinLimiter: PinAttemptLimiter,
+    private readonly configService: ConfigService
   ) {}
 
   @Post()
@@ -164,14 +189,102 @@ export class EmployeeController {
     @Req() request?: Request,
     @Res({ passthrough: true }) response?: Response
   ) {
-    const employee = await this.employeeService.verifyPin(
-      body.tenantId,
-      body.employeeCode,
-      body.pin
-    );
-    if (!employee) {
-      return { verified: false };
+    const terminal = this.terminalOf(request);
+    let employee: schema.Employee | null;
+    if (terminal) {
+      // A kitchen screen has no staff session; its only PIN use is verify-manager-pin.
+      if (terminal.terminalType !== 'pos') {
+        throw new ForbiddenException('Kitchen screen has no staff session');
+      }
+      const matched = await this.matchTerminalPin(terminal, body.pin, response);
+      if (!matched) return { verified: false, message: PIN_REFUSED_MESSAGE };
+      employee = matched;
+    } else {
+      // No paired terminal: only the old code+PIN login, and only while it is switched on.
+      if (!this.configService.get<boolean>('auth.legacyPinLoginEnabled', false)) {
+        throw new UnauthorizedException('PIN login requires a paired terminal');
+      }
+      if (!body.tenantId || !body.employeeCode) {
+        throw new BadRequestException('tenantId and employeeCode are required');
+      }
+      employee = await this.employeeService.verifyPin(body.tenantId, body.employeeCode, body.pin);
+      if (!employee) {
+        return { verified: false };
+      }
     }
+    return this.openSession(employee, request, response);
+  }
+
+  @Post('verify-manager-pin')
+  @ApiOperation({ summary: "Check a manager's PIN for a kitchen screen (no session is issued)" })
+  @ApiResponse({ status: 200, description: '{ allowed } — true only for an active manager' })
+  @ApiResponse({ status: 429, description: 'PIN_LOCKED: too many wrong PINs on this terminal' })
+  @SkipAuth()
+  @SkipTenancy()
+  // A kitchen screen has no employee, so PermissionGuard refuses it on any route that does not
+  // opt in. This one does, and then limits itself to the kds terminal in the handler.
+  @AllowKdsTerminal()
+  @Header('Cache-Control', 'no-store')
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  async verifyManagerPin(
+    @Body() body: VerifyManagerPinDto,
+    @Req() request?: Request,
+    @Res({ passthrough: true }) response?: Response
+  ) {
+    const terminal = this.terminalOf(request);
+    if (!terminal) throw new UnauthorizedException('PIN check requires a paired terminal');
+    if (terminal.terminalType !== 'kds') {
+      throw new ForbiddenException('Only a kitchen screen may ask for a manager PIN');
+    }
+    const employee = await this.matchTerminalPin(terminal, body.pin, response, false);
+    // The same count as a wrong PIN: a PIN that belongs to a non-manager is a guess answered "no"
+    // and must not be free, or the dialog would be a way to list which PINs are in use.
+    const allowed =
+      !!employee && (await this.rbac.canAccess(terminal.tenantId, employee.id, MANAGER_PERMISSION));
+    if (allowed) this.pinLimiter.release(pinLimiterKey(terminal));
+    return { allowed };
+  }
+
+  private terminalOf(request?: Request): GatewayTerminalPrincipal | undefined {
+    return (request as any)?.gatewayTerminal;
+  }
+
+  /**
+   * The employee a PIN belongs to on this terminal, or null. The tenant and the location come
+   * from the terminal's stored rows, never from the body. The attempt is claimed (counted)
+   * BEFORE the lookup; a locked terminal is answered 429 without any lookup. With `release` the
+   * attempt is handed back on a match (the till's login); the manager check hands it back only
+   * once the permission is confirmed too.
+   */
+  private async matchTerminalPin(
+    terminal: GatewayTerminalPrincipal,
+    pin: string,
+    response: Response | undefined,
+    release = true
+  ): Promise<schema.Employee | null> {
+    const key = pinLimiterKey(terminal);
+    const claim = this.pinLimiter.claim(key);
+    if (!claim.allowed) {
+      response?.setHeader('Retry-After', String(Math.ceil(claim.retryAfterMs / 1000)));
+      const minutes = Math.max(1, Math.ceil(claim.retryAfterMs / 60_000));
+      throw new HttpException(
+        {
+          code: 'PIN_LOCKED',
+          message: `Previše pogrešnih PIN-ova. Pokušajte ponovo za ${minutes} min.`,
+        },
+        429
+      );
+    }
+    const employee = await this.employeeService.findByPin(terminal.tenantId, pin);
+    // A row without a lookup digest was not found BY this PIN; never accept it.
+    if (!employee || !employee.pinLookup) return null;
+    // An employee bound to a location works only there.
+    if (employee.locationId && employee.locationId !== terminal.locationId) return null;
+    if (release) this.pinLimiter.release(key);
+    return employee;
+  }
+
+  private async openSession(employee: schema.Employee, request?: Request, response?: Response) {
     const { token, expiresIn } = this.authTokenService.issueAccessToken(
       employee.id,
       employee.tenantId

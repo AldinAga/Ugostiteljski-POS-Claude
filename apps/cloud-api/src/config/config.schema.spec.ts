@@ -183,6 +183,18 @@ describe('parseConfig — PIN_LOOKUP_KEY', () => {
   );
 });
 
+describe('parseConfig — LEGACY_PIN_LOGIN_ENABLED', () => {
+  it('is off unless explicitly switched on', () => {
+    expect(parseConfig(baseEnv()).auth.legacyPinLoginEnabled).toBe(false);
+    expect(
+      parseConfig(baseEnv({ LEGACY_PIN_LOGIN_ENABLED: 'false' })).auth.legacyPinLoginEnabled
+    ).toBe(false);
+    expect(
+      parseConfig(baseEnv({ LEGACY_PIN_LOGIN_ENABLED: 'true' })).auth.legacyPinLoginEnabled
+    ).toBe(true);
+  });
+});
+
 describe('parseConfig — TRUST_PROXY_HOPS', () => {
   it('defaults to 0, which keeps X-Forwarded-For ignored', () => {
     expect(parseConfig(baseEnv()).trustProxyHops).toBe(0);

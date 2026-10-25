@@ -40,4 +40,9 @@ process.env.PUBLIC_BASE_URL = 'http://localhost:3000';
  * environment has to supply one. This value is a placeholder for tests only and protects nothing.
  */
 process.env.PIN_LOOKUP_KEY ??= 'e2e-only-pin-lookup-key-not-a-secret-0123456789';
+/**
+ * The existing legacy-path suites (code + PIN on /employees/verify-pin) run with the old login on.
+ * Production defaults to off: a paired till logs in by PIN alone (Finding 33).
+ */
+process.env.LEGACY_PIN_LOGIN_ENABLED ??= 'true';
 process.env.LOG_LEVEL = 'error';

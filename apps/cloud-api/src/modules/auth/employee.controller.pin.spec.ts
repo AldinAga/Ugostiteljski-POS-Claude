@@ -1,6 +1,7 @@
 import 'reflect-metadata';
 import { ArgumentMetadata, ValidationPipe } from '@nestjs/common';
 import { EmployeeController } from './employee.controller';
+import { PinAttemptLimiter } from './pin-attempt-limiter';
 import { SetEmployeePinDto } from './auth.dto';
 import { Throttle } from '@nestjs/throttler';
 import { PERMISSION_KEY } from '../../common/guards/permissions.decorator';
@@ -21,7 +22,10 @@ describe('EmployeeController.setPin', () => {
       {} as any,
       {} as any,
       {} as any,
-      audit as any
+      audit as any,
+      {} as any,
+      new PinAttemptLimiter(),
+      {} as any
     );
   }
 

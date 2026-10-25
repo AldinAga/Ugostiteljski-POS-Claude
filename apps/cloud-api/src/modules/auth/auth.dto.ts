@@ -159,19 +159,47 @@ export class AssignRoleDto {
   roleId!: string;
 }
 
+/**
+ * POST /employees/verify-pin. On a paired till the body is the PIN alone; `tenantId` and
+ * `employeeCode` exist only for the legacy path (LEGACY_PIN_LOGIN_ENABLED) and are IGNORED on a
+ * terminal, whose tenant comes from the gateway's stored rows. They are declared (optional)
+ * rather than forbidden so an older client that still sends them is not answered with a 400. The
+ * legacy path needs both; the controller checks that per path.
+ */
 export class VerifyPinDto {
-  @ApiProperty()
+  @ApiPropertyOptional({ description: 'Legacy path only; ignored on a paired terminal' })
+  @IsOptional()
   @IsUUID()
-  tenantId!: string;
+  tenantId?: string;
+
+  @ApiPropertyOptional({ description: 'Legacy path only; ignored on a paired terminal' })
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(64)
+  employeeCode?: string;
 
   @ApiProperty()
   @IsString()
   @IsNotEmpty()
-  employeeCode!: string;
+  @MaxLength(64)
+  pin!: string;
+}
+
+/**
+ * POST /employees/verify-manager-pin (kitchen screen). The tenant is never part of it; a stray
+ * `tenantId` from an older client is accepted and ignored for the same reason as above.
+ */
+export class VerifyManagerPinDto {
+  @ApiPropertyOptional({ description: 'Ignored: the tenant comes from the terminal' })
+  @IsOptional()
+  @IsUUID()
+  tenantId?: string;
 
   @ApiProperty()
   @IsString()
   @IsNotEmpty()
+  @MaxLength(64)
   pin!: string;
 }
 

@@ -49,6 +49,8 @@ env:
   POSTGRES_DB: ugostiteljski_pos
   # cloud-api requires this key and has no default. CI-only placeholder; protects nothing.
   PIN_LOOKUP_KEY: ci-only-pin-lookup-key-not-a-secret-0123456789
+  # The legacy code+PIN login on /employees/verify-pin stays on for the suites that still use it.
+  LEGACY_PIN_LOGIN_ENABLED: true
 
 jobs:
   #############################################################################

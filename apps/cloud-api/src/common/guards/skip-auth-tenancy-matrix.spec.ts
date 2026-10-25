@@ -36,6 +36,7 @@ describe('@SkipAuth without @SkipTenancy route matrix', () => {
   const routes = [
     ['POST /auth/owner-activation', OwnerActivationController, 'activate'],
     ['POST /employees/verify-pin', EmployeeController, 'verifyPin'],
+    ['POST /employees/verify-manager-pin', EmployeeController, 'verifyManagerPin'],
     ['POST /devices/pairing-codes/redeem', DeviceController, 'redeemPairingCode'],
     ['GET /devices/trust-keys', DeviceController, 'trustKeys'],
     ['POST /sync/events', SyncController, 'ingestEvent'],

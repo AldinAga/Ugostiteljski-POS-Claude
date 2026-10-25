@@ -11,6 +11,7 @@ import {
 } from '../../common/auth';
 import { AuthController } from './auth.controller';
 import { EmployeeController } from './employee.controller';
+import { PinAttemptLimiter } from './pin-attempt-limiter';
 import { TurnstileService } from '../platform/turnstile.service';
 
 const disabledTurnstile = {
@@ -22,9 +23,8 @@ function testConfig(omitTokenFromLoginBodyEnabled?: boolean): ConfigService {
     appEnv: 'test',
     corsOrigins: ['https://app.example.test'],
     csrf: { secret: 'csrf-test-secret' },
-    ...(omitTokenFromLoginBodyEnabled === undefined
-      ? {}
-      : { auth: { omitTokenFromLoginBodyEnabled } }),
+    // These cases drive the legacy code+PIN login, which is off unless switched on.
+    auth: { legacyPinLoginEnabled: true, omitTokenFromLoginBodyEnabled },
     proxyIdentity: {
       enforcementEnabled: false,
       posWeb: { identity: 'pos-secret', origin: 'https://app.example.test' },
@@ -193,7 +193,10 @@ describe('independent cookie-issuance and body-token gates', () => {
       new ProxyIdentityService(localConfig),
       new SessionCookieService(localConfig),
       new CsrfService(localConfig),
-      { log: jest.fn() } as any
+      { log: jest.fn() } as any,
+      {} as any,
+      new PinAttemptLimiter(),
+      localConfig
     );
     const response = responseMock();
     const result = await controller.verifyPin(

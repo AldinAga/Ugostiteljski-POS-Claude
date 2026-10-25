@@ -104,6 +104,10 @@ export const configSchema = z.object({
 
   auth: z.object({
     omitTokenFromLoginBodyEnabled: z.boolean().default(false),
+    // The old {tenantId, employeeCode, pin} login on POST /employees/verify-pin. A paired till logs
+    // in by PIN alone; this keeps the legacy path for local development and the suites that still
+    // exercise it. Off by default so a production cloud never offers a guessable code+PIN login.
+    legacyPinLoginEnabled: z.boolean().default(false),
   }),
 
   proxyIdentity: z.object({
@@ -194,6 +198,7 @@ export interface EnvConfig {
   GUEST_QR_SECRET?: string;
   PIN_LOOKUP_KEY?: string;
   AUTH_OMIT_TOKEN_FROM_LOGIN_BODY_ENABLED?: string;
+  LEGACY_PIN_LOGIN_ENABLED?: string;
   PROXY_IDENTITY_ENFORCEMENT_ENABLED?: string;
   PROXY_IDENTITY_POS_WEB?: string;
   PROXY_IDENTITY_POS_WEB_ORIGIN?: string;
@@ -272,6 +277,7 @@ export function parseConfig(env: EnvConfig): AppConfig {
     auth: {
       // Phase 6 is a deliberate, independently deployed compatibility cutoff.
       omitTokenFromLoginBodyEnabled: env.AUTH_OMIT_TOKEN_FROM_LOGIN_BODY_ENABLED === 'true',
+      legacyPinLoginEnabled: env.LEGACY_PIN_LOGIN_ENABLED === 'true',
     },
 
     proxyIdentity: {

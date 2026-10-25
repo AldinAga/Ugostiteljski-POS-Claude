@@ -9,6 +9,7 @@ import { RoleService } from './role.service';
 import { PermissionService } from './permission.service';
 import { EmployeeService } from './employee.service';
 import { RbacService } from './rbac.service';
+import { PinAttemptLimiter } from './pin-attempt-limiter';
 import { RoleController } from './role.controller';
 import { EmployeeController } from './employee.controller';
 import { PermissionGuard } from '../../common/guards/permission.guard';
@@ -75,6 +76,9 @@ if (!process.env.JWT_SECRET && process.env.APP_ENV === 'production') {
     },
     EmployeeService,
     RbacService,
+    // One limiter for the process, shared by verify-pin and verify-manager-pin so a terminal has
+    // ONE failure count. In-process memory by design; see pin-attempt-limiter.ts.
+    { provide: PinAttemptLimiter, useFactory: () => new PinAttemptLimiter() },
     PermissionGuard,
     PasswordHasherService,
     {
