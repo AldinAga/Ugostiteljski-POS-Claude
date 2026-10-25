@@ -388,19 +388,18 @@ describe('PIN-only login on a paired till (e2e through the global guard chain)',
     it('a correct PIN does not clear the failures: 9 wrong, 1 right, 1 wrong locks the terminal', async () => {
       await wrong(w.pos1, 9);
       expect((await verify(w.pos1, { pin: '1234' })).body.verified).toBe(true);
-      await wrong(w.pos1, 1);
       const locked = await verify(w.pos1, { pin: '1234' });
       expect(locked.status).toBe(429);
       expect(locked.body.code).toBe('PIN_LOCKED');
     });
 
     it('failures spread over the window with logins in between still lock', async () => {
-      for (let round = 0; round < 3; round++) {
+      for (let round = 0; round < 2; round++) {
         await wrong(w.pos1, 3);
         w.clock.now += 60_000;
         expect((await verify(w.pos1, { pin: '1234' })).body.verified).toBe(true);
       }
-      await wrong(w.pos1, 1);
+      await wrong(w.pos1, 4);
       expect((await verify(w.pos1, { pin: '1234' })).status).toBe(429);
     });
 
@@ -410,6 +409,15 @@ describe('PIN-only login on a paired till (e2e through the global guard chain)',
       // The lock has ended: one guess is let through, and it locks again for twice as long.
       await wrong(w.pos1, 1);
       const locked = await verify(w.pos1, { pin: '1234' });
+      expect(locked.body.message).toBe('Previše pogrešnih PIN-ova. Pokušajte ponovo za 2 min.');
+    });
+
+    it("a staff member's own correct PIN after a lock does not shorten the next one", async () => {
+      await wrong(w.pos1, 10);
+      w.clock.now += 60_000;
+      expect((await verify(w.pos1, { pin: '1234' })).body.verified).toBe(true);
+      const locked = await verify(w.pos1, { pin: '0000' });
+      expect(locked.status).toBe(429);
       expect(locked.body.message).toBe('Previše pogrešnih PIN-ova. Pokušajte ponovo za 2 min.');
     });
 

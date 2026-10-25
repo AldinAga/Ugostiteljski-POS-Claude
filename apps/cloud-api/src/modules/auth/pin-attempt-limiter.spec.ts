@@ -50,8 +50,7 @@ describe('PinAttemptLimiter', () => {
 
   it('a success does not clear earlier failures: 9 wrong, 1 right, 1 wrong locks', () => {
     failTimes(T1, 9);
-    succeed(T1);
-    failTimes(T1, 1);
+    succeed(T1); // the tenth attempt in the window: its lock is NOT undone
     expect(limiter.claim(T1).allowed).toBe(false);
   });
 
@@ -92,12 +91,21 @@ describe('PinAttemptLimiter', () => {
     }
   });
 
-  it('a success clears the escalation level but not the window', () => {
+  it('own correct PIN after a lock does not reset the doubling: the next lock is 120 s', () => {
     failTimes(T1, 10);
     now += PIN_LOCK_BASE_MS;
-    succeed(T1); // the one attempt after the lock is correct
-    // Back to the first lock length, and the ten failures still count: one more guess, then locked.
-    expect(limiter.claim(T1).allowed).toBe(true);
+    succeed(T1); // the one attempt after the lock is correct, but the window is still full
+    const refused = limiter.claim(T1); // the next (wrong) guess meets the doubled lock
+    expect(refused.allowed === false && refused.retryAfterMs).toBe(2 * PIN_LOCK_BASE_MS);
+  });
+
+  it('a success does forgive the lock level once few failures remain in the window', () => {
+    failTimes(T1, 5);
+    now += 14 * 60_000;
+    failTimes(T1, 5); // locks (level 1)
+    now += 14 * 60_000; // the first five have aged out, the lock is long over
+    succeed(T1);
+    failTimes(T1, 5); // back to ten in the window: level 1 again, not level 2
     const refused = limiter.claim(T1);
     expect(refused.allowed === false && refused.retryAfterMs).toBe(PIN_LOCK_BASE_MS);
   });

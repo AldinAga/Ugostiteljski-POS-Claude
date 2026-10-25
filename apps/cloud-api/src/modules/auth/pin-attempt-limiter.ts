@@ -97,9 +97,14 @@ export class PinAttemptLimiter {
         // Only this attempt is handed back; the other failures stay in the window.
         const i = owner.failures.indexOf(attempt);
         if (i >= 0) owner.failures.splice(i, 1);
-        owner.locks = 0;
-        // The lock this very claim set was a lock on a guess that turned out to be correct.
-        if (lockSetHere && owner.lockedUntil === lockSetHere) owner.lockedUntil = 0;
+        // Forgive the lock level, and undo the lock this claim set, ONLY when few failures remain
+        // in the window. With the window still nearly full, a success is exactly what a guesser
+        // with a valid PIN of their own can produce after every lock; resetting then would give
+        // them one guess per minute forever, with no doubling.
+        if (owner.failures.length < PIN_FAILURE_LIMIT - 1) {
+          owner.locks = 0;
+          if (lockSetHere && owner.lockedUntil === lockSetHere) owner.lockedUntil = 0;
+        }
       },
     };
   }
