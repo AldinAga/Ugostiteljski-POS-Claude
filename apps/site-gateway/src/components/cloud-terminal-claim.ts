@@ -29,7 +29,15 @@ export type TerminalClaimOutcome =
   /** The cloud does not accept THIS gateway's identity (401): not a verdict on the code. */
   | { kind: 'gateway_rejected' }
   | { kind: 'rate_limited' }
-  /** Network failure, timeout, a 5xx or an answer that cannot be read. Nothing was claimed. */
+  /**
+   * The cloud answered 2xx but the body is not a readable claim. The cloud DID claim the code, so
+   * a terminal exists there that this gateway knows nothing about.
+   */
+  | { kind: 'claimed_unreadable' }
+  /**
+   * Network failure, timeout or a 5xx. The outcome is UNKNOWN, not "nothing claimed": a timeout
+   * or a 5xx can happen after the cloud spent the code. The caller must not promise either way.
+   */
   | { kind: 'unreachable' };
 
 export interface TerminalClaimClient {
@@ -99,7 +107,9 @@ export class HttpTerminalClaimClient implements TerminalClaimClient {
 
     if (res.status === 401) return { kind: 'gateway_rejected' };
     if (res.status === 429) return { kind: 'rate_limited' };
-    if (res.ok) return isClaim(body) ? { kind: 'claimed', claim: body } : { kind: 'unreachable' };
+    if (res.ok) {
+      return isClaim(body) ? { kind: 'claimed', claim: body } : { kind: 'claimed_unreadable' };
+    }
     if (res.status === 400) {
       const code = (body as { code?: unknown } | null)?.code;
       // Anything the gateway does not know by name (including a cloud that later adds a refusal)

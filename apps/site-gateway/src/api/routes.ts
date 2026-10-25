@@ -467,7 +467,10 @@ export function registerApiRoutes(
       const body = (request.body ?? {}) as { code?: unknown; name?: unknown };
       const clientKey = request.ip ?? 'unknown';
 
-      if (pairingLimiter.isBlocked(clientKey)) {
+      // Take the slot NOW, in the same synchronous step as the check: the cloud call below is
+      // slow, and a check-then-record-after pattern lets a parallel burst all pass the check.
+      const slot = pairingLimiter.reserve(clientKey);
+      if (slot === null) {
         logger.warn({ clientKey }, 'Pairing redemption rate limit hit');
         return reply
           .status(429)
@@ -490,7 +493,7 @@ export function registerApiRoutes(
       };
 
       if (code === null) {
-        pairingLimiter.recordFailure(clientKey);
+        // The reserved slot stays taken: a malformed code is a failed guess.
         return sendOutcome(INVALID_CODE_OUTCOME);
       }
 
@@ -499,10 +502,11 @@ export function registerApiRoutes(
           ? body.name.trim().slice(0, 150)
           : undefined;
       const result = await devicePairing.redeemFromCloud({ code, name });
-      if (!result.ok) {
-        if (result.countsAsFailure) pairingLimiter.recordFailure(clientKey);
-        return sendOutcome(result);
-      }
+      // Only a refusal that says "this code is wrong" keeps its slot; success and every fault of
+      // the cloud or the gateway give it back, so they cannot lock a restaurant out of pairing.
+      if (!result.ok && !result.countsAsFailure) pairingLimiter.release(clientKey, slot);
+      if (!result.ok) return sendOutcome(result);
+      pairingLimiter.release(clientKey, slot);
 
       // The plaintext credential is returned HERE and only here, after the row holding its
       // digest is stored. The gateway keeps only the digest.

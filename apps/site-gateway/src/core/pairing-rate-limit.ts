@@ -67,8 +67,39 @@ export class PairingAttemptLimiter {
     return forClient.length >= this.maxPerClient;
   }
 
+  /**
+   * Check AND count in one synchronous step, for a route that awaits something slow (the cloud)
+   * between "may this client try?" and "it failed". With isBlocked then recordFailure around an
+   * await, a burst of N parallel requests all pass the check before any failure is recorded, so
+   * the limit is N times too generous. Here the attempt takes its slot immediately; the caller
+   * gives it back with `release` when the outcome should not count (success, cloud down).
+   * Returns the slot's timestamp, or null when the client is blocked.
+   */
+  reserve(clientKey: string): number | null {
+    if (this.isBlocked(clientKey)) return null;
+    this.recordFailure(clientKey);
+    return this.lastAt;
+  }
+
+  /** Gives back a slot taken by `reserve`. */
+  release(clientKey: string, slot: number): void {
+    const dropOne = (list: number[]) => {
+      const i = list.indexOf(slot);
+      if (i >= 0) list.splice(i, 1);
+    };
+    dropOne(this.globalFailures);
+    const forClient = this.failuresByClient.get(clientKey);
+    if (forClient) {
+      dropOne(forClient);
+      if (forClient.length === 0) this.failuresByClient.delete(clientKey);
+    }
+  }
+
+  private lastAt = 0;
+
   recordFailure(clientKey: string): void {
     const at = this.now();
+    this.lastAt = at;
     this.globalFailures.push(at);
     const forClient = this.failuresByClient.get(clientKey) ?? [];
     forClient.push(at);

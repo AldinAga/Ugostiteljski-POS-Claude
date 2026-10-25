@@ -43,6 +43,14 @@ export const INVALID_CODE_OUTCOME = {
   message: 'Kod nije ispravan ili je istekao. U Upravljanju lokalom napravite novi.',
 } as const;
 
+const LOCAL_STORE_FAILED_OUTCOME = {
+  ok: false,
+  status: 500,
+  code: 'LOCAL_STORE_FAILED',
+  message:
+    'Kod je potrošen, ali uređaj nije sačuvan na gateway-u. Zamolite menadžera da ukloni uređaj u Upravljanju lokalom i napravi novi kod.',
+} as const;
+
 export type CloudRedeemOutcome =
   | {
       ok: true;
@@ -55,7 +63,7 @@ export type CloudRedeemOutcome =
     }
   | {
       ok: false;
-      status: 400 | 429 | 500 | 503;
+      status: 400 | 429 | 500 | 502 | 503;
       code: string;
       message: string;
       /** The refusal says the CODE was wrong: it counts toward the guessing limiter. */
@@ -273,11 +281,44 @@ export class DevicePairingService {
               countsAsFailure: true,
             }
           : { ...INVALID_CODE_OUTCOME, countsAsFailure: true };
+      case 'claimed_unreadable':
+        // The cloud spent the code and registered a terminal, but we cannot read which. Say so
+        // loudly: a manager has to find and remove that orphan in Upravljanje lokalom.
+        this.logger.error(
+          {
+            gatewayDeviceId: this.config.DEVICE_ID,
+            claimedAt: new Date().toISOString(),
+            typedName: input.name ?? null,
+            codeEnding: input.code.slice(-2),
+          },
+          'A terminal code was claimed at the cloud but its answer was unreadable; a cloud terminal now exists that this gateway does not know. Remove the newest unknown terminal of this location'
+        );
+        return LOCAL_STORE_FAILED_OUTCOME;
       case 'claimed':
         break;
     }
 
     const { claim } = outcome;
+
+    // The gateway is bound to one tenant and location. The cloud derives both from the gateway's
+    // own row, so a different one is a cloud fault; storing it would put a foreign terminal on
+    // this gateway. The code is already spent, so the cloud id is logged for revocation.
+    if (
+      (this.config.TENANT_ID && claim.tenantId !== this.config.TENANT_ID) ||
+      (this.config.LOCATION_ID && claim.locationId !== this.config.LOCATION_ID)
+    ) {
+      this.logger.error(
+        { cloudDeviceId: claim.deviceId },
+        'The cloud returned a terminal for another tenant or location than this gateway; nothing was stored. Revoke this cloud device'
+      );
+      return {
+        ok: false,
+        status: 502,
+        code: 'CLOUD_CLAIM_MISMATCH',
+        message:
+          'Oblak je vratio uređaj za drugi lokal. Kod je potrošen; zamolite menadžera da ukloni uređaj u Upravljanju lokalom i napravi novi kod.',
+      };
+    }
     const now = new Date().toISOString();
     const credential = generateDeviceCredential();
     const name = claim.name?.trim() || input.name?.trim() || claim.deviceType.toUpperCase();
@@ -310,13 +351,7 @@ export class DevicePairingService {
         { cloudDeviceId: claim.deviceId, err },
         'A terminal code was claimed at the cloud but the terminal could not be stored on the gateway; revoke this cloud device'
       );
-      return {
-        ok: false,
-        status: 500,
-        code: 'LOCAL_STORE_FAILED',
-        message:
-          'Kod je potrošen, ali uređaj nije sačuvan na gateway-u. Zamolite menadžera da ukloni uređaj u Upravljanju lokalom i napravi novi kod.',
-      };
+      return LOCAL_STORE_FAILED_OUTCOME;
     }
 
     this.logger.info(

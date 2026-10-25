@@ -23,6 +23,10 @@ const GATEWAY_CREDENTIAL = 'gateway-secret';
 const CLOUD_TERMINAL_ID = '11111111-2222-4333-8444-555555555555';
 const GOOD_CODE = 'K7QM3XPA';
 const OTHER_LOCATION_CODE = 'ZZZZ2222';
+/** The cloud spends this code but answers 2xx with a body nobody can read. */
+const UNREADABLE_CODE = 'UNRD2222';
+/** The cloud hands back a terminal of another tenant. */
+const FOREIGN_TENANT_CODE = 'FRGN2222';
 
 interface FakeCloud {
   baseUrl: string;
@@ -31,16 +35,19 @@ interface FakeCloud {
 }
 
 async function startFakeCloud(): Promise<FakeCloud> {
-  const live = new Set<string>([GOOD_CODE]);
+  const live = new Set<string>([GOOD_CODE, UNREADABLE_CODE, FOREIGN_TENANT_CODE]);
   const claims: FakeCloud['claims'] = [];
   const server = http.createServer((req, res) => {
     let raw = '';
     req.on('data', (c) => (raw += c));
     req.on('end', () => {
-      const send = (status: number, body: unknown) => {
-        res.statusCode = status;
-        res.setHeader('content-type', 'application/json');
-        res.end(JSON.stringify(body));
+      // A real cloud takes time; a burst of parallel requests only races if the answer is slow.
+      const send = (status: number, body: unknown, raw?: string) => {
+        setTimeout(() => {
+          res.statusCode = status;
+          res.setHeader('content-type', 'application/json');
+          res.end(raw ?? JSON.stringify(body));
+        }, 40);
       };
       if (req.url !== '/api/v1/devices/pairing-codes/claim-terminal' || req.method !== 'POST') {
         return send(404, {});
@@ -59,12 +66,13 @@ async function startFakeCloud(): Promise<FakeCloud> {
       if (!live.delete(body.code)) {
         return send(400, { code: 'INVALID_CODE', message: 'cloud text' });
       }
+      if (body.code === UNREADABLE_CODE) return send(201, null, '<html>not a claim');
       return send(201, {
         deviceId: CLOUD_TERMINAL_ID,
         deviceType: 'kds',
         name: 'Kuhinjski ekran 1',
         kitchenStationId: 'station-1',
-        tenantId: 'tenant-a',
+        tenantId: body.code === FOREIGN_TENANT_CODE ? 'tenant-b' : 'tenant-a',
         locationId: 'loc-a',
         locatorToken: 'locator-secret',
       });
@@ -250,6 +258,42 @@ describe('POST /api/pairing/redeem', () => {
       expect((await redeem({ code: GOOD_CODE })).statusCode).toBe(429);
     }
   );
+
+  it('a parallel burst cannot out-run the limiter: at most maxPerClient reach the cloud', async () => {
+    const burst = await Promise.all(
+      Array.from({ length: 12 }, (_, i) => redeem({ code: `ABC${i}2345`.slice(0, 8) }))
+    );
+    // maxPerClient is 3: the rest are refused before the cloud is asked.
+    expect(cloud.claims.length).toBeLessThanOrEqual(3);
+    expect(burst.filter((r) => r.statusCode === 429).length).toBe(9);
+  });
+
+  it('a successful redeem gives its slot back', async () => {
+    expect((await redeem({ code: GOOD_CODE })).statusCode).toBe(200);
+    const statuses: number[] = [];
+    for (let i = 0; i < 5; i++) statuses.push((await redeem({ code: 'ABCD2345' })).statusCode);
+    expect(statuses).toEqual([400, 400, 400, 429, 429]);
+    // The success gave its slot back, so exactly 3 wrong guesses were admitted (1 + 3 claims).
+    expect(cloud.claims.length).toBe(4);
+  });
+
+  it('a 2xx with an unreadable body is reported as a spent code, not as an outage', async () => {
+    const res = await redeem({ code: UNREADABLE_CODE });
+    expect(res.statusCode).toBe(500);
+    expect(res.json().error.code).toBe('LOCAL_STORE_FAILED');
+    expect(res.json().error.message).toContain('Kod je potrošen');
+    expect(res.json().credential).toBeUndefined();
+    expect(rows()).toHaveLength(0);
+  });
+
+  it('refuses a claim for another tenant, stores nothing and returns no credential', async () => {
+    const res = await redeem({ code: FOREIGN_TENANT_CODE });
+    expect(res.statusCode).toBe(502);
+    expect(res.json().error.code).toBe('CLOUD_CLAIM_MISMATCH');
+    expect(res.json().error.message).toContain('Kod je potrošen');
+    expect(res.json().credential).toBeUndefined();
+    expect(rows()).toHaveLength(0);
+  });
 
   it('a code redeemed twice gives one terminal', async () => {
     const first = await redeem({ code: GOOD_CODE });
