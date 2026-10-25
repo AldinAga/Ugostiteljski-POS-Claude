@@ -1361,3 +1361,81 @@ describe('licence refresh throttle', () => {
     expect(res.statusCode).toBe(200);
   });
 });
+
+describe('terminal use is recorded', () => {
+  async function build(clock: { now: number }) {
+    const db = makeDb();
+    const logger = makeLogger();
+    const app = Fastify();
+    registerDeviceAuth(app, new DeviceAuthService(db, logger, () => clock.now), logger, {});
+    app.get('/protected-probe', async () => ({ ok: true }));
+    await app.ready();
+    return { db, app };
+  }
+  const seen = (db: Database.Database, id: string) =>
+    db.prepare('SELECT last_seen_at, app_version FROM device WHERE id = ?').get(id) as {
+      last_seen_at: string | null;
+      app_version: string | null;
+    };
+
+  it('an authenticated request updates last_seen_at at most once a minute', async () => {
+    const clock = { now: Date.parse('2026-10-25T10:00:00.000Z') };
+    const { db, app } = await build(clock);
+    const till = pairDevice(db, { id: 'till-1', tenantId: TENANT_A });
+    const call = (extra: Record<string, string> = {}) =>
+      app.inject({
+        method: 'GET',
+        url: '/protected-probe',
+        headers: { ...till.headers, ...extra },
+      });
+
+    expect(seen(db, 'till-1').last_seen_at).toBeNull();
+
+    expect((await call({ 'x-app-version': '1.0.0' })).statusCode).toBe(200);
+    expect(seen(db, 'till-1')).toEqual({
+      last_seen_at: '2026-10-25T10:00:00.000Z',
+      app_version: '1.0.0',
+    });
+
+    clock.now += 59_000;
+    await call({ 'x-app-version': '2.0.0' });
+    expect(seen(db, 'till-1')).toEqual({
+      last_seen_at: '2026-10-25T10:00:00.000Z',
+      app_version: '1.0.0',
+    });
+
+    clock.now += 1_000;
+    await call({ 'x-app-version': '2.0.0' });
+    expect(seen(db, 'till-1')).toEqual({
+      last_seen_at: '2026-10-25T10:01:00.000Z',
+      app_version: '2.0.0',
+    });
+  });
+
+  it('keeps the stored app_version when no x-app-version header is sent', async () => {
+    const clock = { now: Date.parse('2026-10-25T10:00:00.000Z') };
+    const { db, app } = await build(clock);
+    const till = pairDevice(db, { id: 'till-1', tenantId: TENANT_A });
+    await app.inject({
+      method: 'GET',
+      url: '/protected-probe',
+      headers: { ...till.headers, 'x-app-version': '1.0.0' },
+    });
+    clock.now += 61_000;
+    await app.inject({ method: 'GET', url: '/protected-probe', headers: till.headers });
+    expect(seen(db, 'till-1').app_version).toBe('1.0.0');
+  });
+
+  it('does not record a rejected request', async () => {
+    const clock = { now: Date.parse('2026-10-25T10:00:00.000Z') };
+    const { db, app } = await build(clock);
+    const till = pairDevice(db, { id: 'till-1', tenantId: TENANT_A });
+    const res = await app.inject({
+      method: 'GET',
+      url: '/protected-probe',
+      headers: { 'x-device-id': till.id, 'x-device-credential': 'wrong' },
+    });
+    expect(res.statusCode).toBe(401);
+    expect(seen(db, 'till-1').last_seen_at).toBeNull();
+  });
+});

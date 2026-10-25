@@ -16,6 +16,8 @@ import { MetricsService } from './components/metrics.service.js';
 import { OutboxWorker } from './components/outbox-worker.js';
 import { SnapshotWorker } from './components/snapshot-worker.js';
 import { HeartbeatWorker } from './components/heartbeat-worker.js';
+import { lanUrls } from './components/lan-urls.js';
+import { applyRevokedTerminals, buildTerminalReport } from './components/terminal-report.js';
 import { UpdateWorker, defaultInstallsRoot, hasTrustedPublicKey } from './update/update-worker.js';
 import { InboxProcessor } from './components/inbox-processor.js';
 import { HardLockManager, hardLockAllowlist } from './components/hard-lock.js';
@@ -288,6 +290,11 @@ async function bootstrap() {
           credential: config.DEVICE_CREDENTIAL,
           intervalMs: config.HEARTBEAT_INTERVAL_MS,
           requestTimeoutMs: config.HEARTBEAT_REQUEST_TIMEOUT_MS,
+          // Not invented when unset: the cloud then simply shows no version.
+          appVersion: config.UPDATE_CURRENT_VERSION,
+          lanUrls: () => lanUrls(undefined, config.PORT),
+          terminalReport: () => buildTerminalReport(db, logger),
+          revokeTerminals: (cloudIds) => applyRevokedTerminals(db, devicePairing, logger, cloudIds),
         })
       : null;
 

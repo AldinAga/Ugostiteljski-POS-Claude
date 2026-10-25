@@ -53,6 +53,11 @@ import type { Logger } from './logger.js';
 
 export const DEVICE_ID_HEADER = 'x-device-id';
 export const DEVICE_CREDENTIAL_HEADER = 'x-device-credential';
+/** Optional: the build a terminal runs; stored so the cloud can show it. */
+export const APP_VERSION_HEADER = 'x-app-version';
+/** A terminal's last_seen_at is refreshed at most this often, so a busy till does not write per request. */
+const LAST_SEEN_THROTTLE_MS = 60_000;
+const MAX_APP_VERSION = 50;
 /** Operator/bootstrap token for the pairing-mint route -- see registerDeviceAuth. */
 export const ADMIN_TOKEN_HEADER = 'x-gateway-admin-token';
 
@@ -120,10 +125,15 @@ export type DeviceAuthResult =
 export class DeviceAuthService {
   constructor(
     private readonly db: Database.Database,
-    private readonly logger: Logger
+    private readonly logger: Logger,
+    private readonly now: () => number = Date.now
   ) {}
 
-  authenticate(deviceId: string | undefined, credential: string | undefined): DeviceAuthResult {
+  authenticate(
+    deviceId: string | undefined,
+    credential: string | undefined,
+    appVersion?: string
+  ): DeviceAuthResult {
     if (!deviceId || !credential) {
       return { ok: false, reason: 'MISSING_CREDENTIAL' };
     }
@@ -162,6 +172,8 @@ export class DeviceAuthService {
       return { ok: false, reason: 'DEVICE_NOT_PROVISIONED' };
     }
 
+    this.recordUse(row.id, appVersion);
+
     return {
       ok: true,
       device: {
@@ -173,6 +185,30 @@ export class DeviceAuthService {
         cloudDeviceId: row.cloud_device_id ?? null,
       },
     };
+  }
+
+  /**
+   * Notes that a terminal just authenticated (its last_seen_at / app_version feed the heartbeat
+   * report). The throttle is the UPDATE's own WHERE clause, so it survives a restart and needs no
+   * in-memory state. Bookkeeping only: a failure here must never reject a valid request.
+   */
+  private recordUse(deviceId: string, appVersion: string | undefined): void {
+    try {
+      const now = this.now();
+      this.db
+        .prepare(
+          `UPDATE device SET last_seen_at = ?, app_version = COALESCE(?, app_version)
+             WHERE id = ? AND (last_seen_at IS NULL OR last_seen_at <= ?)`
+        )
+        .run(
+          new Date(now).toISOString(),
+          appVersion ? appVersion.slice(0, MAX_APP_VERSION) : null,
+          deviceId,
+          new Date(now - LAST_SEEN_THROTTLE_MS).toISOString()
+        );
+    } catch (err) {
+      this.logger.warn({ err, deviceId }, 'Could not record terminal use');
+    }
   }
 }
 
@@ -343,7 +379,8 @@ export function registerDeviceAuth(
 
     const result = auth.authenticate(
       readHeader(request.headers[DEVICE_ID_HEADER]),
-      readHeader(request.headers[DEVICE_CREDENTIAL_HEADER])
+      readHeader(request.headers[DEVICE_CREDENTIAL_HEADER]),
+      readHeader(request.headers[APP_VERSION_HEADER])
     );
 
     if (!result.ok) {

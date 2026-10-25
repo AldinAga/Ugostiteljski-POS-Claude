@@ -168,4 +168,155 @@ describe('HeartbeatWorker', () => {
 
     worker.stop();
   });
+
+  describe('extended heartbeat', () => {
+    const endpoint = 'https://cloud.example/devices/dev-1/heartbeat';
+    const ok = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
+
+    it('sends lanUrls, appVersion, terminals and legacyTerminalCount with the credential', async () => {
+      const fetchMock = vi.fn().mockResolvedValue(ok({}));
+      const worker = new HeartbeatWorker(
+        logger,
+        {
+          endpointUrl: endpoint,
+          credential: 'cred',
+          appVersion: '1.2.3',
+          lanUrls: () => ['http://192.168.1.20:3100'],
+          terminalReport: () => ({
+            terminals: [{ id: 'abc', lastSeenAt: null, appVersion: null }],
+            legacyTerminalCount: 2,
+          }),
+        },
+        fetchMock as any
+      );
+      await worker.tickOnce();
+      expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({
+        credential: 'cred',
+        lanUrls: ['http://192.168.1.20:3100'],
+        appVersion: '1.2.3',
+        terminals: [{ id: 'abc', lastSeenAt: null, appVersion: null }],
+        legacyTerminalCount: 2,
+      });
+    });
+
+    it('honours nextHeartbeatSec of 5', async () => {
+      const fetchMock = vi.fn().mockResolvedValue(ok({ nextHeartbeatSec: 5 }));
+      const worker = new HeartbeatWorker(
+        logger,
+        { endpointUrl: endpoint, credential: 'c' },
+        fetchMock as any
+      );
+      worker.start();
+      await vi.advanceTimersByTimeAsync(45000); // first beat at the default cadence
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(4999);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      worker.stop();
+    });
+
+    it('clamps nextHeartbeatSec to 5..300', async () => {
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValueOnce(ok({ nextHeartbeatSec: 1 }))
+        .mockResolvedValueOnce(ok({ nextHeartbeatSec: 100000 }))
+        .mockResolvedValue(ok({}));
+      const worker = new HeartbeatWorker(
+        logger,
+        { endpointUrl: endpoint, credential: 'c', intervalMs: 1000 },
+        fetchMock as any
+      );
+      worker.start();
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(5000); // 1 s raised to 5 s
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(299999); // 100000 s lowered to 300 s
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+      worker.stop();
+    });
+
+    it('a garbage nextHeartbeatSec falls back to 45', async () => {
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValueOnce(ok({ nextHeartbeatSec: 'soon' }))
+        .mockResolvedValue(ok({ nextHeartbeatSec: null }));
+      const worker = new HeartbeatWorker(
+        logger,
+        { endpointUrl: endpoint, credential: 'c' },
+        fetchMock as any
+      );
+      worker.start();
+      await vi.advanceTimersByTimeAsync(45000);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(44999);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      worker.stop();
+    });
+
+    it('a 429 waits Retry-After or 45 s, whichever is longer', async () => {
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValueOnce(
+          new Response('slow down', { status: 429, headers: { 'Retry-After': '120' } })
+        )
+        .mockResolvedValueOnce(
+          new Response('slow down', { status: 429, headers: { 'Retry-After': '3' } })
+        )
+        .mockResolvedValue(ok({}));
+      const worker = new HeartbeatWorker(
+        logger,
+        { endpointUrl: endpoint, credential: 'c', intervalMs: 1000 },
+        fetchMock as any
+      );
+      worker.start();
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(119999);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      // Retry-After of 3 s is shorter than the 45 s floor.
+      await vi.advanceTimersByTimeAsync(44999);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+      worker.stop();
+    });
+
+    it('revokes terminals the cloud lists', async () => {
+      const revokeTerminals = vi.fn().mockResolvedValue(undefined);
+      const fetchMock = vi.fn().mockResolvedValue(ok({ revokedTerminalIds: ['t-1', 't-2'] }));
+      const worker = new HeartbeatWorker(
+        logger,
+        { endpointUrl: endpoint, credential: 'c', revokeTerminals },
+        fetchMock as any
+      );
+      await worker.tickOnce();
+      expect(revokeTerminals).toHaveBeenCalledWith(['t-1', 't-2']);
+    });
+
+    it('keeps beating when applying revocations throws', async () => {
+      const revokeTerminals = vi.fn().mockRejectedValue(new Error('boom'));
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValue(ok({ revokedTerminalIds: ['t-1'], nextHeartbeatSec: 5 }));
+      const worker = new HeartbeatWorker(
+        logger,
+        { endpointUrl: endpoint, credential: 'c', revokeTerminals, intervalMs: 1000 },
+        fetchMock as any
+      );
+      worker.start();
+      await vi.advanceTimersByTimeAsync(1000);
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(logger.error).toHaveBeenCalled();
+      worker.stop();
+    });
+  });
 });

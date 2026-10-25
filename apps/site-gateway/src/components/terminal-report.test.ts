@@ -1,0 +1,183 @@
+import Database from 'better-sqlite3';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { runMigrations } from '../database/migrate.js';
+import { applyRevokedTerminals, buildTerminalReport } from './terminal-report.js';
+
+const CLOUD_ID = '11111111-1111-4111-8111-111111111111';
+const CLOUD_ID_2 = '22222222-2222-4222-8222-222222222222';
+const LOCAL_UUID = '33333333-3333-4333-8333-333333333333';
+
+function makeLogger() {
+  return { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } as any;
+}
+
+function insert(
+  db: Database.Database,
+  row: {
+    id: string;
+    origin?: 'local' | 'cloud';
+    type?: 'pos' | 'kds' | null;
+    name?: string | null;
+    lastSeen?: string | null;
+    version?: string | null;
+    cloudId?: string | null;
+    status?: string;
+  }
+): void {
+  db.prepare(
+    `INSERT INTO device (id, site_id, name, tenant_id, status, device_type, origin,
+                         cloud_device_id, last_seen_at, app_version)
+     VALUES (?, 'site-1', ?, 'tenant-a', ?, ?, ?, ?, ?, ?)`
+  ).run(
+    row.id,
+    row.name === undefined ? row.id : row.name,
+    row.status ?? 'active',
+    row.type ?? null,
+    row.origin ?? 'local',
+    row.cloudId ?? null,
+    row.lastSeen ?? null,
+    row.version ?? null
+  );
+}
+
+describe('buildTerminalReport', () => {
+  let db: Database.Database;
+  beforeEach(() => {
+    db = new Database(':memory:');
+    runMigrations(db);
+  });
+
+  it('splits cloud, offline-paired and untyped legacy rows', () => {
+    insert(db, {
+      id: CLOUD_ID,
+      origin: 'cloud',
+      type: 'pos',
+      cloudId: CLOUD_ID,
+      lastSeen: '2026-10-25T10:00:00.000Z',
+      version: '1.4.0',
+    });
+    insert(db, { id: LOCAL_UUID, origin: 'local', type: 'kds', name: 'Kitchen 1' });
+    insert(db, { id: 'dev-0123456789abcdef', origin: 'local', type: null, name: 'Old till' });
+    insert(db, { id: 'dev-fedcba9876543210', origin: 'local', type: null, name: 'Old KDS' });
+
+    const report = buildTerminalReport(db, makeLogger());
+
+    expect(report.legacyTerminalCount).toBe(2);
+    expect(report.terminals).toEqual([
+      { id: CLOUD_ID, lastSeenAt: '2026-10-25T10:00:00.000Z', appVersion: '1.4.0' },
+      {
+        id: LOCAL_UUID,
+        lastSeenAt: null,
+        appVersion: null,
+        offlinePaired: { deviceType: 'kds', name: 'Kitchen 1' },
+      },
+    ]);
+  });
+
+  it('counts a typed local row with a non-UUID id as legacy instead of sending it', () => {
+    insert(db, { id: 'dev-0123456789abcdef', origin: 'local', type: 'pos', name: 'Till' });
+    const report = buildTerminalReport(db, makeLogger());
+    expect(report.terminals).toEqual([]);
+    expect(report.legacyTerminalCount).toBe(1);
+  });
+
+  it('does not report revoked rows', () => {
+    insert(db, {
+      id: CLOUD_ID,
+      origin: 'cloud',
+      type: 'pos',
+      cloudId: CLOUD_ID,
+      status: 'revoked',
+    });
+    insert(db, { id: 'dev-0123456789abcdef', status: 'revoked' });
+    expect(buildTerminalReport(db, makeLogger())).toEqual({
+      terminals: [],
+      legacyTerminalCount: 0,
+    });
+  });
+
+  it('counts a typed local row without a name as legacy rather than inventing one', () => {
+    insert(db, { id: LOCAL_UUID, origin: 'local', type: 'pos', name: '' });
+    const report = buildTerminalReport(db, makeLogger());
+    expect(report.terminals).toEqual([]);
+    expect(report.legacyTerminalCount).toBe(1);
+  });
+
+  it('caps terminals at 100, most recently seen first, null last, and warns', () => {
+    const logger = makeLogger();
+    const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+    for (let i = 1; i <= 101; i++) {
+      insert(db, {
+        id: uuid(i),
+        origin: 'cloud',
+        type: 'pos',
+        cloudId: uuid(i),
+        // Row 101 was never seen; the rest were seen at different minutes.
+        lastSeen: i === 101 ? null : `2026-10-25T10:${String(i % 60).padStart(2, '0')}:00.000Z`,
+      });
+    }
+    // One clearly newest row.
+    db.prepare('UPDATE device SET last_seen_at = ? WHERE id = ?').run(
+      '2026-10-25T23:59:00.000Z',
+      uuid(7)
+    );
+
+    const report = buildTerminalReport(db, logger);
+
+    expect(report.terminals).toHaveLength(100);
+    expect(report.terminals[0]!.id).toBe(uuid(7));
+    expect(report.terminals.map((t) => t.id)).not.toContain(uuid(101)); // the never-seen one is cut
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+  });
+
+  it('clamps the legacy count to 500', () => {
+    const insertLegacy = db.prepare(
+      `INSERT INTO device (id, site_id, name, tenant_id) VALUES (?, 'site-1', 'x', 'tenant-a')`
+    );
+    db.transaction(() => {
+      for (let i = 0; i < 520; i++) insertLegacy.run(`dev-${i}`);
+    })();
+    expect(buildTerminalReport(db, makeLogger()).legacyTerminalCount).toBe(500);
+  });
+});
+
+describe('applyRevokedTerminals', () => {
+  let db: Database.Database;
+  beforeEach(() => {
+    db = new Database(':memory:');
+    runMigrations(db);
+  });
+
+  it('removes rows matched by id or by cloud_device_id and ignores unknown ids', async () => {
+    insert(db, { id: CLOUD_ID, origin: 'cloud', type: 'pos', cloudId: CLOUD_ID });
+    insert(db, { id: 'dev-0123456789abcdef', cloudId: CLOUD_ID_2 });
+    const removeDevice = vi.fn().mockResolvedValue(true);
+
+    await applyRevokedTerminals(db, { removeDevice }, makeLogger(), [
+      CLOUD_ID,
+      CLOUD_ID_2,
+      '99999999-9999-4999-8999-999999999999',
+    ]);
+
+    expect(removeDevice.mock.calls.map((c) => c[0]).sort()).toEqual(
+      [CLOUD_ID, 'dev-0123456789abcdef'].sort()
+    );
+  });
+
+  it('logs a failed removal and still removes the rest', async () => {
+    insert(db, { id: CLOUD_ID, origin: 'cloud', type: 'pos', cloudId: CLOUD_ID });
+    insert(db, { id: CLOUD_ID_2, origin: 'cloud', type: 'pos', cloudId: CLOUD_ID_2 });
+    const logger = makeLogger();
+    const removeDevice = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('disk I/O'))
+      .mockResolvedValueOnce(true);
+
+    await expect(
+      applyRevokedTerminals(db, { removeDevice }, logger, [CLOUD_ID, CLOUD_ID_2])
+    ).resolves.toBeUndefined();
+
+    expect(removeDevice).toHaveBeenCalledTimes(2);
+    expect(logger.error).toHaveBeenCalledTimes(1);
+  });
+});

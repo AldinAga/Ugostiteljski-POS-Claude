@@ -1,0 +1,131 @@
+import type Database from 'better-sqlite3';
+import type { Logger } from '../core/logger.js';
+
+/**
+ * What this gateway tells the cloud about its terminals on every heartbeat, and the reverse:
+ * applying the terminals the cloud says are revoked.
+ *
+ * The cloud validates the body as a whole: ONE invalid entry (a non-UUID id, an empty name)
+ * answers 400 and the gateway's whole heartbeat is lost, including its LAN addresses. So an
+ * entry that cannot be sent is counted in `legacyTerminalCount` instead -- never dropped
+ * silently, never sent to poison the beat, and never given an invented type or name.
+ */
+
+export interface ReportedTerminal {
+  id: string;
+  lastSeenAt: string | null;
+  appVersion: string | null;
+  offlinePaired?: { deviceType: 'pos' | 'kds'; name: string };
+}
+
+export interface TerminalReport {
+  terminals: ReportedTerminal[];
+  legacyTerminalCount: number;
+}
+
+// Cloud limits (DeviceHeartbeatDto).
+const MAX_TERMINALS = 100;
+const MAX_LEGACY = 500;
+const MAX_NAME = 150;
+const MAX_VERSION = 50;
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+interface Row {
+  id: string;
+  name: string | null;
+  device_type: string | null;
+  origin: string | null;
+  last_seen_at: string | null;
+  app_version: string | null;
+}
+
+function isoOrNull(value: string | null): string | null {
+  return value && !Number.isNaN(Date.parse(value)) ? value : null;
+}
+
+function versionOrNull(value: string | null): string | null {
+  return value ? value.slice(0, MAX_VERSION) : null;
+}
+
+export function buildTerminalReport(db: Database.Database, logger: Logger): TerminalReport {
+  // Revoked rows are gone as far as the cloud is concerned (it told us so, or the operator
+  // unpaired them); reporting them would resurrect them in its list.
+  const rows = db
+    .prepare(
+      `SELECT id, name, device_type, origin, last_seen_at, app_version
+         FROM device WHERE status IS NULL OR status != 'revoked'`
+    )
+    .all() as Row[];
+
+  const terminals: ReportedTerminal[] = [];
+  let legacy = 0;
+
+  for (const row of rows) {
+    const base = {
+      id: row.id,
+      lastSeenAt: isoOrNull(row.last_seen_at),
+      appVersion: versionOrNull(row.app_version),
+    };
+    const sendable = UUID.test(row.id);
+
+    if (row.origin === 'cloud') {
+      if (sendable) terminals.push(base);
+      else legacy += 1; // A cloud row always has the cloud's UUID; anything else is damage.
+      continue;
+    }
+
+    const name = row.name?.trim();
+    if ((row.device_type === 'pos' || row.device_type === 'kds') && sendable && name) {
+      terminals.push({
+        ...base,
+        offlinePaired: { deviceType: row.device_type, name: name.slice(0, MAX_NAME) },
+      });
+    } else {
+      // Untyped (type unknown: inventing one would be fake) or typed but unsendable.
+      legacy += 1;
+    }
+  }
+
+  // Newest first so a site above the cap loses its stalest rows; never-seen rows go last.
+  terminals.sort((a, b) => {
+    if (a.lastSeenAt === b.lastSeenAt) return 0;
+    if (a.lastSeenAt === null) return 1;
+    if (b.lastSeenAt === null) return -1;
+    return Date.parse(b.lastSeenAt) - Date.parse(a.lastSeenAt);
+  });
+  if (terminals.length > MAX_TERMINALS) {
+    logger.warn(
+      { total: terminals.length, reported: MAX_TERMINALS },
+      'More terminals than one heartbeat can carry; the least recently seen are left out'
+    );
+    terminals.length = MAX_TERMINALS;
+  }
+
+  return { terminals, legacyTerminalCount: Math.min(legacy, MAX_LEGACY) };
+}
+
+/**
+ * Applies the revocations the cloud lists. An id that matches no local row (by local id or by
+ * cloud_device_id) is ignored: the cloud lists every revoked child, including ones this gateway
+ * never saw. One failing removal is logged and the rest still run.
+ */
+export async function applyRevokedTerminals(
+  db: Database.Database,
+  pairing: { removeDevice(deviceId: string): Promise<boolean> },
+  logger: Logger,
+  cloudIds: string[]
+): Promise<void> {
+  const find = db.prepare('SELECT id FROM device WHERE id = ? OR cloud_device_id = ?');
+  const localIds = new Set<string>();
+  for (const cloudId of cloudIds) {
+    for (const row of find.all(cloudId, cloudId) as Array<{ id: string }>) localIds.add(row.id);
+  }
+  for (const localId of localIds) {
+    try {
+      await pairing.removeDevice(localId);
+    } catch (err) {
+      logger.error({ err, deviceId: localId }, 'Failed to remove a terminal the cloud revoked');
+    }
+  }
+}

@@ -1,4 +1,5 @@
 import type { Logger } from '../core/logger.js';
+import type { TerminalReport } from './terminal-report.js';
 
 /**
  * Device heartbeat sender (Phase 0 §8 "Device heartbeat (gateway, POS, KDS)" —
@@ -15,6 +16,10 @@ import type { Logger } from '../core/logger.js';
  * throw out of the timer callback or crash the gateway process. Unlike the outbox,
  * there is nothing to persist locally on failure: a missed heartbeat is just a missed
  * heartbeat, made up for by the next tick.
+ *
+ * Cadence is steered by the cloud: it answers with `nextHeartbeatSec` (clamped here to 5-300 s)
+ * and, when it is rate limiting this gateway, a 429 with `Retry-After`. The body also reports
+ * the gateway's LAN addresses and terminals, and the response lists terminals to remove.
  */
 
 export interface HeartbeatWorkerConfig {
@@ -24,6 +29,14 @@ export interface HeartbeatWorkerConfig {
   credential: string;
   intervalMs?: number;
   requestTimeoutMs?: number;
+  /** Sent as `appVersion`. */
+  appVersion?: string;
+  /** LAN addresses to advertise; called on every beat so a changed address is picked up. */
+  lanUrls?: () => string[];
+  /** Terminals to report; the worker itself has no database. */
+  terminalReport?: () => TerminalReport;
+  /** Applies `revokedTerminalIds` from the response (cloud ids). */
+  revokeTerminals?: (cloudIds: string[]) => Promise<void>;
 }
 
 export type FetchLike = typeof fetch;
@@ -33,23 +46,30 @@ const DEFAULTS = {
   requestTimeoutMs: 10000,
 };
 
+const MIN_NEXT_SEC = 5;
+const MAX_NEXT_SEC = 300;
+/** A 429 never makes the gateway retry sooner than this, whatever Retry-After says. */
+const RATE_LIMIT_FLOOR_MS = 45000;
+
 export class HeartbeatWorker {
   private logger: Logger;
-  private cfg: Required<HeartbeatWorkerConfig>;
+  private cfg: HeartbeatWorkerConfig & { intervalMs: number; requestTimeoutMs: number };
   private fetchFn: FetchLike;
   private running = false;
-  private intervalId: NodeJS.Timeout | null = null;
+  private timer: NodeJS.Timeout | null = null;
   private beating = false;
+  /** Delay before the next beat; set by each beat from the cloud's answer. */
+  private nextDelayMs: number;
 
   constructor(logger: Logger, config: HeartbeatWorkerConfig, fetchFn: FetchLike = fetch) {
     this.logger = logger;
     this.fetchFn = fetchFn;
     this.cfg = {
-      endpointUrl: config.endpointUrl,
-      credential: config.credential,
+      ...config,
       intervalMs: config.intervalMs ?? DEFAULTS.intervalMs,
       requestTimeoutMs: config.requestTimeoutMs ?? DEFAULTS.requestTimeoutMs,
     };
+    this.nextDelayMs = this.cfg.intervalMs;
   }
 
   start(): void {
@@ -61,13 +81,21 @@ export class HeartbeatWorker {
       'Heartbeat worker started'
     );
 
-    this.intervalId = setInterval(() => {
-      void this.tickOnce().catch((error) => {
-        this.logger.error({ err: error }, 'Heartbeat tick threw unexpectedly');
-      });
-    }, this.cfg.intervalMs);
-    if (typeof this.intervalId.unref === 'function') {
-      this.intervalId.unref();
+    this.schedule();
+  }
+
+  /** A timeout chain, not an interval: the cloud decides how long to wait after each beat. */
+  private schedule(): void {
+    if (!this.running) return;
+    this.timer = setTimeout(() => {
+      void this.tickOnce()
+        .catch((error) => {
+          this.logger.error({ err: error }, 'Heartbeat tick threw unexpectedly');
+        })
+        .finally(() => this.schedule());
+    }, this.nextDelayMs);
+    if (typeof this.timer.unref === 'function') {
+      this.timer.unref();
     }
   }
 
@@ -75,9 +103,9 @@ export class HeartbeatWorker {
     if (!this.running) return;
 
     this.running = false;
-    if (this.intervalId) {
-      clearInterval(this.intervalId);
-      this.intervalId = null;
+    if (this.timer) {
+      clearTimeout(this.timer);
+      this.timer = null;
     }
     this.logger.info('Heartbeat worker stopped');
   }
@@ -94,23 +122,61 @@ export class HeartbeatWorker {
   }
 
   private async sendHeartbeat(): Promise<void> {
+    // Anything that goes wrong falls back to the configured cadence for the next beat.
+    this.nextDelayMs = this.cfg.intervalMs;
     try {
+      const report = this.cfg.terminalReport?.();
       const response = await this.fetchFn(this.cfg.endpointUrl, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           Accept: 'application/json',
         },
-        body: JSON.stringify({ credential: this.cfg.credential }),
+        body: JSON.stringify({
+          credential: this.cfg.credential,
+          lanUrls: this.cfg.lanUrls?.(),
+          appVersion: this.cfg.appVersion,
+          terminals: report?.terminals,
+          legacyTerminalCount: report?.legacyTerminalCount,
+        }),
         signal: AbortSignal.timeout(this.cfg.requestTimeoutMs),
       });
+
+      if (response.status === 429) {
+        // Honour the cloud's rate limit, but never retry sooner than the floor: a bogus or
+        // tiny Retry-After must not turn into a hammering loop.
+        const retryAfterSec = Number(response.headers.get('retry-after'));
+        const retryAfterMs = Number.isFinite(retryAfterSec) ? retryAfterSec * 1000 : 0;
+        this.nextDelayMs = Math.max(retryAfterMs, RATE_LIMIT_FLOOR_MS);
+      }
 
       if (!response.ok) {
         const text = await response.text().catch(() => '');
         throw new Error(`Cloud heartbeat endpoint returned ${response.status}: ${text}`);
       }
 
+      const body = (await response.json().catch(() => null)) as {
+        nextHeartbeatSec?: unknown;
+        revokedTerminalIds?: unknown;
+      } | null;
+
+      const next = body?.nextHeartbeatSec;
+      if (typeof next === 'number' && Number.isFinite(next)) {
+        this.nextDelayMs = Math.min(Math.max(next, MIN_NEXT_SEC), MAX_NEXT_SEC) * 1000;
+      }
+
       this.logger.debug({ endpoint: this.cfg.endpointUrl }, 'Heartbeat delivered');
+
+      const revoked = Array.isArray(body?.revokedTerminalIds)
+        ? body.revokedTerminalIds.filter((id): id is string => typeof id === 'string')
+        : [];
+      if (revoked.length > 0 && this.cfg.revokeTerminals) {
+        try {
+          await this.cfg.revokeTerminals(revoked);
+        } catch (error) {
+          this.logger.error({ err: error }, 'Failed to apply terminal revocations from the cloud');
+        }
+      }
     } catch (error) {
       // Cloud unreachable / non-2xx / timeout — log and let the next interval retry.
       // Never throw: a missed heartbeat must not take down the gateway process.
