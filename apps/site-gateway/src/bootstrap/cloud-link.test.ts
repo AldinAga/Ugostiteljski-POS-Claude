@@ -17,6 +17,7 @@ import {
   type CloudLink,
 } from './cloud-link.js';
 import { registerCloudLinkRoutes } from '../api/cloud-link-routes.js';
+import { hasUnsyncedEvents } from '../components/outbox-status.js';
 import { setLocalConfig } from '../core/local-config.js';
 import { HardLockManager } from '../components/hard-lock.js';
 import { DeviceAuthService, registerDeviceAuth, sha256Hex } from '../core/device-auth.js';
@@ -384,6 +385,139 @@ describe('linkToCloud with an announcement', () => {
     await linkToCloud({ dataDir, cloudApiUrl: 'https://c.rs', code: 'X', name: 'G', fetchImpl });
     expect(calls[0].body).not.toHaveProperty('announceId');
     expect(calls[0].body).not.toHaveProperty('announceSecret');
+  });
+});
+
+describe('linkToCloud: linking a revoked gateway again', () => {
+  const OTHER_TENANT = '99999999-9999-4999-8999-999999999999';
+  const NEW_DEVICE = '44444444-4444-4444-8444-444444444444';
+  const TENANT_MISMATCH_TEXT =
+    'Na ovom gateway-u ima neposlatih računa — povežite ga ponovo sa istim lokalom.';
+  let db: Database.Database;
+
+  beforeEach(() => {
+    db = new Database(':memory:');
+    runMigrations(db);
+    writeLink();
+    setLinkState(db, 'revoked');
+  });
+
+  function addUnsynced(n: number) {
+    for (let i = 0; i < n; i++) {
+      db.prepare(
+        `INSERT INTO outbox (id, aggregate_type, aggregate_id, event_type, payload)
+         VALUES (?, 'order', ?, 'payment.recorded', '{}')`
+      ).run(`evt-${i}`, `agg-${i}`);
+    }
+  }
+  const outboxCount = () =>
+    (db.prepare('SELECT COUNT(*) AS n FROM outbox').get() as { n: number }).n;
+
+  function redeemFor(tenantId: string) {
+    return json(201, {
+      deviceId: NEW_DEVICE,
+      credential: 'e'.repeat(64),
+      device: { id: NEW_DEVICE, tenantId, locationId: LOCATION, deviceType: 'site_gateway' },
+      activationCode: 'AKT7Q2M9XP',
+    });
+  }
+  const trustKeys = () => json(200, { employeeAssertion: { publicKey: 'K' } });
+  const relink = (fetchImpl: typeof fetch) =>
+    linkToCloud({
+      dataDir,
+      db,
+      cloudApiUrl: 'https://c.rs',
+      code: 'K7QM4XP2RA',
+      name: 'G',
+      fetchImpl,
+    });
+  const files = () => fs.readdirSync(dataDir).sort();
+
+  it('re-link to the same tenant keeps the outbox', async () => {
+    addUnsynced(2);
+    const before = fs.readFileSync(cloudLinkPath(dataDir), 'utf8');
+    const { fetchImpl, calls } = fakeCloud({
+      '/devices/pairing-codes/redeem': () => redeemFor(TENANT),
+      '/devices/trust-keys': trustKeys,
+    });
+
+    await relink(fetchImpl);
+
+    // The cloud is told which restaurant the unsent receipts belong to.
+    expect(calls[0].body).toMatchObject({ expectedTenantId: TENANT });
+    expect(outboxCount()).toBe(2);
+    expect(readCloudLink(dataDir)?.deviceId).toBe(NEW_DEVICE);
+    expect(getLinkState(dataDir, db)).toBe('linked');
+    // The old link is kept under a name that records when it was replaced.
+    const archived = files().filter((f) => /^cloud-link\.revoked-.+\.json$/.test(f));
+    expect(archived).toHaveLength(1);
+    expect(fs.readFileSync(path.join(dataDir, archived[0]), 'utf8')).toBe(before);
+  });
+
+  it('re-link to another tenant with unsynced events is refused and the old link stays', async () => {
+    addUnsynced(3);
+    const before = fs.readFileSync(cloudLinkPath(dataDir), 'utf8');
+    const { fetchImpl, calls } = fakeCloud({
+      '/devices/pairing-codes/redeem': () =>
+        json(400, { code: 'TENANT_MISMATCH', message: 'Ovaj kod je za drugi lokal.' }),
+    });
+
+    await expect(relink(fetchImpl)).rejects.toMatchObject({ message: TENANT_MISMATCH_TEXT });
+
+    expect(calls[0].body).toMatchObject({ expectedTenantId: TENANT });
+    expect(fs.readFileSync(cloudLinkPath(dataDir), 'utf8')).toBe(before);
+    expect(files()).toEqual(['cloud-link.json']);
+    expect(getLinkState(dataDir, db)).toBe('revoked');
+    expect(outboxCount()).toBe(3);
+  });
+
+  it('re-link to another tenant with an empty outbox succeeds', async () => {
+    const { fetchImpl, calls } = fakeCloud({
+      '/devices/pairing-codes/redeem': () => redeemFor(OTHER_TENANT),
+      '/devices/trust-keys': trustKeys,
+    });
+
+    await relink(fetchImpl);
+
+    // Nothing unsent, so nothing to protect: the guard is not asked for.
+    expect(calls[0].body).not.toHaveProperty('expectedTenantId');
+    expect(readCloudLink(dataDir)?.tenantId).toBe(OTHER_TENANT);
+    expect(getLinkState(dataDir, db)).toBe('linked');
+  });
+
+  it('counts a dead-lettered event as unsynced, and ignores one the cloud accepted', async () => {
+    db.prepare(
+      `INSERT INTO outbox (id, aggregate_type, aggregate_id, event_type, payload, processed_at)
+       VALUES ('done', 'order', 'a', 'x', '{}', datetime('now'))`
+    ).run();
+    expect(hasUnsyncedEvents(db)).toBe(false);
+    db.prepare(
+      `INSERT INTO outbox (id, aggregate_type, aggregate_id, event_type, payload, dead_lettered_at)
+       VALUES ('dead', 'order', 'b', 'x', '{}', datetime('now'))`
+    ).run();
+    expect(hasUnsyncedEvents(db)).toBe(true);
+  });
+
+  it('keeps the old link file when the code is refused: it is replaced only after a redeem', async () => {
+    const before = fs.readFileSync(cloudLinkPath(dataDir), 'utf8');
+    const { fetchImpl } = fakeCloud({
+      '/devices/pairing-codes/redeem': () => json(400, { message: 'Invalid pairing code' }),
+    });
+
+    await expect(relink(fetchImpl)).rejects.toMatchObject({ status: 400 });
+
+    expect(fs.readFileSync(cloudLinkPath(dataDir), 'utf8')).toBe(before);
+    expect(files()).toEqual(['cloud-link.json']);
+    expect(getLinkState(dataDir, db)).toBe('revoked');
+  });
+
+  it('a gateway that is linked and not revoked still refuses a second code', async () => {
+    setLinkState(db, 'linked');
+    const { fetchImpl, calls } = fakeCloud({
+      '/devices/pairing-codes/redeem': () => redeemFor(TENANT),
+    });
+    await expect(relink(fetchImpl)).rejects.toMatchObject({ status: 409 });
+    expect(calls).toHaveLength(0);
   });
 });
 

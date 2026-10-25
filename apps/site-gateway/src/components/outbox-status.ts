@@ -67,6 +67,15 @@ export function parseSqliteUtcMs(value: string): number {
   return new Date(normalized).getTime();
 }
 
+/**
+ * True while any event is not yet accepted by the cloud, dead-lettered ones included: they are
+ * still money the cloud does not have. Re-linking a gateway to another restaurant must not
+ * happen while this is true.
+ */
+export function hasUnsyncedEvents(db: Database.Database): boolean {
+  return db.prepare('SELECT 1 FROM outbox WHERE processed_at IS NULL LIMIT 1').get() !== undefined;
+}
+
 export function getOutboxStatus(db: Database.Database): OutboxStatus {
   const pending = db
     .prepare('SELECT COUNT(*) as count FROM outbox WHERE processed_at IS NULL')

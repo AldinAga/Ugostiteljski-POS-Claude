@@ -155,8 +155,9 @@ export function registerCloudLinkRoutes(gateway: FastifyInstance, deps: CloudLin
         locationName?: string;
       };
 
-      // A hand-set (env) identity may be replaced through this page; a link made here may not --
-      // undoing that is an operator decision on the box (delete cloud-link.json), see README.
+      // A hand-set (env) identity may be replaced through this page, and so may a link the cloud
+      // revoked; a live link made here may not -- undoing that is an operator decision on the box
+      // (delete cloud-link.json), see README.
       // linkToCloud enforces the same with an atomic create, this is the friendly early answer.
       if (getLinkState(config.dataDir, db) === 'linked') {
         return reply.status(409).send({

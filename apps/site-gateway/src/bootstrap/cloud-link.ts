@@ -27,6 +27,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type Database from 'better-sqlite3';
 import { deleteLocalConfig, getLocalConfig, setLocalConfig } from '../core/local-config.js';
+import { hasUnsyncedEvents } from '../components/outbox-status.js';
 import {
   ANNOUNCE_ID_KEY,
   ANNOUNCE_SECRET_KEY,
@@ -213,6 +214,9 @@ function describeRedeemFailure(
   code: string | undefined,
   fingerprint: string | null
 ): string {
+  if (code === 'TENANT_MISMATCH') {
+    return 'Na ovom gateway-u ima neposlatih računa — povežite ga ponovo sa istim lokalom.';
+  }
   if (code === 'GATEWAY_MISMATCH') {
     // The code was picked in the wizard for a different gateway on this network, or for none.
     const which = fingerprint ? ` (oznaka ${fingerprint})` : '';
@@ -279,6 +283,12 @@ export interface LinkToCloudResult {
  * The file is created with link(2) from a temp file, which fails if it already exists: two
  * concurrent attempts cannot both store an identity, and a crash mid-write never leaves a
  * half-written credential file under the real name.
+ *
+ * A REVOKED gateway (the cloud revoked its device, see HeartbeatWorker) may link again. Its old
+ * link file is kept as cloud-link.revoked-<time>.json, but only after the cloud has accepted the
+ * new code, and while receipts are still unsent the cloud is told which restaurant they belong to
+ * (expectedTenantId): a code for another restaurant is refused there, so unsynced payments are
+ * never moved to a different tenant. Linking never touches the outbox.
  */
 export async function linkToCloud(input: LinkToCloudInput): Promise<LinkToCloudResult> {
   const fetchImpl = input.fetchImpl ?? fetch;
@@ -289,9 +299,18 @@ export async function linkToCloud(input: LinkToCloudInput): Promise<LinkToCloudR
   if (!code) throw new CloudLinkError('Unesite kod iz Upravljanja lokalom.', 400);
 
   const target = cloudLinkPath(input.dataDir);
-  if (fs.existsSync(target)) {
+  const state: LinkState = input.db
+    ? getLinkState(input.dataDir, input.db)
+    : fs.existsSync(target)
+      ? 'linked'
+      : 'unlinked';
+  if (state === 'linked') {
     throw new CloudLinkError('Gateway je već povezan sa oblakom.', 409);
   }
+  const previous = state === 'revoked' ? readCloudLink(input.dataDir) : null;
+  // Only asked for when there is something to protect: receipts the cloud does not have yet.
+  const expectedTenantId =
+    previous && input.db && hasUnsyncedEvents(input.db) ? previous.tenantId : undefined;
 
   let res: Response;
   try {
@@ -306,6 +325,7 @@ export async function linkToCloud(input: LinkToCloudInput): Promise<LinkToCloudR
         ...(input.announce
           ? { announceId: input.announce.id, announceSecret: input.announce.secret }
           : {}),
+        ...(expectedTenantId ? { expectedTenantId } : {}),
       }),
       signal: AbortSignal.timeout(timeoutMs),
     });
@@ -330,7 +350,7 @@ export async function linkToCloud(input: LinkToCloudInput): Promise<LinkToCloudR
         input.announce ? fingerprintOf(input.announce.secret) : null
       ),
       res.status === 429 ? 429 : 400,
-      code === 'GATEWAY_MISMATCH' ? code : undefined
+      code === 'GATEWAY_MISMATCH' || code === 'TENANT_MISMATCH' ? code : undefined
     );
   }
 
@@ -379,16 +399,21 @@ export async function linkToCloud(input: LinkToCloudInput): Promise<LinkToCloudR
   fs.mkdirSync(input.dataDir, { recursive: true });
   const temp = `${target}.${process.pid}.${Date.now()}.tmp`;
   fs.writeFileSync(temp, JSON.stringify(link, null, 2), { mode: 0o600 });
-  try {
-    fs.linkSync(temp, target);
-  } catch (err: any) {
-    if (err?.code === 'EEXIST') {
-      throw new CloudLinkError('Gateway je već povezan sa oblakom.', 409);
+  if (previous) {
+    replaceRevokedLink(input.dataDir, target, temp);
+  } else {
+    try {
+      fs.linkSync(temp, target);
+    } catch (err: any) {
+      if (err?.code === 'EEXIST') {
+        throw new CloudLinkError('Gateway je već povezan sa oblakom.', 409);
+      }
+      throw err;
+    } finally {
+      fs.rmSync(temp, { force: true });
     }
-    throw err;
-  } finally {
-    fs.rmSync(temp, { force: true });
   }
+  if (input.db) setLinkState(input.db, 'linked');
 
   // The announcement has done its job; a revoked gateway announces afresh under a new id.
   if (input.db) {
@@ -400,6 +425,25 @@ export async function linkToCloud(input: LinkToCloudInput): Promise<LinkToCloudR
   // never cost the pairing (the redeemed code is single-use, the credential is shown once).
   const licenceActivated = await activateLicence(input, body, warnings);
   return { link, warnings, licenceActivated };
+}
+
+/**
+ * Swaps a revoked link file for the new one. The old file is copied to
+ * cloud-link.revoked-<time>.json first and the new one is moved over it, so at every instant a
+ * crash leaves a complete link file under the real name: the restaurant the unsent receipts
+ * belong to is never forgotten. (The route admits one link attempt at a time.)
+ */
+function replaceRevokedLink(dataDir: string, target: string, temp: string): void {
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  const archive = path.join(dataDir, `cloud-link.revoked-${stamp}.json`);
+  fs.copyFileSync(target, archive);
+  try {
+    fs.renameSync(temp, target);
+  } catch (err) {
+    fs.rmSync(temp, { force: true });
+    fs.rmSync(archive, { force: true });
+    throw err;
+  }
 }
 
 async function activateLicence(
