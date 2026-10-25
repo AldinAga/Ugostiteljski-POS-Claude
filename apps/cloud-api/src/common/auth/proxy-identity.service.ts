@@ -70,7 +70,10 @@ export class ProxyIdentityService {
   hasExpectedOrigin(request: IdentifiableRequest, requireOrigin = false): boolean {
     // The browser's Origin never reaches cloud-api for a terminal: the gateway proxies the
     // browser and replaces Origin itself, and the only caller here holds the gateway's
-    // credential. The origin check is the gateway's job; CSRF (x-csrf-token) still applies.
+    // credential. The origin check is the gateway's job: it enforces Origin on unsafe methods
+    // (Task 18). For a till with a session cookie the x-csrf-token check still runs here; a
+    // kitchen screen carries no session cookie, so CsrfInterceptor (cookie requests only) does not
+    // check it in the cloud at all.
     if (request.gatewayTerminal) return true;
     const origin = singleHeader(request.headers.origin);
     if (!origin) return !requireOrigin;

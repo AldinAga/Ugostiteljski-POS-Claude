@@ -8,7 +8,7 @@ import {
 import { ThrottlerException } from '@nestjs/throttler';
 import { and, eq, inArray } from 'drizzle-orm';
 import * as schema from '../../database/schema';
-import { authenticateGateway } from './gateway-auth';
+import { authenticateGateway, type AuthenticatedGateway } from './gateway-auth';
 
 /**
  * Who a till or kitchen screen is, as the cloud sees it: an active child of an active gateway.
@@ -52,10 +52,11 @@ interface FailureWindow {
  * A request without X-Terminal-Id is not touched at all.
  *
  * Every failure once a terminal id is presented is the same 401, whichever check failed. This
- * guard runs BEFORE the throttler (the throttler's key needs the terminal it establishes), so
- * failures are counted per address here, in process memory, and an address past the limit is
- * answered 429 before any database work. Without that, this guard would be an unthrottled
- * credential-guessing and database-lookup path.
+ * guard runs BEFORE the throttler (the throttler's key needs the terminal it establishes), so it
+ * counts its own failures, in process memory: wrong GATEWAY credentials per address (answered 429
+ * before any database work once past the limit), and a gateway's failed terminal checks per
+ * gateway-and-terminal, so a revoked screen that keeps polling is refused alone. Without this,
+ * the guard would be an unthrottled credential-guessing and database-lookup path.
  */
 @Injectable()
 export class GatewayTerminalGuard implements CanActivate {
@@ -66,30 +67,39 @@ export class GatewayTerminalGuard implements CanActivate {
   async canActivate(context: ExecutionContext): Promise<boolean> {
     if (context.getType() !== 'http') return true;
     const request = context.switchToHttp().getRequest();
+    const response = context.switchToHttp().getResponse();
     const headers = request.headers ?? {};
     const rawTerminalId = headers[TERMINAL_ID_HEADER];
     if (rawTerminalId === undefined) return true;
 
-    const key = String(request.ip ?? 'unknown');
-    const now = Date.now();
-    const window = this.failures.get(key);
-    if (window && window.resetAt > now && window.count >= TERMINAL_AUTH_FAILURE_LIMIT) {
-      const response = context.switchToHttp().getResponse();
-      response?.header?.('Retry-After', String(Math.ceil((window.resetAt - now) / 1000)));
-      throw new ThrottlerException();
-    }
+    // Two separate budgets, so one broken terminal can never lock out its siblings:
+    //  - per ADDRESS, spent only by failures of the GATEWAY's own credential (a guesser);
+    //  - per GATEWAY AND TERMINAL, spent only after the gateway authenticated, by that one
+    //    terminal's failures (a revoked screen that keeps polling). Every terminal of a
+    //    restaurant shares the gateway's address, so counting terminal failures per address
+    //    would let one stale screen shut the whole restaurant out.
+    const ipKey = `ip:${String(request.ip ?? 'unknown')}`;
+    this.assertBelowLimit(ipKey, response);
 
+    let gateway: AuthenticatedGateway;
     try {
-      request.gatewayTerminal = await this.authenticate(
+      gateway = await authenticateGateway(
+        this.db,
         headerValue(headers['x-device-id']),
-        headerValue(headers['x-device-credential']),
-        headerValue(rawTerminalId)
+        headerValue(headers['x-device-credential'])
       );
     } catch (err) {
-      this.recordFailure(key, now);
-      // Whatever went wrong (including a database error) must not be told apart by the caller.
-      if (err instanceof UnauthorizedException) throw err;
-      throw new UnauthorizedException('Invalid device credential');
+      throw this.refusal(err, ipKey);
+    }
+
+    const terminalId = headerValue(rawTerminalId);
+    const terminalKey = `gw:${gateway.id}:t:${terminalId && UUID_RE.test(terminalId) ? terminalId.toLowerCase() : 'malformed'}`;
+    this.assertBelowLimit(terminalKey, response);
+
+    try {
+      request.gatewayTerminal = await this.resolveTerminal(gateway, terminalId);
+    } catch (err) {
+      throw this.refusal(err, terminalKey);
     }
 
     const principal: GatewayTerminalPrincipal = request.gatewayTerminal;
@@ -97,15 +107,31 @@ export class GatewayTerminalGuard implements CanActivate {
     return true;
   }
 
-  private async authenticate(
-    gatewayId: string | undefined,
-    credential: string | undefined,
+  /** Counts an authentication refusal against `key`; anything else (a database error) is not one. */
+  private refusal(err: unknown, key: string): UnauthorizedException {
+    // Whatever went wrong must not be told apart by the caller.
+    if (err instanceof UnauthorizedException) {
+      this.recordFailure(key, Date.now());
+      return err;
+    }
+    return new UnauthorizedException('Invalid device credential');
+  }
+
+  private assertBelowLimit(key: string, response: any): void {
+    const now = Date.now();
+    const window = this.failures.get(key);
+    if (window && window.resetAt > now && window.count >= TERMINAL_AUTH_FAILURE_LIMIT) {
+      response?.header?.('Retry-After', String(Math.ceil((window.resetAt - now) / 1000)));
+      throw new ThrottlerException();
+    }
+  }
+
+  private async resolveTerminal(
+    gateway: AuthenticatedGateway,
     terminalId: string | undefined
   ): Promise<GatewayTerminalPrincipal> {
     const refuse = () => new UnauthorizedException('Invalid device credential');
     if (!terminalId || !UUID_RE.test(terminalId)) throw refuse();
-
-    const gateway = await authenticateGateway(this.db, gatewayId, credential);
 
     // The terminal id is a claim by the caller. It counts only as an ACTIVE child of THIS
     // gateway in THIS gateway's tenant. The foreign keys are plain, so the tenant is checked

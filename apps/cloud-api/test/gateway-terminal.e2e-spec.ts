@@ -198,6 +198,37 @@ function call(
   });
 }
 
+/** Stands in for isKdsTerminalActive's SQL: active only while both fake rows are active. */
+function liveDb(w: World, terminal: FakeDeviceRow) {
+  return {
+    execute: jest.fn(async () => ({
+      rows:
+        terminal.status === 'active' && w.gateway.status === 'active' ? [{ id: terminal.id }] : [],
+    })),
+  };
+}
+
+async function connectKitchenSocket(w: World, terminal: FakeDeviceRow, getBoard: jest.Mock) {
+  const issued = await call(w.app, 'POST', '/auth/ws-ticket', w.gatewayHeaders(terminal));
+  const gateway = new KdsGateway(
+    w.tokens,
+    { getBoard } as any,
+    new KdsEventsService(),
+    new ProxyIdentityService(new ConfigService({})),
+    new GuestRequestsEventsService(),
+    w.rbac as any,
+    liveDb(w, terminal)
+  );
+  const socket: any = { readyState: 1, send: jest.fn(), close: jest.fn(), on: jest.fn() };
+  await gateway.handleConnection(socket, {
+    headers: {},
+    url: `/ws/kds?token=${encodeURIComponent(issued.body.ticket)}`,
+  } as any);
+  const send = (type: string, payload: unknown = {}) =>
+    (gateway as any).onMessage(socket, JSON.stringify({ type, payload }));
+  return { gateway, socket, send };
+}
+
 describe('gateway terminals (e2e through the global guard chain)', () => {
   let w: World;
 
@@ -291,7 +322,8 @@ describe('gateway terminals (e2e through the global guard chain)', () => {
         new KdsEventsService(),
         new ProxyIdentityService(new ConfigService({})),
         new GuestRequestsEventsService(),
-        w.rbac as any
+        w.rbac as any,
+        liveDb(w, w.kdsT1)
       );
       const socket: any = { readyState: 1, send: jest.fn(), close: jest.fn(), on: jest.fn() };
       await gateway.handleConnection(socket, {
@@ -326,6 +358,44 @@ describe('gateway terminals (e2e through the global guard chain)', () => {
       expect(state.orderReadyLocationId).toBeUndefined();
       expect(state.guestRequestsLocationId).toBeUndefined();
       expect(w.rbac.canAccess).not.toHaveBeenCalled();
+    });
+
+    it('a kitchen socket is closed 1008 once its terminal is revoked, on the next frame', async () => {
+      const getBoard = jest.fn(async () => ({ tickets: [] }));
+      const { gateway, socket, send } = await connectKitchenSocket(w, w.kdsT1, getBoard);
+      await send('board:subscribe', { locationId: 'loc-1', stationId: 's1' });
+      expect(getBoard).toHaveBeenCalledTimes(1);
+      expect(socket.close).not.toHaveBeenCalled();
+
+      w.kdsT1.status = 'revoked';
+      await send('board:snapshot:request');
+
+      expect(socket.close).toHaveBeenCalledWith(1008, 'unauthorized');
+      expect(gateway.clientCount).toBe(0);
+      expect(getBoard).toHaveBeenCalledTimes(1);
+    });
+
+    it('a kitchen socket is closed by the 30 s broadcast re-check when its gateway is revoked', async () => {
+      const getBoard = jest.fn(async () => ({ tickets: [] }));
+      const { gateway, socket, send } = await connectKitchenSocket(w, w.kdsT1, getBoard);
+      await send('board:subscribe', { locationId: 'loc-1', stationId: 's1' });
+      const event = { tenantId: 'tenant-1', locationId: 'loc-1', stationId: 's1' };
+
+      // Within the cache window a push still goes out and nothing is closed.
+      await gateway.broadcastBoardChanged(event);
+      expect(socket.close).not.toHaveBeenCalled();
+
+      w.gateway.status = 'revoked';
+      const now = jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 31_000);
+      try {
+        await gateway.broadcastBoardChanged(event);
+        await new Promise((resolve) => setImmediate(resolve));
+      } finally {
+        now.mockRestore();
+      }
+
+      expect(socket.close).toHaveBeenCalledWith(1008, 'unauthorized');
+      expect(gateway.clientCount).toBe(0);
     });
 
     it('a ticket is single use', async () => {
@@ -446,6 +516,25 @@ describe('gateway terminals (e2e through the global guard chain)', () => {
       // Same address, same route, a different terminal: its own bucket.
       const other = await call(w.app, 'GET', '/probe/limited', w.gatewayHeaders(w.kdsT2));
       expect(other.status).toBe(200);
+    });
+
+    it('a revoked terminal that keeps polling does not block a valid sibling behind the same gateway', async () => {
+      w.kdsT1.status = 'revoked';
+      for (let i = 0; i < 20; i++) {
+        const res = await call(w.app, 'GET', '/probe/limited', w.gatewayHeaders(w.kdsT1));
+        expect(res.status).toBe(401);
+      }
+      expect((await call(w.app, 'GET', '/probe/limited', w.gatewayHeaders(w.kdsT1))).status).toBe(
+        429
+      );
+
+      const sibling = await call(w.app, 'GET', '/probe/limited', w.gatewayHeaders(w.kdsT2));
+      expect(sibling.status).toBe(200);
+      const till = await call(w.app, 'GET', '/kds/board?locationId=loc-1&stationId=s1', {
+        ...w.gatewayHeaders(w.posT),
+        authorization: `Bearer ${w.tokens.issueAccessToken('emp-1', 'tenant-1').token}`,
+      });
+      expect(till.status).toBe(200);
     });
 
     it('twenty failed terminal authentications from one IP answer 429 without a database lookup', async () => {

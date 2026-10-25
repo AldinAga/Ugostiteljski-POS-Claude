@@ -2,6 +2,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { ExecutionContext, UnauthorizedException } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import { GatewayTerminalGuard } from '../../src/common/auth/gateway-terminal.guard';
+import { isKdsTerminalActive } from '../../src/common/auth/gateway-terminal-status';
 import { closePostgresTestDb, getPostgresTestDb } from './db';
 
 /**
@@ -205,5 +206,46 @@ describe('GatewayTerminalGuard against real SQL (Postgres)', () => {
     expect(outcome.getResponse()).toMatchObject({ message: 'Invalid device credential' });
     expect(request.gatewayTerminal).toBeUndefined();
     expect(request.tenantId).toBeUndefined();
+  });
+
+  describe('isKdsTerminalActive (the WebSocket re-check)', () => {
+    async function world() {
+      const tenant = await makeTenant();
+      const loc = await makeLocation(tenant);
+      const gw = await makeGateway(tenant, loc);
+      const terminalId = await makeTerminal(gw.id, tenant, loc);
+      return { tenant, loc, gw, terminalId };
+    }
+    const check = (w: { tenant: string; loc: string; terminalId: string }, over: any = {}) =>
+      isKdsTerminalActive(db as any, {
+        tenantId: w.tenant,
+        terminalId: w.terminalId,
+        locationId: w.loc,
+        ...over,
+      });
+
+    it('is true for an active terminal of an active gateway', async () => {
+      expect(await check(await world())).toBe(true);
+    });
+
+    it('is false once the terminal is revoked', async () => {
+      const w = await world();
+      await db.execute(sql`update devices set status = 'revoked' where id = ${w.terminalId}`);
+      expect(await check(w)).toBe(false);
+    });
+
+    it('is false once the gateway is revoked, though the terminal row is still active', async () => {
+      const w = await world();
+      await db.execute(sql`update devices set status = 'revoked' where id = ${w.gw.id}`);
+      expect(await check(w)).toBe(false);
+    });
+
+    it('is false for another tenant, another location, or a terminal that is not a kitchen screen', async () => {
+      const w = await world();
+      expect(await check(w, { tenantId: await makeTenant() })).toBe(false);
+      expect(await check(w, { locationId: await makeLocation(w.tenant) })).toBe(false);
+      const till = await makeTerminal(w.gw.id, w.tenant, w.loc, 'pos');
+      expect(await check({ ...w, terminalId: till })).toBe(false);
+    });
   });
 });

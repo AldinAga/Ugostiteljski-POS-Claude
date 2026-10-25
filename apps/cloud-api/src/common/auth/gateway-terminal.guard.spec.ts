@@ -197,13 +197,38 @@ describe('GatewayTerminalGuard', () => {
     await expect(guard.canActivate(contextFor(good).context)).resolves.toBe(true);
   });
 
-  it('turns a database error into the same 401 and counts it', async () => {
+  it('turns a database error into the same 401 and does not count it against anyone', async () => {
+    const real = db.select.bind(db);
     (db as any).select = () => {
       throw new Error('connection refused');
     };
-    const { context } = contextFor(req());
-    const error: any = await guard.canActivate(context).catch((e) => e);
-    expect(error).toBeInstanceOf(UnauthorizedException);
-    expect(error.message).toBe('Invalid device credential');
+    for (let i = 0; i < TERMINAL_AUTH_FAILURE_LIMIT + 2; i++) {
+      const error: any = await guard.canActivate(contextFor(req()).context).catch((e) => e);
+      expect(error).toBeInstanceOf(UnauthorizedException);
+      expect(error.message).toBe('Invalid device credential');
+    }
+    // An outage is not a guesser: once the database is back the same caller is let in.
+    (db as any).select = real;
+    await expect(guard.canActivate(contextFor(req()).context)).resolves.toBe(true);
+  });
+
+  it('a revoked terminal that keeps polling is refused alone: a valid sibling behind the same gateway still gets in', async () => {
+    kds.status = 'revoked';
+    for (let i = 0; i < TERMINAL_AUTH_FAILURE_LIMIT; i++) {
+      await expect(guard.canActivate(contextFor(req()).context)).rejects.toBeInstanceOf(
+        UnauthorizedException
+      );
+    }
+    // The revoked screen is now held off without a terminal lookup...
+    const lookups = db.selects;
+    await expect(guard.canActivate(contextFor(req()).context)).rejects.toBeInstanceOf(
+      ThrottlerException
+    );
+    expect(db.selects).toBe(lookups + 1); // only the gateway check, never the terminal query
+
+    // ...while its sibling, from the very same address and gateway, is unaffected.
+    const request = req({ terminalId: pos.id });
+    await expect(guard.canActivate(contextFor(request).context)).resolves.toBe(true);
+    expect(request.gatewayTerminal).toMatchObject({ terminalId: pos.id });
   });
 });

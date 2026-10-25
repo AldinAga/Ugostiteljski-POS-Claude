@@ -1,4 +1,4 @@
-import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
+import { Inject, Injectable, Logger, OnModuleInit, Optional } from '@nestjs/common';
 import { OnGatewayConnection, OnGatewayDisconnect, WebSocketGateway } from '@nestjs/websockets';
 import type { IncomingMessage } from 'http';
 import type { WebSocket } from 'ws';
@@ -15,6 +15,7 @@ import type {
   WsTicketPayload,
 } from '../auth/auth-token.service';
 import { KDS_TERMINAL_PERMISSIONS } from '../../common/guards/permissions.decorator';
+import { isKdsTerminalActive } from '../../common/auth/gateway-terminal-status';
 
 const OPEN_STATE = 1;
 
@@ -177,7 +178,10 @@ export class KdsGateway implements OnGatewayConnection, OnGatewayDisconnect, OnM
     private readonly kdsEvents: KdsEventsService,
     private readonly proxyIdentity: ProxyIdentityService,
     private readonly guestRequestEvents: GuestRequestsEventsService,
-    private readonly rbacService: RbacService
+    private readonly rbacService: RbacService,
+    // Only a kitchen-screen socket needs it (to see a revocation); absent, such a socket is
+    // refused every permission rather than trusted blindly.
+    @Optional() @Inject('DRIZZLE_DB') private readonly db?: any
   ) {}
 
   /**
@@ -189,25 +193,55 @@ export class KdsGateway implements OnGatewayConnection, OnGatewayDisconnect, OnM
    * watch it live and nobody else can. A refused subscribe is ignored exactly
    * like a malformed one: no state is recorded and nothing is sent.
    */
-  private async permits(state: ClientState, type: string): Promise<boolean> {
+  private async permits(client: WebSocket, state: ClientState, type: string): Promise<boolean> {
     const permission = SUBSCRIPTION_PERMISSIONS[type];
     if (!permission) return true;
-    const allowed = await this.checkPermission(state, permission);
+    const allowed = await this.checkPermission(state, permission, client);
     if (!allowed) this.logger.warn(`KDS WS ${type} refused: missing ${permission}`);
     return allowed;
   }
 
   /** Fresh RbacService answer, remembered for PERMISSION_CACHE_MS. */
-  private async checkPermission(state: ClientState, permission: string): Promise<boolean> {
+  private async checkPermission(
+    state: ClientState,
+    permission: string,
+    client?: WebSocket
+  ): Promise<boolean> {
     const principal = principalOf(state);
-    // A kitchen screen has no role to look up: it holds the fixed terminal set and nothing else,
-    // the same list PermissionGuard applies to its REST calls.
-    const allowed =
-      principal.kind === 'kdsTerminal'
-        ? KDS_TERMINAL_PERMISSIONS.includes(permission)
-        : await this.rbacService.canAccess(state.tenantId, principal.employeeId, permission);
+    let allowed: boolean;
+    if (principal.kind === 'kdsTerminal') {
+      // A kitchen screen has no role to look up: it holds the fixed terminal set and nothing
+      // else, the same list PermissionGuard applies to its REST calls. But it authenticated
+      // once, with a ticket, so every re-check also asks whether the terminal and its gateway
+      // are still active; one that is not has its socket closed, not merely muted.
+      allowed =
+        KDS_TERMINAL_PERMISSIONS.includes(permission) &&
+        (await this.kdsTerminalStillActive(state, principal, client));
+    } else {
+      allowed = await this.rbacService.canAccess(state.tenantId, principal.employeeId, permission);
+    }
     this.permissionCache.set(cacheKey(state, permission), { allowed, at: Date.now() });
     return allowed;
+  }
+
+  private async kdsTerminalStillActive(
+    state: ClientState,
+    principal: Extract<SocketPrincipal, { kind: 'kdsTerminal' }>,
+    client?: WebSocket
+  ): Promise<boolean> {
+    const active = this.db
+      ? await isKdsTerminalActive(this.db, {
+          tenantId: state.tenantId,
+          terminalId: principal.terminalId,
+          locationId: principal.locationId,
+        })
+      : false;
+    if (!active && client) {
+      this.logger.warn('KDS WS closed: kitchen terminal or its gateway is no longer active');
+      this.clients.delete(client);
+      client.close(1008, 'unauthorized');
+    }
+    return active;
   }
 
   /**
@@ -236,7 +270,7 @@ export class KdsGateway implements OnGatewayConnection, OnGatewayDisconnect, OnM
       deliver(cached.allowed);
       return;
     }
-    void this.checkPermission(state, permission)
+    void this.checkPermission(state, permission, client)
       .then(deliver)
       .catch((err) =>
         this.logger.warn(`KDS WS permission re-check failed: ${(err as Error)?.message ?? err}`)
@@ -400,7 +434,7 @@ export class KdsGateway implements OnGatewayConnection, OnGatewayDisconnect, OnM
     // hand a guest other tables' orders (board) or "order ready" pushes.
     if (state.isGuest) return;
 
-    if (typeof msg.type !== 'string' || !(await this.permits(state, msg.type))) return;
+    if (typeof msg.type !== 'string' || !(await this.permits(client, state, msg.type))) return;
 
     if (msg.type === 'board:subscribe') {
       const payload = (msg.payload ?? {}) as { locationId?: unknown; stationId?: unknown };
