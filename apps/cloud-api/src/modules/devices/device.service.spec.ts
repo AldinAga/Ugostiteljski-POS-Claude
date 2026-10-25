@@ -427,11 +427,19 @@ describe('DeviceService', () => {
           from: () => ({
             where: () => ({ limit: jest.fn().mockResolvedValue([{ name: 'Kafana Centar' }]) }),
           }),
+        })
+        .mockReturnValueOnce({
+          from: () => ({
+            where: () => ({ limit: jest.fn().mockResolvedValue([{ name: 'Sala' }]) }),
+          }),
         });
 
       const result = await service.redeemPairingCode({ code: 'ABCDEFGHJK', name: 'Gateway sala' });
 
+      // The tenant-scoped predicates are proven against real SQL in
+      // test/postgres/locate.postgres.spec.ts; this pins the shape of the answer.
       expect(result.restaurantName).toBe('Kafana Centar');
+      expect(result.locationName).toBe('Sala');
       expect(result.device).not.toHaveProperty('restaurantName');
     });
 
@@ -459,6 +467,7 @@ describe('DeviceService', () => {
 
       expect(result.deviceId).toBe('dev-1');
       expect(result.restaurantName).toBeNull();
+      expect(result.locationName).toBeNull();
     });
 
     it('does not ask the parent for a till or a kitchen screen', async () => {

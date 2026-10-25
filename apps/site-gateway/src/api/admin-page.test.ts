@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import Fastify from 'fastify';
 import { CLOUD_STATUS_JS, COPY_TEXT_JS, registerAdminPage } from './admin-page.js';
+import { GIVE_UP_TEXT, SETUP_HELPERS_JS } from './setup-page.js';
 
 /**
  * The operator page's "Veza sa oblakom" card must never read as connected while the licence is
@@ -345,6 +346,35 @@ describe('the gateway pages', () => {
     }
   });
 
+  // What a user can read: text nodes and the few attributes that show text, not the URLs, ids
+  // and header names the markup and scripts need.
+  function visibleText(html: string): string {
+    const attrs = [...html.matchAll(/(?:placeholder|title|aria-label|alt)="([^"]*)"/g)].map(
+      (m) => m[1]
+    );
+    const text = html
+      .replace(/<script[\s\S]*?<\/script>/g, ' ')
+      .replace(/<style[\s\S]*?<\/style>/g, ' ')
+      .replace(/<[^>]*>/g, ' ');
+    return [text, ...attrs].join(' ');
+  }
+  function messagesIn(js: string): string[] {
+    return [
+      ...js.matchAll(/(?:setMsg|setFormMsg|setSyncMsg|Error|textContent = )\(?\s*'([^']*)'/g),
+    ].map((m) => m[1]);
+  }
+
+  it('no text a user can read on either page contains "admin"', async () => {
+    for (const url of ['/', '/admin']) {
+      expect(visibleText((await get(url)).body), url).not.toMatch(/admin/i);
+    }
+    for (const url of ['/setup.js', '/admin/app.js']) {
+      const messages = messagesIn((await get(url)).body);
+      expect(messages.length, url).toBeGreaterThan(0);
+      for (const m of messages) expect(m, url).not.toMatch(/admin/i);
+    }
+  });
+
   it('the diagnostic page calls its token the service token', async () => {
     const page = (await get('/admin')).body;
     const script = (await get('/admin/app.js')).body;
@@ -371,5 +401,93 @@ describe('the gateway pages', () => {
     expect(script).toContain('#kod=');
     expect(script).toContain('/api/setup-status');
     expect(html).toMatch(/maxlength="9"/);
+  });
+});
+
+describe('setup page decisions', () => {
+  const helpers = new Function(
+    SETUP_HELPERS_JS + '; return { describeLinkFailure, pollUntilLinked };'
+  )() as {
+    describeLinkFailure: (status: number, body: unknown) => string;
+    pollUntilLinked: (
+      load: () => Promise<{ state: string } | null>,
+      delay: () => Promise<void>,
+      max: number
+    ) => Promise<{ state: string } | null>;
+  };
+
+  it("never relays the auth hook's English 401 text", () => {
+    const hook = {
+      error: {
+        code: 'DEVICE_UNAUTHORIZED',
+        message: 'Valid X-Device-ID and X-Device-Credential headers are required',
+      },
+    };
+    const text = helpers.describeLinkFailure(401, hook);
+    expect(text).toBe('Gateway je već povezan sa oblakom.');
+    expect(text).not.toMatch(/X-Device|Valid|headers/);
+    expect(helpers.describeLinkFailure(409, { message: 'Conflict' })).toBe(
+      'Gateway je već povezan sa oblakom.'
+    );
+    expect(helpers.describeLinkFailure(500, 'Internal Server Error')).toBe(
+      'Povezivanje nije uspelo.'
+    );
+    expect(helpers.describeLinkFailure(502, null)).toBe('Povezivanje nije uspelo.');
+  });
+
+  it("shows the gateway's own Serbian answers as they are", () => {
+    const own = (code: string, message: string) => ({ error: { code, message } });
+    expect(
+      helpers.describeLinkFailure(
+        400,
+        own('GATEWAY_MISMATCH', 'Ovaj kod je izabran za drugi gateway.')
+      )
+    ).toBe('Ovaj kod je izabran za drugi gateway.');
+    expect(
+      helpers.describeLinkFailure(409, own('LINK_IN_PROGRESS', 'Povezivanje je već u toku.'))
+    ).toBe('Povezivanje je već u toku.');
+    // An English message under a code that is not one of the gateway's own is not trusted.
+    expect(helpers.describeLinkFailure(400, own('SOMETHING', 'Bad Request'))).toBe(
+      'Povezivanje nije uspelo.'
+    );
+  });
+
+  it('gives up after the last try instead of waiting for ever, and says why on the page', async () => {
+    let calls = 0;
+    const result = await helpers.pollUntilLinked(
+      async () => {
+        calls++;
+        return { state: 'unlinked' };
+      },
+      async () => {},
+      5
+    );
+    expect(result).toBeNull();
+    expect(calls).toBe(5);
+    expect(GIVE_UP_TEXT).toBe(
+      'Gateway se nije vratio posle povezivanja. Osvežite stranicu ili proverite servis.'
+    );
+    const app = Fastify();
+    registerAdminPage(app);
+    const js = (await app.inject({ method: 'GET', url: '/setup.js' })).body;
+    await app.close();
+    expect(js).toContain(GIVE_UP_TEXT);
+    expect(js).toMatch(/if \(linked\) \{ setMsg\('', ''\); return; \}/);
+  });
+
+  it('keeps asking through a gateway that is restarting, and stops when it is linked', async () => {
+    const answers: Array<'down' | 'unlinked' | 'linked'> = ['down', 'down', 'unlinked', 'linked'];
+    let i = 0;
+    const result = await helpers.pollUntilLinked(
+      async () => {
+        const a = answers[i++];
+        if (a === 'down') throw new Error('ECONNREFUSED');
+        return { state: a };
+      },
+      async () => {},
+      10
+    );
+    expect(result).toEqual({ state: 'linked' });
+    expect(i).toBe(4);
   });
 });

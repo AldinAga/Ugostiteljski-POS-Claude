@@ -226,8 +226,8 @@ const PAGE_HTML = `<!doctype html>
 
   <section class="card">
     <label for="token">Servisni token gateway-a</label>
-    <input id="token" type="password" autocomplete="off" placeholder="GATEWAY_ADMIN_TOKEN" />
-    <p class="hint">Pamti se u ovom pregledaču. Nalazi se u pristupnim podacima (GATEWAY_ADMIN_TOKEN).</p>
+    <input id="token" type="password" autocomplete="off" placeholder="Servisni token" />
+    <p class="hint">Pamti se u ovom pregledaču. Nalazi se u pristupnim podacima gateway-a.</p>
   </section>
 
   <section class="card" aria-labelledby="cloud-title">

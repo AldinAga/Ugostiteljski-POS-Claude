@@ -164,10 +164,21 @@ export function registerCloudLinkRoutes(gateway: FastifyInstance, deps: CloudLin
           error: { code: 'ALREADY_LINKED', message: 'Gateway je već povezan sa oblakom.' },
         });
       }
-      const cloudApiUrl = body.cloudApiUrl ?? config.CLOUD_API_URL;
+      // Without the service token the caller is anyone on the LAN who heard a code: they may not
+      // choose where this gateway sends its payments (an attacker's "cloud" would answer any
+      // expectedTenantId with 201) nor what it displays. Only the operator's own values count.
+      const operator = request.isGatewayAdmin === true;
+      const cloudApiUrl = operator
+        ? (body.cloudApiUrl ?? config.CLOUD_API_URL)
+        : config.CLOUD_API_URL;
       if (!cloudApiUrl) {
         return reply.status(400).send({
-          error: { code: 'CLOUD_LINK_FAILED', message: 'Unesite adresu oblaka.' },
+          error: {
+            code: 'CLOUD_LINK_FAILED',
+            message: operator
+              ? 'Unesite adresu oblaka.'
+              : 'Adresa oblaka nije podešena na ovom gateway-u. Obratite se servisu.',
+          },
         });
       }
       // One redemption at a time: a double-click would otherwise burn the code on the first
@@ -184,8 +195,8 @@ export function registerCloudLinkRoutes(gateway: FastifyInstance, deps: CloudLin
           dataDir: config.dataDir,
           cloudApiUrl,
           code: body.code,
-          name: body.name?.trim() || 'Gateway',
-          locationName: body.locationName?.trim() || undefined,
+          name: (operator && body.name?.trim()) || 'Gateway',
+          locationName: (operator && body.locationName?.trim()) || undefined,
           appVersion: config.UPDATE_CURRENT_VERSION,
           timeoutMs: config.SYNC_REQUEST_TIMEOUT_MS,
           activateLicence: deps.activateLicence,

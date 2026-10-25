@@ -79,6 +79,48 @@ export const SETUP_HTML = `<!doctype html>
 </html>
 `;
 
+/**
+ * The two decisions of the page that are not DOM plumbing, as plain browser JavaScript so the
+ * tests run exactly this text (same approach as CLOUD_STATUS_JS in admin-page.ts).
+ *
+ * describeLinkFailure: the page shows the server's text only when it is one of the gateway's own
+ * Serbian answers (by code). Anything else, notably the auth hook's English 401, becomes Serbian
+ * copy here, so a user never reads a header name.
+ *
+ * pollUntilLinked: asks for the status until it says linked; resolves null when the tries run
+ * out, so the page can say so instead of waiting for ever.
+ */
+export const SETUP_HELPERS_JS = `
+var OWN_ERROR_CODES = ['CLOUD_LINK_FAILED', 'GATEWAY_MISMATCH', 'TENANT_MISMATCH', 'ALREADY_LINKED', 'LINK_IN_PROGRESS'];
+function describeLinkFailure(status, body) {
+  var err = body && body.error ? body.error : null;
+  if (err && typeof err.message === 'string' && OWN_ERROR_CODES.indexOf(err.code) >= 0) return err.message;
+  if (status === 401 || status === 409) return 'Gateway je već povezan sa oblakom.';
+  return 'Povezivanje nije uspelo.';
+}
+function pollUntilLinked(load, delay, maxTries) {
+  var tries = 0;
+  function next() {
+    tries++;
+    return load().then(
+      function (s) {
+        if (s && s.state === 'linked') return s;
+        if (tries >= maxTries) return null;
+        return delay().then(next);
+      },
+      function () {
+        if (tries >= maxTries) return null;
+        return delay().then(next);
+      }
+    );
+  }
+  return next();
+}
+`;
+
+export const GIVE_UP_TEXT =
+  'Gateway se nije vratio posle povezivanja. Osvežite stranicu ili proverite servis.';
+
 export const SETUP_JS = `(function () {
   'use strict';
   var ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -86,6 +128,7 @@ export const SETUP_JS = `(function () {
   var card = $('card'), title = $('title'), form = $('form'), input = $('kod'), send = $('send');
   var fpBox = $('fingerprint'), fp = $('fp'), msg = $('msg');
   var busy = false;
+${SETUP_HELPERS_JS}
 
   function setMsg(text, kind) { msg.textContent = text || ''; msg.className = 'msg' + (kind ? ' ' + kind : ''); }
 
@@ -121,16 +164,19 @@ export const SETUP_JS = `(function () {
   }
 
   // After a successful link the gateway restarts to load its new identity; wait for it to come
-  // back and say it is linked, instead of claiming success on the strength of the 201 alone.
+  // back and say it is linked, instead of claiming success on the strength of the 201 alone. If
+  // it never does, say so and show whatever the gateway reports now.
   function waitForRestart() {
-    var tries = 0;
-    (function poll() {
-      tries++;
-      loadStatus().then(function (s) {
-        if (s.state === 'linked') { setMsg('', ''); return; }
-        if (tries < 40) setTimeout(poll, 1500);
-      }).catch(function () { if (tries < 40) setTimeout(poll, 1500); });
-    })();
+    pollUntilLinked(
+      loadStatus,
+      function () { return new Promise(function (r) { setTimeout(r, 1500); }); },
+      40
+    ).then(function (linked) {
+      if (linked) { setMsg('', ''); return; }
+      setMsg('${GIVE_UP_TEXT}', 'err');
+      loadStatus().catch(function () { form.hidden = false; title.textContent = 'Unesite kod'; });
+      busy = false;
+    });
   }
 
   function submit() {
@@ -150,8 +196,7 @@ export const SETUP_JS = `(function () {
           waitForRestart();
           return;
         }
-        var text = body && body.error && body.error.message ? body.error.message : 'Povezivanje nije uspelo.';
-        setMsg(text, 'err');
+        setMsg(describeLinkFailure(res.status, body), 'err');
         busy = false; send.disabled = clean(input.value).length !== 8;
       });
     }).catch(function () {

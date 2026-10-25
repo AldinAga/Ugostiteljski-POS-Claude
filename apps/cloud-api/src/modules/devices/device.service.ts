@@ -107,6 +107,8 @@ export interface RedeemResult {
    * a synchronous mapper shared by findAll, findByIdPublic and revoke.
    */
   restaurantName?: string | null;
+  /** site_gateway only: the name of the location the code was issued for; null if unreadable. */
+  locationName?: string | null;
 }
 
 @Injectable()
@@ -301,24 +303,51 @@ export class DeviceService {
     // installation at the parent.
     return {
       ...paired,
-      restaurantName: await this.readRestaurantName(paired.device.tenantId),
+      ...(await this.readGatewayNames(paired.device.tenantId, paired.device.locationId ?? null)),
       ...(await this.requestGatewayActivation(paired.device)),
     };
   }
 
-  /** Read after the commit, under the tenant of the row the claim just wrote (never a client value). */
-  private async readRestaurantName(tenantId: string): Promise<string | null> {
-    try {
-      const [tenant] = await this.db
+  /**
+   * Names for the gateway's own page, read after the commit under the tenant of the row the claim
+   * just wrote (never a client value). The location is filtered on the tenant too: a code row
+   * pointing at another tenant's location must not leak that name. Each read fails alone, to null,
+   * and never costs the pairing.
+   */
+  private async readGatewayNames(
+    tenantId: string,
+    locationId: string | null
+  ): Promise<{ restaurantName: string | null; locationName: string | null }> {
+    const restaurantName = await this.readName(tenantId, () =>
+      this.db
         .select({ name: schema.tenants.name })
         .from(schema.tenants)
         .where(eq(schema.tenants.id, tenantId))
-        .limit(1);
-      return tenant?.name ?? null;
+        .limit(1)
+    );
+    const locationName = locationId
+      ? await this.readName(tenantId, () =>
+          this.db
+            .select({ name: schema.locations.name })
+            .from(schema.locations)
+            .where(
+              and(eq(schema.locations.id, locationId), eq(schema.locations.tenantId, tenantId))
+            )
+            .limit(1)
+        )
+      : null;
+    return { restaurantName, locationName };
+  }
+
+  private async readName(
+    tenantId: string,
+    query: () => Promise<Array<{ name: string }>>
+  ): Promise<string | null> {
+    try {
+      const [row] = await query();
+      return row?.name ?? null;
     } catch (err) {
-      this.logger.warn(
-        `Could not read the restaurant name for tenant ${tenantId}: ${(err as Error)?.name}`
-      );
+      this.logger.warn(`Could not read a name for tenant ${tenantId}: ${(err as Error)?.name}`);
       return null;
     }
   }

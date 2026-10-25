@@ -391,7 +391,10 @@ export async function linkToCloud(input: LinkToCloudInput): Promise<LinkToCloudR
     locationId: device.locationId ?? null,
     employeeAssertionPublicKey,
     deviceName: input.name,
-    locationName: input.locationName ?? null,
+    // The cloud's answer wins: a code-only link has no wizard-supplied name, and the wizard's is
+    // display text from a URL.
+    locationName:
+      typeof body?.locationName === 'string' ? body.locationName : (input.locationName ?? null),
     restaurantName: typeof body?.restaurantName === 'string' ? body.restaurantName : null,
     linkedAt: new Date().toISOString(),
   };

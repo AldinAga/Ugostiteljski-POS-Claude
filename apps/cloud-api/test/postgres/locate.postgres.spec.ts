@@ -405,6 +405,20 @@ describe('locate / announce / where (Postgres)', () => {
       expect(ok.device.deviceType).toBe('site_gateway');
     });
 
+    it("the redeem names the restaurant and location of its own tenant, never another tenant's", async () => {
+      const own: any = await redeem(await insertCode(a, { deviceType: 'site_gateway' }));
+      expect(own.restaurantName).toBe('Alfa');
+      expect(own.locationName).toBe('Alfa');
+
+      // A code of tenant A that points at tenant B's location: the location read is filtered on
+      // the tenant, so B's name does not leak.
+      const crossed: any = await redeem(
+        await insertCode(b, { deviceType: 'site_gateway', tenantId: a.tenantId })
+      );
+      expect(crossed.restaurantName).toBe('Alfa');
+      expect(crossed.locationName).toBeNull();
+    });
+
     it('select only works for a live announcement from the caller IP and a live gateway code', async () => {
       const callerIp = ip('203.0.113.121');
       const mine = await announceOne(callerIp, 'm');

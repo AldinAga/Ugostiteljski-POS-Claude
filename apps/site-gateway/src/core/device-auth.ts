@@ -382,7 +382,19 @@ export function registerDeviceAuth(
 
     // Only an unlinked gateway lets the owner in with the code alone; every other case is the
     // same as an admin-only route.
-    if (UNLINKED_ONLY_ROUTES.has(key) && !linked()) return;
+    if (UNLINKED_ONLY_ROUTES.has(key) && !linked()) {
+      // No credential needed, but a caller who does present the service token is still the
+      // operator: the route lets only the operator choose the cloud address and the names.
+      const presented = readHeader(request.headers[ADMIN_TOKEN_HEADER]);
+      if (
+        presented &&
+        adminTokenDigest &&
+        timingSafeEqualHex(adminTokenDigest, sha256Hex(presented))
+      ) {
+        request.isGatewayAdmin = true;
+      }
+      return;
+    }
 
     const adminOnly = ADMIN_ONLY_ROUTES.has(key) || UNLINKED_ONLY_ROUTES.has(key);
     if (adminOnly || ADMIN_TOKEN_ROUTES.has(key)) {

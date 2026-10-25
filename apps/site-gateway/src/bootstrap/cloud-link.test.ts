@@ -355,6 +355,19 @@ describe('linkToCloud with an announcement', () => {
     expect(readCloudLink(dataDir)?.restaurantName).toBe('Kafana Centar');
   });
 
+  it('keeps the location name the cloud answered with, for a code-only link', async () => {
+    const { fetchImpl } = fakeCloud({
+      '/devices/pairing-codes/redeem': () =>
+        redeemOk('site_gateway', { restaurantName: 'Kafana Centar', locationName: 'Sala' }),
+      '/devices/trust-keys': () => json(200, { employeeAssertion: { publicKey: 'K' } }),
+    });
+    await linkToCloud({ dataDir, cloudApiUrl: 'https://c.rs', code: 'X', name: 'G', fetchImpl });
+    expect(readCloudLink(dataDir)).toMatchObject({
+      restaurantName: 'Kafana Centar',
+      locationName: 'Sala',
+    });
+  });
+
   it('says honestly that the code was picked for another gateway, and stays unlinked', async () => {
     const { fetchImpl } = fakeCloud({
       '/devices/pairing-codes/redeem': () =>
@@ -605,6 +618,83 @@ describe('cloud-link routes', () => {
     });
     expect(withToken.statusCode).toBe(409);
     expect(link).not.toHaveBeenCalled();
+  });
+
+  it("without the token the cloud address is the configured one, never the body's", async () => {
+    const link = vi.fn(async () => ({ link: storedLink(), warnings: [], licenceActivated: true }));
+    const { app } = await makeApp({}, link);
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/cloud-link',
+      payload: { code: 'K7QM4XP2RA', cloudApiUrl: 'http://attacker.example' },
+    });
+    expect(res.statusCode).toBe(201);
+    expect(link).toHaveBeenCalledTimes(1);
+    const input = (link.mock.calls[0] as unknown as [{ cloudApiUrl: string }])[0];
+    expect(input.cloudApiUrl).toBe('http://cloud-api:3000');
+  });
+
+  it('a revoked gateway cannot be pointed at another cloud without the token either', async () => {
+    writeLink();
+    const link = vi.fn(async () => ({ link: storedLink(), warnings: [], licenceActivated: true }));
+    const { app, db } = await makeApp({}, link);
+    setLinkState(db, 'revoked');
+    await app.inject({
+      method: 'POST',
+      url: '/api/cloud-link',
+      payload: { code: 'K7QM4XP2RA', cloudApiUrl: 'http://attacker.example' },
+    });
+    const input = (link.mock.calls[0] as unknown as [{ cloudApiUrl: string }])[0];
+    expect(input.cloudApiUrl).toBe('http://cloud-api:3000');
+  });
+
+  it('without the token the names in the body are ignored', async () => {
+    const link = vi.fn(async () => ({ link: storedLink(), warnings: [], licenceActivated: true }));
+    const { app } = await makeApp({}, link);
+    await app.inject({
+      method: 'POST',
+      url: '/api/cloud-link',
+      payload: { code: 'K7QM4XP2RA', name: 'Lažni naziv', locationName: 'Lažni lokal' },
+    });
+    expect(link).toHaveBeenCalledWith(
+      expect.objectContaining({ name: 'Gateway', locationName: undefined })
+    );
+  });
+
+  it('without the token and without a configured cloud address it refuses, in Serbian', async () => {
+    const link = vi.fn();
+    const { app } = await makeApp({ CLOUD_API_URL: undefined } as any, link);
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/cloud-link',
+      payload: { code: 'K7QM4XP2RA', cloudApiUrl: 'http://attacker.example' },
+    });
+    expect(res.statusCode).toBe(400);
+    expect(res.json().error.message).toMatch(/Adresa oblaka nije podešena/);
+    expect(link).not.toHaveBeenCalled();
+  });
+
+  it('with the token the operator chooses the address and the names, even while unlinked', async () => {
+    const link = vi.fn(async () => ({ link: storedLink(), warnings: [], licenceActivated: true }));
+    const { app } = await makeApp({}, link);
+    await app.inject({
+      method: 'POST',
+      url: '/api/cloud-link',
+      headers: admin,
+      payload: {
+        code: 'K7QM4XP2RA',
+        cloudApiUrl: 'https://other.example.rs',
+        name: 'Gateway šank',
+        locationName: 'Šank',
+      },
+    });
+    expect(link).toHaveBeenCalledWith(
+      expect.objectContaining({
+        cloudApiUrl: 'https://other.example.rs',
+        name: 'Gateway šank',
+        locationName: 'Šank',
+      })
+    );
   });
 
   it('a revoked gateway accepts a code without a token', async () => {
