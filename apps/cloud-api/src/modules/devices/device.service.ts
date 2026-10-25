@@ -15,7 +15,7 @@ import {
   normalizeCode,
 } from '@pos/contracts';
 import * as schema from '../../database/schema';
-import { and, eq, gt, inArray, isNull, or, sql } from 'drizzle-orm';
+import { and, eq, gt, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm';
 import {
   ClaimTerminalGrantDto,
   GeneratePairingCodeDto,
@@ -562,6 +562,12 @@ export class DeviceService {
             // redeemed by the gateway presenting THAT announcement's id and secret. Codes never
             // located this way (located_announce_id IS NULL) behave as before. In the UPDATE, so a
             // gateway that merely heard the code cannot slip in between a check and the claim.
+            // A code locate offered to a browser needs a recorded pick: located_at without
+            // located_announce_id is refused here, even for a gateway holding a valid secret.
+            or(
+              isNull(schema.devicePairingCodes.locatedAt),
+              isNotNull(schema.devicePairingCodes.locatedAnnounceId)
+            ),
             data.announceId && data.announceSecret
               ? or(
                   isNull(schema.devicePairingCodes.locatedAnnounceId),
@@ -590,7 +596,7 @@ export class DeviceService {
             message: 'Ovaj kod je za drugi lokal; gateway ima neposlate račune svog lokala.',
           });
         }
-        if (pairingCode.locatedAnnounceId) {
+        if (pairingCode.locatedAnnounceId || pairingCode.locatedAt) {
           // Only reached with a live, unredeemed code (checked above), so the binding is what
           // refused it unless a concurrent redemption won; that one is told apart by a fresh read.
           const [fresh] = await tx
@@ -601,7 +607,9 @@ export class DeviceService {
           if (!fresh?.redeemedAt) {
             throw new BadRequestException({
               code: 'GATEWAY_MISMATCH',
-              message: 'Ovaj kod je vezan za drugi gateway od onog koji je izabran u čarobnjaku.',
+              message: pairingCode.locatedAnnounceId
+                ? 'Ovaj kod je vezan za drugi gateway od onog koji je izabran u čarobnjaku.'
+                : 'Gateway za ovaj kod nije izabran u čarobnjaku.',
             });
           }
         }

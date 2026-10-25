@@ -222,7 +222,24 @@ export class LocateService {
           announceId: r.announceId,
           fingerprint: fingerprintOf(r.secretHash as string),
         }));
-      return candidates.length ? { kind: 'gateway', candidates } : NO_GATEWAY;
+      if (!candidates.length) return NO_GATEWAY;
+      // The ONE write locate makes. It marks the code as "offered to a browser", which can only
+      // tighten things: redeem then demands a recorded pick. It is a conditional UPDATE on a code
+      // that already proved live above, idempotent (located_at IS NULL), and it grants nothing, so
+      // a repeated or racing locate cannot widen who may redeem. It never touches redeemed_at.
+      await this.db
+        .update(schema.devicePairingCodes)
+        .set({ locatedAt: now })
+        .where(
+          and(
+            eq(schema.devicePairingCodes.codeHash, sha256Hex(code)),
+            eq(schema.devicePairingCodes.deviceType, 'site_gateway'),
+            isNull(schema.devicePairingCodes.redeemedAt),
+            isNull(schema.devicePairingCodes.locatedAt),
+            gt(schema.devicePairingCodes.expiresAt, now)
+          )
+        );
+      return { kind: 'gateway', candidates };
     }
 
     // Any other grant (owner phone, back-office terminal) has no LAN address to give.
@@ -233,17 +250,20 @@ export class LocateService {
    * Public: the wizard records which announcement the operator picked for this gateway link
    * code. Separate from locate, which never writes. That the announcement is live, from the
    * caller's IP and has a secret is part of the UPDATE itself, so the grant is only touched when
-   * it is still a live, unredeemed gateway link code. Every miss is the same answer.
+   * it is still a live, unredeemed gateway link code of the caller's tenant. A miss is the same 404; a
+   * code that already has a pick answers 409, because the first pick is final.
    */
   async selectCandidate(
     rawCode: string,
     announceId: string,
-    callerIp: string
+    callerIp: string,
+    tenantId: string
   ): Promise<{ ok: true }> {
     if (
       typeof rawCode !== 'string' ||
       !isWellFormedCode(rawCode) ||
-      isPrivateOrLoopbackIp(callerIp)
+      isPrivateOrLoopbackIp(callerIp) ||
+      !tenantId
     ) {
       throw new NotFoundException(SELECT_NOT_FOUND);
     }
@@ -251,10 +271,17 @@ export class LocateService {
     const liveSince = new Date(now.getTime() - ANNOUNCEMENT_WINDOW_MS);
     const updated = await this.db
       .update(schema.devicePairingCodes)
-      .set({ locatedAnnounceId: announceId })
+      .set({
+        locatedAnnounceId: announceId,
+        locatedAt: sql`coalesce(${schema.devicePairingCodes.locatedAt}, ${now})`,
+      })
       .where(
         and(
           eq(schema.devicePairingCodes.codeHash, sha256Hex(normalizeCode(rawCode))),
+          // The code must be this restaurant's own, and the first pick is final: a second select
+          // (or one from a session of another tenant) matches nothing.
+          eq(schema.devicePairingCodes.tenantId, tenantId),
+          isNull(schema.devicePairingCodes.locatedAnnounceId),
           eq(schema.devicePairingCodes.deviceType, 'site_gateway'),
           isNull(schema.devicePairingCodes.authorityDeviceId),
           isNull(schema.devicePairingCodes.redeemedAt),
@@ -267,7 +294,27 @@ export class LocateService {
         )
       )
       .returning({ id: schema.devicePairingCodes.id });
-    if (!updated.length) throw new NotFoundException(SELECT_NOT_FOUND);
+    if (!updated.length) {
+      // Read-only and tenant-scoped, only to give an honest reason; it decided nothing.
+      const [own] = await this.db
+        .select({ picked: schema.devicePairingCodes.locatedAnnounceId })
+        .from(schema.devicePairingCodes)
+        .where(
+          and(
+            eq(schema.devicePairingCodes.codeHash, sha256Hex(normalizeCode(rawCode))),
+            eq(schema.devicePairingCodes.tenantId, tenantId),
+            isNull(schema.devicePairingCodes.redeemedAt),
+            gt(schema.devicePairingCodes.expiresAt, now)
+          )
+        )
+        .limit(1);
+      if (own?.picked) {
+        throw new ConflictException(
+          'Gateway je za ovaj kod već izabran. Napravite novi kod ako ste izabrali pogrešan.'
+        );
+      }
+      throw new NotFoundException(SELECT_NOT_FOUND);
+    }
     return { ok: true };
   }
 

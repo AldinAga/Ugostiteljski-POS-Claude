@@ -2,6 +2,7 @@ import { Body, Controller, HttpCode, HttpStatus, Post, Req } from '@nestjs/commo
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import { SkipAuth } from '../../common/guards/jwt-auth.decorator';
+import { RequirePermission } from '../../common/guards/permissions.decorator';
 import { RequireModule } from '../../common/guards/module.decorator';
 import { SkipTenancy } from '../../common/guards/tenancy.decorator';
 import { AnnounceGatewayDto, LocateDto, SelectCandidateDto, WhereDto } from './locate.dto';
@@ -32,14 +33,21 @@ export class LocateController {
     return this.locateService.locate(body.code, request.ip);
   }
 
+  // Authenticated, unlike the rest of this controller: picking a gateway for a code is something
+  // the restaurant's manager does from the admin session, never something an anonymous caller on
+  // the LAN may do (it would let them choose which announcement a victim's code is bound to).
   @Post('locate/select')
-  @SkipAuth()
-  @SkipTenancy()
+  @RequirePermission('settings.manage')
   @Throttle({ default: { limit: 10, ttl: 60_000 } })
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Record which announced gateway the operator picked for a link code' })
   select(@Body() body: SelectCandidateDto, @Req() request: any) {
-    return this.locateService.selectCandidate(body.code, body.announceId, request.ip);
+    return this.locateService.selectCandidate(
+      body.code,
+      body.announceId,
+      request.ip,
+      request.tenantId
+    );
   }
 
   @Post('gateways/announce')

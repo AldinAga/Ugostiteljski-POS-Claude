@@ -7,9 +7,14 @@
 --
 -- first_seen_at is set once and never refreshed, so candidates can be listed oldest-live-first: an
 -- attacker flooding fresh announcements cannot push the real, earlier one off the list.
--- Existing rows get NULL secret_hash and are no longer offered as candidates.
+-- Existing rows get NULL secret_hash and are no longer offered as candidates. Announcing again under
+-- such an id is refused (409), so a gateway that announced before 0042 must pick a NEW announceId.
 ALTER TABLE "gateway_announcements" ADD COLUMN IF NOT EXISTS "secret_hash" varchar(64);
 --> statement-breakpoint
 ALTER TABLE "gateway_announcements" ADD COLUMN IF NOT EXISTS "first_seen_at" timestamp with time zone NOT NULL DEFAULT now();
 --> statement-breakpoint
 ALTER TABLE "device_pairing_codes" ADD COLUMN IF NOT EXISTS "located_announce_id" varchar(64);
+--> statement-breakpoint
+-- located_at: locate offered announced gateways for this code. Once set, redeem requires a recorded
+-- pick, so a code that was shown to a browser cannot be redeemed by a gateway nobody picked.
+ALTER TABLE "device_pairing_codes" ADD COLUMN IF NOT EXISTS "located_at" timestamp with time zone;

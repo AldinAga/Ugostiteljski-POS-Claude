@@ -2308,6 +2308,9 @@ export const devicePairingCodes = pgTable(
     // The announcement the wizard operator picked for a gateway link code; when set, only the
     // gateway holding that announcement's secret can redeem the code.
     locatedAnnounceId: varchar('located_announce_id', { length: 64 }),
+    // Set by locate when it offered announced gateways for this code. From then on the code can
+    // only be redeemed with a recorded pick (located_announce_id), never without one.
+    locatedAt: timestamp('located_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => ({

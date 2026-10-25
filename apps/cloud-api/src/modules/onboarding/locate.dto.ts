@@ -37,7 +37,10 @@ export class AnnounceGatewayDto {
   @Length(1, 100)
   hostname!: string;
 
-  @ApiPropertyOptional({ description: 'Required when this announceId was announced before' })
+  @ApiPropertyOptional({
+    description:
+      'Required when this announceId was announced before. An id announced before migration 0042 has no secret and is refused (409): such a gateway must announce under a NEW announceId.',
+  })
   @IsOptional()
   @IsString()
   @MaxLength(128)
