@@ -236,13 +236,18 @@ const EXEMPT_ROUTES = new Set<string>([
   // control is the code (single-use at the cloud, 8 characters) plus the SAME limiter as /verify,
   // applied before any cloud call; see the route in api/routes.ts.
   'POST /api/pairing/redeem',
-  // The local operator page (api/admin-page.ts): static markup and its script, no data and no
-  // secret. Everything the page DOES goes through the protected API with the admin token.
+  // The local service page (api/admin-page.ts): static markup and its script, no data and no
+  // secret. Everything the page DOES goes through the protected API with the service token.
   'GET /admin',
   'GET /admin/app.js',
-  // Bare redirect to /admin, so an operator who types only the gateway's address lands on the
-  // page instead of a 401 body. Carries nothing.
+  // The setup page an owner opens at the gateway's bare address, and its script: static, no data
+  // and no secret. What it shows comes from GET /api/setup-status below.
   'GET /',
+  'GET /setup.js',
+  // What the setup page needs to say who this gateway belongs to. By design it carries only
+  // names, the licence yes/no and a 4-character fingerprint: no ids, no credential. RESIDUAL RISK,
+  // accepted: a guest on the LAN can read the restaurant's name.
+  'GET /api/setup-status',
 ]);
 
 /**
@@ -260,6 +265,16 @@ const ADMIN_TOKEN_ROUTES = new Set<string>([
 ]);
 
 /**
+ * Routes that need no credential at all while this gateway is NOT linked, and the admin token
+ * once it is. An unlinked gateway has no paired devices and nothing to protect: the only way to
+ * make it useful is for its owner to type the pairing code on its setup page, and requiring a
+ * token nobody has yet would defeat the point. The pairing code is the control (single-use, ten
+ * minutes, bound at the cloud to the announcement the wizard picked). Once linked, replacing the
+ * link decides which tenant money is written into, so it falls back to the admin token.
+ */
+const UNLINKED_ONLY_ROUTES = new Set<string>(['POST /api/cloud-link']);
+
+/**
  * Routes for the OPERATOR alone: the admin token is the only way in, and there is no fallback
  * to a device credential. Dead-lettered sync events carry order/payment metadata and
  * requeueing them re-sends money events to the cloud; that is a decision for whoever holds the
@@ -269,10 +284,8 @@ const ADMIN_ONLY_ROUTES = new Set<string>([
   'GET /api/outbox/failed',
   'POST /api/outbox/requeue',
   'POST /api/outbox/skip',
-  // Linking decides which tenant this gateway writes orders and payments into. A paired till
-  // must never be able to re-point it.
+  // A paired till must never be able to read or re-point the link.
   'GET /api/cloud-link',
-  'POST /api/cloud-link',
 ]);
 
 /**
@@ -332,6 +345,11 @@ function routeKey(request: FastifyRequest): string {
 export interface DeviceAuthHookOptions {
   /** Raw operator token; when unset the admin-token path is unavailable (fail closed). */
   adminToken?: string;
+  /**
+   * Whether this gateway already belongs to a restaurant (or is configured by hand). Decides
+   * UNLINKED_ONLY_ROUTES. When omitted the gateway counts as linked: failing closed.
+   */
+  isLinked?: () => boolean;
 }
 
 /**
@@ -345,6 +363,14 @@ export function registerDeviceAuth(
   options: DeviceAuthHookOptions = {}
 ): void {
   const adminTokenDigest = options.adminToken ? sha256Hex(options.adminToken) : null;
+  const linked = (): boolean => {
+    try {
+      return (options.isLinked ?? (() => true))();
+    } catch {
+      // Cannot tell: keep the door shut.
+      return true;
+    }
+  };
 
   gateway.addHook('onRequest', async (request: FastifyRequest, reply: FastifyReply) => {
     // CORS preflight carries no credentials by design and is answered by @fastify/cors.
@@ -354,7 +380,11 @@ export function registerDeviceAuth(
     if (EXEMPT_ROUTES.has(key)) return;
     if (isAppStaticRequest(request, key)) return;
 
-    const adminOnly = ADMIN_ONLY_ROUTES.has(key);
+    // Only an unlinked gateway lets the owner in with the code alone; every other case is the
+    // same as an admin-only route.
+    if (UNLINKED_ONLY_ROUTES.has(key) && !linked()) return;
+
+    const adminOnly = ADMIN_ONLY_ROUTES.has(key) || UNLINKED_ONLY_ROUTES.has(key);
     if (adminOnly || ADMIN_TOKEN_ROUTES.has(key)) {
       const presented = readHeader(request.headers[ADMIN_TOKEN_HEADER]);
       if (

@@ -7,6 +7,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   applyCloudLink,
   cloudLinkPath,
+  getLinkState,
+  isLinkedOrHandConfigured,
+  setLinkState,
   CloudLinkError,
   linkToCloud,
   normalizeCloudApiUrl,
@@ -14,6 +17,7 @@ import {
   type CloudLink,
 } from './cloud-link.js';
 import { registerCloudLinkRoutes } from '../api/cloud-link-routes.js';
+import { setLocalConfig } from '../core/local-config.js';
 import { HardLockManager } from '../components/hard-lock.js';
 import { DeviceAuthService, registerDeviceAuth, sha256Hex } from '../core/device-auth.js';
 import { runMigrations } from '../database/migrate.js';
@@ -327,6 +331,77 @@ describe('linkToCloud', () => {
   });
 });
 
+describe('linkToCloud with an announcement', () => {
+  // Source of the pair: cloud-api locate.service.spec.ts ("fingerprintOf" case) computes the same.
+  const SECRET = 'ab'.repeat(32);
+  const FINGERPRINT = 'H4B5';
+
+  it('presents the announcement it made, and keeps the name of the restaurant', async () => {
+    const { fetchImpl, calls } = fakeCloud({
+      '/devices/pairing-codes/redeem': () =>
+        redeemOk('site_gateway', { restaurantName: 'Kafana Centar' }),
+      '/devices/trust-keys': () => json(200, { employeeAssertion: { publicKey: 'K' } }),
+    });
+    await linkToCloud({
+      dataDir,
+      cloudApiUrl: 'https://c.rs',
+      code: 'K7QM4XP2RA',
+      name: 'G',
+      announce: { id: 'a'.repeat(32), secret: SECRET },
+      fetchImpl,
+    });
+    expect(calls[0].body).toMatchObject({ announceId: 'a'.repeat(32), announceSecret: SECRET });
+    expect(readCloudLink(dataDir)?.restaurantName).toBe('Kafana Centar');
+  });
+
+  it('says honestly that the code was picked for another gateway, and stays unlinked', async () => {
+    const { fetchImpl } = fakeCloud({
+      '/devices/pairing-codes/redeem': () =>
+        json(400, { code: 'GATEWAY_MISMATCH', message: 'Ovaj kod je vezan za drugi gateway.' }),
+    });
+    const attempt = linkToCloud({
+      dataDir,
+      cloudApiUrl: 'https://c.rs',
+      code: 'K7QM4XP2RA',
+      name: 'G',
+      announce: { id: 'a'.repeat(32), secret: SECRET },
+      fetchImpl,
+    });
+    await expect(attempt).rejects.toMatchObject({
+      status: 400,
+      message:
+        'Ovaj kod je izabran za drugi gateway. U Upravljanju lokalom izaberite ovaj gateway ' +
+        `(oznaka ${FINGERPRINT}) ili napravite novi kod.`,
+    });
+    expect(fs.existsSync(cloudLinkPath(dataDir))).toBe(false);
+  });
+
+  it('sends no announcement fields when it never announced', async () => {
+    const { fetchImpl, calls } = fakeCloud({
+      '/devices/pairing-codes/redeem': () => redeemOk(),
+      '/devices/trust-keys': () => json(200, { employeeAssertion: { publicKey: 'K' } }),
+    });
+    await linkToCloud({ dataDir, cloudApiUrl: 'https://c.rs', code: 'X', name: 'G', fetchImpl });
+    expect(calls[0].body).not.toHaveProperty('announceId');
+    expect(calls[0].body).not.toHaveProperty('announceSecret');
+  });
+});
+
+describe('link state', () => {
+  it('is unlinked without a file, linked with one, revoked when the heartbeat said so', () => {
+    const db = new Database(':memory:');
+    runMigrations(db);
+    expect(getLinkState(dataDir, db)).toBe('unlinked');
+    writeLink();
+    expect(getLinkState(dataDir, db)).toBe('linked');
+    setLinkState(db, 'revoked');
+    expect(getLinkState(dataDir, db)).toBe('revoked');
+    // A stray revoked flag with no file is simply unlinked.
+    fs.rmSync(cloudLinkPath(dataDir));
+    expect(getLinkState(dataDir, db)).toBe('unlinked');
+  });
+});
+
 describe('cloud-link routes', () => {
   const ADMIN_TOKEN = 'operator-token-123';
   const TILL = 'till-1';
@@ -341,34 +416,91 @@ describe('cloud-link routes', () => {
     ).run(TILL, sha256Hex(TILL_CREDENTIAL), TENANT, LOCATION);
     const logger = { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} } as any;
     const app = Fastify({ ajv: { customOptions: { ...GATEWAY_AJV_OPTIONS } } });
-    registerDeviceAuth(app, new DeviceAuthService(db, logger), logger, { adminToken: ADMIN_TOKEN });
     const onLinked = vi.fn();
     const config = {
       dataDir,
       CLOUD_API_URL: 'http://cloud-api:3000',
       ...configOverrides,
     } as unknown as Config;
+    registerDeviceAuth(app, new DeviceAuthService(db, logger), logger, {
+      adminToken: ADMIN_TOKEN,
+      // The same predicate main.ts hands the hook.
+      isLinked: () => isLinkedOrHandConfigured(dataDir, db, config),
+    });
     const activateLicence = vi.fn(async () => ({ ok: true as const }));
-    registerCloudLinkRoutes(app, { config, logger, onLinked, link, activateLicence });
+    registerCloudLinkRoutes(app, { config, logger, onLinked, link, activateLicence, db });
     await app.ready();
-    return { app, onLinked, activateLicence };
+    return { app, db, onLinked, activateLicence };
   }
 
   const admin = { 'x-gateway-admin-token': ADMIN_TOKEN };
 
-  it('is closed to anyone without the admin token', async () => {
+  it('the status of the link is closed to anyone without the admin token', async () => {
     const { app } = await makeApp();
     const get = await app.inject({ method: 'GET', url: '/api/cloud-link' });
-    const post = await app.inject({
+    expect(get.statusCode).toBe(401);
+  });
+
+  it('POST /api/cloud-link needs no token while unlinked', async () => {
+    const link = vi.fn(async () => ({ link: storedLink(), warnings: [], licenceActivated: true }));
+    const { app } = await makeApp({}, link);
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/cloud-link',
+      payload: { code: 'K7QM4XP2RA' },
+    });
+    expect(res.statusCode).toBe(201);
+    expect(link).toHaveBeenCalledTimes(1);
+  });
+
+  it('POST /api/cloud-link is 401 without a token once linked, and 409 with one', async () => {
+    writeLink();
+    const link = vi.fn();
+    const { app } = await makeApp({}, link);
+    const without = await app.inject({
       method: 'POST',
       url: '/api/cloud-link',
       payload: { code: 'X' },
     });
-    expect(get.statusCode).toBe(401);
-    expect(post.statusCode).toBe(401);
+    expect(without.statusCode).toBe(401);
+    const withToken = await app.inject({
+      method: 'POST',
+      url: '/api/cloud-link',
+      headers: admin,
+      payload: { code: 'X' },
+    });
+    expect(withToken.statusCode).toBe(409);
+    expect(link).not.toHaveBeenCalled();
+  });
+
+  it('a revoked gateway accepts a code without a token', async () => {
+    writeLink();
+    const link = vi.fn(async () => ({ link: storedLink(), warnings: [], licenceActivated: true }));
+    const { app, db } = await makeApp({ DEVICE_ID: DEVICE, DEVICE_CREDENTIAL: 'x' } as any, link);
+    setLinkState(db, 'revoked');
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/cloud-link',
+      payload: { code: 'K7QM4XP2RA' },
+    });
+    expect(res.statusCode).toBe(201);
+    expect(link).toHaveBeenCalledTimes(1);
+  });
+
+  it('a gateway configured by hand (identity in the environment, no link file) still needs the token', async () => {
+    const link = vi.fn();
+    const { app } = await makeApp({ DEVICE_ID: 'env-device', DEVICE_CREDENTIAL: 'x' } as any, link);
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/cloud-link',
+      payload: { code: 'X' },
+    });
+    expect(res.statusCode).toBe(401);
+    expect(link).not.toHaveBeenCalled();
   });
 
   it('is closed to a paired till too: linking picks the tenant money is written into', async () => {
+    writeLink();
     const link = vi.fn();
     const { app } = await makeApp({}, link);
     const till = { 'x-device-id': TILL, 'x-device-credential': TILL_CREDENTIAL };
@@ -495,6 +627,107 @@ describe('cloud-link routes', () => {
     const { app } = await makeApp();
     const res = await app.inject({ method: 'GET', url: '/api/cloud-link', headers: admin });
     expect(res.json()).toMatchObject({ linked: true, source: 'admin', pendingRestart: true });
+  });
+});
+
+describe('GET /api/setup-status', () => {
+  const UUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
+
+  async function makeStatusApp(configOverrides: Partial<Config> = {}) {
+    const db = new Database(':memory:');
+    runMigrations(db);
+    const logger = { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} } as any;
+    const app = Fastify({ ajv: { customOptions: { ...GATEWAY_AJV_OPTIONS } } });
+    const config = {
+      dataDir,
+      CLOUD_API_URL: 'http://cloud-api:3000',
+      ...configOverrides,
+    } as unknown as Config;
+    registerDeviceAuth(app, new DeviceAuthService(db, logger), logger, {
+      adminToken: 'operator-token-123',
+      isLinked: () => isLinkedOrHandConfigured(dataDir, db, config),
+    });
+    const link = vi.fn(async () => ({ link: storedLink(), warnings: [], licenceActivated: true }));
+    registerCloudLinkRoutes(app, {
+      config,
+      logger,
+      onLinked: () => {},
+      db,
+      link,
+      licenceStatus: () => ({
+        activated: true,
+        state: 'VALID',
+        activationError: null,
+      }),
+    });
+    await app.ready();
+    return { app, db, link };
+  }
+
+  it('answers without any credential and exposes no ids', async () => {
+    writeLink(storedLink({ restaurantName: 'Kafana Centar', locationName: 'Sala' }));
+    const { app } = await makeStatusApp({ DEVICE_ID: DEVICE, TENANT_ID: TENANT } as any);
+    const res = await app.inject({ method: 'GET', url: '/api/setup-status' });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({
+      linked: true,
+      restaurantName: 'Kafana Centar',
+      locationName: 'Sala',
+      licenceActivated: true,
+      state: 'linked',
+      fingerprint: null,
+    });
+    expect(res.body).not.toMatch(UUID_RE);
+  });
+
+  it('unlinked: nothing is claimed, no names, no licence', async () => {
+    const { app } = await makeStatusApp();
+    const res = await app.inject({ method: 'GET', url: '/api/setup-status' });
+    expect(res.json()).toEqual({
+      linked: false,
+      restaurantName: null,
+      locationName: null,
+      licenceActivated: null,
+      state: 'unlinked',
+      fingerprint: null,
+    });
+  });
+
+  it('revoked: unlinked for every purpose, names withheld', async () => {
+    writeLink(storedLink({ restaurantName: 'Kafana Centar', locationName: 'Sala' }));
+    const { app, db } = await makeStatusApp();
+    setLinkState(db, 'revoked');
+    const res = await app.inject({ method: 'GET', url: '/api/setup-status' });
+    expect(res.json()).toMatchObject({
+      linked: false,
+      state: 'revoked',
+      restaurantName: null,
+      locationName: null,
+      licenceActivated: null,
+    });
+  });
+
+  it('shows the fingerprint of its announcement so the owner can match it, never the secret', async () => {
+    const { app, db } = await makeStatusApp();
+    setLocalConfig(db, 'announce_secret', 'ab'.repeat(32));
+    const res = await app.inject({ method: 'GET', url: '/api/setup-status' });
+    expect(res.json().fingerprint).toBe('H4B5');
+    expect(res.body).not.toContain('ab'.repeat(32));
+  });
+
+  it('hands the announcement to the redeem, so the cloud can bind the code to this gateway', async () => {
+    const { app, db, link } = await makeStatusApp();
+    setLocalConfig(db, 'announce_id', 'a'.repeat(32));
+    setLocalConfig(db, 'announce_secret', 'ab'.repeat(32));
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/cloud-link',
+      payload: { code: 'K7QM4XP2RA' },
+    });
+    expect(res.statusCode).toBe(201);
+    expect(link).toHaveBeenCalledWith(
+      expect.objectContaining({ announce: { id: 'a'.repeat(32), secret: 'ab'.repeat(32) } })
+    );
   });
 });
 

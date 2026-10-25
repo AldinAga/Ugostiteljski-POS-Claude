@@ -1,4 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import Database from 'better-sqlite3';
+import { cloudLinkPath, getLinkState, setLinkState } from '../bootstrap/cloud-link.js';
+import { runMigrations } from '../database/migrate.js';
 import { HeartbeatWorker } from './heartbeat-worker.js';
 
 function makeLogger() {
@@ -318,5 +324,80 @@ describe('HeartbeatWorker', () => {
       expect(logger.error).toHaveBeenCalled();
       worker.stop();
     });
+  });
+});
+
+describe('HeartbeatWorker: a revoked device', () => {
+  const endpoint = 'https://cloud.example/devices/dev-1/heartbeat';
+  const unauthorized = (body: unknown) => new Response(JSON.stringify(body), { status: 401 });
+  let logger: ReturnType<typeof makeLogger>;
+  let db: Database.Database;
+
+  beforeEach(() => {
+    logger = makeLogger();
+    db = new Database(':memory:');
+    runMigrations(db);
+  });
+
+  function worker(fetchMock: unknown) {
+    return new HeartbeatWorker(
+      logger,
+      {
+        endpointUrl: endpoint,
+        credential: 'c',
+        onRevoked: () => setLinkState(db, 'revoked'),
+      },
+      fetchMock as any
+    );
+  }
+
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-link-'));
+  afterEach(() => {
+    fs.rmSync(cloudLinkPath(dataDir), { force: true });
+  });
+
+  it('a DEVICE_REVOKED heartbeat switches the setup state to revoked, a plain 401 does not', async () => {
+    fs.writeFileSync(
+      cloudLinkPath(dataDir),
+      JSON.stringify({ deviceId: 'd', deviceCredential: 'c', tenantId: 't', cloudApiUrl: 'u' })
+    );
+    expect(getLinkState(dataDir, db)).toBe('linked');
+
+    await worker(
+      vi.fn().mockResolvedValue(unauthorized({ message: 'Invalid device credential' }))
+    ).tickOnce();
+    expect(getLinkState(dataDir, db)).toBe('linked');
+
+    // Matched on the code, not on the wording.
+    await worker(
+      vi.fn().mockResolvedValue(unauthorized({ code: 'DEVICE_REVOKED', message: 'whatever' }))
+    ).tickOnce();
+    expect(getLinkState(dataDir, db)).toBe('revoked');
+  });
+
+  it('a 401 whose text merely says revoked is not a revocation', async () => {
+    const onRevoked = vi.fn();
+    const w = new HeartbeatWorker(
+      logger,
+      { endpointUrl: endpoint, credential: 'c', onRevoked },
+      vi.fn().mockResolvedValue(unauthorized({ message: 'Device is revoked' })) as any
+    );
+    await w.tickOnce();
+    expect(onRevoked).not.toHaveBeenCalled();
+  });
+
+  it('stops beating once revoked: a dead credential is not retried forever', async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn().mockResolvedValue(unauthorized({ code: 'DEVICE_REVOKED' }));
+    const w = new HeartbeatWorker(
+      logger,
+      { endpointUrl: endpoint, credential: 'c', intervalMs: 1000, onRevoked: () => {} },
+      fetchMock as any
+    );
+    w.start();
+    await vi.advanceTimersByTimeAsync(1000);
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    vi.useRealTimers();
   });
 });

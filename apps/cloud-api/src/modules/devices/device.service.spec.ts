@@ -404,6 +404,63 @@ describe('DeviceService', () => {
       expect(result.activationCodeError).toMatch(/CENTRAL_ADMIN_URL/);
     });
 
+    // The gateway's own page names the restaurant it joined. It is read after the commit, under the
+    // tenant of the row the claim just wrote, and never added to toPublicDevice (a sync mapper
+    // shared by findAll / findByIdPublic / revoke).
+    it('redeem response carries the restaurant name', async () => {
+      service = new DeviceService(db, parent(jest.fn().mockResolvedValue({ activationCode: 'A' })));
+      arrangeRedeem('site_gateway');
+      const pairingRow = {
+        id: 'pc-1',
+        tenantId: 'client-1',
+        locationId: 'loc-1',
+        deviceType: 'site_gateway',
+        redeemedAt: null,
+        expiresAt: new Date(Date.now() + 10000),
+      };
+      db.select
+        .mockReset()
+        .mockReturnValueOnce({
+          from: () => ({ where: () => ({ limit: jest.fn().mockResolvedValue([pairingRow]) }) }),
+        })
+        .mockReturnValueOnce({
+          from: () => ({
+            where: () => ({ limit: jest.fn().mockResolvedValue([{ name: 'Kafana Centar' }]) }),
+          }),
+        });
+
+      const result = await service.redeemPairingCode({ code: 'ABCDEFGHJK', name: 'Gateway sala' });
+
+      expect(result.restaurantName).toBe('Kafana Centar');
+      expect(result.device).not.toHaveProperty('restaurantName');
+    });
+
+    it('still pairs, with no name, when the tenant name cannot be read', async () => {
+      service = new DeviceService(db, parent(jest.fn().mockResolvedValue({ activationCode: 'A' })));
+      arrangeRedeem('site_gateway');
+      const pairingRow = {
+        id: 'pc-1',
+        tenantId: 'client-1',
+        locationId: 'loc-1',
+        deviceType: 'site_gateway',
+        redeemedAt: null,
+        expiresAt: new Date(Date.now() + 10000),
+      };
+      db.select
+        .mockReset()
+        .mockReturnValueOnce({
+          from: () => ({ where: () => ({ limit: jest.fn().mockResolvedValue([pairingRow]) }) }),
+        })
+        .mockReturnValueOnce({
+          from: () => ({ where: () => ({ limit: jest.fn().mockRejectedValue(new Error('db')) }) }),
+        });
+
+      const result = await service.redeemPairingCode({ code: 'ABCDEFGHJK', name: 'Gateway sala' });
+
+      expect(result.deviceId).toBe('dev-1');
+      expect(result.restaurantName).toBeNull();
+    });
+
     it('does not ask the parent for a till or a kitchen screen', async () => {
       const requestInstallation = jest.fn();
       service = new DeviceService(db, parent(requestInstallation));

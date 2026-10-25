@@ -1,9 +1,20 @@
 import { BadRequestException } from '@nestjs/common';
-import { LocateService, normalizeLanUrl } from './locate.service';
+import * as crypto from 'node:crypto';
+import { LocateService, fingerprintOf, normalizeLanUrl } from './locate.service';
 
 // The database behaviour (code required, tenant scoping, announcement window) is proven against
 // real SQL in test/postgres/locate.postgres.spec.ts. What is checkable without a database is
 // that a malformed code never reaches one, and the shape of the addresses we accept.
+// The site gateway computes the same four characters from its own copy of the secret
+// (apps/site-gateway/src/components/announce-worker.ts) and asserts this exact pair, so the two
+// implementations cannot drift apart unnoticed.
+describe('fingerprintOf', () => {
+  it('maps a fixed secret to the pair the gateway test pins', () => {
+    const secretHash = crypto.createHash('sha256').update('ab'.repeat(32)).digest('hex');
+    expect(fingerprintOf(secretHash)).toBe('H4B5');
+  });
+});
+
 describe('LocateService without a database', () => {
   const throwingDb = new Proxy(
     {},

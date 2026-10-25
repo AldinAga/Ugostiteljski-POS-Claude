@@ -25,6 +25,13 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import type Database from 'better-sqlite3';
+import { deleteLocalConfig, getLocalConfig, setLocalConfig } from '../core/local-config.js';
+import {
+  ANNOUNCE_ID_KEY,
+  ANNOUNCE_SECRET_KEY,
+  fingerprintOf,
+} from '../components/announce-worker.js';
 
 export const CLOUD_LINK_FILENAME = 'cloud-link.json';
 
@@ -39,6 +46,8 @@ export interface CloudLink {
   deviceName: string;
   /** The location's name as admin-web showed it, for the operator page only. Never trusted. */
   locationName?: string | null;
+  /** The restaurant's name as the cloud answered the redeem, for the setup page only. */
+  restaurantName?: string | null;
   linkedAt: string;
 }
 
@@ -51,6 +60,45 @@ function isUnset(value: string | undefined): boolean {
 
 export function cloudLinkPath(dataDir: string): string {
   return path.join(dataDir, CLOUD_LINK_FILENAME);
+}
+
+export type LinkState = 'unlinked' | 'linked' | 'revoked';
+const LINK_STATE_KEY = 'link_state';
+
+/**
+ * unlinked: no link file. linked: a link file the cloud still honours. revoked: a link file
+ * whose device the cloud revoked (the heartbeat saw DEVICE_REVOKED); the file stays, because it
+ * names the restaurant whose unsent receipts this gateway still holds.
+ */
+export function getLinkState(dataDir: string, db: Database.Database): LinkState {
+  if (!fs.existsSync(cloudLinkPath(dataDir))) return 'unlinked';
+  return getLocalConfig(db, LINK_STATE_KEY) === 'revoked' ? 'revoked' : 'linked';
+}
+
+export function setLinkState(db: Database.Database, state: 'linked' | 'revoked'): void {
+  if (state === 'revoked') setLocalConfig(db, LINK_STATE_KEY, 'revoked');
+  else deleteLocalConfig(db, LINK_STATE_KEY);
+}
+
+/** The link file exists and the cloud has not revoked it. A revoked gateway is not linked. */
+export function isLinked(dataDir: string, db: Database.Database): boolean {
+  return getLinkState(dataDir, db) === 'linked';
+}
+
+/**
+ * What the inbound auth hook asks before letting POST /api/cloud-link through without the
+ * service token: is there anything here a stranger on the LAN must not replace? Besides a live
+ * link, that is an identity configured by hand in the environment (no link file): linking it
+ * away is an operator decision, so it keeps the token.
+ */
+export function isLinkedOrHandConfigured(
+  dataDir: string,
+  db: Database.Database,
+  config: { DEVICE_ID?: string; DEVICE_CREDENTIAL?: string }
+): boolean {
+  if (isLinked(dataDir, db)) return true;
+  const hasFile = fs.existsSync(cloudLinkPath(dataDir));
+  return !hasFile && Boolean(config.DEVICE_ID && config.DEVICE_CREDENTIAL);
 }
 
 export function readCloudLink(dataDir: string): CloudLink | null {
@@ -134,7 +182,9 @@ export function applyCloudLink(dataDir: string, env: Env = process.env): ApplyCl
 export class CloudLinkError extends Error {
   constructor(
     message: string,
-    readonly status: number
+    readonly status: number,
+    /** A stable machine code for the page; absent = the generic CLOUD_LINK_FAILED. */
+    readonly code?: string
   ) {
     super(message);
     this.name = 'CloudLinkError';
@@ -157,7 +207,20 @@ export function normalizeCloudApiUrl(input: string): string {
 }
 
 /** cloud-api's English BadRequest messages for a code, in the words the operator needs. */
-function describeRedeemFailure(status: number, message: string): string {
+function describeRedeemFailure(
+  status: number,
+  message: string,
+  code: string | undefined,
+  fingerprint: string | null
+): string {
+  if (code === 'GATEWAY_MISMATCH') {
+    // The code was picked in the wizard for a different gateway on this network, or for none.
+    const which = fingerprint ? ` (oznaka ${fingerprint})` : '';
+    return (
+      'Ovaj kod je izabran za drugi gateway. U Upravljanju lokalom izaberite ovaj gateway' +
+      `${which} ili napravite novi kod.`
+    );
+  }
   if (/already been used/i.test(message)) {
     return 'Ovaj kod je već iskorišćen. U Upravljanju lokalom napravite novi.';
   }
@@ -186,6 +249,13 @@ export interface LinkToCloudInput {
   appVersion?: string;
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
+  /** This gateway's database: its announcement is dropped once the link is made. */
+  db?: Database.Database;
+  /**
+   * The announcement this gateway made, presented so the cloud can tell that the code was
+   * picked for THIS gateway in the wizard (it answers GATEWAY_MISMATCH otherwise).
+   */
+  announce?: { id: string; secret: string };
   /**
    * Activates the Centralni admin licence with the code the redeem returned
    * (LicenceManager.activate). Absent = this gateway cannot activate (no licence manager).
@@ -233,6 +303,9 @@ export async function linkToCloud(input: LinkToCloudInput): Promise<LinkToCloudR
         name: input.name,
         platform: os.platform(),
         appVersion: input.appVersion,
+        ...(input.announce
+          ? { announceId: input.announce.id, announceSecret: input.announce.secret }
+          : {}),
       }),
       signal: AbortSignal.timeout(timeoutMs),
     });
@@ -248,9 +321,16 @@ export async function linkToCloud(input: LinkToCloudInput): Promise<LinkToCloudR
     const message = Array.isArray(body?.message)
       ? body.message.join(', ')
       : String(body?.message ?? '');
+    const code: string | undefined = typeof body?.code === 'string' ? body.code : undefined;
     throw new CloudLinkError(
-      describeRedeemFailure(res.status, message),
-      res.status === 429 ? 429 : 400
+      describeRedeemFailure(
+        res.status,
+        message,
+        code,
+        input.announce ? fingerprintOf(input.announce.secret) : null
+      ),
+      res.status === 429 ? 429 : 400,
+      code === 'GATEWAY_MISMATCH' ? code : undefined
     );
   }
 
@@ -292,6 +372,7 @@ export async function linkToCloud(input: LinkToCloudInput): Promise<LinkToCloudR
     employeeAssertionPublicKey,
     deviceName: input.name,
     locationName: input.locationName ?? null,
+    restaurantName: typeof body?.restaurantName === 'string' ? body.restaurantName : null,
     linkedAt: new Date().toISOString(),
   };
 
@@ -307,6 +388,12 @@ export async function linkToCloud(input: LinkToCloudInput): Promise<LinkToCloudR
     throw err;
   } finally {
     fs.rmSync(temp, { force: true });
+  }
+
+  // The announcement has done its job; a revoked gateway announces afresh under a new id.
+  if (input.db) {
+    deleteLocalConfig(input.db, ANNOUNCE_ID_KEY);
+    deleteLocalConfig(input.db, ANNOUNCE_SECRET_KEY);
   }
 
   // Only now, with the device identity safely stored, the licence: an activation failure must

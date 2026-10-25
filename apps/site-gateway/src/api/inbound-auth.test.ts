@@ -89,7 +89,9 @@ interface Harness {
   limiter: PairingAttemptLimiter;
 }
 
-async function buildHarness(options: { config?: Partial<Config> } = {}): Promise<Harness> {
+async function buildHarness(
+  options: { config?: Partial<Config>; adminToken?: string | null } = {}
+): Promise<Harness> {
   const db = makeDb();
   const logger = makeLogger();
   const config = makeConfig(options.config);
@@ -113,7 +115,9 @@ async function buildHarness(options: { config?: Partial<Config> } = {}): Promise
   // here is not a more forgiving dialect than production's.
   const app = Fastify({ ajv: { customOptions: { ...GATEWAY_AJV_OPTIONS } } });
   // Order matters and mirrors main.ts: auth hook first, then every route.
-  registerDeviceAuth(app, new DeviceAuthService(db, logger), logger, { adminToken: ADMIN_TOKEN });
+  registerDeviceAuth(app, new DeviceAuthService(db, logger), logger, {
+    adminToken: options.adminToken === null ? undefined : (options.adminToken ?? ADMIN_TOKEN),
+  });
   registerHealthRoutes(app, config, hardLock, pairing);
   registerApiRoutes(
     app,
@@ -475,10 +479,12 @@ describe('pairing bootstrap', () => {
     expect(res.statusCode).toBe(401);
   });
 
-  it('sends an operator who opens the bare gateway address to the page', async () => {
+  it('serves the setup page at the bare gateway address, without a credential', async () => {
     const res = await h.app.inject({ method: 'GET', url: '/' });
-    expect(res.statusCode).toBe(302);
-    expect(res.headers.location).toBe('/admin');
+    expect(res.statusCode).toBe(200);
+    expect(res.headers['content-type']).toContain('text/html');
+    expect(res.body).toContain('/setup.js');
+    expect((await h.app.inject({ method: 'GET', url: '/setup.js' })).statusCode).toBe(200);
   });
 
   it('serves the operator page and its script without any credential (they carry no data)', async () => {
@@ -649,6 +655,23 @@ describe('pairing bootstrap', () => {
  * take the operator admin token ONLY — unlike the pairing routes, a paired terminal's device
  * credential is not enough.
  */
+describe('a gateway without GATEWAY_ADMIN_TOKEN', () => {
+  it('without GATEWAY_ADMIN_TOKEN the outbox admin routes answer 401', async () => {
+    const h = await buildHarness({ adminToken: null });
+    // Whatever the caller sends as a token, and even an empty one: there is nothing to match.
+    for (const headers of [{}, { 'x-gateway-admin-token': '' }, { 'x-gateway-admin-token': 'x' }]) {
+      for (const req of [
+        { method: 'GET' as const, url: '/api/outbox/failed' },
+        { method: 'POST' as const, url: '/api/outbox/requeue', payload: {} },
+        { method: 'POST' as const, url: '/api/outbox/skip', payload: { id: 'evt-x' } },
+      ]) {
+        const res = await h.app.inject({ ...req, headers });
+        expect(res.statusCode, `${req.method} ${req.url}`).toBe(401);
+      }
+    }
+  });
+});
+
 describe('outbox dead-letter admin', () => {
   let h: Harness;
   const admin = { 'x-gateway-admin-token': ADMIN_TOKEN };

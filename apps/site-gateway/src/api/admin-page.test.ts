@@ -327,3 +327,49 @@ describe('copyText in the page script', () => {
     expect(js).toContain('Ctrl+C');
   });
 });
+
+describe('the gateway pages', () => {
+  async function get(url: string) {
+    const app = Fastify();
+    registerAdminPage(app);
+    const res = await app.inject({ method: 'GET', url });
+    await app.close();
+    return res;
+  }
+
+  it('the gateway pages name no administrator', async () => {
+    for (const url of ['/', '/setup.js', '/admin', '/admin/app.js']) {
+      const res = await get(url);
+      expect(res.statusCode, url).toBe(200);
+      expect(res.body, url).not.toMatch(/administrator/i);
+    }
+  });
+
+  it('the diagnostic page calls its token the service token', async () => {
+    const page = (await get('/admin')).body;
+    const script = (await get('/admin/app.js')).body;
+    expect(page).toContain('Servisni token gateway-a');
+    expect(script).toContain('Unesite servisni token.');
+    expect(script).toContain('Pogrešan servisni token.');
+  });
+
+  it('/ is the setup page, not a redirect to the diagnostic page', async () => {
+    const res = await get('/');
+    expect(res.statusCode).toBe(200);
+    expect(res.headers['content-type']).toContain('text/html');
+    expect(res.body).toContain('/setup.js');
+  });
+
+  it('the setup page says only what the plan lets it say', async () => {
+    const script = (await get('/setup.js')).body;
+    const html = (await get('/')).body;
+    const all = html + script;
+    expect(all).toContain('Unesite kod');
+    expect(all).toContain('Povezan sa: ');
+    expect(all).toContain('Odvezan');
+    // The wizard's link carries the code in the fragment, which never reaches a server log.
+    expect(script).toContain('#kod=');
+    expect(script).toContain('/api/setup-status');
+    expect(html).toMatch(/maxlength="9"/);
+  });
+});

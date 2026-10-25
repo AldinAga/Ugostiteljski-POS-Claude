@@ -37,6 +37,11 @@ export interface HeartbeatWorkerConfig {
   terminalReport?: () => TerminalReport;
   /** Applies `revokedTerminalIds` from the response (cloud ids). */
   revokeTerminals?: (cloudIds: string[]) => Promise<void>;
+  /**
+   * The cloud revoked this gateway (401 with code DEVICE_REVOKED). The caller records the
+   * revoked state; the worker then stops, since the credential will never work again.
+   */
+  onRevoked?: () => void;
 }
 
 export type FetchLike = typeof fetch;
@@ -148,6 +153,27 @@ export class HeartbeatWorker {
         const retryAfterSec = Number(response.headers.get('retry-after'));
         const retryAfterMs = Number.isFinite(retryAfterSec) ? retryAfterSec * 1000 : 0;
         this.nextDelayMs = Math.max(retryAfterMs, RATE_LIMIT_FLOOR_MS);
+      }
+
+      if (response.status === 401) {
+        // Only the cloud's code counts, never its wording: a revoked device that presented its
+        // valid credential is told so, every other 401 stays the uniform "invalid credential".
+        const text = await response.text().catch(() => '');
+        let code: unknown;
+        try {
+          code = (JSON.parse(text) as { code?: unknown } | null)?.code;
+        } catch {
+          // Not JSON: an ordinary 401.
+        }
+        if (code === 'DEVICE_REVOKED' && this.cfg.onRevoked) {
+          this.logger.warn(
+            'The cloud revoked this gateway; heartbeats stop until it is linked again'
+          );
+          this.cfg.onRevoked();
+          this.stop();
+          return;
+        }
+        throw new Error(`Cloud heartbeat endpoint returned 401: ${text}`);
       }
 
       if (!response.ok) {

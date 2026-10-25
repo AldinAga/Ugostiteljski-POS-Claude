@@ -1,18 +1,29 @@
 import type { FastifyInstance } from 'fastify';
 import { Type } from '@sinclair/typebox';
+import type Database from 'better-sqlite3';
 import type { Config } from '../config/index.js';
 import type { Logger } from '../core/logger.js';
 import {
   CloudLinkError,
+  getLinkState,
   linkToCloud,
   readCloudLink,
   type CloudLink,
+  type LinkState,
   type LinkToCloudInput,
 } from '../bootstrap/cloud-link.js';
+import {
+  ANNOUNCE_ID_KEY,
+  ANNOUNCE_SECRET_KEY,
+  readAnnouncementFingerprint,
+} from '../components/announce-worker.js';
+import { getLocalConfig } from '../core/local-config.js';
 
 export interface CloudLinkRouteDeps {
   config: Config;
   logger: Logger;
+  /** Holds the link state (revoked) and the announcement this gateway made. */
+  db: Database.Database;
   /**
    * Called once the link is stored and the response has gone out. The gateway's workers read
    * their identity at startup, so main.ts restarts the process (its supervisor -- Docker's
@@ -32,12 +43,15 @@ export interface CloudLinkRouteDeps {
 }
 
 /**
- * The gateway half of the admin-web "connect a restaurant" wizard: status and code entry for
- * the gateway's /admin page. Both routes are admin-token only (core/device-auth.ts): linking
- * decides which tenant this box writes money events into.
+ * The gateway half of the admin-web "connect a restaurant" wizard: status and code entry.
+ *
+ * POST /api/cloud-link takes the code alone while the gateway is not linked (an unlinked box has
+ * nothing to protect and no token yet); once linked it needs the service token, because linking
+ * decides which tenant this box writes money events into (core/device-auth.ts). The detailed
+ * status is service-token only; GET /api/setup-status is public and carries names only.
  */
 export function registerCloudLinkRoutes(gateway: FastifyInstance, deps: CloudLinkRouteDeps): void {
-  const { config, logger } = deps;
+  const { config, logger, db } = deps;
   const link = deps.link ?? linkToCloud;
   let inFlight = false;
 
@@ -64,6 +78,34 @@ export function registerCloudLinkRoutes(gateway: FastifyInstance, deps: CloudLin
     }
   }
 
+  /** Presented at the redeem so the cloud can bind a located code to this gateway. */
+  function announcement(): { id: string; secret: string } | undefined {
+    const id = getLocalConfig(db, ANNOUNCE_ID_KEY);
+    const secret = getLocalConfig(db, ANNOUNCE_SECRET_KEY);
+    return id && secret ? { id, secret } : undefined;
+  }
+
+  // The owner's page at "/": who this gateway belongs to, in words. Public on purpose (core/
+  // device-auth.ts): no ids, no credential, only names and a fingerprint of the announcement.
+  gateway.get('/api/setup-status', async (_request, reply) => {
+    const fileState = getLinkState(config.dataDir, db);
+    // An identity set by hand in the environment is a working link without a file.
+    const state: LinkState =
+      fileState === 'unlinked' && config.DEVICE_ID && config.DEVICE_CREDENTIAL
+        ? 'linked'
+        : fileState;
+    const stored = state === 'linked' ? storedLink() : null;
+    return reply.send({
+      linked: state === 'linked',
+      restaurantName: stored?.restaurantName ?? null,
+      locationName: stored?.locationName ?? null,
+      licenceActivated: state === 'linked' ? (licenceSummary()?.activated ?? null) : null,
+      state,
+      // Lets the owner match this gateway to the wizard's candidate list; absent once linked.
+      fingerprint: state === 'linked' ? null : readAnnouncementFingerprint(db),
+    });
+  });
+
   gateway.get('/api/cloud-link', async (_request, reply) => {
     const stored = storedLink();
     const runningIdentity = Boolean(config.DEVICE_ID && config.DEVICE_CREDENTIAL);
@@ -82,8 +124,9 @@ export function registerCloudLinkRoutes(gateway: FastifyInstance, deps: CloudLin
       cloudApiUrl: config.CLOUD_API_URL ?? null,
       licence: licenceSummary(),
       employeeAssertionKeyConfigured: Boolean(config.EMPLOYEE_ASSERTION_PUBLIC_KEY),
-      // A hand-set identity can be replaced by linking here; one made here cannot.
-      canLink: !stored,
+      // A hand-set identity can be replaced by linking here; a live one made here cannot, a
+      // revoked one can.
+      canLink: !stored || getLinkState(config.dataDir, db) === 'revoked',
     });
   });
 
@@ -115,7 +158,7 @@ export function registerCloudLinkRoutes(gateway: FastifyInstance, deps: CloudLin
       // A hand-set (env) identity may be replaced through this page; a link made here may not --
       // undoing that is an operator decision on the box (delete cloud-link.json), see README.
       // linkToCloud enforces the same with an atomic create, this is the friendly early answer.
-      if (storedLink()) {
+      if (getLinkState(config.dataDir, db) === 'linked') {
         return reply.status(409).send({
           error: { code: 'ALREADY_LINKED', message: 'Gateway je već povezan sa oblakom.' },
         });
@@ -145,6 +188,8 @@ export function registerCloudLinkRoutes(gateway: FastifyInstance, deps: CloudLin
           appVersion: config.UPDATE_CURRENT_VERSION,
           timeoutMs: config.SYNC_REQUEST_TIMEOUT_MS,
           activateLicence: deps.activateLicence,
+          db,
+          announce: announcement(),
         });
         logger.info(
           {
@@ -167,7 +212,7 @@ export function registerCloudLinkRoutes(gateway: FastifyInstance, deps: CloudLin
       } catch (err) {
         if (err instanceof CloudLinkError) {
           return reply.status(err.status).send({
-            error: { code: 'CLOUD_LINK_FAILED', message: err.message },
+            error: { code: err.code ?? 'CLOUD_LINK_FAILED', message: err.message },
           });
         }
         logger.error({ err }, 'Linking the gateway to the cloud failed');

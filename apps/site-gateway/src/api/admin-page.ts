@@ -1,7 +1,8 @@
 import type { FastifyInstance } from 'fastify';
+import { SETUP_HTML, SETUP_JS } from './setup-page.js';
 
 /**
- * Local operator page for linking this gateway to the cloud (the code from admin-web's
+ * Local service page for linking this gateway to the cloud (the code from admin-web's
  * "Povezivanje restorana" wizard), minting terminal pairing codes, and the cloud-sync dead
  * letters (events the cloud refused, with a requeue button): GET /admin on the gateway.
  *
@@ -224,7 +225,7 @@ const PAGE_HTML = `<!doctype html>
   </header>
 
   <section class="card">
-    <label for="token">Administratorski token gateway-a</label>
+    <label for="token">Servisni token gateway-a</label>
     <input id="token" type="password" autocomplete="off" placeholder="GATEWAY_ADMIN_TOKEN" />
     <p class="hint">Pamti se u ovom pregledaču. Nalazi se u pristupnim podacima (GATEWAY_ADMIN_TOKEN).</p>
   </section>
@@ -401,7 +402,7 @@ ${COPY_TEXT_JS}
 
   async function generate() {
     const token = tokenInput.value.trim();
-    if (!token) { setMsg('Unesite administratorski token.', 'err'); tokenInput.focus(); return; }
+    if (!token) { setMsg('Unesite servisni token.', 'err'); tokenInput.focus(); return; }
     try { localStorage.setItem('gatewayAdminToken', token); } catch (e) {}
     genBtn.disabled = true;
     genBtn.innerHTML = '<span class="spinner" aria-hidden="true"></span> Generišem…';
@@ -411,7 +412,7 @@ ${COPY_TEXT_JS}
       const name = nameInput.value.trim();
       if (name) body.name = name;
       const res = await fetch('/api/pairing/generate', { method: 'POST', headers: headers(), body: JSON.stringify(body) });
-      if (res.status === 401) throw new Error('Pogrešan administratorski token.');
+      if (res.status === 401) throw new Error('Pogrešan servisni token.');
       if (!res.ok) throw new Error('Gateway je odbio zahtev (' + res.status + ').');
       const data = await res.json();
       codeEl.textContent = data.code;
@@ -478,7 +479,7 @@ ${COPY_TEXT_JS}
     btn.disabled = true;
     try {
       const res = await fetch('/api/outbox/skip', { method: 'POST', headers: headers(), body: JSON.stringify({ id }) });
-      if (res.status === 401) throw new Error('Pogrešan administratorski token.');
+      if (res.status === 401) throw new Error('Pogrešan servisni token.');
       if (res.status === 404) throw new Error('Događaj više nije na čekanju.');
       if (!res.ok) throw new Error('Gateway je odbio zahtev (' + res.status + ').');
       await loadSync();
@@ -500,7 +501,7 @@ ${COPY_TEXT_JS}
     if (!tokenInput.value.trim()) return;
     try {
       const res = await fetch('/api/outbox/failed', { headers: headers() });
-      if (res.status === 401) { setSyncMsg('Pogrešan administratorski token.', 'err'); return; }
+      if (res.status === 401) { setSyncMsg('Pogrešan servisni token.', 'err'); return; }
       if (!res.ok) { setSyncMsg('Stanje nije dostupno (' + res.status + ').', 'err'); return; }
       const data = await res.json();
       $('stat-pending').textContent = String(data.status.pending);
@@ -550,7 +551,7 @@ ${COPY_TEXT_JS}
     requeueBtn.disabled = true;
     try {
       const res = await fetch('/api/outbox/requeue', { method: 'POST', headers: headers(), body: '{}' });
-      if (res.status === 401) throw new Error('Pogrešan administratorski token.');
+      if (res.status === 401) throw new Error('Pogrešan servisni token.');
       if (!res.ok) throw new Error('Gateway je odbio zahtev (' + res.status + ').');
       const data = await res.json();
       setSyncMsg('Ponovo poslato: ' + data.requeued + '.', 'ok');
@@ -698,7 +699,7 @@ ${COPY_TEXT_JS}
 
   cloudForm.addEventListener('submit', async (event) => {
     event.preventDefault();
-    if (!tokenInput.value.trim()) { setFormMsg('Unesite administratorski token.', 'err'); tokenInput.focus(); return; }
+    if (!tokenInput.value.trim()) { setFormMsg('Unesite servisni token.', 'err'); tokenInput.focus(); return; }
     const code = $('cloud-code').value.trim();
     if (!code) { setFormMsg('Unesite kod iz Upravljanja lokalom.', 'err'); $('cloud-code').focus(); return; }
     cloudBtn.disabled = true;
@@ -711,7 +712,7 @@ ${COPY_TEXT_JS}
       if (url) body.cloudApiUrl = url;
       const res = await fetch('/api/cloud-link', { method: 'POST', headers: headers(), body: JSON.stringify(body) });
       const data = await res.json().catch(() => ({}));
-      if (res.status === 401) throw new Error('Pogrešan administratorski token.');
+      if (res.status === 401) throw new Error('Pogrešan servisni token.');
       if (!res.ok) throw new Error((data.error && data.error.message) || ('Gateway je odbio zahtev (' + res.status + ').'));
       setBadge('Ponovo se pokreće…', 'warn');
       setCloudMsg('Povezano! Gateway se ponovo pokreće sa novim podešavanjima…', 'ok');
@@ -743,7 +744,21 @@ ${COPY_TEXT_JS}
 })();`;
 
 export function registerAdminPage(gateway: FastifyInstance): void {
-  gateway.get('/', async (_request, reply) => reply.redirect('/admin'));
+  // The owner's setup page (api/setup-page.ts). The diagnostic page below stays at /admin for
+  // whoever holds the service token.
+  gateway.get('/', async (_request, reply) => {
+    return reply
+      .type('text/html; charset=utf-8')
+      .header('cache-control', 'no-store')
+      .send(SETUP_HTML);
+  });
+
+  gateway.get('/setup.js', async (_request, reply) => {
+    return reply
+      .type('application/javascript; charset=utf-8')
+      .header('cache-control', 'no-store')
+      .send(SETUP_JS);
+  });
 
   gateway.get('/admin', async (_request, reply) => {
     return reply

@@ -7,7 +7,13 @@ import { registerHealthRoutes } from './api/health.js';
 import { registerApiRoutes } from './api/routes.js';
 import { registerAdminPage } from './api/admin-page.js';
 import { registerCloudLinkRoutes } from './api/cloud-link-routes.js';
-import { applyCloudLink } from './bootstrap/cloud-link.js';
+import os from 'node:os';
+import {
+  applyCloudLink,
+  getLinkState,
+  isLinkedOrHandConfigured,
+  setLinkState,
+} from './bootstrap/cloud-link.js';
 import { registerMetricsRoutes } from './api/metrics-routes.js';
 import { registerAppHosting } from './api/app-hosting.js';
 import { registerCloudProxy } from './api/cloud-proxy.js';
@@ -16,6 +22,7 @@ import { MetricsService } from './components/metrics.service.js';
 import { OutboxWorker } from './components/outbox-worker.js';
 import { SnapshotWorker } from './components/snapshot-worker.js';
 import { HeartbeatWorker } from './components/heartbeat-worker.js';
+import { AnnounceWorker } from './components/announce-worker.js';
 import { lanUrls } from './components/lan-urls.js';
 import { applyRevokedTerminals, buildTerminalReport } from './components/terminal-report.js';
 import { UpdateWorker, defaultInstallsRoot, hasTrustedPublicKey } from './update/update-worker.js';
@@ -181,7 +188,11 @@ async function bootstrap() {
   // docs/architecture/deployment-topology.md §5.1 ("LAN nije trusted") for the requirement.
   const deviceAuth = new DeviceAuthService(db, logger);
   const pairingLimiter = new PairingAttemptLimiter();
-  registerDeviceAuth(gateway, deviceAuth, logger, { adminToken: config.GATEWAY_ADMIN_TOKEN });
+  registerDeviceAuth(gateway, deviceAuth, logger, {
+    adminToken: config.GATEWAY_ADMIN_TOKEN,
+    // An unlinked gateway takes its pairing code without a token (see UNLINKED_ONLY_ROUTES).
+    isLinked: () => isLinkedOrHandConfigured(config.dataDir, db, config),
+  });
 
   // Hard-lock middleware (before business routes; health/pairing exempt inside)
   gateway.addHook('onRequest', async (request, reply) => {
@@ -206,6 +217,7 @@ async function bootstrap() {
   registerCloudLinkRoutes(gateway, {
     config,
     logger,
+    db,
     onLinked: () => void shutdown('cloud-link'),
     activateLicence: (code) => licence.activate(code),
     licenceStatus: () => licence.evaluate(),
@@ -284,7 +296,10 @@ async function bootstrap() {
   // endpoint can be resolved (config.heartbeatEndpointUrl requires DEVICE_ID); before
   // pairing there is no credential to authenticate with, so the worker stays off.
   const heartbeatWorker =
-    config.heartbeatEndpointUrl && config.DEVICE_CREDENTIAL
+    config.heartbeatEndpointUrl &&
+    config.DEVICE_CREDENTIAL &&
+    // A revoked credential never works again; the owner links the gateway afresh instead.
+    getLinkState(config.dataDir, db) !== 'revoked'
       ? new HeartbeatWorker(logger, {
           endpointUrl: config.heartbeatEndpointUrl,
           credential: config.DEVICE_CREDENTIAL,
@@ -294,6 +309,7 @@ async function bootstrap() {
           appVersion: config.UPDATE_CURRENT_VERSION,
           lanUrls: () => lanUrls(undefined, config.PORT),
           terminalReport: () => buildTerminalReport(db, logger),
+          onRevoked: () => setLinkState(db, 'revoked'),
           revokeTerminals: (cloudIds) => applyRevokedTerminals(db, devicePairing, logger, cloudIds),
         })
       : null;
@@ -321,6 +337,25 @@ async function bootstrap() {
           db,
         })
       : null;
+
+  // Whoever installed the gateway reads its address off the console, and an unlinked (or revoked)
+  // one announces it to the cloud so the wizard can find it.
+  const addresses = lanUrls(undefined, config.PORT);
+  logger.info(`Gateway adrese: ${addresses.length > 0 ? addresses.join(', ') : '(nijedna)'}`);
+  const announceWorker = config.CLOUD_API_URL
+    ? new AnnounceWorker(logger, {
+        db,
+        cloudApiUrl: config.CLOUD_API_URL,
+        lanUrls: () => lanUrls(undefined, config.PORT),
+        hostname: () => os.hostname(),
+        isLinked: () => isLinkedOrHandConfigured(config.dataDir, db, config),
+      })
+    : null;
+  if (announceWorker) {
+    announceWorker.start();
+  } else {
+    logger.warn('Announce worker not started: CLOUD_API_URL is not set');
+  }
 
   outboxWorker.start();
   inboxProcessor.start();
@@ -355,6 +390,7 @@ async function bootstrap() {
     fiscalService.stop();
     snapshotWorker.stop();
     heartbeatWorker?.stop();
+    announceWorker?.stop();
     updateWorker?.stop();
     devicePairing.stop();
     await gateway.close();

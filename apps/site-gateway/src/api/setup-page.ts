@@ -1,0 +1,188 @@
+/**
+ * The page an owner meets at the gateway's bare address ("/"): who this gateway belongs to, or
+ * a field for the pairing code from "Upravljanje lokalom".
+ *
+ * It says only three things (plus an honest error when the cloud refuses a code):
+ *   unlinked: "Unesite kod" and an 8-character field
+ *   linked:   "Povezan sa: <restaurant> — <location>"
+ *   revoked:  "Odvezan" and the field again
+ * The wizard opens it as /#kod=XXXXXXXX; the fragment never reaches a server or its logs, it is
+ * read once, removed from the address bar and submitted. Everything comes from the public
+ * GET /api/setup-status (names only, no ids) and POST /api/cloud-link (the code alone).
+ *
+ * The script is a separate same-origin file because helmet's CSP (script-src 'self') blocks
+ * inline scripts. It is embedded in a template literal: no backticks, template placeholders or
+ * backslashes in it.
+ */
+
+export const SETUP_HTML = `<!doctype html>
+<html lang="sr">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Gateway</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #f5f5f7; --card: rgba(255,255,255,0.78); --text: #1a1a1a; --muted: #5c5c68;
+    --border: rgba(16,16,32,0.12); --accent: #2563eb; --ok: #166534; --err: #b91c1c;
+    --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #0f0f1a; --card: rgba(26,26,46,0.7); --text: #fff; --muted: #b0b0b0;
+      --border: rgba(255,255,255,0.1); --accent: #60a5fa; --ok: #4ade80; --err: #f87171; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: var(--bg); color: var(--text); display: grid; place-items: center; padding: 1.5rem 1rem; }
+  main { width: 100%; max-width: 440px; }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 20px; padding: 2rem 1.5rem;
+    -webkit-backdrop-filter: blur(20px) saturate(150%); backdrop-filter: blur(20px) saturate(150%);
+    box-shadow: 0 12px 32px rgba(0,0,0,.16); text-align: center; animation: in 260ms var(--ease-out); }
+  @keyframes in { from { opacity: 0; transform: translateY(6px); } }
+  h1 { margin: 0 0 1.25rem; font-size: 1.5rem; line-height: 1.25; overflow-wrap: anywhere; }
+  .state-revoked h1 { color: var(--err); }
+  .state-linked h1 { color: var(--ok); }
+  input { width: 100%; font: 700 1.9rem ui-monospace, "Cascadia Mono", Consolas, monospace; letter-spacing: .18em;
+    text-align: center; text-transform: uppercase; padding: .8rem .5rem; border-radius: 14px;
+    border: 1px solid var(--border); background: rgba(127,127,127,.08); color: var(--text); }
+  input:focus-visible, button:focus-visible { outline: 3px solid color-mix(in srgb, var(--accent) 55%, transparent); outline-offset: 2px; }
+  button { width: 100%; margin-top: 1rem; padding: .9rem; border: 0; border-radius: 12px; font: inherit; font-weight: 700;
+    font-size: 1.05rem; color: #fff; background: linear-gradient(180deg, #3b82f6, #1d4ed8); cursor: pointer;
+    transition: transform 120ms var(--ease-out); }
+  button:active:not(:disabled) { transform: scale(.97); }
+  button:disabled { opacity: .55; cursor: default; }
+  .hint { margin: 1rem 0 0; font-size: .9rem; color: var(--muted); }
+  .hint b { font: 700 1.05rem ui-monospace, Consolas, monospace; letter-spacing: .12em; color: var(--text); }
+  .msg { margin: 1rem 0 0; font-size: .95rem; }
+  .msg.err { color: var(--err); }
+  .msg.ok { color: var(--ok); }
+  .msg:empty, [hidden] { display: none !important; }
+  @media (prefers-reduced-motion: reduce) { .card { animation: none; } button:active:not(:disabled) { transform: none; } }
+</style>
+</head>
+<body>
+<main>
+  <div id="card" class="card">
+    <h1 id="title" aria-live="polite">…</h1>
+    <form id="form" hidden autocomplete="off">
+      <input id="kod" type="text" maxlength="9" inputmode="text" autocomplete="off" autocapitalize="characters"
+        spellcheck="false" aria-label="Kod" placeholder="XXXX XXXX" />
+      <button id="send" type="submit" disabled>Poveži</button>
+    </form>
+    <p id="fingerprint" class="hint" hidden>Oznaka gateway-a: <b id="fp"></b></p>
+    <p id="msg" class="msg" role="status"></p>
+  </div>
+</main>
+<script src="/setup.js"></script>
+</body>
+</html>
+`;
+
+export const SETUP_JS = `(function () {
+  'use strict';
+  var ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  function $(id) { return document.getElementById(id); }
+  var card = $('card'), title = $('title'), form = $('form'), input = $('kod'), send = $('send');
+  var fpBox = $('fingerprint'), fp = $('fp'), msg = $('msg');
+  var busy = false;
+
+  function setMsg(text, kind) { msg.textContent = text || ''; msg.className = 'msg' + (kind ? ' ' + kind : ''); }
+
+  // Keeps only characters a code can contain and shows it as XXXX XXXX.
+  function clean(raw) {
+    var out = '';
+    var up = String(raw || '').toUpperCase();
+    for (var i = 0; i < up.length && out.length < 8; i++) {
+      if (ALPHABET.indexOf(up.charAt(i)) >= 0) out += up.charAt(i);
+    }
+    return out;
+  }
+  function show(code) { return code.length > 4 ? code.slice(0, 4) + ' ' + code.slice(4) : code; }
+
+  function render(s) {
+    card.className = 'card state-' + s.state;
+    if (s.state === 'linked') {
+      var where = s.restaurantName ? 'Povezan sa: ' + s.restaurantName + (s.locationName ? ' — ' + s.locationName : '') : 'Povezan';
+      title.textContent = where;
+      form.hidden = true;
+    } else {
+      title.textContent = s.state === 'revoked' ? 'Odvezan' : 'Unesite kod';
+      form.hidden = false;
+    }
+    fpBox.hidden = !(s.state !== 'linked' && s.fingerprint);
+    fp.textContent = s.fingerprint || '';
+  }
+
+  function loadStatus() {
+    return fetch('/api/setup-status', { cache: 'no-store' })
+      .then(function (r) { return r.json(); })
+      .then(function (s) { render(s); return s; });
+  }
+
+  // After a successful link the gateway restarts to load its new identity; wait for it to come
+  // back and say it is linked, instead of claiming success on the strength of the 201 alone.
+  function waitForRestart() {
+    var tries = 0;
+    (function poll() {
+      tries++;
+      loadStatus().then(function (s) {
+        if (s.state === 'linked') { setMsg('', ''); return; }
+        if (tries < 40) setTimeout(poll, 1500);
+      }).catch(function () { if (tries < 40) setTimeout(poll, 1500); });
+    })();
+  }
+
+  function submit() {
+    var code = clean(input.value);
+    if (busy || code.length !== 8) return;
+    busy = true; send.disabled = true; setMsg('', '');
+    fetch('/api/cloud-link', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ code: code })
+    }).then(function (res) {
+      return res.json().catch(function () { return null; }).then(function (body) {
+        if (res.status === 201) {
+          title.textContent = 'Povezivanje…';
+          form.hidden = true;
+          setMsg('', '');
+          waitForRestart();
+          return;
+        }
+        var text = body && body.error && body.error.message ? body.error.message : 'Povezivanje nije uspelo.';
+        setMsg(text, 'err');
+        busy = false; send.disabled = clean(input.value).length !== 8;
+      });
+    }).catch(function () {
+      setMsg('Gateway nije odgovorio. Pokušajte ponovo.', 'err');
+      busy = false; send.disabled = clean(input.value).length !== 8;
+    });
+  }
+
+  input.addEventListener('input', function () {
+    var code = clean(input.value);
+    input.value = show(code);
+    send.disabled = busy || code.length !== 8;
+  });
+  form.addEventListener('submit', function (e) { e.preventDefault(); submit(); });
+
+  // The wizard opens this page as /#kod=XXXXXXXX. The fragment never reaches a server or a log;
+  // it is read once, removed from the address bar, and submitted without a click.
+  var fromWizard = (function () {
+    var p = new URLSearchParams(location.hash.slice(1));
+    var code = clean(p.get('kod'));
+    if (location.hash) history.replaceState(null, '', location.pathname);
+    return code;
+  })();
+
+  loadStatus().then(function (s) {
+    if (s.state !== 'linked' && fromWizard.length === 8) {
+      input.value = show(fromWizard);
+      send.disabled = false;
+      submit();
+    } else if (s.state !== 'linked') {
+      input.focus();
+    }
+  }).catch(function () { title.textContent = 'Gateway nije odgovorio.'; });
+})();`;

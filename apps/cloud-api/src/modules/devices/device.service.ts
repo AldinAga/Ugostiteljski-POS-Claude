@@ -101,6 +101,12 @@ export interface RedeemResult {
   activationCodeExpiresAt?: string;
   /** site_gateway only, when no code could be obtained: why, in Serbian. */
   activationCodeError?: string;
+  /**
+   * site_gateway only: the restaurant (tenant) name, for the gateway's own page. Null when it
+   * could not be read; the pairing never depends on it. Deliberately NOT part of toPublicDevice,
+   * a synchronous mapper shared by findAll, findByIdPublic and revoke.
+   */
+  restaurantName?: string | null;
 }
 
 @Injectable()
@@ -293,7 +299,28 @@ export class DeviceService {
     // After the commit, never inside it: a slow or absent parent must not hold the pairing
     // transaction open, and a lost redemption race (rolled back above) must never mint an
     // installation at the parent.
-    return { ...paired, ...(await this.requestGatewayActivation(paired.device)) };
+    return {
+      ...paired,
+      restaurantName: await this.readRestaurantName(paired.device.tenantId),
+      ...(await this.requestGatewayActivation(paired.device)),
+    };
+  }
+
+  /** Read after the commit, under the tenant of the row the claim just wrote (never a client value). */
+  private async readRestaurantName(tenantId: string): Promise<string | null> {
+    try {
+      const [tenant] = await this.db
+        .select({ name: schema.tenants.name })
+        .from(schema.tenants)
+        .where(eq(schema.tenants.id, tenantId))
+        .limit(1);
+      return tenant?.name ?? null;
+    } catch (err) {
+      this.logger.warn(
+        `Could not read the restaurant name for tenant ${tenantId}: ${(err as Error)?.name}`
+      );
+      return null;
+    }
   }
 
   /**
