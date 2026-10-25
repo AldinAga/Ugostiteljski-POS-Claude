@@ -232,6 +232,47 @@ describe('cloud proxy', () => {
     expect(upstream.seen).toHaveLength(0);
   });
 
+  it.each([
+    'pos.restoran.local:3100',
+    'kasa.home.arpa:3100',
+    'kasa.lan:3100',
+    'kasa.internal:3100',
+  ])('accepts the LAN name %s as the gateway own origin', async (host) => {
+    const res = await call('POST', { host, origin: 'http://' + host });
+    expect(res.statusCode).toBe(200);
+  });
+
+  it('accepts a DNS name only when the operator listed it in GATEWAY_HOSTNAMES', async () => {
+    const host = 'kasa.restoran.rs:3100';
+    expect((await call('POST', { host, origin: 'http://' + host })).statusCode).toBe(403);
+    const listed = Fastify();
+    registerDeviceAuth(listed, new DeviceAuthService(db, logger), logger, {});
+    await registerCloudProxy(listed, {
+      cloudApiUrl: upstream.url,
+      deviceId: GATEWAY_ID,
+      deviceCredential: GATEWAY_CREDENTIAL,
+      allowedHostnames: ['Kasa.Restoran.rs'],
+    });
+    const res = await listed.inject({
+      method: 'POST',
+      url: '/api/backend/orders',
+      headers: { ...till, host, origin: 'http://' + host },
+      payload: { a: 1 },
+    });
+    expect(res.statusCode).toBe(200);
+    await listed.close();
+  });
+
+  it('answers 401, not 403, to an unauthenticated cross-origin unsafe request (device auth runs first)', async () => {
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/backend/orders',
+      headers: { host: LAN_HOST, origin: 'http://evil.example' },
+      payload: {},
+    });
+    expect(res.statusCode).toBe(401);
+  });
+
   it('rewrites Set-Cookie so a browser on plain http keeps it', async () => {
     const res = await call('GET');
     const cookies = ([] as string[]).concat(res.headers['set-cookie'] ?? []);

@@ -224,6 +224,7 @@ async function bootstrap() {
       cloudApiUrl: (config.CLOUD_API_URL ?? 'http://localhost:3000').replace(/\/$/, ''),
       deviceId: config.DEVICE_ID,
       deviceCredential: config.DEVICE_CREDENTIAL,
+      allowedHostnames: (config.GATEWAY_HOSTNAMES ?? '').split(',').filter((h) => h.trim()),
     });
   } else {
     // Not paired with the cloud yet: there is no identity to forward, so no proxy rather than one

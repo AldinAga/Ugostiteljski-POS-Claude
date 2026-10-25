@@ -68,6 +68,9 @@ const ConfigSchema = Type.Object({
 
   // Built web apps the gateway serves from its own LAN origin (api/app-hosting.ts): the till at
   // /kasa/ and the kitchen screen at /kuhinja/. Unset or missing means that app is not served.
+  // Comma-separated DNS names the gateway may be reached by (e.g. kasa.example-restoran.rs), on top
+  // of IP literals, localhost and the reserved local suffixes. See api/cloud-proxy.ts (rebinding).
+  GATEWAY_HOSTNAMES: Type.Optional(Type.String()),
   POS_WEB_DIST: Type.Optional(Type.String()),
   KDS_WEB_DIST: Type.Optional(Type.String()),
 

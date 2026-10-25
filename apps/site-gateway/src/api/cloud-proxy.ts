@@ -38,6 +38,8 @@ export interface CloudProxyOptions {
   /** The gateway's own device id and credential, as paired with the cloud. */
   deviceId: string;
   deviceCredential: string;
+  /** Extra hostnames (GATEWAY_HOSTNAMES) accepted as the gateway's own address, lower-case. */
+  allowedHostnames?: string[];
 }
 
 /** Headers a browser must never be able to use to speak for a terminal, tenant or app. */
@@ -59,9 +61,13 @@ const UNSAFE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 /**
  * A DNS name as Host is how DNS rebinding works: the attacker's page and the gateway then share
  * a "same origin" of `http://evil.example:3100`. A gateway is reached by LAN address, so only an
- * IP literal, `localhost`, or a single-label / `.local` name is accepted as its own origin.
+ * IP literal, `localhost`, a single-label name, a name under a reserved local-network suffix
+ * (`.local`, `.home.arpa`, `.lan`, `.internal`), or a name the operator listed in GATEWAY_HOSTNAMES is
+ * accepted as its own origin.
  */
-function isLanHost(hostHeader: string): boolean {
+const LOCAL_SUFFIXES = ['.local', '.home.arpa', '.lan', '.internal'];
+
+function isLanHost(hostHeader: string, allowedHostnames: readonly string[]): boolean {
   let hostname: string;
   try {
     hostname = new URL(`http://${hostHeader}`).hostname.toLowerCase();
@@ -71,14 +77,21 @@ function isLanHost(hostHeader: string): boolean {
   const bare = hostname.replace(/^\[|\]$/g, '');
   if (net.isIP(bare)) return true;
   if (bare === 'localhost') return true;
-  return !bare.includes('.') || bare.endsWith('.local');
+  if (allowedHostnames.includes(bare)) return true;
+  return !bare.includes('.') || LOCAL_SUFFIXES.some((suffix) => bare.endsWith(suffix));
 }
 
 export type OriginVerdict = 'ok' | 'forbidden';
 
 /** Pure decision, exported so the rule is stated once and tested without a server. */
-export function judgeOrigin(method: string, host: unknown, origin: unknown): OriginVerdict {
-  if (typeof host !== 'string' || host.length === 0 || !isLanHost(host)) return 'forbidden';
+export function judgeOrigin(
+  method: string,
+  host: unknown,
+  origin: unknown,
+  allowedHostnames: readonly string[] = []
+): OriginVerdict {
+  if (typeof host !== 'string' || host.length === 0 || !isLanHost(host, allowedHostnames))
+    return 'forbidden';
   const unsafe = UNSAFE_METHODS.has(method.toUpperCase());
   if (origin === undefined) return unsafe ? 'forbidden' : 'ok';
   if (typeof origin !== 'string') return 'forbidden';
@@ -107,11 +120,16 @@ export async function registerCloudProxy(
   options: CloudProxyOptions
 ): Promise<void> {
   const { cloudApiUrl, deviceId, deviceCredential } = options;
+  const allowedHostnames = (options.allowedHostnames ?? []).map((h) => h.trim().toLowerCase());
 
   const identityHeaders = (request: FastifyRequest): Record<string, string> => {
     // Fail closed: see rule 1 in the file header.
     const terminalId = request.device?.id;
     if (!terminalId) throw new Error('cloud proxy reached without an authenticated terminal');
+    // TODO(Task 19/20): `deviceId` is the gateway's LOCAL id (`dev-...`), which the cloud does not
+    // know. Task 19/20 must forward the cloud-side `cloud_device_id` here and refuse honestly
+    // (503, a clear Serbian message) when it is null instead of sending the local id. Until then
+    // this proxy cannot work end to end against a real cloud.
     return {
       'x-device-id': deviceId,
       'x-device-credential': deviceCredential,
@@ -129,7 +147,14 @@ export async function registerCloudProxy(
           },
         });
       }
-      if (judgeOrigin(request.method, request.headers.host, request.headers.origin) !== 'ok') {
+      if (
+        judgeOrigin(
+          request.method,
+          request.headers.host,
+          request.headers.origin,
+          allowedHostnames
+        ) !== 'ok'
+      ) {
         request.log.warn?.('Refused a proxied request whose Origin is not this gateway');
         return refuseOrigin(reply);
       }
