@@ -6,7 +6,7 @@ import type Database from 'better-sqlite3';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const SCHEMA_VERSION = 17;
+const SCHEMA_VERSION = 18;
 
 /**
  * Add a column to an existing table if it isn't already there.
@@ -185,6 +185,19 @@ function applyAlterSteps(db: Database.Database, fromVersion: number): void {
   // key set anyway, so carrying them would only look like a licence that isn't one.
   if (fromVersion > 0 && fromVersion < 17) {
     db.exec('DROP TABLE IF EXISTS entitlement_cache');
+  }
+
+  // v17 -> v18: terminals can be claimed at the cloud (the gateway redeems a code there and
+  // stores the terminal under the cloud's id). Every row that exists was minted by this gateway's
+  // own pairing code, so 'local' is its true origin (the column default) and it has no cloud id:
+  // nothing is guessed, and the cloud proxy refuses such a terminal honestly instead of
+  // forwarding its local id, which the cloud does not know.
+  if (fromVersion > 0 && fromVersion < 18 && tableExistsSync(db, 'device')) {
+    addColumnIfMissing(db, 'device', 'device_type', 'device_type TEXT');
+    addColumnIfMissing(db, 'device', 'origin', `origin TEXT NOT NULL DEFAULT 'local'`);
+    addColumnIfMissing(db, 'device', 'cloud_device_id', 'cloud_device_id TEXT');
+    addColumnIfMissing(db, 'device', 'last_seen_at', 'last_seen_at TEXT');
+    addColumnIfMissing(db, 'device', 'app_version', 'app_version TEXT');
   }
 }
 

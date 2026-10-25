@@ -36,7 +36,7 @@ describe('runMigrations v12 — local_order_items modifiers/note', () => {
     expect(row.product_name).toBe('Espresso');
     expect(row.modifiers_json).toBe('[]');
     expect(row.note).toBeNull();
-    expect((db.prepare('SELECT version FROM schema_version').get() as any).version).toBe(17);
+    expect((db.prepare('SELECT version FROM schema_version').get() as any).version).toBe(18);
     expect((db.prepare('SELECT COUNT(*) AS c FROM schema_version').get() as any).c).toBe(1);
     db.close();
   });
@@ -62,7 +62,7 @@ describe('runMigrations v12 — local_order_items modifiers/note', () => {
 
     // Read as MAX(version) = 12 (not 11), so only the v13 step runs -- and the row count must
     // collapse to exactly one, proving the fix self-heals the pre-fix double-row state.
-    expect((db.prepare('SELECT version FROM schema_version').get() as any).version).toBe(17);
+    expect((db.prepare('SELECT version FROM schema_version').get() as any).version).toBe(18);
     expect((db.prepare('SELECT COUNT(*) AS c FROM schema_version').get() as any).c).toBe(1);
     db.close();
   });
@@ -102,7 +102,7 @@ describe('runMigrations v13 — payment status/void and order closed_at', () => 
     expect(pay.voided_at).toBeNull();
     const order = db.prepare('SELECT * FROM local_orders WHERE id = ?').get('order-1') as any;
     expect(order.closed_at).toBeNull();
-    expect((db.prepare('SELECT version FROM schema_version').get() as any).version).toBe(17);
+    expect((db.prepare('SELECT version FROM schema_version').get() as any).version).toBe(18);
     db.close();
   });
 });
@@ -132,7 +132,7 @@ describe('runMigrations v14 — outbox dead-letter columns', () => {
     expect(row.retry_count).toBe(8);
     expect(row.rejection_count).toBe(0);
     expect(row.dead_lettered_at).toBeNull();
-    expect((db.prepare('SELECT version FROM schema_version').get() as any).version).toBe(17);
+    expect((db.prepare('SELECT version FROM schema_version').get() as any).version).toBe(18);
     db.close();
   });
 });
@@ -168,7 +168,7 @@ describe('runMigrations v15 — adopted cloud orders', () => {
     expect(order.stale_at).toBeNull();
     const pay = db.prepare('SELECT * FROM local_payments WHERE id = ?').get('pay-1') as any;
     expect(pay.adopted).toBe(0);
-    expect((db.prepare('SELECT version FROM schema_version').get() as any).version).toBe(17);
+    expect((db.prepare('SELECT version FROM schema_version').get() as any).version).toBe(18);
     db.close();
   });
 });
@@ -199,7 +199,7 @@ describe('runMigrations v16 — stale_at for gateways that ran the earlier v15',
     expect(
       db.prepare('SELECT COUNT(*) AS n FROM local_orders WHERE stale_at IS NULL').get()
     ).toEqual({ n: 1 });
-    expect((db.prepare('SELECT version FROM schema_version').get() as any).version).toBe(17);
+    expect((db.prepare('SELECT version FROM schema_version').get() as any).version).toBe(18);
     db.close();
   });
 });
@@ -236,6 +236,47 @@ describe('runMigrations v17 — the licence comes from Centralni admin', () => {
     runMigrations(db);
     expect(tables(db)).not.toContain('entitlement_cache');
     expect(tables(db)).toContain('installation_licence');
+    db.close();
+  });
+});
+
+describe('runMigrations v18 — terminals paired through the cloud', () => {
+  const NEW = ['device_type', 'origin', 'last_seen_at', 'app_version', 'cloud_device_id'];
+
+  it('a fresh database has the columns, origin defaulting to local', () => {
+    const db = new Database(':memory:');
+    runMigrations(db);
+    expect(columns(db, 'device')).toEqual(expect.arrayContaining(NEW));
+    db.prepare(`INSERT INTO device (id, site_id) VALUES ('d1', 's')`).run();
+    const row = db.prepare('SELECT * FROM device').get() as any;
+    expect(row.origin).toBe('local');
+    expect(row.cloud_device_id).toBeNull();
+    db.close();
+  });
+
+  it('migrate v17 to v18 adds the columns and keeps existing rows as origin local', () => {
+    const db = new Database(':memory:');
+    db.exec(`CREATE TABLE schema_version (version INTEGER PRIMARY KEY);
+             INSERT INTO schema_version (version) VALUES (17);
+             CREATE TABLE device (
+               id TEXT PRIMARY KEY, site_id TEXT NOT NULL, name TEXT, credential_hash TEXT,
+               tenant_id TEXT, location_id TEXT, status TEXT NOT NULL DEFAULT 'active',
+               revoked_at TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now')),
+               updated_at TEXT NOT NULL DEFAULT (datetime('now')));
+             INSERT INTO device (id, site_id, name, credential_hash, tenant_id)
+             VALUES ('dev-old', 'site-1', 'Kasa', 'abc', 'tenant-a');`);
+
+    runMigrations(db);
+
+    expect(columns(db, 'device')).toEqual(expect.arrayContaining(NEW));
+    const row = db.prepare('SELECT * FROM device WHERE id = ?').get('dev-old') as any;
+    expect(row.name).toBe('Kasa');
+    expect(row.credential_hash).toBe('abc');
+    expect(row.origin).toBe('local');
+    expect(row.device_type).toBeNull();
+    // Nothing is guessed: an old row has no cloud id, so the proxy refuses it honestly.
+    expect(row.cloud_device_id).toBeNull();
+    expect((db.prepare('SELECT version FROM schema_version').get() as any).version).toBe(18);
     db.close();
   });
 });

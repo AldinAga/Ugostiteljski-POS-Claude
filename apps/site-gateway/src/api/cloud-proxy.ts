@@ -124,12 +124,12 @@ export async function registerCloudProxy(
 
   const identityHeaders = (request: FastifyRequest): Record<string, string> => {
     // Fail closed: see rule 1 in the file header.
-    const terminalId = request.device?.id;
-    if (!terminalId) throw new Error('cloud proxy reached without an authenticated terminal');
-    // TODO(Task 19/20): `deviceId` is the gateway's LOCAL id (`dev-...`), which the cloud does not
-    // know. Task 19/20 must forward the cloud-side `cloud_device_id` here and refuse honestly
-    // (503, a clear Serbian message) when it is null instead of sending the local id. Until then
-    // this proxy cannot work end to end against a real cloud.
+    if (!request.device) throw new Error('cloud proxy reached without an authenticated terminal');
+    // The cloud knows a terminal by ITS id (`cloud_device_id`), never by the gateway-local one.
+    // The onRequest hook below already refuses a terminal without one; this is the backstop for a
+    // request that reaches here some other way, and it must never fall back to the local id.
+    const terminalId = request.device.cloudDeviceId;
+    if (!terminalId) throw new Error('cloud proxy reached by a terminal the cloud does not know');
     return {
       'x-device-id': deviceId,
       'x-device-credential': deviceCredential,
@@ -144,6 +144,17 @@ export async function registerCloudProxy(
           error: {
             code: 'DEVICE_UNAUTHORIZED',
             message: 'Valid X-Device-ID and X-Device-Credential headers are required',
+          },
+        });
+      }
+      if (!request.device.cloudDeviceId) {
+        // Paired on this gateway only (before cloud pairing existed): the cloud has no such
+        // terminal, so forwarding would be refused there with a confusing error. Say so here.
+        return reply.status(503).send({
+          error: {
+            code: 'TERMINAL_NOT_LINKED',
+            message:
+              'Ovaj uređaj nije povezan sa oblakom. Zamolite menadžera da napravi novi kod u Upravljanju lokalom i unesite ga ponovo.',
           },
         });
       }

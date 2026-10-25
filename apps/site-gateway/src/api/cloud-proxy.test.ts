@@ -70,12 +70,20 @@ async function startUpstream(): Promise<Upstream> {
   };
 }
 
-function pairTerminal(db: Database.Database, id: string) {
+/**
+ * The cloud knows a terminal by ITS id, not by the gateway-local one, so the two differ here on
+ * purpose: a proxy that forwarded the local id would pass a test where they were equal.
+ */
+function pairTerminal(
+  db: Database.Database,
+  id: string,
+  cloudDeviceId: string | null = `cloud-${id}`
+) {
   const credential = generateDeviceCredential();
   db.prepare(
-    `INSERT INTO device (id, site_id, name, credential_hash, tenant_id, location_id, status)
-     VALUES (?, 'site-test', ?, ?, 'tenant-a', 'loc-a', 'active')`
-  ).run(id, id, sha256Hex(credential));
+    `INSERT INTO device (id, site_id, name, credential_hash, tenant_id, location_id, status, cloud_device_id)
+     VALUES (?, 'site-test', ?, ?, 'tenant-a', 'loc-a', 'active', ?)`
+  ).run(id, id, sha256Hex(credential), cloudDeviceId);
   return { 'x-device-id': id, 'x-device-credential': credential };
 }
 
@@ -136,9 +144,30 @@ describe('cloud proxy', () => {
     const h = upstream.seen[0]!.headers;
     expect(h['x-device-id']).toBe(GATEWAY_ID);
     expect(h['x-device-credential']).toBe(GATEWAY_CREDENTIAL);
-    expect(h['x-terminal-id']).toBe('till-1');
+    expect(h['x-terminal-id']).toBe('cloud-till-1');
     expect(h['x-tenant-id']).toBeUndefined();
     expect(h['x-gateway-admin-token']).toBeUndefined();
+  });
+
+  it('forwards the cloud device id, not the local one, as x-terminal-id', async () => {
+    const res = await call('GET');
+    expect(res.statusCode).toBe(200);
+    const h = upstream.seen[0]!.headers;
+    expect(h['x-terminal-id']).toBe('cloud-till-1');
+    expect(h['x-terminal-id']).not.toBe('till-1');
+  });
+
+  it('refuses honestly, and reaches no upstream, for a terminal that has no cloud device id', async () => {
+    const local = pairTerminal(db, 'dev-local-only', null);
+    const res = await app.inject({
+      method: 'GET',
+      url: '/api/backend/orders',
+      headers: { host: LAN_HOST, ...local },
+    });
+    expect(res.statusCode).toBe(503);
+    expect(res.json().error.code).toBe('TERMINAL_NOT_LINKED');
+    expect(res.json().error.message).toContain('nije povezan');
+    expect(upstream.seen).toHaveLength(0);
   });
 
   it('never lets a client-supplied x-proxy-identity or x-client-cookie-capable reach the cloud', async () => {
@@ -318,7 +347,7 @@ describe('cloud proxy', () => {
       expect(upstream.wsSeen[0]!.url).toBe('/ws/kds?token=t');
       expect(h['x-device-id']).toBe(GATEWAY_ID);
       expect(h['x-device-credential']).toBe(GATEWAY_CREDENTIAL);
-      expect(h['x-terminal-id']).toBe('till-1');
+      expect(h['x-terminal-id']).toBe('cloud-till-1');
       expect(h['x-proxy-identity']).toBeUndefined();
     });
 

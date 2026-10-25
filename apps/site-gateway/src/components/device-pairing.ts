@@ -3,6 +3,7 @@ import type Database from 'better-sqlite3';
 import type { Config } from '../config/index.js';
 import type { Logger } from '../core/logger.js';
 import { generateDeviceCredential, sha256Hex } from '../core/device-auth.js';
+import type { TerminalClaimClient } from './cloud-terminal-claim.js';
 
 export interface DevicePairingCode {
   code: string;
@@ -33,6 +34,34 @@ export interface DevicePairingResult {
   credential?: string;
   error?: string;
 }
+
+/** One answer for an unknown, used, expired or malformed code: nothing tells them apart. */
+export const INVALID_CODE_OUTCOME = {
+  ok: false,
+  status: 400,
+  code: 'INVALID_CODE',
+  message: 'Kod nije ispravan ili je istekao. U Upravljanju lokalom napravite novi.',
+} as const;
+
+export type CloudRedeemOutcome =
+  | {
+      ok: true;
+      device: PairedDevice;
+      /** Plaintext, returned exactly once; only its SHA-256 is stored. */
+      credential: string;
+      locatorToken: string;
+      deviceType: 'pos' | 'kds';
+      kitchenStationId: string | null;
+    }
+  | {
+      ok: false;
+      status: 400 | 429 | 500 | 503;
+      code: string;
+      message: string;
+      /** The refusal says the CODE was wrong: it counts toward the guessing limiter. */
+      countsAsFailure?: boolean;
+      retryAfterSeconds?: number;
+    };
 
 interface DeviceRow {
   id: string;
@@ -76,7 +105,13 @@ export class DevicePairingService {
   private readonly CODE_TTL_MS = 5 * 60 * 1000;
   private cleanupTimer: NodeJS.Timeout | null = null;
 
-  constructor(config: Config, db: Database.Database, logger: Logger) {
+  constructor(
+    config: Config,
+    db: Database.Database,
+    logger: Logger,
+    /** Null/absent when the gateway has no cloud identity: redeem then refuses honestly. */
+    private readonly cloudClaim?: TerminalClaimClient | null
+  ) {
     this.config = config;
     this.db = db;
     this.logger = logger;
@@ -172,6 +207,139 @@ export class DevicePairingService {
       );
     }
     return { success: true, device: pairedDevice, credential };
+  }
+
+  /**
+   * Redeems a code a till or kitchen screen typed on this gateway, by claiming it at the cloud.
+   *
+   * The cloud's claim is the single-use gate: one UPDATE spends the code and registers the
+   * terminal, so a second attempt (or two at once) gets INVALID_CODE and no second terminal. The
+   * gateway therefore does not look the code up, hash it or remember it; it only normalises its
+   * shape in the route and stores what the cloud returns.
+   *
+   * The credential is minted here, after a successful claim, and only returned once the row that
+   * holds its digest is stored: a credential nobody can verify must never leave this method.
+   * If the local insert fails the code is already spent, so the cloud terminal id is logged for
+   * support to revoke and the caller gets an honest 500 instead of a credential.
+   */
+  async redeemFromCloud(input: { code: string; name?: string }): Promise<CloudRedeemOutcome> {
+    if (!this.cloudClaim) {
+      return {
+        ok: false,
+        status: 503,
+        code: 'GATEWAY_NOT_LINKED',
+        message:
+          'Gateway nije povezan sa oblakom, pa ne može da primi kod. Povežite ga na svojoj admin stranici.',
+      };
+    }
+
+    const outcome = await this.cloudClaim.claim(input);
+    switch (outcome.kind) {
+      case 'unreachable':
+        return {
+          ok: false,
+          status: 503,
+          code: 'CLOUD_UNREACHABLE',
+          message:
+            'Nema veze sa oblakom. Proverite internet gateway-a ili zamolite menadžera da doda uređaj sa već povezane kase.',
+        };
+      case 'gateway_rejected':
+        // Not a verdict on the code, and not told to the device as one: the gateway's own cloud
+        // identity is broken, which an operator has to fix.
+        this.logger.error('The cloud rejected this gateway while claiming a terminal code');
+        return {
+          ok: false,
+          status: 503,
+          code: 'GATEWAY_REJECTED',
+          message:
+            'Oblak ne prihvata ovaj gateway. Zamolite menadžera da ga ponovo poveže sa oblakom.',
+        };
+      case 'rate_limited':
+        return {
+          ok: false,
+          status: 429,
+          code: 'CLOUD_RATE_LIMITED',
+          message: 'Previše pokušaja. Sačekajte minut i pokušajte ponovo.',
+          retryAfterSeconds: 60,
+        };
+      case 'refused':
+        return outcome.code === 'CODE_OTHER_LOCATION'
+          ? {
+              ok: false,
+              status: 400,
+              code: 'CODE_OTHER_LOCATION',
+              message:
+                'Ovaj kod je napravljen za drugi lokal. U Upravljanju lokalom ovog lokala napravite novi kod.',
+              countsAsFailure: true,
+            }
+          : { ...INVALID_CODE_OUTCOME, countsAsFailure: true };
+      case 'claimed':
+        break;
+    }
+
+    const { claim } = outcome;
+    const now = new Date().toISOString();
+    const credential = generateDeviceCredential();
+    const name = claim.name?.trim() || input.name?.trim() || claim.deviceType.toUpperCase();
+
+    try {
+      // A plain INSERT on purpose: the id is the cloud's, and a row that already holds it is a
+      // terminal that is paired and working. REPLACE / UPSERT would silently swap its credential
+      // and lock it out; the primary key refuses instead.
+      this.db
+        .prepare(
+          `INSERT INTO device
+             (id, site_id, name, credential_hash, tenant_id, location_id, status,
+              device_type, origin, cloud_device_id, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, 'active', ?, 'cloud', ?, ?, ?)`
+        )
+        .run(
+          claim.deviceId,
+          this.siteId,
+          name,
+          sha256Hex(credential),
+          claim.tenantId,
+          claim.locationId,
+          claim.deviceType,
+          claim.deviceId,
+          now,
+          now
+        );
+    } catch (err) {
+      this.logger.error(
+        { cloudDeviceId: claim.deviceId, err },
+        'A terminal code was claimed at the cloud but the terminal could not be stored on the gateway; revoke this cloud device'
+      );
+      return {
+        ok: false,
+        status: 500,
+        code: 'LOCAL_STORE_FAILED',
+        message:
+          'Kod je potrošen, ali uređaj nije sačuvan na gateway-u. Zamolite menadžera da ukloni uređaj u Upravljanju lokalom i napravi novi kod.',
+      };
+    }
+
+    this.logger.info(
+      { deviceId: claim.deviceId, deviceType: claim.deviceType },
+      'Terminal paired through the cloud'
+    );
+    return {
+      ok: true,
+      device: {
+        id: claim.deviceId,
+        siteId: this.siteId,
+        name,
+        tenantId: claim.tenantId,
+        locationId: claim.locationId,
+        status: 'active',
+        createdAt: now,
+        updatedAt: now,
+      },
+      credential,
+      locatorToken: claim.locatorToken,
+      deviceType: claim.deviceType,
+      kitchenStationId: claim.kitchenStationId ?? null,
+    };
   }
 
   async getPairedDevices(): Promise<PairedDevice[]> {

@@ -24,6 +24,7 @@ import { LicenceClient } from './licensing/licence-client.js';
 import { LicenceManager, parseRootKeySet } from './licensing/licence-manager.js';
 import { TrustedClock } from './licensing/trusted-clock.js';
 import { DevicePairingService } from './components/device-pairing.js';
+import { HttpTerminalClaimClient } from './components/cloud-terminal-claim.js';
 import { DeviceAuthService, registerDeviceAuth } from './core/device-auth.js';
 import { EmployeeAssertionVerifier } from './core/employee-assertion.js';
 import { PairingAttemptLimiter } from './core/pairing-rate-limit.js';
@@ -121,7 +122,20 @@ async function bootstrap() {
     },
   });
   const hardLockManager = new HardLockManager(config, { licence, clock: trustedClock }, logger);
-  const devicePairing = new DevicePairingService(config, db, logger);
+  // Terminals redeem their codes through this gateway's own cloud identity. Unlinked: no client, so
+  // the redeem route answers GATEWAY_NOT_LINKED instead of pretending.
+  const devicePairing = new DevicePairingService(
+    config,
+    db,
+    logger,
+    config.DEVICE_ID && config.DEVICE_CREDENTIAL
+      ? new HttpTerminalClaimClient({
+          baseUrl: config.cloudApiBaseUrl,
+          deviceId: config.DEVICE_ID,
+          deviceCredential: config.DEVICE_CREDENTIAL,
+        })
+      : null
+  );
   const moduleAccess = new ModuleAccessResolver(config, licence);
   const printQueue = new PrintQueueService(db, logger);
   const fiscalService = new FiscalizationService(db, logger);

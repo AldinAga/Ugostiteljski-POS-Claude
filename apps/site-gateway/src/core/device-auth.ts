@@ -62,6 +62,8 @@ export interface AuthenticatedDevice {
   name: string | null;
   tenantId: string;
   locationId: string | null;
+  /** The id the cloud knows this terminal by; null when it was never claimed there. */
+  cloudDeviceId: string | null;
 }
 
 declare module 'fastify' {
@@ -106,6 +108,7 @@ interface DeviceRow {
   tenant_id: string | null;
   location_id: string | null;
   status: string | null;
+  cloud_device_id: string | null;
 }
 
 export type DeviceAuthFailure =
@@ -127,7 +130,7 @@ export class DeviceAuthService {
 
     const row = this.db
       .prepare(
-        `SELECT id, site_id, name, credential_hash, tenant_id, location_id, status
+        `SELECT id, site_id, name, credential_hash, tenant_id, location_id, status, cloud_device_id
            FROM device WHERE id = ?`
       )
       .get(deviceId) as DeviceRow | undefined;
@@ -167,6 +170,7 @@ export class DeviceAuthService {
         name: row.name,
         tenantId: row.tenant_id,
         locationId: row.location_id,
+        cloudDeviceId: row.cloud_device_id ?? null,
       },
     };
   }
@@ -192,6 +196,10 @@ const EXEMPT_ROUTES = new Set<string>([
   // and would fall to a brute force in minutes on a LAN, this route is additionally rate
   // limited (see PairingAttemptLimiter) -- the code alone is NOT sufficient protection.
   'POST /api/pairing/verify',
+  // The same for a till or kitchen screen redeeming a cloud-made code through this gateway. Its
+  // control is the code (single-use at the cloud, 8 characters) plus the SAME limiter as /verify,
+  // applied before any cloud call; see the route in api/routes.ts.
+  'POST /api/pairing/redeem',
   // The local operator page (api/admin-page.ts): static markup and its script, no data and no
   // secret. Everything the page DOES goes through the protected API with the admin token.
   'GET /admin',

@@ -71,6 +71,16 @@ CREATE TABLE IF NOT EXISTS device (
   location_id TEXT,
   status TEXT NOT NULL DEFAULT 'active', -- 'active' | 'revoked'
   revoked_at TEXT,
+  -- v18: what a terminal is and where it came from. 'pos' | 'kds' (NULL for rows paired before v18).
+  device_type TEXT,
+  -- 'local' = minted by this gateway's own pairing code; 'cloud' = claimed at the cloud (its id IS
+  -- the cloud's device id). Old rows are 'local': that is what they were.
+  origin TEXT NOT NULL DEFAULT 'local',
+  -- The id the CLOUD knows this terminal by. The cloud proxy forwards this, never the local id;
+  -- NULL means the cloud does not know the terminal, and the proxy refuses it.
+  cloud_device_id TEXT,
+  last_seen_at TEXT,
+  app_version TEXT,
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );

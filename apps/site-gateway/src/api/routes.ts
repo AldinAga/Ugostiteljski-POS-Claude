@@ -4,7 +4,11 @@ import { Type } from '@sinclair/typebox';
 import type { Logger } from '../core/logger.js';
 import type { LicenceSnapshot } from '../licensing/licence-manager.js';
 import type { HardLockManager } from '../components/hard-lock.js';
-import type { DevicePairingService } from '../components/device-pairing.js';
+import {
+  INVALID_CODE_OUTCOME,
+  type CloudRedeemOutcome,
+  type DevicePairingService,
+} from '../components/device-pairing.js';
 import type { ModuleAccessResolver } from '../components/module-access-resolver.js';
 import {
   getOutboxStatus,
@@ -32,6 +36,18 @@ const KeyParams = Type.Object(
   { key: Type.String({ minLength: 1, maxLength: 128 }) },
   { additionalProperties: false }
 );
+
+/**
+ * What a person typed -> the code to send, or null when it cannot be a code. Strips spaces and
+ * hyphens and uppercases, then accepts only 8 letters/digits. This is a SHAPE check, not the
+ * code alphabet: the alphabet lives in @pos/contracts (isWellFormedCode) and the cloud applies it
+ * when it hashes; copying it here would let the two drift apart and refuse a valid code.
+ */
+export function normaliseTypedCode(input: string): string | null {
+  if (input.length > 64) return null;
+  const code = input.replace(/[\s-]+/g, '').toUpperCase();
+  return /^[A-Z0-9]{8}$/.test(code) ? code : null;
+}
 
 export interface ApiRouteDeps {
   pairingLimiter?: PairingAttemptLimiter;
@@ -422,6 +438,81 @@ export function registerApiRoutes(
       // The plaintext credential is returned HERE and only here. The terminal must persist it
       // and present it as X-Device-Credential from now on; the gateway keeps only the digest.
       return reply.send({ device: result.device, credential: result.credential });
+    }
+  );
+
+  // REDEEM THROUGH THE CLOUD: a till or kitchen screen types the code the manager made in
+  // Upravljanje lokalom. Also unauthenticated by necessity (the device holds no credential yet),
+  // so the code is the only control and this is a guessing target. In order:
+  //   1. the throttle, before anything else: a blocked client costs no hashing and no cloud call;
+  //   2. the shape check, before any cloud call: a malformed code is answered EXACTLY like an
+  //      unknown one (same status, same body) and counted the same, so the response never tells a
+  //      guesser which part of the code was wrong. The gateway only checks what a person typed
+  //      against 8 letters/digits; whether it is a real code is the cloud's single-use claim;
+  //   3. the claim. Only refusals that say "this code is wrong" count as failures; the cloud being
+  //      down does not lock a restaurant out of pairing.
+  // The body schema is deliberately loose: a strict one would answer a malformed code with a
+  // validation error that looks different from an unknown code.
+  gateway.post(
+    '/api/pairing/redeem',
+    {
+      schema: {
+        body: Type.Object({
+          code: Type.Optional(Type.Any()),
+          name: Type.Optional(Type.Any()),
+        }),
+      },
+    },
+    async (request, reply) => {
+      const body = (request.body ?? {}) as { code?: unknown; name?: unknown };
+      const clientKey = request.ip ?? 'unknown';
+
+      if (pairingLimiter.isBlocked(clientKey)) {
+        logger.warn({ clientKey }, 'Pairing redemption rate limit hit');
+        return reply
+          .status(429)
+          .header('retry-after', String(pairingLimiter.retryAfterSeconds()))
+          .send({
+            error: {
+              code: 'TOO_MANY_ATTEMPTS',
+              message: 'Previše pokušaja. Sačekajte nekoliko minuta i pokušajte ponovo.',
+            },
+          });
+      }
+
+      const code = typeof body.code === 'string' ? normaliseTypedCode(body.code) : null;
+      const sendOutcome = (outcome: Extract<CloudRedeemOutcome, { ok: false }>) => {
+        if (outcome.retryAfterSeconds)
+          reply.header('retry-after', String(outcome.retryAfterSeconds));
+        return reply
+          .status(outcome.status)
+          .send({ error: { code: outcome.code, message: outcome.message } });
+      };
+
+      if (code === null) {
+        pairingLimiter.recordFailure(clientKey);
+        return sendOutcome(INVALID_CODE_OUTCOME);
+      }
+
+      const name =
+        typeof body.name === 'string' && body.name.trim()
+          ? body.name.trim().slice(0, 150)
+          : undefined;
+      const result = await devicePairing.redeemFromCloud({ code, name });
+      if (!result.ok) {
+        if (result.countsAsFailure) pairingLimiter.recordFailure(clientKey);
+        return sendOutcome(result);
+      }
+
+      // The plaintext credential is returned HERE and only here, after the row holding its
+      // digest is stored. The gateway keeps only the digest.
+      return reply.send({
+        device: result.device,
+        credential: result.credential,
+        locatorToken: result.locatorToken,
+        deviceType: result.deviceType,
+        kitchenStationId: result.kitchenStationId,
+      });
     }
   );
 
