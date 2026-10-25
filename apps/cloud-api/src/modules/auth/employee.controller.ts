@@ -54,6 +54,9 @@ export const PIN_REFUSED_MESSAGE =
 /** The permission that makes a PIN a manager's PIN for the kitchen screen's "PIN menadžera" dialog. */
 const MANAGER_PERMISSION = 'settings.manage';
 
+/** An id no employee has, used so a PIN miss still runs the same permission query as a hit. */
+const NO_EMPLOYEE_ID = '00000000-0000-0000-0000-000000000000';
+
 /**
  * Sve rute (osim `/verify-pin`, koja je `@SkipAuth`) su tenant-scoped preko
  * normalnog JwtAuthGuard/TenancyGuard/PermissionGuard lanca —
@@ -198,7 +201,9 @@ export class EmployeeController {
       }
       const matched = await this.matchTerminalPin(terminal, body.pin, response);
       if (!matched) return { verified: false, message: PIN_REFUSED_MESSAGE };
-      employee = matched;
+      // Hands back only this attempt and the lock length; earlier failures stay counted.
+      matched.succeeded();
+      employee = matched.employee;
     } else {
       // No paired terminal: only the old code+PIN login, and only while it is switched on.
       if (!this.configService.get<boolean>('auth.legacyPinLoginEnabled', false)) {
@@ -236,12 +241,18 @@ export class EmployeeController {
     if (terminal.terminalType !== 'kds') {
       throw new ForbiddenException('Only a kitchen screen may ask for a manager PIN');
     }
-    const employee = await this.matchTerminalPin(terminal, body.pin, response, false);
-    // The same count as a wrong PIN: a PIN that belongs to a non-manager is a guess answered "no"
-    // and must not be free, or the dialog would be a way to list which PINs are in use.
-    const allowed =
-      !!employee && (await this.rbac.canAccess(terminal.tenantId, employee.id, MANAGER_PERMISSION));
-    if (allowed) this.pinLimiter.release(pinLimiterKey(terminal));
+    const matched = await this.matchTerminalPin(terminal, body.pin, response);
+    // The permission query runs on a hit AND on a miss (a dummy id that holds no role), so a PIN
+    // that exists costs the same as one that does not and response time is no oracle.
+    const holdsPermission = await this.rbac.canAccess(
+      terminal.tenantId,
+      matched?.employee.id ?? NO_EMPLOYEE_ID,
+      MANAGER_PERMISSION
+    );
+    // A PIN that belongs to a non-manager is a guess answered "no" and stays counted, or the
+    // dialog would be a way to list which PINs are in use.
+    const allowed = !!matched && holdsPermission;
+    if (allowed) matched.succeeded();
     return { allowed };
   }
 
@@ -252,16 +263,15 @@ export class EmployeeController {
   /**
    * The employee a PIN belongs to on this terminal, or null. The tenant and the location come
    * from the terminal's stored rows, never from the body. The attempt is claimed (counted)
-   * BEFORE the lookup; a locked terminal is answered 429 without any lookup. With `release` the
-   * attempt is handed back on a match (the till's login); the manager check hands it back only
-   * once the permission is confirmed too.
+   * BEFORE the lookup; a locked terminal is answered 429 without any lookup. On a match the
+   * caller decides whether the attempt counts as a success (`succeeded()`): the till's login does
+   * at once, the manager check only once the permission is confirmed too.
    */
   private async matchTerminalPin(
     terminal: GatewayTerminalPrincipal,
     pin: string,
-    response: Response | undefined,
-    release = true
-  ): Promise<schema.Employee | null> {
+    response: Response | undefined
+  ): Promise<{ employee: schema.Employee; succeeded: () => void } | null> {
     const key = pinLimiterKey(terminal);
     const claim = this.pinLimiter.claim(key);
     if (!claim.allowed) {
@@ -280,8 +290,7 @@ export class EmployeeController {
     if (!employee || !employee.pinLookup) return null;
     // An employee bound to a location works only there.
     if (employee.locationId && employee.locationId !== terminal.locationId) return null;
-    if (release) this.pinLimiter.release(key);
-    return employee;
+    return { employee, succeeded: claim.succeeded };
   }
 
   private async openSession(employee: schema.Employee, request?: Request, response?: Response) {

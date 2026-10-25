@@ -41,31 +41,63 @@ describe('PinAttemptLimiter', () => {
     expect(limiter.claim('gw:g1:t:fresh').allowed).toBe(true);
   });
 
-  it('a success resets the failure count', () => {
+  /** A correct PIN: the attempt is claimed, then handed back. */
+  function succeed(key: string) {
+    const c = limiter.claim(key);
+    expect(c.allowed).toBe(true);
+    if (c.allowed) c.succeeded();
+  }
+
+  it('a success does not clear earlier failures: 9 wrong, 1 right, 1 wrong locks', () => {
     failTimes(T1, 9);
-    limiter.release(T1);
-    failTimes(T1, 10);
+    succeed(T1);
+    failTimes(T1, 1);
     expect(limiter.claim(T1).allowed).toBe(false);
   });
 
-  it('unlocks after the lock ends and doubles the next lock up to the cap', () => {
-    const expected = [60_000, 120_000, 240_000, 480_000, 900_000, 900_000];
+  it('a success hands back only its own attempt', () => {
+    failTimes(T1, 8);
+    for (let i = 0; i < 5; i++) succeed(T1);
+    failTimes(T1, 1); // the ninth failure: still allowed, still not locked
+    expect(limiter.claim(T1).allowed).toBe(true); // the tenth failure
+    expect(limiter.claim(T1).allowed).toBe(false);
+  });
+
+  it('counts failures in a sliding window, not a streak', () => {
+    failTimes(T1, 9);
+    now += 10 * 60_000;
+    failTimes(T1, 1);
+    expect(limiter.claim(T1).allowed).toBe(false);
+  });
+
+  it('lets failures age out of the window', () => {
+    failTimes(T1, 9);
+    now += 15 * 60_000 + 1;
+    failTimes(T1, 1);
+    expect(limiter.claim(T1).allowed).toBe(true);
+  });
+
+  it('after a lock ends exactly one attempt is allowed and the next lock is twice as long', () => {
     expect(PIN_LOCK_MAX_MS).toBe(900_000);
-    for (const ms of expected) {
-      failTimes(T1, 10);
+    failTimes(T1, 10);
+    const expected = [60_000, 120_000, 240_000, 480_000, 900_000];
+    for (let i = 0; i < expected.length; i++) {
       const refused = limiter.claim(T1);
-      expect(refused.allowed === false && refused.retryAfterMs).toBe(ms);
-      now += ms - 1;
+      expect(refused.allowed === false && refused.retryAfterMs).toBe(expected[i]);
+      now += expected[i] - 1;
       expect(limiter.claim(T1).allowed).toBe(false);
       now += 1;
+      // The lock has ended: one more guess is let through, and it re-locks for twice as long.
+      expect(limiter.claim(T1).allowed).toBe(true);
     }
   });
 
-  it('a success clears the doubling too', () => {
+  it('a success clears the escalation level but not the window', () => {
     failTimes(T1, 10);
     now += PIN_LOCK_BASE_MS;
-    limiter.release(T1);
-    failTimes(T1, 10);
+    succeed(T1); // the one attempt after the lock is correct
+    // Back to the first lock length, and the ten failures still count: one more guess, then locked.
+    expect(limiter.claim(T1).allowed).toBe(true);
     const refused = limiter.claim(T1);
     expect(refused.allowed === false && refused.retryAfterMs).toBe(PIN_LOCK_BASE_MS);
   });

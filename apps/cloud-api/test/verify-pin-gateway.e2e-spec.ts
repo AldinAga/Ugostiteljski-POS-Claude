@@ -67,6 +67,7 @@ interface World {
   pos1: FakeDeviceRow;
   pos2: FakeDeviceRow;
   kds: FakeDeviceRow;
+  kds2: FakeDeviceRow;
 }
 
 async function buildWorld(opts: { throttle?: boolean; legacy?: boolean } = {}): Promise<World> {
@@ -76,7 +77,8 @@ async function buildWorld(opts: { throttle?: boolean; legacy?: boolean } = {}): 
   const pos1 = device({ deviceType: 'pos', parentDeviceId: gateway.id });
   const pos2 = device({ deviceType: 'pos', parentDeviceId: gateway.id });
   const kds = device({ deviceType: 'kds', parentDeviceId: gateway.id });
-  db.rows.push(gateway, pos1, pos2, kds);
+  const kds2 = device({ deviceType: 'kds', parentDeviceId: gateway.id });
+  db.rows.push(gateway, pos1, pos2, kds, kds2);
 
   const employees: FakeEmployee[] = [
     {
@@ -188,6 +190,7 @@ async function buildWorld(opts: { throttle?: boolean; legacy?: boolean } = {}): 
     pos1,
     pos2,
     kds,
+    kds2,
     headers: (terminal) => ({
       'x-device-id': gateway.id,
       'x-device-credential': credential,
@@ -382,17 +385,30 @@ describe('PIN-only login on a paired till (e2e through the global guard chain)',
       expect(w.findByPin).not.toHaveBeenCalled();
     });
 
-    it("a success resets the terminal's failure count", async () => {
+    it('a correct PIN does not clear the failures: 9 wrong, 1 right, 1 wrong locks the terminal', async () => {
       await wrong(w.pos1, 9);
       expect((await verify(w.pos1, { pin: '1234' })).body.verified).toBe(true);
-      await wrong(w.pos1, 9);
-      expect((await verify(w.pos1, { pin: '1234' })).body.verified).toBe(true);
+      await wrong(w.pos1, 1);
+      const locked = await verify(w.pos1, { pin: '1234' });
+      expect(locked.status).toBe(429);
+      expect(locked.body.code).toBe('PIN_LOCKED');
+    });
+
+    it('failures spread over the window with logins in between still lock', async () => {
+      for (let round = 0; round < 3; round++) {
+        await wrong(w.pos1, 3);
+        w.clock.now += 60_000;
+        expect((await verify(w.pos1, { pin: '1234' })).body.verified).toBe(true);
+      }
+      await wrong(w.pos1, 1);
+      expect((await verify(w.pos1, { pin: '1234' })).status).toBe(429);
     });
 
     it('the lock ends, and the next one is longer', async () => {
       await wrong(w.pos1, 10);
       w.clock.now += 60_000;
-      await wrong(w.pos1, 10);
+      // The lock has ended: one guess is let through, and it locks again for twice as long.
+      await wrong(w.pos1, 1);
       const locked = await verify(w.pos1, { pin: '1234' });
       expect(locked.body.message).toBe('Previše pogrešnih PIN-ova. Pokušajte ponovo za 2 min.');
     });
@@ -412,6 +428,17 @@ describe('PIN-only login on a paired till (e2e through the global guard chain)',
       expect(res.status).toBe(429);
       expect(res.body.code).not.toBe('PIN_LOCKED');
       expect((await verify(w.pos2, { pin: '1234' })).status).toBe(201);
+    });
+
+    it('verify-manager-pin is throttled per terminal too, and a sibling kitchen screen is not', async () => {
+      w = await buildWorld({ throttle: true });
+      for (let i = 0; i < 5; i++) await manager(w.kds, { pin: '0000' });
+      const res = await manager(w.kds, { pin: '0000' });
+      expect(res.status).toBe(429);
+      expect(res.body.code).not.toBe('PIN_LOCKED');
+      const sibling = await manager(w.kds2, { pin: '9999' });
+      expect(sibling.status).toBe(201);
+      expect(sibling.body).toEqual({ allowed: true });
     });
   });
 
