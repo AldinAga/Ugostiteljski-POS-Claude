@@ -9,6 +9,8 @@ import { registerAdminPage } from './api/admin-page.js';
 import { registerCloudLinkRoutes } from './api/cloud-link-routes.js';
 import { applyCloudLink } from './bootstrap/cloud-link.js';
 import { registerMetricsRoutes } from './api/metrics-routes.js';
+import { registerAppHosting } from './api/app-hosting.js';
+import { registerCloudProxy } from './api/cloud-proxy.js';
 import { setupWebSocket } from './api/websocket.js';
 import { MetricsService } from './components/metrics.service.js';
 import { OutboxWorker } from './components/outbox-worker.js';
@@ -210,6 +212,26 @@ async function bootstrap() {
     cloudOrders
   );
   registerMetricsRoutes(gateway, metricsService);
+
+  // The till and kitchen apps, and their cloud calls, from this gateway's own LAN origin.
+  await registerAppHosting(gateway, {
+    posDist: config.POS_WEB_DIST,
+    kdsDist: config.KDS_WEB_DIST,
+    logger,
+  });
+  if (config.DEVICE_ID && config.DEVICE_CREDENTIAL) {
+    await registerCloudProxy(gateway, {
+      cloudApiUrl: (config.CLOUD_API_URL ?? 'http://localhost:3000').replace(/\/$/, ''),
+      deviceId: config.DEVICE_ID,
+      deviceCredential: config.DEVICE_CREDENTIAL,
+    });
+  } else {
+    // Not paired with the cloud yet: there is no identity to forward, so no proxy rather than one
+    // that would send anonymous calls.
+    logger.warn(
+      'Cloud proxy (/api/backend, /ws/kds) is not enabled: DEVICE_ID/DEVICE_CREDENTIAL are not set'
+    );
+  }
 
   // pairing:generate / pairing:verify are HTTP-only (api/routes.ts) -- see websocket.ts's doc
   // comment on handleWebSocketMessage for why the WS duplicate of those was removed rather than

@@ -231,6 +231,27 @@ const ADMIN_ONLY_ROUTES = new Set<string>([
   'POST /api/cloud-link',
 ]);
 
+/**
+ * The till and kitchen-screen bundles (api/app-hosting.ts). They are public files: the same
+ * build anyone can download from the cloud, with no data in it, and a browser cannot attach a
+ * credential header to the page load or to a <script> tag that fetches them. Exempt for GET only
+ * (HEAD is judged as GET by routeKey); everything the apps then DO goes through the protected API.
+ */
+const APP_STATIC_PREFIXES = ['/kasa', '/kuhinja'];
+const APP_STATIC_ROUTES = new Set(APP_STATIC_PREFIXES.flatMap((p) => [p, `${p}/`, `${p}/*`]));
+
+function isAppStaticRequest(request: FastifyRequest, key: string): boolean {
+  if (!key.startsWith('GET ')) return false;
+  const routed = request.routeOptions?.url;
+  if (routed) return APP_STATIC_ROUTES.has(routed);
+  // Unrouted: a client-side deep link answered by the app's not-found handler. Judged on the
+  // decoded path with every dot-segment refused, so '/kasa/%2e%2e/api/...' cannot ride the
+  // exemption into a protected route's neighbourhood.
+  const path = key.slice(4);
+  if (path.split('/').some((segment) => segment === '..' || segment === '.')) return false;
+  return APP_STATIC_PREFIXES.some((p) => path === p || path.startsWith(`${p}/`));
+}
+
 function readHeader(value: unknown): string | undefined {
   const raw = Array.isArray(value) ? value[0] : value;
   if (typeof raw !== 'string') return undefined;
@@ -287,6 +308,7 @@ export function registerDeviceAuth(
 
     const key = routeKey(request);
     if (EXEMPT_ROUTES.has(key)) return;
+    if (isAppStaticRequest(request, key)) return;
 
     const adminOnly = ADMIN_ONLY_ROUTES.has(key);
     if (adminOnly || ADMIN_TOKEN_ROUTES.has(key)) {

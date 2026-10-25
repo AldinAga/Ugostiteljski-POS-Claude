@@ -76,6 +76,14 @@ RUN pnpm --filter "@ugostiteljski-pos/site-gateway..." run build
 # — the production stage below never needs the compiler toolchain at all.
 RUN pnpm --filter @ugostiteljski-pos/site-gateway --prod deploy /out
 
+# The till (pos-web) and the kitchen screen (kds-web), built to be served by this gateway from
+# its own LAN origin under /kasa/ and /kuhinja/. VITE_SERVED_BY_GATEWAY=1 makes each app set its
+# base path and reach the cloud through the gateway proxy (/api/backend). Built AFTER the deploy
+# above so the extra installs cannot disturb the gateway bundle with its compiled native addon.
+RUN pnpm install --offline --frozen-lockfile --ignore-scripts --filter "@pos/pos-web..." --filter "@pos/kds-web..."
+ENV VITE_SERVED_BY_GATEWAY=1
+RUN pnpm --filter "@pos/pos-web..." --filter "@pos/kds-web..." run build
+
 # ─── Production Stage ────────────────────────────────────────────────────
 FROM node:20-alpine AS production
 
@@ -94,6 +102,12 @@ COPY --from=build /out/package.json ./
 # tsc does not copy non-TS assets; runMigrations() reads schema.sql next to
 # dist/database/migrate.js at boot.
 COPY --from=build /app/apps/site-gateway/src/database/schema.sql ./dist/database/schema.sql
+
+# Web apps served at /kasa/ and /kuhinja/ (api/app-hosting.ts).
+COPY --from=build /app/apps/pos-web/dist ./web/pos
+COPY --from=build /app/apps/kds-web/dist ./web/kds
+ENV POS_WEB_DIST=/app/web/pos
+ENV KDS_WEB_DIST=/app/web/kds
 
 # Writable SQLite/snapshot location for the non-root user. Matches compose's
 # DATA_DIR=/data + site_gateway_data:/data; a fresh named volume copies this

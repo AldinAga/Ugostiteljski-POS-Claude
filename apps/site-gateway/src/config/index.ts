@@ -66,6 +66,11 @@ const ConfigSchema = Type.Object({
   // calls since the Gateway has no tenant JWT. Unset until the device is paired.
   DEVICE_CREDENTIAL: Type.Optional(Type.String()),
 
+  // Built web apps the gateway serves from its own LAN origin (api/app-hosting.ts): the till at
+  // /kasa/ and the kitchen screen at /kuhinja/. Unset or missing means that app is not served.
+  POS_WEB_DIST: Type.Optional(Type.String()),
+  KDS_WEB_DIST: Type.Optional(Type.String()),
+
   // INBOUND auth (core/device-auth.ts). Operator/bootstrap token, presented as
   // `X-Gateway-Admin-Token`, that authorises POST /api/pairing/generate when there is no
   // already-paired device to authorise it -- i.e. the first terminal at a fresh site. It is NOT

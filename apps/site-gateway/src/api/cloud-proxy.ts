@@ -1,0 +1,177 @@
+/**
+ * Reverse proxy from the gateway's LAN origin to the cloud API.
+ *
+ * The till and the kitchen screen are served by this gateway (api/app-hosting.ts), so the only
+ * origin their browser talks to is the gateway's. Their `/api/backend/*` calls and the KDS
+ * WebSocket come here and are forwarded to the cloud authenticated as "this gateway plus this
+ * terminal" (the principal cloud-api's GatewayTerminalGuard builds from `x-device-id`,
+ * `x-device-credential` and `x-terminal-id`).
+ *
+ * THE RULES THAT MATTER
+ * ---------------------
+ * 1. Identity comes from the gateway, never from the browser. The gateway credential and the
+ *    gateway's own id are added here; `x-terminal-id` is the terminal that the default-deny hook
+ *    in core/device-auth.ts just authenticated. Every header that could carry an identity,
+ *    a tenant or a trust claim is removed from the client's request first. (A request that reaches
+ *    the cloud with the gateway credential but WITHOUT `x-terminal-id` would be treated by the
+ *    cloud as the bare gateway, so a missing terminal fails closed here instead of forwarding.)
+ * 2. Origin is enforced here, because the cloud does not do it for terminal requests: it trusts
+ *    the gateway-terminal principal and skips its CSRF check. A browser on the LAN that is
+ *    tricked into sending a request to the gateway must therefore be stopped at the gateway.
+ *    Unsafe methods must carry an Origin equal to the gateway's own address; anything else that
+ *    carries an Origin must match too.
+ * 3. Cookies set by the cloud are rewritten for plain http (no `Secure`, no `Domain`), or the
+ *    browser would silently drop the session cookie on the LAN origin.
+ *
+ * LIMIT, stated honestly: a browser cannot put custom headers on a WebSocket handshake, and the
+ * default-deny hook requires the terminal's credential headers. The kitchen app therefore cannot
+ * authenticate this socket until it is given a way to present the credential (Task 26).
+ */
+
+import net from 'node:net';
+import httpProxy from '@fastify/http-proxy';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+
+export interface CloudProxyOptions {
+  /** Cloud API origin without a path, e.g. `https://api.example.com`. */
+  cloudApiUrl: string;
+  /** The gateway's own device id and credential, as paired with the cloud. */
+  deviceId: string;
+  deviceCredential: string;
+}
+
+/** Headers a browser must never be able to use to speak for a terminal, tenant or app. */
+const STRIPPED_CLIENT_HEADERS = [
+  'x-device-id',
+  'x-device-credential',
+  'x-terminal-id',
+  'x-proxy-identity',
+  'x-client-cookie-capable',
+  'x-tenant-id',
+  'x-location-id',
+  'x-gateway-admin-token',
+  // The browser's Origin was already checked against the gateway; the cloud has no use for it.
+  'origin',
+];
+
+const UNSAFE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+
+/**
+ * A DNS name as Host is how DNS rebinding works: the attacker's page and the gateway then share
+ * a "same origin" of `http://evil.example:3100`. A gateway is reached by LAN address, so only an
+ * IP literal, `localhost`, or a single-label / `.local` name is accepted as its own origin.
+ */
+function isLanHost(hostHeader: string): boolean {
+  let hostname: string;
+  try {
+    hostname = new URL(`http://${hostHeader}`).hostname.toLowerCase();
+  } catch {
+    return false;
+  }
+  const bare = hostname.replace(/^\[|\]$/g, '');
+  if (net.isIP(bare)) return true;
+  if (bare === 'localhost') return true;
+  return !bare.includes('.') || bare.endsWith('.local');
+}
+
+export type OriginVerdict = 'ok' | 'forbidden';
+
+/** Pure decision, exported so the rule is stated once and tested without a server. */
+export function judgeOrigin(method: string, host: unknown, origin: unknown): OriginVerdict {
+  if (typeof host !== 'string' || host.length === 0 || !isLanHost(host)) return 'forbidden';
+  const unsafe = UNSAFE_METHODS.has(method.toUpperCase());
+  if (origin === undefined) return unsafe ? 'forbidden' : 'ok';
+  if (typeof origin !== 'string') return 'forbidden';
+  return origin.toLowerCase() === `http://${host.toLowerCase()}` ? 'ok' : 'forbidden';
+}
+
+function refuseOrigin(reply: FastifyReply) {
+  return reply.status(403).send({
+    error: {
+      code: 'ORIGIN_NOT_ALLOWED',
+      message: 'Zahtev je odbijen: ne dolazi sa adrese ovog uređaja.',
+    },
+  });
+}
+
+/** Drops `Secure` and `Domain` so a browser on plain http keeps the cookie. */
+export function rewriteSetCookie(cookie: string): string {
+  return cookie
+    .split(/;\s*/)
+    .filter((part) => !/^secure$/i.test(part) && !/^domain=/i.test(part))
+    .join('; ');
+}
+
+export async function registerCloudProxy(
+  gateway: FastifyInstance,
+  options: CloudProxyOptions
+): Promise<void> {
+  const { cloudApiUrl, deviceId, deviceCredential } = options;
+
+  const identityHeaders = (request: FastifyRequest): Record<string, string> => {
+    // Fail closed: see rule 1 in the file header.
+    const terminalId = request.device?.id;
+    if (!terminalId) throw new Error('cloud proxy reached without an authenticated terminal');
+    return {
+      'x-device-id': deviceId,
+      'x-device-credential': deviceCredential,
+      'x-terminal-id': terminalId,
+    };
+  };
+
+  await gateway.register(async (scope) => {
+    scope.addHook('onRequest', async (request, reply) => {
+      if (!request.device) {
+        return reply.status(401).send({
+          error: {
+            code: 'DEVICE_UNAUTHORIZED',
+            message: 'Valid X-Device-ID and X-Device-Credential headers are required',
+          },
+        });
+      }
+      if (judgeOrigin(request.method, request.headers.host, request.headers.origin) !== 'ok') {
+        request.log.warn?.('Refused a proxied request whose Origin is not this gateway');
+        return refuseOrigin(reply);
+      }
+    });
+
+    await scope.register(httpProxy, {
+      upstream: cloudApiUrl,
+      prefix: '/api/backend',
+      rewritePrefix: '/api/v1',
+      replyOptions: {
+        rewriteRequestHeaders: (request, headers) => {
+          const forwarded: Record<string, string | string[] | undefined> = { ...headers };
+          for (const name of STRIPPED_CLIENT_HEADERS) delete forwarded[name];
+          return { ...forwarded, ...identityHeaders(request as FastifyRequest) };
+        },
+        rewriteHeaders: (headers) => {
+          const setCookie = headers['set-cookie'];
+          if (!setCookie) return headers;
+          const list = Array.isArray(setCookie) ? setCookie : [setCookie];
+          return { ...headers, 'set-cookie': list.map(rewriteSetCookie) };
+        },
+      },
+    });
+
+    await scope.register(httpProxy, {
+      upstream: cloudApiUrl,
+      prefix: '/ws/kds',
+      rewritePrefix: '/ws/kds',
+      websocket: true,
+      // The library builds the upstream handshake from this object (plus the browser's cookie),
+      // not from the browser's own headers, so nothing else the client sent travels on. Its
+      // typings do not list `rewriteRequestHeaders`, which the runtime reads (see index.js).
+      wsClientOptions: {
+        rewriteRequestHeaders: (
+          headers: Record<string, string>,
+          request: FastifyRequest
+        ): Record<string, string> => ({
+          ...headers,
+          ...(request.headers.cookie ? { cookie: request.headers.cookie } : {}),
+          ...identityHeaders(request),
+        }),
+      } as never,
+    });
+  });
+}
