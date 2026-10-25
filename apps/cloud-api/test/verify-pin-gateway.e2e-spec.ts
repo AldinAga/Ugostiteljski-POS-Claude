@@ -388,9 +388,18 @@ describe('PIN-only login on a paired till (e2e through the global guard chain)',
     it('a correct PIN does not clear the failures: 9 wrong, 1 right, 1 wrong locks the terminal', async () => {
       await wrong(w.pos1, 9);
       expect((await verify(w.pos1, { pin: '1234' })).body.verified).toBe(true);
+      await wrong(w.pos1, 1);
       const locked = await verify(w.pos1, { pin: '1234' });
       expect(locked.status).toBe(429);
       expect(locked.body.code).toBe('PIN_LOCKED');
+    });
+
+    it('nine wrong, one right, then another right is not locked', async () => {
+      await wrong(w.pos1, 9);
+      expect((await verify(w.pos1, { pin: '1234' })).body.verified).toBe(true);
+      const again = await verify(w.pos1, { pin: '1234' });
+      expect(again.status).toBe(201);
+      expect(again.body.verified).toBe(true);
     });
 
     it('failures spread over the window with logins in between still lock', async () => {

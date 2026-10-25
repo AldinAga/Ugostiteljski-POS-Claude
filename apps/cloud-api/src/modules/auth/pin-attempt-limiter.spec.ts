@@ -50,8 +50,17 @@ describe('PinAttemptLimiter', () => {
 
   it('a success does not clear earlier failures: 9 wrong, 1 right, 1 wrong locks', () => {
     failTimes(T1, 9);
-    succeed(T1); // the tenth attempt in the window: its lock is NOT undone
+    succeed(T1); // the tenth attempt in the window; nine failures remain
+    failTimes(T1, 1); // the tenth failure
     expect(limiter.claim(T1).allowed).toBe(false);
+  });
+
+  it('nine typos and then the right PIN leave no lock behind, and a second right PIN gets in', () => {
+    failTimes(T1, 9);
+    succeed(T1);
+    succeed(T1);
+    succeed(T1);
+    expect(limiter.claim(T1).allowed).toBe(true);
   });
 
   it('a success hands back only its own attempt', () => {
