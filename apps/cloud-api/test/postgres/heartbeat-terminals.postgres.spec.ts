@@ -302,6 +302,21 @@ describe('gateway heartbeat in both directions (Postgres)', () => {
       expect(await step(gw.tenantId)).toBeUndefined();
     });
 
+    it('a terminal heard from before its code was claimed (cloud time) is no evidence', async () => {
+      const gw = await makeGateway();
+      const t = await claimTerminal(gw);
+      // Push the claim an hour into the future: the terminal's cloud last_seen_at (now) is then
+      // EARLIER than redeemed_at, whatever the gateway reports.
+      await db.execute(
+        sql`update device_pairing_codes set redeemed_at = now() + interval '1 hour'
+            where redeemed_device_id = ${t}`
+      );
+
+      await beat(gw, { terminals: [{ id: t, lastSeenAt: new Date().toISOString() }] });
+
+      expect(await step(gw.tenantId)).toBeUndefined();
+    });
+
     it('a heartbeat with no terminals does not claim connect', async () => {
       const gw = await makeGateway();
       await claimTerminal(gw);
