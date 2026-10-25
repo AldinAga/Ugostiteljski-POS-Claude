@@ -27,6 +27,7 @@ import {
   PrincipalThrottleGuard,
 } from '../../common/guards/principal-throttle.guard';
 import { GatewayDeviceAuthGuard } from './gateway-device-auth.guard';
+import { DeviceCredentialAuthGuard } from './device-credential-auth.guard';
 import { RequireModule } from '../../common/guards/module.decorator';
 import { RequirePermission } from '../../common/guards/permissions.decorator';
 import { SkipAuth } from '../../common/guards/jwt-auth.decorator';
@@ -155,18 +156,28 @@ export class DeviceController {
   @Post(':id/heartbeat')
   @SkipAuth()
   @SkipTenancy()
-  // Heartbeats are naturally low-frequency (one per interval per device); a low per-route
-  // limit still lets a misbehaving/misconfigured gateway be rejected instead of flooding
-  // the endpoint or the DB with UPDATEs.
-  @Throttle({ default: { limit: 12, ttl: 60_000 } })
+  // Two ceilings. Per IP: 120/min, because several gateways can sit behind one NAT. Per device:
+  // 30/min, keyed on the id the credential just proved (the second guard must come after the
+  // first, or an unauthenticated caller could spend a real device's bucket). At the 5 s cadence
+  // a gateway sends 12 a minute, so 30 leaves room for jitter and retries; the old 12 per IP
+  // equalled the cadence exactly and answered 429 on any jitter.
+  @Throttle({ default: { limit: 120, ttl: 60_000 } })
+  @UseGuards(DeviceCredentialAuthGuard, PrincipalThrottleGuard)
+  @PrincipalThrottle({ principal: 'authDevice', limit: 30, ttl: 60_000 })
   @ApiOperation({
-    summary: 'Device heartbeat — refreshes last_seen_at (device-credential authenticated, no JWT)',
+    summary:
+      'Device heartbeat — refreshes last_seen_at; a site gateway also reports LAN addresses and terminals and gets revocations and its next interval back (device-credential authenticated, no JWT)',
   })
   @ApiResponse({ status: 200, description: 'Heartbeat accepted; last_seen_at updated' })
-  @ApiResponse({ status: 401, description: 'Unknown/revoked device or invalid credential' })
+  @ApiResponse({
+    status: 401,
+    description:
+      'Unknown device or invalid credential; DEVICE_REVOKED only for a revoked device that presented its valid credential',
+  })
+  @ApiResponse({ status: 429, description: 'Too many heartbeats; honour Retry-After' })
   @HttpCode(HttpStatus.OK)
-  async heartbeat(@Param('id') id: string, @Body() data: DeviceHeartbeatDto) {
-    return this.deviceService.heartbeat(id, data);
+  async heartbeat(@Body() data: DeviceHeartbeatDto, @Req() request: any) {
+    return this.deviceService.recordHeartbeat(request.authDevice, data);
   }
 
   @Post(':id/update-channel')

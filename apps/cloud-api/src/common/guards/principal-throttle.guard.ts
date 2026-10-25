@@ -16,7 +16,7 @@ export const PRINCIPAL_THROTTLE_KEY = 'principalThrottle';
  * a header or a body field, so an unauthenticated caller can neither empty someone else's bucket
  * nor mint new buckets by rotating a value.
  */
-export type ThrottlePrincipal = 'gateway' | 'terminal';
+export type ThrottlePrincipal = 'gateway' | 'terminal' | 'authDevice';
 
 export interface PrincipalThrottleOptions {
   principal: ThrottlePrincipal;

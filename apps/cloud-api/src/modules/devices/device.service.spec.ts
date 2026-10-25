@@ -553,7 +553,7 @@ describe('DeviceService', () => {
       expect(db.update).not.toHaveBeenCalled();
     });
 
-    it('throws UnauthorizedException when the device is revoked', async () => {
+    it('a revoked device with a valid credential gets DEVICE_REVOKED, a wrong credential gets the uniform 401 without a code', async () => {
       db.select.mockReturnValue({
         from: () => ({
           where: () => ({
@@ -564,9 +564,30 @@ describe('DeviceService', () => {
         }),
       });
 
-      await expect(service.heartbeat('dev-1', { credential: plaintextCredential })).rejects.toThrow(
-        new UnauthorizedException('Invalid device credential')
-      );
+      const revoked: any = await service
+        .heartbeat('dev-1', { credential: plaintextCredential })
+        .catch((e) => e);
+      expect(revoked).toBeInstanceOf(UnauthorizedException);
+      expect(revoked.getResponse()).toEqual({
+        code: 'DEVICE_REVOKED',
+        message: 'Device is revoked',
+      });
+
+      // Anyone who only knows the id must not learn that it is revoked.
+      const wrong: any = await service
+        .heartbeat('dev-1', { credential: 'not-the-credential' })
+        .catch((e) => e);
+      expect(wrong).toBeInstanceOf(UnauthorizedException);
+      expect(wrong.getResponse()).toMatchObject({ message: 'Invalid device credential' });
+      expect(wrong.getResponse().code).toBeUndefined();
+
+      const viaChannel: any = await service
+        .getUpdateChannel('dev-1', plaintextCredential)
+        .catch((e) => e);
+      expect(viaChannel.getResponse()).toEqual({
+        code: 'DEVICE_REVOKED',
+        message: 'Device is revoked',
+      });
       expect(db.update).not.toHaveBeenCalled();
     });
 
@@ -606,6 +627,8 @@ describe('DeviceService', () => {
 
       expect(result.deviceId).toBe('dev-1');
       expect(result.lastSeenAt).toBe(now);
+      expect(result.nextHeartbeatSec).toBe(45);
+      expect(result.revokedTerminalIds).toEqual([]);
       expect(db.update).toHaveBeenCalled();
     });
   });

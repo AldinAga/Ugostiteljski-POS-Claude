@@ -608,3 +608,109 @@ describe('claim-terminal rate limits (e2e)', () => {
     expect(firstLimited).toBeGreaterThan(0);
   });
 });
+
+describe('heartbeat rate limits and credential order (e2e)', () => {
+  let app: INestApplication;
+  const GW_A = '77777777-7777-4777-8777-777777777777';
+  const GW_B = '88888888-8888-4888-8888-888888888888';
+  const GW_REVOKED = '99999999-9999-4999-8999-999999999999';
+  const SECRET = 'heartbeat-gateway-secret';
+  const sha = (v: string) => crypto.createHash('sha256').update(v).digest('hex');
+  const beat = (id: string, credential: string) =>
+    httpCall(app, 'POST', `/api/v1/devices/${id}/heartbeat`, { credential });
+
+  beforeAll(async () => {
+    const store = createStore();
+    const base = { tenantId: TENANT, locationId: LOCATION, deviceType: 'site_gateway', name: 'GW' };
+    store._seed(schema.locations, [{ id: LOCATION, tenantId: TENANT }]);
+    store._seed(schema.devicePairingCodes, []);
+    store._seed(schema.devices, [
+      { ...base, id: GW_A, status: 'active', credentialHash: sha(SECRET) },
+      { ...base, id: GW_B, status: 'active', credentialHash: sha(SECRET) },
+      { ...base, id: GW_REVOKED, status: 'revoked', credentialHash: sha(SECRET) },
+    ]);
+    const moduleRef = await Test.createTestingModule({
+      imports: [
+        ConfigModule.forRoot({ isGlobal: true, ignoreEnvFile: true }),
+        ThrottlerModule.forRoot([{ name: 'default', ttl: 60_000, limit: 1000 }]),
+        DatabaseModule,
+        DevicesModule,
+      ],
+      providers: [{ provide: APP_GUARD, useClass: ThrottlerGuard }],
+    })
+      .overrideProvider(DRIZZLE_DB)
+      .useValue(store)
+      .overrideProvider(DATABASE_CONNECTION)
+      .useValue(store)
+      .compile();
+    app = moduleRef.createNestApplication();
+    app.setGlobalPrefix('api/v1');
+    app.useGlobalPipes(
+      new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true })
+    );
+    await app.init();
+    await app.listen(0);
+  });
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  it('old gateways that send only a credential still get 200 with the new fields', async () => {
+    const res = await beat(GW_B, SECRET);
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({
+      deviceId: GW_B,
+      nextHeartbeatSec: 45,
+      revokedTerminalIds: [],
+    });
+  });
+
+  it('a revoked device with a valid credential gets DEVICE_REVOKED; a wrong one gets the plain 401', async () => {
+    const revoked = await beat(GW_REVOKED, SECRET);
+    expect(revoked.status).toBe(401);
+    expect(revoked.body).toEqual({ code: 'DEVICE_REVOKED', message: 'Device is revoked' });
+
+    const wrong = await beat(GW_REVOKED, 'not-the-secret');
+    expect(wrong.status).toBe(401);
+    expect(wrong.body.code).toBeUndefined();
+    expect(wrong.body.message).toBe('Invalid device credential');
+  });
+
+  it('heartbeat allows 30 per minute per device id and answers 429 with Retry-After on the 31st', async () => {
+    for (let i = 0; i < 30; i++) {
+      expect((await beat(GW_A, SECRET)).status).toBe(200);
+    }
+    const port = (app.getHttpServer().address() as any).port;
+    const limited = await new Promise<http.IncomingMessage>((resolve, reject) => {
+      const payload = JSON.stringify({ credential: SECRET });
+      const req = http.request(
+        {
+          host: '127.0.0.1',
+          port,
+          method: 'POST',
+          path: '/api/v1/devices/' + GW_A + '/heartbeat',
+          headers: { 'content-type': 'application/json', 'content-length': payload.length },
+        },
+        (res) => {
+          res.resume();
+          resolve(res);
+        }
+      );
+      req.on('error', reject);
+      req.end(payload);
+    });
+    expect(limited.statusCode).toBe(429);
+    expect(Number(limited.headers['retry-after'])).toBeGreaterThan(0);
+
+    // Another device behind the same IP is unaffected.
+    expect((await beat(GW_B, SECRET)).status).toBe(200);
+  });
+
+  it('junk credentials for a device do not consume its bucket', async () => {
+    // GW_B has used 2 of its 30 above (plus the revoked-order test does not touch it).
+    for (let i = 0; i < 40; i++) expect((await beat(GW_B, 'junk-' + i)).status).toBe(401);
+    for (let i = 0; i < 28; i++) expect((await beat(GW_B, SECRET)).status).toBe(200);
+    expect((await beat(GW_B, SECRET)).status).toBe(429);
+  });
+});

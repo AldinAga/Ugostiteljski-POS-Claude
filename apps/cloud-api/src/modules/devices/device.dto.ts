@@ -1,4 +1,20 @@
-import { IsIn, IsNotEmpty, IsOptional, IsString, IsUUID, MaxLength } from 'class-validator';
+import {
+  ArrayMaxSize,
+  IsArray,
+  IsIn,
+  IsInt,
+  IsISO8601,
+  IsNotEmpty,
+  IsOptional,
+  IsString,
+  IsUUID,
+  Matches,
+  Max,
+  MaxLength,
+  Min,
+  ValidateNested,
+} from 'class-validator';
+import { Type } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 export const DEVICE_TYPES = [
@@ -50,6 +66,45 @@ export class GeneratePairingCodeDto {
   displayName?: string;
 }
 
+/** A terminal the gateway offline-paired: it has never had a grant, so the cloud learns it here. */
+export class OfflinePairedDto {
+  @ApiProperty({ enum: ['pos', 'kds'] })
+  @IsIn(['pos', 'kds'])
+  deviceType!: 'pos' | 'kds';
+
+  @ApiProperty()
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(150)
+  name!: string;
+}
+
+/** One terminal the gateway has seen, as reported on its heartbeat. */
+export class HeartbeatTerminalDto {
+  @ApiProperty()
+  @IsUUID()
+  id!: string;
+
+  // The gateway's clock. The cloud only uses it to see that a report advanced; it is never
+  // compared with cloud time (last_seen_at is set from the cloud's own clock).
+  @ApiPropertyOptional({ nullable: true, type: String })
+  @IsOptional()
+  @IsISO8601()
+  lastSeenAt?: string | null;
+
+  @ApiPropertyOptional({ nullable: true, type: String })
+  @IsOptional()
+  @IsString()
+  @MaxLength(50)
+  appVersion?: string | null;
+
+  @ApiPropertyOptional({ type: OfflinePairedDto })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => OfflinePairedDto)
+  offlinePaired?: OfflinePairedDto;
+}
+
 export class DeviceHeartbeatDto {
   @ApiProperty({
     description: 'Plaintext device credential issued once at pairing-code redemption',
@@ -57,6 +112,42 @@ export class DeviceHeartbeatDto {
   @IsString()
   @IsNotEmpty()
   credential!: string;
+
+  @ApiPropertyOptional({
+    type: [String],
+    description: 'site_gateway only: the http(s) addresses the gateway answers on inside the LAN',
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(4)
+  @IsString({ each: true })
+  @Matches(/^https?:\/\//i, { each: true })
+  @MaxLength(200, { each: true })
+  lanUrls?: string[];
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(50)
+  appVersion?: string;
+
+  @ApiPropertyOptional({ type: [HeartbeatTerminalDto], description: 'site_gateway only' })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(100)
+  @ValidateNested({ each: true })
+  @Type(() => HeartbeatTerminalDto)
+  terminals?: HeartbeatTerminalDto[];
+
+  @ApiPropertyOptional({
+    description:
+      'site_gateway only: pre-v18 local terminal rows that carry no type. Shown as a count, never as named devices.',
+  })
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(500)
+  legacyTerminalCount?: number;
 }
 
 export class RedeemPairingCodeDto {

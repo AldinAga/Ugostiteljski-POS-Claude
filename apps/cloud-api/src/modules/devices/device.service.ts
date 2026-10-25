@@ -21,10 +21,13 @@ import {
   GeneratePairingCodeDto,
   RedeemPairingCodeDto,
   DeviceHeartbeatDto,
+  HeartbeatTerminalDto,
 } from './device.dto';
 import type { AuthenticatedGateway } from './gateway-device-auth.guard';
 import { ParentLinkClient } from '../parent-link/parent-link.client';
 import { ParentRequestError } from '../parent-link/parent-link.errors';
+import { OnboardingService } from '../onboarding/onboarding.service';
+import { normalizeLanUrl } from '../onboarding/locate.service';
 
 const CREDENTIAL_BYTES = 32;
 
@@ -32,6 +35,24 @@ const CREDENTIAL_BYTES = 32;
 const GATEWAY_BOUND_TYPES: ReadonlyArray<string> = ['pos', 'kds'];
 
 const TERMINAL_TYPES = ['pos', 'kds'] as const;
+
+/** How soon a gateway calls again: fast while an operator is typing a code, slow otherwise. */
+const ACTIVE_HEARTBEAT_SEC = 5;
+const IDLE_HEARTBEAT_SEC = 45;
+
+function toMillis(value: string | null | undefined): number {
+  const ms = value ? new Date(value).getTime() : NaN;
+  return Number.isNaN(ms) ? -Infinity : ms;
+}
+
+export interface HeartbeatResult {
+  deviceId: string;
+  lastSeenAt: Date;
+  /** 5 while an unclaimed, unexpired grant is bound to this gateway, 45 otherwise. */
+  nextHeartbeatSec: number;
+  /** Revoked terminals that are children of THIS gateway; always empty for other device types. */
+  revokedTerminalIds: string[];
+}
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -90,7 +111,12 @@ export class DeviceService {
     // Null when CENTRAL_ADMIN_URL / CENTRAL_ADMIN_SERVICE_TOKEN are not set (ParentLinkModule).
     @Optional()
     @Inject(ParentLinkClient)
-    private readonly parentLink: ParentLinkClient | null = null
+    private readonly parentLink: ParentLinkClient | null = null,
+    // A gateway heartbeat claims the 'connect' onboarding step through the one claim, never a
+    // second implementation. DevicesModule imports OnboardingModule, so Nest always supplies it.
+    @Optional()
+    @Inject(OnboardingService)
+    private readonly onboarding: OnboardingService | null = null
   ) {}
 
   async generatePairingCode(data: GeneratePairingCodeInput, createdByEmployeeId?: string) {
@@ -633,84 +659,242 @@ export class DeviceService {
   }
 
   /**
-   * Device heartbeat — refreshes `devices.last_seen_at` so the server can derive a real
-   * ONLINE/OFFLINE status instead of the "no heartbeat mechanism" placeholder. Authenticated
-   * by the device's own credential (issued once at pairing-code redemption), not by device ID
-   * alone — an unauthenticated `deviceId` would let any device spoof any other device's
-   * heartbeat. Uses a constant-time comparison on the SHA-256 digests to avoid leaking
-   * timing information about the stored hash.
+   * Authenticates any device by its own credential for the SkipAuth routes (heartbeat, update
+   * channel). The credential is checked BEFORE the status: a revoked device that presents the
+   * right credential is told so (DEVICE_REVOKED, so the gateway can stop instead of retrying
+   * forever), while anyone who merely knows a device id gets the one uniform 401 and cannot tell
+   * a revoked id from an unknown one. Unknown, credential-less (terminal rows: the gateway
+   * vouches for them) and wrong-credential cases are all that same 401.
    */
-  async heartbeat(id: string, data: DeviceHeartbeatDto) {
+  async authenticateDevice(id: string, credential: string): Promise<schema.Device> {
+    const refuse = () => new UnauthorizedException('Invalid device credential');
     const device = await this.findByIdForCredentialAuth(id);
-    if (!device) {
-      // Unknown, revoked and credential-less devices all answer the same 401 as a wrong
-      // credential, so the response never reveals whether a device id exists.
-      throw new UnauthorizedException('Invalid device credential');
+    if (!device || !device.credentialHash || typeof credential !== 'string' || !credential) {
+      throw refuse();
+    }
+    const expected = Buffer.from(device.credentialHash, 'hex');
+    const provided = Buffer.from(sha256Hex(credential), 'hex');
+    if (expected.length !== provided.length || !crypto.timingSafeEqual(expected, provided)) {
+      throw refuse();
     }
     if (device.status === 'revoked') {
-      throw new UnauthorizedException('Invalid device credential');
+      throw new UnauthorizedException({ code: 'DEVICE_REVOKED', message: 'Device is revoked' });
     }
+    return device;
+  }
 
-    // A terminal row has no credential of its own (the gateway vouches for it). It must get the
-    // same 401 as a wrong credential, and must never reach Buffer.from(null), which would be a
-    // 500 that tells a prober the row exists.
-    if (!device.credentialHash) {
-      throw new UnauthorizedException('Invalid device credential');
+  /** Authenticate, then record the heartbeat. */
+  async heartbeat(id: string, data: DeviceHeartbeatDto): Promise<HeartbeatResult> {
+    return this.recordHeartbeat(await this.authenticateDevice(id, data.credential), data);
+  }
+
+  /**
+   * Device heartbeat for an already authenticated device. Refreshes `devices.last_seen_at` so the
+   * server can derive a real ONLINE/OFFLINE status. A site gateway also reports on this call
+   * (its LAN addresses, the terminals it has seen) and is told what the cloud wants it to know
+   * (revoked terminals, how soon to call again); see recordGatewayHeartbeat.
+   */
+  async recordHeartbeat(device: schema.Device, data: DeviceHeartbeatDto): Promise<HeartbeatResult> {
+    if (device.deviceType === 'site_gateway') {
+      return this.recordGatewayHeartbeat(device, data);
     }
-
-    const providedHash = sha256Hex(data.credential);
-    const expected = Buffer.from(device.credentialHash, 'hex');
-    const provided = Buffer.from(providedHash, 'hex');
-    const credentialValid =
-      expected.length === provided.length && crypto.timingSafeEqual(expected, provided);
-
-    if (!credentialValid) {
-      throw new UnauthorizedException('Invalid device credential');
-    }
-
     const now = new Date();
     const [updated] = await this.db
       .update(schema.devices)
       .set({ lastSeenAt: now, updatedAt: now })
-      .where(eq(schema.devices.id, id))
+      .where(eq(schema.devices.id, device.id))
       .returning();
+    return {
+      deviceId: device.id,
+      lastSeenAt: updated?.lastSeenAt ?? now,
+      nextHeartbeatSec: IDLE_HEARTBEAT_SEC,
+      revokedTerminalIds: [],
+    };
+  }
 
-    return { deviceId: id, lastSeenAt: updated?.lastSeenAt ?? now };
+  /**
+   * Everything a gateway heartbeat does runs in one transaction, so a "connect" claim can never
+   * outlive a rolled-back terminal update, and every statement is scoped to the gateway's own
+   * tenant (taken from its stored row) AND to its own children: the terminal ids in the body are
+   * a claim by the gateway, not authorization.
+   */
+  private async recordGatewayHeartbeat(
+    gateway: schema.Device,
+    data: DeviceHeartbeatDto
+  ): Promise<HeartbeatResult> {
+    const tenantId = gateway.tenantId;
+    return this.db.transaction(async (tx: any) => {
+      const now = new Date();
+
+      // lan_urls feeds the address the wizard sends an operator's browser to, so only private
+      // http(s) origins are kept (the same rule as an announcement). An address that fails it is
+      // dropped; if nothing survives, the stored list is left alone rather than emptied by a
+      // report the gateway may simply have got wrong.
+      const lanUrls = (data.lanUrls ?? []).flatMap((u) => {
+        try {
+          return [normalizeLanUrl(u)];
+        } catch {
+          return [];
+        }
+      });
+      const gatewaySet: Record<string, unknown> = { lastSeenAt: now, updatedAt: now };
+      if (lanUrls.length) gatewaySet.lanUrls = [...new Set(lanUrls)];
+      if (data.appVersion) gatewaySet.appVersion = data.appVersion;
+      if (data.legacyTerminalCount !== undefined) {
+        gatewaySet.legacyTerminalCount = data.legacyTerminalCount;
+      }
+      const [updated] = await tx
+        .update(schema.devices)
+        .set(gatewaySet)
+        .where(and(eq(schema.devices.id, gateway.id), eq(schema.devices.tenantId, tenantId)))
+        .returning();
+
+      // One entry per terminal id; if the gateway repeats an id the latest report wins.
+      const reports = new Map<string, HeartbeatTerminalDto>();
+      for (const t of data.terminals ?? []) {
+        const prev = reports.get(t.id);
+        if (!prev || toMillis(t.lastSeenAt) >= toMillis(prev.lastSeenAt)) reports.set(t.id, t);
+      }
+
+      // A terminal paired while the cloud was unreachable is new to the cloud. DO NOTHING on the
+      // id: a known id (of this or ANY tenant) is never overwritten or re-parented here.
+      const offline = [
+        ...new Map(
+          (data.terminals ?? []).filter((t) => t.offlinePaired).map((t) => [t.id, t])
+        ).values(),
+      ];
+      if (offline.length) {
+        await tx
+          .insert(schema.devices)
+          .values(
+            offline.map((t) => ({
+              id: t.id,
+              tenantId,
+              locationId: gateway.locationId,
+              deviceType: t.offlinePaired!.deviceType,
+              name: t.offlinePaired!.name.trim() || 'Uređaj',
+              appVersion: t.appVersion ?? null,
+              credentialHash: null,
+              parentDeviceId: gateway.id,
+              pairedOffline: true,
+              status: 'active' as const,
+              registeredAt: now,
+              createdAt: now,
+              updatedAt: now,
+            }))
+          )
+          .onConflictDoNothing({ target: schema.devices.id });
+      }
+
+      const advanced = await this.applyTerminalReports(tx, gateway, [...reports.values()]);
+
+      // Evidence for the "connect" onboarding step: a terminal of this gateway, whose code was
+      // claimed through it, has been heard from by the cloud AFTER the claim. Both timestamps
+      // are the cloud's own clock (the gateway's clock is never compared with it), and
+      // last_seen_at only moves on a report that advanced. Nothing is claimed on a guess.
+      if (advanced.length && this.onboarding) {
+        const [evidence] = await tx
+          .select({ id: schema.devicePairingCodes.id })
+          .from(schema.devicePairingCodes)
+          .innerJoin(
+            schema.devices,
+            eq(schema.devices.id, schema.devicePairingCodes.redeemedDeviceId)
+          )
+          .where(
+            and(
+              eq(schema.devicePairingCodes.tenantId, tenantId),
+              eq(schema.devicePairingCodes.authorityDeviceId, gateway.id),
+              eq(schema.devices.tenantId, tenantId),
+              eq(schema.devices.parentDeviceId, gateway.id),
+              inArray(schema.devices.id, advanced),
+              sql`${schema.devices.lastSeenAt} > ${schema.devicePairingCodes.redeemedAt}`
+            )
+          )
+          .limit(1);
+        if (evidence) {
+          await this.onboarding.claimStep(tx, tenantId, 'connect', 'done', gateway.id);
+        }
+      }
+
+      const revoked = await tx
+        .select({ id: schema.devices.id })
+        .from(schema.devices)
+        .where(
+          and(
+            eq(schema.devices.tenantId, tenantId),
+            eq(schema.devices.parentDeviceId, gateway.id),
+            eq(schema.devices.status, 'revoked')
+          )
+        );
+
+      // Fast cadence only while someone is waiting at a terminal with a code that is still good.
+      const [openGrant] = await tx
+        .select({ id: schema.devicePairingCodes.id })
+        .from(schema.devicePairingCodes)
+        .where(
+          and(
+            eq(schema.devicePairingCodes.tenantId, tenantId),
+            eq(schema.devicePairingCodes.authorityDeviceId, gateway.id),
+            isNull(schema.devicePairingCodes.redeemedAt),
+            gt(schema.devicePairingCodes.expiresAt, now),
+            inArray(schema.devicePairingCodes.deviceType, [...TERMINAL_TYPES])
+          )
+        )
+        .limit(1);
+
+      return {
+        deviceId: gateway.id,
+        lastSeenAt: updated?.lastSeenAt ?? now,
+        nextHeartbeatSec: openGrant ? ACTIVE_HEARTBEAT_SEC : IDLE_HEARTBEAT_SEC,
+        revokedTerminalIds: revoked.map((r: { id: string }) => r.id),
+      };
+    });
+  }
+
+  /**
+   * Applies the terminals' reports and returns the ids whose report ADVANCED. The WHERE is the
+   * whole rule: the row must be an active child of this gateway in this tenant, and the report
+   * must be newer than the last one accepted (gateway time vs gateway time). A report that did
+   * not advance, or carries no time, changes nothing. last_seen_at is set from the cloud clock.
+   */
+  private async applyTerminalReports(
+    tx: any,
+    gateway: schema.Device,
+    reports: HeartbeatTerminalDto[]
+  ): Promise<string[]> {
+    const rows = reports.flatMap((t) => {
+      const at = t.lastSeenAt ? new Date(t.lastSeenAt) : null;
+      if (!at || Number.isNaN(at.getTime())) return [];
+      return [
+        sql`(${t.id}::uuid, ${at.toISOString()}::timestamptz, ${t.appVersion ?? null}::text)`,
+      ];
+    });
+    if (!rows.length) return [];
+    const result: any = await tx.execute(sql`
+      UPDATE devices AS d
+         SET gateway_seen_at = v.reported,
+             last_seen_at = now(),
+             updated_at = now(),
+             app_version = COALESCE(v.app_version, d.app_version)
+        FROM (VALUES ${sql.join(rows, sql`, `)}) AS v(id, reported, app_version)
+       WHERE d.id = v.id
+         AND d.parent_device_id = ${gateway.id}
+         AND d.tenant_id = ${gateway.tenantId}
+         AND d.status = 'active'
+         AND v.reported IS NOT NULL
+         AND (d.gateway_seen_at IS NULL OR d.gateway_seen_at < v.reported)
+      RETURNING d.id`);
+    return (result.rows ?? result).map((r: { id: string }) => r.id);
   }
 
   /**
    * ADR-0021 — device-credential-authenticated read of "what channel am I on,
    * what's the latest version for it". A Site Gateway has only its pairing-issued
    * device credential, so this route authenticates with it rather than with
-   * any operator session. Same credential-check shape as
-   * heartbeat() above (this file has no extracted helper for it yet).
+   * any operator session. Same credential-then-status order as heartbeat().
    */
   async getUpdateChannel(id: string, credential: string) {
-    const device = await this.findByIdForCredentialAuth(id);
-    if (!device) {
-      // Unknown, revoked and credential-less devices all answer the same 401 as a wrong
-      // credential, so the response never reveals whether a device id exists.
-      throw new UnauthorizedException('Invalid device credential');
-    }
-    if (device.status === 'revoked') {
-      throw new UnauthorizedException('Invalid device credential');
-    }
-
-    // A terminal row has no credential of its own (the gateway vouches for it). It must get the
-    // same 401 as a wrong credential, and must never reach Buffer.from(null), which would be a
-    // 500 that tells a prober the row exists.
-    if (!device.credentialHash) {
-      throw new UnauthorizedException('Invalid device credential');
-    }
-
-    const providedHash = sha256Hex(credential);
-    const expected = Buffer.from(device.credentialHash, 'hex');
-    const provided = Buffer.from(providedHash, 'hex');
-    const credentialValid =
-      expected.length === provided.length && crypto.timingSafeEqual(expected, provided);
-    if (!credentialValid) {
-      throw new UnauthorizedException('Invalid device credential');
-    }
+    const device = await this.authenticateDevice(id, credential);
 
     const [versionRow] = await this.db
       .select({ latestVersion: schema.deviceUpdateChannelVersions.latestVersion })
