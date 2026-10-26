@@ -208,6 +208,21 @@ describe('PinAttemptLimiter', () => {
       expect(limiter.claim('gw:g1:t:new-4', SHARED).allowed).toBe(false);
     });
 
+    it('a success is handed back even when another new terminal claimed in between', () => {
+      // 18 failures, then two logins in flight at once (the controller awaits the PIN lookup
+      // between claim and success), and only the first one succeeds.
+      for (let i = 0; i < 9; i++) limiter.claim(`gw:g1:t:new-${i}`, SHARED);
+      for (let i = 0; i < 9; i++) limiter.claim(`gw:g1:t:new-${i + 9}`, SHARED);
+      const a = limiter.claim('gw:g1:t:new-a', SHARED);
+      now += 1; // the second claim lands a moment later, as a real one would
+      const b = limiter.claim('gw:g1:t:new-b', SHARED);
+      expect(a.allowed && b.allowed).toBe(true);
+      if (a.allowed) a.succeeded();
+      // 19 failures in the window (b's counts, a's was handed back): one more attempt fits.
+      expect(limiter.claim('gw:g1:t:new-c', SHARED).allowed).toBe(true);
+      expect(limiter.claim('gw:g1:t:new-d', SHARED).allowed).toBe(false);
+    });
+
     it('a terminal created in the last 24 h is new, an older one is not', () => {
       expect(limiter.isNewTerminal(new Date(now - 23 * 3600_000))).toBe(true);
       expect(limiter.isNewTerminal(new Date(now - 25 * 3600_000))).toBe(false);

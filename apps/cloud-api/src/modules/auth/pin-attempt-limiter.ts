@@ -141,8 +141,11 @@ export class PinAttemptLimiter {
         // Only this attempt is handed back; the other failures stay in the window.
         const i = owner.failures.indexOf(attempt);
         if (i >= 0) owner.failures.splice(i, 1);
-        const j = sharedFailures?.indexOf(attempt) ?? -1;
-        if (j >= 0) sharedFailures!.splice(j, 1);
+        // The live list, never the one captured at claim time: another new terminal's claim
+        // during the PIN lookup replaces it with a freshly filtered copy.
+        const live = sharedKey ? this.shared.get(sharedKey) : undefined;
+        const j = live?.indexOf(attempt) ?? -1;
+        if (j >= 0) live!.splice(j, 1);
         // Forgive the lock level, and undo the lock this claim set, ONLY when fewer than ten failures
         // remain in the window (nine typos and then the right PIN is an honest login). With the window still nearly full, a success is exactly what a guesser
         // with a valid PIN of their own can produce after every lock; resetting then would give
