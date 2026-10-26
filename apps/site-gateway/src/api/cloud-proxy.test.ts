@@ -170,6 +170,46 @@ describe('cloud proxy', () => {
     expect(upstream.seen).toHaveLength(0);
   });
 
+  it('tells an offline-added till that it is still being linked, and reaches no upstream', async () => {
+    // Exactly what verifyPairingCode stores: a UUID id, a typed local row, no cloud id yet.
+    const id = '44444444-4444-4444-8444-444444444444';
+    const credential = generateDeviceCredential();
+    db.prepare(
+      `INSERT INTO device (id, site_id, name, credential_hash, tenant_id, location_id, status,
+                           device_type, origin)
+       VALUES (?, 'site-test', 'Kasa 2', ?, 'tenant-a', 'loc-a', 'active', 'pos', 'local')`
+    ).run(id, sha256Hex(credential));
+    const res = await app.inject({
+      method: 'GET',
+      url: '/api/backend/orders',
+      headers: { host: LAN_HOST, 'x-device-id': id, 'x-device-credential': credential },
+    });
+    expect(res.statusCode).toBe(503);
+    expect(res.json().error.code).toBe('TERMINAL_PENDING');
+    expect(res.json().error.message).toBe('Uređaj se još povezuje sa oblakom. Sačekajte malo.');
+    expect(upstream.seen).toHaveLength(0);
+  });
+
+  it('keeps TERMINAL_NOT_LINKED for an untyped legacy row and for a typed row whose id is not a UUID', async () => {
+    const credential = generateDeviceCredential();
+    db.prepare(
+      `INSERT INTO device (id, site_id, name, credential_hash, tenant_id, location_id, status,
+                           device_type, origin)
+       VALUES ('dev-0123456789abcdef', 'site-test', 'Stara', ?, 'tenant-a', 'loc-a', 'active', 'pos', 'local')`
+    ).run(sha256Hex(credential));
+    const res = await app.inject({
+      method: 'GET',
+      url: '/api/backend/orders',
+      headers: {
+        host: LAN_HOST,
+        'x-device-id': 'dev-0123456789abcdef',
+        'x-device-credential': credential,
+      },
+    });
+    expect(res.json().error.code).toBe('TERMINAL_NOT_LINKED');
+    expect(upstream.seen).toHaveLength(0);
+  });
+
   it('never lets a client-supplied x-proxy-identity or x-client-cookie-capable reach the cloud', async () => {
     await call('GET', { 'x-proxy-identity': 'pos-web-secret', 'x-client-cookie-capable': '1' });
     const h = upstream.seen[0]!.headers;

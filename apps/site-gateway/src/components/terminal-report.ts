@@ -129,3 +129,31 @@ export async function applyRevokedTerminals(
     }
   }
 }
+
+/**
+ * Links the offline-paired rows the cloud says it now holds as children of this gateway: the
+ * cloud's id for such a terminal IS the local id, so linking sets cloud_device_id = id. The
+ * UPDATE is its own guard: only a local, still unlinked, unrevoked row moves, so a cloud-origin
+ * row, a row linked to something else or a revoked one is never touched, and an id this gateway
+ * never had matches nothing. The proxy answers TERMINAL_PENDING until this has run.
+ */
+export function applyLinkedOfflineTerminals(
+  db: Database.Database,
+  logger: Logger,
+  ids: string[]
+): void {
+  const link = db.prepare(
+    `UPDATE device SET cloud_device_id = id, updated_at = datetime('now')
+      WHERE id = ? AND origin = 'local' AND cloud_device_id IS NULL
+        AND (status IS NULL OR status != 'revoked')`
+  );
+  for (const id of ids) {
+    try {
+      if ((link.run(id).changes ?? 0) > 0) {
+        logger.info({ deviceId: id }, 'Offline-added terminal is now linked to the cloud');
+      }
+    } catch (err) {
+      logger.error({ err, deviceId: id }, 'Failed to link an offline-added terminal');
+    }
+  }
+}

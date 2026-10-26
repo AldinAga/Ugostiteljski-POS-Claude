@@ -268,6 +268,63 @@ describe('gateway heartbeat in both directions (Postgres)', () => {
       expect(row.paired_offline).toBe(false);
     });
 
+    it('lists an offline-paired child of this gateway as linked, and keeps listing it on later beats', async () => {
+      const gw = await makeGateway();
+      const id = randomUUID();
+      const report = { id, lastSeenAt: null, offlinePaired: { deviceType: 'pos', name: 'Kasa 2' } };
+
+      const first = await beat(gw, { terminals: [report] });
+      expect(first.linkedOfflineTerminalIds).toEqual([id]);
+
+      // The gateway may have missed the answer: the same report must be answered the same way.
+      const second = await beat(gw, { terminals: [report] });
+      expect(second.linkedOfflineTerminalIds).toEqual([id]);
+    });
+
+    it('does not list an id another gateway of the same tenant already holds', async () => {
+      const mine = await makeGateway();
+      const theirs = await makeGateway(mine.tenantId);
+      const theirTerminal = await claimTerminal(theirs);
+      const ownChild = randomUUID();
+
+      const res = await beat(mine, {
+        terminals: [
+          { id: theirTerminal, lastSeenAt: null, offlinePaired: { deviceType: 'pos', name: 'X' } },
+          { id: ownChild, lastSeenAt: null, offlinePaired: { deviceType: 'kds', name: 'Šank' } },
+        ],
+      });
+
+      // Control: the legitimate id in the same report is listed, so the refusal is the
+      // predicate at work and not a response that never lists anything.
+      expect(res.linkedOfflineTerminalIds).toEqual([ownChild]);
+      expect(res.linkedOfflineTerminalIds).not.toContain(theirTerminal);
+    });
+
+    it('does not list an id that belongs to another tenant', async () => {
+      const mine = await makeGateway();
+      const stranger = await makeGateway();
+      const foreign = await claimTerminal(stranger);
+      const ownChild = randomUUID();
+
+      const res = await beat(mine, {
+        terminals: [
+          { id: foreign, lastSeenAt: null, offlinePaired: { deviceType: 'pos', name: 'X' } },
+          { id: ownChild, lastSeenAt: null, offlinePaired: { deviceType: 'pos', name: 'Y' } },
+        ],
+      });
+
+      expect(res.linkedOfflineTerminalIds).toEqual([ownChild]);
+      expect(res.linkedOfflineTerminalIds).not.toContain(foreign);
+      expect((await device(foreign)).tenant_id).toBe(stranger.tenantId);
+    });
+
+    it('lists nothing for a plain report without offlinePaired entries', async () => {
+      const gw = await makeGateway();
+      const t = await claimTerminal(gw);
+      const res = await beat(gw, { terminals: [{ id: t, lastSeenAt: new Date().toISOString() }] });
+      expect(res.linkedOfflineTerminalIds).toEqual([]);
+    });
+
     it('legacyTerminalCount is stored on the gateway row', async () => {
       const gw = await makeGateway();
       await beat(gw, { legacyTerminalCount: 7 });
@@ -288,6 +345,7 @@ describe('gateway heartbeat in both directions (Postgres)', () => {
         lastSeenAt: expect.any(Date),
         nextHeartbeatSec: 45,
         revokedTerminalIds: [],
+        linkedOfflineTerminalIds: [],
       });
     });
   });

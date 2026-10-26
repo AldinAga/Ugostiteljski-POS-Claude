@@ -24,7 +24,11 @@ import { SnapshotWorker } from './components/snapshot-worker.js';
 import { HeartbeatWorker } from './components/heartbeat-worker.js';
 import { AnnounceWorker } from './components/announce-worker.js';
 import { lanUrls } from './components/lan-urls.js';
-import { applyRevokedTerminals, buildTerminalReport } from './components/terminal-report.js';
+import {
+  applyLinkedOfflineTerminals,
+  applyRevokedTerminals,
+  buildTerminalReport,
+} from './components/terminal-report.js';
 import { UpdateWorker, defaultInstallsRoot, hasTrustedPublicKey } from './update/update-worker.js';
 import { InboxProcessor } from './components/inbox-processor.js';
 import { HardLockManager, hardLockAllowlist } from './components/hard-lock.js';
@@ -317,6 +321,7 @@ async function bootstrap() {
           terminalReport: () => buildTerminalReport(db, logger),
           onRevoked: () => setLinkState(db, 'revoked'),
           revokeTerminals: (cloudIds) => applyRevokedTerminals(db, devicePairing, logger, cloudIds),
+          linkOfflineTerminals: (ids) => applyLinkedOfflineTerminals(db, logger, ids),
         })
       : null;
 

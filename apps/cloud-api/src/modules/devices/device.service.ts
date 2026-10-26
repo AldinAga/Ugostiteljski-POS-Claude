@@ -103,6 +103,12 @@ export interface HeartbeatResult {
   nextHeartbeatSec: number;
   /** Revoked terminals that are children of THIS gateway; always empty for other device types. */
   revokedTerminalIds: string[];
+  /**
+   * Offline-paired terminals reported in this beat that, after the upsert, are active children of
+   * THIS gateway in this tenant. The gateway links only these ids to the cloud; an id held by
+   * another gateway or tenant is never listed. Always empty for other device types.
+   */
+  linkedOfflineTerminalIds: string[];
 }
 
 const GATEWAY_NOT_FOUND = 'Gateway nije pronađen za ovaj lokal.';
@@ -792,6 +798,7 @@ export class DeviceService {
       lastSeenAt: updated?.lastSeenAt ?? now,
       nextHeartbeatSec: IDLE_HEARTBEAT_SEC,
       revokedTerminalIds: [],
+      linkedOfflineTerminalIds: [],
     };
   }
 
@@ -869,6 +876,29 @@ export class DeviceService {
           .onConflictDoNothing({ target: schema.devices.id });
       }
 
+      // Read back AFTER the insert instead of trusting it: DO NOTHING says nothing about who holds
+      // the id, so ownership is whatever the row says now. The id stays listed on every later beat
+      // so a gateway that missed the answer still gets it.
+      const linkedOfflineTerminalIds: string[] = offline.length
+        ? (
+            await tx
+              .select({ id: schema.devices.id })
+              .from(schema.devices)
+              .where(
+                and(
+                  inArray(
+                    schema.devices.id,
+                    offline.map((t) => t.id)
+                  ),
+                  eq(schema.devices.tenantId, tenantId),
+                  eq(schema.devices.parentDeviceId, gateway.id),
+                  eq(schema.devices.pairedOffline, true),
+                  eq(schema.devices.status, 'active')
+                )
+              )
+          ).map((r: { id: string }) => r.id)
+        : [];
+
       const advanced = await this.applyTerminalReports(tx, gateway, [...reports.values()]);
 
       // Evidence for the "connect" onboarding step: a terminal of this gateway, whose code was
@@ -930,6 +960,7 @@ export class DeviceService {
         lastSeenAt: updated?.lastSeenAt ?? now,
         nextHeartbeatSec: openGrant ? ACTIVE_HEARTBEAT_SEC : IDLE_HEARTBEAT_SEC,
         revokedTerminalIds: revoked.map((r: { id: string }) => r.id),
+        linkedOfflineTerminalIds,
       };
     });
   }

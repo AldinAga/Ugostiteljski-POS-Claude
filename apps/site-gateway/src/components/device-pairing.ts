@@ -1,4 +1,4 @@
-import { randomBytes } from 'crypto';
+import { randomBytes, randomUUID } from 'crypto';
 import type Database from 'better-sqlite3';
 import type { Config } from '../config/index.js';
 import type { Logger } from '../core/logger.js';
@@ -32,7 +32,24 @@ export interface DevicePairingResult {
    * The terminal must store it and send it as `X-Device-Credential` on every later request.
    */
   credential?: string;
+  /** The type the code was made for; what a screen compares against its own kind. */
+  deviceType?: 'pos' | 'kds' | 'mobile';
   error?: string;
+  /** Set only when the code is good but made for another kind of device. */
+  errorCode?: 'DEVICE_TYPE_MISMATCH';
+  /** Serbian, shown to the person at the screen. */
+  errorMessage?: string;
+}
+
+/**
+ * Said when a 6-digit code meets the wrong kind of screen. The code was made on a paired till
+ * while the internet may be down, so unlike the cloud-code wording it does not send anyone to
+ * Upravljanje lokalom.
+ */
+function deviceTypeMismatchMessage(codeType: DevicePairingCode['deviceType']): string {
+  if (codeType === 'kds') return 'Ovaj kod je za kuhinjski ekran. Napravite kod za kasu.';
+  if (codeType === 'pos') return 'Ovaj kod je za kasu. Napravite kod za kuhinjski ekran.';
+  return 'Ovaj kod nije za ovu vrstu uređaja.';
 }
 
 /** One answer for an unknown, used, expired or malformed code: nothing tells them apart. */
@@ -150,7 +167,16 @@ export class DevicePairingService {
     return pairingCode;
   }
 
-  async verifyPairingCode(code: string, deviceName?: string): Promise<DevicePairingResult> {
+  /**
+   * `expectedType` is the kind of screen that typed the code. When it is given and differs from
+   * the type the code was made for, nothing is stored and the code is NOT spent: the right screen
+   * can still use it, and the wrong one leaves no credentialed row behind.
+   */
+  async verifyPairingCode(
+    code: string,
+    deviceName?: string,
+    expectedType?: 'pos' | 'kds'
+  ): Promise<DevicePairingResult> {
     let pairingCode = this.pendingCodes.get(code);
 
     if (!pairingCode) {
@@ -169,10 +195,27 @@ export class DevicePairingService {
       return { success: false, error: 'Pairing code expired' };
     }
 
-    const deviceId = 'dev-' + randomBytes(8).toString('hex');
+    if (expectedType && pairingCode.deviceType !== expectedType) {
+      return {
+        success: false,
+        error: 'Pairing code is for another device type',
+        errorCode: 'DEVICE_TYPE_MISMATCH',
+        errorMessage: deviceTypeMismatchMessage(pairingCode.deviceType),
+      };
+    }
+
+    // A UUID, because the cloud only accepts UUIDs for an offline-paired terminal (the heartbeat
+    // report counts anything else as legacy and never links it). The cloud keeps this very id.
+    const deviceId = randomUUID();
     const now = new Date().toISOString();
     const name =
-      deviceName ?? pairingCode.name ?? `${pairingCode.deviceType}-${deviceId.slice(0, 6)}`;
+      deviceName?.trim() ||
+      pairingCode.name?.trim() ||
+      (pairingCode.deviceType === 'kds'
+        ? 'Kuhinjski ekran'
+        : pairingCode.deviceType === 'pos'
+          ? 'Kasa'
+          : `${pairingCode.deviceType}-${deviceId.slice(0, 6)}`);
 
     // Mint the inbound credential HERE and nowhere else -- this is the only moment the
     // plaintext exists. Only its digest is stored (see core/device-auth.ts). Before this
@@ -184,10 +227,22 @@ export class DevicePairingService {
 
     this.db
       .prepare(
-        `INSERT INTO device (id, site_id, name, credential_hash, tenant_id, location_id, status, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, 'active', ?, ?)`
+        `INSERT INTO device
+           (id, site_id, name, credential_hash, tenant_id, location_id, status,
+            device_type, origin, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, 'active', ?, 'local', ?, ?)`
       )
-      .run(deviceId, this.siteId, name, sha256Hex(credential), tenantId, locationId, now, now);
+      .run(
+        deviceId,
+        this.siteId,
+        name,
+        sha256Hex(credential),
+        tenantId,
+        locationId,
+        pairingCode.deviceType,
+        now,
+        now
+      );
 
     this.pendingCodes.delete(code);
     this.deletePersistedCode(code);
@@ -214,7 +269,7 @@ export class DevicePairingService {
         'Device paired while TENANT_ID is unset: it will NOT be able to authenticate. Set TENANT_ID on the gateway host and re-pair.'
       );
     }
-    return { success: true, device: pairedDevice, credential };
+    return { success: true, device: pairedDevice, credential, deviceType: pairingCode.deviceType };
   }
 
   /**

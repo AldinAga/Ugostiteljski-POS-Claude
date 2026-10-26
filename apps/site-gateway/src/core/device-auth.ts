@@ -72,6 +72,8 @@ export interface AuthenticatedDevice {
   cloudDeviceId: string | null;
   /** 'pos' or 'kds' once the terminal has been redeemed with a typed code; null for older rows. */
   deviceType?: string | null;
+  /** 'local' for a row this gateway created itself (6-digit code), 'cloud' for a cloud claim. */
+  origin?: string | null;
 }
 
 declare module 'fastify' {
@@ -118,6 +120,7 @@ interface DeviceRow {
   status: string | null;
   cloud_device_id: string | null;
   device_type: string | null;
+  origin: string | null;
 }
 
 export type DeviceAuthFailure =
@@ -145,7 +148,7 @@ export class DeviceAuthService {
     const row = this.db
       .prepare(
         `SELECT id, site_id, name, credential_hash, tenant_id, location_id, status, cloud_device_id,
-                device_type
+                device_type, origin
            FROM device WHERE id = ?`
       )
       .get(deviceId) as DeviceRow | undefined;
@@ -189,6 +192,7 @@ export class DeviceAuthService {
         locationId: row.location_id,
         cloudDeviceId: row.cloud_device_id ?? null,
         deviceType: row.device_type ?? null,
+        origin: row.origin ?? null,
       },
     };
   }
@@ -202,7 +206,7 @@ export class DeviceAuthService {
     const row = this.db
       .prepare(
         `SELECT id, site_id, name, credential_hash, tenant_id, location_id, status, cloud_device_id,
-                device_type
+                device_type, origin
            FROM device WHERE id = ?`
       )
       .get(deviceId) as DeviceRow | undefined;
@@ -215,6 +219,7 @@ export class DeviceAuthService {
       locationId: row.location_id,
       cloudDeviceId: row.cloud_device_id ?? null,
       deviceType: row.device_type ?? null,
+      origin: row.origin ?? null,
     };
   }
 

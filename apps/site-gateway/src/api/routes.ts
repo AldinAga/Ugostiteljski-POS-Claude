@@ -412,13 +412,16 @@ export function registerApiRoutes(
           {
             code: Type.String({ minLength: 6, maxLength: 6, pattern: '^[0-9]{6}$' }),
             name: Type.Optional(Type.String({ maxLength: 200 })),
+            // The kind of screen typing the code, so a kitchen code is refused on a till before
+            // anything is stored. Optional: older bundles send none.
+            deviceType: Type.Optional(Type.Union([Type.Literal('pos'), Type.Literal('kds')])),
           },
           { additionalProperties: false }
         ),
       },
     },
     async (request, reply) => {
-      const body = request.body as { code: string; name?: string };
+      const body = request.body as { code: string; name?: string; deviceType?: 'pos' | 'kds' };
       const clientKey = request.ip ?? 'unknown';
 
       if (pairingLimiter.isBlocked(clientKey)) {
@@ -429,15 +432,25 @@ export function registerApiRoutes(
           .send({ error: 'Too many pairing attempts. Try again later.' });
       }
 
-      const result = await devicePairing.verifyPairingCode(body.code, body.name);
+      const result = await devicePairing.verifyPairingCode(body.code, body.name, body.deviceType);
       if (!result.success) {
+        // A type mismatch counts too: it proves the code is live, which is what a guesser wants.
         pairingLimiter.recordFailure(clientKey);
+        if (result.errorCode) {
+          return reply
+            .status(400)
+            .send({ error: { code: result.errorCode, message: result.errorMessage } });
+        }
         return reply.status(400).send({ error: result.error });
       }
 
       // The plaintext credential is returned HERE and only here. The terminal must persist it
       // and present it as X-Device-Credential from now on; the gateway keeps only the digest.
-      return reply.send({ device: result.device, credential: result.credential });
+      return reply.send({
+        device: result.device,
+        credential: result.credential,
+        deviceType: result.deviceType,
+      });
     }
   );
 

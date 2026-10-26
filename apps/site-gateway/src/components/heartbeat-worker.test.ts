@@ -307,6 +307,53 @@ describe('HeartbeatWorker', () => {
       expect(revokeTerminals).toHaveBeenCalledWith(['t-1', 't-2']);
     });
 
+    it('links the offline-paired terminals the cloud lists, and only those', async () => {
+      const linkOfflineTerminals = vi.fn().mockResolvedValue(undefined);
+      // The body is built the way cloud-api builds it (HeartbeatResult).
+      const fetchMock = vi.fn().mockResolvedValue(
+        ok({
+          nextHeartbeatSec: 45,
+          revokedTerminalIds: [],
+          linkedOfflineTerminalIds: ['t-1', 42, 't-2'],
+        })
+      );
+      const worker = new HeartbeatWorker(
+        logger,
+        { endpointUrl: endpoint, credential: 'c', linkOfflineTerminals },
+        fetchMock as any
+      );
+      await worker.tickOnce();
+      expect(linkOfflineTerminals).toHaveBeenCalledWith(['t-1', 't-2']);
+    });
+
+    it('does not call the linker when the cloud lists nothing, or an older cloud omits the field', async () => {
+      const linkOfflineTerminals = vi.fn().mockResolvedValue(undefined);
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValueOnce(ok({ linkedOfflineTerminalIds: [] }))
+        .mockResolvedValueOnce(ok({ revokedTerminalIds: [] }));
+      const worker = new HeartbeatWorker(
+        logger,
+        { endpointUrl: endpoint, credential: 'c', linkOfflineTerminals },
+        fetchMock as any
+      );
+      await worker.tickOnce();
+      await worker.tickOnce();
+      expect(linkOfflineTerminals).not.toHaveBeenCalled();
+    });
+
+    it('keeps beating when linking throws', async () => {
+      const linkOfflineTerminals = vi.fn().mockRejectedValue(new Error('boom'));
+      const fetchMock = vi.fn().mockResolvedValue(ok({ linkedOfflineTerminalIds: ['t-1'] }));
+      const worker = new HeartbeatWorker(
+        logger,
+        { endpointUrl: endpoint, credential: 'c', linkOfflineTerminals },
+        fetchMock as any
+      );
+      await worker.tickOnce();
+      expect(logger.error).toHaveBeenCalled();
+    });
+
     it('keeps beating when applying revocations throws', async () => {
       const revokeTerminals = vi.fn().mockRejectedValue(new Error('boom'));
       const fetchMock = vi

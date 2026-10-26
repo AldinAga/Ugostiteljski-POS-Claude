@@ -56,6 +56,9 @@ const STRIPPED_CLIENT_HEADERS = [
   'origin',
 ];
 
+/** An offline-added terminal's id is a UUID (see DevicePairingService.verifyPairingCode). */
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 const UNSAFE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 
 /**
@@ -144,6 +147,22 @@ export async function registerCloudProxy(
           error: {
             code: 'DEVICE_UNAUTHORIZED',
             message: 'Valid X-Device-ID and X-Device-Credential headers are required',
+          },
+        });
+      }
+      if (
+        !request.device.cloudDeviceId &&
+        request.device.origin === 'local' &&
+        request.device.deviceType &&
+        UUID.test(request.device.id)
+      ) {
+        // Added by a 6-digit code while the internet was down: the cloud learns of it on a
+        // coming heartbeat and then lists it, which links the row. Not a dead terminal, so the
+        // code differs from TERMINAL_NOT_LINKED (which makes a till drop its credential).
+        return reply.status(503).send({
+          error: {
+            code: 'TERMINAL_PENDING',
+            message: 'Uređaj se još povezuje sa oblakom. Sačekajte malo.',
           },
         });
       }

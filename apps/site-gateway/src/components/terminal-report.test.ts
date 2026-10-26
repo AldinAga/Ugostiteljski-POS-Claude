@@ -1,7 +1,11 @@
 import Database from 'better-sqlite3';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { runMigrations } from '../database/migrate.js';
-import { applyRevokedTerminals, buildTerminalReport } from './terminal-report.js';
+import {
+  applyLinkedOfflineTerminals,
+  applyRevokedTerminals,
+  buildTerminalReport,
+} from './terminal-report.js';
 
 const CLOUD_ID = '11111111-1111-4111-8111-111111111111';
 const CLOUD_ID_2 = '22222222-2222-4222-8222-222222222222';
@@ -179,5 +183,41 @@ describe('applyRevokedTerminals', () => {
 
     expect(removeDevice).toHaveBeenCalledTimes(2);
     expect(logger.error).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('applyLinkedOfflineTerminals', () => {
+  let db: Database.Database;
+  const cloudIdOf = (id: string) =>
+    (db.prepare('SELECT cloud_device_id AS c FROM device WHERE id = ?').get(id) as any).c;
+  beforeEach(() => {
+    db = new Database(':memory:');
+    runMigrations(db);
+  });
+
+  it('sets cloud_device_id to the row id for a listed local row', () => {
+    insert(db, { id: LOCAL_UUID, origin: 'local', type: 'pos' });
+    applyLinkedOfflineTerminals(db, makeLogger(), [LOCAL_UUID]);
+    expect(cloudIdOf(LOCAL_UUID)).toBe(LOCAL_UUID);
+  });
+
+  it('leaves unlisted rows alone, and ignores a listed id this gateway does not have', () => {
+    insert(db, { id: LOCAL_UUID, origin: 'local', type: 'pos' });
+    insert(db, { id: CLOUD_ID_2, origin: 'local', type: 'kds' });
+    applyLinkedOfflineTerminals(db, makeLogger(), [LOCAL_UUID, CLOUD_ID]);
+    expect(cloudIdOf(LOCAL_UUID)).toBe(LOCAL_UUID);
+    // Control: the listed row above did link, so this refusal is the missing listing at work.
+    expect(cloudIdOf(CLOUD_ID_2)).toBeNull();
+    expect(db.prepare('SELECT COUNT(*) AS n FROM device').get()).toEqual({ n: 2 });
+  });
+
+  it('never rewrites a cloud-origin row, an already linked row or a revoked row', () => {
+    insert(db, { id: CLOUD_ID, origin: 'cloud', type: 'pos', cloudId: null });
+    insert(db, { id: CLOUD_ID_2, origin: 'local', type: 'pos', cloudId: 'other-cloud-id' });
+    insert(db, { id: LOCAL_UUID, origin: 'local', type: 'pos', status: 'revoked' });
+    applyLinkedOfflineTerminals(db, makeLogger(), [CLOUD_ID, CLOUD_ID_2, LOCAL_UUID]);
+    expect(cloudIdOf(CLOUD_ID)).toBeNull();
+    expect(cloudIdOf(CLOUD_ID_2)).toBe('other-cloud-id');
+    expect(cloudIdOf(LOCAL_UUID)).toBeNull();
   });
 });

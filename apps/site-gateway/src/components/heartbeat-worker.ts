@@ -37,6 +37,8 @@ export interface HeartbeatWorkerConfig {
   terminalReport?: () => TerminalReport;
   /** Applies `revokedTerminalIds` from the response (cloud ids). */
   revokeTerminals?: (cloudIds: string[]) => Promise<void>;
+  /** Links offline-paired terminals the cloud lists in `linkedOfflineTerminalIds` (their own ids). */
+  linkOfflineTerminals?: (ids: string[]) => Promise<void> | void;
   /**
    * The cloud revoked this gateway (401 with code DEVICE_REVOKED). The caller records the
    * revoked state; the worker then stops, since the credential will never work again.
@@ -184,6 +186,7 @@ export class HeartbeatWorker {
       const body = (await response.json().catch(() => null)) as {
         nextHeartbeatSec?: unknown;
         revokedTerminalIds?: unknown;
+        linkedOfflineTerminalIds?: unknown;
       } | null;
 
       const next = body?.nextHeartbeatSec;
@@ -201,6 +204,17 @@ export class HeartbeatWorker {
           await this.cfg.revokeTerminals(revoked);
         } catch (error) {
           this.logger.error({ err: error }, 'Failed to apply terminal revocations from the cloud');
+        }
+      }
+
+      const linked = Array.isArray(body?.linkedOfflineTerminalIds)
+        ? body.linkedOfflineTerminalIds.filter((id): id is string => typeof id === 'string')
+        : [];
+      if (linked.length > 0 && this.cfg.linkOfflineTerminals) {
+        try {
+          await this.cfg.linkOfflineTerminals(linked);
+        } catch (error) {
+          this.logger.error({ err: error }, 'Failed to link offline-added terminals');
         }
       }
     } catch (error) {
