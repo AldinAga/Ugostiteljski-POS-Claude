@@ -123,6 +123,32 @@ describe('Uredjaj start page', () => {
     );
   });
 
+  it('a device the cloud no longer knows (404) forgets the stored gateway and asks for a code', async () => {
+    window.localStorage.setItem(KEY, JSON.stringify(STORED));
+    // locate.service.ts where(): NotFoundException for an unknown or revoked terminal.
+    fetchMock.mockImplementation(() =>
+      json({ statusCode: 404, message: 'Not Found', error: 'Not Found' }, 404)
+    );
+
+    render(<DevicePage />);
+
+    expect(await screen.findByText('Unesite kod')).toBeTruthy();
+    expect(window.localStorage.getItem(KEY)).toBeNull();
+    expect(assign).not.toHaveBeenCalled();
+  });
+
+  it('a cloud fault (5xx) falls back to the stored gateway', async () => {
+    window.localStorage.setItem(KEY, JSON.stringify(STORED));
+    fetchMock.mockImplementation(() =>
+      json({ statusCode: 503, message: 'Service Unavailable' }, 503)
+    );
+
+    render(<DevicePage />);
+
+    await waitFor(() => expect(assign).toHaveBeenCalledWith(STORED.gatewayUrl));
+    expect(JSON.parse(window.localStorage.getItem(KEY)!)).toEqual(STORED);
+  });
+
   it('offline uses the stored gateway', async () => {
     window.localStorage.setItem(KEY, JSON.stringify(STORED));
     fetchMock.mockImplementation(() => Promise.reject(new TypeError('Failed to fetch')));

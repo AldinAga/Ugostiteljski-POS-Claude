@@ -117,8 +117,32 @@ async function post<T>(path: string, body: unknown, signal?: AbortSignal): Promi
     body: JSON.stringify(body),
     signal,
   });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  if (!res.ok) throw new HttpError(res.status);
   return (await res.json()) as T;
+}
+
+/** A refusal the cloud answered, as opposed to a request that never got an answer. */
+class HttpError extends Error {
+  constructor(readonly status: number) {
+    super(`HTTP ${status}`);
+  }
+}
+
+/**
+ * Whether the cloud's answer to `where` says this device is gone (revoked, replaced gateway, an
+ * unknown token): then the stored address is a dead end. Only no answer at all (offline, a
+ * timeout), a fault of the cloud (5xx) or its throttle (429) falls back to the stored gateway.
+ */
+function cloudForgotDevice(err: unknown): boolean {
+  return err instanceof HttpError && err.status >= 400 && err.status < 500 && err.status !== 429;
+}
+
+function forgetStored(): void {
+  try {
+    window.localStorage.removeItem(STORAGE_KEY);
+  } catch {
+    // Nothing stored that could be read either.
+  }
 }
 
 function base64Url(text: string): string {
@@ -192,11 +216,19 @@ export default function DeviceStartPage() {
       window.location.assign(stored.gatewayUrl);
       return;
     }
-    // Any failure (no network, timeout, an unknown device) falls back to the stored address:
-    // the gateway is the authority on whether this device may still use it.
+    // The cloud saying it no longer knows this device (404) is a verdict: the stored address
+    // leads to a gateway that will refuse it, so it is forgotten and a code is asked for. No
+    // answer at all (offline, a timeout) or a cloud fault falls back to the stored address.
     currentGatewayUrl(stored).then(
       (url) => window.location.assign(navigationTarget(stored, url)),
-      () => window.location.assign(stored.gatewayUrl)
+      (err) => {
+        if (cloudForgotDevice(err)) {
+          forgetStored();
+          setPhase('enter');
+          return;
+        }
+        window.location.assign(stored.gatewayUrl);
+      }
     );
   }, []);
 
