@@ -472,8 +472,12 @@ export class DevicePairingService {
    * tells a guesser nothing. The token is never logged. Offline-paired (6-digit) terminals never
    * received a token, so they have no locator_hash and cannot adopt: they ask for a code.
    */
-  adoptByLocator(locatorToken: unknown): CloudRedeemOutcome {
+  adoptByLocator(locatorToken: unknown, expectedType: unknown): CloudRedeemOutcome {
     const refused = { ...INVALID_CODE_OUTCOME, countsAsFailure: true } as const;
+    // The screen says which kind it is, like verifyPairingCode's expectedType: a till must never
+    // take over a kitchen screen's identity (or the reverse). Required, and checked BEFORE the
+    // credential rotates, so a wrong kind leaves the real device working.
+    if (expectedType !== 'pos' && expectedType !== 'kds') return refused;
     // The cloud mints the token as 32 random bytes in lowercase hex and hashes it as is.
     if (typeof locatorToken !== 'string' || !/^[0-9a-f]{64}$/.test(locatorToken)) {
       return refused;
@@ -498,7 +502,10 @@ export class DevicePairingService {
       this.logger.warn('A terminal adoption was refused (unknown or revoked locator)');
       return refused;
     }
-    if (row.device_type !== 'pos' && row.device_type !== 'kds') return refused;
+    if (row.device_type !== expectedType) {
+      this.logger.warn('A terminal adoption was refused (the screen is of another kind)');
+      return refused;
+    }
 
     // A claim, not a read-then-write: the UPDATE only lands while the row is still active and
     // still holds the credential read above, so two adoptions at once give one credential.

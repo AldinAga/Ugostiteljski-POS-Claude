@@ -580,9 +580,16 @@ export function registerApiRoutes(
   // unknown token.
   gateway.post(
     '/api/pairing/adopt',
-    { schema: { body: Type.Object({ locatorToken: Type.Optional(Type.Any()) }) } },
+    {
+      schema: {
+        body: Type.Object({
+          locatorToken: Type.Optional(Type.Any()),
+          expectedType: Type.Optional(Type.Any()),
+        }),
+      },
+    },
     async (request, reply) => {
-      const body = (request.body ?? {}) as { locatorToken?: unknown };
+      const body = (request.body ?? {}) as { locatorToken?: unknown; expectedType?: unknown };
       const clientKey = request.ip ?? 'unknown';
 
       const slot = pairingLimiter.reserve(clientKey);
@@ -599,7 +606,7 @@ export function registerApiRoutes(
           });
       }
 
-      const result = devicePairing.adoptByLocator(body.locatorToken);
+      const result = devicePairing.adoptByLocator(body.locatorToken, body.expectedType);
       if (!result.ok) {
         return reply
           .status(result.status)

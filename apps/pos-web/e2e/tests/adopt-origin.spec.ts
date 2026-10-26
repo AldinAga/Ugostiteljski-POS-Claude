@@ -115,7 +115,7 @@ test.describe('the gateway moved to a new address', () => {
 
     await expect(page.getByText('Unesite PIN')).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Unesite kod' })).toHaveCount(0);
-    expect(adoptBodies).toEqual([{ locatorToken: LOCATOR }]);
+    expect(adoptBodies).toEqual([{ locatorToken: LOCATOR, expectedType: 'pos' }]);
     expect(new URL(page.url()).origin).toBe(NEW_ORIGIN);
     expect(new URL(page.url()).hash).toBe('');
     expect(await stored(page)).toEqual({

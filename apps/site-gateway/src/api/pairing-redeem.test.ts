@@ -408,8 +408,13 @@ describe('POST /api/pairing/redeem', () => {
   });
 
   describe('POST /api/pairing/adopt (the gateway moved to a new address)', () => {
-    const adopt = (payload: unknown) =>
-      app.inject({ method: 'POST', url: '/api/pairing/adopt', payload: payload as never });
+    // The fake cloud's terminal is a kitchen screen, so its app says so (adopt.ts in kds-web).
+    const adopt = (payload: Record<string, unknown>, expectedType: string | null = 'kds') =>
+      app.inject({
+        method: 'POST',
+        url: '/api/pairing/adopt',
+        payload: (expectedType ? { ...payload, expectedType } : payload) as never,
+      });
     const asDevice = (id: string, credential: string) =>
       app.inject({
         method: 'GET',
@@ -450,6 +455,32 @@ describe('POST /api/pairing/redeem', () => {
       expect(res.statusCode).toBe(400);
       expect(res.json()).toEqual(unknownCode);
       expect(res.json().credential).toBeUndefined();
+    });
+
+    it("a kitchen screen's token presented by a till is refused before anything rotates", async () => {
+      const paired = (await redeem({ code: GOOD_CODE })).json();
+      const unknownCode = (await redeem({ code: 'ABCD2345' })).json();
+      const before = rows()[0].credential_hash;
+
+      const res = await adopt({ locatorToken: LOCATOR_TOKEN }, 'pos');
+
+      // The same constant-shape refusal as an unknown token or code: nothing tells them apart.
+      expect(res.statusCode).toBe(400);
+      expect(res.json()).toEqual(unknownCode);
+      expect(rows()[0].credential_hash).toBe(before);
+      // The kitchen screen's own credential still works.
+      expect((await asDevice(CLOUD_TERMINAL_ID, paired.credential)).statusCode).toBe(200);
+    });
+
+    it('an adopt that names no type, or an unknown one, is refused', async () => {
+      await redeem({ code: GOOD_CODE });
+      const before = rows()[0].credential_hash;
+      for (const type of [null, 'mobile', 'KDS']) {
+        const res = await adopt({ locatorToken: LOCATOR_TOKEN }, type);
+        expect(res.statusCode).toBe(400);
+        expect(res.json().error.code).toBe('INVALID_CODE');
+      }
+      expect(rows()[0].credential_hash).toBe(before);
     });
 
     it('a revoked terminal cannot adopt, and keeps no credential', async () => {

@@ -69,7 +69,11 @@ describe('kitchen screen adoptFromFragment', () => {
 
     await adoptFromFragment();
 
-    expect(postMock).toHaveBeenCalledWith('/api/pairing/adopt', { locatorToken: TOKEN });
+    expect(postMock).toHaveBeenCalledWith('/api/pairing/adopt', {
+      locatorToken: TOKEN,
+      // The gateway refuses another kind's row before it rotates anything.
+      expectedType: 'kds',
+    });
     expect(readDeviceCredential()).toEqual({
       deviceId: 'kds-cloud-1',
       credential: 'b'.repeat(64),

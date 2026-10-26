@@ -62,6 +62,8 @@ export async function adoptFromFragment(): Promise<void> {
   try {
     const response = await gatewayClient.post<AdoptResponse>(PAIRING_ADOPT_PATH, {
       locatorToken,
+      // The gateway refuses another kind's row before it rotates anything.
+      expectedType: 'kds',
     });
     if (!response.device.tenantId || response.deviceType !== 'kds') {
       setPairingNotice(ADOPT_REFUSED_NOTICE);

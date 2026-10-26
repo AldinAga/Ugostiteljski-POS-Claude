@@ -67,6 +67,8 @@ export async function adoptFromFragment(): Promise<void> {
   try {
     const response = await gatewayClient.post<AdoptResponse>(PAIRING_ADOPT_PATH, {
       locatorToken,
+      // The gateway refuses another kind's row before it rotates anything.
+      expectedType: 'pos',
     });
     // Same rules as a redeem: a credential without a tenant can never authenticate, and a
     // kitchen screen's identity is no till's.
