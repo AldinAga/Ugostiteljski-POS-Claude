@@ -306,7 +306,10 @@ export class FirstRunStepsService {
         const missing = requested.filter((s) => !(s.code in stationIdsByCode));
         if (missing.length > 0) {
           throw new ConflictException(
-            'Stanice nisu napravljene: ' + missing.map((s) => s.code).join(', ') + '.'
+            // The names the owner gave in the wizard (Serbian), never the internal codes.
+            'Stanice nisu napravljene: ' +
+              missing.map((s) => wanted.get(s.code) ?? DEFAULT_STATION_NAMES[s.code]).join(', ') +
+              '.'
           );
         }
       } else if (rows.length === 0) {
@@ -423,7 +426,11 @@ export class FirstRunStepsService {
           // The owner chose an empty menu earlier and has no products yet: the sample is still on
           // offer. The upgrade is itself a conditional UPDATE on result_ref = 'empty' whose
           // returned row is checked, so of any number of presses exactly one copies.
-          if (mode === 'sample' && existing === 0 && (await this.upgradeEmptyToSample(tx, tenantId))) {
+          if (
+            mode === 'sample' &&
+            existing === 0 &&
+            (await this.upgradeEmptyToSample(tx, tenantId))
+          ) {
             // fall through to the copy below
           } else {
             return { copied: false, products: existing, missingStationCodes: [] };

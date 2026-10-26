@@ -145,9 +145,10 @@ describe('first-run step "Stanice"', () => {
           values (${b.tenantId}, ${a.locationId}, 'Kitchen', 'Tudja')`
     );
 
-    await expect(service.createStations(a.tenantId, { stations: DEFAULTS })).rejects.toBeInstanceOf(
-      ConflictException
-    );
+    const attempt = service.createStations(a.tenantId, { stations: DEFAULTS });
+    await expect(attempt).rejects.toBeInstanceOf(ConflictException);
+    // The owner reads the stations by the names the wizard showed, never by their codes.
+    await expect(attempt).rejects.toThrow('Stanice nisu napravljene: Kuhinja.');
 
     expect(await stationRows(a.tenantId)).toHaveLength(0);
     const progress = await onboarding.getProgress(a.tenantId);
