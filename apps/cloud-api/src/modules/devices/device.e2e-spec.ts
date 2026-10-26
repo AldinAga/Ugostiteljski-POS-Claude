@@ -56,6 +56,8 @@ function jsColumnName(col: any): string {
 interface Constraint {
   col: string;
   values: any[];
+  /** True for drizzle's ne(): the row must differ from the bound value. */
+  ne?: boolean;
 }
 
 function collectConstraints(cond: any): Constraint[] {
@@ -67,8 +69,15 @@ function collectConstraints(cond: any): Constraint[] {
     if (!node || !Array.isArray(node.queryChunks)) return;
     let col: string | null = null;
     const values: any[] = [];
+    let ne = false;
     for (const chunk of node.queryChunks) {
-      if (isColumnChunk(chunk)) {
+      if (
+        chunk?.constructor?.name === 'StringChunk' &&
+        Array.isArray(chunk.value) &&
+        chunk.value.some((v: string) => v.includes('<>'))
+      ) {
+        ne = true;
+      } else if (isColumnChunk(chunk)) {
         col = jsColumnName(chunk);
       } else if (isParamChunk(chunk)) {
         values.push(chunk.value);
@@ -76,7 +85,7 @@ function collectConstraints(cond: any): Constraint[] {
         walk(chunk);
       }
     }
-    if (col !== null) out.push({ col, values });
+    if (col !== null) out.push({ col, values, ne });
   }
 }
 
@@ -87,7 +96,7 @@ function matchRow(row: Row, c: Constraint): boolean {
   // the atomic pairing-code redemption claim (`WHERE id = ? AND redeemedAt IS
   // NULL`) exercised by the TOCTOU race test below.
   if (c.values.length === 0) return row[c.col] === null || row[c.col] === undefined;
-  return c.values[0] === row[c.col];
+  return c.ne ? c.values[0] !== row[c.col] : c.values[0] === row[c.col];
 }
 
 // ---------------------------------------------------------------------------

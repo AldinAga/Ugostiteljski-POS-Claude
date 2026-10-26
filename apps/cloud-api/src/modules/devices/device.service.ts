@@ -1000,33 +1000,18 @@ export class DeviceService {
    * OrderService `ensureOrder`/`getOrderDetail` convention.
    */
   async revoke(id: string, tenantId: string) {
-    const device = await this.findById(id, tenantId);
-    if (!device) {
-      throw new NotFoundException('Device not found');
-    }
-    const isGateway = device.deviceType === 'site_gateway';
-    if (device.status === 'revoked' && !isGateway) {
-      return toPublicDevice(device); // idempotent
-    }
-
+    // The claim is the conditional UPDATE itself (tenant and "not yet revoked" in the WHERE, the
+    // returned row checked), so two concurrent revokes cannot both believe they did it and the
+    // revoked_at of the winner is never overwritten.
+    //
     // A terminal has no credential of its own: the gateway vouches for it. Revoking the gateway
-    // therefore has to take its terminals with it in the same transaction, or they would stay
-    // 'active' under a parent that can no longer vouch. Both statements carry the tenant, because
-    // parent_device_id is a plain foreign key and says nothing about tenants. A gateway that is
-    // already revoked still runs the cascade, so a half-finished earlier revoke is completed.
+    // therefore takes its terminals with it in the same transaction, or they would stay 'active'
+    // under a parent that can no longer vouch. The cascade carries the tenant too, because
+    // parent_device_id is a plain foreign key and says nothing about tenants.
     return this.db.transaction(async (tx: any) => {
       const now = new Date();
-      let current = device;
-      if (device.status !== 'revoked') {
-        const [updated] = await tx
-          .update(schema.devices)
-          .set({ status: 'revoked', revokedAt: now, updatedAt: now })
-          .where(and(eq(schema.devices.id, id), eq(schema.devices.tenantId, tenantId)))
-          .returning();
-        current = updated;
-      }
-      if (isGateway) {
-        await tx
+      const cascade = () =>
+        tx
           .update(schema.devices)
           .set({ status: 'revoked', revokedAt: now, updatedAt: now })
           .where(
@@ -1036,8 +1021,37 @@ export class DeviceService {
               ne(schema.devices.status, 'revoked')
             )
           );
+
+      const [claimed] = await tx
+        .update(schema.devices)
+        .set({ status: 'revoked', revokedAt: now, updatedAt: now })
+        .where(
+          and(
+            eq(schema.devices.id, id),
+            eq(schema.devices.tenantId, tenantId),
+            ne(schema.devices.status, 'revoked')
+          )
+        )
+        .returning();
+      if (claimed) {
+        if (claimed.deviceType === 'site_gateway') await cascade();
+        return toPublicDevice(claimed);
       }
-      return toPublicDevice(current);
+
+      // Nothing was claimed: the device is unknown, belongs to another tenant (both are the same
+      // 404), or is already revoked. This read only picks which; it decides nothing.
+      const [existing] = await tx
+        .select()
+        .from(schema.devices)
+        .where(and(eq(schema.devices.id, id), eq(schema.devices.tenantId, tenantId)))
+        .limit(1);
+      if (!existing) {
+        throw new NotFoundException('Device not found');
+      }
+      // A second revoke answers with the already-revoked device and changes nothing. A revoked
+      // gateway still runs the cascade, which completes a half-finished earlier revoke.
+      if (existing.deviceType === 'site_gateway') await cascade();
+      return toPublicDevice(existing);
     });
   }
 

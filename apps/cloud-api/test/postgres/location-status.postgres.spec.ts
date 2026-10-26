@@ -121,6 +121,25 @@ describe('location status and the gateway revoke cascade (Postgres)', () => {
     expect(foreign).toEqual({ gateway: null, terminals: [], legacyTerminalCount: 0 });
   });
 
+  it("the device read has its own tenant predicate: another tenant's rows on this location never show", async () => {
+    const t = await makeTenant('Tudji');
+    // Rows of tenant A that sit on tenant B's location (location_id is a plain foreign key).
+    // Tenant B asking about its OWN location passes the location check, so only the predicate on
+    // the device query stands between B and these rows.
+    await device(a.tenantId, t.loc, 'pos', { credential: true, name: 'Tudja kasa' });
+    await device(a.tenantId, t.loc, 'site_gateway', { credential: true, name: 'Tudji gateway' });
+    await grant(
+      { ...a, loc: t.loc },
+      'pos',
+      { authority: t.gateway, ttlMs: 600_000 }
+    );
+
+    const own = await service.locationStatus(t.tenantId, t.loc);
+    expect(own.gateway?.id).toBe(t.gateway);
+    expect(own.terminals.map((x) => x.name)).not.toContain('Tudja kasa');
+    expect(own.terminals).toHaveLength(0);
+  });
+
   it('a malformed locationId answers the empty shape instead of a database error', async () => {
     await expect(service.locationStatus(a.tenantId, 'not-a-uuid')).resolves.toEqual({
       gateway: null,
@@ -190,6 +209,23 @@ describe('location status and the gateway revoke cascade (Postgres)', () => {
     // A terminal of another gateway is not this gateway's to take down.
     expect(await statusOf(otherChild)).toBe('active');
     expect(await statusOf(other)).toBe('active');
+  });
+
+  it('a second revoke answers with the revoked device and leaves revoked_at alone', async () => {
+    const t = await makeTenant('Dvaput');
+    const till = await device(t.tenantId, t.loc, 'pos', { parent: t.gateway });
+    const first: any = await service.revoke(till, t.tenantId);
+    expect(first.status).toBe('revoked');
+    const before: any = await db.execute(sql`select revoked_at from devices where id = ${till}`);
+
+    const second: any = await service.revoke(till, t.tenantId);
+    expect(second.status).toBe('revoked');
+    const after: any = await db.execute(sql`select revoked_at from devices where id = ${till}`);
+    expect(after.rows[0].revoked_at).toEqual(before.rows[0].revoked_at);
+    // An unknown id is still a 404, so "already revoked" and "never existed" stay different.
+    await expect(service.revoke(randomUUID(), t.tenantId)).rejects.toBeInstanceOf(
+      NotFoundException
+    );
   });
 
   it("revoke of another tenant's gateway is 404 and cascades nothing", async () => {

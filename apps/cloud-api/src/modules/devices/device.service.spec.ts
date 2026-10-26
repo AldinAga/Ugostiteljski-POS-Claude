@@ -801,101 +801,54 @@ describe('DeviceService', () => {
   });
 
   describe('revoke', () => {
-    it('throws NotFoundException when the device does not exist', async () => {
+    // The tenant and "not yet revoked" predicates live inside the conditional UPDATE and are
+    // proven against real SQL in test/postgres/location-status.postgres.spec.ts; these pin the
+    // flow around it (what is answered when the claim returns a row, and when it returns none).
+    const claimWith = (rows: any[]) =>
+      db.update.mockReturnValue({
+        set: jest.fn(() => ({ where: jest.fn(() => ({ returning: jest.fn().mockResolvedValue(rows) })) })),
+      });
+    const readWith = (rows: any[]) =>
       db.select.mockReturnValue({
-        from: () => ({ where: () => ({ limit: jest.fn().mockResolvedValue([]) }) }),
+        from: () => ({ where: () => ({ limit: jest.fn().mockResolvedValue(rows) }) }),
       });
 
+    it('throws NotFoundException when the claim matches nothing and the device is not there', async () => {
+      claimWith([]);
+      readWith([]);
       await expect(service.revoke('missing', 't1')).rejects.toBeInstanceOf(NotFoundException);
     });
 
-    it("revokes a device that belongs to the caller's own tenant (tenantId supplied and matches)", async () => {
-      db.select.mockReturnValue({
-        from: () => ({
-          where: () => ({
-            limit: jest
-              .fn()
-              .mockResolvedValue([
-                { id: 'dev-1', tenantId: 't1', status: 'active', credentialHash: 'x' },
-              ]),
-          }),
-        }),
-      });
-      db.update.mockReturnValue({
-        set: jest.fn(() => ({
-          where: jest.fn(() => ({
-            returning: jest.fn().mockResolvedValue([
-              {
-                id: 'dev-1',
-                tenantId: 't1',
-                status: 'revoked',
-                revokedAt: new Date(),
-                credentialHash: 'x',
-              },
-            ]),
-          })),
-        })),
-      });
-
-      const result = await service.revoke('dev-1', 't1');
-      expect(result.status).toBe('revoked');
-    });
-
-    // Cross-tenant IDOR fix: an admin authorized (settings.manage) only within
-    // their OWN tenant must not be able to revoke a device belonging to a
-    // DIFFERENT tenant. DeviceController now threads request.tenantId through;
-    // at the service layer this means the id+tenantId lookup finds nothing —
-    // same "cross-tenant miss looks like not-found" convention as OrderService.
-    it('throws NotFoundException (not the device) when the device belongs to a DIFFERENT tenant', async () => {
-      db.select.mockReturnValue({
-        from: () => ({ where: () => ({ limit: jest.fn().mockResolvedValue([]) }) }), // simulates tenantId predicate excluding the row
-      });
-
-      await expect(service.revoke('dev-1', 't2')).rejects.toBeInstanceOf(NotFoundException);
-      expect(db.update).not.toHaveBeenCalled();
-    });
-
-    it('is idempotent when the device is already revoked', async () => {
-      db.select.mockReturnValue({
-        from: () => ({
-          where: () => ({
-            limit: jest
-              .fn()
-              .mockResolvedValue([{ id: 'dev-1', status: 'revoked', credentialHash: 'x' }]),
-          }),
-        }),
-      });
-
-      const result = await service.revoke('dev-1', 't1');
-      expect(result.status).toBe('revoked');
-      expect(db.update).not.toHaveBeenCalled();
-    });
-
-    it('revokes an active device', async () => {
-      db.select.mockReturnValue({
-        from: () => ({
-          where: () => ({
-            limit: jest
-              .fn()
-              .mockResolvedValue([{ id: 'dev-1', status: 'active', credentialHash: 'x' }]),
-          }),
-        }),
-      });
-      db.update.mockReturnValue({
-        set: jest.fn(() => ({
-          where: jest.fn(() => ({
-            returning: jest
-              .fn()
-              .mockResolvedValue([
-                { id: 'dev-1', status: 'revoked', revokedAt: new Date(), credentialHash: 'x' },
-              ]),
-          })),
-        })),
-      });
-
+    it('revokes an active device and never returns its credential hash', async () => {
+      claimWith([
+        {
+          id: 'dev-1',
+          tenantId: 't1',
+          deviceType: 'pos',
+          status: 'revoked',
+          revokedAt: new Date(),
+          credentialHash: 'x',
+        },
+      ]);
       const result = await service.revoke('dev-1', 't1');
       expect(result.status).toBe('revoked');
       expect(result).not.toHaveProperty('credentialHash');
+      // A terminal has no children: only the claim ran.
+      expect(db.update).toHaveBeenCalledTimes(1);
+    });
+
+    it('answers a second revoke with the already-revoked device and writes nothing more', async () => {
+      claimWith([]);
+      readWith([{ id: 'dev-1', status: 'revoked', deviceType: 'pos', credentialHash: 'x' }]);
+      const result = await service.revoke('dev-1', 't1');
+      expect(result.status).toBe('revoked');
+      expect(db.update).toHaveBeenCalledTimes(1); // the failed claim only
+    });
+
+    it('a claimed gateway also revokes its terminals', async () => {
+      claimWith([{ id: 'gw-1', status: 'revoked', deviceType: 'site_gateway', credentialHash: 'x' }]);
+      await service.revoke('gw-1', 't1');
+      expect(db.update).toHaveBeenCalledTimes(2);
     });
   });
 
