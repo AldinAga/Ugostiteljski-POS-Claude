@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { saveDeviceCredential } from '@/utils/deviceCredential';
+import { readDeviceCredential, saveDeviceCredential } from '@/utils/deviceCredential';
 import {
   acceptSession,
   bootstrapSession,
@@ -95,6 +95,38 @@ describe('session bootstrap on the gateway origin', () => {
     const headers = fetchMock.mock.calls[0][1]?.headers as Record<string, string>;
     expect(headers['X-Device-ID']).toBe('dev-1');
     expect(headers['X-Device-Credential']).toBe('secret-1');
+  });
+
+  it('keeps the credential on a 503 without a terminal code, and clears an unlinked till', async () => {
+    saveDeviceCredential({ deviceId: 'dev-1', credential: 'secret-1', tenantId: 't1' });
+    const original = window.location;
+    Object.defineProperty(window, 'location', {
+      configurable: true,
+      writable: true,
+      value: { ...original, pathname: '/tables', href: 'http://localhost/tables' },
+    });
+    try {
+      vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+        new Response(JSON.stringify({ message: 'Device check unavailable' }), { status: 503 })
+      );
+      await expect(bootstrapSession()).rejects.toThrow();
+      expect(readDeviceCredential()).not.toBeNull();
+
+      clearSessionMemory();
+      vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+        new Response(JSON.stringify({ error: { code: 'TERMINAL_NOT_LINKED', message: 'm' } }), {
+          status: 503,
+        })
+      );
+      expect(await bootstrapSession()).toBeNull();
+      expect(readDeviceCredential()).toBeNull();
+    } finally {
+      Object.defineProperty(window, 'location', {
+        configurable: true,
+        writable: true,
+        value: original,
+      });
+    }
   });
 
   it('does not call the cloud at all from an unpaired till', async () => {

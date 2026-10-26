@@ -3,6 +3,7 @@ import {
   ExecutionContext,
   Inject,
   Injectable,
+  ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
 import { ThrottlerException } from '@nestjs/throttler';
@@ -24,6 +25,14 @@ export interface GatewayTerminalPrincipal {
 }
 
 export const TERMINAL_ID_HEADER = 'x-terminal-id';
+
+/**
+ * Body code of the 401 for a terminal the cloud refuses AFTER the gateway itself authenticated
+ * (unknown, revoked, or not this gateway's). It is the only 401 that tells a till its own identity
+ * is dead. A failed GATEWAY credential carries no code: that is the gateway's problem, not the
+ * till's, and a till must not drop its credential because of it.
+ */
+export const TERMINAL_REFUSED_CODE = 'TERMINAL_REFUSED';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -51,7 +60,10 @@ interface FailureWindow {
  *
  * A request without X-Terminal-Id is not touched at all.
  *
- * Every failure once a terminal id is presented is the same 401, whichever check failed. This
+ * Every authentication failure once a terminal id is presented is a 401 with the same message;
+ * only a refused TERMINAL (the gateway authenticated) also carries the code TERMINAL_REFUSED. A
+ * fault that is not a refusal (a database error) is a 503, never a 401: a short outage must not
+ * read as 'your terminal is revoked'. This
  * guard runs BEFORE the throttler (the throttler's key needs the terminal it establishes), so it
  * counts its own failures, in process memory: wrong GATEWAY credentials per address (answered 429
  * before any database work once past the limit), and a gateway's failed terminal checks per
@@ -108,13 +120,13 @@ export class GatewayTerminalGuard implements CanActivate {
   }
 
   /** Counts an authentication refusal against `key`; anything else (a database error) is not one. */
-  private refusal(err: unknown, key: string): UnauthorizedException {
+  private refusal(err: unknown, key: string): UnauthorizedException | ServiceUnavailableException {
     // Whatever went wrong must not be told apart by the caller.
     if (err instanceof UnauthorizedException) {
       this.recordFailure(key, Date.now());
       return err;
     }
-    return new UnauthorizedException('Invalid device credential');
+    return new ServiceUnavailableException('Device check unavailable');
   }
 
   private assertBelowLimit(key: string, response: any): void {
@@ -130,7 +142,11 @@ export class GatewayTerminalGuard implements CanActivate {
     gateway: AuthenticatedGateway,
     terminalId: string | undefined
   ): Promise<GatewayTerminalPrincipal> {
-    const refuse = () => new UnauthorizedException('Invalid device credential');
+    const refuse = () =>
+      new UnauthorizedException({
+        code: TERMINAL_REFUSED_CODE,
+        message: 'Invalid device credential',
+      });
     if (!terminalId || !UUID_RE.test(terminalId)) throw refuse();
 
     // The terminal id is a claim by the caller. It counts only as an ACTIVE child of THIS

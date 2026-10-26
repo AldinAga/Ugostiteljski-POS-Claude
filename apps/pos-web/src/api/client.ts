@@ -10,7 +10,7 @@ import { readDeviceCredential } from '@/utils/deviceCredential';
 import {
   DEVICE_CREDENTIAL_HEADER,
   DEVICE_ID_HEADER,
-  handleGatewayUnauthorized,
+  handleDeviceRejection,
   isDeviceRejectionBody,
 } from '@/utils/deviceRejected';
 import { appPath, servedByGateway } from '@/utils/gatewayMode';
@@ -71,11 +71,12 @@ export function withDeviceHeaders<T extends InternalAxiosRequestConfig>(config: 
  * says nothing about the till, so the credential stays.
  */
 export function handleApiError(error: AxiosError): void {
-  if (error.response?.status !== 401) return;
-  if (servedByGateway() && isDeviceRejectionBody(error.response.data)) {
-    handleGatewayUnauthorized();
+  // By code, at any status: the gateway answers an unlinked till with a 503.
+  if (servedByGateway() && isDeviceRejectionBody(error.response?.data)) {
+    handleDeviceRejection(error.response?.data);
     return;
   }
+  if (error.response?.status !== 401) return;
   if (window.location.pathname !== appPath('/login')) {
     notifyUnauthorized();
     window.location.href = appPath('/login');

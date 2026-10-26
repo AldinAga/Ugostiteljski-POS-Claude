@@ -1,8 +1,16 @@
-import { ExecutionContext, UnauthorizedException } from '@nestjs/common';
+import {
+  ExecutionContext,
+  ServiceUnavailableException,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { ThrottlerException } from '@nestjs/throttler';
 import { createHash, randomUUID } from 'node:crypto';
 import { FakeDevicesDb, FakeDeviceRow } from '../../../test/helpers/fake-devices-db';
-import { GatewayTerminalGuard, TERMINAL_AUTH_FAILURE_LIMIT } from './gateway-terminal.guard';
+import {
+  GatewayTerminalGuard,
+  TERMINAL_AUTH_FAILURE_LIMIT,
+  TERMINAL_REFUSED_CODE,
+} from './gateway-terminal.guard';
 
 const sha = (v: string) => createHash('sha256').update(v).digest('hex');
 
@@ -152,6 +160,12 @@ describe('GatewayTerminalGuard', () => {
     ],
   ];
 
+  const gatewayFailures = new Set([
+    'a terminal of a revoked gateway',
+    'a wrong gateway credential',
+    'an unknown gateway id',
+  ]);
+
   it.each(refused)('answers the one uniform 401 for %s', async (_name, build) => {
     const request = build();
     const { context } = contextFor(request);
@@ -160,6 +174,13 @@ describe('GatewayTerminalGuard', () => {
 
     expect(error).toBeInstanceOf(UnauthorizedException);
     expect(error.getResponse()).toMatchObject({ message: 'Invalid device credential' });
+    // Only a refused TERMINAL (the gateway authenticated) tells a till its identity is dead; a
+    // failed GATEWAY credential is the plain uniform 401 with no code.
+    if (gatewayFailures.has(_name)) {
+      expect(error.getResponse()).not.toHaveProperty('code');
+    } else {
+      expect(error.getResponse()).toMatchObject({ code: TERMINAL_REFUSED_CODE });
+    }
     expect(request.gatewayTerminal).toBeUndefined();
     expect(request.tenantId).toBeUndefined();
   });
@@ -197,19 +218,32 @@ describe('GatewayTerminalGuard', () => {
     await expect(guard.canActivate(contextFor(good).context)).resolves.toBe(true);
   });
 
-  it('turns a database error into the same 401 and does not count it against anyone', async () => {
+  it('turns a database error into a 503 (never a 401) and does not count it against anyone', async () => {
     const real = db.select.bind(db);
     (db as any).select = () => {
       throw new Error('connection refused');
     };
     for (let i = 0; i < TERMINAL_AUTH_FAILURE_LIMIT + 2; i++) {
       const error: any = await guard.canActivate(contextFor(req()).context).catch((e) => e);
-      expect(error).toBeInstanceOf(UnauthorizedException);
-      expect(error.message).toBe('Invalid device credential');
+      expect(error).toBeInstanceOf(ServiceUnavailableException);
+      expect(error.getStatus()).toBe(503);
     }
     // An outage is not a guesser: once the database is back the same caller is let in.
     (db as any).select = real;
     await expect(guard.canActivate(contextFor(req()).context)).resolves.toBe(true);
+  });
+
+  it('a database error during the terminal lookup (after the gateway authenticated) is also a 503', async () => {
+    const real = db.select.bind(db);
+    let calls = 0;
+    (db as any).select = (...args: unknown[]) => {
+      calls += 1;
+      if (calls > 1) throw new Error('connection reset');
+      return (real as any)(...args);
+    };
+    const error: any = await guard.canActivate(contextFor(req()).context).catch((e) => e);
+    expect(error).toBeInstanceOf(ServiceUnavailableException);
+    expect(error.getResponse()).not.toHaveProperty('code', TERMINAL_REFUSED_CODE);
   });
 
   it('a revoked terminal that keeps polling is refused alone: a valid sibling behind the same gateway still gets in', async () => {

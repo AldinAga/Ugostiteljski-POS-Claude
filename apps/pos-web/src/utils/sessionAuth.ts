@@ -2,7 +2,7 @@ import { readDeviceCredential } from '@/utils/deviceCredential';
 import {
   DEVICE_CREDENTIAL_HEADER,
   DEVICE_ID_HEADER,
-  handleGatewayUnauthorized,
+  handleDeviceRejection,
   isDeviceRejectionBody,
 } from '@/utils/deviceRejected';
 import { servedByGateway } from '@/utils/gatewayMode';
@@ -97,11 +97,20 @@ export function bootstrapSession(): Promise<SessionUser | null> {
     cache: 'no-store',
   })
     .then(async (response) => {
-      if (response.status === 401) {
-        // The proxy refusing the DEVICE is not a missing session: the till itself is dead.
-        if (servedByGateway() && isDeviceRejectionBody(await response.json().catch(() => null))) {
-          handleGatewayUnauthorized();
+      // The proxy refusing the DEVICE (by code, at 401 or 503) is not a missing session: the till
+      // itself is dead. Any other failure keeps the credential.
+      if (servedByGateway() && !response.ok) {
+        const body = await response
+          .clone()
+          .json()
+          .catch(() => null);
+        if (isDeviceRejectionBody(body)) {
+          handleDeviceRejection(body);
+          notifyUnauthorized();
+          return null;
         }
+      }
+      if (response.status === 401) {
         notifyUnauthorized();
         return null;
       }

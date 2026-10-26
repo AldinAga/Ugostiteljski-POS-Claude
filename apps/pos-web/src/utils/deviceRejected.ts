@@ -29,8 +29,14 @@ export const PAIRING_ROUTE = '/pairing';
  * retry would also spend one of the ten failed-attempt slots the operator will need in a moment
  * to actually re-pair. Clear once, redirect once, stop.
  */
-export function handleGatewayUnauthorized(): void {
+export function handleGatewayUnauthorized(notice?: string): void {
   clearDeviceCredential();
+  try {
+    // The navigation below reloads the app; this is how the code screen can still say why.
+    sessionStorage.setItem(NOTICE_KEY, notice ?? REPAIR_NOTICE);
+  } catch {
+    // No storage: the code screen simply has no explanation.
+  }
   // appPath: behind the gateway the app lives under /kasa/, and a bare /pairing would leave it.
   if (window.location.pathname !== appPath(PAIRING_ROUTE)) {
     // Full navigation rather than a router push: this is called from an axios interceptor with
@@ -41,13 +47,56 @@ export function handleGatewayUnauthorized(): void {
 }
 
 /**
- * True when a 401 body says the DEVICE was refused, as opposed to a staff session or PIN.
- * Two shapes reach the browser through the gateway's /api/backend proxy: the gateway's own
- * default-deny answer ({error:{code:'DEVICE_UNAUTHORIZED'}}), and the cloud's refusal of the
- * terminal identity the gateway forwarded ({message:'Invalid device credential'}).
+ * Codes that say the TERMINAL itself is dead or unusable, matched on the code only (never on
+ * message text, which the cloud also uses for failures that are not about this till):
+ *  - DEVICE_UNAUTHORIZED: the gateway's own default-deny answer ({error:{code}});
+ *  - TERMINAL_NOT_LINKED: the gateway's 503 for a till it paired without the cloud (the old
+ *    6-digit code), which can never call the cloud and needs a new code;
+ *  - TERMINAL_REFUSED: the cloud's 401 once the gateway authenticated and the terminal is
+ *    unknown, revoked or not this gateway's ({code} at the top level).
+ * A plain 401, or a 503 without one of these codes (a cloud outage), is NOT a dead till.
  */
+const DEVICE_REJECTION_CODES = new Set([
+  'DEVICE_UNAUTHORIZED',
+  'TERMINAL_NOT_LINKED',
+  'TERMINAL_REFUSED',
+]);
+
+export const REPAIR_NOTICE = 'Terminal treba ponovo povezati — zatražite novi kod od menadžera.';
+const NOTICE_KEY = 'pairing_notice';
+
+interface RejectionBody {
+  code?: unknown;
+  message?: unknown;
+  error?: { code?: unknown; message?: unknown };
+}
+
 export function isDeviceRejectionBody(data: unknown): boolean {
   if (!data || typeof data !== 'object') return false;
-  const body = data as { message?: unknown; error?: { code?: unknown } };
-  return body.error?.code === 'DEVICE_UNAUTHORIZED' || body.message === 'Invalid device credential';
+  const body = data as RejectionBody;
+  return [body.code, body.error?.code].some(
+    (c) => typeof c === 'string' && DEVICE_REJECTION_CODES.has(c)
+  );
+}
+
+/** The gateway's own Serbian wording for a rejection, when it sent one that names no admin. */
+export function deviceRejectionMessage(data: unknown): string | undefined {
+  const message = (data as RejectionBody | undefined)?.error?.message;
+  return typeof message === 'string' && !/admin/i.test(message) ? message : undefined;
+}
+
+/** What the code screen says after a rejection; read once. */
+export function takePairingNotice(): string | null {
+  try {
+    const notice = sessionStorage.getItem(NOTICE_KEY);
+    sessionStorage.removeItem(NOTICE_KEY);
+    return notice;
+  } catch {
+    return null;
+  }
+}
+
+/** A rejected till clears its credential and lands on the code screen, told why. */
+export function handleDeviceRejection(data: unknown): void {
+  handleGatewayUnauthorized(deviceRejectionMessage(data));
 }
