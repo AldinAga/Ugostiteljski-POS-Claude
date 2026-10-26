@@ -318,6 +318,42 @@ describe('gateway heartbeat in both directions (Postgres)', () => {
       expect((await device(foreign)).tenant_id).toBe(stranger.tenantId);
     });
 
+    it('does not list an offline-paired id that another gateway of the same tenant paired first', async () => {
+      const mine = await makeGateway();
+      const theirs = await makeGateway(mine.tenantId);
+      const contested = randomUUID();
+      const offline = { deviceType: 'pos', name: 'Kasa' };
+      // Their row is itself paired_offline, so only the parent predicate can tell it from mine.
+      const theirs1 = await beat(theirs, {
+        terminals: [{ id: contested, lastSeenAt: null, offlinePaired: offline }],
+      });
+      expect(theirs1.linkedOfflineTerminalIds).toEqual([contested]);
+
+      const res = await beat(mine, {
+        terminals: [{ id: contested, lastSeenAt: null, offlinePaired: offline }],
+      });
+
+      expect(res.linkedOfflineTerminalIds).toEqual([]);
+      expect((await device(contested)).parent_device_id).toBe(theirs.id);
+    });
+
+    it('does not list an offline-paired id held by a gateway of another tenant', async () => {
+      const mine = await makeGateway();
+      const stranger = await makeGateway();
+      const contested = randomUUID();
+      const offline = { deviceType: 'kds', name: 'Šank' };
+      await beat(stranger, {
+        terminals: [{ id: contested, lastSeenAt: null, offlinePaired: offline }],
+      });
+
+      const res = await beat(mine, {
+        terminals: [{ id: contested, lastSeenAt: null, offlinePaired: offline }],
+      });
+
+      expect(res.linkedOfflineTerminalIds).toEqual([]);
+      expect((await device(contested)).tenant_id).toBe(stranger.tenantId);
+    });
+
     it('lists nothing for a plain report without offlinePaired entries', async () => {
       const gw = await makeGateway();
       const t = await claimTerminal(gw);
