@@ -12,6 +12,9 @@ reachable from the LAN by IP:port. No reverse proxy, plain HTTP.
 | pos-web          | http://192.168.1.199:18081                    |
 | kds-web          | http://192.168.1.199:18082                    |
 | site-gateway     | http://192.168.1.199:13100/admin              |
+| kasa (gateway)   | http://192.168.1.199:13100/kasa/              |
+| kuhinja (gateway)| http://192.168.1.199:13100/kuhinja/           |
+| start page       | http://192.168.1.199:13001/uredjaj            |
 | cloud-api        | http://192.168.1.199:13000/api/v1/health/live |
 
 Postgres and Redis publish no port. A fresh database is seeded with the demo
@@ -38,8 +41,10 @@ reuse the pnpm store.
    `claude-pos-ci`) and leaves it running;
 2. creates `/volume1/ci/pos/staging.env` with fresh secrets on the first deploy
    only (`gen-secrets.js`, mode 600, never in git or an image);
-3. installs and builds the backend in the builder (`build.sh backend`) and
-   builds `pos-api-claude` from that output;
+3. installs and builds the backend in the builder (`build.sh backend`), including
+   the till and kitchen bundles the gateway serves at `/kasa/` and `/kuhinja/`
+   (`VITE_SERVED_BY_GATEWAY=1`, `VITE_START_PAGE_URL=http://<NAS>:13001/uredjaj`),
+   and builds `pos-api-claude` from that output;
 4. brings up postgres, redis and cloud-api; cloud-api applies migrations
    before it listens, and `up --wait` waits for its healthcheck;
 5. seeds the demo data if the database has no licensed demo tenant, and reads the demo
@@ -104,6 +109,100 @@ Kako je povezano i zašto:
   `GET /v1/keys` roditelja ako ga ne postaviš u `staging.env`. Dok roditelj nema objavljen skup
   ključeva (odgovara 503), gateway ostaje zaključan i deploy to upozorenjem kaže.
 - Nijedan token nije u gitu, u slici ni u komandnoj liniji; prazni su podržano stanje.
+
+## Onboarding on staging: what it can and cannot show
+
+Measured on 2026-10-26 (Task 31), not assumed:
+
+- **No reverse proxy in front of cloud-api, `TRUST_PROXY_HOPS=0`.** Port 13000 is published
+  straight to the container, and nothing adds `X-Forwarded-For`. Docker on this NAS rewrites the
+  source address: a connection from a LAN PC (192.168.1.28) shows up inside `pos-cloud-api-claude`
+  as `172.29.0.1`, the bridge gateway of `claude-pos_default` (read from `/proc/net/tcp6` in the
+  container while the connection was open). A higher hop count would only make `request.ip`
+  whatever a client writes into `X-Forwarded-For`.
+- **Gateway discovery by public IP is not exercisable here.** The gateway reaches the cloud at
+  `http://cloud-api:3000` from its own container address (`172.29.0.5`); a tablet arrives as
+  `172.29.0.1`. The two never match, and both are private, so `POST /onboarding/locate` answers
+  `no_gateway_seen` for a gateway code by design (it fails closed instead of guessing). On staging
+  the gateway code is typed on the gateway's own page, `http://192.168.1.199:13100/` (the address
+  and the QR in "Upravljanje lokalom" point there). Till and kitchen codes do resolve: locate
+  takes their address from the gateway's heartbeat, which reports `GATEWAY_PUBLIC_URL`
+  (`http://192.168.1.199:13100`) first.
+- **The start page has no service worker here.** Browsers register service workers only on https
+  (or localhost); `http://192.168.1.199:13001/uredjaj` is plain http, so the "opens without the
+  internet" part of the start page needs an https origin (Spike 0A used a tunnel for it).
+- **One gateway.** `pos-site-gateway-claude` belongs to one restaurant at a time. To link it to a
+  new tenant, first remove the old gateway in that restaurant's "Upravljanje lokalom" ("Ukloni
+  uređaj"); the gateway then reports itself unlinked and takes a new code.
+- Old tills on 18081/18082 still log in with employee code + PIN (`LEGACY_PIN_LOGIN_ENABLED=true`
+  on staging only).
+
+Smoke test (credentials as arguments or `SMOKE_OWNER_EMAIL`/`SMOKE_OWNER_PASSWORD`, never in git):
+
+```bash
+node scripts/smoke-onboarding.mjs --cloud http://192.168.1.199:13000 \
+  --gateway http://192.168.1.199:13100 --owner-email <e-mail> --owner-password <lozinka>
+```
+
+It logs in, finishes pending first-run steps, issues a till code, checks that locate points at the
+gateway, redeems the code through the gateway and waits (120 s) for the till to show `online`.
+Add `--link-gateway` when the location has no gateway yet and the gateway is unlinked. It creates
+a real till device: remove it afterwards in "Upravljanje lokalom".
+
+## Ručna provera vlasnika: povezivanje samo kroz čarobnjak
+
+Proverava vlasnik, na pravom tabletu i kasi u lokalnoj mreži. Upiši DA/NE i vreme posle svakog
+koraka; ako je NE, napiši šta piše na ekranu (ili pošalji snimak ekrana).
+
+Pre početka:
+
+- Treba ti nalog vlasnika novog restorana (napravljen u Centralnom adminu, aktiviran na
+  `/aktivacija`).
+- Gateway na stagingu sme biti povezan samo sa jednim restoranom. Ako je i dalje povezan sa
+  prethodnim, u tom restoranu otvori „Upravljanje lokalom“ i klikni „Ukloni uređaj“ kod
+  gateway-a. Na `http://192.168.1.199:13100/` posle najviše minut-dva više ne sme da piše
+  „Povezan sa: …“.
+
+Koraci:
+
+1. Na računaru se prijavi na `http://192.168.1.199:13001` kao vlasnik novog restorana. Otvara
+   se „Prvo pokretanje“. Prođi korake Lokal, Stanice, Vaš PIN za kasu, Meni (izaberi primer
+   menija) i Stolovi. Zapamti PIN koji si upisao.
+   - Rezultat: ____
+2. Na koraku za povezivanje klikni da napraviš kod za gateway. Na tabletu otvori
+   `http://192.168.1.199:13001/uredjaj` i upiši taj kod.
+   - Očekivano na stagingu: poruka „Gateway nije pronađen. Na kasi otvorite adresu prikazanu u
+     Upravljanju lokalom ili na nalepnici gateway-a.“ (staging ne može da prepozna gateway po
+     javnoj adresi, vidi gore). Ako se umesto toga otvori gateway, i to upiši.
+   - Rezultat: ____
+3. Na tabletu otvori `http://192.168.1.199:13100/` i tamo upiši isti kod za gateway.
+   - Očekivano: posle najviše minut na toj strani piše „Povezan sa: <naziv restorana> — <lokal>“,
+     a u čarobnjaku gateway prelazi u „Na mreži“.
+   - Rezultat: ____
+4. U čarobnjaku (ili u „Upravljanje lokalom“) napravi kod za kasu. Na kasi otvori
+   `http://192.168.1.199:13001/uredjaj` i upiši kod.
+   - Očekivano: kasa sama prelazi na `http://192.168.1.199:13100/kasa/`, uparuje se i traži PIN.
+     Upiši PIN iz koraka 1. Kasa se otvara bez imejla i lozinke. U čarobnjaku kasa je „Na mreži“.
+   - Rezultat: ____
+5. Napravi kod za kuhinju (izaberi stanicu Kuhinja) i upiši ga na drugom uređaju na
+   `http://192.168.1.199:13001/uredjaj`.
+   - Očekivano: otvara se `http://192.168.1.199:13100/kuhinja/` sa tablom „Kuhinja“. Na kasi
+     otvori sto, dodaj jelo iz kuhinje i pošalji porudžbinu. Porudžbina se pojavljuje na tabli
+     kuhinje za nekoliko sekundi, bez osvežavanja strane.
+   - Rezultat: ____
+6. Na kuhinjskom ekranu klikni „Promeni stanicu“ i upiši PIN vlasnika.
+   - Očekivano: PIN je prihvaćen i možeš da izabereš drugu stanicu.
+   - Rezultat: ____
+7. U „Upravljanje lokalom“ klikni „Ukloni uređaj“ kod kase.
+   - Očekivano: za najviše minut kasa sama prikazuje „Unesite kod“ (poruku da uređaj treba
+     ponovo upariti), bez ponovnog pokretanja.
+   - Rezultat: ____
+8. Kasa iz koraka 7 sada nije uparena. Na njoj ponovo otvori `http://192.168.1.199:13001/uredjaj`.
+   - Očekivano: strana te odmah šalje na gateway (pamti adresu gateway-a), ili traži novi kod.
+     Upiši šta se desilo.
+   - Rezultat: ____
+
+Šta posle: rezultate (DA/NE, vreme, snimke) pošalji u razgovor; upisuju se u izveštaj Task 31.
 
 ## Why it is built this way
 

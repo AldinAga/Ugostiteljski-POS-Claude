@@ -4,7 +4,8 @@
 # under /ci/pos/stage/. Called by remote-deploy.sh via `docker exec`:
 #
 #   build.sh backend      install, build cloud-api/cloud-worker/site-gateway,
-#                         `pnpm deploy` each into stage/api
+#                         `pnpm deploy` each into stage/api, plus the gateway's own
+#                         pos-web/kds-web bundles (/kasa/, /kuhinja/). Needs NAS_HOST.
 #   build.sh frontends    build admin-web (stage/next) and
 #                         pos-web, kds-web, guest-web, owner-mobile web export
 #                         (stage/spa). Needs NAS_HOST, TENANT_ID, LOCATION_ID.
@@ -77,6 +78,27 @@ backend() {
   # tsc does not copy non-TS assets; runMigrations() reads schema.sql next to
   # dist/database/migrate.js at boot.
   cp apps/site-gateway/src/database/schema.sql "$STAGE/api/app/site-gateway/dist/database/schema.sql"
+
+  # The till and the kitchen screen as the gateway serves them at /kasa/ and /kuhinja/
+  # (infrastructure/docker/Dockerfile.site-gateway does the same). VITE_SERVED_BY_GATEWAY=1 sets
+  # the base path and sends every cloud call through the gateway proxy; VITE_START_PAGE_URL is
+  # the cloud start page a paired device hands its gateway address to. Built here, in the backend
+  # phase, because these bundles go into pos-api-claude with the gateway; they need no seeded ids.
+  # The frontends phase rebuilds the same two apps for 18081/18082 afterwards, so copy now.
+  : "${NAS_HOST:?NAS_HOST must be set}"
+  env VITE_SERVED_BY_GATEWAY=1 \
+    VITE_START_PAGE_URL="http://$NAS_HOST:13001/uredjaj" \
+    VITE_GUEST_WEB_URL="http://$NAS_HOST:13005" \
+    pnpm --filter "@pos/pos-web..." --filter "@pos/kds-web..." run build
+  mkdir -p "$STAGE/api/app/site-gateway/web"
+  cp -a apps/pos-web/dist "$STAGE/api/app/site-gateway/web/pos"
+  cp -a apps/kds-web/dist "$STAGE/api/app/site-gateway/web/kds"
+  # A gateway build carries the start page URL and the /kasa/ base; fail the deploy here rather
+  # than ship a bundle that silently has neither.
+  grep -q '/kasa/' "$STAGE/api/app/site-gateway/web/pos/index.html"
+  grep -q '/kuhinja/' "$STAGE/api/app/site-gateway/web/kds/index.html"
+  grep -rqF "http://$NAS_HOST:13001/uredjaj" "$STAGE/api/app/site-gateway/web/pos/assets"
+  grep -rqF "http://$NAS_HOST:13001/uredjaj" "$STAGE/api/app/site-gateway/web/kds/assets"
 }
 
 # Next standalone output mirrors the monorepo layout (server.js ends up under

@@ -82,6 +82,11 @@ RUN pnpm --filter @ugostiteljski-pos/site-gateway --prod deploy /out
 # above so the extra installs cannot disturb the gateway bundle with its compiled native addon.
 RUN pnpm install --offline --frozen-lockfile --ignore-scripts --filter "@pos/pos-web..." --filter "@pos/kds-web..."
 ENV VITE_SERVED_BY_GATEWAY=1
+# The cloud start page (<admin-web>/uredjaj) a paired till or kitchen screen hands its gateway
+# address to. Build-time: the bundle is served from a LAN address and cannot infer the cloud's
+# origin. Empty means no handback (the device then only finds its gateway through the code again).
+ARG VITE_START_PAGE_URL=
+ENV VITE_START_PAGE_URL=$VITE_START_PAGE_URL
 RUN pnpm --filter "@pos/pos-web..." --filter "@pos/kds-web..." run build
 
 # ─── Production Stage ────────────────────────────────────────────────────
