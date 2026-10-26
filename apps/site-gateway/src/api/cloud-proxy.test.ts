@@ -95,11 +95,13 @@ describe('cloud proxy', () => {
   // What the gateway knows about linking offline-added terminals (main.ts supplies the real ones).
   let linkPossible = true;
   let linkMisses = 0;
+  let linkRevoked = false;
   const logger = { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} } as any;
 
   beforeEach(async () => {
     linkPossible = true;
     linkMisses = 0;
+    linkRevoked = false;
     upstream = await startUpstream();
     db = new Database(':memory:');
     runMigrations(db);
@@ -113,6 +115,7 @@ describe('cloud proxy', () => {
       deviceCredential: GATEWAY_CREDENTIAL,
       offlineLinkPossible: () => linkPossible,
       offlineLinkMisses: () => linkMisses,
+      linkRevoked: () => linkRevoked,
     });
     await app.ready();
   });
@@ -175,6 +178,24 @@ describe('cloud proxy', () => {
     expect(res.json().error.code).toBe('TERMINAL_NOT_LINKED');
     expect(res.json().error.message).toContain('nije povezan');
     expect(upstream.seen).toHaveLength(0);
+  });
+
+  it('while the gateway is unlinked from the location, answers every call itself and forwards nothing', async () => {
+    linkRevoked = true;
+    for (const method of ['GET', 'POST'] as const) {
+      const res = await call(method);
+      expect(res.statusCode).toBe(503);
+      expect(res.json()).toEqual({
+        error: {
+          code: 'TERMINAL_NOT_LINKED',
+          message: 'Ovaj gateway je odvezan od lokala. Uređaj povežite novim kodom.',
+        },
+      });
+    }
+    // The dead credential never leaves the gateway.
+    expect(upstream.seen).toHaveLength(0);
+    linkRevoked = false;
+    expect((await call('GET')).statusCode).toBe(200);
   });
 
   /** An offline-added row as verifyPairingCode stores it: UUID id, typed, local, no cloud id. */

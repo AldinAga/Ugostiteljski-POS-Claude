@@ -6,6 +6,7 @@ import Database from 'better-sqlite3';
 import { cloudLinkPath, getLinkState, setLinkState } from '../bootstrap/cloud-link.js';
 import { runMigrations } from '../database/migrate.js';
 import { HeartbeatWorker } from './heartbeat-worker.js';
+import { DevicePairingService } from './device-pairing.js';
 
 function makeLogger() {
   return {
@@ -487,6 +488,47 @@ describe('HeartbeatWorker: a revoked device', () => {
       vi.fn().mockResolvedValue(unauthorized({ code: 'DEVICE_REVOKED', message: 'whatever' }))
     ).tickOnce();
     expect(getLinkState(dataDir, db)).toBe('revoked');
+  });
+
+  it('a DEVICE_REVOKED heartbeat revokes every local terminal before the worker stops', async () => {
+    const pairing = new DevicePairingService(
+      { SITE_ID: 'site-1', TENANT_ID: 't', LOCATION_ID: 'l' } as any,
+      db,
+      logger as any
+    );
+    for (const id of ['till-1', 'kds-1']) {
+      db.prepare(
+        `INSERT INTO device (id, site_id, credential_hash, tenant_id, status, origin, cloud_device_id)
+         VALUES (?, 'site-1', 'h', 't', 'active', 'cloud', ?)`
+      ).run(id, id);
+    }
+    const order: string[] = [];
+    const w = new HeartbeatWorker(
+      logger,
+      {
+        endpointUrl: endpoint,
+        credential: 'c',
+        revokeAllTerminals: () => {
+          order.push('terminals');
+          pairing.revokeAllTerminals();
+        },
+        onRevoked: () => order.push('gateway'),
+      },
+      vi.fn().mockResolvedValue(unauthorized({ code: 'DEVICE_REVOKED' })) as any
+    );
+
+    await w.tickOnce();
+
+    // The cloud's cascade already revoked them; the gateway now agrees, so their credentials stop
+    // working here too and the tills land on "Unesite kod".
+    expect(order).toEqual(['terminals', 'gateway']);
+    const rows = db.prepare('SELECT status, credential_hash FROM device').all() as any[];
+    expect(rows).toHaveLength(2);
+    for (const row of rows) {
+      expect(row.status).toBe('revoked');
+      expect(row.credential_hash).toBeNull();
+    }
+    pairing.stop();
   });
 
   it('a 401 whose text merely says revoked is not a revocation', async () => {

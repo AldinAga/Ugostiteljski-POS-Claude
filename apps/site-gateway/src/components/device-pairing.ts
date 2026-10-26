@@ -559,6 +559,25 @@ export class DevicePairingService {
     return success;
   }
 
+  /**
+   * Revokes every terminal of this gateway at once, the way removeDevice revokes one: status,
+   * timestamp and a cleared credential digest. Used when the cloud revoked the gateway itself
+   * (it was replaced): the cloud's cascade already revoked these terminals there.
+   */
+  revokeAllTerminals(): number {
+    const changed = this.db
+      .prepare(
+        `UPDATE device SET status = 'revoked', revoked_at = datetime('now'),
+           credential_hash = NULL, updated_at = datetime('now')
+         WHERE status IS NULL OR status != 'revoked'`
+      )
+      .run().changes;
+    if (changed > 0) {
+      this.logger.warn({ revoked: changed }, 'Gateway unlinked: revoked every local terminal');
+    }
+    return changed;
+  }
+
   async updateDevice(deviceId: string, name: string): Promise<PairedDevice | null> {
     const now = new Date().toISOString();
     const result = this.db

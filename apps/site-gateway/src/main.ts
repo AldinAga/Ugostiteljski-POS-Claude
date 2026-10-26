@@ -271,6 +271,8 @@ async function bootstrap() {
       offlineLinkPossible: () =>
         heartbeatWorker !== null && getLinkState(config.dataDir, db) !== 'revoked',
       offlineLinkMisses: (deviceId) => offlineLinkMisses(db, deviceId),
+      // A replaced gateway answers its terminals itself and never forwards its dead credential.
+      linkRevoked: () => getLinkState(config.dataDir, db) === 'revoked',
     });
   } else {
     // Not paired with the cloud yet: there is no identity to forward, so no proxy rather than one
@@ -327,6 +329,9 @@ async function bootstrap() {
           appVersion: config.UPDATE_CURRENT_VERSION,
           lanUrls: () => lanUrls(undefined, config.PORT),
           terminalReport: () => buildTerminalReport(db, logger),
+          revokeAllTerminals: () => {
+            devicePairing.revokeAllTerminals();
+          },
           onRevoked: () => setLinkState(db, 'revoked'),
           revokeTerminals: (cloudIds) => applyRevokedTerminals(db, devicePairing, logger, cloudIds),
           linkOfflineTerminals: (ids) => applyLinkedOfflineTerminals(db, logger, ids),

@@ -46,6 +46,12 @@ export interface HeartbeatWorkerConfig {
    * revoked state; the worker then stops, since the credential will never work again.
    */
   onRevoked?: () => void;
+  /**
+   * Revokes every local terminal row; called on DEVICE_REVOKED before `onRevoked`. The cloud's
+   * cascade already revoked those terminals there, and the gateway's own rows must agree, or a
+   * till would keep a credential that this gateway still accepts.
+   */
+  revokeAllTerminals?: () => Promise<void> | void;
 }
 
 export type FetchLike = typeof fetch;
@@ -173,6 +179,11 @@ export class HeartbeatWorker {
           this.logger.warn(
             'The cloud revoked this gateway; heartbeats stop until it is linked again'
           );
+          try {
+            await this.cfg.revokeAllTerminals?.();
+          } catch (error) {
+            this.logger.error({ err: error }, 'Failed to revoke the local terminals');
+          }
           this.cfg.onRevoked();
           this.stop();
           return;

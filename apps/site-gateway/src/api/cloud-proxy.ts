@@ -48,7 +48,16 @@ export interface CloudProxyOptions {
   offlineLinkPossible?: () => boolean;
   /** Heartbeats that reported this terminal without the cloud listing it. Absent means 0. */
   offlineLinkMisses?: (deviceId: string) => number;
+  /**
+   * The cloud revoked this gateway (it was replaced, "Zameni gateway"). Its credential is dead,
+   * so nothing is forwarded; every call is answered here. Absent means not revoked.
+   */
+  linkRevoked?: () => boolean;
 }
+
+/** Said to every till and kitchen screen of a gateway the cloud has unlinked. */
+export const GATEWAY_UNLINKED_MESSAGE =
+  'Ovaj gateway je odvezan od lokala. Uređaj povežite novim kodom.';
 
 /** Headers a browser must never be able to use to speak for a terminal, tenant or app. */
 const STRIPPED_CLIENT_HEADERS = [
@@ -162,8 +171,25 @@ export async function registerCloudProxy(
     };
   };
 
+  const linkRevoked = (): boolean => {
+    try {
+      return options.linkRevoked?.() ?? false;
+    } catch {
+      // Unknown state: refusing locally is the safe side, the dead credential stays here.
+      return true;
+    }
+  };
+
   await gateway.register(async (scope) => {
     scope.addHook('onRequest', async (request, reply) => {
+      if (linkRevoked()) {
+        // First, before anything else: forwarding would send the dead gateway credential to the
+        // cloud on every poll, where it only counts as a failure. TERMINAL_NOT_LINKED makes a
+        // till and a kitchen screen drop their credential and show the code screen.
+        return reply
+          .status(503)
+          .send({ error: { code: 'TERMINAL_NOT_LINKED', message: GATEWAY_UNLINKED_MESSAGE } });
+      }
       if (!request.device) {
         return reply.status(401).send({
           error: {
