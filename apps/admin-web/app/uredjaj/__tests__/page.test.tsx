@@ -72,11 +72,55 @@ describe('Uredjaj start page', () => {
 
     render(<DevicePage />);
 
-    await waitFor(() => expect(assign).toHaveBeenCalledWith('http://192.168.1.77:13200/kasa/'));
+    await waitFor(() => expect(assign).toHaveBeenCalledTimes(1));
+    expect(String(assign.mock.calls[0][0]).split('#')[0]).toBe('http://192.168.1.77:13200/kasa/');
     expect(calls('/onboarding/devices/where')).toHaveLength(1);
     expect(JSON.parse(String(calls('/onboarding/devices/where')[0][1].body))).toEqual({
       locatorToken: TOKEN,
     });
+  });
+
+  it('on a new gateway origin hands the app its locator token and stores the new address', async () => {
+    window.localStorage.setItem(KEY, JSON.stringify(STORED));
+    fetchMock.mockImplementation(() => json({ url: 'http://192.168.1.77:13200' }));
+
+    render(<DevicePage />);
+
+    await waitFor(() => expect(assign).toHaveBeenCalledTimes(1));
+    const [target, fragment] = String(assign.mock.calls[0][0]).split('#');
+    expect(target).toBe('http://192.168.1.77:13200/kasa/');
+    const match = /^preuzmi=([A-Za-z0-9_-]+)$/.exec(fragment ?? '');
+    expect(match).not.toBeNull();
+    expect(JSON.parse(Buffer.from(match![1], 'base64url').toString())).toEqual({
+      locatorToken: TOKEN,
+    });
+    // The next visit compares against the new address, so it hands nothing over again.
+    expect(JSON.parse(window.localStorage.getItem(KEY)!)).toEqual({
+      gatewayUrl: 'http://192.168.1.77:13200/kasa/',
+      locatorToken: TOKEN,
+    });
+  });
+
+  it('on the same gateway origin hands nothing over', async () => {
+    window.localStorage.setItem(KEY, JSON.stringify(STORED));
+    fetchMock.mockImplementation(() => json({ url: 'http://192.168.1.50:13200' }));
+
+    render(<DevicePage />);
+
+    await waitFor(() => expect(assign).toHaveBeenCalledWith(STORED.gatewayUrl));
+    expect(JSON.parse(window.localStorage.getItem(KEY)!)).toEqual(STORED);
+  });
+
+  it('a new port on the same host is a new origin and hands the token over', async () => {
+    window.localStorage.setItem(KEY, JSON.stringify(STORED));
+    fetchMock.mockImplementation(() => json({ url: 'http://192.168.1.50:13300' }));
+
+    render(<DevicePage />);
+
+    await waitFor(() => expect(assign).toHaveBeenCalledTimes(1));
+    expect(String(assign.mock.calls[0][0])).toMatch(
+      /^http:\/\/192\.168\.1\.50:13300\/kasa\/#preuzmi=/
+    );
   });
 
   it('offline uses the stored gateway', async () => {
@@ -262,7 +306,10 @@ describe('Uredjaj start page', () => {
 
     render(<DevicePage />);
 
-    await waitFor(() => expect(assign).toHaveBeenCalledWith('https://192.168.1.77:13200/kasa/'));
+    await waitFor(() => expect(assign).toHaveBeenCalledTimes(1));
+    expect(String(assign.mock.calls[0][0])).toMatch(
+      /^https:\/\/192\.168\.1\.77:13200\/kasa\/#preuzmi=/
+    );
   });
 
   it('refuses addresses the cloud would not accept (loopback, .lan, dotless, public)', async () => {

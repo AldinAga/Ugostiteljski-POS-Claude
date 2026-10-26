@@ -121,6 +121,13 @@ async function post<T>(path: string, body: unknown, signal?: AbortSignal): Promi
   return (await res.json()) as T;
 }
 
+function base64Url(text: string): string {
+  const bytes = new TextEncoder().encode(text);
+  let binary = '';
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
 /** The cloud knows the gateway's current address; the stored path (which app) is kept. */
 async function currentGatewayUrl(device: StoredDevice): Promise<string> {
   const controller = new AbortController();
@@ -137,6 +144,19 @@ async function currentGatewayUrl(device: StoredDevice): Promise<string> {
   } finally {
     clearTimeout(timer);
   }
+}
+
+/**
+ * Where to send a stored device once the cloud said where its gateway is. On a NEW origin the
+ * app there has an empty localStorage (storage is per origin), so the device would ask for a
+ * code: the locator token rides along as `#preuzmi=` and the app adopts itself on the gateway
+ * (POST /api/pairing/adopt). The new address is stored, so the next visit hands nothing over.
+ * The fragment never reaches a server, and the app clears it at once.
+ */
+function navigationTarget(device: StoredDevice, url: string): string {
+  if (new URL(url).origin === new URL(device.gatewayUrl).origin) return url;
+  writeStored({ gatewayUrl: url, locatorToken: device.locatorToken });
+  return `${url}#preuzmi=${base64Url(JSON.stringify({ locatorToken: device.locatorToken }))}`;
 }
 
 export default function DeviceStartPage() {
@@ -175,7 +195,7 @@ export default function DeviceStartPage() {
     // Any failure (no network, timeout, an unknown device) falls back to the stored address:
     // the gateway is the authority on whether this device may still use it.
     currentGatewayUrl(stored).then(
-      (url) => window.location.assign(url),
+      (url) => window.location.assign(navigationTarget(stored, url)),
       () => window.location.assign(stored.gatewayUrl)
     );
   }, []);
