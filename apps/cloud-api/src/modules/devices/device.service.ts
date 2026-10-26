@@ -111,6 +111,9 @@ export interface HeartbeatResult {
   linkedOfflineTerminalIds: string[];
 }
 
+/** How far back a gateway heartbeat lists revoked terminals (revokedTerminalIds). */
+const REVOCATION_LOOKBACK_MS = 7 * 24 * 3600_000;
+
 const GATEWAY_NOT_FOUND = 'Gateway nije pronađen za ovaj lokal.';
 const STATION_NOT_FOUND = 'Stanica ne pripada ovom lokalu.';
 
@@ -939,7 +942,10 @@ export class DeviceService {
           and(
             eq(schema.devices.tenantId, tenantId),
             eq(schema.devices.parentDeviceId, gateway.id),
-            eq(schema.devices.status, 'revoked')
+            eq(schema.devices.status, 'revoked'),
+            // A gateway applies a revocation on the next beat it delivers; a week covers any
+            // outage worth waiting out, and without a bound the answer grows with every removal.
+            gt(schema.devices.revokedAt, new Date(now.getTime() - REVOCATION_LOOKBACK_MS))
           )
         );
 

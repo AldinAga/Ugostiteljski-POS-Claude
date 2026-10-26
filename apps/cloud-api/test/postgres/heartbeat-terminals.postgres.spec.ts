@@ -403,6 +403,22 @@ describe('gateway heartbeat in both directions (Postgres)', () => {
       expect(res.revokedTerminalIds).not.toContain(alive);
       expect(res.revokedTerminalIds).not.toContain(theirs);
     });
+
+    it('lists only revocations of the last 7 days, so the answer does not grow for ever', async () => {
+      const g1 = await makeGateway();
+      const recent = await claimTerminal(g1);
+      const old = await claimTerminal(g1);
+      await db.execute(
+        sql`update devices set status = 'revoked', revoked_at = now() - interval '6 days' where id = ${recent}`
+      );
+      await db.execute(
+        sql`update devices set status = 'revoked', revoked_at = now() - interval '8 days' where id = ${old}`
+      );
+
+      const res = await beat(g1);
+
+      expect(res.revokedTerminalIds).toEqual([recent]);
+    });
   });
 
   describe('connect evidence', () => {
