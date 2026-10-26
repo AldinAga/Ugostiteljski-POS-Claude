@@ -17,7 +17,7 @@ const BASE_URL = process.env.E2E_BASE_URL ?? `http://${HOST}:${PORT}`;
 // gets its own dev server and its own project; see e2e/tests/pairing-code.spec.ts.
 const GATEWAY_PORT = Number(process.env.E2E_GATEWAY_PORT ?? PORT + 1);
 const GATEWAY_BUILD_BASE_URL = `http://${HOST}:${GATEWAY_PORT}`;
-const GATEWAY_BUILD_SPECS = /(pairing-code|pin-login).spec.ts$/;
+const GATEWAY_BUILD_SPECS = /(pairing-code|pin-login|adopt-origin).spec.ts$/;
 
 export default defineConfig({
   testDir: './e2e/tests',

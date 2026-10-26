@@ -98,6 +98,15 @@ export function deviceRejectionMessage(data: unknown): string | undefined {
   return typeof message === 'string' && !/admin/i.test(message) ? message : undefined;
 }
 
+/** Leaves a line for the code screen to show once (it survives the reload that gets there). */
+export function setPairingNotice(notice: string): void {
+  try {
+    sessionStorage.setItem(NOTICE_KEY, notice);
+  } catch {
+    // No storage: the code screen simply has no explanation.
+  }
+}
+
 /** What the code screen says after a rejection; read once. */
 export function takePairingNotice(): string | null {
   try {

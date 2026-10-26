@@ -49,6 +49,8 @@ export const EMPLOYEE_ASSERTION_HEADER = 'X-Employee-Assertion';
 export const PAIRING_VERIFY_PATH = '/api/pairing/verify';
 /** Redeems the 8-character code the cloud issues (gateway origin only); equally credential-free. */
 export const PAIRING_REDEEM_PATH = '/api/pairing/redeem';
+/** A till on the gateway's NEW address proves itself with its locator token (utils/adopt.ts). */
+export const PAIRING_ADOPT_PATH = '/api/pairing/adopt';
 
 /** POST /orders/:id/payments/:pid/void and /orders/:id/items/:iid/void on the gateway. */
 function isVoidRequest(url: string | undefined): boolean {
@@ -60,7 +62,11 @@ function isVoidRequest(url: string | undefined): boolean {
 
 function isPairingRequest(url: string | undefined): boolean {
   const path = url ?? '';
-  return path.includes(PAIRING_VERIFY_PATH) || path.includes(PAIRING_REDEEM_PATH);
+  return (
+    path.includes(PAIRING_VERIFY_PATH) ||
+    path.includes(PAIRING_REDEEM_PATH) ||
+    path.includes(PAIRING_ADOPT_PATH)
+  );
 }
 
 /**
