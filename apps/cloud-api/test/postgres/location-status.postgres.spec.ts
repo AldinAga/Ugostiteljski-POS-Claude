@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { NotFoundException } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import { DeviceController } from '../../src/modules/devices/device.controller';
 import { DeviceService } from '../../src/modules/devices/device.service';
@@ -173,4 +174,43 @@ describe('location status and the gateway revoke cascade (Postgres)', () => {
     // The gateway was redeemed but has not reported since: linked, not online.
     expect(res.gateway?.status).toBe('linked');
   });
+
+  it('revoking a gateway revokes its terminals in the same transaction', async () => {
+    const t = await makeTenant('Kaskada');
+    const t1 = await device(t.tenantId, t.loc, 'pos', { parent: t.gateway });
+    const t2 = await device(t.tenantId, t.loc, 'kds', { parent: t.gateway });
+    const other = await device(t.tenantId, t.loc, 'site_gateway', { credential: true });
+    const otherChild = await device(t.tenantId, t.loc, 'pos', { parent: other });
+
+    await service.revoke(t.gateway, t.tenantId);
+
+    expect(await statusOf(t.gateway)).toBe('revoked');
+    expect(await statusOf(t1)).toBe('revoked');
+    expect(await statusOf(t2)).toBe('revoked');
+    // A terminal of another gateway is not this gateway's to take down.
+    expect(await statusOf(otherChild)).toBe('active');
+    expect(await statusOf(other)).toBe('active');
+  });
+
+  it("revoke of another tenant's gateway is 404 and cascades nothing", async () => {
+    const victim = await makeTenant('Zrtva');
+    const child = await device(victim.tenantId, victim.loc, 'pos', { parent: victim.gateway });
+    // Corrupt-by-design row: a child that points at the victim's gateway but carries ANOTHER
+    // tenant. Only the tenant predicate on the cascade keeps the first revoke below from
+    // touching it, so this is the row that makes the predicate observable.
+    const foreignChild = await device(b.tenantId, b.loc, 'pos', { parent: victim.gateway });
+
+    await expect(service.revoke(victim.gateway, b.tenantId)).rejects.toBeInstanceOf(
+      NotFoundException
+    );
+    expect(await statusOf(victim.gateway)).toBe('active');
+    expect(await statusOf(child)).toBe('active');
+    expect(await statusOf(foreignChild)).toBe('active');
+
+    // The legitimate revoke takes the tenant's own child and leaves the foreign one alone.
+    await service.revoke(victim.gateway, victim.tenantId);
+    expect(await statusOf(child)).toBe('revoked');
+    expect(await statusOf(foreignChild)).toBe('active');
+  });
 });
+

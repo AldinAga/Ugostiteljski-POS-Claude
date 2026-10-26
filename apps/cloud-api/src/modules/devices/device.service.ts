@@ -15,7 +15,7 @@ import {
   normalizeCode,
 } from '@pos/contracts';
 import * as schema from '../../database/schema';
-import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, ne, or, sql } from 'drizzle-orm';
 import {
   ClaimTerminalGrantDto,
   GeneratePairingCodeDto,
@@ -1004,17 +1004,41 @@ export class DeviceService {
     if (!device) {
       throw new NotFoundException('Device not found');
     }
-    if (device.status === 'revoked') {
+    const isGateway = device.deviceType === 'site_gateway';
+    if (device.status === 'revoked' && !isGateway) {
       return toPublicDevice(device); // idempotent
     }
 
-    const [updated] = await this.db
-      .update(schema.devices)
-      .set({ status: 'revoked', revokedAt: new Date(), updatedAt: new Date() })
-      .where(eq(schema.devices.id, id))
-      .returning();
-
-    return toPublicDevice(updated);
+    // A terminal has no credential of its own: the gateway vouches for it. Revoking the gateway
+    // therefore has to take its terminals with it in the same transaction, or they would stay
+    // 'active' under a parent that can no longer vouch. Both statements carry the tenant, because
+    // parent_device_id is a plain foreign key and says nothing about tenants. A gateway that is
+    // already revoked still runs the cascade, so a half-finished earlier revoke is completed.
+    return this.db.transaction(async (tx: any) => {
+      const now = new Date();
+      let current = device;
+      if (device.status !== 'revoked') {
+        const [updated] = await tx
+          .update(schema.devices)
+          .set({ status: 'revoked', revokedAt: now, updatedAt: now })
+          .where(and(eq(schema.devices.id, id), eq(schema.devices.tenantId, tenantId)))
+          .returning();
+        current = updated;
+      }
+      if (isGateway) {
+        await tx
+          .update(schema.devices)
+          .set({ status: 'revoked', revokedAt: now, updatedAt: now })
+          .where(
+            and(
+              eq(schema.devices.parentDeviceId, id),
+              eq(schema.devices.tenantId, tenantId),
+              ne(schema.devices.status, 'revoked')
+            )
+          );
+      }
+      return toPublicDevice(current);
+    });
   }
 
   /**
