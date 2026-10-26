@@ -347,6 +347,19 @@ describe('pairing on the gateway origin', () => {
     expect(usePairingStore.getState().error).toBe(message);
   });
 
+  it('refuses a kitchen-screen code on the till: nothing stored, Serbian copy', async () => {
+    postMock.mockResolvedValueOnce({ ...redeemResponse(), deviceType: 'kds' });
+
+    const ok = await usePairingStore.getState().pair('K7QM3XPA');
+
+    expect(ok).toBe(false);
+    expect(readDeviceCredential()).toBeNull();
+    expect(usePairingStore.getState().isPaired).toBe(false);
+    expect(usePairingStore.getState().error).toBe(
+      'Ovaj kod je za kuhinjski ekran. U Upravljanju lokalom napravite kod za kasu.'
+    );
+  });
+
   it('never shows a gateway message that names an admin', async () => {
     postMock.mockRejectedValueOnce(
       gatewayError(503, 'GATEWAY_NOT_LINKED', 'Povežite ga na svojoj admin stranici.')

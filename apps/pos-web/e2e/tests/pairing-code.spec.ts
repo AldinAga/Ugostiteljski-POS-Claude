@@ -37,7 +37,10 @@ interface Seen {
 }
 
 /** The cloud behind the gateway: no staff session, and a 401 for a device the gateway rejects. */
-async function fakeGateway(page: Page, options: { rejectDevice?: boolean } = {}): Promise<Seen> {
+async function fakeGateway(
+  page: Page,
+  options: { rejectDevice?: boolean; backendAnswer?: { status: number; json: unknown } } = {}
+): Promise<Seen> {
   const seen: Seen = { redeemBodies: [], backendDeviceHeaders: [] };
   await page.route('**/api/pairing/redeem', async (route) => {
     seen.redeemBodies.push(route.request().postDataJSON());
@@ -46,6 +49,10 @@ async function fakeGateway(page: Page, options: { rejectDevice?: boolean } = {})
   await page.route('**/api/backend/**', async (route) => {
     const headers = route.request().headers();
     seen.backendDeviceHeaders.push(headers['x-device-id']);
+    if (options.backendAnswer) {
+      await route.fulfill(options.backendAnswer);
+      return;
+    }
     if (options.rejectDevice || !headers['x-device-id']) {
       await route.fulfill({
         status: 401,
@@ -56,6 +63,21 @@ async function fakeGateway(page: Page, options: { rejectDevice?: boolean } = {})
     await route.fulfill({ status: 401, json: { message: 'Unauthorized' } });
   });
   return seen;
+}
+
+/** Seeds a paired till once per tab (the init script re-runs on every navigation). */
+async function seedPairedTill(page: Page) {
+  await page.addInitScript(
+    ([id, credential, tenant]) => {
+      // Re-seeding after the app cleared the credential would hand it back to the till.
+      if (sessionStorage.getItem('seeded')) return;
+      sessionStorage.setItem('seeded', '1');
+      localStorage.setItem('gateway_device_id', id);
+      localStorage.setItem('gateway_device_credential', credential);
+      localStorage.setItem('gateway_device_tenant_id', tenant);
+    },
+    [DEVICE_ID, CREDENTIAL, TENANT]
+  );
 }
 
 test.describe('Unesite kod', () => {
@@ -140,6 +162,52 @@ test.describe('Unesite kod', () => {
 
     await expect(page.getByRole('heading', { name: 'Unesite kod' })).toBeVisible();
     await expect(page).toHaveURL(/\/kasa\/pairing$/);
+    expect(await page.evaluate(() => localStorage.getItem('gateway_device_credential'))).toBeNull();
+  });
+
+  test('a till the gateway paired without the cloud ends on the code screen with the gateway message', async ({
+    page,
+  }) => {
+    const message =
+      'Ovaj uređaj nije povezan sa oblakom. Zamolite menadžera da napravi novi kod u Upravljanju lokalom i unesite ga ponovo.';
+    await fakeGateway(page, {
+      backendAnswer: { status: 503, json: { error: { code: 'TERMINAL_NOT_LINKED', message } } },
+    });
+    await seedPairedTill(page);
+    await page.goto('/kasa/');
+
+    await expect(page.getByRole('heading', { name: 'Unesite kod' })).toBeVisible();
+    await expect(page.getByRole('alert')).toHaveText(message);
+    expect(await page.evaluate(() => localStorage.getItem('gateway_device_credential'))).toBeNull();
+  });
+
+  test('a cloud outage (503 without a terminal code) keeps the till paired', async ({ page }) => {
+    await fakeGateway(page, {
+      backendAnswer: { status: 503, json: { message: 'Device check unavailable' } },
+    });
+    await seedPairedTill(page);
+    await page.goto('/kasa/');
+
+    await expect(page.getByText('Unesite PIN')).toBeVisible();
+    expect(await page.evaluate(() => localStorage.getItem('gateway_device_credential'))).toBe(
+      CREDENTIAL
+    );
+  });
+
+  test('a kitchen-screen code is refused on the till and nothing is stored', async ({ page }) => {
+    await fakeGateway(page);
+    await page.route('**/api/pairing/redeem', (route) =>
+      route.fulfill({ status: 200, json: { ...REDEEM_OK, deviceType: 'kds' } })
+    );
+    await page.goto('/kasa/pairing');
+
+    await page.getByLabel('Kod').fill('K7QM3XPA');
+    await page.getByRole('button', { name: 'Poveži terminal' }).click();
+
+    await expect(page.getByRole('alert')).toHaveText(
+      'Ovaj kod je za kuhinjski ekran. U Upravljanju lokalom napravite kod za kasu.'
+    );
+    await expect(page.getByRole('heading', { name: 'Unesite kod' })).toBeVisible();
     expect(await page.evaluate(() => localStorage.getItem('gateway_device_credential'))).toBeNull();
   });
 });

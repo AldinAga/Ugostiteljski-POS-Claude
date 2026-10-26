@@ -191,12 +191,28 @@ export const useAuthStore = create<AuthState>((set) => ({
       });
     } catch (err) {
       // A locked till (429 PIN_LOCKED) carries its own Serbian message; the gateway may nest it.
-      const nested = (err as { response?: { data?: { error?: { message?: unknown } } } })?.response
-        ?.data?.error?.message;
-      const message =
-        typeof nested === 'string'
-          ? nested
-          : extractErrorMessage(err, 'Prijava nije uspela. Pokušajte ponovo.');
+      // Any other 429 is the cloud's plain request throttle, whose text is English.
+      const response = (
+        err as {
+          response?: {
+            status?: number;
+            data?: { code?: unknown; message?: unknown; error?: { message?: unknown } };
+          };
+        }
+      )?.response;
+      const nested = response?.data?.error?.message;
+      let message: string;
+      if (
+        response?.status === 429 &&
+        response.data?.code !== 'PIN_LOCKED' &&
+        typeof nested !== 'string'
+      ) {
+        message = 'Previše pokušaja. Sačekajte minut pa pokušajte ponovo.';
+      } else if (typeof nested === 'string') {
+        message = nested;
+      } else {
+        message = extractErrorMessage(err, 'Prijava nije uspela. Pokušajte ponovo.');
+      }
       set({ isLoading: false, error: message, isAuthenticated: false, user: null });
       throw err instanceof Error ? err : new Error(message);
     }

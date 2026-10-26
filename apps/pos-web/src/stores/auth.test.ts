@@ -364,6 +364,18 @@ describe('POS auth store: PIN alone on a paired terminal', () => {
     expect(useAuthStore.getState().error).toBe('Pogrešan PIN.');
   });
 
+  it('a throttled PIN request (429, not PIN_LOCKED) shows Serbian copy, not the English text', async () => {
+    postMock.mockRejectedValueOnce(
+      pinError(429, { statusCode: 429, message: 'ThrottlerException: Too Many Requests' })
+    );
+
+    await expect(useAuthStore.getState().loginWithPin('1234')).rejects.toThrow();
+
+    expect(useAuthStore.getState().error).toBe(
+      'Previše pokušaja. Sačekajte minut pa pokušajte ponovo.'
+    );
+  });
+
   it('a locked till shows the PIN_LOCKED message', async () => {
     const message = 'Previše pogrešnih PIN-ova. Pokušajte ponovo za 15 min.';
     postMock.mockRejectedValueOnce(pinError(429, { code: 'PIN_LOCKED', message }));

@@ -3,6 +3,7 @@ import { AxiosError } from 'axios';
 import { isWellFormedCode, normalizeCode } from '@pos/contracts';
 import { gatewayClient, PAIRING_REDEEM_PATH, PAIRING_VERIFY_PATH } from '@/api/gatewayClient';
 import { servedByGateway } from '@/utils/gatewayMode';
+import { takePairingNotice } from '@/utils/deviceRejected';
 import {
   clearDeviceCredential,
   readDeviceCredential,
@@ -35,7 +36,9 @@ export type PairingErrorKind =
   // Gateway origin only (POST /api/pairing/redeem):
   | 'cloud-unreachable'
   | 'other-location'
-  | 'gateway-fault';
+  | 'gateway-fault'
+  // A kitchen-screen code redeemed on a till.
+  | 'kitchen-code';
 
 interface PairedDeviceResponse {
   id: string;
@@ -53,6 +56,7 @@ interface VerifyPairingResponse {
   credential: string;
   /** Redeem only: what the cloud start page uses to find this gateway again. */
   locatorToken?: string;
+  deviceType?: string;
 }
 
 export const PAIRING_MESSAGES: Record<PairingErrorKind, string> = {
@@ -73,6 +77,7 @@ export const PAIRING_MESSAGES: Record<PairingErrorKind, string> = {
     'Nema veze sa oblakom. Proverite internet gateway-a ili zamolite menadžera da doda uređaj sa već povezane kase.',
   'other-location':
     'Ovaj kod je napravljen za drugi lokal. U Upravljanju lokalom ovog lokala napravite novi kod.',
+  'kitchen-code': 'Ovaj kod je za kuhinjski ekran. U Upravljanju lokalom napravite kod za kasu.',
   'gateway-fault':
     'Gateway ne može da primi kod. Zamolite menadžera da proveri povezanost gateway-a u Upravljanju lokalom.',
 };
@@ -191,7 +196,8 @@ export const usePairingStore = create<PairingState>((set) => {
   let stored = readDeviceCredential();
   // A pairing saved by an older bundle has no tenant, and without one the terminal would have
   // to guess a restaurant. Drop it and ask for a new code instead.
-  let initialError: string | null = null;
+  // After a rejection the app reloads onto this screen; the notice says why (read once).
+  let initialError: string | null = takePairingNotice();
   if (stored && !stored.tenantId) {
     clearDeviceCredential();
     stored = null;
@@ -247,6 +253,18 @@ export const usePairingStore = create<PairingState>((set) => {
             isSubmitting: false,
             errorKind: 'unconfigured-gateway',
             error: PAIRING_MESSAGES['unconfigured-gateway'],
+          });
+          return false;
+        }
+
+        // The code is spent either way, but a kitchen screen is not a till: it has no staff
+        // session, so storing it would leave a till that can never log anyone in. Say so and
+        // stay on the code screen. (verify, the old route, mints tills only and sends no type.)
+        if (path === PAIRING_REDEEM_PATH && response.deviceType !== 'pos') {
+          set({
+            isSubmitting: false,
+            errorKind: 'kitchen-code',
+            error: PAIRING_MESSAGES['kitchen-code'],
           });
           return false;
         }
