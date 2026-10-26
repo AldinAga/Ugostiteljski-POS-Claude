@@ -773,6 +773,13 @@ export default function ConnectRestaurantPage() {
                   </p>
                 )}
               </div>
+              {/* Devices paired with a cloud code adopt themselves on a new address (#preuzmi);
+                  offline 6-digit ones were never given the cloud locator, so they cannot. */}
+              <p className="mt-3 text-gray-600 dark:text-gray-300">
+                Uređaji dodati šestocifrenim kodom sa kase ne prate sami promenu adrese gateway-a:
+                posle promene im unesite novi kod. Zato gateway-u u ruteru dodelite stalnu adresu
+                (DHCP rezervacija).
+              </p>
             </details>
 
             <div className="flex flex-wrap justify-end gap-2">

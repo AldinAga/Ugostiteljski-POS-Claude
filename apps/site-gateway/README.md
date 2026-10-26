@@ -52,6 +52,21 @@ Environment variables (all optional; sensible defaults provided):
 
 On Windows the data directory defaults to `%LOCALAPPDATA%\ugostiteljski-pos\site-gateway`. Override with `DATA_DIR` for full control.
 
+## Install: give the gateway a fixed LAN address
+
+Reserve the gateway's address in the router (a DHCP reservation for its MAC
+address). Tills and kitchen screens live on the gateway's LAN origin
+(`http://<gateway>:3100/kasa/`, `/kuhinja/`), and the browser keeps their
+credential per origin, so a new address means an empty browser storage.
+
+When the address changes anyway, devices paired with a cloud code (the
+8-character code from Upravljanje lokalom) recover on their own: the start page
+`/uredjaj` learns the new address from the cloud and opens the app there with
+`#preuzmi=<locator token>`, and the app adopts itself
+(`POST /api/pairing/adopt`, which rotates its credential). Devices added with a
+6-digit code from a paired till never received a locator token and cannot
+adopt: after an address change they ask for a new code.
+
 ## Connecting to the cloud
 
 No env editing is needed to link a new gateway. In admin-web open **Povezivanje

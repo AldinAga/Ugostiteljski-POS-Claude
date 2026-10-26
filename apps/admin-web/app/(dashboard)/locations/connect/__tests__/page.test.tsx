@@ -588,6 +588,17 @@ describe('Povezivanje restorana wizard', () => {
       expect(within(panel).getByRole('img', { name: /QR/ })).toBeTruthy();
     });
 
+    it('the fallback panel says a 6-digit device cannot follow an address change', async () => {
+      devices = devicesWith();
+      await openDevices();
+      const panel = screen.getByText('Ako se uređaj ne poveže sam').closest('details')!;
+      expect(
+        within(panel).getByText(
+          'Uređaji dodati šestocifrenim kodom sa kase ne prate sami promenu adrese gateway-a: posle promene im unesite novi kod. Zato gateway-u u ruteru dodelite stalnu adresu (DHCP rezervacija).'
+        )
+      ).toBeTruthy();
+    });
+
     it('a failed poll never leaves a green Na mreži on the page', async () => {
       devices = devicesWith({
         terminals: [terminal({ status: 'online', lastSeenAt: minutesAgo(0) })],
