@@ -240,3 +240,24 @@ describe('offline pairing with a 6-digit code', () => {
     expect(rows()).toHaveLength(1);
   });
 });
+
+describe('the pairing log', () => {
+  it('a generated code is logged with its type and expiry, never the code itself', async () => {
+    const lines: string[] = [];
+    const record = (...args: unknown[]) => {
+      lines.push(JSON.stringify(args));
+    };
+    const capture = { info: record, warn: record, error: record, debug: record } as any;
+    const db = new Database(':memory:');
+    runMigrations(db);
+    const pairing = new DevicePairingService(makeConfig(), db, capture);
+    const { code } = await pairing.generatePairingCode('kds');
+    const generated = lines.find((l) => l.includes('Generated pairing code'));
+    expect(generated).toBeDefined();
+    expect(generated).toContain('kds');
+    expect(generated).toContain('expiresAt');
+    expect(lines.join('\n')).not.toContain(code);
+    pairing.stop();
+    db.close();
+  });
+});

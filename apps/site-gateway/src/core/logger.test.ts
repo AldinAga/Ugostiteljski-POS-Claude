@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import pino from 'pino';
 import { Writable } from 'node:stream';
-import { REDACT_PATHS } from './logger.js';
+import { REDACT_PATHS, redactUrl } from './logger.js';
+import { createGateway } from './gateway.js';
 
 /**
  * Proves the ADR-0022 redact paths actually redact -- not just that the
@@ -61,5 +62,58 @@ describe('site-gateway REDACT_PATHS', () => {
     const { logger, lines } = loggerWithCapture();
     logger.info({ HOST: '0.0.0.0' }, 'test');
     expect((lines()[0] as any).HOST).toBe('0.0.0.0');
+  });
+
+  it('redacts a device credential, a locator token and a ws ticket however they are logged', () => {
+    const { logger, lines } = loggerWithCapture();
+    logger.info(
+      {
+        credential: 'c'.repeat(64),
+        locatorToken: 'a'.repeat(64),
+        ticket: 't-1',
+        body: { credential: 'c2', locatorToken: 'l2', ticket: 't-2' },
+      },
+      'test'
+    );
+    const row = lines()[0] as any;
+    expect(row.credential).toBe('[Redacted]');
+    expect(row.locatorToken).toBe('[Redacted]');
+    expect(row.ticket).toBe('[Redacted]');
+    expect(row.body).toEqual({
+      credential: '[Redacted]',
+      locatorToken: '[Redacted]',
+      ticket: '[Redacted]',
+    });
+  });
+});
+
+describe('redactUrl', () => {
+  it('blanks the value of every secret-bearing query parameter and keeps the rest', () => {
+    expect(redactUrl('/ws/kds?ticket=abc123&station=s1')).toBe(
+      '/ws/kds?ticket=%5BRedacted%5D&station=s1'
+    );
+    expect(redactUrl('/x?code=K7QM3XPA&kod=K7QM3XPA&token=t&locatorToken=l')).not.toMatch(
+      /K7QM3XPA|=t(&|$)|=l$/
+    );
+    expect(redactUrl('/orders/1')).toBe('/orders/1');
+    expect(redactUrl(undefined)).toBe('');
+  });
+
+  it('the request-error log never carries a ticket from the URL', async () => {
+    const logged: string[] = [];
+    const capture = {
+      error: (...args: unknown[]) => logged.push(JSON.stringify(args)),
+      info: () => {},
+      warn: () => {},
+      debug: () => {},
+    };
+    const app = createGateway({} as never, capture);
+    app.get('/boom', async () => {
+      throw new Error('boom');
+    });
+    await app.inject({ method: 'GET', url: '/boom?ticket=very-secret-ticket' });
+    await app.close();
+    expect(logged.length).toBeGreaterThan(0);
+    expect(logged.join('\n')).not.toContain('very-secret-ticket');
   });
 });

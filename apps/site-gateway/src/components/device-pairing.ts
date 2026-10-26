@@ -189,7 +189,8 @@ export class DevicePairingService {
     this.pendingCodes.set(code, pairingCode);
     this.persistCode(code, pairingCode);
 
-    this.logger.info({ code, deviceType, expiresAt }, 'Generated pairing code');
+    // Never the code: anyone who reads the log could pair a device with it inside its TTL.
+    this.logger.info({ deviceType, expiresAt }, 'Generated pairing code');
     return pairingCode;
   }
 
@@ -370,7 +371,6 @@ export class DevicePairingService {
             gatewayDeviceId: this.config.DEVICE_ID,
             claimedAt: new Date().toISOString(),
             typedName: input.name ?? null,
-            codeEnding: input.code.slice(-2),
           },
           'A terminal code was claimed at the cloud but its answer was unreadable; a cloud terminal now exists that this gateway does not know. Remove the newest unknown terminal of this location'
         );
@@ -680,7 +680,7 @@ export class DevicePairingService {
           try {
             this.deletePersistedCode(code);
           } catch (err) {
-            this.logger.error({ err, code }, 'Failed to delete expired pairing code');
+            this.logger.error({ err }, 'Failed to delete an expired pairing code');
           }
         }
       }

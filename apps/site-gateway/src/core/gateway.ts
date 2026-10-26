@@ -3,6 +3,7 @@ import type { FastifyError, FastifyInstance } from 'fastify';
 import type { Config } from '../config/index.js';
 import type { MetricsService } from '../components/metrics.service.js';
 import { registerHttpMetrics } from '../components/http-metrics.js';
+import { redactUrl } from './logger.js';
 
 /**
  * Validator options shared by the real gateway and by route tests, so a schema behaves
@@ -57,7 +58,8 @@ export function createGateway(
         err,
         correlationId,
         requestId: request.id,
-        url: request.url,
+        // Never the raw URL: the KDS socket's single-use ticket rides in its query.
+        url: redactUrl(request.url),
         method: request.method,
       },
       'Request error'
