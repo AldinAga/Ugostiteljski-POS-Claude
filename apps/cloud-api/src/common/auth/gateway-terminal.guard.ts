@@ -41,6 +41,12 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 /** Failed terminal checks one address may make per window before it is answered 429. */
 export const TERMINAL_AUTH_FAILURE_LIMIT = 20;
 export const TERMINAL_AUTH_FAILURE_WINDOW_MS = 60_000;
+/**
+ * Failed GATEWAY credentials one address may make per window across all gateway ids. The
+ * per-(address, gateway id) limit above is what a replaced gateway that keeps polling meets; this
+ * much higher plain ceiling bounds a guesser who rotates the id it sends.
+ */
+export const TERMINAL_AUTH_IP_CEILING = 300;
 
 function headerValue(value: string | string[] | undefined): string | undefined {
   return typeof value === 'string' && value ? value : undefined;
@@ -67,7 +73,8 @@ interface FailureWindow {
  * fault that is not a refusal (a database error) is a 503, never a 401: a short outage must not
  * read as 'your terminal is revoked'. This
  * guard runs BEFORE the throttler (the throttler's key needs the terminal it establishes), so it
- * counts its own failures, in process memory: wrong GATEWAY credentials per address (answered 429
+ * counts its own failures, in process memory: wrong GATEWAY credentials per address and gateway id
+ * under a higher per-address ceiling (answered 429
  * before any database work once past the limit), and a gateway's failed terminal checks per
  * gateway-and-terminal, so a revoked screen that keeps polling is refused alone. Without this,
  * the guard would be an unthrottled credential-guessing and database-lookup path.
@@ -86,24 +93,37 @@ export class GatewayTerminalGuard implements CanActivate {
     const rawTerminalId = headers[TERMINAL_ID_HEADER];
     if (rawTerminalId === undefined) return true;
 
-    // Two separate budgets, so one broken terminal can never lock out its siblings:
-    //  - per ADDRESS, spent only by failures of the GATEWAY's own credential (a guesser);
+    // Separate budgets, so one broken device can never lock out the others:
+    //  - per ADDRESS AND GATEWAY ID, spent only by failures of the GATEWAY's own credential. A
+    //    replaced gateway that is still switched on keeps polling with its dead credential;
+    //    counted per address alone it would starve the new gateway behind the same NAT. A plain
+    //    per-address ceiling (TERMINAL_AUTH_IP_CEILING, much higher) still bounds a guesser who
+    //    rotates the id it sends. The id is a key only when it has the shape of one, so arbitrary
+    //    headers cannot grow the map;
     //  - per GATEWAY AND TERMINAL, spent only after the gateway authenticated, by that one
     //    terminal's failures (a revoked screen that keeps polling). Every terminal of a
     //    restaurant shares the gateway's address, so counting terminal failures per address
     //    would let one stale screen shut the whole restaurant out.
-    const ipKey = `ip:${String(request.ip ?? 'unknown')}`;
-    this.assertBelowLimit(ipKey, response);
+    const ip = String(request.ip ?? 'unknown');
+    const ipKey = `ip:${ip}`;
+    const claimedGatewayId = headerValue(headers['x-device-id']);
+    const gatewayKey = `ip:${ip}:gw:${
+      claimedGatewayId && UUID_RE.test(claimedGatewayId)
+        ? claimedGatewayId.toLowerCase()
+        : 'malformed'
+    }`;
+    this.assertBelowLimit(ipKey, response, TERMINAL_AUTH_IP_CEILING);
+    this.assertBelowLimit(gatewayKey, response);
 
     let gateway: AuthenticatedGateway;
     try {
       gateway = await authenticateGateway(
         this.db,
-        headerValue(headers['x-device-id']),
+        claimedGatewayId,
         headerValue(headers['x-device-credential'])
       );
     } catch (err) {
-      throw this.refusal(err, ipKey);
+      throw this.refusal(err, gatewayKey, ipKey);
     }
 
     const terminalId = headerValue(rawTerminalId);
@@ -121,20 +141,24 @@ export class GatewayTerminalGuard implements CanActivate {
     return true;
   }
 
-  /** Counts an authentication refusal against `key`; anything else (a database error) is not one. */
-  private refusal(err: unknown, key: string): UnauthorizedException | ServiceUnavailableException {
+  /** Counts an authentication refusal against `keys`; anything else (a database error) is not one. */
+  private refusal(
+    err: unknown,
+    ...keys: string[]
+  ): UnauthorizedException | ServiceUnavailableException {
     // Whatever went wrong must not be told apart by the caller.
     if (err instanceof UnauthorizedException) {
-      this.recordFailure(key, Date.now());
+      const now = Date.now();
+      for (const key of keys) this.recordFailure(key, now);
       return err;
     }
     return new ServiceUnavailableException('Device check unavailable');
   }
 
-  private assertBelowLimit(key: string, response: any): void {
+  private assertBelowLimit(key: string, response: any, limit = TERMINAL_AUTH_FAILURE_LIMIT): void {
     const now = Date.now();
     const window = this.failures.get(key);
-    if (window && window.resetAt > now && window.count >= TERMINAL_AUTH_FAILURE_LIMIT) {
+    if (window && window.resetAt > now && window.count >= limit) {
       response?.header?.('Retry-After', String(Math.ceil((window.resetAt - now) / 1000)));
       throw new ThrottlerException();
     }

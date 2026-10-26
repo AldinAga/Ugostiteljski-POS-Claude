@@ -9,6 +9,7 @@ import { FakeDevicesDb, FakeDeviceRow } from '../../../test/helpers/fake-devices
 import {
   GatewayTerminalGuard,
   TERMINAL_AUTH_FAILURE_LIMIT,
+  TERMINAL_AUTH_IP_CEILING,
   TERMINAL_REFUSED_CODE,
 } from './gateway-terminal.guard';
 
@@ -253,6 +254,47 @@ describe('GatewayTerminalGuard', () => {
     const error: any = await guard.canActivate(contextFor(req()).context).catch((e) => e);
     expect(error).toBeInstanceOf(ServiceUnavailableException);
     expect(error.getResponse()).not.toHaveProperty('code', TERMINAL_REFUSED_CODE);
+  });
+
+  it('a replaced gateway that keeps polling does not starve a live gateway behind the same address', async () => {
+    // G1 was replaced ("Zameni gateway") but is still switched on, so its kitchen screen keeps
+    // polling with G1's dead credential. G2 is the new gateway, on the same NAT address.
+    gateway.status = 'revoked';
+    const g2Credential = 'gw2-secret';
+    const g2 = row({ deviceType: 'site_gateway', credentialHash: sha(g2Credential) });
+    const g2Kds = row({ deviceType: 'kds', parentDeviceId: g2.id });
+    db.rows.push(g2, g2Kds);
+
+    for (let i = 0; i < TERMINAL_AUTH_FAILURE_LIMIT + 5; i++) {
+      await guard.canActivate(contextFor(req()).context).catch(() => undefined);
+    }
+    // G1 itself is held off...
+    await expect(guard.canActivate(contextFor(req()).context)).rejects.toBeInstanceOf(
+      ThrottlerException
+    );
+    // ...and G2's terminal, from the very same address, is let in.
+    const live = req({ gatewayId: g2.id, credential: g2Credential, terminalId: g2Kds.id });
+    expect(live.ip).toBe('10.0.0.5');
+    await expect(guard.canActivate(contextFor(live).context)).resolves.toBe(true);
+    expect(live.gatewayTerminal).toMatchObject({ gatewayId: g2.id, terminalId: g2Kds.id });
+  });
+
+  it('one address is still capped across gateway ids, so rotating ids buys no extra guesses', async () => {
+    expect(TERMINAL_AUTH_IP_CEILING).toBe(300);
+    for (let i = 0; i < TERMINAL_AUTH_IP_CEILING; i++) {
+      const guess = req({ gatewayId: randomUUID(), credential: 'wrong' });
+      await guard.canActivate(contextFor(guess).context).catch(() => undefined);
+    }
+    const lookups = db.selects;
+    // A gateway that never failed from here is refused too, with no lookup.
+    await expect(guard.canActivate(contextFor(req()).context)).rejects.toBeInstanceOf(
+      ThrottlerException
+    );
+    expect(db.selects).toBe(lookups);
+    // Another address is not affected.
+    const elsewhere = req();
+    elsewhere.ip = '10.0.0.6';
+    await expect(guard.canActivate(contextFor(elsewhere).context)).resolves.toBe(true);
   });
 
   it('a revoked terminal that keeps polling is refused alone: a valid sibling behind the same gateway still gets in', async () => {
