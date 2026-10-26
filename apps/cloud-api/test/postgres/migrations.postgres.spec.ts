@@ -88,6 +88,29 @@ describe('Migrations produce the declared schema', () => {
     expect(labels.sort()).toEqual(['email', 'in_app', 'push', 'webhook']);
   });
 
+  it('has every index the schema module declares on devices, locator and parent included', async () => {
+    // 0044: the start page's where (by locator_hash) and every child-of-gateway lookup
+    // (parent_device_id) would otherwise scan the table.
+    const declared = getTableConfig(schema.devices).indexes.map((i) => String(i.config.name));
+    expect(declared).toEqual(
+      expect.arrayContaining(['devices_locator_hash_idx', 'devices_parent_device_idx'])
+    );
+    const db = await getPostgresTestDb();
+    const result = await db.execute(sql`
+      select indexname, indexdef from pg_indexes
+       where schemaname = 'public' and tablename = 'devices'
+    `);
+    const rows = result.rows as Array<{ indexname: string; indexdef: string }>;
+    const actual = new Set(rows.map((r) => r.indexname));
+    expect(declared.filter((name) => !actual.has(name))).toEqual([]);
+    expect(rows.find((r) => r.indexname === 'devices_locator_hash_idx')?.indexdef).toMatch(
+      /\(locator_hash\)/
+    );
+    expect(rows.find((r) => r.indexname === 'devices_parent_device_idx')?.indexdef).toMatch(
+      /\(parent_device_id\)/
+    );
+  });
+
   it('has notification_webhook_endpoints keyed to a tenant by a real foreign key', async () => {
     // The table is tenant-scoped in every service predicate that touches it.
     // A missing FK would let an endpoint outlive its tenant and be dispatched

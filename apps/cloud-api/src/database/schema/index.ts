@@ -2277,6 +2277,10 @@ export const devices = pgTable(
     tenantIdx: index('devices_tenant_idx').on(table.tenantId),
     locationIdx: index('devices_location_idx').on(table.locationId),
     statusIdx: index('devices_status_idx').on(table.tenantId, table.status),
+    // 0044: where() looks a terminal up by its locator digest, and every child-of-gateway read
+    // (guard, heartbeat, revoke cascade) filters on parent_device_id.
+    locatorHashIdx: index('devices_locator_hash_idx').on(table.locatorHash),
+    parentDeviceIdx: index('devices_parent_device_idx').on(table.parentDeviceId),
   })
 );
 
