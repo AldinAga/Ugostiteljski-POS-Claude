@@ -19,6 +19,9 @@ function AuthBootstrap() {
   const queryClient = useQueryClient();
 
   useEffect(() => {
+    // The device start page runs on tills with no session, possibly with no internet: probing
+    // /auth/me there would only hang or 401. Read from window so it is the real address.
+    if (window.location.pathname.startsWith('/uredjaj')) return;
     setUnauthorizedHandler(() => {
       useAuthStore.getState().clearSession();
       queryClient.clear();
