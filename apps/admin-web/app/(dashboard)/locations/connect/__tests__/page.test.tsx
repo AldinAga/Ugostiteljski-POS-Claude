@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi, beforeEach } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { apiClient } from '@/api/client';
 import type { DeviceSummary, GatewayCandidates, LocationDevices, PairingCodeStatus } from '@/types';
 
 const issueGateway = vi.fn();
@@ -273,8 +274,23 @@ describe('Povezivanje restorana wizard', () => {
         fingerprint: ['H4B5', 'Q9RW'][i],
       })),
     });
-    const err = (message: string, statusCode?: number) =>
-      Object.assign(new Error(message), statusCode ? { statusCode } : {});
+    // Errors are built by the real api client from a failed response, so the shape the page reads
+    // (`status`) cannot drift from what production throws.
+    const err = async (message: string, status: number) => {
+      vi.stubGlobal(
+        'fetch',
+        vi.fn().mockResolvedValue({ ok: false, status, json: async () => ({ message }) })
+      );
+      try {
+        return await apiClient.get('/onboarding/locate/select');
+      } catch (e) {
+        return e as Error;
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    };
+    // A network failure has no HTTP status at all (fetch rejects with a TypeError).
+    const networkError = () => new TypeError('Failed to fetch');
     const tick = (ms: number) =>
       act(async () => {
         await vi.advanceTimersByTimeAsync(ms);
@@ -324,7 +340,7 @@ describe('Povezivanje restorana wizard', () => {
     it('shows the cloud refusal when the first pick is already final', async () => {
       locate.mockResolvedValue(cands(2));
       select.mockRejectedValue(
-        err(
+        await err(
           'Gateway je za ovaj kod već izabran. Napravite novi kod ako ste izabrali pogrešan.',
           409
         )
@@ -349,7 +365,9 @@ describe('Povezivanje restorana wizard', () => {
 
       it('a 429 then success picks the candidate', async () => {
         locate.mockResolvedValue(cands(1));
-        select.mockRejectedValueOnce(err('Previše zahteva.', 429)).mockResolvedValue({ ok: true });
+        select
+          .mockRejectedValueOnce(await err('Previše zahteva.', 429))
+          .mockResolvedValue({ ok: true });
         render(<ConnectRestaurantPage />);
         await issueCode();
         expect(select).toHaveBeenCalledTimes(1);
@@ -368,7 +386,7 @@ describe('Povezivanje restorana wizard', () => {
       it('a 409 stops retrying and shows the message', async () => {
         locate.mockResolvedValue(cands(1));
         select.mockRejectedValue(
-          err(
+          await err(
             'Gateway je za ovaj kod već izabran. Napravite novi kod ako ste izabrali pogrešan.',
             409
           )
@@ -383,9 +401,21 @@ describe('Povezivanje restorana wizard', () => {
         );
       });
 
+      it('a 503 is retried and a 404 is final', async () => {
+        locate.mockResolvedValue(cands(1));
+        select
+          .mockRejectedValueOnce(await err('Nedostupno.', 503))
+          .mockRejectedValue(await err('Kod ili objava nisu pronađeni.', 404));
+        render(<ConnectRestaurantPage />);
+        await issueCode();
+        await tick(9000);
+        expect(select).toHaveBeenCalledTimes(2);
+        expect(screen.getByRole('alert').textContent).toContain('Kod ili objava nisu pronađeni.');
+      });
+
       it('the single candidate is offered as a button after a failure', async () => {
         locate.mockResolvedValue(cands(1));
-        select.mockRejectedValueOnce(err('Nema veze.')).mockResolvedValue({ ok: true });
+        select.mockRejectedValueOnce(networkError()).mockResolvedValue({ ok: true });
         render(<ConnectRestaurantPage />);
         await issueCode();
 
@@ -578,6 +608,14 @@ describe('Povezivanje restorana wizard', () => {
       devicesUpdatedAt = Date.now() - 30_000;
       await openDevices();
       expect(screen.getByText(/Veza sa oblakom je prekinuta/)).toBeTruthy();
+    });
+
+    it('a stale list gives the stale reason, not an offline gateway', async () => {
+      devices = devicesWith();
+      devicesError = true;
+      await openDevices();
+      expect(screen.getAllByText('Nema veze sa oblakom. Status nije ažuran.')).toHaveLength(2);
+      expect(screen.queryByText('Dostupno kad je gateway na mreži.')).toBeNull();
     });
 
     it('a fresh answer shows no warning and a green Na mreži', async () => {

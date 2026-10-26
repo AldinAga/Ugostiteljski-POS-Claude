@@ -533,9 +533,9 @@ describe('locate / announce / where (Postgres)', () => {
         // Positive control: the owner does see it.
         expect((await service.candidatesForCode(code, a.tenantId)).candidates).toHaveLength(1);
         await expect(service.candidatesForCode(code, b.tenantId)).resolves.toEqual(empty);
-        await expect(
-          service.candidatesForCode(generatePairingCode(), a.tenantId)
-        ).resolves.toEqual(empty);
+        await expect(service.candidatesForCode(generatePairingCode(), a.tenantId)).resolves.toEqual(
+          empty
+        );
         const expired = await insertCode(a, {
           deviceType: 'site_gateway',
           expiresAt: new Date(clock.getTime() - 1000),
@@ -568,6 +568,17 @@ describe('locate / announce / where (Postgres)', () => {
       await expect(
         redeem(code, { announceId: real.announceId, announceSecret: real.secret })
       ).resolves.toBeDefined();
+    });
+
+    it('the first locate wins: a second locate from another public IP leaves located_ip unchanged', async () => {
+      const first = ip('203.0.113.140');
+      const second = ip('203.0.113.141');
+      await announceOne(first, 'prvi');
+      await announceOne(second, 'drugi');
+      const code = await insertCode(a, { deviceType: 'site_gateway' });
+      expect((await service.locate(code, first)).kind).toBe('gateway');
+      expect((await service.locate(code, second)).kind).toBe('gateway');
+      expect((await codeRow(code)).locatedIp).toBe(first);
     });
 
     it('locate marks only gateway link codes it actually offered announcements for', async () => {

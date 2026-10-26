@@ -59,7 +59,8 @@ const STALE_AFTER_MS = 15_000;
  * final), will answer the same next time, so it is shown and left alone.
  */
 function isTransient(err: unknown): boolean {
-  const status = (err as { statusCode?: number } | null)?.statusCode;
+  // The api client throws Error objects carrying the HTTP `status` (and none for a network failure).
+  const status = (err as { status?: number } | null)?.status;
   return status === undefined || status >= 500 || status === 408 || status === 429;
 }
 
@@ -342,6 +343,12 @@ export default function ConnectRestaurantPage() {
   const stepIndex = STEPS.findIndex((s) => s.id === step);
   const startPage = `${origin}/uredjaj`;
   const gatewayOnline = gateway?.status === 'online' && !stale;
+  // A stale list says nothing about the gateway, so it must not be blamed.
+  const addReason = stale
+    ? 'Nema veze sa oblakom. Status nije ažuran.'
+    : gatewayOnline
+      ? null
+      : 'Dostupno kad je gateway na mreži.';
 
   return (
     <div className="mx-auto max-w-3xl">
@@ -541,33 +548,33 @@ export default function ConnectRestaurantPage() {
             {!picked &&
               (candidates.length > 1 ||
                 (candidates.length === 1 && failedPick === candidates[0].announceId)) && (
-              <div className="space-y-2" role="group" aria-label="Izaberite gateway">
-                <h3 className="text-sm font-semibold text-gray-900 dark:text-white">
-                  Izaberite gateway
-                </h3>
-                <p className="text-xs text-gray-500">
-                  Oznaka mora da se poklapa sa oznakom na stranici gateway-a.
-                </p>
-                <ul className="grid gap-2 sm:grid-cols-2">
-                  {candidates.map((c) => (
-                    <li key={c.announceId}>
-                      <button
-                        type="button"
-                        onClick={() => chooseCandidate(c)}
-                        className="flex w-full items-center justify-between gap-3 rounded-xl border border-gray-200 px-4 py-3 text-left transition hover:border-primary-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-400 active:scale-[0.98] motion-reduce:active:scale-100 dark:border-white/10"
-                      >
-                        <span className="truncate font-medium text-gray-900 dark:text-white">
-                          {c.hostname}
-                        </span>
-                        <span className="font-mono text-sm font-bold tracking-widest text-primary-700 dark:text-primary-300">
-                          {c.fingerprint}
-                        </span>
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
+                <div className="space-y-2" role="group" aria-label="Izaberite gateway">
+                  <h3 className="text-sm font-semibold text-gray-900 dark:text-white">
+                    Izaberite gateway
+                  </h3>
+                  <p className="text-xs text-gray-500">
+                    Oznaka mora da se poklapa sa oznakom na stranici gateway-a.
+                  </p>
+                  <ul className="grid gap-2 sm:grid-cols-2">
+                    {candidates.map((c) => (
+                      <li key={c.announceId}>
+                        <button
+                          type="button"
+                          onClick={() => chooseCandidate(c)}
+                          className="flex w-full items-center justify-between gap-3 rounded-xl border border-gray-200 px-4 py-3 text-left transition hover:border-primary-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-400 active:scale-[0.98] motion-reduce:active:scale-100 dark:border-white/10"
+                        >
+                          <span className="truncate font-medium text-gray-900 dark:text-white">
+                            {c.hostname}
+                          </span>
+                          <span className="font-mono text-sm font-bold tracking-widest text-primary-700 dark:text-primary-300">
+                            {c.fingerprint}
+                          </span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
 
             {!expired && located && !picked && candidates.length === 0 && (
               <p
@@ -655,7 +662,7 @@ export default function ConnectRestaurantPage() {
                 now={now}
                 startPage={startPage}
                 disabled={!gatewayOnline || issueTerminal.isPending}
-                reason={gatewayOnline ? null : 'Dostupno kad je gateway na mreži.'}
+                reason={addReason}
                 onIssue={() => issueTerminalCode('pos')}
               />
               <AddCard
@@ -666,13 +673,7 @@ export default function ConnectRestaurantPage() {
                 now={now}
                 startPage={startPage}
                 disabled={!gatewayOnline || issueTerminal.isPending || !stationId}
-                reason={
-                  !gatewayOnline
-                    ? 'Dostupno kad je gateway na mreži.'
-                    : !stationId
-                      ? 'Prvo izaberite stanicu.'
-                      : null
-                }
+                reason={addReason ?? (!stationId ? 'Prvo izaberite stanicu.' : null)}
                 onIssue={() => issueTerminalCode('kds')}
               >
                 <label className="block text-xs font-medium text-gray-600 dark:text-gray-300">
