@@ -19,7 +19,8 @@ import { ProxyIdentityService } from '../src/common/auth/proxy-identity.service'
 import { SessionCookieService } from '../src/common/auth/session-cookie.service';
 import { JwtAuthGuard } from '../src/common/guards/jwt-auth.guard';
 import { PermissionGuard } from '../src/common/guards/permission.guard';
-import { AllowKdsTerminal } from '../src/common/guards/permissions.decorator';
+import { AllowKdsTerminal, RequirePermission } from '../src/common/guards/permissions.decorator';
+import { POS_SESSION_COOKIE } from '../src/common/auth/session-auth.constants';
 import { TenancyGuard } from '../src/common/guards/tenancy.guard';
 import { TerminalAwareThrottlerGuard } from '../src/common/guards/terminal-aware-throttler.guard';
 import { AuthController } from '../src/modules/auth/auth.controller';
@@ -54,6 +55,13 @@ class ProbeController {
   /** Names no permission and is NOT opted in: a kitchen screen must be refused here. */
   @Get('open')
   open() {
+    return { ok: true };
+  }
+
+  /** A till route: an employee permission outside the kitchen screen's fixed set. */
+  @Get('till')
+  @RequirePermission('orders.view')
+  till() {
     return { ok: true };
   }
 }
@@ -302,6 +310,61 @@ describe('gateway terminals (e2e through the global guard chain)', () => {
         'x-device-credential': w.credential,
       });
       expect(res.status).toBe(401);
+    });
+  });
+
+  describe('a kitchen screen added by a 6-digit code while offline, then linked', () => {
+    // The row exactly as DeviceService.recordGatewayHeartbeat inserts it for an offline-paired
+    // terminal: no credential of its own, no station, the gateway's location, paired_offline.
+    function offlineLinkedKitchen(): FakeDeviceRow {
+      const row = device({
+        deviceType: 'kds',
+        parentDeviceId: w.gateway.id,
+        locationId: w.gateway.locationId,
+        credentialHash: null,
+        kitchenStationId: null,
+        pairedOffline: true,
+        name: 'KDS',
+      });
+      w.db.rows.push(row);
+      return row;
+    }
+
+    it('reads its board like a code-paired one', async () => {
+      const kitchen = offlineLinkedKitchen();
+      const res = await call(
+        w.app,
+        'GET',
+        '/kds/board?locationId=loc-1&stationId=s1',
+        w.gatewayHeaders(kitchen)
+      );
+      expect(res.status).toBe(200);
+      expect(res.body).toEqual({ tickets: ['ticket-of-loc-1'] });
+    });
+
+    it('gets its socket ticket like a code-paired one', async () => {
+      const kitchen = offlineLinkedKitchen();
+      const issued = await call(w.app, 'POST', '/auth/ws-ticket', w.gatewayHeaders(kitchen));
+      expect(issued.status).toBe(200);
+    });
+  });
+
+  describe("the staging 403s: a till's session presented as the kitchen screen", () => {
+    // On staging the till and the kitchen screen shared their credential keys in one browser,
+    // so after the kitchen screen paired the TILL's requests carried the kitchen screen's
+    // identity. The cloud then reads the kitchen session cookie (none), not the till's, and holds
+    // the caller to the kitchen screen's fixed permissions: every till route is a 403. That is the
+    // right answer for that identity; the fix is that the till no longer presents it.
+    it('is refused on a till route, while the same session as the till is let through', async () => {
+      const token = w.tokens.issueAccessToken('emp-1', 'tenant-1').token;
+      const cookie = { cookie: `${POS_SESSION_COOKIE}=${token}` };
+
+      const asKitchen = await call(w.app, 'GET', '/probe/till', w.gatewayHeaders(w.kdsT1, cookie));
+      expect(asKitchen.status).toBe(403);
+
+      const asTill = await call(w.app, 'GET', '/probe/till', w.gatewayHeaders(w.posT, cookie));
+      expect(asTill.status).toBe(200);
+      expect(w.rbac.canAccess).toHaveBeenCalledWith('tenant-1', 'emp-1', 'orders.view');
     });
   });
 
