@@ -124,6 +124,13 @@ export interface ApplyCloudLinkResult {
   skipped?: string;
   /** The env DEVICE_ID the stored link replaced, for a startup log line. */
   replacedEnvIdentity?: string;
+  /**
+   * Set when the stored link has no restaurant name, for one startup log line. A gateway linked
+   * before the redeem answer's names were kept shows a bare "Povezan" on its setup page. The cloud
+   * has no route that gives a linked gateway those names later (the heartbeat answers none), so
+   * they stay empty rather than guessed: linking again (a new gateway code) stores them.
+   */
+  namesNote?: string;
 }
 
 /**
@@ -176,7 +183,10 @@ export function applyCloudLink(dataDir: string, env: Env = process.env): ApplyCl
       applied.push(key);
     }
   }
-  return { applied, replacedEnvIdentity };
+  const namesNote = link.restaurantName
+    ? undefined
+    : `${CLOUD_LINK_FILENAME} has no restaurant name (linked before names were stored): the setup page shows "Povezan" without it until the gateway is linked again; the cloud offers no route to fetch it`;
+  return { applied, replacedEnvIdentity, ...(namesNote ? { namesNote } : {}) };
 }
 
 /** A failure the operator can act on; `message` is shown on the gateway page as is. */

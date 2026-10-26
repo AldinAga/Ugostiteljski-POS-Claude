@@ -79,7 +79,8 @@ async function bootstrap() {
     );
   }
   if (linkResult.applied.length > 0) {
-    logger.info({ keys: linkResult.applied }, 'Cloud link loaded from cloud-link.json');  } else if (linkResult.skipped) {
+    logger.info({ keys: linkResult.applied }, 'Cloud link loaded from cloud-link.json');
+    if (linkResult.namesNote) logger.info(linkResult.namesNote);  } else if (linkResult.skipped) {
     logger.warn(linkResult.skipped);
   }
 

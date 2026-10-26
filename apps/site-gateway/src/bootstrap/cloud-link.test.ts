@@ -158,6 +158,18 @@ describe('applyCloudLink', () => {
     expect(env.DEVICE_ID).toBeUndefined();
     expect(result.skipped).toMatch(/unreadable/);
   });
+
+  it('notes, once, a link stored before the names were kept, and invents none', () => {
+    writeLink();
+    const result = applyCloudLink(dataDir, {});
+    expect(result.namesNote).toMatch(/no restaurant name/);
+    expect(readCloudLink(dataDir)?.restaurantName).toBeUndefined();
+  });
+
+  it('has no note when the link carries the names', () => {
+    writeLink(storedLink({ restaurantName: 'Dunja', locationName: 'Centar' }));
+    expect(applyCloudLink(dataDir, {}).namesNote).toBeUndefined();
+  });
 });
 
 describe('normalizeCloudApiUrl', () => {
