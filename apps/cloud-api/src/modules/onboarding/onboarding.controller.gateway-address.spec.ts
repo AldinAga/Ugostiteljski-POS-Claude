@@ -12,16 +12,17 @@ describe('OnboardingController.gatewayAddress', () => {
     expect(Reflect.getMetadata('required-permission', handler)).toBeUndefined();
   });
 
-  it("asks for the authenticated caller's own tenant, never a client value", async () => {
+  it("asks for the authenticated caller's own tenant and employee, never a client value", async () => {
     const locate = { gatewayAddress: jest.fn().mockResolvedValue({ url: 'http://10.0.0.2:3100' }) };
     const controller = new OnboardingController({} as any, {} as any, {} as any, locate as any);
 
     const result = await controller.gatewayAddress({
       tenantId: 'tenant-1',
-      query: { tenantId: 'tenant-2' },
+      employeeId: 'emp-1',
+      query: { tenantId: 'tenant-2', locationId: 'loc-other' },
     });
 
-    expect(locate.gatewayAddress).toHaveBeenCalledWith('tenant-1');
+    expect(locate.gatewayAddress).toHaveBeenCalledWith('tenant-1', 'emp-1');
     expect(result).toEqual({ url: 'http://10.0.0.2:3100' });
   });
 });

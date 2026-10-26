@@ -473,26 +473,38 @@ export class LocateService {
   }
 
   /**
-   * Authenticated: where the restaurant's gateway lives on its LAN, for the banner a legacy
-   * (cloud-served) till or kitchen screen shows. Bare origin; the client appends /kasa/ or
-   * /kuhinja/. The tenant comes from the session and is in the predicate, so one restaurant's
-   * screens can never be sent to another's gateway. Null is an honest "no gateway to point at"
-   * (none linked, revoked, or no usable address stored), never a guess.
+   * Authenticated: where the caller's own location's gateway lives on its LAN, for the banner a
+   * legacy (cloud-served) till or kitchen screen shows. Bare origin; the client appends /kasa/ or
+   * /kuhinja/. Tenant and employee come from the session, never from the client. The location is
+   * read from the employee's own row (employees.location_id), not from the request: a till of one
+   * branch must not be sent to another branch's gateway. An employee with no location is only
+   * answered when the tenant's gateways sit in a single location; across several, null beats a
+   * guess. Null is an honest "no gateway to point at", never a guess.
    */
-  async gatewayAddress(tenantId: string): Promise<{ url: string | null }> {
+  async gatewayAddress(tenantId: string, employeeId: string): Promise<{ url: string | null }> {
     if (typeof tenantId !== 'string' || !tenantId) return { url: null };
-    const rows: { lanUrls: string[] | null }[] = await this.db
-      .select({ lanUrls: schema.devices.lanUrls })
+    if (typeof employeeId !== 'string' || !employeeId) return { url: null };
+    const [employee] = await this.db
+      .select({ locationId: schema.employees.locationId })
+      .from(schema.employees)
+      .where(and(eq(schema.employees.id, employeeId), eq(schema.employees.tenantId, tenantId)))
+      .limit(1);
+    if (!employee) return { url: null };
+    const locationId: string | null = employee.locationId ?? null;
+    const rows: { lanUrls: string[] | null; locationId: string | null }[] = await this.db
+      .select({ lanUrls: schema.devices.lanUrls, locationId: schema.devices.locationId })
       .from(schema.devices)
       .where(
         and(
           eq(schema.devices.tenantId, tenantId),
           eq(schema.devices.deviceType, 'site_gateway'),
-          eq(schema.devices.status, 'active')
+          eq(schema.devices.status, 'active'),
+          locationId ? eq(schema.devices.locationId, locationId) : undefined
         )
       )
       // The gateway heard from most recently is the one the staff can actually reach.
       .orderBy(sql`${schema.devices.lastSeenAt} desc nulls last`);
+    if (!locationId && new Set(rows.map((r) => r.locationId)).size > 1) return { url: null };
     for (const row of rows) {
       for (const candidate of row.lanUrls ?? []) {
         // Same rule as the start page: the stored value is re-checked here rather than trusted,

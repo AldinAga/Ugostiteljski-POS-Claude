@@ -48,7 +48,7 @@ export class OnboardingController {
   @Get('gateway-address')
   @ApiOperation({ summary: 'Adresa gateway-a lokala, za poruku o selidbi starih ekrana' })
   gatewayAddress(@Req() request: any) {
-    return this.locate.gatewayAddress(request.tenantId);
+    return this.locate.gatewayAddress(request.tenantId, request.employeeId);
   }
 
   @Get('progress')
