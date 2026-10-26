@@ -137,6 +137,33 @@ describe('Uredjaj start page', () => {
     expect(assign).not.toHaveBeenCalled();
   });
 
+  it.each([
+    [401, 'Unauthorized'],
+    [403, 'Forbidden'],
+    [408, 'Request Timeout'],
+  ])(
+    'a %i from infrastructure keeps the stored device and falls back to its gateway',
+    async (status, text) => {
+      window.localStorage.setItem(KEY, JSON.stringify(STORED));
+      fetchMock.mockImplementation(() => json({ statusCode: status, message: text }, status));
+
+      render(<DevicePage />);
+
+      await waitFor(() => expect(assign).toHaveBeenCalledWith(STORED.gatewayUrl));
+      expect(JSON.parse(window.localStorage.getItem(KEY)!)).toEqual(STORED);
+    }
+  );
+
+  it('a 400 (malformed stored token) forgets the device like a 404', async () => {
+    window.localStorage.setItem(KEY, JSON.stringify(STORED));
+    fetchMock.mockImplementation(() => json({ statusCode: 400, message: 'Bad Request' }, 400));
+
+    render(<DevicePage />);
+
+    expect(await screen.findByText('Unesite kod')).toBeTruthy();
+    expect(window.localStorage.getItem(KEY)).toBeNull();
+  });
+
   it('a cloud fault (5xx) falls back to the stored gateway', async () => {
     window.localStorage.setItem(KEY, JSON.stringify(STORED));
     fetchMock.mockImplementation(() =>

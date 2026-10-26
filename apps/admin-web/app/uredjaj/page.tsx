@@ -129,12 +129,14 @@ class HttpError extends Error {
 }
 
 /**
- * Whether the cloud's answer to `where` says this device is gone (revoked, replaced gateway, an
- * unknown token): then the stored address is a dead end. Only no answer at all (offline, a
- * timeout), a fault of the cloud (5xx) or its throttle (429) falls back to the stored gateway.
+ * Whether the cloud's answer to `where` says this device is gone: 404 (revoked, replaced gateway,
+ * an unknown token) or 400 (`where` answers it only for a malformed token, which can never
+ * work). Forgetting is destructive, so nothing else qualifies: a 401, 403, 408 or 413 may come
+ * from a proxy or captive portal in between, and like no answer, a timeout or a 5xx it falls back
+ * to the stored gateway, which stays the authority on whether this device may use it.
  */
 function cloudForgotDevice(err: unknown): boolean {
-  return err instanceof HttpError && err.status >= 400 && err.status < 500 && err.status !== 429;
+  return err instanceof HttpError && (err.status === 404 || err.status === 400);
 }
 
 function forgetStored(): void {
