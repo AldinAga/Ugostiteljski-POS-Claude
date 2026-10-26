@@ -146,7 +146,8 @@ node scripts/smoke-onboarding.mjs --cloud http://192.168.1.199:13000 \
 
 It logs in, finishes pending first-run steps, issues a till code, checks that locate points at the
 gateway, redeems the code through the gateway and waits (120 s) for the till to show `online`.
-Add `--link-gateway` when the location has no gateway yet and the gateway is unlinked. It creates
+Add `--link-gateway` when the gateway is not linked yet (`/api/setup-status` says so); the script
+then links it to the owner's location with a fresh gateway code. It creates
 a real till device: remove it afterwards in "Upravljanje lokalom".
 
 ## Ručna provera vlasnika: povezivanje samo kroz čarobnjak

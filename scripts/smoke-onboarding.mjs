@@ -26,7 +26,8 @@
  *
  * Options:
  *   --tenant-id <uuid>     when the e-mail exists in several restaurants
- *   --location-id <uuid>   adopt this existing location in the "Lokal" step
+ *   --location-id <uuid>   adopt this existing location in the "Lokal" step (pass it for a
+ *                          tenant that already has a location, or a new one is created)
  *   --location-name <s>    name for a new location (default "Smoke lokal")
  *   --owner-pin <digits>   set the owner's till PIN if that step is pending (else it is skipped)
  *   --link-gateway         link an unlinked gateway when the location has none
@@ -189,6 +190,11 @@ async function main() {
         break;
       case 'menu':
         r = await call('POST', `${API}/onboarding/steps/menu`, { body: { mode: 'sample' } });
+        // A tenant that already has products refuses the sample (409); its own menu is kept.
+        if (r.status === 409) {
+          log(`menu: sample refused (${r.json?.message}); keeping the existing menu`);
+          r = await call('POST', `${API}/onboarding/steps/menu`, { body: { mode: 'empty' } });
+        }
         break;
       case 'tables':
         r = await call('POST', `${API}/onboarding/steps/tables`, { body: { count: 5 } });
@@ -211,10 +217,13 @@ async function main() {
 
   // 3 ──────────────────────────────────────────────────────────────────────
   step('3 gateway');
-  let status = await locationStatus(locationId);
-  if (!status.gateway) {
+  // The gateway's own word decides whether it needs a link: the location may still list an
+  // older gateway that has gone quiet, and that one must not be mistaken for this box.
+  const before = await call('GET', `${GATEWAY}/api/setup-status`, { auth: false });
+  if (before.status !== 200) fail(`GET gateway /api/setup-status answered ${before.status}`);
+  if (before.json?.linked !== true) {
     if (!args['link-gateway']) {
-      fail('the location has no gateway; link one in the wizard or pass --link-gateway');
+      fail(`${GATEWAY} is not linked; link it in the wizard or pass --link-gateway`);
     }
     const code = expectOk(
       await call('POST', `${API}/devices/pairing-codes`, {
