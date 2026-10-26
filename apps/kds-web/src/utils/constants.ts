@@ -54,6 +54,8 @@ export const STORAGE_KEYS = {
   KDS_SETTINGS: 'kds_settings',
 } as const;
 
+import { servedByGateway } from './gatewayMode';
+
 /** Default settings */
 export const DEFAULT_SETTINGS = {
   fullscreen: true,
@@ -61,6 +63,11 @@ export const DEFAULT_SETTINGS = {
   autoRefreshInterval: Number(import.meta.env.VITE_KDS_AUTO_REFRESH_INTERVAL) || 5000,
   highContrast: true,
   largeFonts: true,
-  /** ID lokacije kojoj KDS pripada (potreban za API pozive). */
-  locationId: import.meta.env.VITE_KDS_LOCATION_ID || '',
+  /**
+   * ID lokacije kojoj KDS pripada (potreban za API pozive). Behind the gateway it comes from the
+   * pairing claim, never from the build: the environment value is not read there.
+   */
+  locationId: servedByGateway() ? '' : import.meta.env.VITE_KDS_LOCATION_ID || '',
+  /** The station this screen shows (gateway mode); chosen on the screen or set by the claim. */
+  kitchenStationId: null as string | null,
 } as const;

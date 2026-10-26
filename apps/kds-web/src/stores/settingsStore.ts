@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { DEFAULT_SETTINGS, STORAGE_KEYS } from '@/utils/constants';
+import { servedByGateway } from '@/utils/gatewayMode';
 
 export interface KDSSettings {
   /** Uključi automatski fullscreen na ulazak u stanicu. */
@@ -15,6 +16,11 @@ export interface KDSSettings {
   largeFonts: boolean;
   /** ID lokacije kojoj KDS pripada (potreban za API pozive). */
   locationId: string;
+  /**
+   * Gateway mode: the station this screen shows. Kept on the screen only; the cloud row keeps the
+   * station the code was made for, so a choice here never changes it.
+   */
+  kitchenStationId: string | null;
 }
 
 interface SettingsState extends KDSSettings {
@@ -27,7 +33,15 @@ export const useSettingsStore = create<SettingsState>()(
     (set) => ({
       ...DEFAULT_SETTINGS,
       set: (patch) => set(patch),
-      reset: () => set({ ...DEFAULT_SETTINGS }),
+      // Behind the gateway the location and station are who this screen IS, not a preference: a
+      // reset to defaults must not turn a paired screen into an unconfigured one.
+      reset: () =>
+        set((state) => ({
+          ...DEFAULT_SETTINGS,
+          ...(servedByGateway()
+            ? { locationId: state.locationId, kitchenStationId: state.kitchenStationId }
+            : {}),
+        })),
     }),
     { name: STORAGE_KEYS.KDS_SETTINGS }
   )

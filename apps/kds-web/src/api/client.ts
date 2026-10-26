@@ -6,7 +6,10 @@ import {
   getCsrfToken,
   notifyUnauthorized,
   PROXIED_API_BASE,
+  deviceHeaders,
 } from '@/utils/sessionAuth';
+import { servedByGateway } from '@/utils/gatewayMode';
+import { handleDeviceRejection, isDeviceRejectionBody } from '@/utils/deviceRejected';
 
 // cloud-api runs on port 3000 with a global "/api/v1" prefix (see
 // apps/cloud-api/src/main.ts) — not a separate service on 3001.
@@ -25,9 +28,16 @@ const client: AxiosInstance = axios.create({
 const MUTATING_METHODS = new Set(['post', 'put', 'patch', 'delete']);
 const PUBLIC_MUTATIONS = new Set(['/auth/login', '/employees/verify-pin']);
 
+/** Behind the gateway every request is the paired terminal's: its credential, no cookie, no CSRF. */
+export function withDeviceHeaders<T extends InternalAxiosRequestConfig>(config: T): T {
+  for (const [name, value] of Object.entries(deviceHeaders())) config.headers.set(name, value);
+  return config;
+}
+
 export async function withSessionHeaders<T extends InternalAxiosRequestConfig>(
   config: T
 ): Promise<T> {
+  if (servedByGateway()) return withDeviceHeaders(config);
   config.headers.set(COOKIE_CAPABLE_HEADER, '1');
   const method = config.method?.toLowerCase() ?? 'get';
   const path = config.url?.split('?', 1)[0] ?? '';
@@ -46,6 +56,13 @@ client.interceptors.request.use(withSessionHeaders);
 client.interceptors.response.use(
   (response) => response,
   (error: AxiosError) => {
+    if (servedByGateway()) {
+      // By code, at any status (the gateway answers an unlinked screen with a 503). A plain 401 or
+      // a 503 without a code is not a dead screen, so the credential stays and the caller sees
+      // the error.
+      if (isDeviceRejectionBody(error.response?.data)) handleDeviceRejection(error.response?.data);
+      return Promise.reject(error);
+    }
     if (error.response?.status === 401) {
       notifyUnauthorized();
       // Redirect to login

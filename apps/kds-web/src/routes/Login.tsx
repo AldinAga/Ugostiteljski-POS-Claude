@@ -3,13 +3,23 @@ import { Navigate, useNavigate } from 'react-router-dom';
 import { useAuth } from '@/components/AuthProvider';
 import { useShake } from '@/hooks/useShake';
 import { TenantChoiceRequiredError, type TenantChoice } from '@/stores/authStore';
+import { Pairing } from './Pairing';
+import { servedByGateway } from '@/utils/gatewayMode';
 import styles from './Login.module.css';
 
 // kds-web has no lucide-react dependency -- small inline SVGs (same visual style) rather
 // than pulling in a new package for three icons.
 function MailIcon(props: React.SVGProps<SVGSVGElement>) {
   return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" {...props}>
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      {...props}
+    >
       <rect x="2" y="4" width="20" height="16" rx="2" />
       <path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7" />
     </svg>
@@ -17,14 +27,22 @@ function MailIcon(props: React.SVGProps<SVGSVGElement>) {
 }
 function LockIcon(props: React.SVGProps<SVGSVGElement>) {
   return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" {...props}>
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      {...props}
+    >
       <rect x="3" y="11" width="18" height="11" rx="2" />
       <path d="M7 11V7a5 5 0 0 1 10 0v4" />
     </svg>
   );
 }
 
-export function Login() {
+function EmailLogin() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -140,11 +158,24 @@ export function Login() {
           </p>
         )}
 
-        <button type="submit" className={styles.submit} disabled={isSubmitting} aria-busy={isSubmitting}>
+        <button
+          type="submit"
+          className={styles.submit}
+          disabled={isSubmitting}
+          aria-busy={isSubmitting}
+        >
           {isSubmitting && <span className={styles.spinner} aria-hidden="true" />}
           {isSubmitting ? 'Prijava…' : 'Prijava'}
         </button>
       </form>
     </div>
   );
+}
+
+/**
+ * Behind the gateway the kitchen screen has no staff login: this route is the code screen
+ * ("Unesite kod"). The email form stays for the cloud-served build.
+ */
+export function Login() {
+  return servedByGateway() ? <Pairing /> : <EmailLogin />;
 }

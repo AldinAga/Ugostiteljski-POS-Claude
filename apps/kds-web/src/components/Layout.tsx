@@ -1,13 +1,15 @@
-import { Outlet, Navigate } from 'react-router-dom';
+import { Outlet, Navigate, useLocation } from 'react-router-dom';
 import { useAuth } from './AuthProvider';
 import { Header } from './Header';
 import styles from './Layout.module.css';
 
 export function Layout() {
   const { isAuthenticated } = useAuth();
+  const location = useLocation();
 
   if (!isAuthenticated) {
-    return <Navigate to="/login" replace />;
+    // The hash is kept: an address like /kuhinja/#kod=ABCD2345 carries the pairing code.
+    return <Navigate to={{ pathname: '/login', hash: location.hash }} replace />;
   }
 
   return (

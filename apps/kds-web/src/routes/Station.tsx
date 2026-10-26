@@ -6,10 +6,13 @@ import { useBoardSync } from '@/hooks/useBoardSync';
 import { useFullscreen } from '@/hooks/useFullscreen';
 import { useInterval } from '@/hooks/useInterval';
 import { OrderCard } from '@/components/OrderCard';
+import { servedByGateway } from '@/utils/gatewayMode';
 import styles from './Station.module.css';
 
 export function Station() {
   const { stationId } = useParams<{ stationId: string }>();
+  // Behind the gateway the station is changed from the header, behind a manager's PIN.
+  const gateway = servedByGateway();
   const locationId = useSettingsStore((s) => s.locationId);
 
   const setStation = useKDSStore((s) => s.setStation);
@@ -66,9 +69,11 @@ export function Station() {
     <div className={styles.page}>
       <header className={styles.topBar}>
         <div className={styles.topLeft}>
-          <Link to="/dashboard" className={styles.backLink} aria-label="Nazad na stanice">
-            ←
-          </Link>
+          {!gateway && (
+            <Link to="/dashboard" className={styles.backLink} aria-label="Nazad na stanice">
+              ←
+            </Link>
+          )}
           <h1 className={styles.stationTitle}>{stationName ?? 'Kuhinjska stanica'}</h1>
           <span
             className={`${styles.status} ${
@@ -110,13 +115,19 @@ export function Station() {
       {!ready ? (
         <div className={styles.empty}>
           <h2>Nije podešena lokacija</h2>
-          <p>
-            Postavite <strong>VITE_KDS_LOCATION_ID</strong> (ili u Postavkama) da biste prikazali
-            board.
-          </p>
-          <Link to="/settings" className={styles.settingsLink}>
-            Otvori postavke
-          </Link>
+          {gateway ? (
+            <p>Ovaj ekran nema lokal. Odvežite ga i povežite novim kodom.</p>
+          ) : (
+            <>
+              <p>
+                Postavite <strong>VITE_KDS_LOCATION_ID</strong> (ili u Postavkama) da biste
+                prikazali board.
+              </p>
+              <Link to="/settings" className={styles.settingsLink}>
+                Otvori postavke
+              </Link>
+            </>
+          )}
         </div>
       ) : liveOrders.length === 0 ? (
         <div className={styles.empty}>

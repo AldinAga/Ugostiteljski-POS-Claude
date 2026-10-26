@@ -13,6 +13,10 @@ interface ImportMetaEnv {
   readonly VITE_KDS_SOUND_ENABLED: string;
   readonly VITE_ENABLE_PWA: string;
   readonly VITE_ENABLE_DEVTOOLS: string;
+  /** '1' in the build the site gateway serves at /kuhinja/. */
+  readonly VITE_SERVED_BY_GATEWAY?: string;
+  /** The cloud start page (<cloud>/uredjaj) a paired screen hands its address to. */
+  readonly VITE_START_PAGE_URL?: string;
 }
 
 interface ImportMeta {

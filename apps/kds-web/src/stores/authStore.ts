@@ -1,5 +1,7 @@
 import { create } from 'zustand';
 import { authApi, type LoginRequest } from '@/api/endpoints';
+import { servedByGateway } from '@/utils/gatewayMode';
+import { hasUsablePairing } from '@/stores/pairingStore';
 import {
   acceptSession,
   bootstrapSession,
@@ -46,6 +48,8 @@ interface AuthState {
   login: (request: LoginRequest) => Promise<void>;
   logout: () => Promise<void>;
   clearSession: () => void;
+  /** Gateway mode: the code was just accepted, so the screen is now "signed in". */
+  markPaired: () => void;
 }
 
 function toAuthUser(session: SessionUser): AuthUser {
@@ -81,6 +85,12 @@ export const useAuthStore = create<AuthState>((set) => ({
   error: null,
 
   bootstrap: async () => {
+    if (servedByGateway()) {
+      // No staff session behind the gateway: a paired screen IS the session, and there is no
+      // /auth/me to ask (the cloud would answer a terminal 401 and clear it again).
+      set({ user: null, isAuthenticated: hasUsablePairing(), isLoading: false, error: null });
+      return;
+    }
     set({ isLoading: true });
     try {
       const session = await bootstrapSession();
@@ -153,6 +163,8 @@ export const useAuthStore = create<AuthState>((set) => ({
     clearSessionMemory();
     set({ user: null, isAuthenticated: false, isLoading: false, error });
   },
+
+  markPaired: () => set({ isAuthenticated: true, isLoading: false, error: null }),
 
   clearSession: () => {
     clearSessionMemory();

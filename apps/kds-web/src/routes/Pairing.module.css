@@ -1,0 +1,25 @@
+/* The code screen reuses the login card (Login.module.css); only what differs lives here. */
+
+.codeLabel {
+  font-size: var(--font-size-sm);
+  color: var(--color-text-secondary);
+  margin-bottom: calc(var(--spacing-sm) * -1);
+}
+
+/* Eight letters and digits read from a manager's screen: big, spaced, centred. */
+.code {
+  padding: var(--spacing-md);
+  min-height: calc(var(--touch-target-min) * 1.5);
+  text-align: center;
+  font-size: var(--font-size-xl);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.3em;
+  text-transform: uppercase;
+}
+
+.hint {
+  margin: 0;
+  text-align: center;
+  font-size: var(--font-size-sm);
+  color: var(--color-text-muted);
+}

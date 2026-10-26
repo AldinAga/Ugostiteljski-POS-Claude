@@ -1,0 +1,145 @@
+import { useEffect, useId, useRef, useState } from 'react';
+import { managerPinApi } from '@/api/endpoints';
+import styles from './ManagerPinDialog.module.css';
+
+export const PIN_REFUSED_MESSAGE = 'Ovaj PIN nema dozvolu za ovu radnju.';
+const PIN_CHECK_FAILED_MESSAGE = 'Provera PIN-a nije uspela. Pokušajte ponovo.';
+const MAX_PIN_LENGTH = 12;
+const KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9'];
+
+interface Props {
+  /** What the PIN is asked for, e.g. "Promeni stanicu". */
+  title: string;
+  /** Called once the cloud says this PIN belongs to a manager. */
+  onAllowed: () => void;
+  onCancel: () => void;
+}
+
+/**
+ * Asks a manager's PIN before a sensitive action on the kitchen screen. It only asks the cloud
+ * "is this a manager?" (POST /employees/verify-manager-pin); no session is created here, because
+ * a kitchen screen has no staff login. The answer is never kept: the next action asks again.
+ */
+export function ManagerPinDialog({ title, onAllowed, onCancel }: Props) {
+  const [pin, setPin] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [checking, setChecking] = useState(false);
+  const titleId = useId();
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => inputRef.current?.focus(), []);
+
+  const append = (digit: string) => {
+    setError(null);
+    setPin((prev) => (prev.length < MAX_PIN_LENGTH ? prev + digit : prev));
+  };
+
+  const submit = async () => {
+    if (!pin || checking) return;
+    setChecking(true);
+    setError(null);
+    try {
+      const { allowed } = await managerPinApi.verify(pin);
+      if (allowed) {
+        onAllowed();
+        return;
+      }
+      setError(PIN_REFUSED_MESSAGE);
+      setPin('');
+    } catch (err) {
+      // A locked terminal says how long to wait; the server's wording is already Serbian.
+      const response = (err as { response?: { status?: number; data?: unknown } })?.response;
+      const data = response?.data as
+        | { code?: string; message?: string; error?: { code?: string; message?: string } }
+        | undefined;
+      const locked = response?.status === 429;
+      const message = data?.message ?? data?.error?.message;
+      setError(locked && message ? message : PIN_CHECK_FAILED_MESSAGE);
+      setPin('');
+    } finally {
+      setChecking(false);
+    }
+  };
+
+  return (
+    <div className={styles.backdrop} role="presentation">
+      <form
+        className={styles.dialog}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        onSubmit={(event) => {
+          event.preventDefault();
+          void submit();
+        }}
+      >
+        <h2 id={titleId} className={styles.title}>
+          {title}
+        </h2>
+        <p className={styles.lead}>Unesite PIN menadžera.</p>
+
+        <input
+          ref={inputRef}
+          className={styles.pin}
+          type="password"
+          inputMode="numeric"
+          autoComplete="off"
+          aria-label="PIN menadžera"
+          maxLength={MAX_PIN_LENGTH}
+          value={pin}
+          disabled={checking}
+          onChange={(event) => {
+            setError(null);
+            setPin(event.target.value.replace(/\D/g, ''));
+          }}
+        />
+
+        <div className={styles.keypad} role="group" aria-label="Brojevi">
+          {KEYS.map((key) => (
+            <button
+              key={key}
+              type="button"
+              className={styles.key}
+              disabled={checking}
+              onClick={() => append(key)}
+            >
+              {key}
+            </button>
+          ))}
+          <button
+            type="button"
+            className={styles.key}
+            disabled={checking}
+            aria-label="Obriši cifru"
+            onClick={() => setPin((prev) => prev.slice(0, -1))}
+          >
+            ⌫
+          </button>
+          <button
+            type="button"
+            className={styles.key}
+            disabled={checking}
+            onClick={() => append('0')}
+          >
+            0
+          </button>
+        </div>
+
+        {error && (
+          <p role="alert" className={styles.error}>
+            {error}
+          </p>
+        )}
+
+        <div className={styles.actions}>
+          <button type="button" className={styles.cancel} onClick={onCancel}>
+            Otkaži
+          </button>
+          <button type="submit" className={styles.confirm} disabled={!pin || checking}>
+            Potvrdi
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}

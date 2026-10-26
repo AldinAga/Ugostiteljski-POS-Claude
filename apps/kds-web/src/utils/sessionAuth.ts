@@ -1,3 +1,12 @@
+import { readDeviceCredential } from '@/utils/deviceCredential';
+import {
+  DEVICE_CREDENTIAL_HEADER,
+  DEVICE_ID_HEADER,
+  handleDeviceRejection,
+  isDeviceRejectionBody,
+} from '@/utils/deviceRejected';
+import { servedByGateway } from '@/utils/gatewayMode';
+
 export const COOKIE_CAPABLE_HEADER = 'X-Client-Cookie-Capable';
 export const CSRF_HEADER = 'X-CSRF-Token';
 export const PROXIED_API_BASE = '/api/backend';
@@ -61,8 +70,30 @@ export function notifyUnauthorized(): void {
   unauthorizedHandler?.();
 }
 
+/** The terminal's device headers for a raw fetch (gateway mode); empty when unpaired. */
+export function deviceHeaders(): Record<string, string> {
+  const device = readDeviceCredential();
+  return device
+    ? { [DEVICE_ID_HEADER]: device.deviceId, [DEVICE_CREDENTIAL_HEADER]: device.credential }
+    : {};
+}
+
+/** A refused terminal clears itself and lands on the code screen; anything else is an error. */
+async function failRequest(response: Response, what: string): Promise<never> {
+  let body: unknown;
+  try {
+    body = await response.clone().json();
+  } catch {
+    body = undefined;
+  }
+  if (isDeviceRejectionBody(body)) handleDeviceRejection(body);
+  throw new Error(`${what} failed (${response.status})`);
+}
+
 /** The one page-load session probe shared by all concurrent callers. */
 export function bootstrapSession(): Promise<SessionUser | null> {
+  // Behind the gateway there is no staff session to probe; the paired terminal is the identity.
+  if (servedByGateway()) return Promise.resolve(null);
   if (bootstrapResult !== undefined) return Promise.resolve(bootstrapResult);
   if (bootstrapPromise) return bootstrapPromise;
 
@@ -93,6 +124,19 @@ export function bootstrapSession(): Promise<SessionUser | null> {
 
 /** Fetches a new single-use ticket. Deliberately called once per WS attempt. */
 export async function fetchWsTicket(): Promise<string> {
+  if (servedByGateway()) {
+    // The terminal's own credential asks the cloud (through the gateway's proxy) for a ticket for
+    // the kitchen socket; there is no session and so no CSRF token.
+    const response = await fetch(`${PROXIED_API_BASE}/auth/ws-ticket`, {
+      method: 'POST',
+      headers: deviceHeaders(),
+      cache: 'no-store',
+    });
+    if (!response.ok) return failRequest(response, 'WebSocket ticket request');
+    const result = (await response.json()) as WsTicketResponse;
+    if (!result.ticket) throw new Error('WebSocket ticket response did not include a ticket');
+    return result.ticket;
+  }
   await bootstrapSession();
   if (!csrfToken) throw new Error('Cannot issue a WebSocket ticket without an active session');
 
@@ -106,6 +150,24 @@ export async function fetchWsTicket(): Promise<string> {
 
   const result = (await response.json()) as WsTicketResponse;
   if (!result.ticket) throw new Error('WebSocket ticket response did not include a ticket');
+  return result.ticket;
+}
+
+/**
+ * Gateway mode: a browser cannot put the credential headers on a WebSocket handshake, so the
+ * gateway hands out a single-use 30-second ticket (POST /api/ws-ticket) that opens exactly one
+ * socket. Fetched fresh before every (re)connect, and consumed by the gateway, which strips it
+ * before the cloud sees the address.
+ */
+export async function fetchGatewayWsTicket(): Promise<string> {
+  const response = await fetch('/api/ws-ticket', {
+    method: 'POST',
+    headers: deviceHeaders(),
+    cache: 'no-store',
+  });
+  if (!response.ok) return failRequest(response, 'Gateway ticket request');
+  const result = (await response.json()) as { ticket?: string };
+  if (!result.ticket) throw new Error('Gateway ticket response did not include a ticket');
   return result.ticket;
 }
 

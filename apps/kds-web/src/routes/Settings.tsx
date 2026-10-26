@@ -1,5 +1,6 @@
 import { useSettingsStore } from '@/stores/settingsStore';
 import { useFullscreen } from '@/hooks/useFullscreen';
+import { servedByGateway } from '@/utils/gatewayMode';
 import styles from './Settings.module.css';
 
 function Toggle({
@@ -99,23 +100,26 @@ export function Settings() {
         />
       </SettingCard>
 
-      <SettingCard title="Lokacija">
-        <label className={styles.fieldLabel} htmlFor="locationId">
-          ID lokacije
-        </label>
-        <input
-          id="locationId"
-          type="text"
-          value={settings.locationId}
-          placeholder="00000000-0000-0000-0000-000000000000"
-          onChange={(e) => settings.set({ locationId: e.target.value.trim() })}
-          className={styles.textInput}
-        />
-        <p className={styles.hint}>
-          Potreban za /kds/board i /kds/stations. Može se postaviti i preko{' '}
-          <code>VITE_KDS_LOCATION_ID</code>.
-        </p>
-      </SettingCard>
+      {/* Behind the gateway the location is who this screen is (from its code), not a setting. */}
+      {!servedByGateway() && (
+        <SettingCard title="Lokacija">
+          <label className={styles.fieldLabel} htmlFor="locationId">
+            ID lokacije
+          </label>
+          <input
+            id="locationId"
+            type="text"
+            value={settings.locationId}
+            placeholder="00000000-0000-0000-0000-000000000000"
+            onChange={(e) => settings.set({ locationId: e.target.value.trim() })}
+            className={styles.textInput}
+          />
+          <p className={styles.hint}>
+            Potreban za /kds/board i /kds/stations. Može se postaviti i preko{' '}
+            <code>VITE_KDS_LOCATION_ID</code>.
+          </p>
+        </SettingCard>
+      )}
 
       <button type="button" className={styles.resetBtn} onClick={() => settings.reset()}>
         Vrati na podrazumijevane

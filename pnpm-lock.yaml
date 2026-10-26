@@ -447,6 +447,9 @@ importers:
 
   apps/kds-web:
     dependencies:
+      '@pos/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
       axios:
         specifier: ^1.7.5
         version: 1.19.0

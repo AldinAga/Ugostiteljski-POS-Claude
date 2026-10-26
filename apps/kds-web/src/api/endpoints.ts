@@ -64,6 +64,15 @@ export const boardApi = {
     api.patch<unknown>(`/kds/items/${itemId}/recall`, body),
 };
 
+export interface ManagerPinResult {
+  allowed: boolean;
+}
+
+export const managerPinApi = {
+  /** A manager's PIN for a kitchen screen: yes or no, no session is created. */
+  verify: (pin: string) => api.post<ManagerPinResult>('/employees/verify-manager-pin', { pin }),
+};
+
 export const entitlementApi = {
   getEntitlements: () => api.get<unknown[]>('/entitlements'),
 };

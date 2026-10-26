@@ -1,4 +1,5 @@
-import { fetchWsTicket } from './sessionAuth';
+import { fetchGatewayWsTicket, fetchWsTicket } from './sessionAuth';
+import { servedByGateway } from './gatewayMode';
 
 export type WsAuthMode = 'query' | 'message';
 
@@ -30,5 +31,9 @@ export async function openAuthenticatedWebSocket(
   baseUrl: string
 ): Promise<{ socket: WebSocket; ticket: string }> {
   const ticket = await fetchWsTicket();
-  return { socket: new WebSocket(buildWsUrl(baseUrl, ticket)), ticket };
+  // Fetched last so the 30 seconds it lives for start as late as possible.
+  const address = servedByGateway()
+    ? `${baseUrl}${baseUrl.includes('?') ? '&' : '?'}ticket=${encodeURIComponent(await fetchGatewayWsTicket())}`
+    : baseUrl;
+  return { socket: new WebSocket(buildWsUrl(address, ticket)), ticket };
 }

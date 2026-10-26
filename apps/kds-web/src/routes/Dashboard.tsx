@@ -1,18 +1,27 @@
 import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, Navigate } from 'react-router-dom';
 import { stationApi } from '@/api/endpoints';
 import { KDSStation } from '@/types/kds';
 import { useSettingsStore } from '@/stores/settingsStore';
+import { servedByGateway } from '@/utils/gatewayMode';
 import { logger } from '@/utils/logger';
 import styles from './Dashboard.module.css';
 
 export function Dashboard() {
+  const gateway = servedByGateway();
   const locationId = useSettingsStore((s) => s.locationId);
+  const chosenStationId = useSettingsStore((s) => s.kitchenStationId);
+  const setSettings = useSettingsStore((s) => s.set);
   const [stations, setStations] = useState<KDSStation[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
+  // A screen that already has its station (from its code, or chosen earlier) goes straight to
+  // that board and never lists the others.
+  const skipList = gateway && !!chosenStationId;
+
   useEffect(() => {
+    if (skipList) return;
     let cancelled = false;
     const load = async () => {
       if (!locationId) {
@@ -22,6 +31,8 @@ export function Dashboard() {
       }
       setLoading(true);
       try {
+        // Behind the gateway the cloud scopes this list to the screen's own location; the id is
+        // only there to satisfy the request shape.
         const list = await stationApi.getAll(locationId);
         if (!cancelled) {
           setStations(list);
@@ -38,18 +49,24 @@ export function Dashboard() {
     return () => {
       cancelled = true;
     };
-  }, [locationId]);
+  }, [locationId, skipList]);
+
+  if (skipList) return <Navigate to={`/station/${chosenStationId}`} replace />;
 
   return (
     <div className={styles.dashboard}>
-      <h1 className={styles.title}>Stanice</h1>
+      <h1 className={styles.title}>{gateway ? 'Izaberite stanicu' : 'Stanice'}</h1>
 
       {!locationId ? (
         <div className={styles.empty}>
-          <p>
-            Nije podešena lokacija. Postavite <strong>VITE_KDS_LOCATION_ID</strong> ili upišite ID u{' '}
-            <Link to="/settings">Postavkama</Link>.
-          </p>
+          {gateway ? (
+            <p>Ovaj ekran nema lokal. Odvežite ga i povežite novim kodom.</p>
+          ) : (
+            <p>
+              Nije podešena lokacija. Postavite <strong>VITE_KDS_LOCATION_ID</strong> ili upišite ID
+              u <Link to="/settings">Postavkama</Link>.
+            </p>
+          )}
         </div>
       ) : loading ? (
         <div className={styles.empty}>Učitavanje…</div>
@@ -62,7 +79,14 @@ export function Dashboard() {
       ) : (
         <div className={styles.grid}>
           {stations.map((station) => (
-            <Link key={station.id} to={`/station/${station.id}`} className={styles.stationCard}>
+            <Link
+              key={station.id}
+              to={`/station/${station.id}`}
+              className={styles.stationCard}
+              // The choice is kept on this screen only; the cloud row keeps the station the code
+              // was made for.
+              onClick={() => gateway && setSettings({ kitchenStationId: station.id })}
+            >
               <h2 className={styles.stationName}>{station.name}</h2>
               <div className={styles.stationStatus}>
                 <span

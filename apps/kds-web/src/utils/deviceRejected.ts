@@ -1,0 +1,82 @@
+import { clearDeviceCredential } from '@/utils/deviceCredential';
+import { appPath } from '@/utils/gatewayMode';
+
+/**
+ * What a rejected device credential does. The cloud is reached through the gateway's proxy, so
+ * either of them can reject the same screen; both answers end here.
+ */
+
+/** Header names must match DEVICE_ID_HEADER / DEVICE_CREDENTIAL_HEADER on the gateway. */
+export const DEVICE_ID_HEADER = 'X-Device-ID';
+export const DEVICE_CREDENTIAL_HEADER = 'X-Device-Credential';
+
+/** Router path of the code screen ("Unesite kod"): the login route renders it in gateway mode. */
+export const PAIRING_ROUTE = '/login';
+
+/**
+ * Codes that say the TERMINAL itself is dead or unusable, matched on the code only (never on
+ * message text, which the cloud also uses for failures that are not about this screen):
+ *  - DEVICE_UNAUTHORIZED: the gateway's own default-deny answer ({error:{code}});
+ *  - TERMINAL_NOT_LINKED: the gateway's 503 for a screen it paired without the cloud (the old
+ *    6-digit code), which can never call the cloud and needs a new code;
+ *  - TERMINAL_REFUSED: the cloud's 401 once the gateway authenticated and the terminal is
+ *    unknown, revoked or not this gateway's ({code} at the top level).
+ * A plain 401 or a 503 without one of these codes (a cloud outage) is NOT a dead screen.
+ */
+const DEVICE_REJECTION_CODES = new Set([
+  'DEVICE_UNAUTHORIZED',
+  'TERMINAL_NOT_LINKED',
+  'TERMINAL_REFUSED',
+]);
+
+export const REPAIR_NOTICE = 'Ekran treba ponovo povezati — zatražite novi kod od menadžera.';
+const NOTICE_KEY = 'pairing_notice';
+
+interface RejectionBody {
+  code?: unknown;
+  message?: unknown;
+  error?: { code?: unknown; message?: unknown };
+}
+
+export function isDeviceRejectionBody(data: unknown): boolean {
+  if (!data || typeof data !== 'object') return false;
+  const body = data as RejectionBody;
+  return [body.code, body.error?.code].some(
+    (c) => typeof c === 'string' && DEVICE_REJECTION_CODES.has(c)
+  );
+}
+
+/** The gateway's own Serbian wording for a rejection, when it sent one that names no admin. */
+export function deviceRejectionMessage(data: unknown): string | undefined {
+  const message = (data as RejectionBody | undefined)?.error?.message;
+  return typeof message === 'string' && !/admin/i.test(message) ? message : undefined;
+}
+
+/** What the code screen says after a rejection; read once. */
+export function takePairingNotice(): string | null {
+  try {
+    const notice = sessionStorage.getItem(NOTICE_KEY);
+    sessionStorage.removeItem(NOTICE_KEY);
+    return notice;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * A rejected screen drops its credential and lands on the code screen, told why. There is no
+ * retry: a gateway credential is minted once and never refreshed, so a retry can only produce
+ * another refusal. A full navigation (not a router push) because this runs from an axios
+ * interceptor with no router, and a reload also drops state built on the dead credential.
+ */
+export function handleDeviceRejection(data?: unknown): void {
+  clearDeviceCredential();
+  try {
+    sessionStorage.setItem(NOTICE_KEY, deviceRejectionMessage(data) ?? REPAIR_NOTICE);
+  } catch {
+    // No storage: the code screen simply has no explanation.
+  }
+  if (window.location.pathname !== appPath(PAIRING_ROUTE)) {
+    window.location.href = appPath(PAIRING_ROUTE);
+  }
+}
