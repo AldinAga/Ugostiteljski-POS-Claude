@@ -7,6 +7,7 @@ import {
   HttpStatus,
   Param,
   Post,
+  Query,
   Req,
   ServiceUnavailableException,
   UseGuards,
@@ -221,6 +222,24 @@ export class DeviceController {
       throw new BadRequestException('Tenant context is required');
     }
     return this.deviceService.findByTenant(request.tenantId);
+  }
+
+  // Declared before ':id' on purpose: Express matches routes in order, and 'location-status' would
+  // otherwise be read as a device id. A separate route (not a query flag on GET /devices) keeps the
+  // plain list a plain array for its existing callers.
+  @Get('location-status')
+  @RequirePermission('settings.manage')
+  @ApiOperation({
+    summary: 'Gateway, terminals and open codes of one location, with their live status',
+  })
+  @ApiResponse({ status: 200, description: 'Location status; the empty shape for a foreign location' })
+  async locationStatus(@Query('locationId') locationId: string | undefined, @Req() request: any) {
+    if (!request.tenantId) {
+      throw new BadRequestException('Tenant context is required');
+    }
+    // locationId is only a lookup key: the service resolves it with request.tenantId in the
+    // predicate, so another restaurant's location reads as an empty location.
+    return this.deviceService.locationStatus(request.tenantId, locationId);
   }
 
   @Get(':id')

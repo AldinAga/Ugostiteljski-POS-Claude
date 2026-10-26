@@ -15,7 +15,7 @@ import {
   normalizeCode,
 } from '@pos/contracts';
 import * as schema from '../../database/schema';
-import { and, eq, gt, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm';
 import {
   ClaimTerminalGrantDto,
   GeneratePairingCodeDto,
@@ -42,6 +42,54 @@ const TERMINAL_TYPES = ['pos', 'kds'] as const;
 /** How soon a gateway calls again: fast while an operator is typing a code, slow otherwise. */
 const ACTIVE_HEARTBEAT_SEC = 5;
 const IDLE_HEARTBEAT_SEC = 45;
+
+/** A device heard from within this long (cloud clock) counts as on the network. */
+const ONLINE_WINDOW_MS = 2 * 60 * 1000;
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** What the wizard shows per device. `waiting` is an issued code nobody has typed yet. */
+export type DeviceLinkStatus = 'waiting' | 'linked' | 'online' | 'offline';
+
+export interface DeviceSummary {
+  /** A waiting row carries the pairing code id, every other row the device id. */
+  id: string;
+  name: string;
+  deviceType: string;
+  status: DeviceLinkStatus;
+  lastSeenAt: string | null;
+  stationName: string | null;
+  pairedOffline: boolean;
+}
+
+export interface GatewaySummary extends DeviceSummary {
+  /** The addresses the gateway reported on its last heartbeat (private http(s) origins only). */
+  lanUrls: string[];
+}
+
+export interface LocationStatus {
+  gateway: GatewaySummary | null;
+  terminals: DeviceSummary[];
+  /** Pre-v18 local terminal rows the gateway cannot name; shown as a count only. */
+  legacyTerminalCount: number;
+}
+
+/**
+ * The status rule, on cloud time only (last_seen_at is always written from the cloud's clock):
+ * a device is `online`/`offline` only once it has been heard from AFTER its code was claimed.
+ * Before that it is merely `linked`, because redemption alone says nothing about the device
+ * running. A device with no claim row (paired while the cloud was unreachable) has nothing to
+ * be later than, so any report from the gateway counts.
+ */
+function linkStatusOf(
+  lastSeenAt: Date | null,
+  redeemedAt: Date | null,
+  now: Date
+): Exclude<DeviceLinkStatus, 'waiting'> {
+  if (!lastSeenAt) return 'linked';
+  if (redeemedAt && lastSeenAt.getTime() <= redeemedAt.getTime()) return 'linked';
+  return now.getTime() - lastSeenAt.getTime() < ONLINE_WINDOW_MS ? 'online' : 'offline';
+}
 
 function toMillis(value: string | null | undefined): number {
   const ms = value ? new Date(value).getTime() : NaN;
@@ -967,6 +1015,139 @@ export class DeviceService {
       .returning();
 
     return toPublicDevice(updated);
+  }
+
+  /**
+   * What the connect wizard shows for one location: its gateway, the terminals behind it and
+   * the codes still waiting to be typed. Every statement filters on the authenticated tenant; a
+   * location of another tenant gets the same empty answer as an unknown one.
+   */
+  async locationStatus(tenantId: string, locationId: string | undefined): Promise<LocationStatus> {
+    const empty: LocationStatus = { gateway: null, terminals: [], legacyTerminalCount: 0 };
+    if (!locationId || !UUID_RE.test(locationId)) return empty;
+
+    const [location] = await this.db
+      .select({ id: schema.locations.id })
+      .from(schema.locations)
+      .where(and(eq(schema.locations.id, locationId), eq(schema.locations.tenantId, tenantId)))
+      .limit(1);
+    if (!location) return empty;
+
+    const now = new Date();
+    const rows: {
+      device: schema.Device;
+      redeemedAt: Date | null;
+      stationName: string | null;
+    }[] = await this.db
+      .select({
+        device: schema.devices,
+        redeemedAt: schema.devicePairingCodes.redeemedAt,
+        stationName: schema.kitchenStations.name,
+      })
+      .from(schema.devices)
+      .leftJoin(
+        schema.devicePairingCodes,
+        and(
+          eq(schema.devicePairingCodes.redeemedDeviceId, schema.devices.id),
+          eq(schema.devicePairingCodes.tenantId, tenantId)
+        )
+      )
+      .leftJoin(
+        schema.kitchenStations,
+        and(
+          eq(schema.kitchenStations.id, schema.devices.kitchenStationId),
+          eq(schema.kitchenStations.tenantId, tenantId)
+        )
+      )
+      .where(
+        and(
+          eq(schema.devices.tenantId, tenantId),
+          eq(schema.devices.locationId, locationId),
+          eq(schema.devices.status, 'active'),
+          inArray(schema.devices.deviceType, ['site_gateway', ...TERMINAL_TYPES])
+        )
+      )
+      .orderBy(asc(schema.devices.registeredAt));
+
+    const summarize = (r: (typeof rows)[number]): DeviceSummary => ({
+      id: r.device.id,
+      name: r.device.name,
+      deviceType: r.device.deviceType,
+      status: linkStatusOf(
+        r.device.lastSeenAt ? new Date(r.device.lastSeenAt) : null,
+        r.redeemedAt ? new Date(r.redeemedAt) : null,
+        now
+      ),
+      lastSeenAt: r.device.lastSeenAt ? new Date(r.device.lastSeenAt).toISOString() : null,
+      stationName: r.stationName ?? null,
+      pairedOffline: r.device.pairedOffline,
+    });
+
+    // The newest active gateway is the location's gateway; an older one that is somehow still
+    // active is not shown as a second one.
+    const gatewayRow = rows.filter((r) => r.device.deviceType === 'site_gateway').pop();
+    const terminals = rows.filter((r) => r.device.deviceType !== 'site_gateway').map(summarize);
+
+    if (gatewayRow) {
+      // Codes issued through this gateway that nobody has typed yet. Only the newest per kind of
+      // device and station is listed, so pressing "Novi kod" does not stack identical rows.
+      const open: {
+        id: string;
+        deviceType: string;
+        displayName: string | null;
+        kitchenStationId: string | null;
+        stationName: string | null;
+      }[] = await this.db
+        .select({
+          id: schema.devicePairingCodes.id,
+          deviceType: schema.devicePairingCodes.deviceType,
+          displayName: schema.devicePairingCodes.displayName,
+          kitchenStationId: schema.devicePairingCodes.kitchenStationId,
+          stationName: schema.kitchenStations.name,
+        })
+        .from(schema.devicePairingCodes)
+        .leftJoin(
+          schema.kitchenStations,
+          and(
+            eq(schema.kitchenStations.id, schema.devicePairingCodes.kitchenStationId),
+            eq(schema.kitchenStations.tenantId, tenantId)
+          )
+        )
+        .where(
+          and(
+            eq(schema.devicePairingCodes.tenantId, tenantId),
+            eq(schema.devicePairingCodes.locationId, locationId),
+            eq(schema.devicePairingCodes.authorityDeviceId, gatewayRow.device.id),
+            isNull(schema.devicePairingCodes.redeemedAt),
+            gt(schema.devicePairingCodes.expiresAt, now),
+            inArray(schema.devicePairingCodes.deviceType, [...TERMINAL_TYPES])
+          )
+        )
+        .orderBy(desc(schema.devicePairingCodes.createdAt));
+      const seen = new Set<string>();
+      for (const c of open) {
+        const key = `${c.deviceType}:${c.kitchenStationId ?? ''}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        terminals.push({
+          id: c.id,
+          name: c.displayName ?? (c.deviceType === 'pos' ? 'Kasa' : 'Kuhinjski ekran'),
+          deviceType: c.deviceType,
+          status: 'waiting',
+          lastSeenAt: null,
+          stationName: c.stationName ?? null,
+          pairedOffline: false,
+        });
+      }
+    }
+
+    return {
+      gateway: gatewayRow
+        ? { ...summarize(gatewayRow), lanUrls: gatewayRow.device.lanUrls ?? [] }
+        : null,
+      terminals,
+      legacyTerminalCount: gatewayRow?.device.legacyTerminalCount ?? 0,
+    };
   }
 
   /**

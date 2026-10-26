@@ -1,44 +1,55 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import {
   Check,
+  ChefHat,
   CircleCheck,
   Copy,
-  ExternalLink,
   Loader2,
+  Monitor,
   MonitorSmartphone,
+  Plus,
   PlugZap,
   RotateCcw,
   Router,
   Store,
+  Trash2,
 } from 'lucide-react';
+import { formatCode } from '@pos/contracts';
 import { useAuthStore } from '@/stores/auth-store';
-import { useGeneratePairingCode, useLocations, usePairingCodeStatus } from '@/hooks';
+import {
+  useGeneratePairingCode,
+  useIssueTerminalCode,
+  useKitchenStations,
+  useLocateGatewayCode,
+  useLocationDevices,
+  useLocations,
+  usePairingCodeStatus,
+  useRevokeDevice,
+  useSelectGateway,
+} from '@/hooks';
 import { PERMISSIONS } from '@/lib/permissions';
 import { copyText, selectElementText } from '@/lib/clipboard';
 import { usePermission } from '@/components/PermissionGate';
-import type { DevicePairingCode } from '@/types';
+import { QrCode } from '@/components/QrCode';
+import type { DevicePairingCode, DeviceSummary, GatewayCandidate } from '@/types';
 
-type Step = 'location' | 'code' | 'verify' | 'terminals';
+type Step = 'location' | 'code' | 'devices';
 
 const STEPS: { id: Step; label: string; icon: typeof Store }[] = [
   { id: 'location', label: 'Lokacija', icon: Store },
   { id: 'code', label: 'Kod za gateway', icon: PlugZap },
-  { id: 'verify', label: 'Provera veze', icon: Router },
-  { id: 'terminals', label: 'Kase i kuhinja', icon: MonitorSmartphone },
+  { id: 'devices', label: 'Uređaji', icon: MonitorSmartphone },
 ];
 
-const GATEWAY_URL_KEY = 'connectWizard.gatewayUrl';
-const DEFAULT_GATEWAY_URL = 'http://localhost:3100';
-/** After this long without a heartbeat the wizard says where to look, instead of spinning on. */
-const QUIET_GATEWAY_HINT_MS = 90_000;
-
-/** 10-character codes are easier to read back in two groups. */
-function formatPairingCode(code: string): string {
-  return code.length === 10 ? `${code.slice(0, 5)} ${code.slice(5)}` : code;
-}
+/**
+ * How often the wizard asks which gateways announced themselves. The cloud allows 10 a minute
+ * per address for this lookup, and the same address also serves the devices typing their codes,
+ * so the page stays well under it.
+ */
+const LOCATE_EVERY_MS = 10_000;
 
 function useNow(active: boolean): number {
   const [now, setNow] = useState(() => Date.now());
@@ -50,24 +61,25 @@ function useNow(active: boolean): number {
   return now;
 }
 
-function readStoredGatewayUrl(): string {
-  try {
-    return window.localStorage.getItem(GATEWAY_URL_KEY) || DEFAULT_GATEWAY_URL;
-  } catch {
-    return DEFAULT_GATEWAY_URL;
-  }
+function errorText(err: unknown, fallback: string): string {
+  return err instanceof Error && err.message ? err.message : fallback;
+}
+
+/** "m:ss" left on a code, or null once it ran out. */
+function countdown(expiresAt: string, now: number): string | null {
+  const ms = new Date(expiresAt).getTime() - now;
+  if (ms <= 0) return null;
+  return `${Math.floor(ms / 60000)}:${String(Math.floor((ms % 60000) / 1000)).padStart(2, '0')}`;
 }
 
 /**
- * Connects a restaurant's Site Gateway to the cloud. Before this page that meant calling the
- * pairing API by hand and copying a device id, credential, tenant id and public key into the
- * gateway's environment. Now: pick the location, read the code into the gateway's own /admin
- * page (it redeems the code itself and restarts), and watch here until its first heartbeat
- * proves it is running with the new identity.
+ * Connects a restaurant's Site Gateway to the cloud and then its tills and kitchen screens. The
+ * owner issues every code here and types it on the device itself (the start page of the
+ * back office, /uredjaj, or the gateway's own setup page); nothing is copied into a gateway.
  *
- * The gateway sits behind the restaurant's router, so this page cannot reach it; it can only
- * observe the cloud side (GET /devices/pairing-codes/:id). Terminals are paired on the gateway,
- * because that is the box they talk to.
+ * The gateway sits behind the restaurant's router, so this page cannot reach it. Everything it
+ * shows is what the cloud knows: a row is "Povezan" only on a claim row, and "Na mreži" only
+ * once the cloud has heard from the device after that claim (the cloud decides, on its own clock).
  */
 export default function ConnectRestaurantPage() {
   const tenantId = useAuthStore((s) => s.user?.tenantId ?? '');
@@ -78,38 +90,138 @@ export default function ConnectRestaurantPage() {
   const [issued, setIssued] = useState<DevicePairingCode | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [origin, setOrigin] = useState('');
   const codeRef = useRef<HTMLParagraphElement>(null);
-  const [gatewayUrl, setGatewayUrl] = useState(DEFAULT_GATEWAY_URL);
 
-  useEffect(() => setGatewayUrl(readStoredGatewayUrl()), []);
+  // Gateway choice: the announced gateways the cloud sees for this code, and the one picked.
+  const [candidates, setCandidates] = useState<GatewayCandidate[]>([]);
+  const [picked, setPicked] = useState<string | null>(null);
+  const attempted = useRef<Set<string>>(new Set());
+
+  // The gateway being replaced stays in the cloud's list for a poll or two after the revoke;
+  // it must not look like the new gateway arriving.
+  const [replacedGatewayId, setReplacedGatewayId] = useState<string | null>(null);
+
+  const [terminalCodes, setTerminalCodes] = useState<
+    Partial<Record<'pos' | 'kds', DevicePairingCode>>
+  >({});
+  const [stationId, setStationId] = useState('');
+  const [confirm, setConfirm] = useState<
+    { kind: 'device'; id: string } | { kind: 'gateway' } | null
+  >(null);
+
+  useEffect(() => setOrigin(window.location.origin), []);
 
   const locationsQuery = useLocations(tenantId, { activeOnly: true }, { enabled: canManage });
   const locations = useMemo(() => locationsQuery.data ?? [], [locationsQuery.data]);
   const generate = useGeneratePairingCode();
+  const issueTerminal = useIssueTerminalCode();
+  const revoke = useRevokeDevice();
+  const locateCode = useLocateGatewayCode();
+  const selectGateway = useSelectGateway();
   const statusQuery = usePairingCodeStatus(issued?.pairingCodeId ?? null);
   const status = statusQuery.data;
+  const devicesQuery = useLocationDevices(locationId || null);
+  const devices = devicesQuery.data;
+  const stationsQuery = useKitchenStations(step === 'devices' ? locationId : null);
+  const stations = useMemo(() => stationsQuery.data ?? [], [stationsQuery.data]);
+
+  const gateway = devices?.gateway ?? null;
 
   useEffect(() => {
     if (!locationId && locations.length === 1) setLocationId(locations[0].id);
   }, [locations, locationId]);
 
-  // The gateway redeemed the code: move on by ourselves, the operator is at the other screen.
   useEffect(() => {
-    if (step === 'code' && status?.redeemedAt) setStep('verify');
-  }, [step, status?.redeemedAt]);
+    if (!stationId && stations.length === 1) setStationId(stations[0].id);
+  }, [stations, stationId]);
 
-  const now = useNow(step === 'code' || step === 'verify');
-  const msLeft = issued ? new Date(issued.expiresAt).getTime() - now : 0;
-  const expired = Boolean(issued) && !status?.redeemedAt && (msLeft <= 0 || status?.expired);
-  const quietTooLong =
-    Boolean(status?.redeemedAt) &&
-    !status?.heardFromSince &&
-    now - new Date(status!.redeemedAt!).getTime() > QUIET_GATEWAY_HINT_MS;
+  // The cloud lists the redeemed gateway: move on by ourselves, the owner is at the other screen.
+  useEffect(() => {
+    if (step === 'code' && gateway && gateway.id !== replacedGatewayId) setStep('devices');
+  }, [step, gateway, replacedGatewayId]);
+
+  // Revoked elsewhere: there is nothing to add devices to, so go back to the start.
+  useEffect(() => {
+    if (step === 'devices' && devices && !devices.gateway) setStep('location');
+  }, [step, devices]);
+
+  const now = useNow(step === 'code' || step === 'devices');
+  const gatewayLeft = issued ? countdown(issued.expiresAt, now) : null;
+  const expired = Boolean(issued) && (gatewayLeft === null || Boolean(status?.expired));
   const selectedLocation = locations.find((l) => l.id === locationId);
+
+  // Ask the cloud which gateways announced themselves while the code is waiting. The lookup also
+  // marks the code as "offered to a browser", after which the cloud only lets the gateway link
+  // with a recorded pick, so a single candidate is recorded here too rather than left dangling.
+  const locateRef = useRef(locateCode.mutateAsync);
+  locateRef.current = locateCode.mutateAsync;
+  const selectRef = useRef(selectGateway.mutateAsync);
+  selectRef.current = selectGateway.mutateAsync;
+  useEffect(() => {
+    if (step !== 'code' || !issued || expired || picked) return;
+    let cancelled = false;
+    const code = issued.code;
+
+    async function pick(candidate: GatewayCandidate) {
+      try {
+        await selectRef.current({ code, announceId: candidate.announceId });
+        if (!cancelled) {
+          setPicked(candidate.announceId);
+          setError(null);
+        }
+      } catch (err) {
+        if (!cancelled) setError(errorText(err, 'Izbor gateway-a nije sačuvan. Pokušajte ponovo.'));
+      }
+    }
+
+    async function look() {
+      try {
+        const result = await locateRef.current(code);
+        if (cancelled) return;
+        if (result.kind !== 'gateway') {
+          setCandidates([]);
+          return;
+        }
+        setCandidates(result.candidates);
+        if (result.candidates.length === 1) {
+          const only = result.candidates[0];
+          // One automatic attempt per announcement: a refusal is shown, not retried every 10 s.
+          if (!attempted.current.has(only.announceId)) {
+            attempted.current.add(only.announceId);
+            await pick(only);
+          }
+        }
+      } catch {
+        // A failed lookup only means nothing is shown yet; the next round asks again.
+      }
+    }
+
+    void look();
+    const timer = setInterval(() => void look(), LOCATE_EVERY_MS);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [step, issued, expired, picked]);
+
+  async function chooseCandidate(candidate: GatewayCandidate) {
+    if (!issued) return;
+    setError(null);
+    try {
+      await selectGateway.mutateAsync({ code: issued.code, announceId: candidate.announceId });
+      setPicked(candidate.announceId);
+    } catch (err) {
+      setError(errorText(err, 'Izbor gateway-a nije sačuvan. Pokušajte ponovo.'));
+    }
+  }
 
   async function createCode() {
     setError(null);
     setCopied(false);
+    setCandidates([]);
+    setPicked(null);
+    attempted.current = new Set();
     try {
       const code = await generate.mutateAsync({
         tenantId,
@@ -119,7 +231,7 @@ export default function ConnectRestaurantPage() {
       setIssued(code);
       setStep('code');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Kod nije napravljen. Pokušajte ponovo.');
+      setError(errorText(err, 'Kod nije napravljen. Pokušajte ponovo.'));
     }
   }
 
@@ -136,18 +248,51 @@ export default function ConnectRestaurantPage() {
     setError('Kopiranje nije uspelo — kod je izabran, pritisnite Ctrl+C.');
   }
 
-  function saveGatewayUrl(value: string) {
-    setGatewayUrl(value);
+  async function issueTerminalCode(kind: 'pos' | 'kds') {
+    if (!gateway) return;
+    setError(null);
     try {
-      window.localStorage.setItem(GATEWAY_URL_KEY, value);
-    } catch {
-      // Private mode: the address simply is not remembered.
+      const code = await issueTerminal.mutateAsync({
+        deviceType: kind,
+        locationId,
+        gatewayDeviceId: gateway.id,
+        ...(kind === 'kds' ? { kitchenStationId: stationId } : {}),
+      });
+      setTerminalCodes((prev) => ({ ...prev, [kind]: code }));
+    } catch (err) {
+      setError(errorText(err, 'Kod nije napravljen. Pokušajte ponovo.'));
+    }
+  }
+
+  async function confirmRemoval() {
+    const target = confirm;
+    if (!target) return;
+    setError(null);
+    try {
+      if (target.kind === 'device') {
+        await revoke.mutateAsync(target.id);
+        setConfirm(null);
+        return;
+      }
+      if (!gateway) return;
+      setReplacedGatewayId(gateway.id);
+      await revoke.mutateAsync(gateway.id);
+      setConfirm(null);
+      setTerminalCodes({});
+      // The old gateway and its terminals are gone; the new gateway needs a code right away.
+      await createCode();
+    } catch (err) {
+      setReplacedGatewayId(null);
+      setError(errorText(err, 'Uklanjanje nije uspelo. Pokušajte ponovo.'));
     }
   }
 
   function restart() {
     setIssued(null);
     setError(null);
+    setTerminalCodes({});
+    setConfirm(null);
+    setReplacedGatewayId(null);
     setStep('location');
   }
 
@@ -163,16 +308,8 @@ export default function ConnectRestaurantPage() {
   }
 
   const stepIndex = STEPS.findIndex((s) => s.id === step);
-  const gatewayAdminUrl = `${gatewayUrl.replace(/\/+$/, '')}/admin`;
-  // The gateway page reads the code from the fragment (never sent to the server), fills its
-  // form, and offers a way back here once linked.
-  const gatewayLinkUrl = issued
-    ? `${gatewayAdminUrl}#${new URLSearchParams({
-        code: issued.code,
-        location: selectedLocation?.name ?? '',
-        return: typeof window === 'undefined' ? '' : window.location.href,
-      }).toString()}`
-    : gatewayAdminUrl;
+  const startPage = `${origin}/uredjaj`;
+  const gatewayOnline = gateway?.status === 'online';
 
   return (
     <div className="mx-auto max-w-3xl">
@@ -184,7 +321,7 @@ export default function ConnectRestaurantPage() {
         </p>
       </div>
 
-      <ol className="mb-6 grid grid-cols-4 gap-2" aria-label="Koraci">
+      <ol className="mb-6 grid grid-cols-3 gap-2" aria-label="Koraci">
         {STEPS.map((s, i) => {
           const done = i < stepIndex;
           const current = i === stepIndex;
@@ -295,15 +432,26 @@ export default function ConnectRestaurantPage() {
             )}
 
             <div className="flex justify-end">
-              <button
-                type="button"
-                className="btn-primary btn-shine inline-flex items-center gap-2"
-                disabled={!locationId || generate.isPending}
-                onClick={createCode}
-              >
-                {generate.isPending && <Loader2 className="h-4 w-4 animate-spin" aria-hidden />}
-                Napravi kod za gateway
-              </button>
+              {gateway ? (
+                <button
+                  type="button"
+                  className="btn-primary btn-shine"
+                  disabled={!locationId}
+                  onClick={() => setStep('devices')}
+                >
+                  Dalje: uređaji
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="btn-primary btn-shine inline-flex items-center gap-2"
+                  disabled={!locationId || generate.isPending}
+                  onClick={createCode}
+                >
+                  {generate.isPending && <Loader2 className="h-4 w-4 animate-spin" aria-hidden />}
+                  Napravi kod za gateway
+                </button>
+              )}
             </div>
           </div>
         )}
@@ -321,15 +469,12 @@ export default function ConnectRestaurantPage() {
                   expired ? 'opacity-30' : ''
                 }`}
               >
-                {formatPairingCode(issued.code)}
+                {formatCode(issued.code)}
               </p>
               {expired ? (
                 <p className="text-sm font-medium text-red-600">Kod je istekao.</p>
               ) : (
-                <p className="text-sm tabular-nums text-gray-500">
-                  Važi još {Math.floor(msLeft / 60000)}:
-                  {String(Math.floor((msLeft % 60000) / 1000)).padStart(2, '0')}
-                </p>
+                <p className="text-sm tabular-nums text-gray-500">Važi još {gatewayLeft}</p>
               )}
               <div className="mt-4 flex justify-center gap-2">
                 {expired ? (
@@ -357,48 +502,38 @@ export default function ConnectRestaurantPage() {
               </div>
             </div>
 
-            <ol className="space-y-4 text-sm text-gray-700 dark:text-gray-200">
-              <li className="flex gap-3">
-                <span className="icon-chip h-6 w-6 flex-shrink-0 text-xs font-bold">1</span>
-                <div className="min-w-0 flex-1">
-                  <label htmlFor="gateway-url">Adresa gateway-a u restoranu:</label>
-                  <input
-                    id="gateway-url"
-                    value={gatewayUrl}
-                    onChange={(e) => saveGatewayUrl(e.target.value)}
-                    className="mt-2 w-full rounded-lg border px-3 py-1.5 font-mono text-xs dark:border-gray-600 dark:bg-gray-900"
-                  />
-                  <p className="mt-1 text-xs text-gray-500">
-                    Upisuje se jednom; ova stranica je pamti.
-                  </p>
-                </div>
-              </li>
-              <li className="flex gap-3">
-                <span className="icon-chip h-6 w-6 flex-shrink-0 text-xs font-bold">2</span>
-                <div className="min-w-0 flex-1">
-                  <a
-                    href={gatewayLinkUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    data-testid="open-gateway"
-                    className="btn-primary btn-shine inline-flex items-center gap-2"
-                    aria-disabled={expired}
-                    onClick={(e) => expired && e.preventDefault()}
-                  >
-                    <ExternalLink className="h-4 w-4" aria-hidden /> Otvori gateway — kod je već
-                    upisan
-                  </a>
-                </div>
-              </li>
-              <li className="flex gap-3">
-                <span className="icon-chip h-6 w-6 flex-shrink-0 text-xs font-bold">3</span>
-                <span>
-                  Na stranici gateway-a upišite administratorski token (samo prvi put) i kliknite{' '}
-                  <b>Poveži sa oblakom</b>. Ako se stranica gateway-a ne otvori na ovom računaru,
-                  otvorite je u restoranu i prepišite kod sa vrha.
-                </span>
-              </li>
-            </ol>
+            <p className="text-center text-sm text-gray-700 dark:text-gray-200">
+              {`Unesite ovaj kod na prvom uređaju u lokalu, na adresi ${startPage}.`}
+            </p>
+
+            {candidates.length > 1 && !picked && (
+              <div className="space-y-2" role="group" aria-label="Izaberite gateway">
+                <h3 className="text-sm font-semibold text-gray-900 dark:text-white">
+                  Izaberite gateway
+                </h3>
+                <p className="text-xs text-gray-500">
+                  Oznaka mora da se poklapa sa oznakom na stranici gateway-a.
+                </p>
+                <ul className="grid gap-2 sm:grid-cols-2">
+                  {candidates.map((c) => (
+                    <li key={c.announceId}>
+                      <button
+                        type="button"
+                        onClick={() => chooseCandidate(c)}
+                        className="flex w-full items-center justify-between gap-3 rounded-xl border border-gray-200 px-4 py-3 text-left transition hover:border-primary-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-400 active:scale-[0.98] motion-reduce:active:scale-100 dark:border-white/10"
+                      >
+                        <span className="truncate font-medium text-gray-900 dark:text-white">
+                          {c.hostname}
+                        </span>
+                        <span className="font-mono text-sm font-bold tracking-widest text-primary-700 dark:text-primary-300">
+                          {c.fingerprint}
+                        </span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
 
             {!expired && (
               <p
@@ -412,79 +547,172 @@ export default function ConnectRestaurantPage() {
           </div>
         )}
 
-        {step === 'verify' && status && (
-          <div className="space-y-5">
-            <h2 className="text-lg font-semibold text-gray-900 dark:text-white">Provera veze</h2>
-            <ul className="space-y-3">
-              <CheckRow
-                done
-                label="Kod je iskorišćen"
-                detail={status.device?.name ? `Gateway „${status.device.name}”` : undefined}
-              />
-              <CheckRow
-                done={status.heardFromSince}
-                label={
-                  status.heardFromSince ? 'Gateway je na mreži' : 'Čekam prvi signal sa gateway-a…'
-                }
-                detail={
-                  status.heardFromSince
-                    ? 'Restartovao se sa novim podešavanjima i javlja se oblaku.'
-                    : 'Gateway se sam ponovo pokreće; prvi signal stiže za manje od minute.'
-                }
-              />
-            </ul>
-            {quietTooLong && (
-              <p className="rounded-lg bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:bg-amber-950/30 dark:text-amber-200">
-                Gateway se još nije javio. Proverite da je ponovo pokrenut (Docker ili Windows
-                servis) i da računar u restoranu ima internet. Stranica gateway-a pokazuje stanje
-                veze u kartici „Veza sa oblakom”.
-              </p>
-            )}
-            <div className="flex justify-end">
-              <button
-                type="button"
-                className="btn-primary btn-shine"
-                disabled={!status.heardFromSince}
-                onClick={() => setStep('terminals')}
-              >
-                Dalje: kase i kuhinja
-              </button>
-            </div>
-          </div>
-        )}
-
-        {step === 'terminals' && (
-          <div className="space-y-5">
+        {step === 'devices' && gateway && (
+          <div className="space-y-6">
             <div className="flex items-center gap-3">
               <span className="icon-chip h-10 w-10">
                 <CircleCheck className="h-6 w-6" aria-hidden />
               </span>
               <div>
                 <h2 className="text-lg font-semibold text-gray-900 dark:text-white">
-                  {selectedLocation?.name ?? 'Restoran'} je povezan sa oblakom
+                  {selectedLocation?.name ?? 'Restoran'}
                 </h2>
                 <p className="text-sm text-gray-600 dark:text-gray-300">
-                  Ostalo je da na gateway povežete kase i kuhinjske ekrane.
+                  Uređaji se povezuju kodom koji ovde napravite.
                 </p>
               </div>
             </div>
-            <ol className="list-decimal space-y-2 pl-5 text-sm text-gray-700 dark:text-gray-200">
-              <li>
-                Na stranici gateway-a (
-                <a
-                  href={gatewayAdminUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="text-primary-600 underline"
-                >
-                  {gatewayAdminUrl}
-                </a>
-                ) u kartici <b>„Kod za kasu ili kuhinju”</b> izaberite tip uređaja i kliknite{' '}
-                <b>Generiši kod</b>.
-              </li>
-              <li>Na kasi ili kuhinjskom ekranu unesite taj šestocifreni kod (važi 5 minuta).</li>
-              <li>Ponovite za svaki uređaj. Povezani uređaji se vide na dnu stranice gateway-a.</li>
-            </ol>
+
+            <div
+              data-testid="gateway-row"
+              className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-gray-200 px-4 py-3 dark:border-white/10"
+            >
+              <div className="flex items-center gap-3">
+                <span className="icon-chip h-9 w-9">
+                  <Router className="h-5 w-5" aria-hidden />
+                </span>
+                <div>
+                  <p className="font-medium text-gray-900 dark:text-white">{gateway.name}</p>
+                  <StatusLabel device={gateway} now={now} />
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setConfirm({ kind: 'gateway' })}
+                className="rounded-lg border border-gray-200 px-3 py-1.5 text-sm font-medium text-gray-700 transition hover:bg-white/70 dark:border-white/10 dark:text-gray-200 dark:hover:bg-white/10"
+              >
+                Zameni gateway
+              </button>
+            </div>
+            {confirm?.kind === 'gateway' && (
+              <ConfirmBar
+                text="Stari gateway prestaje da radi. Neposlati računi na njemu ostaju sačuvani i šalju se kad se ponovo poveže sa ovim lokalom."
+                busy={revoke.isPending}
+                onConfirm={confirmRemoval}
+                onCancel={() => setConfirm(null)}
+              />
+            )}
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              <AddCard
+                kind="pos"
+                title="Dodaj kasu"
+                icon={<Monitor className="h-5 w-5" aria-hidden />}
+                code={terminalCodes.pos}
+                now={now}
+                startPage={startPage}
+                disabled={!gatewayOnline || issueTerminal.isPending}
+                onIssue={() => issueTerminalCode('pos')}
+              />
+              <AddCard
+                kind="kds"
+                title="Dodaj kuhinjski ekran"
+                icon={<ChefHat className="h-5 w-5" aria-hidden />}
+                code={terminalCodes.kds}
+                now={now}
+                startPage={startPage}
+                disabled={!gatewayOnline || issueTerminal.isPending || !stationId}
+                onIssue={() => issueTerminalCode('kds')}
+              >
+                <label className="block text-xs font-medium text-gray-600 dark:text-gray-300">
+                  Za koju stanicu?
+                  <select
+                    value={stationId}
+                    onChange={(e) => setStationId(e.target.value)}
+                    className="mt-1 w-full rounded-lg border px-3 py-1.5 text-sm dark:border-gray-600 dark:bg-gray-900"
+                  >
+                    {stations.length > 1 && <option value="">—</option>}
+                    {stations.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </AddCard>
+            </div>
+
+            {devices && devices.legacyTerminalCount > 0 && (
+              <p className="rounded-lg bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:bg-amber-950/30 dark:text-amber-200">
+                {`Ranije upisani uređaji: ${devices.legacyTerminalCount}. Povežite ih ponovo novim kodom.`}
+              </p>
+            )}
+
+            {devices && devices.terminals.length > 0 && (
+              <ul className="space-y-2" aria-label="Uređaji">
+                {devices.terminals.map((t) => (
+                  <li key={`${t.status}-${t.id}`}>
+                    <div
+                      data-testid="device-row"
+                      className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-gray-200 px-4 py-3 dark:border-white/10"
+                    >
+                      <div className="flex items-center gap-3">
+                        <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-gray-100 text-gray-500 dark:bg-white/10">
+                          {t.deviceType === 'kds' ? (
+                            <ChefHat className="h-5 w-5" aria-hidden />
+                          ) : (
+                            <Monitor className="h-5 w-5" aria-hidden />
+                          )}
+                        </span>
+                        <div>
+                          <p className="font-medium text-gray-900 dark:text-white">{t.name}</p>
+                          <p className="text-xs text-gray-500">
+                            {t.deviceType === 'kds' ? 'Kuhinjski ekran' : 'Kasa'}
+                            {t.stationName ? ` · ${t.stationName}` : ''}
+                          </p>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-3">
+                        <StatusLabel device={t} now={now} />
+                        {t.status !== 'waiting' && (
+                          <button
+                            type="button"
+                            onClick={() => setConfirm({ kind: 'device', id: t.id })}
+                            className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm font-medium text-red-600 transition hover:bg-red-50 dark:hover:bg-red-950/30"
+                          >
+                            <Trash2 className="h-4 w-4" aria-hidden /> Ukloni uređaj
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    {confirm?.kind === 'device' && confirm.id === t.id && (
+                      <ConfirmBar
+                        text="Uređaj će morati ponovo da se poveže novim kodom."
+                        busy={revoke.isPending}
+                        onConfirm={confirmRemoval}
+                        onCancel={() => setConfirm(null)}
+                      />
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+
+            <details className="rounded-xl border border-gray-200 px-4 py-3 text-sm dark:border-white/10">
+              <summary className="cursor-pointer font-medium text-gray-900 dark:text-white">
+                Ako se uređaj ne poveže sam
+              </summary>
+              <div className="mt-3 flex flex-wrap items-center gap-4">
+                {gateway.lanUrls[0] ? (
+                  <>
+                    <QrCode value={gateway.lanUrls[0]} label="QR kod adrese gateway-a" />
+                    <a
+                      href={gateway.lanUrls[0]}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="font-mono text-primary-600 underline"
+                    >
+                      {gateway.lanUrls[0]}
+                    </a>
+                  </>
+                ) : (
+                  <p className="text-gray-600 dark:text-gray-300">
+                    Adresa gateway-a još nije poznata.
+                  </p>
+                )}
+              </div>
+            </details>
+
             <div className="flex flex-wrap justify-end gap-2">
               <button
                 type="button"
@@ -504,24 +732,144 @@ export default function ConnectRestaurantPage() {
   );
 }
 
-function CheckRow({ done, label, detail }: { done: boolean; label: string; detail?: string }) {
+/** The one place a status becomes words. The status itself is the cloud's, never derived here. */
+function StatusLabel({ device, now }: { device: DeviceSummary; now: number }) {
+  if (device.status === 'waiting') {
+    return <Badge tone="amber">Čeka kod</Badge>;
+  }
+  if (device.status === 'linked') {
+    return <Badge tone="sky">Povezan</Badge>;
+  }
+  if (device.status === 'online') {
+    return <Badge tone="emerald">Na mreži</Badge>;
+  }
+  const minutes = device.lastSeenAt
+    ? Math.max(1, Math.floor((now - new Date(device.lastSeenAt).getTime()) / 60000))
+    : null;
   return (
-    <li className="flex items-start gap-3">
-      <span
-        className={`mt-0.5 flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-full transition-colors duration-300 ${
-          done ? 'bg-emerald-500 text-white' : 'bg-gray-100 text-gray-400 dark:bg-white/10'
-        }`}
-      >
-        {done ? (
-          <Check className="h-4 w-4" strokeWidth={3} aria-hidden />
-        ) : (
-          <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden />
-        )}
-      </span>
-      <div>
-        <p className="font-medium text-gray-900 dark:text-white">{label}</p>
-        {detail && <p className="text-sm text-gray-600 dark:text-gray-300">{detail}</p>}
+    <Badge tone="gray">
+      {minutes === null ? 'Van mreže' : `Van mreže (poslednji put pre ${minutes} min)`}
+    </Badge>
+  );
+}
+
+const TONES = {
+  amber: 'bg-amber-50 text-amber-800 dark:bg-amber-950/30 dark:text-amber-200',
+  sky: 'bg-sky-50 text-sky-800 dark:bg-sky-950/30 dark:text-sky-200',
+  emerald: 'bg-emerald-50 text-emerald-800 dark:bg-emerald-950/30 dark:text-emerald-200',
+  gray: 'bg-gray-100 text-gray-700 dark:bg-white/10 dark:text-gray-300',
+} as const;
+
+function Badge({ tone, children }: { tone: keyof typeof TONES; children: string }) {
+  return (
+    <span className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-medium ${TONES[tone]}`}>
+      {children}
+    </span>
+  );
+}
+
+function ConfirmBar({
+  text,
+  busy,
+  onConfirm,
+  onCancel,
+}: {
+  text: string;
+  busy: boolean;
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
+  return (
+    <div
+      role="alertdialog"
+      aria-label={text}
+      className="mt-2 flex flex-wrap items-center justify-between gap-3 rounded-xl bg-red-50 px-4 py-3 text-sm text-red-800 dark:bg-red-950/30 dark:text-red-200"
+    >
+      <p className="min-w-0 flex-1">{text}</p>
+      <div className="flex gap-2">
+        <button
+          type="button"
+          onClick={onCancel}
+          className="rounded-lg border border-red-200 px-3 py-1.5 font-medium transition hover:bg-white/60 dark:border-red-900"
+        >
+          Otkaži
+        </button>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={onConfirm}
+          className="inline-flex items-center gap-2 rounded-lg bg-red-600 px-3 py-1.5 font-medium text-white transition hover:bg-red-700 disabled:opacity-60"
+        >
+          {busy && <Loader2 className="h-4 w-4 animate-spin" aria-hidden />}
+          Potvrdi
+        </button>
       </div>
-    </li>
+    </div>
+  );
+}
+
+function AddCard({
+  kind,
+  title,
+  icon,
+  code,
+  now,
+  startPage,
+  disabled,
+  onIssue,
+  children,
+}: {
+  kind: 'pos' | 'kds';
+  title: string;
+  icon: ReactNode;
+  code: DevicePairingCode | undefined;
+  now: number;
+  startPage: string;
+  disabled: boolean;
+  onIssue: () => void;
+  children?: ReactNode;
+}) {
+  const left = code ? countdown(code.expiresAt, now) : null;
+  return (
+    <div className="space-y-3 rounded-xl border border-gray-200 p-4 dark:border-white/10">
+      {children}
+      {!code ? (
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={onIssue}
+          className="btn-primary btn-shine inline-flex w-full items-center justify-center gap-2"
+        >
+          {icon} <Plus className="h-4 w-4" aria-hidden /> {title}
+        </button>
+      ) : (
+        <div className="space-y-2 text-center">
+          <p
+            data-testid={`terminal-code-${kind}`}
+            className={`select-all font-mono text-3xl font-bold tracking-[0.2em] text-gray-900 dark:text-white ${
+              left === null ? 'opacity-30' : ''
+            }`}
+          >
+            {formatCode(code.code)}
+          </p>
+          {left === null ? (
+            <p className="text-sm font-medium text-red-600">Kod je istekao.</p>
+          ) : (
+            <p className="text-sm tabular-nums text-gray-500">Važi još {left}</p>
+          )}
+          <p className="text-xs text-gray-600 dark:text-gray-300">
+            {`Unesite ovaj kod na uređaju, na adresi ${startPage}.`}
+          </p>
+          <button
+            type="button"
+            disabled={disabled}
+            onClick={onIssue}
+            className="inline-flex items-center gap-2 rounded-lg border border-gray-200 px-3 py-1.5 text-sm font-medium text-gray-700 transition hover:bg-white/70 dark:border-white/10 dark:text-gray-200 dark:hover:bg-white/10"
+          >
+            <RotateCcw className="h-4 w-4" aria-hidden /> Novi kod
+          </button>
+        </div>
+      )}
+    </div>
   );
 }

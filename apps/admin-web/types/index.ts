@@ -1129,6 +1129,8 @@ export interface OwnerDashboard {
 export interface DevicePairingCode {
   pairingCodeId: string;
   code: string;
+  /** The same code in two groups of four, as the cloud prints it. */
+  displayCode?: string;
   deviceType: string;
   expiresAt: string;
 }
@@ -1151,6 +1153,51 @@ export interface PairingCodeStatus {
   } | null;
   /** A heartbeat arrived after redemption: the device is running with its new credential. */
   heardFromSince: boolean;
+}
+
+// GET /devices/location-status — `settings.manage`, tenant-scoped. The status is decided by the
+// cloud from its own clock and the claim; the page only renders it.
+export type DeviceLinkStatus = 'waiting' | 'linked' | 'online' | 'offline';
+
+export interface DeviceSummary {
+  /** A waiting row carries the pairing code id. Never shown. */
+  id: string;
+  name: string;
+  deviceType: string;
+  status: DeviceLinkStatus;
+  lastSeenAt: string | null;
+  stationName: string | null;
+  pairedOffline: boolean;
+}
+
+export interface GatewaySummary extends DeviceSummary {
+  /** Addresses from the gateway's last heartbeat. */
+  lanUrls: string[];
+}
+
+export interface LocationDevices {
+  gateway: GatewaySummary | null;
+  terminals: DeviceSummary[];
+  legacyTerminalCount: number;
+}
+
+// POST /onboarding/locate — the gateways that announced themselves from the caller's public IP.
+export interface GatewayCandidate {
+  url: string;
+  hostname: string;
+  announceId: string;
+  fingerprint: string;
+}
+
+export type GatewayLocateResult =
+  | { kind: 'terminal'; url: string; stale: boolean }
+  | { kind: 'gateway'; candidates: GatewayCandidate[] }
+  | { kind: 'none'; reason: 'not_found' | 'no_gateway_seen' };
+
+export interface KitchenStationOption {
+  id: string;
+  name: string;
+  code: string;
 }
 
 // ============================================

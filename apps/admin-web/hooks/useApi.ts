@@ -85,6 +85,9 @@ import type {
   OwnerDashboard,
   DevicePairingCode,
   PairingCodeStatus,
+  LocationDevices,
+  GatewayLocateResult,
+  KitchenStationOption,
 } from '@/types';
 
 // Base generic hooks
@@ -1400,6 +1403,75 @@ export function usePairingCodeStatus(pairingCodeId: string | null, intervalMs = 
       if (data?.heardFromSince || (data?.expired && !data.redeemedAt)) return false;
       return intervalMs;
     },
+  });
+}
+
+const LOCATION_DEVICES_KEY = ['devices', 'location-status'];
+
+/**
+ * POST /devices/pairing-codes for a till or kitchen screen of an existing gateway. The tenant is
+ * never sent: the server takes it from the session, and checks the gateway and station against it.
+ */
+export function useIssueTerminalCode() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (data: {
+      deviceType: 'pos' | 'kds';
+      locationId: string;
+      gatewayDeviceId: string;
+      kitchenStationId?: string;
+    }) => apiClient.post<DevicePairingCode>('/devices/pairing-codes', data),
+    // A new open code is a new "Čeka kod" row.
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: LOCATION_DEVICES_KEY }),
+  });
+}
+
+/** GET /devices/location-status, polled every 3 s while the connect page is open. */
+export function useLocationDevices(locationId: string | null, intervalMs = 3000) {
+  return useQuery({
+    queryKey: [...LOCATION_DEVICES_KEY, locationId],
+    queryFn: () =>
+      apiClient.get<LocationDevices>(
+        `/devices/location-status?${new URLSearchParams({ locationId: locationId ?? '' }).toString()}`
+      ),
+    enabled: Boolean(locationId),
+    refetchInterval: intervalMs,
+  });
+}
+
+/** POST /devices/:id/revoke. Revoking a gateway also revokes its terminals (server side). */
+export function useRevokeDevice() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (deviceId: string) => apiClient.post<unknown>(`/devices/${deviceId}/revoke`, {}),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: LOCATION_DEVICES_KEY }),
+  });
+}
+
+/** GET /kds/stations: the stations a kitchen screen can be bound to. */
+export function useKitchenStations(locationId: string | null) {
+  return useQuery({
+    queryKey: ['kds', 'stations', locationId],
+    queryFn: () =>
+      apiClient.get<KitchenStationOption[]>(
+        `/kds/stations?${new URLSearchParams({ locationId: locationId ?? '' }).toString()}`
+      ),
+    enabled: Boolean(locationId),
+  });
+}
+
+/** POST /onboarding/locate: which announced gateways the cloud sees for this link code. Never consumes the code. */
+export function useLocateGatewayCode() {
+  return useMutation({
+    mutationFn: (code: string) => apiClient.post<GatewayLocateResult>('/onboarding/locate', { code }),
+  });
+}
+
+/** POST /onboarding/locate/select: the owner's pick. The first pick for a code is final (409 after). */
+export function useSelectGateway() {
+  return useMutation({
+    mutationFn: (data: { code: string; announceId: string }) =>
+      apiClient.post<{ ok: true }>('/onboarding/locate/select', data),
   });
 }
 

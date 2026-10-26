@@ -1,11 +1,21 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { act, fireEvent, render, screen } from '@testing-library/react';
-import type { PairingCodeStatus } from '@/types';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import type {
+  DeviceSummary,
+  GatewayLocateResult,
+  LocationDevices,
+  PairingCodeStatus,
+} from '@/types';
 
-const mutateAsync = vi.fn();
+const issueGateway = vi.fn();
+const issueTerminal = vi.fn();
+const revoke = vi.fn();
+const locate = vi.fn();
+const select = vi.fn();
 let status: PairingCodeStatus | undefined;
+let devices: LocationDevices | undefined;
 let canManage = true;
 
 vi.mock('@/stores/auth-store', () => ({
@@ -25,11 +35,55 @@ vi.mock('@/hooks', () => ({
       { id: 'loc-2', name: 'Bašta', code: 'BAS' },
     ],
   }),
-  useGeneratePairingCode: () => ({ mutateAsync, isPending: false }),
+  useGeneratePairingCode: () => ({ mutateAsync: issueGateway, isPending: false }),
   usePairingCodeStatus: (id: string | null) => ({ data: id ? status : undefined }),
+  useLocationDevices: (id: string | null) => ({ data: id ? devices : undefined }),
+  useIssueTerminalCode: () => ({ mutateAsync: issueTerminal, isPending: false }),
+  useRevokeDevice: () => ({ mutateAsync: revoke, isPending: false }),
+  useKitchenStations: () => ({
+    data: [
+      { id: 'st-1', name: 'Roštilj', code: 'RST' },
+      { id: 'st-2', name: 'Hladna kuhinja', code: 'HLD' },
+    ],
+  }),
+  useLocateGatewayCode: () => ({ mutateAsync: locate, isPending: false }),
+  useSelectGateway: () => ({ mutateAsync: select, isPending: false }),
 }));
 
 import ConnectRestaurantPage from '../page';
+
+const minutesAgo = (n: number) => new Date(Date.now() - n * 60_000).toISOString();
+
+function terminal(overrides: Partial<DeviceSummary>): DeviceSummary {
+  return {
+    id: 'dev-1',
+    name: 'Kasa 1',
+    deviceType: 'pos',
+    status: 'linked',
+    lastSeenAt: null,
+    stationName: null,
+    pairedOffline: false,
+    ...overrides,
+  };
+}
+
+function devicesWith(overrides: Partial<LocationDevices> = {}): LocationDevices {
+  return {
+    gateway: {
+      id: 'gw-1',
+      name: 'Gateway',
+      deviceType: 'site_gateway',
+      status: 'online',
+      lastSeenAt: minutesAgo(0),
+      stationName: null,
+      pairedOffline: false,
+      lanUrls: ['http://192.168.1.50:3100'],
+    },
+    terminals: [],
+    legacyTerminalCount: 0,
+    ...overrides,
+  };
+}
 
 function statusWith(overrides: Partial<PairingCodeStatus>): PairingCodeStatus {
   return {
@@ -52,37 +106,81 @@ async function issueCode() {
   });
 }
 
+/** Opens the page on a location that already has a gateway, straight on the devices step. */
+async function openDevices() {
+  const view = render(<ConnectRestaurantPage />);
+  fireEvent.click(screen.getByRole('radio', { name: /Bašta/ }));
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: /Dalje: uređaji/ }));
+  });
+  return view;
+}
+
 describe('Povezivanje restorana wizard', () => {
   beforeEach(() => {
     canManage = true;
     status = undefined;
-    mutateAsync.mockReset();
-    mutateAsync.mockResolvedValue({
+    devices = undefined;
+    issueGateway.mockReset();
+    issueTerminal.mockReset();
+    revoke.mockReset();
+    locate.mockReset();
+    select.mockReset();
+    issueGateway.mockResolvedValue({
       pairingCodeId: 'pc-1',
-      code: 'K7QM4XP2RA',
+      code: 'K7QM3XPA',
+      displayCode: 'K7QM 3XPA',
       deviceType: 'site_gateway',
       expiresAt: new Date(Date.now() + 600_000).toISOString(),
     });
+    issueTerminal.mockResolvedValue({
+      pairingCodeId: 'pc-2',
+      code: 'H4B5WQ9R',
+      deviceType: 'pos',
+      expiresAt: new Date(Date.now() + 600_000).toISOString(),
+    });
+    revoke.mockResolvedValue({});
+    locate.mockResolvedValue({ kind: 'none', reason: 'no_gateway_seen' } as GatewayLocateResult);
+    select.mockResolvedValue({ ok: true });
   });
 
-  it('mints a gateway code for the chosen location and shows it readably', async () => {
+  it('mints a gateway code for the chosen location and shows it as two groups of four', async () => {
     render(<ConnectRestaurantPage />);
     await issueCode();
 
-    expect(mutateAsync).toHaveBeenCalledWith({
+    expect(issueGateway).toHaveBeenCalledWith({
       tenantId: 'tenant-1',
       locationId: 'loc-2',
       deviceType: 'site_gateway',
     });
-    expect(screen.getByTestId('pairing-code').textContent).toBe('K7QM4 XP2RA');
-    // The gateway page is opened with the code already in it, so nobody retypes it.
-    const href = screen.getByTestId('open-gateway').getAttribute('href')!;
-    expect(href.startsWith('http://localhost:3100/admin#')).toBe(true);
-    const sent = new URLSearchParams(href.split('#')[1]);
-    expect(sent.get('code')).toBe('K7QM4XP2RA');
-    expect(sent.get('location')).toBe('Bašta');
-    expect(sent.get('return')).toBe(window.location.href);
-    expect(screen.getByText(/Čekam da gateway iskoristi kod/)).toBeTruthy();
+    expect(screen.getByTestId('pairing-code').textContent).toBe('K7QM 3XPA');
+    expect(
+      screen.getByText(
+        `Unesite ovaj kod na prvom uređaju u lokalu, na adresi ${window.location.origin}/uredjaj.`
+      )
+    ).toBeTruthy();
+  });
+
+  it('no gateway address input and no token or administrator text', async () => {
+    const { unmount } = render(<ConnectRestaurantPage />);
+    const seen: string[] = [document.body.textContent ?? ''];
+    expect(document.getElementById('gateway-url')).toBeNull();
+
+    await issueCode();
+    seen.push(document.body.textContent ?? '');
+    expect(document.getElementById('gateway-url')).toBeNull();
+    unmount();
+
+    devices = devicesWith({ terminals: [terminal({ status: 'online' })] });
+    await openDevices();
+    seen.push(document.body.textContent ?? '');
+    expect(document.getElementById('gateway-url')).toBeNull();
+    expect(screen.queryByLabelText(/Adresa gateway/i)).toBeNull();
+
+    for (const text of seen) expect(text).not.toMatch(/token|administrator/i);
+    // The source holds no such line either, so a step the test cannot reach cannot hide one.
+    const source = readFileSync(join(__dirname, '..', 'page.tsx'), 'utf8');
+    expect(source).not.toMatch(/token|administrator|gateway-url/i);
   });
 
   describe('Kopiraj kod', () => {
@@ -102,7 +200,7 @@ describe('Povezivanje restorana wizard', () => {
       render(<ConnectRestaurantPage />);
       await issueCode();
       await copy();
-      expect(writeText).toHaveBeenCalledWith('K7QM4XP2RA');
+      expect(writeText).toHaveBeenCalledWith('K7QM3XPA');
       expect(screen.getByRole('button', { name: /Kopirano/ })).toBeTruthy();
     });
 
@@ -124,40 +222,25 @@ describe('Povezivanje restorana wizard', () => {
       await copy();
       expect(screen.queryByRole('button', { name: /Kopirano/ })).toBeNull();
       expect(screen.getByText(/Kopiranje nije uspelo/)).toBeTruthy();
-      expect(window.getSelection()?.toString()).toBe('K7QM4 XP2RA');
+      expect(window.getSelection()?.toString()).toBe('K7QM 3XPA');
     });
   });
 
-  it('moves on by itself once the gateway redeems the code, and waits for its heartbeat', async () => {
+  it('moves on to the devices only when the cloud lists the redeemed gateway', async () => {
     const { rerender } = render(<ConnectRestaurantPage />);
     await issueCode();
+    expect(screen.getByTestId('pairing-code')).toBeTruthy();
 
-    status = statusWith({
-      redeemedAt: new Date().toISOString(),
-      device: {
-        id: 'd1',
-        name: 'Gateway sala',
-        status: 'active',
-        platform: 'linux',
-        appVersion: null,
-        lastSeenAt: null,
-      },
+    devices = devicesWith({
+      gateway: { ...devicesWith().gateway!, status: 'linked', lastSeenAt: null },
     });
     rerender(<ConnectRestaurantPage />);
 
-    expect(screen.getByRole('heading', { name: 'Provera veze' })).toBeTruthy();
-    expect(screen.getByText(/Gateway „Gateway sala”/)).toBeTruthy();
-    const next = screen.getByRole('button', { name: /Dalje: kase i kuhinja/ }) as HTMLButtonElement;
-    // Redemption alone is not proof the gateway runs with its new identity.
-    expect(next.disabled).toBe(true);
-
-    status = { ...status, heardFromSince: true };
-    rerender(<ConnectRestaurantPage />);
-    expect(screen.getByText('Gateway je na mreži')).toBeTruthy();
-    expect(next.disabled).toBe(false);
-
-    fireEvent.click(next);
-    expect(screen.getByText(/Bašta je povezan sa oblakom/)).toBeTruthy();
+    expect(screen.queryByTestId('pairing-code')).toBeNull();
+    const row = screen.getByTestId('gateway-row');
+    // Redemption alone is not proof the gateway runs: "Povezan", not "Na mreži".
+    expect(within(row).getByText('Povezan')).toBeTruthy();
+    expect(within(row).queryByText('Na mreži')).toBeNull();
   });
 
   it('offers a new code when the cloud reports the code expired', async () => {
@@ -177,14 +260,218 @@ describe('Povezivanje restorana wizard', () => {
     expect(screen.getByText(/dozvola za upravljanje postavkama/)).toBeTruthy();
   });
 
+  describe('which gateway answers to the code', () => {
+    const cands = (n: number): GatewayLocateResult => ({
+      kind: 'gateway',
+      candidates: Array.from({ length: n }, (_, i) => ({
+        url: `http://192.168.1.${50 + i}:3100/#kod=K7QM3XPA`,
+        hostname: `gw-${i + 1}`,
+        announceId: `announce-${i + 1}`.padEnd(16, '0'),
+        fingerprint: ['H4B5', 'Q9RW'][i],
+      })),
+    });
+
+    it('lists several gateways with their fingerprints and records the pick', async () => {
+      locate.mockResolvedValue(cands(2));
+      render(<ConnectRestaurantPage />);
+      await issueCode();
+
+      expect(locate).toHaveBeenCalledWith('K7QM3XPA');
+      expect(screen.getByText('H4B5')).toBeTruthy();
+      expect(screen.getByText('Q9RW')).toBeTruthy();
+      expect(select).not.toHaveBeenCalled();
+
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: /gw-2/ }));
+      });
+      expect(select).toHaveBeenCalledWith({
+        code: 'K7QM3XPA',
+        announceId: 'announce-2'.padEnd(16, '0'),
+      });
+    });
+
+    it('needs no choice for a single gateway: it is recorded without asking', async () => {
+      locate.mockResolvedValue(cands(1));
+      render(<ConnectRestaurantPage />);
+      await issueCode();
+
+      expect(select).toHaveBeenCalledTimes(1);
+      expect(select).toHaveBeenCalledWith({
+        code: 'K7QM3XPA',
+        announceId: 'announce-1'.padEnd(16, '0'),
+      });
+      expect(screen.queryByRole('button', { name: /gw-1/ })).toBeNull();
+    });
+
+    it('shows the cloud refusal when the first pick is already final', async () => {
+      locate.mockResolvedValue(cands(2));
+      select.mockRejectedValue(
+        new Error(
+          'Gateway je za ovaj kod već izabran. Napravite novi kod ako ste izabrali pogrešan.'
+        )
+      );
+      render(<ConnectRestaurantPage />);
+      await issueCode();
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: /gw-1/ }));
+      });
+      expect(screen.getByRole('alert').textContent).toContain(
+        'Gateway je za ovaj kod već izabran.'
+      );
+    });
+  });
+
+  describe('Uređaji', () => {
+    it('issues a till code bound to the gateway of this location', async () => {
+      devices = devicesWith();
+      await openDevices();
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: /Dodaj kasu/ }));
+      });
+      expect(issueTerminal).toHaveBeenCalledWith({
+        deviceType: 'pos',
+        locationId: 'loc-2',
+        gatewayDeviceId: 'gw-1',
+      });
+      expect(screen.getByTestId('terminal-code-pos').textContent).toBe('H4B5 WQ9R');
+      expect(screen.getByRole('button', { name: /Novi kod/ })).toBeTruthy();
+    });
+
+    it('asks which station a kitchen screen is for before issuing its code', async () => {
+      devices = devicesWith();
+      await openDevices();
+      const pick = screen.getByLabelText('Za koju stanicu?') as HTMLSelectElement;
+      await act(async () => {
+        fireEvent.change(pick, { target: { value: 'st-2' } });
+      });
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: /Dodaj kuhinjski ekran/ }));
+      });
+      expect(issueTerminal).toHaveBeenCalledWith({
+        deviceType: 'kds',
+        locationId: 'loc-2',
+        gatewayDeviceId: 'gw-1',
+        kitchenStationId: 'st-2',
+      });
+    });
+
+    it('a terminal goes to Na mreži only after being seen after the claim', async () => {
+      devices = devicesWith({
+        terminals: [
+          terminal({ id: 'a', name: 'Čeka', status: 'waiting' }),
+          terminal({ id: 'b', name: 'Tek povezana', status: 'linked' }),
+          terminal({ id: 'c', name: 'Javlja se', status: 'online', lastSeenAt: minutesAgo(0) }),
+        ],
+      });
+      await openDevices();
+      const rows = screen.getAllByTestId('device-row');
+      expect(within(rows[0]).getByText('Čeka kod')).toBeTruthy();
+      expect(within(rows[1]).getByText('Povezan')).toBeTruthy();
+      expect(within(rows[1]).queryByText('Na mreži')).toBeNull();
+      expect(within(rows[2]).getByText('Na mreži')).toBeTruthy();
+    });
+
+    it('Van mreže shows minutes since last seen', async () => {
+      devices = devicesWith({
+        terminals: [terminal({ status: 'offline', lastSeenAt: minutesAgo(7.4) })],
+      });
+      await openDevices();
+      expect(screen.getByText('Van mreže (poslednji put pre 7 min)')).toBeTruthy();
+    });
+
+    it('legacy devices are shown as a count', async () => {
+      devices = devicesWith({ legacyTerminalCount: 3 });
+      await openDevices();
+      expect(
+        screen.getByText('Ranije upisani uređaji: 3. Povežite ih ponovo novim kodom.')
+      ).toBeTruthy();
+    });
+
+    it('says nothing about legacy devices when there are none', async () => {
+      devices = devicesWith();
+      await openDevices();
+      expect(screen.queryByText(/Ranije upisani uređaji/)).toBeNull();
+    });
+
+    it('lists a kitchen row the till could not use, with the status it has evidence for', async () => {
+      devices = devicesWith({
+        terminals: [terminal({ name: 'Kuhinjski ekran 1', deviceType: 'kds', status: 'linked' })],
+      });
+      await openDevices();
+      const row = screen.getByTestId('device-row');
+      expect(within(row).getByText('Povezan')).toBeTruthy();
+      expect(within(row).getByRole('button', { name: /Ukloni uređaj/ })).toBeTruthy();
+    });
+
+    it('Ukloni uređaj asks first, then revokes that device', async () => {
+      devices = devicesWith({ terminals: [terminal({ id: 'dev-9' })] });
+      await openDevices();
+      fireEvent.click(screen.getByRole('button', { name: /Ukloni uređaj/ }));
+      expect(screen.getByText('Uređaj će morati ponovo da se poveže novim kodom.')).toBeTruthy();
+      expect(revoke).not.toHaveBeenCalled();
+
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Potvrdi' }));
+      });
+      expect(revoke).toHaveBeenCalledWith('dev-9');
+    });
+
+    it('Otkaži leaves the device alone', async () => {
+      devices = devicesWith({ terminals: [terminal({ id: 'dev-9' })] });
+      await openDevices();
+      fireEvent.click(screen.getByRole('button', { name: /Ukloni uređaj/ }));
+      fireEvent.click(screen.getByRole('button', { name: 'Otkaži' }));
+      expect(revoke).not.toHaveBeenCalled();
+      expect(screen.queryByText(/morati ponovo da se poveže/)).toBeNull();
+    });
+
+    it('Zameni gateway asks for confirmation', async () => {
+      devices = devicesWith();
+      await openDevices();
+      fireEvent.click(screen.getByRole('button', { name: /Zameni gateway/ }));
+      expect(
+        screen.getByText(
+          'Stari gateway prestaje da radi. Neposlati računi na njemu ostaju sačuvani i šalju se kad se ponovo poveže sa ovim lokalom.'
+        )
+      ).toBeTruthy();
+      expect(revoke).not.toHaveBeenCalled();
+
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Potvrdi' }));
+      });
+      expect(revoke).toHaveBeenCalledWith('gw-1');
+      // A new gateway code is issued for the same location right away.
+      expect(issueGateway).toHaveBeenCalledWith({
+        tenantId: 'tenant-1',
+        locationId: 'loc-2',
+        deviceType: 'site_gateway',
+      });
+      expect(screen.getByTestId('pairing-code').textContent).toBe('K7QM 3XPA');
+    });
+
+    it('"Ako se uređaj ne poveže sam" shows the heartbeat address as a link and a QR', async () => {
+      devices = devicesWith();
+      await openDevices();
+      const panel = screen.getByText('Ako se uređaj ne poveže sam').closest('details')!;
+      const link = within(panel).getByRole('link', { name: /192\.168\.1\.50:3100/ });
+      expect(link.getAttribute('href')).toBe('http://192.168.1.50:3100');
+      expect(within(panel).getByRole('img', { name: /QR/ })).toBeTruthy();
+    });
+
+    it('never prints a raw id in the normal view', async () => {
+      devices = devicesWith({ terminals: [terminal({ id: 'dev-secret-id' })] });
+      await openDevices();
+      expect(document.body.textContent).not.toMatch(/dev-secret-id|gw-1/);
+    });
+  });
+
   // The wizard steps are one page component, so the shipped copy is checked at its source: a step
   // the test never reaches (empty locations, a quiet gateway) cannot hide an ijekavian word.
   it('connect page copy is ekavian', () => {
     const source = readFileSync(join(__dirname, '..', 'page.tsx'), 'utf8');
     expect(source).not.toMatch(/Provjer|ovdje|iskorišten/);
-    expect(source).toContain('Provera veze');
     expect(source).toContain('pa se vratite ovde');
-    expect(source).toContain('Kod je iskorišćen');
-    expect(source).toContain('Proverite da je ponovo pokrenut');
+    expect(source).toContain('Kod je istekao.');
+    expect(source).toContain('Ako se uređaj ne poveže sam');
   });
 });
