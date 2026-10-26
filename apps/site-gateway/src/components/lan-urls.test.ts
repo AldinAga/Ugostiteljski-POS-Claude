@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { NetworkInterfaceInfo } from 'node:os';
-import { lanUrls } from './lan-urls.js';
+import { dockerAddressWarning, lanUrls, routeAddress } from './lan-urls.js';
 
 function v4(address: string, internal = false): NetworkInterfaceInfo {
   return {
@@ -90,6 +90,65 @@ describe('lanUrls', () => {
       'http://10.0.0.2:3100',
       'http://10.0.0.3:3100',
     ]);
+  });
+
+  it('puts first the address of the interface that reaches the cloud', () => {
+    // A Docker bridge (172.17) and a VPN (10.8) sort before the shop LAN numerically; the till
+    // must be handed the LAN one, which is the one the default route uses.
+    const urls = lanUrls(
+      { docker0: [v4('172.17.0.1')], tun0: [v4('10.8.0.2')], eth0: [v4('192.168.1.50')] },
+      3100,
+      undefined,
+      '192.168.1.50'
+    );
+    expect(urls).toEqual([
+      'http://192.168.1.50:3100',
+      'http://10.8.0.2:3100',
+      'http://172.17.0.1:3100',
+    ]);
+  });
+
+  it('ignores a route address that is not one of its private LAN addresses', () => {
+    const ifaces = { eth0: [v4('192.168.1.50'), v4('10.0.0.5')] };
+    for (const preferred of ['8.8.8.8', '127.0.0.1', '192.168.9.9', 'garbage', null]) {
+      expect(lanUrls(ifaces, 3100, undefined, preferred)).toEqual([
+        'http://10.0.0.5:3100',
+        'http://192.168.1.50:3100',
+      ]);
+    }
+  });
+
+  it('GATEWAY_PUBLIC_URL still wins over the route address', () => {
+    const urls = lanUrls(
+      { eth0: [v4('10.0.0.5'), v4('192.168.1.50')] },
+      3100,
+      'http://kasa.local:3100',
+      '192.168.1.50'
+    );
+    expect(urls).toEqual([
+      'http://kasa.local:3100',
+      'http://192.168.1.50:3100',
+      'http://10.0.0.5:3100',
+    ]);
+  });
+
+  it('finds the local address a socket "connected" towards the cloud would use', async () => {
+    // A UDP connect sends nothing; it only asks the kernel which local address routes there.
+    expect(await routeAddress('http://127.0.0.1:3000')).toBe('127.0.0.1');
+    expect(await routeAddress('not a url')).toBeNull();
+  });
+
+  it('warns loudly in Docker without GATEWAY_PUBLIC_URL, and only then', () => {
+    const inDocker = () => true;
+    const warning = dockerAddressWarning({}, inDocker);
+    expect(warning).toMatch(/GATEWAY_PUBLIC_URL/);
+    expect(dockerAddressWarning({ GATEWAY_PUBLIC_URL: 'http://192.168.1.50:3100' }, inDocker)).toBe(
+      null
+    );
+    expect(dockerAddressWarning({}, () => false)).toBe(null);
+    expect(dockerAddressWarning({ GATEWAY_IN_DOCKER: '1' }, () => false)).toMatch(
+      /GATEWAY_PUBLIC_URL/
+    );
   });
 
   it('ignores a GATEWAY_PUBLIC_URL that is not http(s)', () => {

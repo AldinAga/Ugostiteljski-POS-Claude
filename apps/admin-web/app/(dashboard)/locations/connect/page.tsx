@@ -758,14 +758,22 @@ export default function ConnectRestaurantPage() {
                 {gateway.lanUrls[0] ? (
                   <>
                     <QrCode value={gateway.lanUrls[0]} label="QR kod adrese gateway-a" />
-                    <a
-                      href={gateway.lanUrls[0]}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="font-mono text-primary-600 underline"
-                    >
-                      {gateway.lanUrls[0]}
-                    </a>
+                    {/* Every address the gateway reported: the first is the likeliest, but a box
+                        with several networks may be reachable from the tills only on another. */}
+                    <ul className="space-y-1">
+                      {gateway.lanUrls.map((url) => (
+                        <li key={url}>
+                          <a
+                            href={url}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="font-mono text-primary-600 underline"
+                          >
+                            {url}
+                          </a>
+                        </li>
+                      ))}
+                    </ul>
                   </>
                 ) : (
                   <p className="text-gray-600 dark:text-gray-300">

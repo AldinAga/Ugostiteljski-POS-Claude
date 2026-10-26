@@ -23,7 +23,7 @@ import { OutboxWorker } from './components/outbox-worker.js';
 import { SnapshotWorker } from './components/snapshot-worker.js';
 import { HeartbeatWorker } from './components/heartbeat-worker.js';
 import { AnnounceWorker } from './components/announce-worker.js';
-import { lanUrls } from './components/lan-urls.js';
+import { dockerAddressWarning, lanUrls, routeAddress } from './components/lan-urls.js';
 import {
   applyLinkedOfflineTerminals,
   applyRevokedTerminals,
@@ -311,6 +311,21 @@ async function bootstrap() {
     retentionCount: config.SNAPSHOT_RETENTION_COUNT,
   });
 
+  // The LAN address handed to tills goes first when it is the one on the route to the cloud: a
+  // Docker bridge or a VPN sorts before the shop LAN and would send a till nowhere. Refreshed now
+  // and then, since DHCP can move it.
+  let preferredLanAddress: string | null = null;
+  const refreshRouteAddress = () =>
+    routeAddress(config.CLOUD_API_URL ?? 'http://localhost:3000').then((address) => {
+      preferredLanAddress = address;
+    });
+  await refreshRouteAddress();
+  const routeRefresh = setInterval(() => void refreshRouteAddress(), 5 * 60_000);
+  routeRefresh.unref();
+  const currentLanUrls = () => lanUrls(undefined, config.PORT, undefined, preferredLanAddress);
+  const dockerWarning = dockerAddressWarning();
+  if (dockerWarning) logger.warn(dockerWarning);
+
   // Device heartbeat -> cloud-api (Phase 0 §8). Only runs once the gateway has been
   // paired (DEVICE_CREDENTIAL issued at pairing-code redemption) and a heartbeat
   // endpoint can be resolved (config.heartbeatEndpointUrl requires DEVICE_ID); before
@@ -327,7 +342,7 @@ async function bootstrap() {
           requestTimeoutMs: config.HEARTBEAT_REQUEST_TIMEOUT_MS,
           // Not invented when unset: the cloud then simply shows no version.
           appVersion: config.UPDATE_CURRENT_VERSION,
-          lanUrls: () => lanUrls(undefined, config.PORT),
+          lanUrls: currentLanUrls,
           terminalReport: () => buildTerminalReport(db, logger),
           revokeAllTerminals: () => {
             devicePairing.revokeAllTerminals();
@@ -365,13 +380,13 @@ async function bootstrap() {
 
   // Whoever installed the gateway reads its address off the console, and an unlinked (or revoked)
   // one announces it to the cloud so the wizard can find it.
-  const addresses = lanUrls(undefined, config.PORT);
+  const addresses = currentLanUrls();
   logger.info(`Gateway adrese: ${addresses.length > 0 ? addresses.join(', ') : '(nijedna)'}`);
   const announceWorker = config.CLOUD_API_URL
     ? new AnnounceWorker(logger, {
         db,
         cloudApiUrl: config.CLOUD_API_URL,
-        lanUrls: () => lanUrls(undefined, config.PORT),
+        lanUrls: currentLanUrls,
         hostname: () => os.hostname(),
         isLinked: () => isLinkedOrHandConfigured(config.dataDir, db, config),
       })

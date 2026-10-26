@@ -1,3 +1,5 @@
+import * as dgram from 'node:dgram';
+import * as fs from 'node:fs';
 import * as os from 'node:os';
 
 /**
@@ -39,7 +41,13 @@ function configuredUrl(raw: string | undefined): string | null {
 export function lanUrls(
   interfaces: ReturnType<typeof os.networkInterfaces> = os.networkInterfaces(),
   port: number,
-  publicOverride: string | undefined = process.env.GATEWAY_PUBLIC_URL
+  publicOverride: string | undefined = process.env.GATEWAY_PUBLIC_URL,
+  /**
+   * The local address of the interface that reaches the cloud (routeAddress). It goes first: on a
+   * box with a Docker bridge or a VPN those sort before the shop LAN, and a till handed one of them
+   * cannot reach the gateway. Ignored unless it is one of the private addresses found here.
+   */
+  preferredAddress: string | null = null
 ): string[] {
   const found: number[][] = [];
   for (const entries of Object.values(interfaces)) {
@@ -54,6 +62,11 @@ export function lanUrls(
   // Numeric order, so .20 does not sort after .100.
   found.sort((x, y) => x[0]! - y[0]! || x[1]! - y[1]! || x[2]! - y[2]! || x[3]! - y[3]!);
 
+  const preferredIndex = preferredAddress
+    ? found.findIndex((o) => o.join('.') === preferredAddress)
+    : -1;
+  if (preferredIndex > 0) found.unshift(...found.splice(preferredIndex, 1));
+
   const urls: string[] = [];
   const configured = configuredUrl(publicOverride);
   if (configured) urls.push(configured);
@@ -62,4 +75,59 @@ export function lanUrls(
     if (!urls.includes(url)) urls.push(url);
   }
   return urls.slice(0, MAX_URLS);
+}
+
+/**
+ * The local address the kernel would use to reach the cloud: a UDP socket "connected" towards the
+ * cloud's host sends nothing, it only picks the route, and its local address is that interface's.
+ * Null when the host cannot be resolved or routed (offline at start-up): the caller then keeps the
+ * plain numeric order.
+ */
+export function routeAddress(cloudApiUrl: string, timeoutMs = 2000): Promise<string | null> {
+  let url: URL;
+  try {
+    url = new URL(cloudApiUrl);
+  } catch {
+    return Promise.resolve(null);
+  }
+  const port = Number(url.port) || (url.protocol === 'https:' ? 443 : 80);
+  return new Promise((resolve) => {
+    const socket = dgram.createSocket('udp4');
+    const done = (address: string | null) => {
+      clearTimeout(timer);
+      try {
+        socket.close();
+      } catch {
+        // Already closed.
+      }
+      resolve(address);
+    };
+    const timer = setTimeout(() => done(null), timeoutMs);
+    socket.on('error', () => done(null));
+    try {
+      // IPv4 only, like the addresses reported; an IPv6 host errors here and gives null.
+      socket.connect(port, url.hostname, () => {
+        try {
+          done(socket.address().address);
+        } catch {
+          done(null);
+        }
+      });
+    } catch {
+      done(null);
+    }
+  });
+}
+
+/**
+ * Inside Docker the gateway sees only its container's network, so every address it finds is one
+ * no till can reach. Without GATEWAY_PUBLIC_URL the wizard would hand out such an address.
+ */
+export function dockerAddressWarning(
+  env: Record<string, string | undefined> = process.env,
+  inDocker: () => boolean = () => fs.existsSync('/.dockerenv')
+): string | null {
+  if (configuredUrl(env.GATEWAY_PUBLIC_URL)) return null;
+  if (env.GATEWAY_IN_DOCKER !== '1' && !inDocker()) return null;
+  return 'GATEWAY_PUBLIC_URL nije podešen, a gateway radi u Docker-u: adrese koje vidi su adrese kontejnera i kase do njih ne mogu da dođu. Podesite GATEWAY_PUBLIC_URL na LAN adresu računara (npr. http://192.168.1.50:3100).';
 }

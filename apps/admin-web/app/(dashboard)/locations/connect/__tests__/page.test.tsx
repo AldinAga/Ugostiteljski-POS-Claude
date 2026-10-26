@@ -588,6 +588,19 @@ describe('Povezivanje restorana wizard', () => {
       expect(within(panel).getByRole('img', { name: /QR/ })).toBeTruthy();
     });
 
+    it('the fallback panel lists every address the gateway reported, with a QR for the first', async () => {
+      devices = devicesWith();
+      devices.gateway!.lanUrls = ['http://192.168.1.50:3100', 'http://10.8.0.2:3100'];
+      await openDevices();
+      const panel = screen.getByText('Ako se uređaj ne poveže sam').closest('details')!;
+      const links = within(panel).getAllByRole('link');
+      expect(links.map((l) => l.getAttribute('href'))).toEqual([
+        'http://192.168.1.50:3100',
+        'http://10.8.0.2:3100',
+      ]);
+      expect(within(panel).getAllByRole('img', { name: /QR/ })).toHaveLength(1);
+    });
+
     it('the fallback panel says a 6-digit device cannot follow an address change', async () => {
       devices = devicesWith();
       await openDevices();
