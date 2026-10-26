@@ -319,7 +319,7 @@ export class DevicePairingService {
         status: 503,
         code: 'GATEWAY_NOT_LINKED',
         message:
-          'Gateway nije povezan sa oblakom, pa ne može da primi kod. Povežite ga na svojoj admin stranici.',
+          'Gateway nije povezan sa oblakom, pa ne može da primi kod. Povežite ga na stranici gateway-a.',
       };
     }
 

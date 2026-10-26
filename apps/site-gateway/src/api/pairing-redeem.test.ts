@@ -370,6 +370,11 @@ describe('POST /api/pairing/redeem', () => {
     const res = await redeem({ code: GOOD_CODE });
     expect(res.statusCode).toBe(503);
     expect(res.json().error.code).toBe('GATEWAY_NOT_LINKED');
+    // Staff never read "admin": the gateway's own page is where it is linked.
+    expect(res.json().error.message).toBe(
+      'Gateway nije povezan sa oblakom, pa ne može da primi kod. Povežite ga na stranici gateway-a.'
+    );
+    expect(res.json().error.message).not.toMatch(/admin/i);
     expect(cloud.claims).toHaveLength(0);
   });
 
