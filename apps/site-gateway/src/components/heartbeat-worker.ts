@@ -39,6 +39,8 @@ export interface HeartbeatWorkerConfig {
   revokeTerminals?: (cloudIds: string[]) => Promise<void>;
   /** Links offline-paired terminals the cloud lists in `linkedOfflineTerminalIds` (their own ids). */
   linkOfflineTerminals?: (ids: string[]) => Promise<void> | void;
+  /** Offline-paired ids this beat reported that the cloud answered WITHOUT listing them. */
+  offlineNotLinked?: (ids: string[]) => Promise<void> | void;
   /**
    * The cloud revoked this gateway (401 with code DEVICE_REVOKED). The caller records the
    * revoked state; the worker then stops, since the credential will never work again.
@@ -215,6 +217,18 @@ export class HeartbeatWorker {
           await this.cfg.linkOfflineTerminals(linked);
         } catch (error) {
           this.logger.error({ err: error }, 'Failed to link offline-added terminals');
+        }
+      }
+
+      // Only a delivered, readable answer can say "not listed"; a failed beat never reaches here.
+      const notListed = (body ? (report?.terminals ?? []) : [])
+        .filter((t) => t.offlinePaired && !linked.includes(t.id))
+        .map((t) => t.id);
+      if (notListed.length > 0 && this.cfg.offlineNotLinked) {
+        try {
+          await this.cfg.offlineNotLinked(notListed);
+        } catch (error) {
+          this.logger.error({ err: error }, 'Failed to note unlinked offline-added terminals');
         }
       }
     } catch (error) {

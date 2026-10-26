@@ -1,8 +1,14 @@
 import Fastify, { type FastifyInstance } from 'fastify';
 import Database from 'better-sqlite3';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { randomUUID } from 'node:crypto';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { runMigrations } from '../database/migrate.js';
-import { DeviceAuthService, registerDeviceAuth } from '../core/device-auth.js';
+import {
+  DeviceAuthService,
+  generateDeviceCredential,
+  registerDeviceAuth,
+  sha256Hex,
+} from '../core/device-auth.js';
 import { PairingAttemptLimiter } from '../core/pairing-rate-limit.js';
 import { GATEWAY_AJV_OPTIONS } from '../core/gateway.js';
 import { registerApiRoutes } from '../api/routes.js';
@@ -115,6 +121,100 @@ describe('offline pairing with a 6-digit code', () => {
     expect(res.statusCode).toBe(200);
     expect(res.json().deviceType).toBe('kds');
     expect(res.json().device.id).toMatch(UUID);
+  });
+
+  /** A paired device as the gateway stores it; returns the headers it would present. */
+  function pairedCaller(deviceType: string | null) {
+    const id = randomUUID();
+    const credential = generateDeviceCredential();
+    db.prepare(
+      `INSERT INTO device (id, site_id, name, credential_hash, tenant_id, location_id, status,
+                           device_type, origin)
+       VALUES (?, 'site-test', 'Uređaj', ?, 'tenant-a', 'loc-a', 'active', ?, 'cloud')`
+    ).run(id, sha256Hex(credential), deviceType);
+    return { 'x-device-id': id, 'x-device-credential': credential };
+  }
+  const generateAs = (headers: Record<string, string>, payload: Record<string, unknown>) =>
+    app.inject({ method: 'POST', url: '/api/pairing/generate', headers, payload });
+  const liveCodes = () =>
+    (
+      db
+        .prepare("SELECT COUNT(*) AS n FROM local_config WHERE key LIKE 'pairing_code_%'")
+        .get() as {
+        n: number;
+      }
+    ).n;
+
+  describe('who may mint a code', () => {
+    it('a till may make a till code and a kitchen-screen code', async () => {
+      const till = pairedCaller('pos');
+      expect((await generateAs(till, { deviceType: 'pos' })).statusCode).toBe(200);
+      expect((await generateAs(till, { deviceType: 'kds' })).statusCode).toBe(200);
+    });
+
+    it('a kitchen screen is refused with 403 and a Serbian message, and no code is made', async () => {
+      const res = await generateAs(pairedCaller('kds'), { deviceType: 'pos' });
+      expect(res.statusCode).toBe(403);
+      expect(res.json()).toEqual({
+        error: {
+          code: 'PAIRING_NOT_ALLOWED',
+          message: 'Kod za novi uređaj može da napravi samo kasa.',
+        },
+      });
+      expect(liveCodes()).toBe(0);
+    });
+
+    it('a device with no recorded type (an older pairing) is refused too', async () => {
+      const res = await generateAs(pairedCaller(null), { deviceType: 'pos' });
+      expect(res.statusCode).toBe(403);
+      expect(res.json().error.code).toBe('PAIRING_NOT_ALLOWED');
+    });
+
+    it('a till may not make a mobile code, but the operator may', async () => {
+      const refused = await generateAs(pairedCaller('pos'), { deviceType: 'mobile' });
+      expect(refused.statusCode).toBe(403);
+      expect(refused.json().error.code).toBe('PAIRING_TYPE_NOT_ALLOWED');
+      expect(liveCodes()).toBe(0);
+
+      const operator = await generateAs(
+        { 'x-gateway-admin-token': 'op-token' },
+        {
+          deviceType: 'mobile',
+        }
+      );
+      expect(operator.statusCode).toBe(200);
+    });
+
+    it('the operator token is still allowed for a till and a kitchen screen', async () => {
+      const op = { 'x-gateway-admin-token': 'op-token' };
+      expect((await generateAs(op, { deviceType: 'pos' })).statusCode).toBe(200);
+      expect((await generateAs(op, { deviceType: 'kds' })).statusCode).toBe(200);
+    });
+
+    it('a 6th live code is refused, and an expired code stops counting', async () => {
+      const till = pairedCaller('pos');
+      for (let i = 0; i < 5; i += 1) {
+        expect((await generateAs(till, { deviceType: 'pos' })).statusCode).toBe(200);
+      }
+      const sixth = await generateAs(till, { deviceType: 'pos' });
+      expect(sixth.statusCode).toBe(403);
+      expect(sixth.json()).toEqual({
+        error: {
+          code: 'TOO_MANY_LIVE_CODES',
+          message:
+            'Već postoji 5 važećih kodova. Iskoristite ih ili sačekajte da isteknu, pa pokušajte ponovo.',
+        },
+      });
+      expect(liveCodes()).toBe(5);
+
+      vi.useFakeTimers({ toFake: ['Date'] });
+      try {
+        vi.setSystemTime(Date.now() + 6 * 60_000);
+        expect((await generateAs(till, { deviceType: 'pos' })).statusCode).toBe(200);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
   });
 
   it('a screen of another type is refused, stores nothing and leaves the code usable', async () => {

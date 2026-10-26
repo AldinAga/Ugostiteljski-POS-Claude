@@ -31,6 +31,7 @@
 import net from 'node:net';
 import httpProxy from '@fastify/http-proxy';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import { OFFLINE_LINK_MAX_MISSES } from '../components/terminal-report.js';
 
 export interface CloudProxyOptions {
   /** Cloud API origin without a path, e.g. `https://api.example.com`. */
@@ -40,6 +41,13 @@ export interface CloudProxyOptions {
   deviceCredential: string;
   /** Extra hostnames (GATEWAY_HOSTNAMES) accepted as the gateway's own address, lower-case. */
   allowedHostnames?: string[];
+  /**
+   * Whether an offline-added terminal can still be linked: a heartbeat worker is running and the
+   * gateway's link is not revoked. Absent means no (the honest default).
+   */
+  offlineLinkPossible?: () => boolean;
+  /** Heartbeats that reported this terminal without the cloud listing it. Absent means 0. */
+  offlineLinkMisses?: (deviceId: string) => number;
 }
 
 /** Headers a browser must never be able to use to speak for a terminal, tenant or app. */
@@ -124,6 +132,20 @@ export async function registerCloudProxy(
 ): Promise<void> {
   const { cloudApiUrl, deviceId, deviceCredential } = options;
   const allowedHostnames = (options.allowedHostnames ?? []).map((h) => h.trim().toLowerCase());
+  const offlineLinkPossible = (): boolean => {
+    try {
+      return options.offlineLinkPossible?.() ?? false;
+    } catch {
+      return false;
+    }
+  };
+  const offlineLinkMisses = (id: string): number => {
+    try {
+      return options.offlineLinkMisses?.(id) ?? 0;
+    } catch {
+      return 0;
+    }
+  };
 
   const identityHeaders = (request: FastifyRequest): Record<string, string> => {
     // Fail closed: see rule 1 in the file header.
@@ -153,12 +175,34 @@ export async function registerCloudProxy(
       if (
         !request.device.cloudDeviceId &&
         request.device.origin === 'local' &&
-        request.device.deviceType &&
+        (request.device.deviceType === 'pos' || request.device.deviceType === 'kds') &&
         UUID.test(request.device.id)
       ) {
-        // Added by a 6-digit code while the internet was down: the cloud learns of it on a
-        // coming heartbeat and then lists it, which links the row. Not a dead terminal, so the
-        // code differs from TERMINAL_NOT_LINKED (which makes a till drop its credential).
+        // Added by a 6-digit code while the internet was down. It is only "pending" while a link
+        // can still come: a heartbeat worker that is running and not revoked will report the row,
+        // and the cloud lists it. Otherwise the wait would be a promise nobody can keep.
+        if (!offlineLinkPossible()) {
+          return reply.status(503).send({
+            error: {
+              code: 'TERMINAL_NOT_LINKED',
+              message:
+                'Ovaj uređaj ne može da se poveže sa oblakom jer gateway nije povezan sa oblakom. Povežite gateway, pa dodajte uređaj novim kodom.',
+            },
+          });
+        }
+        if (offlineLinkMisses(request.device.id) >= OFFLINE_LINK_MAX_MISSES) {
+          // The cloud answered several heartbeats without listing it (an id it already holds is
+          // never taken over). Treated as a rejection, so the screen goes back to the code entry.
+          return reply.status(503).send({
+            error: {
+              code: 'TERMINAL_NOT_LINKED',
+              message:
+                'Oblak nije prihvatio ovaj uređaj. Povežite ga novim kodom iz Upravljanja lokalom.',
+            },
+          });
+        }
+        // Not a dead terminal, so the code differs from TERMINAL_NOT_LINKED (which makes a till
+        // drop its credential).
         return reply.status(503).send({
           error: {
             code: 'TERMINAL_PENDING',

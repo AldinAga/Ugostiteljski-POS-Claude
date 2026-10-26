@@ -2,9 +2,12 @@ import Database from 'better-sqlite3';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { runMigrations } from '../database/migrate.js';
 import {
+  OFFLINE_LINK_MAX_MISSES,
   applyLinkedOfflineTerminals,
   applyRevokedTerminals,
+  applyUnlinkedOfflineTerminals,
   buildTerminalReport,
+  offlineLinkMisses,
 } from './terminal-report.js';
 
 const CLOUD_ID = '11111111-1111-4111-8111-111111111111';
@@ -183,6 +186,39 @@ describe('applyRevokedTerminals', () => {
 
     expect(removeDevice).toHaveBeenCalledTimes(2);
     expect(logger.error).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('applyUnlinkedOfflineTerminals', () => {
+  let db: Database.Database;
+  beforeEach(() => {
+    db = new Database(':memory:');
+    runMigrations(db);
+  });
+
+  it('counts each beat that reported an unlinked local row without the cloud listing it', () => {
+    insert(db, { id: LOCAL_UUID, origin: 'local', type: 'pos' });
+    expect(offlineLinkMisses(db, LOCAL_UUID)).toBe(0);
+    applyUnlinkedOfflineTerminals(db, makeLogger(), [LOCAL_UUID]);
+    applyUnlinkedOfflineTerminals(db, makeLogger(), [LOCAL_UUID]);
+    expect(offlineLinkMisses(db, LOCAL_UUID)).toBe(2);
+    expect(OFFLINE_LINK_MAX_MISSES).toBe(3);
+  });
+
+  it('ignores a linked row, a cloud-origin row and an id this gateway does not have', () => {
+    insert(db, { id: LOCAL_UUID, origin: 'local', type: 'pos', cloudId: LOCAL_UUID });
+    insert(db, { id: CLOUD_ID, origin: 'cloud', type: 'pos', cloudId: CLOUD_ID });
+    applyUnlinkedOfflineTerminals(db, makeLogger(), [LOCAL_UUID, CLOUD_ID, CLOUD_ID_2]);
+    expect(offlineLinkMisses(db, LOCAL_UUID)).toBe(0);
+    expect(offlineLinkMisses(db, CLOUD_ID)).toBe(0);
+    expect(offlineLinkMisses(db, CLOUD_ID_2)).toBe(0);
+  });
+
+  it('forgets the count once the row is linked', () => {
+    insert(db, { id: LOCAL_UUID, origin: 'local', type: 'pos' });
+    applyUnlinkedOfflineTerminals(db, makeLogger(), [LOCAL_UUID]);
+    applyLinkedOfflineTerminals(db, makeLogger(), [LOCAL_UUID]);
+    expect(offlineLinkMisses(db, LOCAL_UUID)).toBe(0);
   });
 });
 

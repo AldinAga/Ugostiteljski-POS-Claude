@@ -18,6 +18,21 @@ const KINDS: { kind: DeviceKind; label: string }[] = [
   { kind: 'kds', label: 'Kuhinjski ekran' },
 ];
 
+const FAILED_MESSAGE =
+  'Kod nije napravljen. Proverite vezu sa lokalnim uređajem i pokušajte ponovo.';
+
+/**
+ * The gateway's own Serbian reason when it refused (this device may not make codes, or too many
+ * are live), so the person is told the truth instead of "check the connection". A message that
+ * names an admin is not shown: the product has no such role for staff.
+ */
+function refusalMessage(error: unknown): string | null {
+  const data = (error as { response?: { data?: { error?: { message?: unknown } } } } | undefined)
+    ?.response?.data;
+  const message = data?.error?.message;
+  return typeof message === 'string' && message && !/admin/i.test(message) ? message : null;
+}
+
 /** The permission that lets a person manage the venue's devices (the same one the back office uses). */
 export const ADD_DEVICE_PERMISSION = 'settings.manage';
 
@@ -41,7 +56,7 @@ export function AddDeviceDialog({ onClose }: AddDeviceDialogProps) {
   const [kind, setKind] = useState<DeviceKind>('pos');
   const [code, setCode] = useState<string | null>(null);
   const [isWorking, setIsWorking] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
 
   if (!canAddDevice(permissions)) return null;
 
@@ -49,12 +64,12 @@ export function AddDeviceDialog({ onClose }: AddDeviceDialogProps) {
     // A code is made for one kind of device; showing the old one under a new choice would be wrong.
     setKind(next);
     setCode(null);
-    setFailed(false);
+    setFailure(null);
   }
 
   async function makeCode() {
     setIsWorking(true);
-    setFailed(false);
+    setFailure(null);
     setCode(null);
     try {
       const response = await gatewayClient.post<GeneratedCode>('/api/pairing/generate', {
@@ -63,10 +78,10 @@ export function AddDeviceDialog({ onClose }: AddDeviceDialogProps) {
       if (typeof response?.code === 'string' && /^[0-9]{6}$/.test(response.code)) {
         setCode(response.code);
       } else {
-        setFailed(true);
+        setFailure(FAILED_MESSAGE);
       }
-    } catch {
-      setFailed(true);
+    } catch (err) {
+      setFailure(refusalMessage(err) ?? FAILED_MESSAGE);
     } finally {
       setIsWorking(false);
     }
@@ -106,9 +121,9 @@ export function AddDeviceDialog({ onClose }: AddDeviceDialogProps) {
           </div>
         )}
 
-        {failed && (
+        {failure && (
           <div className="banner banner--error" role="alert">
-            Kod nije napravljen. Proverite vezu sa lokalnim uređajem i pokušajte ponovo.
+            {failure}
           </div>
         )}
 

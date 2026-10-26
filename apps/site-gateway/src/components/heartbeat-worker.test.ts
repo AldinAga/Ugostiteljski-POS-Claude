@@ -342,6 +342,73 @@ describe('HeartbeatWorker', () => {
       expect(linkOfflineTerminals).not.toHaveBeenCalled();
     });
 
+    it('reports the offline-paired rows the cloud answered without listing', async () => {
+      const offlineNotLinked = vi.fn();
+      const linkOfflineTerminals = vi.fn().mockResolvedValue(undefined);
+      const report = {
+        terminals: [
+          {
+            id: 'a',
+            lastSeenAt: null,
+            appVersion: null,
+            offlinePaired: { deviceType: 'pos', name: 'A' },
+          },
+          {
+            id: 'b',
+            lastSeenAt: null,
+            appVersion: null,
+            offlinePaired: { deviceType: 'kds', name: 'B' },
+          },
+          // A cloud-origin terminal is not offline-paired and never counts as refused.
+          { id: 'c', lastSeenAt: null, appVersion: null },
+        ],
+        legacyTerminalCount: 0,
+      };
+      const fetchMock = vi.fn().mockResolvedValue(ok({ linkedOfflineTerminalIds: ['a'] }));
+      const worker = new HeartbeatWorker(
+        logger,
+        {
+          endpointUrl: endpoint,
+          credential: 'c',
+          terminalReport: () => report as any,
+          linkOfflineTerminals,
+          offlineNotLinked,
+        },
+        fetchMock as any
+      );
+      await worker.tickOnce();
+      expect(linkOfflineTerminals).toHaveBeenCalledWith(['a']);
+      expect(offlineNotLinked).toHaveBeenCalledWith(['b']);
+    });
+
+    it('counts nothing when the beat failed', async () => {
+      const offlineNotLinked = vi.fn();
+      const report = {
+        terminals: [
+          {
+            id: 'a',
+            lastSeenAt: null,
+            appVersion: null,
+            offlinePaired: { deviceType: 'pos', name: 'A' },
+          },
+        ],
+        legacyTerminalCount: 0,
+      };
+      const fetchMock = vi.fn().mockResolvedValue(new Response('boom', { status: 500 }));
+      const worker = new HeartbeatWorker(
+        logger,
+        {
+          endpointUrl: endpoint,
+          credential: 'c',
+          terminalReport: () => report as any,
+          offlineNotLinked,
+        },
+        fetchMock as any
+      );
+      await worker.tickOnce();
+      expect(offlineNotLinked).not.toHaveBeenCalled();
+    });
+
     it('keeps beating when linking throws', async () => {
       const linkOfflineTerminals = vi.fn().mockRejectedValue(new Error('boom'));
       const fetchMock = vi.fn().mockResolvedValue(ok({ linkedOfflineTerminalIds: ['t-1'] }));

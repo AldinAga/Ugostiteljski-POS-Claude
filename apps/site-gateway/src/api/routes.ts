@@ -6,6 +6,7 @@ import type { LicenceSnapshot } from '../licensing/licence-manager.js';
 import type { HardLockManager } from '../components/hard-lock.js';
 import {
   INVALID_CODE_OUTCOME,
+  PairingCodeLimitError,
   type CloudRedeemOutcome,
   type DevicePairingService,
 } from '../components/device-pairing.js';
@@ -392,7 +393,44 @@ export function registerApiRoutes(
         { deviceType?: 'pos' | 'kds' | 'mobile'; name?: string } | undefined;
       const deviceType = body?.deviceType ?? 'pos';
 
-      const code = await devicePairing.generatePairingCode(deviceType, body?.name);
+      // A code made here becomes a permanent cloud-linked device on the next heartbeat, so who may
+      // make one matters: the operator (service token), or a till. A kitchen screen, an older
+      // untyped pairing or a mobile device holds a credential that must not buy new tills (and
+      // revoking it would not revoke what it made). A till may also not make a mobile code.
+      if (!request.isGatewayAdmin) {
+        if (request.device?.deviceType !== 'pos') {
+          return reply.status(403).send({
+            error: {
+              code: 'PAIRING_NOT_ALLOWED',
+              message: 'Kod za novi uređaj može da napravi samo kasa.',
+            },
+          });
+        }
+        if (deviceType === 'mobile') {
+          return reply.status(403).send({
+            error: {
+              code: 'PAIRING_TYPE_NOT_ALLOWED',
+              message: 'Sa kase može da se napravi kod samo za kasu ili kuhinjski ekran.',
+            },
+          });
+        }
+      }
+
+      let code;
+      try {
+        code = await devicePairing.generatePairingCode(deviceType, body?.name);
+      } catch (err) {
+        if (err instanceof PairingCodeLimitError) {
+          return reply.status(403).send({
+            error: {
+              code: 'TOO_MANY_LIVE_CODES',
+              message:
+                'Već postoji 5 važećih kodova. Iskoristite ih ili sačekajte da isteknu, pa pokušajte ponovo.',
+            },
+          });
+        }
+        throw err;
+      }
       return reply.send({
         code: code.code,
         expiresAt: code.expiresAt,

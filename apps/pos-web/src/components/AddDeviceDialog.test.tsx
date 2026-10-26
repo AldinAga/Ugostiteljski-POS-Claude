@@ -100,6 +100,49 @@ describe('AddDeviceDialog', () => {
     expect(host.textContent).toContain('110022');
   });
 
+  // The refusals are built the way the gateway sends them (routes.ts): 403 with
+  // { error: { code, message } } in Serbian, wrapped by axios in response.data.
+  function gatewayRefusal(code: string, message: string) {
+    return { isAxiosError: true, response: { status: 403, data: { error: { code, message } } } };
+  }
+
+  it('shows the gateway’s refusal when this till may not make a code', async () => {
+    signIn(['settings.manage']);
+    gateway.post.mockRejectedValueOnce(
+      gatewayRefusal('PAIRING_NOT_ALLOWED', 'Kod za novi uređaj može da napravi samo kasa.')
+    );
+    await render();
+
+    await click(button('Napravi kod'));
+
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe(
+      'Kod za novi uređaj može da napravi samo kasa.'
+    );
+    expect(host.textContent).not.toMatch(/\d{6}/);
+  });
+
+  it('says there are too many live codes when the gateway refuses a 6th', async () => {
+    signIn(['settings.manage']);
+    const message =
+      'Već postoji 5 važećih kodova. Iskoristite ih ili sačekajte da isteknu, pa pokušajte ponovo.';
+    gateway.post.mockRejectedValueOnce(gatewayRefusal('TOO_MANY_LIVE_CODES', message));
+    await render();
+
+    await click(button('Napravi kod'));
+
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe(message);
+  });
+
+  it('never shows a refusal that names an admin, and falls back to the fixed copy', async () => {
+    signIn(['settings.manage']);
+    gateway.post.mockRejectedValueOnce(gatewayRefusal('PAIRING_NOT_ALLOWED', 'Pitajte admin.'));
+    await render();
+
+    await click(button('Napravi kod'));
+
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('Kod nije napravljen');
+  });
+
   it('shows no code, and says so, when the gateway cannot make one', async () => {
     signIn(['settings.manage']);
     gateway.post.mockRejectedValueOnce(new Error('Network Error'));

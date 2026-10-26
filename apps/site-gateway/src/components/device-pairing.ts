@@ -52,6 +52,17 @@ function deviceTypeMismatchMessage(codeType: DevicePairingCode['deviceType']): s
   return 'Ovaj kod nije za ovu vrstu uređaja.';
 }
 
+/** Most 6-digit codes that may be live at once on one gateway. */
+export const MAX_LIVE_CODES = 5;
+
+/** Thrown by generatePairingCode when MAX_LIVE_CODES codes are already live. */
+export class PairingCodeLimitError extends Error {
+  constructor() {
+    super('Too many live pairing codes');
+    this.name = 'PairingCodeLimitError';
+  }
+}
+
 /** One answer for an unknown, used, expired or malformed code: nothing tells them apart. */
 export const INVALID_CODE_OUTCOME = {
   ok: false,
@@ -146,10 +157,25 @@ export class DevicePairingService {
     this.startCleanupInterval();
   }
 
+  /** Codes made here that are neither expired nor used. */
+  liveCodeCount(): number {
+    const now = Date.now();
+    let live = 0;
+    for (const pairingCode of this.pendingCodes.values()) {
+      if (new Date(pairingCode.expiresAt).getTime() > now) live += 1;
+    }
+    return live;
+  }
+
   async generatePairingCode(
     deviceType: 'pos' | 'kds' | 'mobile',
     name?: string
   ): Promise<DevicePairingCode> {
+    // Checked and stored in the same synchronous step (no await between), so two requests at once
+    // cannot both pass the check. Each live code is a permanent cloud-linked device waiting to
+    // happen, and a 6-digit code is guessable inside its TTL, so the number is kept small.
+    if (this.liveCodeCount() >= MAX_LIVE_CODES) throw new PairingCodeLimitError();
+
     const code = this.generateNumericCode();
     const expiresAt = new Date(Date.now() + this.CODE_TTL_MS).toISOString();
 

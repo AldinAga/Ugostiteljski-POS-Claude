@@ -1,5 +1,20 @@
 import type Database from 'better-sqlite3';
 import type { Logger } from '../core/logger.js';
+import { deleteLocalConfig, getLocalConfig, setLocalConfig } from '../core/local-config.js';
+
+/**
+ * After this many heartbeats that reported an offline-added row without the cloud listing it,
+ * the cloud has refused it (an existing id is never re-parented) and the row is told so instead
+ * of being promised a link that cannot come.
+ */
+export const OFFLINE_LINK_MAX_MISSES = 3;
+
+const missKey = (id: string): string => `offline_link_misses_${id}`;
+
+export function offlineLinkMisses(db: Database.Database, id: string): number {
+  const n = Number(getLocalConfig(db, missKey(id)));
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
 
 /**
  * What this gateway tells the cloud about its terminals on every heartbeat, and the reverse:
@@ -150,10 +165,43 @@ export function applyLinkedOfflineTerminals(
   for (const id of ids) {
     try {
       if ((link.run(id).changes ?? 0) > 0) {
+        deleteLocalConfig(db, missKey(id));
         logger.info({ deviceId: id }, 'Offline-added terminal is now linked to the cloud');
       }
     } catch (err) {
       logger.error({ err, deviceId: id }, 'Failed to link an offline-added terminal');
+    }
+  }
+}
+
+/**
+ * Notes a heartbeat that reported these offline-added rows and got no listing for them. Only an
+ * unlinked, unrevoked local row is counted; the count lives in local_config so it needs no
+ * migration. The proxy turns the third miss into an honest refusal.
+ */
+export function applyUnlinkedOfflineTerminals(
+  db: Database.Database,
+  logger: Logger,
+  ids: string[]
+): void {
+  const find = db.prepare(
+    `SELECT 1 FROM device
+      WHERE id = ? AND origin = 'local' AND cloud_device_id IS NULL
+        AND (status IS NULL OR status != 'revoked')`
+  );
+  for (const id of ids) {
+    try {
+      if (!find.get(id)) continue;
+      const misses = offlineLinkMisses(db, id) + 1;
+      setLocalConfig(db, missKey(id), String(misses));
+      if (misses === OFFLINE_LINK_MAX_MISSES) {
+        logger.warn(
+          { deviceId: id },
+          'The cloud did not accept an offline-added terminal; it will be told to pair again'
+        );
+      }
+    } catch (err) {
+      logger.error({ err, deviceId: id }, 'Failed to note an unlinked offline-added terminal');
     }
   }
 }

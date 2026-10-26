@@ -27,7 +27,9 @@ import { lanUrls } from './components/lan-urls.js';
 import {
   applyLinkedOfflineTerminals,
   applyRevokedTerminals,
+  applyUnlinkedOfflineTerminals,
   buildTerminalReport,
+  offlineLinkMisses,
 } from './components/terminal-report.js';
 import { UpdateWorker, defaultInstallsRoot, hasTrustedPublicKey } from './update/update-worker.js';
 import { InboxProcessor } from './components/inbox-processor.js';
@@ -263,6 +265,12 @@ async function bootstrap() {
       deviceId: config.DEVICE_ID,
       deviceCredential: config.DEVICE_CREDENTIAL,
       allowedHostnames: (config.GATEWAY_HOSTNAMES ?? '').split(',').filter((h) => h.trim()),
+      // An offline-added terminal is only promised a link while something can still deliver it:
+      // the heartbeat worker exists (it is declared below; this runs per request) and the cloud
+      // has not revoked this gateway.
+      offlineLinkPossible: () =>
+        heartbeatWorker !== null && getLinkState(config.dataDir, db) !== 'revoked',
+      offlineLinkMisses: (deviceId) => offlineLinkMisses(db, deviceId),
     });
   } else {
     // Not paired with the cloud yet: there is no identity to forward, so no proxy rather than one
@@ -322,6 +330,7 @@ async function bootstrap() {
           onRevoked: () => setLinkState(db, 'revoked'),
           revokeTerminals: (cloudIds) => applyRevokedTerminals(db, devicePairing, logger, cloudIds),
           linkOfflineTerminals: (ids) => applyLinkedOfflineTerminals(db, logger, ids),
+          offlineNotLinked: (ids) => applyUnlinkedOfflineTerminals(db, logger, ids),
         })
       : null;
 

@@ -155,19 +155,26 @@ async function buildHarness(
 /** Inserts a paired device exactly as DevicePairingService.verifyPairingCode does. */
 function pairDevice(
   db: Database.Database,
-  opts: { id: string; tenantId: string | null; locationId?: string | null; status?: string }
+  opts: {
+    id: string;
+    tenantId: string | null;
+    locationId?: string | null;
+    status?: string;
+    deviceType?: string;
+  }
 ): { id: string; credential: string; headers: Record<string, string> } {
   const credential = generateDeviceCredential();
   db.prepare(
-    `INSERT INTO device (id, site_id, name, credential_hash, tenant_id, location_id, status)
-     VALUES (?, 'site-test', ?, ?, ?, ?, ?)`
+    `INSERT INTO device (id, site_id, name, credential_hash, tenant_id, location_id, status, device_type)
+     VALUES (?, 'site-test', ?, ?, ?, ?, ?, ?)`
   ).run(
     opts.id,
     opts.id,
     sha256Hex(credential),
     opts.tenantId,
     opts.locationId ?? null,
-    opts.status ?? 'active'
+    opts.status ?? 'active',
+    opts.deviceType ?? null
   );
   return {
     id: opts.id,
@@ -544,7 +551,13 @@ describe('pairing bootstrap', () => {
   });
 
   it('mints a pairing code for an already-paired device (no admin token needed)', async () => {
-    const good = pairDevice(h.db, { id: 'dev-pos-1', tenantId: TENANT_A, locationId: LOCATION_A });
+    // Only a till may make a code (a kitchen screen or an untyped pairing is refused).
+    const good = pairDevice(h.db, {
+      id: 'dev-pos-1',
+      tenantId: TENANT_A,
+      locationId: LOCATION_A,
+      deviceType: 'pos',
+    });
 
     const res = await h.app.inject({
       method: 'POST',

@@ -92,9 +92,14 @@ describe('cloud proxy', () => {
   let app: FastifyInstance;
   let db: Database.Database;
   let till: Record<string, string>;
+  // What the gateway knows about linking offline-added terminals (main.ts supplies the real ones).
+  let linkPossible = true;
+  let linkMisses = 0;
   const logger = { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} } as any;
 
   beforeEach(async () => {
+    linkPossible = true;
+    linkMisses = 0;
     upstream = await startUpstream();
     db = new Database(':memory:');
     runMigrations(db);
@@ -106,6 +111,8 @@ describe('cloud proxy', () => {
       cloudApiUrl: upstream.url,
       deviceId: GATEWAY_ID,
       deviceCredential: GATEWAY_CREDENTIAL,
+      offlineLinkPossible: () => linkPossible,
+      offlineLinkMisses: () => linkMisses,
     });
     await app.ready();
   });
@@ -170,41 +177,82 @@ describe('cloud proxy', () => {
     expect(upstream.seen).toHaveLength(0);
   });
 
-  it('tells an offline-added till that it is still being linked, and reaches no upstream', async () => {
-    // Exactly what verifyPairingCode stores: a UUID id, a typed local row, no cloud id yet.
-    const id = '44444444-4444-4444-8444-444444444444';
+  /** An offline-added row as verifyPairingCode stores it: UUID id, typed, local, no cloud id. */
+  function addOffline(type: string | null, id = '44444444-4444-4444-8444-444444444444') {
     const credential = generateDeviceCredential();
     db.prepare(
       `INSERT INTO device (id, site_id, name, credential_hash, tenant_id, location_id, status,
                            device_type, origin)
-       VALUES (?, 'site-test', 'Kasa 2', ?, 'tenant-a', 'loc-a', 'active', 'pos', 'local')`
-    ).run(id, sha256Hex(credential));
-    const res = await app.inject({
-      method: 'GET',
-      url: '/api/backend/orders',
-      headers: { host: LAN_HOST, 'x-device-id': id, 'x-device-credential': credential },
-    });
+       VALUES (?, 'site-test', 'Kasa 2', ?, 'tenant-a', 'loc-a', 'active', ?, 'local')`
+    ).run(id, sha256Hex(credential), type);
+    return { host: LAN_HOST, 'x-device-id': id, 'x-device-credential': credential };
+  }
+  const getOrders = (headers: Record<string, string>) =>
+    app.inject({ method: 'GET', url: '/api/backend/orders', headers });
+
+  it('still pending: a typed offline row waits while a heartbeat worker can link it', async () => {
+    const res = await getOrders(addOffline('pos'));
     expect(res.statusCode).toBe(503);
     expect(res.json().error.code).toBe('TERMINAL_PENDING');
     expect(res.json().error.message).toBe('Uređaj se još povezuje sa oblakom. Sačekajte malo.');
     expect(upstream.seen).toHaveLength(0);
+    // A kitchen screen waits the same way.
+    expect(
+      (await getOrders(addOffline('kds', '55555555-5555-4555-8555-555555555555'))).json().error.code
+    ).toBe('TERMINAL_PENDING');
+    // Two beats that did not list it are not yet a refusal.
+    linkMisses = 2;
+    expect(
+      (await getOrders(addOffline('pos', '66666666-6666-4666-8666-666666666666'))).json().error.code
+    ).toBe('TERMINAL_PENDING');
   });
 
-  it('keeps TERMINAL_NOT_LINKED for an untyped legacy row and for a typed row whose id is not a UUID', async () => {
+  it('no heartbeat worker: the link can never come, so it is not promised', async () => {
+    linkPossible = false;
+    const res = await getOrders(addOffline('pos'));
+    expect(res.statusCode).toBe(503);
+    expect(res.json().error.code).toBe('TERMINAL_NOT_LINKED');
+    expect(res.json().error.message).toContain('gateway nije povezan sa oblakom');
+    expect(upstream.seen).toHaveLength(0);
+  });
+
+  it('revoked gateway link: same refusal as no worker', async () => {
+    // main.ts reports link_state revoked as not possible; the proxy only sees that answer.
+    linkPossible = false;
+    const res = await getOrders(addOffline('kds'));
+    expect(res.json().error.code).toBe('TERMINAL_NOT_LINKED');
+  });
+
+  it('a mobile or untyped offline row is never pending', async () => {
+    const mobile = await getOrders(addOffline('mobile'));
+    expect(mobile.json().error.code).toBe('TERMINAL_NOT_LINKED');
+    const untyped = await getOrders(addOffline(null, '77777777-7777-4777-8777-777777777777'));
+    expect(untyped.json().error.code).toBe('TERMINAL_NOT_LINKED');
+    expect(upstream.seen).toHaveLength(0);
+  });
+
+  it('refused by the cloud after 3 beats that did not list it: an honest rejection', async () => {
+    linkMisses = 3;
+    const res = await getOrders(addOffline('pos'));
+    expect(res.statusCode).toBe(503);
+    expect(res.json().error.code).toBe('TERMINAL_NOT_LINKED');
+    expect(res.json().error.message).toBe(
+      'Oblak nije prihvatio ovaj uređaj. Povežite ga novim kodom iz Upravljanja lokalom.'
+    );
+    expect(upstream.seen).toHaveLength(0);
+  });
+
+  it('keeps TERMINAL_NOT_LINKED for a legacy dev- row', async () => {
     const credential = generateDeviceCredential();
     db.prepare(
       `INSERT INTO device (id, site_id, name, credential_hash, tenant_id, location_id, status,
                            device_type, origin)
        VALUES ('dev-0123456789abcdef', 'site-test', 'Stara', ?, 'tenant-a', 'loc-a', 'active', 'pos', 'local')`
     ).run(sha256Hex(credential));
-    const res = await app.inject({
-      method: 'GET',
-      url: '/api/backend/orders',
-      headers: {
-        host: LAN_HOST,
-        'x-device-id': 'dev-0123456789abcdef',
-        'x-device-credential': credential,
-      },
+    const res = await getOrders({
+      host: LAN_HOST,
+      'x-device-id': 'dev-0123456789abcdef',
+      'x-device-credential': credential,
     });
     expect(res.json().error.code).toBe('TERMINAL_NOT_LINKED');
     expect(upstream.seen).toHaveLength(0);
