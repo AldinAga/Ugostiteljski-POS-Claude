@@ -18,6 +18,22 @@ export function appBasePath(): string {
   return (import.meta.env.BASE_URL ?? '/').replace(/\/+$/, '');
 }
 
+/**
+ * A stored same-origin asset path ('/menu/omlet.webp', as products.image_url keeps it) as the
+ * browser must request it. Behind the gateway the bundle lives under /kasa/ and the gateway's
+ * default-deny device auth answers 401 for anything at the root, while the same file is served
+ * at /kasa/menu/omlet.webp; so a root-relative path gets the app base put in front. Absolute,
+ * protocol-relative, data: and blob: URLs are left alone, and in the cloud-served build the base
+ * is empty, so the path comes back unchanged.
+ */
+export function appAssetUrl(url: string): string {
+  const base = appBasePath();
+  if (!base || !url.startsWith('/') || url.startsWith('//')) return url;
+  // Already under the base (a path stored with it): prefixing again would break it.
+  if (url === base || url.startsWith(`${base}/`)) return url;
+  return `${base}${url}`;
+}
+
 /** A router path ('/pairing') as the browser must be sent to it with a full navigation. */
 export function appPath(route: string): string {
   return `${appBasePath()}${route}`;

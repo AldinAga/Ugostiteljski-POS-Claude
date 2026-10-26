@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type CSSProperties } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { TouchButton, QuantityModal, ItemOptionsModal, CategoryIcon, Logo } from '@/components';
 import { DemoChip } from '@/components/DemoChip';
+import { ProductImage } from '@/components/ProductImage';
 import { useAuthStore, useCatalogStore, useCartStore } from '@/stores';
 import { canVoidItem } from '@/utils/itemVoidPermission';
 import type { Category, Product } from '@/stores';
@@ -219,7 +220,7 @@ export function OrdersPage() {
                     style={{ '--category-color': color } as CSSProperties}
                   >
                     {product.imageUrl ? (
-                      <img src={product.imageUrl} alt="" loading="lazy" />
+                      <ProductImage src={product.imageUrl} />
                     ) : (
                       <CategoryIcon icon={category?.icon} />
                     )}

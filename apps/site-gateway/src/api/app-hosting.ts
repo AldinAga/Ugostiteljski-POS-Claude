@@ -33,8 +33,10 @@ export const KDS_PREFIX = '/kuhinja';
  * certificate: the page would load and then none of its scripts would. Everything else stays at
  * helmet's defaults (script-src 'self', no inline script, no object embeds).
  *
- * Menu photos are stored as same-origin relative paths (`/menu/<file>`), so 'self' already
- * covers the image origin the apps load; `data:` is helmet's own default for inlined icons.
+ * Menu photos are stored as root-relative paths (`/menu/<file>`) but served under the app
+ * prefix (`/kasa/menu/<file>`); the till rewrites them (appAssetUrl in pos-web), because the
+ * root is behind the device auth. 'self' covers the image ORIGIN only, not that path.
+ * `data:` is helmet's own default for inlined icons.
  */
 export function appContentSecurityPolicy(): Record<string, Iterable<string> | null> {
   const directives: Record<string, Iterable<string> | null> = {
