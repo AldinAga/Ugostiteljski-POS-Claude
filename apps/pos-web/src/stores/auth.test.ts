@@ -318,3 +318,58 @@ describe('POS auth store', () => {
     expect(useAuthStore.getState().isAuthenticated).toBe(false);
   });
 });
+
+describe('POS auth store: PIN alone on a paired terminal', () => {
+  beforeEach(() => {
+    postMock.mockReset();
+    clearSessionMemory();
+    localStorage.clear();
+    saveDeviceCredential({
+      deviceId: 'dev-1',
+      credential: 'c'.repeat(64),
+      tenantId: 'tenant-real',
+    });
+    useAuthStore.setState({ user: null, isAuthenticated: false, isLoading: false, error: null });
+  });
+
+  function pinError(status: number, data: unknown) {
+    return Object.assign(new Error('failed'), { isAxiosError: true, response: { status, data } });
+  }
+
+  it('posts pin only', async () => {
+    postMock.mockResolvedValueOnce({ verified: true, employeeId: 'emp-1', csrfToken: 'csrf-1' });
+
+    await useAuthStore.getState().loginWithPin('1234');
+
+    expect(postMock).toHaveBeenCalledWith('/employees/verify-pin', { pin: '1234' });
+    expect(useAuthStore.getState()).toMatchObject({
+      isAuthenticated: true,
+      user: { id: 'emp-1', tenantId: 'tenant-real' },
+    });
+  });
+
+  it('wrong PIN shows Pogrešan PIN.', async () => {
+    postMock.mockResolvedValueOnce({ verified: false, message: 'Neispravan unos.' });
+
+    await expect(useAuthStore.getState().loginWithPin('0000')).rejects.toThrow('Pogrešan PIN.');
+
+    expect(useAuthStore.getState().error).toBe('Pogrešan PIN.');
+    expect(useAuthStore.getState().isAuthenticated).toBe(false);
+  });
+
+  it('an employee without a PIN lookup gets the same refusal', async () => {
+    // The cloud answers verified:false without an employee id for a row it will not accept.
+    postMock.mockResolvedValueOnce({ verified: false });
+    await expect(useAuthStore.getState().loginWithPin('1234')).rejects.toThrow();
+    expect(useAuthStore.getState().error).toBe('Pogrešan PIN.');
+  });
+
+  it('a locked till shows the PIN_LOCKED message', async () => {
+    const message = 'Previše pogrešnih PIN-ova. Pokušajte ponovo za 15 min.';
+    postMock.mockRejectedValueOnce(pinError(429, { code: 'PIN_LOCKED', message }));
+
+    await expect(useAuthStore.getState().loginWithPin('1234')).rejects.toThrow();
+
+    expect(useAuthStore.getState().error).toBe(message);
+  });
+});

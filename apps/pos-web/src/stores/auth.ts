@@ -33,7 +33,13 @@ interface AuthState {
   isAuthenticated: boolean;
   isLoading: boolean;
   error: string | null;
-  loginWithPin: (employeeCode: string, pin: string) => Promise<void>;
+  /**
+   * On a paired terminal the PIN alone identifies the cashier (the cloud resolves it within the
+   * terminal's restaurant), so the gateway-origin login passes just the PIN. The two-argument form
+   * is the old code + PIN login, kept for builds that are not served by the gateway.
+   */
+  loginWithPin(pin: string): Promise<void>;
+  loginWithPin(employeeCode: string, pin: string): Promise<void>;
   logout: () => Promise<void>;
   checkAuth: () => Promise<void>;
   clearError: () => void;
@@ -137,7 +143,10 @@ export const useAuthStore = create<AuthState>((set) => ({
   isLoading: true,
   error: null,
 
-  loginWithPin: async (employeeCode: string, pin: string) => {
+  loginWithPin: (async (...args: [pin: string] | [employeeCode: string, pin: string]) => {
+    const pinOnly = args.length === 1;
+    const employeeCode = pinOnly ? undefined : args[0];
+    const pin = pinOnly ? args[0] : args[1];
     set({ isLoading: true, error: null });
     const tenantId = getActiveTenantId();
     if (!tenantId) {
@@ -148,13 +157,15 @@ export const useAuthStore = create<AuthState>((set) => ({
     }
 
     try {
-      const response = await apiClient.post<VerifyPinResponse>('/employees/verify-pin', {
-        tenantId,
-        employeeCode,
-        pin,
-      });
+      const response = await apiClient.post<VerifyPinResponse>(
+        '/employees/verify-pin',
+        // Pin only: tenant and location come from the terminal the gateway proxy forwards.
+        pinOnly ? { pin } : { tenantId, employeeCode, pin }
+      );
       if (!response.verified || !response.employeeId || !response.csrfToken) {
-        const message = 'Pogrešna šifra zaposlenog ili PIN.';
+        // One answer for a wrong PIN and for an employee who has no PIN lookup, so the screen
+        // reveals nothing about which PINs exist.
+        const message = pinOnly ? 'Pogrešan PIN.' : 'Pogrešna šifra zaposlenog ili PIN.';
         set({ isLoading: false, error: message, isAuthenticated: false, user: null });
         throw new Error(message);
       }
@@ -179,11 +190,17 @@ export const useAuthStore = create<AuthState>((set) => ({
         error: null,
       });
     } catch (err) {
-      const message = extractErrorMessage(err, 'Prijava nije uspela. Pokušajte ponovo.');
+      // A locked till (429 PIN_LOCKED) carries its own Serbian message; the gateway may nest it.
+      const nested = (err as { response?: { data?: { error?: { message?: unknown } } } })?.response
+        ?.data?.error?.message;
+      const message =
+        typeof nested === 'string'
+          ? nested
+          : extractErrorMessage(err, 'Prijava nije uspela. Pokušajte ponovo.');
       set({ isLoading: false, error: message, isAuthenticated: false, user: null });
       throw err instanceof Error ? err : new Error(message);
     }
-  },
+  }) as AuthState['loginWithPin'],
 
   logout: async () => {
     let error: string | null = null;
