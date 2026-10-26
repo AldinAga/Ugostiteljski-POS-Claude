@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { Check, CircleCheck, Loader2 } from 'lucide-react';
+import { Check, CircleCheck, Loader2, SkipForward } from 'lucide-react';
 import {
   useLocations,
   useOnboardingPrefill,
@@ -546,7 +546,16 @@ export default function PrvoPokretanjePage() {
                   : 'text-gray-600 dark:text-gray-300'
             }`}
           >
-            {s.status === 'pending' ? null : <Check className="h-3.5 w-3.5" aria-hidden />}
+            {/* The check is evidence of a done step; a skipped one gets its own mark. */}
+            {s.status === 'done' ? (
+              <Check className="h-3.5 w-3.5" aria-hidden />
+            ) : s.status === 'skipped' ? (
+              <SkipForward
+                className="h-3.5 w-3.5 text-gray-400"
+                aria-hidden
+                data-step-state="skipped"
+              />
+            ) : null}
             <span>{STEP_TITLES[s.key]}</span>
             {s.status === 'skipped' && (
               <span className="font-normal text-gray-400">(preskočeno)</span>

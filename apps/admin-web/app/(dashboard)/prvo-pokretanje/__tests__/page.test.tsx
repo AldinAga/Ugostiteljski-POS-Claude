@@ -227,6 +227,13 @@ describe('Prvo pokretanje wizard', () => {
     render(<PrvoPokretanjePage />);
     const steps = screen.getByRole('list', { name: 'Koraci' });
     expect(within(steps).getByText(/preskočeno/).textContent).toContain('(preskočeno)');
+    // Never the done check on a skipped step: only a step with evidence shows done.
+    const items = within(steps).getAllByRole('listitem');
+    const done = items.find((li) => li.textContent?.includes('Lokal'))!;
+    const skipped = items.find((li) => li.textContent?.includes('preskočeno'))!;
+    expect(done.querySelector('.lucide-check')).not.toBeNull();
+    expect(skipped.querySelector('.lucide-check')).toBeNull();
+    expect(skipped.querySelector('[data-step-state="skipped"]')).not.toBeNull();
   });
 
   it('keeps a rejected step pending instead of showing it done', async () => {
