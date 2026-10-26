@@ -20,7 +20,7 @@ describe('OnboardingController.setOwnerPin', () => {
   };
 
   function controller(steps: { setOwnerPin: jest.Mock }) {
-    return new OnboardingController({} as any, steps as any, audit as any);
+    return new OnboardingController({} as any, steps as any, audit as any, {} as any);
   }
 
   it('is routed at the step key spelling, so the URL and the step key agree', () => {

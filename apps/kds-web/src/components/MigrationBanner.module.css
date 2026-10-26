@@ -1,0 +1,32 @@
+/* Fixed strip at the top centre. The strip itself never captures touches (the kitchen board is
+   operated by touch underneath it); only the link does. Fixed px size on purpose: it does not
+   follow the "large fonts" accessibility setting, so it never grows over the board. */
+.banner {
+  position: fixed;
+  top: 0.5rem;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 20;
+  max-width: min(42rem, calc(100vw - 1.5rem));
+  padding: 0.5rem 1rem;
+  border-radius: 0.75rem;
+  border: 1px solid var(--color-border, rgba(255, 255, 255, 0.16));
+  background-color: color-mix(in srgb, var(--color-bg-secondary, #1b1b28) 92%, transparent);
+  backdrop-filter: blur(8px);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  color: var(--color-text-primary);
+  font-size: 14px;
+  line-height: 1.4;
+  pointer-events: none;
+}
+
+.text {
+  margin: 0;
+}
+
+.link {
+  color: var(--color-in-progress, inherit);
+  font-weight: 700;
+  word-break: break-all;
+  pointer-events: auto;
+}

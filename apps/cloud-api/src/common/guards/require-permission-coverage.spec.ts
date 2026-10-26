@@ -43,6 +43,10 @@ export const ALLOWLIST: Record<string, string> = {
     "the caller's OWN tenant header (name, branding) that every admin-web login shows in " +
     'its sidebar, whatever the role; TenantController pins :id to request.tenantId, and ' +
     'every write on the tenant still needs settings.manage',
+  'GET /onboarding/gateway-address':
+    "one LAN address of the caller's OWN tenant gateway (tenant from the session, in the query's " +
+    'predicate), read by the migration banner on cashier and kitchen screens whose roles do not ' +
+    'hold settings.manage; it carries no secret and no write',
   'POST /auth/ws-ticket':
     'only authenticates a /ws/kds socket for kds-web and pos-web, which need different keys; ' +
     'KdsGateway checks kds.orders.view / orders.read on every subscription frame ' +

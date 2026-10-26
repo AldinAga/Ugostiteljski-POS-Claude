@@ -22,6 +22,7 @@ import {
   SetOwnerPinDto,
 } from './onboarding.dto';
 import { FirstRunStepsService } from './first-run-steps.service';
+import { LocateService } from './locate.service';
 import { OnboardingService } from './onboarding.service';
 
 /**
@@ -37,8 +38,18 @@ export class OnboardingController {
   constructor(
     private readonly onboarding: OnboardingService,
     private readonly steps: FirstRunStepsService,
-    private readonly audit: AuditService
+    private readonly audit: AuditService,
+    private readonly locate: LocateService
   ) {}
+
+  // No @RequirePermission on purpose (allowlisted in require-permission-coverage.spec.ts): the
+  // cashier and kitchen screens that show the migration banner do not hold settings.manage.
+  // The answer is one LAN address of the caller's own tenant, no secret.
+  @Get('gateway-address')
+  @ApiOperation({ summary: 'Adresa gateway-a lokala, za poruku o selidbi starih ekrana' })
+  gatewayAddress(@Req() request: any) {
+    return this.locate.gatewayAddress(request.tenantId);
+  }
 
   @Get('progress')
   @RequirePermission('settings.manage')

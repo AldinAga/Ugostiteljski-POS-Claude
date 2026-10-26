@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { ErrorBoundary, OrderReadyToast } from '@/components';
 import { Footer } from '@/components/Footer';
+import { MigrationBanner } from '@/components/MigrationBanner';
 import { useAuthStore, useCartStore, usePairingStore } from '@/stores';
 import { useOrderReadyNotifications, useTheme } from '@/hooks';
 import { appBasePath } from '@/utils/gatewayMode';
@@ -68,6 +69,15 @@ function TableGuard({ children }: { children: React.ReactNode }) {
   return <>{children}</>;
 }
 
+/**
+ * The migration banner belongs on the till, not on the guest-facing second screen, which is
+ * a mirror window with nothing for staff to act on.
+ */
+function MigrationBannerSlot() {
+  const { pathname } = useLocation();
+  return pathname === '/customer-display' ? null : <MigrationBanner />;
+}
+
 export function App() {
   const checkAuth = useAuthStore((state) => state.checkAuth);
   // Applies the stored 'light'/'dark' class to <html> on boot (see useTheme.ts); the
@@ -91,6 +101,7 @@ export function App() {
       <BrowserRouter basename={appBasePath() || undefined}>
         {/* Inside the router: it hides itself on the payment screen (see Footer.tsx). */}
         <Footer />
+        <MigrationBannerSlot />
         <Routes>
           {/* The one route that must stay reachable without a credential. */}
           <Route path="/pairing" element={<PairingPage />} />

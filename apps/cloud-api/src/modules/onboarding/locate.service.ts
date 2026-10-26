@@ -473,6 +473,41 @@ export class LocateService {
   }
 
   /**
+   * Authenticated: where the restaurant's gateway lives on its LAN, for the banner a legacy
+   * (cloud-served) till or kitchen screen shows. Bare origin; the client appends /kasa/ or
+   * /kuhinja/. The tenant comes from the session and is in the predicate, so one restaurant's
+   * screens can never be sent to another's gateway. Null is an honest "no gateway to point at"
+   * (none linked, revoked, or no usable address stored), never a guess.
+   */
+  async gatewayAddress(tenantId: string): Promise<{ url: string | null }> {
+    if (typeof tenantId !== 'string' || !tenantId) return { url: null };
+    const rows: { lanUrls: string[] | null }[] = await this.db
+      .select({ lanUrls: schema.devices.lanUrls })
+      .from(schema.devices)
+      .where(
+        and(
+          eq(schema.devices.tenantId, tenantId),
+          eq(schema.devices.deviceType, 'site_gateway'),
+          eq(schema.devices.status, 'active')
+        )
+      )
+      // The gateway heard from most recently is the one the staff can actually reach.
+      .orderBy(sql`${schema.devices.lastSeenAt} desc nulls last`);
+    for (const row of rows) {
+      for (const candidate of row.lanUrls ?? []) {
+        // Same rule as the start page: the stored value is re-checked here rather than trusted,
+        // because the browser is sent to whatever this returns.
+        try {
+          return { url: normalizeLanUrl(candidate) };
+        } catch {
+          continue;
+        }
+      }
+    }
+    return { url: null };
+  }
+
+  /**
    * Public: a paired terminal holding only its locator token asks for its gateway's current
    * address. Reads the parent's latest stored lan_urls every time (the gateway's address can
    * change after pairing, e.g. DHCP), never a copy made at pairing. Every miss is the same 404.
