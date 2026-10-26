@@ -46,6 +46,19 @@ export function isDeviceRejectionBody(data: unknown): boolean {
   );
 }
 
+/**
+ * TERMINAL_PENDING: the gateway's 503 for a till or screen that was added with a 6-digit code
+ * while the internet was down and is not yet linked to the cloud. It is NOT a dead device: the
+ * credential stays, the call just cannot succeed yet, and the person is told to wait.
+ */
+export const DEVICE_PENDING_MESSAGE = 'Uređaj se još povezuje sa oblakom. Sačekajte malo.';
+
+export function isDevicePendingBody(data: unknown): boolean {
+  if (!data || typeof data !== 'object') return false;
+  const body = data as RejectionBody;
+  return [body.code, body.error?.code].some((c) => c === 'TERMINAL_PENDING');
+}
+
 /** The gateway's own Serbian wording for a rejection, when it sent one that names no admin. */
 export function deviceRejectionMessage(data: unknown): string | undefined {
   const message = (data as RejectionBody | undefined)?.error?.message;

@@ -127,6 +127,19 @@ describe('a rejected device on a cloud API call', () => {
     expect(takePairingNotice()).toBeNull();
   });
 
+  it('keeps a till that is still being linked (TERMINAL_PENDING) and says why the call failed', () => {
+    const error = rejected(503, {
+      error: {
+        code: 'TERMINAL_PENDING',
+        message: 'Uređaj se još povezuje sa oblakom. Sačekajte malo.',
+      },
+    });
+    handleApiError(error);
+    expect(readDeviceCredential()).not.toBeNull();
+    expect(window.location.href).not.toBe('/pairing');
+    expect(error.message).toBe('Uređaj se još povezuje sa oblakom. Sačekajte malo.');
+  });
+
   it('keeps the credential on a staff-login 401 (wrong PIN is not a dead till)', () => {
     handleApiError(rejected(401, { message: 'Unauthorized' }, '/employees/verify-pin'));
     expect(readDeviceCredential()).not.toBeNull();

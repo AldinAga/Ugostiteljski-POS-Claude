@@ -110,4 +110,29 @@ describe('gateway mode requests', () => {
 
     expect(readDeviceCredential()).not.toBeNull();
   });
+
+  it('keeps the credential and says so while the screen is still being linked (TERMINAL_PENDING)', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({
+        ok: false,
+        status: 503,
+        clone() {
+          return this;
+        },
+        json: async () => ({
+          error: {
+            code: 'TERMINAL_PENDING',
+            message: 'Uređaj se još povezuje sa oblakom. Sačekajte malo.',
+          },
+        }),
+      }))
+    );
+
+    await expect(openAuthenticatedWebSocket('ws://x/ws/kds')).rejects.toThrow(
+      'Uređaj se još povezuje sa oblakom. Sačekajte malo.'
+    );
+
+    expect(readDeviceCredential()).not.toBeNull();
+  });
 });

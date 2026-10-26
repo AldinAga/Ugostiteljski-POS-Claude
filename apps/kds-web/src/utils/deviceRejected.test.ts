@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   REPAIR_NOTICE,
   handleDeviceRejection,
+  DEVICE_PENDING_MESSAGE,
+  isDevicePendingBody,
   isDeviceRejectionBody,
   takePairingNotice,
 } from './deviceRejected';
@@ -38,6 +40,19 @@ describe('device rejection', () => {
     ]) {
       expect(isDeviceRejectionBody(body)).toBe(false);
     }
+  });
+
+  it('keeps the credential while an offline-added screen is still being linked (TERMINAL_PENDING)', () => {
+    const body = {
+      error: {
+        code: 'TERMINAL_PENDING',
+        message: 'Uređaj se još povezuje sa oblakom. Sačekajte malo.',
+      },
+    };
+    expect(isDeviceRejectionBody(body)).toBe(false);
+    expect(isDevicePendingBody(body)).toBe(true);
+    expect(isDevicePendingBody({ error: { code: 'TERMINAL_NOT_LINKED' } })).toBe(false);
+    expect(DEVICE_PENDING_MESSAGE).toBe('Uređaj se još povezuje sa oblakom. Sačekajte malo.');
   });
 
   it('drops the credential and leaves a notice for the code screen, once', () => {

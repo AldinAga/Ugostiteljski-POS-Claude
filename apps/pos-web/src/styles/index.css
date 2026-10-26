@@ -2694,6 +2694,30 @@ body {
   }
 }
 
+/* Add-device dialog: the 6-digit code is read aloud across a counter, so it is large and spaced. */
+.add-device-kinds {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--spacing-sm);
+  margin: var(--spacing-md) 0;
+}
+
+.add-device-result {
+  text-align: center;
+  margin: var(--spacing-md) 0;
+}
+
+.add-device-code {
+  font-size: 3rem;
+  font-weight: 700;
+  letter-spacing: 0.3em;
+  font-variant-numeric: tabular-nums;
+}
+
+.add-device-hint {
+  color: var(--color-text-secondary);
+}
+
 /* Table QR code modal */
 .qr-modal {
   display: flex;

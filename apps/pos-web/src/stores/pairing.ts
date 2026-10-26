@@ -82,6 +82,13 @@ export const PAIRING_MESSAGES: Record<PairingErrorKind, string> = {
     'Gateway ne može da primi kod. Zamolite menadžera da proveri povezanost gateway-a u Upravljanju lokalom.',
 };
 
+/**
+ * A kitchen code typed as 6 digits: that code was made on a paired till, possibly with no internet,
+ * so unlike the 8-character wording it does not send anyone to Upravljanje lokalom.
+ */
+export const KITCHEN_CODE_OFFLINE_MESSAGE =
+  'Ovaj kod je za kuhinjski ekran. Napravite kod za kasu.';
+
 export const REPAIR_MESSAGE = 'Terminal treba ponovo povezati — zatražite novi kod od menadžera.';
 
 interface PairingState {
@@ -150,6 +157,13 @@ export function classifyPairingError(error: unknown): {
     return {
       kind: 'rate-limited',
       retryAfterSeconds: parseRetryAfterSeconds(headers?.['retry-after']),
+    };
+  }
+  if (status === 400 && code === 'DEVICE_TYPE_MISMATCH') {
+    return {
+      kind: 'kitchen-code',
+      retryAfterSeconds: null,
+      serverMessage: usableServerMessage(message) ?? KITCHEN_CODE_OFFLINE_MESSAGE,
     };
   }
   if (status === 400 && code === 'CODE_OTHER_LOCATION') {
@@ -240,7 +254,13 @@ export const usePairingStore = create<PairingState>((set) => {
       try {
         const response = await gatewayClient.post<VerifyPairingResponse>(
           path,
-          name ? { code: sentCode, name } : { code: sentCode }
+          // The 6-digit gateway code carries the kind of device it was made for; saying which kind
+          // is asking lets the gateway refuse a kitchen code before it stores anything.
+          path === PAIRING_VERIFY_PATH
+            ? { code: sentCode, deviceType: 'pos', ...(name ? { name } : {}) }
+            : name
+              ? { code: sentCode, name }
+              : { code: sentCode }
         );
 
         // A device paired while the gateway has no TENANT_ID configured gets a credential that
@@ -259,12 +279,21 @@ export const usePairingStore = create<PairingState>((set) => {
 
         // The code is spent either way, but a kitchen screen is not a till: it has no staff
         // session, so storing it would leave a till that can never log anyone in. Say so and
-        // stay on the code screen. (verify, the old route, mints tills only and sends no type.)
-        if (path === PAIRING_REDEEM_PATH && response.deviceType !== 'pos') {
+        // stay on the code screen. (An older gateway's verify sends no type.)
+        // A gateway that answers verify with a type says the same thing in the same words, minus
+        // the advice about Upravljanje lokalom (a 6-digit code needs no internet).
+        const refusedType =
+          path === PAIRING_REDEEM_PATH
+            ? response.deviceType !== 'pos'
+            : response.deviceType !== undefined && response.deviceType !== 'pos';
+        if (refusedType) {
           set({
             isSubmitting: false,
             errorKind: 'kitchen-code',
-            error: PAIRING_MESSAGES['kitchen-code'],
+            error:
+              path === PAIRING_REDEEM_PATH
+                ? PAIRING_MESSAGES['kitchen-code']
+                : KITCHEN_CODE_OFFLINE_MESSAGE,
           });
           return false;
         }

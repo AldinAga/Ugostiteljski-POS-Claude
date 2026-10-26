@@ -93,7 +93,10 @@ describe('kitchen screen pairing (gateway mode)', () => {
     await typeCode('123456');
     fireEvent.click(screen.getByRole('button', { name: 'Poveži ekran' }));
     await waitFor(() => expect(gateway.post).toHaveBeenCalledTimes(1));
-    expect(gateway.post).toHaveBeenLastCalledWith('/api/pairing/verify', { code: '123456' });
+    expect(gateway.post).toHaveBeenLastCalledWith('/api/pairing/verify', {
+      code: '123456',
+      deviceType: 'kds',
+    });
   });
 
   it('sends an 8 character code, typed with a dash and in lower case, to redeem', async () => {
@@ -142,6 +145,44 @@ describe('kitchen screen pairing (gateway mode)', () => {
     );
     expect(readDeviceCredential()).toBeNull();
     expect(screen.getByRole('heading', { name: 'Unesite kod' })).toBeInTheDocument();
+  });
+
+  it('a 6-digit till code is refused by the gateway: nothing stored, no advice to go online', async () => {
+    gateway.post.mockRejectedValue({
+      isAxiosError: true,
+      response: {
+        status: 400,
+        headers: {},
+        data: {
+          error: {
+            code: 'DEVICE_TYPE_MISMATCH',
+            message: 'Ovaj kod je za kasu. Napravite kod za kuhinjski ekran.',
+          },
+        },
+      },
+    });
+    renderLogin();
+
+    await typeCode('123456');
+    fireEvent.click(screen.getByRole('button', { name: 'Poveži ekran' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Ovaj kod je za kasu. Napravite kod za kuhinjski ekran.'
+    );
+    expect(readDeviceCredential()).toBeNull();
+  });
+
+  it('a 6-digit answer that says till stores nothing either (an older gateway)', async () => {
+    gateway.post.mockResolvedValue(redeemResponse({ deviceType: 'pos' }));
+    renderLogin();
+
+    await typeCode('123456');
+    fireEvent.click(screen.getByRole('button', { name: 'Poveži ekran' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Ovaj kod je za kasu. Napravite kod za kuhinjski ekran.'
+    );
+    expect(readDeviceCredential()).toBeNull();
   });
 
   it('submits a code from the address (#kod=) at once and removes it from the address', async () => {

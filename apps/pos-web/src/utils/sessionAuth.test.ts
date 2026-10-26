@@ -129,6 +129,25 @@ describe('session bootstrap on the gateway origin', () => {
     }
   });
 
+  it('keeps the credential on TERMINAL_PENDING and fails with the Serbian message', async () => {
+    saveDeviceCredential({ deviceId: 'dev-1', credential: 'secret-1', tenantId: 't1' });
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          error: {
+            code: 'TERMINAL_PENDING',
+            message: 'Uređaj se još povezuje sa oblakom. Sačekajte malo.',
+          },
+        }),
+        { status: 503 }
+      )
+    );
+    await expect(bootstrapSession()).rejects.toThrow(
+      'Uređaj se još povezuje sa oblakom. Sačekajte malo.'
+    );
+    expect(readDeviceCredential()).not.toBeNull();
+  });
+
   it('does not call the cloud at all from an unpaired till', async () => {
     const fetchMock = vi.spyOn(globalThis, 'fetch');
     expect(await bootstrapSession()).toBeNull();

@@ -11,7 +11,9 @@ import {
   DEVICE_CREDENTIAL_HEADER,
   DEVICE_ID_HEADER,
   handleDeviceRejection,
+  isDevicePendingBody,
   isDeviceRejectionBody,
+  DEVICE_PENDING_MESSAGE,
 } from '@/utils/deviceRejected';
 import { appPath, servedByGateway } from '@/utils/gatewayMode';
 import {
@@ -74,6 +76,12 @@ export function handleApiError(error: AxiosError): void {
   // By code, at any status: the gateway answers an unlinked till with a 503.
   if (servedByGateway() && isDeviceRejectionBody(error.response?.data)) {
     handleDeviceRejection(error.response?.data);
+    return;
+  }
+  if (servedByGateway() && isDevicePendingBody(error.response?.data)) {
+    // Keep the credential: the till is not dead, only not linked yet. The message is what the
+    // caller shows when it surfaces the failure.
+    error.message = DEVICE_PENDING_MESSAGE;
     return;
   }
   if (error.response?.status !== 401) return;

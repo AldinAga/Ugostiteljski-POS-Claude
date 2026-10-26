@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
+  AddDeviceDialog,
+  canAddDevice,
   FloorPlan,
   GuestRequestIcon,
   GuestRequestsPanel,
@@ -59,6 +61,7 @@ export function TablesPage() {
   // than always showing both actions per table) keeps the plan's tiles as uncluttered as the
   // seating view they already are.
   const [qrMode, setQrMode] = useState(false);
+  const [addDeviceOpen, setAddDeviceOpen] = useState(false);
   const [qrTable, setQrTable] = useState<VenueTable | null>(null);
   // Tapping a summary chip spotlights that status on the plan; tapping it again clears it.
   const [highlight, setHighlight] = useState<SummaryStatus | null>(null);
@@ -214,6 +217,11 @@ export function TablesPage() {
           >
             QR kodovi
           </TouchButton>
+          {canAddDevice(user?.permissions) && (
+            <TouchButton variant="secondary" size="sm" onClick={() => setAddDeviceOpen(true)}>
+              Dodaj uređaj
+            </TouchButton>
+          )}
           <TouchButton variant="secondary" size="sm" onClick={() => void logout()}>
             Odjava
           </TouchButton>
@@ -294,6 +302,8 @@ export function TablesPage() {
       {requestsPanel !== undefined && (
         <GuestRequestsPanel tableId={requestsPanel} onClose={closeRequestsPanel} />
       )}
+
+      {addDeviceOpen && <AddDeviceDialog onClose={() => setAddDeviceOpen(false)} />}
 
       {qrTable && (
         <TableQrModal

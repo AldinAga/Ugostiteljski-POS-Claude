@@ -3,7 +3,9 @@ import {
   DEVICE_CREDENTIAL_HEADER,
   DEVICE_ID_HEADER,
   handleDeviceRejection,
+  isDevicePendingBody,
   isDeviceRejectionBody,
+  DEVICE_PENDING_MESSAGE,
 } from '@/utils/deviceRejected';
 import { servedByGateway } from '@/utils/gatewayMode';
 
@@ -109,6 +111,8 @@ export function bootstrapSession(): Promise<SessionUser | null> {
           notifyUnauthorized();
           return null;
         }
+        // Not dead, only not linked yet: keep the credential and say what is going on.
+        if (isDevicePendingBody(body)) throw new Error(DEVICE_PENDING_MESSAGE);
       }
       if (response.status === 401) {
         notifyUnauthorized();

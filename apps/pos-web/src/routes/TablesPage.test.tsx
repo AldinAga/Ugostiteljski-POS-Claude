@@ -10,7 +10,7 @@ vi.mock('@/api/client', () => ({ apiClient: cloud }));
 vi.mock('@/api/gatewayClient', () => ({ gatewayClient: gateway }));
 
 import { TablesPage } from './TablesPage';
-import { useCartStore, useTablesStore } from '@/stores';
+import { useAuthStore, useCartStore, useTablesStore } from '@/stores';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -161,5 +161,34 @@ describe('TablesPage — reopening an occupied table', () => {
 
     expect(tableButton('Sto 3').disabled).toBe(true);
     expect(tableButton('Sto 2').disabled).toBe(false);
+  });
+
+  describe('the Dodaj uređaj entry', () => {
+    const entry = () =>
+      [...host.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Dodaj uređaj');
+
+    afterEach(() => useAuthStore.setState({ user: null, isAuthenticated: false }));
+
+    it('is offered, and opens the dialog, with settings.manage in the cached session', async () => {
+      useAuthStore.setState({
+        user: { id: 'e1', tenantId: 't1', permissions: ['settings.manage'] },
+        isAuthenticated: true,
+      });
+      await renderPage();
+
+      await act(async () => entry()?.click());
+
+      expect(host.querySelector('[role="dialog"]')?.textContent).toContain('Dodaj uređaj');
+    });
+
+    it('is not offered without it', async () => {
+      useAuthStore.setState({
+        user: { id: 'e1', tenantId: 't1', permissions: ['orders.add_item'] },
+        isAuthenticated: true,
+      });
+      await renderPage();
+
+      expect(entry()).toBeUndefined();
+    });
   });
 });

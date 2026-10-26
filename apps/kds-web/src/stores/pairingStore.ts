@@ -50,6 +50,12 @@ export const PAIRING_MESSAGES: Record<PairingErrorKind, string> = {
     'Gateway ne može da primi kod. Zamolite menadžera da proveri povezanost gateway-a u Upravljanju lokalom.',
 };
 
+/**
+ * A till code typed as 6 digits: that code was made on a paired till, possibly with no internet,
+ * so unlike the 8-character wording it does not send anyone to Upravljanje lokalom.
+ */
+export const TILL_CODE_OFFLINE_MESSAGE = 'Ovaj kod je za kasu. Napravite kod za kuhinjski ekran.';
+
 const DEFAULT_RETRY_AFTER_SECONDS = 5 * 60;
 
 interface PairedDeviceResponse {
@@ -121,6 +127,13 @@ export function classifyPairingError(error: unknown): {
       retryAfterSeconds: parseRetryAfterSeconds(headers?.['retry-after']),
     };
   }
+  if (status === 400 && code === 'DEVICE_TYPE_MISMATCH') {
+    return {
+      kind: 'till-code',
+      retryAfterSeconds: null,
+      serverMessage: usableServerMessage(message) ?? TILL_CODE_OFFLINE_MESSAGE,
+    };
+  }
   if (status === 400 && code === 'CODE_OTHER_LOCATION') {
     return {
       kind: 'other-location',
@@ -182,7 +195,14 @@ export const usePairingStore = create<PairingState>((set) => ({
     }
 
     try {
-      const response = await gatewayClient.post<PairingResponse>(path, { code: normalized });
+      // The 6-digit gateway code carries the kind of device it was made for; saying which kind is
+      // asking lets the gateway refuse a till's code before it stores anything.
+      const response = await gatewayClient.post<PairingResponse>(
+        path,
+        path === PAIRING_VERIFY_PATH
+          ? { code: normalized, deviceType: 'kds' }
+          : { code: normalized }
+      );
 
       // A device paired while the gateway has no tenant gets a credential that can never
       // authenticate. Storing it would loop back here with no explanation; say what is wrong.
@@ -197,12 +217,20 @@ export const usePairingStore = create<PairingState>((set) => ({
 
       // The code is spent either way, but a till is not a kitchen screen: storing it would leave
       // a screen that cannot show a board. Say so and stay on the code screen. (verify, the old
-      // route, sends no type.)
-      if (path === PAIRING_REDEEM_PATH && response.deviceType !== 'kds') {
+      // route, sends no type.) A 6-digit answer that names a type is held to the same rule, in
+      // wording that needs no internet.
+      const refusedType =
+        path === PAIRING_REDEEM_PATH
+          ? response.deviceType !== 'kds'
+          : response.deviceType !== undefined && response.deviceType !== 'kds';
+      if (refusedType) {
         set({
           isSubmitting: false,
           errorKind: 'till-code',
-          error: PAIRING_MESSAGES['till-code'],
+          error:
+            path === PAIRING_REDEEM_PATH
+              ? PAIRING_MESSAGES['till-code']
+              : TILL_CODE_OFFLINE_MESSAGE,
         });
         return false;
       }

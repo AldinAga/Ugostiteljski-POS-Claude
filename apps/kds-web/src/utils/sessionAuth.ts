@@ -2,7 +2,9 @@ import { readDeviceCredential } from '@/utils/deviceCredential';
 import {
   DEVICE_CREDENTIAL_HEADER,
   DEVICE_ID_HEADER,
+  DEVICE_PENDING_MESSAGE,
   handleDeviceRejection,
+  isDevicePendingBody,
   isDeviceRejectionBody,
 } from '@/utils/deviceRejected';
 import { servedByGateway } from '@/utils/gatewayMode';
@@ -87,6 +89,8 @@ async function failRequest(response: Response, what: string): Promise<never> {
     body = undefined;
   }
   if (isDeviceRejectionBody(body)) handleDeviceRejection(body);
+  // Not dead, only not linked yet: keep the credential and say what is going on.
+  if (isDevicePendingBody(body)) throw new Error(DEVICE_PENDING_MESSAGE);
   throw new Error(`${what} failed (${response.status})`);
 }
 

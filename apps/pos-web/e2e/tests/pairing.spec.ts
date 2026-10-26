@@ -70,7 +70,7 @@ test.describe('Unpaired terminal', () => {
     await expect(pos.loginHeading(page)).toBeVisible();
 
     const [verify] = backend.matching('POST', '/api/pairing/verify');
-    expect(verify.body).toEqual({ code: PAIRING_CODE });
+    expect(verify.body).toEqual({ code: PAIRING_CODE, deviceType: 'pos' });
     // The redeem route is the one EXEMPT route — it must not present a credential.
     expect(verify.headers['x-device-credential']).toBeUndefined();
 

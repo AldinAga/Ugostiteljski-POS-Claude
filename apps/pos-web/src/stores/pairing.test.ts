@@ -63,7 +63,10 @@ describe('pairing store', () => {
     const ok = await usePairingStore.getState().pair('123456');
 
     expect(ok).toBe(true);
-    expect(postMock).toHaveBeenCalledWith('/api/pairing/verify', { code: '123456' });
+    expect(postMock).toHaveBeenCalledWith('/api/pairing/verify', {
+      code: '123456',
+      deviceType: 'pos',
+    });
     expect(readDeviceCredential()).toEqual({
       deviceId: 'dev-1234abcd',
       credential: 'a'.repeat(64),
@@ -80,6 +83,7 @@ describe('pairing store', () => {
 
     expect(postMock).toHaveBeenCalledWith('/api/pairing/verify', {
       code: '123456',
+      deviceType: 'pos',
       name: 'Kasa 1',
     });
   });
@@ -302,7 +306,10 @@ describe('pairing on the gateway origin', () => {
   it('pairing screen routes 6 digits to verify and 8 characters to redeem', async () => {
     postMock.mockResolvedValueOnce(verifyResponse());
     await usePairingStore.getState().pair('123456');
-    expect(postMock).toHaveBeenLastCalledWith('/api/pairing/verify', { code: '123456' });
+    expect(postMock).toHaveBeenLastCalledWith('/api/pairing/verify', {
+      code: '123456',
+      deviceType: 'pos',
+    });
 
     postMock.mockResolvedValueOnce(redeemResponse());
     await usePairingStore.getState().pair('K7QM3XPA');
@@ -355,6 +362,45 @@ describe('pairing on the gateway origin', () => {
     expect(ok).toBe(false);
     expect(readDeviceCredential()).toBeNull();
     expect(usePairingStore.getState().isPaired).toBe(false);
+    expect(usePairingStore.getState().error).toBe(
+      'Ovaj kod je za kuhinjski ekran. U Upravljanju lokalom napravite kod za kasu.'
+    );
+  });
+
+  it('refuses a kitchen code typed as 6 digits when the gateway says so: nothing stored, offline wording', async () => {
+    postMock.mockRejectedValueOnce(
+      gatewayError(
+        400,
+        'DEVICE_TYPE_MISMATCH',
+        'Ovaj kod je za kuhinjski ekran. Napravite kod za kasu.'
+      )
+    );
+
+    const ok = await usePairingStore.getState().pair('123456');
+
+    expect(ok).toBe(false);
+    expect(readDeviceCredential()).toBeNull();
+    expect(usePairingStore.getState().errorKind).toBe('kitchen-code');
+    expect(usePairingStore.getState().error).toBe(
+      'Ovaj kod je za kuhinjski ekran. Napravite kod za kasu.'
+    );
+  });
+
+  it('refuses a 6-digit kitchen code even if an older gateway stored it and said kds', async () => {
+    postMock.mockResolvedValueOnce({ ...verifyResponse(), deviceType: 'kds' });
+
+    const ok = await usePairingStore.getState().pair('123456');
+
+    expect(ok).toBe(false);
+    expect(readDeviceCredential()).toBeNull();
+    expect(usePairingStore.getState().error).toBe(
+      'Ovaj kod je za kuhinjski ekran. Napravite kod za kasu.'
+    );
+  });
+
+  it('keeps the 8-character wording that sends the manager to Upravljanje lokalom', async () => {
+    postMock.mockResolvedValueOnce({ ...redeemResponse(), deviceType: 'kds' });
+    await usePairingStore.getState().pair('K7QM3XPA');
     expect(usePairingStore.getState().error).toBe(
       'Ovaj kod je za kuhinjski ekran. U Upravljanju lokalom napravite kod za kasu.'
     );
