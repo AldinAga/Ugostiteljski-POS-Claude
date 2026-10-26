@@ -41,8 +41,12 @@ type LocateResult =
 
 /**
  * A gateway lives on the shop's LAN. The fragment and the stored value are writable by anyone who
- * can get a link opened on a till, so anything that is not a plain-http private address is
- * refused rather than navigated to.
+ * can get a link opened on a till, so anything else is refused rather than navigated to.
+ *
+ * Mirrors `normalizeLanUrl` in apps/cloud-api/src/modules/onboarding/locate.service.ts (and its
+ * `isPrivateIpv4`): http or https, no credentials, host a private IPv4 (10/8, 172.16/12,
+ * 192.168/16) or a `name.local`. Keep the two in step; accepting more here than the cloud does
+ * would let a crafted link reach hosts no gateway could ever announce.
  */
 function isLanGatewayUrl(value: unknown): value is string {
   if (typeof value !== 'string') return false;
@@ -52,13 +56,18 @@ function isLanGatewayUrl(value: unknown): value is string {
   } catch {
     return false;
   }
-  if (url.protocol !== 'http:' || url.username || url.password) return false;
-  const host = url.hostname;
-  if (host === 'localhost' || host.endsWith('.local') || host.endsWith('.lan')) return true;
-  const v4 = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
-  if (!v4) return !host.includes('.') && !host.includes(':');
-  const [a, b] = [Number(v4[1]), Number(v4[2])];
-  return a === 10 || a === 127 || (a === 192 && b === 168) || (a === 172 && b >= 16 && b <= 31);
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return false;
+  if (url.username || url.password) return false;
+  const host = url.hostname.toLowerCase();
+  return isPrivateIpv4(host) || /^[a-z0-9-]+\.local$/.test(host);
+}
+
+function isPrivateIpv4(host: string): boolean {
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (!m) return false;
+  const [a, b, c, d] = m.slice(1).map(Number);
+  if ([a, b, c, d].some((n) => n > 255)) return false;
+  return a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
 }
 
 function parseDevice(value: unknown): StoredDevice | null {
@@ -186,12 +195,18 @@ export default function DeviceStartPage() {
         code: normalizeCode(code),
       });
       if (result.kind === 'terminal') {
-        window.location.assign(result.url);
+        // Every address the browser is sent to passes the same guard, including the cloud's own
+        // answers: the cloud checks on announce, but this page is the last line before navigating.
+        if (isLanGatewayUrl(result.url)) window.location.assign(result.url);
+        else setError(NO_GATEWAY_COPY);
       } else if (result.kind === 'gateway') {
-        if (result.candidates.length === 1) {
-          window.location.assign(result.candidates[0].url);
+        const usable = result.candidates.filter((c) => isLanGatewayUrl(c.url));
+        if (usable.length === 0) {
+          setError(NO_GATEWAY_COPY);
+        } else if (usable.length === 1) {
+          window.location.assign(usable[0].url);
         } else {
-          setCandidates(result.candidates);
+          setCandidates(usable);
           setPhase('choose');
         }
       } else {

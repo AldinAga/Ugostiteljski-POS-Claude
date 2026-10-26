@@ -246,6 +246,82 @@ describe('Uredjaj start page', () => {
     expect(assign).not.toHaveBeenCalled();
   });
 
+  it('stores and uses an https .local handback', async () => {
+    const https = { gatewayUrl: 'https://kasa-1.local:13200/kasa/', locatorToken: TOKEN };
+    stubLocation(toFragment(https));
+
+    render(<DevicePage />);
+
+    await waitFor(() => expect(assign).toHaveBeenCalledWith(https.gatewayUrl));
+    expect(JSON.parse(window.localStorage.getItem(KEY)!)).toEqual(https);
+  });
+
+  it('uses a where reply that is an https private address', async () => {
+    window.localStorage.setItem(KEY, JSON.stringify(STORED));
+    fetchMock.mockImplementation(() => json({ url: 'https://192.168.1.77:13200' }));
+
+    render(<DevicePage />);
+
+    await waitFor(() => expect(assign).toHaveBeenCalledWith('https://192.168.1.77:13200/kasa/'));
+  });
+
+  it('refuses addresses the cloud would not accept (loopback, .lan, dotless, public)', async () => {
+    for (const gatewayUrl of [
+      'http://127.0.0.1:13200/',
+      'http://kasa.lan/',
+      'http://kasa/',
+      'http://8.8.8.8/',
+      'http://192.168.1.999/',
+    ]) {
+      stubLocation(toFragment({ gatewayUrl, locatorToken: TOKEN }));
+      const { unmount } = render(<DevicePage />);
+      expect(await screen.findByText('Unesite kod')).toBeTruthy();
+      unmount();
+    }
+    expect(assign).not.toHaveBeenCalled();
+  });
+
+  it('does not navigate to a locate answer outside the local network', async () => {
+    fetchMock.mockImplementation(() =>
+      json({ kind: 'terminal', url: 'https://evil.example.com/kasa/#kod=K7QM3XPA', stale: false })
+    );
+    render(<DevicePage />);
+
+    submitCode('K7QM3XPA');
+
+    expect(await screen.findByText(/Gateway nije pronađen/)).toBeTruthy();
+    expect(assign).not.toHaveBeenCalled();
+  });
+
+  it('drops a candidate outside the local network and goes to the remaining one', async () => {
+    fetchMock.mockImplementation(() =>
+      json({
+        kind: 'gateway',
+        candidates: [
+          {
+            url: 'https://evil.example.com/#kod=K7QM3XPA',
+            hostname: 'X',
+            announceId: 'x'.repeat(16),
+            fingerprint: 'AB3D',
+          },
+          {
+            url: 'http://192.168.1.60:13200/#kod=K7QM3XPA',
+            hostname: 'SANK-2',
+            announceId: 'y'.repeat(16),
+            fingerprint: 'ZZ9K',
+          },
+        ],
+      })
+    );
+    render(<DevicePage />);
+
+    submitCode('K7QM3XPA');
+
+    await waitFor(() =>
+      expect(assign).toHaveBeenCalledWith('http://192.168.1.60:13200/#kod=K7QM3XPA')
+    );
+  });
+
   it('renders with no session and no network, and requests no /auth/me', async () => {
     fetchMock.mockImplementation(() => Promise.reject(new TypeError('Failed to fetch')));
 

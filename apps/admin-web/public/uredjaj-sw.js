@@ -71,7 +71,8 @@ self.addEventListener('fetch', (event) => {
       .then((res) => {
         if (!res.ok) throw new Error('status ' + res.status);
         const copy = res.clone();
-        caches.open(CACHE).then((c) => c.put(key, copy));
+        // waitUntil keeps the worker alive until the copy is stored, so a quick kill cannot drop it.
+        event.waitUntil(caches.open(CACHE).then((c) => c.put(key, copy)));
         return res;
       })
       .catch(() => caches.match(key).then((hit) => hit || Promise.reject(new Error('not cached'))))

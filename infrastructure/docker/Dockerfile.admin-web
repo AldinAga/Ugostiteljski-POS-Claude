@@ -88,7 +88,7 @@ ENV CLOUD_API_INTERNAL_URL=${CLOUD_API_INTERNAL_URL} \
 # producing apps/admin-web/.next/standalone + .next/static.
 RUN pnpm --filter "@pos/admin-web..." run build
 
-# apps/admin-web has no public/ directory today; ensure one exists so the
+# public/ holds the device start page service worker (uredjaj-sw.js); mkdir stays so the
 # COPY in the production stage below never fails (Docker COPY errors on a
 # missing source path).
 RUN mkdir -p apps/admin-web/public
