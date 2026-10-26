@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { Logo, NumericKeypad, TouchButton } from '@/components';
 import { useAuthStore } from '@/stores';
 import { useShake } from '@/hooks/useShake';
+import { useDeviceLivenessPoll } from '@/hooks/useDeviceLivenessPoll';
 import { servedByGateway } from '@/utils/gatewayMode';
 
 type ActiveField = 'code' | 'pin';
@@ -24,6 +25,9 @@ function PinOnlyLogin() {
   const [pin, setPin] = useState('');
   const [cardRef, shake] = useShake<HTMLDivElement>();
   const canSubmit = pin.length >= MIN_PIN_LENGTH && !isLoading;
+  // This screen makes no request of its own, so a till revoked while it waits here would never
+  // find out; the poll is what brings it back to the code screen within about a heartbeat.
+  useDeviceLivenessPoll();
 
   const handleDigit = useCallback(
     (digit: string) => {

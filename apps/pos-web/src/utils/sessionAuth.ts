@@ -132,6 +132,37 @@ export function bootstrapSession(): Promise<SessionUser | null> {
   return bootstrapPromise;
 }
 
+/**
+ * Asks the proxy whether this TERMINAL is still accepted, without touching the staff session.
+ *
+ * It exists for screens that make no request of their own (the PIN screen), so a till revoked
+ * while it sits there would otherwise never notice. GET /auth/me is cheap and goes through the
+ * same device authentication as every proxied call, so a revoked or unlinked terminal answers
+ * with the codes the rest of the app already acts on. It deliberately bypasses bootstrapSession:
+ * that result is cached, and a probe must reach the server every time.
+ *
+ * Only a rejection BY CODE clears the credential. A plain 401 (no staff session, the normal state
+ * of this screen), a 503 from a cloud outage, TERMINAL_PENDING and a failed request all leave
+ * it alone: none of them says the till is dead, and a wrongly cleared credential costs a re-pair.
+ */
+export async function probeDeviceAccepted(): Promise<void> {
+  if (!servedByGateway() || !readDeviceCredential()) return;
+  let response: Response;
+  try {
+    response = await fetch(`${PROXIED_API_BASE}/auth/me`, {
+      method: 'GET',
+      credentials: 'include',
+      headers: sessionHeaders(),
+      cache: 'no-store',
+    });
+  } catch {
+    return; // Gateway or network unreachable: nothing is known about the credential.
+  }
+  if (response.ok) return;
+  const body = await response.json().catch(() => null);
+  if (isDeviceRejectionBody(body)) handleDeviceRejection(body);
+}
+
 /** Fetches a new single-use ticket. Deliberately called once per WS attempt. */
 export async function fetchWsTicket(): Promise<string> {
   await bootstrapSession();
